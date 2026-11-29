@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="700" viewBox="0 0 1200 700" role="img" aria-labelledby="title desc">
+<title id="title">双时钟同步时序：Godot Jolt 主车物理、FFB 与 Rust 核心</title>
+<desc id="desc">展示高频 60-120 Hz 的 Jolt 驾驶物理与方向盘力反馈如何与 20-50 Hz 的 Rust 核心逻辑步同步。</desc>
+<defs>
+<marker id="arr" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+<path d="M0 0L8 4L0 8Z" fill="#177c79"/>
+</marker>
+<marker id="gold" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+<path d="M0 0L8 4L0 8Z" fill="#93661f"/>
+</marker>
+</defs>
+<rect width="100%" height="100%" rx="16" fill="#f8fafc"/>
+<g font-family="Microsoft YaHei, Noto Sans CJK SC, sans-serif">
+<text x="36" y="42" font-size="22" fill="#243747" text-anchor="start" font-weight="600">双时钟同步时序：Jolt 主车物理、方向盘 FFB 与 Rust 核心</text>
+<text x="36" y="70" font-size="15" fill="#607585" text-anchor="start">高频物理子步保障驾驶手感与力反馈，核心逻辑步统一维护交通真值、接触与记录。</text>
+
+<!-- 四条生命线表头 -->
+<rect x="44" y="100" width="220" height="58" rx="10" fill="#faf4e8" stroke="#93661f"/>
+<text x="154" y="126" font-size="16" fill="#93661f" text-anchor="middle" font-weight="600">罗技方向盘硬件</text>
+<text x="154" y="146" font-size="12" fill="#607585" text-anchor="middle">DirectInput 8 (dinput8.dll)</text>
+
+<rect x="330" y="100" width="240" height="58" rx="10" fill="#ffffff" stroke="#177c79" stroke-width="1.5"/>
+<text x="450" y="126" font-size="16" fill="#243747" text-anchor="middle" font-weight="600">Godot 4 + Jolt 物理</text>
+<text x="450" y="146" font-size="12" fill="#607585" text-anchor="middle">60-120 Hz 物理子步与渲染</text>
+
+<rect x="636" y="100" width="220" height="58" rx="10" fill="#e8f2f1" stroke="#177c79"/>
+<text x="746" y="126" font-size="16" fill="#243747" text-anchor="middle" font-weight="600">movara-gdext</text>
+<text x="746" y="146" font-size="12" fill="#607585" text-anchor="middle">CoordTransform 桥接</text>
+
+<rect x="920" y="100" width="236" height="58" rx="10" fill="#e8f2f1" stroke="#177c79" stroke-width="1.5"/>
+<text x="1038" y="126" font-size="16" fill="#177c79" text-anchor="middle" font-weight="600">movara-core</text>
+<text x="1038" y="146" font-size="12" fill="#607585" text-anchor="middle">20-50 Hz 逻辑步与 FFB</text>
+
+<!-- 生命线虚线 -->
+<path d="M154 158 L154 576" stroke="#c5d5dc" stroke-width="2" stroke-dasharray="6 5"/>
+<path d="M450 158 L450 576" stroke="#c5d5dc" stroke-width="2" stroke-dasharray="6 5"/>
+<path d="M746 158 L746 576" stroke="#c5d5dc" stroke-width="2" stroke-dasharray="6 5"/>
+<path d="M1038 158 L1038 576" stroke="#c5d5dc" stroke-width="2" stroke-dasharray="6 5"/>
+
+<!-- 高频物理子步循环框 -->
+<rect x="30" y="176" width="1140" height="136" rx="12" fill="rgba(250,244,232,0.35)" stroke="#e2d2b6"/>
+<text x="48" y="200" font-size="14" fill="#93661f" text-anchor="start" font-weight="600">高频循环（每 8-16 ms，60-120 Hz）：保障座舱流畅度与力反馈手感</text>
+
+<path d="M154 226 L444 226" fill="none" stroke="#93661f" stroke-width="2" marker-end="url(#gold)"/>
+<text x="302" y="218" font-size="13" fill="#243747" text-anchor="middle">1. 读取方向盘转角、油门、刹车踏板</text>
+
+<rect x="360" y="240" width="180" height="32" rx="6" fill="#ffffff" stroke="#177c79"/>
+<text x="450" y="261" font-size="13" fill="#243747" text-anchor="middle">Jolt 解算四轮悬挂与轮胎</text>
+
+<path d="M450 292 L160 292" fill="none" stroke="#93661f" stroke-width="2" marker-end="url(#gold)"/>
+<text x="302" y="284" font-size="13" fill="#93661f" text-anchor="middle">2. 经纯 Rust FFB 下发回正力矩、阻尼与路面震动</text>
+
+<!-- 核心逻辑步边界框 -->
+<rect x="30" y="330" width="1140" height="230" rx="12" fill="rgba(232,242,241,0.35)" stroke="#b5d6d3"/>
+<text x="48" y="354" font-size="14" fill="#177c79" text-anchor="start" font-weight="600">逻辑步边界（每 20-50 ms，20-50 Hz）：核心统一裁决与状态提交</text>
+
+<path d="M450 382 L740 382" fill="none" stroke="#177c79" stroke-width="2" marker-end="url(#arr)"/>
+<text x="598" y="374" font-size="13" fill="#243747" text-anchor="middle">3. 提交主车 Y-up 位姿与速度</text>
+
+<path d="M746 398 L1032 398" fill="none" stroke="#177c79" stroke-width="2" marker-end="url(#arr)"/>
+<text x="892" y="390" font-size="13" fill="#243747" text-anchor="middle">转为 Z-up 外部接管位姿</text>
+
+<rect x="936" y="414" width="204" height="54" rx="8" fill="#ffffff" stroke="#177c79"/>
+<text x="1038" y="437" font-size="13" fill="#243747" text-anchor="middle" font-weight="600">推进 NPC 车流与核心行人</text>
+<text x="1038" y="457" font-size="12" fill="#607585" text-anchor="middle">执行区间接触、违规判定与录制</text>
+
+<path d="M1038 492 L752 492" fill="none" stroke="#177c79" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#arr)"/>
+<text x="892" y="484" font-size="13" fill="#177c79" text-anchor="middle">4. 返回全场景快照与碰撞/重置事件</text>
+
+<path d="M746 516 L456 516" fill="none" stroke="#177c79" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#arr)"/>
+<text x="598" y="508" font-size="13" fill="#177c79" text-anchor="middle">转为 Y-up 渲染快照（NPC 插值展示）</text>
+
+<rect x="336" y="528" width="228" height="24" rx="5" fill="#faf4e8" stroke="#e2d2b6"/>
+<text x="450" y="544" font-size="12" fill="#93661f" text-anchor="middle">若收到碰撞/重置/交还 AI，强制同步 Jolt 刚体</text>
+
+<!-- 底部切换说明 -->
+<rect x="44" y="596" width="1112" height="72" rx="10" fill="#ffffff" stroke="#d2dde3"/>
+<text x="68" y="624" font-size="15" fill="#243747" text-anchor="start" font-weight="600">强化学习与纯视觉展示模式切换</text>
+<text x="68" y="650" font-size="14" fill="#607585" text-anchor="start">无需人工驾驶时，关闭主车 Jolt 刚体物理，主车与 NPC 同样由 movara-core 运动学驱动，Godot 仅作为纯视觉替身渲染。</text>
+</g>
+</svg>

@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="680" viewBox="0 0 1200 680" role="img" aria-labelledby="title desc">
+<title id="title">坐标系转换与 RoadRunner 地图包加载管线</title>
+<desc id="desc">展示 .xodr、.geojson 与 .glb/.ply 如何分流进入 Rust 核心与 Godot 4，并经唯一 CoordTransform 保证空间对齐。</desc>
+<defs>
+<marker id="arr" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+<path d="M0 0L8 4L0 8Z" fill="#177c79"/>
+</marker>
+<marker id="gold" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+<path d="M0 0L8 4L0 8Z" fill="#93661f"/>
+</marker>
+</defs>
+<rect width="100%" height="100%" rx="16" fill="#f8fafc"/>
+<g font-family="Microsoft YaHei, Noto Sans CJK SC, sans-serif">
+<text x="36" y="42" font-size="22" fill="#243747" text-anchor="start" font-weight="600">坐标系转换与 RoadRunner 地图包加载管线</text>
+<text x="36" y="70" font-size="15" fill="#607585" text-anchor="start">逻辑路网与视觉网格各自进入对应引擎，全部轴向换算收口在 CoordTransform 边界。</text>
+
+<!-- 左侧：地图包源文件 -->
+<rect x="36" y="106" width="256" height="354" rx="14" fill="#ffffff" stroke="#d2dde3"/>
+<text x="58" y="138" font-size="17" fill="#243747" text-anchor="start" font-weight="600">外部地图包（运行期加载）</text>
+
+<rect x="58" y="160" width="212" height="80" rx="10" fill="#e8f2f1" stroke="#177c79"/>
+<text x="164" y="192" font-size="16" fill="#243747" text-anchor="middle" font-weight="600">路网文件 (.xodr)</text>
+<text x="164" y="218" font-size="13" fill="#607585" text-anchor="middle">道路几何 · 车道 · 路口 · 信号</text>
+
+<rect x="58" y="258" width="212" height="80" rx="10" fill="#e8f2f1" stroke="#b5d6d3"/>
+<text x="164" y="290" font-size="16" fill="#243747" text-anchor="middle" font-weight="600">语义清单 (.geojson)</text>
+<text x="164" y="316" font-size="13" fill="#607585" text-anchor="middle">人行道 · 斑马线 · 等待区</text>
+
+<rect x="58" y="356" width="212" height="82" rx="10" fill="#faf4e8" stroke="#e2d2b6"/>
+<text x="164" y="388" font-size="16" fill="#93661f" text-anchor="middle" font-weight="600">视觉场景 (.glb / .ply)</text>
+<text x="164" y="414" font-size="13" fill="#607585" text-anchor="middle">glTF 网格或 3DGS 点云</text>
+
+<!-- 中间上：Rust 核心解析 -->
+<path d="M270 200 L356 200" fill="none" stroke="#177c79" stroke-width="2" marker-end="url(#arr)"/>
+<path d="M270 298 L314 298 L314 236 L356 236" fill="none" stroke="#177c79" stroke-width="2" marker-end="url(#arr)"/>
+
+<rect x="358" y="106" width="380" height="196" rx="14" fill="#ffffff" stroke="#177c79" stroke-width="1.5"/>
+<text x="380" y="138" font-size="17" fill="#177c79" text-anchor="start" font-weight="600">movara-core · 右手 Z-up 逻辑世界</text>
+<text x="380" y="164" font-size="13" fill="#607585" text-anchor="start">+X 东 · +Y 北 · +Z 上（与 OpenDRIVE 原生一致）</text>
+
+<rect x="380" y="182" width="336" height="48" rx="8" fill="#e8f2f1" stroke="#b5d6d3"/>
+<text x="548" y="211" font-size="14" fill="#243747" text-anchor="middle">纯 Rust OpenDRIVE 解析 · 减去大地图原点偏移</text>
+
+<rect x="380" y="242" width="336" height="44" rx="8" fill="#f8fafc" stroke="#d2dde3"/>
+<text x="548" y="269" font-size="14" fill="#243747" text-anchor="middle">输出：车道拓扑 · 空间查询 · 2D/3D 实体真值位姿</text>
+
+<!-- 中间下：CoordTransform 唯一转换层 -->
+<path d="M548 302 L548 342" fill="none" stroke="#93661f" stroke-width="2.2" marker-end="url(#gold)"/>
+
+<rect x="358" y="346" width="380" height="114" rx="14" fill="#faf4e8" stroke="#93661f" stroke-width="1.5"/>
+<text x="548" y="376" font-size="16" fill="#93661f" text-anchor="middle" font-weight="600">CoordTransform（movara-gdext 唯一转换边界）</text>
+<text x="548" y="406" font-size="14" fill="#243747" text-anchor="middle" font-family="Consolas, monospace">Core (x, y, z)  &lt;-&gt;  Godot (x, z, -y)</text>
+<text x="548" y="434" font-size="13" fill="#607585" text-anchor="middle">同步换算线速度、角速度与四元数姿态，业务层禁止手写轴交换</text>
+
+<!-- 视觉文件直达 Godot -->
+<path d="M270 397 L314 397 L314 494 L824 494 L824 462" fill="none" stroke="#93661f" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#gold)"/>
+<text x="548" y="486" font-size="13" fill="#93661f" text-anchor="middle">GLTFDocument / 3DGS 插件运行期加载（已按原点偏移对齐）</text>
+
+<!-- 右侧：Godot 4 客户端 -->
+<path d="M738 403 L800 403" fill="none" stroke="#177c79" stroke-width="2.2" marker-end="url(#arr)"/>
+<path d="M738 204 L800 204" fill="none" stroke="#177c79" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#arr)"/>
+<text x="769" y="194" font-size="12" fill="#607585" text-anchor="middle">2D 投影</text>
+
+<rect x="802" y="106" width="362" height="354" rx="14" fill="#ffffff" stroke="#177c79" stroke-width="1.5"/>
+<text x="824" y="138" font-size="17" fill="#177c79" text-anchor="start" font-weight="600">Godot 4 客户端 · 右手 Y-up 视景</text>
+<text x="824" y="164" font-size="13" fill="#607585" text-anchor="start">+X 右 · +Y 上 · -Z 前（与 glTF 2.0 / Jolt 一致）</text>
+
+<rect x="824" y="182" width="318" height="74" rx="10" fill="#e8f2f1" stroke="#b5d6d3"/>
+<text x="983" y="212" font-size="15" fill="#243747" text-anchor="middle" font-weight="600">2D 态势画布（直接映射 XY）</text>
+<text x="983" y="236" font-size="13" fill="#607585" text-anchor="middle">车道中心线 · 信号状态 · 车人轮廓</text>
+
+<rect x="824" y="274" width="318" height="74" rx="10" fill="#f8fafc" stroke="#d2dde3"/>
+<text x="983" y="304" font-size="15" fill="#243747" text-anchor="middle" font-weight="600">静态视觉与不可见碰撞代理</text>
+<text x="983" y="328" font-size="13" fill="#607585" text-anchor="middle">路面碰撞体 · 护栏 · Shadow Catcher</text>
+
+<rect x="824" y="366" width="318" height="74" rx="10" fill="#f8fafc" stroke="#d2dde3"/>
+<text x="983" y="396" font-size="15" fill="#243747" text-anchor="middle" font-weight="600">动态 3D 车人与信号灯节点</text>
+<text x="983" y="420" font-size="13" fill="#607585" text-anchor="middle">空间位置与 2D 态势图严格重合</text>
+
+<!-- 底部精度说明 -->
+<rect x="36" y="526" width="1128" height="114" rx="12" fill="#ffffff" stroke="#d2dde3"/>
+<text x="60" y="558" font-size="16" fill="#243747" text-anchor="start" font-weight="600">大地图防抖动与严格对齐约定</text>
+<text x="60" y="588" font-size="14" fill="#607585" text-anchor="start">1. 导入地图包时统一记录并减去场景中心偏移 (origin_x, origin_y, origin_z)，使逻辑与渲染均落在原点附近，避免 32 位浮点抖动。</text>
+<text x="60" y="616" font-size="14" fill="#607585" text-anchor="start">2. 任何外部坐标或 Jolt 刚体位姿进入核心前，均通过 CoordTransform 反向转回 Z-up，确保正反变换闭环误差在浮点容差内。</text>
+</g>
+</svg>

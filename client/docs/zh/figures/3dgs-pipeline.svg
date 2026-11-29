@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="640" viewBox="0 0 1200 640" role="img" aria-labelledby="title desc">
+<title id="title">3DGS 深度遮挡与不可见代理路面融合管线</title>
+<desc id="desc">展示静态 3DGS 点云、不可见物理代理路面与动态 3D 车人如何在 Godot Forward+ 管线中合成为一致的 3D 画面。</desc>
+<defs>
+<marker id="arr" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+<path d="M0 0L8 4L0 8Z" fill="#177c79"/>
+</marker>
+<marker id="gold" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+<path d="M0 0L8 4L0 8Z" fill="#93661f"/>
+</marker>
+</defs>
+<rect width="100%" height="100%" rx="16" fill="#f8fafc"/>
+<g font-family="Microsoft YaHei, Noto Sans CJK SC, sans-serif">
+<text x="36" y="42" font-size="22" fill="#243747" text-anchor="start" font-weight="600">3DGS 深度遮挡与不可见代理路面融合管线</text>
+<text x="36" y="70" font-size="15" fill="#607585" text-anchor="start">3DGS 点云只负责静态视觉外观，物理碰撞、深度遮挡与动态阴影通过三层管线解耦合成。</text>
+
+<!-- 左侧：三类输入源 -->
+<rect x="36" y="106" width="310" height="122" rx="12" fill="#ffffff" stroke="#177c79"/>
+<text x="58" y="138" font-size="16" fill="#177c79" text-anchor="start" font-weight="600">层 1 · 动态前景（标准 3D 网格）</text>
+<text x="58" y="166" font-size="14" fill="#607585" text-anchor="start">主车 · NPC 车辆 · 骨骼动画行人 · 红绿灯</text>
+<text x="58" y="192" font-size="13" fill="#243747" text-anchor="start">输出：前景颜色缓冲 + 精确前景深度缓冲 (Z-Buffer)</text>
+
+<rect x="36" y="250" width="310" height="122" rx="12" fill="#faf4e8" stroke="#e2d2b6"/>
+<text x="58" y="282" font-size="16" fill="#93661f" text-anchor="start" font-weight="600">层 2 · 静态视觉（3DGS 高斯点云）</text>
+<text x="58" y="310" font-size="14" fill="#607585" text-anchor="start">.ply / .spz / .sog（支持空间分块流式加载）</text>
+<text x="58" y="336" font-size="13" fill="#243747" text-anchor="start">输出：经 CompositorEffect 排序渲染的静态街景</text>
+
+<rect x="36" y="394" width="310" height="122" rx="12" fill="#e8f2f1" stroke="#b5d6d3"/>
+<text x="58" y="426" font-size="16" fill="#243747" text-anchor="start" font-weight="600">层 3 · 不可见代理网格（对齐坐标系）</text>
+<text x="58" y="454" font-size="14" fill="#607585" text-anchor="start">来源：RoadRunner 路面或深度图离线重建</text>
+<text x="58" y="480" font-size="13" fill="#243747" text-anchor="start">承担：Jolt 轮胎贴地、护栏碰撞与 Shadow Catcher</text>
+
+<!-- 中间：Vulkan / Forward+ 合成管线 -->
+<path d="M346 167 L424 167" fill="none" stroke="#177c79" stroke-width="2" marker-end="url(#arr)"/>
+<path d="M346 311 L424 311" fill="none" stroke="#93661f" stroke-width="2" marker-end="url(#gold)"/>
+<path d="M346 455 L424 455" fill="none" stroke="#177c79" stroke-width="2" marker-end="url(#arr)"/>
+
+<rect x="426" y="106" width="380" height="410" rx="16" fill="#ffffff" stroke="#177c79" stroke-width="1.8"/>
+<text x="616" y="140" font-size="18" fill="#177c79" text-anchor="middle" font-weight="600">Godot 4 Forward+ (Vulkan) 合成阶段</text>
+
+<rect x="454" y="164" width="324" height="88" rx="10" fill="#e8f2f1" stroke="#b5d6d3"/>
+<text x="616" y="196" font-size="15" fill="#243747" text-anchor="middle" font-weight="600">1. 深度感知遮挡测试</text>
+<text x="616" y="222" font-size="13" fill="#607585" text-anchor="middle">比较高斯点深度与前景网格 Z-Buffer</text>
+<text x="616" y="242" font-size="13" fill="#607585" text-anchor="middle">建筑/树木自然遮挡后方车辆，前方车辆遮挡背景</text>
+
+<path d="M616 252 L616 278" fill="none" stroke="#177c79" stroke-width="2" marker-end="url(#arr)"/>
+
+<rect x="454" y="280" width="324" height="92" rx="10" fill="#faf4e8" stroke="#e2d2b6"/>
+<text x="616" y="312" font-size="15" fill="#93661f" text-anchor="middle" font-weight="600">2. Shadow Catcher 实时阴影</text>
+<text x="616" y="338" font-size="13" fill="#607585" text-anchor="middle">透明代理路面仅输出动态车人投下的阴影衰减</text>
+<text x="616" y="358" font-size="13" fill="#607585" text-anchor="middle">叠加至 3DGS 路面，消除车辆漂浮感</text>
+
+<path d="M616 372 L616 398" fill="none" stroke="#177c79" stroke-width="2" marker-end="url(#arr)"/>
+
+<rect x="454" y="400" width="324" height="92" rx="10" fill="#f8fafc" stroke="#d2dde3"/>
+<text x="616" y="432" font-size="15" fill="#243747" text-anchor="middle" font-weight="600">3. 环境探针光照匹配</text>
+<text x="616" y="458" font-size="13" fill="#607585" text-anchor="middle">从 3DGS 采样 SH 环境光 / ReflectionProbe</text>
+<text x="616" y="478" font-size="13" fill="#607585" text-anchor="middle">统一动态车人与静态街景的色温与明暗</text>
+
+<!-- 右侧：输出视口与性能策略 -->
+<path d="M806 311 L862 311" fill="none" stroke="#177c79" stroke-width="2.2" marker-end="url(#arr)"/>
+
+<rect x="864" y="106" width="300" height="410" rx="14" fill="#ffffff" stroke="#d2dde3"/>
+<text x="1014" y="140" font-size="17" fill="#243747" text-anchor="middle" font-weight="600">视口输出与性能控制</text>
+
+<rect x="888" y="166" width="252" height="106" rx="10" fill="#e8f2f1" stroke="#177c79"/>
+<text x="1014" y="198" font-size="16" fill="#243747" text-anchor="middle" font-weight="600">主驾驶视窗（全分辨率）</text>
+<text x="1014" y="224" font-size="13" fill="#607585" text-anchor="middle">完整 3DGS + 动态遮挡 + 阴影</text>
+<text x="1014" y="248" font-size="13" fill="#177c79" text-anchor="middle">目标 60+ FPS 流畅交互</text>
+
+<rect x="888" y="294" width="252" height="106" rx="10" fill="#f8fafc" stroke="#d2dde3"/>
+<text x="1014" y="326" font-size="16" fill="#243747" text-anchor="middle" font-weight="600">三路后视镜 SubViewport</text>
+<text x="1014" y="352" font-size="13" fill="#607585" text-anchor="middle">降分辨率 (如 512x256) + 隔帧刷新</text>
+<text x="1014" y="376" font-size="13" fill="#607585" text-anchor="middle">3DGS 模式下可按需降 LOD 或用代理网格</text>
+
+<rect x="888" y="422" width="252" height="70" rx="10" fill="#faf4e8" stroke="#e2d2b6"/>
+<text x="1014" y="452" font-size="14" fill="#93661f" text-anchor="middle" font-weight="600">一键切换回 glTF 常规网格</text>
+<text x="1014" y="474" font-size="12" fill="#607585" text-anchor="middle">共用同一套 OpenDRIVE 与代理碰撞</text>
+
+<text x="600" y="576" font-size="15" fill="#607585" text-anchor="middle">视觉层替换不影响 OpenDRIVE 路网、Jolt 路面物理与 Rust 核心的碰撞判定。</text>
+</g>
+</svg>

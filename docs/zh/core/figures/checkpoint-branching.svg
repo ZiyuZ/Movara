@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="580" viewBox="0 0 1200 580" role="img" aria-labelledby="title desc">
+<title id="title">结果回放与检查点干预分支对比</title>
+<desc id="desc">对比帧快照结果回放与基于检查点的重新仿真分支，展示分叉前历史如何保持一致。</desc>
+<defs>
+<marker id="arr" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+<path d="M0 0L8 4L0 8Z" fill="#177c79"/>
+</marker>
+<marker id="gold" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+<path d="M0 0L8 4L0 8Z" fill="#93661f"/>
+</marker>
+</defs>
+<rect width="100%" height="100%" rx="16" fill="#f8fafc"/>
+<g font-family="Microsoft YaHei, Noto Sans CJK SC, sans-serif">
+<text x="36" y="42" font-size="22" fill="#243747" text-anchor="start" font-weight="600">结果回放与检查点干预分支机制</text>
+<text x="36" y="70" font-size="15" fill="#607585" text-anchor="start">结果回放直接播放已记录的帧快照；干预分支从检查点恢复完整上下文并重新计算后续交互。</text>
+
+<!-- 上半：时间轴与分支示意 -->
+<rect x="36" y="102" width="1128" height="270" rx="14" fill="#ffffff" stroke="#d2dde3"/>
+<text x="58" y="134" font-size="17" fill="#243747" text-anchor="start" font-weight="600">检查点保存与多分支对照实验（确定性重新仿真）</text>
+
+<!-- 共同历史主干 -->
+<path d="M90 236 L476 236" fill="none" stroke="#177c79" stroke-width="4"/>
+<circle cx="90" cy="236" r="8" fill="#177c79"/>
+<text x="90" y="214" font-size="14" fill="#243747" text-anchor="middle" font-weight="600">Tick 0</text>
+<text x="280" y="220" font-size="14" fill="#177c79" text-anchor="middle" font-weight="600">共同历史（分叉前状态严格一致）</text>
+
+<!-- 检查点节点 -->
+<rect x="478" y="196" width="196" height="80" rx="12" fill="#faf4e8" stroke="#93661f" stroke-width="2"/>
+<text x="576" y="228" font-size="16" fill="#93661f" text-anchor="middle" font-weight="600">检查点 @ Tick 200</text>
+<text x="576" y="252" font-size="12" fill="#607585" text-anchor="middle">世界 · 记忆 · 独立随机源 · 队列</text>
+
+<!-- 分支 A（基线） -->
+<path d="M674 218 L754 176 L1096 176" fill="none" stroke="#177c79" stroke-width="3" marker-end="url(#arr)"/>
+<rect x="772" y="144" width="290" height="54" rx="10" fill="#e8f2f1" stroke="#b5d6d3"/>
+<text x="917" y="168" font-size="15" fill="#243747" text-anchor="middle" font-weight="600">分支 A · 原基线运行（无干预）</text>
+<text x="917" y="188" font-size="12" fill="#607585" text-anchor="middle">按原信号配时与策略继续演化至 Tick 600</text>
+
+<!-- 分支 B（干预 1） -->
+<path d="M674 236 L1096 236" fill="none" stroke="#93661f" stroke-width="3" marker-end="url(#gold)"/>
+<rect x="772" y="210" width="290" height="54" rx="10" fill="#faf4e8" stroke="#e2d2b6"/>
+<text x="917" y="234" font-size="15" fill="#93661f" text-anchor="middle" font-weight="600">分支 B · 注入干预（绿灯提前 3s）</text>
+<text x="917" y="254" font-size="12" fill="#607585" text-anchor="middle">各主体基于新信号重新决策，产生独立新轨迹</text>
+
+<!-- 分支 C（干预 2） -->
+<path d="M674 254 L754 298 L1096 298" fill="none" stroke="#93661f" stroke-width="3" stroke-dasharray="6 4" marker-end="url(#gold)"/>
+<rect x="772" y="274" width="290" height="54" rx="10" fill="#faf4e8" stroke="#e2d2b6"/>
+<text x="917" y="298" font-size="15" fill="#93661f" text-anchor="middle" font-weight="600">分支 C · 切换策略或触发行人横穿</text>
+<text x="917" y="318" font-size="12" fill="#607585" text-anchor="middle">保留来源运行 ID 与分叉时刻，便于因果对比</text>
+
+<!-- 下半：两种回放方式对比卡片 -->
+<rect x="36" y="396" width="548" height="148" rx="14" fill="#ffffff" stroke="#177c79"/>
+<text x="60" y="428" font-size="17" fill="#177c79" text-anchor="start" font-weight="600">方式一 · 结果回放（帧快照播放）</text>
+<text x="60" y="458" font-size="14" fill="#607585" text-anchor="start">读取录制文件保存的 30-60 Hz 位姿与事件帧，直接驱动 2D/3D 纯视觉替身。</text>
+<text x="60" y="484" font-size="14" fill="#607585" text-anchor="start">支持进度条任意拖动、倒放、倍速与切换自由视角，不运行物理引擎。</text>
+<text x="60" y="512" font-size="13" fill="#243747" text-anchor="start">适用：实验事后复盘、驾驶行为视频录制与指标核查。</text>
+
+<rect x="616" y="396" width="548" height="148" rx="14" fill="#ffffff" stroke="#93661f"/>
+<text x="640" y="428" font-size="17" fill="#93661f" text-anchor="start" font-weight="600">方式二 · 动作重放与检查点分支（重新仿真）</text>
+<text x="640" y="458" font-size="14" fill="#607585" text-anchor="start">从初始场景或检查点恢复全部内部状态（含各 Agent 记忆与独立随机源）。</text>
+<text x="640" y="484" font-size="14" fill="#607585" text-anchor="start">重演已记录命令以校验复现性，或注入新干预比较不同策略的因果差异。</text>
+<text x="640" y="512" font-size="13" fill="#243747" text-anchor="start">适用：反事实对照实验、算法消融评估与策略安全边界测试。</text>
+</g>
+</svg>
