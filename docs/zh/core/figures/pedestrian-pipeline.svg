@@ -26,11 +26,11 @@
 <rect x="36" y="306" width="266" height="214" rx="14" fill="#ffffff" stroke="#177c79"/>
 <text x="58" y="338" font-size="16" fill="#177c79" text-anchor="start" font-weight="600">核心行人语义区域</text>
 <rect x="58" y="358" width="222" height="36" rx="6" fill="#e8f2f1" stroke="#b5d6d3"/>
-<text x="169" y="381" font-size="13" fill="#243747" text-anchor="middle">Sidewalk（人行道 · 默认可通行）</text>
+<text x="169" y="381" font-size="12.5" fill="#243747" text-anchor="middle">Sidewalk（人行道 · 默认通行）</text>
 <rect x="58" y="404" width="222" height="36" rx="6" fill="#e8f2f1" stroke="#b5d6d3"/>
-<text x="169" y="427" font-size="13" fill="#243747" text-anchor="middle">Crosswalk（斑马线 · 绑定信号灯）</text>
+<text x="169" y="427" font-size="12.5" fill="#243747" text-anchor="middle">Crosswalk（斑马线 · 绑信号灯）</text>
 <rect x="58" y="450" width="222" height="36" rx="6" fill="#faf4e8" stroke="#e2d2b6"/>
-<text x="169" y="473" font-size="13" fill="#93661f" text-anchor="middle">Roadway（车行道 · 违规时解锁）</text>
+<text x="169" y="473" font-size="12.5" fill="#93661f" text-anchor="middle">Roadway（车行道 · 违规解锁）</text>
 <text x="169" y="508" font-size="12" fill="#607585" text-anchor="middle">由 .xodr 与 .geojson 共同构建</text>
 
 <!-- 中间：movara-core 决策与状态机 -->
@@ -64,7 +64,7 @@
 <rect x="918" y="168" width="224" height="100" rx="10" fill="#e8f2f1" stroke="#b5d6d3"/>
 <text x="1030" y="200" font-size="15" fill="#243747" text-anchor="middle" font-weight="600">Godot 3D 骨骼表现</text>
 <text x="1030" y="226" font-size="13" fill="#607585" text-anchor="middle">按速率驱动 AnimationTree</text>
-<text x="1030" y="248" font-size="13" fill="#607585" text-anchor="middle">待机/走/跑混合 + 贴地 + LookAt</text>
+<text x="1030" y="248" font-size="12.5" fill="#607585" text-anchor="middle">待机/走/跑 + 贴地 + LookAt</text>
 
 <rect x="918" y="288" width="224" height="96" rx="10" fill="#f8fafc" stroke="#d2dde3"/>
 <text x="1030" y="320" font-size="15" fill="#243747" text-anchor="middle" font-weight="600">Godot 2D 态势画布</text>

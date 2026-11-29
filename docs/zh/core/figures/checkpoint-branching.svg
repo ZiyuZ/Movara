@@ -25,24 +25,24 @@
 <text x="280" y="220" font-size="14" fill="#177c79" text-anchor="middle" font-weight="600">共同历史（分叉前状态严格一致）</text>
 
 <!-- 检查点节点 -->
-<rect x="478" y="196" width="196" height="80" rx="12" fill="#faf4e8" stroke="#93661f" stroke-width="2"/>
-<text x="576" y="228" font-size="16" fill="#93661f" text-anchor="middle" font-weight="600">检查点 @ Tick 200</text>
-<text x="576" y="252" font-size="12" fill="#607585" text-anchor="middle">世界 · 记忆 · 独立随机源 · 队列</text>
+<rect x="466" y="196" width="218" height="80" rx="12" fill="#faf4e8" stroke="#93661f" stroke-width="2"/>
+<text x="575" y="228" font-size="16" fill="#93661f" text-anchor="middle" font-weight="600">检查点 @ Tick 200</text>
+<text x="575" y="252" font-size="12" fill="#607585" text-anchor="middle">世界 · 记忆 · 独立随机源 · 队列</text>
 
 <!-- 分支 A（基线） -->
-<path d="M674 218 L754 176 L1096 176" fill="none" stroke="#177c79" stroke-width="3" marker-end="url(#arr)"/>
+<path d="M684 218 L754 176 L1096 176" fill="none" stroke="#177c79" stroke-width="3" marker-end="url(#arr)"/>
 <rect x="772" y="144" width="290" height="54" rx="10" fill="#e8f2f1" stroke="#b5d6d3"/>
 <text x="917" y="168" font-size="15" fill="#243747" text-anchor="middle" font-weight="600">分支 A · 原基线运行（无干预）</text>
 <text x="917" y="188" font-size="12" fill="#607585" text-anchor="middle">按原信号配时与策略继续演化至 Tick 600</text>
 
 <!-- 分支 B（干预 1） -->
-<path d="M674 236 L1096 236" fill="none" stroke="#93661f" stroke-width="3" marker-end="url(#gold)"/>
+<path d="M684 236 L1096 236" fill="none" stroke="#93661f" stroke-width="3" marker-end="url(#gold)"/>
 <rect x="772" y="210" width="290" height="54" rx="10" fill="#faf4e8" stroke="#e2d2b6"/>
 <text x="917" y="234" font-size="15" fill="#93661f" text-anchor="middle" font-weight="600">分支 B · 注入干预（绿灯提前 3s）</text>
 <text x="917" y="254" font-size="12" fill="#607585" text-anchor="middle">各主体基于新信号重新决策，产生独立新轨迹</text>
 
 <!-- 分支 C（干预 2） -->
-<path d="M674 254 L754 298 L1096 298" fill="none" stroke="#93661f" stroke-width="3" stroke-dasharray="6 4" marker-end="url(#gold)"/>
+<path d="M684 254 L754 298 L1096 298" fill="none" stroke="#93661f" stroke-width="3" stroke-dasharray="6 4" marker-end="url(#gold)"/>
 <rect x="772" y="274" width="290" height="54" rx="10" fill="#faf4e8" stroke="#e2d2b6"/>
 <text x="917" y="298" font-size="15" fill="#93661f" text-anchor="middle" font-weight="600">分支 C · 切换策略或触发行人横穿</text>
 <text x="917" y="318" font-size="12" fill="#607585" text-anchor="middle">保留来源运行 ID 与分叉时刻，便于因果对比</text>

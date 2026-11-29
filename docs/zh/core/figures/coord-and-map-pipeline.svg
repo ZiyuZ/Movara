@@ -39,18 +39,18 @@
 <text x="380" y="164" font-size="13" fill="#607585" text-anchor="start">+X 东 · +Y 北 · +Z 上（与 OpenDRIVE 原生一致）</text>
 
 <rect x="380" y="182" width="336" height="48" rx="8" fill="#e8f2f1" stroke="#b5d6d3"/>
-<text x="548" y="211" font-size="14" fill="#243747" text-anchor="middle">纯 Rust OpenDRIVE 解析 · 减去大地图原点偏移</text>
+<text x="548" y="211" font-size="13" fill="#243747" text-anchor="middle">纯 Rust OpenDRIVE 解析 · 减去场景原点偏移</text>
 
 <rect x="380" y="242" width="336" height="44" rx="8" fill="#f8fafc" stroke="#d2dde3"/>
-<text x="548" y="269" font-size="14" fill="#243747" text-anchor="middle">输出：车道拓扑 · 空间查询 · 2D/3D 实体真值位姿</text>
+<text x="548" y="269" font-size="13" fill="#243747" text-anchor="middle">输出：车道拓扑 · 空间查询 · 实体真值位姿</text>
 
 <!-- 中间下：CoordTransform 唯一转换层 -->
 <path d="M548 302 L548 342" fill="none" stroke="#93661f" stroke-width="2.2" marker-end="url(#gold)"/>
 
 <rect x="358" y="346" width="380" height="114" rx="14" fill="#faf4e8" stroke="#93661f" stroke-width="1.5"/>
-<text x="548" y="376" font-size="16" fill="#93661f" text-anchor="middle" font-weight="600">CoordTransform（movara-gdext 唯一转换边界）</text>
+<text x="548" y="376" font-size="15" fill="#93661f" text-anchor="middle" font-weight="600">CoordTransform（gdext 唯一转换边界）</text>
 <text x="548" y="406" font-size="14" fill="#243747" text-anchor="middle" font-family="Consolas, monospace">Core (x, y, z)  &lt;-&gt;  Godot (x, z, -y)</text>
-<text x="548" y="434" font-size="13" fill="#607585" text-anchor="middle">同步换算线速度、角速度与四元数姿态，业务层禁止手写轴交换</text>
+<text x="548" y="434" font-size="12.5" fill="#607585" text-anchor="middle">同步换算速度与四元数，业务层禁止手写轴交换</text>
 
 <!-- 视觉文件直达 Godot -->
 <path d="M270 397 L314 397 L314 494 L824 494 L824 462" fill="none" stroke="#93661f" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#gold)"/>

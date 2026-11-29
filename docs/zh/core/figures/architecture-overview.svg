@@ -58,27 +58,27 @@
 <!-- 核心子模块（两行三列） -->
 <rect x="58" y="436" width="340" height="88" rx="10" fill="#e8f2f1" stroke="#b5d6d3"/>
 <text x="228" y="468" font-size="17" fill="#243747" text-anchor="middle" font-weight="600">纯 Rust OpenDRIVE 与空间查询</text>
-<text x="228" y="494" font-size="14" fill="#607585" text-anchor="middle">道路几何 · 车道拓扑 · 高程 · 承载表面 · 信号关联</text>
+<text x="228" y="494" font-size="13" fill="#607585" text-anchor="middle">道路几何 · 车道拓扑 · 高程 · 表面 · 信号</text>
 
 <rect x="430" y="436" width="340" height="88" rx="10" fill="#e8f2f1" stroke="#b5d6d3"/>
 <text x="600" y="468" font-size="17" fill="#243747" text-anchor="middle" font-weight="600">微观车流与行人决策引擎</text>
-<text x="600" y="494" font-size="14" fill="#607585" text-anchor="middle">IDM/MOBIL · 路口冲突 · 看灯过街 · 违规横穿与避障</text>
+<text x="600" y="494" font-size="13" fill="#607585" text-anchor="middle">IDM/MOBIL · 路口冲突 · 过街与违规横穿</text>
 
 <rect x="802" y="436" width="340" height="88" rx="10" fill="#e8f2f1" stroke="#b5d6d3"/>
 <text x="972" y="468" font-size="17" fill="#243747" text-anchor="middle" font-weight="600">执行引擎与双推进模式</text>
-<text x="972" y="494" font-size="14" fill="#607585" text-anchor="middle">锁步/实时模式 · 运动学推进 · Jolt 位姿同步 · 区间接触</text>
+<text x="972" y="494" font-size="13" fill="#607585" text-anchor="middle">锁步/实时 · 运动学 · Jolt 同步 · 区间接触</text>
 
 <rect x="58" y="544" width="340" height="84" rx="10" fill="#f8fafc" stroke="#d2dde3"/>
 <text x="228" y="574" font-size="17" fill="#243747" text-anchor="middle" font-weight="600">感知、通信与局部记忆</text>
-<text x="228" y="600" font-size="14" fill="#607585" text-anchor="middle">视域遮挡 · 消息延迟 · 局部记忆与世界真值隔离</text>
+<text x="228" y="600" font-size="13" fill="#607585" text-anchor="middle">视域遮挡 · 消息延迟 · 局部记忆与真值隔离</text>
 
 <rect x="430" y="544" width="340" height="84" rx="10" fill="#f8fafc" stroke="#d2dde3"/>
 <text x="600" y="574" font-size="17" fill="#243747" text-anchor="middle" font-weight="600">录制、回放与检查点分支</text>
-<text x="600" y="600" font-size="14" fill="#607585" text-anchor="middle">独立随机源 · 完整检查点 · 干预分支 · 设备打标出口</text>
+<text x="600" y="600" font-size="13" fill="#607585" text-anchor="middle">独立随机源 · 检查点 · 干预分支 · 设备打标</text>
 
 <rect x="802" y="544" width="340" height="84" rx="10" fill="#faf4e8" stroke="#e2d2b6"/>
 <text x="972" y="574" font-size="17" fill="#93661f" text-anchor="middle" font-weight="600">Windows DirectInput 力反馈</text>
-<text x="972" y="600" font-size="14" fill="#607585" text-anchor="middle">纯 Rust windows crate 调用 dinput8.dll 驱动方向盘</text>
+<text x="972" y="600" font-size="13" fill="#607585" text-anchor="middle">纯 Rust windows crate 调用 dinput8.dll</text>
 
 <text x="600" y="690" font-size="15" fill="#607585" text-anchor="middle">Godot 客户端中的帧间插值、弱网外推与 3D 骨骼动画仅用于展示，科研记录与规则判定始终以 movara-core 为准。</text>
 </g>

@@ -70,8 +70,8 @@
 <path d="M746 516 L456 516" fill="none" stroke="#177c79" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#arr)"/>
 <text x="598" y="508" font-size="13" fill="#177c79" text-anchor="middle">转为 Y-up 渲染快照（NPC 插值展示）</text>
 
-<rect x="336" y="528" width="228" height="24" rx="5" fill="#faf4e8" stroke="#e2d2b6"/>
-<text x="450" y="544" font-size="12" fill="#93661f" text-anchor="middle">若收到碰撞/重置/交还 AI，强制同步 Jolt 刚体</text>
+<rect x="300" y="528" width="300" height="24" rx="5" fill="#faf4e8" stroke="#e2d2b6"/>
+<text x="450" y="544" font-size="12" fill="#93661f" text-anchor="middle">收到碰撞/重置/交还 AI 时，同步重置 Jolt 刚体</text>
 
 <!-- 底部切换说明 -->
 <rect x="44" y="596" width="1112" height="72" rx="10" fill="#ffffff" stroke="#d2dde3"/>
