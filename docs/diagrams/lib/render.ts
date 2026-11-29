@@ -14,8 +14,13 @@ export interface EdgeSpec {
     routing?: 'straight' | 'ortho';
     horizontal?: boolean;
     vertical?: boolean;
+    outOffset?: number;
     viaX?: number;
     viaY?: number;
+}
+
+export interface TimelineSpec {
+    ticks: { xPct: number; label: LocalizedText; align?: 'start' | 'middle' | 'end' }[];
 }
 
 export interface FlowDiagramSpec {
@@ -25,6 +30,7 @@ export interface FlowDiagramSpec {
     pad?: number;
     title: LocalizedText;
     subtitle?: LocalizedText;
+    timeline?: TimelineSpec;
     layout: LayoutNode;
     edges?: EdgeSpec[];
     footer?: LocalizedText;
@@ -99,6 +105,13 @@ function renderEdge(edge: EdgeSpec, byId: Map<string, Box>, lang: Lang): string[
     if (edge.vertical) {
         b.x = a.x;
     }
+    // 终点向目标边框外侧回退 2px，避免箭头尖端刺入包围框
+    const tipInset = 2;
+    if (b.side === 'left') b.x -= tipInset;
+    else if (b.side === 'right') b.x += tipInset;
+    else if (b.side === 'top') b.y -= tipInset;
+    else if (b.side === 'bottom') b.y += tipInset;
+
     const color = edge.tone === 'accent'
         ? THEME.arrowAccent
         : edge.tone === 'muted'
@@ -107,34 +120,66 @@ function renderEdge(edge: EdgeSpec, byId: Map<string, Box>, lang: Lang): string[
     const marker = edge.tone === 'accent' ? 'url(#gold)' : 'url(#arr)';
     const dash = edge.dashed ? ' stroke-dasharray="6 4"' : '';
 
-    let d: string;
+    // 约束正交折线最后一段入线段最小长度，防止拐角紧贴箭头三角形
+    const minEndSeg = 26;
+    const rawPts: [number, number][] = [[a.x, a.y]];
     let midX = (a.x + b.x) / 2;
     let midY = (a.y + b.y) / 2;
 
     if (edge.routing === 'ortho' || edge.viaX !== undefined || edge.viaY !== undefined) {
         if (edge.viaX !== undefined) {
-            d = `M${a.x} ${a.y} L${edge.viaX} ${a.y} L${edge.viaX} ${b.y} L${b.x} ${b.y}`;
-            midX = edge.viaX;
+            let vx = edge.viaX;
+            if (b.side === 'left' && b.x - vx < minEndSeg) vx = b.x - minEndSeg;
+            if (b.side === 'right' && vx - b.x < minEndSeg) vx = b.x + minEndSeg;
+            rawPts.push([vx, a.y], [vx, b.y], [b.x, b.y]);
+            midX = vx;
             midY = (a.y + b.y) / 2;
         } else if (edge.viaY !== undefined) {
-            d = `M${a.x} ${a.y} L${a.x} ${edge.viaY} L${b.x} ${edge.viaY} L${b.x} ${b.y}`;
-            midX = (a.x + b.x) / 2;
-            midY = edge.viaY;
+            let vy = edge.viaY;
+            if (b.side === 'top' && b.y - vy < minEndSeg) vy = b.y - minEndSeg;
+            if (b.side === 'bottom' && vy - b.y < minEndSeg) vy = b.y + minEndSeg;
+            if (edge.outOffset) {
+                const sx = a.side === 'right' ? a.x + edge.outOffset : a.side === 'left' ? a.x - edge.outOffset : a.x;
+                rawPts.push([sx, a.y], [sx, vy], [b.x, vy], [b.x, b.y]);
+                midX = (sx + b.x) / 2;
+                midY = vy;
+            } else {
+                rawPts.push([a.x, vy], [b.x, vy], [b.x, b.y]);
+                midX = (a.x + b.x) / 2;
+                midY = vy;
+            }
         } else if ((a.side === 'left' || a.side === 'right') && (b.side === 'left' || b.side === 'right')) {
-            const mx = (a.x + b.x) / 2;
-            d = `M${a.x} ${a.y} L${mx} ${a.y} L${mx} ${b.y} L${b.x} ${b.y}`;
+            let mx = (a.x + b.x) / 2;
+            if (b.side === 'left' && b.x - mx < minEndSeg) mx = b.x - minEndSeg;
+            if (b.side === 'right' && mx - b.x < minEndSeg) mx = b.x + minEndSeg;
+            rawPts.push([mx, a.y], [mx, b.y], [b.x, b.y]);
             midX = mx;
         } else {
-            const my = (a.y + b.y) / 2;
-            d = `M${a.x} ${a.y} L${a.x} ${my} L${b.x} ${my} L${b.x} ${b.y}`;
+            let my = (a.y + b.y) / 2;
+            if (b.side === 'top' && b.y - my < minEndSeg) my = b.y - minEndSeg;
+            if (b.side === 'bottom' && my - b.y < minEndSeg) my = b.y + minEndSeg;
+            rawPts.push([a.x, my], [b.x, my], [b.x, b.y]);
             midY = my;
         }
     } else {
-        d = `M${a.x} ${a.y} L${b.x} ${b.y}`;
+        rawPts.push([b.x, b.y]);
     }
 
+    // 去除相邻重合点，避免零长度末端导致 SVG 箭头方向退化或反向
+    const pts: [number, number][] = [];
+    for (const p of rawPts) {
+        const prev = pts[pts.length - 1];
+        if (!prev || Math.hypot(p[0] - prev[0], p[1] - prev[1]) > 0.5) {
+            pts.push(p);
+        }
+    }
+
+    const d = pts
+        .map((p, idx) => `${idx === 0 ? 'M' : 'L'}${Number(p[0].toFixed(1))} ${Number(p[1].toFixed(1))}`)
+        .join(' ');
+
     const out = [
-        `<path d="${d}" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"${dash} marker-end="${marker}"/>`,
+        `<path d="${d}" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="butt" stroke-linejoin="round"${dash} marker-end="${marker}"/>`,
     ];
 
     const label = resolveText(edge.label, lang);
@@ -142,7 +187,7 @@ function renderEdge(edge: EdgeSpec, byId: Map<string, Box>, lang: Lang): string[
         const lx = midX + (edge.labelOffset?.dx ?? 0);
         const ly = midY + (edge.labelOffset?.dy ?? -10);
         out.push(
-            `<text x="${Number(lx.toFixed(1))}" y="${Number(ly.toFixed(1))}" font-size="13.5" fill="${THEME.edgeLabelColor}" text-anchor="middle">${escapeXml(label)}</text>`,
+            `<text x="${Number(lx.toFixed(1))}" y="${Number(ly.toFixed(1))}" font-size="14.5" fill="${THEME.edgeLabelColor}" text-anchor="middle">${escapeXml(label)}</text>`,
         );
     }
     return out;
@@ -156,7 +201,28 @@ function renderFlowDiagram(spec: FlowDiagramSpec, lang: Lang): { svg: string; ov
     const subtitleStr = resolveText(spec.subtitle, lang);
     const footerStr = resolveText(spec.footer, lang);
 
-    const topY = subtitleStr ? 104 : 80;
+    let topY = subtitleStr ? 104 : 80;
+    const timelineElements: string[] = [];
+    if (spec.timeline) {
+        const axisY = topY + 38;
+        const axisLeft = pad + 26;
+        const axisRight = width - pad - 26;
+        timelineElements.push(
+            `<path d="M${axisLeft} ${axisY} L${axisRight} ${axisY}" fill="none" stroke="${THEME.lifelineStroke}" stroke-width="3.5" stroke-linecap="round"/>`,
+            `<path d="M${axisLeft} ${axisY} L${axisRight} ${axisY}" fill="none" stroke="${THEME.arrowPrimary}" stroke-width="1.8" marker-end="url(#arr)"/>`,
+        );
+        for (const tick of spec.timeline.ticks) {
+            const tx = axisLeft + (axisRight - axisLeft) * tick.xPct;
+            const lbl = resolveText(tick.label, lang);
+            const anchor = tick.align ?? 'middle';
+            timelineElements.push(
+                `<circle cx="${Number(tx.toFixed(1))}" cy="${axisY}" r="7" fill="${THEME.arrowPrimary}"/>`,
+                `<text x="${Number(tx.toFixed(1))}" y="${axisY - 18}" font-size="16" fill="${THEME.arrowPrimary}" text-anchor="${anchor}" font-weight="600">${escapeXml(lbl)}</text>`,
+            );
+        }
+        topY = axisY + 34;
+    }
+
     const placed: PlacedItem[] = [];
     const byId = new Map<string, Box>();
 
@@ -164,11 +230,17 @@ function renderFlowDiagram(spec: FlowDiagramSpec, lang: Lang): { svg: string; ov
     const footerH = footerStr ? 56 : 0;
     const height = Math.ceil(rootBox.y + rootBox.height + pad + footerH);
 
-    const elements: string[] = [];
+    const elements: string[] = [...timelineElements];
     const overflows: string[] = [];
 
     for (const item of placed) {
         const { node, box } = item;
+        if (node.kind === 'customSvg') {
+            elements.push(
+                `<g transform="translate(${Number(box.x.toFixed(1))} ${Number(box.y.toFixed(1))})">${node.render(box, lang)}</g>`,
+            );
+            continue;
+        }
         const tone = THEME.tones[node.tone ?? (node.kind === 'group' ? 'default' : 'default')];
         const fill = node.fill ?? tone.fill;
         const stroke = node.stroke ?? tone.stroke;
@@ -207,7 +279,19 @@ function renderFlowDiagram(spec: FlowDiagramSpec, lang: Lang): { svg: string; ov
             if (badge) {
                 lines.push({ text: badge, fontSize: 13, fontWeight: 600, color: tone.titleColor });
             }
-            if (title) {
+            if (node.titleSegments && node.titleSegments.length > 0) {
+                const segs = node.titleSegments.map((s) => ({
+                    text: resolveText(s.text, lang),
+                    color: s.color ?? node.titleColor ?? tone.titleColor,
+                }));
+                lines.push({
+                    text: segs.map((s) => s.text).join(''),
+                    segments: segs,
+                    fontSize: node.titleSize ?? 16,
+                    fontWeight: 600,
+                    color: node.titleColor ?? tone.titleColor,
+                });
+            } else if (title) {
                 lines.push({
                     text: title,
                     fontSize: node.titleSize ?? 16,
@@ -458,8 +542,8 @@ function wrapSvgDocument(
         `<title id="title">${escapeXml(title)}</title>`,
         `<desc id="desc">${escapeXml(subtitle || title)}</desc>`,
         `<defs>`,
-        `<marker id="arr" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="${THEME.arrowPrimary}"/></marker>`,
-        `<marker id="gold" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="${THEME.arrowAccent}"/></marker>`,
+        `<marker id="arr" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="9" refX="10" refY="4.5" orient="auto"><path d="M0 0.5L10.5 4.5L0 8.5Z" fill="${THEME.arrowPrimary}"/></marker>`,
+        `<marker id="gold" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="9" refX="10" refY="4.5" orient="auto"><path d="M0 0.5L10.5 4.5L0 8.5Z" fill="${THEME.arrowAccent}"/></marker>`,
         `</defs>`,
         `<rect width="100%" height="100%" rx="${THEME.canvasRadius}" fill="${THEME.canvasFill}"/>`,
         `<g font-family="${THEME.fontFamily}">`,

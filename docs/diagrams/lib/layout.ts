@@ -8,11 +8,17 @@ export interface Box {
     height: number;
 }
 
+export interface TitleSegment {
+    text: LocalizedText;
+    color?: string;
+}
+
 export interface CardNode {
     kind: 'card';
     id?: string;
     x?: number;
     y?: number;
+    alignCenterWith?: string;
     width?: number;
     height?: number;
     tone?: Tone;
@@ -23,6 +29,7 @@ export interface CardNode {
     radius?: number;
     badge?: LocalizedText;
     title?: LocalizedText;
+    titleSegments?: TitleSegment[];
     titleSize?: number;
     titleColor?: string;
     lines?: (LocalizedText | { text: LocalizedText; color?: string; size?: number; mono?: boolean; weight?: number })[];
@@ -30,6 +37,17 @@ export interface CardNode {
     valign?: 'top' | 'center' | 'bottom';
     padX?: number;
     padY?: number;
+}
+
+export interface CustomSvgNode {
+    kind: 'customSvg';
+    id?: string;
+    x?: number;
+    y?: number;
+    width: number;
+    height: number;
+    /** 接收放置后的 box，返回内部 SVG 片段（坐标系为局部 0..width, 0..height） */
+    render: (box: Box, lang: Lang) => string;
 }
 
 export interface GroupNode {
@@ -86,10 +104,10 @@ export interface SpacerNode {
     height?: number;
 }
 
-export type LayoutNode = CardNode | GroupNode | StackNode | GridNode | SpacerNode;
+export type LayoutNode = CardNode | CustomSvgNode | GroupNode | StackNode | GridNode | SpacerNode;
 
 export interface PlacedItem {
-    node: CardNode | GroupNode;
+    node: CardNode | CustomSvgNode | GroupNode;
     box: Box;
 }
 
@@ -142,6 +160,16 @@ export function measureNode(node: LayoutNode, lang: Lang, givenWidth?: number): 
     if (node.kind === 'spacer') {
         return { width: node.width ?? 0, height: node.height ?? 0 };
     }
+    if (node.kind === 'customSvg') {
+        return { width: node.width, height: node.height };
+    }
+    if (node.kind === 'customSvg') {
+        const box: Box = { x: px, y: py, width: node.width, height: node.height };
+        placed.push({ node, box });
+        if (node.id) byId.set(node.id, box);
+        return box;
+    }
+
     if (node.kind === 'card') {
         return measureCard(node, lang, givenWidth);
     }
@@ -226,13 +254,29 @@ export function placeNode(
         return { x: px, y: py, width: node.width ?? 0, height: node.height ?? 0 };
     }
 
+    if (node.kind === 'customSvg') {
+        const box: Box = { x: px, y: py, width: node.width, height: node.height };
+        placed.push({ node, box });
+        if (node.id) byId.set(node.id, box);
+        return box;
+    }
+
     if (node.kind === 'card') {
         const measured = measureCard(node, lang, givenWidth);
+        const w = node.width ?? givenWidth ?? measured.width;
+        const h = node.height ?? givenHeight ?? measured.height;
+        let finalX = px;
+        if (node.alignCenterWith) {
+            const ref = byId.get(node.alignCenterWith);
+            if (ref) {
+                finalX = ref.x + (ref.width - w) / 2;
+            }
+        }
         const box: Box = {
-            x: px,
+            x: finalX,
             y: py,
-            width: node.width ?? givenWidth ?? measured.width,
-            height: node.height ?? givenHeight ?? measured.height,
+            width: w,
+            height: h,
         };
         placed.push({ node, box });
         if (node.id) byId.set(node.id, box);
@@ -249,7 +293,17 @@ export function placeNode(
         const box: Box = { x: px, y: py, width, height };
         placed.push({ node, box });
         if (node.id) byId.set(node.id, box);
-        placeNode(node.child, px + pad, py + padTop, lang, placed, byId, width - pad * 2);
+        const availH = height - padTop - pad;
+        const childNatural = measureNode(node.child, lang, width - pad * 2);
+        // 若容器被拉伸（如 row equalHeight），将多余垂直空间均匀居中，保持上下留白一致
+        const extraY = Math.max(0, availH - childNatural.height);
+        const childStartY = node.child.kind === 'col' && node.child.children.length > 1
+            ? py + padTop
+            : py + padTop + extraY / 2;
+        const childGivenH = node.child.kind === 'col' && node.child.children.length > 1 && extraY > 0
+            ? availH
+            : undefined;
+        placeNode(node.child, px + pad, childStartY, lang, placed, byId, width - pad * 2, childGivenH);
         return box;
     }
 
@@ -316,12 +370,21 @@ export function placeNode(
     }
 
     // col
-    const gap = node.gap ?? 18;
+    const baseGap = node.gap ?? 18;
     const totalW = node.width ?? givenWidth ?? measureNode(node, lang).width;
-    let curY = py;
-    for (const child of node.children) {
+    const childSizes = node.children.map((c) => {
         const stretchW = node.align === 'stretch' || node.align === undefined ? totalW : undefined;
-        const sz = measureNode(child, lang, stretchW);
+        return measureNode(c, lang, stretchW);
+    });
+    const sumChildH = childSizes.reduce((acc, s) => acc + s.height, 0);
+    const gap = givenHeight !== undefined && node.children.length > 1 && givenHeight > sumChildH + baseGap * (node.children.length - 1)
+        ? (givenHeight - sumChildH) / (node.children.length - 1)
+        : baseGap;
+    let curY = py;
+    for (let i = 0; i < node.children.length; i++) {
+        const child = node.children[i];
+        const stretchW = node.align === 'stretch' || node.align === undefined ? totalW : undefined;
+        const sz = childSizes[i];
         const cx = node.align === 'center'
             ? px + (totalW - sz.width) / 2
             : node.align === 'end'

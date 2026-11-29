@@ -5,17 +5,30 @@ import { renderDiagram, type DiagramSpec, type Lang } from './lib/index.ts';
 const repoRoot = resolve(import.meta.dir, '../..');
 const specsDir = resolve(import.meta.dir, 'specs');
 
+function collectSpecs(dir: string): string[] {
+    const result: string[] = [];
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const full = join(dir, entry.name);
+        if (entry.isDirectory()) {
+            result.push(...collectSpecs(full));
+        } else if (entry.isFile() && entry.name.endsWith('.ts')) {
+            result.push(full);
+        }
+    }
+    return result.sort();
+}
+
 const args = process.argv.slice(2);
 const langIdx = args.indexOf('--lang');
 const langArg = langIdx >= 0 ? args[langIdx + 1] : 'zh';
 const langs: Lang[] = langArg === 'all' ? ['zh', 'en'] : [langArg as Lang];
 
-const files = readdirSync(specsDir).filter((f) => f.endsWith('.ts')).sort();
+const files = collectSpecs(specsDir);
 let totalFiles = 0;
 let totalOverflows = 0;
 
 for (const file of files) {
-    const mod = await import(join(specsDir, file));
+    const mod = await import(file);
     const spec = mod.default as DiagramSpec;
     for (const lang of langs) {
         const outRel = spec.out[lang];

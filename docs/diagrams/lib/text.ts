@@ -44,6 +44,7 @@ export function wrapText(text: string, maxWidth: number, fontSize: number, mono 
 
 export interface TextLineSpec {
     text: string;
+    segments?: { text: string; color: string }[];
     fontSize: number;
     fontWeight?: number;
     color: string;
@@ -77,6 +78,11 @@ export function renderTextBlock(
 
     const expanded: TextLineSpec[] = [];
     for (const line of lines) {
+        if (line.segments && line.segments.length > 0) {
+            const joined = line.segments.map((s) => s.text).join('');
+            expanded.push({ ...line, text: joined });
+            continue;
+        }
         if (!line.text) continue;
         const wrapped = wrapText(line.text, maxW, line.fontSize, line.mono);
         for (const w of wrapped) {
@@ -122,8 +128,11 @@ export function renderTextBlock(
         }
         const fontAttr = l.mono ? ` font-family="${opts.monoFont}"` : '';
         const weightAttr = l.fontWeight ? ` font-weight="${l.fontWeight}"` : '';
+        const inner = l.segments && l.segments.length > 0
+            ? l.segments.map((s) => `<tspan fill="${s.color}">${escapeXml(s.text)}</tspan>`).join('')
+            : escapeXml(l.text);
         svg.push(
-            `<text x="${Number(textX.toFixed(1))}" y="${baselineY}" font-size="${l.fontSize}" fill="${l.color}" text-anchor="${anchor}"${weightAttr}${fontAttr}>${escapeXml(l.text)}</text>`,
+            `<text x="${Number(textX.toFixed(1))}" y="${baselineY}" font-size="${l.fontSize}" fill="${l.color}" text-anchor="${anchor}"${weightAttr}${fontAttr}>${inner}</text>`,
         );
         cursorY += h + gap;
     }

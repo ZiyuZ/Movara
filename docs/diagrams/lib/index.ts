@@ -1,5 +1,5 @@
 export { THEME, type Lang, type LocalizedText, type Tone } from './theme.ts';
-export { type Box, type CardNode, type GridNode, type GroupNode, type LayoutNode, type SpacerNode, type StackNode } from './layout.ts';
+export { type Box, type CardNode, type CustomSvgNode, type GridNode, type GroupNode, type LayoutNode, type SpacerNode, type StackNode, type TitleSegment } from './layout.ts';
 export {
     renderDiagram,
     type DiagramSpec,
@@ -10,11 +10,15 @@ export {
     type SequenceParticipant,
 } from './render.ts';
 
-import type { CardNode, GridNode, GroupNode, LayoutNode, SpacerNode, StackNode } from './layout.ts';
+import type { CardNode, CustomSvgNode, GridNode, GroupNode, LayoutNode, SpacerNode, StackNode } from './layout.ts';
 import type { EdgeSpec, FlowDiagramSpec, SequenceDiagramSpec } from './render.ts';
 
 export function card(id: string | undefined, opts: Omit<CardNode, 'kind' | 'id'>): CardNode {
     return { kind: 'card', id, ...opts };
+}
+
+export function customSvg(id: string | undefined, opts: Omit<CustomSvgNode, 'kind' | 'id'>): CustomSvgNode {
+    return { kind: 'customSvg', id, ...opts };
 }
 
 export function group(id: string | undefined, opts: Omit<GroupNode, 'kind' | 'id'>): GroupNode {
