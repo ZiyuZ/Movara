@@ -3,7 +3,7 @@ rumdl *paths=".":
     rumdl check --fix {{ paths }}
 
 ui-prototype:
-    bun.exe run --tsconfig-override=crates/movara-app/docs/prototype/tsconfig.json crates/movara-app/docs/prototype/build.ts
+    bun.exe run --tsconfig-override=client/docs/zh/prototype/tsconfig.json client/docs/zh/prototype/build.ts
 
 fmt:
     cargo.exe fmt --all

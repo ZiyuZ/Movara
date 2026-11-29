@@ -1,0 +1,41 @@
+# 工程筹备计划
+
+本文追踪当前设计与工程筹备阶段的工作项。稳定规范维护在各正式文档中，阶段目标见[路线图](ROADMAP.md)。
+
+## 当前阶段：融合架构文档重构（已完成初稿，待整体审查）
+
+仓库已恢复至 Rust 基线，完成 Monorepo 三大模块（`crates/`、`client/`、`python/`）与 `zh/`/`en/` 平级文档目录整理，并完成四批次正式文档重构。
+
+### 第 1 批：顶层共识与双语基座
+
+- [x] 恢复 Rust 基线并建立 4 个骨架 crate（`movara-core` / `movara-server` / `movara-gdext` / `movara-py`）
+- [x] 建立 `zh/` 与 `en/` 平级文档目录并更新 VitePress 导航、构建脚本与 `rumdl.toml`
+- [x] 精简 `AGENTS.md`，重写英文 `README.md`、中文 `README.zh-CN.md` 与英文占位 `docs/en/README.md`
+- [x] 重写 `docs/zh/requirements.md`、`docs/zh/ROADMAP.md` 与 `docs/zh/TODO.md`
+
+### 第 2 批：Rust 核心设计
+
+- [x] 重写 `docs/zh/core/core.md` 与 `docs/zh/core/execution.md`（双推进模式、简化命令生效时序、外部主车同步、纯 Rust FFB 与局域网同步边界）
+- [x] 更新 `docs/zh/core/network.md`（纯 Rust OpenDRIVE、右手 Z-up 与 Godot Y-up 唯一 `CoordTransform`、RoadRunner 地图包）
+- [x] 更新 `docs/zh/core/agents/motion.md`、`state.md`、`trajectory.md`（核心行人导航、Jolt 主车物理与纯视觉代理切换）
+- [x] 更新 `docs/zh/comparisons.md` 并清理旧 CARLA 绑定假设
+
+### 第 3 批：Godot 4 客户端设计
+
+- [x] 移除旧 `docs/zh/core/gui.md`，重写 `client/docs/zh/README.md` 并新增 `client/docs/zh/architecture.md`
+- [x] 明确单程序双视角、数据源桥接、Jolt 主车物理、展示平滑隔离、端内本地标定与 3DGS 可插拔视觉层
+- [x] 更新既有工作区与轨迹交互文档路径，明确其作为 Godot `Theme` 参考基线的定位
+
+### 第 4 批：Python API、开发指南与验证方案
+
+- [x] 重写 `python/docs/zh/README.md`、`runtime.md`、`transport.md`（PyO3 进程内直连为主、局域网远端连接为辅）
+- [x] 重写 `docs/zh/development.md`（工程组织、Windows 工具链、Rust 编译与磁盘优化、双语与文档规范）
+- [x] 重写 `docs/zh/core/prototype.md` 与 `docs/zh/core/validation.md`（Phase 0 最小闭环与技术验证计划）
+- [x] 同步 VitePress 配置并完成全仓 `just rumdl` 校验
+
+## 后续阶段待办（文档审查通过后启动）
+
+- [ ] 整体审查重写后的正式文档并按反馈微调
+- [ ] 配置 Windows `lld-link` 与本地开发工具链（Godot 4.4+、`maturin`、`uv`）
+- [ ] 启动 Phase 0 最小闭环原型开发与实机验证
+- [ ] 整理首批合规基础资产包（示例交叉口地图包、开源 3DGS `.ply` 样例、基础车/人模型）

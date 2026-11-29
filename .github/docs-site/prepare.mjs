@@ -5,7 +5,7 @@ if (!process.env.MOVARA_REPOSITORY) {
 }
 const root = resolve(process.env.MOVARA_REPOSITORY);
 const target = resolve(root, '.local/docs-site/project/content');
-const sources = ['docs', 'crates/movara-app/docs'];
+const sources = ['docs', 'client/docs', 'python/docs'];
 
 // 保持仓库相对路径，使源文档中的跨模块链接与图片引用继续有效。
 await rm(target, { recursive: true, force: true });

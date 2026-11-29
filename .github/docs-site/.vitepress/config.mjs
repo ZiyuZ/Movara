@@ -12,65 +12,73 @@ const platform = [
     {
         text: '平台与工程',
         items: [
-            link('平台需求', 'docs/requirements'),
-            link('路线图', 'docs/ROADMAP'),
-            link('工程筹备计划', 'docs/TODO'),
-            link('开发指南', 'docs/development'),
-            link('同类工具对比', 'docs/comparisons'),
-        ],
-    },
-    {
-        text: '系统设计',
-        items: [
-            link('核心设计', 'docs/design/core'),
-            link('路网与空间', 'docs/design/network'),
-            {
-                text: '主体与运动',
-                collapsed: false,
-                items: [
-                    link('主体总览', 'docs/design/agents/README'),
-                    link('状态与道路关系', 'docs/design/agents/state'),
-                    link('行为与控制', 'docs/design/agents/behavior'),
-                    link('模型接入与任务', 'docs/design/agents/policies'),
-                    link('运动与接触', 'docs/design/agents/motion'),
-                    link('轨迹编制与执行', 'docs/design/agents/trajectory'),
-                ],
-            },
-            link('执行与记录', 'docs/design/execution'),
-            link('行为模型', 'docs/design/models'),
-            link('桌面界面', 'docs/design/gui'),
+            link('平台需求', 'docs/zh/requirements'),
+            link('路线图', 'docs/zh/ROADMAP'),
+            link('工程筹备计划', 'docs/zh/TODO'),
+            link('开发指南', 'docs/zh/development'),
+            link('同类工具对比', 'docs/zh/comparisons'),
         ],
     },
     {
         text: '原型与验证',
         items: [
-            link('技术原型方案', 'docs/design/prototype'),
-            link('技术验证计划', 'docs/design/validation'),
+            link('技术原型方案', 'docs/zh/core/prototype'),
+            link('技术验证计划', 'docs/zh/core/validation'),
         ],
     },
 ];
+const core = [
+    {
+        text: '核心架构与模型',
+        items: [
+            link('核心设计', 'docs/zh/core/core'),
+            link('路网与空间', 'docs/zh/core/network'),
+            {
+                text: '主体与运动',
+                collapsed: false,
+                items: [
+                    link('主体总览', 'docs/zh/core/agents/README'),
+                    link('状态与道路关系', 'docs/zh/core/agents/state'),
+                    link('行为与控制', 'docs/zh/core/agents/behavior'),
+                    link('模型接入与任务', 'docs/zh/core/agents/policies'),
+                    link('运动与接触', 'docs/zh/core/agents/motion'),
+                    link('轨迹编制与执行', 'docs/zh/core/agents/trajectory'),
+                ],
+            },
+            link('执行与记录', 'docs/zh/core/execution'),
+            link('行为模型', 'docs/zh/core/models'),
+        ],
+    },
+];
+const client = [{
+    text: 'Godot 客户端',
+    items: [
+        link('设计入口', 'client/docs/zh/README'),
+        link('客户端架构与双视角', 'client/docs/zh/architecture'),
+        link('工作区与交互', 'client/docs/zh/workspace'),
+        link('视觉与组件', 'client/docs/zh/visual-design'),
+        link('设计参数', 'client/docs/zh/tokens'),
+        link('组件与操作规则', 'client/docs/zh/components'),
+        link('轨迹编辑交互', 'client/docs/zh/trajectory-editor'),
+        link('工作区原型', 'client/docs/zh/prototype/README'),
+    ],
+}];
 const python = [{
     text: 'Python API',
     items: [
-        link('概览', 'docs/python-api/README'),
-        link('运行模型', 'docs/python-api/runtime'),
-        link('连接与会话', 'docs/python-api/session'),
-        link('数据与控制', 'docs/python-api/data-and-control'),
-        link('事件与回调', 'docs/python-api/events'),
-        link('本机通信', 'docs/python-api/transport'),
-        link('使用示例', 'docs/python-api/examples'),
+        link('概览', 'python/docs/zh/README'),
+        link('运行模型', 'python/docs/zh/runtime'),
+        link('连接与会话', 'python/docs/zh/session'),
+        link('数据与控制', 'python/docs/zh/data-and-control'),
+        link('事件与回调', 'python/docs/zh/events'),
+        link('本机通信', 'python/docs/zh/transport'),
+        link('使用示例', 'python/docs/zh/examples'),
     ],
 }];
-const app = [{
-    text: '应用界面',
+const enDocs = [{
+    text: 'English Documentation',
     items: [
-        link('设计入口', 'crates/movara-app/docs/README'),
-        link('工作区与交互', 'crates/movara-app/docs/workspace'),
-        link('视觉与组件', 'crates/movara-app/docs/visual-design'),
-        link('设计参数', 'crates/movara-app/docs/tokens'),
-        link('组件与操作规则', 'crates/movara-app/docs/components'),
-        link('轨迹编辑交互', 'crates/movara-app/docs/trajectory-editor'),
-        link('工作区原型', 'crates/movara-app/docs/prototype/README'),
+        link('Overview', 'docs/en/README'),
     ],
 }];
 
@@ -87,14 +95,18 @@ export default defineConfig({
     themeConfig: {
         logo: '/logo.svg',
         nav: [
-            link('平台文档', 'docs/requirements'),
-            link('Python API', 'docs/python-api/README'),
-            link('应用界面', 'crates/movara-app/docs/README'),
+            link('平台总览', 'docs/zh/requirements'),
+            link('Rust 核心', 'docs/zh/core/core'),
+            link('Godot 客户端', 'client/docs/zh/README'),
+            link('Python API', 'python/docs/zh/README'),
+            link('English', 'docs/en/README'),
         ],
         sidebar: {
-            '/docs/python-api/': python,
-            '/crates/movara-app/docs/': app,
-            '/docs/': platform,
+            '/docs/en/': enDocs,
+            '/docs/zh/core/': core,
+            '/client/docs/zh/': client,
+            '/python/docs/zh/': python,
+            '/docs/zh/': platform,
         },
         outline: { level: [2, 3], label: '本页内容' },
         docFooter: { prev: '上一页', next: '下一页' },

@@ -2,5 +2,5 @@
 /.cache/
 /.local/
 __pycache__/
-/crates/movara-python/.venv/
-/crates/movara-python/dist/
+/python/.venv/
+/python/dist/
