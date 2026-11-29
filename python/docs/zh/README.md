@@ -17,6 +17,8 @@ Rust 核心架构见[核心设计](../../../docs/zh/core/core.md)，执行与记
 
 ## 双模式接入
 
+![Python API 双模式接入架构](figures/readme-diagram-1.svg)
+
 Python API 保持统一的会话对象（`Session`）与命令语义，底层按使用场景支持两种接入方式：
 
 1. **进程内无头直连（`PyO3`）**：Python 直接在进程内实例化 `movara-core`，通过零拷贝或紧凑数组读写状态并执行同步 `step`，无网络序列化与跨进程开销。适合批量场景评估、强化学习训练与大规模检查点分叉。

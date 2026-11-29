@@ -1,45 +1,53 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="620" viewBox="0 0 1200 620" role="img" aria-labelledby="title desc">
-<title id="title">Python、GUI 与统一仿真实例</title>
-<desc id="desc">进程外 API 与进程内 GUI 复用应用协调入口及 Rust 领域语义。</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="540" viewBox="0 0 1200 540" role="img" aria-labelledby="title desc">
+<title id="title">Python API 双模式接入架构</title>
+<desc id="desc">Python API 通过 PyO3 进程内直连支持高速无头批跑，同时支持经局域网接入运行中的服务端或 Godot 客户端。</desc>
 <defs>
 <marker id="arr" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
 <path d="M0 0L8 4L0 8Z" fill="#177c79"/>
 </marker>
-<marker id="gold" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-<path d="M0 0L8 4L0 8Z" fill="#93661f"/>
-</marker>
 </defs>
 <rect width="100%" height="100%" rx="16" fill="#f8fafc"/>
 <g font-family="Microsoft YaHei, Noto Sans CJK SC, sans-serif">
-<text x="32" y="40" font-size="22" fill="#243747" text-anchor="start" font-weight="600">Python、GUI 与统一仿真实例</text>
-<text x="32" y="69" font-size="15" fill="#607585" text-anchor="start" font-weight="400">进程外 API 与进程内 GUI 复用应用协调入口及 Rust 领域语义。</text>
-<rect x="32" y="115" width="300" height="355" rx="14" fill="#ffffff" stroke="#d2dde3"/>
-<text x="50" y="144" font-size="17" fill="#607585" text-anchor="start" font-weight="600">Python 进程</text>
-<rect x="55" y="175" width="254" height="85" rx="12" fill="#fff" stroke="#d2dde3"/>
-<text x="182" y="224.5" font-size="19" fill="#243747" text-anchor="middle" font-weight="600">Python 程序</text>
-<rect x="55" y="335" width="254" height="90" rx="12" fill="#e8f2f1" stroke="#177c79"/>
-<text x="182" y="374" font-size="19" fill="#243747" text-anchor="middle" font-weight="600">Python API 库</text>
-<text x="182" y="400" font-size="16" fill="#607585" text-anchor="middle" font-weight="400">连接、封装与批量操作</text>
-<path d="M160 260 L160 335" fill="none" stroke="#177c79" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
-<rect x="440" y="115" width="728" height="355" rx="14" fill="#ffffff" stroke="#d2dde3"/>
-<text x="458" y="144" font-size="17" fill="#607585" text-anchor="start" font-weight="600">Movara 应用进程</text>
-<rect x="470" y="175" width="260" height="85" rx="12" fill="#fff" stroke="#d2dde3"/>
-<text x="600" y="211.5" font-size="19" fill="#243747" text-anchor="middle" font-weight="600">GUI 客户端</text>
-<text x="600" y="237.5" font-size="16" fill="#607585" text-anchor="middle" font-weight="400">界面交互与显示</text>
-<rect x="470" y="335" width="260" height="90" rx="12" fill="#e8f2f1" stroke="#177c79"/>
-<text x="600" y="374" font-size="19" fill="#243747" text-anchor="middle" font-weight="600">应用协调者</text>
-<text x="600" y="400" font-size="16" fill="#607585" text-anchor="middle" font-weight="400">命令、回合与生命周期</text>
-<rect x="855" y="335" width="280" height="90" rx="12" fill="#e8f2f1" stroke="#177c79"/>
-<text x="995" y="374" font-size="19" fill="#243747" text-anchor="middle" font-weight="600">Rust 仿真内核</text>
-<text x="995" y="400" font-size="16" fill="#607585" text-anchor="middle" font-weight="400">同一世界与逻辑时间</text>
-<path d="M600 260 L600 335" fill="none" stroke="#177c79" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
-<path d="M309 365 L470 365" fill="none" stroke="#177c79" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
-<path d="M470 400 L309 400" fill="none" stroke="#177c79" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5" marker-end="url(#arr)"/>
-<text x="390" y="345" font-size="16" fill="#607585" text-anchor="middle" font-weight="400">外部通信</text>
-<path d="M730 365 L855 365" fill="none" stroke="#177c79" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
-<path d="M855 400 L730 400" fill="none" stroke="#177c79" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5" marker-end="url(#arr)"/>
-<text x="791" y="343" font-size="16" fill="#607585" text-anchor="middle" font-weight="400">领域调用</text>
-<path d="M470 380 L430 380 L430 216 L470 216" fill="none" stroke="#177c79" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5" marker-end="url(#arr)"/>
-<text x="600" y="525" font-size="18" fill="#607585" text-anchor="middle" font-weight="400">GUI 直接调用进程内入口；Python 通过应用连接操作实例。</text>
+<text x="36" y="42" font-size="22" fill="#243747" text-anchor="start" font-weight="600">Python API 双模式接入架构</text>
+<text x="36" y="70" font-size="15" fill="#607585" text-anchor="start">统一的 movara 会话语义，按实验形态自动或显式选择进程内直连与网络接入。</text>
+
+<!-- 模式一：PyO3 进程内直连 -->
+<rect x="36" y="106" width="548" height="360" rx="14" fill="#ffffff" stroke="#177c79" stroke-width="1.5"/>
+<text x="60" y="138" font-size="18" fill="#177c79" text-anchor="start" font-weight="600">模式一 · 进程内无头直连（PyO3）</text>
+<text x="60" y="164" font-size="14" fill="#607585" text-anchor="start">零网络序列化 · 确定性锁步 · 适合批量实验与强化学习</text>
+
+<rect x="64" y="192" width="492" height="66" rx="10" fill="#f8fafc" stroke="#d2dde3"/>
+<text x="310" y="222" font-size="17" fill="#243747" text-anchor="middle" font-weight="600">Python 实验脚本 / RL 训练循环</text>
+<text x="310" y="244" font-size="13" fill="#607585" text-anchor="middle">movara.Simulation.from_scene(path) · sim.step(...)</text>
+
+<path d="M310 258 L310 294" fill="none" stroke="#177c79" stroke-width="2" marker-end="url(#arr)"/>
+
+<rect x="130" y="296" width="360" height="48" rx="8" fill="#faf4e8" stroke="#e2d2b6"/>
+<text x="310" y="325" font-size="15" fill="#93661f" text-anchor="middle" font-weight="600">movara-py (PyO3 + 连续数组导出)</text>
+
+<path d="M310 344 L310 378" fill="none" stroke="#177c79" stroke-width="2" marker-end="url(#arr)"/>
+
+<rect x="64" y="380" width="492" height="64" rx="10" fill="#e8f2f1" stroke="#177c79"/>
+<text x="310" y="408" font-size="17" fill="#243747" text-anchor="middle" font-weight="600">movara-core（当前 Python 进程内）</text>
+<text x="310" y="430" font-size="13" fill="#607585" text-anchor="middle">步进时释放 GIL · 内存检查点与快速分支</text>
+
+<!-- 模式二：局域网远端接入 -->
+<rect x="616" y="106" width="548" height="360" rx="14" fill="#ffffff" stroke="#d2dde3"/>
+<text x="640" y="138" font-size="18" fill="#243747" text-anchor="start" font-weight="600">模式二 · 接入运行中的仿真实例（LAN）</text>
+<text x="640" y="164" font-size="14" fill="#607585" text-anchor="start">与 2D 态势控制台及 3D 驾驶终端共享同一世界</text>
+
+<rect x="644" y="192" width="492" height="66" rx="10" fill="#f8fafc" stroke="#d2dde3"/>
+<text x="890" y="222" font-size="17" fill="#243747" text-anchor="middle" font-weight="600">Python 控制与观测脚本</text>
+<text x="890" y="244" font-size="13" fill="#607585" text-anchor="middle">movara.connect(endpoint) · 刺激事件触发 · 策略接管</text>
+
+<path d="M890 258 L890 318" fill="none" stroke="#177c79" stroke-width="2" marker-end="url(#arr)"/>
+<text x="904" y="294" font-size="13" fill="#607585" text-anchor="start">轻量二进制状态帧与命令</text>
+
+<rect x="644" y="322" width="492" height="122" rx="10" fill="#e8f2f1" stroke="#177c79"/>
+<text x="890" y="356" font-size="17" fill="#243747" text-anchor="middle" font-weight="600">movara-server / Godot 4 主试实例</text>
+<text x="890" y="384" font-size="14" fill="#607585" text-anchor="middle">承载唯一 movara-core 实例</text>
+<text x="890" y="410" font-size="13" fill="#607585" text-anchor="middle">实时模式下 Python 断线仅局部隔离，不中断被试实验</text>
+
+<text x="600" y="508" font-size="15" fill="#607585" text-anchor="middle">两种模式共用同一套查询、动作提交、检查点与事件语义。</text>
 </g>
 </svg>

@@ -17,6 +17,8 @@ Movara 由 Rust 核心、Godot 4 客户端和 Python 接口组成。本文定义
 
 `movara-core` 不依赖图形界面或特定绑定框架，可独立编译与测试。`movara-gdext` 与 `movara-py` 仅承担接口绑定，将过程宏和跨语言类型转换隔离在核心之外。
 
+![Movara 总体架构与三种运行形态](figures/architecture-overview.svg)
+
 ### 运行形态
 
 任意运行实例中仅存在一个 `movara-core` 实例维护世界状态与逻辑时钟，Godot 客户端和 Python 均作为交互前端接入：
