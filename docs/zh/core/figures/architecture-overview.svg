@@ -1,85 +1,64 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="720" viewBox="0 0 1200 720" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="710" viewBox="0 0 1200 710" role="img" aria-labelledby="title desc">
 <title id="title">Movara 总体架构与三种运行形态</title>
-<desc id="desc">Rust 核心通过 gdext、PyO3 与局域网服务支撑单机一体、无头批跑与多终端同世界运行。</desc>
+<desc id="desc">同一 Rust 核心通过进程内绑定或局域网服务驱动 Godot 4 客户端与 Python 接口。</desc>
 <defs>
-<marker id="arr" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-<path d="M0 0L8 4L0 8Z" fill="#177c79"/>
-</marker>
-<marker id="gold" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-<path d="M0 0L8 4L0 8Z" fill="#93661f"/>
-</marker>
+<marker id="arr" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#177c79"/></marker>
+<marker id="gold" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#93661f"/></marker>
 </defs>
 <rect width="100%" height="100%" rx="16" fill="#f8fafc"/>
-<g font-family="Microsoft YaHei, Noto Sans CJK SC, sans-serif">
+<g font-family="Microsoft YaHei, Noto Sans CJK SC, Segoe UI, sans-serif">
 <text x="36" y="42" font-size="22" fill="#243747" text-anchor="start" font-weight="600">Movara 总体架构与三种运行形态</text>
-<text x="36" y="70" font-size="15" fill="#607585" text-anchor="start" font-weight="400">同一 Rust 核心通过进程内绑定或局域网服务驱动 Godot 4 客户端与 Python 接口。</text>
-
-<!-- 顶部：三种交互前端 -->
-<rect x="36" y="100" width="356" height="190" rx="14" fill="#ffffff" stroke="#d2dde3"/>
-<text x="56" y="130" font-size="16" fill="#607585" text-anchor="start" font-weight="600">形态一 · 无头批跑（锁步模式）</text>
-<rect x="56" y="150" width="316" height="62" rx="10" fill="#e8f2f1" stroke="#177c79"/>
-<text x="214" y="177" font-size="18" fill="#243747" text-anchor="middle" font-weight="600">Python 实验与强化学习</text>
-<text x="214" y="200" font-size="14" fill="#607585" text-anchor="middle">批量评估 · 策略训练 · 检查点分叉</text>
-<rect x="114" y="232" width="200" height="40" rx="8" fill="#faf4e8" stroke="#e2d2b6"/>
-<text x="214" y="257" font-size="15" fill="#93661f" text-anchor="middle" font-weight="600">movara-py (PyO3)</text>
-
-<rect x="422" y="100" width="356" height="190" rx="14" fill="#ffffff" stroke="#d2dde3"/>
-<text x="442" y="130" font-size="16" fill="#607585" text-anchor="start" font-weight="600">形态二 · 单机一体（默认主力）</text>
-<rect x="442" y="150" width="316" height="62" rx="10" fill="#e8f2f1" stroke="#177c79"/>
-<text x="600" y="177" font-size="18" fill="#243747" text-anchor="middle" font-weight="600">Godot 4 双视角客户端</text>
-<text x="600" y="200" font-size="14" fill="#607585" text-anchor="middle">2D 态势控制台 ⇄ 3D 驾驶/行人/3DGS</text>
-<rect x="488" y="232" width="224" height="40" rx="8" fill="#faf4e8" stroke="#e2d2b6"/>
-<text x="600" y="257" font-size="15" fill="#93661f" text-anchor="middle" font-weight="600">movara-gdext (gdext)</text>
-
-<rect x="808" y="100" width="356" height="190" rx="14" fill="#ffffff" stroke="#d2dde3"/>
-<text x="828" y="130" font-size="16" fill="#607585" text-anchor="start" font-weight="600">形态三 · 局域网多终端（实时模式）</text>
-<rect x="828" y="150" width="150" height="62" rx="10" fill="#ffffff" stroke="#177c79"/>
-<text x="903" y="177" font-size="16" fill="#243747" text-anchor="middle" font-weight="600">主试端 (2D)</text>
-<text x="903" y="198" font-size="13" fill="#607585" text-anchor="middle">监控 · 事件触发</text>
-<rect x="994" y="150" width="150" height="62" rx="10" fill="#ffffff" stroke="#177c79"/>
-<text x="1069" y="177" font-size="16" fill="#243747" text-anchor="middle" font-weight="600">被试端 (3D)</text>
-<text x="1069" y="198" font-size="13" fill="#607585" text-anchor="middle">驾驶席 · 行人端</text>
-<rect x="876" y="232" width="220" height="40" rx="8" fill="#faf4e8" stroke="#e2d2b6"/>
-<text x="986" y="257" font-size="15" fill="#93661f" text-anchor="middle" font-weight="600">movara-server (LAN)</text>
-
-<!-- 连接箭头：绑定层 -> Rust 核心 -->
-<path d="M214 272 L214 352" fill="none" stroke="#177c79" stroke-width="2.2" marker-end="url(#arr)"/>
-<text x="228" y="320" font-size="14" fill="#607585" text-anchor="start">进程内直连</text>
-<path d="M600 272 L600 352" fill="none" stroke="#177c79" stroke-width="2.2" marker-end="url(#arr)"/>
-<text x="614" y="320" font-size="14" fill="#607585" text-anchor="start">进程内直连 + CoordTransform</text>
-<path d="M986 272 L986 352" fill="none" stroke="#177c79" stroke-width="2.2" marker-end="url(#arr)"/>
-<text x="1000" y="320" font-size="14" fill="#607585" text-anchor="start">二进制状态同步</text>
-
-<!-- 底部：Rust 核心容器 -->
-<rect x="36" y="356" width="1128" height="296" rx="16" fill="#ffffff" stroke="#177c79" stroke-width="2"/>
-<text x="58" y="390" font-size="19" fill="#177c79" text-anchor="start" font-weight="600">movara-core · Rust 核心（右手 Z-up 坐标系）</text>
-<text x="58" y="414" font-size="14" fill="#607585" text-anchor="start">独立编译与测试，不依赖图形界面。世界状态、交通规则、行人导航与实验记录均由核心统一维护。</text>
-
-<!-- 核心子模块（两行三列） -->
-<rect x="58" y="436" width="340" height="88" rx="10" fill="#e8f2f1" stroke="#b5d6d3"/>
-<text x="228" y="468" font-size="17" fill="#243747" text-anchor="middle" font-weight="600">纯 Rust OpenDRIVE 与空间查询</text>
-<text x="228" y="494" font-size="13" fill="#607585" text-anchor="middle">道路几何 · 车道拓扑 · 高程 · 表面 · 信号</text>
-
-<rect x="430" y="436" width="340" height="88" rx="10" fill="#e8f2f1" stroke="#b5d6d3"/>
-<text x="600" y="468" font-size="17" fill="#243747" text-anchor="middle" font-weight="600">微观车流与行人决策引擎</text>
-<text x="600" y="494" font-size="13" fill="#607585" text-anchor="middle">IDM/MOBIL · 路口冲突 · 过街与违规横穿</text>
-
-<rect x="802" y="436" width="340" height="88" rx="10" fill="#e8f2f1" stroke="#b5d6d3"/>
-<text x="972" y="468" font-size="17" fill="#243747" text-anchor="middle" font-weight="600">执行引擎与双推进模式</text>
-<text x="972" y="494" font-size="13" fill="#607585" text-anchor="middle">锁步/实时 · 运动学 · Jolt 同步 · 区间接触</text>
-
-<rect x="58" y="544" width="340" height="84" rx="10" fill="#f8fafc" stroke="#d2dde3"/>
-<text x="228" y="574" font-size="17" fill="#243747" text-anchor="middle" font-weight="600">感知、通信与局部记忆</text>
-<text x="228" y="600" font-size="13" fill="#607585" text-anchor="middle">视域遮挡 · 消息延迟 · 局部记忆与真值隔离</text>
-
-<rect x="430" y="544" width="340" height="84" rx="10" fill="#f8fafc" stroke="#d2dde3"/>
-<text x="600" y="574" font-size="17" fill="#243747" text-anchor="middle" font-weight="600">录制、回放与检查点分支</text>
-<text x="600" y="600" font-size="13" fill="#607585" text-anchor="middle">独立随机源 · 检查点 · 干预分支 · 设备打标</text>
-
-<rect x="802" y="544" width="340" height="84" rx="10" fill="#faf4e8" stroke="#e2d2b6"/>
-<text x="972" y="574" font-size="17" fill="#93661f" text-anchor="middle" font-weight="600">Windows DirectInput 力反馈</text>
-<text x="972" y="600" font-size="13" fill="#607585" text-anchor="middle">纯 Rust windows crate 调用 dinput8.dll</text>
-
-<text x="600" y="690" font-size="15" fill="#607585" text-anchor="middle">Godot 客户端中的帧间插值、弱网外推与 3D 骨骼动画仅用于展示，科研记录与规则判定始终以 movara-core 为准。</text>
+<text x="36" y="70" font-size="15" fill="#607585" text-anchor="start">同一 Rust 核心通过进程内绑定或局域网服务驱动 Godot 4 客户端与 Python 接口。</text>
+<rect x="36" y="104" width="358.7" height="208" rx="14" fill="#ffffff" stroke="#d2dde3" stroke-width="1.2"/>
+<text x="56" y="136" font-size="16.5" fill="#607585" text-anchor="start" font-weight="600">形态一 · 无头批跑（锁步模式）</text>
+<rect x="56" y="166" width="318.7" height="68" rx="10" fill="#e8f2f1" stroke="#177c79" stroke-width="1.4"/>
+<text x="215.3" y="194.1" font-size="16" fill="#243747" text-anchor="middle" font-weight="600">Python 实验与强化学习</text>
+<text x="215.3" y="218.1" font-size="13" fill="#607585" text-anchor="middle">批量评估 · 策略训练 · 检查点分叉</text>
+<rect x="56" y="250" width="318.7" height="42" rx="10" fill="#faf4e8" stroke="#e2d2b6" stroke-width="1.3"/>
+<text x="215.3" y="275.9" font-size="14" fill="#93661f" text-anchor="middle" font-weight="600">movara-py (PyO3)</text>
+<rect x="420.7" y="104" width="358.7" height="208" rx="14" fill="#ffffff" stroke="#d2dde3" stroke-width="1.2"/>
+<text x="440.7" y="136" font-size="16.5" fill="#607585" text-anchor="start" font-weight="600">形态二 · 单机一体（默认）</text>
+<rect x="440.7" y="166" width="318.7" height="68" rx="10" fill="#e8f2f1" stroke="#177c79" stroke-width="1.4"/>
+<text x="600" y="194.1" font-size="16" fill="#243747" text-anchor="middle" font-weight="600">Godot 4 双视角客户端</text>
+<text x="600" y="218.1" font-size="13" fill="#607585" text-anchor="middle">2D 态势控制台 ⇄ 3D 驾驶/行人/3DGS</text>
+<rect x="440.7" y="250" width="318.7" height="42" rx="10" fill="#faf4e8" stroke="#e2d2b6" stroke-width="1.3"/>
+<text x="600" y="275.9" font-size="14" fill="#93661f" text-anchor="middle" font-weight="600">movara-gdext (gdext)</text>
+<rect x="805.3" y="104" width="358.7" height="208" rx="14" fill="#ffffff" stroke="#d2dde3" stroke-width="1.2"/>
+<text x="825.3" y="136" font-size="16.5" fill="#607585" text-anchor="start" font-weight="600">形态三 · 局域网多终端（实时模式）</text>
+<rect x="825.3" y="166" width="153.3" height="68" rx="10" fill="#ffffff" stroke="#d2dde3" stroke-width="1.2"/>
+<text x="902" y="193.8" font-size="15" fill="#243747" text-anchor="middle" font-weight="600">主试端 (2D)</text>
+<text x="902" y="217.6" font-size="13" fill="#607585" text-anchor="middle">监控 · 事件触发</text>
+<rect x="990.7" y="166" width="153.3" height="68" rx="10" fill="#ffffff" stroke="#d2dde3" stroke-width="1.2"/>
+<text x="1067.3" y="193.8" font-size="15" fill="#243747" text-anchor="middle" font-weight="600">被试端 (3D)</text>
+<text x="1067.3" y="217.6" font-size="13" fill="#607585" text-anchor="middle">驾驶席 · 行人端</text>
+<rect x="825.3" y="250" width="318.7" height="42" rx="10" fill="#faf4e8" stroke="#e2d2b6" stroke-width="1.3"/>
+<text x="984.7" y="275.9" font-size="14" fill="#93661f" text-anchor="middle" font-weight="600">movara-server (LAN)</text>
+<rect x="36" y="384" width="1128" height="290" rx="14" fill="#ffffff" stroke="#177c79" stroke-width="1.8"/>
+<text x="56" y="416" font-size="16.5" fill="#177c79" text-anchor="start" font-weight="600">movara-core · Rust 核心（右手 Z-up 坐标系）</text>
+<text x="56" y="438" font-size="13" fill="#607585" text-anchor="start">独立编译与测试，不依赖图形界面。世界状态、交通规则、行人导航与实验记录均由核心统一维护。</text>
+<rect x="56" y="468" width="348" height="84" rx="10" fill="#e8f2f1" stroke="#b5d6d3" stroke-width="1.2"/>
+<text x="230" y="504.1" font-size="16" fill="#243747" text-anchor="middle" font-weight="600">纯 Rust OpenDRIVE 与空间查询</text>
+<text x="230" y="528" font-size="13" fill="#607585" text-anchor="middle">道路几何 · 车道拓扑 · 高程 · 信号</text>
+<rect x="426" y="468" width="348" height="84" rx="10" fill="#e8f2f1" stroke="#b5d6d3" stroke-width="1.2"/>
+<text x="600" y="504.1" font-size="16" fill="#243747" text-anchor="middle" font-weight="600">微观车流与行人决策引擎</text>
+<text x="600" y="528" font-size="13" fill="#607585" text-anchor="middle">IDM/MOBIL · 路口冲突 · 过街与横穿</text>
+<rect x="796" y="468" width="348" height="84" rx="10" fill="#e8f2f1" stroke="#b5d6d3" stroke-width="1.2"/>
+<text x="970" y="504.1" font-size="16" fill="#243747" text-anchor="middle" font-weight="600">执行引擎与双推进模式</text>
+<text x="970" y="528" font-size="13" fill="#607585" text-anchor="middle">锁步/实时 · 运动学 · Jolt 同步 · 接触</text>
+<rect x="56" y="570" width="348" height="84" rx="10" fill="#f8fafc" stroke="#d2dde3" stroke-width="1.2"/>
+<text x="230" y="606.1" font-size="16" fill="#243747" text-anchor="middle" font-weight="600">感知、通信与局部记忆</text>
+<text x="230" y="630" font-size="13" fill="#607585" text-anchor="middle">视域遮挡 · 消息延迟 · 记忆隔离</text>
+<rect x="426" y="570" width="348" height="84" rx="10" fill="#f8fafc" stroke="#d2dde3" stroke-width="1.2"/>
+<text x="600" y="606.1" font-size="16" fill="#243747" text-anchor="middle" font-weight="600">录制、回放与检查点分支</text>
+<text x="600" y="630" font-size="13" fill="#607585" text-anchor="middle">独立随机源 · 检查点 · 分支 · 打标</text>
+<rect x="796" y="570" width="348" height="84" rx="10" fill="#faf4e8" stroke="#e2d2b6" stroke-width="1.3"/>
+<text x="970" y="606.1" font-size="16" fill="#93661f" text-anchor="middle" font-weight="600">Windows DirectInput 力反馈</text>
+<text x="970" y="630" font-size="13" fill="#607585" text-anchor="middle">纯 Rust windows crate 调用 dinput8.dll</text>
+<path d="M215.33333333333334 312 L215.33333333333334 384" fill="none" stroke="#177c79" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<text x="263.3" y="352" font-size="13.5" fill="#607585" text-anchor="middle">进程内直连</text>
+<path d="M600 312 L600 384" fill="none" stroke="#177c79" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<text x="702" y="352" font-size="13.5" fill="#607585" text-anchor="middle">进程内直连 + CoordTransform</text>
+<path d="M984.6666666666667 312 L984.6666666666667 384" fill="none" stroke="#177c79" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arr)"/>
+<text x="1042.7" y="352" font-size="13.5" fill="#607585" text-anchor="middle">二进制状态同步</text>
 </g>
 </svg>

@@ -28,6 +28,22 @@
     transition: box-shadow 0.15s ease;
 }
 
+.vp-doc figure.movara-figure {
+    margin: 24px 0;
+    text-align: center;
+}
+
+.vp-doc figure.movara-figure img {
+    margin: 0 auto;
+}
+
+.vp-doc figure.movara-figure figcaption {
+    margin-top: 10px;
+    font-size: 13.5px;
+    line-height: 1.5;
+    color: var(--vp-c-text-2);
+}
+
 .vp-doc img:hover {
     box-shadow: 0 2px 12px rgba(0, 0, 0, 0.16);
 }

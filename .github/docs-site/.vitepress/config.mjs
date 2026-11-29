@@ -92,6 +92,21 @@ export default defineConfig({
     outDir: resolve(workspace, 'dist'),
     cacheDir: resolve(workspace, 'cache'),
     cleanUrls: false,
+    markdown: {
+        config(md) {
+            const defaultImage = md.renderer.rules.image
+                || ((tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options));
+            md.renderer.rules.image = (tokens, idx, options, env, self) => {
+                const token = tokens[idx];
+                const alt = token.content?.trim();
+                const html = defaultImage(tokens, idx, options, env, self);
+                if (!alt || tokens.length !== 1) {
+                    return html;
+                }
+                return `<figure class="movara-figure">${html}<figcaption>${md.utils.escapeHtml(alt)}</figcaption></figure>`;
+            };
+        },
+    },
     themeConfig: {
         logo: '/logo.svg',
         nav: [
