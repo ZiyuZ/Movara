@@ -1,27 +1,20 @@
 # Movara English Documentation
 
 > [!NOTE]
-> Movara is currently in its early design and architecture phase. Active design specifications are maintained in Simplified Chinese (`docs/zh/`, `client/docs/zh/`, and `python/docs/zh/`). Complete English documentation will be synced and published for the first release.
+> Movara is currently in early design and architecture preparation. Active specifications are maintained in Simplified Chinese (`docs/zh/`). Complete English documentation will be synced for the first release.
 
-## Platform Summary
+## Overview
 
-Movara is an open-source platform unifying **microscopic multi-agent traffic simulation** and **lightweight 3D human-in-the-loop driving and pedestrian simulation**:
+Movara is a multi-agent interaction simulator for autonomous transportation systems, supporting motor vehicles, non-motorized road users, and pedestrians across traffic management, mixed-traffic interaction, and repeatable intervention experiments.
 
-1. **Authoritative Rust Core (`crates/`)**
-   - Manages OpenDRIVE road networks, spatial queries, logical time, traffic signals, microscopic vehicles and pedestrians, traffic violations, contact detection, recording/replay, checkpoint branching, LAN synchronization, and Windows DirectInput force feedback.
-   - Supports both **deterministic lockstep mode** (headless batch runs, RL, branching experiments) and **real-time interactive mode** (human-in-the-loop driving and multi-terminal sessions).
-2. **Unified Godot 4 Client (`client/`)**
-   - Single application connecting in-process via `godot-rust` (`gdext`) or over LAN.
-   - Seamlessly switches between a **2D tactical console** and **3D driving/pedestrian/3DGS views**.
-   - Delegates human-driven ego vehicle dynamics to Jolt Physics while allowing kinematic visual proxying for non-human or RL-driven agents.
-   - Decouples logical/physical ground truth from pluggable visual backends (RoadRunner glTF 2.0, 3D Gaussian Splatting, and future world-model streams).
-3. **Python API (`python/`)**
-   - Provides zero-copy in-process headless execution via `PyO3` as well as network attachment to running sessions for research scripts, policy integration, and batch evaluation.
+- **Simulation Core (`crates/`)**: OpenDRIVE road networks, logical clock, traffic signals, microscopic vehicles and pedestrians, violations, contact detection, recording/replay, checkpoint branching, and LAN synchronization.
+- **Unified Client (`client/`)**: Dual-view Godot 4 client combining a 2D tactical console and 3D interactive views with decoupled visual backends.
+- **Python Interface (`python/`)**: In-process headless execution via `PyO3` and network attachment to live running sessions.
 
 ## Quick Links
 
 - [Repository README (English)](https://github.com/ZiyuZ/Movara/blob/main/README.md)
-- [中文文档入口 (Requirements)](../zh/requirements.md)
-- [Core Architecture (ZH)](../zh/core/core.md)
-- [Godot Client Design (ZH)](../../client/docs/zh/README.md)
-- [Python API (ZH)](../../python/docs/zh/README.md)
+- [平台需求 (Requirements - ZH)](../zh/requirements.md)
+- [核心设计 (Core Architecture - ZH)](../zh/core/core.md)
+- [客户端设计 (Client Design - ZH)](../zh/client/README.md)
+- [Python API (ZH)](../zh/python-api/README.md)
