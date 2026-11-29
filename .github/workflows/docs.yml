@@ -5,16 +5,12 @@ on:
     branches: [main]
     paths:
       - 'docs/**'
-      - 'client/docs/**'
-      - 'python/docs/**'
       - '.github/docs-site/**'
       - '.github/workflows/docs.yml'
       - 'LICENSE'
   pull_request:
     paths:
       - 'docs/**'
-      - 'client/docs/**'
-      - 'python/docs/**'
       - '.github/docs-site/**'
       - '.github/workflows/docs.yml'
       - 'LICENSE'

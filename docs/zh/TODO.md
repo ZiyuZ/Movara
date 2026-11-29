@@ -22,13 +22,13 @@
 
 ### 第 3 批：Godot 4 客户端设计
 
-- [x] 移除旧 `docs/zh/core/gui.md`，重写 `client/docs/zh/README.md` 并新增 `client/docs/zh/architecture.md`
+- [x] 移除旧 `docs/zh/core/gui.md`，重写 `docs/zh/client/README.md` 并新增 `docs/zh/client/architecture.md`
 - [x] 明确单程序双视角、数据源桥接、Jolt 主车物理、展示平滑隔离、端内本地标定与 3DGS 可插拔视觉层
 - [x] 更新既有工作区与轨迹交互文档路径，明确其作为 Godot `Theme` 参考基线的定位
 
 ### 第 4 批：Python API、开发指南与验证方案
 
-- [x] 重写 `python/docs/zh/README.md`、`runtime.md`、`transport.md`（PyO3 进程内直连为主、局域网远端连接为辅）
+- [x] 重写 `docs/zh/python-api/README.md`、`runtime.md`、`transport.md`（PyO3 进程内直连为主、局域网远端连接为辅）
 - [x] 重写 `docs/zh/development.md`（工程组织、Windows 工具链、Rust 编译与磁盘优化、双语与文档规范）
 - [x] 重写 `docs/zh/core/prototype.md` 与 `docs/zh/core/validation.md`（Phase 0 最小闭环与技术验证计划）
 - [x] 同步 VitePress 配置并完成全仓 `just rumdl` 校验

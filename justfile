@@ -6,7 +6,7 @@ diagrams *args="":
     bun.exe run docs/diagrams/build.ts {{ args }}
 
 ui-prototype:
-    bun.exe run --tsconfig-override=client/docs/zh/prototype/tsconfig.json client/docs/zh/prototype/build.ts
+    bun.exe run --tsconfig-override=docs/zh/client/prototype/tsconfig.json docs/zh/client/prototype/build.ts
 
 fmt:
     cargo.exe fmt --all

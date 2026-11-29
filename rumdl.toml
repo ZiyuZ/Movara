@@ -22,9 +22,6 @@ disable = ["MD013", "MD033", "MD036", "MD040", "MD045"]
 # List of file/directory patterns to include for linting (if provided, only these will be linted)
 include = [
   "docs/**/*.md",
-  "client/docs/**/*.md",
-  "python/docs/**/*.md",
-  "crates/*/docs/**/*.md",
   "src/**/*.md",
   "README.md",
   "README.zh-CN.md",

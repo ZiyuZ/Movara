@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="422" viewBox="0 0 1200 422" role="img" aria-labelledby="title desc">
+<title id="title">检查点保存与多分支对照实验</title>
+<desc id="desc">检查点保存与多分支对照实验</desc>
+<defs>
+<marker id="arr" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="9" refX="10" refY="4.5" orient="auto"><path d="M0 0.5L10.5 4.5L0 8.5Z" fill="#177c79"/></marker>
+<marker id="gold" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="9" refX="10" refY="4.5" orient="auto"><path d="M0 0.5L10.5 4.5L0 8.5Z" fill="#93661f"/></marker>
+</defs>
+<rect width="100%" height="100%" rx="16" fill="#f8fafc"/>
+<g font-family="Microsoft YaHei, Noto Sans CJK SC, Segoe UI, sans-serif">
+<text x="36" y="42" font-size="22" fill="#243747" text-anchor="start" font-weight="600">检查点保存与多分支对照实验</text>
+<rect x="36" y="80" width="1128" height="306" rx="14" fill="#ffffff" stroke="#d2dde3" stroke-width="1.2"/>
+<text x="56" y="112" font-size="16.5" fill="#607585" text-anchor="start" font-weight="600">共同历史与干预分叉</text>
+<rect x="56" y="214" width="266" height="80" rx="10" fill="#e8f2f1" stroke="#b5d6d3" stroke-width="1.2"/>
+<text x="189" y="247.8" font-size="15" fill="#243747" text-anchor="middle" font-weight="600">Tick 0 → 200 · 共同历史</text>
+<text x="189" y="271.6" font-size="13" fill="#607585" text-anchor="middle">分叉前状态与随机序列一致</text>
+<rect x="378" y="212" width="236" height="84" rx="10" fill="#faf4e8" stroke="#93661f" stroke-width="1.8"/>
+<text x="496" y="247.9" font-size="15.5" fill="#93661f" text-anchor="middle" font-weight="600">检查点 @ Tick 200</text>
+<text x="496" y="271.6" font-size="13" fill="#607585" text-anchor="middle">世界 · 记忆 · 随机源 · 队列</text>
+<rect x="670" y="142" width="350" height="64" rx="10" fill="#e8f2f1" stroke="#b5d6d3" stroke-width="1.2"/>
+<text x="845" y="167.6" font-size="14.5" fill="#243747" text-anchor="middle" font-weight="600">分支 A · 基线运行（无干预）</text>
+<text x="845" y="191.1" font-size="13" fill="#607585" text-anchor="middle">沿原配时与策略继续演化至 Tick 600</text>
+<rect x="670" y="222" width="350" height="64" rx="10" fill="#faf4e8" stroke="#e2d2b6" stroke-width="1.3"/>
+<text x="845" y="247.6" font-size="14.5" fill="#93661f" text-anchor="middle" font-weight="600">分支 B · 注入信号干预（绿灯提前 3s）</text>
+<text x="845" y="271.1" font-size="13" fill="#607585" text-anchor="middle">各主体按新信号重新决策</text>
+<rect x="670" y="302" width="350" height="64" rx="10" fill="#faf4e8" stroke="#e2d2b6" stroke-width="1.3" stroke-dasharray="6 4"/>
+<text x="845" y="327.6" font-size="14.5" fill="#93661f" text-anchor="middle" font-weight="600">分支 C · 切换策略或触发行人横穿</text>
+<text x="845" y="351.1" font-size="13" fill="#607585" text-anchor="middle">记录来源运行 ID 与分叉时刻</text>
+<path d="M322 254 L376 254" fill="none" stroke="#177c79" stroke-width="2" stroke-linecap="butt" stroke-linejoin="round" marker-end="url(#arr)"/>
+<path d="M614 237.2 L641 237.2 L641 174 L668 174" fill="none" stroke="#177c79" stroke-width="2" stroke-linecap="butt" stroke-linejoin="round" marker-end="url(#arr)"/>
+<path d="M614 254 L668 254" fill="none" stroke="#93661f" stroke-width="2" stroke-linecap="butt" stroke-linejoin="round" marker-end="url(#gold)"/>
+<path d="M614 270.8 L641 270.8 L641 334 L668 334" fill="none" stroke="#93661f" stroke-width="2" stroke-linecap="butt" stroke-linejoin="round" stroke-dasharray="6 4" marker-end="url(#gold)"/>
+</g>
+</svg>

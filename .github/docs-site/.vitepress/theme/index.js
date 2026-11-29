@@ -11,6 +11,7 @@ function installImageLightbox() {
     let stage = null;
     let content = null;
     let zoomLabel = null;
+    let captionEl = null;
     let scale = 1;
     let tx = 0;
     let ty = 0;
@@ -57,9 +58,11 @@ function installImageLightbox() {
                 <button type="button" data-action="close" title="Close (Esc)">&times;</button>
             </div>
             <div class="movara-lightbox-stage"></div>
+            <div class="movara-lightbox-caption"></div>
         `;
         stage = overlay.querySelector('.movara-lightbox-stage');
         zoomLabel = overlay.querySelector('.movara-lightbox-zoom');
+        captionEl = overlay.querySelector('.movara-lightbox-caption');
 
         overlay.addEventListener('click', (event) => {
             const btn = event.target.closest('button[data-action]');
@@ -133,6 +136,18 @@ function installImageLightbox() {
             const cloned = target.cloneNode(true);
             cloned.classList.add('movara-lightbox-content');
             content = cloned;
+        }
+        let captionText = '';
+        const fig = target.closest('figure');
+        if (fig) {
+            captionText = fig.querySelector('figcaption')?.textContent?.trim() || '';
+        }
+        if (!captionText && target.tagName.toLowerCase() === 'img') {
+            captionText = target.alt?.trim() || '';
+        }
+        if (captionEl) {
+            captionEl.textContent = captionText;
+            captionEl.style.display = captionText ? 'block' : 'none';
         }
         stage.appendChild(content);
         resetView();

@@ -20,8 +20,8 @@
 | 内容 | 目录 |
 | --- | --- |
 | Rust 核心与绑定 | `crates/` |
-| Godot 4 客户端工程与文档 | `client/`、`client/docs/zh/` |
-| Python 源码、测试与文档 | `python/src/`、`python/tests/`、`python/docs/zh/` |
+| Godot 4 客户端工程与文档 | `client/`、`docs/zh/client/` |
+| Python 源码、测试与文档 | `python/src/`、`python/tests/`、`docs/zh/python-api/` |
 | 可分发地图与场景样例 | `assets/maps/`、`assets/scenes/` |
 | 构建产物与工具缓存 | `.cache/`（可随时清空重建，已忽略） |
 | 本机工作笔记与临时站点工程 | `.local/`（不纳入 Git） |
@@ -105,21 +105,20 @@ Python 侧使用 `uv` 管理虚拟环境，使用 `ruff` 负责检查与格式�
 
 ### 文档目录布局
 
-正式文档采用 `zh/` 与 `en/` 平级目录组织，按三大模块就近存放：
+正式文档全部统一归口在根 `docs/` 下，按 `zh/` 与 `en/` 平级组织：
 
-- `docs/zh/` 与 `docs/en/`：平台总览、路线图、筹备计划、开发指南及 Rust 核心设计（`docs/zh/core/`）。
-- `client/docs/zh/` 与 `client/docs/en/`：Godot 4 客户端架构、双视角设计、视觉参考规范与交互原型。
-- `python/docs/zh/` 与 `python/docs/en/`：Python API 运行模型、会话、控制与示例。
+- `docs/zh/` 与 `docs/en/`：包含平台顶层文档、Rust 核心设计（`core/`）、Godot 客户端设计（`client/`）、Python API 文档（`python-api/`）及按专题分组的图示目录（`figures/{core,network,agents,client,python}/`）。
+- `docs/diagrams/`：轻量 TypeScript SVG 渲染器与按同专题分组的图表源码。
 
 仓库根目录维护英文主入口 `README.md` 与中文入口 `README.zh-CN.md`。开发期以 `zh/` 中文文档为主维护，在 `en/` 保留占位说明，并于首个正式 Release 前同步生成完整英文文档。
 
 ### VitePress 构建流程
 
-文档站配置、构建脚本与依赖集中在 `.github/docs-site/`，由 Bun 管理。`.github/docs-site/prepare.mjs` 将 `docs`、`client/docs`、`python/docs` 按仓库相对路径汇集到 `.local/docs-site/project/content/` 后执行构建，保持跨模块链接与 SVG 引用有效。新增页面或调整目录时，同步更新 `.github/docs-site/.vitepress/config.mjs` 的导航配置。
+文档站配置、构建脚本与依赖集中在 `.github/docs-site/`，由 Bun 管理。`.github/docs-site/prepare.mjs` 仅需将 `docs/` 汇集到 `.local/docs-site/project/content/` 后执行构建，跨模块链接与 SVG 引用保持仓库相对路径有效。新增页面或调整目录时，同步更新 `.github/docs-site/.vitepress/config.mjs` 的导航配置。
 
 ### 文档维护
 
 - 正式文档面向第三方读者，维护稳定的设计、接口与规范。任务进度集中在[工程筹备计划](TODO.md)，详细调研与工作记录放在已忽略的 `.local/notes/`。
 - 正文采用正面陈述，行文平实克制。避免使用比喻，避免堆砌无实质信息量的修饰词。
 - 中文正文尽量不使用分号，改用短句或列表组织并列关系。概念对照与范围限制独立成句。
-- 图示采用独立绘制的 SVG，并在附近保留折叠的 Mermaid 源码块。修改正文或移动文件后，同步检查跨文档相对链接并执行 `just rumdl`。
+- 图示分为架构/流程图（由 `docs/diagrams/` 渲染生成）与手写几何 SVG 两类。所有图表遵循仓库内的 `docs/diagrams/README.md` 规范，只表达结构与数据流，不在图内塞入正文说明、效果口号或无关备注。修改正文或图表后，同步检查跨文档相对链接并执行 `just diagrams` 与 `just rumdl`。

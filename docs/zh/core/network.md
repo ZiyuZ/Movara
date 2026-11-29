@@ -10,7 +10,7 @@ Movara 以承载表面、实体障碍和主体实际位姿描述物理空间，�
 
 车辆可以逆行、从出口匝道驶入、驶上人行道或离开道路。道路归属和规则状态根据实际位置计算。主体类别不构成将其限制在指定车道内的运动边界。
 
-![物理空间与交通组织](figures/network-diagram-1.svg)
+![物理空间与交通组织](../figures/network/network-diagram-1.svg)
 
 <details>
 <summary>图示源码（Mermaid）</summary>
@@ -86,7 +86,7 @@ Transform 表达三维位置与姿态；位置、线速度、加速度和角速�
 
 ### 地图对象关系
 
-![地图概念对象关系](figures/network-diagram-2.svg)
+![地图概念对象关系](../figures/network/network-diagram-2.svg)
 
 <details>
 <summary>图示源码（Mermaid）</summary>
@@ -137,7 +137,7 @@ flowchart TB
 
 ### 地图与 Agent 的接口边界
 
-![地图与 Agent 的职责边界](figures/network-diagram-3.svg)
+![地图与 Agent 的职责边界](../figures/network/network-diagram-3.svg)
 
 <details>
 <summary>图示源码（Mermaid）</summary>
@@ -178,7 +178,7 @@ Agent 的路线和目标通过运行接口设置，实际位姿由世界保存�
 
 静态规则定义可以关联信号身份，当前灯色通过动态状态查询取得。信息适配负责向有限观测策略提供允许的数据，地图与规划接口沿用该信息范围。
 
-![查询、规划与执行流程](figures/network-diagram-4.svg)
+![查询、规划与执行流程](../figures/network/network-diagram-4.svg)
 
 <details>
 <summary>图示源码（Mermaid）</summary>
@@ -210,7 +210,7 @@ sequenceDiagram
 
 ### 普通道路与路口
 
-![路口连接与规则](figures/network-diagram-5.svg)
+![路口连接与规则](../figures/network/network-diagram-5.svg)
 
 <details>
 <summary>图示源码（Mermaid）</summary>
@@ -233,7 +233,7 @@ flowchart LR
 
 ### 立交与表面连接
 
-![立交侧视图：不同高度的承载表面通过坡面连接](figures/network-surfaces.svg)
+![立交侧视图：不同高度的承载表面通过坡面连接](../figures/network/network-surfaces.svg)
 
 <details>
 <summary>图示源码（Mermaid）</summary>
@@ -253,7 +253,7 @@ flowchart LR
 
 ### 车辆离开常规路线与区域内自由运动
 
-![空间俯视图：车辆经过障碍缺口进入广场，行人在区域内选择路径](figures/network-free-movement.svg)
+![空间俯视图：车辆经过障碍缺口进入广场，行人在区域内选择路径](../figures/network/network-free-movement.svg)
 
 <details>
 <summary>图示源码（Mermaid）</summary>
@@ -338,7 +338,7 @@ OpenDRIVE 导入器在 `movara-core` 中采用纯 Rust 实现，将受支持的�
 
 ### 坐标系与 3D 地图包
 
-![坐标系转换与 RoadRunner 地图包加载管线](figures/coord-and-map-pipeline.svg)
+![坐标系转换与 RoadRunner 地图包加载管线：逻辑路网与视觉网格各自进入对应引擎，全部轴向换算收口在 CoordTransform 边界](../figures/network/coord-and-map-pipeline.svg)
 
 核心路网采用本地公制**右手 Z-up 坐标系**（`+X` 朝东、`+Y` 朝北、`+Z` 朝上，与 OpenDRIVE 原生一致），可选保留地理参考元数据。Godot 4 与 Jolt Physics 采用**右手 Y-up 坐标系**（`+X` 朝右、`+Y` 朝上、`-Z` 朝前）。两者之间的全部位置、速度与姿态换算收口在 `movara-gdext` 的 `CoordTransform` 模块中：
 

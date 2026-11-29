@@ -20,7 +20,7 @@ Python 程序通过普通查询和批量动作即可控制主体。程序可以�
 
 Python 回调在调用方执行。Rust 参考策略在应用持有的运行上下文中执行。早期接入沿用这两条路径，具体插件 ABI、内嵌 Python 和跨机器推理调度另行评估。
 
-![研究代码、领域接口与运动执行的职责边界](../figures/policy-boundaries.svg)
+![研究代码、领域接口与运动执行的职责边界](../../figures/agents/policy-boundaries.svg)
 
 ## 指令层次与自主能力
 

@@ -31,7 +31,7 @@ Tick 表示内核逻辑步编号，固定步长为 `dt`，逻辑时刻为 `t_k =
 4. **运动推进与接触检测**：常规主体由 `movara-core` 运动学推进，外部物理驱动的主车应用本步同步位姿，随后在 `[t_k, t_(k+1))` 区间执行完整轮廓接触检测与规则违规判定。
 5. **提交状态与事件**：生成边界 `t_(k+1)` 的新状态版本、领域事件批次与只读快照，写入运行记录。
 
-![逻辑步执行阶段](figures/execution-diagram-1.svg)
+![逻辑步五阶段执行流程：单步固定推进 dt，同批次命令与动作在边界 k 统一生效，状态在边界 k+1 提交](../figures/core/execution-diagram-1.svg)
 
 <details>
 <summary>图示源码（Mermaid）</summary>
@@ -67,7 +67,7 @@ flowchart LR
 
 ## 外部物理驱动主车的同步语义
 
-![双时钟同步时序：Jolt 主车物理、方向盘 FFB 与 Rust 核心](figures/ego-jolt-sync.svg)
+![双时钟同步时序：高频 Jolt 物理子步保障驾驶手感与力反馈，核心逻辑步统一维护交通状态、接触与记录](../figures/core/ego-jolt-sync.svg)
 
 当人类驾驶员在 Godot 3D 端通过 Jolt Physics 驾驶主车时，高频物理循环与核心逻辑步按以下流程协同：
 
@@ -78,7 +78,7 @@ flowchart LR
 
 ## 局域网多终端同世界同步
 
-![局域网多终端同世界同步与断线隔离](figures/lan-multi-terminal.svg)
+![局域网多终端同世界同步拓扑：所有终端共享同一逻辑时钟与世界状态，端内本地标定不进网络，单端断线仅局部隔离](../figures/core/lan-multi-terminal.svg)
 
 在局域网多终端实验（如主试 2D 控制台 + 多台 3D 驾驶或行人被试端 + Python 实验脚本）中，始终由单一 `movara-server` 或主试机承载唯一 `movara-core` 实例：
 
@@ -107,7 +107,7 @@ flowchart LR
 
 ### 回放与实验分支
 
-![结果回放与检查点干预分支对比](figures/checkpoint-branching.svg)
+![检查点保存与多分支对照实验：从共同历史检查点恢复完整内部状态并注入新干预，分叉前历史保持一致](../figures/core/checkpoint-branching.svg)
 
 平台明确区分两种复现机制，服务不同科研需求：
 

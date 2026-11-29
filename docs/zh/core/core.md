@@ -1,6 +1,6 @@
 # 核心设计
 
-Movara 由 Rust 核心、Godot 4 客户端和 Python 接口组成。本文定义 Rust 核心的模块边界、世界模型、坐标约定和程序接口。客户端架构与界面设计见[Godot 客户端](../../../client/docs/zh/README.md)，Python 使用方式见[Python API](../../../python/docs/zh/README.md)。
+Movara 由 Rust 核心、Godot 4 客户端和 Python 接口组成。本文定义 Rust 核心的模块边界、世界模型、坐标约定和程序接口。客户端架构与界面设计见[Godot 客户端](../client/README.md)，Python 使用方式见[Python API](../python-api/README.md)。
 
 ## 系统结构
 
@@ -17,7 +17,7 @@ Movara 由 Rust 核心、Godot 4 客户端和 Python 接口组成。本文定义
 
 `movara-core` 不依赖图形界面或特定绑定框架，可独立编译与测试。`movara-gdext` 与 `movara-py` 仅承担接口绑定，将过程宏和跨语言类型转换隔离在核心之外。
 
-![Movara 总体架构与三种运行形态](figures/architecture-overview.svg)
+![Movara 总体架构与三种运行形态：Godot 客户端中的帧间插值、弱网外推与 3D 骨骼动画仅用于展示，科研记录与规则判定始终以 movara-core 为准](../figures/core/architecture-overview.svg)
 
 ### 运行形态
 

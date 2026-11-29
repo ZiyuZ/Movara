@@ -29,7 +29,7 @@ Agent 表示实体参与决策与控制的能力。车辆、非机动车和行�
 
 Agent 运行状态通过实体 ID 关联世界中的实体。位置、速度和轮廓以世界中的实体状态为准。策略内部估计需要保留其来源和时刻，并遵循允许信息范围。
 
-![主体状态、行为与运动反馈](../figures/agents-diagram-1.svg)
+![主体状态、行为与运动反馈](../../figures/agents/agents-diagram-1.svg)
 
 <details>
 <summary>图示源码（Mermaid）</summary>

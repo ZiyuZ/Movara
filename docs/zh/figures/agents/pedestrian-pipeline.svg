@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="540" viewBox="0 0 1200 540" role="img" aria-labelledby="title desc">
+<title id="title">核心行人导航与刺激事件闭环</title>
+<desc id="desc">核心行人导航与刺激事件闭环</desc>
+<defs>
+<marker id="arr" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="9" refX="10" refY="4.5" orient="auto"><path d="M0 0.5L10.5 4.5L0 8.5Z" fill="#177c79"/></marker>
+<marker id="gold" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="9" refX="10" refY="4.5" orient="auto"><path d="M0 0.5L10.5 4.5L0 8.5Z" fill="#93661f"/></marker>
+</defs>
+<rect width="100%" height="100%" rx="16" fill="#f8fafc"/>
+<g font-family="Microsoft YaHei, Noto Sans CJK SC, Segoe UI, sans-serif">
+<text x="36" y="42" font-size="22" fill="#243747" text-anchor="start" font-weight="600">核心行人导航与刺激事件闭环</text>
+<rect x="36" y="80" width="274" height="186" rx="14" fill="#ffffff" stroke="#d2dde3" stroke-width="1.2"/>
+<text x="56" y="112" font-size="16.5" fill="#607585" text-anchor="start" font-weight="600">触发来源</text>
+<rect x="56" y="142" width="234" height="46" rx="10" fill="#e8f2f1" stroke="#b5d6d3" stroke-width="1.2"/>
+<text x="173" y="169.7" font-size="13.5" fill="#243747" text-anchor="middle" font-weight="600">2D 控制台手动触发</text>
+<rect x="56" y="200" width="234" height="46" rx="10" fill="#f8fafc" stroke="#d2dde3" stroke-width="1.2"/>
+<text x="173" y="227.7" font-size="13.5" fill="#243747" text-anchor="middle" font-weight="600">Python 条件脚本 / 定时命令</text>
+<rect x="36" y="288" width="274" height="216" rx="14" fill="#ffffff" stroke="#177c79" stroke-width="1.8"/>
+<text x="56" y="320" font-size="16.5" fill="#177c79" text-anchor="start" font-weight="600">路网语义区域</text>
+<rect x="56" y="350" width="234" height="38" rx="10" fill="#e8f2f1" stroke="#b5d6d3" stroke-width="1.2"/>
+<text x="173" y="373.4" font-size="12.5" fill="#243747" text-anchor="middle" font-weight="600">Sidewalk（人行道）</text>
+<rect x="56" y="398" width="234" height="38" rx="10" fill="#e8f2f1" stroke="#b5d6d3" stroke-width="1.2"/>
+<text x="173" y="421.4" font-size="12.5" fill="#243747" text-anchor="middle" font-weight="600">Crosswalk（斑马线 · 绑信号）</text>
+<rect x="56" y="446" width="234" height="38" rx="10" fill="#faf4e8" stroke="#e2d2b6" stroke-width="1.3"/>
+<text x="173" y="469.4" font-size="12.5" fill="#93661f" text-anchor="middle" font-weight="600">Roadway（车行道 · 违规解锁）</text>
+<rect x="362" y="80" width="472" height="424" rx="14" fill="#ffffff" stroke="#177c79" stroke-width="1.8"/>
+<text x="382" y="112" font-size="16.5" fill="#177c79" text-anchor="start" font-weight="600">movara-core · 行人决策与运动引擎</text>
+<rect x="382" y="142" width="432" height="94" rx="10" fill="#e8f2f1" stroke="#b5d6d3" stroke-width="1.2"/>
+<text x="598" y="171.1" font-size="14.5" fill="#243747" text-anchor="middle" font-weight="600">常规守规路径（Sidewalk | Crosswalk）</text>
+<text x="598" y="194.6" font-size="13" fill="#607585" text-anchor="middle">沿人行道导航 · 斑马线按信号通行</text>
+<text x="598" y="217.6" font-size="13" fill="#607585" text-anchor="middle">过街前检测来车距离与 TTC</text>
+<rect x="382" y="266" width="432" height="94" rx="10" fill="#faf4e8" stroke="#93661f" stroke-width="1.3"/>
+<text x="598" y="295.1" font-size="14.5" fill="#93661f" text-anchor="middle" font-weight="600">刺激事件接管（违规横穿 / 鬼探头）</text>
+<text x="598" y="318.6" font-size="13" fill="#243747" text-anchor="middle">临时开启 Roadway 掩码与跨路目标点</text>
+<text x="598" y="341.6" font-size="13" fill="#607585" text-anchor="middle">按主车 TTC 触发冲出 · 结束后交还常规策略</text>
+<rect x="382" y="390" width="432" height="94" rx="10" fill="#f8fafc" stroke="#d2dde3" stroke-width="1.2"/>
+<text x="598" y="419.1" font-size="14.5" fill="#243747" text-anchor="middle" font-weight="600">群体避障与运动推进</text>
+<text x="598" y="442.6" font-size="13" fill="#607585" text-anchor="middle">输出世界速度向量 (vx, vy) 与朝向</text>
+<text x="598" y="465.6" font-size="13" fill="#607585" text-anchor="middle">区间接触检测 · 违规事件 · 录制</text>
+<rect x="886" y="80" width="278" height="424" rx="14" fill="#ffffff" stroke="#d2dde3" stroke-width="1.2"/>
+<text x="906" y="112" font-size="16.5" fill="#607585" text-anchor="start" font-weight="600">多端输出</text>
+<rect x="906" y="142" width="238" height="92" rx="10" fill="#e8f2f1" stroke="#b5d6d3" stroke-width="1.2"/>
+<text x="1025" y="170.3" font-size="15" fill="#243747" text-anchor="middle" font-weight="600">Godot 3D 视景</text>
+<text x="1025" y="194.1" font-size="13" fill="#607585" text-anchor="middle">AnimationTree 骨骼混合</text>
+<text x="1025" y="217.1" font-size="13" fill="#607585" text-anchor="middle">地形贴地 · LookAt</text>
+<rect x="906" y="267" width="238" height="92" rx="10" fill="#f8fafc" stroke="#d2dde3" stroke-width="1.2"/>
+<text x="1025" y="306.8" font-size="15" fill="#243747" text-anchor="middle" font-weight="600">Godot 2D 态势画布</text>
+<text x="1025" y="330.6" font-size="13" fill="#607585" text-anchor="middle">轮廓 · 速度箭头 · 轨迹</text>
+<rect x="906" y="392" width="238" height="92" rx="10" fill="#f8fafc" stroke="#d2dde3" stroke-width="1.2"/>
+<text x="1025" y="431.8" font-size="15" fill="#243747" text-anchor="middle" font-weight="600">Python 无头接口</text>
+<text x="1025" y="455.6" font-size="13" fill="#607585" text-anchor="middle">批量状态快照与事件流</text>
+<path d="M310 173 L360 173" fill="none" stroke="#93661f" stroke-width="2" stroke-linecap="butt" stroke-linejoin="round" marker-end="url(#gold)"/>
+<path d="M310 396 L360 396" fill="none" stroke="#177c79" stroke-width="2" stroke-linecap="butt" stroke-linejoin="round" marker-end="url(#arr)"/>
+<path d="M834 292 L884 292" fill="none" stroke="#177c79" stroke-width="2" stroke-linecap="butt" stroke-linejoin="round" marker-end="url(#arr)"/>
+</g>
+</svg>
