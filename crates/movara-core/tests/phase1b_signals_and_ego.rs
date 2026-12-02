@@ -1,7 +1,7 @@
 //! Phase 1B acceptance tests: OpenDRIVE traffic signal binding, red-light stopping,
 //! external Jolt ego pose sync, and 3D vertical separation contact filtering.
 
-use std::path::PathBuf;
+use std::{collections::BTreeMap, path::PathBuf};
 
 use movara_core::contact::footprints_overlap;
 use movara_core::{
@@ -184,6 +184,125 @@ fn opendrive_auto_cruise_yields_without_self_contact() {
         cleared.into_iter().all(|passed| passed),
         "both approaches must clear the crossing"
     );
+}
+
+#[test]
+fn scenario_basic_1000_steps_no_traffic_deadlock() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.local/maps/ScenarioBasic/ScenarioBasic.xodr");
+    if !path.exists() {
+        return;
+    }
+    let map = parse_xodr_file(&path).expect("parse ScenarioBasic");
+    let network = RoadNetwork::from_opendrive(&map, 2.5).expect("build ScenarioBasic");
+    let config = TrafficFlowConfig::default();
+    let footprint = Footprint::Rectangle {
+        length: config.vehicle_length,
+        width: config.vehicle_width,
+    };
+    let mut traffic =
+        OpenWorldTraffic::new(network, config, 2026).expect("spawn ScenarioBasic traffic");
+    let mut first_contact = None;
+    let mut first_overlap = None;
+    let mut windows = Vec::new();
+    for window in 0..3 {
+        let mut positions: BTreeMap<_, _> = traffic
+            .vehicles()
+            .iter()
+            .map(|car| (car.id, (car.pose.position, car.pose.position)))
+            .collect();
+        let mut speed_sum = 0.0;
+        let mut samples = 0;
+        for step in 0..500 {
+            traffic.step(0.02).expect("step ScenarioBasic");
+            let tick = window * 500 + step + 1;
+            if first_contact.is_none() {
+                first_contact = traffic.ego_contact_record().map(|contact| (tick, contact));
+            }
+            let cars = traffic.vehicles();
+            for (index, car) in cars.iter().enumerate() {
+                speed_sum += car.speed;
+                samples += 1;
+                if let Some((_, last)) = positions.get_mut(&car.id) {
+                    *last = car.pose.position;
+                }
+                if first_overlap.is_none() {
+                    first_overlap = cars[index + 1..]
+                        .iter()
+                        .find(|other| {
+                            !are_vertically_separated(
+                                car.pose.position.z,
+                                config.vehicle_height,
+                                other.pose.position.z,
+                                config.vehicle_height,
+                            ) && footprints_overlap(footprint, car.pose, footprint, other.pose)
+                        })
+                        .map(|other| (tick, car.clone(), other.clone()));
+                }
+            }
+        }
+        let moved = positions
+            .values()
+            .filter(|(start, end)| (end.x - start.x).hypot(end.y - start.y) > 10.0)
+            .count();
+        windows.push((speed_sum / f64::from(samples), moved, positions.len()));
+    }
+    let (mean_speed, moved, count) = windows[2];
+    println!("ScenarioBasic (mean m/s, moved >10 m, initial count) per 10 s: {windows:?}");
+    assert!(
+        windows.iter().all(|&(speed, _, _)| speed > 0.0),
+        "a 10 s window had no traffic movement"
+    );
+    assert!(
+        mean_speed > 2.0 && moved * 2 > count,
+        "ScenarioBasic traffic stalled: {windows:?}; first overlap: {first_overlap:?}"
+    );
+    assert!(
+        first_contact.is_none(),
+        "ego contact: {first_contact:?}; first overlap: {first_overlap:?}; {windows:?}"
+    );
+    assert!(
+        first_overlap.is_none(),
+        "vehicle overlap: {first_overlap:?}"
+    );
+}
+
+#[test]
+fn parallel_opendrive_lanes_do_not_brake_for_each_other() {
+    let lane = r#"<lanes><laneSection s="0"><right><lane id="-1" type="driving">
+        <width sOffset="0" a="2.8" b="0" c="0" d="0"/>
+        </lane></right></laneSection></lanes>"#;
+    for (x, y, yaw) in [(7.0, 4.2, 0.0), (28.0, 1.4, std::f64::consts::PI)] {
+        let map = parse_xodr(&format!(
+            r#"<OpenDRIVE><header revMajor="1" revMinor="8"/>
+            <road id="1" junction="-1" length="60"><planView>
+            <geometry s="0" x="0" y="1.4" hdg="0" length="60"><line/></geometry>
+            </planView>{lane}</road>
+            <road id="2" junction="-1" length="60"><planView>
+            <geometry s="0" x="{x}" y="{y}" hdg="{yaw}" length="60"><line/></geometry>
+            </planView>{lane}</road></OpenDRIVE>"#
+        ))
+        .expect("parse parallel lanes");
+        let network = RoadNetwork::from_opendrive(&map, 2.5).expect("build parallel lanes");
+        let config = TrafficFlowConfig {
+            target_vehicle_count: 2,
+            ..Default::default()
+        };
+        let mut flow =
+            OpenWorldTraffic::new(network, config, 2026).expect("spawn parallel traffic");
+        for _ in 0..100 {
+            flow.step(0.02).expect("step parallel traffic");
+            assert_eq!(flow.vehicles().len(), 2);
+            assert!(
+                flow.vehicles()
+                    .iter()
+                    .all(|car| car.speed == config.cruise_speed_mps && !car.brake_light),
+                "parallel lane caused braking: {:?}",
+                flow.vehicles()
+            );
+        }
+        assert!(!flow.ego_contact_active());
+    }
 }
 
 #[test]

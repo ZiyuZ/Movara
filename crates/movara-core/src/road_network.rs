@@ -1004,7 +1004,10 @@ impl OpenWorldTraffic {
                     break;
                 }
                 let id = vehicles.len() as u64 + 1;
-                vehicles.push(spawn_vehicle(&network, config, id, lane_index, s)?);
+                let candidate = spawn_vehicle(&network, config, id, lane_index, s)?;
+                if spawn_is_clear(config, candidate.pose, &vehicles) {
+                    vehicles.push(candidate);
+                }
                 let next = s + clearance;
                 if next > s && next <= network.driving_lanes[lane_index].length - half_length {
                     next_positions.push((lane_index, next));
@@ -1059,6 +1062,16 @@ impl OpenWorldTraffic {
         let footprint = self.config.vehicle_length + FOLLOW_MARGIN_M;
         let clearance = self.config.min_spawn_clearance_m.max(footprint);
         let mut occupants = vec![Vec::new(); self.network.driving_lanes.len()];
+        let mut occupied_poses: BTreeMap<_, _> = self
+            .vehicles
+            .iter()
+            .map(|vehicle| (vehicle.id, vehicle.pose))
+            .collect();
+        let rect = Footprint::Rectangle {
+            length: self.config.vehicle_length,
+            width: self.config.vehicle_width,
+        };
+        let height = self.config.vehicle_height;
         // An externally controlled pose has no current lane station.
         let external_count = usize::from(self.ego_external_physics);
         let mut by_lane: Vec<_> = self.vehicles.iter().skip(external_count).collect();
@@ -1191,17 +1204,37 @@ impl OpenWorldTraffic {
                 }
             }
             if exited {
+                occupied_poses.remove(&vehicle.id);
                 despawned_count += 1;
             } else {
                 vehicle.s_along_lane = s;
                 vehicle.pose = self.network.sample_lane_pose(vehicle.lane_index, s)?;
+                // Curves and junction links can bring the next pose into another
+                // footprint even when the current heading rays do not intersect.
+                if occupied_poses.iter().any(|(&id, &pose)| {
+                    id != vehicle.id
+                        && !are_vertically_separated(
+                            vehicle.pose.position.z,
+                            height,
+                            pose.position.z,
+                            height,
+                        )
+                        && footprints_overlap(rect, vehicle.pose, rect, pose)
+                }) {
+                    vehicle.lane_index = original.lane_index;
+                    vehicle.s_along_lane = original.s_along_lane;
+                    vehicle.pose = original.pose;
+                    vehicle.speed = 0.0;
+                    limited_by_traffic = true;
+                }
                 vehicle.brake_light = yielding
                     || (vehicle.speed - original.speed) / dt < -0.4
                     || (limited_by_traffic && vehicle.speed < 0.35);
                 let turn = lookahead_turn(&self.network, &vehicle)?;
                 vehicle.left_blinker = turn > 0.25;
                 vehicle.right_blinker = turn < -0.25;
-                occupants[vehicle.lane_index].push((vehicle.id, s));
+                occupants[vehicle.lane_index].push((vehicle.id, vehicle.s_along_lane));
+                occupied_poses.insert(vehicle.id, vehicle.pose);
                 vehicles.push(vehicle);
             }
         }
@@ -1216,24 +1249,18 @@ impl OpenWorldTraffic {
                     break;
                 }
                 if occupants[lane_index].iter().all(|&(_, s)| s >= clearance) {
-                    vehicles.push(spawn_vehicle(
-                        &self.network,
-                        self.config,
-                        next_entity_id,
-                        lane_index,
-                        0.0,
-                    )?);
+                    let candidate =
+                        spawn_vehicle(&self.network, self.config, next_entity_id, lane_index, 0.0)?;
+                    if !spawn_is_clear(self.config, candidate.pose, &vehicles) {
+                        continue;
+                    }
+                    vehicles.push(candidate);
                     occupants[lane_index].push((next_entity_id, 0.0));
                     next_entity_id += 1;
                     spawned_count += 1;
                 }
             }
         }
-        let rect = Footprint::Rectangle {
-            length: self.config.vehicle_length,
-            width: self.config.vehicle_width,
-        };
-        let height = self.config.vehicle_height;
         let contact = vehicles.split_first().and_then(|(ego, others)| {
             let vehicle_contact = others
                 .iter()
@@ -1405,27 +1432,34 @@ impl OpenWorldTraffic {
     }
 
     fn crosswalk_clear(&self, crosswalk_id: u32) -> bool {
-        let crosswalk = &self.network.crosswalks[crosswalk_id as usize];
-        let strip = Footprint::Rectangle {
-            length: crosswalk.length + 2.0 * NetworkPedestrian::RADIUS,
-            width: 2.0 * NetworkPedestrian::RADIUS,
-        };
-        let pose = Pose3 {
-            position: crosswalk.center,
-            yaw: crosswalk.heading,
-            ..Pose3::default()
-        };
+        let crossing = self.pedestrian_crossings[crosswalk_id as usize]
+            .as_ref()
+            .expect("pedestrian crosses only connected routes");
         let car = Footprint::Rectangle {
             length: self.config.vehicle_length,
             width: self.config.vehicle_width,
         };
-        !self.vehicles.iter().any(|vehicle| {
-            !are_vertically_separated(
-                crosswalk.center.z,
-                NetworkPedestrian::HEIGHT,
-                vehicle.pose.position.z,
-                self.config.vehicle_height,
-            ) && footprints_overlap(strip, pose, car, vehicle.pose)
+        // Check the sidewalk connectors as well as the painted part of the crossing.
+        crossing.path.points.windows(2).all(|pair| {
+            let (a, b) = (pair[0], pair[1]);
+            let (dx, dy) = (b.x - a.x, b.y - a.y);
+            let strip = Footprint::Rectangle {
+                length: dx.hypot(dy) + 2.0 * NetworkPedestrian::RADIUS,
+                width: 2.0 * NetworkPedestrian::RADIUS,
+            };
+            let pose = Pose3 {
+                position: blend_point(a, b, 0.5),
+                yaw: dy.atan2(dx),
+                ..Pose3::default()
+            };
+            !self.vehicles.iter().any(|vehicle| {
+                !are_vertically_separated(
+                    a.z.min(b.z),
+                    NetworkPedestrian::HEIGHT + (a.z - b.z).abs(),
+                    vehicle.pose.position.z,
+                    self.config.vehicle_height,
+                ) && footprints_overlap(strip, pose, car, vehicle.pose)
+            })
         })
     }
 
@@ -1436,7 +1470,7 @@ impl OpenWorldTraffic {
     ) -> f64 {
         let position = vehicle.pose.position;
         let (sin, cos) = vehicle.pose.yaw.sin_cos();
-        let in_junction = self.network.driving_lanes[vehicle.lane_index].is_junction_lane;
+        let lane = &self.network.driving_lanes[vehicle.lane_index];
         let half_length = self.config.vehicle_length * 0.5;
         let half_width = self.config.vehicle_width * 0.5;
         let mut distance = f64::INFINITY;
@@ -1445,11 +1479,11 @@ impl OpenWorldTraffic {
             if other.id == vehicle.id || (!external && other.lane_index == vehicle.lane_index) {
                 continue;
             }
-            let other_in_junction = self.network.driving_lanes[other.lane_index].is_junction_lane;
+            let other_lane = &self.network.driving_lanes[other.lane_index];
             // Vehicles already in the junction go first, then lower IDs. The same
             // priority order applies to every pair so yielding cannot form a cycle.
-            let has_priority =
-                external || (!other_in_junction, other.id) < (!in_junction, vehicle.id);
+            let has_priority = external
+                || (!other_lane.is_junction_lane, other.id) < (!lane.is_junction_lane, vehicle.id);
             let point = other.pose.position;
             let (dx, dy) = (point.x - position.x, point.y - position.y);
             if dx * dx + dy * dy >= CROSS_LANE_RANGE_M * CROSS_LANE_RANGE_M
@@ -1464,17 +1498,39 @@ impl OpenWorldTraffic {
             }
             let forward = dx * cos + dy * sin;
             let lateral = dy * cos - dx * sin;
-            if forward <= 0.5 {
-                continue;
-            }
             let (other_sin, other_cos) = other.pose.yaw.sin_cos();
             let turn_sin = cos * other_sin - sin * other_cos;
             let turn_cos = cos * other_cos + sin * other_sin;
+            // A shared downstream lane makes a taper a real merge, even while the
+            // two vehicles are still side by side and their headings are parallel.
+            let to_merge = lane.length - vehicle.s_along_lane;
+            let other_to_merge = other_lane.length - other.s_along_lane;
+            let merge_gap = self.config.vehicle_length + FOLLOW_MARGIN_M;
+            if !external
+                && has_priority
+                && turn_cos > 0.85
+                && to_merge < CROSS_LANE_RANGE_M
+                && other_to_merge < CROSS_LANE_RANGE_M
+                && other_to_merge < to_merge + merge_gap
+                && lane
+                    .successors
+                    .iter()
+                    .any(|next| other_lane.successors.contains(next))
+            {
+                distance = distance.min((to_merge - merge_gap).max(0.0));
+            }
+            if forward <= 0.5 {
+                continue;
+            }
+            let parallel = turn_sin.abs() <= 0.35 && (turn_cos < -0.75 || turn_cos > 0.85);
+            let parallel_clearance = self.config.vehicle_width + 0.35;
+            if parallel && lateral.abs() >= parallel_clearance {
+                continue;
+            }
             // Priority settles crossing conflicts, but does not let a car drive
             // into a stationary vehicle already occupying its forward corridor.
             let occupied_width = half_width * (1.0 + turn_cos.abs()) + half_length * turn_sin.abs();
-            if (has_priority && lateral.abs() < 3.0)
-                || (other.speed < 0.35 && lateral.abs() < occupied_width)
+            if (parallel || lateral.abs() < occupied_width) && (has_priority || other.speed < 0.35)
             {
                 let clearance = half_length * (1.0 + turn_cos.abs())
                     + half_width * turn_sin.abs()
@@ -1495,41 +1551,74 @@ impl OpenWorldTraffic {
             }
         }
         for pedestrian in pedestrians {
-            let PedestrianBehaviorState::Crossing { crosswalk_id, .. } = pedestrian.behavior else {
-                continue;
-            };
-            let crosswalk = &self.network.crosswalks[crosswalk_id as usize];
-            let dx = crosswalk.center.x - position.x;
-            let dy = crosswalk.center.y - position.y;
             if are_vertically_separated(
                 position.z,
                 self.config.vehicle_height,
-                crosswalk.center.z,
+                pedestrian.pose.position.z,
                 NetworkPedestrian::HEIGHT,
             ) {
                 continue;
             }
-            let forward = dx * cos + dy * sin;
-            let lateral = dy * cos - dx * sin;
-            let (walk_sin, walk_cos) = crosswalk.heading.sin_cos();
-            let across = cos * walk_sin - sin * walk_cos;
-            let along = cos * walk_cos + sin * walk_sin;
-            let buffer = half_length + NetworkPedestrian::RADIUS + CROSS_LANE_MARGIN_M;
-            if across.abs() > 0.35 {
-                let crossing = forward - lateral * along / across;
-                if (0.0..CROSS_LANE_RANGE_M).contains(&crossing)
-                    && (lateral / across).abs() <= 0.5 * crosswalk.length + half_width
-                {
-                    distance = distance.min((crossing - buffer).max(0.0));
-                }
-            }
             let dx = pedestrian.pose.position.x - position.x;
             let dy = pedestrian.pose.position.y - position.y;
             let forward = dx * cos + dy * sin;
-            if (0.0..CROSS_LANE_RANGE_M).contains(&forward)
-                && (dy * cos - dx * sin).abs() <= half_width + NetworkPedestrian::RADIUS
-            {
+            let lateral = dy * cos - dx * sin;
+            let buffer = half_length + NetworkPedestrian::RADIUS + CROSS_LANE_MARGIN_M;
+            if (0.0..CROSS_LANE_RANGE_M).contains(&forward) && lateral.abs() <= half_width + 0.6 {
                 distance = distance.min((forward - buffer).max(0.0));
+            }
+            let PedestrianBehaviorState::Crossing { crosswalk_id, .. } = pedestrian.behavior else {
+                continue;
+            };
+            let crossing = self.pedestrian_crossings[crosswalk_id as usize]
+                .as_ref()
+                .expect("pedestrian crosses only connected routes");
+            let from_start = crossing.sidewalks[0].0 == pedestrian.sidewalk_index;
+            let progress = pedestrian.s_along_path;
+            let end = crossing.path.length();
+            for (index, pair) in crossing.path.points.windows(2).enumerate() {
+                let (a, b, start, finish) = if from_start {
+                    (
+                        pair[0],
+                        pair[1],
+                        crossing.path.stations[index],
+                        crossing.path.stations[index + 1],
+                    )
+                } else {
+                    (
+                        pair[1],
+                        pair[0],
+                        end - crossing.path.stations[index + 1],
+                        end - crossing.path.stations[index],
+                    )
+                };
+                if finish <= progress {
+                    continue;
+                }
+                let a = if start <= progress {
+                    pedestrian.pose.position
+                } else {
+                    a
+                };
+                let walk_length = (b.x - a.x).hypot(b.y - a.y);
+                if walk_length == 0.0 {
+                    continue;
+                }
+                let (walk_cos, walk_sin) = ((b.x - a.x) / walk_length, (b.y - a.y) / walk_length);
+                let across = cos * walk_sin - sin * walk_cos;
+                if across.abs() <= 0.35 {
+                    continue;
+                }
+                let (dx, dy) = (a.x - position.x, a.y - position.y);
+                let lateral = dy * cos - dx * sin;
+                let walk_station = -lateral / across;
+                let station =
+                    dx * cos + dy * sin + walk_station * (cos * walk_cos + sin * walk_sin);
+                if (0.0..CROSS_LANE_RANGE_M).contains(&station)
+                    && (0.0..=walk_length).contains(&walk_station)
+                {
+                    distance = distance.min((station - buffer).max(0.0));
+                }
             }
         }
         distance
@@ -1750,6 +1839,21 @@ fn spawn_pedestrians(
             })
         })
         .collect()
+}
+
+fn spawn_is_clear(config: TrafficFlowConfig, pose: Pose3, vehicles: &[NetworkVehicle]) -> bool {
+    let footprint = Footprint::Rectangle {
+        length: config.vehicle_length + 0.6,
+        width: config.vehicle_width + 0.2,
+    };
+    vehicles.iter().all(|other| {
+        are_vertically_separated(
+            pose.position.z,
+            config.vehicle_height,
+            other.pose.position.z,
+            config.vehicle_height,
+        ) || !footprints_overlap(footprint, pose, footprint, other.pose)
+    })
 }
 
 fn spawn_vehicle(
