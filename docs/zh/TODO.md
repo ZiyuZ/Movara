@@ -45,4 +45,5 @@
 - [x] Phase 2A：实现 `EnvironmentState` 核心环境真源、快照透传与 Godot 湿滑/积雪路面渲染联动（详见[环境、路面动力学与道路异常设计](core/environment.md)）
 - [x] Phase 2B：实现 `SurfacePatch` 局部路面微区、Jolt 主车/NPC 附着系数动力学耦合与真实雷克萨斯三维座舱内饰
 - [ ] Phase 2C：实现 `RoadHazard` 道路抛洒物实体、运行时投放、NPC 避障与 Python 批量场景注入接口
+- [ ] Phase 2D：客户端专业化升级（Client/Core 配置分离 `client.json` 与 `scenario.json`、命令面板 `Open Settings JSON`、VS Code 风格融合菜单标题栏、单屏虚拟外后视镜浮窗、主驾 FOV 与 HUD 设置、启动页支持本机拉起/连接已有核心）
 - [ ] Phase 3：接入罗技方向盘输入与纯 Rust DirectInput 力反馈（FFB），以及 3DGS `.ply` 深度遮挡验证
