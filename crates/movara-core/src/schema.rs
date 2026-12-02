@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::contact::ActiveContact;
 use crate::entity::{ContactId, ControlMode, EntityId, EntitySnapshot};
-use crate::environment::EnvironmentState;
+use crate::environment::{EnvironmentState, RoadHazard};
 use crate::math::{Pose3, Vec2, Vec3};
 use crate::motion::{PedestrianControl, VehicleControl};
 use crate::signal::{SignalColor, SignalGroup, SignalSnapshot};
@@ -118,4 +118,6 @@ pub struct WorldSnapshot {
     pub active_contacts: Vec<ActiveContact>,
     #[serde(default)]
     pub environment: EnvironmentState,
+    #[serde(default)]
+    pub hazards: Vec<RoadHazard>,
 }

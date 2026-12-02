@@ -6,13 +6,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::behavior::{decide_pedestrian_behavior, decide_vehicle_rule_cruise};
 use crate::contact::{
-    ActiveContact, SweptEntity, detect_earliest_contact, footprints_overlap, interpolate_pose,
+    ActiveContact, ContactHit, SweptEntity, detect_earliest_contact, footprints_overlap,
+    interpolate_pose,
 };
 use crate::entity::{
     ContactId, ControlMode, Entity, EntityId, EntityKind, EntityMotionModel, EntitySnapshot,
     Footprint, MotionStatus, PedestrianBehaviorState,
 };
-use crate::environment::{EnvironmentState, SurfacePatch};
+use crate::environment::{EnvironmentState, HazardKind, RoadHazard, SurfacePatch};
 use crate::error::{CoreError, ensure_finite};
 use crate::map::{CardinalDirection, IntersectionConfig, StandardIntersection};
 use crate::math::{DeterministicRng, Pose3, Vec2, Vec3};
@@ -260,6 +261,7 @@ pub struct Simulation {
     active_contacts: Vec<ActiveContact>,
     environment: EnvironmentState,
     surface_patches: Vec<SurfacePatch>,
+    hazards: Vec<RoadHazard>,
     /// Pairs explicitly cleared by `ClearContact` that have not yet separated.
     cleared_contact_pairs: Vec<(EntityId, EntityId)>,
     pending_external_poses: BTreeMap<EntityId, PendingExternalPose>,
@@ -287,6 +289,7 @@ impl Simulation {
             active_contacts: Vec::new(),
             environment: EnvironmentState::default(),
             surface_patches: Vec::new(),
+            hazards: Vec::new(),
             cleared_contact_pairs: Vec::new(),
             pending_external_poses: BTreeMap::new(),
             pending_vehicle_controls: BTreeMap::new(),
@@ -654,27 +657,7 @@ impl Simulation {
                 if !self.cleared_contact_pairs.contains(&pair) {
                     self.cleared_contact_pairs.push(pair);
                 }
-                for id in [contact.first, contact.second] {
-                    let status = self
-                        .active_contacts
-                        .iter()
-                        .find(|contact| contact.first == id || contact.second == id)
-                        .map_or(MotionStatus::Active, |contact| {
-                            MotionStatus::AccidentStopped {
-                                contact_id: contact.id,
-                            }
-                        });
-                    self.entities
-                        .get_mut(&id)
-                        .expect("contact references an existing entity")
-                        .motion_status = status;
-                }
-                self.pending_events.push(DomainEvent::ContactEnded {
-                    contact_id,
-                    tick: self.tick,
-                    first: contact.first,
-                    second: contact.second,
-                });
+                self.finish_contact(contact);
             }
         }
         self.state_version += 1;
@@ -746,14 +729,28 @@ impl Simulation {
         }
         let mut next_contact_id = self.next_contact_id;
         let mut cursor = 0.0;
-        while let Some(hit) = detect_earliest_contact(&sweeps, &ignored_contacts, cursor, dt) {
+        let external_ego = self.ego_entity_id.and_then(|id| {
+            let entity = entities.get(&id)?;
+            (entity.control_mode == ControlMode::ExternalPhysics).then_some((id, entity.height))
+        });
+        loop {
+            let vehicle_hit = detect_earliest_contact(&sweeps, &ignored_contacts, cursor, dt);
+            let hazard_hit = external_ego.and_then(|(id, height)| {
+                let vehicle = sweeps.iter().find(|sweep| sweep.id == id)?;
+                self.first_hazard_contact(vehicle, height, &ignored_contacts, cursor, dt)
+            });
+            let hit = match (vehicle_hit, hazard_hit) {
+                (Some(vehicle), Some(hazard)) => earlier_contact(vehicle, hazard),
+                (Some(hit), None) | (None, Some(hit)) => hit,
+                (None, None) => break,
+            };
             let contact_id = ContactId(next_contact_id);
             next_contact_id += 1;
             cursor = hit.time_in_step;
             for id in [hit.first, hit.second] {
-                let entity = entities
-                    .get_mut(&id)
-                    .expect("sweep references an existing entity");
+                let Some(entity) = entities.get_mut(&id) else {
+                    continue;
+                };
                 if entity.motion_status == MotionStatus::Active {
                     let index = sweeps
                         .binary_search_by_key(&id, |sweep| sweep.id)
@@ -781,8 +778,21 @@ impl Simulation {
                     }
                 }
             }
-            let first_position = entities[&hit.first].pose.position;
-            let second_position = entities[&hit.second].pose.position;
+            let position = |id| {
+                entities.get(&id).map_or_else(
+                    || {
+                        self.hazards
+                            .iter()
+                            .find(|hazard| hazard.id == id.0)
+                            .expect("detected hazard exists")
+                            .pose
+                            .position
+                    },
+                    |entity| entity.pose.position,
+                )
+            };
+            let first_position = position(hit.first);
+            let second_position = position(hit.second);
             let new_contact = ActiveContact {
                 id: contact_id,
                 first: hit.first,
@@ -808,7 +818,21 @@ impl Simulation {
         cleared_contact_pairs.retain(|&(first, second)| {
             match (entities.get(&first), entities.get(&second)) {
                 (Some(a), Some(b)) => footprints_overlap(a.footprint, a.pose, b.footprint, b.pose),
-                _ => false,
+                (Some(entity), None) | (None, Some(entity)) => self
+                    .hazards
+                    .iter()
+                    .find(|hazard| {
+                        hazard.id
+                            == if entity.id == first {
+                                second.0
+                            } else {
+                                first.0
+                            }
+                    })
+                    .is_some_and(|hazard| {
+                        hazard.overlaps(entity.pose, entity.footprint, entity.height)
+                    }),
+                (None, None) => false,
             }
         });
 
@@ -839,6 +863,84 @@ impl Simulation {
         self.entities
             .get(&id)
             .ok_or(CoreError::EntityNotFound { entity_id: id })
+    }
+
+    fn finish_contact(&mut self, contact: ActiveContact) {
+        for id in [contact.first, contact.second] {
+            if let Some(entity) = self.entities.get_mut(&id) {
+                entity.motion_status = self
+                    .active_contacts
+                    .iter()
+                    .find(|active| active.first == id || active.second == id)
+                    .map_or(MotionStatus::Active, |active| {
+                        MotionStatus::AccidentStopped {
+                            contact_id: active.id,
+                        }
+                    });
+            }
+        }
+        self.pending_events.push(DomainEvent::ContactEnded {
+            contact_id: contact.id,
+            tick: self.tick,
+            first: contact.first,
+            second: contact.second,
+        });
+    }
+
+    fn first_hazard_contact(
+        &self,
+        vehicle: &SweptEntity,
+        height: f64,
+        ignored: &[ActiveContact],
+        start: f64,
+        end: f64,
+    ) -> Option<ContactHit> {
+        let mut first = None;
+        for hazard in self
+            .hazards
+            .iter()
+            .filter(|hazard| hazard.kind.is_blocking())
+        {
+            let stationary = SweptEntity {
+                id: EntityId(hazard.id),
+                footprint: hazard.footprint(),
+                samples: vec![
+                    PoseSample {
+                        t: start,
+                        pose: hazard.pose,
+                    },
+                    PoseSample {
+                        t: end,
+                        pose: hazard.pose,
+                    },
+                ],
+            };
+            let pair = [vehicle.clone(), stationary];
+            let lower = hazard.pose.position.z - height;
+            let upper = hazard.pose.position.z + hazard.height;
+            for segment in vehicle.samples.windows(2) {
+                let (a, b) = (segment[0], segment[1]);
+                let dz = b.pose.position.z - a.pose.position.z;
+                let (mut from, mut to) = (a.t.max(start), b.t.min(end));
+                if dz == 0.0 {
+                    if !(lower..=upper).contains(&a.pose.position.z) {
+                        continue;
+                    }
+                } else {
+                    let at_height = |z: f64| a.t + (b.t - a.t) * ((z - a.pose.position.z) / dz);
+                    let (c, d) = (at_height(lower), at_height(upper));
+                    from = from.max(c.min(d));
+                    to = to.min(c.max(d));
+                }
+                if from <= to
+                    && let Some(hit) = detect_earliest_contact(&pair, ignored, from, to)
+                {
+                    first = Some(first.map_or(hit, |previous| earlier_contact(previous, hit)));
+                    break;
+                }
+            }
+        }
+        first
     }
 
     fn insert_entity(&mut self, entity: Entity) -> Result<EntityId, CoreError> {
@@ -895,7 +997,7 @@ impl Simulation {
                 lane_id,
                 route_waypoints,
             } => {
-                let control = match entity.control_mode {
+                let mut control = match entity.control_mode {
                     ControlMode::CoreRuleCruise => {
                         decide_vehicle_rule_cruise(entity, &self.map, signals, snapshots)
                     }
@@ -909,6 +1011,31 @@ impl Simulation {
                         }),
                     ControlMode::ExternalPhysics => unreachable!("handled above"),
                 };
+                if entity.control_mode == ControlMode::CoreRuleCruise
+                    && let Footprint::Rectangle { length, width } = entity.footprint
+                    && let Some(distance) = self
+                        .hazards
+                        .iter()
+                        .filter_map(|hazard| {
+                            hazard.stop_distance(entity.pose, length, width, entity.height)
+                        })
+                        .min_by(f64::total_cmp)
+                {
+                    let braking = 3.0 * self.effective_friction_at(entity.pose.position);
+                    // Ease out to zero near the stop boundary so acceleration
+                    // lag does not carry the vehicle into the obstacle.
+                    let target_speed = (2.0 * braking * distance).sqrt().min(distance);
+                    let speed = state.longitudinal_speed;
+                    let mut acceleration = 4.0 * (target_speed - speed);
+                    if speed >= target_speed && speed > 0.0 {
+                        acceleration =
+                            acceleration.min(-speed * speed / (2.0 * distance.max(0.05)));
+                    }
+                    control.acceleration = control
+                        .acceleration
+                        .min(acceleration)
+                        .max(params.acceleration_min);
+                }
                 let result = step_vehicle_kinematics(
                     id,
                     entity.pose,
@@ -981,6 +1108,7 @@ impl Simulation {
             entities: self.entities.values().map(Entity::to_snapshot).collect(),
             active_contacts: self.active_contacts.clone(),
             environment: self.environment,
+            hazards: self.hazards.clone(),
         }
     }
 
@@ -1013,6 +1141,63 @@ impl Simulation {
             .effective_friction_at(pos, &self.surface_patches)
     }
 
+    pub fn hazards(&self) -> &[RoadHazard] {
+        &self.hazards
+    }
+
+    pub fn spawn_road_hazard(
+        &mut self,
+        kind: HazardKind,
+        position: Vec3,
+        yaw: f64,
+    ) -> Result<u64, CoreError> {
+        let id = self.next_entity_id;
+        let hazard = RoadHazard::new(id, kind, position, yaw)?;
+        self.hazards.push(hazard);
+        self.next_entity_id += 1;
+        self.state_version += 1;
+        Ok(id)
+    }
+
+    pub fn spawn_hazard_ahead_of_ego(
+        &mut self,
+        kind: HazardKind,
+        distance_m: f64,
+    ) -> Result<u64, CoreError> {
+        let id = self
+            .ego_entity_id
+            .ok_or_else(|| CoreError::InvalidStateTransition {
+                entity_id: None,
+                reason: "no ego vehicle".to_owned(),
+            })?;
+        let pose = self.entity(id)?.pose;
+        self.spawn_road_hazard(
+            kind,
+            RoadHazard::position_ahead(pose, distance_m)?,
+            pose.yaw,
+        )
+    }
+
+    pub fn clear_road_hazards(&mut self) {
+        if self.hazards.is_empty() {
+            return;
+        }
+        let is_hazard = |id: EntityId| self.hazards.iter().any(|hazard| hazard.id == id.0);
+        let ended: Vec<_> = self
+            .active_contacts
+            .extract_if(.., |contact| {
+                is_hazard(contact.first) || is_hazard(contact.second)
+            })
+            .collect();
+        self.cleared_contact_pairs
+            .retain(|&(first, second)| !is_hazard(first) && !is_hazard(second));
+        for contact in ended {
+            self.finish_contact(contact);
+        }
+        self.hazards.clear();
+        self.state_version += 1;
+    }
+
     pub fn config(&self) -> &SimulationConfig {
         &self.config
     }
@@ -1039,5 +1224,16 @@ impl Simulation {
 
     pub fn entity_footprint(&self, entity_id: EntityId) -> Option<Footprint> {
         self.entities.get(&entity_id).map(|e| e.footprint)
+    }
+}
+
+fn earlier_contact(a: ContactHit, b: ContactHit) -> ContactHit {
+    if b.time_in_step < a.time_in_step - 1e-6
+        || ((a.time_in_step - b.time_in_step).abs() <= 1e-6
+            && (b.first, b.second) < (a.first, a.second))
+    {
+        b
+    } else {
+        a
     }
 }

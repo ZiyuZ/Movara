@@ -1,9 +1,14 @@
 //! World weather and spatial road grip.
 
+use std::str::FromStr;
+
 use serde::{Deserialize, Serialize};
 
-use crate::error::CoreError;
-use crate::math::{Vec2, Vec3};
+use crate::contact::footprints_overlap;
+use crate::entity::Footprint;
+use crate::error::{CoreError, ensure_finite};
+use crate::math::{Pose3, Vec2, Vec3};
+use crate::road_network::are_vertically_separated;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum Precipitation {
@@ -12,12 +17,30 @@ pub enum Precipitation {
     Snow { intensity: f64 },
 }
 
+impl Precipitation {
+    pub fn from_weather(weather: &str, intensity: f64) -> Result<Self, CoreError> {
+        require(
+            (0.0..=1.0).contains(&intensity),
+            "precipitation.intensity",
+            "must be in [0, 1]",
+        )?;
+        match weather {
+            "Clear" | "Fog" => Ok(Self::None),
+            "Rain" => Ok(Self::Rain { intensity }),
+            "Snow" => Ok(Self::Snow { intensity }),
+            _ => Err(unknown_preset("weather", weather)),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct EnvironmentState {
     pub sun_elevation_deg: f64,
     pub sun_azimuth_deg: f64,
     pub precipitation: Precipitation,
     pub fog_visibility_m: f64,
+    #[serde(default)]
+    pub cloud_cover: f64,
     pub road_wetness: f64,
     pub snow_cover: f64,
     pub global_friction_scale: f64,
@@ -41,6 +64,7 @@ impl EnvironmentState {
             sun_azimuth_deg: Self::SUN_NOON.1,
             precipitation: Precipitation::None,
             fog_visibility_m: 2_000.0,
+            cloud_cover: 0.15,
             road_wetness: 0.0,
             snow_cover: 0.0,
             global_friction_scale: 1.0,
@@ -50,6 +74,7 @@ impl EnvironmentState {
     pub const fn fog() -> Self {
         Self {
             fog_visibility_m: 65.0,
+            cloud_cover: 0.65,
             ..Self::clear()
         }
     }
@@ -58,6 +83,7 @@ impl EnvironmentState {
         Self {
             precipitation: Precipitation::Rain { intensity: 0.7 },
             fog_visibility_m: 350.0,
+            cloud_cover: 0.85,
             road_wetness: 1.0,
             global_friction_scale: 0.68,
             ..Self::clear()
@@ -68,10 +94,54 @@ impl EnvironmentState {
         Self {
             precipitation: Precipitation::Snow { intensity: 0.7 },
             fog_visibility_m: 160.0,
+            cloud_cover: 0.90,
             snow_cover: 1.0,
             global_friction_scale: 0.42,
             ..Self::clear()
         }
+    }
+
+    pub fn from_presets(weather: &str, sun: &str) -> Result<Self, CoreError> {
+        let mut state = match weather {
+            "Clear" => Self::clear(),
+            "Fog" => Self::fog(),
+            "Rain" => Self::rain(),
+            "Snow" => Self::snow(),
+            _ => return Err(unknown_preset("weather", weather)),
+        };
+        (state.sun_elevation_deg, state.sun_azimuth_deg) = match sun {
+            "Noon" => Self::SUN_NOON,
+            "Morning" => Self::SUN_MORNING,
+            "Golden" => Self::SUN_GOLDEN,
+            "Dusk" => Self::SUN_DUSK,
+            _ => return Err(unknown_preset("sun", sun)),
+        };
+        Ok(state)
+    }
+
+    pub fn from_params(
+        sun_elevation_deg: f64,
+        sun_azimuth_deg: f64,
+        precipitation: Precipitation,
+        fog_visibility_m: f64,
+        cloud_cover: f64,
+        road_wetness: f64,
+        snow_cover: f64,
+    ) -> Result<Self, CoreError> {
+        let wet_grip = 1.0 - 0.32 * road_wetness;
+        let snow_grip = 1.0 - 0.58 * snow_cover;
+        let state = Self {
+            sun_elevation_deg,
+            sun_azimuth_deg,
+            precipitation,
+            fog_visibility_m,
+            cloud_cover,
+            road_wetness,
+            snow_cover,
+            global_friction_scale: wet_grip.min(snow_grip).clamp(0.25, 1.0),
+        };
+        state.validate()?;
+        Ok(state)
     }
 
     /// The lowest grip among the global surface and patches on this elevation.
@@ -92,6 +162,7 @@ impl EnvironmentState {
         for (field, value) in [
             ("road_wetness", self.road_wetness),
             ("snow_cover", self.snow_cover),
+            ("cloud_cover", self.cloud_cover),
             ("precipitation.intensity", intensity),
         ] {
             require((0.0..=1.0).contains(&value), field, "must be in [0, 1]")?;
@@ -112,6 +183,131 @@ impl EnvironmentState {
             "must be finite and positive",
         )?;
         validate_friction(self.global_friction_scale, "global_friction_scale")
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HazardKind {
+    Cone,
+    Debris,
+    FallenCargo,
+    Pothole,
+}
+
+impl FromStr for HazardKind {
+    type Err = CoreError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "Cone" => Ok(Self::Cone),
+            "Debris" => Ok(Self::Debris),
+            "FallenCargo" => Ok(Self::FallenCargo),
+            "Pothole" => Ok(Self::Pothole),
+            _ => Err(unknown_preset("hazard.kind", value)),
+        }
+    }
+}
+
+impl HazardKind {
+    pub const fn dimensions(self) -> (f64, f64, f64) {
+        match self {
+            Self::Cone => (0.55, 0.55, 0.75),
+            Self::Debris => (1.1, 0.85, 0.55),
+            Self::FallenCargo => (1.8, 1.3, 1.1),
+            Self::Pothole => (1.6, 1.4, 0.08),
+        }
+    }
+
+    pub const fn is_blocking(self) -> bool {
+        !matches!(self, Self::Pothole)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RoadHazard {
+    pub id: u64,
+    pub kind: HazardKind,
+    pub pose: Pose3,
+    pub length: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl RoadHazard {
+    pub(crate) fn new(
+        id: u64,
+        kind: HazardKind,
+        position: Vec3,
+        yaw: f64,
+    ) -> Result<Self, CoreError> {
+        position.validate_finite("hazard.position")?;
+        ensure_finite("hazard.yaw", yaw)?;
+        let pose = Pose3 {
+            position,
+            ..Pose3::planar(position.x, position.y, yaw)
+        };
+        let (length, width, height) = kind.dimensions();
+        Ok(Self {
+            id,
+            kind,
+            pose,
+            length,
+            width,
+            height,
+        })
+    }
+
+    pub(crate) fn position_ahead(ego: Pose3, distance_m: f64) -> Result<Vec3, CoreError> {
+        ensure_finite("distance_m", distance_m)?;
+        require(distance_m > 2.0, "distance_m", "must exceed 2 m")?;
+        let (sin, cos) = ego.yaw.sin_cos();
+        let (slope, horizontal) = ego.pitch.sin_cos();
+        Vec3::new(
+            ego.position.x + distance_m * horizontal * cos,
+            ego.position.y + distance_m * horizontal * sin,
+            ego.position.z - distance_m * slope,
+        )
+        .validate_finite("hazard.position")
+    }
+
+    pub(crate) fn footprint(&self) -> Footprint {
+        Footprint::Rectangle {
+            length: self.length,
+            width: self.width,
+        }
+    }
+
+    pub(crate) fn overlaps(&self, pose: Pose3, footprint: Footprint, height: f64) -> bool {
+        self.kind.is_blocking()
+            && !are_vertically_separated(pose.position.z, height, self.pose.position.z, self.height)
+            && footprints_overlap(footprint, pose, self.footprint(), self.pose)
+    }
+
+    /// Distance available before the vehicle must stop in front of this obstacle.
+    pub(crate) fn stop_distance(
+        &self,
+        pose: Pose3,
+        length: f64,
+        width: f64,
+        height: f64,
+    ) -> Option<f64> {
+        if !self.kind.is_blocking()
+            || are_vertically_separated(pose.position.z, height, self.pose.position.z, self.height)
+        {
+            return None;
+        }
+        let (sin, cos) = pose.yaw.sin_cos();
+        let delta = Vec2::new(
+            self.pose.position.x - pose.position.x,
+            self.pose.position.y - pose.position.y,
+        );
+        let forward = delta.x * cos + delta.y * sin;
+        let lateral = delta.y * cos - delta.x * sin;
+        let (hazard_sin, hazard_cos) = (self.pose.yaw - pose.yaw).sin_cos();
+        let extent_x = 0.5 * (self.length * hazard_cos.abs() + self.width * hazard_sin.abs());
+        let extent_y = 0.5 * (self.length * hazard_sin.abs() + self.width * hazard_cos.abs());
+        (forward > 0.0 && lateral.abs() <= 0.5 * width + extent_y)
+            .then(|| (forward - 0.5 * length - extent_x - 0.75).max(0.0))
     }
 }
 
@@ -173,6 +369,13 @@ impl SurfacePatch {
 
 fn validate_friction(value: f64, field: &str) -> Result<(), CoreError> {
     require(value > 0.0 && value <= 1.0, field, "must be in (0, 1]")
+}
+
+fn unknown_preset(field: &str, value: &str) -> CoreError {
+    CoreError::InvalidParameter {
+        field: field.to_owned(),
+        reason: format!("unknown value {value:?}"),
+    }
 }
 
 fn require(condition: bool, field: &str, reason: &str) -> Result<(), CoreError> {

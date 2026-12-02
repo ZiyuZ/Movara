@@ -14,10 +14,10 @@ use std::time::Duration;
 use godot::prelude::*;
 use movara_core::road_network::NetworkPedestrian;
 use movara_core::{
-    Command, ControlMode, CoordTransform, EntityId, EntityKind, EntitySnapshot, EnvironmentState,
-    Footprint, GodotQuat, GodotVec3, MotionStatus, OpenWorldTraffic, Pose3, Quat, RoadNetwork,
-    SignalColor, SignalGroup, Simulation, SimulationConfig, StepResult, TrafficFlowConfig, Vec2,
-    Vec3, WorldSnapshot, parse_xodr_file,
+    Command, ControlMode, CoordTransform, CoreError, EntityId, EntityKind, EntitySnapshot,
+    EnvironmentState, Footprint, GodotQuat, GodotVec3, HazardKind, MotionStatus, OpenWorldTraffic,
+    Pose3, Precipitation, Quat, RoadNetwork, SignalColor, SignalGroup, Simulation,
+    SimulationConfig, StepResult, TrafficFlowConfig, Vec2, Vec3, WorldSnapshot, parse_xodr_file,
 };
 use movara_server::protocol::{read_frame, write_frame};
 use movara_server::{ClientMessage, ClientRole, ServerMessage};
@@ -63,6 +63,32 @@ pub struct MovaraBridge {
 }
 
 impl MovaraBridge {
+    fn apply_environment(&mut self, environment: Result<EnvironmentState, CoreError>) -> bool {
+        let environment = match environment {
+            Ok(state) => state,
+            Err(err) => return self.fail_non_fatal(err.to_string()),
+        };
+        let result = match &mut self.backend {
+            Backend::Local { sim, .. } => sim.set_environment(environment),
+            Backend::OpenDrive { traffic, .. } => traffic.set_environment(environment),
+            _ => return self.fail_non_fatal("environment controls require an in-process world"),
+        };
+        match result {
+            Ok(()) => true,
+            Err(err) => self.fail_non_fatal(err.to_string()),
+        }
+    }
+
+    fn hazard_id_or_error(&mut self, result: Result<u64, CoreError>) -> i64 {
+        match result {
+            Ok(id) => id as i64,
+            Err(err) => {
+                self.fail_non_fatal(err.to_string());
+                -1
+            }
+        }
+    }
+
     fn fail_non_fatal(&mut self, msg: impl Into<String>) -> bool {
         let text = msg.into();
         self.last_error = text.clone();
@@ -587,6 +613,7 @@ impl MovaraBridge {
                     entities,
                     active_contacts: ego_contact.into_iter().collect(),
                     environment: *traffic.environment(),
+                    hazards: traffic.hazards().to_vec(),
                 };
                 match serde_json::to_string(&snapshot) {
                     Ok(json) => GString::from(&json),
@@ -674,30 +701,92 @@ impl MovaraBridge {
     /// Set the weather and sun presets for an in-process world.
     #[func]
     pub fn set_environment_preset(&mut self, weather: GString, sun: GString) -> bool {
-        let mut environment = match weather.to_string().as_str() {
-            "Clear" => EnvironmentState::clear(),
-            "Fog" => EnvironmentState::fog(),
-            "Rain" => EnvironmentState::rain(),
-            "Snow" => EnvironmentState::snow(),
-            other => return self.fail_non_fatal(format!("unknown weather preset `{other}`")),
+        self.apply_environment(EnvironmentState::from_presets(
+            &weather.to_string(),
+            &sun.to_string(),
+        ))
+    }
+
+    #[func]
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_environment_params(
+        &mut self,
+        sun_elev: f64,
+        sun_azim: f64,
+        weather: GString,
+        precip_intensity: f64,
+        fog_visibility_m: f64,
+        cloud_cover: f64,
+        road_wetness: f64,
+        snow_cover: f64,
+    ) -> bool {
+        let state = Precipitation::from_weather(&weather.to_string(), precip_intensity).and_then(
+            |precipitation| {
+                EnvironmentState::from_params(
+                    sun_elev,
+                    sun_azim,
+                    precipitation,
+                    fog_visibility_m,
+                    cloud_cover,
+                    road_wetness,
+                    snow_cover,
+                )
+            },
+        );
+        self.apply_environment(state)
+    }
+
+    /// Returns the new hazard ID, or -1 on error.
+    #[func]
+    pub fn spawn_hazard_ahead_of_ego(&mut self, kind: GString, distance_m: f64) -> i64 {
+        let kind = match kind.to_string().parse::<HazardKind>() {
+            Ok(kind) => kind,
+            Err(err) => return self.hazard_id_or_error(Err(err)),
         };
-        (environment.sun_elevation_deg, environment.sun_azimuth_deg) =
-            match sun.to_string().as_str() {
-                "Noon" => EnvironmentState::SUN_NOON,
-                "Morning" => EnvironmentState::SUN_MORNING,
-                "Golden" => EnvironmentState::SUN_GOLDEN,
-                "Dusk" => EnvironmentState::SUN_DUSK,
-                other => return self.fail_non_fatal(format!("unknown sun preset `{other}`")),
-            };
         let result = match &mut self.backend {
-            Backend::Local { sim, .. } => sim.set_environment(environment),
-            Backend::OpenDrive { traffic, .. } => traffic.set_environment(environment),
-            _ => return self.fail_non_fatal("environment presets require an in-process world"),
+            Backend::Local { sim, .. } => sim.spawn_hazard_ahead_of_ego(kind, distance_m),
+            Backend::OpenDrive { traffic, .. } => {
+                traffic.spawn_hazard_ahead_of_ego(kind, distance_m)
+            }
+            _ => {
+                self.fail_non_fatal("hazard controls require an in-process world");
+                return -1;
+            }
         };
-        match result {
-            Ok(()) => true,
-            Err(err) => self.fail_non_fatal(err.to_string()),
+        self.hazard_id_or_error(result)
+    }
+
+    /// Place a hazard at a Godot position with yaw in radians about the up axis.
+    #[func]
+    pub fn spawn_hazard_at_godot_pos(&mut self, kind: GString, pos: Vector3, yaw: f64) -> i64 {
+        let kind = match kind.to_string().parse::<HazardKind>() {
+            Ok(kind) => kind,
+            Err(err) => return self.hazard_id_or_error(Err(err)),
+        };
+        let pos = GodotVec3::new(f64::from(pos.x), f64::from(pos.y), f64::from(pos.z));
+        let position = match self.coord.godot_pos_to_core(pos) {
+            Ok(position) => position,
+            Err(err) => return self.hazard_id_or_error(Err(err)),
+        };
+        let result = match &mut self.backend {
+            Backend::Local { sim, .. } => sim.spawn_road_hazard(kind, position, yaw),
+            Backend::OpenDrive { traffic, .. } => traffic.spawn_road_hazard(kind, position, yaw),
+            _ => {
+                self.fail_non_fatal("hazard controls require an in-process world");
+                return -1;
+            }
+        };
+        self.hazard_id_or_error(result)
+    }
+
+    #[func]
+    pub fn clear_hazards(&mut self) -> bool {
+        match &mut self.backend {
+            Backend::Local { sim, .. } => sim.clear_road_hazards(),
+            Backend::OpenDrive { traffic, .. } => traffic.clear_road_hazards(),
+            _ => return self.fail_non_fatal("hazard controls require an in-process world"),
         }
+        true
     }
 
     /// Query local road grip at a Godot world position. Uses dry grip without an in-process world.

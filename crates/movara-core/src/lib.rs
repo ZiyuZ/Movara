@@ -22,7 +22,9 @@ pub use entity::{
     ContactId, ControlMode, Entity, EntityId, EntityKind, EntitySnapshot, Footprint, MotionStatus,
     PedestrianBehaviorState,
 };
-pub use environment::{EnvironmentState, Precipitation, SurfacePatch, SurfacePatchShape};
+pub use environment::{
+    EnvironmentState, HazardKind, Precipitation, RoadHazard, SurfacePatch, SurfacePatchShape,
+};
 pub use error::CoreError;
 pub use map::{
     CardinalDirection, CrosswalkZone, IntersectionConfig, LaneSegment, Rect2, SidewalkZone,

@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::contact::{ActiveContact, footprints_overlap};
 use crate::entity::{ContactId, EntityId, Footprint, PedestrianBehaviorState};
-use crate::environment::{EnvironmentState, SurfacePatch};
+use crate::environment::{EnvironmentState, HazardKind, RoadHazard, SurfacePatch};
 use crate::error::{CoreError, ensure_finite};
 use crate::math::{DeterministicRng, Pose3, Vec3, normalize_angle};
 use crate::opendrive::{
@@ -917,6 +917,7 @@ pub struct OpenWorldTraffic {
     signals: SignalController,
     environment: EnvironmentState,
     surface_patches: Vec<SurfacePatch>,
+    hazards: Vec<RoadHazard>,
     rng: DeterministicRng,
     next_entity_id: u64,
     vehicles: Vec<NetworkVehicle>,
@@ -1035,6 +1036,7 @@ impl OpenWorldTraffic {
             signals: SignalController::new(SignalTimingConfig::default())?,
             environment: EnvironmentState::default(),
             surface_patches: Vec::new(),
+            hazards: Vec::new(),
             rng,
             next_entity_id,
             vehicles,
@@ -1136,7 +1138,22 @@ impl OpenWorldTraffic {
             let signal_speed = approach_speed(signal_distance, friction);
             limited_by_traffic |= signal_speed < vehicle.speed;
             vehicle.speed = vehicle.speed.min(signal_speed);
-            let yield_distance = self.cross_lane_yield_distance(original, &pedestrians);
+            let hazard_distance = self
+                .hazards
+                .iter()
+                .filter_map(|hazard| {
+                    hazard.stop_distance(
+                        original.pose,
+                        self.config.vehicle_length,
+                        self.config.vehicle_width,
+                        height,
+                    )
+                })
+                .min_by(f64::total_cmp)
+                .unwrap_or(f64::INFINITY);
+            let yield_distance = self
+                .cross_lane_yield_distance(original, &pedestrians)
+                .min(hazard_distance);
             let yield_speed = approach_speed(yield_distance, friction);
             let yielding = yield_speed < vehicle.speed;
             vehicle.speed = vehicle.speed.min(yield_speed);
@@ -1220,7 +1237,11 @@ impl OpenWorldTraffic {
                             height,
                         )
                         && footprints_overlap(rect, vehicle.pose, rect, pose)
-                }) {
+                }) || self
+                    .hazards
+                    .iter()
+                    .any(|hazard| hazard.overlaps(vehicle.pose, rect, height))
+                {
                     vehicle.lane_index = original.lane_index;
                     vehicle.s_along_lane = original.s_along_lane;
                     vehicle.pose = original.pose;
@@ -1251,7 +1272,12 @@ impl OpenWorldTraffic {
                 if occupants[lane_index].iter().all(|&(_, s)| s >= clearance) {
                     let candidate =
                         spawn_vehicle(&self.network, self.config, next_entity_id, lane_index, 0.0)?;
-                    if !spawn_is_clear(self.config, candidate.pose, &vehicles) {
+                    if !spawn_is_clear(self.config, candidate.pose, &vehicles)
+                        || self
+                            .hazards
+                            .iter()
+                            .any(|hazard| hazard.overlaps(candidate.pose, rect, height))
+                    {
                         continue;
                     }
                     vehicles.push(candidate);
@@ -1273,26 +1299,37 @@ impl OpenWorldTraffic {
                     ) && footprints_overlap(rect, ego.pose, rect, other.pose)
                 })
                 .map(|other| (other.id, other.pose.position));
-            let (other_id, b) = vehicle_contact.or_else(|| {
-                pedestrians
-                    .iter()
-                    .find(|other| {
-                        !are_vertically_separated(
-                            ego.pose.position.z,
-                            height,
-                            other.pose.position.z,
-                            NetworkPedestrian::HEIGHT,
-                        ) && footprints_overlap(
-                            rect,
-                            ego.pose,
-                            Footprint::Circle {
-                                radius: NetworkPedestrian::RADIUS,
-                            },
-                            other.pose,
-                        )
-                    })
-                    .map(|other| (other.id, other.pose.position))
-            })?;
+            let (other_id, b) = vehicle_contact
+                .or_else(|| {
+                    pedestrians
+                        .iter()
+                        .find(|other| {
+                            !are_vertically_separated(
+                                ego.pose.position.z,
+                                height,
+                                other.pose.position.z,
+                                NetworkPedestrian::HEIGHT,
+                            ) && footprints_overlap(
+                                rect,
+                                ego.pose,
+                                Footprint::Circle {
+                                    radius: NetworkPedestrian::RADIUS,
+                                },
+                                other.pose,
+                            )
+                        })
+                        .map(|other| (other.id, other.pose.position))
+                })
+                .or_else(|| {
+                    if self.ego_external_physics {
+                        self.hazards
+                            .iter()
+                            .find(|hazard| hazard.overlaps(ego.pose, rect, height))
+                            .map(|hazard| (hazard.id, hazard.pose.position))
+                    } else {
+                        None
+                    }
+                })?;
             let a = ego.pose.position;
             Some(ActiveContact {
                 id: ContactId(1),
@@ -1697,6 +1734,48 @@ impl OpenWorldTraffic {
     pub fn effective_friction_at(&self, pos: Vec3) -> f64 {
         self.environment
             .effective_friction_at(pos, &self.surface_patches)
+    }
+
+    pub fn hazards(&self) -> &[RoadHazard] {
+        &self.hazards
+    }
+
+    pub fn spawn_road_hazard(
+        &mut self,
+        kind: HazardKind,
+        position: Vec3,
+        yaw: f64,
+    ) -> Result<u64, CoreError> {
+        let id = self.next_entity_id;
+        let hazard = RoadHazard::new(id, kind, position, yaw)?;
+        self.hazards.push(hazard);
+        self.next_entity_id += 1;
+        Ok(id)
+    }
+
+    pub fn spawn_hazard_ahead_of_ego(
+        &mut self,
+        kind: HazardKind,
+        distance_m: f64,
+    ) -> Result<u64, CoreError> {
+        let ego = self
+            .vehicles
+            .first()
+            .ok_or_else(|| ego_transition_error("no ego vehicle"))?
+            .pose;
+        let position = RoadHazard::position_ahead(ego, distance_m)?;
+        self.spawn_road_hazard(kind, position, ego.yaw)
+    }
+
+    pub fn clear_road_hazards(&mut self) {
+        if self.ego_contact.is_some_and(|contact| {
+            self.hazards
+                .iter()
+                .any(|hazard| hazard.id == contact.second.0)
+        }) {
+            self.ego_contact = None;
+        }
+        self.hazards.clear();
     }
 
     /// Toggle external Jolt physics control for the ego vehicle (`vehicles[0]`).
