@@ -307,7 +307,9 @@ func _build_ui() -> void:
 	_loading_bar.min_value = 0.0
 	_loading_bar.max_value = 100.0
 	_loading_bar.value = 0.0
-	_loading_bar.custom_minimum_size = Vector2(316, 18)
+	_loading_bar.show_percentage = false
+	_loading_bar.indeterminate = true
+	_loading_bar.custom_minimum_size = Vector2(316, 10)
 	card_vbox.add_child(_loading_bar)
 
 	_refresh_labels()
@@ -422,13 +424,13 @@ func _on_map_selected(index: int) -> void:
 	_load_opendrive_package(String(entry["name"]), String(entry["xodr"]), String(entry["glb"]))
 
 
-func _set_loading(active: bool, text: String = "", percent: float = 0.0) -> void:
+func _set_loading(active: bool, text: String = "", indeterminate: bool = true) -> void:
 	if _loading_overlay == null:
 		return
 	_loading_overlay.visible = active
 	if active:
 		_loading_label.text = text
-		_loading_bar.value = percent
+		_loading_bar.indeterminate = indeterminate
 
 
 func _load_opendrive_package(map_name: String, xodr_path: String, glb_path: String) -> void:
@@ -438,7 +440,7 @@ func _load_opendrive_package(map_name: String, xodr_path: String, glb_path: Stri
 	snapshot_data = {}
 	prev_snapshot_data = {}
 	_scene_3d.clear_entities()
-	_set_loading(true, "Parsing OpenDRIVE: %s..." % map_name, 15.0)
+	_set_loading(true, "1/3 · Parsing OpenDRIVE (%s)..." % map_name, true)
 	await get_tree().process_frame
 
 	if not bridge.load_opendrive_map(xodr_path, 24, FIXED_DT, DEFAULT_SEED):
@@ -448,9 +450,6 @@ func _load_opendrive_package(map_name: String, xodr_path: String, glb_path: Stri
 		_notice_banner.visible = true
 		return
 
-	_set_loading(true, "Building 2D road network: %s..." % map_name, 45.0)
-	await get_tree().process_frame
-
 	ego_entity_id = bridge.get_ego_entity_id()
 	is_manual_ego = false
 	_scene_3d.ego_vehicle.set_manual_enabled(false)
@@ -458,7 +457,15 @@ func _load_opendrive_package(map_name: String, xodr_path: String, glb_path: Stri
 	var net: Dictionary = JSON.parse_string(bridge.get_opendrive_network_json())
 	_tactical_2d.set_opendrive_network(net)
 
-	_set_loading(true, "Loading 3D scene: %s (0.0s)..." % map_name, 48.0)
+	var glb_mb := 0.0
+	if FileAccess.file_exists(glb_path):
+		var fa := FileAccess.open(glb_path, FileAccess.READ)
+		if fa != null:
+			glb_mb = float(fa.get_length()) / (1024.0 * 1024.0)
+			fa.close()
+
+	var size_tag := "%.1f MB" % glb_mb if glb_mb > 0.0 else "3D asset"
+	_set_loading(true, "2/3 · Loading %s (%s · 0.0s)..." % [map_name, size_tag], true)
 	await get_tree().process_frame
 
 	var worker := Thread.new()
@@ -466,21 +473,17 @@ func _load_opendrive_package(map_name: String, xodr_path: String, glb_path: Stri
 	worker.start(_scene_3d.parse_glb_to_state.bind(glb_path))
 	while worker.is_alive():
 		var elapsed_s := float(Time.get_ticks_msec() - start_ms) / 1000.0
-		var smooth_pct := 48.0 + 36.0 * (1.0 - exp(-elapsed_s * 0.45))
-		_set_loading(true, "Loading 3D scene: %s (%.1fs)..." % [map_name, elapsed_s], smooth_pct)
+		_set_loading(true, "2/3 · Loading %s (%s · %.1fs)..." % [map_name, size_tag, elapsed_s], true)
 		await get_tree().process_frame
 	var parsed: Dictionary = worker.wait_to_finish()
 
-	_set_loading(true, "Building road colliders: %s..." % map_name, 88.0)
+	_set_loading(true, "3/3 · Building road colliders (%s)..." % map_name, true)
 	await get_tree().process_frame
 
 	var load_res := _scene_3d.mount_parsed_glb(parsed)
 	if not bool(load_res.get("ok", false)):
 		_notice_label.text = "3D scene notice (%s): %s" % [map_name, String(load_res.get("error", ""))]
 		_notice_banner.visible = true
-
-	_set_loading(true, "Syncing initial traffic...", 96.0)
-	await get_tree().process_frame
 
 	prev_snapshot_data = {}
 	_pull_snapshot(true)
