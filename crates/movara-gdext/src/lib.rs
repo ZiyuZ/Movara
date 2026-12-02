@@ -564,6 +564,9 @@ impl MovaraBridge {
                             acceleration: Vec3::ZERO,
                             speed: v.speed,
                             steering_angle: 0.0,
+                            brake_light: v.brake_light,
+                            left_blinker: v.left_blinker,
+                            right_blinker: v.right_blinker,
                             pedestrian_behavior: None,
                         }
                     })

@@ -123,6 +123,13 @@ pub struct EntitySnapshot {
     pub speed: f64,
     /// Actual steering angle for vehicles (rad); `0.0` for pedestrians.
     pub steering_angle: f64,
+    /// Vehicle exterior light signals (always `false` for pedestrians).
+    #[serde(default)]
+    pub brake_light: bool,
+    #[serde(default)]
+    pub left_blinker: bool,
+    #[serde(default)]
+    pub right_blinker: bool,
     /// Present only for pedestrians.
     pub pedestrian_behavior: Option<PedestrianBehaviorState>,
 }
@@ -139,6 +146,9 @@ impl Entity {
             } => (state.velocity.length(), 0.0, Some(*behavior)),
         };
 
+        let is_vehicle = matches!(&self.model, EntityMotionModel::Vehicle { .. });
+        let (sin, cos) = self.pose.yaw.sin_cos();
+        let longitudinal_acceleration = self.acceleration.x * cos + self.acceleration.y * sin;
         EntitySnapshot {
             id: self.id,
             kind: self.kind,
@@ -152,6 +162,10 @@ impl Entity {
             acceleration: self.acceleration,
             speed,
             steering_angle,
+            brake_light: is_vehicle
+                && (speed.abs() < 0.2 || longitudinal_acceleration * speed.signum() < -0.4),
+            left_blinker: is_vehicle && steering_angle > 0.18,
+            right_blinker: is_vehicle && steering_angle < -0.18,
             pedestrian_behavior,
         }
     }

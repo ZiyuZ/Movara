@@ -408,24 +408,40 @@ impl RoadNetwork {
         let fraction = station - index as f64;
         let a = lane.polyline[index];
         let b = lane.polyline[index + 1];
-        let delta = Vec3::new(b.x - a.x, b.y - a.y, b.z - a.z);
         let lerp = |start: f64, end: f64| start * (1.0 - fraction) + end * fraction;
         let position = Vec3::new(lerp(a.x, b.x), lerp(a.y, b.y), lerp(a.z, b.z));
-        if ![
-            position.x, position.y, position.z, delta.x, delta.y, delta.z,
-        ]
-        .into_iter()
-        .all(f64::is_finite)
-            || delta == Vec3::ZERO
-        {
-            return Err(map_error(format!(
+        let invalid_segment = || {
+            map_error(format!(
                 "lane {lane_index} has an invalid polyline segment at s={s}"
-            )));
+            ))
+        };
+        if ![position.x, position.y, position.z]
+            .into_iter()
+            .all(f64::is_finite)
+        {
+            return Err(invalid_segment());
         }
+        let segment = unit_segment_direction(a, b).ok_or_else(invalid_segment)?;
+        let mut start_tangent = segment;
+        let mut end_tangent = segment;
+        if index > 0 {
+            let previous =
+                unit_segment_direction(lane.polyline[index - 1], a).ok_or_else(invalid_segment)?;
+            start_tangent = vertex_direction(previous, segment);
+        }
+        if index + 1 < segments {
+            let next =
+                unit_segment_direction(b, lane.polyline[index + 2]).ok_or_else(invalid_segment)?;
+            end_tangent = vertex_direction(segment, next);
+        }
+        let yaw_a = start_tangent.y.atan2(start_tangent.x);
+        let yaw_b = end_tangent.y.atan2(end_tangent.x);
+        let pitch = |tangent: Vec3| -tangent.z.atan2(tangent.x.hypot(tangent.y));
+        let pitch_a = pitch(start_tangent);
         Ok(Pose3 {
             position,
-            yaw: normalize_angle(delta.y.atan2(delta.x)),
-            pitch: -delta.z.atan2(delta.x.hypot(delta.y)),
+            yaw: normalize_angle(yaw_a + fraction * normalize_angle(yaw_b - yaw_a)),
+            pitch: pitch_a + fraction * (pitch(end_tangent) - pitch_a),
             roll: 0.0,
         })
     }
@@ -435,6 +451,33 @@ impl RoadNetwork {
         let max = self.bounds_max;
         self.bounds_min = Vec3::new(min.x.min(point.x), min.y.min(point.y), min.z.min(point.z));
         self.bounds_max = Vec3::new(max.x.max(point.x), max.y.max(point.y), max.z.max(point.z));
+    }
+}
+
+fn unit_segment_direction(from: Vec3, to: Vec3) -> Option<Vec3> {
+    let x = to.x - from.x;
+    let y = to.y - from.y;
+    let z = to.z - from.z;
+    let scale = x.abs().max(y.abs()).max(z.abs());
+    if scale == 0.0 || ![x, y, z].into_iter().all(f64::is_finite) {
+        return None;
+    }
+    let (x, y, z) = (x / scale, y / scale, z / scale);
+    let norm = x.hypot(y).hypot(z);
+    Some(Vec3::new(x / norm, y / norm, z / norm))
+}
+
+fn vertex_direction(incoming: Vec3, outgoing: Vec3) -> Vec3 {
+    let sum = Vec3::new(
+        incoming.x + outgoing.x,
+        incoming.y + outgoing.y,
+        incoming.z + outgoing.z,
+    );
+    if sum.x.hypot(sum.y).hypot(sum.z) <= 1e-12 {
+        outgoing
+    } else {
+        // Yaw and pitch depend only on direction, so the sum need not be rescaled.
+        sum
     }
 }
 
@@ -702,6 +745,12 @@ pub struct NetworkVehicle {
     pub s_along_lane: f64,
     pub speed: f64,
     pub pose: Pose3,
+    #[serde(default)]
+    pub brake_light: bool,
+    #[serde(default)]
+    pub left_blinker: bool,
+    #[serde(default)]
+    pub right_blinker: bool,
 }
 
 /// Step statistics reported by [`OpenWorldTraffic::step`].
@@ -885,9 +934,12 @@ impl OpenWorldTraffic {
             let speed_factor =
                 ((free_distance / clearance) / (2.0 - footprint / clearance)).min(1.0);
             vehicle.speed = cruise * speed_factor;
+            let mut limited_by_traffic = vehicle.speed < cruise;
             let signal_distance = red_or_yellow_stop(lane, &signals)
                 .map_or(f64::INFINITY, |stop| (stop - vehicle.s_along_lane).max(0.0));
-            vehicle.speed = vehicle.speed.min(signal_approach_speed(signal_distance));
+            let signal_speed = signal_approach_speed(signal_distance);
+            limited_by_traffic |= signal_speed < vehicle.speed;
+            vehicle.speed = vehicle.speed.min(signal_speed);
             let travel = (vehicle.speed * dt).min(free_distance).min(signal_distance);
             let mut s = vehicle.s_along_lane + travel;
             if !s.is_finite() {
@@ -899,8 +951,11 @@ impl OpenWorldTraffic {
                 let lane = &self.network.driving_lanes[vehicle.lane_index];
                 if let Some(stop) = red_or_yellow_stop(lane, &signals) {
                     // If the light changed after the vehicle passed the line, hold its position.
+                    limited_by_traffic |= s > stop.max(lane_start_s);
                     s = s.min(stop.max(lane_start_s));
-                    vehicle.speed = vehicle.speed.min(signal_approach_speed(stop - s));
+                    let signal_speed = signal_approach_speed(stop - s);
+                    limited_by_traffic |= signal_speed < vehicle.speed;
+                    vehicle.speed = vehicle.speed.min(signal_speed);
                     break;
                 }
                 if s < lane.length {
@@ -919,6 +974,7 @@ impl OpenWorldTraffic {
                 if first.is_some_and(|s| s < footprint) {
                     s = lane.length;
                     vehicle.speed = 0.0;
+                    limited_by_traffic = true;
                     break;
                 }
                 let remaining = s - lane.length;
@@ -939,6 +995,7 @@ impl OpenWorldTraffic {
                 {
                     s = first - footprint;
                     vehicle.speed = 0.0;
+                    limited_by_traffic = true;
                 }
             }
             if exited {
@@ -946,6 +1003,11 @@ impl OpenWorldTraffic {
             } else {
                 vehicle.s_along_lane = s;
                 vehicle.pose = self.network.sample_lane_pose(vehicle.lane_index, s)?;
+                vehicle.brake_light = (vehicle.speed - original.speed) / dt < -0.4
+                    || (limited_by_traffic && vehicle.speed < 0.35);
+                let turn = lookahead_turn(&self.network, &vehicle)?;
+                vehicle.left_blinker = turn > 0.25;
+                vehicle.right_blinker = turn < -0.25;
                 occupants[vehicle.lane_index].push((vehicle.id, s));
                 vehicles.push(vehicle);
             }
@@ -1052,6 +1114,11 @@ impl OpenWorldTraffic {
             ego.s_along_lane = s;
             ego.speed = ego.speed.min(lane.speed_limit);
         }
+        if enabled {
+            ego.brake_light = false;
+            ego.left_blinker = false;
+            ego.right_blinker = false;
+        }
         self.ego_external_physics = enabled;
         Ok(())
     }
@@ -1091,6 +1158,25 @@ fn ego_transition_error(reason: &str) -> CoreError {
     }
 }
 
+fn lookahead_turn(network: &RoadNetwork, vehicle: &NetworkVehicle) -> Result<f64, CoreError> {
+    const LOOKAHEAD: f64 = 12.0;
+    let lane = &network.driving_lanes[vehicle.lane_index];
+    let remaining = lane.length - vehicle.s_along_lane;
+    let (index, station) = match lane.successors.as_slice() {
+        // A lookahead that crosses the lane end is already within the 15 m approach window.
+        &[next] if remaining < LOOKAHEAD => (
+            next,
+            (LOOKAHEAD - remaining).min(network.driving_lanes[next].length),
+        ),
+        _ => (
+            vehicle.lane_index,
+            vehicle.s_along_lane + LOOKAHEAD.min(remaining),
+        ),
+    };
+    let ahead = network.sample_lane_pose(index, station)?;
+    Ok(normalize_angle(ahead.yaw - vehicle.pose.yaw))
+}
+
 fn spawn_vehicle(
     network: &RoadNetwork,
     config: TrafficFlowConfig,
@@ -1108,5 +1194,8 @@ fn spawn_vehicle(
         s_along_lane: s,
         speed,
         pose,
+        brake_light: false,
+        left_blinker: false,
+        right_blinker: false,
     })
 }

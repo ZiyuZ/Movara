@@ -154,3 +154,92 @@ fn opendrive_ego_external_physics_and_vertical_separation() {
     flow.clear_ego_contact().expect("clear ego contact");
     assert!(!flow.ego_contact_active());
 }
+
+#[test]
+fn smooth_turning_yaw_and_vehicle_light_signals() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join(".local")
+        .join("maps")
+        .join("ScenarioBasic")
+        .join("ScenarioBasic.xodr");
+    if !path.exists() {
+        return;
+    }
+
+    let xodr = parse_xodr_file(&path).expect("parse ScenarioBasic");
+    let net = RoadNetwork::from_opendrive(&xodr, 2.5).expect("build network");
+
+    // 1. Verify sample_lane_pose yaw varies smoothly across polyline vertices (no step jumps)
+    let curved_lane = net
+        .driving_lanes
+        .iter()
+        .find(|l| l.is_junction_lane && l.polyline.len() >= 5 && l.length >= 10.0)
+        .expect("has curved junction lane");
+    let mut prev_yaw = net
+        .sample_lane_pose(curved_lane.index, 0.0)
+        .expect("start pose")
+        .yaw;
+    let steps = 40;
+    for i in 1..=steps {
+        let s = curved_lane.length * (i as f64 / steps as f64);
+        let yaw = net
+            .sample_lane_pose(curved_lane.index, s)
+            .expect("mid pose")
+            .yaw;
+        let mut dyaw = (yaw - prev_yaw).abs();
+        if dyaw > std::f64::consts::PI {
+            dyaw = std::f64::consts::TAU - dyaw;
+        }
+        assert!(
+            dyaw < 0.12,
+            "curved lane {} had abrupt yaw jump {dyaw:.4} rad at s={s:.2}",
+            curved_lane.index
+        );
+        prev_yaw = yaw;
+    }
+
+    // 2. Verify brake lights activate under red light stopping and blinkers activate on turns
+    let mut flow = OpenWorldTraffic::new(
+        net,
+        TrafficFlowConfig {
+            target_vehicle_count: 20,
+            ..TrafficFlowConfig::default()
+        },
+        42,
+    )
+    .expect("create flow");
+    flow.set_signal_override(SignalGroup::NorthSouth, Some(SignalColor::Red));
+    flow.set_signal_override(SignalGroup::EastWest, Some(SignalColor::Red));
+    let mut saw_brake = false;
+    for _ in 0..160 {
+        flow.step(0.05).expect("step");
+        if flow.vehicles().iter().any(|v| v.brake_light) {
+            saw_brake = true;
+        }
+    }
+    assert!(
+        saw_brake,
+        "stopped/braking vehicles must illuminate brake_light"
+    );
+
+    flow.set_signal_override(SignalGroup::NorthSouth, None);
+    flow.set_signal_override(SignalGroup::EastWest, None);
+    let mut saw_blinker = false;
+    for _ in 0..300 {
+        flow.step(0.05).expect("step");
+        if flow
+            .vehicles()
+            .iter()
+            .any(|v| v.left_blinker || v.right_blinker)
+        {
+            saw_blinker = true;
+            break;
+        }
+    }
+    assert!(
+        saw_blinker,
+        "turning vehicles at intersections must activate left_blinker or right_blinker"
+    );
+}
