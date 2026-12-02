@@ -1,5 +1,6 @@
 extends Control
 
+const ClientConfig := preload("res://scripts/client_config.gd")
 const CommandPalette := preload("res://scripts/command_palette.gd")
 const SimEventFeed := preload("res://scripts/sim_event_feed.gd")
 
@@ -28,17 +29,24 @@ var _scene_3d: Scene3DView
 
 var _command_palette: CommandPalette
 var _hide_wheel_toggle: CheckButton
+var _side_mirrors_toggle: CheckButton
+var _side_mirror_panels: Array[PanelContainer] = []
+var _client_config := ClientConfig.new()
+var _settings_timer: Timer
+var _settings_ready := false
+var _settings_load_error: Error
+var _using_core_environment_params := false
+var _sliders: Dictionary = {}
+var _slider_labels: Dictionary = {}
+var _menu_items: Dictionary = {}
 var _window_chrome: bool
 var _btn_maximize: Button
 var _windowed_rect: Rect2i
 var _resize_handles: Array[Control] = []
 
 var _btn_view: Button
-var _btn_cam: Button
 var _btn_play: Button
-var _btn_step: Button
 var _btn_mode: Button
-var _btn_clear: Button
 const SUN_PRESETS: Array[String] = ["Morning", "Noon", "Golden", "Dusk"]
 const WEATHER_PRESETS: Array[String] = ["Clear", "Fog", "Rain", "Snow"]
 
@@ -54,10 +62,8 @@ var _env_panel: PanelContainer
 var _env_summary: Label
 var _sun_buttons: Array[Button] = []
 var _weather_buttons: Array[Button] = []
-var _btn_source: Button
 var _contact_border: Panel
 var _event_feed: SimEventFeed
-var _map_selector: OptionButton
 var _available_maps: Array[Dictionary] = []
 var _status_label: Label
 var _hint_label: Label
@@ -74,14 +80,34 @@ var _loading_bar: ProgressBar
 
 func _ready() -> void:
 	_window_chrome = DisplayServer.get_name() != "headless"
+	_settings_load_error = _client_config.load_settings()
+	_settings_ready = _settings_load_error in [OK, ERR_FILE_NOT_FOUND]
 	if _window_chrome:
 		DisplayServer.window_set_min_size(Vector2i(1120, 680))
 		DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_BORDERLESS, true)
+		var window: Dictionary = _client_config.values["window"]
+		DisplayServer.window_set_size(Vector2i(int(window["width"]), int(window["height"])))
+		get_tree().auto_accept_quit = false
+		get_window().close_requested.connect(_quit_client)
 	bridge = MovaraBridge.new()
 	_command_palette = CommandPalette.new()
 	_register_commands()
 	_build_ui()
 	add_child(_command_palette)
+	_settings_timer = Timer.new()
+	_settings_timer.one_shot = true
+	_settings_timer.wait_time = 0.45
+	_settings_timer.timeout.connect(_save_client_settings)
+	add_child(_settings_timer)
+	_apply_client_settings()
+	if _window_chrome:
+		if _settings_load_error == ERR_FILE_NOT_FOUND:
+			_save_client_settings()
+		elif _settings_load_error != OK:
+			_report_settings_error("Could not read client settings", _settings_load_error)
+		if _client_config.values["window"]["maximized"]:
+			_toggle_window_maximized.call_deferred()
+		resized.connect(_schedule_settings_save)
 
 	var args := OS.get_cmdline_user_args()
 	if "--verify-slice3" in args:
@@ -140,39 +166,31 @@ func _build_ui() -> void:
 	brand.add_theme_font_size_override("font_size", 15)
 	hbox.add_child(brand)
 
-	_map_selector = OptionButton.new()
-	_map_selector.focus_mode = Control.FOCUS_NONE
-	_map_selector.fit_to_longest_item = false
-	_map_selector.clip_text = true
-	_map_selector.custom_minimum_size.x = 192
-	_populate_map_selector()
-	_map_selector.item_selected.connect(func(index: int) -> void: _command_palette.execute(_map_command_id(index)))
-	hbox.add_child(_map_selector)
+	_populate_maps()
+	_build_titlebar_menus(hbox)
+	var search_slot := CenterContainer.new()
+	search_slot.mouse_filter = Control.MOUSE_FILTER_PASS
+	search_slot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hbox.add_child(search_slot)
+	var search := _make_button("Search commands…   Ctrl+K", _command_palette.execute_command.bind("ui.commands"),
+		"Command Palette (Ctrl+K or Ctrl+Shift+P)")
+	search.custom_minimum_size.x = 210
+	search_slot.add_child(search)
 
-	_btn_view = _make_button("2D", _command_palette.execute.bind("view.toggle"), "Switch 2D / 3D view (Tab)")
-	_btn_cam = _make_button("Chase", _command_palette.execute.bind("camera.toggle"), "Switch Chase / Driver cockpit camera (F)")
-	_btn_play = _make_button("Pause", _command_palette.execute.bind("sim.run"), "Run / Pause simulation (Space)")
-	_btn_step = _make_button("Step", _command_palette.execute.bind("sim.step"), "Advance one fixed step (N)")
-	var btn_reset := _make_button("Reset", _command_palette.execute.bind("sim.reset"), "Reset current scenario (R)")
-	_btn_mode = _make_button("Auto", _command_palette.execute.bind("control.toggle"), "Toggle Rule Cruise / Jolt Manual driving (M)")
-	_btn_clear = _make_button("Clear", _command_palette.execute.bind("contact.clear"), "Clear active contact lock (C)")
-	_btn_env = _make_button("Env ▾", _toggle_environment_panel, "Weather and lighting")
-	_btn_source = _make_button("Local", _command_palette.execute.bind("backend.toggle"), "Toggle Local Core / Remote movara-server")
-
-	var cmd_button := _make_button("Cmd ▾", _toggle_command_palette, "Commands (Ctrl+K or Ctrl+Shift+P)")
-	cmd_button.custom_minimum_size.x = 68
+	_btn_play = _make_button("Pause", _command_palette.execute_command.bind("sim.run"), "Run / Pause (Space)")
+	_btn_view = _make_button("2D", _command_palette.execute_command.bind("view.toggle"), "Switch 2D / 3D (Tab)")
+	_btn_mode = _make_button("Auto", _command_palette.execute_command.bind("control.toggle"), "Switch Auto / Jolt (M)")
+	_btn_env = _make_button("Env ▾", _command_palette.execute_command.bind("environment.controls"), "Environment and cockpit controls")
+	_btn_play.custom_minimum_size.x = 64
 	_btn_view.custom_minimum_size.x = 44
-	_btn_cam.custom_minimum_size.x = 70
-	_btn_play.custom_minimum_size.x = 70
 	_btn_mode.custom_minimum_size.x = 62
-	_btn_env.custom_minimum_size.x = 76
-	_btn_source.custom_minimum_size.x = 78
-	for btn in [_btn_view, _btn_cam, _btn_play, _btn_step, btn_reset, _btn_mode, _btn_clear, _btn_env, _btn_source, cmd_button]:
-		hbox.add_child(btn)
+	_btn_env.custom_minimum_size.x = 65
+	for button in [_btn_play, _btn_view, _btn_mode, _btn_env]:
+		hbox.add_child(button)
 
 	_status_label = Label.new()
 	_status_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_status_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_status_label.custom_minimum_size.x = 132
 	_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_status_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_status_label.add_theme_color_override("font_color", Color(0.20, 0.26, 0.34, 1.0))
@@ -211,6 +229,7 @@ func _build_ui() -> void:
 
 	_scene_3d = Scene3DView.new()
 	_viewport_3d.add_child(_scene_3d)
+	_build_side_mirror_panels(stage)
 
 	# Viewport red alert border for active contact lock (never alters 3D vehicle paint)
 	_contact_border = Panel.new()
@@ -320,7 +339,7 @@ func _build_ui() -> void:
 	_error_label.add_theme_color_override("font_color", Color(0.600, 0.106, 0.106, 1.0))
 	_error_label.add_theme_font_size_override("font_size", 12)
 	err_row.add_child(_error_label)
-	err_row.add_child(_make_button("Reset", _command_palette.execute.bind("sim.reset")))
+	err_row.add_child(_make_button("Reset", _command_palette.execute_command.bind("sim.reset")))
 
 	# Bottom-right subtle hotkey hint (light frosted pill)
 	var hint_panel := PanelContainer.new()
@@ -410,6 +429,26 @@ func _build_ui() -> void:
 
 
 func _register_commands() -> void:
+	_command_palette.register_command("ui.commands", "View", "视图", "Open Command Palette", "打开命令面板",
+		["search", "搜索"], _toggle_command_palette)
+	_command_palette.register_command("app.quit", "File", "文件", "Quit", "退出客户端", ["close"], _quit_client)
+	if _window_chrome:
+		_command_palette.register_command("window.minimize", "Window", "窗口", "Minimize", "最小化", [], _minimize_window)
+		_command_palette.register_command("window.maximize", "Window", "窗口", "Maximize / Restore", "最大化或还原", [], _toggle_window_maximized)
+	_command_palette.register_command("environment.controls", "Environment", "环境", "Open Environment Controls",
+		"打开环境调节", ["sliders", "天气", "光照", "滑块"], _toggle_environment_panel)
+	_command_palette.register_command("cockpit.side_mirrors", "Cockpit", "座舱", "Virtual Side Mirrors",
+		"虚拟外后视镜", ["side", "mirror", "后视镜", "外后视镜", "左右镜"], _toggle_side_mirrors)
+	_command_palette.register_command("preferences.open", "Preferences", "偏好设置", "Open Client Settings (JSON)",
+		"打开客户端配置文件", ["配置", "配置文件", "设置", "settings", "json"], _open_client_settings)
+	_command_palette.register_command("preferences.reload", "Preferences", "偏好设置", "Reload Client Settings",
+		"重载客户端设置", ["reload", "重载", "刷新设置"], _reload_client_settings)
+	_command_palette.register_command("hazard.cone", "Hazard", "抛洒物", "Spawn Cone Ahead", "在前方投放锥桶",
+		["cone", "锥桶", "路锥"], _spawn_hazard.bind("Cone", 18.0))
+	_command_palette.register_command("hazard.debris", "Hazard", "抛洒物", "Spawn Debris Ahead", "在前方投放碎片",
+		["debris", "碎片", "纸箱"], _spawn_hazard.bind("Debris", 22.0))
+	_command_palette.register_command("hazard.clear", "Hazard", "抛洒物", "Clear All Hazards", "清除抛洒物",
+		["remove", "障碍"], _clear_hazards)
 	_command_palette.register_command("view.toggle", "View", "视图", "Toggle 2D / 3D", "切换二维三维",
 		["switch", "视角"], _toggle_view, [KEY_TAB, KEY_V])
 	_command_palette.register_command("camera.toggle", "Camera", "相机", "Toggle Chase / Driver Cockpit", "切换追尾与座舱视角",
@@ -444,6 +483,81 @@ func _register_commands() -> void:
 			preset, weather_titles[index], weather_terms[index], _select_weather.bind(index))
 
 
+func _build_titlebar_menus(bar: HBoxContainer) -> void:
+	var file := _make_title_menu(bar, "File")
+	var maps := PopupMenu.new()
+	maps.name = "Maps"
+	file.add_child(maps)
+	file.add_submenu_node_item("Map", maps)
+	for entry in _available_maps:
+		_add_menu_command(maps, entry["name"], entry["id"])
+	_add_menu_command(file, "Switch Local / Remote", "backend.toggle")
+	file.add_separator()
+	_add_menu_command(file, "Quit", "app.quit")
+
+	var view := _make_title_menu(bar, "View")
+	_add_menu_command(view, "Toggle 2D / 3D", "view.toggle")
+	_add_menu_command(view, "Toggle Chase / Driver Cockpit", "camera.toggle")
+	_add_menu_command(view, "Hide Steering Wheel", "cockpit.steering_wheel", true)
+	_add_menu_command(view, "Virtual Side Mirrors", "cockpit.side_mirrors", true)
+
+	var simulation := _make_title_menu(bar, "Simulation")
+	_add_menu_command(simulation, "Run / Pause", "sim.run")
+	_add_menu_command(simulation, "Single Step", "sim.step")
+	_add_menu_command(simulation, "Reset", "sim.reset")
+	_add_menu_command(simulation, "Toggle Auto / Jolt", "control.toggle")
+	_add_menu_command(simulation, "Clear Contact", "contact.clear")
+	simulation.add_separator()
+	_add_menu_command(simulation, "Spawn Cone Ahead (18m)", "hazard.cone")
+	_add_menu_command(simulation, "Spawn Debris Ahead (22m)", "hazard.debris")
+	_add_menu_command(simulation, "Clear Hazards", "hazard.clear")
+
+	var environment := _make_title_menu(bar, "Environment")
+	_add_menu_command(environment, "Open Environment Controls", "environment.controls")
+	environment.add_separator()
+	for preset in WEATHER_PRESETS:
+		_add_menu_command(environment, preset, "weather." + preset.to_lower())
+	environment.add_separator()
+	for preset in SUN_PRESETS:
+		_add_menu_command(environment, preset, "sun." + preset.to_lower())
+
+	var preferences := _make_title_menu(bar, "Preferences")
+	_add_menu_command(preferences, "Open Client Settings (JSON)", "preferences.open")
+	_add_menu_command(preferences, "Reload Client Settings", "preferences.reload")
+
+
+func _make_title_menu(bar: HBoxContainer, title: String) -> PopupMenu:
+	var button := MenuButton.new()
+	button.text = title
+	button.flat = true
+	button.focus_mode = Control.FOCUS_NONE
+	button.switch_on_hover = true
+	button.add_theme_font_size_override("font_size", 14)
+	bar.add_child(button)
+	return button.get_popup()
+
+
+func _add_menu_command(menu: PopupMenu, title: String, command_id: String, checkable: bool = false) -> void:
+	var index := menu.item_count
+	if checkable:
+		menu.add_check_item(title, index)
+	else:
+		menu.add_item(title, index)
+	menu.set_item_metadata(index, command_id)
+	if not menu.id_pressed.is_connected(_dispatch_menu_command.bind(menu)):
+		menu.id_pressed.connect(_dispatch_menu_command.bind(menu))
+	_menu_items[command_id] = [menu, index]
+
+
+func _dispatch_menu_command(id: int, menu: PopupMenu) -> void:
+	_command_palette.execute_command(String(menu.get_item_metadata(menu.get_item_index(id))))
+
+
+func _menu_disabled(id: String, disabled: bool) -> void:
+	var item: Array = _menu_items[id]
+	(item[0] as PopupMenu).set_item_disabled(item[1], disabled)
+
+
 func _toggle_command_palette() -> void:
 	_env_panel.hide()
 	_command_palette.toggle()
@@ -453,13 +567,201 @@ func _toggle_steering_wheel() -> void:
 	_hide_wheel_toggle.button_pressed = not _hide_wheel_toggle.button_pressed
 
 
+func _apply_client_settings() -> void:
+	var ui: Dictionary = _client_config.values["ui"]
+	_event_feed.item_lifetime = ui["bubble_lifetime_s"]
+	_event_feed.fade_duration = ui["bubble_fade_s"]
+	var cockpit: Dictionary = _client_config.values["cockpit"]
+	_hide_wheel_toggle.set_pressed_no_signal(cockpit["hide_steering_wheel"])
+	_side_mirrors_toggle.set_pressed_no_signal(cockpit["virtual_side_mirrors"])
+	_scene_3d.ego_vehicle.set_steering_wheel_hidden(_hide_wheel_toggle.button_pressed)
+	_scene_3d.set_driver_fov(cockpit["driver_fov_deg"])
+	_refresh_side_mirrors()
+	_update_cockpit_menu_checks()
+	var environment: Dictionary = _client_config.values["environment"]
+	_sun_index = SUN_PRESETS.find(environment["sun_preset"])
+	if _sun_index < 0:
+		_sun_index = 1
+		environment["sun_preset"] = SUN_PRESETS[_sun_index]
+	_weather_index = maxi(0, WEATHER_PRESETS.find(environment["weather_preset"]))
+	environment["weather_preset"] = WEATHER_PRESETS[_weather_index]
+	_apply_environment_controls(not map_data.is_empty())
+	_refresh_settings_controls()
+
+
+func _open_client_settings() -> void:
+	if not _window_chrome:
+		return
+	if not FileAccess.file_exists(_client_config.path):
+		var write_error := _client_config.save_settings()
+		if write_error != OK:
+			_report_settings_error("Could not create client settings", write_error)
+			return
+	elif not _settings_timer.is_stopped():
+		_save_client_settings()
+	var open_error := OS.shell_open(_client_config.path)
+	if open_error == OK:
+		_push_sim_event("Client settings: " + _client_config.path)
+	else:
+		_report_settings_error("Could not open client settings", open_error)
+
+
+func _reload_client_settings() -> void:
+	_settings_timer.stop()
+	var error := _client_config.load_settings()
+	if error != OK:
+		_settings_ready = false
+		_report_settings_error("Could not reload client settings", error)
+		return
+	_settings_ready = true
+	_apply_client_settings()
+	_push_sim_event("Client settings reloaded")
+
+
+func _schedule_settings_save() -> void:
+	if _window_chrome and _settings_ready and _settings_timer != null:
+		_settings_timer.start()
+
+
+func _save_client_settings() -> void:
+	if not _window_chrome or not _settings_ready:
+		return
+	var window: Dictionary = _client_config.values["window"]
+	if DisplayServer.window_get_mode() != DisplayServer.WINDOW_MODE_MINIMIZED:
+		window["maximized"] = _window_is_maximized()
+		if not window["maximized"]:
+			var current := DisplayServer.window_get_size()
+			window["width"] = current.x
+			window["height"] = current.y
+		elif _windowed_rect.has_area():
+			window["width"] = _windowed_rect.size.x
+			window["height"] = _windowed_rect.size.y
+	var error := _client_config.save_settings()
+	if error != OK:
+		_report_settings_error("Could not save client settings", error)
+
+
+func _report_settings_error(message: String, error: Error) -> void:
+	_push_sim_event("%s (%s)" % [message, error_string(error)], "warn")
+
+
+func _quit_client() -> void:
+	_save_client_settings()
+	get_tree().quit()
+
+
+func _on_steering_wheel_changed(enabled: bool) -> void:
+	_client_config.values["cockpit"]["hide_steering_wheel"] = enabled
+	_scene_3d.ego_vehicle.set_steering_wheel_hidden(enabled)
+	_update_cockpit_menu_checks()
+	_schedule_settings_save()
+
+
+func _toggle_side_mirrors() -> void:
+	_side_mirrors_toggle.button_pressed = not _side_mirrors_toggle.button_pressed
+
+
+func _on_side_mirrors_changed(enabled: bool) -> void:
+	_client_config.values["cockpit"]["virtual_side_mirrors"] = enabled
+	_refresh_side_mirrors()
+	_update_cockpit_menu_checks()
+	_schedule_settings_save()
+
+
+func _update_cockpit_menu_checks() -> void:
+	for id in ["cockpit.steering_wheel", "cockpit.side_mirrors"]:
+		var item: Array = _menu_items[id]
+		var checked := _hide_wheel_toggle.button_pressed if id == "cockpit.steering_wheel" else _side_mirrors_toggle.button_pressed
+		(item[0] as PopupMenu).set_item_checked(item[1], checked)
+
+
+func _build_side_mirror_panels(stage: Control) -> void:
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color("#192331")
+	style.border_color = Color("#8297aa")
+	style.set_border_width_all(1)
+	style.set_content_margin_all(2)
+	style.shadow_size = 4
+	style.shadow_offset = Vector2(0, 2)
+	style.shadow_color = Color(0.06, 0.10, 0.18, 0.12)
+	for index in 2:
+		var frame := PanelContainer.new()
+		frame.z_index = 9
+		frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		frame.add_theme_stylebox_override("panel", style)
+		stage.add_child(frame)
+		frame.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT if index == 0 else Control.PRESET_TOP_RIGHT)
+		frame.offset_left = 18 if index == 0 else -262
+		frame.offset_right = 262 if index == 0 else -18
+		frame.offset_top = 18
+		frame.offset_bottom = 132
+		var texture := TextureRect.new()
+		texture.texture = _scene_3d.ego_vehicle.side_mirror_texture(index)
+		texture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		texture.stretch_mode = TextureRect.STRETCH_SCALE
+		texture.flip_h = true
+		texture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		frame.add_child(texture)
+		var badge := Label.new()
+		badge.text = "L" if index == 0 else "R"
+		badge.position = Vector2(7, 4)
+		badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		badge.add_theme_font_size_override("font_size", 12)
+		badge.add_theme_color_override("font_color", Color.WHITE)
+		badge.add_theme_color_override("font_outline_color", Color("#182b3d"))
+		badge.add_theme_constant_override("outline_size", 5)
+		texture.add_child(badge)
+		frame.hide()
+		_side_mirror_panels.append(frame)
+
+
+func _refresh_side_mirrors() -> void:
+	var enabled := is_3d_view and is_driver_cam and _side_mirrors_toggle.button_pressed
+	for panel in _side_mirror_panels:
+		panel.visible = enabled
+	_scene_3d.ego_vehicle.set_side_mirrors_enabled(enabled)
+
+
+func _spawn_hazard(kind: String, distance: float) -> void:
+	if _simulation_halted() or _loading_overlay.visible:
+		return
+	if not bridge.has_method("spawn_hazard_ahead_of_ego"):
+		_push_sim_event("Hazard placement requires an updated Core bridge", "warn")
+		return
+	var id := int(bridge.call("spawn_hazard_ahead_of_ego", kind, distance))
+	if id < 0:
+		_push_sim_event("Could not place hazard: " + bridge.last_error(), "warn")
+		return
+	_pull_snapshot(true)
+	_render_views(0.0, 1.0)
+	_push_sim_event("%s #%d placed %.0f m ahead" % [kind, id, distance])
+
+
+func _clear_hazards() -> void:
+	if _simulation_halted() or _loading_overlay.visible:
+		return
+	if not bridge.has_method("clear_hazards"):
+		_push_sim_event("Clearing hazards requires an updated Core bridge", "warn")
+		return
+	if not bool(bridge.call("clear_hazards")):
+		_push_sim_event("Could not clear hazards: " + bridge.last_error(), "warn")
+		return
+	_pull_snapshot(true)
+	_render_views(0.0, 1.0)
+	_push_sim_event("Road hazards cleared")
+
+
+func _minimize_window() -> void:
+	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_MINIMIZED)
+
+
 func _build_window_controls(bar: HBoxContainer) -> void:
 	var controls := HBoxContainer.new()
 	controls.add_theme_constant_override("separation", 0)
 	bar.add_child(controls)
-	var minimize := _make_button("─", func() -> void: DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_MINIMIZED), "Minimize")
-	_btn_maximize = _make_button("□", _toggle_window_maximized, "Maximize")
-	var close := _make_button("✕", func() -> void: get_tree().quit(), "Close")
+	var minimize := _make_button("─", _command_palette.execute_command.bind("window.minimize"), "Minimize")
+	_btn_maximize = _make_button("□", _command_palette.execute_command.bind("window.maximize"), "Maximize")
+	var close := _make_button("✕", _command_palette.execute_command.bind("app.quit"), "Close")
 	var base := StyleBoxFlat.new()
 	base.bg_color = Color.TRANSPARENT
 	base.set_corner_radius_all(4)
@@ -566,6 +868,7 @@ func _toggle_window_maximized() -> void:
 		_windowed_rect = Rect2i(DisplayServer.window_get_position(), DisplayServer.window_get_size())
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_MAXIMIZED)
 	_layout_window_chrome()
+	_schedule_settings_save()
 
 
 func _build_contact_card(stage: Control) -> void:
@@ -610,7 +913,7 @@ func _build_contact_card(stage: Control) -> void:
 	actions.alignment = BoxContainer.ALIGNMENT_END
 	actions.add_theme_constant_override("separation", 8)
 	column.add_child(actions)
-	_contact_clear_btn = _make_button("Clear Contact (C)", _command_palette.execute.bind("contact.clear"))
+	_contact_clear_btn = _make_button("Clear Contact (C)", _command_palette.execute_command.bind("contact.clear"))
 	actions.add_child(_contact_clear_btn)
 	actions.add_child(_make_button("Close", _contact_overlay.hide))
 
@@ -619,6 +922,9 @@ func _contact_entity(entity_id: int) -> Dictionary:
 	for entity in snapshot_data.get("entities", []):
 		if int(entity["id"]) == entity_id:
 			return entity
+	for hazard in snapshot_data.get("hazards", []):
+		if int(hazard["id"]) == entity_id:
+			return {"kind": hazard["kind"], "pose": hazard["pose"], "speed": 0.0}
 	return {}
 
 
@@ -751,11 +1057,9 @@ func _make_button(label: String, callback: Callable, tip: String = "") -> Button
 	return btn
 
 
-func _populate_map_selector() -> void:
+func _populate_maps() -> void:
 	_available_maps.clear()
-	_map_selector.clear()
 	_available_maps.append({"id": "map.built_in_ring", "name": "Built-in Ring", "xodr": "", "glb": ""})
-	_map_selector.add_item("Map: Built-in Ring")
 
 	var project_dir := ProjectSettings.globalize_path("res://")
 	var repo_root := project_dir.path_join("..").simplify_path()
@@ -780,7 +1084,6 @@ func _populate_map_selector() -> void:
 						"xodr": xodr_path,
 						"glb": glb_path,
 					})
-					_map_selector.add_item("Map: " + sub)
 			sub = dir.get_next()
 		dir.list_dir_end()
 	for index in _available_maps.size():
@@ -799,7 +1102,6 @@ func _on_map_selected(index: int) -> void:
 	if not _critical_sync_fault.is_empty() or _loading_overlay.visible:
 		return
 	var entry: Dictionary = _available_maps[index]
-	_map_selector.select(index)
 	if String(entry["xodr"]).is_empty():
 		_init_local()
 		return
@@ -810,7 +1112,6 @@ func _set_loading(active: bool, text: String = "", indeterminate: bool = true) -
 	if _loading_overlay == null:
 		return
 	_loading_overlay.visible = active
-	_map_selector.disabled = active or not _critical_sync_fault.is_empty()
 	if active:
 		_loading_label.text = text
 		_loading_bar.indeterminate = indeterminate
@@ -929,7 +1230,7 @@ func _physics_process(delta: float) -> void:
 		if not vehicle.global_position.is_finite():
 			_halt_for_sync_fault("Core/Godot sync fault (non-finite Godot position)")
 			return
-		if not bridge.is_remote() and bridge.has_method("get_friction_at_godot_pos"):
+		if _using_core_environment_params and bridge.has_method("get_friction_at_godot_pos"):
 			vehicle.surface_friction_scale = float(bridge.call("get_friction_at_godot_pos", vehicle.global_position))
 		vehicle.step_keyboard_physics(delta, not _command_palette.visible)
 
@@ -999,7 +1300,7 @@ func _pull_snapshot(reset_prev: bool, verify_manual_pose: bool = false) -> bool:
 	if verify_manual_pose and is_manual_ego and not _check_ego_sync(parsed):
 		return false
 	snapshot_data = parsed
-	_scene_3d.sync_environment(snapshot_data.get("environment", {}))
+	_scene_3d.sync_environment(snapshot_data.get("environment", {}) if _using_core_environment_params else {})
 	if _env_panel.visible:
 		_refresh_environment_summary()
 	if reset_prev or prev_snapshot_data.is_empty():
@@ -1077,6 +1378,7 @@ func _toggle_view() -> void:
 	_tactical_2d.visible = not is_3d_view
 	_viewport_container.visible = is_3d_view
 	_scene_3d.set_driver_cockpit_mode(is_3d_view and is_driver_cam)
+	_refresh_side_mirrors()
 	_refresh_labels()
 
 
@@ -1087,6 +1389,7 @@ func _toggle_camera_mode() -> void:
 		_tactical_2d.visible = false
 		_viewport_container.visible = true
 	_scene_3d.set_driver_cockpit_mode(is_driver_cam)
+	_refresh_side_mirrors()
 	_refresh_labels()
 
 
@@ -1194,6 +1497,13 @@ func _build_environment_panel() -> void:
 	_env_panel.add_child(column)
 	_sun_buttons = _add_environment_options(column, "Sun / Time", SUN_PRESETS, _sun_index, "sun")
 	_weather_buttons = _add_environment_options(column, "Weather", WEATHER_PRESETS, _weather_index, "weather")
+	column.add_child(HSeparator.new())
+	_add_settings_slider(column, "Sun Elevation", "sun_elevation_deg", 5.0, 80.0, 1.0)
+	_add_settings_slider(column, "Fog Density", "fog_visibility_m", 0.0, 100.0, 1.0)
+	_add_settings_slider(column, "Rain / Snow Intensity", "precip_intensity", 0.0, 1.0, 0.01)
+	_add_settings_slider(column, "Cloud Cover", "cloud_cover", 0.0, 1.0, 0.01)
+	_add_settings_slider(column, "Driver FOV", "driver_fov_deg", 60.0, 100.0, 1.0)
+	column.add_child(HSeparator.new())
 
 	_env_summary = Label.new()
 	_env_summary.add_theme_font_size_override("font_size", 12)
@@ -1205,9 +1515,90 @@ func _build_environment_panel() -> void:
 	_hide_wheel_toggle.add_theme_color_override("font_color", Color("#243a50"))
 	_hide_wheel_toggle.add_theme_color_override("font_pressed_color", Color("#09635c"))
 	_hide_wheel_toggle.add_theme_color_override("font_hover_color", Color("#09635c"))
-	_hide_wheel_toggle.toggled.connect(_scene_3d.ego_vehicle.set_steering_wheel_hidden)
+	_hide_wheel_toggle.toggled.connect(_on_steering_wheel_changed)
 	column.add_child(_hide_wheel_toggle)
+	_side_mirrors_toggle = CheckButton.new()
+	_side_mirrors_toggle.text = "Virtual Side Mirrors"
+	_side_mirrors_toggle.focus_mode = Control.FOCUS_NONE
+	_side_mirrors_toggle.add_theme_color_override("font_color", Color("#243a50"))
+	_side_mirrors_toggle.add_theme_color_override("font_pressed_color", Color("#09635c"))
+	_side_mirrors_toggle.toggled.connect(_on_side_mirrors_changed)
+	column.add_child(_side_mirrors_toggle)
 	resized.connect(_position_environment_panel)
+
+
+func _add_settings_slider(column: VBoxContainer, title: String, key: String, minimum: float, maximum: float, step: float) -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	column.add_child(row)
+	var label := Label.new()
+	label.text = title
+	label.custom_minimum_size.x = 143
+	label.add_theme_font_size_override("font_size", 13)
+	label.add_theme_color_override("font_color", Color("#243a50"))
+	row.add_child(label)
+	var slider := HSlider.new()
+	slider.min_value = minimum
+	slider.max_value = maximum
+	slider.step = step
+	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	slider.focus_mode = Control.FOCUS_CLICK
+	slider.value_changed.connect(_on_settings_slider_changed.bind(key))
+	row.add_child(slider)
+	_sliders[key] = slider
+	var value := Label.new()
+	value.custom_minimum_size.x = 42
+	value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	value.add_theme_font_size_override("font_size", 13)
+	value.add_theme_color_override("font_color", Color("#476479"))
+	row.add_child(value)
+	_slider_labels[key] = value
+
+
+func _on_settings_slider_changed(value: float, key: String) -> void:
+	if key == "driver_fov_deg":
+		_client_config.values["cockpit"][key] = value
+		_scene_3d.set_driver_fov(value)
+	else:
+		var environment: Dictionary = _client_config.values["environment"]
+		environment[key] = lerpf(2000.0, 30.0, value / 100.0) if key == "fog_visibility_m" else value
+		_apply_environment_controls(true)
+	_update_slider_label(key, value)
+	_refresh_environment_summary()
+	_schedule_settings_save()
+
+
+func _update_slider_label(key: String, value: float) -> void:
+	var label: Label = _slider_labels[key]
+	match key:
+		"sun_elevation_deg", "driver_fov_deg":
+			label.text = "%d°" % roundi(value)
+		"fog_visibility_m":
+			label.text = "%d%%" % roundi(value)
+		_:
+			label.text = "%d%%" % roundi(value * 100.0)
+
+
+func _refresh_settings_controls() -> void:
+	var environment: Dictionary = _client_config.values["environment"]
+	for key in _sliders:
+		var slider: HSlider = _sliders[key]
+		var value: float
+		match key:
+			"fog_visibility_m":
+				value = inverse_lerp(2000.0, 30.0, float(environment[key])) * 100.0
+			"driver_fov_deg":
+				value = float(_client_config.values["cockpit"][key])
+			_:
+				value = float(environment[key])
+		slider.set_value_no_signal(value)
+		_update_slider_label(key, slider.value)
+	for index in _sun_buttons.size():
+		_sun_buttons[index].set_pressed_no_signal(index == _sun_index)
+	for index in _weather_buttons.size():
+		_weather_buttons[index].set_pressed_no_signal(index == _weather_index)
+	_refresh_environment_summary()
 
 
 func _add_environment_options(
@@ -1234,7 +1625,7 @@ func _add_environment_options(
 	var buttons: Array[Button] = []
 	for index in options.size():
 		var command_id := command_group + "." + options[index].to_lower()
-		var button := _make_button(options[index], _command_palette.execute.bind(command_id))
+		var button := _make_button(options[index], _command_palette.execute_command.bind(command_id))
 		button.custom_minimum_size.x = 88
 		button.toggle_mode = true
 		button.button_group = group
@@ -1269,7 +1660,7 @@ func _position_environment_panel() -> void:
 func _input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and event.ctrl_pressed and not event.alt_pressed:
 		if (event.keycode == KEY_K and not event.shift_pressed) or (event.keycode == KEY_P and event.shift_pressed):
-			_toggle_command_palette()
+			_command_palette.execute_command("ui.commands")
 			get_viewport().set_input_as_handled()
 			return
 	if _env_panel == null or not _env_panel.visible:
@@ -1284,37 +1675,60 @@ func _input(event: InputEvent) -> void:
 
 func _select_sun(index: int) -> void:
 	_sun_index = index
-	for i in _sun_buttons.size():
-		_sun_buttons[i].set_pressed_no_signal(i == index)
-	var preset := SUN_PRESETS[index]
-	_scene_3d.set_sun_preset(preset)
+	var environment: Dictionary = _client_config.values["environment"]
+	environment["sun_preset"] = SUN_PRESETS[index]
+	environment["sun_elevation_deg"] = [22.0, 56.0, 13.0, 6.0][index]
 	_sync_environment_preset()
+	_refresh_settings_controls()
+	_schedule_settings_save()
 
 
 func _select_weather(index: int) -> void:
 	_weather_index = index
-	for i in _weather_buttons.size():
-		_weather_buttons[i].set_pressed_no_signal(i == index)
-	var preset := WEATHER_PRESETS[index]
-	_scene_3d.set_weather_preset(preset)
+	var environment: Dictionary = _client_config.values["environment"]
+	environment["weather_preset"] = WEATHER_PRESETS[index]
+	environment["fog_visibility_m"] = [2000.0, 65.0, 350.0, 160.0][index]
+	environment["precip_intensity"] = [0.0, 0.0, 1.0, 1.0][index]
+	environment["cloud_cover"] = [0.15, 0.65, 0.85, 0.90][index]
 	_sync_environment_preset()
+	_refresh_settings_controls()
+	_schedule_settings_save()
 
 
 func _refresh_environment_summary() -> void:
-	var environment: Dictionary = snapshot_data.get("environment", {})
-	var visibility := float(environment.get("fog_visibility_m", [2000.0, 65.0, 350.0, 160.0][_weather_index]))
-	var grip := float(environment.get("global_friction_scale", _scene_3d.ego_vehicle.surface_friction_scale))
+	var visibility := float(_client_config.values["environment"]["fog_visibility_m"])
+	var grip := _scene_3d.ego_vehicle.surface_friction_scale
 	_env_summary.text = "Grip μ: %.2f · Visibility: %.0f m" % [grip, visibility]
 
 
 func _sync_environment_preset() -> void:
-	if not _critical_sync_fault.is_empty():
+	_apply_environment_controls(true)
+	if not _critical_sync_fault.is_empty() or bridge.is_remote():
 		return
-	if bridge.has_method("set_environment_preset"):
+	if not bridge.has_method("set_environment_params") and bridge.has_method("set_environment_preset"):
 		if not bool(bridge.call("set_environment_preset", WEATHER_PRESETS[_weather_index], SUN_PRESETS[_sun_index])):
 			_notice_label.text = "Environment preset failed: " + bridge.last_error()
 			_notice_banner.show()
 	_pull_snapshot(true)
+
+
+func _apply_environment_controls(send_to_core: bool) -> void:
+	var environment: Dictionary = _client_config.values["environment"]
+	_scene_3d.set_environment_controls(environment)
+	if not send_to_core or not _critical_sync_fault.is_empty() or bridge.is_remote() or not bridge.has_method("set_environment_params"):
+		_using_core_environment_params = false
+		return
+	var weather: String = environment["weather_preset"]
+	var intensity: float = environment["precip_intensity"]
+	var azimuth: float = [-68.0, 35.0, 118.0, 138.0][_sun_index]
+	_using_core_environment_params = bool(bridge.call("set_environment_params",
+		float(environment["sun_elevation_deg"]), azimuth, weather,
+		intensity if weather in ["Rain", "Snow"] else 0.0,
+		float(environment["fog_visibility_m"]), float(environment["cloud_cover"]),
+		intensity if weather == "Rain" else 0.0, intensity if weather == "Snow" else 0.0))
+	if not _using_core_environment_params:
+		_notice_label.text = "Environment update failed: " + bridge.last_error()
+		_notice_banner.show()
 
 
 func _toggle_source() -> void:
@@ -1341,7 +1755,8 @@ func _sync_error_banner() -> void:
 	var critical := not _critical_sync_fault.is_empty()
 	var halted := _simulation_halted()
 	_btn_play.disabled = halted
-	_btn_step.disabled = halted
+	_menu_disabled("sim.run", halted)
+	_menu_disabled("sim.step", halted)
 	_error_banner.visible = halted
 	if not halted:
 		return
@@ -1353,18 +1768,16 @@ func _sync_error_banner() -> void:
 func _refresh_labels() -> void:
 	var is_xodr := bridge != null and bridge.is_opendrive_mode()
 	_btn_view.text = "3D" if is_3d_view else "2D"
-	_btn_cam.text = "Driver" if is_driver_cam else "Chase"
 	_btn_play.text = "Pause" if is_running else "Run"
 	_btn_mode.text = "Jolt" if is_manual_ego else "Auto"
 	var critical := not _critical_sync_fault.is_empty()
 	_btn_mode.disabled = critical
-	_btn_source.disabled = critical
-	_map_selector.disabled = critical or _loading_overlay.visible
-	_btn_source.text = "Remote" if bridge != null and bridge.is_remote() else "Local"
+	_menu_disabled("control.toggle", critical)
+	_menu_disabled("backend.toggle", critical)
 
 	var contacts: Array = snapshot_data.get("active_contacts", [])
 	var has_contact := not contacts.is_empty()
-	_btn_clear.disabled = critical or not has_contact
+	_menu_disabled("contact.clear", critical or not has_contact)
 	if _contact_border != null:
 		_contact_border.visible = has_contact
 	var current_keys: Dictionary = {}

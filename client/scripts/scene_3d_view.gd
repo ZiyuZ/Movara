@@ -40,6 +40,12 @@ var _snow_overlay: ShaderMaterial
 const SnowRoadShader := preload("res://scripts/snow_road.gdshader")
 var _sun_preset: String = "Noon"
 var _weather_preset: String = "Clear"
+var _sun_elevation := 56.0
+var _fog_visibility := 2000.0
+var _precip_intensity := 0.0
+var _cloud_cover := 0.15
+var driver_fov_deg := 72.0
+var _hazard_nodes: Dictionary = {}
 
 
 func _ready() -> void:
@@ -65,16 +71,22 @@ func _ready() -> void:
 	_apply_atmosphere()
 
 
-func set_sun_preset(preset: String) -> void:
-	_sun_preset = preset
+func set_environment_controls(settings: Dictionary) -> void:
+	_sun_preset = settings["sun_preset"]
+	_weather_preset = settings["weather_preset"]
+	_sun_elevation = settings["sun_elevation_deg"]
+	_fog_visibility = settings["fog_visibility_m"]
+	_precip_intensity = settings["precip_intensity"]
+	_cloud_cover = settings["cloud_cover"]
+	ego_vehicle.weather_preset = _weather_preset
 	_apply_atmosphere()
-
-
-func set_weather_preset(preset: String) -> void:
-	_weather_preset = preset
-	ego_vehicle.weather_preset = preset
 	sync_environment({})
-	_apply_atmosphere()
+
+
+func set_driver_fov(value: float) -> void:
+	driver_fov_deg = value
+	if driver_cockpit_mode:
+		camera.fov = value
 
 
 func set_driver_cockpit_mode(enabled: bool) -> void:
@@ -82,7 +94,7 @@ func set_driver_cockpit_mode(enabled: bool) -> void:
 	if ego_vehicle != null:
 		ego_vehicle.set_cockpit_view(enabled)
 	if camera != null:
-		camera.fov = 72.0 if enabled else 62.0
+		camera.fov = driver_fov_deg if enabled else 62.0
 
 
 func _setup_environment() -> void:
@@ -156,9 +168,10 @@ func _make_precipitation(snow: bool) -> GPUParticles3D:
 func sync_environment(environment: Dictionary) -> void:
 	var rain := _weather_preset == "Rain"
 	var snow := _weather_preset == "Snow"
-	ego_vehicle.surface_friction_scale = float(environment.get("global_friction_scale", 0.42 if snow else (0.68 if rain else 1.0)))
-	var wetness := clampf(float(environment.get("road_wetness", 1.0 if rain else 0.0)), 0.0, 1.0)
-	var cover := clampf(float(environment.get("snow_cover", 0.78 if snow else 0.0)), 0.0, 1.0)
+	var local_grip := 1.0 - _precip_intensity * (0.58 if snow else (0.32 if rain else 0.0))
+	ego_vehicle.surface_friction_scale = float(environment.get("global_friction_scale", local_grip))
+	var wetness := clampf(float(environment.get("road_wetness", _precip_intensity if rain else 0.0)), 0.0, 1.0)
+	var cover := clampf(float(environment.get("snow_cover", _precip_intensity if snow else 0.0)), 0.0, 1.0)
 	if wetness == _road_wetness and cover == _snow_cover:
 		return
 	_road_wetness = wetness
@@ -222,39 +235,34 @@ func _apply_atmosphere() -> void:
 			sky_hor = sky_hor.lerp(Color(0.78, 0.82, 0.86, 1.0), 0.80)
 			gnd_hor = sky_hor
 			sun_energy *= 0.52
-			_env.fog_enabled = true
-			_env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-			_env.fog_light_color = sky_hor
-			_env.fog_density = 0.017
-			_env.fog_aerial_perspective = 0.65
 		"Rain":
 			sky_top = sky_top.lerp(Color(0.32, 0.38, 0.46, 1.0), 0.76)
 			sky_hor = sky_hor.lerp(Color(0.46, 0.52, 0.60, 1.0), 0.76)
 			gnd_hor = sky_hor.darkened(0.25)
 			sun_energy *= 0.42
 			amb_energy *= 0.82
-			_env.fog_enabled = true
-			_env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-			_env.fog_light_color = sky_hor
-			_env.fog_density = 0.009
-			_env.fog_aerial_perspective = 0.55
 		"Snow":
 			sky_top = sky_top.lerp(Color("#a1b5c7"), 0.78)
 			sky_hor = sky_hor.lerp(Color("#d6e2eb"), 0.82)
 			gnd_hor = sky_hor.darkened(0.15)
 			sun_energy *= 0.58
-			_env.fog_enabled = true
-			_env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-			_env.fog_light_color = sky_hor
-			_env.fog_density = 0.012
-			_env.fog_aerial_perspective = 0.60
-		_:
-			_env.fog_enabled = false
 
-	_rain_particles.visible = _weather_preset == "Rain"
-	_rain_particles.emitting = _rain_particles.visible
-	_snow_particles.visible = _weather_preset == "Snow"
-	_snow_particles.emitting = _snow_particles.visible
+	var warm := 1.0 - smoothstep(5.0, 65.0, _sun_elevation)
+	sun_col = sun_col.lerp(Color("#ffc28e"), warm * 0.55)
+	sky_hor = sky_hor.lerp(Color("#cfaaa0"), warm * 0.28)
+	sky_top = sky_top.lerp(Color("#727f90"), _cloud_cover * 0.75)
+	sky_hor = sky_hor.lerp(Color("#adb7c2"), _cloud_cover * 0.72)
+	gnd_hor = gnd_hor.lerp(sky_hor, _cloud_cover * 0.35)
+	sun_energy *= lerpf(1.0, 0.36, _cloud_cover)
+	amb_energy *= lerpf(1.0, 0.72, _cloud_cover)
+	_sky_mat.sun_angle_max = lerpf(30.0, 65.0, _cloud_cover)
+	_env.fog_enabled = _fog_visibility < 1999.5
+	_env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
+	_env.fog_light_color = sky_hor
+	_env.fog_density = 3.0 / _fog_visibility
+	_env.fog_aerial_perspective = 0.55
+	_update_precipitation(_rain_particles, _weather_preset == "Rain", 16.0, 22.0)
+	_update_precipitation(_snow_particles, _weather_preset == "Snow", 1.5, 3.0)
 
 	_sky_mat.sky_top_color = sky_top
 	_sky_mat.sky_horizon_color = sky_hor
@@ -263,7 +271,18 @@ func _apply_atmosphere() -> void:
 	_env.ambient_light_energy = amb_energy
 	_sun.light_color = sun_col
 	_sun.light_energy = sun_energy
+	sun_rot.x = -_sun_elevation
 	_sun.rotation_degrees = sun_rot
+
+
+func _update_precipitation(particles: GPUParticles3D, active: bool, slow: float, fast: float) -> void:
+	particles.amount_ratio = _precip_intensity
+	var motion := particles.process_material as ParticleProcessMaterial
+	var speed := lerpf(0.7, 1.12, _precip_intensity)
+	motion.initial_velocity_min = slow * speed
+	motion.initial_velocity_max = fast * speed
+	particles.visible = active and _precip_intensity > 0.0
+	particles.emitting = particles.visible
 
 
 func clear_entities() -> void:
@@ -273,6 +292,8 @@ func clear_entities() -> void:
 			node.queue_free()
 	_entity_nodes.clear()
 	_prev_by_id.clear()
+	for id in _hazard_nodes.keys():
+		_remove_hazard(id)
 
 
 func parse_glb_to_state(asset_path: String) -> Dictionary:
@@ -619,6 +640,7 @@ func sync_snapshot(
 ) -> void:
 	if snapshot.is_empty():
 		return
+	_sync_hazards(bridge, snapshot.get("hazards", []))
 	_ped_phase += delta * 7.5
 	_blinker_clock += delta
 	var blink_on := fmod(_blinker_clock, 0.9) < 0.45
@@ -741,6 +763,102 @@ func sync_snapshot(
 			var orphan: Node3D = _entity_nodes[existing_id]
 			orphan.queue_free()
 			_entity_nodes.erase(existing_id)
+
+
+func _sync_hazards(bridge: MovaraBridge, hazards: Array) -> void:
+	var seen := {}
+	for hazard in hazards:
+		var id := int(hazard["id"])
+		seen[id] = true
+		var previous: Dictionary = _hazard_nodes.get(id, {})
+		if previous.get("data") == hazard:
+			continue
+		_remove_hazard(id)
+		var body := _create_hazard(hazard)
+		var pose: Dictionary = hazard["pose"]
+		var position: Dictionary = pose["position"]
+		body.position = bridge.core_pos_to_godot(float(position["x"]), float(position["y"]), float(position["z"]))
+		body.quaternion = bridge.core_quat_to_godot(float(pose.get("yaw", 0.0)), float(pose.get("pitch", 0.0)), float(pose.get("roll", 0.0)))
+		add_child(body)
+		_hazard_nodes[id] = {"data": hazard, "node": body}
+	for id in _hazard_nodes.keys():
+		if not seen.has(id):
+			_remove_hazard(id)
+
+
+func _remove_hazard(id: int) -> void:
+	if not _hazard_nodes.has(id):
+		return
+	var body: Node3D = _hazard_nodes[id]["node"]
+	remove_child(body)
+	body.queue_free()
+	_hazard_nodes.erase(id)
+
+
+func _create_hazard(hazard: Dictionary) -> Node3D:
+	var size := Vector3(float(hazard["length"]), float(hazard["height"]), float(hazard["width"]))
+	var kind := String(hazard["kind"])
+	if kind == "Pothole":
+		var patch := Node3D.new()
+		var mesh := CylinderMesh.new()
+		mesh.top_radius = 0.43
+		mesh.bottom_radius = 0.50
+		mesh.height = 0.014
+		mesh.radial_segments = 18
+		var visual := _add_hazard_mesh(patch, mesh, Vector3(0.0, 0.022, 0.0), Color("#34343b"))
+		visual.scale = Vector3(size.x, 1.0, size.z)
+		return patch
+
+	var body := StaticBody3D.new()
+	body.collision_layer = 4
+	body.collision_mask = 0
+	var collider := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = size
+	collider.shape = shape
+	collider.position.y = size.y * 0.5
+	body.add_child(collider)
+	match kind:
+		"Cone":
+			_add_hazard_box(body, size * Vector3(1.0, 0.1, 1.0), Vector2.ZERO, Color("#b94e19"))
+			var radius := minf(size.x, size.z) * 0.42
+			var levels := [0.1, 0.49, 0.65, 1.0]
+			for i in 3:
+				var lower := float(levels[i])
+				var upper := float(levels[i + 1])
+				var cone := CylinderMesh.new()
+				cone.bottom_radius = lerpf(radius, radius * 0.12, (lower - 0.1) / 0.9)
+				cone.top_radius = lerpf(radius, radius * 0.12, (upper - 0.1) / 0.9)
+				cone.height = size.y * (upper - lower)
+				cone.radial_segments = 24
+				_add_hazard_mesh(body, cone, Vector3(0.0, size.y * (upper + lower) * 0.5, 0.0),
+					Color("#faf5df") if i == 1 else Color("#f46b22"))
+		"Debris":
+			_add_hazard_box(body, size * Vector3(0.72, 0.94, 0.79), Vector2(-size.x * 0.10, 0), Color("#ab8052"))
+			_add_hazard_box(body, size * Vector3(0.40, 0.10, 0.52), Vector2(size.x * 0.24, size.z * 0.16), Color("#735538"))
+		_:
+			_add_hazard_box(body, size * Vector3(0.95, 0.96, 0.97), Vector2.ZERO, Color("#89613e"))
+			for side in [-0.34, 0.34]:
+				_add_hazard_box(body, size * Vector3(0.13, 1.0, 1.0), Vector2(size.x * side, 0), Color("#bc925a"))
+	return body
+
+
+func _add_hazard_box(root: Node3D, size: Vector3, offset: Vector2, color: Color) -> void:
+	var box := BoxMesh.new()
+	box.size = size
+	_add_hazard_mesh(root, box, Vector3(offset.x, size.y * 0.5, offset.y), color)
+
+
+func _add_hazard_mesh(root: Node3D, mesh: Mesh, center: Vector3, color: Color) -> MeshInstance3D:
+	var visual := MeshInstance3D.new()
+	visual.mesh = mesh
+	visual.position = center
+	var material := StandardMaterial3D.new()
+	material.albedo_color = color
+	material.roughness = 0.84
+	visual.material_override = material
+	root.add_child(visual)
+	return visual
 
 
 func _create_npc_node(kind: String, entity: Dictionary) -> Node3D:

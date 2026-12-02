@@ -58,7 +58,7 @@ func register_command(
 		_shortcuts[key] = id
 
 
-func execute(id: String) -> bool:
+func execute_command(id: String) -> bool:
 	var command: Command = _commands.get(id)
 	if command == null or not command.callback.is_valid():
 		return false
@@ -67,7 +67,7 @@ func execute(id: String) -> bool:
 
 
 func execute_shortcut(key: int) -> bool:
-	return execute(_shortcuts[key]) if _shortcuts.has(key) else false
+	return execute_command(_shortcuts[key]) if _shortcuts.has(key) else false
 
 
 func search(query: String) -> Array[Command]:
@@ -265,4 +265,4 @@ func _select(index: int, scroll_to_row: bool) -> void:
 
 func _execute_and_close(id: String) -> void:
 	close()
-	execute(id)
+	execute_command(id)

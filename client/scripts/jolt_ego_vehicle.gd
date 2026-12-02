@@ -47,6 +47,9 @@ var _lexus_cockpit: bool = false
 var _cluster_viewport: SubViewport
 var _mirror_viewport: SubViewport
 var _mirror_camera: Camera3D
+var _side_viewports: Array[SubViewport] = []
+var _side_cameras: Array[Camera3D] = []
+var _side_mirrors_enabled: bool = false
 var _cluster: CockpitCluster
 var _vehicle_rig: Dictionary = {}
 var _manual_brake_light: bool = false
@@ -62,6 +65,7 @@ func _ready() -> void:
 	continuous_cd = true
 	_build_visual_and_collider()
 	_build_cockpit_interior()
+	_build_side_mirrors()
 	_build_suspension_rays()
 	set_cockpit_view(false)
 	set_manual_enabled(false)
@@ -342,11 +346,46 @@ func _build_rearview_mirror() -> void:
 	housing.add_child(mirror)
 
 
+func _build_side_mirrors() -> void:
+	for index in 2:
+		var viewport := SubViewport.new()
+		viewport.name = "LeftMirrorViewport" if index == 0 else "RightMirrorViewport"
+		viewport.size = Vector2i(240, 110)
+		viewport.world_3d = get_world_3d()
+		viewport.gui_disable_input = true
+		viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		add_child(viewport)
+		var mirror_camera := Camera3D.new()
+		mirror_camera.keep_aspect = Camera3D.KEEP_WIDTH
+		mirror_camera.fov = 58.0
+		mirror_camera.far = 170.0
+		viewport.add_child(mirror_camera)
+		_side_viewports.append(viewport)
+		_side_cameras.append(mirror_camera)
+
+
+func side_mirror_texture(index: int) -> ViewportTexture:
+	return _side_viewports[index].get_texture()
+
+
+func set_side_mirrors_enabled(enabled: bool) -> void:
+	_side_mirrors_enabled = enabled
+	for viewport in _side_viewports:
+		viewport.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE if enabled and _cockpit_interior.visible else SubViewport.UPDATE_DISABLED
+	update_rearview_camera()
+
+
 func update_rearview_camera() -> void:
 	if _mirror_camera != null and _cockpit_interior.visible:
 		# The bumper-mounted eye clears the cabin while looking along the vehicle's -X axis.
 		var rear_view := Transform3D(Basis.looking_at(Vector3.LEFT), Vector3(-2.4, 1.34, 0.0))
 		_mirror_camera.global_transform = global_transform * rear_view
+	if _side_mirrors_enabled and _cockpit_interior.visible:
+		for index in _side_cameras.size():
+			var side := -1.0 if index == 0 else 1.0
+			var outward := Vector3(-1.0, -0.04, side * 0.15)
+			var mount := Transform3D(Basis.looking_at(outward), Vector3(0.50, 1.22, side * 1.09))
+			_side_cameras[index].global_transform = global_transform * mount
 
 
 func _add_cockpit_shell(center: Vector3, dimensions: Vector3, material: StandardMaterial3D) -> void:
@@ -408,6 +447,7 @@ func set_cockpit_view(enabled: bool) -> void:
 	if _cockpit_interior != null:
 		_cockpit_interior.visible = enabled
 	set_steering_wheel_hidden(_steering_wheel_hidden)
+	set_side_mirrors_enabled(_side_mirrors_enabled)
 	_cluster_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS if enabled else SubViewport.UPDATE_DISABLED
 	if _mirror_viewport != null:
 		_mirror_viewport.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE if enabled else SubViewport.UPDATE_DISABLED
