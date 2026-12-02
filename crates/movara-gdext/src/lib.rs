@@ -1,1 +1,490 @@
-//! Movara 的 Godot 4 (gdext) 绑定层。
+//! Movara Godot 4 GDExtension bridge (`movara-gdext`).
+//!
+//! Responsibilities:
+//! - Expose a single `MovaraBridge` Godot class supporting both in-process `movara-core`
+//!   and localhost `movara-server` (`127.0.0.1`) backends via the exact same API.
+//! - Centralize all Z-up <-> Y-up conversions through `movara_core::CoordTransform`.
+//! - Catch all `Result` errors safely, log via `godot_error!`, and halt simulation without
+//!   ever panicking across the FFI boundary.
+
+use std::net::TcpStream;
+use std::time::Duration;
+
+use godot::prelude::*;
+use movara_core::{
+    Command, ControlMode, CoordTransform, EntityId, GodotQuat, GodotVec3, Pose3, Quat, SignalColor,
+    SignalGroup, Simulation, SimulationConfig, Vec2, Vec3,
+};
+use movara_server::protocol::{read_frame, write_frame};
+use movara_server::{ClientMessage, ClientRole, ServerMessage};
+
+struct MovaraExtension;
+
+#[gdextension]
+unsafe impl ExtensionLibrary for MovaraExtension {}
+
+enum Backend {
+    Uninitialized,
+    Local {
+        sim: Box<Simulation>,
+        config: SimulationConfig,
+    },
+    Remote {
+        stream: TcpStream,
+        ego_entity_id: Option<EntityId>,
+    },
+}
+
+/// Unified Godot 4 bridge to `movara-core` (in-process) or `movara-server` (TCP).
+#[derive(GodotClass)]
+#[class(base=RefCounted, init)]
+pub struct MovaraBridge {
+    base: Base<RefCounted>,
+    #[init(val = Backend::Uninitialized)]
+    backend: Backend,
+    #[init(val = CoordTransform::IDENTITY)]
+    coord: CoordTransform,
+    #[init(val = false)]
+    halted: bool,
+    #[init(val = String::new())]
+    last_error: String,
+}
+
+impl MovaraBridge {
+    fn fail(&mut self, msg: impl Into<String>) -> bool {
+        let text = msg.into();
+        self.halted = true;
+        self.last_error = text.clone();
+        godot_error!("[MovaraBridge] {text}");
+        false
+    }
+
+    fn fail_string(&mut self, msg: impl Into<String>) -> GString {
+        self.fail(msg);
+        GString::new()
+    }
+
+    fn remote_request(&mut self, request: &ClientMessage) -> Result<ServerMessage, String> {
+        let Backend::Remote { stream, .. } = &mut self.backend else {
+            return Err("not connected to a remote movara-server".to_owned());
+        };
+        write_frame(stream, request).map_err(|err| format!("remote write failed: {err}"))?;
+        let reply: ServerMessage =
+            read_frame(stream).map_err(|err| format!("remote read failed: {err}"))?;
+        if let ServerMessage::Error {
+            code,
+            message,
+            halted,
+        } = &reply
+        {
+            return Err(format!("[{code}] {message} (halted={halted})"));
+        }
+        Ok(reply)
+    }
+
+    fn submit_command_internal(&mut self, command: Command) -> bool {
+        if self.halted {
+            return self.fail(format!(
+                "simulation is halted (call reset to recover): {}",
+                self.last_error
+            ));
+        }
+        match &mut self.backend {
+            Backend::Uninitialized => self.fail("MovaraBridge is not initialized"),
+            Backend::Local { sim, .. } => match sim.submit_command(command) {
+                Ok(_) => true,
+                Err(err) => self.fail(err.to_string()),
+            },
+            Backend::Remote { .. } => {
+                match self.remote_request(&ClientMessage::SubmitCommand { command }) {
+                    Ok(ServerMessage::CommandAck { .. }) => true,
+                    Ok(other) => self.fail(format!("unexpected remote reply: {other:?}")),
+                    Err(err) => self.fail(err),
+                }
+            }
+        }
+    }
+}
+
+#[godot_api]
+impl MovaraBridge {
+    /// Initialize an in-process `movara-core` standard intersection simulation.
+    #[func]
+    pub fn init_local(&mut self, dt: f64, seed: i64) -> bool {
+        if seed < 0 {
+            return self.fail(format!("invalid seed {seed}: must be >= 0"));
+        }
+        let config = SimulationConfig {
+            dt,
+            seed: seed as u64,
+            ..SimulationConfig::default()
+        };
+        match Simulation::new_standard_intersection(config) {
+            Ok(sim) => {
+                self.backend = Backend::Local {
+                    sim: Box::new(sim),
+                    config,
+                };
+                self.halted = false;
+                self.last_error.clear();
+                true
+            }
+            Err(err) => self.fail(err.to_string()),
+        }
+    }
+
+    /// Connect to a running `movara-server` instance (e.g., `127.0.0.1:17890`).
+    #[func]
+    pub fn connect_remote(&mut self, addr: GString, client_name: GString, role: GString) -> bool {
+        let parsed_role = match role.to_string().as_str() {
+            "Controller" => ClientRole::Controller,
+            "Observer" => ClientRole::Observer,
+            "CriticalDriver" => ClientRole::CriticalDriver,
+            other => return self.fail(format!("unknown client role `{other}`")),
+        };
+        let addr_str = addr.to_string();
+        let mut stream = match TcpStream::connect(&addr_str) {
+            Ok(s) => s,
+            Err(err) => return self.fail(format!("failed to connect to {addr_str}: {err}")),
+        };
+        if let Err(err) = stream.set_nodelay(true) {
+            return self.fail(format!("set_nodelay failed: {err}"));
+        }
+        let timeout = Some(Duration::from_secs(3));
+        let _ = stream.set_read_timeout(timeout);
+        let _ = stream.set_write_timeout(timeout);
+
+        let hello = ClientMessage::Hello {
+            client_name: client_name.to_string(),
+            role: parsed_role,
+        };
+        if let Err(err) = write_frame(&mut stream, &hello) {
+            return self.fail(format!("handshake write failed: {err}"));
+        }
+        let reply: ServerMessage = match read_frame(&mut stream) {
+            Ok(msg) => msg,
+            Err(err) => return self.fail(format!("handshake read failed: {err}")),
+        };
+        match reply {
+            ServerMessage::Welcome {
+                ego_entity_id,
+                faulted,
+                ..
+            } => {
+                self.backend = Backend::Remote {
+                    stream,
+                    ego_entity_id,
+                };
+                if let Some(err) = faulted {
+                    self.halted = true;
+                    self.last_error = err;
+                } else {
+                    self.halted = false;
+                    self.last_error.clear();
+                }
+                true
+            }
+            ServerMessage::Error { code, message, .. } => self.fail(format!("[{code}] {message}")),
+            other => self.fail(format!("unexpected handshake response: {other:?}")),
+        }
+    }
+
+    #[func]
+    pub fn is_halted(&self) -> bool {
+        self.halted
+    }
+
+    #[func]
+    pub fn is_remote(&self) -> bool {
+        matches!(self.backend, Backend::Remote { .. })
+    }
+
+    #[func]
+    pub fn last_error(&self) -> GString {
+        GString::from(&self.last_error)
+    }
+
+    /// Reset simulation (local or remote) and clear halted fault state.
+    #[func]
+    pub fn reset(&mut self) -> bool {
+        match &mut self.backend {
+            Backend::Uninitialized => self.fail("MovaraBridge is not initialized"),
+            Backend::Local { sim, config } => {
+                let cfg = *config;
+                match Simulation::new_standard_intersection(cfg) {
+                    Ok(fresh) => {
+                        **sim = fresh;
+                        self.halted = false;
+                        self.last_error.clear();
+                        true
+                    }
+                    Err(err) => self.fail(err.to_string()),
+                }
+            }
+            Backend::Remote { .. } => match self.remote_request(&ClientMessage::Reset) {
+                Ok(ServerMessage::Snapshot { .. }) => {
+                    self.halted = false;
+                    self.last_error.clear();
+                    true
+                }
+                Ok(other) => self.fail(format!("unexpected reset response: {other:?}")),
+                Err(err) => self.fail(err),
+            },
+        }
+    }
+
+    /// Advance one fixed logic step and return `StepResult` JSON (empty on error).
+    #[func]
+    pub fn step(&mut self) -> GString {
+        if self.halted {
+            return self.fail_string(format!("simulation is halted: {}", self.last_error));
+        }
+        match &mut self.backend {
+            Backend::Uninitialized => self.fail_string("MovaraBridge is not initialized"),
+            Backend::Local { sim, .. } => match sim.step() {
+                Ok(result) => match serde_json::to_string(&result) {
+                    Ok(json) => GString::from(&json),
+                    Err(err) => self.fail_string(err.to_string()),
+                },
+                Err(err) => self.fail_string(err.to_string()),
+            },
+            Backend::Remote { .. } => {
+                match self.remote_request(&ClientMessage::Step { dt: None }) {
+                    Ok(ServerMessage::StepAck { result }) => match serde_json::to_string(&result) {
+                        Ok(json) => GString::from(&json),
+                        Err(err) => self.fail_string(err.to_string()),
+                    },
+                    Ok(other) => self.fail_string(format!("unexpected step response: {other:?}")),
+                    Err(err) => self.fail_string(err),
+                }
+            }
+        }
+    }
+
+    /// Advance one step with explicit `dt` (used for testing hard-abort on `dt <= 0` / `NaN`).
+    #[func]
+    pub fn step_with_dt(&mut self, dt: f64) -> GString {
+        if self.halted {
+            return self.fail_string(format!("simulation is halted: {}", self.last_error));
+        }
+        match &mut self.backend {
+            Backend::Uninitialized => self.fail_string("MovaraBridge is not initialized"),
+            Backend::Local { sim, .. } => match sim.step_with_dt(dt) {
+                Ok(result) => match serde_json::to_string(&result) {
+                    Ok(json) => GString::from(&json),
+                    Err(err) => self.fail_string(err.to_string()),
+                },
+                Err(err) => self.fail_string(err.to_string()),
+            },
+            Backend::Remote { .. } => {
+                match self.remote_request(&ClientMessage::Step { dt: Some(dt) }) {
+                    Ok(ServerMessage::StepAck { result }) => match serde_json::to_string(&result) {
+                        Ok(json) => GString::from(&json),
+                        Err(err) => self.fail_string(err.to_string()),
+                    },
+                    Ok(other) => self.fail_string(format!("unexpected step response: {other:?}")),
+                    Err(err) => self.fail_string(err),
+                }
+            }
+        }
+    }
+
+    #[func]
+    pub fn get_ego_entity_id(&self) -> i64 {
+        match &self.backend {
+            Backend::Uninitialized => -1,
+            Backend::Local { sim, .. } => sim.ego_entity_id().map_or(-1, |id| id.0 as i64),
+            Backend::Remote { ego_entity_id, .. } => ego_entity_id.map_or(-1, |id| id.0 as i64),
+        }
+    }
+
+    #[func]
+    pub fn get_map_json(&mut self) -> GString {
+        match &mut self.backend {
+            Backend::Uninitialized => self.fail_string("MovaraBridge is not initialized"),
+            Backend::Local { sim, .. } => match serde_json::to_string(sim.map()) {
+                Ok(json) => GString::from(&json),
+                Err(err) => self.fail_string(err.to_string()),
+            },
+            Backend::Remote { .. } => match self.remote_request(&ClientMessage::GetMap) {
+                Ok(ServerMessage::Map { map }) => match serde_json::to_string(&map) {
+                    Ok(json) => GString::from(&json),
+                    Err(err) => self.fail_string(err.to_string()),
+                },
+                Ok(other) => self.fail_string(format!("unexpected map response: {other:?}")),
+                Err(err) => self.fail_string(err),
+            },
+        }
+    }
+
+    #[func]
+    pub fn get_snapshot_json(&mut self) -> GString {
+        match &mut self.backend {
+            Backend::Uninitialized => self.fail_string("MovaraBridge is not initialized"),
+            Backend::Local { sim, .. } => match serde_json::to_string(&sim.snapshot()) {
+                Ok(json) => GString::from(&json),
+                Err(err) => self.fail_string(err.to_string()),
+            },
+            Backend::Remote { .. } => match self.remote_request(&ClientMessage::GetSnapshot) {
+                Ok(ServerMessage::Snapshot { snapshot }) => {
+                    match serde_json::to_string(&snapshot) {
+                        Ok(json) => GString::from(&json),
+                        Err(err) => self.fail_string(err.to_string()),
+                    }
+                }
+                Ok(other) => self.fail_string(format!("unexpected snapshot response: {other:?}")),
+                Err(err) => self.fail_string(err),
+            },
+        }
+    }
+
+    #[func]
+    pub fn set_ego_control_mode(&mut self, entity_id: i64, mode: GString) -> bool {
+        if entity_id < 0 {
+            return self.fail(format!("invalid entity_id {entity_id}"));
+        }
+        let parsed = match mode.to_string().as_str() {
+            "CoreRuleCruise" => ControlMode::CoreRuleCruise,
+            "ExternalPhysics" => ControlMode::ExternalPhysics,
+            "ExternalControl" => ControlMode::ExternalControl,
+            other => return self.fail(format!("unknown control mode `{other}`")),
+        };
+        self.submit_command_internal(Command::SetEgoControlMode {
+            entity_id: EntityId(entity_id as u64),
+            mode: parsed,
+        })
+    }
+
+    #[func]
+    pub fn trigger_pedestrian_jaywalk(
+        &mut self,
+        entity_id: i64,
+        target_x: f64,
+        target_y: f64,
+        speed: f64,
+    ) -> bool {
+        if entity_id < 0 {
+            return self.fail(format!("invalid entity_id {entity_id}"));
+        }
+        self.submit_command_internal(Command::TriggerPedestrianJaywalk {
+            entity_id: EntityId(entity_id as u64),
+            target: Vec2::new(target_x, target_y),
+            speed,
+        })
+    }
+
+    #[func]
+    pub fn clear_contact(&mut self, entity_id: i64) -> bool {
+        if entity_id < 0 {
+            return self.fail(format!("invalid entity_id {entity_id}"));
+        }
+        self.submit_command_internal(Command::ClearContact {
+            entity_id: EntityId(entity_id as u64),
+        })
+    }
+
+    #[func]
+    pub fn set_signal_override(&mut self, group: GString, color: GString) -> bool {
+        let parsed_group = match group.to_string().as_str() {
+            "NorthSouth" => SignalGroup::NorthSouth,
+            "EastWest" => SignalGroup::EastWest,
+            other => return self.fail(format!("unknown signal group `{other}`")),
+        };
+        let parsed_color = match color.to_string().as_str() {
+            "" => None,
+            "Green" => Some(SignalColor::Green),
+            "Yellow" => Some(SignalColor::Yellow),
+            "Red" => Some(SignalColor::Red),
+            other => return self.fail(format!("unknown signal color `{other}`")),
+        };
+        self.submit_command_internal(Command::SetSignalOverride {
+            group: parsed_group,
+            color: parsed_color,
+        })
+    }
+
+    /// Single authoritative Z-up -> Y-up position conversion for Godot nodes.
+    #[func]
+    pub fn core_pos_to_godot(&mut self, x: f64, y: f64, z: f64) -> Vector3 {
+        match self.coord.core_pos_to_godot(Vec3::new(x, y, z)) {
+            Ok(v) => Vector3::new(v.x as f32, v.y as f32, v.z as f32),
+            Err(err) => {
+                self.fail(err.to_string());
+                Vector3::ZERO
+            }
+        }
+    }
+
+    /// Single authoritative Z-up -> Y-up rotation conversion for Godot nodes.
+    #[func]
+    pub fn core_quat_to_godot(&mut self, yaw: f64, pitch: f64, roll: f64) -> Quaternion {
+        let q = Quat::from_euler_zyx(yaw, pitch, roll);
+        match self.coord.core_quat_to_godot(q) {
+            Ok(gq) => Quaternion::new(gq.x as f32, gq.y as f32, gq.z as f32, gq.w as f32),
+            Err(err) => {
+                self.fail(err.to_string());
+                Quaternion::IDENTITY
+            }
+        }
+    }
+
+    /// Convert Godot Y-up Jolt vehicle state through `CoordTransform` and submit `SyncExternalPose`.
+    #[func]
+    pub fn sync_ego_godot_pose(
+        &mut self,
+        entity_id: i64,
+        pos: Vector3,
+        rot: Quaternion,
+        lin_vel: Vector3,
+        ang_vel: Vector3,
+    ) -> bool {
+        if entity_id < 0 {
+            return self.fail(format!("invalid entity_id {entity_id}"));
+        }
+        let core_pos = match self.coord.godot_pos_to_core(GodotVec3::new(
+            f64::from(pos.x),
+            f64::from(pos.y),
+            f64::from(pos.z),
+        )) {
+            Ok(v) => v,
+            Err(err) => return self.fail(err.to_string()),
+        };
+        let core_quat = match self.coord.godot_quat_to_core(GodotQuat::new(
+            f64::from(rot.x),
+            f64::from(rot.y),
+            f64::from(rot.z),
+            f64::from(rot.w),
+        )) {
+            Ok(q) => q,
+            Err(err) => return self.fail(err.to_string()),
+        };
+        let (yaw, pitch, roll) = core_quat.to_euler_zyx();
+        let core_vel = match self.coord.godot_vec_to_core(GodotVec3::new(
+            f64::from(lin_vel.x),
+            f64::from(lin_vel.y),
+            f64::from(lin_vel.z),
+        )) {
+            Ok(v) => v,
+            Err(err) => return self.fail(err.to_string()),
+        };
+        let core_ang = match self.coord.godot_vec_to_core(GodotVec3::new(
+            f64::from(ang_vel.x),
+            f64::from(ang_vel.y),
+            f64::from(ang_vel.z),
+        )) {
+            Ok(v) => v,
+            Err(err) => return self.fail(err.to_string()),
+        };
+        self.submit_command_internal(Command::SyncExternalPose {
+            entity_id: EntityId(entity_id as u64),
+            pose: Pose3 {
+                position: core_pos,
+                yaw,
+                pitch,
+                roll,
+            },
+            linear_velocity: core_vel,
+            angular_velocity: core_ang,
+        })
+    }
+}

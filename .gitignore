@@ -4,3 +4,6 @@
 __pycache__/
 /python/.venv/
 /python/dist/
+/python/.pytest_cache/
+/python/.ruff_cache/
+/client/.godot/

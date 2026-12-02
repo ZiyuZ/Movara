@@ -21,3 +21,14 @@ check:
 
 test:
     cargo.exe test --workspace --locked
+
+run-server *args="":
+    cargo.exe run -p movara-server -- {{ args }}
+
+run-client *args="":
+    cargo.exe build -p movara-gdext
+    godot --path client {{ args }}
+
+verify-godot:
+    cargo.exe build -p movara-gdext
+    godot --headless --path client -- --verify-slice3
