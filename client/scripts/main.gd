@@ -1,10 +1,12 @@
 extends Control
 
+const CommandPalette := preload("res://scripts/command_palette.gd")
 const SimEventFeed := preload("res://scripts/sim_event_feed.gd")
 
 const FIXED_DT := 0.02
 const DEFAULT_SEED := 2026
 const EGO_SYNC_DRIFT_LIMIT_M := 1.5
+const WINDOW_RESIZE_MARGIN := 6.0
 
 var bridge: MovaraBridge
 var map_data: Dictionary = {}
@@ -23,6 +25,13 @@ var _tactical_2d: Tactical2DView
 var _viewport_container: SubViewportContainer
 var _viewport_3d: SubViewport
 var _scene_3d: Scene3DView
+
+var _command_palette: CommandPalette
+var _hide_wheel_toggle: CheckButton
+var _window_chrome: bool
+var _btn_maximize: Button
+var _windowed_rect: Rect2i
+var _resize_handles: Array[Control] = []
 
 var _btn_view: Button
 var _btn_cam: Button
@@ -64,12 +73,15 @@ var _loading_bar: ProgressBar
 
 
 func _ready() -> void:
-	if DisplayServer.get_name() != "headless":
+	_window_chrome = DisplayServer.get_name() != "headless"
+	if _window_chrome:
 		DisplayServer.window_set_min_size(Vector2i(1120, 680))
-		if DisplayServer.has_feature(DisplayServer.FEATURE_EXTEND_TO_TITLE):
-			DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_EXTEND_TO_TITLE, true)
+		DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_BORDERLESS, true)
 	bridge = MovaraBridge.new()
+	_command_palette = CommandPalette.new()
+	_register_commands()
 	_build_ui()
+	add_child(_command_palette)
 
 	var args := OS.get_cmdline_user_args()
 	if "--verify-slice3" in args:
@@ -117,9 +129,13 @@ func _build_ui() -> void:
 	var hbox := HBoxContainer.new()
 	hbox.add_theme_constant_override("separation", 6)
 	top_bar.add_child(hbox)
+	if _window_chrome:
+		hbox.mouse_filter = Control.MOUSE_FILTER_PASS
+		top_bar.gui_input.connect(_on_titlebar_input)
 
 	var brand := Label.new()
 	brand.text = "MOVARA"
+	brand.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	brand.add_theme_color_override("font_color", Color(0.059, 0.463, 0.431, 1.0))
 	brand.add_theme_font_size_override("font_size", 15)
 	hbox.add_child(brand)
@@ -130,29 +146,32 @@ func _build_ui() -> void:
 	_map_selector.clip_text = true
 	_map_selector.custom_minimum_size.x = 192
 	_populate_map_selector()
-	_map_selector.item_selected.connect(_on_map_selected)
+	_map_selector.item_selected.connect(func(index: int) -> void: _command_palette.execute(_map_command_id(index)))
 	hbox.add_child(_map_selector)
 
-	_btn_view = _make_button("2D", _toggle_view, "Switch 2D / 3D view (Tab)")
-	_btn_cam = _make_button("Chase", _toggle_camera_mode, "Switch Chase / Driver cockpit camera (F)")
-	_btn_play = _make_button("Pause", _toggle_running, "Run / Pause simulation (Space)")
-	_btn_step = _make_button("Step", _do_single_step, "Advance one fixed step (N)")
-	var btn_reset := _make_button("Reset", _do_reset, "Reset current scenario (R)")
-	_btn_mode = _make_button("Auto", _toggle_ego_mode, "Toggle Rule Cruise / Jolt Manual driving (M)")
-	_btn_clear = _make_button("Clear", _do_clear_contact, "Clear active contact lock (C)")
+	_btn_view = _make_button("2D", _command_palette.execute.bind("view.toggle"), "Switch 2D / 3D view (Tab)")
+	_btn_cam = _make_button("Chase", _command_palette.execute.bind("camera.toggle"), "Switch Chase / Driver cockpit camera (F)")
+	_btn_play = _make_button("Pause", _command_palette.execute.bind("sim.run"), "Run / Pause simulation (Space)")
+	_btn_step = _make_button("Step", _command_palette.execute.bind("sim.step"), "Advance one fixed step (N)")
+	var btn_reset := _make_button("Reset", _command_palette.execute.bind("sim.reset"), "Reset current scenario (R)")
+	_btn_mode = _make_button("Auto", _command_palette.execute.bind("control.toggle"), "Toggle Rule Cruise / Jolt Manual driving (M)")
+	_btn_clear = _make_button("Clear", _command_palette.execute.bind("contact.clear"), "Clear active contact lock (C)")
 	_btn_env = _make_button("Env ▾", _toggle_environment_panel, "Weather and lighting")
-	_btn_source = _make_button("Local", _toggle_source, "Toggle Local Core / Remote movara-server")
+	_btn_source = _make_button("Local", _command_palette.execute.bind("backend.toggle"), "Toggle Local Core / Remote movara-server")
 
+	var cmd_button := _make_button("Cmd ▾", _toggle_command_palette, "Commands (Ctrl+K or Ctrl+Shift+P)")
+	cmd_button.custom_minimum_size.x = 68
 	_btn_view.custom_minimum_size.x = 44
 	_btn_cam.custom_minimum_size.x = 70
 	_btn_play.custom_minimum_size.x = 70
 	_btn_mode.custom_minimum_size.x = 62
 	_btn_env.custom_minimum_size.x = 76
 	_btn_source.custom_minimum_size.x = 78
-	for btn in [_btn_view, _btn_cam, _btn_play, _btn_step, btn_reset, _btn_mode, _btn_clear, _btn_env, _btn_source]:
+	for btn in [_btn_view, _btn_cam, _btn_play, _btn_step, btn_reset, _btn_mode, _btn_clear, _btn_env, _btn_source, cmd_button]:
 		hbox.add_child(btn)
 
 	_status_label = Label.new()
+	_status_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_status_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_status_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -160,11 +179,9 @@ func _build_ui() -> void:
 	_status_label.add_theme_font_size_override("font_size", 12)
 	hbox.add_child(_status_label)
 
-	# Reserve space on the right for native Windows caption buttons when extended to titlebar
-	if DisplayServer.get_name() != "headless" and DisplayServer.has_feature(DisplayServer.FEATURE_EXTEND_TO_TITLE):
-		var win_btn_pad := Control.new()
-		win_btn_pad.custom_minimum_size = Vector2(138, 0)
-		hbox.add_child(win_btn_pad)
+	if _window_chrome:
+		_build_window_controls(hbox)
+		_build_window_border()
 
 	# Main view area hosting both 2D tactical view and 3D SubViewport (clipped below top bar)
 	var stage := Control.new()
@@ -303,7 +320,7 @@ func _build_ui() -> void:
 	_error_label.add_theme_color_override("font_color", Color(0.600, 0.106, 0.106, 1.0))
 	_error_label.add_theme_font_size_override("font_size", 12)
 	err_row.add_child(_error_label)
-	err_row.add_child(_make_button("Reset", _do_reset))
+	err_row.add_child(_make_button("Reset", _command_palette.execute.bind("sim.reset")))
 
 	# Bottom-right subtle hotkey hint (light frosted pill)
 	var hint_panel := PanelContainer.new()
@@ -392,6 +409,165 @@ func _build_ui() -> void:
 	_refresh_labels()
 
 
+func _register_commands() -> void:
+	_command_palette.register_command("view.toggle", "View", "视图", "Toggle 2D / 3D", "切换二维三维",
+		["switch", "视角"], _toggle_view, [KEY_TAB, KEY_V])
+	_command_palette.register_command("camera.toggle", "Camera", "相机", "Toggle Chase / Driver Cockpit", "切换追尾与座舱视角",
+		["camera", "first person", "第一人称", "驾驶舱"], _toggle_camera_mode, [KEY_F])
+	_command_palette.register_command("cockpit.steering_wheel", "Cockpit", "座舱", "Toggle Hide Steering Wheel", "隐藏方向盘",
+		["show", "wheel", "显示方向盘", "物理方向盘"], _toggle_steering_wheel)
+	_command_palette.register_command("sim.run", "Simulation", "仿真", "Run / Pause", "运行或暂停",
+		["resume", "play", "继续"], _toggle_running, [KEY_SPACE])
+	_command_palette.register_command("sim.step", "Simulation", "仿真", "Single Step", "单步",
+		["advance", "tick", "步进"], _do_single_step, [KEY_N])
+	_command_palette.register_command("sim.reset", "Simulation", "仿真", "Reset", "重置",
+		["restart", "恢复"], _do_reset, [KEY_R])
+	_command_palette.register_command("control.toggle", "Control", "驾驶控制", "Toggle Auto / Jolt", "切换自动和手动驾驶",
+		["physics", "manual", "cruise", "巡航", "物理"], _toggle_ego_mode, [KEY_M])
+	_command_palette.register_command("contact.clear", "Contact", "碰撞", "Clear Lock", "解除碰撞锁定",
+		["unlock", "collision", "解锁"], _do_clear_contact, [KEY_C])
+	_command_palette.register_command("backend.toggle", "Backend", "后端", "Toggle Local / Remote", "切换本地和远程",
+		["server", "本机", "服务器"], _toggle_source)
+	var sun_titles := ["早晨", "正午", "黄金时刻", "黄昏"]
+	for index in SUN_PRESETS.size():
+		var preset := SUN_PRESETS[index]
+		_command_palette.register_command("sun." + preset.to_lower(), "Sun", "光照",
+			preset, sun_titles[index], ["lighting", "time", "太阳", "时段"], _select_sun.bind(index))
+	var weather_titles := ["晴天", "雾天", "雨天", "雪天"]
+	var weather_terms := [
+		PackedStringArray(["sunny", "晴", "晴朗"]), PackedStringArray(["mist", "雾", "大雾"]),
+		PackedStringArray(["wet", "下雨", "降雨"]), PackedStringArray(["snowfall", "下雪", "降雪"])
+	]
+	for index in WEATHER_PRESETS.size():
+		var preset := WEATHER_PRESETS[index]
+		_command_palette.register_command("weather." + preset.to_lower(), "Weather", "天气",
+			preset, weather_titles[index], weather_terms[index], _select_weather.bind(index))
+
+
+func _toggle_command_palette() -> void:
+	_env_panel.hide()
+	_command_palette.toggle()
+
+
+func _toggle_steering_wheel() -> void:
+	_hide_wheel_toggle.button_pressed = not _hide_wheel_toggle.button_pressed
+
+
+func _build_window_controls(bar: HBoxContainer) -> void:
+	var controls := HBoxContainer.new()
+	controls.add_theme_constant_override("separation", 0)
+	bar.add_child(controls)
+	var minimize := _make_button("─", func() -> void: DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_MINIMIZED), "Minimize")
+	_btn_maximize = _make_button("□", _toggle_window_maximized, "Maximize")
+	var close := _make_button("✕", func() -> void: get_tree().quit(), "Close")
+	var base := StyleBoxFlat.new()
+	base.bg_color = Color.TRANSPARENT
+	base.set_corner_radius_all(4)
+	var hover := base.duplicate() as StyleBoxFlat
+	hover.bg_color = Color("#e4ebf4")
+	var danger := hover.duplicate() as StyleBoxFlat
+	danger.bg_color = Color("#c53c4d")
+	for button in [minimize, _btn_maximize, close]:
+		button.custom_minimum_size = Vector2(32, 30)
+		button.add_theme_stylebox_override("normal", base)
+		button.add_theme_stylebox_override("hover", danger if button == close else hover)
+		button.add_theme_stylebox_override("pressed", danger if button == close else hover)
+		controls.add_child(button)
+	close.add_theme_color_override("font_hover_color", Color.WHITE)
+	close.add_theme_color_override("font_pressed_color", Color.WHITE)
+
+
+func _build_window_border() -> void:
+	var border := Panel.new()
+	border.z_index = 48
+	border.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color.TRANSPARENT
+	style.border_color = Color(0.22, 0.35, 0.48, 0.25)
+	style.set_border_width_all(1)
+	border.add_theme_stylebox_override("panel", style)
+	add_child(border)
+	border.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	var cursors := [
+		CURSOR_FDIAGSIZE, CURSOR_VSIZE, CURSOR_BDIAGSIZE, CURSOR_HSIZE,
+		CURSOR_HSIZE, CURSOR_BDIAGSIZE, CURSOR_VSIZE, CURSOR_FDIAGSIZE
+	]
+	for edge in DisplayServer.WINDOW_EDGE_MAX:
+		var handle := Control.new()
+		handle.z_index = 49
+		handle.mouse_default_cursor_shape = cursors[edge]
+		handle.gui_input.connect(_on_resize_input.bind(edge))
+		add_child(handle)
+		_resize_handles.append(handle)
+	resized.connect(_layout_window_chrome)
+	_layout_window_chrome()
+
+
+func _layout_window_chrome() -> void:
+	var mode := DisplayServer.window_get_mode()
+	var maximized := _window_is_maximized()
+	var can_resize := mode == DisplayServer.WINDOW_MODE_WINDOWED and not maximized
+	if can_resize:
+		_windowed_rect = Rect2i(DisplayServer.window_get_position(), DisplayServer.window_get_size())
+	_btn_maximize.text = "❐" if maximized else "□"
+	_btn_maximize.tooltip_text = "Restore" if maximized else "Maximize"
+	var t := WINDOW_RESIZE_MARGIN
+	var w := maxf(0.0, size.x - 2.0 * t)
+	var h := maxf(0.0, size.y - 2.0 * t)
+	# The order matches DisplayServer.WindowResizeEdge.
+	var rects := [
+		Rect2(0, 0, t, t), Rect2(t, 0, w, t), Rect2(size.x - t, 0, t, t),
+		Rect2(0, t, t, h), Rect2(size.x - t, t, t, h),
+		Rect2(0, size.y - t, t, t), Rect2(t, size.y - t, w, t), Rect2(size.x - t, size.y - t, t, t)
+	]
+	for edge in _resize_handles.size():
+		var handle := _resize_handles[edge]
+		handle.position = rects[edge].position
+		handle.size = rects[edge].size
+		handle.visible = can_resize
+
+
+func _on_titlebar_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.double_click:
+			_toggle_window_maximized()
+		else:
+			DisplayServer.window_start_drag()
+		get_viewport().set_input_as_handled()
+
+
+func _on_resize_input(event: InputEvent, edge: int) -> void:
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		if DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_WINDOWED and not _window_is_maximized():
+			DisplayServer.window_start_resize(edge)
+			get_viewport().set_input_as_handled()
+
+
+func _window_is_maximized() -> bool:
+	var mode := DisplayServer.window_get_mode()
+	if mode == DisplayServer.WINDOW_MODE_MAXIMIZED or mode == DisplayServer.WINDOW_MODE_FULLSCREEN:
+		return true
+	# Windows can report windowed after expanding a borderless window to the work area.
+	var usable := DisplayServer.screen_get_usable_rect(DisplayServer.window_get_current_screen())
+	return mode == DisplayServer.WINDOW_MODE_WINDOWED and (
+		usable == Rect2i(DisplayServer.window_get_position(), DisplayServer.window_get_size())
+	)
+
+
+func _toggle_window_maximized() -> void:
+	if _window_is_maximized():
+		var restore := _windowed_rect
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+		if _window_is_maximized() and restore.has_area():
+			DisplayServer.window_set_size(restore.size)
+			DisplayServer.window_set_position(restore.position)
+	else:
+		_windowed_rect = Rect2i(DisplayServer.window_get_position(), DisplayServer.window_get_size())
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_MAXIMIZED)
+	_layout_window_chrome()
+
+
 func _build_contact_card(stage: Control) -> void:
 	_contact_overlay = CenterContainer.new()
 	_contact_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -434,7 +610,7 @@ func _build_contact_card(stage: Control) -> void:
 	actions.alignment = BoxContainer.ALIGNMENT_END
 	actions.add_theme_constant_override("separation", 8)
 	column.add_child(actions)
-	_contact_clear_btn = _make_button("Clear Contact (C)", _do_clear_contact)
+	_contact_clear_btn = _make_button("Clear Contact (C)", _command_palette.execute.bind("contact.clear"))
 	actions.add_child(_contact_clear_btn)
 	actions.add_child(_make_button("Close", _contact_overlay.hide))
 
@@ -578,7 +754,7 @@ func _make_button(label: String, callback: Callable, tip: String = "") -> Button
 func _populate_map_selector() -> void:
 	_available_maps.clear()
 	_map_selector.clear()
-	_available_maps.append({"name": "Built-in Ring", "xodr": "", "glb": ""})
+	_available_maps.append({"id": "map.built_in_ring", "name": "Built-in Ring", "xodr": "", "glb": ""})
 	_map_selector.add_item("Map: Built-in Ring")
 
 	var project_dir := ProjectSettings.globalize_path("res://")
@@ -599,6 +775,7 @@ func _populate_map_selector() -> void:
 					if not FileAccess.file_exists(glb_path):
 						glb_path = sub_path.path_join(sub + ".gltf")
 					_available_maps.append({
+						"id": "map.%s.%s" % [rel.get_base_dir().trim_prefix("."), sub.to_snake_case()],
 						"name": sub,
 						"xodr": xodr_path,
 						"glb": glb_path,
@@ -606,12 +783,23 @@ func _populate_map_selector() -> void:
 					_map_selector.add_item("Map: " + sub)
 			sub = dir.get_next()
 		dir.list_dir_end()
+	for index in _available_maps.size():
+		var name_text := String(_available_maps[index]["name"])
+		_command_palette.register_command(_map_command_id(index), "Map", "地图", name_text, name_text,
+			["switch", "scenario", "切换", "场景"], _on_map_selected.bind(index))
+
+
+func _map_command_id(index: int) -> String:
+	return _available_maps[index]["id"]
 
 
 func _on_map_selected(index: int) -> void:
 	if index < 0 or index >= _available_maps.size():
 		return
+	if not _critical_sync_fault.is_empty() or _loading_overlay.visible:
+		return
 	var entry: Dictionary = _available_maps[index]
+	_map_selector.select(index)
 	if String(entry["xodr"]).is_empty():
 		_init_local()
 		return
@@ -622,6 +810,7 @@ func _set_loading(active: bool, text: String = "", indeterminate: bool = true) -
 	if _loading_overlay == null:
 		return
 	_loading_overlay.visible = active
+	_map_selector.disabled = active or not _critical_sync_fault.is_empty()
 	if active:
 		_loading_label.text = text
 		_loading_bar.indeterminate = indeterminate
@@ -723,26 +912,11 @@ func _on_backend_ready() -> void:
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
-	if not (event is InputEventKey):
+	if _command_palette.visible or not event is InputEventKey or not event.pressed or event.echo:
 		return
-	var key := event as InputEventKey
-	if not key.pressed or key.echo:
-		return
-	match key.keycode:
-		KEY_TAB, KEY_V:
-			_toggle_view()
-		KEY_F:
-			_toggle_camera_mode()
-		KEY_SPACE:
-			_toggle_running()
-		KEY_N:
-			_do_single_step()
-		KEY_R:
-			_do_reset()
-		KEY_M:
-			_toggle_ego_mode()
-		KEY_C:
-			_do_clear_contact()
+	if not event.ctrl_pressed and not event.alt_pressed and not event.meta_pressed:
+		if _command_palette.execute_shortcut(event.keycode):
+			get_viewport().set_input_as_handled()
 
 
 func _physics_process(delta: float) -> void:
@@ -757,7 +931,7 @@ func _physics_process(delta: float) -> void:
 			return
 		if not bridge.is_remote() and bridge.has_method("get_friction_at_godot_pos"):
 			vehicle.surface_friction_scale = float(bridge.call("get_friction_at_godot_pos", vehicle.global_position))
-		vehicle.step_keyboard_physics(delta)
+		vehicle.step_keyboard_physics(delta, not _command_palette.visible)
 
 	if not is_running:
 		return
@@ -917,14 +1091,14 @@ func _toggle_camera_mode() -> void:
 
 
 func _toggle_running() -> void:
-	if _simulation_halted():
+	if _simulation_halted() or _loading_overlay.visible:
 		return
 	is_running = not is_running
 	_refresh_labels()
 
 
 func _do_single_step() -> void:
-	if _simulation_halted():
+	if _simulation_halted() or _loading_overlay.visible:
 		return
 	is_running = false
 	prev_snapshot_data = snapshot_data
@@ -935,6 +1109,8 @@ func _do_single_step() -> void:
 
 
 func _do_reset() -> void:
+	if _loading_overlay.visible:
+		return
 	if bridge.reset():
 		_critical_sync_fault = ""
 		is_manual_ego = false
@@ -1016,21 +1192,21 @@ func _build_environment_panel() -> void:
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 7)
 	_env_panel.add_child(column)
-	_sun_buttons = _add_environment_options(column, "Sun / Time", SUN_PRESETS, _sun_index, _select_sun)
-	_weather_buttons = _add_environment_options(column, "Weather", WEATHER_PRESETS, _weather_index, _select_weather)
+	_sun_buttons = _add_environment_options(column, "Sun / Time", SUN_PRESETS, _sun_index, "sun")
+	_weather_buttons = _add_environment_options(column, "Weather", WEATHER_PRESETS, _weather_index, "weather")
 
 	_env_summary = Label.new()
 	_env_summary.add_theme_font_size_override("font_size", 12)
 	_env_summary.add_theme_color_override("font_color", Color("#596e81"))
 	column.add_child(_env_summary)
-	var hide_wheel := CheckButton.new()
-	hide_wheel.text = "Hide Steering Wheel"
-	hide_wheel.focus_mode = Control.FOCUS_NONE
-	hide_wheel.add_theme_color_override("font_color", Color("#243a50"))
-	hide_wheel.add_theme_color_override("font_pressed_color", Color("#09635c"))
-	hide_wheel.add_theme_color_override("font_hover_color", Color("#09635c"))
-	hide_wheel.toggled.connect(_scene_3d.ego_vehicle.set_steering_wheel_hidden)
-	column.add_child(hide_wheel)
+	_hide_wheel_toggle = CheckButton.new()
+	_hide_wheel_toggle.text = "Hide Steering Wheel"
+	_hide_wheel_toggle.focus_mode = Control.FOCUS_NONE
+	_hide_wheel_toggle.add_theme_color_override("font_color", Color("#243a50"))
+	_hide_wheel_toggle.add_theme_color_override("font_pressed_color", Color("#09635c"))
+	_hide_wheel_toggle.add_theme_color_override("font_hover_color", Color("#09635c"))
+	_hide_wheel_toggle.toggled.connect(_scene_3d.ego_vehicle.set_steering_wheel_hidden)
+	column.add_child(_hide_wheel_toggle)
 	resized.connect(_position_environment_panel)
 
 
@@ -1039,7 +1215,7 @@ func _add_environment_options(
 	title: String,
 	options: Array[String],
 	selected: int,
-	select: Callable
+	command_group: String
 ) -> Array[Button]:
 	var label := Label.new()
 	label.text = title
@@ -1057,7 +1233,8 @@ func _add_environment_options(
 	active.set_corner_radius_all(5)
 	var buttons: Array[Button] = []
 	for index in options.size():
-		var button := _make_button(options[index], select.bind(index))
+		var command_id := command_group + "." + options[index].to_lower()
+		var button := _make_button(options[index], _command_palette.execute.bind(command_id))
 		button.custom_minimum_size.x = 88
 		button.toggle_mode = true
 		button.button_group = group
@@ -1090,6 +1267,11 @@ func _position_environment_panel() -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo and event.ctrl_pressed and not event.alt_pressed:
+		if (event.keycode == KEY_K and not event.shift_pressed) or (event.keycode == KEY_P and event.shift_pressed):
+			_toggle_command_palette()
+			get_viewport().set_input_as_handled()
+			return
 	if _env_panel == null or not _env_panel.visible:
 		return
 	if event is InputEventMouseButton and event.pressed:
@@ -1136,6 +1318,8 @@ func _sync_environment_preset() -> void:
 
 
 func _toggle_source() -> void:
+	if not _critical_sync_fault.is_empty() or _loading_overlay.visible:
+		return
 	if bridge.is_remote():
 		_init_local()
 	else:
@@ -1175,7 +1359,7 @@ func _refresh_labels() -> void:
 	var critical := not _critical_sync_fault.is_empty()
 	_btn_mode.disabled = critical
 	_btn_source.disabled = critical
-	_map_selector.disabled = critical
+	_map_selector.disabled = critical or _loading_overlay.visible
 	_btn_source.text = "Remote" if bridge != null and bridge.is_remote() else "Local"
 
 	var contacts: Array = snapshot_data.get("active_contacts", [])

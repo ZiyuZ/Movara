@@ -486,7 +486,7 @@ func apply_kinematic_pose(pos: Vector3, rot: Quaternion) -> void:
 	quaternion = rot
 
 
-func step_keyboard_physics(delta: float) -> void:
+func step_keyboard_physics(delta: float, accept_controls: bool = true) -> void:
 	if not manual_enabled or freeze:
 		return
 	if locked_by_contact:
@@ -495,17 +495,17 @@ func step_keyboard_physics(delta: float) -> void:
 		return
 
 	var throttle := 0.0
-	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
+	if accept_controls and (Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP)):
 		throttle += 1.0
-	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
+	if accept_controls and (Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)):
 		throttle -= 1.0
 
 	var steer_input := 0.0
-	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
+	if accept_controls and (Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT)):
 		steer_input += 1.0
-	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
+	if accept_controls and (Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)):
 		steer_input -= 1.0
-	var handbrake := Input.is_key_pressed(KEY_SHIFT)
+	var handbrake := accept_controls and Input.is_key_pressed(KEY_SHIFT)
 
 	_steer_angle = move_toward(_steer_angle, steer_input * MAX_STEER_RAD, delta * 2.8)
 	set_visual_steering(_steer_angle)
