@@ -3,18 +3,18 @@ class_name Tactical2DView
 
 signal pedestrian_clicked(entity_id: int, target_core: Vector2)
 
-const BG_COLOR := Color(0.059, 0.078, 0.106, 1.0)
-const GRID_COLOR := Color(0.11, 0.145, 0.195, 0.55)
-const ROAD_COLOR := Color(0.133, 0.165, 0.212, 1.0)
-const SIDEWALK_COLOR := Color(0.188, 0.231, 0.294, 1.0)
-const LANE_MARK_COLOR := Color(0.48, 0.56, 0.68, 0.62)
-const CROSSWALK_COLOR := Color(0.84, 0.88, 0.93, 0.84)
-const EGO_COLOR := Color(0.078, 0.722, 0.651, 1.0)
-const NPC_COLOR := Color(0.376, 0.647, 0.980, 1.0)
-const PED_WALK_COLOR := Color(0.204, 0.827, 0.600, 1.0)
-const PED_WAIT_COLOR := Color(0.984, 0.749, 0.141, 1.0)
-const PED_JAYWALK_COLOR := Color(0.957, 0.247, 0.369, 1.0)
-const STOPPED_COLOR := Color(0.937, 0.267, 0.267, 1.0)
+const BG_COLOR := Color(0.945, 0.961, 0.976, 1.0)
+const GRID_COLOR := Color(0.84, 0.88, 0.92, 0.85)
+const ROAD_COLOR := Color(0.28, 0.33, 0.40, 1.0)
+const SIDEWALK_COLOR := Color(0.79, 0.83, 0.88, 1.0)
+const LANE_MARK_COLOR := Color(0.88, 0.91, 0.95, 0.78)
+const CROSSWALK_COLOR := Color(0.97, 0.98, 0.99, 0.94)
+const EGO_COLOR := Color(0.051, 0.580, 0.533, 1.0)
+const NPC_COLOR := Color(0.145, 0.388, 0.922, 1.0)
+const PED_WALK_COLOR := Color(0.063, 0.725, 0.506, 1.0)
+const PED_WAIT_COLOR := Color(0.851, 0.467, 0.024, 1.0)
+const PED_JAYWALK_COLOR := Color(0.882, 0.114, 0.282, 1.0)
+const STOPPED_COLOR := Color(0.863, 0.149, 0.149, 1.0)
 
 var map_data: Dictionary = {}
 var opendrive_network: Dictionary = {}
@@ -90,11 +90,12 @@ func screen_to_core(screen_pos: Vector2) -> Vector2:
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
-		if mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
-			pixels_per_meter = clampf(pixels_per_meter * 1.15, 0.3, 42.0)
-			queue_redraw()
-		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
-			pixels_per_meter = clampf(pixels_per_meter / 1.15, 0.3, 42.0)
+		if (mb.button_index == MOUSE_BUTTON_WHEEL_UP or mb.button_index == MOUSE_BUTTON_WHEEL_DOWN) and mb.pressed:
+			var before_core := screen_to_core(mb.position)
+			var factor := 1.15 if mb.button_index == MOUSE_BUTTON_WHEEL_UP else (1.0 / 1.15)
+			pixels_per_meter = clampf(pixels_per_meter * factor, 0.3, 42.0)
+			var after_core := screen_to_core(mb.position)
+			camera_center_core += (before_core - after_core)
 			queue_redraw()
 		elif mb.button_index == MOUSE_BUTTON_RIGHT:
 			_dragging = mb.pressed

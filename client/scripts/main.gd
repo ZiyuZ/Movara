@@ -34,6 +34,9 @@ var _error_banner: PanelContainer
 var _error_label: Label
 var _notice_banner: PanelContainer
 var _notice_label: Label
+var _loading_overlay: ColorRect
+var _loading_label: Label
+var _loading_bar: ProgressBar
 
 
 func _ready() -> void:
@@ -63,18 +66,19 @@ func _ready() -> void:
 
 func _build_ui() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	theme = _build_light_theme()
 	var root_vbox := VBoxContainer.new()
 	root_vbox.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root_vbox.add_theme_constant_override("separation", 0)
 	add_child(root_vbox)
 
-	# Top dark control bar (always on top)
+	# Top light control bar (always on top)
 	var top_bar := PanelContainer.new()
 	top_bar.z_index = 10
 	var bar_style := StyleBoxFlat.new()
-	bar_style.bg_color = Color(0.078, 0.098, 0.125, 1.0)
+	bar_style.bg_color = Color(0.973, 0.980, 0.988, 1.0)
 	bar_style.border_width_bottom = 1
-	bar_style.border_color = Color(0.145, 0.184, 0.243, 1.0)
+	bar_style.border_color = Color(0.80, 0.84, 0.89, 1.0)
 	bar_style.content_margin_left = 12
 	bar_style.content_margin_right = 12
 	bar_style.content_margin_top = 8
@@ -88,7 +92,7 @@ func _build_ui() -> void:
 
 	var brand := Label.new()
 	brand.text = "MOVARA"
-	brand.add_theme_color_override("font_color", Color(0.078, 0.722, 0.651, 1.0))
+	brand.add_theme_color_override("font_color", Color(0.059, 0.463, 0.431, 1.0))
 	brand.add_theme_font_size_override("font_size", 15)
 	hbox.add_child(brand)
 
@@ -115,7 +119,7 @@ func _build_ui() -> void:
 	hbox.add_child(spacer)
 
 	_status_label = Label.new()
-	_status_label.add_theme_color_override("font_color", Color(0.78, 0.84, 0.90, 1.0))
+	_status_label.add_theme_color_override("font_color", Color(0.20, 0.26, 0.34, 1.0))
 	_status_label.add_theme_font_size_override("font_size", 13)
 	hbox.add_child(_status_label)
 
@@ -123,7 +127,9 @@ func _build_ui() -> void:
 	_notice_banner = PanelContainer.new()
 	_notice_banner.z_index = 10
 	var notice_style := StyleBoxFlat.new()
-	notice_style.bg_color = Color(0.36, 0.25, 0.08, 1.0)
+	notice_style.bg_color = Color(0.996, 0.953, 0.780, 1.0)
+	notice_style.border_width_bottom = 1
+	notice_style.border_color = Color(0.961, 0.620, 0.043, 1.0)
 	notice_style.content_margin_left = 12
 	notice_style.content_margin_right = 12
 	notice_style.content_margin_top = 6
@@ -136,7 +142,7 @@ func _build_ui() -> void:
 	_notice_banner.add_child(notice_row)
 	_notice_label = Label.new()
 	_notice_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_notice_label.add_theme_color_override("font_color", Color(1.0, 0.95, 0.85, 1.0))
+	_notice_label.add_theme_color_override("font_color", Color(0.471, 0.208, 0.059, 1.0))
 	notice_row.add_child(_notice_label)
 	notice_row.add_child(_make_button("Dismiss", func() -> void: _notice_banner.visible = false))
 
@@ -144,7 +150,9 @@ func _build_ui() -> void:
 	_error_banner = PanelContainer.new()
 	_error_banner.z_index = 10
 	var err_style := StyleBoxFlat.new()
-	err_style.bg_color = Color(0.45, 0.11, 0.14, 1.0)
+	err_style.bg_color = Color(0.996, 0.886, 0.886, 1.0)
+	err_style.border_width_bottom = 1
+	err_style.border_color = Color(0.937, 0.267, 0.267, 1.0)
 	err_style.content_margin_left = 12
 	err_style.content_margin_right = 12
 	err_style.content_margin_top = 6
@@ -157,7 +165,7 @@ func _build_ui() -> void:
 	_error_banner.add_child(err_row)
 	_error_label = Label.new()
 	_error_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_error_label.add_theme_color_override("font_color", Color(1.0, 0.92, 0.92, 1.0))
+	_error_label.add_theme_color_override("font_color", Color(0.600, 0.106, 0.106, 1.0))
 	err_row.add_child(_error_label)
 	err_row.add_child(_make_button("Reset Simulation", _do_reset))
 
@@ -189,10 +197,15 @@ func _build_ui() -> void:
 	_scene_3d = Scene3DView.new()
 	_viewport_3d.add_child(_scene_3d)
 
-	# Bottom-right subtle hotkey hint
+	# Bottom-right subtle hotkey hint (light frosted pill)
 	var hint_panel := PanelContainer.new()
 	var hint_style := StyleBoxFlat.new()
-	hint_style.bg_color = Color(0.06, 0.08, 0.11, 0.82)
+	hint_style.bg_color = Color(0.973, 0.980, 0.988, 0.90)
+	hint_style.border_width_left = 1
+	hint_style.border_width_right = 1
+	hint_style.border_width_top = 1
+	hint_style.border_width_bottom = 1
+	hint_style.border_color = Color(0.80, 0.84, 0.89, 1.0)
 	hint_style.corner_radius_top_left = 6
 	hint_style.corner_radius_top_right = 6
 	hint_style.corner_radius_bottom_left = 6
@@ -210,10 +223,117 @@ func _build_ui() -> void:
 	stage.add_child(hint_panel)
 
 	_hint_label = Label.new()
-	_hint_label.add_theme_color_override("font_color", Color(0.70, 0.78, 0.86, 1.0))
+	_hint_label.add_theme_color_override("font_color", Color(0.24, 0.31, 0.40, 1.0))
 	_hint_label.add_theme_font_size_override("font_size", 12)
 	hint_panel.add_child(_hint_label)
+
+	# Map loading progress overlay (light modal card)
+	_loading_overlay = ColorRect.new()
+	_loading_overlay.color = Color(0.945, 0.961, 0.976, 0.72)
+	_loading_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_loading_overlay.visible = false
+	_loading_overlay.z_index = 20
+	stage.add_child(_loading_overlay)
+
+	var center_box := CenterContainer.new()
+	center_box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_loading_overlay.add_child(center_box)
+
+	var card := PanelContainer.new()
+	var card_style := StyleBoxFlat.new()
+	card_style.bg_color = Color(1.0, 1.0, 1.0, 0.98)
+	card_style.border_width_left = 1
+	card_style.border_width_right = 1
+	card_style.border_width_top = 1
+	card_style.border_width_bottom = 1
+	card_style.border_color = Color(0.78, 0.83, 0.88, 1.0)
+	card_style.corner_radius_top_left = 8
+	card_style.corner_radius_top_right = 8
+	card_style.corner_radius_bottom_left = 8
+	card_style.corner_radius_bottom_right = 8
+	card_style.content_margin_left = 22
+	card_style.content_margin_right = 22
+	card_style.content_margin_top = 16
+	card_style.content_margin_bottom = 16
+	card.add_theme_stylebox_override("panel", card_style)
+	card.custom_minimum_size = Vector2(360, 0)
+	center_box.add_child(card)
+
+	var card_vbox := VBoxContainer.new()
+	card_vbox.add_theme_constant_override("separation", 10)
+	card.add_child(card_vbox)
+
+	_loading_label = Label.new()
+	_loading_label.text = "Loading map..."
+	_loading_label.add_theme_color_override("font_color", Color(0.06, 0.09, 0.16, 1.0))
+	_loading_label.add_theme_font_size_override("font_size", 14)
+	card_vbox.add_child(_loading_label)
+
+	_loading_bar = ProgressBar.new()
+	_loading_bar.min_value = 0.0
+	_loading_bar.max_value = 100.0
+	_loading_bar.value = 0.0
+	_loading_bar.custom_minimum_size = Vector2(316, 18)
+	card_vbox.add_child(_loading_bar)
+
 	_refresh_labels()
+
+
+func _build_light_theme() -> Theme:
+	var t := Theme.new()
+	var normal := StyleBoxFlat.new()
+	normal.bg_color = Color(1.0, 1.0, 1.0, 1.0)
+	normal.border_width_left = 1
+	normal.border_width_right = 1
+	normal.border_width_top = 1
+	normal.border_width_bottom = 1
+	normal.border_color = Color(0.79, 0.84, 0.89, 1.0)
+	normal.corner_radius_top_left = 5
+	normal.corner_radius_top_right = 5
+	normal.corner_radius_bottom_left = 5
+	normal.corner_radius_bottom_right = 5
+	normal.content_margin_left = 10
+	normal.content_margin_right = 10
+	normal.content_margin_top = 4
+	normal.content_margin_bottom = 4
+
+	var hover := normal.duplicate() as StyleBoxFlat
+	hover.bg_color = Color(0.92, 0.95, 0.97, 1.0)
+	hover.border_color = Color(0.09, 0.49, 0.47, 0.7)
+
+	var pressed := normal.duplicate() as StyleBoxFlat
+	pressed.bg_color = Color(0.86, 0.93, 0.92, 1.0)
+
+	var disabled := normal.duplicate() as StyleBoxFlat
+	disabled.bg_color = Color(0.95, 0.96, 0.98, 1.0)
+	disabled.border_color = Color(0.86, 0.89, 0.93, 1.0)
+
+	for cls in ["Button", "OptionButton"]:
+		t.set_stylebox("normal", cls, normal)
+		t.set_stylebox("hover", cls, hover)
+		t.set_stylebox("pressed", cls, pressed)
+		t.set_stylebox("disabled", cls, disabled)
+		t.set_color("font_color", cls, Color(0.09, 0.14, 0.21, 1.0))
+		t.set_color("font_hover_color", cls, Color(0.05, 0.09, 0.15, 1.0))
+		t.set_color("font_pressed_color", cls, Color(0.06, 0.46, 0.43, 1.0))
+		t.set_color("font_disabled_color", cls, Color(0.58, 0.64, 0.72, 1.0))
+
+	var pb_bg := StyleBoxFlat.new()
+	pb_bg.bg_color = Color(0.89, 0.92, 0.95, 1.0)
+	pb_bg.corner_radius_top_left = 4
+	pb_bg.corner_radius_top_right = 4
+	pb_bg.corner_radius_bottom_left = 4
+	pb_bg.corner_radius_bottom_right = 4
+	var pb_fill := StyleBoxFlat.new()
+	pb_fill.bg_color = Color(0.09, 0.49, 0.47, 1.0)
+	pb_fill.corner_radius_top_left = 4
+	pb_fill.corner_radius_top_right = 4
+	pb_fill.corner_radius_bottom_left = 4
+	pb_fill.corner_radius_bottom_right = 4
+	t.set_stylebox("background", "ProgressBar", pb_bg)
+	t.set_stylebox("fill", "ProgressBar", pb_fill)
+	t.set_color("font_color", "ProgressBar", Color(0.09, 0.14, 0.21, 1.0))
+	return t
 
 
 func _make_button(label: String, callback: Callable) -> Button:
@@ -267,25 +387,55 @@ func _on_map_selected(index: int) -> void:
 	_load_opendrive_package(String(entry["name"]), String(entry["xodr"]), String(entry["glb"]))
 
 
+func _set_loading(active: bool, text: String = "", percent: float = 0.0) -> void:
+	if _loading_overlay == null:
+		return
+	_loading_overlay.visible = active
+	if active:
+		_loading_label.text = text
+		_loading_bar.value = percent
+
+
 func _load_opendrive_package(map_name: String, xodr_path: String, glb_path: String) -> void:
 	_notice_banner.visible = false
+	var was_running := is_running
+	is_running = false
+	_set_loading(true, "Parsing OpenDRIVE: %s..." % map_name, 15.0)
+	await get_tree().process_frame
+
 	if not bridge.load_opendrive_map(xodr_path, 24, FIXED_DT, DEFAULT_SEED):
+		_set_loading(false)
+		is_running = was_running
 		_notice_label.text = "Failed to load OpenDRIVE `%s`: %s" % [map_name, bridge.last_error()]
 		_notice_banner.visible = true
 		return
+
+	_set_loading(true, "Building 2D road network: %s..." % map_name, 45.0)
+	await get_tree().process_frame
+
 	ego_entity_id = bridge.get_ego_entity_id()
 	is_manual_ego = false
 	_scene_3d.ego_vehicle.set_manual_enabled(false)
 	map_data = {"opendrive": map_name}
 	var net: Dictionary = JSON.parse_string(bridge.get_opendrive_network_json())
 	_tactical_2d.set_opendrive_network(net)
+
+	_set_loading(true, "Loading 3D scene & road colliders: %s..." % map_name, 68.0)
+	await get_tree().process_frame
+
 	var load_res := _scene_3d.load_roadrunner_glb(glb_path)
 	if not bool(load_res.get("ok", false)):
 		_notice_label.text = "3D scene notice (%s): %s" % [map_name, String(load_res.get("error", ""))]
 		_notice_banner.visible = true
+
+	_set_loading(true, "Syncing initial traffic...", 92.0)
+	await get_tree().process_frame
+
 	prev_snapshot_data = {}
 	_pull_snapshot(true)
 	_render_views(0.0, 1.0)
+	_set_loading(false)
+	is_running = true
 	_sync_error_banner()
 	_refresh_labels()
 
@@ -664,8 +814,8 @@ func _run_opendrive_verification() -> void:
 				return
 		_pull_snapshot(true)
 		_render_views(0.0, 1.0)
-		print("PASS: %s (.xodr + .glb loaded, road_colliders=%d, active_vehicles=%d)" % [
-			name_str, colliders, snapshot_data.get("entities", []).size()
+		print("PASS: %s (.xodr + .glb loaded, road_colliders=%d, flipped_fixed=%s, active_vehicles=%d)" % [
+			name_str, colliders, str(res.get("flipped_fixed", false)), snapshot_data.get("entities", []).size()
 		])
 	print("OPENDRIVE_VERIFY_OK")
 	get_tree().quit(0)

@@ -49,12 +49,22 @@ func set_driver_cockpit_mode(enabled: bool) -> void:
 
 
 func _setup_environment() -> void:
+	var sky_mat := ProceduralSkyMaterial.new()
+	sky_mat.sky_top_color = Color(0.24, 0.48, 0.82, 1.0)
+	sky_mat.sky_horizon_color = Color(0.68, 0.78, 0.88, 1.0)
+	sky_mat.ground_bottom_color = Color(0.16, 0.18, 0.21, 1.0)
+	sky_mat.ground_horizon_color = Color(0.55, 0.62, 0.68, 1.0)
+	sky_mat.sun_angle_max = 30.0
+
+	var sky := Sky.new()
+	sky.sky_material = sky_mat
+
 	var env := Environment.new()
-	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color(0.075, 0.102, 0.145, 1.0)
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.55, 0.62, 0.72, 1.0)
-	env.ambient_light_energy = 0.78
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_sky_contribution = 0.75
+	env.ambient_light_energy = 0.85
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 
 	var world_env := WorldEnvironment.new()
@@ -62,10 +72,10 @@ func _setup_environment() -> void:
 	add_child(world_env)
 
 	var sun := DirectionalLight3D.new()
-	sun.light_color = Color(1.0, 0.97, 0.92, 1.0)
-	sun.light_energy = 1.35
+	sun.light_color = Color(1.0, 0.98, 0.94, 1.0)
+	sun.light_energy = 1.45
 	sun.shadow_enabled = true
-	sun.rotation_degrees = Vector3(-48.0, 32.0, 0.0)
+	sun.rotation_degrees = Vector3(-50.0, 35.0, 0.0)
 	add_child(sun)
 
 
@@ -88,8 +98,33 @@ func load_roadrunner_glb(asset_path: String) -> Dictionary:
 		return {"ok": false, "error": "GLTFDocument.generate_scene returned null", "collider_meshes": 0}
 
 	_world_root.add_child(scene_node)
+
+	# Detect RoadRunner (+Y Up, +Z Forward) inverted export where road basis maps +Z_xodr -> -Y_world.
+	# Rotating 180 deg around X restores exact (x, +z_xodr, -y_xodr) without mirroring.
+	var flipped_fixed := false
+	if scene_node is Node3D and _has_inverted_road_basis(scene_node):
+		(scene_node as Node3D).rotate_x(PI)
+		flipped_fixed = true
+
 	var collider_count := _attach_road_colliders(scene_node)
-	return {"ok": true, "error": "", "collider_meshes": collider_count}
+	return {
+		"ok": true,
+		"error": "",
+		"collider_meshes": collider_count,
+		"flipped_fixed": flipped_fixed,
+	}
+
+
+func _has_inverted_road_basis(node: Node) -> bool:
+	if node is MeshInstance3D:
+		var m := node as MeshInstance3D
+		if "roads_road" in m.name.to_lower() or "signal_post" in m.name.to_lower():
+			if m.global_transform.basis.z.y < -0.9:
+				return true
+	for child in node.get_children():
+		if _has_inverted_road_basis(child):
+			return true
+	return false
 
 
 func _attach_road_colliders(node: Node) -> int:
