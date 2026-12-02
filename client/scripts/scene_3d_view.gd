@@ -202,12 +202,13 @@ func _add_ring_mesh(r_in: float, r_out: float, y: float, segments: int, mat: Sta
 		var p1_in := Vector3(r_in * cos(a1), y, -r_in * sin(a1))
 		var p1_out := Vector3(r_out * cos(a1), y, -r_out * sin(a1))
 		# Top face winding for +Y normal
+		# Godot front-face winding is clockwise when viewed from +Y
 		st.add_vertex(p0_in)
+		st.add_vertex(p1_out)
 		st.add_vertex(p0_out)
-		st.add_vertex(p1_out)
 		st.add_vertex(p0_in)
-		st.add_vertex(p1_out)
 		st.add_vertex(p1_in)
+		st.add_vertex(p1_out)
 	var mesh_inst := MeshInstance3D.new()
 	mesh_inst.mesh = st.commit()
 	mesh_inst.material_override = mat
@@ -228,12 +229,13 @@ func _add_ring_dashes(radius: float, width: float, y: float, dashes: int, mat: S
 		var p0_out := Vector3(r_out * cos(a0), y, -r_out * sin(a0))
 		var p1_in := Vector3(r_in * cos(a1), y, -r_in * sin(a1))
 		var p1_out := Vector3(r_out * cos(a1), y, -r_out * sin(a1))
+		# Godot front-face winding is clockwise when viewed from +Y
 		st.add_vertex(p0_in)
+		st.add_vertex(p1_out)
 		st.add_vertex(p0_out)
-		st.add_vertex(p1_out)
 		st.add_vertex(p0_in)
-		st.add_vertex(p1_out)
 		st.add_vertex(p1_in)
+		st.add_vertex(p1_out)
 	var mesh_inst := MeshInstance3D.new()
 	mesh_inst.mesh = st.commit()
 	mesh_inst.material_override = mat
