@@ -18,6 +18,7 @@ var driver_cockpit_mode: bool = false
 var _world_root: Node3D
 var _entity_nodes: Dictionary = {} # entity_id -> Node3D
 var _signal_lamps: Array[Dictionary] = []
+var _glb_signal_nodes: Array[Dictionary] = [] # { group: String, color: String, node: Node3D }
 var _ped_phase: float = 0.0
 var _prev_by_id: Dictionary = {}
 
@@ -107,6 +108,7 @@ func mount_parsed_glb(parsed: Dictionary) -> Dictionary:
 	for child in _world_root.get_children():
 		child.queue_free()
 	_signal_lamps.clear()
+	_glb_signal_nodes.clear()
 
 	if not bool(parsed.get("ok", false)):
 		return {"ok": false, "error": String(parsed.get("error", "parse failed")), "collider_meshes": 0}
@@ -127,12 +129,49 @@ func mount_parsed_glb(parsed: Dictionary) -> Dictionary:
 		flipped_fixed = true
 
 	var collider_count := _attach_road_colliders(scene_node)
+	_collect_glb_signal_bulbs(scene_node)
 	return {
 		"ok": true,
 		"error": "",
 		"collider_meshes": collider_count,
 		"flipped_fixed": flipped_fixed,
+		"signal_bulbs": _glb_signal_nodes.size(),
 	}
+
+
+func _collect_glb_signal_bulbs(node: Node) -> void:
+	if node is MeshInstance3D:
+		var m := node as MeshInstance3D
+		var lower := m.name.to_lower()
+		var bulb_color := ""
+		var is_on := false
+		if "light_red_on" in lower:
+			bulb_color = "Red"
+			is_on = true
+		elif "light_yellow_on" in lower:
+			bulb_color = "Yellow"
+			is_on = true
+		elif "light_green_on" in lower:
+			bulb_color = "Green"
+			is_on = true
+		if is_on:
+			# Group by world facing direction in XZ plane
+			var fwd := m.global_transform.basis.z
+			var grp := "EastWest" if absf(fwd.x) >= absf(fwd.z) else "NorthSouth"
+			var em := StandardMaterial3D.new()
+			var col := _signal_color(bulb_color)
+			em.albedo_color = col
+			em.emission_enabled = true
+			em.emission = col
+			em.emission_energy_multiplier = 2.6
+			m.material_override = em
+			_glb_signal_nodes.append({
+				"group": grp,
+				"color": bulb_color,
+				"node": m,
+			})
+	for child in node.get_children():
+		_collect_glb_signal_bulbs(child)
 
 
 func load_roadrunner_glb(asset_path: String) -> Dictionary:
@@ -178,6 +217,7 @@ func build_from_map(bridge: MovaraBridge, map_data: Dictionary) -> void:
 	for child in _world_root.get_children():
 		child.queue_free()
 	_signal_lamps.clear()
+	_glb_signal_nodes.clear()
 
 	if map_data.is_empty():
 		return
@@ -391,13 +431,20 @@ func sync_snapshot(
 		_prev_by_id[int(pe["id"])] = pe
 
 	var sigs: Dictionary = snapshot.get("signals", {})
-	var ns_col := _signal_color(String(sigs.get("north_south", "Red")))
-	var ew_col := _signal_color(String(sigs.get("east_west", "Red")))
+	var ns_str := String(sigs.get("north_south", "Red"))
+	var ew_str := String(sigs.get("east_west", "Red"))
+	var ns_col := _signal_color(ns_str)
+	var ew_col := _signal_color(ew_str)
 	for lamp_info in _signal_lamps:
 		var mat: StandardMaterial3D = lamp_info["mat"]
 		var col := ns_col if lamp_info["group"] == "NorthSouth" else ew_col
 		mat.albedo_color = col
 		mat.emission = col
+	for bulb in _glb_signal_nodes:
+		var target_color := ns_str if bulb["group"] == "NorthSouth" else ew_str
+		var n: Node3D = bulb["node"]
+		if is_instance_valid(n):
+			n.visible = (bulb["color"] == target_color)
 
 	var a := clampf(alpha, 0.0, 1.0)
 	var seen: Dictionary = {}

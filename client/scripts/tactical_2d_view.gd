@@ -183,10 +183,20 @@ func _draw_opendrive_network() -> void:
 		])
 		draw_colored_polygon(corners, CROSSWALK_COLOR)
 
-	# Signals
+	# Signals (live color synced to SignalSnapshot for dynamic signals)
+	var sigs: Dictionary = snapshot_data.get("signals", {})
+	var ns_col := _signal_color_value(String(sigs.get("north_south", "Red")))
+	var ew_col := _signal_color_value(String(sigs.get("east_west", "Red")))
 	for sig in opendrive_network.get("signals", []):
 		var p := core_to_screen(Vector2(float(sig["position"]["x"]), float(sig["position"]["y"])))
-		draw_circle(p, 4.0, Color(0.98, 0.75, 0.14, 0.9), true, -1.0, true)
+		var is_dyn := bool(sig.get("dynamic", false))
+		var grp = sig.get("signal_group")
+		if is_dyn and grp != null:
+			var col := ns_col if String(grp) == "NorthSouth" else ew_col
+			draw_circle(p, 5.6, Color(0.15, 0.18, 0.24, 0.9), true, -1.0, true)
+			draw_circle(p, 3.8, col, true, -1.0, true)
+		else:
+			draw_circle(p, 2.6, Color(0.55, 0.62, 0.70, 0.65), true, -1.0, true)
 
 
 func _draw_grid() -> void:

@@ -13,10 +13,10 @@ use std::time::Duration;
 
 use godot::prelude::*;
 use movara_core::{
-    Command, ControlMode, CoordTransform, EntityId, EntityKind, EntitySnapshot, Footprint,
-    GodotQuat, GodotVec3, MotionStatus, OpenWorldTraffic, Pose3, Quat, RoadNetwork, SignalColor,
-    SignalGroup, SignalSnapshot, Simulation, SimulationConfig, StepResult, TrafficFlowConfig, Vec2,
-    Vec3, WorldSnapshot, parse_xodr_file,
+    ActiveContact, Command, ContactId, ControlMode, CoordTransform, EntityId, EntityKind,
+    EntitySnapshot, Footprint, GodotQuat, GodotVec3, MotionStatus, OpenWorldTraffic, Pose3, Quat,
+    RoadNetwork, SignalColor, SignalGroup, Simulation, SimulationConfig, StepResult,
+    TrafficFlowConfig, Vec2, Vec3, WorldSnapshot, parse_xodr_file,
 };
 use movara_server::protocol::{read_frame, write_frame};
 use movara_server::{ClientMessage, ClientRole, ServerMessage};
@@ -113,9 +113,32 @@ impl MovaraBridge {
                 Ok(_) => true,
                 Err(err) => self.fail(err.to_string()),
             },
-            Backend::OpenDrive { .. } => {
-                self.fail_non_fatal("command not applicable in OpenDRIVE traffic mode")
-            }
+            Backend::OpenDrive { traffic, .. } => match command {
+                Command::SetEgoControlMode { mode, .. } => {
+                    let enable = mode == ControlMode::ExternalPhysics;
+                    match traffic.set_ego_external_physics(enable) {
+                        Ok(()) => true,
+                        Err(err) => self.fail_non_fatal(err.to_string()),
+                    }
+                }
+                Command::SyncExternalPose {
+                    pose,
+                    linear_velocity,
+                    ..
+                } => match traffic.sync_ego_pose(pose, linear_velocity) {
+                    Ok(()) => true,
+                    Err(err) => self.fail(err.to_string()),
+                },
+                Command::ClearContact { .. } => match traffic.clear_ego_contact() {
+                    Ok(()) => true,
+                    Err(err) => self.fail_non_fatal(err.to_string()),
+                },
+                Command::SetSignalOverride { group, color } => {
+                    traffic.set_signal_override(group, color);
+                    true
+                }
+                _ => self.fail_non_fatal("command not applicable in OpenDRIVE traffic mode"),
+            },
             Backend::Remote { .. } => {
                 match self.remote_request(&ClientMessage::SubmitCommand { command }) {
                     Ok(ServerMessage::CommandAck { .. }) => true,
@@ -502,21 +525,34 @@ impl MovaraBridge {
                 sim_time,
                 ..
             } => {
+                let ego_manual = traffic.ego_external_physics();
+                let ego_contact = traffic.ego_contact_active();
                 let entities = traffic
                     .vehicles()
                     .iter()
                     .enumerate()
                     .map(|(i, v)| {
                         let (sy, cy) = v.pose.yaw.sin_cos();
+                        let is_ego = i == 0;
                         EntitySnapshot {
                             id: EntityId(v.id),
-                            kind: if i == 0 {
+                            kind: if is_ego {
                                 EntityKind::EgoVehicle
                             } else {
                                 EntityKind::BackgroundVehicle
                             },
-                            control_mode: ControlMode::CoreRuleCruise,
-                            motion_status: MotionStatus::Active,
+                            control_mode: if is_ego && ego_manual {
+                                ControlMode::ExternalPhysics
+                            } else {
+                                ControlMode::CoreRuleCruise
+                            },
+                            motion_status: if is_ego && ego_contact {
+                                MotionStatus::AccidentStopped {
+                                    contact_id: ContactId(1),
+                                }
+                            } else {
+                                MotionStatus::Active
+                            },
                             footprint: Footprint::Rectangle {
                                 length: flow_config.vehicle_length,
                                 width: flow_config.vehicle_width,
@@ -532,16 +568,24 @@ impl MovaraBridge {
                         }
                     })
                     .collect();
+                let active_contacts = if ego_contact {
+                    traffic.vehicles().first().map_or_else(Vec::new, |ego| {
+                        vec![ActiveContact {
+                            id: ContactId(1),
+                            first: EntityId(ego.id),
+                            second: EntityId(ego.id),
+                        }]
+                    })
+                } else {
+                    Vec::new()
+                };
                 let snapshot = WorldSnapshot {
                     tick: *tick,
                     sim_time: *sim_time,
                     state_version: *tick,
-                    signals: SignalSnapshot {
-                        north_south: SignalColor::Green,
-                        east_west: SignalColor::Red,
-                    },
+                    signals: traffic.signal_snapshot(),
                     entities,
-                    active_contacts: Vec::new(),
+                    active_contacts,
                 };
                 match serde_json::to_string(&snapshot) {
                     Ok(json) => GString::from(&json),

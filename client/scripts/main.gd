@@ -42,6 +42,8 @@ var _loading_bar: ProgressBar
 func _ready() -> void:
 	if DisplayServer.get_name() != "headless":
 		DisplayServer.window_set_min_size(Vector2i(1120, 680))
+		if DisplayServer.has_feature(DisplayServer.FEATURE_EXTEND_TO_TITLE):
+			DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_EXTEND_TO_TITLE, true)
 	bridge = MovaraBridge.new()
 	_build_ui()
 
@@ -116,14 +118,20 @@ func _build_ui() -> void:
 	for btn in [_btn_view, _btn_cam, _btn_play, btn_step, btn_reset, _btn_mode, _btn_clear, _btn_source]:
 		hbox.add_child(btn)
 
-	var spacer := Control.new()
-	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	hbox.add_child(spacer)
+	var status_spacer := Control.new()
+	status_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hbox.add_child(status_spacer)
 
 	_status_label = Label.new()
 	_status_label.add_theme_color_override("font_color", Color(0.20, 0.26, 0.34, 1.0))
 	_status_label.add_theme_font_size_override("font_size", 12)
 	hbox.add_child(_status_label)
+
+	# Reserve space on the right for native Windows caption buttons when extended to titlebar
+	if DisplayServer.get_name() != "headless" and DisplayServer.has_feature(DisplayServer.FEATURE_EXTEND_TO_TITLE):
+		var win_btn_pad := Control.new()
+		win_btn_pad.custom_minimum_size = Vector2(138, 0)
+		hbox.add_child(win_btn_pad)
 
 	# Main view area hosting both 2D tactical view and 3D SubViewport (clipped below top bar)
 	var stage := Control.new()
@@ -671,10 +679,6 @@ func _do_reset() -> void:
 func _toggle_ego_mode() -> void:
 	if ego_entity_id < 0 or bridge.is_halted():
 		return
-	if bridge.is_opendrive_mode():
-		_notice_label.text = "Jolt manual driving on OpenDRIVE maps is scheduled for Phase 1."
-		_notice_banner.visible = true
-		return
 	var next_manual := not is_manual_ego
 	var mode_str := "ExternalPhysics" if next_manual else "CoreRuleCruise"
 	if bridge.set_ego_control_mode(ego_entity_id, mode_str):
@@ -731,11 +735,11 @@ func _refresh_labels() -> void:
 	_btn_cam.text = "Driver" if is_driver_cam else "Chase"
 	_btn_play.text = "Pause" if is_running else "Run"
 	_btn_mode.text = "Jolt" if is_manual_ego else "Auto"
-	_btn_mode.disabled = is_xodr
+	_btn_mode.disabled = false
 	_btn_source.text = "Remote" if bridge != null and bridge.is_remote() else "Local"
 
 	var contacts: Array = snapshot_data.get("active_contacts", [])
-	_btn_clear.disabled = is_xodr or contacts.is_empty()
+	_btn_clear.disabled = contacts.is_empty()
 
 	var tick := int(snapshot_data.get("tick", 0))
 	var sim_t := float(snapshot_data.get("sim_time", 0.0))
@@ -743,8 +747,8 @@ func _refresh_labels() -> void:
 	var ns_s := String(sigs.get("north_south", "-"))
 	var ew_s := String(sigs.get("east_west", "-"))
 	if is_xodr:
-		_status_label.text = "T:%d  %.1fs  Veh:%d  %d FPS" % [
-			tick, sim_t, snapshot_data.get("entities", []).size(), Engine.get_frames_per_second()
+		_status_label.text = "T:%d  %.1fs  NS:%s EW:%s  Veh:%d  %d FPS" % [
+			tick, sim_t, ns_s.left(1), ew_s.left(1), snapshot_data.get("entities", []).size(), Engine.get_frames_per_second()
 		]
 	else:
 		_status_label.text = "T:%d  %.1fs  NS:%s EW:%s  %d FPS" % [
