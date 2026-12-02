@@ -37,5 +37,8 @@
 
 - [ ] 整体审查重写后的正式文档并按反馈微调
 - [ ] 配置 Windows `lld-link` 与本地开发工具链（Godot 4.4+、`maturin`、`uv`）
-- [ ] 启动 Phase 0 最小闭环原型开发与实机验证
-- [ ] 准备 Phase 0 最小视觉代理（基础车/人模型或程序化代理网格），并在 Phase 1 筹备首批合规基础资产包（示例交叉口地图包、开源 3DGS `.ply` 样例）
+- [x] 启动 Phase 0 最小闭环原型开发与实机验证
+- [x] 启动 Phase 1A 纯 Rust OpenDRIVE（1.4–1.8）解析与 RoadRunner `.glb` 地图包动态加载
+- [ ] Phase 1：为 OpenDRIVE 外部地图实现基于真实人行道（`sidewalk`）与斑马线（`crosswalk`）的核心行人导航与过街行为
+- [ ] Phase 1：在 OpenDRIVE 外部地图中接入 Jolt 主车驾驶、信号灯相位联动与立交上下层高程接触隔离
+- [ ] Phase 1：接入罗技方向盘输入与纯 Rust DirectInput 力反馈（FFB），以及 3DGS `.ply` 深度遮挡验证
