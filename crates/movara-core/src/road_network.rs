@@ -1,0 +1,890 @@
+//! Runtime directed road network built from OpenDRIVE, with open-boundary traffic flow management
+//! and 3D elevation separation checks.
+
+use std::collections::BTreeMap;
+use std::f64::consts::PI;
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::CoreError;
+use crate::math::{DeterministicRng, Pose3, Vec3, normalize_angle};
+use crate::opendrive::{
+    ContactPoint, LaneSpec, LinkElementType, OpenDriveMap, RoadSpec, checked_station, map_error,
+    parameter_error, travels_forward,
+};
+
+const DEFAULT_SPEED_LIMIT_MPS: f64 = 13.89;
+
+/// Unique key tracing a directed lane back to its OpenDRIVE source road, laneSection, and lane ID.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct LaneKey {
+    pub road_id: String,
+    pub section_index: usize,
+    pub lane_id: i32,
+}
+
+/// One directed drivable lane segment sampled along its actual travel direction.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DirectedLane {
+    pub index: usize,
+    pub key: LaneKey,
+    pub is_junction_lane: bool,
+    pub length: f64,
+    pub speed_limit: f64,
+    /// Centerline 3D samples ordered in actual travel direction (start = entry, end = exit).
+    pub polyline: Vec<Vec3>,
+    /// Lane width at each sample point (m).
+    pub widths: Vec<f64>,
+    /// Upstream directed lane indices.
+    pub predecessors: Vec<usize>,
+    /// Downstream directed lane indices.
+    pub successors: Vec<usize>,
+}
+
+/// 3D crosswalk rectangle derived from OpenDRIVE `<object type="crosswalk">`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Crosswalk3D {
+    pub id: String,
+    pub center: Vec3,
+    pub heading: f64,
+    pub length: f64,
+    pub width: f64,
+}
+
+/// 3D traffic signal marker derived from OpenDRIVE `<signal>`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SignalMarker3D {
+    pub id: String,
+    pub name: String,
+    pub position: Vec3,
+    pub heading: f64,
+    pub dynamic: bool,
+}
+
+/// Runtime OpenDRIVE road network ready for simulation and Godot 2D/3D visualization.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RoadNetwork {
+    pub name: String,
+    pub bounds_min: Vec3,
+    pub bounds_max: Vec3,
+    pub driving_lanes: Vec<DirectedLane>,
+    /// Open-boundary entry lane indices (`predecessors.is_empty()` and non-junction).
+    pub entry_lanes: Vec<usize>,
+    /// Open-boundary exit lane indices (`successors.is_empty()`).
+    pub exit_lanes: Vec<usize>,
+    /// Sidewalk polylines for 2D visualization and pedestrian grounding.
+    pub sidewalks: Vec<Vec<Vec3>>,
+    pub crosswalks: Vec<Crosswalk3D>,
+    pub signals: Vec<SignalMarker3D>,
+}
+
+impl RoadNetwork {
+    /// Build a runtime [`RoadNetwork`] from a parsed [`OpenDriveMap`].
+    ///
+    /// - `sample_step_m`: target longitudinal sampling interval (must be finite and `> 0`, e.g. `2.0`).
+    /// - Resolves lane-section internal links, road-to-road links (`start`/`end`), and junction
+    ///   `<connection><laneLink>` topology.
+    pub fn from_opendrive(map: &OpenDriveMap, sample_step_m: f64) -> Result<Self, CoreError> {
+        positive_parameter("sample_step_m", sample_step_m)?;
+        let mut roads = BTreeMap::new();
+        let mut junction_ids = BTreeMap::new();
+        for road in &map.roads {
+            if roads.insert(road.id.as_str(), road).is_some() {
+                return Err(map_error(format!("duplicate road ID {}", road.id)));
+            }
+        }
+        for junction in &map.junctions {
+            if junction_ids.insert(junction.id.as_str(), ()).is_some() {
+                return Err(map_error(format!("duplicate junction ID {}", junction.id)));
+            }
+        }
+        let mut network = Self {
+            name: map.name.clone(),
+            bounds_min: Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY),
+            bounds_max: Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY),
+            driving_lanes: Vec::new(),
+            entry_lanes: Vec::new(),
+            exit_lanes: Vec::new(),
+            sidewalks: Vec::new(),
+            crosswalks: Vec::new(),
+            signals: Vec::new(),
+        };
+        let mut indices = BTreeMap::new();
+        for road in &map.roads {
+            if road.lane_sections.is_empty() {
+                return Err(map_error(format!("road {} has no lane sections", road.id)));
+            }
+            for link in road.predecessor.iter().chain(&road.successor) {
+                let id = link.element_id.as_str();
+                let exists = match link.element_type {
+                    LinkElementType::Road => roads.contains_key(id),
+                    LinkElementType::Junction => junction_ids.contains_key(id),
+                };
+                if !exists {
+                    return Err(map_error(format!(
+                        "road {} links to unknown {:?} {id}",
+                        road.id, link.element_type
+                    )));
+                }
+            }
+            if let Some(junction) = &road.junction_id
+                && !junction_ids.contains_key(junction.as_str())
+            {
+                return Err(map_error(format!(
+                    "road {} belongs to unknown junction {junction}",
+                    road.id
+                )));
+            }
+            for (section_index, section) in road.lane_sections.iter().enumerate() {
+                let end = road
+                    .lane_sections
+                    .get(section_index + 1)
+                    .map_or(road.length, |next| next.s);
+                let length = end - section.s;
+                if !length.is_finite() || length <= 0.0 {
+                    return Err(map_error(format!(
+                        "road {} section {section_index} has invalid length",
+                        road.id
+                    )));
+                }
+                for lane in section.left.iter().chain(&section.right) {
+                    let driving = is_driving(lane);
+                    if !driving && lane.lane_type != "sidewalk" {
+                        continue;
+                    }
+                    let forward = travels_forward(road, lane.id);
+                    let intervals = (length / sample_step_m).ceil().max(1.0);
+                    if intervals >= usize::MAX as f64 {
+                        return Err(parameter_error(
+                            "sample_step_m",
+                            "requested too many lane samples",
+                        ));
+                    }
+                    let steps = intervals as usize;
+                    let mut polyline = Vec::new();
+                    let mut widths = Vec::new();
+                    polyline
+                        .try_reserve_exact(steps + 1)
+                        .map_err(|err| parameter_error("sample_step_m", err.to_string()))?;
+                    if driving {
+                        widths
+                            .try_reserve_exact(steps + 1)
+                            .map_err(|err| parameter_error("sample_step_m", err.to_string()))?;
+                    }
+                    for index in 0..=steps {
+                        let step = if forward { index } else { steps - index };
+                        let s = if step == steps {
+                            end
+                        } else {
+                            section.s + length * (step as f64 / intervals)
+                        };
+                        let sample = road.eval_lane_center(section_index, lane.id, s)?;
+                        network.include_bound(sample.position);
+                        polyline.push(sample.position);
+                        if driving {
+                            widths.push(sample.width);
+                        }
+                    }
+                    if driving {
+                        let key = LaneKey {
+                            road_id: road.id.clone(),
+                            section_index,
+                            lane_id: lane.id,
+                        };
+                        let index = network.driving_lanes.len();
+                        if indices.insert(key.clone(), index).is_some() {
+                            return Err(map_error(format!("duplicate lane {key:?}")));
+                        }
+                        let speed_limit = lane.speed_limit.unwrap_or(DEFAULT_SPEED_LIMIT_MPS);
+                        validate_speed_limit(speed_limit)?;
+                        network.driving_lanes.push(DirectedLane {
+                            index,
+                            key,
+                            is_junction_lane: road.junction_id.is_some(),
+                            length,
+                            speed_limit,
+                            polyline,
+                            widths,
+                            predecessors: Vec::new(),
+                            successors: Vec::new(),
+                        });
+                    } else {
+                        network.sidewalks.push(polyline);
+                    }
+                }
+            }
+            for object in road
+                .objects
+                .iter()
+                .filter(|object| object.object_type == "crosswalk")
+            {
+                positive_parameter("crosswalk.length", object.length)?;
+                positive_parameter("crosswalk.width", object.width)?;
+                let (center, heading) =
+                    road_marker(road, object.s, object.t, object.z_offset, object.hdg)?;
+                let (sin, cos) = heading.sin_cos();
+                for x in [-0.5 * object.length, 0.5 * object.length] {
+                    for y in [-0.5 * object.width, 0.5 * object.width] {
+                        let corner = Vec3::new(
+                            center.x + x * cos - y * sin,
+                            center.y + x * sin + y * cos,
+                            center.z,
+                        );
+                        if !corner.x.is_finite() || !corner.y.is_finite() {
+                            return Err(map_error(format!(
+                                "crosswalk {} has non-finite bounds",
+                                object.id
+                            )));
+                        }
+                        network.include_bound(corner);
+                    }
+                }
+                network.crosswalks.push(Crosswalk3D {
+                    id: object.id.clone(),
+                    center,
+                    heading,
+                    length: object.length,
+                    width: object.width,
+                });
+            }
+            for signal in &road.signals {
+                let offset = signal.h_offset + if signal.orientation == "-" { PI } else { 0.0 };
+                let (position, heading) =
+                    road_marker(road, signal.s, signal.t, signal.z_offset, offset)?;
+                network.include_bound(position);
+                network.signals.push(SignalMarker3D {
+                    id: signal.id.clone(),
+                    name: signal.name.clone(),
+                    position,
+                    heading,
+                    dynamic: signal.dynamic,
+                });
+            }
+        }
+        if !network.bounds_min.x.is_finite() {
+            for road in &map.roads {
+                for geometry in &road.geometries {
+                    network.include_bound(road.eval_reference_line(geometry.s)?.position);
+                }
+                network.include_bound(road.eval_reference_line(road.length)?.position);
+            }
+            if !network.bounds_min.x.is_finite() {
+                return Err(map_error("road network has no geometry"));
+            }
+        }
+
+        let edges = lane_edges(map, &roads, &network.driving_lanes, &indices)?;
+        for (from, to) in edges {
+            network.driving_lanes[from].successors.push(to);
+            network.driving_lanes[to].predecessors.push(from);
+        }
+        for lane in &mut network.driving_lanes {
+            lane.predecessors.sort_unstable();
+            lane.predecessors.dedup();
+            lane.successors.sort_unstable();
+            lane.successors.dedup();
+            if lane.predecessors.is_empty() && !lane.is_junction_lane && lane.length >= 4.0 {
+                network.entry_lanes.push(lane.index);
+            }
+            if lane.successors.is_empty() {
+                network.exit_lanes.push(lane.index);
+            }
+        }
+        Ok(network)
+    }
+
+    /// Evaluate `(pose_3d, tangent_speed_dir)` at arc-length `s` along `lane_index` (in travel direction).
+    pub fn sample_lane_pose(&self, lane_index: usize, s: f64) -> Result<Pose3, CoreError> {
+        let lane = self
+            .driving_lanes
+            .get(lane_index)
+            .ok_or_else(|| parameter_error("lane_index", format!("unknown lane {lane_index}")))?;
+        let s = checked_station(s, 0.0, lane.length)?;
+        let segments = lane.polyline.len().saturating_sub(1);
+        if segments == 0 || lane.length <= 0.0 {
+            return Err(map_error(format!(
+                "lane {lane_index} has no usable polyline"
+            )));
+        }
+        let station = s / lane.length * segments as f64;
+        let index = (station as usize).min(segments - 1);
+        let fraction = station - index as f64;
+        let a = lane.polyline[index];
+        let b = lane.polyline[index + 1];
+        let delta = Vec3::new(b.x - a.x, b.y - a.y, b.z - a.z);
+        let lerp = |start: f64, end: f64| start * (1.0 - fraction) + end * fraction;
+        let position = Vec3::new(lerp(a.x, b.x), lerp(a.y, b.y), lerp(a.z, b.z));
+        if ![
+            position.x, position.y, position.z, delta.x, delta.y, delta.z,
+        ]
+        .into_iter()
+        .all(f64::is_finite)
+            || delta == Vec3::ZERO
+        {
+            return Err(map_error(format!(
+                "lane {lane_index} has an invalid polyline segment at s={s}"
+            )));
+        }
+        Ok(Pose3 {
+            position,
+            yaw: normalize_angle(delta.y.atan2(delta.x)),
+            pitch: -delta.z.atan2(delta.x.hypot(delta.y)),
+            roll: 0.0,
+        })
+    }
+
+    fn include_bound(&mut self, point: Vec3) {
+        let min = self.bounds_min;
+        let max = self.bounds_max;
+        self.bounds_min = Vec3::new(min.x.min(point.x), min.y.min(point.y), min.z.min(point.z));
+        self.bounds_max = Vec3::new(max.x.max(point.x), max.y.max(point.y), max.z.max(point.z));
+    }
+}
+
+fn positive_parameter(field: &str, value: f64) -> Result<(), CoreError> {
+    if !value.is_finite() || value <= 0.0 {
+        return Err(parameter_error(field, "must be finite and positive"));
+    }
+    Ok(())
+}
+
+fn validate_speed_limit(value: f64) -> Result<(), CoreError> {
+    if !value.is_finite() || value < 0.0 {
+        return Err(parameter_error(
+            "speed_limit",
+            "must be finite and nonnegative",
+        ));
+    }
+    Ok(())
+}
+
+fn is_driving(lane: &LaneSpec) -> bool {
+    matches!(lane.lane_type.as_str(), "driving" | "bidirectional")
+}
+
+fn road_marker(
+    road: &RoadSpec,
+    s: f64,
+    t: f64,
+    z: f64,
+    yaw: f64,
+) -> Result<(Vec3, f64), CoreError> {
+    let reference = road.eval_reference_line(s)?;
+    let (sin, cos) = reference.heading.sin_cos();
+    let position = Vec3::new(
+        reference.position.x - t * sin,
+        reference.position.y + t * cos,
+        reference.position.z + z,
+    );
+    let heading = reference.heading + yaw;
+    if ![position.x, position.y, position.z, heading]
+        .into_iter()
+        .all(f64::is_finite)
+    {
+        return Err(map_error(format!(
+            "road {} has a non-finite marker at s={s}",
+            road.id
+        )));
+    }
+    Ok((position, normalize_angle(heading)))
+}
+
+fn section_at(road: &RoadSpec, contact: ContactPoint) -> usize {
+    match contact {
+        ContactPoint::Start => 0,
+        ContactPoint::End => road.lane_sections.len() - 1,
+    }
+}
+
+fn lane_at(road: &RoadSpec, section: usize, lane_id: i32) -> Result<&LaneSpec, CoreError> {
+    let lanes = &road.lane_sections[section];
+    let side = if lane_id > 0 {
+        &lanes.left
+    } else {
+        &lanes.right
+    };
+    side.iter().find(|lane| lane.id == lane_id).ok_or_else(|| {
+        map_error(format!(
+            "road {} section {section} has no lane {lane_id}",
+            road.id
+        ))
+    })
+}
+
+fn lane_edges(
+    map: &OpenDriveMap,
+    roads: &BTreeMap<&str, &RoadSpec>,
+    lanes: &[DirectedLane],
+    indices: &BTreeMap<LaneKey, usize>,
+) -> Result<Vec<(usize, usize)>, CoreError> {
+    let mut edges = Vec::new();
+    let index = |road: &RoadSpec, section_index, lane_id| {
+        indices
+            .get(&LaneKey {
+                road_id: road.id.clone(),
+                section_index,
+                lane_id,
+            })
+            .copied()
+    };
+    for lane in lanes {
+        let road = roads[lane.key.road_id.as_str()];
+        let section = lane.key.section_index;
+        let spec = lane_at(road, section, lane.key.lane_id)?;
+        let forward = travels_forward(road, spec.id);
+        // Read both ends to honor declarations present on only one side of a connection.
+        for (at_end, link_id, road_link) in [
+            (false, spec.predecessor_id, &road.predecessor),
+            (true, spec.successor_id, &road.successor),
+        ] {
+            let Some(link_id) = link_id else { continue };
+            let is_exit = at_end == forward;
+            let adjacent = if at_end {
+                (section + 1 < road.lane_sections.len()).then_some(section + 1)
+            } else {
+                section.checked_sub(1)
+            };
+            let (target, target_section, target_contact) = if let Some(adjacent) = adjacent {
+                (
+                    road,
+                    adjacent,
+                    if at_end {
+                        ContactPoint::Start
+                    } else {
+                        ContactPoint::End
+                    },
+                )
+            } else if let Some(link) = road_link
+                && link.element_type == LinkElementType::Road
+            {
+                let target = roads[link.element_id.as_str()];
+                let contact = link.contact_point.ok_or_else(|| {
+                    map_error(format!(
+                        "road link from {} to {} lacks contactPoint",
+                        road.id, target.id
+                    ))
+                })?;
+                (target, section_at(target, contact), contact)
+            } else {
+                continue;
+            };
+            if let Some(other) = index(target, target_section, link_id) {
+                let enters_target =
+                    travels_forward(target, link_id) == (target_contact == ContactPoint::Start);
+                if enters_target != is_exit {
+                    return Err(map_error(format!(
+                        "road {} lane {} has an incompatible travel direction to road {} lane {link_id}",
+                        road.id, spec.id, target.id
+                    )));
+                }
+                edges.push(if is_exit {
+                    (lane.index, other)
+                } else {
+                    (other, lane.index)
+                });
+            } else {
+                lane_at(target, target_section, link_id)?;
+            }
+        }
+    }
+
+    for junction in &map.junctions {
+        for connection in &junction.connections {
+            let incoming = roads
+                .get(connection.incoming_road.as_str())
+                .copied()
+                .ok_or_else(|| {
+                    map_error(format!(
+                        "junction {} references unknown incoming road {}",
+                        junction.id, connection.incoming_road
+                    ))
+                })?;
+            let connecting = roads
+                .get(connection.connecting_road.as_str())
+                .copied()
+                .ok_or_else(|| {
+                    map_error(format!(
+                        "junction {} references unknown connecting road {}",
+                        junction.id, connection.connecting_road
+                    ))
+                })?;
+            let entry = section_at(connecting, connection.contact_point);
+            for link in &connection.lane_links {
+                if link.from == 0 || link.to == 0 {
+                    continue;
+                }
+                let exit_contact = if travels_forward(incoming, link.from) {
+                    ContactPoint::End
+                } else {
+                    ContactPoint::Start
+                };
+                let exit = section_at(incoming, exit_contact);
+                let target = lane_at(connecting, entry, link.to)?;
+                if !is_driving(target) {
+                    continue;
+                }
+                let source = lane_at(incoming, exit, link.from)?;
+                if !is_driving(source) {
+                    continue;
+                }
+                if travels_forward(connecting, link.to)
+                    != (connection.contact_point == ContactPoint::Start)
+                {
+                    return Err(map_error(format!(
+                        "junction {} connects to the exit of road {} lane {}",
+                        junction.id, connecting.id, link.to
+                    )));
+                }
+                edges.push((
+                    index(incoming, exit, link.from).expect("driving lane was sampled"),
+                    index(connecting, entry, link.to).expect("driving lane was sampled"),
+                ));
+            }
+        }
+    }
+    Ok(edges)
+}
+
+/// Returns `true` when two vertical intervals `[z_a, z_a + h_a]` and `[z_b, z_b + h_b]`
+/// do not overlap (e.g., overpass vs tunnel separated in Z).
+pub fn are_vertically_separated(z_a: f64, height_a: f64, z_b: f64, height_b: f64) -> bool {
+    (z_a + height_a) < z_b || (z_b + height_b) < z_a
+}
+
+/// Configuration for open-boundary traffic density control.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct TrafficFlowConfig {
+    /// Desired total number of background vehicles kept active in the network.
+    pub target_vehicle_count: usize,
+    /// Minimum longitudinal clearance required before spawning a new vehicle at an entry lane (m).
+    pub min_spawn_clearance_m: f64,
+    /// Nominal cruise speed for spawned vehicles (m/s).
+    pub cruise_speed_mps: f64,
+    /// Vehicle bounding length (m) and width (m).
+    pub vehicle_length: f64,
+    pub vehicle_width: f64,
+    pub vehicle_height: f64,
+}
+
+impl Default for TrafficFlowConfig {
+    fn default() -> Self {
+        Self {
+            target_vehicle_count: 24,
+            min_spawn_clearance_m: 14.0,
+            cruise_speed_mps: 11.0,
+            vehicle_length: 4.4,
+            vehicle_width: 1.9,
+            vehicle_height: 1.5,
+        }
+    }
+}
+
+/// Lightweight deterministic road-following vehicle managed by [`OpenWorldTraffic`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NetworkVehicle {
+    pub id: u64,
+    pub lane_index: usize,
+    pub s_along_lane: f64,
+    pub speed: f64,
+    pub pose: Pose3,
+}
+
+/// Step statistics reported by [`OpenWorldTraffic::step`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct TrafficStepStats {
+    pub active_count: usize,
+    pub spawned_count: usize,
+    pub despawned_count: usize,
+}
+
+/// Deterministic open-boundary traffic flow simulator on a [`RoadNetwork`]:
+/// - Vehicles follow directed lanes and choose downstream junction branches deterministically.
+/// - Vehicles reaching the end of an open exit lane (`successors.is_empty()`) are automatically despawned.
+/// - New vehicles are deterministically spawned on clear `entry_lanes` to maintain `target_vehicle_count`.
+#[derive(Debug, Clone)]
+pub struct OpenWorldTraffic {
+    network: RoadNetwork,
+    config: TrafficFlowConfig,
+    rng: DeterministicRng,
+    next_vehicle_id: u64,
+    vehicles: Vec<NetworkVehicle>,
+    total_spawned: u64,
+    total_despawned: u64,
+}
+
+impl OpenWorldTraffic {
+    pub fn new(
+        network: RoadNetwork,
+        config: TrafficFlowConfig,
+        seed: u64,
+    ) -> Result<Self, CoreError> {
+        for (field, value) in [
+            ("min_spawn_clearance_m", config.min_spawn_clearance_m),
+            ("cruise_speed_mps", config.cruise_speed_mps),
+            ("vehicle_length", config.vehicle_length),
+            ("vehicle_width", config.vehicle_width),
+            ("vehicle_height", config.vehicle_height),
+        ] {
+            positive_parameter(field, value)?;
+        }
+        let lane_count = network.driving_lanes.len();
+        let mut preferred = vec![false; lane_count];
+        for &entry in &network.entry_lanes {
+            let lane = preferred
+                .get_mut(entry)
+                .ok_or_else(|| map_error(format!("unknown entry lane {entry}")))?;
+            *lane = true;
+        }
+        let mut candidates = Vec::new();
+        for (index, lane) in network.driving_lanes.iter().enumerate() {
+            positive_parameter("lane.length", lane.length)?;
+            validate_speed_limit(lane.speed_limit)?;
+            if lane.index != index
+                || lane.polyline.len() < 2
+                || lane.successors.iter().any(|&next| next >= lane_count)
+            {
+                return Err(map_error(format!(
+                    "lane {index} has invalid indexing, geometry, or successors"
+                )));
+            }
+            if lane.length >= config.vehicle_length {
+                let priority = if preferred[index] {
+                    0
+                } else if !lane.is_junction_lane && lane.length >= 12.0 {
+                    1
+                } else {
+                    2
+                };
+                candidates.push((priority, index));
+            }
+        }
+        let mut rng = DeterministicRng::from_seed_and_entity(seed, 0);
+        candidates.sort_unstable();
+        let mut positions = Vec::new();
+        let clearance = config.min_spawn_clearance_m.max(config.vehicle_length);
+        let half_length = config.vehicle_length * 0.5;
+        // Seed different lanes before adding a second vehicle to any one lane.
+        for priority in 0..=2 {
+            let start = candidates.partition_point(|&(rank, _)| rank < priority);
+            let end = candidates.partition_point(|&(rank, _)| rank <= priority);
+            if start != end {
+                let offset = (rng.next_u64() % (end - start) as u64) as usize;
+                candidates[start..end].rotate_left(offset);
+            }
+        }
+        for &(_, lane_index) in &candidates {
+            let length = network.driving_lanes[lane_index].length;
+            let s = (0.5 * clearance).min(0.5 * length);
+            positions.push((lane_index, s));
+        }
+        let mut vehicles = Vec::new();
+        while vehicles.len() < config.target_vehicle_count && !positions.is_empty() {
+            let mut next_positions = Vec::new();
+            for (lane_index, s) in positions {
+                if vehicles.len() == config.target_vehicle_count {
+                    break;
+                }
+                let id = vehicles.len() as u64 + 1;
+                vehicles.push(spawn_vehicle(&network, config, id, lane_index, s)?);
+                let next = s + clearance;
+                if next > s && next <= network.driving_lanes[lane_index].length - half_length {
+                    next_positions.push((lane_index, next));
+                }
+            }
+            positions = next_positions;
+        }
+        let total_spawned = vehicles.len() as u64;
+        Ok(Self {
+            network,
+            config,
+            rng,
+            next_vehicle_id: total_spawned + 1,
+            vehicles,
+            total_spawned,
+            total_despawned: 0,
+        })
+    }
+
+    /// Advance all traffic vehicles by `dt` seconds:
+    /// 1. Validate `dt > 0` (finite).
+    /// 2. Compute deterministic car-following speeds (same-lane spacing).
+    /// 3. Advance `s_along_lane`, transition across `successors`, and despawn vehicles exiting open boundaries.
+    /// 4. Spawn replacements on clear `entry_lanes` up to `config.target_vehicle_count`.
+    pub fn step(&mut self, dt: f64) -> Result<TrafficStepStats, CoreError> {
+        if !dt.is_finite() || dt <= 0.0 {
+            return Err(CoreError::InvalidDt { dt });
+        }
+        let mut rng = self.rng;
+        let mut next_vehicle_id = self.next_vehicle_id;
+        let clearance = self
+            .config
+            .min_spawn_clearance_m
+            .max(self.config.vehicle_length);
+        let footprint = self.config.vehicle_length;
+        let mut occupants = vec![Vec::new(); self.network.driving_lanes.len()];
+        let mut by_lane: Vec<_> = self.vehicles.iter().collect();
+        by_lane.sort_by(|a, b| {
+            a.lane_index
+                .cmp(&b.lane_index)
+                .then_with(|| b.s_along_lane.total_cmp(&a.s_along_lane))
+                .then(a.id.cmp(&b.id))
+        });
+        for vehicle in &by_lane {
+            occupants[vehicle.lane_index].push((vehicle.id, vehicle.s_along_lane));
+        }
+
+        let mut vehicles = Vec::with_capacity(self.vehicles.len());
+        let mut despawned_count = 0;
+        let mut preceding: Option<&NetworkVehicle> = None;
+        for original in by_lane {
+            let mut vehicle = original.clone();
+            let lane = &self.network.driving_lanes[vehicle.lane_index];
+            let cruise = lane.speed_limit.min(self.config.cruise_speed_mps);
+            let current = &mut occupants[vehicle.lane_index];
+            let occupied = current
+                .iter()
+                .position(|&(id, _)| id == vehicle.id)
+                .expect("vehicle occupies its current lane");
+            current.swap_remove(occupied);
+            let mut gap = preceding
+                .filter(|ahead| ahead.lane_index == vehicle.lane_index)
+                .map_or(f64::INFINITY, |ahead| {
+                    ahead.s_along_lane - vehicle.s_along_lane
+                });
+            for &(_, s) in current.iter() {
+                if s >= vehicle.s_along_lane {
+                    gap = gap.min(s - vehicle.s_along_lane);
+                }
+            }
+            preceding = Some(original);
+            let free_distance = (gap - footprint).max(0.0);
+            // A stopped leader limits travel even if dt spans several lane lengths.
+            let speed_factor =
+                ((free_distance / clearance) / (2.0 - footprint / clearance)).min(1.0);
+            vehicle.speed = cruise * speed_factor;
+            let travel = (vehicle.speed * dt).min(free_distance);
+            let mut s = vehicle.s_along_lane + travel;
+            if !s.is_finite() {
+                return Err(parameter_error("dt", "traffic movement is not finite"));
+            }
+            let mut exited = false;
+            loop {
+                let lane = &self.network.driving_lanes[vehicle.lane_index];
+                if s < lane.length {
+                    break;
+                }
+                if lane.successors.is_empty() {
+                    exited = true;
+                    break;
+                }
+                let next =
+                    lane.successors[(rng.next_u64() % lane.successors.len() as u64) as usize];
+                let first = occupants[next]
+                    .iter()
+                    .map(|&(_, s)| s)
+                    .min_by(f64::total_cmp);
+                if first.is_some_and(|s| s < footprint) {
+                    s = lane.length;
+                    vehicle.speed = 0.0;
+                    break;
+                }
+                let remaining = s - lane.length;
+                if remaining == s {
+                    return Err(parameter_error(
+                        "dt",
+                        "traffic movement exceeds lane station precision",
+                    ));
+                }
+                vehicle.lane_index = next;
+                vehicle.speed = vehicle
+                    .speed
+                    .min(self.network.driving_lanes[next].speed_limit);
+                s = if vehicle.speed == 0.0 { 0.0 } else { remaining };
+                if let Some(first) = first
+                    && s > first - footprint
+                {
+                    s = first - footprint;
+                    vehicle.speed = 0.0;
+                }
+            }
+            if exited {
+                despawned_count += 1;
+            } else {
+                vehicle.s_along_lane = s;
+                vehicle.pose = self.network.sample_lane_pose(vehicle.lane_index, s)?;
+                occupants[vehicle.lane_index].push((vehicle.id, s));
+                vehicles.push(vehicle);
+            }
+        }
+        vehicles.sort_unstable_by_key(|vehicle| vehicle.id);
+
+        let mut spawned_count = 0;
+        let entries = &self.network.entry_lanes;
+        if !entries.is_empty() && vehicles.len() < self.config.target_vehicle_count {
+            let start = (rng.next_u64() % entries.len() as u64) as usize;
+            for &lane_index in entries[start..].iter().chain(&entries[..start]) {
+                if vehicles.len() == self.config.target_vehicle_count {
+                    break;
+                }
+                if occupants[lane_index].iter().all(|&(_, s)| s >= clearance) {
+                    vehicles.push(spawn_vehicle(
+                        &self.network,
+                        self.config,
+                        next_vehicle_id,
+                        lane_index,
+                        0.0,
+                    )?);
+                    occupants[lane_index].push((next_vehicle_id, 0.0));
+                    next_vehicle_id += 1;
+                    spawned_count += 1;
+                }
+            }
+        }
+        self.rng = rng;
+        self.next_vehicle_id = next_vehicle_id;
+        self.total_spawned += spawned_count as u64;
+        self.total_despawned += despawned_count as u64;
+        self.vehicles = vehicles;
+        Ok(TrafficStepStats {
+            active_count: self.vehicles.len(),
+            spawned_count,
+            despawned_count,
+        })
+    }
+
+    pub fn network(&self) -> &RoadNetwork {
+        &self.network
+    }
+
+    pub fn vehicles(&self) -> &[NetworkVehicle] {
+        &self.vehicles
+    }
+
+    pub fn total_spawned(&self) -> u64 {
+        self.total_spawned
+    }
+
+    pub fn total_despawned(&self) -> u64 {
+        self.total_despawned
+    }
+}
+
+fn spawn_vehicle(
+    network: &RoadNetwork,
+    config: TrafficFlowConfig,
+    id: u64,
+    lane_index: usize,
+    s: f64,
+) -> Result<NetworkVehicle, CoreError> {
+    let pose = network.sample_lane_pose(lane_index, s)?;
+    let speed = network.driving_lanes[lane_index]
+        .speed_limit
+        .min(config.cruise_speed_mps);
+    Ok(NetworkVehicle {
+        id,
+        lane_index,
+        s_along_lane: s,
+        speed,
+        pose,
+    })
+}

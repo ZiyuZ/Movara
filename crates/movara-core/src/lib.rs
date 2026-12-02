@@ -10,6 +10,8 @@ pub mod error;
 pub mod map;
 pub mod math;
 pub mod motion;
+pub mod opendrive;
+pub mod road_network;
 pub mod schema;
 pub mod signal;
 pub mod simulation;
@@ -28,6 +30,15 @@ pub use math::{CoordTransform, DeterministicRng, GodotQuat, GodotVec3, Pose3, Qu
 pub use motion::{
     PedestrianControl, PedestrianMotionParams, PedestrianMotionState, PedestrianStepOutput,
     PoseSample, VehicleControl, VehicleKinematicsParams, VehicleMotionState, VehicleStepOutput,
+};
+pub use opendrive::{
+    ContactPoint, CubicPoly, CurveSample3D, JunctionConnection, JunctionLaneLink, JunctionSpec,
+    LaneSection, LaneSpec, LinkElementType, OpenDriveMap, PlanGeometry, PlanGeometryKind,
+    RoadLinkTarget, RoadObjectSpec, RoadSpec, SignalSpec, parse_xodr, parse_xodr_file,
+};
+pub use road_network::{
+    Crosswalk3D, DirectedLane, LaneKey, NetworkVehicle, OpenWorldTraffic, RoadNetwork,
+    SignalMarker3D, TrafficFlowConfig, TrafficStepStats, are_vertically_separated,
 };
 pub use schema::{Command, CommandResult, DomainEvent, StepResult, WorldSnapshot};
 pub use signal::{SignalColor, SignalController, SignalGroup, SignalSnapshot, SignalTimingConfig};
