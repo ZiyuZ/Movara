@@ -1,5 +1,7 @@
 extends RefCounted
 
+const SpatialFrame := preload("res://scripts/spatial_frame.gd")
+
 ## Lightweight runtime loader and prototype cache for local AWSIM FBX vehicles.
 ## Falls back cleanly when `.local/assets/manifest.json` is absent.
 
@@ -194,19 +196,12 @@ func _get_or_load_prototype(asset_id: String) -> Node3D:
 	var body_tex := _find_body_texture(full_path.get_base_dir())
 	_polish_prototype_materials(raw_3d, body_tex)
 
-	var bounds := _compute_aabb(raw_3d, Transform3D.IDENTITY)
-	var proto := Node3D.new()
+	# Normalize once at asset import boundary into MovaraEntityLocal (+X fwd, +Y up, -Z left)
+	var norm := SpatialFrame.normalize_entity_asset(raw_3d, "+Z", "+Y")
+	var proto: Node3D = norm["node"]
 	proto.name = "Proto_" + asset_id
-	# AWSIM FBX vehicles face +Z with +X left; rotate +90 deg around Y to match Movara (+X forward, -Z left)
-	raw_3d.rotation.y = PI * 0.5
-	if bounds.size != Vector3.ZERO:
-		var center := bounds.get_center()
-		# After +90 deg Y rotation: (x, y, z) -> (z, y, -x)
-		raw_3d.position = Vector3(-center.z, -bounds.position.y, center.x)
-		proto.set_meta("model_length", bounds.size.z)
-	else:
-		proto.set_meta("model_length", 4.5)
-	proto.add_child(raw_3d)
+	var bounds: AABB = norm["bounds"]
+	proto.set_meta("model_length", bounds.size.x if bounds.size.x > 0.5 else 4.5)
 	_prototypes[asset_id] = proto
 	return proto
 
