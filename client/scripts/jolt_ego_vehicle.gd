@@ -2,6 +2,7 @@ extends RigidBody3D
 class_name JoltEgoVehicle
 
 const CockpitCluster := preload("res://scripts/cockpit_cluster_ui.gd")
+const SpatialFrame := preload("res://scripts/spatial_frame.gd")
 const VehicleAssetLibrary := preload("res://scripts/vehicle_asset_library.gd")
 
 ## Jolt Physics 4-wheel raycast-suspension ego vehicle (keyboard-driven in Phase 0).
@@ -39,6 +40,9 @@ var _exterior_root: Node3D
 var _cabin_exterior: MeshInstance3D
 var _cockpit_interior: Node3D
 var _steering_wheel: Node3D
+var _steering_axis := Vector3.RIGHT
+var _steering_rest: Basis
+var _lexus_cockpit: bool = false
 var _cluster_viewport: SubViewport
 var _cluster: CockpitCluster
 var _vehicle_rig: Dictionary = {}
@@ -145,6 +149,10 @@ func _build_cockpit_interior() -> void:
 	driver_eye_mount.position = Vector3(-0.22, 1.48, -0.36)
 	add_child(driver_eye_mount)
 
+	if not _vehicle_rig.is_empty():
+		_build_lexus_cockpit()
+		return
+
 	# Modern PBR interior materials (soft-touch leather, brushed aluminum, piano black, OLED screen)
 	var leather_mat := StandardMaterial3D.new()
 	leather_mat.albedo_color = Color(0.09, 0.10, 0.12, 1.0)
@@ -188,12 +196,14 @@ func _build_cockpit_interior() -> void:
 	_add_cockpit_shell(Vector3(0.93, 0.80, 0.0), Vector3(1.05, 0.54, 1.86), leather_mat)
 	_add_cockpit_shell(Vector3(0.42, 0.78, 0.04), Vector3(0.92, 0.36, 0.32), leather_mat)
 	_add_cockpit_shell(Vector3(0.89, 1.12, -0.36), Vector3(0.43, 0.35, 0.63), upper_cowl_mat)
-	_build_cluster_screen(upper_cowl_mat)
+	_build_cluster_screen(Vector3(0.58, 1.18, -0.36), Vector2(0.53, 0.228), -0.24, upper_cowl_mat)
 
 	# Sculpted 3-spoke sport steering wheel assembly (rotates around local +X)
 	_steering_wheel = Node3D.new()
 	_steering_wheel.position = Vector3(0.29, 0.94, -0.36)
 	_steering_wheel.rotation = Vector3(0.0, 0.0, 0.18)
+	_steering_rest = _steering_wheel.basis
+	_steering_axis = _steering_rest.x
 	_cockpit_interior.add_child(_steering_wheel)
 
 	var rim := MeshInstance3D.new()
@@ -253,6 +263,34 @@ func _build_cockpit_interior() -> void:
 	_steering_wheel.add_child(marker)
 
 
+func _build_lexus_cockpit() -> void:
+	_lexus_cockpit = true
+	var wheel: MeshInstance3D = _vehicle_rig["steering_wheel"]
+	if wheel == null:
+		push_error("Lexus asset is missing the SteeringWheel mesh")
+		_build_cluster_screen(Vector3(0.66, 1.16, -0.48), Vector2(0.25, 0.107), -0.24)
+		return
+
+	var ego_from_world := global_transform.affine_inverse()
+	var parent_in_ego := ego_from_world * wheel.get_parent_node_3d().global_transform
+	var wheel_center := SpatialFrame.compute_world_aabb(wheel, parent_in_ego).get_center()
+	var wheel_rest := ego_from_world * wheel.global_transform
+	# This FBX's wheel lies in its local XZ plane. Its authored +Y axis is the column.
+	_steering_axis = wheel_rest.basis.y.normalized()
+	# Move the pivot along the authored column to the center depth of the rim.
+	var pivot_in_ego := wheel_rest.origin + _steering_axis * (wheel_center - wheel_rest.origin).dot(_steering_axis)
+	_steering_wheel = Node3D.new()
+	_steering_wheel.name = "LexusSteeringPivot"
+	_steering_wheel.position = pivot_in_ego
+	add_child(_steering_wheel)
+	wheel.reparent(_steering_wheel, true)
+	_steering_rest = _steering_wheel.basis
+
+	# Lexus binnacle offsets, measured in the normalized asset. The raised eye clears the wheel rim.
+	driver_eye_mount.position = wheel_center + Vector3(-0.33, 0.42, 0.0)
+	_build_cluster_screen(wheel_center + Vector3(0.289, 0.081, 0.0), Vector2(0.255, 0.1096), -0.24)
+
+
 func _add_cockpit_shell(center: Vector3, dimensions: Vector3, material: StandardMaterial3D) -> void:
 	var shell := MeshInstance3D.new()
 	var mesh := SphereMesh.new()
@@ -265,7 +303,12 @@ func _add_cockpit_shell(center: Vector3, dimensions: Vector3, material: Standard
 	_cockpit_interior.add_child(shell)
 
 
-func _build_cluster_screen(bezel_material: StandardMaterial3D) -> void:
+func _build_cluster_screen(
+	center: Vector3,
+	dimensions: Vector2,
+	tilt: float,
+	bezel_material: StandardMaterial3D = null
+) -> void:
 	_cluster_viewport = SubViewport.new()
 	_cluster_viewport.size = Vector2i(768, 330)
 	_cluster_viewport.disable_3d = true
@@ -275,31 +318,33 @@ func _build_cluster_screen(bezel_material: StandardMaterial3D) -> void:
 	_cluster_viewport.add_child(_cluster)
 
 	var screen := MeshInstance3D.new()
+	screen.name = "DigitalClusterScreen"
 	var panel := QuadMesh.new()
-	panel.size = Vector2(0.53, 0.228)
+	panel.size = dimensions
 	screen.mesh = panel
-	screen.position = Vector3(0.58, 1.18, -0.36)
+	screen.position = center
 	screen.rotation.y = -PI * 0.5
-	screen.rotate_z(-0.24)
+	screen.rotate_z(tilt)
 	var material := StandardMaterial3D.new()
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	material.albedo_texture = _cluster_viewport.get_texture()
 	material.emission_enabled = true
 	material.emission_texture = material.albedo_texture
 	screen.material_override = material
-	var bezel := MeshInstance3D.new()
-	var backing := BoxMesh.new()
-	backing.size = Vector3(0.552, 0.25, 0.052)
-	bezel.mesh = backing
-	bezel.material_override = bezel_material
-	bezel.position.z = -0.028
-	screen.add_child(bezel)
+	if bezel_material != null:
+		var bezel := MeshInstance3D.new()
+		var backing := BoxMesh.new()
+		backing.size = Vector3(dimensions.x + 0.022, dimensions.y + 0.022, 0.052)
+		bezel.mesh = backing
+		bezel.material_override = bezel_material
+		bezel.position.z = -0.028
+		screen.add_child(bezel)
 	_cockpit_interior.add_child(screen)
 
 
 func set_cockpit_view(enabled: bool) -> void:
 	if _exterior_root != null:
-		_exterior_root.visible = not enabled
+		_exterior_root.visible = _lexus_cockpit or not enabled
 	if _cabin_exterior != null:
 		_cabin_exterior.visible = not enabled
 	if _cockpit_interior != null:
@@ -329,8 +374,8 @@ func update_cockpit_hud(speed_mps: float) -> void:
 
 func set_visual_steering(steering_rad: float) -> void:
 	if _steering_wheel != null:
-		# Visual wheel turns ~5x front wheel angle; left turn (+steer) rotates CCW looking toward +X
-		_steering_wheel.rotation.x = clampf(steering_rad * 5.0, -2.8, 2.8)
+		var angle := clampf(steering_rad * 5.0, -2.8, 2.8)
+		_steering_wheel.basis = Basis(_steering_axis, angle) * _steering_rest
 
 
 func _build_suspension_rays() -> void:

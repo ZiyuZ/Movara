@@ -194,7 +194,7 @@ func _get_or_load_prototype(asset_id: String) -> Node3D:
 	var raw_3d := raw_scene as Node3D
 	_strip_collider_meshes(raw_3d)
 	var body_tex := _find_body_texture(full_path.get_base_dir())
-	_polish_prototype_materials(raw_3d, body_tex)
+	_polish_prototype_materials(raw_3d, body_tex, asset_id == EGO_ASSET_ID)
 
 	# Normalize once at asset import boundary into MovaraEntityLocal (+X fwd, +Y up, -Z left)
 	var norm := SpatialFrame.normalize_entity_asset(raw_3d, "+Z", "+Y")
@@ -244,7 +244,7 @@ func _find_body_texture(model_dir: String) -> ImageTexture:
 	return null
 
 
-func _polish_prototype_materials(node: Node, body_tex: ImageTexture) -> void:
+func _polish_prototype_materials(node: Node, body_tex: ImageTexture, lexus: bool) -> void:
 	if node is MeshInstance3D:
 		var mi := node as MeshInstance3D
 		if mi.mesh != null:
@@ -263,6 +263,18 @@ func _polish_prototype_materials(node: Node, body_tex: ImageTexture) -> void:
 					dup.albedo_color = Color.WHITE
 					dup.roughness = 0.35
 					dup.metallic = 0.15
+				elif lexus and mname == "window":
+					dup.albedo_color = Color(0.82, 0.90, 0.96, 0.14)
+					dup.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+					dup.cull_mode = BaseMaterial3D.CULL_DISABLED
+					dup.roughness = 0.05
+					dup.metallic = 0.0
+					dup.metallic_specular = 0.12
+				elif lexus and mname == "interior":
+					dup.albedo_color = Color(0.11, 0.12, 0.14)
+					dup.roughness = 0.68
+					dup.metallic = 0.08
+					dup.cull_mode = BaseMaterial3D.CULL_DISABLED
 				elif mname.contains("window") or mname.contains("glass"):
 					dup.albedo_color = Color(0.08, 0.11, 0.16, 0.86)
 					dup.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -279,12 +291,12 @@ func _polish_prototype_materials(node: Node, body_tex: ImageTexture) -> void:
 					dup.metallic = 0.35
 				mi.set_surface_override_material(i, dup)
 	for child in node.get_children():
-		_polish_prototype_materials(child, body_tex)
+		_polish_prototype_materials(child, body_tex, lexus)
 
 
 func _bind_instance_materials(node: Node, rig: Dictionary) -> void:
 	var nlower := node.name.to_lower()
-	if node is Node3D and nlower.contains("steering") and rig["steering_wheel"] == null:
+	if node is MeshInstance3D and nlower == "steeringwheel":
 		rig["steering_wheel"] = node
 
 	if node is MeshInstance3D:
