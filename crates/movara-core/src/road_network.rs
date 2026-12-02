@@ -278,6 +278,58 @@ impl RoadNetwork {
             network.driving_lanes[from].successors.push(to);
             network.driving_lanes[to].predecessors.push(from);
         }
+
+        // For tapered lanes ending inside a multi-section road without an explicit link,
+        // connect to the nearest same-side driving lane in the adjacent section so vehicles
+        // merge smoothly instead of despawning mid-map.
+        let mut merge_edges = Vec::new();
+        for lane in &network.driving_lanes {
+            if !lane.successors.is_empty() {
+                continue;
+            }
+            let road = roads[lane.key.road_id.as_str()];
+            let forward = travels_forward(road, lane.key.lane_id);
+            let next_sec = if forward {
+                (lane.key.section_index + 1 < road.lane_sections.len())
+                    .then_some(lane.key.section_index + 1)
+            } else {
+                lane.key.section_index.checked_sub(1)
+            };
+            if let Some(sec_idx) = next_sec {
+                let exit_pt = *lane.polyline.last().expect("non-empty polyline");
+                let target_side = if lane.key.lane_id > 0 {
+                    &road.lane_sections[sec_idx].left
+                } else {
+                    &road.lane_sections[sec_idx].right
+                };
+                if let Some((to_idx, dist)) = target_side
+                    .iter()
+                    .filter(|cand| is_driving(cand))
+                    .filter_map(|cand| {
+                        let to_idx = *indices.get(&LaneKey {
+                            road_id: lane.key.road_id.clone(),
+                            section_index: sec_idx,
+                            lane_id: cand.id,
+                        })?;
+                        let entry_pt = network.driving_lanes[to_idx].polyline[0];
+                        let dist = ((exit_pt.x - entry_pt.x).powi(2)
+                            + (exit_pt.y - entry_pt.y).powi(2)
+                            + (exit_pt.z - entry_pt.z).powi(2))
+                        .sqrt();
+                        Some((to_idx, dist))
+                    })
+                    .min_by(|a, b| a.1.total_cmp(&b.1))
+                    && dist <= 2.2
+                {
+                    merge_edges.push((lane.index, to_idx));
+                }
+            }
+        }
+        for (from, to) in merge_edges {
+            network.driving_lanes[from].successors.push(to);
+            network.driving_lanes[to].predecessors.push(from);
+        }
+
         for lane in &mut network.driving_lanes {
             lane.predecessors.sort_unstable();
             lane.predecessors.dedup();
