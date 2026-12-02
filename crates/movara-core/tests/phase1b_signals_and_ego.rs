@@ -5,9 +5,10 @@ use std::path::PathBuf;
 
 use movara_core::contact::footprints_overlap;
 use movara_core::{
-    CoreError, EnvironmentState, Footprint, OpenWorldTraffic, Pose3, RoadNetwork, SignalColor,
-    SignalGroup, Simulation, SimulationConfig, SurfacePatch, SurfacePatchShape, TrafficFlowConfig,
-    Vec2, Vec3, are_vertically_separated, parse_xodr, parse_xodr_file,
+    CoreError, EnvironmentState, Footprint, OpenWorldTraffic, PedestrianBehaviorState, Pose3,
+    RoadNetwork, SignalColor, SignalGroup, Simulation, SimulationConfig, SurfacePatch,
+    SurfacePatchShape, TrafficFlowConfig, Vec2, Vec3, are_vertically_separated, parse_xodr,
+    parse_xodr_file,
 };
 
 #[test]
@@ -312,6 +313,200 @@ fn weather_presets_and_surface_patches_respect_elevation() {
         .is_err()
     );
     assert_eq!(sim.snapshot().environment, rain);
+}
+
+#[test]
+fn opendrive_pedestrians_patrol_and_crosswalk_compliance() {
+    for name in [
+        "ScenarioBasic",
+        "USCityBlockBidirectional",
+        "SyntheticCrosswalk",
+    ] {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("../../.local/maps/{name}/{name}.xodr"));
+        let network = if path.exists() {
+            RoadNetwork::from_opendrive(&parse_xodr_file(&path).expect("parse pedestrian map"), 2.5)
+                .expect("build pedestrian map")
+        } else if name == "SyntheticCrosswalk" {
+            pedestrian_test_network()
+        } else {
+            continue;
+        };
+        let config = TrafficFlowConfig {
+            target_vehicle_count: 1,
+            ..Default::default()
+        };
+        let mut flow = OpenWorldTraffic::new(network, config, 2026).expect("spawn pedestrians");
+        assert!(
+            !flow.pedestrians().is_empty(),
+            "{name}: no pedestrians spawned"
+        );
+        let initial = flow.pedestrians().to_vec();
+        flow.set_ego_external_physics(true)
+            .expect("enable ego physics");
+        flow.sync_ego_pose(Pose3::planar(1_000.0, 1_000.0, 0.0), Vec3::ZERO)
+            .expect("park ego away");
+        for group in [SignalGroup::NorthSouth, SignalGroup::EastWest] {
+            flow.set_signal_override(group, Some(SignalColor::Red));
+        }
+        for _ in 0..120 {
+            flow.step(0.05).expect("step under red");
+            for p in flow.pedestrians() {
+                p.pose
+                    .validate_finite("pedestrian pose")
+                    .expect("finite pose");
+                assert!((0.0..=1.45).contains(&p.speed));
+                assert!(!matches!(
+                    p.behavior,
+                    PedestrianBehaviorState::Crossing { .. }
+                ));
+            }
+        }
+        assert!(
+            flow.pedestrians()
+                .iter()
+                .zip(&initial)
+                .any(|(p, start)| p.pose.position != start.pose.position)
+        );
+        let waiting = flow
+            .pedestrians()
+            .iter()
+            .find(|p| {
+                matches!(
+                    p.behavior,
+                    PedestrianBehaviorState::WaitingAtCrosswalk { .. }
+                )
+            })
+            .unwrap_or_else(|| panic!("{name}: no pedestrian waited at a crosswalk"))
+            .clone();
+        flow.step(0.05).expect("remain at red");
+        assert_eq!(
+            flow.pedestrians().iter().find(|p| p.id == waiting.id),
+            Some(&waiting)
+        );
+        for group in [SignalGroup::NorthSouth, SignalGroup::EastWest] {
+            flow.set_signal_override(group, Some(SignalColor::Green));
+        }
+        let mut contact_target = None;
+        for _ in 0..300 {
+            flow.step(0.05).expect("step under green");
+            for p in flow.pedestrians() {
+                p.pose
+                    .validate_finite("pedestrian pose")
+                    .expect("finite pose");
+                assert!((0.0..=1.45).contains(&p.speed));
+            }
+            contact_target = flow
+                .pedestrians()
+                .iter()
+                .find(|p| {
+                    let PedestrianBehaviorState::Crossing { crosswalk_id, .. } = p.behavior else {
+                        return false;
+                    };
+                    let center = flow.network().crosswalks[crosswalk_id as usize].center;
+                    (p.pose.position.x - center.x).hypot(p.pose.position.y - center.y) < 1.0
+                        && (p.id == flow.pedestrians()[0].id
+                            || flow.pedestrians().iter().all(|other| {
+                                p.id == other.id
+                                    || (p.pose.position.x - other.pose.position.x)
+                                        .hypot(p.pose.position.y - other.pose.position.y)
+                                        > 3.0
+                            }))
+                })
+                .map(|p| (p.id, p.pose));
+            if contact_target.is_some() {
+                break;
+            }
+        }
+        let (pedestrian_id, pose) =
+            contact_target.unwrap_or_else(|| panic!("{name}: no pedestrian crossed on green"));
+        assert!(flow.vehicles().iter().all(|v| v.id != pedestrian_id));
+        let above = Pose3 {
+            position: Vec3::new(pose.position.x, pose.position.y, pose.position.z + 8.0),
+            ..pose
+        };
+        flow.sync_ego_pose(above, Vec3::ZERO)
+            .expect("sync above crossing");
+        flow.step(0.02).expect("step above pedestrian");
+        assert_eq!(flow.ego_contact_other_id(), None);
+        flow.sync_ego_pose(pose, Vec3::ZERO)
+            .expect("sync onto crossing");
+        flow.step(0.02).expect("step at pedestrian elevation");
+        assert_eq!(flow.ego_contact_other_id(), Some(pedestrian_id), "{name}");
+        flow.clear_ego_contact().expect("clear pedestrian contact");
+        flow.sync_ego_pose(Pose3::planar(1_000.0, 1_000.0, 0.0), Vec3::ZERO)
+            .expect("move ego away from crossing");
+        let source = flow
+            .pedestrians()
+            .iter()
+            .find(|p| p.id == pedestrian_id)
+            .unwrap()
+            .sidewalk_index;
+        for group in [SignalGroup::NorthSouth, SignalGroup::EastWest] {
+            flow.set_signal_override(group, Some(SignalColor::Red));
+        }
+        let mut finished = false;
+        for _ in 0..300 {
+            flow.step(0.05)
+                .expect("finish crossing after signal changes");
+            let p = flow
+                .pedestrians()
+                .iter()
+                .find(|p| p.id == pedestrian_id)
+                .unwrap();
+            if p.sidewalk_index != source
+                && matches!(p.behavior, PedestrianBehaviorState::SidewalkWalk { .. })
+            {
+                finished = true;
+                break;
+            }
+        }
+        assert!(
+            finished,
+            "{name}: pedestrian did not reach the opposite sidewalk"
+        );
+    }
+}
+
+#[test]
+fn opendrive_automatic_vehicle_waits_for_crossing_pedestrians() {
+    let config = TrafficFlowConfig {
+        target_vehicle_count: 1,
+        ..Default::default()
+    };
+    let mut flow =
+        OpenWorldTraffic::new(pedestrian_test_network(), config, 2026).expect("spawn traffic");
+    flow.set_signal_override(SignalGroup::NorthSouth, Some(SignalColor::Green));
+    let mut saw_brake = false;
+    let mut saw_passage = false;
+    for _ in 0..350 {
+        flow.step(0.05).expect("step traffic");
+        assert!(!flow.ego_contact_active());
+        let car = &flow.vehicles()[0];
+        saw_brake |=
+            car.id == 1 && car.brake_light && car.speed < 1.0 && car.pose.position.x < 47.0;
+        saw_passage |= car.id == 1 && car.pose.position.x > 50.0;
+    }
+    assert!(saw_brake, "vehicle did not slow for crossing pedestrians");
+    assert!(
+        saw_passage,
+        "vehicle did not continue after pedestrians cleared"
+    );
+}
+
+fn pedestrian_test_network() -> RoadNetwork {
+    let map = parse_xodr(r#"<OpenDRIVE><header revMajor="1" revMinor="8"/>
+        <road id="1" length="80" junction="-1">
+        <planView><geometry s="0" x="0" y="0" hdg="0" length="80"><line/></geometry></planView>
+        <lanes><laneSection s="0">
+        <left><lane id="1" type="sidewalk"><width sOffset="0" a="2" b="0" c="0" d="0"/></lane></left>
+        <right><lane id="-1" type="driving"><width sOffset="0" a="3.5" b="0" c="0" d="0"/></lane>
+        <lane id="-2" type="sidewalk"><width sOffset="0" a="2" b="0" c="0" d="0"/></lane></right>
+        </laneSection></lanes>
+        <objects><object id="1" type="crosswalk" s="47" t="-1.75" zOffset="0"
+        hdg="1.5707963267948966" length="5.5" width="3" height="0"/></objects>
+        </road></OpenDRIVE>"#).expect("parse crossing");
+    RoadNetwork::from_opendrive(&map, 2.5).expect("build crossing")
 }
 
 #[test]

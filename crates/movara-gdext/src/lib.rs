@@ -12,6 +12,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use godot::prelude::*;
+use movara_core::road_network::NetworkPedestrian;
 use movara_core::{
     Command, ControlMode, CoordTransform, EntityId, EntityKind, EntitySnapshot, EnvironmentState,
     Footprint, GodotQuat, GodotVec3, MotionStatus, OpenWorldTraffic, Pose3, Quat, RoadNetwork,
@@ -502,7 +503,7 @@ impl MovaraBridge {
             } => {
                 let ego_manual = traffic.ego_external_physics();
                 let ego_contact = traffic.ego_contact_record();
-                let entities = traffic
+                let mut entities: Vec<_> = traffic
                     .vehicles()
                     .iter()
                     .enumerate()
@@ -549,6 +550,35 @@ impl MovaraBridge {
                         }
                     })
                     .collect();
+                entities.extend(traffic.pedestrians().iter().map(|pedestrian| {
+                    let (sin, cos) = pedestrian.pose.yaw.sin_cos();
+                    let (slope, horizontal) = pedestrian.pose.pitch.sin_cos();
+                    EntitySnapshot {
+                        id: EntityId(pedestrian.id),
+                        kind: EntityKind::Pedestrian,
+                        control_mode: ControlMode::CoreRuleCruise,
+                        motion_status: MotionStatus::Active,
+                        footprint: Footprint::Circle {
+                            radius: NetworkPedestrian::RADIUS,
+                        },
+                        height: NetworkPedestrian::HEIGHT,
+                        pose: pedestrian.pose,
+                        linear_velocity: Vec3::new(
+                            pedestrian.speed * horizontal * cos,
+                            pedestrian.speed * horizontal * sin,
+                            -pedestrian.speed * slope,
+                        ),
+                        angular_velocity: Vec3::ZERO,
+                        acceleration: Vec3::ZERO,
+                        speed: pedestrian.speed,
+                        steering_angle: 0.0,
+                        brake_light: false,
+                        left_blinker: false,
+                        right_blinker: false,
+                        pedestrian_behavior: Some(pedestrian.behavior),
+                    }
+                }));
+                entities.sort_unstable_by_key(|entity| entity.id);
                 let snapshot = WorldSnapshot {
                     tick: *tick,
                     sim_time: *sim_time,

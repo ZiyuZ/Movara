@@ -7,7 +7,7 @@ use std::f64::consts::PI;
 use serde::{Deserialize, Serialize};
 
 use crate::contact::{ActiveContact, footprints_overlap};
-use crate::entity::{ContactId, EntityId, Footprint};
+use crate::entity::{ContactId, EntityId, Footprint, PedestrianBehaviorState};
 use crate::environment::{EnvironmentState, SurfacePatch};
 use crate::error::{CoreError, ensure_finite};
 use crate::math::{DeterministicRng, Pose3, Vec3, normalize_angle};
@@ -411,43 +411,10 @@ impl RoadNetwork {
         let station = s / lane.length * segments as f64;
         let index = (station as usize).min(segments - 1);
         let fraction = station - index as f64;
-        let a = lane.polyline[index];
-        let b = lane.polyline[index + 1];
-        let lerp = |start: f64, end: f64| start * (1.0 - fraction) + end * fraction;
-        let position = Vec3::new(lerp(a.x, b.x), lerp(a.y, b.y), lerp(a.z, b.z));
-        let invalid_segment = || {
+        sample_segment_pose(&lane.polyline, index, fraction).ok_or_else(|| {
             map_error(format!(
                 "lane {lane_index} has an invalid polyline segment at s={s}"
             ))
-        };
-        if ![position.x, position.y, position.z]
-            .into_iter()
-            .all(f64::is_finite)
-        {
-            return Err(invalid_segment());
-        }
-        let segment = unit_segment_direction(a, b).ok_or_else(invalid_segment)?;
-        let mut start_tangent = segment;
-        let mut end_tangent = segment;
-        if index > 0 {
-            let previous =
-                unit_segment_direction(lane.polyline[index - 1], a).ok_or_else(invalid_segment)?;
-            start_tangent = vertex_direction(previous, segment);
-        }
-        if index + 1 < segments {
-            let next =
-                unit_segment_direction(b, lane.polyline[index + 2]).ok_or_else(invalid_segment)?;
-            end_tangent = vertex_direction(segment, next);
-        }
-        let yaw_a = start_tangent.y.atan2(start_tangent.x);
-        let yaw_b = end_tangent.y.atan2(end_tangent.x);
-        let pitch = |tangent: Vec3| -tangent.z.atan2(tangent.x.hypot(tangent.y));
-        let pitch_a = pitch(start_tangent);
-        Ok(Pose3 {
-            position,
-            yaw: normalize_angle(yaw_a + fraction * normalize_angle(yaw_b - yaw_a)),
-            pitch: pitch_a + fraction * (pitch(end_tangent) - pitch_a),
-            roll: 0.0,
         })
     }
 
@@ -457,6 +424,43 @@ impl RoadNetwork {
         self.bounds_min = Vec3::new(min.x.min(point.x), min.y.min(point.y), min.z.min(point.z));
         self.bounds_max = Vec3::new(max.x.max(point.x), max.y.max(point.y), max.z.max(point.z));
     }
+}
+
+fn sample_segment_pose(points: &[Vec3], index: usize, fraction: f64) -> Option<Pose3> {
+    let a = points[index];
+    let b = points[index + 1];
+    let position = blend_point(a, b, fraction);
+    if ![position.x, position.y, position.z]
+        .into_iter()
+        .all(f64::is_finite)
+    {
+        return None;
+    }
+    let segment = unit_segment_direction(a, b)?;
+    let mut start_tangent = segment;
+    let mut end_tangent = segment;
+    if index > 0 {
+        let previous = unit_segment_direction(points[index - 1], a)?;
+        start_tangent = vertex_direction(previous, segment);
+    }
+    if let Some(&next) = points.get(index + 2) {
+        end_tangent = vertex_direction(segment, unit_segment_direction(b, next)?);
+    }
+    let yaw_a = start_tangent.y.atan2(start_tangent.x);
+    let yaw_b = end_tangent.y.atan2(end_tangent.x);
+    let pitch = |tangent: Vec3| -tangent.z.atan2(tangent.x.hypot(tangent.y));
+    let pitch_a = pitch(start_tangent);
+    Some(Pose3 {
+        position,
+        yaw: normalize_angle(yaw_a + fraction * normalize_angle(yaw_b - yaw_a)),
+        pitch: pitch_a + fraction * (pitch(end_tangent) - pitch_a),
+        roll: 0.0,
+    })
+}
+
+fn blend_point(a: Vec3, b: Vec3, fraction: f64) -> Vec3 {
+    let blend = |start: f64, end: f64| start * (1.0 - fraction) + end * fraction;
+    Vec3::new(blend(a.x, b.x), blend(a.y, b.y), blend(a.z, b.z))
 }
 
 fn unit_segment_direction(from: Vec3, to: Vec3) -> Option<Vec3> {
@@ -758,6 +762,142 @@ pub struct NetworkVehicle {
     pub right_blinker: bool,
 }
 
+/// A pedestrian walking a sidewalk or traversing a marked crosswalk.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NetworkPedestrian {
+    pub id: u64,
+    pub pose: Pose3,
+    pub speed: f64,
+    pub behavior: PedestrianBehaviorState,
+    pub sidewalk_index: usize,
+    pub s_along_path: f64,
+    pub direction: f64,
+}
+
+impl NetworkPedestrian {
+    pub const RADIUS: f64 = 0.35;
+    pub const HEIGHT: f64 = 1.7;
+    const WALK_SPEED: f64 = 1.45;
+}
+
+#[derive(Debug, Clone)]
+struct WalkingPath {
+    points: Vec<Vec3>,
+    stations: Vec<f64>,
+}
+
+impl WalkingPath {
+    fn new(points: &[Vec3]) -> Result<Self, CoreError> {
+        let mut points = points.to_vec();
+        points.dedup();
+        let mut stations = Vec::with_capacity(points.len());
+        let mut length = 0.0;
+        for (index, point) in points.iter().enumerate() {
+            point.validate_finite("walking_path.point")?;
+            if index > 0 {
+                let previous = points[index - 1];
+                length += (point.x - previous.x)
+                    .hypot(point.y - previous.y)
+                    .hypot(point.z - previous.z);
+                if !length.is_finite() || length <= stations[index - 1] {
+                    return Err(map_error("walking path contains an invalid segment"));
+                }
+            }
+            stations.push(length);
+        }
+        Ok(Self { points, stations })
+    }
+
+    fn length(&self) -> f64 {
+        self.stations.last().copied().unwrap_or(0.0)
+    }
+
+    fn pose(&self, s: f64, direction: f64) -> Result<Pose3, CoreError> {
+        let index = self
+            .stations
+            .partition_point(|&station| station <= s)
+            .saturating_sub(1)
+            .min(self.stations.len() - 2);
+        let fraction =
+            (s - self.stations[index]) / (self.stations[index + 1] - self.stations[index]);
+        let mut pose = sample_segment_pose(&self.points, index, fraction)
+            .ok_or_else(|| map_error("invalid walking path pose"))?;
+        if direction < 0.0 {
+            pose.yaw = normalize_angle(pose.yaw + PI);
+            pose.pitch = -pose.pitch;
+        }
+        Ok(pose)
+    }
+}
+
+#[derive(Debug, Clone)]
+struct PedestrianCrossing {
+    sidewalks: [(usize, f64); 2],
+    path: WalkingPath,
+    group: SignalGroup,
+}
+
+fn connect_crosswalk(
+    crosswalk: &Crosswalk3D,
+    sidewalks: &[WalkingPath],
+) -> Result<Option<PedestrianCrossing>, CoreError> {
+    let (sin, cos) = crosswalk.heading.sin_cos();
+    let edge = |sign: f64| {
+        Vec3::new(
+            crosswalk.center.x + sign * 0.5 * crosswalk.length * cos,
+            crosswalk.center.y + sign * 0.5 * crosswalk.length * sin,
+            crosswalk.center.z,
+        )
+    };
+    let connect = |sign: f64| {
+        let edge = edge(sign);
+        let mut best = None;
+        let mut best_distance = 4.0;
+        for (sidewalk_index, sidewalk) in sidewalks
+            .iter()
+            .enumerate()
+            .filter(|(_, path)| path.length() >= 6.0)
+        {
+            for (index, points) in sidewalk.points.windows(2).enumerate() {
+                let [a, b] = [points[0], points[1]];
+                let (dx, dy) = (b.x - a.x, b.y - a.y);
+                let length = dx.hypot(dy);
+                if length == 0.0 {
+                    continue;
+                }
+                let fraction = (((edge.x - a.x) * (dx / length) + (edge.y - a.y) * (dy / length))
+                    / length)
+                    .clamp(0.0, 1.0);
+                let point = blend_point(a, b, fraction);
+                let side =
+                    (point.x - crosswalk.center.x) * cos + (point.y - crosswalk.center.y) * sin;
+                let distance = (point.x - edge.x).hypot(point.y - edge.y);
+                if side * sign >= 0.25 * crosswalk.length
+                    && (point.z - edge.z).abs() <= 1.0
+                    && distance < best_distance
+                {
+                    best_distance = distance;
+                    let s = sidewalk.stations[index]
+                        + fraction * (sidewalk.stations[index + 1] - sidewalk.stations[index]);
+                    best = Some((sidewalk_index, s, point));
+                }
+            }
+        }
+        best
+    };
+    let (Some((a, s_a, point_a)), Some((b, s_b, point_b))) = (connect(-1.0), connect(1.0)) else {
+        return Ok(None);
+    };
+    if a == b {
+        return Ok(None);
+    }
+    Ok(Some(PedestrianCrossing {
+        sidewalks: [(a, s_a), (b, s_b)],
+        path: WalkingPath::new(&[point_a, edge(-1.0), edge(1.0), point_b])?,
+        group: signal_group_for_direction(cos, sin),
+    }))
+}
+
 /// Step statistics reported by [`OpenWorldTraffic::step`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct TrafficStepStats {
@@ -778,8 +918,11 @@ pub struct OpenWorldTraffic {
     environment: EnvironmentState,
     surface_patches: Vec<SurfacePatch>,
     rng: DeterministicRng,
-    next_vehicle_id: u64,
+    next_entity_id: u64,
     vehicles: Vec<NetworkVehicle>,
+    sidewalks: Vec<WalkingPath>,
+    pedestrian_crossings: Vec<Option<PedestrianCrossing>>,
+    pedestrians: Vec<NetworkPedestrian>,
     ego_external_physics: bool,
     ego_contact: Option<ActiveContact>,
     total_spawned: u64,
@@ -870,6 +1013,19 @@ impl OpenWorldTraffic {
             positions = next_positions;
         }
         let total_spawned = vehicles.len() as u64;
+        let sidewalks = network
+            .sidewalks
+            .iter()
+            .map(|points| WalkingPath::new(points))
+            .collect::<Result<Vec<_>, _>>()?;
+        let pedestrian_crossings = network
+            .crosswalks
+            .iter()
+            .map(|crosswalk| connect_crosswalk(crosswalk, &sidewalks))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut next_entity_id = total_spawned + 1;
+        let pedestrians =
+            spawn_pedestrians(&sidewalks, &pedestrian_crossings, seed, &mut next_entity_id)?;
         Ok(Self {
             network,
             config,
@@ -877,8 +1033,11 @@ impl OpenWorldTraffic {
             environment: EnvironmentState::default(),
             surface_patches: Vec::new(),
             rng,
-            next_vehicle_id: total_spawned + 1,
+            next_entity_id,
             vehicles,
+            sidewalks,
+            pedestrian_crossings,
+            pedestrians,
             ego_external_physics: false,
             ego_contact: None,
             total_spawned,
@@ -894,8 +1053,9 @@ impl OpenWorldTraffic {
     pub fn step(&mut self, dt: f64) -> Result<TrafficStepStats, CoreError> {
         let mut signals = self.signals.clone();
         signals.advance(dt)?;
+        let pedestrians = self.advance_pedestrians(&signals, dt)?;
         let mut rng = self.rng;
-        let mut next_vehicle_id = self.next_vehicle_id;
+        let mut next_entity_id = self.next_entity_id;
         let footprint = self.config.vehicle_length + FOLLOW_MARGIN_M;
         let clearance = self.config.min_spawn_clearance_m.max(footprint);
         let mut occupants = vec![Vec::new(); self.network.driving_lanes.len()];
@@ -963,7 +1123,7 @@ impl OpenWorldTraffic {
             let signal_speed = approach_speed(signal_distance, friction);
             limited_by_traffic |= signal_speed < vehicle.speed;
             vehicle.speed = vehicle.speed.min(signal_speed);
-            let yield_distance = self.cross_lane_yield_distance(original);
+            let yield_distance = self.cross_lane_yield_distance(original, &pedestrians);
             let yield_speed = approach_speed(yield_distance, friction);
             let yielding = yield_speed < vehicle.speed;
             vehicle.speed = vehicle.speed.min(yield_speed);
@@ -1059,12 +1219,12 @@ impl OpenWorldTraffic {
                     vehicles.push(spawn_vehicle(
                         &self.network,
                         self.config,
-                        next_vehicle_id,
+                        next_entity_id,
                         lane_index,
                         0.0,
                     )?);
-                    occupants[lane_index].push((next_vehicle_id, 0.0));
-                    next_vehicle_id += 1;
+                    occupants[lane_index].push((next_entity_id, 0.0));
+                    next_entity_id += 1;
                     spawned_count += 1;
                 }
             }
@@ -1075,20 +1235,42 @@ impl OpenWorldTraffic {
         };
         let height = self.config.vehicle_height;
         let contact = vehicles.split_first().and_then(|(ego, others)| {
-            let other = others.iter().find(|other| {
-                !are_vertically_separated(
-                    ego.pose.position.z,
-                    height,
-                    other.pose.position.z,
-                    height,
-                ) && footprints_overlap(rect, ego.pose, rect, other.pose)
+            let vehicle_contact = others
+                .iter()
+                .find(|other| {
+                    !are_vertically_separated(
+                        ego.pose.position.z,
+                        height,
+                        other.pose.position.z,
+                        height,
+                    ) && footprints_overlap(rect, ego.pose, rect, other.pose)
+                })
+                .map(|other| (other.id, other.pose.position));
+            let (other_id, b) = vehicle_contact.or_else(|| {
+                pedestrians
+                    .iter()
+                    .find(|other| {
+                        !are_vertically_separated(
+                            ego.pose.position.z,
+                            height,
+                            other.pose.position.z,
+                            NetworkPedestrian::HEIGHT,
+                        ) && footprints_overlap(
+                            rect,
+                            ego.pose,
+                            Footprint::Circle {
+                                radius: NetworkPedestrian::RADIUS,
+                            },
+                            other.pose,
+                        )
+                    })
+                    .map(|other| (other.id, other.pose.position))
             })?;
             let a = ego.pose.position;
-            let b = other.pose.position;
             Some(ActiveContact {
                 id: ContactId(1),
                 first: EntityId(ego.id),
-                second: EntityId(other.id),
+                second: EntityId(other_id),
                 contact_point: Some(Vec3::new(
                     a.x.midpoint(b.x),
                     a.y.midpoint(b.y),
@@ -1099,10 +1281,11 @@ impl OpenWorldTraffic {
         self.ego_contact = self.ego_contact.or(contact);
         self.signals = signals;
         self.rng = rng;
-        self.next_vehicle_id = next_vehicle_id;
+        self.next_entity_id = next_entity_id;
         self.total_spawned += spawned_count as u64;
         self.total_despawned += despawned_count as u64;
         self.vehicles = vehicles;
+        self.pedestrians = pedestrians;
         Ok(TrafficStepStats {
             active_count: self.vehicles.len(),
             spawned_count,
@@ -1110,7 +1293,147 @@ impl OpenWorldTraffic {
         })
     }
 
-    fn cross_lane_yield_distance(&self, vehicle: &NetworkVehicle) -> f64 {
+    fn advance_pedestrians(
+        &self,
+        signals: &SignalController,
+        dt: f64,
+    ) -> Result<Vec<NetworkPedestrian>, CoreError> {
+        let travel = NetworkPedestrian::WALK_SPEED * dt;
+        let mut pedestrians = self.pedestrians.clone();
+        for pedestrian in &mut pedestrians {
+            let sidewalk = &self.sidewalks[pedestrian.sidewalk_index];
+            match pedestrian.behavior {
+                PedestrianBehaviorState::SidewalkWalk { .. } => {
+                    let s = pedestrian.s_along_path;
+                    let direction = pedestrian.direction;
+                    let next = self
+                        .pedestrian_crossings
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(id, crossing)| {
+                            let station = crossing
+                                .as_ref()?
+                                .sidewalks
+                                .iter()
+                                .find(|&&(index, _)| index == pedestrian.sidewalk_index)?
+                                .1;
+                            let distance = (station - s) * direction;
+                            (distance > 1e-8 && distance <= travel)
+                                .then_some((id, station, distance))
+                        })
+                        .min_by(|a, b| a.2.total_cmp(&b.2));
+                    if let Some((id, station, _)) = next {
+                        pedestrian.s_along_path = station;
+                        pedestrian.pose = sidewalk.pose(station, direction)?;
+                        pedestrian.speed = 0.0;
+                        pedestrian.behavior = PedestrianBehaviorState::WaitingAtCrosswalk {
+                            crosswalk_id: id as u32,
+                        };
+                    } else {
+                        let next = (s + direction * travel).clamp(0.0, sidewalk.length());
+                        if next == 0.0 || next == sidewalk.length() {
+                            pedestrian.direction = -direction;
+                        }
+                        pedestrian.s_along_path = next;
+                        pedestrian.pose = sidewalk.pose(next, pedestrian.direction)?;
+                        pedestrian.speed =
+                            ((next - s).abs() / dt).min(NetworkPedestrian::WALK_SPEED);
+                    }
+                }
+                PedestrianBehaviorState::WaitingAtCrosswalk { crosswalk_id } => {
+                    let crossing = self.pedestrian_crossings[crosswalk_id as usize]
+                        .as_ref()
+                        .expect("pedestrian crosses only connected routes");
+                    if signals.color(crossing.group) != SignalColor::Green
+                        || !self.crosswalk_clear(crosswalk_id)
+                    {
+                        continue;
+                    }
+                    let from_start = crossing.sidewalks[0].0 == pedestrian.sidewalk_index;
+                    let target = if from_start {
+                        crossing.path.points.last()
+                    } else {
+                        crossing.path.points.first()
+                    }
+                    .expect("crossing has endpoints")
+                    .xy();
+                    pedestrian.s_along_path = 0.0;
+                    pedestrian.behavior = PedestrianBehaviorState::Crossing {
+                        crosswalk_id,
+                        target,
+                    };
+                }
+                PedestrianBehaviorState::Crossing { crosswalk_id, .. } => {
+                    let crossing = self.pedestrian_crossings[crosswalk_id as usize]
+                        .as_ref()
+                        .expect("pedestrian crosses only connected routes");
+                    let from_start = crossing.sidewalks[0].0 == pedestrian.sidewalk_index;
+                    let end = crossing.path.length();
+                    let progress = (pedestrian.s_along_path + travel).min(end);
+                    pedestrian.speed = ((progress - pedestrian.s_along_path) / dt)
+                        .min(NetworkPedestrian::WALK_SPEED);
+                    if progress == end {
+                        let (index, station) = crossing.sidewalks[usize::from(from_start)];
+                        let sidewalk = &self.sidewalks[index];
+                        pedestrian.sidewalk_index = index;
+                        pedestrian.s_along_path = station;
+                        pedestrian.direction = if station <= 0.5 * sidewalk.length() {
+                            1.0
+                        } else {
+                            -1.0
+                        };
+                        pedestrian.pose = sidewalk.pose(station, pedestrian.direction)?;
+                        pedestrian.behavior = PedestrianBehaviorState::SidewalkWalk {
+                            waypoint_index: index,
+                        };
+                    } else {
+                        let (s, direction) = if from_start {
+                            (progress, 1.0)
+                        } else {
+                            (end - progress, -1.0)
+                        };
+                        pedestrian.s_along_path = progress;
+                        pedestrian.pose = crossing.path.pose(s, direction)?;
+                    }
+                }
+                PedestrianBehaviorState::Jaywalking { .. } => {
+                    unreachable!("OpenDRIVE pedestrians follow marked routes")
+                }
+            }
+        }
+        Ok(pedestrians)
+    }
+
+    fn crosswalk_clear(&self, crosswalk_id: u32) -> bool {
+        let crosswalk = &self.network.crosswalks[crosswalk_id as usize];
+        let strip = Footprint::Rectangle {
+            length: crosswalk.length + 2.0 * NetworkPedestrian::RADIUS,
+            width: 2.0 * NetworkPedestrian::RADIUS,
+        };
+        let pose = Pose3 {
+            position: crosswalk.center,
+            yaw: crosswalk.heading,
+            ..Pose3::default()
+        };
+        let car = Footprint::Rectangle {
+            length: self.config.vehicle_length,
+            width: self.config.vehicle_width,
+        };
+        !self.vehicles.iter().any(|vehicle| {
+            !are_vertically_separated(
+                crosswalk.center.z,
+                NetworkPedestrian::HEIGHT,
+                vehicle.pose.position.z,
+                self.config.vehicle_height,
+            ) && footprints_overlap(strip, pose, car, vehicle.pose)
+        })
+    }
+
+    fn cross_lane_yield_distance(
+        &self,
+        vehicle: &NetworkVehicle,
+        pedestrians: &[NetworkPedestrian],
+    ) -> f64 {
         let position = vehicle.pose.position;
         let (sin, cos) = vehicle.pose.yaw.sin_cos();
         let in_junction = self.network.driving_lanes[vehicle.lane_index].is_junction_lane;
@@ -1125,9 +1448,8 @@ impl OpenWorldTraffic {
             let other_in_junction = self.network.driving_lanes[other.lane_index].is_junction_lane;
             // Vehicles already in the junction go first, then lower IDs. The same
             // priority order applies to every pair so yielding cannot form a cycle.
-            if !external && (!other_in_junction, other.id) >= (!in_junction, vehicle.id) {
-                continue;
-            }
+            let has_priority =
+                external || (!other_in_junction, other.id) < (!in_junction, vehicle.id);
             let point = other.pose.position;
             let (dx, dy) = (point.x - position.x, point.y - position.y);
             if dx * dx + dy * dy >= CROSS_LANE_RANGE_M * CROSS_LANE_RANGE_M
@@ -1148,7 +1470,12 @@ impl OpenWorldTraffic {
             let (other_sin, other_cos) = other.pose.yaw.sin_cos();
             let turn_sin = cos * other_sin - sin * other_cos;
             let turn_cos = cos * other_cos + sin * other_sin;
-            if lateral.abs() < 3.0 {
+            // Priority settles crossing conflicts, but does not let a car drive
+            // into a stationary vehicle already occupying its forward corridor.
+            let occupied_width = half_width * (1.0 + turn_cos.abs()) + half_length * turn_sin.abs();
+            if (has_priority && lateral.abs() < 3.0)
+                || (other.speed < 0.35 && lateral.abs() < occupied_width)
+            {
                 let clearance = half_length * (1.0 + turn_cos.abs())
                     + half_width * turn_sin.abs()
                     + CROSS_LANE_MARGIN_M;
@@ -1156,7 +1483,7 @@ impl OpenWorldTraffic {
             }
             // Orthogonal approaches need to start braking before either car reaches
             // the other's immediate front corridor.
-            if turn_sin.abs() > 0.35 {
+            if has_priority && turn_sin.abs() > 0.35 {
                 let crossing = forward - lateral * turn_cos / turn_sin;
                 let other_crossing = -lateral / turn_sin;
                 let clearance = half_length + half_width / turn_sin.abs() + CROSS_LANE_MARGIN_M;
@@ -1165,6 +1492,44 @@ impl OpenWorldTraffic {
                 {
                     distance = distance.min((crossing - clearance).max(0.0));
                 }
+            }
+        }
+        for pedestrian in pedestrians {
+            let PedestrianBehaviorState::Crossing { crosswalk_id, .. } = pedestrian.behavior else {
+                continue;
+            };
+            let crosswalk = &self.network.crosswalks[crosswalk_id as usize];
+            let dx = crosswalk.center.x - position.x;
+            let dy = crosswalk.center.y - position.y;
+            if are_vertically_separated(
+                position.z,
+                self.config.vehicle_height,
+                crosswalk.center.z,
+                NetworkPedestrian::HEIGHT,
+            ) {
+                continue;
+            }
+            let forward = dx * cos + dy * sin;
+            let lateral = dy * cos - dx * sin;
+            let (walk_sin, walk_cos) = crosswalk.heading.sin_cos();
+            let across = cos * walk_sin - sin * walk_cos;
+            let along = cos * walk_cos + sin * walk_sin;
+            let buffer = half_length + NetworkPedestrian::RADIUS + CROSS_LANE_MARGIN_M;
+            if across.abs() > 0.35 {
+                let crossing = forward - lateral * along / across;
+                if (0.0..CROSS_LANE_RANGE_M).contains(&crossing)
+                    && (lateral / across).abs() <= 0.5 * crosswalk.length + half_width
+                {
+                    distance = distance.min((crossing - buffer).max(0.0));
+                }
+            }
+            let dx = pedestrian.pose.position.x - position.x;
+            let dy = pedestrian.pose.position.y - position.y;
+            let forward = dx * cos + dy * sin;
+            if (0.0..CROSS_LANE_RANGE_M).contains(&forward)
+                && (dy * cos - dx * sin).abs() <= half_width + NetworkPedestrian::RADIUS
+            {
+                distance = distance.min((forward - buffer).max(0.0));
             }
         }
         distance
@@ -1176,6 +1541,10 @@ impl OpenWorldTraffic {
 
     pub fn vehicles(&self) -> &[NetworkVehicle] {
         &self.vehicles
+    }
+
+    pub fn pedestrians(&self) -> &[NetworkPedestrian] {
+        &self.pedestrians
     }
 
     pub fn total_spawned(&self) -> u64 {
@@ -1314,6 +1683,73 @@ fn lookahead_turn(network: &RoadNetwork, vehicle: &NetworkVehicle) -> Result<f64
     };
     let ahead = network.sample_lane_pose(index, station)?;
     Ok(normalize_angle(ahead.yaw - vehicle.pose.yaw))
+}
+
+fn spawn_pedestrians(
+    sidewalks: &[WalkingPath],
+    crossings: &[Option<PedestrianCrossing>],
+    seed: u64,
+    next_id: &mut u64,
+) -> Result<Vec<NetworkPedestrian>, CoreError> {
+    if u32::try_from(crossings.len()).is_err() {
+        return Err(map_error("too many crosswalks"));
+    }
+    let mut rng = DeterministicRng::from_seed_and_entity(seed, u64::MAX);
+    let mut candidates = Vec::new();
+    for (index, sidewalk) in sidewalks.iter().enumerate() {
+        if sidewalk.length() >= 6.0 {
+            let entrance = crossings
+                .iter()
+                .flatten()
+                .flat_map(|crossing| crossing.sidewalks)
+                .find(|&(sidewalk_index, _)| sidewalk_index == index)
+                .map(|(_, station)| station);
+            candidates.push((entrance.is_none(), rng.next_u64(), index, entrance));
+        }
+    }
+    candidates.sort_unstable_by_key(|&(unconnected, rank, index, _)| (unconnected, rank, index));
+    candidates
+        .into_iter()
+        .take(10)
+        .map(|(_, _, index, entrance)| {
+            let sidewalk = &sidewalks[index];
+            let length = sidewalk.length();
+            let prefer_forward = rng.next_f64() < 0.5;
+            let (s, direction) = if let Some(entrance) = entrance {
+                let direction = if length - entrance < 1.0 || (entrance >= 1.0 && prefer_forward) {
+                    1.0
+                } else {
+                    -1.0
+                };
+                let space = if direction > 0.0 {
+                    entrance
+                } else {
+                    length - entrance
+                };
+                let distance = rng.next_range_f64(1.0, 4.0).min(space);
+                (entrance - direction * distance, direction)
+            } else {
+                (
+                    rng.next_range_f64(0.0, length),
+                    if prefer_forward { 1.0 } else { -1.0 },
+                )
+            };
+            let pose = sidewalk.pose(s, direction)?;
+            let id = *next_id;
+            *next_id += 1;
+            Ok(NetworkPedestrian {
+                id,
+                pose,
+                speed: NetworkPedestrian::WALK_SPEED,
+                behavior: PedestrianBehaviorState::SidewalkWalk {
+                    waypoint_index: index,
+                },
+                sidewalk_index: index,
+                s_along_path: s,
+                direction,
+            })
+        })
+        .collect()
 }
 
 fn spawn_vehicle(
