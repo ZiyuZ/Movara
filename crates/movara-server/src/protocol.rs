@@ -1,0 +1,125 @@
+//! Wire protocol shared between `movara-server`, Python `RemoteSession`, and Godot 4 clients.
+//!
+//! Framing: 4-byte big-endian unsigned payload length (`<= MAX_FRAME_BYTES`) followed by
+//! UTF-8 JSON encoding of [`ClientMessage`] or [`ServerMessage`].
+
+use std::io::{self, Read, Write};
+
+use movara_core::{
+    Command, CommandResult, EntityId, StandardIntersection, StepResult, WorldSnapshot,
+};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+
+pub const PROTOCOL_VERSION: u32 = 1;
+pub const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
+
+/// Role declared by a client during handshake.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ClientRole {
+    /// Interactive controller (e.g., Python experiment script or 2D console).
+    Controller,
+    /// Read-only observer.
+    Observer,
+    /// Critical driving terminal; unexpected disconnect halts the server immediately.
+    CriticalDriver,
+}
+
+/// Request message sent from client to `movara-server`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum ClientMessage {
+    Hello {
+        client_name: String,
+        role: ClientRole,
+    },
+    GetMap,
+    GetSnapshot,
+    SubmitCommand {
+        command: Command,
+    },
+    Step {
+        dt: Option<f64>,
+    },
+    SetPaused {
+        paused: bool,
+    },
+    Reset,
+}
+
+/// Response message sent from `movara-server` to client.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum ServerMessage {
+    Welcome {
+        protocol_version: u32,
+        ego_entity_id: Option<EntityId>,
+        paused: bool,
+        faulted: Option<String>,
+    },
+    Map {
+        map: StandardIntersection,
+    },
+    Snapshot {
+        snapshot: WorldSnapshot,
+    },
+    CommandAck {
+        result: CommandResult,
+    },
+    StepAck {
+        result: StepResult,
+    },
+    Error {
+        code: String,
+        message: String,
+        halted: bool,
+    },
+}
+
+/// Write a single length-prefixed JSON frame.
+pub fn write_frame<W: Write, T: Serialize>(writer: &mut W, message: &T) -> io::Result<()> {
+    let payload = serde_json::to_vec(message)
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))?;
+    if payload.len() > MAX_FRAME_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "frame length {} exceeds {MAX_FRAME_BYTES} bytes",
+                payload.len()
+            ),
+        ));
+    }
+    writer.write_all(&(payload.len() as u32).to_be_bytes())?;
+    writer.write_all(&payload)?;
+    writer.flush()
+}
+
+/// Read a single length-prefixed JSON frame.
+///
+/// Rejects zero-length or oversized frames and invalid JSON with an explicit `io::Error`.
+pub fn read_frame<R: Read, T: DeserializeOwned>(reader: &mut R) -> io::Result<T> {
+    let mut header = [0; 4];
+    // EOF before a frame is a disconnect. EOF inside a frame is malformed data.
+    reader.read_exact(&mut header[..1])?;
+    reader
+        .read_exact(&mut header[1..])
+        .map_err(truncated_frame)?;
+    let length = u32::from_be_bytes(header) as usize;
+    if length == 0 || length > MAX_FRAME_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("invalid frame length {length} bytes"),
+        ));
+    }
+    let mut payload = vec![0; length];
+    reader.read_exact(&mut payload).map_err(truncated_frame)?;
+    serde_json::from_slice(&payload).map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))
+}
+
+fn truncated_frame(err: io::Error) -> io::Error {
+    if matches!(
+        err.kind(),
+        io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset
+    ) {
+        io::Error::new(io::ErrorKind::InvalidData, "truncated frame")
+    } else {
+        err
+    }
+}

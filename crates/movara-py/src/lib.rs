@@ -1,1 +1,241 @@
-//! Movara 的 Python (PyO3) 绑定层。
+//! PyO3 native extension module (`movara._native`) wrapping `movara-core`.
+//!
+//! Error mapping (hard-abort semantics):
+//! - Input/parameter/range errors (`InvalidDt`, `NonFiniteValue`, `InvalidParameter`,
+//!   `ControlOutOfRange`, `InvalidEntityKind`) -> Python `ValueError`
+//! - State/world errors (`EntityNotFound`, `InvalidStateTransition`, `InitialOverlap`,
+//!   `MapValidation`) -> Python `RuntimeError`
+
+use movara_core::{
+    Command, ControlMode, CoreError, EntityId, EntityKind, MotionStatus, Simulation,
+    SimulationConfig, Vec2,
+};
+use pyo3::exceptions::{PyRuntimeError, PyValueError};
+use pyo3::prelude::*;
+use pyo3::types::PyBytes;
+
+/// Number of `f64` columns exported per entity in [`NativeSimulation::snapshot_bytes`].
+///
+/// Column order:
+/// 0: id, 1: kind (0=Ego, 1=Background, 2=Pedestrian),
+/// 2: control_mode (0=CoreRuleCruise, 1=ExternalPhysics, 2=ExternalControl),
+/// 3: motion_status (0=Active, 1=AccidentStopped),
+/// 4: x, 5: y, 6: z, 7: yaw,
+/// 8: vx, 9: vy, 10: vz, 11: wz,
+/// 12: ax, 13: ay, 14: speed
+pub const ENTITY_STATE_STRIDE: usize = 15;
+
+/// Convert a [`CoreError`] to a standard Python exception (`ValueError` or `RuntimeError`).
+fn core_error_to_py(err: CoreError) -> PyErr {
+    match err {
+        CoreError::InvalidDt { .. }
+        | CoreError::NonFiniteValue { .. }
+        | CoreError::InvalidParameter { .. }
+        | CoreError::ControlOutOfRange { .. }
+        | CoreError::InvalidEntityKind { .. } => PyValueError::new_err(err.to_string()),
+        CoreError::EntityNotFound { .. }
+        | CoreError::InvalidStateTransition { .. }
+        | CoreError::InitialOverlap { .. }
+        | CoreError::MapValidation { .. } => PyRuntimeError::new_err(err.to_string()),
+    }
+}
+
+fn json_error_to_py(err: serde_json::Error) -> PyErr {
+    PyRuntimeError::new_err(err.to_string())
+}
+
+/// In-process single-world Movara simulation exposed to Python.
+#[pyclass]
+pub struct NativeSimulation {
+    sim: Simulation,
+}
+
+impl NativeSimulation {
+    fn submit(&mut self, command: Command) -> PyResult<String> {
+        let result = self.sim.submit_command(command).map_err(core_error_to_py)?;
+        serde_json::to_string(&result).map_err(json_error_to_py)
+    }
+}
+
+#[pymethods]
+impl NativeSimulation {
+    /// Construct the built-in Phase 0 standard 4-way intersection scenario.
+    #[new]
+    #[pyo3(signature = (dt=0.02, seed=42))]
+    pub fn new(dt: f64, seed: u64) -> PyResult<Self> {
+        let config = SimulationConfig {
+            dt,
+            seed,
+            ..SimulationConfig::default()
+        };
+        let sim = Simulation::new_standard_intersection(config).map_err(core_error_to_py)?;
+        Ok(Self { sim })
+    }
+
+    /// Construct an empty world on the built-in 4-way intersection.
+    #[staticmethod]
+    #[pyo3(signature = (dt=0.02, seed=42))]
+    pub fn new_empty(dt: f64, seed: u64) -> PyResult<Self> {
+        let config = SimulationConfig {
+            dt,
+            seed,
+            ..SimulationConfig::default()
+        };
+        let sim = Simulation::new_empty(config).map_err(core_error_to_py)?;
+        Ok(Self { sim })
+    }
+
+    pub fn tick(&self) -> u64 {
+        self.sim.tick()
+    }
+
+    pub fn sim_time(&self) -> f64 {
+        self.sim.sim_time()
+    }
+
+    pub fn state_version(&self) -> u64 {
+        self.sim.state_version()
+    }
+
+    pub fn ego_entity_id(&self) -> Option<u64> {
+        self.sim.ego_entity_id().map(|id| id.0)
+    }
+
+    /// Advance one fixed logic step, releasing the GIL during Rust execution.
+    /// Returns serialized `StepResult` JSON.
+    pub fn step(&mut self, py: Python<'_>) -> PyResult<String> {
+        let result = py.detach(|| self.sim.step()).map_err(core_error_to_py)?;
+        serde_json::to_string(&result).map_err(json_error_to_py)
+    }
+
+    /// Advance one logic step with explicit `dt`, releasing the GIL.
+    pub fn step_with_dt(&mut self, py: Python<'_>, dt: f64) -> PyResult<String> {
+        let result = py
+            .detach(|| self.sim.step_with_dt(dt))
+            .map_err(core_error_to_py)?;
+        serde_json::to_string(&result).map_err(json_error_to_py)
+    }
+
+    /// Advance `steps` fixed steps in Rust with GIL released; returns resulting `tick`.
+    pub fn step_n(&mut self, py: Python<'_>, steps: usize) -> PyResult<u64> {
+        py.detach(|| {
+            for _ in 0..steps {
+                self.sim.step()?;
+            }
+            Ok(self.sim.tick())
+        })
+        .map_err(core_error_to_py)
+    }
+
+    /// Submit a JSON-serialized `movara_core::Command` and return `CommandResult` JSON.
+    pub fn submit_command_json(&mut self, command_json: &str) -> PyResult<String> {
+        let command = serde_json::from_str(command_json)
+            .map_err(|err| PyValueError::new_err(err.to_string()))?;
+        self.submit(command)
+    }
+
+    /// Convenience method: trigger pedestrian jaywalking stimulus.
+    pub fn trigger_pedestrian_jaywalk(
+        &mut self,
+        entity_id: u64,
+        target_x: f64,
+        target_y: f64,
+        speed: f64,
+    ) -> PyResult<String> {
+        self.submit(Command::TriggerPedestrianJaywalk {
+            entity_id: EntityId(entity_id),
+            target: Vec2::new(target_x, target_y),
+            speed,
+        })
+    }
+
+    /// Convenience method: switch ego control mode (`CoreRuleCruise`, `ExternalPhysics`, `ExternalControl`).
+    pub fn set_ego_control_mode(&mut self, entity_id: u64, mode: &str) -> PyResult<String> {
+        let mode = match mode {
+            "CoreRuleCruise" => ControlMode::CoreRuleCruise,
+            "ExternalPhysics" => ControlMode::ExternalPhysics,
+            "ExternalControl" => ControlMode::ExternalControl,
+            _ => {
+                return Err(PyValueError::new_err(format!(
+                    "unknown control mode: {mode}"
+                )));
+            }
+        };
+        self.submit(Command::SetEgoControlMode {
+            entity_id: EntityId(entity_id),
+            mode,
+        })
+    }
+
+    /// Convenience method: clear contact involving `entity_id`.
+    pub fn clear_contact(&mut self, entity_id: u64) -> PyResult<String> {
+        self.submit(Command::ClearContact {
+            entity_id: EntityId(entity_id),
+        })
+    }
+
+    /// Return the static built-in intersection map as JSON.
+    pub fn map_json(&self) -> PyResult<String> {
+        serde_json::to_string(self.sim.map()).map_err(json_error_to_py)
+    }
+
+    /// Return the committed `WorldSnapshot` as JSON.
+    pub fn snapshot_json(&self) -> PyResult<String> {
+        serde_json::to_string(&self.sim.snapshot()).map_err(json_error_to_py)
+    }
+
+    /// Pack all entities into a contiguous native-endian `f64` byte buffer of shape `(N, 15)`.
+    /// Python converts this directly into a C-contiguous NumPy `float64` array.
+    pub fn snapshot_bytes<'py>(&self, py: Python<'py>) -> (usize, Bound<'py, PyBytes>) {
+        let entities = self.sim.snapshot().entities;
+        let count = entities.len();
+        let mut bytes = Vec::with_capacity(count * ENTITY_STATE_STRIDE * size_of::<f64>());
+        for entity in entities {
+            let kind = match entity.kind {
+                EntityKind::EgoVehicle => 0.0,
+                EntityKind::BackgroundVehicle => 1.0,
+                EntityKind::Pedestrian => 2.0,
+            };
+            let control_mode = match entity.control_mode {
+                ControlMode::CoreRuleCruise => 0.0,
+                ControlMode::ExternalPhysics => 1.0,
+                ControlMode::ExternalControl => 2.0,
+            };
+            let status = match entity.motion_status {
+                MotionStatus::Active => 0.0,
+                MotionStatus::AccidentStopped { .. } => 1.0,
+            };
+            let pos = entity.pose.position;
+            let vel = entity.linear_velocity;
+            let acc = entity.acceleration;
+            let row: [f64; ENTITY_STATE_STRIDE] = [
+                entity.id.0 as f64,
+                kind,
+                control_mode,
+                status,
+                pos.x,
+                pos.y,
+                pos.z,
+                entity.pose.yaw,
+                vel.x,
+                vel.y,
+                vel.z,
+                entity.angular_velocity.z,
+                acc.x,
+                acc.y,
+                entity.speed,
+            ];
+            for value in row {
+                bytes.extend_from_slice(&value.to_ne_bytes());
+            }
+        }
+        (count, PyBytes::new(py, &bytes))
+    }
+}
+
+#[pymodule]
+fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add("ENTITY_STATE_STRIDE", ENTITY_STATE_STRIDE)?;
+    m.add_class::<NativeSimulation>()?;
+    Ok(())
+}

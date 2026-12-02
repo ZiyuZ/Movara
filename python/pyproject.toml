@@ -5,11 +5,20 @@ description = "Movara Python API 库"
 license = "Apache-2.0"
 requires-python = ">=3.14"
 classifiers = ["Private :: Do Not Upload"]
-dependencies = []
+dependencies = ["numpy>=2.0"]
+
+[dependency-groups]
+dev = ["maturin>=1.8", "pytest>=8.0", "ruff>=0.9"]
 
 [build-system]
-requires = ["uv_build>=0.13.5,<0.14"]
-build-backend = "uv_build"
+requires = ["maturin>=1.8,<2.0"]
+build-backend = "maturin"
+
+[tool.maturin]
+manifest-path = "../crates/movara-py/Cargo.toml"
+python-source = "src"
+module-name = "movara._native"
+features = ["pyo3/extension-module"]
 
 [tool.ruff]
 line-length = 110

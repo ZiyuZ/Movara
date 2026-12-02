@@ -1,0 +1,221 @@
+"""High-level Movara Python sessions (in-process PyO3 and localhost TCP)."""
+
+from __future__ import annotations
+
+import json
+import socket
+import struct
+from typing import Any
+
+import numpy as np
+
+from movara import _native
+
+ENTITY_STATE_COLUMNS: tuple[str, ...] = (
+    'id',
+    'kind',
+    'control_mode',
+    'motion_status',
+    'x',
+    'y',
+    'z',
+    'yaw',
+    'vx',
+    'vy',
+    'vz',
+    'wz',
+    'ax',
+    'ay',
+    'speed',
+)
+
+_KIND_TO_FLOAT: dict[str, float] = {
+    'EgoVehicle': 0.0,
+    'BackgroundVehicle': 1.0,
+    'Pedestrian': 2.0,
+}
+
+_MODE_TO_FLOAT: dict[str, float] = {
+    'CoreRuleCruise': 0.0,
+    'ExternalPhysics': 1.0,
+    'ExternalControl': 2.0,
+}
+
+_MAX_FRAME_BYTES = 16 * 1024 * 1024
+
+
+def _snapshot_dict_to_array(snapshot: dict[str, Any]) -> np.ndarray:
+    entities = snapshot['entities']
+    arr = np.empty((len(entities), len(ENTITY_STATE_COLUMNS)), dtype=np.float64)
+    for i, e in enumerate(entities):
+        status = 0.0 if e['motion_status'] == 'Active' else 1.0
+        pose = e['pose']
+        pos = pose['position']
+        vel = e['linear_velocity']
+        ang = e['angular_velocity']
+        acc = e['acceleration']
+        arr[i, 0] = float(e['id'])
+        arr[i, 1] = _KIND_TO_FLOAT[e['kind']]
+        arr[i, 2] = _MODE_TO_FLOAT[e['control_mode']]
+        arr[i, 3] = status
+        arr[i, 4] = pos['x']
+        arr[i, 5] = pos['y']
+        arr[i, 6] = pos['z']
+        arr[i, 7] = pose['yaw']
+        arr[i, 8] = vel['x']
+        arr[i, 9] = vel['y']
+        arr[i, 10] = vel['z']
+        arr[i, 11] = ang['z']
+        arr[i, 12] = acc['x']
+        arr[i, 13] = acc['y']
+        arr[i, 14] = e['speed']
+    return arr
+
+
+class LocalSession:
+    """In-process deterministic lockstep session backed directly by `movara-core` via PyO3."""
+
+    def __init__(self, dt: float = 0.02, seed: int = 42, *, empty: bool = False) -> None:
+        if empty:
+            self._sim = _native.NativeSimulation.new_empty(dt, seed)
+        else:
+            self._sim = _native.NativeSimulation(dt, seed)
+
+    @property
+    def tick(self) -> int:
+        return int(self._sim.tick())
+
+    @property
+    def sim_time(self) -> float:
+        return float(self._sim.sim_time())
+
+    @property
+    def state_version(self) -> int:
+        return int(self._sim.state_version())
+
+    @property
+    def ego_entity_id(self) -> int | None:
+        return self._sim.ego_entity_id()
+
+    def step(self) -> dict[str, Any]:
+        return json.loads(self._sim.step())
+
+    def step_with_dt(self, dt: float) -> dict[str, Any]:
+        return json.loads(self._sim.step_with_dt(dt))
+
+    def step_n(self, steps: int) -> int:
+        return int(self._sim.step_n(steps))
+
+    def submit_command(self, command: dict[str, Any]) -> dict[str, Any]:
+        return json.loads(self._sim.submit_command_json(json.dumps(command)))
+
+    def trigger_pedestrian_jaywalk(
+        self, entity_id: int, target_x: float, target_y: float, speed: float
+    ) -> dict[str, Any]:
+        return json.loads(self._sim.trigger_pedestrian_jaywalk(entity_id, target_x, target_y, speed))
+
+    def set_ego_control_mode(self, entity_id: int, mode: str) -> dict[str, Any]:
+        return json.loads(self._sim.set_ego_control_mode(entity_id, mode))
+
+    def clear_contact(self, entity_id: int) -> dict[str, Any]:
+        return json.loads(self._sim.clear_contact(entity_id))
+
+    def map_dict(self) -> dict[str, Any]:
+        return json.loads(self._sim.map_json())
+
+    def snapshot_dict(self) -> dict[str, Any]:
+        return json.loads(self._sim.snapshot_json())
+
+    def snapshot_array(self) -> np.ndarray:
+        """Export all entity states as a C-contiguous `float64` NumPy array of shape `(N, 15)`."""
+        count, raw = self._sim.snapshot_bytes()
+        arr = np.frombuffer(raw, dtype=np.float64).reshape((count, _native.ENTITY_STATE_STRIDE)).copy()
+        return arr
+
+
+class RemoteSession:
+    """TCP client session connected to a running `movara-server` instance."""
+
+    def __init__(
+        self,
+        host: str = '127.0.0.1',
+        port: int = 17890,
+        *,
+        client_name: str = 'movara-python',
+        role: str = 'Controller',
+        timeout: float = 5.0,
+    ) -> None:
+        self._sock = socket.create_connection((host, port), timeout=timeout)
+        self._sock.settimeout(timeout)
+        welcome = self._request({'Hello': {'client_name': client_name, 'role': role}})
+        if 'Welcome' not in welcome:
+            self.close()
+            raise RuntimeError(f'unexpected handshake response: {welcome}')
+        self.welcome: dict[str, Any] = welcome['Welcome']
+
+    def close(self) -> None:
+        self._sock.close()
+
+    def __enter__(self) -> RemoteSession:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+
+    def _recv_exact(self, n: int) -> bytes:
+        buf = bytearray()
+        while len(buf) < n:
+            chunk = self._sock.recv(n - len(buf))
+            if not chunk:
+                raise RuntimeError('connection closed by movara-server')
+            buf.extend(chunk)
+        return bytes(buf)
+
+    def _request(self, payload: dict[str, Any] | str) -> dict[str, Any]:
+        raw = json.dumps(payload).encode('utf-8')
+        if len(raw) > _MAX_FRAME_BYTES:
+            raise ValueError(f'frame exceeds max size: {len(raw)}')
+        self._sock.sendall(struct.pack('>I', len(raw)) + raw)
+        header = self._recv_exact(4)
+        (length,) = struct.unpack('>I', header)
+        if length == 0 or length > _MAX_FRAME_BYTES:
+            raise RuntimeError(f'invalid response frame length: {length}')
+        resp = json.loads(self._recv_exact(length).decode('utf-8'))
+        if 'Error' in resp:
+            err = resp['Error']
+            raise RuntimeError(f"[{err['code']}] {err['message']} (halted={err['halted']})")
+        return resp
+
+    def map_dict(self) -> dict[str, Any]:
+        return self._request('GetMap')['Map']['map']
+
+    def snapshot_dict(self) -> dict[str, Any]:
+        return self._request('GetSnapshot')['Snapshot']['snapshot']
+
+    def snapshot_array(self) -> np.ndarray:
+        return _snapshot_dict_to_array(self.snapshot_dict())
+
+    def submit_command(self, command: dict[str, Any]) -> dict[str, Any]:
+        return self._request({'SubmitCommand': {'command': command}})['CommandAck']['result']
+
+    def trigger_pedestrian_jaywalk(
+        self, entity_id: int, target_x: float, target_y: float, speed: float
+    ) -> dict[str, Any]:
+        return self.submit_command(
+            {
+                'TriggerPedestrianJaywalk': {
+                    'entity_id': entity_id,
+                    'target': {'x': target_x, 'y': target_y},
+                    'speed': speed,
+                }
+            }
+        )
+
+    def step(self, dt: float | None = None) -> dict[str, Any]:
+        return self._request({'Step': {'dt': dt}})['StepAck']['result']
+
+    def set_paused(self, paused: bool) -> dict[str, Any]:
+        return self._request({'SetPaused': {'paused': paused}})
+
+    def reset(self) -> dict[str, Any]:
+        return self._request('Reset')['Snapshot']['snapshot']
