@@ -821,11 +821,14 @@ func _create_npc_node(kind: String, entity: Dictionary) -> Node3D:
 			"body_mats": [],
 		})
 	else:
-		var pedestrian := _asset_library.instantiate_pedestrian(int(entity["id"]))
+		var id := int(entity["id"])
+		var pedestrian := _asset_library.instantiate_pedestrian(id)
 		if pedestrian != null:
 			root.add_child(pedestrian)
 			root.set_meta("pedestrian_visual", pedestrian)
 			return root
+		var capsule_visual := Node3D.new()
+		root.add_child(capsule_visual)
 		var torso := MeshInstance3D.new()
 		var tm := CapsuleMesh.new()
 		tm.radius = 0.22
@@ -833,17 +836,18 @@ func _create_npc_node(kind: String, entity: Dictionary) -> Node3D:
 		torso.mesh = tm
 		torso.material_override = mat
 		torso.position = Vector3(0.0, 1.05, 0.0)
-		root.add_child(torso)
+		capsule_visual.add_child(torso)
 
 		var head := MeshInstance3D.new()
 		var hm := SphereMesh.new()
 		hm.radius = 0.16
+		hm.height = 0.32
 		var head_mat := StandardMaterial3D.new()
 		head_mat.albedo_color = Color(0.88, 0.90, 0.94, 1.0)
 		head.mesh = hm
 		head.material_override = head_mat
 		head.position = Vector3(0.0, 1.62, 0.0)
-		root.add_child(head)
+		capsule_visual.add_child(head)
 
 		var leg_mat := StandardMaterial3D.new()
 		leg_mat.albedo_color = Color(0.16, 0.20, 0.26, 1.0)
@@ -857,11 +861,15 @@ func _create_npc_node(kind: String, entity: Dictionary) -> Node3D:
 			leg.material_override = leg_mat
 			leg.position = Vector3(0.0, -0.31, 0.0)
 			pivot.add_child(leg)
-			root.add_child(pivot)
+			capsule_visual.add_child(pivot)
 			if side < 0.0:
 				root.set_meta("left_leg", pivot)
 			else:
 				root.set_meta("right_leg", pivot)
+		var bounds := SpatialFrame.compute_world_aabb(capsule_visual, Transform3D.IDENTITY)
+		var size_scale := VehicleAssetLibrary.pedestrian_height(id) / bounds.size.y
+		capsule_visual.scale = Vector3.ONE * size_scale
+		capsule_visual.position.y = -bounds.position.y * size_scale
 	return root
 
 

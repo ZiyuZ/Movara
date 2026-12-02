@@ -40,6 +40,7 @@ var _exterior_root: Node3D
 var _cabin_exterior: MeshInstance3D
 var _cockpit_interior: Node3D
 var _steering_wheel: Node3D
+var _steering_wheel_hidden: bool = false
 var _steering_axis := Vector3.RIGHT
 var _steering_rest: Basis
 var _lexus_cockpit: bool = false
@@ -406,6 +407,7 @@ func set_cockpit_view(enabled: bool) -> void:
 		_cabin_exterior.visible = not enabled
 	if _cockpit_interior != null:
 		_cockpit_interior.visible = enabled
+	set_steering_wheel_hidden(_steering_wheel_hidden)
 	_cluster_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS if enabled else SubViewport.UPDATE_DISABLED
 	if _mirror_viewport != null:
 		_mirror_viewport.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE if enabled else SubViewport.UPDATE_DISABLED
@@ -429,6 +431,12 @@ func update_cockpit_hud(speed_mps: float) -> void:
 	_cluster.friction = surface_friction_scale
 	if _cockpit_interior.visible:
 		_cluster.queue_redraw()
+
+
+func set_steering_wheel_hidden(hidden: bool) -> void:
+	_steering_wheel_hidden = hidden
+	if _steering_wheel != null:
+		_steering_wheel.visible = not (hidden and _cockpit_interior.visible)
 
 
 func set_visual_steering(steering_rad: float) -> void:

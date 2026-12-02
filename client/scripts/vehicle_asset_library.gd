@@ -8,7 +8,7 @@ const SpatialFrame := preload("res://scripts/spatial_frame.gd")
 const PASSENGER_POOL: Array[String] = ["hatchback", "taxi", "van", "small_car"]
 const HEAVY_POOL: Array[String] = ["bus", "truck_2t"]
 const PEDESTRIAN_ASSETS: Array[String] = ["human_casual", "human_elegant"]
-const PEDESTRIAN_HEIGHT := 1.72
+const PEDESTRIAN_HEIGHTS: Array[float] = [1.38, 1.52, 1.62, 1.68, 1.74, 1.79, 1.84]
 const EGO_ASSET_ID := "lexus_rx450h"
 const NPC_PAINT_PALETTE: Array[Color] = [
 	Color(0.95, 0.96, 0.98, 1.0), # Pearl White
@@ -76,12 +76,18 @@ func pick_npc_asset_id(entity_id: int, footprint_length: float) -> String:
 	return available[absi(entity_id) % available.size()]
 
 
+static func pedestrian_height(entity_id: int) -> float:
+	return PEDESTRIAN_HEIGHTS[posmod(entity_id, PEDESTRIAN_HEIGHTS.size())]
+
+
 func instantiate_pedestrian(entity_id: int) -> Node3D:
 	var index := posmod(entity_id, PEDESTRIAN_ASSETS.size())
 	for offset in PEDESTRIAN_ASSETS.size():
 		var prototype := _get_or_load_prototype(PEDESTRIAN_ASSETS[(index + offset) % PEDESTRIAN_ASSETS.size()])
 		if prototype != null:
-			return prototype.duplicate() as Node3D
+			var instance := prototype.duplicate() as Node3D
+			instance.scale = Vector3.ONE * (pedestrian_height(entity_id) / float(prototype.get_meta("pose_height")))
+			return instance
 	return null
 
 
@@ -260,7 +266,7 @@ func _prepare_pedestrian(raw: Node3D, model_dir: String, elegant: bool) -> Node3
 	var normalized := SpatialFrame.normalize_entity_asset(raw, "+Z", "+Y", pose_bounds)
 	var prototype: Node3D = normalized["node"]
 	prototype.name = "PedestrianElegant" if elegant else "PedestrianCasual"
-	prototype.scale = Vector3.ONE * (PEDESTRIAN_HEIGHT / pose_bounds.size.y)
+	prototype.set_meta("pose_height", pose_bounds.size.y)
 	return prototype
 
 

@@ -4,6 +4,7 @@ const SimEventFeed := preload("res://scripts/sim_event_feed.gd")
 
 const FIXED_DT := 0.02
 const DEFAULT_SEED := 2026
+const EGO_SYNC_DRIFT_LIMIT_M := 1.5
 
 var bridge: MovaraBridge
 var map_data: Dictionary = {}
@@ -16,6 +17,7 @@ var is_3d_view: bool = false
 var is_driver_cam: bool = false
 var is_manual_ego: bool = false
 var _step_accum: float = 0.0
+var _critical_sync_fault: String = ""
 
 var _tactical_2d: Tactical2DView
 var _viewport_container: SubViewportContainer
@@ -25,6 +27,7 @@ var _scene_3d: Scene3DView
 var _btn_view: Button
 var _btn_cam: Button
 var _btn_play: Button
+var _btn_step: Button
 var _btn_mode: Button
 var _btn_clear: Button
 const SUN_PRESETS: Array[String] = ["Morning", "Noon", "Golden", "Dusk"]
@@ -51,6 +54,8 @@ var _status_label: Label
 var _hint_label: Label
 var _error_banner: PanelContainer
 var _error_label: Label
+var _error_style: StyleBoxFlat
+var _critical_error_style: StyleBoxFlat
 var _notice_banner: PanelContainer
 var _notice_label: Label
 var _loading_overlay: ColorRect
@@ -131,7 +136,7 @@ func _build_ui() -> void:
 	_btn_view = _make_button("2D", _toggle_view, "Switch 2D / 3D view (Tab)")
 	_btn_cam = _make_button("Chase", _toggle_camera_mode, "Switch Chase / Driver cockpit camera (F)")
 	_btn_play = _make_button("Pause", _toggle_running, "Run / Pause simulation (Space)")
-	var btn_step := _make_button("Step", _do_single_step, "Advance one fixed step (N)")
+	_btn_step = _make_button("Step", _do_single_step, "Advance one fixed step (N)")
 	var btn_reset := _make_button("Reset", _do_reset, "Reset current scenario (R)")
 	_btn_mode = _make_button("Auto", _toggle_ego_mode, "Toggle Rule Cruise / Jolt Manual driving (M)")
 	_btn_clear = _make_button("Clear", _do_clear_contact, "Clear active contact lock (C)")
@@ -144,7 +149,7 @@ func _build_ui() -> void:
 	_btn_mode.custom_minimum_size.x = 62
 	_btn_env.custom_minimum_size.x = 76
 	_btn_source.custom_minimum_size.x = 78
-	for btn in [_btn_view, _btn_cam, _btn_play, btn_step, btn_reset, _btn_mode, _btn_clear, _btn_env, _btn_source]:
+	for btn in [_btn_view, _btn_cam, _btn_play, _btn_step, btn_reset, _btn_mode, _btn_clear, _btn_env, _btn_source]:
 		hbox.add_child(btn)
 
 	_status_label = Label.new()
@@ -283,7 +288,11 @@ func _build_ui() -> void:
 	err_style.content_margin_right = 10
 	err_style.content_margin_top = 6
 	err_style.content_margin_bottom = 6
-	_error_banner.add_theme_stylebox_override("panel", err_style)
+	_error_style = err_style
+	_critical_error_style = err_style.duplicate() as StyleBoxFlat
+	_critical_error_style.bg_color = Color("#a51d2e")
+	_critical_error_style.border_color = Color("#761522")
+	_error_banner.add_theme_stylebox_override("panel", _error_style)
 	_error_banner.visible = false
 	stage.add_child(_error_banner)
 
@@ -490,7 +499,7 @@ func _announce_contact(contact: Dictionary, key: String) -> void:
 func _show_contact_details(key: String, details: String) -> void:
 	_detail_contact_key = key
 	_contact_details.text = details
-	_contact_clear_btn.disabled = not _active_contact_keys.has(key)
+	_contact_clear_btn.disabled = _simulation_halted() or not _active_contact_keys.has(key)
 	_contact_overlay.show()
 
 
@@ -737,12 +746,15 @@ func _unhandled_key_input(event: InputEvent) -> void:
 
 
 func _physics_process(delta: float) -> void:
-	if bridge == null or map_data.is_empty() or bridge.is_halted():
+	if bridge == null or map_data.is_empty() or _simulation_halted():
 		_sync_error_banner()
 		return
 
 	if is_running and is_manual_ego:
 		var vehicle := _scene_3d.ego_vehicle
+		if not vehicle.global_position.is_finite():
+			_halt_for_sync_fault("Core/Godot sync fault (non-finite Godot position)")
+			return
 		if not bridge.is_remote() and bridge.has_method("get_friction_at_godot_pos"):
 			vehicle.surface_friction_scale = float(bridge.call("get_friction_at_godot_pos", vehicle.global_position))
 		vehicle.step_keyboard_physics(delta)
@@ -757,22 +769,26 @@ func _physics_process(delta: float) -> void:
 		prev_snapshot_data = snapshot_data
 		if not _advance_core_step():
 			break
-		_pull_snapshot(false)
 		stepped = true
 	if stepped:
 		_refresh_labels()
 
 
 func _process(delta: float) -> void:
-	if bridge == null or snapshot_data.is_empty() or (_loading_overlay != null and _loading_overlay.visible):
+	if bridge == null or not _critical_sync_fault.is_empty() or snapshot_data.is_empty() or (_loading_overlay != null and _loading_overlay.visible):
 		return
 	var alpha := clampf(_step_accum / FIXED_DT, 0.0, 1.0) if is_running else 1.0
 	_render_views(delta, alpha)
 
 
 func _advance_core_step() -> bool:
+	if _simulation_halted():
+		return false
 	if is_manual_ego and ego_entity_id >= 0:
 		var ev := _scene_3d.ego_vehicle
+		if not ev.global_position.is_finite():
+			_halt_for_sync_fault("Core/Godot sync fault (non-finite Godot position)")
+			return false
 		var ok := bridge.sync_ego_godot_pose(
 			ego_entity_id,
 			ev.global_position,
@@ -790,23 +806,91 @@ func _advance_core_step() -> bool:
 		is_running = false
 		_sync_error_banner()
 		return false
-	return true
+	if _pull_snapshot(false, true):
+		return true
+	is_running = false
+	_refresh_labels()
+	return false
 
 
-func _pull_snapshot(reset_prev: bool) -> void:
+func _pull_snapshot(reset_prev: bool, verify_manual_pose: bool = false) -> bool:
 	var raw := bridge.get_snapshot_json()
-	if raw.is_empty():
-		_sync_error_banner()
-		return
-	var parsed = JSON.parse_string(raw)
-	if typeof(parsed) != TYPE_DICTIONARY:
-		return
+	var parsed: Variant = JSON.parse_string(raw) if not raw.is_empty() else null
+	if not parsed is Dictionary:
+		if verify_manual_pose and is_manual_ego:
+			_halt_for_sync_fault("Core/Godot sync fault (invalid Core snapshot)")
+		else:
+			_sync_error_banner()
+		return false
+	if verify_manual_pose and is_manual_ego and not _check_ego_sync(parsed):
+		return false
 	snapshot_data = parsed
 	_scene_3d.sync_environment(snapshot_data.get("environment", {}))
 	if _env_panel.visible:
 		_refresh_environment_summary()
 	if reset_prev or prev_snapshot_data.is_empty():
 		prev_snapshot_data = snapshot_data
+	return true
+
+
+func _check_ego_sync(candidate: Dictionary) -> bool:
+	var vehicle := _scene_3d.ego_vehicle
+	if vehicle.locked_by_contact:
+		return true
+	for contact in candidate.get("active_contacts", []):
+		if int(contact["first"]) == ego_entity_id or int(contact["second"]) == ego_entity_id:
+			return true
+
+	for entity in candidate.get("entities", []):
+		if int(entity["id"]) != ego_entity_id:
+			continue
+		if entity.get("motion_status") is Dictionary:
+			return true
+		var pose: Variant = entity.get("pose")
+		var p: Variant = pose.get("position") if pose is Dictionary else null
+		if not p is Dictionary:
+			_halt_for_sync_fault("Core/Godot sync fault (missing Core position)")
+			return false
+		var x := _position_component(p.get("x"))
+		var y := _position_component(p.get("y"))
+		var z := _position_component(p.get("z"))
+		if not is_finite(x) or not is_finite(y) or not is_finite(z):
+			_halt_for_sync_fault("Core/Godot sync fault (non-finite Core position)")
+			return false
+		var core_ego_pos := bridge.core_pos_to_godot(x, y, z)
+		var drift := vehicle.global_position.distance_to(core_ego_pos)
+		if not is_finite(drift):
+			_halt_for_sync_fault("Core/Godot sync fault (non-finite position drift)")
+			return false
+		if drift > EGO_SYNC_DRIFT_LIMIT_M:
+			_halt_for_sync_fault("Core/Godot sync drift (%.2fm)" % drift)
+			return false
+		return true
+	_halt_for_sync_fault("Core/Godot sync fault (ego missing from Core snapshot)")
+	return false
+
+
+func _position_component(value: Variant) -> float:
+	return float(value) if value is float or value is int else NAN
+
+
+func _halt_for_sync_fault(reason: String) -> void:
+	if not _critical_sync_fault.is_empty():
+		return
+	_critical_sync_fault = reason + " — Simulation halted"
+	is_running = false
+	_step_accum = 0.0
+	var vehicle := _scene_3d.ego_vehicle
+	vehicle.freeze = true
+	vehicle.linear_velocity = Vector3.ZERO
+	vehicle.angular_velocity = Vector3.ZERO
+	_sync_error_banner()
+	_refresh_labels()
+	_push_sim_event(_critical_sync_fault, "critical")
+
+
+func _simulation_halted() -> bool:
+	return not _critical_sync_fault.is_empty() or (bridge != null and bridge.is_halted())
 
 
 func _render_views(delta: float, alpha: float) -> void:
@@ -833,25 +917,26 @@ func _toggle_camera_mode() -> void:
 
 
 func _toggle_running() -> void:
-	if bridge.is_halted():
+	if _simulation_halted():
 		return
 	is_running = not is_running
 	_refresh_labels()
 
 
 func _do_single_step() -> void:
-	if bridge.is_halted():
+	if _simulation_halted():
 		return
 	is_running = false
 	prev_snapshot_data = snapshot_data
 	if _advance_core_step():
-		_pull_snapshot(true)
+		prev_snapshot_data = snapshot_data
 		_render_views(FIXED_DT, 1.0)
 	_refresh_labels()
 
 
 func _do_reset() -> void:
 	if bridge.reset():
+		_critical_sync_fault = ""
 		is_manual_ego = false
 		_reset_contact_ui()
 		_scene_3d.ego_vehicle.set_manual_enabled(false)
@@ -878,7 +963,7 @@ func _get_ego_godot_velocity() -> Vector3:
 
 
 func _toggle_ego_mode() -> void:
-	if ego_entity_id < 0 or bridge.is_halted():
+	if ego_entity_id < 0 or _simulation_halted():
 		return
 	var next_manual := not is_manual_ego
 	var mode_str := "ExternalPhysics" if next_manual else "CoreRuleCruise"
@@ -895,7 +980,7 @@ func _toggle_ego_mode() -> void:
 
 
 func _do_clear_contact() -> void:
-	if bridge.is_halted():
+	if _simulation_halted():
 		return
 	var contacts: Array = snapshot_data.get("active_contacts", [])
 	for c in contacts:
@@ -938,6 +1023,14 @@ func _build_environment_panel() -> void:
 	_env_summary.add_theme_font_size_override("font_size", 12)
 	_env_summary.add_theme_color_override("font_color", Color("#596e81"))
 	column.add_child(_env_summary)
+	var hide_wheel := CheckButton.new()
+	hide_wheel.text = "Hide Steering Wheel"
+	hide_wheel.focus_mode = Control.FOCUS_NONE
+	hide_wheel.add_theme_color_override("font_color", Color("#243a50"))
+	hide_wheel.add_theme_color_override("font_pressed_color", Color("#09635c"))
+	hide_wheel.add_theme_color_override("font_hover_color", Color("#09635c"))
+	hide_wheel.toggled.connect(_scene_3d.ego_vehicle.set_steering_wheel_hidden)
+	column.add_child(hide_wheel)
 	resized.connect(_position_environment_panel)
 
 
@@ -1033,6 +1126,8 @@ func _refresh_environment_summary() -> void:
 
 
 func _sync_environment_preset() -> void:
+	if not _critical_sync_fault.is_empty():
+		return
 	if bridge.has_method("set_environment_preset"):
 		if not bool(bridge.call("set_environment_preset", WEATHER_PRESETS[_weather_index], SUN_PRESETS[_sun_index])):
 			_notice_label.text = "Environment preset failed: " + bridge.last_error()
@@ -1048,7 +1143,7 @@ func _toggle_source() -> void:
 
 
 func _on_pedestrian_clicked(entity_id: int, target_core: Vector2) -> void:
-	if bridge.is_halted():
+	if _simulation_halted():
 		return
 	if not bridge.trigger_pedestrian_jaywalk(entity_id, target_core.x, target_core.y, 2.2):
 		is_running = false
@@ -1059,11 +1154,16 @@ func _on_pedestrian_clicked(entity_id: int, target_core: Vector2) -> void:
 
 
 func _sync_error_banner() -> void:
-	if bridge.is_halted():
-		_error_label.text = "HALTED: " + bridge.last_error()
-		_error_banner.visible = true
-	else:
-		_error_banner.visible = false
+	var critical := not _critical_sync_fault.is_empty()
+	var halted := _simulation_halted()
+	_btn_play.disabled = halted
+	_btn_step.disabled = halted
+	_error_banner.visible = halted
+	if not halted:
+		return
+	_error_banner.add_theme_stylebox_override("panel", _critical_error_style if critical else _error_style)
+	_error_label.add_theme_color_override("font_color", Color.WHITE if critical else Color("#991b1b"))
+	_error_label.text = "[CRITICAL] " + _critical_sync_fault if critical else "HALTED: " + bridge.last_error()
 
 
 func _refresh_labels() -> void:
@@ -1072,12 +1172,15 @@ func _refresh_labels() -> void:
 	_btn_cam.text = "Driver" if is_driver_cam else "Chase"
 	_btn_play.text = "Pause" if is_running else "Run"
 	_btn_mode.text = "Jolt" if is_manual_ego else "Auto"
-	_btn_mode.disabled = false
+	var critical := not _critical_sync_fault.is_empty()
+	_btn_mode.disabled = critical
+	_btn_source.disabled = critical
+	_map_selector.disabled = critical
 	_btn_source.text = "Remote" if bridge != null and bridge.is_remote() else "Local"
 
 	var contacts: Array = snapshot_data.get("active_contacts", [])
 	var has_contact := not contacts.is_empty()
-	_btn_clear.disabled = not has_contact
+	_btn_clear.disabled = critical or not has_contact
 	if _contact_border != null:
 		_contact_border.visible = has_contact
 	var current_keys: Dictionary = {}
@@ -1087,7 +1190,7 @@ func _refresh_labels() -> void:
 		if not _active_contact_keys.has(key):
 			_announce_contact(contact, key)
 	_active_contact_keys = current_keys
-	_contact_clear_btn.disabled = not current_keys.has(_detail_contact_key)
+	_contact_clear_btn.disabled = critical or not current_keys.has(_detail_contact_key)
 
 	var tick := int(snapshot_data.get("tick", 0))
 	var sim_t := float(snapshot_data.get("sim_time", 0.0))

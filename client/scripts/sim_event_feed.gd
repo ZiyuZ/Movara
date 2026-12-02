@@ -4,8 +4,9 @@ extends VBoxContainer
 ## Newest event enters at the bottom; older bubbles push upward and fade out.
 
 const MAX_ITEMS := 5
-const ITEM_LIFETIME := 6.5
-const FADE_DURATION := 2.0
+
+var item_lifetime: float = 11.0
+var fade_duration: float = 3.0
 
 var _items: Array[Dictionary] = [] # { "panel": PanelContainer, "age": float }
 
@@ -22,7 +23,7 @@ func push(text: String, level: String = "info", action_label: String = "", actio
 	panel.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 
 	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.97, 0.98, 0.99, 0.78)
+	style.bg_color = Color("#e4f4f6e8")
 	style.border_width_left = 3
 	style.border_width_top = 1
 	style.border_width_right = 1
@@ -38,19 +39,34 @@ func push(text: String, level: String = "info", action_label: String = "", actio
 
 	var accent := Color(0.08, 0.62, 0.56, 0.90)
 	match level:
+		"critical":
+			accent = Color("#881a31")
+			style.bg_color = Color("#fbe5ebf5")
 		"alert":
 			accent = Color(0.88, 0.22, 0.24, 0.95)
 			style.bg_color = Color(0.99, 0.94, 0.94, 0.84)
 		"warn":
 			accent = Color(0.88, 0.56, 0.08, 0.95)
 			style.bg_color = Color(0.99, 0.97, 0.92, 0.82)
-	style.border_color = Color(accent.r, accent.g, accent.b, 0.45)
+	style.border_color = accent if level == "critical" else Color(accent.r, accent.g, accent.b, 0.72)
 	panel.add_theme_stylebox_override("panel", style)
 
 	var row := HBoxContainer.new()
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_theme_constant_override("separation", 12)
 	panel.add_child(row)
+
+	if level == "critical":
+		var prefix := Label.new()
+		prefix.text = "CRITICAL"
+		prefix.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		prefix.add_theme_font_size_override("font_size", 12)
+		prefix.add_theme_color_override("font_color", accent)
+		var bold := FontVariation.new()
+		bold.base_font = ThemeDB.fallback_font
+		bold.variation_embolden = 0.75
+		prefix.add_theme_font_override("font", bold)
+		row.add_child(prefix)
 
 	var lbl := Label.new()
 	lbl.text = text
@@ -92,20 +108,17 @@ func clear() -> void:
 func _process(delta: float) -> void:
 	if _items.is_empty():
 		return
-	var changed := false
 	var kept: Array[Dictionary] = []
 	for item in _items:
 		item["age"] = float(item["age"]) + delta
-		if float(item["age"]) >= ITEM_LIFETIME:
+		if float(item["age"]) >= item_lifetime:
 			var p: PanelContainer = item["panel"]
 			if is_instance_valid(p):
 				p.queue_free()
-			changed = true
 		else:
 			kept.append(item)
 	_items = kept
-	if changed or not _items.is_empty():
-		_refresh_opacities()
+	_refresh_opacities()
 
 
 func _refresh_opacities() -> void:
@@ -118,6 +131,9 @@ func _refresh_opacities() -> void:
 		# Higher bubbles (smaller index) are naturally more translucent
 		var dist_from_bottom := n - 1 - i
 		var stack_alpha := maxf(0.28, 1.0 - float(dist_from_bottom) * 0.18)
-		var remaining := ITEM_LIFETIME - float(item["age"])
-		var age_alpha := clampf(remaining / FADE_DURATION, 0.0, 1.0)
+		var remaining := item_lifetime - float(item["age"])
+		var age_alpha := 1.0
+		var fade := minf(fade_duration, item_lifetime)
+		if fade > 0.0:
+			age_alpha = clampf(remaining / fade, 0.0, 1.0)
 		p.modulate.a = stack_alpha * age_alpha
