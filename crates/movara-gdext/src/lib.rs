@@ -51,6 +51,13 @@ pub struct MovaraBridge {
 }
 
 impl MovaraBridge {
+    fn fail_non_fatal(&mut self, msg: impl Into<String>) -> bool {
+        let text = msg.into();
+        self.last_error = text.clone();
+        godot_warn!("[MovaraBridge] {text}");
+        false
+    }
+
     fn fail(&mut self, msg: impl Into<String>) -> bool {
         let text = msg.into();
         self.halted = true;
@@ -143,9 +150,22 @@ impl MovaraBridge {
             other => return self.fail(format!("unknown client role `{other}`")),
         };
         let addr_str = addr.to_string();
-        let mut stream = match TcpStream::connect(&addr_str) {
+        let mut stream = match TcpStream::connect_timeout(
+            &match addr_str.parse() {
+                Ok(sock_addr) => sock_addr,
+                Err(err) => {
+                    return self
+                        .fail_non_fatal(format!("invalid server address `{addr_str}`: {err}"));
+                }
+            },
+            Duration::from_millis(600),
+        ) {
             Ok(s) => s,
-            Err(err) => return self.fail(format!("failed to connect to {addr_str}: {err}")),
+            Err(err) => {
+                return self.fail_non_fatal(format!(
+                    "cannot connect to {addr_str} ({err}). Start server first: just run-server --realtime"
+                ));
+            }
         };
         if let Err(err) = stream.set_nodelay(true) {
             return self.fail(format!("set_nodelay failed: {err}"));

@@ -153,6 +153,85 @@ fn append_signal_events(
     }
 }
 
+/// Build a continuous right-hand-traffic closed loop connecting all 4 arms through the center
+/// intersection and clockwise along the inner ring lane (1 cross + 4 T-junctions).
+fn build_clover_ring_route(ring_r_in: f64, d: f64) -> Vec<Vec2> {
+    let mut pts = Vec::new();
+    let end_coord = (ring_r_in * ring_r_in - d * d).max(1.0).sqrt();
+    let turn_inset = 5.5_f64.min((end_coord - d) * 0.25);
+
+    // Helper: sample straight segment in ~4m steps (excluding final point to avoid duplicates)
+    let push_line = |pts: &mut Vec<Vec2>, a: Vec2, b: Vec2| {
+        let dist = (b.x - a.x).hypot(b.y - a.y);
+        let steps = (dist / 4.0).ceil().max(1.0) as usize;
+        for i in 0..steps {
+            let t = i as f64 / steps as f64;
+            pts.push(Vec2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t));
+        }
+    };
+    // Helper: sample clockwise arc on radius `ring_r_in` from angle `a0` down to `a1`
+    let push_cw_arc = |pts: &mut Vec<Vec2>, a0: f64, a1: f64| {
+        let steps = 12usize;
+        for i in 0..steps {
+            let t = i as f64 / steps as f64;
+            let a = a0 + (a1 - a0) * t;
+            pts.push(Vec2::new(ring_r_in * a.cos(), ring_r_in * a.sin()));
+        }
+    };
+
+    let delta_angle = (d + turn_inset).atan2(end_coord - turn_inset);
+
+    // 1. South->North straight (x = +d), then clockwise arc North->East
+    push_line(
+        &mut pts,
+        Vec2::new(d, -(end_coord - turn_inset)),
+        Vec2::new(d, end_coord - turn_inset),
+    );
+    push_cw_arc(
+        &mut pts,
+        std::f64::consts::FRAC_PI_2 - delta_angle,
+        delta_angle,
+    );
+
+    // 2. East->West straight (y = +d), then clockwise arc West->North
+    push_line(
+        &mut pts,
+        Vec2::new(end_coord - turn_inset, d),
+        Vec2::new(-(end_coord - turn_inset), d),
+    );
+    push_cw_arc(
+        &mut pts,
+        std::f64::consts::PI - delta_angle,
+        std::f64::consts::FRAC_PI_2 + delta_angle,
+    );
+
+    // 3. North->South straight (x = -d), then clockwise arc South->West
+    push_line(
+        &mut pts,
+        Vec2::new(-d, end_coord - turn_inset),
+        Vec2::new(-d, -(end_coord - turn_inset)),
+    );
+    push_cw_arc(
+        &mut pts,
+        -std::f64::consts::FRAC_PI_2 - delta_angle,
+        -std::f64::consts::PI + delta_angle,
+    );
+
+    // 4. West->East straight (y = -d), then clockwise arc East->South
+    push_line(
+        &mut pts,
+        Vec2::new(-(end_coord - turn_inset), -d),
+        Vec2::new(end_coord - turn_inset, -d),
+    );
+    push_cw_arc(
+        &mut pts,
+        -delta_angle,
+        -std::f64::consts::FRAC_PI_2 + delta_angle,
+    );
+
+    pts
+}
+
 /// Pending external pose sync submitted for the next logic step.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct PendingExternalPose {
@@ -218,6 +297,10 @@ impl Simulation {
     /// - Guaranteed zero initial overlap
     pub fn new_standard_intersection(config: SimulationConfig) -> Result<Self, CoreError> {
         let mut simulation = Self::new_empty(config)?;
+        let lane_offset = 0.5 * config.intersection.lane_width;
+        let ring_r_in = simulation.map.ring_radius - lane_offset;
+        let closed_loop = build_clover_ring_route(ring_r_in, lane_offset);
+
         for arm in [
             CardinalDirection::South,
             CardinalDirection::North,
@@ -231,14 +314,21 @@ impl Simulation {
                 .find(|lane| lane.arm == arm && lane.is_incoming)
                 .expect("standard map has one or more incoming lanes on every arm");
             let params = VehicleKinematicsParams::default();
-            simulation.spawn_vehicle(VehicleSpawnSpec {
+            let spawn_dist = (config.intersection.arm_length * 0.62).max(20.0);
+            let (hs, hc) = lane.heading.sin_cos();
+            // Place each vehicle on its incoming lane at `spawn_dist` from origin
+            let start_pos = Vec2::new(
+                lane.end.x - hc * (spawn_dist - simulation.map.roadway_half_width),
+                lane.end.y - hs * (spawn_dist - simulation.map.roadway_half_width),
+            );
+            let id = simulation.spawn_vehicle(VehicleSpawnSpec {
                 kind: if arm == CardinalDirection::South {
                     EntityKind::EgoVehicle
                 } else {
                     EntityKind::BackgroundVehicle
                 },
                 control_mode: ControlMode::CoreRuleCruise,
-                pose: Pose3::planar(lane.start.x, lane.start.y, lane.heading),
+                pose: Pose3::planar(start_pos.x, start_pos.y, lane.heading),
                 initial_speed: config
                     .intersection
                     .speed_limit
@@ -251,6 +341,13 @@ impl Simulation {
                 params,
                 lane_id: Some(lane.id),
             })?;
+            if let Some(entity) = simulation.entities.get_mut(&id)
+                && let EntityMotionModel::Vehicle {
+                    route_waypoints, ..
+                } = &mut entity.model
+            {
+                *route_waypoints = closed_loop.clone();
+            }
         }
         let half = simulation.map.roadway_half_width;
         let side = half + config.intersection.sidewalk_width * 0.5;
@@ -360,6 +457,7 @@ impl Simulation {
                 params: spec.params,
                 state,
                 lane_id: spec.lane_id,
+                route_waypoints: Vec::new(),
             },
             rng: DeterministicRng::from_seed_and_entity(self.config.seed, id.0),
         })
@@ -777,6 +875,7 @@ impl Simulation {
                 params,
                 state,
                 lane_id,
+                route_waypoints,
             } => {
                 let control = match entity.control_mode {
                     ControlMode::CoreRuleCruise => {
@@ -805,10 +904,12 @@ impl Simulation {
                 entity.linear_velocity = result.linear_velocity;
                 entity.angular_velocity = result.angular_velocity;
                 entity.acceleration = result.acceleration;
+                let route_waypoints = route_waypoints.clone();
                 entity.model = EntityMotionModel::Vehicle {
                     params: *params,
                     state: result.state,
                     lane_id: *lane_id,
+                    route_waypoints,
                 };
                 Ok(Some(result.samples))
             }

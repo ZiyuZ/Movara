@@ -4,11 +4,11 @@ class_name Tactical2DView
 signal pedestrian_clicked(entity_id: int, target_core: Vector2)
 
 const BG_COLOR := Color(0.059, 0.078, 0.106, 1.0)
-const GRID_COLOR := Color(0.11, 0.145, 0.195, 0.65)
+const GRID_COLOR := Color(0.11, 0.145, 0.195, 0.55)
 const ROAD_COLOR := Color(0.133, 0.165, 0.212, 1.0)
 const SIDEWALK_COLOR := Color(0.188, 0.231, 0.294, 1.0)
-const LANE_MARK_COLOR := Color(0.45, 0.53, 0.64, 0.55)
-const CROSSWALK_COLOR := Color(0.84, 0.88, 0.93, 0.82)
+const LANE_MARK_COLOR := Color(0.48, 0.56, 0.68, 0.62)
+const CROSSWALK_COLOR := Color(0.84, 0.88, 0.93, 0.84)
 const EGO_COLOR := Color(0.078, 0.722, 0.651, 1.0)
 const NPC_COLOR := Color(0.376, 0.647, 0.980, 1.0)
 const PED_WALK_COLOR := Color(0.204, 0.827, 0.600, 1.0)
@@ -17,11 +17,18 @@ const PED_JAYWALK_COLOR := Color(0.957, 0.247, 0.369, 1.0)
 const STOPPED_COLOR := Color(0.937, 0.267, 0.267, 1.0)
 
 var map_data: Dictionary = {}
+var prev_snapshot_data: Dictionary = {}
 var snapshot_data: Dictionary = {}
-var pixels_per_meter: float = 11.0
+var interp_alpha: float = 1.0
+var pixels_per_meter: float = 5.6
 var camera_center_core: Vector2 = Vector2.ZERO
 var _dragging: bool = false
 var _last_mouse: Vector2 = Vector2.ZERO
+var _prev_by_id: Dictionary = {}
+
+
+func _ready() -> void:
+	clip_contents = true
 
 
 func set_map_data(data: Dictionary) -> void:
@@ -29,8 +36,18 @@ func set_map_data(data: Dictionary) -> void:
 	queue_redraw()
 
 
-func set_snapshot_data(data: Dictionary) -> void:
+func set_snapshot_data(data: Dictionary, prev_data: Dictionary = {}, alpha: float = 1.0) -> void:
 	snapshot_data = data
+	prev_snapshot_data = prev_data
+	interp_alpha = clampf(alpha, 0.0, 1.0)
+	_prev_by_id.clear()
+	for e in prev_snapshot_data.get("entities", []):
+		_prev_by_id[int(e["id"])] = e
+	queue_redraw()
+
+
+func set_interp_alpha(alpha: float) -> void:
+	interp_alpha = clampf(alpha, 0.0, 1.0)
 	queue_redraw()
 
 
@@ -53,10 +70,10 @@ func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
-			pixels_per_meter = clampf(pixels_per_meter * 1.15, 3.0, 40.0)
+			pixels_per_meter = clampf(pixels_per_meter * 1.15, 2.2, 42.0)
 			queue_redraw()
 		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
-			pixels_per_meter = clampf(pixels_per_meter / 1.15, 3.0, 40.0)
+			pixels_per_meter = clampf(pixels_per_meter / 1.15, 2.2, 42.0)
 			queue_redraw()
 		elif mb.button_index == MOUSE_BUTTON_RIGHT:
 			_dragging = mb.pressed
@@ -76,7 +93,7 @@ func _try_pick_pedestrian(screen_pos: Vector2) -> void:
 	var click_core := screen_to_core(screen_pos)
 	var entities: Array = snapshot_data.get("entities", [])
 	var best_id: int = -1
-	var best_dist: float = 2.5
+	var best_dist: float = 3.0
 	for e in entities:
 		if e.get("kind", "") != "Pedestrian":
 			continue
@@ -111,15 +128,11 @@ func _draw_grid() -> void:
 	var y1 := ceilf(top_left.y / step_m) * step_m
 	var x := x0
 	while x <= x1:
-		var p0 := core_to_screen(Vector2(x, y0))
-		var p1 := core_to_screen(Vector2(x, y1))
-		draw_line(p0, p1, GRID_COLOR, 1.0)
+		draw_line(core_to_screen(Vector2(x, y0)), core_to_screen(Vector2(x, y1)), GRID_COLOR, 1.0, true)
 		x += step_m
 	var y := y0
 	while y <= y1:
-		var p0 := core_to_screen(Vector2(x0, y))
-		var p1 := core_to_screen(Vector2(x1, y))
-		draw_line(p0, p1, GRID_COLOR, 1.0)
+		draw_line(core_to_screen(Vector2(x0, y)), core_to_screen(Vector2(x1, y)), GRID_COLOR, 1.0, true)
 		y += step_m
 
 
@@ -129,16 +142,25 @@ func _draw_core_rect(min_pt: Vector2, max_pt: Vector2, color: Color) -> void:
 	draw_rect(Rect2(a, b - a), color, true)
 
 
+func _draw_ring_band(radius_inner: float, radius_outer: float, color: Color, segments: int = 96) -> void:
+	var center := core_to_screen(Vector2.ZERO)
+	var r_in := radius_inner * pixels_per_meter
+	var r_out := radius_outer * pixels_per_meter
+	var mid_r := 0.5 * (r_in + r_out)
+	var width := maxf(r_out - r_in, 1.0)
+	draw_arc(center, mid_r, 0.0, TAU, segments, color, width, true)
+
+
 func _draw_map() -> void:
 	var cfg: Dictionary = map_data["config"]
 	var arm_len := float(cfg["arm_length"])
 	var half := float(map_data["roadway_half_width"])
+	var ring_r := float(map_data.get("ring_radius", arm_len))
+	var sw_w := float(cfg["sidewalk_width"])
 
-	# Roadway cross
-	_draw_core_rect(Vector2(-half, -arm_len), Vector2(half, arm_len), ROAD_COLOR)
-	_draw_core_rect(Vector2(-arm_len, -half), Vector2(arm_len, half), ROAD_COLOR)
-
-	# Sidewalks
+	# Outer ring sidewalks (outer and inner curb bands)
+	_draw_ring_band(ring_r - half - sw_w, ring_r + half + sw_w, SIDEWALK_COLOR, 128)
+	# Center cross sidewalks
 	for sw in map_data.get("sidewalks", []):
 		var b: Dictionary = sw["bounds"]
 		_draw_core_rect(
@@ -146,6 +168,20 @@ func _draw_map() -> void:
 			Vector2(float(b["max"]["x"]), float(b["max"]["y"])),
 			SIDEWALK_COLOR
 		)
+
+	# Outer ring roadway + center cross roadway (forms 1 cross + 4 T-junctions)
+	_draw_ring_band(ring_r - half, ring_r + half, ROAD_COLOR, 128)
+	_draw_core_rect(Vector2(-half, -arm_len), Vector2(half, arm_len), ROAD_COLOR)
+	_draw_core_rect(Vector2(-arm_len, -half), Vector2(arm_len, half), ROAD_COLOR)
+
+	# Ring road dashed centerline
+	var center_px := core_to_screen(Vector2.ZERO)
+	var dash_count := 64
+	var step_ang := TAU / float(dash_count)
+	for i in range(dash_count):
+		var a0 := float(i) * step_ang
+		var a1 := a0 + step_ang * 0.52
+		draw_arc(center_px, ring_r * pixels_per_meter, a0, a1, 4, LANE_MARK_COLOR, 1.4, true)
 
 	# Crosswalks with zebra stripes
 	for cw in map_data.get("crosswalks", []):
@@ -169,7 +205,7 @@ func _draw_map() -> void:
 	for lane in map_data.get("lanes", []):
 		var s := Vector2(float(lane["start"]["x"]), float(lane["start"]["y"]))
 		var e := Vector2(float(lane["end"]["x"]), float(lane["end"]["y"]))
-		draw_line(core_to_screen(s), core_to_screen(e), LANE_MARK_COLOR, 1.2)
+		draw_line(core_to_screen(s), core_to_screen(e), LANE_MARK_COLOR, 1.2, true)
 		if lane.get("stop_line") != null:
 			var sl := Vector2(float(lane["stop_line"]["x"]), float(lane["stop_line"]["y"]))
 			var heading := float(lane["heading"])
@@ -178,7 +214,8 @@ func _draw_map() -> void:
 				core_to_screen(sl - lat),
 				core_to_screen(sl + lat),
 				Color(0.95, 0.95, 0.98, 0.9),
-				2.5
+				2.4,
+				true
 			)
 
 
@@ -199,16 +236,31 @@ func _draw_signals() -> void:
 	for s in map_data.get("signals", []):
 		var p := core_to_screen(Vector2(float(s["position"]["x"]), float(s["position"]["y"])))
 		var col := ns_col if String(s["group"]) == "NorthSouth" else ew_col
-		draw_circle(p, 7.0, Color(0.08, 0.1, 0.14, 1.0))
-		draw_circle(p, 5.0, col)
+		draw_circle(p, 7.0, Color(0.08, 0.1, 0.14, 1.0), true, -1.0, true)
+		draw_circle(p, 4.8, col, true, -1.0, true)
+
+
+func _interp_pose_2d(entity: Dictionary) -> Array:
+	var cur_p := Vector2(float(entity["pose"]["position"]["x"]), float(entity["pose"]["position"]["y"]))
+	var cur_yaw := float(entity["pose"]["yaw"])
+	var id := int(entity["id"])
+	if interp_alpha >= 0.999 or not _prev_by_id.has(id):
+		return [cur_p, cur_yaw]
+	var prev_e: Dictionary = _prev_by_id[id]
+	var prev_p := Vector2(float(prev_e["pose"]["position"]["x"]), float(prev_e["pose"]["position"]["y"]))
+	var prev_yaw := float(prev_e["pose"]["yaw"])
+	var pos := prev_p.lerp(cur_p, interp_alpha)
+	var yaw := lerp_angle(prev_yaw, cur_yaw, interp_alpha)
+	return [pos, yaw]
 
 
 func _draw_entities() -> void:
 	for e in snapshot_data.get("entities", []):
 		var kind: String = e["kind"]
 		var stopped := typeof(e["motion_status"]) == TYPE_DICTIONARY
-		var pos := Vector2(float(e["pose"]["position"]["x"]), float(e["pose"]["position"]["y"]))
-		var yaw := float(e["pose"]["yaw"])
+		var interp := _interp_pose_2d(e)
+		var pos: Vector2 = interp[0]
+		var yaw: float = interp[1]
 		var fp: Dictionary = e["footprint"]
 
 		if fp.has("Rectangle"):
@@ -226,16 +278,16 @@ func _draw_entities() -> void:
 			var fill := STOPPED_COLOR if stopped else (EGO_COLOR if kind == "EgoVehicle" else NPC_COLOR)
 			draw_colored_polygon(corners, fill)
 			var outline := PackedVector2Array([corners[0], corners[1], corners[2], corners[3], corners[0]])
-			draw_polyline(outline, Color(0.95, 0.98, 1.0, 0.85), 1.4)
-			# Heading indicator
+			draw_polyline(outline, Color(0.95, 0.98, 1.0, 0.88), 1.4, true)
 			draw_line(
 				core_to_screen(pos),
 				core_to_screen(pos + fwd * (hl + 0.8)),
 				Color(0.98, 0.99, 1.0, 0.95),
-				2.0
+				2.0,
+				true
 			)
 		elif fp.has("Circle"):
-			var r := maxf(float(fp["Circle"]["radius"]) * pixels_per_meter, 4.5)
+			var r := maxf(float(fp["Circle"]["radius"]) * pixels_per_meter, 4.2)
 			var col := PED_WALK_COLOR
 			if stopped:
 				col = STOPPED_COLOR
@@ -247,6 +299,6 @@ func _draw_entities() -> void:
 					elif beh.has("WaitingAtCrosswalk"):
 						col = PED_WAIT_COLOR
 			var center_px := core_to_screen(pos)
-			draw_circle(center_px, r, col)
+			draw_circle(center_px, r, col, true, -1.0, true)
 			var fwd := Vector2(cos(yaw), sin(yaw))
-			draw_line(center_px, core_to_screen(pos + fwd * 0.8), Color(1, 1, 1, 0.85), 1.4)
+			draw_line(center_px, core_to_screen(pos + fwd * 0.8), Color(1, 1, 1, 0.85), 1.4, true)

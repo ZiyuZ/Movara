@@ -6,4 +6,6 @@ __pycache__/
 /python/dist/
 /python/.pytest_cache/
 /python/.ruff_cache/
+/python/src/movara/*.pyd
+/python/src/movara/*.pdb
 /client/.godot/

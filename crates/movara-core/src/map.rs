@@ -78,7 +78,7 @@ pub struct IntersectionConfig {
 impl Default for IntersectionConfig {
     fn default() -> Self {
         Self {
-            arm_length: 80.0,
+            arm_length: 48.0,
             lane_width: 3.5,
             lanes_per_direction: 1,
             sidewalk_width: 2.5,
@@ -145,6 +145,8 @@ pub struct StandardIntersection {
     pub config: IntersectionConfig,
     /// Half-width of the roadway (`lanes_per_direction * lane_width`).
     pub roadway_half_width: f64,
+    /// Centerline radius of the outer circular ring road connecting all 4 arms (m).
+    pub ring_radius: f64,
     pub lanes: Vec<LaneSegment>,
     pub sidewalks: Vec<SidewalkZone>,
     pub crosswalks: Vec<CrosswalkZone>,
@@ -259,6 +261,7 @@ impl StandardIntersection {
         Ok(Self {
             config,
             roadway_half_width: half,
+            ring_radius: arm_length,
             lanes,
             sidewalks,
             crosswalks,
@@ -281,10 +284,11 @@ impl StandardIntersection {
             .any(|zone| zone.bounds.contains(point))
         {
             SurfaceKind::Sidewalk
-        } else if point.x.abs().max(point.y.abs()) <= self.config.arm_length
-            && point.x.abs().min(point.y.abs()) <= self.roadway_half_width
-            && point.x.is_finite()
+        } else if point.x.is_finite()
             && point.y.is_finite()
+            && ((point.x.abs().max(point.y.abs()) <= self.config.arm_length
+                && point.x.abs().min(point.y.abs()) <= self.roadway_half_width)
+                || (point.x.hypot(point.y) - self.ring_radius).abs() <= self.roadway_half_width)
         {
             SurfaceKind::Roadway
         } else {

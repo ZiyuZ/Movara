@@ -24,10 +24,15 @@ const LATERAL_GRIP := 7500.0
 
 var manual_enabled: bool = false
 var locked_by_contact: bool = false
+var driver_eye_mount: Node3D
+
 var _rays: Array[RayCast3D] = []
 var _prev_compressions: Array[float] = [0.0, 0.0, 0.0, 0.0]
 var _steer_angle: float = 0.0
 var _body_material: StandardMaterial3D
+var _cabin_exterior: MeshInstance3D
+var _cockpit_interior: Node3D
+var _steering_wheel: Node3D
 
 
 func _ready() -> void:
@@ -36,7 +41,9 @@ func _ready() -> void:
 	angular_damp = 1.6
 	can_sleep = false
 	_build_visual_and_collider()
+	_build_cockpit_interior()
 	_build_suspension_rays()
+	set_cockpit_view(false)
 	set_manual_enabled(false)
 
 
@@ -61,16 +68,16 @@ func _build_visual_and_collider() -> void:
 	chassis.position = Vector3(0.0, 0.62, 0.0)
 	add_child(chassis)
 
-	var cabin := MeshInstance3D.new()
+	_cabin_exterior = MeshInstance3D.new()
 	var cabin_mesh := BoxMesh.new()
 	cabin_mesh.size = Vector3(2.25, 0.56, 1.64)
 	var glass_mat := StandardMaterial3D.new()
 	glass_mat.albedo_color = Color(0.11, 0.15, 0.21, 1.0)
 	glass_mat.roughness = 0.15
-	cabin.mesh = cabin_mesh
-	cabin.material_override = glass_mat
-	cabin.position = Vector3(-0.25, 1.24, 0.0)
-	add_child(cabin)
+	_cabin_exterior.mesh = cabin_mesh
+	_cabin_exterior.material_override = glass_mat
+	_cabin_exterior.position = Vector3(-0.25, 1.24, 0.0)
+	add_child(_cabin_exterior)
 
 	# Headlights (+X front)
 	var head_mat := StandardMaterial3D.new()
@@ -104,6 +111,102 @@ func _build_visual_and_collider() -> void:
 		add_child(wheel)
 
 
+func _build_cockpit_interior() -> void:
+	_cockpit_interior = Node3D.new()
+	_cockpit_interior.name = "CockpitInterior"
+	add_child(_cockpit_interior)
+
+	# Driver eye position (left-hand drive: -Z is left, +X is forward)
+	driver_eye_mount = Node3D.new()
+	driver_eye_mount.position = Vector3(0.05, 1.28, -0.36)
+	add_child(driver_eye_mount)
+
+	var dash_mat := StandardMaterial3D.new()
+	dash_mat.albedo_color = Color(0.10, 0.12, 0.15, 1.0)
+	dash_mat.roughness = 0.85
+
+	# Dashboard cowl
+	var dash := MeshInstance3D.new()
+	var dash_mesh := BoxMesh.new()
+	dash_mesh.size = Vector3(0.55, 0.22, 1.56)
+	dash.mesh = dash_mesh
+	dash.material_override = dash_mat
+	dash.position = Vector3(0.72, 0.98, 0.0)
+	_cockpit_interior.add_child(dash)
+
+	# Subtle teal cluster strip
+	var cluster := MeshInstance3D.new()
+	var cl_mesh := BoxMesh.new()
+	cl_mesh.size = Vector3(0.04, 0.07, 0.38)
+	var cl_mat := StandardMaterial3D.new()
+	cl_mat.albedo_color = Color(0.08, 0.72, 0.65, 1.0)
+	cl_mat.emission_enabled = true
+	cl_mat.emission = Color(0.08, 0.72, 0.65, 1.0)
+	cl_mat.emission_energy_multiplier = 0.8
+	cluster.mesh = cl_mesh
+	cluster.material_override = cl_mat
+	cluster.position = Vector3(0.50, 1.05, -0.36)
+	_cockpit_interior.add_child(cluster)
+
+	# Left & Right A-pillars
+	for z_side in [-0.74, 0.74]:
+		var pillar := MeshInstance3D.new()
+		var pm := BoxMesh.new()
+		pm.size = Vector3(0.07, 0.72, 0.07)
+		pillar.mesh = pm
+		pillar.material_override = dash_mat
+		pillar.position = Vector3(0.68, 1.32, z_side)
+		pillar.rotation = Vector3(0.0, 0.0, 0.42)
+		_cockpit_interior.add_child(pillar)
+
+	# Steering wheel assembly (rotates around local +X)
+	_steering_wheel = Node3D.new()
+	_steering_wheel.position = Vector3(0.46, 1.04, -0.36)
+	_cockpit_interior.add_child(_steering_wheel)
+
+	var rim_mat := StandardMaterial3D.new()
+	rim_mat.albedo_color = Color(0.16, 0.19, 0.24, 1.0)
+	rim_mat.roughness = 0.6
+
+	var rim := MeshInstance3D.new()
+	var torus := TorusMesh.new()
+	torus.inner_radius = 0.145
+	torus.outer_radius = 0.175
+	rim.mesh = torus
+	rim.material_override = rim_mat
+	rim.rotation = Vector3(0.0, 0.0, PI * 0.5)
+	_steering_wheel.add_child(rim)
+
+	var spoke := MeshInstance3D.new()
+	var spoke_mesh := BoxMesh.new()
+	spoke_mesh.size = Vector3(0.025, 0.03, 0.30)
+	spoke.mesh = spoke_mesh
+	spoke.material_override = rim_mat
+	_steering_wheel.add_child(spoke)
+
+	# Top center teal marker on steering wheel
+	var marker := MeshInstance3D.new()
+	var mm := BoxMesh.new()
+	mm.size = Vector3(0.035, 0.035, 0.03)
+	marker.mesh = mm
+	marker.material_override = cl_mat
+	marker.position = Vector3(0.0, 0.16, 0.0)
+	_steering_wheel.add_child(marker)
+
+
+func set_cockpit_view(enabled: bool) -> void:
+	if _cabin_exterior != null:
+		_cabin_exterior.visible = not enabled
+	if _cockpit_interior != null:
+		_cockpit_interior.visible = enabled
+
+
+func set_visual_steering(steering_rad: float) -> void:
+	if _steering_wheel != null:
+		# Visual wheel turns ~5x front wheel angle; left turn (+steer) rotates CCW looking toward +X
+		_steering_wheel.rotation.x = clampf(steering_rad * 5.0, -2.8, 2.8)
+
+
 func _build_suspension_rays() -> void:
 	for offset in WHEEL_OFFSETS:
 		var ray := RayCast3D.new()
@@ -123,7 +226,6 @@ func set_manual_enabled(enabled: bool) -> void:
 		freeze = false
 		sleeping = false
 	else:
-		# Zero physics overhead when driven by movara-core rule cruise
 		linear_velocity = Vector3.ZERO
 		angular_velocity = Vector3.ZERO
 		freeze = true
@@ -169,6 +271,7 @@ func step_keyboard_physics(delta: float) -> void:
 	var handbrake := Input.is_key_pressed(KEY_SHIFT)
 
 	_steer_angle = move_toward(_steer_angle, steer_input * MAX_STEER_RAD, delta * 2.8)
+	set_visual_steering(_steer_angle)
 
 	var fwd := global_transform.basis.x.normalized()
 	var up := global_transform.basis.y.normalized()
@@ -207,10 +310,8 @@ func step_keyboard_physics(delta: float) -> void:
 		elif fwd_speed > -6.0:
 			apply_central_force(fwd * throttle * (ENGINE_FORCE * 0.55))
 
-	# Lateral tire grip
 	apply_central_force(-right * lat_speed * LATERAL_GRIP)
 
-	# Ackermann-like yaw torque proportional to speed
 	var speed_factor := clampf(absf(fwd_speed) / 4.5, 0.0, 1.0)
 	var dir_sign := 1.0 if fwd_speed >= -0.05 else -1.0
 	apply_torque(up * (_steer_angle * dir_sign * speed_factor * STEER_TORQUE))

@@ -77,6 +77,8 @@ pub enum EntityMotionModel {
         state: VehicleMotionState,
         /// Assigned straight lane ID for built-in rule cruise.
         lane_id: Option<u32>,
+        /// Optional closed loop of waypoints (center cross + outer ring) for continuous rule cruise.
+        route_waypoints: Vec<Vec2>,
     },
     Pedestrian {
         params: PedestrianMotionParams,

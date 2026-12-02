@@ -4,6 +4,7 @@ class_name Scene3DView
 const ROAD_MAT_COLOR := Color(0.145, 0.165, 0.195, 1.0)
 const SIDEWALK_MAT_COLOR := Color(0.24, 0.27, 0.31, 1.0)
 const CROSSWALK_MAT_COLOR := Color(0.86, 0.89, 0.93, 1.0)
+const LANE_MARK_MAT_COLOR := Color(0.56, 0.63, 0.72, 1.0)
 const NPC_COLOR := Color(0.376, 0.647, 0.980, 1.0)
 const PED_WALK_COLOR := Color(0.204, 0.827, 0.600, 1.0)
 const PED_WAIT_COLOR := Color(0.984, 0.749, 0.141, 1.0)
@@ -12,11 +13,13 @@ const STOPPED_COLOR := Color(0.937, 0.267, 0.267, 1.0)
 
 var ego_vehicle: JoltEgoVehicle
 var camera: Camera3D
+var driver_cockpit_mode: bool = false
 
 var _world_root: Node3D
 var _entity_nodes: Dictionary = {} # entity_id -> Node3D
-var _signal_lamps: Array[Dictionary] = [] # { group: String, mat: StandardMaterial3D }
+var _signal_lamps: Array[Dictionary] = []
 var _ped_phase: float = 0.0
+var _prev_by_id: Dictionary = {}
 
 
 func _ready() -> void:
@@ -30,10 +33,19 @@ func _ready() -> void:
 	add_child(ego_vehicle)
 
 	camera = Camera3D.new()
-	camera.fov = 62.0
+	camera.fov = 64.0
+	camera.near = 0.08
 	camera.far = 350.0
 	camera.position = Vector3(0.0, 22.0, 32.0)
 	add_child(camera)
+
+
+func set_driver_cockpit_mode(enabled: bool) -> void:
+	driver_cockpit_mode = enabled
+	if ego_vehicle != null:
+		ego_vehicle.set_cockpit_view(enabled)
+	if camera != null:
+		camera.fov = 72.0 if enabled else 62.0
 
 
 func _setup_environment() -> void:
@@ -42,7 +54,7 @@ func _setup_environment() -> void:
 	env.background_color = Color(0.075, 0.102, 0.145, 1.0)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color(0.55, 0.62, 0.72, 1.0)
-	env.ambient_light_energy = 0.75
+	env.ambient_light_energy = 0.78
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 
 	var world_env := WorldEnvironment.new()
@@ -68,20 +80,22 @@ func build_from_map(bridge: MovaraBridge, map_data: Dictionary) -> void:
 	var cfg: Dictionary = map_data["config"]
 	var arm_len := float(cfg["arm_length"])
 	var half := float(map_data["roadway_half_width"])
+	var ring_r := float(map_data.get("ring_radius", arm_len))
+	var sw_w := float(cfg["sidewalk_width"])
 
 	# Ground plane with Jolt static collider
 	var ground_body := StaticBody3D.new()
 	ground_body.collision_layer = 1
 	var ground_col := CollisionShape3D.new()
 	var ground_shape := BoxShape3D.new()
-	ground_shape.size = Vector3(arm_len * 2.4, 1.0, arm_len * 2.4)
+	ground_shape.size = Vector3((ring_r + half + 30.0) * 2.0, 1.0, (ring_r + half + 30.0) * 2.0)
 	ground_col.shape = ground_shape
 	ground_col.position = Vector3(0.0, -0.5, 0.0)
 	ground_body.add_child(ground_col)
 
 	var ground_mesh := MeshInstance3D.new()
 	var plane := PlaneMesh.new()
-	plane.size = Vector2(arm_len * 2.4, arm_len * 2.4)
+	plane.size = Vector2((ring_r + half + 30.0) * 2.0, (ring_r + half + 30.0) * 2.0)
 	var ground_mat := StandardMaterial3D.new()
 	ground_mat.albedo_color = Color(0.09, 0.115, 0.145, 1.0)
 	ground_mat.roughness = 0.95
@@ -91,17 +105,27 @@ func build_from_map(bridge: MovaraBridge, map_data: Dictionary) -> void:
 	ground_body.add_child(ground_mesh)
 	_world_root.add_child(ground_body)
 
-	# Roadway strips
+	# Roadway strips (center cross)
 	var road_mat := StandardMaterial3D.new()
 	road_mat.albedo_color = ROAD_MAT_COLOR
 	road_mat.roughness = 0.88
 	_add_core_box(bridge, Vector2(-half, -arm_len), Vector2(half, arm_len), 0.02, 0.0, road_mat)
 	_add_core_box(bridge, Vector2(-arm_len, -half), Vector2(arm_len, half), 0.02, 0.0, road_mat)
 
-	# Raised sidewalks
+	# Outer circular ring roadway + outer/inner curbs + dashed centerline
 	var sw_mat := StandardMaterial3D.new()
 	sw_mat.albedo_color = SIDEWALK_MAT_COLOR
 	sw_mat.roughness = 0.9
+	var mark_mat := StandardMaterial3D.new()
+	mark_mat.albedo_color = LANE_MARK_MAT_COLOR
+	mark_mat.roughness = 0.65
+
+	_add_ring_mesh(ring_r - half, ring_r + half, 0.015, 96, road_mat)
+	_add_ring_mesh(ring_r + half, ring_r + half + sw_w, 0.12, 96, sw_mat)
+	_add_ring_mesh(ring_r - half - sw_w, ring_r - half, 0.12, 96, sw_mat)
+	_add_ring_dashes(ring_r, 0.16, 0.025, 64, mark_mat)
+
+	# Raised center sidewalks
 	for sw in map_data.get("sidewalks", []):
 		var b: Dictionary = sw["bounds"]
 		_add_core_box(
@@ -166,6 +190,56 @@ func build_from_map(bridge: MovaraBridge, map_data: Dictionary) -> void:
 		})
 
 
+func _add_ring_mesh(r_in: float, r_out: float, y: float, segments: int, mat: StandardMaterial3D) -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_normal(Vector3.UP)
+	for i in range(segments):
+		var a0 := TAU * float(i) / float(segments)
+		var a1 := TAU * float(i + 1) / float(segments)
+		var p0_in := Vector3(r_in * cos(a0), y, -r_in * sin(a0))
+		var p0_out := Vector3(r_out * cos(a0), y, -r_out * sin(a0))
+		var p1_in := Vector3(r_in * cos(a1), y, -r_in * sin(a1))
+		var p1_out := Vector3(r_out * cos(a1), y, -r_out * sin(a1))
+		# Top face winding for +Y normal
+		st.add_vertex(p0_in)
+		st.add_vertex(p0_out)
+		st.add_vertex(p1_out)
+		st.add_vertex(p0_in)
+		st.add_vertex(p1_out)
+		st.add_vertex(p1_in)
+	var mesh_inst := MeshInstance3D.new()
+	mesh_inst.mesh = st.commit()
+	mesh_inst.material_override = mat
+	_world_root.add_child(mesh_inst)
+
+
+func _add_ring_dashes(radius: float, width: float, y: float, dashes: int, mat: StandardMaterial3D) -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_normal(Vector3.UP)
+	var r_in := radius - width * 0.5
+	var r_out := radius + width * 0.5
+	var step_a := TAU / float(dashes)
+	for i in range(dashes):
+		var a0 := float(i) * step_a
+		var a1 := a0 + step_a * 0.52
+		var p0_in := Vector3(r_in * cos(a0), y, -r_in * sin(a0))
+		var p0_out := Vector3(r_out * cos(a0), y, -r_out * sin(a0))
+		var p1_in := Vector3(r_in * cos(a1), y, -r_in * sin(a1))
+		var p1_out := Vector3(r_out * cos(a1), y, -r_out * sin(a1))
+		st.add_vertex(p0_in)
+		st.add_vertex(p0_out)
+		st.add_vertex(p1_out)
+		st.add_vertex(p0_in)
+		st.add_vertex(p1_out)
+		st.add_vertex(p1_in)
+	var mesh_inst := MeshInstance3D.new()
+	mesh_inst.mesh = st.commit()
+	mesh_inst.material_override = mat
+	_world_root.add_child(mesh_inst)
+
+
 func _add_core_box(
 	bridge: MovaraBridge,
 	min_pt: Vector2,
@@ -195,10 +269,19 @@ func _signal_color(name_str: String) -> Color:
 			return Color(0.937, 0.267, 0.267, 1.0)
 
 
-func sync_snapshot(bridge: MovaraBridge, snapshot: Dictionary, delta: float) -> void:
+func sync_snapshot(
+	bridge: MovaraBridge,
+	snapshot: Dictionary,
+	delta: float,
+	prev_snapshot: Dictionary = {},
+	alpha: float = 1.0
+) -> void:
 	if snapshot.is_empty():
 		return
 	_ped_phase += delta * 7.5
+	_prev_by_id.clear()
+	for pe in prev_snapshot.get("entities", []):
+		_prev_by_id[int(pe["id"])] = pe
 
 	var sigs: Dictionary = snapshot.get("signals", {})
 	var ns_col := _signal_color(String(sigs.get("north_south", "Red")))
@@ -209,6 +292,7 @@ func sync_snapshot(bridge: MovaraBridge, snapshot: Dictionary, delta: float) -> 
 		mat.albedo_color = col
 		mat.emission = col
 
+	var a := clampf(alpha, 0.0, 1.0)
 	var seen: Dictionary = {}
 	for e in snapshot.get("entities", []):
 		var id := int(e["id"])
@@ -223,13 +307,26 @@ func sync_snapshot(bridge: MovaraBridge, snapshot: Dictionary, delta: float) -> 
 			float(e["pose"]["roll"])
 		)
 
+		if a < 0.999 and _prev_by_id.has(id):
+			var pe: Dictionary = _prev_by_id[id]
+			var pp: Dictionary = pe["pose"]["position"]
+			var prev_pos := bridge.core_pos_to_godot(float(pp["x"]), float(pp["y"]), float(pp["z"]))
+			var prev_rot := bridge.core_quat_to_godot(
+				float(pe["pose"]["yaw"]),
+				float(pe["pose"]["pitch"]),
+				float(pe["pose"]["roll"])
+			)
+			g_pos = prev_pos.lerp(g_pos, a)
+			g_rot = prev_rot.slerp(g_rot, a)
+
 		if kind == "EgoVehicle":
 			ego_vehicle.set_stopped_visual(stopped)
 			if not ego_vehicle.manual_enabled:
 				ego_vehicle.apply_kinematic_pose(g_pos, g_rot)
+				ego_vehicle.set_visual_steering(float(e.get("steering_angle", 0.0)))
 			elif stopped:
 				ego_vehicle.apply_kinematic_pose(g_pos, g_rot)
-			_update_chase_camera(delta)
+			_update_camera(delta)
 			continue
 
 		var node: Node3D = _entity_nodes.get(id)
@@ -298,7 +395,6 @@ func _create_npc_node(kind: String, entity: Dictionary) -> Node3D:
 		cabin.position = Vector3(-l * 0.06, 1.24, 0.0)
 		root.add_child(cabin)
 	else:
-		# Articulated pedestrian proxy (torso + head + animated legs)
 		var torso := MeshInstance3D.new()
 		var tm := CapsuleMesh.new()
 		tm.radius = 0.22
@@ -338,10 +434,15 @@ func _create_npc_node(kind: String, entity: Dictionary) -> Node3D:
 	return root
 
 
-func _update_chase_camera(delta: float) -> void:
+func _update_camera(delta: float) -> void:
 	if camera == null or ego_vehicle == null:
 		return
 	var fwd := ego_vehicle.global_transform.basis.x.normalized()
-	var target_pos := ego_vehicle.global_position - fwd * 11.5 + Vector3(0.0, 6.0, 0.0)
-	camera.global_position = camera.global_position.lerp(target_pos, clampf(delta * 8.0, 0.0, 1.0))
-	camera.look_at(ego_vehicle.global_position + fwd * 4.0 + Vector3(0.0, 1.2, 0.0), Vector3.UP)
+	var up := ego_vehicle.global_transform.basis.y.normalized()
+	if driver_cockpit_mode and ego_vehicle.driver_eye_mount != null:
+		camera.global_position = ego_vehicle.driver_eye_mount.global_position
+		camera.look_at(camera.global_position + fwd * 20.0 - up * 0.45, up)
+	else:
+		var target_pos := ego_vehicle.global_position - fwd * 11.5 + Vector3(0.0, 6.0, 0.0)
+		camera.global_position = camera.global_position.lerp(target_pos, clampf(delta * 10.0, 0.0, 1.0))
+		camera.look_at(ego_vehicle.global_position + fwd * 4.0 + Vector3(0.0, 1.2, 0.0), Vector3.UP)

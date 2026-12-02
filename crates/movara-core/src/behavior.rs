@@ -29,17 +29,32 @@ pub fn decide_vehicle_rule_cruise(
         params,
         state,
         lane_id,
+        route_waypoints,
     } = &entity.model
     else {
         unreachable!("vehicle policy requires a vehicle");
     };
-    let lane = lane_id.map(|id| map.lane(id).expect("assigned lane exists"));
     let position = entity.pose.position.xy();
+    let speed = state.longitudinal_speed;
+
+    // Closed-loop route tracking (center intersection + outer ring road)
+    if route_waypoints.len() >= 3 {
+        return decide_vehicle_ring_loop(
+            entity,
+            params,
+            state,
+            route_waypoints,
+            map,
+            signals,
+            all_snapshots,
+        );
+    }
+
+    let lane = lane_id.map(|id| map.lane(id).expect("assigned lane exists"));
     let heading = lane.map_or(entity.pose.yaw, |lane| lane.heading);
     let (sin, cos) = heading.sin_cos();
     let forward = Vec2::new(cos, sin);
     let lateral = Vec2::new(-sin, cos);
-    let speed = state.longitudinal_speed;
     let mut target_speed = lane.map_or(params.speed_max, |lane| {
         lane.speed_limit.min(params.speed_max)
     });
@@ -99,6 +114,164 @@ pub fn decide_vehicle_rule_cruise(
         target_steering_angle: (1.5
             * normalize_angle(target_heading - normalize_angle(entity.pose.yaw)))
         .clamp(-params.steering_angle_max, params.steering_angle_max),
+    }
+}
+
+fn decide_vehicle_ring_loop(
+    entity: &Entity,
+    params: &crate::motion::VehicleKinematicsParams,
+    state: &crate::motion::VehicleMotionState,
+    route: &[Vec2],
+    map: &StandardIntersection,
+    signals: &SignalSnapshot,
+    all_snapshots: &[EntitySnapshot],
+) -> VehicleControl {
+    let pos = entity.pose.position.xy();
+    let yaw = normalize_angle(entity.pose.yaw);
+    let (sy, cy) = yaw.sin_cos();
+    let forward = Vec2::new(cy, sy);
+    let lateral = Vec2::new(-sy, cy);
+    let speed = state.longitudinal_speed;
+    let n = route.len();
+
+    // Find nearest aligned segment on closed route polyline
+    let mut best_seg = 0usize;
+    let mut best_t = 0.0_f64;
+    let mut best_score = f64::INFINITY;
+    for i in 0..n {
+        let a = route[i];
+        let b = route[(i + 1) % n];
+        let ab = Vec2::new(b.x - a.x, b.y - a.y);
+        let len2 = ab.length_squared();
+        if len2 < 1e-9 {
+            continue;
+        }
+        let len = len2.sqrt();
+        let dir = Vec2::new(ab.x / len, ab.y / len);
+        let t = (Vec2::new(pos.x - a.x, pos.y - a.y).dot(ab) / len2).clamp(0.0, 1.0);
+        let proj = Vec2::new(a.x + ab.x * t, a.y + ab.y * t);
+        let dist = (pos.x - proj.x).hypot(pos.y - proj.y);
+        let align = dir.dot(forward);
+        let penalty = if align < -0.2 {
+            100.0
+        } else {
+            (1.0 - align) * 1.5
+        };
+        let score = dist + penalty;
+        if score < best_score {
+            best_score = score;
+            best_seg = i;
+            best_t = t;
+        }
+    }
+
+    // Walk forward along the closed polyline by lookahead distance
+    let lookahead = (4.5 + speed.abs() * 0.45).clamp(4.5, 11.0);
+    let mut rem = lookahead;
+    let mut seg = best_seg;
+    let mut a = route[seg];
+    let mut b = route[(seg + 1) % n];
+    let mut cur = Vec2::new(a.x + (b.x - a.x) * best_t, a.y + (b.y - a.y) * best_t);
+    let mut target = b;
+    for _ in 0..n {
+        let seg_len = (b.x - cur.x).hypot(b.y - cur.y);
+        if seg_len >= rem && seg_len > 1e-6 {
+            let frac = rem / seg_len;
+            target = Vec2::new(cur.x + (b.x - cur.x) * frac, cur.y + (b.y - cur.y) * frac);
+            break;
+        }
+        rem -= seg_len;
+        seg = (seg + 1) % n;
+        a = route[seg];
+        b = route[(seg + 1) % n];
+        cur = a;
+        target = b;
+    }
+
+    let to_target = Vec2::new(target.x - pos.x, target.y - pos.y);
+    let ld = to_target.length().max(0.5);
+    let alpha = normalize_angle(to_target.y.atan2(to_target.x) - yaw);
+    let raw_steer = (2.0 * params.wheelbase * alpha.sin() / ld).atan();
+    let target_steering_angle =
+        raw_steer.clamp(-params.steering_angle_max, params.steering_angle_max);
+
+    // Cornering speed comfort + nominal speed limit
+    let corner_speed = if target_steering_angle.abs() > 0.12 {
+        (5.5 / target_steering_angle.abs().sqrt()).clamp(4.5, 9.5)
+    } else {
+        map.config.speed_limit.min(params.speed_max).min(10.5)
+    };
+    let mut target_speed = corner_speed.min(params.speed_max);
+    let front = extent(entity.footprint, yaw, forward);
+    let mut braking = 0.0_f64;
+
+    // Stop-line compliance when approaching center intersection on any incoming arm
+    for lane in &map.lanes {
+        if !lane.is_incoming {
+            continue;
+        }
+        let (Some(line), Some(group)) = (lane.stop_line, lane.signal_group) else {
+            continue;
+        };
+        if color(signals, group) == SignalColor::Green {
+            continue;
+        }
+        let (ls, lc) = lane.heading.sin_cos();
+        let lane_fwd = Vec2::new(lc, ls);
+        if lane_fwd.dot(forward) < 0.7 {
+            continue;
+        }
+        let lane_lat = Vec2::new(-ls, lc);
+        let lat_err = Vec2::new(pos.x - line.x, pos.y - line.y)
+            .dot(lane_lat)
+            .abs();
+        if lat_err > lane.width * 0.75 {
+            continue;
+        }
+        let dist = Vec2::new(line.x - pos.x, line.y - pos.y).dot(lane_fwd) - front;
+        if (0.0..=28.0).contains(&dist) {
+            let clearance = (dist - 0.35).max(0.0);
+            let safe_speed = (-params.acceleration_min * clearance).sqrt();
+            target_speed = target_speed.min(safe_speed);
+            if speed > 0.0 && speed >= safe_speed {
+                braking = braking.max(speed * speed / (2.0 * clearance.max(0.1)));
+            }
+        }
+    }
+
+    // Car-following ahead in current heading corridor
+    let half_width = extent(entity.footprint, yaw, lateral) + 0.5;
+    let mut leader: Option<(f64, f64)> = None;
+    for other in all_snapshots {
+        if other.id == entity.id || other.kind == EntityKind::Pedestrian {
+            continue;
+        }
+        let delta = Vec2::new(other.pose.position.x - pos.x, other.pose.position.y - pos.y);
+        let along = delta.dot(forward);
+        let across = delta.dot(lateral).abs();
+        if along > 0.0
+            && along < 35.0
+            && across < half_width + extent(other.footprint, other.pose.yaw, lateral)
+        {
+            let gap = along - front - extent(other.footprint, other.pose.yaw, forward);
+            if leader.is_none_or(|(nearest, _)| gap < nearest) {
+                leader = Some((gap, other.linear_velocity.xy().dot(forward)));
+            }
+        }
+    }
+
+    let mut acceleration = 1.4 * (target_speed - speed);
+    if braking > 0.0 {
+        acceleration = acceleration.min(-braking);
+    }
+    if let Some((gap, leading_speed)) = leader {
+        let desired_gap = 2.5 + speed.max(0.0) * (1.2 + (speed - leading_speed).max(0.0) * 0.25);
+        acceleration = acceleration.min(0.8 * (gap - desired_gap) + 0.5 * (leading_speed - speed));
+    }
+
+    VehicleControl {
+        acceleration: acceleration.clamp(params.acceleration_min, params.acceleration_max),
+        target_steering_angle,
     }
 }
 
