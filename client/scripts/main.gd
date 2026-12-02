@@ -190,7 +190,7 @@ func _build_ui() -> void:
 	_viewport_3d = SubViewport.new()
 	_viewport_3d.handle_input_locally = false
 	_viewport_3d.msaa_3d = Viewport.MSAA_4X
-	_viewport_3d.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
+	_viewport_3d.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
 	_viewport_3d.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	_viewport_container.add_child(_viewport_3d)
 
@@ -215,10 +215,13 @@ func _build_ui() -> void:
 	hint_style.content_margin_top = 6
 	hint_style.content_margin_bottom = 6
 	hint_panel.add_theme_stylebox_override("panel", hint_style)
-	hint_panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	hint_panel.offset_left = -560
+	hint_panel.anchor_left = 1.0
+	hint_panel.anchor_right = 1.0
+	hint_panel.anchor_top = 1.0
+	hint_panel.anchor_bottom = 1.0
+	hint_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	hint_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	hint_panel.offset_right = -14
-	hint_panel.offset_top = -42
 	hint_panel.offset_bottom = -12
 	stage.add_child(hint_panel)
 
@@ -420,15 +423,28 @@ func _load_opendrive_package(map_name: String, xodr_path: String, glb_path: Stri
 	var net: Dictionary = JSON.parse_string(bridge.get_opendrive_network_json())
 	_tactical_2d.set_opendrive_network(net)
 
-	_set_loading(true, "Loading 3D scene & road colliders: %s..." % map_name, 68.0)
+	_set_loading(true, "Loading 3D scene: %s (0.0s)..." % map_name, 48.0)
 	await get_tree().process_frame
 
-	var load_res := _scene_3d.load_roadrunner_glb(glb_path)
+	var worker := Thread.new()
+	var start_ms := Time.get_ticks_msec()
+	worker.start(_scene_3d.parse_glb_to_state.bind(glb_path))
+	while worker.is_alive():
+		var elapsed_s := float(Time.get_ticks_msec() - start_ms) / 1000.0
+		var smooth_pct := 48.0 + 36.0 * (1.0 - exp(-elapsed_s * 0.45))
+		_set_loading(true, "Loading 3D scene: %s (%.1fs)..." % [map_name, elapsed_s], smooth_pct)
+		await get_tree().process_frame
+	var parsed: Dictionary = worker.wait_to_finish()
+
+	_set_loading(true, "Building road colliders: %s..." % map_name, 88.0)
+	await get_tree().process_frame
+
+	var load_res := _scene_3d.mount_parsed_glb(parsed)
 	if not bool(load_res.get("ok", false)):
 		_notice_label.text = "3D scene notice (%s): %s" % [map_name, String(load_res.get("error", ""))]
 		_notice_banner.visible = true
 
-	_set_loading(true, "Syncing initial traffic...", 92.0)
+	_set_loading(true, "Syncing initial traffic...", 96.0)
 	await get_tree().process_frame
 
 	prev_snapshot_data = {}

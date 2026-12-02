@@ -73,26 +73,46 @@ func _setup_environment() -> void:
 
 	var sun := DirectionalLight3D.new()
 	sun.light_color = Color(1.0, 0.98, 0.94, 1.0)
-	sun.light_energy = 1.45
+	sun.light_energy = 1.35
 	sun.shadow_enabled = true
+	sun.shadow_bias = 0.08
+	sun.shadow_normal_bias = 1.5
+	sun.directional_shadow_max_distance = 180.0
 	sun.rotation_degrees = Vector3(-50.0, 35.0, 0.0)
 	add_child(sun)
 
 
-func load_roadrunner_glb(asset_path: String) -> Dictionary:
-	for child in _world_root.get_children():
-		child.queue_free()
-	_signal_lamps.clear()
+func clear_entities() -> void:
+	for existing_id in _entity_nodes.keys():
+		var node: Node3D = _entity_nodes[existing_id]
+		if is_instance_valid(node):
+			node.queue_free()
+	_entity_nodes.clear()
+	_prev_by_id.clear()
 
+
+func parse_glb_to_state(asset_path: String) -> Dictionary:
 	if not FileAccess.file_exists(asset_path):
-		return {"ok": false, "error": "3D asset not found: " + asset_path, "collider_meshes": 0}
-
+		return {"ok": false, "error": "3D asset not found: " + asset_path}
 	var doc := GLTFDocument.new()
 	var state := GLTFState.new()
 	var err := doc.append_from_file(asset_path, state)
 	if err != OK:
-		return {"ok": false, "error": "GLTFDocument.append_from_file failed (code %d)" % err, "collider_meshes": 0}
+		return {"ok": false, "error": "GLTFDocument.append_from_file failed (code %d)" % err}
+	return {"ok": true, "doc": doc, "state": state}
 
+
+func mount_parsed_glb(parsed: Dictionary) -> Dictionary:
+	clear_entities()
+	for child in _world_root.get_children():
+		child.queue_free()
+	_signal_lamps.clear()
+
+	if not bool(parsed.get("ok", false)):
+		return {"ok": false, "error": String(parsed.get("error", "parse failed")), "collider_meshes": 0}
+
+	var doc: GLTFDocument = parsed["doc"]
+	var state: GLTFState = parsed["state"]
 	var scene_node := doc.generate_scene(state)
 	if scene_node == null:
 		return {"ok": false, "error": "GLTFDocument.generate_scene returned null", "collider_meshes": 0}
@@ -113,6 +133,10 @@ func load_roadrunner_glb(asset_path: String) -> Dictionary:
 		"collider_meshes": collider_count,
 		"flipped_fixed": flipped_fixed,
 	}
+
+
+func load_roadrunner_glb(asset_path: String) -> Dictionary:
+	return mount_parsed_glb(parse_glb_to_state(asset_path))
 
 
 func _has_inverted_road_basis(node: Node) -> bool:
@@ -150,6 +174,7 @@ func _attach_road_colliders(node: Node) -> int:
 
 
 func build_from_map(bridge: MovaraBridge, map_data: Dictionary) -> void:
+	clear_entities()
 	for child in _world_root.get_children():
 		child.queue_free()
 	_signal_lamps.clear()
