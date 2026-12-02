@@ -6,6 +6,7 @@
 pub mod behavior;
 pub mod contact;
 pub mod entity;
+pub mod environment;
 pub mod error;
 pub mod map;
 pub mod math;
@@ -21,6 +22,7 @@ pub use entity::{
     ContactId, ControlMode, Entity, EntityId, EntityKind, EntitySnapshot, Footprint, MotionStatus,
     PedestrianBehaviorState,
 };
+pub use environment::{EnvironmentState, Precipitation, SurfacePatch, SurfacePatchShape};
 pub use error::CoreError;
 pub use map::{
     CardinalDirection, CrosswalkZone, IntersectionConfig, LaneSegment, Rect2, SidewalkZone,

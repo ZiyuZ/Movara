@@ -53,8 +53,7 @@ impl RunningServer {
             sim,
             sim_config: config.sim_config,
             realtime: config.realtime,
-            paused: !config.realtime,
-            faulted: None,
+            mode: RunMode::initial(config.realtime),
         }));
         let mut server = Self {
             addr,
@@ -115,62 +114,92 @@ struct ServerState {
     sim: Simulation,
     sim_config: SimulationConfig,
     realtime: bool,
-    paused: bool,
-    faulted: Option<String>,
+    mode: RunMode,
+}
+
+enum RunMode {
+    Running,
+    Paused,
+    Faulted(String),
+}
+
+impl RunMode {
+    fn initial(realtime: bool) -> Self {
+        if realtime {
+            Self::Running
+        } else {
+            Self::Paused
+        }
+    }
 }
 
 impl ServerState {
     fn halt(&mut self, code: &str, message: String) -> ServerMessage {
-        self.paused = true;
-        self.faulted.get_or_insert_with(|| message.clone());
+        if !matches!(self.mode, RunMode::Faulted(_)) {
+            self.mode = RunMode::Faulted(message.clone());
+        }
         halted_error(code, message)
     }
 
-    fn respond(&mut self, request: ClientMessage) -> ServerMessage {
-        let result = match request {
-            ClientMessage::Hello { .. } => {
+    fn respond(&mut self, role: ClientRole, request: ClientMessage) -> ServerMessage {
+        if role == ClientRole::Observer
+            && !matches!(
+                request,
+                ClientMessage::Hello { .. } | ClientMessage::GetMap | ClientMessage::GetSnapshot
+            )
+        {
+            return match &self.mode {
+                RunMode::Faulted(reason) => halted_error("ServerHalted", reason.clone()),
+                _ => ServerMessage::Error {
+                    code: "ReadOnlyRole".to_owned(),
+                    message: "observers can only read the map and snapshot".to_owned(),
+                    halted: false,
+                },
+            };
+        }
+        let result = match (&self.mode, request) {
+            (_, ClientMessage::Hello { .. }) => {
                 return self.halt(
                     "ProtocolError",
                     "Hello is only allowed as the first message".to_owned(),
                 );
             }
-            ClientMessage::GetMap => {
+            (_, ClientMessage::GetMap) => {
                 return ServerMessage::Map {
                     map: self.sim.map().clone(),
                 };
             }
-            ClientMessage::GetSnapshot => {
+            (_, ClientMessage::GetSnapshot) => {
                 return ServerMessage::Snapshot {
                     snapshot: self.sim.snapshot(),
                 };
             }
-            ClientMessage::Reset => {
-                Simulation::new_standard_intersection(self.sim_config).map(|sim| {
+            (_, ClientMessage::Reset) => Simulation::new_standard_intersection(self.sim_config)
+                .map(|sim| {
                     self.sim = sim;
-                    self.faulted = None;
-                    self.paused = !self.realtime;
+                    self.mode = RunMode::initial(self.realtime);
                     ServerMessage::Snapshot {
                         snapshot: self.sim.snapshot(),
                     }
-                })
+                }),
+            (RunMode::Faulted(reason), _) => {
+                return halted_error("ServerHalted", reason.clone());
             }
-            _ if self.faulted.is_some() => {
-                return halted_error(
-                    "ServerHalted",
-                    self.faulted.clone().expect("fault is present"),
-                );
-            }
-            ClientMessage::SubmitCommand { command } => self
+            (_, ClientMessage::SubmitCommand { command }) => self
                 .sim
                 .submit_command(command)
                 .map(|result| ServerMessage::CommandAck { result }),
-            ClientMessage::Step { dt } => match dt {
+            (_, ClientMessage::Step { dt }) => match dt {
                 Some(dt) => self.sim.step_with_dt(dt),
                 None => self.sim.step(),
             }
             .map(|result| ServerMessage::StepAck { result }),
-            ClientMessage::SetPaused { paused } => {
-                self.paused = paused;
+            (_, ClientMessage::SetPaused { paused }) => {
+                self.mode = if paused {
+                    RunMode::Paused
+                } else {
+                    RunMode::Running
+                };
                 return ServerMessage::Snapshot {
                     snapshot: self.sim.snapshot(),
                 };
@@ -312,8 +341,11 @@ fn serve_client(stream: TcpStream, state: &Mutex<ServerState>, shutdown: &Atomic
         ServerMessage::Welcome {
             protocol_version: PROTOCOL_VERSION,
             ego_entity_id: state.sim.ego_entity_id(),
-            paused: state.paused,
-            faulted: state.faulted.clone(),
+            paused: !matches!(state.mode, RunMode::Running),
+            faulted: match &state.mode {
+                RunMode::Faulted(reason) => Some(reason.clone()),
+                _ => None,
+            },
         }
     };
     if write_frame(&mut stream, &welcome).is_ok() {
@@ -333,7 +365,7 @@ fn serve_client(stream: TcpStream, state: &Mutex<ServerState>, shutdown: &Atomic
                 if shutdown.load(Ordering::SeqCst) {
                     break;
                 }
-                state.respond(request)
+                state.respond(role, request)
             };
             if write_frame(&mut stream, &response).is_err() {
                 break;
@@ -382,8 +414,7 @@ fn run_realtime(state: &Mutex<ServerState>, shutdown: &AtomicBool, dt: Duration)
         }
         let mut state = state.lock().expect("server state mutex poisoned");
         if !shutdown.load(Ordering::SeqCst)
-            && !state.paused
-            && state.faulted.is_none()
+            && matches!(state.mode, RunMode::Running)
             && let Err(err) = state.sim.step()
         {
             state.halt("CoreError", err.to_string());

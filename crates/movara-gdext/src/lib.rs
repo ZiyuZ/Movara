@@ -13,10 +13,10 @@ use std::time::Duration;
 
 use godot::prelude::*;
 use movara_core::{
-    ActiveContact, Command, ContactId, ControlMode, CoordTransform, EntityId, EntityKind,
-    EntitySnapshot, Footprint, GodotQuat, GodotVec3, MotionStatus, OpenWorldTraffic, Pose3, Quat,
-    RoadNetwork, SignalColor, SignalGroup, Simulation, SimulationConfig, StepResult,
-    TrafficFlowConfig, Vec2, Vec3, WorldSnapshot, parse_xodr_file,
+    Command, ControlMode, CoordTransform, EntityId, EntityKind, EntitySnapshot, EnvironmentState,
+    Footprint, GodotQuat, GodotVec3, MotionStatus, OpenWorldTraffic, Pose3, Quat, RoadNetwork,
+    SignalColor, SignalGroup, Simulation, SimulationConfig, StepResult, TrafficFlowConfig, Vec2,
+    Vec3, WorldSnapshot, parse_xodr_file,
 };
 use movara_server::protocol::{read_frame, write_frame};
 use movara_server::{ClientMessage, ClientRole, ServerMessage};
@@ -100,12 +100,57 @@ impl MovaraBridge {
         Ok(reply)
     }
 
+    fn step_internal(&mut self, dt: Option<f64>) -> GString {
+        if self.halted {
+            return GString::new();
+        }
+        let result = match &mut self.backend {
+            Backend::Uninitialized => Err("MovaraBridge is not initialized".to_owned()),
+            Backend::Local { sim, .. } => match dt {
+                Some(dt) => sim.step_with_dt(dt),
+                None => sim.step(),
+            }
+            .map_err(|err| err.to_string()),
+            Backend::OpenDrive {
+                traffic,
+                dt: fixed_dt,
+                tick,
+                sim_time,
+                ..
+            } => {
+                let dt = dt.unwrap_or(*fixed_dt);
+                traffic
+                    .step(dt)
+                    .map(|_| {
+                        let from_tick = *tick;
+                        *tick += 1;
+                        *sim_time += dt;
+                        StepResult {
+                            from_tick,
+                            to_tick: *tick,
+                            dt,
+                            sim_time: *sim_time,
+                            state_version: *tick,
+                            events: Vec::new(),
+                        }
+                    })
+                    .map_err(|err| err.to_string())
+            }
+            Backend::Remote { .. } => match self.remote_request(&ClientMessage::Step { dt }) {
+                Ok(ServerMessage::StepAck { result }) => Ok(result),
+                Ok(other) => Err(format!("unexpected step response: {other:?}")),
+                Err(err) => Err(err),
+            },
+        };
+        match result.and_then(|step| serde_json::to_string(&step).map_err(|err| err.to_string())) {
+            Ok(json) => GString::from(&json),
+            Err(err) => self.fail_string(err),
+        }
+    }
+
     fn submit_command_internal(&mut self, command: Command) -> bool {
         if self.halted {
-            return self.fail(format!(
-                "simulation is halted (call reset to recover): {}",
-                self.last_error
-            ));
+            return false;
         }
         match &mut self.backend {
             Backend::Uninitialized => self.fail("MovaraBridge is not initialized"),
@@ -113,32 +158,57 @@ impl MovaraBridge {
                 Ok(_) => true,
                 Err(err) => self.fail(err.to_string()),
             },
-            Backend::OpenDrive { traffic, .. } => match command {
-                Command::SetEgoControlMode { mode, .. } => {
-                    let enable = mode == ControlMode::ExternalPhysics;
-                    match traffic.set_ego_external_physics(enable) {
+            Backend::OpenDrive { traffic, .. } => {
+                let target = match &command {
+                    Command::SetEgoControlMode { entity_id, .. }
+                    | Command::SyncExternalPose { entity_id, .. }
+                    | Command::ClearContact { entity_id } => Some(*entity_id),
+                    _ => None,
+                };
+                if let Some(target) = target
+                    && traffic
+                        .vehicles()
+                        .first()
+                        .is_none_or(|ego| ego.id != target.0)
+                {
+                    return self.fail_non_fatal(format!(
+                        "entity {} is not the OpenDRIVE ego vehicle",
+                        target.0
+                    ));
+                }
+                match command {
+                    Command::SetEgoControlMode {
+                        mode: ControlMode::ExternalControl,
+                        ..
+                    } => self.fail_non_fatal(
+                        "ExternalControl is not supported in OpenDRIVE traffic mode",
+                    ),
+                    Command::SetEgoControlMode { mode, .. } => {
+                        let enable = mode == ControlMode::ExternalPhysics;
+                        match traffic.set_ego_external_physics(enable) {
+                            Ok(()) => true,
+                            Err(err) => self.fail_non_fatal(err.to_string()),
+                        }
+                    }
+                    Command::SyncExternalPose {
+                        pose,
+                        linear_velocity,
+                        ..
+                    } => match traffic.sync_ego_pose(pose, linear_velocity) {
+                        Ok(()) => true,
+                        Err(err) => self.fail(err.to_string()),
+                    },
+                    Command::ClearContact { .. } => match traffic.clear_ego_contact() {
                         Ok(()) => true,
                         Err(err) => self.fail_non_fatal(err.to_string()),
+                    },
+                    Command::SetSignalOverride { group, color } => {
+                        traffic.set_signal_override(group, color);
+                        true
                     }
+                    _ => self.fail_non_fatal("command not applicable in OpenDRIVE traffic mode"),
                 }
-                Command::SyncExternalPose {
-                    pose,
-                    linear_velocity,
-                    ..
-                } => match traffic.sync_ego_pose(pose, linear_velocity) {
-                    Ok(()) => true,
-                    Err(err) => self.fail(err.to_string()),
-                },
-                Command::ClearContact { .. } => match traffic.clear_ego_contact() {
-                    Ok(()) => true,
-                    Err(err) => self.fail_non_fatal(err.to_string()),
-                },
-                Command::SetSignalOverride { group, color } => {
-                    traffic.set_signal_override(group, color);
-                    true
-                }
-                _ => self.fail_non_fatal("command not applicable in OpenDRIVE traffic mode"),
-            },
+            }
             Backend::Remote { .. } => {
                 match self.remote_request(&ClientMessage::SubmitCommand { command }) {
                     Ok(ServerMessage::CommandAck { .. }) => true,
@@ -374,108 +444,13 @@ impl MovaraBridge {
     /// Advance one fixed logic step and return `StepResult` JSON (empty on error).
     #[func]
     pub fn step(&mut self) -> GString {
-        if self.halted {
-            return self.fail_string(format!("simulation is halted: {}", self.last_error));
-        }
-        match &mut self.backend {
-            Backend::Uninitialized => self.fail_string("MovaraBridge is not initialized"),
-            Backend::Local { sim, .. } => match sim.step() {
-                Ok(result) => match serde_json::to_string(&result) {
-                    Ok(json) => GString::from(&json),
-                    Err(err) => self.fail_string(err.to_string()),
-                },
-                Err(err) => self.fail_string(err.to_string()),
-            },
-            Backend::OpenDrive {
-                traffic,
-                dt,
-                tick,
-                sim_time,
-                ..
-            } => match traffic.step(*dt) {
-                Ok(_) => {
-                    let from_tick = *tick;
-                    *tick += 1;
-                    *sim_time += *dt;
-                    let result = StepResult {
-                        from_tick,
-                        to_tick: *tick,
-                        dt: *dt,
-                        sim_time: *sim_time,
-                        state_version: *tick,
-                        events: Vec::new(),
-                    };
-                    match serde_json::to_string(&result) {
-                        Ok(json) => GString::from(&json),
-                        Err(err) => self.fail_string(err.to_string()),
-                    }
-                }
-                Err(err) => self.fail_string(err.to_string()),
-            },
-            Backend::Remote { .. } => {
-                match self.remote_request(&ClientMessage::Step { dt: None }) {
-                    Ok(ServerMessage::StepAck { result }) => match serde_json::to_string(&result) {
-                        Ok(json) => GString::from(&json),
-                        Err(err) => self.fail_string(err.to_string()),
-                    },
-                    Ok(other) => self.fail_string(format!("unexpected step response: {other:?}")),
-                    Err(err) => self.fail_string(err),
-                }
-            }
-        }
+        self.step_internal(None)
     }
 
-    /// Advance one step with explicit `dt` (used for testing hard-abort on `dt <= 0` / `NaN`).
+    /// Advance one step with explicit `dt`.
     #[func]
     pub fn step_with_dt(&mut self, dt: f64) -> GString {
-        if self.halted {
-            return self.fail_string(format!("simulation is halted: {}", self.last_error));
-        }
-        match &mut self.backend {
-            Backend::Uninitialized => self.fail_string("MovaraBridge is not initialized"),
-            Backend::Local { sim, .. } => match sim.step_with_dt(dt) {
-                Ok(result) => match serde_json::to_string(&result) {
-                    Ok(json) => GString::from(&json),
-                    Err(err) => self.fail_string(err.to_string()),
-                },
-                Err(err) => self.fail_string(err.to_string()),
-            },
-            Backend::OpenDrive {
-                traffic,
-                tick,
-                sim_time,
-                ..
-            } => match traffic.step(dt) {
-                Ok(_) => {
-                    let from_tick = *tick;
-                    *tick += 1;
-                    *sim_time += dt;
-                    let result = StepResult {
-                        from_tick,
-                        to_tick: *tick,
-                        dt,
-                        sim_time: *sim_time,
-                        state_version: *tick,
-                        events: Vec::new(),
-                    };
-                    match serde_json::to_string(&result) {
-                        Ok(json) => GString::from(&json),
-                        Err(err) => self.fail_string(err.to_string()),
-                    }
-                }
-                Err(err) => self.fail_string(err.to_string()),
-            },
-            Backend::Remote { .. } => {
-                match self.remote_request(&ClientMessage::Step { dt: Some(dt) }) {
-                    Ok(ServerMessage::StepAck { result }) => match serde_json::to_string(&result) {
-                        Ok(json) => GString::from(&json),
-                        Err(err) => self.fail_string(err.to_string()),
-                    },
-                    Ok(other) => self.fail_string(format!("unexpected step response: {other:?}")),
-                    Err(err) => self.fail_string(err),
-                }
-            }
-        }
+        self.step_internal(Some(dt))
     }
 
     #[func]
@@ -526,7 +501,7 @@ impl MovaraBridge {
                 ..
             } => {
                 let ego_manual = traffic.ego_external_physics();
-                let ego_contact = traffic.ego_contact_active();
+                let ego_contact = traffic.ego_contact_record();
                 let entities = traffic
                     .vehicles()
                     .iter()
@@ -546,9 +521,12 @@ impl MovaraBridge {
                             } else {
                                 ControlMode::CoreRuleCruise
                             },
-                            motion_status: if is_ego && ego_contact {
+                            motion_status: if let Some(contact) = ego_contact
+                                && is_ego
+                                && contact.first == EntityId(v.id)
+                            {
                                 MotionStatus::AccidentStopped {
-                                    contact_id: ContactId(1),
+                                    contact_id: contact.id,
                                 }
                             } else {
                                 MotionStatus::Active
@@ -571,24 +549,14 @@ impl MovaraBridge {
                         }
                     })
                     .collect();
-                let active_contacts = if ego_contact {
-                    traffic.vehicles().first().map_or_else(Vec::new, |ego| {
-                        vec![ActiveContact {
-                            id: ContactId(1),
-                            first: EntityId(ego.id),
-                            second: EntityId(ego.id),
-                        }]
-                    })
-                } else {
-                    Vec::new()
-                };
                 let snapshot = WorldSnapshot {
                     tick: *tick,
                     sim_time: *sim_time,
                     state_version: *tick,
                     signals: traffic.signal_snapshot(),
                     entities,
-                    active_contacts,
+                    active_contacts: ego_contact.into_iter().collect(),
+                    environment: *traffic.environment(),
                 };
                 match serde_json::to_string(&snapshot) {
                     Ok(json) => GString::from(&json),
@@ -671,6 +639,50 @@ impl MovaraBridge {
             group: parsed_group,
             color: parsed_color,
         })
+    }
+
+    /// Set the weather and sun presets for an in-process world.
+    #[func]
+    pub fn set_environment_preset(&mut self, weather: GString, sun: GString) -> bool {
+        let mut environment = match weather.to_string().as_str() {
+            "Clear" => EnvironmentState::clear(),
+            "Fog" => EnvironmentState::fog(),
+            "Rain" => EnvironmentState::rain(),
+            "Snow" => EnvironmentState::snow(),
+            other => return self.fail_non_fatal(format!("unknown weather preset `{other}`")),
+        };
+        (environment.sun_elevation_deg, environment.sun_azimuth_deg) =
+            match sun.to_string().as_str() {
+                "Noon" => EnvironmentState::SUN_NOON,
+                "Morning" => EnvironmentState::SUN_MORNING,
+                "Golden" => EnvironmentState::SUN_GOLDEN,
+                "Dusk" => EnvironmentState::SUN_DUSK,
+                other => return self.fail_non_fatal(format!("unknown sun preset `{other}`")),
+            };
+        let result = match &mut self.backend {
+            Backend::Local { sim, .. } => sim.set_environment(environment),
+            Backend::OpenDrive { traffic, .. } => traffic.set_environment(environment),
+            _ => return self.fail_non_fatal("environment presets require an in-process world"),
+        };
+        match result {
+            Ok(()) => true,
+            Err(err) => self.fail_non_fatal(err.to_string()),
+        }
+    }
+
+    /// Query local road grip at a Godot world position. Uses dry grip without an in-process world.
+    #[func]
+    pub fn get_friction_at_godot_pos(&self, pos: Vector3) -> f64 {
+        let position = GodotVec3::new(f64::from(pos.x), f64::from(pos.y), f64::from(pos.z));
+        let Ok(position) = self.coord.godot_pos_to_core(position) else {
+            godot_warn!("[MovaraBridge] invalid road grip query position");
+            return 1.0;
+        };
+        match &self.backend {
+            Backend::Local { sim, .. } => sim.effective_friction_at(position),
+            Backend::OpenDrive { traffic, .. } => traffic.effective_friction_at(position),
+            _ => 1.0,
+        }
     }
 
     /// Single authoritative Z-up -> Y-up position conversion for Godot nodes.

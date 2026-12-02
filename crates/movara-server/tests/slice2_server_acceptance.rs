@@ -151,3 +151,49 @@ fn critical_driver_disconnect_halts_server() {
 
     server.shutdown();
 }
+
+#[test]
+fn observer_can_read_but_cannot_modify_the_world() {
+    let server = RunningServer::start(ServerConfig {
+        bind_addr: "127.0.0.1:0".to_owned(),
+        ..ServerConfig::default()
+    })
+    .expect("start server");
+    let addr = server.local_addr();
+    let mut observer = connect_client(addr, "observer", ClientRole::Observer);
+    let mut controller = connect_client(addr, "controller", ClientRole::Controller);
+
+    for request in [
+        ClientMessage::Step { dt: None },
+        ClientMessage::SetPaused { paused: false },
+        ClientMessage::Reset,
+        ClientMessage::SubmitCommand {
+            command: Command::ClearContact {
+                entity_id: EntityId(999_999),
+            },
+        },
+    ] {
+        write_frame(&mut observer, &request).expect("send observer command");
+        assert!(matches!(
+            read_frame::<_, ServerMessage>(&mut observer).expect("read rejection"),
+            ServerMessage::Error { code, halted: false, .. } if code == "ReadOnlyRole"
+        ));
+    }
+
+    write_frame(&mut observer, &ClientMessage::GetMap).expect("request map");
+    assert!(matches!(
+        read_frame::<_, ServerMessage>(&mut observer).expect("read map"),
+        ServerMessage::Map { .. }
+    ));
+    write_frame(&mut observer, &ClientMessage::GetSnapshot).expect("request snapshot");
+    assert!(matches!(
+        read_frame::<_, ServerMessage>(&mut observer).expect("read snapshot"),
+        ServerMessage::Snapshot { snapshot } if snapshot.tick == 0
+    ));
+    write_frame(&mut controller, &ClientMessage::Step { dt: None }).expect("step controller");
+    assert!(matches!(
+        read_frame::<_, ServerMessage>(&mut controller).expect("read step"),
+        ServerMessage::StepAck { result } if result.to_tick == 1
+    ));
+    server.shutdown();
+}

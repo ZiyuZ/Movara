@@ -3,9 +3,11 @@
 
 use std::path::PathBuf;
 
+use movara_core::contact::footprints_overlap;
 use movara_core::{
-    CoreError, OpenWorldTraffic, Pose3, RoadNetwork, SignalColor, SignalGroup, TrafficFlowConfig,
-    Vec3, parse_xodr, parse_xodr_file,
+    CoreError, EnvironmentState, Footprint, OpenWorldTraffic, Pose3, RoadNetwork, SignalColor,
+    SignalGroup, Simulation, SimulationConfig, SurfacePatch, SurfacePatchShape, TrafficFlowConfig,
+    Vec2, Vec3, are_vertically_separated, parse_xodr, parse_xodr_file,
 };
 
 #[test]
@@ -89,10 +91,15 @@ fn opendrive_auto_cruise_yields_without_self_contact() {
     if path.exists() {
         let map = parse_xodr_file(&path).expect("parse USCityBlockBidirectional");
         let net = RoadNetwork::from_opendrive(&map, 2.5).expect("build real network");
+        let config = TrafficFlowConfig::default();
+        let footprint = Footprint::Rectangle {
+            length: config.vehicle_length,
+            width: config.vehicle_width,
+        };
+        let height = config.vehicle_height;
         for (dt, steps) in [(0.05, 400), (0.02, 1_000)] {
             let mut traffic =
-                OpenWorldTraffic::new(net.clone(), TrafficFlowConfig::default(), 2026)
-                    .expect("initialize real traffic");
+                OpenWorldTraffic::new(net.clone(), config, 2026).expect("initialize real traffic");
             let mut distance = 0.0;
             let mut samples = 0;
             for step in 0..steps {
@@ -102,6 +109,19 @@ fn opendrive_auto_cruise_yields_without_self_contact() {
                     !traffic.ego_contact_active(),
                     "auto ego contact at step {step} with dt={dt}"
                 );
+                for (index, first) in traffic.vehicles().iter().enumerate() {
+                    for second in &traffic.vehicles()[index + 1..] {
+                        assert!(
+                            are_vertically_separated(
+                                first.pose.position.z,
+                                height,
+                                second.pose.position.z,
+                                height
+                            ) || !footprints_overlap(footprint, first.pose, footprint, second.pose),
+                            "overlap at step {step} with dt={dt}: {first:?} / {second:?}",
+                        );
+                    }
+                }
                 if step >= steps * 3 / 4 {
                     for vehicle in traffic.vehicles() {
                         if let Ok(index) = previous.binary_search_by_key(&vehicle.id, |v| v.id) {
@@ -224,6 +244,7 @@ fn opendrive_ego_external_physics_and_vertical_separation() {
     );
 
     // Place ego at the exact same 3D pose as another vehicle: MUST trigger contact
+    let other_id = flow.vehicles()[1].id;
     let other_pose_now = flow.vehicles()[1].pose;
     flow.sync_ego_pose(other_pose_now, Vec3::ZERO)
         .expect("sync colliding pose");
@@ -232,10 +253,116 @@ fn opendrive_ego_external_physics_and_vertical_separation() {
         flow.ego_contact_active(),
         "overlapping vehicles at same elevation must trigger contact"
     );
+    assert_eq!(flow.ego_contact_other_id(), Some(other_id));
+    let contact = flow.ego_contact_record().expect("contact details");
+    assert_eq!(contact.first.0, flow.vehicles()[0].id);
+    assert_eq!(contact.second.0, other_id);
+    let a = flow.vehicles()[0].pose.position;
+    let b = flow.vehicles()[1].pose.position;
+    assert_eq!(
+        contact.contact_point,
+        Some(Vec3::new(
+            a.x.midpoint(b.x),
+            a.y.midpoint(b.y),
+            a.z.midpoint(b.z)
+        ))
+    );
 
     // Clear contact restores clean state
     flow.clear_ego_contact().expect("clear ego contact");
     assert!(!flow.ego_contact_active());
+    assert_eq!(flow.ego_contact_other_id(), None);
+}
+
+#[test]
+fn weather_presets_and_surface_patches_respect_elevation() {
+    let rain = EnvironmentState::rain();
+    assert_eq!(rain.global_friction_scale, 0.68);
+    assert_eq!(EnvironmentState::snow().global_friction_scale, 0.42);
+    let ice = SurfacePatch {
+        center: Vec3::ZERO,
+        shape: SurfacePatchShape::Circle { radius: 4.0 },
+        z_min: -0.1,
+        z_max: 0.1,
+        friction_scale: 0.25,
+    };
+    let bridge = SurfacePatch {
+        center: Vec3::new(0.0, 0.0, 6.0),
+        shape: SurfacePatchShape::Box {
+            half_extents: Vec2::new(2.0, 1.0),
+        },
+        z_min: 5.9,
+        z_max: 6.1,
+        friction_scale: 0.5,
+    };
+    let mut sim = Simulation::new_empty(SimulationConfig::default()).expect("empty world");
+    sim.set_environment(rain).expect("set rain");
+    sim.set_surface_patches(vec![ice, bridge])
+        .expect("set patches");
+    assert_eq!(sim.snapshot().environment, rain);
+    assert_eq!(sim.effective_friction_at(Vec3::ZERO), 0.25);
+    assert_eq!(sim.effective_friction_at(Vec3::new(2.0, 1.0, 6.0)), 0.5);
+    assert_eq!(sim.effective_friction_at(Vec3::new(0.0, 0.0, 3.0)), 0.68);
+    assert_eq!(sim.effective_friction_at(Vec3::new(5.0, 0.0, 0.0)), 0.68);
+    assert!(
+        sim.set_environment(EnvironmentState {
+            global_friction_scale: f64::NAN,
+            ..rain
+        })
+        .is_err()
+    );
+    assert_eq!(sim.snapshot().environment, rain);
+}
+
+#[test]
+fn slippery_roads_brake_earlier_at_a_red_light() {
+    let map = parse_xodr(r#"<OpenDRIVE><header revMajor="1" revMinor="8"/>
+        <road id="1" length="80" junction="-1">
+        <planView><geometry s="0" x="0" y="0" hdg="0" length="80"><line/></geometry></planView>
+        <lanes><laneSection s="0"><right><lane id="-1" type="driving">
+        <width sOffset="0" a="3.5" b="0" c="0" d="0"/>
+        </lane></right></laneSection></lanes>
+        <signals><signal id="1" dynamic="yes" s="78" t="0" zOffset="0" orientation="+" type="1000001"/></signals>
+        </road></OpenDRIVE>"#).expect("parse approach");
+    let network = RoadNetwork::from_opendrive(&map, 2.5).expect("build approach");
+    let braking_station = |environment, patches| {
+        let config = TrafficFlowConfig {
+            target_vehicle_count: 1,
+            ..Default::default()
+        };
+        let mut traffic =
+            OpenWorldTraffic::new(network.clone(), config, 42).expect("initialize approach");
+        traffic.set_environment(environment).unwrap();
+        traffic.set_surface_patches(patches).unwrap();
+        traffic.set_signal_override(SignalGroup::EastWest, Some(SignalColor::Red));
+        for _ in 0..180 {
+            traffic.step(0.05).unwrap();
+            let car = &traffic.vehicles()[0];
+            if car.brake_light {
+                return car.s_along_lane;
+            }
+        }
+        panic!("car did not brake");
+    };
+    let clear = braking_station(EnvironmentState::clear(), Vec::new());
+    let rain = braking_station(EnvironmentState::rain(), Vec::new());
+    let snow = braking_station(EnvironmentState::snow(), Vec::new());
+    let ice = braking_station(
+        EnvironmentState::clear(),
+        vec![SurfacePatch {
+            center: Vec3::new(40.0, 0.0, 0.0),
+            shape: SurfacePatchShape::Box {
+                half_extents: Vec2::new(40.0, 5.0),
+            },
+            z_min: -0.1,
+            z_max: 0.1,
+            friction_scale: 0.25,
+        }],
+    );
+    assert!(
+        ice < snow && snow < rain && rain < clear,
+        "braking stations: {ice}, {snow}, {rain}, {clear}"
+    );
 }
 
 #[test]

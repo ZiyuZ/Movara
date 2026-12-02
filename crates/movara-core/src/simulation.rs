@@ -12,6 +12,7 @@ use crate::entity::{
     ContactId, ControlMode, Entity, EntityId, EntityKind, EntityMotionModel, EntitySnapshot,
     Footprint, MotionStatus, PedestrianBehaviorState,
 };
+use crate::environment::{EnvironmentState, SurfacePatch};
 use crate::error::{CoreError, ensure_finite};
 use crate::map::{CardinalDirection, IntersectionConfig, StandardIntersection};
 use crate::math::{DeterministicRng, Pose3, Vec2, Vec3};
@@ -257,6 +258,8 @@ pub struct Simulation {
     ego_entity_id: Option<EntityId>,
     entities: BTreeMap<EntityId, Entity>,
     active_contacts: Vec<ActiveContact>,
+    environment: EnvironmentState,
+    surface_patches: Vec<SurfacePatch>,
     /// Pairs explicitly cleared by `ClearContact` that have not yet separated.
     cleared_contact_pairs: Vec<(EntityId, EntityId)>,
     pending_external_poses: BTreeMap<EntityId, PendingExternalPose>,
@@ -282,6 +285,8 @@ impl Simulation {
             ego_entity_id: None,
             entities: BTreeMap::new(),
             active_contacts: Vec::new(),
+            environment: EnvironmentState::default(),
+            surface_patches: Vec::new(),
             cleared_contact_pairs: Vec::new(),
             pending_external_poses: BTreeMap::new(),
             pending_vehicle_controls: BTreeMap::new(),
@@ -736,6 +741,7 @@ impl Simulation {
                 id: ContactId(0),
                 first,
                 second,
+                contact_point: None,
             });
         }
         let mut next_contact_id = self.next_contact_id;
@@ -775,10 +781,17 @@ impl Simulation {
                     }
                 }
             }
+            let first_position = entities[&hit.first].pose.position;
+            let second_position = entities[&hit.second].pose.position;
             let new_contact = ActiveContact {
                 id: contact_id,
                 first: hit.first,
                 second: hit.second,
+                contact_point: Some(Vec3::new(
+                    first_position.x.midpoint(second_position.x),
+                    first_position.y.midpoint(second_position.y),
+                    first_position.z.midpoint(second_position.z),
+                )),
             };
             active_contacts.push(new_contact);
             ignored_contacts.push(new_contact);
@@ -967,7 +980,37 @@ impl Simulation {
             signals: self.signals.snapshot(),
             entities: self.entities.values().map(Entity::to_snapshot).collect(),
             active_contacts: self.active_contacts.clone(),
+            environment: self.environment,
         }
+    }
+
+    pub fn environment(&self) -> &EnvironmentState {
+        &self.environment
+    }
+
+    pub fn set_environment(&mut self, environment: EnvironmentState) -> Result<(), CoreError> {
+        environment.validate()?;
+        if self.environment != environment {
+            self.environment = environment;
+            self.state_version += 1;
+        }
+        Ok(())
+    }
+
+    pub fn set_surface_patches(&mut self, patches: Vec<SurfacePatch>) -> Result<(), CoreError> {
+        for patch in &patches {
+            patch.validate()?;
+        }
+        if self.surface_patches != patches {
+            self.surface_patches = patches;
+            self.state_version += 1;
+        }
+        Ok(())
+    }
+
+    pub fn effective_friction_at(&self, pos: Vec3) -> f64 {
+        self.environment
+            .effective_friction_at(pos, &self.surface_patches)
     }
 
     pub fn config(&self) -> &SimulationConfig {

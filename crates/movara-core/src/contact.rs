@@ -7,11 +7,14 @@ use crate::math::{Pose3, Vec2, Vec3, normalize_angle};
 use crate::motion::PoseSample;
 
 /// Active contact process between two entities (ordered `first < second`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ActiveContact {
     pub id: ContactId,
     pub first: EntityId,
     pub second: EntityId,
+    /// Midpoint of the two body centers when contact began, in core coordinates.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contact_point: Option<Vec3>,
 }
 
 /// Swept motion trajectory of one entity across `[t_start, t_end]` within a logic step.
