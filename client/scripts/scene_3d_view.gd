@@ -25,6 +25,12 @@ var _ped_phase: float = 0.0
 var _blinker_clock: float = 0.0
 var _prev_by_id: Dictionary = {}
 var _asset_library := VehicleAssetLibrary.new()
+var _sky_mat: ProceduralSkyMaterial
+var _env: Environment
+var _sun: DirectionalLight3D
+var _rain_particles: GPUParticles3D
+var _sun_preset: String = "Noon"
+var _weather_preset: String = "Clear"
 
 
 func _ready() -> void:
@@ -43,6 +49,18 @@ func _ready() -> void:
 	camera.far = 1500.0
 	camera.position = Vector3(0.0, 22.0, 32.0)
 	add_child(camera)
+	_setup_rain_particles()
+	_apply_atmosphere()
+
+
+func set_sun_preset(preset: String) -> void:
+	_sun_preset = preset
+	_apply_atmosphere()
+
+
+func set_weather_preset(preset: String) -> void:
+	_weather_preset = preset
+	_apply_atmosphere()
 
 
 func set_driver_cockpit_mode(enabled: bool) -> void:
@@ -54,37 +72,143 @@ func set_driver_cockpit_mode(enabled: bool) -> void:
 
 
 func _setup_environment() -> void:
-	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.24, 0.48, 0.82, 1.0)
-	sky_mat.sky_horizon_color = Color(0.68, 0.78, 0.88, 1.0)
-	sky_mat.ground_bottom_color = Color(0.16, 0.18, 0.21, 1.0)
-	sky_mat.ground_horizon_color = Color(0.55, 0.62, 0.68, 1.0)
-	sky_mat.sun_angle_max = 30.0
+	_sky_mat = ProceduralSkyMaterial.new()
+	_sky_mat.sun_angle_max = 30.0
 
 	var sky := Sky.new()
-	sky.sky_material = sky_mat
+	sky.sky_material = _sky_mat
 
-	var env := Environment.new()
-	env.background_mode = Environment.BG_SKY
-	env.sky = sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_sky_contribution = 0.75
-	env.ambient_light_energy = 0.85
-	env.tonemap_mode = Environment.TONE_MAPPER_AGX
+	_env = Environment.new()
+	_env.background_mode = Environment.BG_SKY
+	_env.sky = sky
+	_env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	_env.ambient_light_sky_contribution = 0.75
+	_env.ambient_light_energy = 0.85
+	_env.tonemap_mode = Environment.TONE_MAPPER_AGX
 
 	var world_env := WorldEnvironment.new()
-	world_env.environment = env
+	world_env.environment = _env
 	add_child(world_env)
 
-	var sun := DirectionalLight3D.new()
-	sun.light_color = Color(1.0, 0.98, 0.94, 1.0)
-	sun.light_energy = 1.35
-	sun.shadow_enabled = true
-	sun.shadow_bias = 0.08
-	sun.shadow_normal_bias = 1.5
-	sun.directional_shadow_max_distance = 180.0
-	sun.rotation_degrees = Vector3(-50.0, 35.0, 0.0)
-	add_child(sun)
+	_sun = DirectionalLight3D.new()
+	_sun.shadow_enabled = true
+	_sun.shadow_bias = 0.08
+	_sun.shadow_normal_bias = 1.5
+	_sun.directional_shadow_max_distance = 180.0
+	add_child(_sun)
+
+
+func _setup_rain_particles() -> void:
+	_rain_particles = GPUParticles3D.new()
+	_rain_particles.amount = 1400
+	_rain_particles.lifetime = 0.85
+	_rain_particles.local_coords = false
+	_rain_particles.visibility_aabb = AABB(Vector3(-25.0, -18.0, -25.0), Vector3(50.0, 32.0, 50.0))
+	_rain_particles.emitting = false
+	_rain_particles.visible = false
+
+	var pmat := ParticleProcessMaterial.new()
+	pmat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	pmat.emission_box_extents = Vector3(16.0, 2.0, 16.0)
+	pmat.direction = Vector3(0.0, -1.0, 0.0)
+	pmat.spread = 3.0
+	pmat.gravity = Vector3(0.0, -24.0, 0.0)
+	pmat.initial_velocity_min = 16.0
+	pmat.initial_velocity_max = 22.0
+	_rain_particles.process_material = pmat
+
+	var streak := BoxMesh.new()
+	streak.size = Vector3(0.016, 0.55, 0.016)
+	var smat := StandardMaterial3D.new()
+	smat.albedo_color = Color(0.76, 0.84, 0.94, 0.42)
+	smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	smat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	streak.material = smat
+	_rain_particles.draw_pass_1 = streak
+	_rain_particles.position = Vector3(0.0, 11.0, -8.0)
+	camera.add_child(_rain_particles)
+
+
+func _apply_atmosphere() -> void:
+	if _sky_mat == null or _env == null or _sun == null:
+		return
+
+	var sky_top := Color(0.24, 0.48, 0.82, 1.0)
+	var sky_hor := Color(0.68, 0.78, 0.88, 1.0)
+	var gnd_hor := Color(0.55, 0.62, 0.68, 1.0)
+	var sun_col := Color(1.0, 0.98, 0.94, 1.0)
+	var sun_energy := 1.38
+	var amb_energy := 0.85
+	var sun_rot := Vector3(-56.0, 35.0, 0.0)
+
+	match _sun_preset:
+		"Morning":
+			sky_top = Color(0.28, 0.52, 0.80, 1.0)
+			sky_hor = Color(0.90, 0.82, 0.72, 1.0)
+			gnd_hor = Color(0.66, 0.62, 0.58, 1.0)
+			sun_col = Color(1.0, 0.92, 0.80, 1.0)
+			sun_energy = 1.18
+			amb_energy = 0.78
+			sun_rot = Vector3(-22.0, -68.0, 0.0)
+		"Golden":
+			sky_top = Color(0.20, 0.30, 0.52, 1.0)
+			sky_hor = Color(0.95, 0.58, 0.34, 1.0)
+			gnd_hor = Color(0.55, 0.40, 0.32, 1.0)
+			sun_col = Color(1.0, 0.72, 0.44, 1.0)
+			sun_energy = 1.08
+			amb_energy = 0.68
+			sun_rot = Vector3(-13.0, 118.0, 0.0)
+		"Dusk":
+			sky_top = Color(0.08, 0.12, 0.24, 1.0)
+			sky_hor = Color(0.24, 0.30, 0.46, 1.0)
+			gnd_hor = Color(0.14, 0.16, 0.22, 1.0)
+			sun_col = Color(0.56, 0.68, 0.92, 1.0)
+			sun_energy = 0.42
+			amb_energy = 0.46
+			sun_rot = Vector3(-6.0, 138.0, 0.0)
+
+	match _weather_preset:
+		"Fog":
+			sky_top = sky_top.lerp(Color(0.68, 0.73, 0.78, 1.0), 0.72)
+			sky_hor = sky_hor.lerp(Color(0.78, 0.82, 0.86, 1.0), 0.80)
+			gnd_hor = sky_hor
+			sun_energy *= 0.52
+			_env.fog_enabled = true
+			_env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
+			_env.fog_light_color = sky_hor
+			_env.fog_density = 0.017
+			_env.fog_aerial_perspective = 0.65
+			if _rain_particles != null:
+				_rain_particles.emitting = false
+				_rain_particles.visible = false
+		"Rain":
+			sky_top = sky_top.lerp(Color(0.32, 0.38, 0.46, 1.0), 0.76)
+			sky_hor = sky_hor.lerp(Color(0.46, 0.52, 0.60, 1.0), 0.76)
+			gnd_hor = sky_hor.darkened(0.25)
+			sun_energy *= 0.42
+			amb_energy *= 0.82
+			_env.fog_enabled = true
+			_env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
+			_env.fog_light_color = sky_hor
+			_env.fog_density = 0.009
+			_env.fog_aerial_perspective = 0.55
+			if _rain_particles != null:
+				_rain_particles.visible = true
+				_rain_particles.emitting = true
+		_:
+			_env.fog_enabled = false
+			if _rain_particles != null:
+				_rain_particles.emitting = false
+				_rain_particles.visible = false
+
+	_sky_mat.sky_top_color = sky_top
+	_sky_mat.sky_horizon_color = sky_hor
+	_sky_mat.ground_bottom_color = Color(0.14, 0.16, 0.19, 1.0)
+	_sky_mat.ground_horizon_color = gnd_hor
+	_env.ambient_light_energy = amb_energy
+	_sun.light_color = sun_col
+	_sun.light_energy = sun_energy
+	_sun.rotation_degrees = sun_rot
 
 
 func clear_entities() -> void:
@@ -158,10 +282,10 @@ func _collect_glb_signal_bulbs(node: Node) -> void:
 		elif "light_green_on" in lower:
 			bulb_color = "Green"
 			is_on = true
-		if is_on:
-			# Group by world facing direction in XZ plane
-			var fwd := m.global_transform.basis.z
-			var grp := "EastWest" if absf(fwd.x) >= absf(fwd.z) else "NorthSouth"
+		if is_on and m.mesh != null:
+			# Circular signal lens is thin (~0.06m) along its facing normal and ~0.24m wide perpendicular to it.
+			var world_bb := m.global_transform * m.mesh.get_aabb()
+			var grp := "EastWest" if world_bb.size.x <= world_bb.size.z else "NorthSouth"
 			var em := StandardMaterial3D.new()
 			var col := _signal_color(bulb_color)
 			em.albedo_color = col
@@ -487,6 +611,7 @@ func sync_snapshot(
 				bool(e.get("right_blinker", false)),
 				blink_on
 			)
+			ego_vehicle.update_cockpit_hud(float(e.get("speed", 0.0)))
 			if not ego_vehicle.manual_enabled:
 				ego_vehicle.apply_kinematic_pose(g_pos, g_rot)
 				ego_vehicle.set_visual_steering(float(e.get("steering_angle", 0.0)))
@@ -563,7 +688,7 @@ func _create_npc_node(kind: String, entity: Dictionary) -> Node3D:
 		var w := float(rect["width"])
 		var asset_id := _asset_library.pick_npc_asset_id(int(entity["id"]), l)
 		if asset_id != "":
-			var rig := _asset_library.instantiate_vehicle(asset_id, l)
+			var rig := _asset_library.instantiate_vehicle(asset_id, l, int(entity["id"]))
 			if not rig.is_empty():
 				root.add_child(rig["node"])
 				root.set_meta("light_rig", rig)

@@ -25,6 +25,13 @@ var _btn_cam: Button
 var _btn_play: Button
 var _btn_mode: Button
 var _btn_clear: Button
+const SUN_PRESETS: Array[String] = ["Noon", "Morning", "Golden", "Dusk"]
+const WEATHER_PRESETS: Array[String] = ["Clear", "Fog", "Rain"]
+
+var _sun_index: int = 0
+var _weather_index: int = 0
+var _btn_sun: Button
+var _btn_weather: Button
 var _btn_source: Button
 var _map_selector: OptionButton
 var _available_maps: Array[Dictionary] = []
@@ -113,9 +120,11 @@ func _build_ui() -> void:
 	var btn_reset := _make_button("Reset", _do_reset, "Reset current scenario (R)")
 	_btn_mode = _make_button("Auto", _toggle_ego_mode, "Toggle Rule Cruise / Jolt Manual driving (M)")
 	_btn_clear = _make_button("Clear", _do_clear_contact, "Clear active contact lock (C)")
+	_btn_sun = _make_button("Noon", _cycle_sun_preset, "Cycle sun elevation (Noon / Morning / Golden / Dusk)")
+	_btn_weather = _make_button("Clear", _cycle_weather_preset, "Cycle weather (Clear / Fog / Rain)")
 	_btn_source = _make_button("Local", _toggle_source, "Toggle Local Core / Remote movara-server")
 
-	for btn in [_btn_view, _btn_cam, _btn_play, btn_step, btn_reset, _btn_mode, _btn_clear, _btn_source]:
+	for btn in [_btn_view, _btn_cam, _btn_play, btn_step, btn_reset, _btn_mode, _btn_clear, _btn_sun, _btn_weather, _btn_source]:
 		hbox.add_child(btn)
 
 	var status_spacer := Control.new()
@@ -676,6 +685,14 @@ func _do_reset() -> void:
 	_refresh_labels()
 
 
+func _get_ego_godot_velocity() -> Vector3:
+	for e in snapshot_data.get("entities", []):
+		if String(e.get("kind", "")) == "EgoVehicle":
+			var spd := float(e.get("speed", 0.0))
+			return _scene_3d.ego_vehicle.global_transform.basis.x.normalized() * spd
+	return Vector3.ZERO
+
+
 func _toggle_ego_mode() -> void:
 	if ego_entity_id < 0 or bridge.is_halted():
 		return
@@ -683,7 +700,8 @@ func _toggle_ego_mode() -> void:
 	var mode_str := "ExternalPhysics" if next_manual else "CoreRuleCruise"
 	if bridge.set_ego_control_mode(ego_entity_id, mode_str):
 		is_manual_ego = next_manual
-		_scene_3d.ego_vehicle.set_manual_enabled(is_manual_ego)
+		var init_vel := _get_ego_godot_velocity() if is_manual_ego else Vector3.ZERO
+		_scene_3d.ego_vehicle.set_manual_enabled(is_manual_ego, init_vel)
 		_refresh_labels()
 	else:
 		_notice_label.text = bridge.last_error()
@@ -701,6 +719,22 @@ func _do_clear_contact() -> void:
 	_render_views(0.0, 1.0)
 	_sync_error_banner()
 	_refresh_labels()
+
+
+func _cycle_sun_preset() -> void:
+	_sun_index = (_sun_index + 1) % SUN_PRESETS.size()
+	var preset := SUN_PRESETS[_sun_index]
+	_btn_sun.text = preset
+	if _scene_3d != null:
+		_scene_3d.set_sun_preset(preset)
+
+
+func _cycle_weather_preset() -> void:
+	_weather_index = (_weather_index + 1) % WEATHER_PRESETS.size()
+	var preset := WEATHER_PRESETS[_weather_index]
+	_btn_weather.text = preset
+	if _scene_3d != null:
+		_scene_3d.set_weather_preset(preset)
 
 
 func _toggle_source() -> void:
@@ -740,6 +774,11 @@ func _refresh_labels() -> void:
 
 	var contacts: Array = snapshot_data.get("active_contacts", [])
 	_btn_clear.disabled = contacts.is_empty()
+	if not contacts.is_empty():
+		_notice_label.text = "Contact locked (vehicle turned red) — Press C or Clear to resume"
+		_notice_banner.visible = true
+	elif _notice_banner.visible and _notice_label.text.begins_with("Contact locked"):
+		_notice_banner.visible = false
 
 	var tick := int(snapshot_data.get("tick", 0))
 	var sim_t := float(snapshot_data.get("sim_time", 0.0))

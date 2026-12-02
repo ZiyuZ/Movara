@@ -6,6 +6,17 @@ extends RefCounted
 const PASSENGER_POOL: Array[String] = ["hatchback", "taxi", "van", "small_car"]
 const HEAVY_POOL: Array[String] = ["bus", "truck_2t"]
 const EGO_ASSET_ID := "lexus_rx450h"
+const NPC_PAINT_PALETTE: Array[Color] = [
+	Color(0.95, 0.96, 0.98, 1.0), # Pearl White
+	Color(0.76, 0.80, 0.85, 1.0), # Metallic Silver
+	Color(0.32, 0.48, 0.72, 1.0), # Ocean Blue
+	Color(0.74, 0.22, 0.24, 1.0), # Deep Crimson
+	Color(0.24, 0.30, 0.42, 1.0), # Midnight Slate
+	Color(0.34, 0.56, 0.46, 1.0), # Sage Green
+	Color(0.84, 0.76, 0.62, 1.0), # Warm Champagne
+	Color(0.82, 0.46, 0.22, 1.0), # Copper Orange
+	Color(0.42, 0.45, 0.50, 1.0), # Graphite Grey
+]
 
 var _base_dir: String = ""
 var _manifest_by_id: Dictionary = {}
@@ -61,7 +72,7 @@ func pick_npc_asset_id(entity_id: int, footprint_length: float) -> String:
 	return available[absi(entity_id) % available.size()]
 
 
-func instantiate_vehicle(asset_id: String, target_length: float = 0.0) -> Dictionary:
+func instantiate_vehicle(asset_id: String, target_length: float = 0.0, paint_seed: int = -1) -> Dictionary:
 	var proto := _get_or_load_prototype(asset_id)
 	if proto == null:
 		return {}
@@ -86,6 +97,16 @@ func instantiate_vehicle(asset_id: String, target_length: float = 0.0) -> Dictio
 		"steering_wheel": null,
 	}
 	_bind_instance_materials(instance, rig)
+	if paint_seed >= 0 and asset_id != "taxi" and asset_id != EGO_ASSET_ID:
+		var idx := absi(paint_seed * 2654435761) % NPC_PAINT_PALETTE.size()
+		var tint := NPC_PAINT_PALETTE[idx]
+		var mats: Array = rig["body_mats"]
+		var bases: Array = rig["body_base_colors"]
+		for i in range(mats.size()):
+			var sm := mats[i] as StandardMaterial3D
+			if sm != null:
+				sm.albedo_color = tint
+				bases[i] = tint
 	return rig
 
 
