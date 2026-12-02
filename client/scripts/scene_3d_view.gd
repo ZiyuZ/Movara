@@ -2,6 +2,7 @@ extends Node3D
 class_name Scene3DView
 
 const VehicleAssetLibrary := preload("res://scripts/vehicle_asset_library.gd")
+const SpatialFrame := preload("res://scripts/spatial_frame.gd")
 
 const ROAD_MAT_COLOR := Color(0.145, 0.165, 0.195, 1.0)
 const SIDEWALK_MAT_COLOR := Color(0.24, 0.27, 0.31, 1.0)
@@ -249,12 +250,7 @@ func mount_parsed_glb(parsed: Dictionary) -> Dictionary:
 
 	_world_root.add_child(scene_node)
 
-	# Detect RoadRunner (+Y Up, +Z Forward) inverted export where road basis maps +Z_xodr -> -Y_world.
-	# Rotating 180 deg around X restores exact (x, +z_xodr, -y_xodr) without mirroring.
-	var flipped_fixed := false
-	if scene_node is Node3D and _has_inverted_road_basis(scene_node):
-		(scene_node as Node3D).rotate_x(PI)
-		flipped_fixed = true
+	var flipped_fixed := scene_node is Node3D and SpatialFrame.normalize_map_root(scene_node as Node3D)
 
 	var collider_count := _attach_road_colliders(scene_node)
 	_collect_glb_signal_bulbs(scene_node)
@@ -283,9 +279,7 @@ func _collect_glb_signal_bulbs(node: Node) -> void:
 			bulb_color = "Green"
 			is_on = true
 		if is_on and m.mesh != null:
-			# Circular signal lens is thin (~0.06m) along its facing normal and ~0.24m wide perpendicular to it.
-			var world_bb := m.global_transform * m.mesh.get_aabb()
-			var grp := "EastWest" if world_bb.size.x <= world_bb.size.z else "NorthSouth"
+			var grp := SpatialFrame.signal_group_from_flat_mesh(m)
 			var em := StandardMaterial3D.new()
 			var col := _signal_color(bulb_color)
 			em.albedo_color = col
@@ -644,11 +638,7 @@ func sync_snapshot(
 				bool(e.get("right_blinker", false)),
 				blink_on
 			)
-			if not light_rig.is_empty() and not light_rig.get("body_mats", []).is_empty():
-				VehicleAssetLibrary.apply_contact_tint(light_rig, stopped)
-			elif node.has_meta("body_mat"):
-				var mat: StandardMaterial3D = node.get_meta("body_mat")
-				mat.albedo_color = STOPPED_COLOR if stopped else NPC_COLOR
+			# Never mutate 3D vehicle paint on contact; status alerts belong on viewport HUD.
 		else:
 			var mat: StandardMaterial3D = node.get_meta("body_mat")
 			var col := PED_WALK_COLOR

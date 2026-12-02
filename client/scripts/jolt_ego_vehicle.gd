@@ -488,12 +488,7 @@ func set_manual_enabled(enabled: bool, initial_velocity: Vector3 = Vector3.ZERO)
 
 func set_stopped_visual(stopped: bool) -> void:
 	locked_by_contact = stopped
-	if not _vehicle_rig.is_empty():
-		VehicleAssetLibrary.apply_contact_tint(_vehicle_rig, stopped)
-	elif _body_material != null:
-		_body_material.albedo_color = (
-			Color(0.937, 0.267, 0.267, 1.0) if stopped else Color(0.078, 0.722, 0.651, 1.0)
-		)
+	# Keep 3D vehicle exterior paint realistic; contact state is shown on viewport border & cockpit HUD.
 	if stopped and manual_enabled:
 		linear_velocity = Vector3.ZERO
 		angular_velocity = Vector3.ZERO

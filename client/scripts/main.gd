@@ -1,5 +1,7 @@
 extends Control
 
+const SimEventFeed := preload("res://scripts/sim_event_feed.gd")
+
 const FIXED_DT := 0.02
 const DEFAULT_SEED := 2026
 
@@ -30,9 +32,12 @@ const WEATHER_PRESETS: Array[String] = ["Clear", "Fog", "Rain"]
 
 var _sun_index: int = 0
 var _weather_index: int = 0
+var _had_contact: bool = false
 var _btn_sun: Button
 var _btn_weather: Button
 var _btn_source: Button
+var _contact_border: Panel
+var _event_feed: VBoxContainer
 var _map_selector: OptionButton
 var _available_maps: Array[Dictionary] = []
 var _status_label: Label
@@ -170,6 +175,36 @@ func _build_ui() -> void:
 
 	_scene_3d = Scene3DView.new()
 	_viewport_3d.add_child(_scene_3d)
+
+	# Viewport red alert border for active contact lock (never alters 3D vehicle paint)
+	_contact_border = Panel.new()
+	_contact_border.z_index = 12
+	_contact_border.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_contact_border.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var border_style := StyleBoxFlat.new()
+	border_style.bg_color = Color(0.92, 0.16, 0.16, 0.04)
+	border_style.border_width_left = 5
+	border_style.border_width_top = 5
+	border_style.border_width_right = 5
+	border_style.border_width_bottom = 5
+	border_style.border_color = Color(0.90, 0.20, 0.22, 0.85)
+	_contact_border.add_theme_stylebox_override("panel", border_style)
+	_contact_border.visible = false
+	stage.add_child(_contact_border)
+
+	# Bottom-left fading simulation event bubble feed (AutoCAD / HUD style)
+	_event_feed = SimEventFeed.new()
+	_event_feed.z_index = 14
+	_event_feed.anchor_left = 0.0
+	_event_feed.anchor_right = 0.0
+	_event_feed.anchor_top = 1.0
+	_event_feed.anchor_bottom = 1.0
+	_event_feed.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_event_feed.offset_left = 14
+	_event_feed.offset_bottom = -14
+	_event_feed.offset_top = -240
+	_event_feed.offset_right = 380
+	stage.add_child(_event_feed)
 
 	# Floating notice overlay (never pushes or shrinks the main viewport)
 	_notice_banner = PanelContainer.new()
@@ -676,13 +711,20 @@ func _do_single_step() -> void:
 func _do_reset() -> void:
 	if bridge.reset():
 		is_manual_ego = false
+		_had_contact = false
 		_scene_3d.ego_vehicle.set_manual_enabled(false)
 		is_running = true
 		_step_accum = 0.0
 		_pull_snapshot(true)
 		_render_views(0.0, 1.0)
+		_push_sim_event("Scenario reset", "info")
 	_sync_error_banner()
 	_refresh_labels()
+
+
+func _push_sim_event(text: String, level: String = "info") -> void:
+	if _event_feed != null:
+		_event_feed.push(text, level)
 
 
 func _get_ego_godot_velocity() -> Vector3:
@@ -702,6 +744,7 @@ func _toggle_ego_mode() -> void:
 		is_manual_ego = next_manual
 		var init_vel := _get_ego_godot_velocity() if is_manual_ego else Vector3.ZERO
 		_scene_3d.ego_vehicle.set_manual_enabled(is_manual_ego, init_vel)
+		_push_sim_event("Control: Jolt Manual" if is_manual_ego else "Control: Auto Cruise", "info")
 		_refresh_labels()
 	else:
 		_notice_label.text = bridge.last_error()
@@ -715,6 +758,8 @@ func _do_clear_contact() -> void:
 	var contacts: Array = snapshot_data.get("active_contacts", [])
 	for c in contacts:
 		bridge.clear_contact(int(c["first"]))
+	if not contacts.is_empty():
+		_push_sim_event("Contact cleared — vehicle unlocked", "info")
 	_pull_snapshot(true)
 	_render_views(0.0, 1.0)
 	_sync_error_banner()
@@ -727,6 +772,7 @@ func _cycle_sun_preset() -> void:
 	_btn_sun.text = preset
 	if _scene_3d != null:
 		_scene_3d.set_sun_preset(preset)
+	_push_sim_event("Sun preset: " + preset, "info")
 
 
 func _cycle_weather_preset() -> void:
@@ -735,6 +781,7 @@ func _cycle_weather_preset() -> void:
 	_btn_weather.text = preset
 	if _scene_3d != null:
 		_scene_3d.set_weather_preset(preset)
+	_push_sim_event("Weather: " + preset, "info")
 
 
 func _toggle_source() -> void:
@@ -773,12 +820,13 @@ func _refresh_labels() -> void:
 	_btn_source.text = "Remote" if bridge != null and bridge.is_remote() else "Local"
 
 	var contacts: Array = snapshot_data.get("active_contacts", [])
-	_btn_clear.disabled = contacts.is_empty()
-	if not contacts.is_empty():
-		_notice_label.text = "Contact locked (vehicle turned red) — Press C or Clear to resume"
-		_notice_banner.visible = true
-	elif _notice_banner.visible and _notice_label.text.begins_with("Contact locked"):
-		_notice_banner.visible = false
+	var has_contact := not contacts.is_empty()
+	_btn_clear.disabled = not has_contact
+	if _contact_border != null:
+		_contact_border.visible = has_contact
+	if has_contact and not _had_contact:
+		_push_sim_event("Contact detected — Press C or Clear to unlock", "alert")
+	_had_contact = has_contact
 
 	var tick := int(snapshot_data.get("tick", 0))
 	var sim_t := float(snapshot_data.get("sim_time", 0.0))
