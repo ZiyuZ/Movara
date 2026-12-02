@@ -7,6 +7,8 @@ const SpatialFrame := preload("res://scripts/spatial_frame.gd")
 
 const PASSENGER_POOL: Array[String] = ["hatchback", "taxi", "van", "small_car"]
 const HEAVY_POOL: Array[String] = ["bus", "truck_2t"]
+const PEDESTRIAN_ASSETS: Array[String] = ["human_casual", "human_elegant"]
+const PEDESTRIAN_HEIGHT := 1.72
 const EGO_ASSET_ID := "lexus_rx450h"
 const NPC_PAINT_PALETTE: Array[Color] = [
 	Color(0.95, 0.96, 0.98, 1.0), # Pearl White
@@ -72,6 +74,15 @@ func pick_npc_asset_id(entity_id: int, footprint_length: float) -> String:
 	if available.is_empty():
 		return ""
 	return available[absi(entity_id) % available.size()]
+
+
+func instantiate_pedestrian(entity_id: int) -> Node3D:
+	var index := posmod(entity_id, PEDESTRIAN_ASSETS.size())
+	for offset in PEDESTRIAN_ASSETS.size():
+		var prototype := _get_or_load_prototype(PEDESTRIAN_ASSETS[(index + offset) % PEDESTRIAN_ASSETS.size()])
+		if prototype != null:
+			return prototype.duplicate() as Node3D
+	return null
 
 
 func instantiate_vehicle(asset_id: String, target_length: float = 0.0, paint_seed: int = -1) -> Dictionary:
@@ -192,6 +203,11 @@ func _get_or_load_prototype(asset_id: String) -> Node3D:
 		return null
 
 	var raw_3d := raw_scene as Node3D
+	if asset_id in PEDESTRIAN_ASSETS:
+		var pedestrian := _prepare_pedestrian(raw_3d, full_path.get_base_dir(), asset_id == "human_elegant")
+		_prototypes[asset_id] = pedestrian
+		return pedestrian
+
 	_strip_collider_meshes(raw_3d)
 	var body_tex := _find_body_texture(full_path.get_base_dir())
 	_polish_prototype_materials(raw_3d, body_tex, asset_id == EGO_ASSET_ID)
@@ -204,6 +220,55 @@ func _get_or_load_prototype(asset_id: String) -> Node3D:
 	proto.set_meta("model_length", bounds.size.x if bounds.size.x > 0.5 else 4.5)
 	_prototypes[asset_id] = proto
 	return proto
+
+
+func _prepare_pedestrian(raw: Node3D, model_dir: String, elegant: bool) -> Node3D:
+	var atlas := "humanElegant_ElegantHuman" if elegant else "humanCasual_HumanCaucasian"
+	var textures := model_dir.path_join("textures")
+	var material := StandardMaterial3D.new()
+	material.roughness = 0.76
+	material.albedo_texture = _load_local_texture(textures.path_join(atlas + "_BaseMap.png"))
+	material.normal_texture = _load_local_texture(textures.path_join(atlas + "_Normal.png"))
+	material.normal_enabled = material.normal_texture != null
+	var cutout := material.duplicate() as StandardMaterial3D
+	cutout.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	cutout.alpha_scissor_threshold = 0.42
+
+	for child in raw.find_children("*", "MeshInstance3D", true, false):
+		var mesh := child as MeshInstance3D
+		var name_lower := mesh.name.to_lower()
+		if name_lower.ends_with("_lod1"):
+			mesh.free()
+			continue
+		if material.albedo_texture != null:
+			mesh.material_override = cutout if "_short" in name_lower or "eyebrow" in name_lower else material
+		else:
+			var muted := material.duplicate() as StandardMaterial3D
+			if "_body" in name_lower:
+				muted.albedo_color = Color("#b99278")
+			elif "suit" in name_lower:
+				muted.albedo_color = Color("#353d46") if elegant else Color("#465972")
+			else:
+				muted.albedo_color = Color("#282823")
+			mesh.material_override = muted
+
+	# The FBX bind vertices are in mixed scales. These are the LOD0 skinned pose
+	# bounds measured after applying the bind matrices, in imported Godot units.
+	var pose_bounds := AABB(Vector3(-0.266641, 0.000089, -0.224187), Vector3(0.595795, 1.766382, 0.455383)) if elegant else (
+		AABB(Vector3(-0.252323, 0.000078, -0.222469), Vector3(0.561937, 1.770869, 0.461795))
+	)
+	var normalized := SpatialFrame.normalize_entity_asset(raw, "+Z", "+Y", pose_bounds)
+	var prototype: Node3D = normalized["node"]
+	prototype.name = "PedestrianElegant" if elegant else "PedestrianCasual"
+	prototype.scale = Vector3.ONE * (PEDESTRIAN_HEIGHT / pose_bounds.size.y)
+	return prototype
+
+
+func _load_local_texture(path: String) -> ImageTexture:
+	if not FileAccess.file_exists(path):
+		return null
+	var image := Image.load_from_file(path)
+	return ImageTexture.create_from_image(image) if image != null and not image.is_empty() else null
 
 
 func _strip_collider_meshes(node: Node) -> void:

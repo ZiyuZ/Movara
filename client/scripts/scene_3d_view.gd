@@ -33,7 +33,7 @@ var _rain_particles: GPUParticles3D
 var _snow_particles: GPUParticles3D
 var _road_surfaces: Array[Dictionary] = []
 var _ring_road_material: StandardMaterial3D
-var _ring_road_meshes: Array[MeshInstance3D] = []
+var _snow_surfaces: Dictionary = {}
 var _road_wetness: float = -1.0
 var _snow_cover: float = -1.0
 var _snow_overlay: ShaderMaterial
@@ -167,8 +167,8 @@ func sync_environment(environment: Dictionary) -> void:
 	if _ring_road_material != null:
 		_ring_road_material.roughness = lerpf(0.88, 0.18, wetness)
 		_ring_road_material.albedo_color = ROAD_MAT_COLOR.darkened(wetness * 0.22)
-	for mesh in _ring_road_meshes:
-		mesh.material_overlay = _snow_overlay if cover > 0.0 else null
+	for mesh: MeshInstance3D in _snow_surfaces:
+		mesh.material_overlay = _snow_overlay if cover > 0.0 else _snow_surfaces[mesh]
 	for entry in _road_surfaces:
 		var mesh: MeshInstance3D = entry["mesh"]
 		var original: StandardMaterial3D = entry["original"]
@@ -176,7 +176,6 @@ func sync_environment(environment: Dictionary) -> void:
 		wet.roughness = lerpf(original.roughness, 0.18, wetness)
 		wet.albedo_color = original.albedo_color.darkened(wetness * 0.22)
 		mesh.set_surface_override_material(entry["surface"], wet if wetness > 0.0 else entry["override"])
-		mesh.material_overlay = _snow_overlay if cover > 0.0 else entry["overlay"]
 
 
 func _apply_atmosphere() -> void:
@@ -295,7 +294,7 @@ func mount_parsed_glb(parsed: Dictionary) -> Dictionary:
 	_glb_signal_nodes.clear()
 	_road_surfaces.clear()
 	_ring_road_material = null
-	_ring_road_meshes.clear()
+	_snow_surfaces.clear()
 	_road_wetness = -1.0
 
 	if not bool(parsed.get("ok", false)):
@@ -376,6 +375,8 @@ func _attach_road_colliders(node: Node) -> int:
 		) and not ("marking" in combined)
 		if is_drivable and mesh_inst.mesh != null:
 			mesh_inst.create_trimesh_collision()
+			if not "signal" in combined:
+				_snow_surfaces[mesh_inst] = mesh_inst.material_overlay
 			if "roads_road" in combined:
 				for surface in range(mesh_inst.mesh.get_surface_count()):
 					var original := mesh_inst.get_active_material(surface) as StandardMaterial3D
@@ -386,7 +387,6 @@ func _attach_road_colliders(node: Node) -> int:
 					_road_surfaces.append({
 						"mesh": mesh_inst, "surface": surface, "original": original, "wet": wet,
 						"override": mesh_inst.get_surface_override_material(surface),
-						"overlay": mesh_inst.material_overlay,
 					})
 			count += 1
 	for child in node.get_children():
@@ -402,7 +402,7 @@ func build_from_map(bridge: MovaraBridge, map_data: Dictionary) -> void:
 	_glb_signal_nodes.clear()
 	_road_surfaces.clear()
 	_ring_road_material = null
-	_ring_road_meshes.clear()
+	_snow_surfaces.clear()
 	_road_wetness = -1.0
 
 	if map_data.is_empty():
@@ -435,6 +435,7 @@ func build_from_map(bridge: MovaraBridge, map_data: Dictionary) -> void:
 	ground_mesh.position = Vector3(0.0, -0.02, 0.0)
 	ground_body.add_child(ground_mesh)
 	_world_root.add_child(ground_body)
+	_snow_surfaces[ground_mesh] = null
 
 	# Roadway strips (center cross)
 	var road_mat := StandardMaterial3D.new()
@@ -453,7 +454,6 @@ func build_from_map(bridge: MovaraBridge, map_data: Dictionary) -> void:
 	mark_mat.roughness = 0.65
 
 	_add_ring_mesh(ring_r - half, ring_r + half, 0.015, 96, road_mat)
-	sync_environment({})
 	_add_ring_mesh(ring_r + half, ring_r + half + sw_w, 0.12, 96, sw_mat)
 	_add_ring_mesh(ring_r - half - sw_w, ring_r - half, 0.12, 96, sw_mat)
 	_add_ring_dashes(ring_r, 0.16, 0.025, 64, mark_mat)
@@ -469,6 +469,8 @@ func build_from_map(bridge: MovaraBridge, map_data: Dictionary) -> void:
 			0.07,
 			sw_mat
 		)
+
+	sync_environment({})
 
 	# Crosswalk stripes
 	var cw_mat := StandardMaterial3D.new()
@@ -545,8 +547,8 @@ func _add_ring_mesh(r_in: float, r_out: float, y: float, segments: int, mat: Sta
 	var mesh_inst := MeshInstance3D.new()
 	mesh_inst.mesh = st.commit()
 	mesh_inst.material_override = mat
-	if mat == _ring_road_material:
-		_ring_road_meshes.append(mesh_inst)
+	if mat == _ring_road_material or mat.albedo_color == SIDEWALK_MAT_COLOR:
+		_snow_surfaces[mesh_inst] = null
 	_world_root.add_child(mesh_inst)
 
 
@@ -593,8 +595,8 @@ func _add_core_box(
 	mesh_inst.mesh = box
 	mesh_inst.material_override = mat
 	mesh_inst.position = Vector3(g_center.x, center_y, g_center.z)
-	if mat == _ring_road_material:
-		_ring_road_meshes.append(mesh_inst)
+	if mat == _ring_road_material or mat.albedo_color == SIDEWALK_MAT_COLOR:
+		_snow_surfaces[mesh_inst] = null
 	_world_root.add_child(mesh_inst)
 
 
@@ -709,6 +711,11 @@ func sync_snapshot(
 				blink_on
 			)
 			# Never mutate 3D vehicle paint on contact; status alerts belong on viewport HUD.
+		elif node.has_meta("pedestrian_visual"):
+			var visual: Node3D = node.get_meta("pedestrian_visual")
+			var speed := float(e.get("speed", 0.0)) if not stopped else 0.0
+			var stride := sin(_ped_phase + float(id))
+			visual.position.y = absf(stride) * minf(speed * 0.008, 0.024)
 		else:
 			var mat: StandardMaterial3D = node.get_meta("body_mat")
 			var col := PED_WALK_COLOR
@@ -814,6 +821,11 @@ func _create_npc_node(kind: String, entity: Dictionary) -> Node3D:
 			"body_mats": [],
 		})
 	else:
+		var pedestrian := _asset_library.instantiate_pedestrian(int(entity["id"]))
+		if pedestrian != null:
+			root.add_child(pedestrian)
+			root.set_meta("pedestrian_visual", pedestrian)
+			return root
 		var torso := MeshInstance3D.new()
 		var tm := CapsuleMesh.new()
 		tm.radius = 0.22
@@ -859,6 +871,7 @@ func _update_camera(delta: float) -> void:
 	var fwd := ego_vehicle.global_transform.basis.x.normalized()
 	var up := ego_vehicle.global_transform.basis.y.normalized()
 	if driver_cockpit_mode and ego_vehicle.driver_eye_mount != null:
+		ego_vehicle.update_rearview_camera()
 		camera.global_position = ego_vehicle.driver_eye_mount.global_position
 		camera.look_at(camera.global_position + fwd * 20.0 - up * 4.0, up)
 	else:

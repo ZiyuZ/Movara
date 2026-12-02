@@ -27,18 +27,21 @@ var _btn_cam: Button
 var _btn_play: Button
 var _btn_mode: Button
 var _btn_clear: Button
-const SUN_PRESETS: Array[String] = ["Noon", "Morning", "Golden", "Dusk"]
+const SUN_PRESETS: Array[String] = ["Morning", "Noon", "Golden", "Dusk"]
 const WEATHER_PRESETS: Array[String] = ["Clear", "Fog", "Rain", "Snow"]
 
-var _sun_index: int = 0
+var _sun_index: int = 1
 var _weather_index: int = 0
 var _active_contact_keys: Dictionary = {}
 var _contact_overlay: CenterContainer
 var _contact_details: Label
 var _contact_clear_btn: Button
 var _detail_contact_key: String
-var _btn_sun: Button
-var _btn_weather: Button
+var _btn_env: Button
+var _env_panel: PanelContainer
+var _env_summary: Label
+var _sun_buttons: Array[Button] = []
+var _weather_buttons: Array[Button] = []
 var _btn_source: Button
 var _contact_border: Panel
 var _event_feed: SimEventFeed
@@ -118,6 +121,9 @@ func _build_ui() -> void:
 
 	_map_selector = OptionButton.new()
 	_map_selector.focus_mode = Control.FOCUS_NONE
+	_map_selector.fit_to_longest_item = false
+	_map_selector.clip_text = true
+	_map_selector.custom_minimum_size.x = 192
 	_populate_map_selector()
 	_map_selector.item_selected.connect(_on_map_selected)
 	hbox.add_child(_map_selector)
@@ -129,18 +135,22 @@ func _build_ui() -> void:
 	var btn_reset := _make_button("Reset", _do_reset, "Reset current scenario (R)")
 	_btn_mode = _make_button("Auto", _toggle_ego_mode, "Toggle Rule Cruise / Jolt Manual driving (M)")
 	_btn_clear = _make_button("Clear", _do_clear_contact, "Clear active contact lock (C)")
-	_btn_sun = _make_button("Noon", _cycle_sun_preset, "Cycle sun elevation (Noon / Morning / Golden / Dusk)")
-	_btn_weather = _make_button("Clear", _cycle_weather_preset, "Cycle weather (Clear / Fog / Rain)")
+	_btn_env = _make_button("Env ▾", _toggle_environment_panel, "Weather and lighting")
 	_btn_source = _make_button("Local", _toggle_source, "Toggle Local Core / Remote movara-server")
 
-	for btn in [_btn_view, _btn_cam, _btn_play, btn_step, btn_reset, _btn_mode, _btn_clear, _btn_sun, _btn_weather, _btn_source]:
+	_btn_view.custom_minimum_size.x = 44
+	_btn_cam.custom_minimum_size.x = 70
+	_btn_play.custom_minimum_size.x = 70
+	_btn_mode.custom_minimum_size.x = 62
+	_btn_env.custom_minimum_size.x = 76
+	_btn_source.custom_minimum_size.x = 78
+	for btn in [_btn_view, _btn_cam, _btn_play, btn_step, btn_reset, _btn_mode, _btn_clear, _btn_env, _btn_source]:
 		hbox.add_child(btn)
 
-	var status_spacer := Control.new()
-	status_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	hbox.add_child(status_spacer)
-
 	_status_label = Label.new()
+	_status_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_status_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_status_label.add_theme_color_override("font_color", Color(0.20, 0.26, 0.34, 1.0))
 	_status_label.add_theme_font_size_override("font_size", 12)
 	hbox.add_child(_status_label)
@@ -210,6 +220,7 @@ func _build_ui() -> void:
 	_event_feed.offset_right = 380
 	stage.add_child(_event_feed)
 	_build_contact_card(stage)
+	_build_environment_panel()
 
 	# Floating notice overlay (never pushes or shrinks the main viewport)
 	_notice_banner = PanelContainer.new()
@@ -391,8 +402,9 @@ func _build_contact_card(stage: Control) -> void:
 	style.content_margin_right = 20
 	style.content_margin_top = 16
 	style.content_margin_bottom = 16
-	style.shadow_color = Color(0.07, 0.12, 0.18, 0.22)
-	style.shadow_size = 8
+	style.shadow_color = Color(0.06, 0.10, 0.18, 0.09)
+	style.shadow_size = 6
+	style.shadow_offset = Vector2(0, 3)
 	card.add_theme_stylebox_override("panel", style)
 	_contact_overlay.add_child(card)
 
@@ -791,6 +803,8 @@ func _pull_snapshot(reset_prev: bool) -> void:
 		return
 	snapshot_data = parsed
 	_scene_3d.sync_environment(snapshot_data.get("environment", {}))
+	if _env_panel.visible:
+		_refresh_environment_summary()
 	if reset_prev or prev_snapshot_data.is_empty():
 		prev_snapshot_data = snapshot_data
 
@@ -804,6 +818,7 @@ func _toggle_view() -> void:
 	is_3d_view = not is_3d_view
 	_tactical_2d.visible = not is_3d_view
 	_viewport_container.visible = is_3d_view
+	_scene_3d.set_driver_cockpit_mode(is_3d_view and is_driver_cam)
 	_refresh_labels()
 
 
@@ -894,24 +909,127 @@ func _do_clear_contact() -> void:
 	_refresh_labels()
 
 
-func _cycle_sun_preset() -> void:
-	_sun_index = (_sun_index + 1) % SUN_PRESETS.size()
-	var preset := SUN_PRESETS[_sun_index]
-	_btn_sun.text = preset
-	if _scene_3d != null:
-		_scene_3d.set_sun_preset(preset)
-	_sync_environment_preset()
-	_push_sim_event("Sun preset: " + preset, "info")
+func _build_environment_panel() -> void:
+	_env_panel = PanelContainer.new()
+	_env_panel.z_index = 24
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color("#f8fbff")
+	style.set_corner_radius_all(9)
+	style.set_border_width_all(1)
+	style.border_color = Color(0.06, 0.10, 0.18, 0.12)
+	style.shadow_size = 6
+	style.shadow_offset = Vector2(0, 2)
+	style.shadow_color = Color(0.06, 0.10, 0.18, 0.08)
+	style.content_margin_left = 12
+	style.content_margin_right = 12
+	style.content_margin_top = 10
+	style.content_margin_bottom = 10
+	_env_panel.add_theme_stylebox_override("panel", style)
+	add_child(_env_panel)
+	_env_panel.hide()
+
+	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", 7)
+	_env_panel.add_child(column)
+	_sun_buttons = _add_environment_options(column, "Sun / Time", SUN_PRESETS, _sun_index, _select_sun)
+	_weather_buttons = _add_environment_options(column, "Weather", WEATHER_PRESETS, _weather_index, _select_weather)
+
+	_env_summary = Label.new()
+	_env_summary.add_theme_font_size_override("font_size", 12)
+	_env_summary.add_theme_color_override("font_color", Color("#596e81"))
+	column.add_child(_env_summary)
+	resized.connect(_position_environment_panel)
 
 
-func _cycle_weather_preset() -> void:
-	_weather_index = (_weather_index + 1) % WEATHER_PRESETS.size()
-	var preset := WEATHER_PRESETS[_weather_index]
-	_btn_weather.text = preset
-	if _scene_3d != null:
-		_scene_3d.set_weather_preset(preset)
+func _add_environment_options(
+	column: VBoxContainer,
+	title: String,
+	options: Array[String],
+	selected: int,
+	select: Callable
+) -> Array[Button]:
+	var label := Label.new()
+	label.text = title
+	label.add_theme_font_size_override("font_size", 13)
+	label.add_theme_color_override("font_color", Color("#243a50"))
+	column.add_child(label)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 4)
+	column.add_child(row)
+	var group := ButtonGroup.new()
+	var active := StyleBoxFlat.new()
+	active.bg_color = Color("#d7eeeb")
+	active.border_color = Color("#79b6b0")
+	active.set_border_width_all(1)
+	active.set_corner_radius_all(5)
+	var buttons: Array[Button] = []
+	for index in options.size():
+		var button := _make_button(options[index], select.bind(index))
+		button.custom_minimum_size.x = 88
+		button.toggle_mode = true
+		button.button_group = group
+		button.button_pressed = index == selected
+		button.add_theme_stylebox_override("pressed", active)
+		button.add_theme_stylebox_override("hover_pressed", active)
+		row.add_child(button)
+		buttons.append(button)
+	return buttons
+
+
+func _toggle_environment_panel() -> void:
+	if _env_panel.visible:
+		_env_panel.hide()
+		return
+	_refresh_environment_summary()
+	_env_panel.reset_size()
+	_position_environment_panel()
+	_env_panel.show()
+
+
+func _position_environment_panel() -> void:
+	if _env_panel == null:
+		return
+	var trigger := _btn_env.get_global_rect()
+	_env_panel.global_position = Vector2(
+		clampf(trigger.end.x - _env_panel.size.x, 8.0, maxf(8.0, size.x - _env_panel.size.x - 8.0)),
+		trigger.end.y + 6.0
+	)
+
+
+func _input(event: InputEvent) -> void:
+	if _env_panel == null or not _env_panel.visible:
+		return
+	if event is InputEventMouseButton and event.pressed:
+		if not _env_panel.get_global_rect().has_point(event.position) and not _btn_env.get_global_rect().has_point(event.position):
+			_env_panel.hide()
+	elif event.is_action_pressed("ui_cancel"):
+		_env_panel.hide()
+		get_viewport().set_input_as_handled()
+
+
+func _select_sun(index: int) -> void:
+	_sun_index = index
+	for i in _sun_buttons.size():
+		_sun_buttons[i].set_pressed_no_signal(i == index)
+	var preset := SUN_PRESETS[index]
+	_scene_3d.set_sun_preset(preset)
 	_sync_environment_preset()
-	_push_sim_event("Weather: " + preset, "info")
+
+
+func _select_weather(index: int) -> void:
+	_weather_index = index
+	for i in _weather_buttons.size():
+		_weather_buttons[i].set_pressed_no_signal(i == index)
+	var preset := WEATHER_PRESETS[index]
+	_scene_3d.set_weather_preset(preset)
+	_sync_environment_preset()
+
+
+func _refresh_environment_summary() -> void:
+	var environment: Dictionary = snapshot_data.get("environment", {})
+	var visibility := float(environment.get("fog_visibility_m", [2000.0, 65.0, 350.0, 160.0][_weather_index]))
+	var grip := float(environment.get("global_friction_scale", _scene_3d.ego_vehicle.surface_friction_scale))
+	_env_summary.text = "Grip μ: %.2f · Visibility: %.0f m" % [grip, visibility]
 
 
 func _sync_environment_preset() -> void:

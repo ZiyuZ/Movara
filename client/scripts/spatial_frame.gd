@@ -46,11 +46,13 @@ static func asset_alignment_basis(forward_axis: String = "+Z", up_axis: String =
 ##   - aligned to (+X forward, +Y up, -Z left)
 ##   - grounded at y = 0.0
 ##   - horizontally centered at (x = 0, z = 0)
+## Pass posed bounds in the imported frame when a skinned mesh differs from its bind AABB.
 ## Returns { "node": Node3D, "bounds": AABB } in MovaraEntityLocal.
 static func normalize_entity_asset(
 	raw_root: Node3D,
 	forward_axis: String = "+Z",
-	up_axis: String = "+Y"
+	up_axis: String = "+Y",
+	source_pose_bounds: AABB = AABB()
 ) -> Dictionary:
 	var align := asset_alignment_basis(forward_axis, up_axis)
 	var holder := Node3D.new()
@@ -58,10 +60,13 @@ static func normalize_entity_asset(
 	holder.add_child(raw_root)
 
 	var bounds := compute_world_aabb(raw_root, Transform3D.IDENTITY)
+	if source_pose_bounds.has_volume():
+		bounds = Transform3D(align, Vector3.ZERO) * source_pose_bounds
 	if bounds.size != Vector3.ZERO:
 		var center := bounds.get_center()
-		raw_root.position += Vector3(-center.x, -bounds.position.y, -center.z)
-		bounds = compute_world_aabb(raw_root, Transform3D.IDENTITY)
+		var offset := Vector3(-center.x, -bounds.position.y, -center.z)
+		raw_root.position += offset
+		bounds.position += offset
 	return {
 		"node": holder,
 		"bounds": bounds,

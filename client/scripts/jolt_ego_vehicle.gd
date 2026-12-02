@@ -44,6 +44,8 @@ var _steering_axis := Vector3.RIGHT
 var _steering_rest: Basis
 var _lexus_cockpit: bool = false
 var _cluster_viewport: SubViewport
+var _mirror_viewport: SubViewport
+var _mirror_camera: Camera3D
 var _cluster: CockpitCluster
 var _vehicle_rig: Dictionary = {}
 var _manual_brake_light: bool = false
@@ -284,11 +286,66 @@ func _build_lexus_cockpit() -> void:
 	_steering_wheel.position = pivot_in_ego
 	add_child(_steering_wheel)
 	wheel.reparent(_steering_wheel, true)
+	wheel.position *= 0.78
+	wheel.scale *= 0.78
 	_steering_rest = _steering_wheel.basis
 
 	# Lexus binnacle offsets, measured in the normalized asset. The raised eye clears the wheel rim.
 	driver_eye_mount.position = wheel_center + Vector3(-0.33, 0.42, 0.0)
-	_build_cluster_screen(wheel_center + Vector3(0.289, 0.081, 0.0), Vector2(0.255, 0.1096), -0.24)
+	_build_cluster_screen(wheel_center + Vector3(0.267, 0.059, 0.0), Vector2(0.37, 0.159), -0.32)
+	_build_rearview_mirror()
+
+
+func _build_rearview_mirror() -> void:
+	_mirror_viewport = SubViewport.new()
+	_mirror_viewport.name = "RearviewViewport"
+	_mirror_viewport.size = Vector2i(320, 96)
+	_mirror_viewport.world_3d = get_world_3d()
+	_mirror_viewport.gui_disable_input = true
+	_mirror_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	add_child(_mirror_viewport)
+
+	_mirror_camera = Camera3D.new()
+	_mirror_camera.name = "RearviewCamera"
+	_mirror_camera.keep_aspect = Camera3D.KEEP_WIDTH
+	_mirror_camera.fov = 52.0
+	_mirror_camera.far = 220.0
+	_mirror_camera.current = true
+	_mirror_viewport.add_child(_mirror_camera)
+
+	var housing := MeshInstance3D.new()
+	var shell := BoxMesh.new()
+	shell.size = Vector3(0.197, 0.063, 0.015)
+	housing.mesh = shell
+	housing.position = Vector3(0.44, 1.48, -0.29)
+	housing.rotation.y = -PI * 0.5 - 0.32
+	housing.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var trim := StandardMaterial3D.new()
+	trim.albedo_color = Color("#20262c")
+	trim.roughness = 0.72
+	housing.material_override = trim
+	_cockpit_interior.add_child(housing)
+
+	var mirror := MeshInstance3D.new()
+	var quad := QuadMesh.new()
+	quad.size = Vector2(0.185, 0.0555)
+	mirror.mesh = quad
+	mirror.position.z = 0.008
+	mirror.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.albedo_texture = _mirror_viewport.get_texture()
+	material.uv1_scale = Vector3(-1.0, 1.0, 1.0)
+	material.uv1_offset = Vector3(1.0, 0.0, 0.0)
+	mirror.material_override = material
+	housing.add_child(mirror)
+
+
+func update_rearview_camera() -> void:
+	if _mirror_camera != null and _cockpit_interior.visible:
+		# The bumper-mounted eye clears the cabin while looking along the vehicle's -X axis.
+		var rear_view := Transform3D(Basis.looking_at(Vector3.LEFT), Vector3(-2.4, 1.34, 0.0))
+		_mirror_camera.global_transform = global_transform * rear_view
 
 
 func _add_cockpit_shell(center: Vector3, dimensions: Vector3, material: StandardMaterial3D) -> void:
@@ -350,6 +407,8 @@ func set_cockpit_view(enabled: bool) -> void:
 	if _cockpit_interior != null:
 		_cockpit_interior.visible = enabled
 	_cluster_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS if enabled else SubViewport.UPDATE_DISABLED
+	if _mirror_viewport != null:
+		_mirror_viewport.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE if enabled else SubViewport.UPDATE_DISABLED
 
 
 func set_light_signals(brake_on: bool, left_on: bool, right_on: bool, blink_phase_on: bool) -> void:
