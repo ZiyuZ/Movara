@@ -1,19 +1,26 @@
 //! Runtime directed road network built from OpenDRIVE, with open-boundary traffic flow management
 //! and 3D elevation separation checks.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::PI;
 
 use serde::{Deserialize, Serialize};
 
-use crate::error::CoreError;
+use crate::contact::footprints_overlap;
+use crate::entity::Footprint;
+use crate::error::{CoreError, ensure_finite};
 use crate::math::{DeterministicRng, Pose3, Vec3, normalize_angle};
 use crate::opendrive::{
     ContactPoint, LaneSpec, LinkElementType, OpenDriveMap, RoadSpec, checked_station, map_error,
     parameter_error, travels_forward,
 };
+use crate::signal::{
+    SignalColor, SignalController, SignalGroup, SignalSnapshot, SignalTimingConfig,
+};
 
 const DEFAULT_SPEED_LIMIT_MPS: f64 = 13.89;
+const SIGNAL_STOP_MARGIN: f64 = 1.5;
+const SIGNAL_BRAKING_MPS2: f64 = 3.0;
 
 /// Unique key tracing a directed lane back to its OpenDRIVE source road, laneSection, and lane ID.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -39,6 +46,8 @@ pub struct DirectedLane {
     pub predecessors: Vec<usize>,
     /// Downstream directed lane indices.
     pub successors: Vec<usize>,
+    /// Traffic signal group governing the exit stop-line of this lane, if any.
+    pub signal_group: Option<SignalGroup>,
 }
 
 /// 3D crosswalk rectangle derived from OpenDRIVE `<object type="crosswalk">`.
@@ -59,6 +68,8 @@ pub struct SignalMarker3D {
     pub position: Vec3,
     pub heading: f64,
     pub dynamic: bool,
+    /// Assigned phase group for dynamic traffic lights (`None` for static signs).
+    pub signal_group: Option<SignalGroup>,
 }
 
 /// Runtime OpenDRIVE road network ready for simulation and Godot 2D/3D visualization.
@@ -110,6 +121,8 @@ impl RoadNetwork {
             signals: Vec::new(),
         };
         let mut indices = BTreeMap::new();
+        let mut signalized_roads = BTreeSet::new();
+        let mut signalized_junctions = BTreeSet::new();
         for road in &map.roads {
             if road.lane_sections.is_empty() {
                 return Err(map_error(format!("road {} has no lane sections", road.id)));
@@ -207,6 +220,7 @@ impl RoadNetwork {
                             widths,
                             predecessors: Vec::new(),
                             successors: Vec::new(),
+                            signal_group: None,
                         });
                     } else {
                         network.sidewalks.push(polyline);
@@ -252,12 +266,21 @@ impl RoadNetwork {
                 let (position, heading) =
                     road_marker(road, signal.s, signal.t, signal.z_offset, offset)?;
                 network.include_bound(position);
+                let signal_group = signal.dynamic.then(|| {
+                    signalized_roads.insert(road.id.as_str());
+                    if let Some(junction) = &road.junction_id {
+                        signalized_junctions.insert(junction.as_str());
+                    }
+                    let (sin, cos) = heading.sin_cos();
+                    signal_group_for_direction(cos, sin)
+                });
                 network.signals.push(SignalMarker3D {
                     id: signal.id.clone(),
                     name: signal.name.clone(),
                     position,
                     heading,
                     dynamic: signal.dynamic,
+                    signal_group,
                 });
             }
         }
@@ -330,6 +353,28 @@ impl RoadNetwork {
             network.driving_lanes[to].predecessors.push(from);
         }
 
+        let lanes = &mut network.driving_lanes;
+        for index in 0..lanes.len() {
+            let lane = &lanes[index];
+            if !lane.is_junction_lane
+                && (signalized_roads.contains(lane.key.road_id.as_str())
+                    || lane.successors.iter().any(|&next| {
+                        roads[lanes[next].key.road_id.as_str()]
+                            .junction_id
+                            .as_deref()
+                            .is_some_and(|id| signalized_junctions.contains(id))
+                    }))
+            {
+                let [.., previous, end] = lane.polyline.as_slice() else {
+                    unreachable!("a sampled lane has at least two points");
+                };
+                lanes[index].signal_group = Some(signal_group_for_direction(
+                    end.x - previous.x,
+                    end.y - previous.y,
+                ));
+            }
+        }
+
         for lane in &mut network.driving_lanes {
             lane.predecessors.sort_unstable();
             lane.predecessors.dedup();
@@ -391,6 +436,24 @@ impl RoadNetwork {
         self.bounds_min = Vec3::new(min.x.min(point.x), min.y.min(point.y), min.z.min(point.z));
         self.bounds_max = Vec3::new(max.x.max(point.x), max.y.max(point.y), max.z.max(point.z));
     }
+}
+
+fn signal_group_for_direction(x: f64, y: f64) -> SignalGroup {
+    if x.abs() >= y.abs() {
+        SignalGroup::EastWest
+    } else {
+        SignalGroup::NorthSouth
+    }
+}
+
+fn red_or_yellow_stop(lane: &DirectedLane, signals: &SignalController) -> Option<f64> {
+    lane.signal_group
+        .filter(|&group| signals.color(group) != SignalColor::Green)
+        .map(|_| (lane.length - SIGNAL_STOP_MARGIN).max(0.0))
+}
+
+fn signal_approach_speed(distance: f64) -> f64 {
+    (2.0 * SIGNAL_BRAKING_MPS2 * distance.max(0.0)).sqrt()
 }
 
 fn positive_parameter(field: &str, value: f64) -> Result<(), CoreError> {
@@ -657,9 +720,12 @@ pub struct TrafficStepStats {
 pub struct OpenWorldTraffic {
     network: RoadNetwork,
     config: TrafficFlowConfig,
+    signals: SignalController,
     rng: DeterministicRng,
     next_vehicle_id: u64,
     vehicles: Vec<NetworkVehicle>,
+    ego_external_physics: bool,
+    ego_contact_active: bool,
     total_spawned: u64,
     total_despawned: u64,
 }
@@ -749,9 +815,12 @@ impl OpenWorldTraffic {
         Ok(Self {
             network,
             config,
+            signals: SignalController::new(SignalTimingConfig::default())?,
             rng,
             next_vehicle_id: total_spawned + 1,
             vehicles,
+            ego_external_physics: false,
+            ego_contact_active: false,
             total_spawned,
             total_despawned: 0,
         })
@@ -763,9 +832,8 @@ impl OpenWorldTraffic {
     /// 3. Advance `s_along_lane`, transition across `successors`, and despawn vehicles exiting open boundaries.
     /// 4. Spawn replacements on clear `entry_lanes` up to `config.target_vehicle_count`.
     pub fn step(&mut self, dt: f64) -> Result<TrafficStepStats, CoreError> {
-        if !dt.is_finite() || dt <= 0.0 {
-            return Err(CoreError::InvalidDt { dt });
-        }
+        let mut signals = self.signals.clone();
+        signals.advance(dt)?;
         let mut rng = self.rng;
         let mut next_vehicle_id = self.next_vehicle_id;
         let clearance = self
@@ -774,7 +842,9 @@ impl OpenWorldTraffic {
             .max(self.config.vehicle_length);
         let footprint = self.config.vehicle_length;
         let mut occupants = vec![Vec::new(); self.network.driving_lanes.len()];
-        let mut by_lane: Vec<_> = self.vehicles.iter().collect();
+        // An externally controlled pose has no current lane station.
+        let external_count = usize::from(self.ego_external_physics);
+        let mut by_lane: Vec<_> = self.vehicles.iter().skip(external_count).collect();
         by_lane.sort_by(|a, b| {
             a.lane_index
                 .cmp(&b.lane_index)
@@ -786,6 +856,7 @@ impl OpenWorldTraffic {
         }
 
         let mut vehicles = Vec::with_capacity(self.vehicles.len());
+        vehicles.extend(self.vehicles.iter().take(external_count).cloned());
         let mut despawned_count = 0;
         let mut preceding: Option<&NetworkVehicle> = None;
         for original in by_lane {
@@ -814,14 +885,24 @@ impl OpenWorldTraffic {
             let speed_factor =
                 ((free_distance / clearance) / (2.0 - footprint / clearance)).min(1.0);
             vehicle.speed = cruise * speed_factor;
-            let travel = (vehicle.speed * dt).min(free_distance);
+            let signal_distance = red_or_yellow_stop(lane, &signals)
+                .map_or(f64::INFINITY, |stop| (stop - vehicle.s_along_lane).max(0.0));
+            vehicle.speed = vehicle.speed.min(signal_approach_speed(signal_distance));
+            let travel = (vehicle.speed * dt).min(free_distance).min(signal_distance);
             let mut s = vehicle.s_along_lane + travel;
             if !s.is_finite() {
                 return Err(parameter_error("dt", "traffic movement is not finite"));
             }
             let mut exited = false;
+            let mut lane_start_s = vehicle.s_along_lane;
             loop {
                 let lane = &self.network.driving_lanes[vehicle.lane_index];
+                if let Some(stop) = red_or_yellow_stop(lane, &signals) {
+                    // If the light changed after the vehicle passed the line, hold its position.
+                    s = s.min(stop.max(lane_start_s));
+                    vehicle.speed = vehicle.speed.min(signal_approach_speed(stop - s));
+                    break;
+                }
                 if s < lane.length {
                     break;
                 }
@@ -848,6 +929,7 @@ impl OpenWorldTraffic {
                     ));
                 }
                 vehicle.lane_index = next;
+                lane_start_s = 0.0;
                 vehicle.speed = vehicle
                     .speed
                     .min(self.network.driving_lanes[next].speed_limit);
@@ -892,6 +974,23 @@ impl OpenWorldTraffic {
                 }
             }
         }
+        let rect = Footprint::Rectangle {
+            length: self.config.vehicle_length,
+            width: self.config.vehicle_width,
+        };
+        let height = self.config.vehicle_height;
+        let contact = vehicles.split_first().is_some_and(|(ego, others)| {
+            others.iter().any(|other| {
+                !are_vertically_separated(
+                    ego.pose.position.z,
+                    height,
+                    other.pose.position.z,
+                    height,
+                ) && footprints_overlap(rect, ego.pose, rect, other.pose)
+            })
+        });
+        self.ego_contact_active |= contact;
+        self.signals = signals;
         self.rng = rng;
         self.next_vehicle_id = next_vehicle_id;
         self.total_spawned += spawned_count as u64;
@@ -918,6 +1017,77 @@ impl OpenWorldTraffic {
 
     pub fn total_despawned(&self) -> u64 {
         self.total_despawned
+    }
+
+    pub fn signal_snapshot(&self) -> SignalSnapshot {
+        self.signals.snapshot()
+    }
+
+    pub fn set_signal_override(
+        &mut self,
+        group: SignalGroup,
+        color: Option<crate::signal::SignalColor>,
+    ) {
+        self.signals.set_override(group, color);
+    }
+
+    pub fn ego_external_physics(&self) -> bool {
+        self.ego_external_physics
+    }
+
+    pub fn ego_contact_active(&self) -> bool {
+        self.ego_contact_active
+    }
+
+    /// Toggle external Jolt physics control for the ego vehicle (`vehicles[0]`).
+    pub fn set_ego_external_physics(&mut self, enabled: bool) -> Result<(), CoreError> {
+        let ego = self
+            .vehicles
+            .first_mut()
+            .ok_or_else(|| ego_transition_error("no ego vehicle"))?;
+        if self.ego_external_physics && !enabled {
+            let lane = &self.network.driving_lanes[ego.lane_index];
+            let s = ego.s_along_lane.clamp(0.0, lane.length);
+            ego.pose = self.network.sample_lane_pose(ego.lane_index, s)?;
+            ego.s_along_lane = s;
+            ego.speed = ego.speed.min(lane.speed_limit);
+        }
+        self.ego_external_physics = enabled;
+        Ok(())
+    }
+
+    /// Sync ego vehicle 3D pose and linear velocity from external Jolt physics.
+    /// Rejects non-finite values and requires `ego_external_physics == true`.
+    pub fn sync_ego_pose(&mut self, pose: Pose3, linear_velocity: Vec3) -> Result<(), CoreError> {
+        if !self.ego_external_physics {
+            return Err(ego_transition_error("ego external physics is disabled"));
+        }
+        let ego = self
+            .vehicles
+            .first_mut()
+            .ok_or_else(|| ego_transition_error("no ego vehicle"))?;
+        pose.validate_finite("pose")?;
+        linear_velocity.validate_finite("linear_velocity")?;
+        let speed = ensure_finite("speed", linear_velocity.x.hypot(linear_velocity.y))?;
+        ego.pose = pose;
+        ego.speed = speed;
+        Ok(())
+    }
+
+    /// Explicitly clear an active ego contact lock.
+    pub fn clear_ego_contact(&mut self) -> Result<(), CoreError> {
+        if !self.ego_contact_active {
+            return Err(ego_transition_error("no active ego contact"));
+        }
+        self.ego_contact_active = false;
+        Ok(())
+    }
+}
+
+fn ego_transition_error(reason: &str) -> CoreError {
+    CoreError::InvalidStateTransition {
+        entity_id: None,
+        reason: reason.to_owned(),
     }
 }
 
