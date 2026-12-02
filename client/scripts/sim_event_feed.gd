@@ -16,7 +16,7 @@ func _ready() -> void:
 	add_theme_constant_override("separation", 6)
 
 
-func push(text: String, level: String = "info") -> void:
+func push(text: String, level: String = "info", action_label: String = "", action_cb: Callable = Callable()) -> void:
 	var panel := PanelContainer.new()
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	panel.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
@@ -47,12 +47,28 @@ func push(text: String, level: String = "info") -> void:
 	style.border_color = Color(accent.r, accent.g, accent.b, 0.45)
 	panel.add_theme_stylebox_override("panel", style)
 
+	var row := HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", 12)
+	panel.add_child(row)
+
 	var lbl := Label.new()
 	lbl.text = text
 	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	lbl.add_theme_font_size_override("font_size", 12)
 	lbl.add_theme_color_override("font_color", Color(0.14, 0.19, 0.26, 0.95))
-	panel.add_child(lbl)
+	row.add_child(lbl)
+	if not action_label.is_empty() and action_cb.is_valid():
+		var action := Button.new()
+		action.text = action_label
+		action.flat = true
+		action.focus_mode = Control.FOCUS_NONE
+		action.mouse_filter = Control.MOUSE_FILTER_STOP
+		action.add_theme_font_size_override("font_size", 12)
+		action.add_theme_color_override("font_color", Color("#086761"))
+		action.add_theme_color_override("font_hover_color", Color("#094840"))
+		action.pressed.connect(action_cb)
+		row.add_child(action)
 
 	add_child(panel)
 	_items.append({"panel": panel, "age": 0.0})
@@ -63,6 +79,14 @@ func push(text: String, level: String = "info") -> void:
 		if is_instance_valid(old_panel):
 			old_panel.queue_free()
 	_refresh_opacities()
+
+
+func clear() -> void:
+	for item in _items:
+		var panel: PanelContainer = item["panel"]
+		panel.hide()
+		panel.queue_free()
+	_items.clear()
 
 
 func _process(delta: float) -> void:

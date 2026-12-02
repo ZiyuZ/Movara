@@ -28,16 +28,20 @@ var _btn_play: Button
 var _btn_mode: Button
 var _btn_clear: Button
 const SUN_PRESETS: Array[String] = ["Noon", "Morning", "Golden", "Dusk"]
-const WEATHER_PRESETS: Array[String] = ["Clear", "Fog", "Rain"]
+const WEATHER_PRESETS: Array[String] = ["Clear", "Fog", "Rain", "Snow"]
 
 var _sun_index: int = 0
 var _weather_index: int = 0
-var _had_contact: bool = false
+var _active_contact_keys: Dictionary = {}
+var _contact_overlay: CenterContainer
+var _contact_details: Label
+var _contact_clear_btn: Button
+var _detail_contact_key: String
 var _btn_sun: Button
 var _btn_weather: Button
 var _btn_source: Button
 var _contact_border: Panel
-var _event_feed: VBoxContainer
+var _event_feed: SimEventFeed
 var _map_selector: OptionButton
 var _available_maps: Array[Dictionary] = []
 var _status_label: Label
@@ -205,6 +209,7 @@ func _build_ui() -> void:
 	_event_feed.offset_top = -240
 	_event_feed.offset_right = 380
 	stage.add_child(_event_feed)
+	_build_contact_card(stage)
 
 	# Floating notice overlay (never pushes or shrinks the main viewport)
 	_notice_banner = PanelContainer.new()
@@ -367,6 +372,122 @@ func _build_ui() -> void:
 	_refresh_labels()
 
 
+func _build_contact_card(stage: Control) -> void:
+	_contact_overlay = CenterContainer.new()
+	_contact_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_contact_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_contact_overlay.z_index = 15
+	_contact_overlay.hide()
+	stage.add_child(_contact_overlay)
+
+	var card := PanelContainer.new()
+	card.custom_minimum_size.x = 370
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color("#f8fbff")
+	style.set_corner_radius_all(10)
+	style.set_border_width_all(1)
+	style.border_color = Color("#bbc8d6")
+	style.content_margin_left = 20
+	style.content_margin_right = 20
+	style.content_margin_top = 16
+	style.content_margin_bottom = 16
+	style.shadow_color = Color(0.07, 0.12, 0.18, 0.22)
+	style.shadow_size = 8
+	card.add_theme_stylebox_override("panel", style)
+	_contact_overlay.add_child(card)
+
+	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", 14)
+	card.add_child(column)
+	var heading := Label.new()
+	heading.text = "Contact details"
+	heading.add_theme_font_size_override("font_size", 18)
+	heading.add_theme_color_override("font_color", Color("#182b3d"))
+	column.add_child(heading)
+
+	_contact_details = Label.new()
+	_contact_details.add_theme_color_override("font_color", Color("#243a50"))
+	column.add_child(_contact_details)
+
+	var actions := HBoxContainer.new()
+	actions.alignment = BoxContainer.ALIGNMENT_END
+	actions.add_theme_constant_override("separation", 8)
+	column.add_child(actions)
+	_contact_clear_btn = _make_button("Clear Contact (C)", _do_clear_contact)
+	actions.add_child(_contact_clear_btn)
+	actions.add_child(_make_button("Close", _contact_overlay.hide))
+
+
+func _contact_entity(entity_id: int) -> Dictionary:
+	for entity in snapshot_data.get("entities", []):
+		if int(entity["id"]) == entity_id:
+			return entity
+	return {}
+
+
+func _contact_party(entity_id: int, entity: Dictionary) -> String:
+	var kind := String(entity.get("kind", "Entity"))
+	match kind:
+		"EgoVehicle":
+			kind = "Ego"
+		"BackgroundVehicle":
+			kind = "Vehicle"
+	return "%s #%d" % [kind, entity_id]
+
+
+func _contact_key(contact: Dictionary) -> String:
+	return "%d:%d:%d" % [int(contact.get("id", contact.get("contact_id", 0))), int(contact["first"]), int(contact["second"])]
+
+
+func _announce_contact(contact: Dictionary, key: String) -> void:
+	var first_id := int(contact["first"])
+	var second_id := int(contact["second"])
+	var first := _contact_entity(first_id)
+	# Older OpenDRIVE bridges report the ego ID in both fields.
+	var second := _contact_entity(second_id) if first_id != second_id else {}
+	var first_name := _contact_party(first_id, first)
+	var second_name := _contact_party(second_id, second) if first_id != second_id else "Unknown participant"
+	var first_speed := "%.1f km/h" % (absf(float(first["speed"])) * 3.6) if first.has("speed") else "Unavailable"
+	var second_speed := "%.1f km/h" % (absf(float(second["speed"])) * 3.6) if second.has("speed") else "Unavailable"
+	var position: Variant = contact.get("contact_point")
+	var position_label := "Position (MovaraWorld)"
+	var position_text := "Unavailable"
+	if position is Dictionary:
+		var point := bridge.core_pos_to_godot(float(position["x"]), float(position["y"]), float(position["z"]))
+		position_text = "(%.2f, %.2f, %.2f) m" % [point.x, point.y, point.z]
+	elif first.has("pose") and second.has("pose"):
+		var a: Dictionary = first["pose"]["position"]
+		var b: Dictionary = second["pose"]["position"]
+		var point := bridge.core_pos_to_godot(
+			(float(a["x"]) + float(b["x"])) * 0.5,
+			(float(a["y"]) + float(b["y"])) * 0.5,
+			(float(a["z"]) + float(b["z"])) * 0.5
+		)
+		position_label = "Entity midpoint (MovaraWorld)"
+		position_text = "(%.2f, %.2f, %.2f) m" % [point.x, point.y, point.z]
+	var summary := "%s ↔ %s" % [first_name, second_name]
+	var details := "%s   %s\n%s   %s\n\nTick %d   Simulation time %.2f s\n%s   %s" % [
+		first_name, first_speed, second_name, second_speed,
+		int(contact.get("tick", snapshot_data.get("tick", 0))),
+		float(contact.get("sim_time", snapshot_data.get("sim_time", 0.0))),
+		position_label, position_text,
+	]
+	_event_feed.push("Contact: " + summary, "alert", "Details", _show_contact_details.bind(key, details))
+
+
+func _show_contact_details(key: String, details: String) -> void:
+	_detail_contact_key = key
+	_contact_details.text = details
+	_contact_clear_btn.disabled = not _active_contact_keys.has(key)
+	_contact_overlay.show()
+
+
+func _reset_contact_ui() -> void:
+	_active_contact_keys.clear()
+	_contact_overlay.hide()
+	_event_feed.clear()
+
+
 func _build_light_theme() -> Theme:
 	var t := Theme.new()
 	var normal := StyleBoxFlat.new()
@@ -491,6 +612,7 @@ func _load_opendrive_package(map_name: String, xodr_path: String, glb_path: Stri
 	is_running = false
 	snapshot_data = {}
 	prev_snapshot_data = {}
+	_reset_contact_ui()
 	_scene_3d.clear_entities()
 	_set_loading(true, "1/3 · Parsing OpenDRIVE (%s)..." % map_name, true)
 	await get_tree().process_frame
@@ -538,7 +660,7 @@ func _load_opendrive_package(map_name: String, xodr_path: String, glb_path: Stri
 		_notice_banner.visible = true
 
 	prev_snapshot_data = {}
-	_pull_snapshot(true)
+	_sync_environment_preset()
 	_render_views(0.0, 1.0)
 	_set_loading(false)
 	is_running = true
@@ -571,8 +693,9 @@ func _on_backend_ready() -> void:
 	map_data = JSON.parse_string(bridge.get_map_json())
 	_tactical_2d.set_map_data(map_data)
 	_scene_3d.build_from_map(bridge, map_data)
+	_reset_contact_ui()
 	prev_snapshot_data = {}
-	_pull_snapshot(true)
+	_sync_environment_preset()
 	_render_views(0.0, 1.0)
 	_sync_error_banner()
 	_refresh_labels()
@@ -607,7 +730,10 @@ func _physics_process(delta: float) -> void:
 		return
 
 	if is_running and is_manual_ego:
-		_scene_3d.ego_vehicle.step_keyboard_physics(delta)
+		var vehicle := _scene_3d.ego_vehicle
+		if not bridge.is_remote() and bridge.has_method("get_friction_at_godot_pos"):
+			vehicle.surface_friction_scale = float(bridge.call("get_friction_at_godot_pos", vehicle.global_position))
+		vehicle.step_keyboard_physics(delta)
 
 	if not is_running:
 		return
@@ -664,6 +790,7 @@ func _pull_snapshot(reset_prev: bool) -> void:
 	if typeof(parsed) != TYPE_DICTIONARY:
 		return
 	snapshot_data = parsed
+	_scene_3d.sync_environment(snapshot_data.get("environment", {}))
 	if reset_prev or prev_snapshot_data.is_empty():
 		prev_snapshot_data = snapshot_data
 
@@ -711,11 +838,11 @@ func _do_single_step() -> void:
 func _do_reset() -> void:
 	if bridge.reset():
 		is_manual_ego = false
-		_had_contact = false
+		_reset_contact_ui()
 		_scene_3d.ego_vehicle.set_manual_enabled(false)
 		is_running = true
 		_step_accum = 0.0
-		_pull_snapshot(true)
+		_sync_environment_preset()
 		_render_views(0.0, 1.0)
 		_push_sim_event("Scenario reset", "info")
 	_sync_error_banner()
@@ -759,6 +886,7 @@ func _do_clear_contact() -> void:
 	for c in contacts:
 		bridge.clear_contact(int(c["first"]))
 	if not contacts.is_empty():
+		_contact_overlay.hide()
 		_push_sim_event("Contact cleared — vehicle unlocked", "info")
 	_pull_snapshot(true)
 	_render_views(0.0, 1.0)
@@ -772,6 +900,7 @@ func _cycle_sun_preset() -> void:
 	_btn_sun.text = preset
 	if _scene_3d != null:
 		_scene_3d.set_sun_preset(preset)
+	_sync_environment_preset()
 	_push_sim_event("Sun preset: " + preset, "info")
 
 
@@ -781,7 +910,16 @@ func _cycle_weather_preset() -> void:
 	_btn_weather.text = preset
 	if _scene_3d != null:
 		_scene_3d.set_weather_preset(preset)
+	_sync_environment_preset()
 	_push_sim_event("Weather: " + preset, "info")
+
+
+func _sync_environment_preset() -> void:
+	if bridge.has_method("set_environment_preset"):
+		if not bool(bridge.call("set_environment_preset", WEATHER_PRESETS[_weather_index], SUN_PRESETS[_sun_index])):
+			_notice_label.text = "Environment preset failed: " + bridge.last_error()
+			_notice_banner.show()
+	_pull_snapshot(true)
 
 
 func _toggle_source() -> void:
@@ -824,9 +962,14 @@ func _refresh_labels() -> void:
 	_btn_clear.disabled = not has_contact
 	if _contact_border != null:
 		_contact_border.visible = has_contact
-	if has_contact and not _had_contact:
-		_push_sim_event("Contact detected — Press C or Clear to unlock", "alert")
-	_had_contact = has_contact
+	var current_keys: Dictionary = {}
+	for contact in contacts:
+		var key := _contact_key(contact)
+		current_keys[key] = true
+		if not _active_contact_keys.has(key):
+			_announce_contact(contact, key)
+	_active_contact_keys = current_keys
+	_contact_clear_btn.disabled = not current_keys.has(_detail_contact_key)
 
 	var tick := int(snapshot_data.get("tick", 0))
 	var sim_t := float(snapshot_data.get("sim_time", 0.0))
