@@ -1,0 +1,184 @@
+"""Acceptance tests for local scenario persistence and injection."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import Mock, call
+
+import pytest
+
+from movara import EnvironmentSpec, HazardSpec, LocalSession, ScenarioConfig, _native
+
+
+@pytest.fixture
+def scenario() -> ScenarioConfig:
+    return ScenarioConfig(
+        name='雨天路障',
+        seed=2026,
+        dt=0.04,
+        environment=EnvironmentSpec(19.0, -68.0, 'Rain', 0.6, 350.0, 0.85, 0.7, 0.0),
+        hazards=[
+            HazardSpec('Cone', 30.0, -4.0, 0.0, 0.25),
+            HazardSpec('FallenCargo', 41.0, -4.0, 0.0, 0.0),
+        ],
+    )
+
+
+def test_scenario_json_round_trip(tmp_path: Path, scenario: ScenarioConfig) -> None:
+    path = tmp_path / 'scenario.json'
+    scenario.to_json(path)
+    data = json.loads(path.read_text(encoding='utf-8'))
+    assert set(data) == {'name', 'seed', 'dt', 'environment', 'hazards'}
+    assert data['name'] == '雨天路障'
+    assert ScenarioConfig.from_json(path) == scenario
+
+
+@pytest.mark.parametrize(
+    ('section', 'field', 'value'),
+    [
+        ('scenario', 'dt', 0.0),
+        ('scenario', 'dt', -0.1),
+        ('scenario', 'dt', float('nan')),
+        ('scenario', 'seed', -1),
+        ('environment', 'cloud_cover', 1.01),
+        ('environment', 'weather', 'InvalidWeather'),
+        ('environment', 'fog_visibility_m', 0.0),
+        ('environment', 'sun_elevation_deg', -91.0),
+        ('hazard', 'kind', 'InvalidHazard'),
+        ('hazard', 'yaw', float('inf')),
+    ],
+)
+def test_invalid_scenario_parameters(
+    scenario: ScenarioConfig, section: str, field: str, value: object
+) -> None:
+    spec = {'scenario': scenario, 'environment': scenario.environment, 'hazard': scenario.hazards[0]}
+    with pytest.raises(ValueError, match=field):
+        replace(spec[section], **{field: value})
+
+
+def test_scenario_json_validates_nested_data(tmp_path: Path, scenario: ScenarioConfig) -> None:
+    path = tmp_path / 'scenario.json'
+    scenario.to_json(path)
+    data = json.loads(path.read_text(encoding='utf-8'))
+    data['hazards'][0]['kind'] = 'InvalidHazard'
+    path.write_text(json.dumps(data), encoding='utf-8')
+    with pytest.raises(ValueError, match='kind'):
+        ScenarioConfig.from_json(path)
+
+    data['environment']['client_render_setting'] = True
+    path.write_text(json.dumps(data), encoding='utf-8')
+    with pytest.raises(ValueError, match='client_render_setting'):
+        ScenarioConfig.from_json(path)
+
+
+def test_apply_requires_matching_session(scenario: ScenarioConfig) -> None:
+    for session in (
+        LocalSession(dt=scenario.dt, seed=scenario.seed + 1),
+        LocalSession(dt=scenario.dt * 2, seed=scenario.seed),
+    ):
+        with pytest.raises(ValueError, match='dt and seed'):
+            scenario.apply_to_session(session)
+
+
+def test_scenario_methods_require_native_rebuild(
+    monkeypatch: pytest.MonkeyPatch, scenario: ScenarioConfig
+) -> None:
+    session = LocalSession(dt=scenario.dt, seed=scenario.seed)
+    monkeypatch.setattr(session, '_sim', object())
+    for inject in (
+        lambda: session.set_environment_preset('Rain', 'Dusk'),
+        lambda: session.set_environment_params(19.0, -68.0, 'Rain', 0.6, 350.0, 0.85, 0.7, 0.0),
+        lambda: session.spawn_hazard('Cone', 30.0, -4.0, 0.0, 0.25),
+        session.clear_hazards,
+        lambda: scenario.apply_to_session(session),
+    ):
+        with pytest.raises(RuntimeError, match='^Native extension requires rebuild via maturin develop$'):
+            inject()
+
+
+def test_apply_checks_required_native_methods_before_mutating(
+    monkeypatch: pytest.MonkeyPatch, scenario: ScenarioConfig
+) -> None:
+    session = LocalSession(dt=scenario.dt, seed=scenario.seed)
+    native = Mock(spec=['set_environment_params', 'clear_hazards'])
+    monkeypatch.setattr(session, '_sim', native)
+    with pytest.raises(RuntimeError, match='requires rebuild'):
+        scenario.apply_to_session(session)
+    assert native.mock_calls == []
+
+
+def test_apply_forwards_environment_and_replaces_hazards_in_order(
+    monkeypatch: pytest.MonkeyPatch, scenario: ScenarioConfig
+) -> None:
+    session = LocalSession(dt=scenario.dt, seed=scenario.seed)
+    native = Mock(spec=['set_environment_params', 'clear_hazards', 'spawn_hazard'])
+    monkeypatch.setattr(session, '_sim', native)
+    scenario.apply_to_session(session)
+    assert native.mock_calls == [
+        call.set_environment_params(
+            sun_elevation_deg=19.0,
+            sun_azimuth_deg=-68.0,
+            weather='Rain',
+            precip_intensity=0.6,
+            fog_visibility_m=350.0,
+            cloud_cover=0.85,
+            road_wetness=0.7,
+            snow_cover=0.0,
+        ),
+        call.clear_hazards(),
+        call.spawn_hazard(kind='Cone', x=30.0, y=-4.0, z=0.0, yaw=0.25),
+        call.spawn_hazard(kind='FallenCargo', x=41.0, y=-4.0, z=0.0, yaw=0.0),
+    ]
+
+
+def test_local_environment_and_hazard_snapshots(scenario: ScenarioConfig) -> None:
+    methods = ('set_environment_preset', 'set_environment_params', 'spawn_hazard', 'clear_hazards')
+    available_methods = [method for method in methods if hasattr(_native.NativeSimulation, method)]
+    if not available_methods:
+        pytest.skip('Native extension requires rebuild via maturin develop')
+    assert tuple(available_methods) == methods
+
+    session = LocalSession(dt=scenario.dt, seed=scenario.seed, empty=True)
+    session.set_environment_preset('Fog', 'Dusk')
+    environment = session.snapshot_dict()['environment']
+    assert environment['fog_visibility_m'] == pytest.approx(65.0)
+    assert environment['sun_elevation_deg'] == pytest.approx(6.0)
+
+    session.set_environment_params(33.0, 45.0, 'Snow', 0.5, 190.0, 0.8, 0.0, 0.4)
+    environment = session.snapshot_dict()['environment']
+    assert environment['precipitation']['Snow']['intensity'] == pytest.approx(0.5)
+    assert environment['snow_cover'] == pytest.approx(0.4)
+
+    hazard_id = session.spawn_hazard('Debris', 12.0, 3.0, 0.0, 0.5)
+    (hazard,) = session.snapshot_dict()['hazards']
+    assert hazard['id'] == hazard_id
+    assert hazard['kind'] == 'Debris'
+    assert hazard['pose']['position'] == {'x': 12.0, 'y': 3.0, 'z': 0.0}
+    assert hazard['pose']['yaw'] == pytest.approx(0.5)
+
+    scenario.apply_to_session(session)
+    snapshot = session.snapshot_dict()
+    environment = snapshot['environment']
+    assert environment['precipitation']['Rain']['intensity'] == pytest.approx(0.6)
+    for field in (
+        'sun_elevation_deg',
+        'sun_azimuth_deg',
+        'fog_visibility_m',
+        'cloud_cover',
+        'road_wetness',
+        'snow_cover',
+    ):
+        assert environment[field] == pytest.approx(getattr(scenario.environment, field))
+    assert [hazard['kind'] for hazard in snapshot['hazards']] == ['Cone', 'FallenCargo']
+    assert len({hazard['id'] for hazard in snapshot['hazards']}) == 2
+    for hazard, spec in zip(snapshot['hazards'], scenario.hazards, strict=True):
+        assert hazard['pose']['position'] == {'x': spec.x, 'y': spec.y, 'z': spec.z}
+        assert hazard['pose']['yaw'] == pytest.approx(spec.yaw)
+
+    session.apply_scenario(scenario)
+    assert [hazard['kind'] for hazard in session.snapshot_dict()['hazards']] == ['Cone', 'FallenCargo']
+    session.clear_hazards()
+    assert session.snapshot_dict()['hazards'] == []
+    assert session.tick == 0

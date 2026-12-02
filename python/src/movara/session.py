@@ -5,11 +5,14 @@ from __future__ import annotations
 import json
 import socket
 import struct
+from collections.abc import Callable
+from dataclasses import asdict
 from typing import Any
 
 import numpy as np
 
 from movara import _native
+from movara.scenario import ScenarioConfig
 
 ENTITY_STATE_COLUMNS: tuple[str, ...] = (
     'id',
@@ -80,6 +83,8 @@ class LocalSession:
             self._sim = _native.NativeSimulation.new_empty(dt, seed)
         else:
             self._sim = _native.NativeSimulation(dt, seed)
+        self._dt = dt
+        self._seed = seed
 
     @property
     def tick(self) -> int:
@@ -119,6 +124,60 @@ class LocalSession:
 
     def clear_contact(self, entity_id: int) -> dict[str, Any]:
         return json.loads(self._sim.clear_contact(entity_id))
+
+    def _scenario_method(self, name: str) -> Callable[..., Any]:
+        method = getattr(self._sim, name, None)
+        if method is None:
+            raise RuntimeError('Native extension requires rebuild via maturin develop')
+        return method
+
+    def set_environment_preset(self, weather: str, sun: str) -> None:
+        """Set the local world's weather and sun presets."""
+        self._scenario_method('set_environment_preset')(weather, sun)
+
+    def set_environment_params(
+        self,
+        sun_elevation_deg: float,
+        sun_azimuth_deg: float,
+        weather: str,
+        precip_intensity: float,
+        fog_visibility_m: float,
+        cloud_cover: float,
+        road_wetness: float,
+        snow_cover: float,
+    ) -> None:
+        """Set the local world's continuous environment parameters."""
+        self._scenario_method('set_environment_params')(
+            sun_elevation_deg,
+            sun_azimuth_deg,
+            weather,
+            precip_intensity,
+            fog_visibility_m,
+            cloud_cover,
+            road_wetness,
+            snow_cover,
+        )
+
+    def spawn_hazard(self, kind: str, x: float, y: float, z: float, yaw: float) -> int:
+        """Spawn a road hazard at the given world pose and return its ID."""
+        return self._scenario_method('spawn_hazard')(kind, x, y, z, yaw)
+
+    def clear_hazards(self) -> None:
+        """Remove all road hazards from the local world."""
+        self._scenario_method('clear_hazards')()
+
+    def apply_scenario(self, config: ScenarioConfig) -> None:
+        """Set the environment and replace all hazards in a matching local session."""
+        if config.dt != self._dt or config.seed != self._seed:
+            raise ValueError('Scenario dt and seed must match the local session')
+        config._validate_hazards()
+        set_environment = self._scenario_method('set_environment_params')
+        clear_hazards = self._scenario_method('clear_hazards')
+        spawn_hazard = self._scenario_method('spawn_hazard')
+        set_environment(**asdict(config.environment))
+        clear_hazards()
+        for hazard in config.hazards:
+            spawn_hazard(**asdict(hazard))
 
     def map_dict(self) -> dict[str, Any]:
         return json.loads(self._sim.map_json())
