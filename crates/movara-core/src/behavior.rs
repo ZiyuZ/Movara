@@ -498,12 +498,13 @@ pub fn decide_pedestrian_behavior(
             }
         }
     }
+    let speed_cap = match next {
+        PedestrianBehaviorState::Jaywalking { speed, .. } => speed.min(params.speed_max),
+        _ => walk_speed,
+    };
     let speed = desired.x.hypot(desired.y);
-    if speed > params.speed_max {
-        desired = Vec2::new(
-            desired.x / speed * params.speed_max,
-            desired.y / speed * params.speed_max,
-        );
+    if speed > speed_cap {
+        desired = Vec2::new(desired.x / speed * speed_cap, desired.y / speed * speed_cap);
     }
     (next, PedestrianControl::TargetVelocity(desired), completed)
 }

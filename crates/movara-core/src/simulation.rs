@@ -374,18 +374,23 @@ impl Simulation {
         for corner in 0..4 {
             for index in 0..3 {
                 let point = rotate(
-                    Vec2::new(middle + 1.0 + f64::from(index) * 1.1, side),
+                    Vec2::new(middle + 1.5 + f64::from(index) * 2.4, side),
                     corner,
                 );
+                let mut waypoints: Vec<Vec2> = (0..route.len())
+                    .map(|step| route[(2 * corner + 1 + step) % route.len()])
+                    .collect();
+                // Alternate clockwise and counter-clockwise patrol directions for natural diversity
+                if (corner + index as usize) % 2 == 1 {
+                    waypoints.reverse();
+                }
                 simulation.spawn_pedestrian(PedestrianSpawnSpec {
                     control_mode: ControlMode::CoreRuleCruise,
                     pose: Pose3::planar(point.x, point.y, 0.0),
                     initial_velocity: Vec2::ZERO,
                     height: 1.7,
                     params,
-                    patrol_waypoints: (0..route.len())
-                        .map(|index| route[(2 * corner + 1 + index) % route.len()])
-                        .collect(),
+                    patrol_waypoints: waypoints,
                 })?;
             }
         }
