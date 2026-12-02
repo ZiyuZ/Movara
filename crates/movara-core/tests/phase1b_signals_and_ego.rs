@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use movara_core::{
     CoreError, OpenWorldTraffic, Pose3, RoadNetwork, SignalColor, SignalGroup, TrafficFlowConfig,
-    Vec3, parse_xodr_file,
+    Vec3, parse_xodr, parse_xodr_file,
 };
 
 #[test]
@@ -80,6 +80,89 @@ fn opendrive_signal_binding_and_red_light_compliance() {
     }
     let snap1 = flow.signal_snapshot();
     assert_ne!(snap0, snap1, "signal phases must cycle over 20s");
+}
+
+#[test]
+fn opendrive_auto_cruise_yields_without_self_contact() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.local/maps/USCityBlockBidirectional/USCityBlockBidirectional.xodr");
+    if path.exists() {
+        let map = parse_xodr_file(&path).expect("parse USCityBlockBidirectional");
+        let net = RoadNetwork::from_opendrive(&map, 2.5).expect("build real network");
+        for (dt, steps) in [(0.05, 400), (0.02, 1_000)] {
+            let mut traffic =
+                OpenWorldTraffic::new(net.clone(), TrafficFlowConfig::default(), 2026)
+                    .expect("initialize real traffic");
+            let mut distance = 0.0;
+            let mut samples = 0;
+            for step in 0..steps {
+                let previous = traffic.vehicles().to_vec();
+                traffic.step(dt).expect("step real traffic");
+                assert!(
+                    !traffic.ego_contact_active(),
+                    "auto ego contact at step {step} with dt={dt}"
+                );
+                if step >= steps * 3 / 4 {
+                    for vehicle in traffic.vehicles() {
+                        if let Ok(index) = previous.binary_search_by_key(&vehicle.id, |v| v.id) {
+                            let from = previous[index].pose.position;
+                            let to = vehicle.pose.position;
+                            distance += (to.x - from.x).hypot(to.y - from.y);
+                            samples += 1;
+                        }
+                    }
+                }
+            }
+            assert!(
+                samples > 0 && distance / f64::from(samples) > 0.0,
+                "traffic stopped moving with dt={dt}"
+            );
+        }
+    }
+
+    // Two equal-speed approaches reach an unsignalized crossing at the same time.
+    let lane = r#"<lanes><laneSection s="0"><right><lane id="-1" type="driving">
+        <width sOffset="0" a="3.5" b="0" c="0" d="0"/>
+        </lane></right></laneSection></lanes>"#;
+    let mut xml = String::from(r#"<OpenDRIVE><header revMajor="1" revMinor="8"/>"#);
+    for (id, x, y, heading) in [
+        (1, -18.0, 1.75, 0.0),
+        (2, -1.75, -18.0, std::f64::consts::FRAC_PI_2),
+    ] {
+        xml += &format!(
+            r#"<road id="{id}" length="50" junction="-1"><planView>
+            <geometry s="0" x="{x}" y="{y}" hdg="{heading}" length="50"><line/></geometry>
+            </planView>{lane}</road>"#
+        );
+    }
+    xml += "</OpenDRIVE>";
+    let map = parse_xodr(&xml).expect("parse synthetic crossing");
+    let net = RoadNetwork::from_opendrive(&map, 2.5).expect("build synthetic crossing");
+    let config = TrafficFlowConfig {
+        target_vehicle_count: 2,
+        ..TrafficFlowConfig::default()
+    };
+    let mut traffic = OpenWorldTraffic::new(net, config, 42).expect("initialize crossing traffic");
+    let mut cleared = [false; 2];
+    let mut saw_yield = false;
+    for step in 0..400 {
+        traffic.step(0.05).expect("step crossing traffic");
+        assert!(
+            !traffic.ego_contact_active(),
+            "synthetic crossing contact at step {step}"
+        );
+        for vehicle in traffic.vehicles() {
+            if vehicle.id <= 2 {
+                cleared[vehicle.lane_index] |= vehicle.s_along_lane > 25.0;
+                saw_yield |= vehicle.brake_light;
+            }
+        }
+    }
+    assert!(saw_yield, "one vehicle must brake to yield");
+    assert!(
+        cleared.into_iter().all(|passed| passed),
+        "both approaches must clear the crossing"
+    );
 }
 
 #[test]

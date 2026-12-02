@@ -940,7 +940,14 @@ impl OpenWorldTraffic {
             let signal_speed = signal_approach_speed(signal_distance);
             limited_by_traffic |= signal_speed < vehicle.speed;
             vehicle.speed = vehicle.speed.min(signal_speed);
-            let travel = (vehicle.speed * dt).min(free_distance).min(signal_distance);
+            let yield_distance = self.cross_lane_yield_distance(original);
+            let yield_speed = signal_approach_speed(yield_distance);
+            let yielding = yield_speed < vehicle.speed;
+            vehicle.speed = vehicle.speed.min(yield_speed);
+            let travel = (vehicle.speed * dt)
+                .min(free_distance)
+                .min(signal_distance)
+                .min(yield_distance);
             let mut s = vehicle.s_along_lane + travel;
             if !s.is_finite() {
                 return Err(parameter_error("dt", "traffic movement is not finite"));
@@ -1003,7 +1010,8 @@ impl OpenWorldTraffic {
             } else {
                 vehicle.s_along_lane = s;
                 vehicle.pose = self.network.sample_lane_pose(vehicle.lane_index, s)?;
-                vehicle.brake_light = (vehicle.speed - original.speed) / dt < -0.4
+                vehicle.brake_light = yielding
+                    || (vehicle.speed - original.speed) / dt < -0.4
                     || (limited_by_traffic && vehicle.speed < 0.35);
                 let turn = lookahead_turn(&self.network, &vehicle)?;
                 vehicle.left_blinker = turn > 0.25;
@@ -1063,6 +1071,63 @@ impl OpenWorldTraffic {
             spawned_count,
             despawned_count,
         })
+    }
+
+    fn cross_lane_yield_distance(&self, vehicle: &NetworkVehicle) -> f64 {
+        let position = vehicle.pose.position;
+        let (sin, cos) = vehicle.pose.yaw.sin_cos();
+        let in_junction = self.network.driving_lanes[vehicle.lane_index].is_junction_lane;
+        let half_length = self.config.vehicle_length * 0.5;
+        let half_width = self.config.vehicle_width * 0.5;
+        let mut distance = f64::INFINITY;
+        for (index, other) in self.vehicles.iter().enumerate() {
+            let external = index == 0 && self.ego_external_physics;
+            if other.id == vehicle.id || (!external && other.lane_index == vehicle.lane_index) {
+                continue;
+            }
+            let other_in_junction = self.network.driving_lanes[other.lane_index].is_junction_lane;
+            // Vehicles already in the junction go first, then lower IDs. The same
+            // priority order applies to every pair so yielding cannot form a cycle.
+            if !external && (!other_in_junction, other.id) >= (!in_junction, vehicle.id) {
+                continue;
+            }
+            let point = other.pose.position;
+            let (dx, dy) = (point.x - position.x, point.y - position.y);
+            if dx * dx + dy * dy >= 8.5 * 8.5
+                || are_vertically_separated(
+                    position.z,
+                    self.config.vehicle_height,
+                    point.z,
+                    self.config.vehicle_height,
+                )
+            {
+                continue;
+            }
+            let forward = dx * cos + dy * sin;
+            let lateral = dy * cos - dx * sin;
+            if forward <= 0.5 {
+                continue;
+            }
+            let (other_sin, other_cos) = other.pose.yaw.sin_cos();
+            let turn_sin = cos * other_sin - sin * other_cos;
+            let turn_cos = cos * other_cos + sin * other_sin;
+            if lateral.abs() < 2.6 {
+                let clearance =
+                    half_length * (1.0 + turn_cos.abs()) + half_width * turn_sin.abs() + 0.3;
+                distance = distance.min((forward - clearance).max(0.0));
+            }
+            // Orthogonal approaches need to start braking before either car reaches
+            // the other's immediate front corridor.
+            if turn_sin.abs() > 0.35 {
+                let crossing = forward - lateral * turn_cos / turn_sin;
+                let other_crossing = -lateral / turn_sin;
+                let clearance = half_length + half_width / turn_sin.abs() + 0.3;
+                if (0.0..8.5).contains(&crossing) && (-clearance..8.5).contains(&other_crossing) {
+                    distance = distance.min((crossing - clearance).max(0.0));
+                }
+            }
+        }
+        distance
     }
 
     pub fn network(&self) -> &RoadNetwork {
