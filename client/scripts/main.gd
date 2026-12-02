@@ -40,6 +40,8 @@ var _loading_bar: ProgressBar
 
 
 func _ready() -> void:
+	if DisplayServer.get_name() != "headless":
+		DisplayServer.window_set_min_size(Vector2i(1120, 680))
 	bridge = MovaraBridge.new()
 	_build_ui()
 
@@ -87,7 +89,7 @@ func _build_ui() -> void:
 	root_vbox.add_child(top_bar)
 
 	var hbox := HBoxContainer.new()
-	hbox.add_theme_constant_override("separation", 8)
+	hbox.add_theme_constant_override("separation", 6)
 	top_bar.add_child(hbox)
 
 	var brand := Label.new()
@@ -102,14 +104,14 @@ func _build_ui() -> void:
 	_map_selector.item_selected.connect(_on_map_selected)
 	hbox.add_child(_map_selector)
 
-	_btn_view = _make_button("View: 2D Tactical", _toggle_view)
-	_btn_cam = _make_button("Cam: Chase", _toggle_camera_mode)
-	_btn_play = _make_button("Pause", _toggle_running)
-	var btn_step := _make_button("Step", _do_single_step)
-	var btn_reset := _make_button("Reset", _do_reset)
-	_btn_mode = _make_button("Ego: Rule Cruise", _toggle_ego_mode)
-	_btn_clear = _make_button("Clear Contact", _do_clear_contact)
-	_btn_source = _make_button("Source: Local", _toggle_source)
+	_btn_view = _make_button("2D", _toggle_view, "Switch 2D / 3D view (Tab)")
+	_btn_cam = _make_button("Chase", _toggle_camera_mode, "Switch Chase / Driver cockpit camera (F)")
+	_btn_play = _make_button("Pause", _toggle_running, "Run / Pause simulation (Space)")
+	var btn_step := _make_button("Step", _do_single_step, "Advance one fixed step (N)")
+	var btn_reset := _make_button("Reset", _do_reset, "Reset current scenario (R)")
+	_btn_mode = _make_button("Auto", _toggle_ego_mode, "Toggle Rule Cruise / Jolt Manual driving (M)")
+	_btn_clear = _make_button("Clear", _do_clear_contact, "Clear active contact lock (C)")
+	_btn_source = _make_button("Local", _toggle_source, "Toggle Local Core / Remote movara-server")
 
 	for btn in [_btn_view, _btn_cam, _btn_play, btn_step, btn_reset, _btn_mode, _btn_clear, _btn_source]:
 		hbox.add_child(btn)
@@ -120,54 +122,8 @@ func _build_ui() -> void:
 
 	_status_label = Label.new()
 	_status_label.add_theme_color_override("font_color", Color(0.20, 0.26, 0.34, 1.0))
-	_status_label.add_theme_font_size_override("font_size", 13)
+	_status_label.add_theme_font_size_override("font_size", 12)
 	hbox.add_child(_status_label)
-
-	# Non-fatal notice banner (e.g., remote server not started)
-	_notice_banner = PanelContainer.new()
-	_notice_banner.z_index = 10
-	var notice_style := StyleBoxFlat.new()
-	notice_style.bg_color = Color(0.996, 0.953, 0.780, 1.0)
-	notice_style.border_width_bottom = 1
-	notice_style.border_color = Color(0.961, 0.620, 0.043, 1.0)
-	notice_style.content_margin_left = 12
-	notice_style.content_margin_right = 12
-	notice_style.content_margin_top = 6
-	notice_style.content_margin_bottom = 6
-	_notice_banner.add_theme_stylebox_override("panel", notice_style)
-	_notice_banner.visible = false
-	root_vbox.add_child(_notice_banner)
-
-	var notice_row := HBoxContainer.new()
-	_notice_banner.add_child(notice_row)
-	_notice_label = Label.new()
-	_notice_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_notice_label.add_theme_color_override("font_color", Color(0.471, 0.208, 0.059, 1.0))
-	notice_row.add_child(_notice_label)
-	notice_row.add_child(_make_button("Dismiss", func() -> void: _notice_banner.visible = false))
-
-	# Hard-abort error banner (hidden unless core/session halted)
-	_error_banner = PanelContainer.new()
-	_error_banner.z_index = 10
-	var err_style := StyleBoxFlat.new()
-	err_style.bg_color = Color(0.996, 0.886, 0.886, 1.0)
-	err_style.border_width_bottom = 1
-	err_style.border_color = Color(0.937, 0.267, 0.267, 1.0)
-	err_style.content_margin_left = 12
-	err_style.content_margin_right = 12
-	err_style.content_margin_top = 6
-	err_style.content_margin_bottom = 6
-	_error_banner.add_theme_stylebox_override("panel", err_style)
-	_error_banner.visible = false
-	root_vbox.add_child(_error_banner)
-
-	var err_row := HBoxContainer.new()
-	_error_banner.add_child(err_row)
-	_error_label = Label.new()
-	_error_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_error_label.add_theme_color_override("font_color", Color(0.600, 0.106, 0.106, 1.0))
-	err_row.add_child(_error_label)
-	err_row.add_child(_make_button("Reset Simulation", _do_reset))
 
 	# Main view area hosting both 2D tactical view and 3D SubViewport (clipped below top bar)
 	var stage := Control.new()
@@ -190,12 +146,87 @@ func _build_ui() -> void:
 	_viewport_3d = SubViewport.new()
 	_viewport_3d.handle_input_locally = false
 	_viewport_3d.msaa_3d = Viewport.MSAA_4X
+	_viewport_3d.use_taa = true
 	_viewport_3d.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
 	_viewport_3d.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	_viewport_container.add_child(_viewport_3d)
 
 	_scene_3d = Scene3DView.new()
 	_viewport_3d.add_child(_scene_3d)
+
+	# Floating notice overlay (never pushes or shrinks the main viewport)
+	_notice_banner = PanelContainer.new()
+	_notice_banner.z_index = 15
+	_notice_banner.anchor_left = 0.5
+	_notice_banner.anchor_right = 0.5
+	_notice_banner.anchor_top = 0.0
+	_notice_banner.anchor_bottom = 0.0
+	_notice_banner.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_notice_banner.offset_top = 12
+	var notice_style := StyleBoxFlat.new()
+	notice_style.bg_color = Color(0.996, 0.965, 0.855, 0.96)
+	notice_style.border_width_left = 1
+	notice_style.border_width_right = 1
+	notice_style.border_width_top = 1
+	notice_style.border_width_bottom = 1
+	notice_style.border_color = Color(0.92, 0.65, 0.12, 1.0)
+	notice_style.corner_radius_top_left = 6
+	notice_style.corner_radius_top_right = 6
+	notice_style.corner_radius_bottom_left = 6
+	notice_style.corner_radius_bottom_right = 6
+	notice_style.content_margin_left = 14
+	notice_style.content_margin_right = 10
+	notice_style.content_margin_top = 6
+	notice_style.content_margin_bottom = 6
+	_notice_banner.add_theme_stylebox_override("panel", notice_style)
+	_notice_banner.visible = false
+	stage.add_child(_notice_banner)
+
+	var notice_row := HBoxContainer.new()
+	notice_row.add_theme_constant_override("separation", 10)
+	_notice_banner.add_child(notice_row)
+	_notice_label = Label.new()
+	_notice_label.add_theme_color_override("font_color", Color(0.471, 0.208, 0.059, 1.0))
+	_notice_label.add_theme_font_size_override("font_size", 12)
+	notice_row.add_child(_notice_label)
+	notice_row.add_child(_make_button("Dismiss", func() -> void: _notice_banner.visible = false))
+
+	# Floating hard-abort error overlay (never shrinks the main viewport)
+	_error_banner = PanelContainer.new()
+	_error_banner.z_index = 16
+	_error_banner.anchor_left = 0.5
+	_error_banner.anchor_right = 0.5
+	_error_banner.anchor_top = 0.0
+	_error_banner.anchor_bottom = 0.0
+	_error_banner.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_error_banner.offset_top = 12
+	var err_style := StyleBoxFlat.new()
+	err_style.bg_color = Color(0.996, 0.90, 0.90, 0.97)
+	err_style.border_width_left = 1
+	err_style.border_width_right = 1
+	err_style.border_width_top = 1
+	err_style.border_width_bottom = 1
+	err_style.border_color = Color(0.90, 0.26, 0.26, 1.0)
+	err_style.corner_radius_top_left = 6
+	err_style.corner_radius_top_right = 6
+	err_style.corner_radius_bottom_left = 6
+	err_style.corner_radius_bottom_right = 6
+	err_style.content_margin_left = 14
+	err_style.content_margin_right = 10
+	err_style.content_margin_top = 6
+	err_style.content_margin_bottom = 6
+	_error_banner.add_theme_stylebox_override("panel", err_style)
+	_error_banner.visible = false
+	stage.add_child(_error_banner)
+
+	var err_row := HBoxContainer.new()
+	err_row.add_theme_constant_override("separation", 10)
+	_error_banner.add_child(err_row)
+	_error_label = Label.new()
+	_error_label.add_theme_color_override("font_color", Color(0.600, 0.106, 0.106, 1.0))
+	_error_label.add_theme_font_size_override("font_size", 12)
+	err_row.add_child(_error_label)
+	err_row.add_child(_make_button("Reset", _do_reset))
 
 	# Bottom-right subtle hotkey hint (light frosted pill)
 	var hint_panel := PanelContainer.new()
@@ -339,9 +370,10 @@ func _build_light_theme() -> Theme:
 	return t
 
 
-func _make_button(label: String, callback: Callable) -> Button:
+func _make_button(label: String, callback: Callable, tip: String = "") -> Button:
 	var btn := Button.new()
 	btn.text = label
+	btn.tooltip_text = tip
 	btn.focus_mode = Control.FOCUS_NONE
 	btn.pressed.connect(callback)
 	return btn
@@ -403,6 +435,9 @@ func _load_opendrive_package(map_name: String, xodr_path: String, glb_path: Stri
 	_notice_banner.visible = false
 	var was_running := is_running
 	is_running = false
+	snapshot_data = {}
+	prev_snapshot_data = {}
+	_scene_3d.clear_entities()
 	_set_loading(true, "Parsing OpenDRIVE: %s..." % map_name, 15.0)
 	await get_tree().process_frame
 
@@ -536,7 +571,7 @@ func _physics_process(delta: float) -> void:
 
 
 func _process(delta: float) -> void:
-	if bridge == null or snapshot_data.is_empty():
+	if bridge == null or snapshot_data.is_empty() or (_loading_overlay != null and _loading_overlay.visible):
 		return
 	var alpha := clampf(_step_accum / FIXED_DT, 0.0, 1.0) if is_running else 1.0
 	_render_views(delta, alpha)
@@ -633,6 +668,10 @@ func _do_reset() -> void:
 func _toggle_ego_mode() -> void:
 	if ego_entity_id < 0 or bridge.is_halted():
 		return
+	if bridge.is_opendrive_mode():
+		_notice_label.text = "Jolt manual driving on OpenDRIVE maps is scheduled for Phase 1."
+		_notice_banner.visible = true
+		return
 	var next_manual := not is_manual_ego
 	var mode_str := "ExternalPhysics" if next_manual else "CoreRuleCruise"
 	if bridge.set_ego_control_mode(ego_entity_id, mode_str):
@@ -640,7 +679,8 @@ func _toggle_ego_mode() -> void:
 		_scene_3d.ego_vehicle.set_manual_enabled(is_manual_ego)
 		_refresh_labels()
 	else:
-		is_running = false
+		_notice_label.text = bridge.last_error()
+		_notice_banner.visible = true
 		_sync_error_banner()
 
 
@@ -683,28 +723,35 @@ func _sync_error_banner() -> void:
 
 
 func _refresh_labels() -> void:
-	_btn_view.text = "View: 3D Scene" if is_3d_view else "View: 2D Tactical"
-	_btn_cam.text = "Cam: Driver" if is_driver_cam else "Cam: Chase"
+	var is_xodr := bridge != null and bridge.is_opendrive_mode()
+	_btn_view.text = "3D" if is_3d_view else "2D"
+	_btn_cam.text = "Driver" if is_driver_cam else "Chase"
 	_btn_play.text = "Pause" if is_running else "Run"
-	_btn_mode.text = "Ego: Jolt Manual" if is_manual_ego else "Ego: Rule Cruise"
-	_btn_source.text = "Source: Remote" if bridge != null and bridge.is_remote() else "Source: Local"
+	_btn_mode.text = "Jolt" if is_manual_ego else "Auto"
+	_btn_mode.disabled = is_xodr
+	_btn_source.text = "Remote" if bridge != null and bridge.is_remote() else "Local"
 
 	var contacts: Array = snapshot_data.get("active_contacts", [])
-	_btn_clear.disabled = contacts.is_empty()
+	_btn_clear.disabled = is_xodr or contacts.is_empty()
 
 	var tick := int(snapshot_data.get("tick", 0))
 	var sim_t := float(snapshot_data.get("sim_time", 0.0))
 	var sigs: Dictionary = snapshot_data.get("signals", {})
 	var ns_s := String(sigs.get("north_south", "-"))
 	var ew_s := String(sigs.get("east_west", "-"))
-	_status_label.text = "Tick %d | %.2fs | NS:%s EW:%s | Contacts:%d | %d FPS" % [
-		tick, sim_t, ns_s, ew_s, contacts.size(), Engine.get_frames_per_second()
-	]
+	if is_xodr:
+		_status_label.text = "T:%d  %.1fs  Veh:%d  %d FPS" % [
+			tick, sim_t, snapshot_data.get("entities", []).size(), Engine.get_frames_per_second()
+		]
+	else:
+		_status_label.text = "T:%d  %.1fs  NS:%s EW:%s  %d FPS" % [
+			tick, sim_t, ns_s.left(1), ew_s.left(1), Engine.get_frames_per_second()
+		]
 
 	if is_3d_view:
-		_hint_label.text = "[Tab] 2D/3D  [F] Chase/Driver  [M] Rule/Jolt  [WASD] Drive  [Space] Run/Pause  [C] Clear  [R] Reset"
+		_hint_label.text = "Tab 2D/3D · F Cam · M Auto/Jolt · WASD Drive · Space Run · R Reset"
 	else:
-		_hint_label.text = "[Click Ped] Jaywalk  [Wheel/RMB] Zoom/Pan  [Tab] 2D/3D  [F] Driver View  [Space] Run/Pause  [R] Reset"
+		_hint_label.text = "Wheel Zoom · RMB Pan · Tab 2D/3D · F Driver · Space Run · R Reset"
 
 
 func _run_headless_verification() -> void:

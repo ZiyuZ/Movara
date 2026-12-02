@@ -65,7 +65,7 @@ func _setup_environment() -> void:
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	env.ambient_light_sky_contribution = 0.75
 	env.ambient_light_energy = 0.85
-	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.tonemap_mode = Environment.TONE_MAPPER_AGX
 
 	var world_env := WorldEnvironment.new()
 	world_env.environment = env
@@ -437,8 +437,14 @@ func sync_snapshot(
 			continue
 
 		var node: Node3D = _entity_nodes.get(id)
+		if node != null and String(node.get_meta("entity_kind", "")) != kind:
+			if is_instance_valid(node):
+				node.queue_free()
+			_entity_nodes.erase(id)
+			node = null
 		if node == null:
 			node = _create_npc_node(kind, e)
+			node.set_meta("entity_kind", kind)
 			_entity_nodes[id] = node
 			add_child(node)
 
