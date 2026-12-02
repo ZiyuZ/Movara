@@ -1,1 +1,41 @@
-//! Movara 仿真内核。
+//! Movara simulation kernel (`movara-core`).
+//!
+//! Pure-Rust, single-world, deterministic traffic & pedestrian simulation core.
+//! Zero GUI, physics engine, or language-binding dependencies.
+
+pub mod behavior;
+pub mod contact;
+pub mod entity;
+pub mod error;
+pub mod map;
+pub mod math;
+pub mod motion;
+pub mod schema;
+pub mod signal;
+pub mod simulation;
+
+pub use contact::{ActiveContact, ContactHit, SweptEntity};
+pub use entity::{
+    ContactId, ControlMode, Entity, EntityId, EntityKind, EntitySnapshot, Footprint, MotionStatus,
+    PedestrianBehaviorState,
+};
+pub use error::CoreError;
+pub use map::{
+    CardinalDirection, CrosswalkZone, IntersectionConfig, LaneSegment, Rect2, SidewalkZone,
+    StandardIntersection, SurfaceKind, TrafficSignalDef,
+};
+pub use math::{CoordTransform, DeterministicRng, GodotQuat, GodotVec3, Pose3, Quat, Vec2, Vec3};
+pub use motion::{
+    PedestrianControl, PedestrianMotionParams, PedestrianMotionState, PedestrianStepOutput,
+    PoseSample, VehicleControl, VehicleKinematicsParams, VehicleMotionState, VehicleStepOutput,
+};
+pub use schema::{Command, CommandResult, DomainEvent, StepResult, WorldSnapshot};
+pub use signal::{SignalColor, SignalController, SignalGroup, SignalSnapshot, SignalTimingConfig};
+pub use simulation::{PedestrianSpawnSpec, Simulation, SimulationConfig, VehicleSpawnSpec};
+
+// Compile-time guarantee: Simulation must be `Send` so outer callers can run multiple
+// independent instances concurrently.
+const _: fn() = || {
+    fn assert_send<T: Send>() {}
+    assert_send::<Simulation>();
+};

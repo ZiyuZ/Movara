@@ -1,0 +1,118 @@
+//! Isomorphic command, event, and snapshot schema shared by `movara-core`,
+//! `movara-gdext`, `movara-py`, and `movara-server`.
+
+use serde::{Deserialize, Serialize};
+
+use crate::contact::ActiveContact;
+use crate::entity::{ContactId, ControlMode, EntityId, EntitySnapshot};
+use crate::math::{Pose3, Vec2, Vec3};
+use crate::motion::{PedestrianControl, VehicleControl};
+use crate::signal::{SignalColor, SignalGroup, SignalSnapshot};
+
+/// Unified command submitted to `Simulation` at a tick boundary.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Command {
+    /// Switch ego vehicle between `CoreRuleCruise`, `ExternalPhysics`, and `ExternalControl`.
+    SetEgoControlMode {
+        entity_id: EntityId,
+        mode: ControlMode,
+    },
+    /// Sync pose and velocities from external Godot Jolt physics (requires `ExternalPhysics` mode).
+    SyncExternalPose {
+        entity_id: EntityId,
+        pose: Pose3,
+        linear_velocity: Vec3,
+        angular_velocity: Vec3,
+    },
+    /// Submit direct kinematic control for a vehicle (requires `ExternalControl` mode).
+    SetVehicleControl {
+        entity_id: EntityId,
+        control: VehicleControl,
+    },
+    /// Submit direct planar control for a pedestrian (requires `ExternalControl` mode).
+    SetPedestrianControl {
+        entity_id: EntityId,
+        control: PedestrianControl,
+    },
+    /// Trigger an experimental pedestrian jaywalking stimulus across the roadway.
+    TriggerPedestrianJaywalk {
+        entity_id: EntityId,
+        target: Vec2,
+        speed: f64,
+    },
+    /// Override or release a traffic signal group's lamp color.
+    SetSignalOverride {
+        group: SignalGroup,
+        color: Option<SignalColor>,
+    },
+    /// Explicitly clear an accident contact involving `entity_id`, restoring active motion
+    /// for all entities locked by that contact process.
+    ClearContact { entity_id: EntityId },
+}
+
+/// Immediate outcome of submitting a command.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommandResult {
+    pub effective_tick: u64,
+    pub state_version: u64,
+}
+
+/// Domain events emitted during a logic step or command application.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum DomainEvent {
+    ContactStarted {
+        contact_id: ContactId,
+        tick: u64,
+        time_in_step: f64,
+        first: EntityId,
+        second: EntityId,
+    },
+    ContactEnded {
+        contact_id: ContactId,
+        tick: u64,
+        first: EntityId,
+        second: EntityId,
+    },
+    ControlModeChanged {
+        entity_id: EntityId,
+        from: ControlMode,
+        to: ControlMode,
+    },
+    PedestrianJaywalkTriggered {
+        entity_id: EntityId,
+        target: Vec2,
+        speed: f64,
+    },
+    PedestrianJaywalkCompleted {
+        entity_id: EntityId,
+    },
+    SignalChanged {
+        group: SignalGroup,
+        from: SignalColor,
+        to: SignalColor,
+    },
+}
+
+/// Outcome of advancing one fixed logic step.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StepResult {
+    pub from_tick: u64,
+    pub to_tick: u64,
+    pub dt: f64,
+    pub sim_time: f64,
+    pub state_version: u64,
+    pub events: Vec<DomainEvent>,
+}
+
+/// Committed read-only snapshot of the entire simulation world.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WorldSnapshot {
+    pub tick: u64,
+    pub sim_time: f64,
+    pub state_version: u64,
+    pub signals: SignalSnapshot,
+    /// Entities ordered by ascending [`EntityId`].
+    pub entities: Vec<EntitySnapshot>,
+    /// Active accident contacts ordered by ascending [`ContactId`].
+    pub active_contacts: Vec<ActiveContact>,
+}
