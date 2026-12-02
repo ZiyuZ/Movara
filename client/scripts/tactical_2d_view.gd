@@ -17,6 +17,7 @@ const PED_JAYWALK_COLOR := Color(0.957, 0.247, 0.369, 1.0)
 const STOPPED_COLOR := Color(0.937, 0.267, 0.267, 1.0)
 
 var map_data: Dictionary = {}
+var opendrive_network: Dictionary = {}
 var prev_snapshot_data: Dictionary = {}
 var snapshot_data: Dictionary = {}
 var interp_alpha: float = 1.0
@@ -33,6 +34,26 @@ func _ready() -> void:
 
 func set_map_data(data: Dictionary) -> void:
 	map_data = data
+	opendrive_network = {}
+	camera_center_core = Vector2.ZERO
+	pixels_per_meter = 5.6
+	queue_redraw()
+
+
+func set_opendrive_network(net: Dictionary) -> void:
+	opendrive_network = net
+	map_data = {}
+	if not net.is_empty() and net.has("bounds_min") and net.has("bounds_max"):
+		var mn: Dictionary = net["bounds_min"]
+		var mx: Dictionary = net["bounds_max"]
+		var cx := 0.5 * (float(mn["x"]) + float(mx["x"]))
+		var cy := 0.5 * (float(mn["y"]) + float(mx["y"]))
+		var span_x := maxf(float(mx["x"]) - float(mn["x"]), 20.0)
+		var span_y := maxf(float(mx["y"]) - float(mn["y"]), 20.0)
+		camera_center_core = Vector2(cx, cy)
+		var view_w := maxf(size.x, 960.0)
+		var view_h := maxf(size.y, 540.0)
+		pixels_per_meter = clampf(minf(view_w * 0.85 / span_x, view_h * 0.85 / span_y), 0.4, 24.0)
 	queue_redraw()
 
 
@@ -70,10 +91,10 @@ func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
-			pixels_per_meter = clampf(pixels_per_meter * 1.15, 2.2, 42.0)
+			pixels_per_meter = clampf(pixels_per_meter * 1.15, 0.3, 42.0)
 			queue_redraw()
 		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
-			pixels_per_meter = clampf(pixels_per_meter / 1.15, 2.2, 42.0)
+			pixels_per_meter = clampf(pixels_per_meter / 1.15, 0.3, 42.0)
 			queue_redraw()
 		elif mb.button_index == MOUSE_BUTTON_RIGHT:
 			_dragging = mb.pressed
@@ -110,12 +131,61 @@ func _try_pick_pedestrian(screen_pos: Vector2) -> void:
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), BG_COLOR, true)
 	_draw_grid()
+	if not opendrive_network.is_empty():
+		_draw_opendrive_network()
+		if not snapshot_data.is_empty():
+			_draw_entities()
+		return
 	if map_data.is_empty():
 		return
 	_draw_map()
 	if not snapshot_data.is_empty():
 		_draw_signals()
 		_draw_entities()
+
+
+func _draw_opendrive_network() -> void:
+	# Sidewalks
+	for sw in opendrive_network.get("sidewalks", []):
+		var pts := PackedVector2Array()
+		for p in sw:
+			pts.append(core_to_screen(Vector2(float(p["x"]), float(p["y"]))))
+		if pts.size() >= 2:
+			draw_polyline(pts, SIDEWALK_COLOR, maxf(2.0 * pixels_per_meter, 2.0), true)
+
+	# Driving lanes (asphalt ribbon + centerline)
+	for lane in opendrive_network.get("driving_lanes", []):
+		var poly: Array = lane["polyline"]
+		if poly.size() < 2:
+			continue
+		var pts := PackedVector2Array()
+		for p in poly:
+			pts.append(core_to_screen(Vector2(float(p["x"]), float(p["y"]))))
+		var widths: Array = lane.get("widths", [])
+		var avg_w := float(widths[0]) if not widths.is_empty() else 3.5
+		draw_polyline(pts, ROAD_COLOR, maxf(avg_w * pixels_per_meter, 2.5), true)
+		draw_polyline(pts, LANE_MARK_COLOR, 1.0, true)
+
+	# Crosswalks
+	for cw in opendrive_network.get("crosswalks", []):
+		var c := Vector2(float(cw["center"]["x"]), float(cw["center"]["y"]))
+		var hdg := float(cw["heading"])
+		var hl := float(cw["length"]) * 0.5
+		var hw := float(cw["width"]) * 0.5
+		var fwd := Vector2(cos(hdg), sin(hdg))
+		var lat := Vector2(-sin(hdg), cos(hdg))
+		var corners := PackedVector2Array([
+			core_to_screen(c + fwd * hl + lat * hw),
+			core_to_screen(c + fwd * hl - lat * hw),
+			core_to_screen(c - fwd * hl - lat * hw),
+			core_to_screen(c - fwd * hl + lat * hw),
+		])
+		draw_colored_polygon(corners, CROSSWALK_COLOR)
+
+	# Signals
+	for sig in opendrive_network.get("signals", []):
+		var p := core_to_screen(Vector2(float(sig["position"]["x"]), float(sig["position"]["y"])))
+		draw_circle(p, 4.0, Color(0.98, 0.75, 0.14, 0.9), true, -1.0, true)
 
 
 func _draw_grid() -> void:

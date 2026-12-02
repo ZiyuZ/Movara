@@ -35,7 +35,7 @@ func _ready() -> void:
 	camera = Camera3D.new()
 	camera.fov = 64.0
 	camera.near = 0.08
-	camera.far = 350.0
+	camera.far = 1500.0
 	camera.position = Vector3(0.0, 22.0, 32.0)
 	add_child(camera)
 
@@ -67,6 +67,51 @@ func _setup_environment() -> void:
 	sun.shadow_enabled = true
 	sun.rotation_degrees = Vector3(-48.0, 32.0, 0.0)
 	add_child(sun)
+
+
+func load_roadrunner_glb(asset_path: String) -> Dictionary:
+	for child in _world_root.get_children():
+		child.queue_free()
+	_signal_lamps.clear()
+
+	if not FileAccess.file_exists(asset_path):
+		return {"ok": false, "error": "3D asset not found: " + asset_path, "collider_meshes": 0}
+
+	var doc := GLTFDocument.new()
+	var state := GLTFState.new()
+	var err := doc.append_from_file(asset_path, state)
+	if err != OK:
+		return {"ok": false, "error": "GLTFDocument.append_from_file failed (code %d)" % err, "collider_meshes": 0}
+
+	var scene_node := doc.generate_scene(state)
+	if scene_node == null:
+		return {"ok": false, "error": "GLTFDocument.generate_scene returned null", "collider_meshes": 0}
+
+	_world_root.add_child(scene_node)
+	var collider_count := _attach_road_colliders(scene_node)
+	return {"ok": true, "error": "", "collider_meshes": collider_count}
+
+
+func _attach_road_colliders(node: Node) -> int:
+	var count := 0
+	if node is MeshInstance3D:
+		var mesh_inst := node as MeshInstance3D
+		var lower := mesh_inst.name.to_lower()
+		var parent_lower := mesh_inst.get_parent().name.to_lower() if mesh_inst.get_parent() != null else ""
+		var combined := lower + " " + parent_lower
+		var is_drivable := (
+			("roads_road" in combined)
+			or ("roads_sidewalk" in combined)
+			or ("roads_curb" in combined)
+			or ("roads_gutter" in combined)
+			or ("terrain_ground" in combined)
+		) and not ("marking" in combined)
+		if is_drivable and mesh_inst.mesh != null:
+			mesh_inst.create_trimesh_collision()
+			count += 1
+	for child in node.get_children():
+		count += _attach_road_colliders(child)
+	return count
 
 
 func build_from_map(bridge: MovaraBridge, map_data: Dictionary) -> void:

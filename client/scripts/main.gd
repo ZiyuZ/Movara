@@ -26,6 +26,8 @@ var _btn_play: Button
 var _btn_mode: Button
 var _btn_clear: Button
 var _btn_source: Button
+var _map_selector: OptionButton
+var _available_maps: Array[Dictionary] = []
 var _status_label: Label
 var _hint_label: Label
 var _error_banner: PanelContainer
@@ -42,6 +44,10 @@ func _ready() -> void:
 	if "--verify-slice3" in args:
 		is_running = false
 		call_deferred("_run_headless_verification")
+		return
+	if "--verify-opendrive" in args:
+		is_running = false
+		call_deferred("_run_opendrive_verification")
 		return
 
 	var remote_addr := ""
@@ -85,6 +91,12 @@ func _build_ui() -> void:
 	brand.add_theme_color_override("font_color", Color(0.078, 0.722, 0.651, 1.0))
 	brand.add_theme_font_size_override("font_size", 15)
 	hbox.add_child(brand)
+
+	_map_selector = OptionButton.new()
+	_map_selector.focus_mode = Control.FOCUS_NONE
+	_populate_map_selector()
+	_map_selector.item_selected.connect(_on_map_selected)
+	hbox.add_child(_map_selector)
 
 	_btn_view = _make_button("View: 2D Tactical", _toggle_view)
 	_btn_cam = _make_button("Cam: Chase", _toggle_camera_mode)
@@ -210,6 +222,72 @@ func _make_button(label: String, callback: Callable) -> Button:
 	btn.focus_mode = Control.FOCUS_NONE
 	btn.pressed.connect(callback)
 	return btn
+
+
+func _populate_map_selector() -> void:
+	_available_maps.clear()
+	_map_selector.clear()
+	_available_maps.append({"name": "Built-in Ring", "xodr": "", "glb": ""})
+	_map_selector.add_item("Map: Built-in Ring")
+
+	var project_dir := ProjectSettings.globalize_path("res://")
+	var repo_root := project_dir.path_join("..").simplify_path()
+	for rel in [".local/maps", "assets/maps"]:
+		var maps_dir := repo_root.path_join(rel)
+		var dir := DirAccess.open(maps_dir)
+		if dir == null:
+			continue
+		dir.list_dir_begin()
+		var sub := dir.get_next()
+		while sub != "":
+			if dir.current_is_dir() and not sub.begins_with("."):
+				var sub_path := maps_dir.path_join(sub)
+				var xodr_path := sub_path.path_join(sub + ".xodr")
+				if FileAccess.file_exists(xodr_path):
+					var glb_path := sub_path.path_join(sub + ".glb")
+					if not FileAccess.file_exists(glb_path):
+						glb_path = sub_path.path_join(sub + ".gltf")
+					_available_maps.append({
+						"name": sub,
+						"xodr": xodr_path,
+						"glb": glb_path,
+					})
+					_map_selector.add_item("Map: " + sub)
+			sub = dir.get_next()
+		dir.list_dir_end()
+
+
+func _on_map_selected(index: int) -> void:
+	if index < 0 or index >= _available_maps.size():
+		return
+	var entry: Dictionary = _available_maps[index]
+	if String(entry["xodr"]).is_empty():
+		_init_local()
+		return
+	_load_opendrive_package(String(entry["name"]), String(entry["xodr"]), String(entry["glb"]))
+
+
+func _load_opendrive_package(map_name: String, xodr_path: String, glb_path: String) -> void:
+	_notice_banner.visible = false
+	if not bridge.load_opendrive_map(xodr_path, 24, FIXED_DT, DEFAULT_SEED):
+		_notice_label.text = "Failed to load OpenDRIVE `%s`: %s" % [map_name, bridge.last_error()]
+		_notice_banner.visible = true
+		return
+	ego_entity_id = bridge.get_ego_entity_id()
+	is_manual_ego = false
+	_scene_3d.ego_vehicle.set_manual_enabled(false)
+	map_data = {"opendrive": map_name}
+	var net: Dictionary = JSON.parse_string(bridge.get_opendrive_network_json())
+	_tactical_2d.set_opendrive_network(net)
+	var load_res := _scene_3d.load_roadrunner_glb(glb_path)
+	if not bool(load_res.get("ok", false)):
+		_notice_label.text = "3D scene notice (%s): %s" % [map_name, String(load_res.get("error", ""))]
+		_notice_banner.visible = true
+	prev_snapshot_data = {}
+	_pull_snapshot(true)
+	_render_views(0.0, 1.0)
+	_sync_error_banner()
+	_refresh_labels()
 
 
 func _init_local() -> void:
@@ -549,4 +627,45 @@ func _run_headless_verification() -> void:
 	print("PASS: hard-abort on dt <= 0 and reset recovery")
 
 	print("SLICE3_VERIFY_OK")
+	get_tree().quit(0)
+
+
+func _run_opendrive_verification() -> void:
+	print("OPENDRIVE_VERIFY_START")
+	var project_dir := ProjectSettings.globalize_path("res://")
+	var repo_root := project_dir.path_join("..").simplify_path()
+	for name_str in ["ScenarioBasic", "TunnelAndBridge"]:
+		var base_dir := repo_root.path_join(".local/maps").path_join(name_str)
+		var xodr := base_dir.path_join(name_str + ".xodr")
+		var glb := base_dir.path_join(name_str + ".glb")
+		if not FileAccess.file_exists(xodr) or not FileAccess.file_exists(glb):
+			print("SKIP: ", name_str)
+			continue
+		if not bridge.load_opendrive_map(xodr, 16, FIXED_DT, DEFAULT_SEED):
+			printerr("FAIL: load_opendrive_map failed for ", name_str, ": ", bridge.last_error())
+			get_tree().quit(1)
+			return
+		var net: Dictionary = JSON.parse_string(bridge.get_opendrive_network_json())
+		_tactical_2d.set_opendrive_network(net)
+		var res := _scene_3d.load_roadrunner_glb(glb)
+		if not bool(res.get("ok", false)):
+			printerr("FAIL: load_roadrunner_glb failed for ", name_str, ": ", res)
+			get_tree().quit(1)
+			return
+		var colliders := int(res.get("collider_meshes", 0))
+		if colliders <= 0:
+			printerr("FAIL: no road colliders generated for ", name_str)
+			get_tree().quit(1)
+			return
+		for _i in range(50):
+			if bridge.step().is_empty():
+				printerr("FAIL: step failed on ", name_str)
+				get_tree().quit(1)
+				return
+		_pull_snapshot(true)
+		_render_views(0.0, 1.0)
+		print("PASS: %s (.xodr + .glb loaded, road_colliders=%d, active_vehicles=%d)" % [
+			name_str, colliders, snapshot_data.get("entities", []).size()
+		])
+	print("OPENDRIVE_VERIFY_OK")
 	get_tree().quit(0)

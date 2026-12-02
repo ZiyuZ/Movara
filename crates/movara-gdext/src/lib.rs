@@ -8,12 +8,15 @@
 //!   ever panicking across the FFI boundary.
 
 use std::net::TcpStream;
+use std::path::Path;
 use std::time::Duration;
 
 use godot::prelude::*;
 use movara_core::{
-    Command, ControlMode, CoordTransform, EntityId, GodotQuat, GodotVec3, Pose3, Quat, SignalColor,
-    SignalGroup, Simulation, SimulationConfig, Vec2, Vec3,
+    Command, ControlMode, CoordTransform, EntityId, EntityKind, EntitySnapshot, Footprint,
+    GodotQuat, GodotVec3, MotionStatus, OpenWorldTraffic, Pose3, Quat, RoadNetwork, SignalColor,
+    SignalGroup, SignalSnapshot, Simulation, SimulationConfig, StepResult, TrafficFlowConfig, Vec2,
+    Vec3, WorldSnapshot, parse_xodr_file,
 };
 use movara_server::protocol::{read_frame, write_frame};
 use movara_server::{ClientMessage, ClientRole, ServerMessage};
@@ -28,6 +31,14 @@ enum Backend {
     Local {
         sim: Box<Simulation>,
         config: SimulationConfig,
+    },
+    OpenDrive {
+        traffic: Box<OpenWorldTraffic>,
+        flow_config: TrafficFlowConfig,
+        dt: f64,
+        seed: u64,
+        tick: u64,
+        sim_time: f64,
     },
     Remote {
         stream: TcpStream,
@@ -102,6 +113,9 @@ impl MovaraBridge {
                 Ok(_) => true,
                 Err(err) => self.fail(err.to_string()),
             },
+            Backend::OpenDrive { .. } => {
+                self.fail_non_fatal("command not applicable in OpenDRIVE traffic mode")
+            }
             Backend::Remote { .. } => {
                 match self.remote_request(&ClientMessage::SubmitCommand { command }) {
                     Ok(ServerMessage::CommandAck { .. }) => true,
@@ -137,6 +151,66 @@ impl MovaraBridge {
                 true
             }
             Err(err) => self.fail(err.to_string()),
+        }
+    }
+
+    /// Load an external RoadRunner OpenDRIVE (`.xodr`) map with open-boundary traffic flow.
+    #[func]
+    pub fn load_opendrive_map(
+        &mut self,
+        xodr_path: GString,
+        target_vehicles: i64,
+        dt: f64,
+        seed: i64,
+    ) -> bool {
+        if seed < 0 || target_vehicles < 0 || !dt.is_finite() || dt <= 0.0 {
+            return self.fail_non_fatal(format!(
+                "invalid OpenDRIVE parameters: target_vehicles={target_vehicles}, dt={dt}, seed={seed}"
+            ));
+        }
+        let path_str = xodr_path.to_string();
+        let xodr = match parse_xodr_file(Path::new(&path_str)) {
+            Ok(m) => m,
+            Err(err) => return self.fail_non_fatal(err.to_string()),
+        };
+        let network = match RoadNetwork::from_opendrive(&xodr, 2.5) {
+            Ok(n) => n,
+            Err(err) => return self.fail_non_fatal(err.to_string()),
+        };
+        let flow_config = TrafficFlowConfig {
+            target_vehicle_count: target_vehicles as usize,
+            ..TrafficFlowConfig::default()
+        };
+        let traffic = match OpenWorldTraffic::new(network, flow_config, seed as u64) {
+            Ok(t) => t,
+            Err(err) => return self.fail_non_fatal(err.to_string()),
+        };
+        self.backend = Backend::OpenDrive {
+            traffic: Box::new(traffic),
+            flow_config,
+            dt,
+            seed: seed as u64,
+            tick: 0,
+            sim_time: 0.0,
+        };
+        self.halted = false;
+        self.last_error.clear();
+        true
+    }
+
+    #[func]
+    pub fn is_opendrive_mode(&self) -> bool {
+        matches!(self.backend, Backend::OpenDrive { .. })
+    }
+
+    #[func]
+    pub fn get_opendrive_network_json(&mut self) -> GString {
+        match &self.backend {
+            Backend::OpenDrive { traffic, .. } => match serde_json::to_string(traffic.network()) {
+                Ok(json) => GString::from(&json),
+                Err(err) => self.fail_string(err.to_string()),
+            },
+            _ => GString::new(),
         }
     }
 
@@ -241,6 +315,27 @@ impl MovaraBridge {
                     Err(err) => self.fail(err.to_string()),
                 }
             }
+            Backend::OpenDrive {
+                traffic,
+                flow_config,
+                seed,
+                tick,
+                sim_time,
+                ..
+            } => {
+                let net = traffic.network().clone();
+                match OpenWorldTraffic::new(net, *flow_config, *seed) {
+                    Ok(fresh) => {
+                        **traffic = fresh;
+                        *tick = 0;
+                        *sim_time = 0.0;
+                        self.halted = false;
+                        self.last_error.clear();
+                        true
+                    }
+                    Err(err) => self.fail(err.to_string()),
+                }
+            }
             Backend::Remote { .. } => match self.remote_request(&ClientMessage::Reset) {
                 Ok(ServerMessage::Snapshot { .. }) => {
                     self.halted = false;
@@ -266,6 +361,32 @@ impl MovaraBridge {
                     Ok(json) => GString::from(&json),
                     Err(err) => self.fail_string(err.to_string()),
                 },
+                Err(err) => self.fail_string(err.to_string()),
+            },
+            Backend::OpenDrive {
+                traffic,
+                dt,
+                tick,
+                sim_time,
+                ..
+            } => match traffic.step(*dt) {
+                Ok(_) => {
+                    let from_tick = *tick;
+                    *tick += 1;
+                    *sim_time += *dt;
+                    let result = StepResult {
+                        from_tick,
+                        to_tick: *tick,
+                        dt: *dt,
+                        sim_time: *sim_time,
+                        state_version: *tick,
+                        events: Vec::new(),
+                    };
+                    match serde_json::to_string(&result) {
+                        Ok(json) => GString::from(&json),
+                        Err(err) => self.fail_string(err.to_string()),
+                    }
+                }
                 Err(err) => self.fail_string(err.to_string()),
             },
             Backend::Remote { .. } => {
@@ -296,6 +417,31 @@ impl MovaraBridge {
                 },
                 Err(err) => self.fail_string(err.to_string()),
             },
+            Backend::OpenDrive {
+                traffic,
+                tick,
+                sim_time,
+                ..
+            } => match traffic.step(dt) {
+                Ok(_) => {
+                    let from_tick = *tick;
+                    *tick += 1;
+                    *sim_time += dt;
+                    let result = StepResult {
+                        from_tick,
+                        to_tick: *tick,
+                        dt,
+                        sim_time: *sim_time,
+                        state_version: *tick,
+                        events: Vec::new(),
+                    };
+                    match serde_json::to_string(&result) {
+                        Ok(json) => GString::from(&json),
+                        Err(err) => self.fail_string(err.to_string()),
+                    }
+                }
+                Err(err) => self.fail_string(err.to_string()),
+            },
             Backend::Remote { .. } => {
                 match self.remote_request(&ClientMessage::Step { dt: Some(dt) }) {
                     Ok(ServerMessage::StepAck { result }) => match serde_json::to_string(&result) {
@@ -314,6 +460,9 @@ impl MovaraBridge {
         match &self.backend {
             Backend::Uninitialized => -1,
             Backend::Local { sim, .. } => sim.ego_entity_id().map_or(-1, |id| id.0 as i64),
+            Backend::OpenDrive { traffic, .. } => {
+                traffic.vehicles().first().map_or(-1, |v| v.id as i64)
+            }
             Backend::Remote { ego_entity_id, .. } => ego_entity_id.map_or(-1, |id| id.0 as i64),
         }
     }
@@ -326,6 +475,7 @@ impl MovaraBridge {
                 Ok(json) => GString::from(&json),
                 Err(err) => self.fail_string(err.to_string()),
             },
+            Backend::OpenDrive { .. } => GString::from("{}"),
             Backend::Remote { .. } => match self.remote_request(&ClientMessage::GetMap) {
                 Ok(ServerMessage::Map { map }) => match serde_json::to_string(&map) {
                     Ok(json) => GString::from(&json),
@@ -345,6 +495,59 @@ impl MovaraBridge {
                 Ok(json) => GString::from(&json),
                 Err(err) => self.fail_string(err.to_string()),
             },
+            Backend::OpenDrive {
+                traffic,
+                flow_config,
+                tick,
+                sim_time,
+                ..
+            } => {
+                let entities = traffic
+                    .vehicles()
+                    .iter()
+                    .enumerate()
+                    .map(|(i, v)| {
+                        let (sy, cy) = v.pose.yaw.sin_cos();
+                        EntitySnapshot {
+                            id: EntityId(v.id),
+                            kind: if i == 0 {
+                                EntityKind::EgoVehicle
+                            } else {
+                                EntityKind::BackgroundVehicle
+                            },
+                            control_mode: ControlMode::CoreRuleCruise,
+                            motion_status: MotionStatus::Active,
+                            footprint: Footprint::Rectangle {
+                                length: flow_config.vehicle_length,
+                                width: flow_config.vehicle_width,
+                            },
+                            height: flow_config.vehicle_height,
+                            pose: v.pose,
+                            linear_velocity: Vec3::new(v.speed * cy, v.speed * sy, 0.0),
+                            angular_velocity: Vec3::ZERO,
+                            acceleration: Vec3::ZERO,
+                            speed: v.speed,
+                            steering_angle: 0.0,
+                            pedestrian_behavior: None,
+                        }
+                    })
+                    .collect();
+                let snapshot = WorldSnapshot {
+                    tick: *tick,
+                    sim_time: *sim_time,
+                    state_version: *tick,
+                    signals: SignalSnapshot {
+                        north_south: SignalColor::Green,
+                        east_west: SignalColor::Red,
+                    },
+                    entities,
+                    active_contacts: Vec::new(),
+                };
+                match serde_json::to_string(&snapshot) {
+                    Ok(json) => GString::from(&json),
+                    Err(err) => self.fail_string(err.to_string()),
+                }
+            }
             Backend::Remote { .. } => match self.remote_request(&ClientMessage::GetSnapshot) {
                 Ok(ServerMessage::Snapshot { snapshot }) => {
                     match serde_json::to_string(&snapshot) {
