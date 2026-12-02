@@ -41,8 +41,8 @@
 - [x] 启动 Phase 1A 纯 Rust OpenDRIVE（1.4–1.8）解析与 RoadRunner `.glb` 地图包动态加载
 - [x] Phase 1B：在 OpenDRIVE 外部地图中接入 Jolt 主车驾驶、信号灯相位联动与立交上下层高程接触隔离
 - [x] Phase 1C/1D：完成弯道平滑航向角插值、刹车/转向灯语、写实车辆模型、路口跨车道让行与单边界坐标系归一化
-- [ ] Phase 1：为 OpenDRIVE 外部地图实现基于真实人行道（`sidewalk`）与斑马线（`crosswalk`）的核心行人导航与过街行为
-- [ ] Phase 2A：实现 `EnvironmentState` 核心环境真源、快照透传与 Godot 湿滑/积雪路面渲染联动（详见[环境、路面动力学与道路异常设计](core/environment.md)）
-- [ ] Phase 2B：实现 `SurfacePatch` 局部路面微区与 Jolt 主车/NPC 附着系数动力学耦合
+- [x] Phase 1E：为 OpenDRIVE 外部地图实现基于真实人行道（`sidewalk`）与斑马线（`crosswalk`）的核心行人导航与过街行为
+- [x] Phase 2A：实现 `EnvironmentState` 核心环境真源、快照透传与 Godot 湿滑/积雪路面渲染联动（详见[环境、路面动力学与道路异常设计](core/environment.md)）
+- [x] Phase 2B：实现 `SurfacePatch` 局部路面微区、Jolt 主车/NPC 附着系数动力学耦合与真实雷克萨斯三维座舱内饰
 - [ ] Phase 2C：实现 `RoadHazard` 道路抛洒物实体、运行时投放、NPC 避障与 Python 批量场景注入接口
 - [ ] Phase 3：接入罗技方向盘输入与纯 Rust DirectInput 力反馈（FFB），以及 3DGS `.ply` 深度遮挡验证
