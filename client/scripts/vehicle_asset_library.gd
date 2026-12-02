@@ -1,0 +1,330 @@
+extends RefCounted
+
+## Lightweight runtime loader and prototype cache for local AWSIM FBX vehicles.
+## Falls back cleanly when `.local/assets/manifest.json` is absent.
+
+const PASSENGER_POOL: Array[String] = ["hatchback", "taxi", "van", "small_car"]
+const HEAVY_POOL: Array[String] = ["bus", "truck_2t"]
+const EGO_ASSET_ID := "lexus_rx450h"
+
+var _base_dir: String = ""
+var _manifest_by_id: Dictionary = {}
+var _prototypes: Dictionary = {}
+var _loaded_manifest: bool = false
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE:
+		for proto in _prototypes.values():
+			if is_instance_valid(proto):
+				(proto as Node).free()
+		_prototypes.clear()
+
+
+func _ensure_manifest() -> void:
+	if _loaded_manifest:
+		return
+	_loaded_manifest = true
+	var project_root := ProjectSettings.globalize_path("res://..").simplify_path()
+	var candidates: Array[String] = [
+		project_root.path_join(".local/assets"),
+		project_root.path_join("assets"),
+	]
+	for candidate in candidates:
+		var manifest_path := candidate.path_join("manifest.json")
+		if FileAccess.file_exists(manifest_path):
+			var parsed = JSON.parse_string(FileAccess.get_file_as_string(manifest_path))
+			if typeof(parsed) == TYPE_DICTIONARY:
+				_base_dir = candidate
+				for item in parsed.get("assets", []):
+					if typeof(item) == TYPE_DICTIONARY and item.has("id") and item.has("model"):
+						_manifest_by_id[String(item["id"])] = String(item["model"])
+				return
+
+
+func has_asset(asset_id: String) -> bool:
+	_ensure_manifest()
+	if not _manifest_by_id.has(asset_id):
+		return false
+	return FileAccess.file_exists(_base_dir.path_join(String(_manifest_by_id[asset_id])))
+
+
+func pick_npc_asset_id(entity_id: int, footprint_length: float) -> String:
+	_ensure_manifest()
+	var pool := HEAVY_POOL if footprint_length >= 7.5 else PASSENGER_POOL
+	var available: Array[String] = []
+	for aid in pool:
+		if has_asset(aid):
+			available.append(aid)
+	if available.is_empty():
+		return ""
+	return available[absi(entity_id) % available.size()]
+
+
+func instantiate_vehicle(asset_id: String, target_length: float = 0.0) -> Dictionary:
+	var proto := _get_or_load_prototype(asset_id)
+	if proto == null:
+		return {}
+	var wrapper := Node3D.new()
+	wrapper.name = "VehicleVisual_" + asset_id
+	var instance: Node3D = proto.duplicate()
+	if target_length > 0.5:
+		var proto_len := float(proto.get_meta("model_length", target_length))
+		if proto_len > 0.5:
+			# Gently clamp scale so models stay natural while fitting lane footprint
+			var s := clampf(target_length / proto_len, 0.85, 1.12)
+			instance.scale = Vector3.ONE * s
+	wrapper.add_child(instance)
+
+	var rig := {
+		"node": wrapper,
+		"brake_mats": [] as Array[StandardMaterial3D],
+		"left_blinker_mats": [] as Array[StandardMaterial3D],
+		"right_blinker_mats": [] as Array[StandardMaterial3D],
+		"body_mats": [] as Array[StandardMaterial3D],
+		"body_base_colors": [] as Array[Color],
+		"steering_wheel": null,
+	}
+	_bind_instance_materials(instance, rig)
+	return rig
+
+
+static func apply_light_signals(
+	rig: Dictionary,
+	brake_on: bool,
+	left_on: bool,
+	right_on: bool,
+	blink_phase_on: bool
+) -> void:
+	if rig.is_empty():
+		return
+	for mat in rig.get("brake_mats", []):
+		var sm := mat as StandardMaterial3D
+		if sm == null:
+			continue
+		sm.emission_enabled = brake_on
+		if brake_on:
+			sm.albedo_color = Color(0.95, 0.10, 0.08, 1.0)
+			sm.emission = Color(1.0, 0.08, 0.06, 1.0)
+			sm.emission_energy_multiplier = 4.2
+		else:
+			sm.albedo_color = Color(0.32, 0.05, 0.05, 1.0)
+			sm.emission_energy_multiplier = 0.0
+
+	var left_lit := left_on and blink_phase_on
+	for mat in rig.get("left_blinker_mats", []):
+		var sm := mat as StandardMaterial3D
+		if sm == null:
+			continue
+		sm.emission_enabled = left_lit
+		if left_lit:
+			sm.albedo_color = Color(1.0, 0.65, 0.08, 1.0)
+			sm.emission = Color(1.0, 0.58, 0.04, 1.0)
+			sm.emission_energy_multiplier = 4.6
+		else:
+			sm.albedo_color = Color(0.36, 0.24, 0.06, 1.0)
+			sm.emission_energy_multiplier = 0.0
+
+	var right_lit := right_on and blink_phase_on
+	for mat in rig.get("right_blinker_mats", []):
+		var sm := mat as StandardMaterial3D
+		if sm == null:
+			continue
+		sm.emission_enabled = right_lit
+		if right_lit:
+			sm.albedo_color = Color(1.0, 0.65, 0.08, 1.0)
+			sm.emission = Color(1.0, 0.58, 0.04, 1.0)
+			sm.emission_energy_multiplier = 4.6
+		else:
+			sm.albedo_color = Color(0.36, 0.24, 0.06, 1.0)
+			sm.emission_energy_multiplier = 0.0
+
+
+static func apply_contact_tint(rig: Dictionary, stopped: bool) -> void:
+	if rig.is_empty():
+		return
+	var mats: Array = rig.get("body_mats", [])
+	var bases: Array = rig.get("body_base_colors", [])
+	for i in range(mini(mats.size(), bases.size())):
+		var sm := mats[i] as StandardMaterial3D
+		if sm != null:
+			sm.albedo_color = Color(0.95, 0.25, 0.25, 1.0) if stopped else bases[i]
+
+
+func _get_or_load_prototype(asset_id: String) -> Node3D:
+	if _prototypes.has(asset_id):
+		return _prototypes[asset_id]
+	if not has_asset(asset_id):
+		return null
+	var rel_path := String(_manifest_by_id[asset_id])
+	var full_path := _base_dir.path_join(rel_path)
+	var fbx := FBXDocument.new()
+	var state := FBXState.new()
+	if fbx.append_from_file(full_path, state) != OK:
+		return null
+	var raw_scene: Node = fbx.generate_scene(state)
+	if raw_scene == null or not (raw_scene is Node3D):
+		if raw_scene != null:
+			raw_scene.free()
+		return null
+
+	var raw_3d := raw_scene as Node3D
+	_strip_collider_meshes(raw_3d)
+	var body_tex := _find_body_texture(full_path.get_base_dir())
+	_polish_prototype_materials(raw_3d, body_tex)
+
+	var bounds := _compute_aabb(raw_3d, Transform3D.IDENTITY)
+	var proto := Node3D.new()
+	proto.name = "Proto_" + asset_id
+	# AWSIM FBX vehicles face +Z with +X left; rotate +90 deg around Y to match Movara (+X forward, -Z left)
+	raw_3d.rotation.y = PI * 0.5
+	if bounds.size != Vector3.ZERO:
+		var center := bounds.get_center()
+		# After +90 deg Y rotation: (x, y, z) -> (z, y, -x)
+		raw_3d.position = Vector3(-center.z, -bounds.position.y, center.x)
+		proto.set_meta("model_length", bounds.size.z)
+	else:
+		proto.set_meta("model_length", 4.5)
+	proto.add_child(raw_3d)
+	_prototypes[asset_id] = proto
+	return proto
+
+
+func _strip_collider_meshes(node: Node) -> void:
+	for child in node.get_children():
+		if child is MeshInstance3D and child.name.to_lower().contains("collider"):
+			child.get_parent().remove_child(child)
+			child.free()
+			continue
+		_strip_collider_meshes(child)
+
+
+func _find_body_texture(model_dir: String) -> ImageTexture:
+	var search_dirs: Array[String] = [
+		model_dir.path_join("Textures"),
+		model_dir.path_join("Texture"),
+		model_dir.get_base_dir().path_join("Textures"),
+		model_dir.get_base_dir().path_join("Texture"),
+	]
+	for d in search_dirs:
+		if not DirAccess.dir_exists_absolute(d):
+			continue
+		var da := DirAccess.open(d)
+		if da == null:
+			continue
+		da.list_dir_begin()
+		var fname := da.get_next()
+		while fname != "":
+			var lower := fname.to_lower()
+			if lower.ends_with(".png") and (
+				lower.contains("basemap") or lower.contains("basecolor") or lower == "diffuse.png"
+			) and not lower.contains("redroof"):
+				var img := Image.load_from_file(d.path_join(fname))
+				if img != null and not img.is_empty():
+					da.list_dir_end()
+					return ImageTexture.create_from_image(img)
+			fname = da.get_next()
+		da.list_dir_end()
+	return null
+
+
+func _polish_prototype_materials(node: Node, body_tex: ImageTexture) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.mesh != null:
+			for i in range(mi.mesh.get_surface_count()):
+				var mat := mi.mesh.surface_get_material(i)
+				if mat == null:
+					continue
+				var dup := mat.duplicate() as StandardMaterial3D
+				if dup == null:
+					continue
+				var mname := dup.resource_name.to_lower()
+				if body_tex != null and dup.albedo_texture == null and (
+					mname == "body" or mname.contains("body_white") or mname == "mhatchback"
+				):
+					dup.albedo_texture = body_tex
+					dup.albedo_color = Color.WHITE
+					dup.roughness = 0.35
+					dup.metallic = 0.15
+				elif mname.contains("window") or mname.contains("glass"):
+					dup.albedo_color = Color(0.08, 0.11, 0.16, 0.86)
+					dup.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+					dup.roughness = 0.08
+					dup.metallic = 0.25
+				elif mname.contains("headlight") or mname.contains("head_light") or mname.contains("foglight"):
+					dup.albedo_color = Color(0.96, 0.98, 1.0, 1.0)
+					dup.emission_enabled = true
+					dup.emission = Color(0.96, 0.98, 1.0, 1.0)
+					dup.emission_energy_multiplier = 1.4
+				elif mname.contains("whitemetal"):
+					dup.albedo_color = Color(0.92, 0.94, 0.97, 1.0)
+					dup.roughness = 0.26
+					dup.metallic = 0.35
+				mi.set_surface_override_material(i, dup)
+	for child in node.get_children():
+		_polish_prototype_materials(child, body_tex)
+
+
+func _bind_instance_materials(node: Node, rig: Dictionary) -> void:
+	var nlower := node.name.to_lower()
+	if node is Node3D and nlower.contains("steering") and rig["steering_wheel"] == null:
+		rig["steering_wheel"] = node
+
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.mesh != null:
+			for i in range(mi.mesh.get_surface_count()):
+				var src := mi.get_surface_override_material(i)
+				if src == null:
+					src = mi.mesh.surface_get_material(i)
+				if src == null or not (src is StandardMaterial3D):
+					continue
+				var mname := src.resource_name.to_lower()
+				var is_brake := (
+					(mname.contains("brake") or mname.contains("break") or mname.contains("stop_light"))
+					and not mname.contains("caliper")
+					and not mname.contains("disc")
+				)
+				var is_turn_l := mname.contains("turn") and (mname.ends_with("l") or mname.contains("_l"))
+				var is_turn_r := mname.contains("turn") and (mname.ends_with("r") or mname.contains("_r"))
+				var is_body := mname == "body" or mname.contains("whitemetal") or mname == "mhatchback" or mname.contains("body_white")
+
+				if is_brake or is_turn_l or is_turn_r or is_body:
+					var inst_mat := src.duplicate() as StandardMaterial3D
+					mi.set_surface_override_material(i, inst_mat)
+					if is_brake:
+						rig["brake_mats"].append(inst_mat)
+					elif is_turn_l:
+						rig["left_blinker_mats"].append(inst_mat)
+					elif is_turn_r:
+						rig["right_blinker_mats"].append(inst_mat)
+					elif is_body:
+						rig["body_mats"].append(inst_mat)
+						rig["body_base_colors"].append(inst_mat.albedo_color)
+
+	for child in node.get_children():
+		_bind_instance_materials(child, rig)
+
+
+func _compute_aabb(node: Node, parent_xf: Transform3D) -> AABB:
+	var xf := parent_xf
+	if node is Node3D:
+		xf = parent_xf * (node as Node3D).transform
+	var acc := AABB()
+	var has_any := false
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.mesh != null:
+			var world_bb := xf * mi.mesh.get_aabb()
+			acc = world_bb
+			has_any = true
+	for child in node.get_children():
+		var cbb := _compute_aabb(child, xf)
+		if cbb.size != Vector3.ZERO:
+			if has_any:
+				acc = acc.merge(cbb)
+			else:
+				acc = cbb
+				has_any = true
+	return acc

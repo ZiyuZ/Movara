@@ -1,6 +1,8 @@
 extends Node3D
 class_name Scene3DView
 
+const VehicleAssetLibrary := preload("res://scripts/vehicle_asset_library.gd")
+
 const ROAD_MAT_COLOR := Color(0.145, 0.165, 0.195, 1.0)
 const SIDEWALK_MAT_COLOR := Color(0.24, 0.27, 0.31, 1.0)
 const CROSSWALK_MAT_COLOR := Color(0.86, 0.89, 0.93, 1.0)
@@ -20,7 +22,9 @@ var _entity_nodes: Dictionary = {} # entity_id -> Node3D
 var _signal_lamps: Array[Dictionary] = []
 var _glb_signal_nodes: Array[Dictionary] = [] # { group: String, color: String, node: Node3D }
 var _ped_phase: float = 0.0
+var _blinker_clock: float = 0.0
 var _prev_by_id: Dictionary = {}
+var _asset_library := VehicleAssetLibrary.new()
 
 
 func _ready() -> void:
@@ -426,6 +430,8 @@ func sync_snapshot(
 	if snapshot.is_empty():
 		return
 	_ped_phase += delta * 7.5
+	_blinker_clock += delta
+	var blink_on := fmod(_blinker_clock, 0.9) < 0.45
 	_prev_by_id.clear()
 	for pe in prev_snapshot.get("entities", []):
 		_prev_by_id[int(pe["id"])] = pe
@@ -475,6 +481,12 @@ func sync_snapshot(
 
 		if kind == "EgoVehicle":
 			ego_vehicle.set_stopped_visual(stopped)
+			ego_vehicle.set_light_signals(
+				bool(e.get("brake_light", false)),
+				bool(e.get("left_blinker", false)),
+				bool(e.get("right_blinker", false)),
+				blink_on
+			)
 			if not ego_vehicle.manual_enabled:
 				ego_vehicle.apply_kinematic_pose(g_pos, g_rot)
 				ego_vehicle.set_visual_steering(float(e.get("steering_angle", 0.0)))
@@ -498,10 +510,22 @@ func sync_snapshot(
 		node.global_position = g_pos
 		node.quaternion = g_rot
 
-		var mat: StandardMaterial3D = node.get_meta("body_mat")
 		if kind == "BackgroundVehicle":
-			mat.albedo_color = STOPPED_COLOR if stopped else NPC_COLOR
+			var light_rig: Dictionary = node.get_meta("light_rig", {})
+			VehicleAssetLibrary.apply_light_signals(
+				light_rig,
+				bool(e.get("brake_light", false)),
+				bool(e.get("left_blinker", false)),
+				bool(e.get("right_blinker", false)),
+				blink_on
+			)
+			if not light_rig.is_empty() and not light_rig.get("body_mats", []).is_empty():
+				VehicleAssetLibrary.apply_contact_tint(light_rig, stopped)
+			elif node.has_meta("body_mat"):
+				var mat: StandardMaterial3D = node.get_meta("body_mat")
+				mat.albedo_color = STOPPED_COLOR if stopped else NPC_COLOR
 		else:
+			var mat: StandardMaterial3D = node.get_meta("body_mat")
 			var col := PED_WALK_COLOR
 			if stopped:
 				col = STOPPED_COLOR
@@ -537,6 +561,14 @@ func _create_npc_node(kind: String, entity: Dictionary) -> Node3D:
 		var rect: Dictionary = entity["footprint"]["Rectangle"]
 		var l := float(rect["length"])
 		var w := float(rect["width"])
+		var asset_id := _asset_library.pick_npc_asset_id(int(entity["id"]), l)
+		if asset_id != "":
+			var rig := _asset_library.instantiate_vehicle(asset_id, l)
+			if not rig.is_empty():
+				root.add_child(rig["node"])
+				root.set_meta("light_rig", rig)
+				return root
+
 		var body := MeshInstance3D.new()
 		var bm := BoxMesh.new()
 		bm.size = Vector3(l, 0.72, w)
@@ -554,6 +586,39 @@ func _create_npc_node(kind: String, entity: Dictionary) -> Node3D:
 		cabin.material_override = glass
 		cabin.position = Vector3(-l * 0.06, 1.24, 0.0)
 		root.add_child(cabin)
+
+		var brake_mat := StandardMaterial3D.new()
+		brake_mat.albedo_color = Color(0.32, 0.05, 0.05, 1.0)
+		var brake_bar := MeshInstance3D.new()
+		var brake_mesh := BoxMesh.new()
+		brake_mesh.size = Vector3(0.08, 0.14, w * 0.58)
+		brake_bar.mesh = brake_mesh
+		brake_bar.material_override = brake_mat
+		brake_bar.position = Vector3(-l * 0.505, 0.66, 0.0)
+		root.add_child(brake_bar)
+
+		var left_mat := StandardMaterial3D.new()
+		left_mat.albedo_color = Color(0.36, 0.24, 0.06, 1.0)
+		var right_mat := StandardMaterial3D.new()
+		right_mat.albedo_color = Color(0.36, 0.24, 0.06, 1.0)
+		for side_info in [[-1.0, left_mat], [1.0, right_mat]]:
+			var side_sign: float = side_info[0]
+			var smat: StandardMaterial3D = side_info[1]
+			for x_sign in [-1.0, 1.0]:
+				var lamp := MeshInstance3D.new()
+				var lm := BoxMesh.new()
+				lm.size = Vector3(0.10, 0.14, 0.22)
+				lamp.mesh = lm
+				lamp.material_override = smat
+				lamp.position = Vector3(x_sign * l * 0.505, 0.66, side_sign * w * 0.38)
+				root.add_child(lamp)
+
+		root.set_meta("light_rig", {
+			"brake_mats": [brake_mat],
+			"left_blinker_mats": [left_mat],
+			"right_blinker_mats": [right_mat],
+			"body_mats": [],
+		})
 	else:
 		var torso := MeshInstance3D.new()
 		var tm := CapsuleMesh.new()

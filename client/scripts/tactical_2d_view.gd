@@ -367,6 +367,25 @@ func _draw_entities() -> void:
 				2.0,
 				true
 			)
+			# Brake light bar on rear edge
+			if bool(e.get("brake_light", false)):
+				draw_line(
+					core_to_screen(pos - fwd * hl + lat * (hw * 0.72)),
+					core_to_screen(pos - fwd * hl - lat * (hw * 0.72)),
+					Color(1.0, 0.14, 0.14, 1.0),
+					3.0,
+					true
+				)
+			# Flashing left/right turn blinkers (0.9s cycle)
+			var blink_on := fmod(float(Time.get_ticks_msec()) * 0.001, 0.9) < 0.45
+			if blink_on:
+				var amber := Color(1.0, 0.68, 0.06, 1.0)
+				if bool(e.get("left_blinker", false)):
+					draw_circle(core_to_screen(pos + fwd * hl + lat * hw), 3.0, amber, true, -1.0, true)
+					draw_circle(core_to_screen(pos - fwd * hl + lat * hw), 3.0, amber, true, -1.0, true)
+				if bool(e.get("right_blinker", false)):
+					draw_circle(core_to_screen(pos + fwd * hl - lat * hw), 3.0, amber, true, -1.0, true)
+					draw_circle(core_to_screen(pos - fwd * hl - lat * hw), 3.0, amber, true, -1.0, true)
 		elif fp.has("Circle"):
 			var r := maxf(float(fp["Circle"]["radius"]) * pixels_per_meter, 4.2)
 			var col := PED_WALK_COLOR

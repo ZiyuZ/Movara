@@ -1,6 +1,8 @@
 extends RigidBody3D
 class_name JoltEgoVehicle
 
+const VehicleAssetLibrary := preload("res://scripts/vehicle_asset_library.gd")
+
 ## Jolt Physics 4-wheel raycast-suspension ego vehicle (keyboard-driven in Phase 0).
 ## Local frame matches CoordTransform Z-up -> Y-up convention:
 ##   +X = forward, +Y = up, -Z = left.
@@ -30,9 +32,14 @@ var _rays: Array[RayCast3D] = []
 var _prev_compressions: Array[float] = [0.0, 0.0, 0.0, 0.0]
 var _steer_angle: float = 0.0
 var _body_material: StandardMaterial3D
+var _exterior_root: Node3D
 var _cabin_exterior: MeshInstance3D
 var _cockpit_interior: Node3D
 var _steering_wheel: Node3D
+var _vehicle_rig: Dictionary = {}
+var _manual_brake_light: bool = false
+var _manual_left_blinker: bool = false
+var _manual_right_blinker: bool = false
 
 
 func _ready() -> void:
@@ -55,6 +62,17 @@ func _build_visual_and_collider() -> void:
 	collider.position = Vector3(0.0, 0.72, 0.0)
 	add_child(collider)
 
+	_exterior_root = Node3D.new()
+	_exterior_root.name = "ExteriorVisual"
+	add_child(_exterior_root)
+
+	var lib := VehicleAssetLibrary.new()
+	if lib.has_asset(VehicleAssetLibrary.EGO_ASSET_ID):
+		_vehicle_rig = lib.instantiate_vehicle(VehicleAssetLibrary.EGO_ASSET_ID, 4.7)
+		if not _vehicle_rig.is_empty():
+			_exterior_root.add_child(_vehicle_rig["node"])
+			return
+
 	_body_material = StandardMaterial3D.new()
 	_body_material.albedo_color = Color(0.078, 0.722, 0.651, 1.0)
 	_body_material.roughness = 0.35
@@ -66,7 +84,7 @@ func _build_visual_and_collider() -> void:
 	chassis.mesh = chassis_mesh
 	chassis.material_override = _body_material
 	chassis.position = Vector3(0.0, 0.62, 0.0)
-	add_child(chassis)
+	_exterior_root.add_child(chassis)
 
 	_cabin_exterior = MeshInstance3D.new()
 	var cabin_mesh := BoxMesh.new()
@@ -77,7 +95,7 @@ func _build_visual_and_collider() -> void:
 	_cabin_exterior.mesh = cabin_mesh
 	_cabin_exterior.material_override = glass_mat
 	_cabin_exterior.position = Vector3(-0.25, 1.24, 0.0)
-	add_child(_cabin_exterior)
+	_exterior_root.add_child(_cabin_exterior)
 
 	# Headlights (+X front)
 	var head_mat := StandardMaterial3D.new()
@@ -92,7 +110,7 @@ func _build_visual_and_collider() -> void:
 		lamp.mesh = lamp_mesh
 		lamp.material_override = head_mat
 		lamp.position = Vector3(2.18, 0.64, z_off)
-		add_child(lamp)
+		_exterior_root.add_child(lamp)
 
 	# Wheel visuals
 	var wheel_mat := StandardMaterial3D.new()
@@ -108,7 +126,7 @@ func _build_visual_and_collider() -> void:
 		wheel.material_override = wheel_mat
 		wheel.rotation = Vector3(PI * 0.5, 0.0, 0.0)
 		wheel.position = Vector3(offset.x, 0.34, offset.z)
-		add_child(wheel)
+		_exterior_root.add_child(wheel)
 
 
 func _build_cockpit_interior() -> void:
@@ -195,10 +213,19 @@ func _build_cockpit_interior() -> void:
 
 
 func set_cockpit_view(enabled: bool) -> void:
+	if _exterior_root != null:
+		_exterior_root.visible = not enabled
 	if _cabin_exterior != null:
 		_cabin_exterior.visible = not enabled
 	if _cockpit_interior != null:
 		_cockpit_interior.visible = enabled
+
+
+func set_light_signals(brake_on: bool, left_on: bool, right_on: bool, blink_phase_on: bool) -> void:
+	var b := _manual_brake_light if manual_enabled else brake_on
+	var l := _manual_left_blinker if manual_enabled else left_on
+	var r := _manual_right_blinker if manual_enabled else right_on
+	VehicleAssetLibrary.apply_light_signals(_vehicle_rig, b, l, r, blink_phase_on)
 
 
 func set_visual_steering(steering_rad: float) -> void:
@@ -235,7 +262,9 @@ func set_manual_enabled(enabled: bool) -> void:
 
 func set_stopped_visual(stopped: bool) -> void:
 	locked_by_contact = stopped
-	if _body_material != null:
+	if not _vehicle_rig.is_empty():
+		VehicleAssetLibrary.apply_contact_tint(_vehicle_rig, stopped)
+	elif _body_material != null:
 		_body_material.albedo_color = (
 			Color(0.937, 0.267, 0.267, 1.0) if stopped else Color(0.078, 0.722, 0.651, 1.0)
 		)
@@ -272,6 +301,8 @@ func step_keyboard_physics(delta: float) -> void:
 
 	_steer_angle = move_toward(_steer_angle, steer_input * MAX_STEER_RAD, delta * 2.8)
 	set_visual_steering(_steer_angle)
+	_manual_left_blinker = _steer_angle > 0.22
+	_manual_right_blinker = _steer_angle < -0.22
 
 	var fwd := global_transform.basis.x.normalized()
 	var up := global_transform.basis.y.normalized()
@@ -299,6 +330,7 @@ func step_keyboard_physics(delta: float) -> void:
 
 	var fwd_speed := linear_velocity.dot(fwd)
 	var lat_speed := linear_velocity.dot(right)
+	_manual_brake_light = handbrake or (throttle < 0.0 and fwd_speed > 0.2) or absf(fwd_speed) < 0.15
 
 	if handbrake:
 		apply_central_force(-fwd * clampf(fwd_speed, -1.0, 1.0) * BRAKE_FORCE)
