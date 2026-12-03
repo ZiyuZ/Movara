@@ -57,7 +57,20 @@ func _ready() -> void:
 	content.add_theme_constant_override("separation", 16)
 	card.add_child(content)
 	var heading := HBoxContainer.new()
+	heading.add_theme_constant_override("separation", 12)
 	content.add_child(heading)
+	var brand_svg := FileAccess.get_file_as_bytes("res://assets/icons/movara.svg")
+	if not brand_svg.is_empty():
+		var img := Image.new()
+		if img.load_svg_from_buffer(brand_svg, 48.0 / 1254.0) == OK:
+			var logo := TextureRect.new()
+			logo.texture = ImageTexture.create_from_image(img)
+			logo.custom_minimum_size = Vector2(44, 44)
+			logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			logo.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			logo.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			heading.add_child(logo)
 	var header := VBoxContainer.new()
 	header.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_theme_constant_override("separation", 3)

@@ -233,6 +233,22 @@ func _build_ui() -> void:
 		hbox.mouse_filter = Control.MOUSE_FILTER_PASS
 		top_bar.gui_input.connect(_on_titlebar_input)
 
+	var brand_bytes := FileAccess.get_file_as_bytes("res://assets/icons/movara.svg")
+	if not brand_bytes.is_empty():
+		if DisplayServer.get_name() != "headless":
+			var win_img := Image.new()
+			if win_img.load_svg_from_buffer(brand_bytes, 128.0 / 1254.0) == OK:
+				DisplayServer.set_icon(win_img)
+		var bar_img := Image.new()
+		if bar_img.load_svg_from_buffer(brand_bytes, 44.0 / 1254.0) == OK:
+			var brand_icon := TextureRect.new()
+			brand_icon.texture = ImageTexture.create_from_image(bar_img)
+			brand_icon.custom_minimum_size = Vector2(22, 22)
+			brand_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			brand_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			brand_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			brand_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			hbox.add_child(brand_icon)
 	var brand := Label.new()
 	brand.text = "MOVARA"
 	brand.mouse_filter = Control.MOUSE_FILTER_IGNORE
