@@ -46,5 +46,5 @@
 - [x] Phase 2B：实现 `SurfacePatch` 局部路面微区、Jolt 主车/NPC 附着系数动力学耦合与真实雷克萨斯三维座舱内饰
 - [x] Phase 2C：实现 `RoadHazard` 道路抛洒物实体、运行时投放、NPC 避障与 Python 批量场景注入接口
 - [x] Phase 2D：实现 Client/Core 配置分离（`client.json` 与 `scenario.json`）、命令面板 `Open Client Settings`、VS Code 风格融合菜单标题栏、连续环境调节滑块、单屏虚拟外后视镜浮窗与主驾 FOV 调节
-- [ ] Phase 2E：客户端启动页（本机拉起核心 / 连接已有远端核心）与前挡风玻璃 HUD 抬头显示
+- [x] Phase 2E：客户端启动引导页（本机拉起核心 / 连接已有远端核心）、官方 Lucide 矢量图标集、前挡风玻璃抬头显示（HUD）、全局双语切换与经典交通流模型（IDM / Krauss / Gipps）
 - [ ] Phase 3：接入罗技方向盘输入与纯 Rust DirectInput 力反馈（FFB），以及 3DGS `.ply` 深度遮挡验证
