@@ -52,6 +52,7 @@ _SUN_PRESETS = {
     'Morning': (22.0, -68.0),
     'Golden': (13.0, 118.0),
     'Dusk': (6.0, 138.0),
+    'Night': (-12.0, 160.0),
 }
 
 # Precipitation intensity, fog visibility, cloud cover, road wetness, snow cover, friction scale.
@@ -60,6 +61,7 @@ _WEATHER_PRESETS = {
     'Fog': (0.0, 65.0, 0.65, 0.0, 0.0, 1.0),
     'Rain': (0.7, 350.0, 0.85, 1.0, 0.0, 0.68),
     'Snow': (0.7, 160.0, 0.90, 0.0, 1.0, 0.42),
+    'Sandstorm': (0.85, 85.0, 0.85, 0.0, 0.0, 0.60),
 }
 
 
@@ -306,7 +308,12 @@ class RemoteSession:
             road_wetness,
             snow_cover,
         )
-        friction = min(1.0 - 0.32 * road_wetness, 1.0 - 0.58 * snow_cover)
+        sand_cover = min(max(precip_intensity * 0.88, 0.0), 1.0) if weather == 'Sandstorm' else 0.0
+        friction = min(
+            1.0 - 0.32 * road_wetness,
+            1.0 - 0.58 * snow_cover,
+            1.0 - 0.40 * sand_cover,
+        )
         self._set_environment(spec, friction)
 
     def _set_environment(self, spec: EnvironmentSpec, friction: float) -> None:
@@ -314,8 +321,11 @@ class RemoteSession:
         del environment['weather'], environment['precip_intensity']
         environment['precipitation'] = (
             {spec.weather: {'intensity': spec.precip_intensity}}
-            if spec.weather in ('Rain', 'Snow')
+            if spec.weather in ('Rain', 'Snow', 'Sandstorm')
             else 'None'
+        )
+        environment['sand_cover'] = (
+            min(max(spec.precip_intensity * 0.88, 0.0), 1.0) if spec.weather == 'Sandstorm' else 0.0
         )
         environment['global_friction_scale'] = friction
         self._request({'SetEnvironment': {'environment': environment}})['CommandAck']

@@ -1,5 +1,8 @@
 extends RefCounted
 
+const WEATHER_PRESETS: Array[String] = ["Clear", "Fog", "Rain", "Snow", "Sandstorm"]
+const SANDSTORM_DEFAULTS := {"fog_visibility_m": 85.0, "precip_intensity": 0.85, "cloud_cover": 0.85}
+
 const TRAFFIC_DEFAULTS := {
 	"IdmStandard": [1.4, 2.5, 2.0, 3.0],
 	"IdmCautious": [2.0, 3.2, 1.6, 2.6],
@@ -66,6 +69,9 @@ func load_settings() -> Error:
 		return ERR_PARSE_ERROR
 
 	var merged := DEFAULTS.duplicate(true)
+	var saved_environment: Variant = parsed.get("environment")
+	if saved_environment is Dictionary and saved_environment.get("weather_preset") == "Sandstorm":
+		merged["environment"].merge(SANDSTORM_DEFAULTS, true)
 	for section in merged:
 		var fields: Variant = parsed.get(section)
 		if not fields is Dictionary:
@@ -119,6 +125,8 @@ func load_settings() -> Error:
 	traffic["comfort_decel"] = clampf(traffic["comfort_decel"], 1.0, 8.0)
 	traffic["heterogeneity"] = clampf(traffic["heterogeneity"], 0.0, 1.0)
 	var environment: Dictionary = merged["environment"]
+	if environment["weather_preset"] not in WEATHER_PRESETS:
+		environment["weather_preset"] = "Clear"
 	environment["sun_elevation_deg"] = clampf(environment["sun_elevation_deg"], -15.0, 80.0)
 	environment["fog_visibility_m"] = clampf(environment["fog_visibility_m"], 30.0, 2000.0)
 	environment["precip_intensity"] = clampf(environment["precip_intensity"], 0.0, 1.0)

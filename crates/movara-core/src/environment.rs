@@ -15,6 +15,7 @@ pub enum Precipitation {
     None,
     Rain { intensity: f64 },
     Snow { intensity: f64 },
+    Sandstorm { intensity: f64 },
 }
 
 impl Precipitation {
@@ -28,6 +29,7 @@ impl Precipitation {
             "Clear" | "Fog" => Ok(Self::None),
             "Rain" => Ok(Self::Rain { intensity }),
             "Snow" => Ok(Self::Snow { intensity }),
+            "Sandstorm" => Ok(Self::Sandstorm { intensity }),
             _ => Err(unknown_preset("weather", weather)),
         }
     }
@@ -43,6 +45,8 @@ pub struct EnvironmentState {
     pub cloud_cover: f64,
     pub road_wetness: f64,
     pub snow_cover: f64,
+    #[serde(default)]
+    pub sand_cover: f64,
     pub global_friction_scale: f64,
 }
 
@@ -68,6 +72,7 @@ impl EnvironmentState {
             cloud_cover: 0.15,
             road_wetness: 0.0,
             snow_cover: 0.0,
+            sand_cover: 0.0,
             global_friction_scale: 1.0,
         }
     }
@@ -102,6 +107,17 @@ impl EnvironmentState {
         }
     }
 
+    pub const fn sandstorm() -> Self {
+        Self {
+            precipitation: Precipitation::Sandstorm { intensity: 0.85 },
+            fog_visibility_m: 85.0,
+            cloud_cover: 0.85,
+            sand_cover: 0.75,
+            global_friction_scale: 0.60,
+            ..Self::clear()
+        }
+    }
+
     pub const fn night() -> Self {
         Self {
             sun_elevation_deg: Self::SUN_NIGHT.0,
@@ -119,6 +135,7 @@ impl EnvironmentState {
             "Fog" => Self::fog(),
             "Rain" => Self::rain(),
             "Snow" => Self::snow(),
+            "Sandstorm" => Self::sandstorm(),
             _ => return Err(unknown_preset("weather", weather)),
         };
         (state.sun_elevation_deg, state.sun_azimuth_deg) = match sun {
@@ -141,8 +158,13 @@ impl EnvironmentState {
         road_wetness: f64,
         snow_cover: f64,
     ) -> Result<Self, CoreError> {
+        let sand_cover = match precipitation {
+            Precipitation::Sandstorm { intensity } => (intensity * 0.88).clamp(0.0, 1.0),
+            _ => 0.0,
+        };
         let wet_grip = 1.0 - 0.32 * road_wetness;
         let snow_grip = 1.0 - 0.58 * snow_cover;
+        let sand_grip = 1.0 - 0.40 * sand_cover;
         let state = Self {
             sun_elevation_deg,
             sun_azimuth_deg,
@@ -151,7 +173,8 @@ impl EnvironmentState {
             cloud_cover,
             road_wetness,
             snow_cover,
-            global_friction_scale: wet_grip.min(snow_grip).clamp(0.25, 1.0),
+            sand_cover,
+            global_friction_scale: wet_grip.min(snow_grip).min(sand_grip).clamp(0.25, 1.0),
         };
         state.validate()?;
         Ok(state)
@@ -170,11 +193,14 @@ impl EnvironmentState {
     pub(crate) fn validate(&self) -> Result<(), CoreError> {
         let intensity = match self.precipitation {
             Precipitation::None => 0.0,
-            Precipitation::Rain { intensity } | Precipitation::Snow { intensity } => intensity,
+            Precipitation::Rain { intensity }
+            | Precipitation::Snow { intensity }
+            | Precipitation::Sandstorm { intensity } => intensity,
         };
         for (field, value) in [
             ("road_wetness", self.road_wetness),
             ("snow_cover", self.snow_cover),
+            ("sand_cover", self.sand_cover),
             ("cloud_cover", self.cloud_cover),
             ("precipitation.intensity", intensity),
         ] {

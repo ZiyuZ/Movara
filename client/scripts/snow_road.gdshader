@@ -2,6 +2,7 @@ shader_type spatial;
 render_mode blend_mix, depth_draw_never;
 
 uniform float snow_cover : hint_range(0.0, 1.0);
+uniform float sand_cover : hint_range(0.0, 1.0) = 0.0;
 varying vec2 world_xz;
 
 void vertex() {
@@ -24,4 +25,11 @@ void fragment() {
 	ALBEDO = mix(vec3(0.57, 0.66, 0.74), vec3(0.86, 0.92, 0.97), coverage);
 	ROUGHNESS = 0.92;
 	ALPHA = smoothstep(0.18, 0.65, coverage + snow_cover - 0.52) * 0.92;
+	if (sand_cover > 0.0) {
+		vec2 drift = world_xz * vec2(0.30, 0.86);
+		float deposits = noise(drift) * 0.76 + noise(drift * 5.0) * 0.24;
+		ALBEDO = vec3(0.74, 0.60, 0.41) * mix(0.87, 1.11, deposits);
+		ROUGHNESS = 0.94;
+		ALPHA = smoothstep(0.47, 0.68, deposits + 0.34 * sand_cover - 0.22) * sand_cover * 0.92;
+	}
 }

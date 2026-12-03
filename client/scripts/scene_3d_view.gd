@@ -33,12 +33,14 @@ var _env: Environment
 var _sun: DirectionalLight3D
 var _rain_particles: GPUParticles3D
 var _snow_particles: GPUParticles3D
+var _sand_particles: GPUParticles3D
 var _road_surfaces: Array[Dictionary] = []
 var _ring_road_material: StandardMaterial3D
-var _snow_surfaces: Dictionary = {}
+var _cover_surfaces: Dictionary = {}
 var _road_wetness: float = -1.0
 var _snow_cover: float = -1.0
-var _snow_overlay: ShaderMaterial
+var _sand_cover: float = -1.0
+var _surface_cover_overlay: ShaderMaterial
 const SnowRoadShader := preload("res://scripts/snow_road.gdshader")
 var _sun_preset: String = "Noon"
 var _weather_preset: String = "Clear"
@@ -72,8 +74,9 @@ func _ready() -> void:
 	add_child(camera)
 	_rain_particles = _make_precipitation(false)
 	_snow_particles = _make_precipitation(true)
-	_snow_overlay = ShaderMaterial.new()
-	_snow_overlay.shader = SnowRoadShader
+	_sand_particles = _make_sand_particles()
+	_surface_cover_overlay = ShaderMaterial.new()
+	_surface_cover_overlay.shader = SnowRoadShader
 	_apply_atmosphere()
 
 
@@ -178,23 +181,72 @@ func _make_precipitation(snow: bool) -> GPUParticles3D:
 	return particles
 
 
+func _make_sand_particles() -> GPUParticles3D:
+	var particles := GPUParticles3D.new()
+	particles.name = "SandParticles"
+	particles.top_level = true
+	particles.amount = 2600
+	particles.lifetime = 1.85
+	particles.preprocess = 1.0
+	particles.visibility_aabb = AABB(Vector3(-24.0, -10.0, -26.0), Vector3(94.0, 22.0, 52.0))
+	particles.emitting = false
+	particles.visible = false
+	var motion := ParticleProcessMaterial.new()
+	motion.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	motion.emission_box_extents = Vector3(20.0, 3.8, 22.0)
+	motion.direction = Vector3(1.0, -0.025, 0.23)
+	motion.spread = 8.0
+	motion.gravity = Vector3.DOWN * 0.72
+	motion.turbulence_enabled = true
+	motion.turbulence_noise_strength = 1.2
+	motion.scale_min = 0.45
+	motion.scale_max = 1.25
+	particles.process_material = motion
+
+	var gradient := Gradient.new()
+	gradient.colors = PackedColorArray([Color.WHITE, Color(1.0, 1.0, 1.0, 0.0)])
+	var softness := GradientTexture2D.new()
+	softness.gradient = gradient
+	softness.width = 32
+	softness.height = 32
+	softness.fill = GradientTexture2D.FILL_RADIAL
+	softness.fill_from = Vector2(0.5, 0.5)
+	softness.fill_to = Vector2(1.0, 0.5)
+	var material := StandardMaterial3D.new()
+	material.albedo_color = Color(0.92, 0.75, 0.51, 0.58)
+	material.albedo_texture = softness
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	var streak := QuadMesh.new()
+	streak.size = Vector2(0.55, 0.088)
+	streak.material = material
+	particles.draw_pass_1 = streak
+	camera.add_child(particles)
+	return particles
+
+
 func sync_environment(environment: Dictionary) -> void:
 	var rain := _weather_preset == "Rain"
 	var snow := _weather_preset == "Snow"
-	var local_grip := 1.0 - _precip_intensity * (0.58 if snow else (0.32 if rain else 0.0))
+	var sandstorm := _weather_preset == "Sandstorm"
+	var local_grip := 0.60 if sandstorm else 1.0 - _precip_intensity * (0.58 if snow else (0.32 if rain else 0.0))
 	ego_vehicle.surface_friction_scale = float(environment.get("global_friction_scale", local_grip))
 	var wetness := clampf(float(environment.get("road_wetness", _precip_intensity if rain else 0.0)), 0.0, 1.0)
 	var cover := clampf(float(environment.get("snow_cover", _precip_intensity if snow else 0.0)), 0.0, 1.0)
-	if wetness == _road_wetness and cover == _snow_cover:
+	var sand := clampf(float(environment.get("sand_cover", _precip_intensity if sandstorm else 0.0)), 0.0, 1.0)
+	if wetness == _road_wetness and cover == _snow_cover and sand == _sand_cover:
 		return
 	_road_wetness = wetness
 	_snow_cover = cover
-	_snow_overlay.set_shader_parameter("snow_cover", cover)
+	_sand_cover = sand
+	_surface_cover_overlay.set_shader_parameter("snow_cover", cover)
+	_surface_cover_overlay.set_shader_parameter("sand_cover", sand)
 	if _ring_road_material != null:
 		_ring_road_material.roughness = lerpf(0.88, 0.18, wetness)
 		_ring_road_material.albedo_color = ROAD_MAT_COLOR.darkened(wetness * 0.22)
-	for mesh: MeshInstance3D in _snow_surfaces:
-		mesh.material_overlay = _snow_overlay if cover > 0.0 else _snow_surfaces[mesh]
+	for mesh: MeshInstance3D in _cover_surfaces:
+		mesh.material_overlay = _surface_cover_overlay if cover > 0.0 or sand > 0.0 else _cover_surfaces[mesh]
 	for entry in _road_surfaces:
 		var mesh: MeshInstance3D = entry["mesh"]
 		var original: StandardMaterial3D = entry["original"]
@@ -215,6 +267,7 @@ func _apply_atmosphere() -> void:
 	var sun_energy := 1.38
 	var amb_energy := 0.85
 	var sun_rot := Vector3(-56.0, 35.0, 0.0)
+	var sandstorm := _weather_preset == "Sandstorm"
 
 	match _sun_preset:
 		"Morning":
@@ -259,23 +312,30 @@ func _apply_atmosphere() -> void:
 			sky_hor = sky_hor.lerp(Color("#d6e2eb"), 0.82)
 			gnd_hor = sky_hor.darkened(0.15)
 			sun_energy *= 0.58
+		"Sandstorm":
+			sky_top = Color(0.62, 0.48, 0.30)
+			sky_hor = Color(0.76, 0.59, 0.37)
+			gnd_hor = Color(0.58, 0.42, 0.24)
+			sun_col = Color(1.0, 0.82, 0.55)
+			sun_energy *= 0.63
 
 	var warm := 1.0 - smoothstep(5.0, 65.0, _sun_elevation)
 	sun_col = sun_col.lerp(Color("#ffc28e"), warm * 0.55)
 	sky_hor = sky_hor.lerp(Color("#cfaaa0"), warm * 0.28)
-	sky_top = sky_top.lerp(Color("#727f90"), _cloud_cover * 0.75)
-	sky_hor = sky_hor.lerp(Color("#adb7c2"), _cloud_cover * 0.72)
+	sky_top = sky_top.lerp(Color("#927046") if sandstorm else Color("#727f90"), _cloud_cover * 0.75)
+	sky_hor = sky_hor.lerp(Color("#ba955a") if sandstorm else Color("#adb7c2"), _cloud_cover * 0.72)
 	gnd_hor = gnd_hor.lerp(sky_hor, _cloud_cover * 0.35)
 	sun_energy *= lerpf(1.0, 0.36, _cloud_cover)
 	amb_energy *= lerpf(1.0, 0.72, _cloud_cover)
 	_sky_mat.sun_angle_max = lerpf(30.0, 65.0, _cloud_cover)
 	_env.fog_enabled = _fog_visibility < 1999.5
 	_env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-	_env.fog_light_color = sky_hor
+	_env.fog_light_color = Color(0.75, 0.58, 0.36) if sandstorm else sky_hor
 	_env.fog_density = 3.0 / _fog_visibility
 	_env.fog_aerial_perspective = 0.55
 	_update_precipitation(_rain_particles, _weather_preset == "Rain", 16.0, 22.0)
 	_update_precipitation(_snow_particles, _weather_preset == "Snow", 1.5, 3.0)
+	_update_precipitation(_sand_particles, sandstorm, 13.0, 28.0)
 
 	_night_active = _sun_preset == "Night" or _sun_elevation < 2.0
 	var ground_bottom := Color(0.14, 0.16, 0.19)
@@ -411,7 +471,7 @@ func mount_parsed_glb(parsed: Dictionary) -> Dictionary:
 	_update_streetlights()
 	_road_surfaces.clear()
 	_ring_road_material = null
-	_snow_surfaces.clear()
+	_cover_surfaces.clear()
 	_road_wetness = -1.0
 
 	if not bool(parsed.get("ok", false)):
@@ -495,7 +555,7 @@ func _attach_road_colliders(node: Node) -> int:
 		if is_drivable and mesh_inst.mesh != null:
 			mesh_inst.create_trimesh_collision()
 			if not "signal" in combined:
-				_snow_surfaces[mesh_inst] = mesh_inst.material_overlay
+				_cover_surfaces[mesh_inst] = mesh_inst.material_overlay
 			if "roads_road" in combined:
 				for surface in range(mesh_inst.mesh.get_surface_count()):
 					var original := mesh_inst.get_active_material(surface) as StandardMaterial3D
@@ -523,7 +583,7 @@ func build_from_map(bridge: MovaraBridge, map_data: Dictionary) -> void:
 	_update_streetlights()
 	_road_surfaces.clear()
 	_ring_road_material = null
-	_snow_surfaces.clear()
+	_cover_surfaces.clear()
 	_road_wetness = -1.0
 
 	if map_data.is_empty():
@@ -556,7 +616,7 @@ func build_from_map(bridge: MovaraBridge, map_data: Dictionary) -> void:
 	ground_mesh.position = Vector3(0.0, -0.02, 0.0)
 	ground_body.add_child(ground_mesh)
 	_world_root.add_child(ground_body)
-	_snow_surfaces[ground_mesh] = null
+	_cover_surfaces[ground_mesh] = null
 
 	# Roadway strips (center cross)
 	var road_mat := StandardMaterial3D.new()
@@ -670,7 +730,7 @@ func _add_ring_mesh(r_in: float, r_out: float, y: float, segments: int, mat: Sta
 	mesh_inst.mesh = st.commit()
 	mesh_inst.material_override = mat
 	if mat == _ring_road_material or mat.albedo_color == SIDEWALK_MAT_COLOR:
-		_snow_surfaces[mesh_inst] = null
+		_cover_surfaces[mesh_inst] = null
 	_world_root.add_child(mesh_inst)
 
 
@@ -718,7 +778,7 @@ func _add_core_box(
 	mesh_inst.material_override = mat
 	mesh_inst.position = Vector3(g_center.x, center_y, g_center.z)
 	if mat == _ring_road_material or mat.albedo_color == SIDEWALK_MAT_COLOR:
-		_snow_surfaces[mesh_inst] = null
+		_cover_surfaces[mesh_inst] = null
 	_world_root.add_child(mesh_inst)
 
 
@@ -1177,3 +1237,4 @@ func _update_camera(delta: float) -> void:
 	weather_center.y = maxf(camera.global_position.y, ego_vehicle.global_position.y) + 10.0
 	_rain_particles.global_position = weather_center
 	_snow_particles.global_position = weather_center
+	_sand_particles.global_position = camera.global_position + Vector3(-11.0, 0.8, -2.5)

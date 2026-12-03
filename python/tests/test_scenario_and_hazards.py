@@ -237,9 +237,16 @@ def test_remote_environment_and_hazard_snapshots(scenario: ScenarioConfig) -> No
                         'cloud_cover': 0.65,
                         'road_wetness': 0.0,
                         'snow_cover': 0.0,
+                        'sand_cover': 0.0,
                         'global_friction_scale': 1.0,
                     }
                 )
+
+                controller.set_environment_preset('Sandstorm', 'Noon')
+                env = observer.snapshot_dict()['environment']
+                assert env['precipitation'] == {'Sandstorm': {'intensity': 0.85}}
+                assert env['global_friction_scale'] == pytest.approx(0.60)
+                assert env['sand_cover'] == pytest.approx(0.75, abs=0.02)
 
                 controller.set_environment_preset('Snow', 'Noon')
                 env = observer.snapshot_dict()['environment']

@@ -63,6 +63,7 @@ var _settings_timer: Timer
 var _settings_ready := false
 var _settings_load_error: Error
 var _using_core_environment_params := false
+var _core_sandstorm_supported := true
 var _sliders: Dictionary = {}
 var _slider_labels: Dictionary = {}
 var _menu_items: Dictionary = {}
@@ -80,7 +81,7 @@ var _btn_view: Button
 var _btn_play: Button
 var _btn_mode: Button
 const SUN_PRESETS: Array[String] = ["Morning", "Noon", "Golden", "Dusk", "Night"]
-const WEATHER_PRESETS: Array[String] = ["Clear", "Fog", "Rain", "Snow"]
+const WEATHER_PRESETS: Array[String] = ClientConfig.WEATHER_PRESETS
 
 var _sun_index: int = 1
 var _weather_index: int = 0
@@ -565,10 +566,11 @@ func _register_commands() -> void:
 		var preset := SUN_PRESETS[index]
 		_command_palette.register_command("sun." + preset.to_lower(), "Sun", "光照",
 			preset, sun_titles[index], ["lighting", "time", "太阳", "时段"], _select_sun.bind(index))
-	var weather_titles := ["晴天", "雾天", "雨天", "雪天"]
+	var weather_titles := ["晴天", "雾天", "雨天", "雪天", "沙尘暴"]
 	var weather_terms := [
 		PackedStringArray(["sunny", "晴", "晴朗"]), PackedStringArray(["mist", "雾", "大雾"]),
-		PackedStringArray(["wet", "下雨", "降雨"]), PackedStringArray(["snowfall", "下雪", "降雪"])
+		PackedStringArray(["wet", "下雨", "降雨"]), PackedStringArray(["snowfall", "下雪", "降雪"]),
+		PackedStringArray(["sandstorm", "dust", "sand", "沙尘暴", "沙尘", "黄沙"]),
 	]
 	for index in WEATHER_PRESETS.size():
 		var preset := WEATHER_PRESETS[index]
@@ -2212,7 +2214,7 @@ func _build_environment_panel() -> void:
 	column.add_child(HSeparator.new())
 	_add_settings_slider(column, "Sun Elevation", "太阳高度", "sun_elevation_deg", -15.0, 80.0, 1.0)
 	_add_settings_slider(column, "Fog Density", "雾浓度", "fog_visibility_m", 0.0, 100.0, 1.0)
-	_add_settings_slider(column, "Rain / Snow Intensity", "雨雪强度", "precip_intensity", 0.0, 1.0, 0.01)
+	_add_settings_slider(column, "Rain / Snow / Dust", "雨雪／沙尘强度", "precip_intensity", 0.0, 1.0, 0.01)
 	_add_settings_slider(column, "Cloud Cover", "云量", "cloud_cover", 0.0, 1.0, 0.01)
 	_env_summary = _make_panel_label(column)
 	resized.connect(_position_panels)
@@ -2562,9 +2564,13 @@ func _select_weather(index: int) -> void:
 	_weather_index = index
 	var environment: Dictionary = _client_config.values["environment"]
 	environment["weather_preset"] = WEATHER_PRESETS[index]
-	environment["fog_visibility_m"] = 1200.0 if index == 0 and SUN_PRESETS[_sun_index] == "Night" else [2000.0, 65.0, 350.0, 160.0][index]
-	environment["precip_intensity"] = [0.0, 0.0, 1.0, 1.0][index]
-	environment["cloud_cover"] = 0.25 if index == 0 and SUN_PRESETS[_sun_index] == "Night" else [0.15, 0.65, 0.85, 0.90][index]
+	if environment["weather_preset"] == "Sandstorm":
+		environment.merge(ClientConfig.SANDSTORM_DEFAULTS, true)
+	else:
+		var clear_at_night := index == 0 and SUN_PRESETS[_sun_index] == "Night"
+		environment["fog_visibility_m"] = 1200.0 if clear_at_night else [2000.0, 65.0, 350.0, 160.0][index]
+		environment["precip_intensity"] = [0.0, 0.0, 1.0, 1.0][index]
+		environment["cloud_cover"] = 0.25 if clear_at_night else [0.15, 0.65, 0.85, 0.90][index]
 	_sync_environment_preset()
 	_refresh_settings_controls()
 	_schedule_settings_save()
@@ -2581,7 +2587,10 @@ func _sync_environment_preset() -> void:
 	if map_data.is_empty() or not _critical_sync_fault.is_empty() or bridge.is_remote():
 		return
 	if not bridge.has_method("set_environment_params") and bridge.has_method("set_environment_preset"):
-		if not bool(bridge.call("set_environment_preset", WEATHER_PRESETS[_weather_index], SUN_PRESETS[_sun_index])):
+		var weather := WEATHER_PRESETS[_weather_index]
+		if weather == "Sandstorm":
+			weather = "Fog"
+		if not bool(bridge.call("set_environment_preset", weather, SUN_PRESETS[_sun_index])):
 			_notice_label.text = "Environment preset failed: " + bridge.last_error()
 			_notice_banner.show()
 	_pull_snapshot(true)
@@ -2594,16 +2603,26 @@ func _apply_environment_controls(send_to_core: bool) -> void:
 		_using_core_environment_params = false
 		return
 	var weather: String = environment["weather_preset"]
-	var intensity: float = environment["precip_intensity"]
-	var azimuth: float = [-68.0, 35.0, 118.0, 138.0, 160.0][_sun_index]
-	_using_core_environment_params = bool(bridge.call("set_environment_params",
-		float(environment["sun_elevation_deg"]), azimuth, weather,
-		intensity if weather in ["Rain", "Snow"] else 0.0,
-		float(environment["fog_visibility_m"]), float(environment["cloud_cover"]),
-		intensity if weather == "Rain" else 0.0, intensity if weather == "Snow" else 0.0))
-	if not _using_core_environment_params:
+	var client_dust := weather == "Sandstorm" and not _core_sandstorm_supported
+	var applied := _send_environment_params(environment, "Fog" if client_dust else weather)
+	if not applied and weather == "Sandstorm" and not client_dust and 'unknown value "Sandstorm"' in bridge.last_error():
+		_core_sandstorm_supported = false
+		client_dust = true
+		applied = _send_environment_params(environment, "Fog")
+	_using_core_environment_params = applied and not client_dust
+	if not applied:
 		_notice_label.text = "Environment update failed: " + bridge.last_error()
 		_notice_banner.show()
+
+
+func _send_environment_params(environment: Dictionary, weather: String) -> bool:
+	var intensity: float = environment["precip_intensity"]
+	var azimuth: float = [-68.0, 35.0, 118.0, 138.0, 160.0][_sun_index]
+	return bool(bridge.call("set_environment_params",
+		float(environment["sun_elevation_deg"]), azimuth, weather,
+		intensity if weather in ["Rain", "Snow", "Sandstorm"] else 0.0,
+		float(environment["fog_visibility_m"]), float(environment["cloud_cover"]),
+		intensity if weather == "Rain" else 0.0, intensity if weather == "Snow" else 0.0))
 
 
 func _toggle_source() -> void:

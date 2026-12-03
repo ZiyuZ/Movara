@@ -35,7 +35,7 @@ class EnvironmentSpec:
     snow_cover: float
 
     def __post_init__(self) -> None:
-        if self.weather not in ('Clear', 'Fog', 'Rain', 'Snow'):
+        if self.weather not in ('Clear', 'Fog', 'Rain', 'Snow', 'Sandstorm'):
             raise ValueError(f'Invalid weather: {self.weather!r}')
         for name, value in (
             ('sun_elevation_deg', self.sun_elevation_deg),
