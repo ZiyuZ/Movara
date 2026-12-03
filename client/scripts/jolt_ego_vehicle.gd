@@ -48,6 +48,7 @@ var _lexus_cockpit: bool = false
 var _cluster_viewport: SubViewport
 var _mirror_viewport: SubViewport
 var _mirror_camera: Camera3D
+var _mounted_rearview: Node3D
 var _headlights: Array[SpotLight3D] = []
 var _side_viewports: Array[SubViewport] = []
 var _side_cameras: Array[Camera3D] = []
@@ -342,6 +343,52 @@ func _build_rearview_mirror() -> void:
 	_mirror_camera.current = true
 	_mirror_viewport.add_child(_mirror_camera)
 
+	if not _lexus_cockpit:
+		return
+	_mounted_rearview = Node3D.new()
+	_mounted_rearview.name = "WindshieldRearviewMirror"
+	_cockpit_interior.add_child(_mounted_rearview)
+
+	# Measured on the normalized windshield. The mirror is right of the driver's eye.
+	var mirror_center := Vector3(0.48, 1.415, -0.12)
+	var windshield_mount := Vector3(0.395, 1.51, mirror_center.z)
+	var stem_end := mirror_center + Vector3(0.0, 0.025, 0.0)
+	var stem_axis := windshield_mount - stem_end
+	var trim := StandardMaterial3D.new()
+	trim.albedo_color = Color("#20262c")
+	trim.roughness = 0.72
+	var stem := MeshInstance3D.new()
+	var stem_box := BoxMesh.new()
+	stem_box.size = Vector3(0.019, stem_axis.length(), 0.019)
+	stem.mesh = stem_box
+	stem.position = (windshield_mount + stem_end) * 0.5
+	stem.rotation.z = atan2(-stem_axis.x, stem_axis.y)
+	stem.material_override = trim
+	_mounted_rearview.add_child(stem)
+
+	var housing := MeshInstance3D.new()
+	var shell := BoxMesh.new()
+	shell.size = Vector3(0.188, 0.054, 0.015)
+	housing.mesh = shell
+	housing.position = mirror_center
+	housing.rotation.y = -PI * 0.5 - 0.28
+	housing.material_override = trim
+	_mounted_rearview.add_child(housing)
+
+	var glass := MeshInstance3D.new()
+	var quad := QuadMesh.new()
+	quad.size = Vector2(0.178, 0.046)
+	glass.mesh = quad
+	glass.position.z = 0.008
+	glass.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var reflection := StandardMaterial3D.new()
+	reflection.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	reflection.albedo_texture = _mirror_viewport.get_texture()
+	reflection.uv1_scale = Vector3(-1.0, 1.0, 1.0)
+	reflection.uv1_offset = Vector3(1.0, 0.0, 0.0)
+	glass.material_override = reflection
+	housing.add_child(glass)
+
 
 func _build_side_mirrors() -> void:
 	for index in 2:
@@ -367,19 +414,25 @@ func mirror_texture(index: int) -> ViewportTexture:
 
 func set_virtual_mirrors_enabled(enabled: bool) -> void:
 	_virtual_mirrors_enabled = enabled
-	var update_mode := SubViewport.UPDATE_WHEN_VISIBLE if enabled and _cockpit_interior.visible else SubViewport.UPDATE_DISABLED
-	_mirror_viewport.render_target_update_mode = update_mode
+	var cockpit_visible := _cockpit_interior.visible
+	if _mounted_rearview != null:
+		_mounted_rearview.visible = cockpit_visible and not enabled
+	var rearview_visible := cockpit_visible and (enabled or _mounted_rearview != null)
+	_mirror_viewport.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE if rearview_visible else SubViewport.UPDATE_DISABLED
 	for viewport in _side_viewports:
-		viewport.render_target_update_mode = update_mode
+		viewport.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE if enabled and cockpit_visible else SubViewport.UPDATE_DISABLED
 	update_rearview_camera()
 
 
 func update_rearview_camera() -> void:
-	if not _virtual_mirrors_enabled or not _cockpit_interior.visible:
+	if not _cockpit_interior.visible:
 		return
-	# The bumper-mounted eye clears the cabin while looking along the vehicle's -X axis.
-	var rear_view := Transform3D(Basis.looking_at(Vector3.LEFT), Vector3(-2.4, 1.34, 0.0))
-	_mirror_camera.global_transform = global_transform * rear_view
+	if _virtual_mirrors_enabled or _mounted_rearview != null:
+		# The bumper-mounted eye clears the cabin while looking along the vehicle's -X axis.
+		var rear_view := Transform3D(Basis.looking_at(Vector3.LEFT), Vector3(-2.4, 1.34, 0.0))
+		_mirror_camera.global_transform = global_transform * rear_view
+	if not _virtual_mirrors_enabled:
+		return
 	for index in _side_cameras.size():
 		var side := -1.0 if index == 0 else 1.0
 		var outward := Vector3(-1.0, -0.04, side * 0.15)
