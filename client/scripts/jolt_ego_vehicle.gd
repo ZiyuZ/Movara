@@ -63,6 +63,8 @@ var _vehicle_rig: Dictionary = {}
 var _manual_brake_light: bool = false
 var _manual_left_blinker: bool = false
 var _manual_right_blinker: bool = false
+var _manual_hazard_lights: bool = false
+var _blinker_armed_cancel: bool = false
 
 
 func _ready() -> void:
@@ -596,10 +598,33 @@ func set_cockpit_view(enabled: bool) -> void:
 	_cluster_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS if enabled else SubViewport.UPDATE_DISABLED
 
 
+func toggle_manual_left_blinker() -> void:
+	_manual_hazard_lights = false
+	_manual_left_blinker = not _manual_left_blinker
+	if _manual_left_blinker:
+		_manual_right_blinker = false
+	_blinker_armed_cancel = false
+
+
+func toggle_manual_right_blinker() -> void:
+	_manual_hazard_lights = false
+	_manual_right_blinker = not _manual_right_blinker
+	if _manual_right_blinker:
+		_manual_left_blinker = false
+	_blinker_armed_cancel = false
+
+
+func toggle_manual_hazard_lights() -> void:
+	_manual_hazard_lights = not _manual_hazard_lights
+	_manual_left_blinker = _manual_hazard_lights
+	_manual_right_blinker = _manual_hazard_lights
+	_blinker_armed_cancel = false
+
+
 func set_light_signals(brake_on: bool, left_on: bool, right_on: bool, blink_phase_on: bool) -> void:
 	var b := _manual_brake_light if manual_enabled else brake_on
-	var l := _manual_left_blinker if manual_enabled else left_on
-	var r := _manual_right_blinker if manual_enabled else right_on
+	var l := (_manual_left_blinker or _manual_hazard_lights) if manual_enabled else left_on
+	var r := (_manual_right_blinker or _manual_hazard_lights) if manual_enabled else right_on
 	VehicleAssetLibrary.apply_light_signals(_vehicle_rig, b, l, r, blink_phase_on)
 	_cluster.left_on = l and blink_phase_on
 	_cluster.right_on = r and blink_phase_on
@@ -691,8 +716,20 @@ func step_keyboard_physics(delta: float, accept_controls: bool = true) -> void:
 
 	_steer_angle = move_toward(_steer_angle, steer_input * MAX_STEER_RAD, delta * 2.8)
 	set_visual_steering(_steer_angle)
-	_manual_left_blinker = _steer_angle > 0.22
-	_manual_right_blinker = _steer_angle < -0.22
+	# Auto-cancel single-side manual blinker after completing a turn and returning wheel straight.
+	if not _manual_hazard_lights:
+		if _manual_left_blinker:
+			if _steer_angle > 0.28:
+				_blinker_armed_cancel = true
+			elif _blinker_armed_cancel and _steer_angle < 0.08:
+				_manual_left_blinker = false
+				_blinker_armed_cancel = false
+		elif _manual_right_blinker:
+			if _steer_angle < -0.28:
+				_blinker_armed_cancel = true
+			elif _blinker_armed_cancel and _steer_angle > -0.08:
+				_manual_right_blinker = false
+				_blinker_armed_cancel = false
 
 	var fwd := global_transform.basis.x.normalized()
 	var up := global_transform.basis.y.normalized()

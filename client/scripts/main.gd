@@ -537,6 +537,12 @@ func _register_commands() -> void:
 		["debris", "碎片", "纸箱"], _spawn_hazard.bind("Debris", 22.0))
 	_command_palette.register_command("hazard.clear", "Hazard", "抛洒物", "Clear All Hazards", "清除抛洒物",
 		["remove", "障碍"], _clear_hazards)
+	_command_palette.register_command("ego.blinker_left", "Driving", "驾驶", "Toggle Left Blinker", "左转向灯",
+		["blinker", "turn", "left", "左转", "转向灯"], func() -> void: _scene_3d.ego_vehicle.toggle_manual_left_blinker(), [KEY_Q])
+	_command_palette.register_command("ego.blinker_right", "Driving", "驾驶", "Toggle Right Blinker", "右转向灯",
+		["blinker", "turn", "right", "右转", "转向灯"], func() -> void: _scene_3d.ego_vehicle.toggle_manual_right_blinker(), [KEY_E])
+	_command_palette.register_command("ego.hazard_lights", "Driving", "驾驶", "Toggle Hazard Lights", "双闪警示灯",
+		["hazard", "blinkers", "双闪", "警示灯"], func() -> void: _scene_3d.ego_vehicle.toggle_manual_hazard_lights(), [KEY_H])
 	_command_palette.register_command("view.toggle", "View", "视图", "Toggle 2D / 3D", "切换二维三维",
 		["switch", "视角"], _toggle_view, [KEY_TAB, KEY_V])
 	_command_palette.register_command("camera.toggle", "Camera", "相机", "Toggle Chase / Driver Cockpit", "切换追尾与座舱视角",
