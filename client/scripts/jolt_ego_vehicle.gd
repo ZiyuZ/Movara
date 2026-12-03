@@ -22,6 +22,9 @@ const SPRING_DAMPING := 3200.0
 const ENGINE_FORCE := 8500.0
 const BRAKE_FORCE := 12000.0
 const MAX_SPEED := 22.0
+const REVERSE_SPEED_LIMIT := 6.0
+const SHIFT_SPEED_LIMIT := 1.0
+const GEARS: Array[String] = ["P", "R", "N", "D"]
 const MAX_STEER_RAD := 0.52
 const STEER_TORQUE := 5200.0
 const LATERAL_GRIP := 7500.0
@@ -33,6 +36,9 @@ var manual_enabled: bool = false
 var locked_by_contact: bool = false
 var driver_eye_mount: Node3D
 var surface_friction_scale: float = 1.0
+var gear := "D"
+var headlight_mode := "Auto"
+var _automatic_headlights := false
 
 var _rays: Array[RayCast3D] = []
 var _prev_compressions: Array[float] = [0.0, 0.0, 0.0, 0.0]
@@ -177,8 +183,58 @@ func _build_headlights() -> void:
 
 
 func set_headlights_enabled(enabled: bool) -> void:
-	for beam in _headlights:
-		beam.visible = enabled
+	if _automatic_headlights == enabled:
+		return
+	_automatic_headlights = enabled
+	_apply_headlights()
+
+
+func set_headlight_mode(mode: String) -> void:
+	headlight_mode = mode
+	_apply_headlights()
+
+
+func _apply_headlights() -> void:
+	var high := headlight_mode == "High Beam"
+	var lit := high or headlight_mode == "Low Beam" or (headlight_mode == "Auto" and _automatic_headlights)
+	for index in _headlights.size():
+		var beam := _headlights[index]
+		var side := -1.0 if index == 0 else 1.0
+		beam.visible = lit
+		beam.basis = Basis.looking_at(Vector3(1.0, -0.035 if high else -0.11, side * 0.035))
+		beam.spot_range = 105.0 if high else 57.0
+		beam.light_energy = 8.0 if high else 4.8
+	VehicleAssetLibrary.set_lamp_emission(_vehicle_rig.get("headlight_mats", []), Color("#fff2dc"), (4.0 if high else 2.4) if lit else 0.0)
+	_cluster.headlight_level = 2 if high else (1 if lit else 0)
+	_cluster.queue_redraw()
+
+
+func shift_gear(direction: int) -> bool:
+	if not manual_enabled or locked_by_contact:
+		return false
+	var next := GEARS[clampi(GEARS.find(gear) + direction, 0, GEARS.size() - 1)]
+	if next == gear:
+		return true
+	if next in ["P", "R"] and linear_velocity.length() >= SHIFT_SPEED_LIMIT:
+		return false
+	var leaving_park := gear == "P"
+	_set_gear(next)
+	if next == "P":
+		linear_velocity = Vector3.ZERO
+		angular_velocity = Vector3.ZERO
+		freeze = true
+	elif leaving_park:
+		freeze = false
+		sleeping = false
+		_suspension_initialized = false
+	return true
+
+
+func _set_gear(value: String) -> void:
+	gear = value
+	_cluster.gear = gear
+	VehicleAssetLibrary.set_lamp_emission(_vehicle_rig.get("reverse_mats", []), Color.WHITE, 4.0 if gear == "R" else 0.0)
+	_cluster.queue_redraw()
 
 
 func _build_cockpit_interior() -> void:
@@ -679,6 +735,7 @@ func _build_suspension_rays() -> void:
 
 func set_manual_enabled(enabled: bool, initial_velocity: Vector3 = Vector3.ZERO) -> void:
 	manual_enabled = enabled
+	_set_gear("D")
 	_suspension_initialized = false
 	if enabled:
 		collision_layer = 2
@@ -716,11 +773,8 @@ func step_keyboard_physics(delta: float, accept_controls: bool = true) -> void:
 		angular_velocity = Vector3.ZERO
 		return
 
-	var throttle := 0.0
-	if accept_controls and (Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP)):
-		throttle += 1.0
-	if accept_controls and (Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)):
-		throttle -= 1.0
+	var throttle := accept_controls and (Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP))
+	var braking := accept_controls and (Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN))
 
 	var steer_input := 0.0
 	if accept_controls and (Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT)):
@@ -773,20 +827,23 @@ func step_keyboard_physics(delta: float, accept_controls: bool = true) -> void:
 
 	var fwd_speed := linear_velocity.dot(fwd)
 	var lat_speed := linear_velocity.dot(right)
-	_manual_brake_light = handbrake or (throttle < 0.0 and fwd_speed > 0.2) or absf(fwd_speed) < 0.15
-
-	if handbrake:
-		apply_central_force(-fwd * clampf(fwd_speed, -1.0, 1.0) * BRAKE_FORCE * surface_friction_scale)
-	elif throttle > 0.0 and fwd_speed < MAX_SPEED:
-		apply_central_force(fwd * throttle * ENGINE_FORCE * surface_friction_scale)
-	elif throttle < 0.0:
-		if fwd_speed > 0.4:
-			apply_central_force(-fwd * BRAKE_FORCE * surface_friction_scale)
-		elif fwd_speed > -6.0:
-			apply_central_force(fwd * throttle * (ENGINE_FORCE * 0.55) * surface_friction_scale)
+	_manual_brake_light = handbrake or braking
+	apply_central_force(fwd * _longitudinal_force(fwd_speed, delta, throttle, braking or handbrake))
 
 	apply_central_force(-right * lat_speed * LATERAL_GRIP * surface_friction_scale)
 
 	var speed_factor := clampf(absf(fwd_speed) / 4.5, 0.0, 1.0)
 	var dir_sign := 1.0 if fwd_speed >= -0.05 else -1.0
 	apply_torque(up * (_steer_angle * dir_sign * speed_factor * STEER_TORQUE))
+
+
+func _longitudinal_force(speed: float, delta: float, throttle: bool, braking: bool) -> float:
+	if braking:
+		# Clamp the impulse to the remaining momentum so the service brake cannot reverse direction.
+		var limit := BRAKE_FORCE * surface_friction_scale
+		return clampf(-speed * mass / maxf(delta, 0.001), -limit, limit)
+	if throttle and gear == "D" and speed < MAX_SPEED:
+		return ENGINE_FORCE * surface_friction_scale
+	if throttle and gear == "R" and speed > -REVERSE_SPEED_LIMIT:
+		return -ENGINE_FORCE * 0.55 * surface_friction_scale
+	return 0.0

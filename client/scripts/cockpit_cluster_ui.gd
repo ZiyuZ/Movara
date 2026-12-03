@@ -7,6 +7,8 @@ const RAIL := Color("#273a4e")
 
 var speed_kmh: float = 0.0
 var drive_mode: String = "AUTO"
+var gear: String = "D"
+var headlight_level: int = 0
 var left_on: bool = false
 var right_on: bool = false
 
@@ -37,7 +39,14 @@ func _draw() -> void:
 	elif drive_mode == "JOLT":
 		mode_color = Color("#ffca64")
 	_centered_text(drive_mode, Vector2(622, 124), 32, mode_color)
-	_centered_text("D", Vector2(622, 226), 72, INK)
+	_centered_text(gear, Vector2(622, 216), 72, INK)
+	var beam_color := Color("#78baff") if headlight_level == 2 else (Color("#63e6a2") if headlight_level == 1 else RAIL)
+	var lens := PackedVector2Array([Vector2(617, 251), Vector2(627, 251), Vector2(634, 255), Vector2(638, 262),
+		Vector2(634, 269), Vector2(627, 273), Vector2(617, 273), Vector2(617, 251)])
+	draw_polyline(lens, beam_color, 3.0, true)
+	for i in 3:
+		var y := 253.0 + float(i) * 8.0
+		draw_line(Vector2(593, y + (5.0 if headlight_level == 1 else 0.0)), Vector2(610, y), beam_color, 3.0, true)
 
 
 func _centered_text(value: String, baseline: Vector2, font_size: int, color: Color) -> void:

@@ -1,6 +1,7 @@
 extends RefCounted
 
 const WEATHER_PRESETS: Array[String] = ["Clear", "Fog", "Rain", "Snow", "Sandstorm"]
+const HEADLIGHT_MODES: Array[String] = ["Auto", "Off", "Low Beam", "High Beam"]
 const SANDSTORM_DEFAULTS := {"fog_visibility_m": 85.0, "precip_intensity": 0.85, "cloud_cover": 0.85}
 
 const TRAFFIC_DEFAULTS := {
@@ -50,8 +51,10 @@ const LAYOUT_SPECS := {
 const DEFAULTS := {
 	"window": {"width": 1600, "height": 900, "maximized": false},
 	"ui": {"language": "en", "show_telemetry": true},
+	"audio": {"enabled": true, "master_volume": 0.6},
 	"cockpit": {
 		"vertical_fov_deg": 64.0,
+		"headlight_mode": "Auto",
 		"hide_steering_wheel": false, "virtual_side_mirrors": false, "windshield_hud": false,
 		"immersive_driving": true, "show_telemetry": false, "show_key_hints": false, "show_sim_bubbles": false,
 		"seat_offset_x": 0.0, "seat_offset_y": 0.0, "seat_offset_z": 0.0,
@@ -175,6 +178,8 @@ func load_settings() -> Error:
 	var ui: Dictionary = merged["ui"]
 	if ui["language"] not in ["en", "zh"]:
 		ui["language"] = "en"
+	var audio: Dictionary = merged["audio"]
+	audio["master_volume"] = clampf(audio["master_volume"], 0.0, 1.0)
 	var connection: Dictionary = merged["connection"]
 	var old_connection: Variant = parsed.get("connection")
 	if old_connection is Dictionary:
@@ -185,6 +190,8 @@ func load_settings() -> Error:
 	if connection["last_traffic_model"] not in ["IdmStandard", "IdmCautious", "IdmAggressive", "Krauss", "Gipps"]:
 		connection["last_traffic_model"] = "IdmStandard"
 	var cockpit: Dictionary = merged["cockpit"]
+	if cockpit["headlight_mode"] not in HEADLIGHT_MODES:
+		cockpit["headlight_mode"] = "Auto"
 	var old_cockpit: Variant = parsed.get("cockpit")
 	if old_cockpit is Dictionary and not old_cockpit.has("vertical_fov_deg"):
 		var prior: Variant = old_cockpit.get("driver_fov_deg")

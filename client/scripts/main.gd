@@ -5,9 +5,11 @@ const ClientConfig := preload("res://scripts/client_config.gd")
 const CommandPalette := preload("res://scripts/command_palette.gd")
 const SimEventFeed := preload("res://scripts/sim_event_feed.gd")
 const HudLayoutEditor := preload("res://scripts/hud_layout_editor.gd")
+const DrivingAudio := preload("res://scripts/driving_audio.gd")
 const MIRROR_LAYOUT_IDS := ["mirror_left", "mirror_right", "mirror_center"]
 
 const FIXED_DT := 0.02
+const DRIVER_TAKEOVER_HOLD := 0.15
 const DEFAULT_SEED := 2026
 const EGO_SYNC_DRIFT_LIMIT_M := 1.5
 const WINDOW_RESIZE_MARGIN := 6.0
@@ -37,6 +39,10 @@ var is_running: bool = true
 var is_3d_view: bool = false
 var is_driver_cam: bool = false
 var is_manual_ego: bool = false
+var _brake_hold := 0.0
+var _steering_hold := 0.0
+var _driving_audio: DrivingAudio
+var _headlight_button: Button
 var _step_accum: float = 0.0
 var _critical_sync_fault: String = ""
 
@@ -149,6 +155,9 @@ func _ready() -> void:
 	_load_client_icons()
 	_build_ui()
 	add_child(_command_palette)
+	if _window_chrome:
+		_driving_audio = DrivingAudio.new()
+		add_child(_driving_audio)
 	_settings_timer = Timer.new()
 	_settings_timer.one_shot = true
 	_settings_timer.wait_time = 0.45
@@ -550,6 +559,18 @@ func _register_commands() -> void:
 		["blinker", "turn", "right", "右转", "转向灯"], func() -> void: _scene_3d.ego_vehicle.toggle_manual_right_blinker(), [KEY_E])
 	_command_palette.register_command("ego.hazard_lights", "Driving", "驾驶", "Toggle Hazard Lights", "双闪警示灯",
 		["hazard", "blinkers", "双闪", "警示灯"], func() -> void: _scene_3d.ego_vehicle.toggle_manual_hazard_lights(), [KEY_H])
+	_command_palette.register_command("ego.gear_down", "Driving", "驾驶", "Shift Toward Park", "向驻车挡切换",
+		["gear", "shift", "reverse", "PRND", "换挡", "倒挡", "降挡"], _shift_ego_gear.bind(-1), [KEY_Z, KEY_PAGEUP])
+	_command_palette.register_command("ego.gear_up", "Driving", "驾驶", "Shift Toward Drive", "向前进挡切换",
+		["gear", "shift", "drive", "PRND", "换挡", "前进挡", "升挡"], _shift_ego_gear.bind(1), [KEY_X, KEY_PAGEDOWN])
+	_command_palette.register_command("ego.headlights", "Driving", "驾驶", "Cycle Headlights", "切换车灯模式",
+		["headlights", "lights", "beam", "车灯", "远光", "近光"], _cycle_headlights, [KEY_L])
+	_command_palette.register_command("preferences.mute_audio", "Preferences", "偏好设置", "Toggle Driving Audio Mute", "切换驾驶音效静音",
+		["audio", "mute", "sound", "音效", "静音"], _toggle_audio_mute)
+	_command_palette.register_command("preferences.volume_up", "Preferences", "偏好设置", "Increase Audio Volume", "提高音量",
+		["audio", "volume", "音效", "音量"], _change_audio_volume.bind(0.1))
+	_command_palette.register_command("preferences.volume_down", "Preferences", "偏好设置", "Decrease Audio Volume", "降低音量",
+		["audio", "volume", "音效", "音量"], _change_audio_volume.bind(-0.1))
 	_command_palette.register_command("view.toggle", "View", "视图", "Toggle 2D / 3D", "切换二维三维",
 		["switch", "视角"], _toggle_view, [KEY_TAB, KEY_V])
 	_command_palette.register_command("camera.toggle", "Camera", "相机", "Toggle Chase / Driver Cockpit", "切换追尾与座舱视角",
@@ -633,6 +654,10 @@ func _build_titlebar_menus(bar: HBoxContainer) -> void:
 	var preferences := _make_title_menu(bar, "Preferences", "偏好设置")
 	for id in ["preferences.open", "preferences.reload", "preferences.language"]:
 		_add_menu_command(preferences, id)
+	preferences.add_separator()
+	_add_menu_command(preferences, "preferences.mute_audio", true)
+	for id in ["preferences.volume_up", "preferences.volume_down"]:
+		_add_menu_command(preferences, id)
 
 
 func _text(english: String, chinese: String) -> String:
@@ -666,6 +691,7 @@ func _refresh_client_language() -> void:
 		_sun_buttons[index].text = _command_palette.command_title("sun." + SUN_PRESETS[index].to_lower())
 	for index in WEATHER_PRESETS.size():
 		_weather_buttons[index].text = _command_palette.command_title("weather." + WEATHER_PRESETS[index].to_lower())
+	_refresh_headlight_button()
 	_layout_titlebar_width()
 	if _window_chrome:
 		_layout_window_chrome()
@@ -844,6 +870,8 @@ func _apply_client_settings() -> void:
 	for id in ClientConfig.LAYOUT_SPECS:
 		_apply_hud_component(id)
 	var cockpit: Dictionary = _client_config.values["cockpit"]
+	_scene_3d.ego_vehicle.set_headlight_mode(cockpit["headlight_mode"])
+	_apply_audio_settings()
 	_hide_wheel_toggle.set_pressed_no_signal(cockpit["hide_steering_wheel"])
 	_side_mirrors_toggle.set_pressed_no_signal(cockpit["virtual_side_mirrors"])
 	_windshield_hud_toggle.set_pressed_no_signal(cockpit["windshield_hud"])
@@ -872,6 +900,46 @@ func _apply_client_settings() -> void:
 	_launcher.apply_preferences(_client_config.values["connection"])
 	_send_traffic_params(true)
 	_send_traffic_heterogeneity()
+
+
+func _apply_audio_settings() -> void:
+	var audio: Dictionary = _client_config.values["audio"]
+	if _driving_audio != null:
+		_driving_audio.configure(audio["enabled"], audio["master_volume"])
+	var item: Array = _menu_items["preferences.mute_audio"]
+	(item[0] as PopupMenu).set_item_checked(item[1], not audio["enabled"])
+
+
+func _toggle_audio_mute() -> void:
+	var audio: Dictionary = _client_config.values["audio"]
+	audio["enabled"] = not audio["enabled"]
+	_apply_audio_settings()
+	_schedule_settings_save()
+
+
+func _change_audio_volume(change: float) -> void:
+	var audio: Dictionary = _client_config.values["audio"]
+	audio["master_volume"] = clampf(snappedf(float(audio["master_volume"]) + change, 0.01), 0.0, 1.0)
+	_apply_audio_settings()
+	_push_sim_event(_text("Driving audio %d%%", "驾驶音效 %d%%") % roundi(float(audio["master_volume"]) * 100.0))
+	_schedule_settings_save()
+
+
+func _cycle_headlights() -> void:
+	var cockpit: Dictionary = _client_config.values["cockpit"]
+	var modes := ClientConfig.HEADLIGHT_MODES
+	var index := (modes.find(cockpit["headlight_mode"]) + 1) % modes.size()
+	cockpit["headlight_mode"] = modes[index]
+	_scene_3d.ego_vehicle.set_headlight_mode(modes[index])
+	_refresh_headlight_button()
+	_schedule_settings_save()
+
+
+func _refresh_headlight_button() -> void:
+	var mode := String(_client_config.values["cockpit"]["headlight_mode"])
+	var translated: String = {"Auto": "自动", "Off": "关闭", "Low Beam": "近光", "High Beam": "远光"}[mode]
+	_headlight_button.text = _text("Headlights · ", "车灯 · ") + _text(mode, translated)
+	_headlight_button.tooltip_text = _text("Cycle Headlights (L)", "切换车灯模式（L）")
 
 
 func _open_client_settings() -> void:
@@ -1112,7 +1180,8 @@ func _update_windshield_hud() -> void:
 	var cluster := _scene_3d.ego_vehicle._cluster
 	var settings: Dictionary = _client_config.values["layout"]["windshield_hud"]
 	_hud_speed.text = str(roundi(cluster.speed_kmh))
-	_hud_status.text = "%s%s%s" % ["km/h    " if settings["show_speed"] else "", "D    " if settings["show_gear"] else "", cluster.drive_mode]
+	var gear := cluster.gear + "    " if settings["show_gear"] else ""
+	_hud_status.text = "%s%s%s" % ["km/h    " if settings["show_speed"] else "", gear, cluster.drive_mode]
 	_hud_left_indicator.modulate.a = 1.0 if cluster.left_on else 0.0
 	_hud_right_indicator.modulate.a = 1.0 if cluster.right_on else 0.0
 
@@ -1599,6 +1668,10 @@ func _contact_key(contact: Dictionary) -> String:
 func _announce_contact(contact: Dictionary, key: String) -> void:
 	var first_id := int(contact["first"])
 	var second_id := int(contact["second"])
+	if _driving_audio != null and ego_entity_id in [first_id, second_id]:
+		_driving_audio.play_cue(true)
+	if _driving_audio != null and (first_id == ego_entity_id or second_id == ego_entity_id):
+		_driving_audio.play_cue(true)
 	var first := _contact_entity(first_id)
 	# Older OpenDRIVE bridges report the ego ID in both fields.
 	var second := _contact_entity(second_id) if first_id != second_id else {}
@@ -1973,8 +2046,18 @@ func _unhandled_key_input(event: InputEvent) -> void:
 
 func _physics_process(delta: float) -> void:
 	if bridge == null or map_data.is_empty() or _simulation_halted():
+		_update_takeover_intent(0.0, false, false)
 		_sync_error_banner()
 		return
+
+	var accepts_controls := not (_command_palette.visible or _launcher.visible or _hud_layout_editor.active or _loading_overlay.visible)
+	var can_take_over := is_running and accepts_controls and not is_manual_ego and not _scene_3d.ego_vehicle.locked_by_contact
+	if can_take_over:
+		var left := Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT)
+		var right := Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)
+		_update_takeover_intent(delta, Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN), left != right)
+	else:
+		_update_takeover_intent(0.0, false, false)
 
 	if is_running and is_manual_ego:
 		var vehicle := _scene_3d.ego_vehicle
@@ -1983,7 +2066,7 @@ func _physics_process(delta: float) -> void:
 			return
 		if _using_core_environment_params and bridge.has_method("get_friction_at_godot_pos"):
 			vehicle.surface_friction_scale = float(bridge.call("get_friction_at_godot_pos", vehicle.global_position))
-		vehicle.step_keyboard_physics(delta, not _command_palette.visible and not _launcher.visible and not _hud_layout_editor.active)
+		vehicle.step_keyboard_physics(delta, accepts_controls)
 
 	if not is_running:
 		return
@@ -2002,6 +2085,12 @@ func _physics_process(delta: float) -> void:
 
 func _process(delta: float) -> void:
 	_layout_side_mirrors()
+	if _driving_audio != null and _driving_audio.playing:
+		var cluster := _scene_3d.ego_vehicle._cluster
+		var weather: Dictionary = _client_config.values["environment"]
+		_driving_audio.update_driving(cluster.speed_kmh / 3.6,
+			is_running and not _launcher.visible and not _loading_overlay.visible and not map_data.is_empty(),
+			cluster.left_on or cluster.right_on, weather["weather_preset"], weather["precip_intensity"])
 	if _telemetry_panel.visible and _telemetry_fps != Engine.get_frames_per_second():
 		_refresh_telemetry()
 	if bridge == null or not _critical_sync_fault.is_empty() or snapshot_data.is_empty() or (_loading_overlay != null and _loading_overlay.visible):
@@ -2219,13 +2308,38 @@ func _push_sim_event(text: String, level: String = "info") -> void:
 func _get_ego_godot_velocity() -> Vector3:
 	for e in snapshot_data.get("entities", []):
 		if String(e.get("kind", "")) == "EgoVehicle":
+			var velocity: Variant = e.get("linear_velocity")
+			if velocity is Dictionary:
+				return bridge.core_pos_to_godot(float(velocity["x"]), float(velocity["y"]), float(velocity["z"]))
 			var spd := float(e.get("speed", 0.0))
 			return _scene_3d.ego_vehicle.global_transform.basis.x.normalized() * spd
 	return Vector3.ZERO
 
 
-func _toggle_ego_mode() -> void:
-	if ego_entity_id < 0 or _simulation_halted():
+func _update_takeover_intent(delta: float, brake_pressed: bool, steering_pressed: bool) -> void:
+	var previous := maxf(_brake_hold, _steering_hold)
+	_brake_hold = _brake_hold + delta if brake_pressed else 0.0
+	_steering_hold = _steering_hold + delta if steering_pressed else 0.0
+	if previous < DRIVER_TAKEOVER_HOLD and maxf(_brake_hold, _steering_hold) >= DRIVER_TAKEOVER_HOLD:
+		_toggle_ego_mode(true)
+
+
+func _shift_ego_gear(direction: int) -> void:
+	if ego_entity_id < 0 or _simulation_halted() or _loading_overlay.visible:
+		return
+	if not is_manual_ego:
+		_push_sim_event(_text("Switch to Jolt to change gear", "切换至 Jolt 手动驾驶后可换挡"))
+		return
+	var vehicle := _scene_3d.ego_vehicle
+	if vehicle.locked_by_contact:
+		return
+	if not vehicle.shift_gear(direction):
+		_push_sim_event(_text("Slow below 1.0 m/s to select P or R", "低于 1.0 米/秒后可挂入 P 或 R 挡"), "alert")
+	_update_windshield_hud()
+
+
+func _toggle_ego_mode(driver_takeover: bool = false) -> void:
+	if ego_entity_id < 0 or _simulation_halted() or _loading_overlay.visible:
 		return
 	var next_manual := not is_manual_ego
 	var mode_str := "ExternalPhysics" if next_manual else "CoreRuleCruise"
@@ -2238,7 +2352,12 @@ func _toggle_ego_mode() -> void:
 			vehicle.global_position = pos
 		var init_vel := _get_ego_godot_velocity() if is_manual_ego else Vector3.ZERO
 		vehicle.set_manual_enabled(is_manual_ego, init_vel)
-		_push_sim_event("Control: Jolt Manual" if is_manual_ego else "Control: Auto Cruise", "info")
+		if _driving_audio != null and is_manual_ego:
+			_driving_audio.play_cue(false)
+		if driver_takeover:
+			_push_sim_event(_text("Driver takeover (Jolt Manual)", "驾驶员已接管（Jolt 手动）"), "alert")
+		else:
+			_push_sim_event(_text("Control: Jolt Manual", "驾驶控制：Jolt 手动") if is_manual_ego else _text("Control: Auto Cruise", "驾驶控制：自动巡航"))
 		_refresh_labels()
 	else:
 		_notice_label.text = bridge.last_error()
@@ -2307,6 +2426,8 @@ func _build_cockpit_panel() -> void:
 	_hide_wheel_toggle = _add_panel_toggle(column, "Hide Steering Wheel", "隐藏方向盘", _on_steering_wheel_changed)
 	_side_mirrors_toggle = _add_panel_toggle(column, "Virtual Mirrors", "虚拟后视镜", _on_side_mirrors_changed)
 	_windshield_hud_toggle = _add_panel_toggle(column, "Windshield HUD", "前挡抬头显示", _on_windshield_hud_changed)
+	_headlight_button = _make_button("Headlights", _command_palette.execute_command.bind("ego.headlights"))
+	column.add_child(_headlight_button)
 	column.add_child(HSeparator.new())
 	_immersive_toggle = _add_panel_toggle(column, "Immersive Driving", "沉浸驾驶", _on_cockpit_display_changed.bind("immersive_driving"))
 	_telemetry_toggle = _add_panel_toggle(column, "Show Telemetry", "显示状态数据", _on_cockpit_display_changed.bind("show_telemetry"))
@@ -2771,7 +2892,8 @@ func _refresh_labels() -> void:
 	_refresh_telemetry()
 
 	if is_3d_view:
-		_hint_label.text = "Tab 2D/3D · F Cam · M Auto/Jolt · WASD Drive · Space Run · R Reset"
+		_hint_label.text = _text("Tab 2D/3D · F Cam · M Auto/Jolt · WASD Drive · Z/X Gear · L Lights · Space Run · R Reset",
+			"Tab 二维／三维 · F 视角 · M 自动／手动 · WASD 驾驶 · Z/X 换挡 · L 车灯 · 空格运行 · R 重置")
 	else:
 		_hint_label.text = "Wheel Zoom · RMB Pan · Tab 2D/3D · F Driver · Space Run · R Reset"
 

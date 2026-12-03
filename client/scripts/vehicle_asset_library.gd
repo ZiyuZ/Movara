@@ -109,6 +109,8 @@ func instantiate_vehicle(asset_id: String, target_length: float = 0.0, paint_see
 	var rig := {
 		"node": wrapper,
 		"brake_mats": [] as Array[StandardMaterial3D],
+		"reverse_mats": [] as Array[StandardMaterial3D],
+		"headlight_mats": [] as Array[StandardMaterial3D],
 		"left_blinker_mats": [] as Array[StandardMaterial3D],
 		"right_blinker_mats": [] as Array[StandardMaterial3D],
 		"body_mats": [] as Array[StandardMaterial3D],
@@ -127,6 +129,13 @@ func instantiate_vehicle(asset_id: String, target_length: float = 0.0, paint_see
 				sm.albedo_color = tint
 				bases[i] = tint
 	return rig
+
+
+static func set_lamp_emission(materials: Array, color: Color, energy: float) -> void:
+	for material: StandardMaterial3D in materials:
+		material.emission = color
+		material.emission_energy_multiplier = energy
+		material.emission_enabled = energy > 0.0
 
 
 static func apply_light_signals(
@@ -387,9 +396,11 @@ func _bind_instance_materials(node: Node, rig: Dictionary) -> void:
 				)
 				var is_turn_l := mname.contains("turn") and (mname.ends_with("l") or mname.contains("_l"))
 				var is_turn_r := mname.contains("turn") and (mname.ends_with("r") or mname.contains("_r"))
+				var is_reverse := mname in ["reverselight", "reverse_light"]
+				var is_headlight := mname in ["headlight", "head_light"]
 				var is_body := mname == "body" or mname.contains("whitemetal") or mname == "mhatchback" or mname.contains("body_white")
 
-				if is_brake or is_turn_l or is_turn_r or is_body:
+				if is_brake or is_turn_l or is_turn_r or is_reverse or is_headlight or is_body:
 					var inst_mat := src.duplicate() as StandardMaterial3D
 					mi.set_surface_override_material(i, inst_mat)
 					if is_brake:
@@ -398,6 +409,10 @@ func _bind_instance_materials(node: Node, rig: Dictionary) -> void:
 						rig["left_blinker_mats"].append(inst_mat)
 					elif is_turn_r:
 						rig["right_blinker_mats"].append(inst_mat)
+					elif is_reverse:
+						rig["reverse_mats"].append(inst_mat)
+					elif is_headlight:
+						rig["headlight_mats"].append(inst_mat)
 					elif is_body:
 						rig["body_mats"].append(inst_mat)
 						rig["body_base_colors"].append(inst_mat.albedo_color)
