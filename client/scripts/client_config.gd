@@ -21,6 +21,8 @@ func _init(file_path: String = "") -> void:
 
 
 func load_settings() -> Error:
+	if not FileAccess.file_exists(path):
+		return ERR_FILE_NOT_FOUND
 	var file := FileAccess.open(path, FileAccess.READ)
 	if file == null:
 		return FileAccess.get_open_error()

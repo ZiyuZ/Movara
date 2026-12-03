@@ -66,6 +66,7 @@ var _contact_border: Panel
 var _event_feed: SimEventFeed
 var _available_maps: Array[Dictionary] = []
 var _status_label: Label
+var _command_search_button: Button
 var _hint_label: Label
 var _error_banner: PanelContainer
 var _error_label: Label
@@ -172,10 +173,9 @@ func _build_ui() -> void:
 	search_slot.mouse_filter = Control.MOUSE_FILTER_PASS
 	search_slot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hbox.add_child(search_slot)
-	var search := _make_button("Search commands…   Ctrl+K", _command_palette.execute_command.bind("ui.commands"),
+	_command_search_button = _make_button("Search commands…   Ctrl+K", _command_palette.execute_command.bind("ui.commands"),
 		"Command Palette (Ctrl+K or Ctrl+Shift+P)")
-	search.custom_minimum_size.x = 210
-	search_slot.add_child(search)
+	search_slot.add_child(_command_search_button)
 
 	_btn_play = _make_button("Pause", _command_palette.execute_command.bind("sim.run"), "Run / Pause (Space)")
 	_btn_view = _make_button("2D", _command_palette.execute_command.bind("view.toggle"), "Switch 2D / 3D (Tab)")
@@ -196,6 +196,8 @@ func _build_ui() -> void:
 	_status_label.add_theme_color_override("font_color", Color(0.20, 0.26, 0.34, 1.0))
 	_status_label.add_theme_font_size_override("font_size", 12)
 	hbox.add_child(_status_label)
+	resized.connect(_layout_titlebar_width)
+	_layout_titlebar_width()
 
 	if _window_chrome:
 		_build_window_controls(hbox)
@@ -526,6 +528,13 @@ func _build_titlebar_menus(bar: HBoxContainer) -> void:
 	_add_menu_command(preferences, "Reload Client Settings", "preferences.reload")
 
 
+func _layout_titlebar_width() -> void:
+	var compact := size.x < 1250.0
+	_command_search_button.text = "Search…  Ctrl+K" if compact else "Search commands…   Ctrl+K"
+	_command_search_button.custom_minimum_size.x = 150 if compact else 210
+	_status_label.custom_minimum_size.x = 74 if compact else 132
+
+
 func _make_title_menu(bar: HBoxContainer, title: String) -> PopupMenu:
 	var button := MenuButton.new()
 	button.text = title
@@ -533,6 +542,11 @@ func _make_title_menu(bar: HBoxContainer, title: String) -> PopupMenu:
 	button.focus_mode = Control.FOCUS_NONE
 	button.switch_on_hover = true
 	button.add_theme_font_size_override("font_size", 14)
+	for state in ["normal", "hover", "pressed"]:
+		var style := theme.get_stylebox(state, "Button").duplicate() as StyleBoxFlat
+		style.content_margin_left = 6
+		style.content_margin_right = 6
+		button.add_theme_stylebox_override(state, style)
 	bar.add_child(button)
 	return button.get_popup()
 
@@ -597,6 +611,7 @@ func _open_client_settings() -> void:
 		if write_error != OK:
 			_report_settings_error("Could not create client settings", write_error)
 			return
+		_settings_ready = true
 	elif not _settings_timer.is_stopped():
 		_save_client_settings()
 	var open_error := OS.shell_open(_client_config.path)
@@ -1645,6 +1660,7 @@ func _toggle_environment_panel() -> void:
 	_env_panel.reset_size()
 	_position_environment_panel()
 	_env_panel.show()
+	_position_environment_panel.call_deferred()
 
 
 func _position_environment_panel() -> void:
