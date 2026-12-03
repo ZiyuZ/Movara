@@ -4,6 +4,7 @@
 //! Zero GUI, physics engine, or language-binding dependencies.
 
 pub mod behavior;
+pub mod conflict_graph;
 pub mod contact;
 pub mod entity;
 pub mod environment;
@@ -18,6 +19,7 @@ pub mod signal;
 pub mod simulation;
 pub mod traffic_model;
 
+pub use conflict_graph::{ConflictGraph, ConflictKind, ConflictZone};
 pub use contact::{ActiveContact, ContactHit, SweptEntity};
 pub use entity::{
     ContactId, ControlMode, Entity, EntityId, EntityKind, EntitySnapshot, Footprint, MotionStatus,

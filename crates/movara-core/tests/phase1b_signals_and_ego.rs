@@ -11,10 +11,10 @@ use movara_core::traffic_model::{
     DriverProfile, DriverStyle, TrafficModelParams, sample_driver_profile,
 };
 use movara_core::{
-    CoreError, DirectedLane, EnvironmentState, Footprint, HazardKind, LaneKey, OpenWorldTraffic,
-    PedestrianBehaviorState, Pose3, RoadNetwork, SignalColor, SignalGroup, Simulation,
-    SimulationConfig, SurfacePatch, SurfacePatchShape, TrafficFlowConfig, TrafficModelPreset, Vec2,
-    Vec3, are_vertically_separated, parse_xodr, parse_xodr_file,
+    CoreError, EnvironmentState, Footprint, HazardKind, OpenWorldTraffic, PedestrianBehaviorState,
+    Pose3, RoadNetwork, SignalColor, SignalGroup, Simulation, SimulationConfig, SurfacePatch,
+    SurfacePatchShape, TrafficFlowConfig, TrafficModelPreset, Vec2, Vec3, are_vertically_separated,
+    parse_xodr, parse_xodr_file,
 };
 
 #[test]
@@ -534,38 +534,45 @@ fn opendrive_ego_external_physics_and_vertical_separation() {
 }
 
 fn short_junction_traffic() -> OpenWorldTraffic {
-    let endpoints = [0.0, 30.0, 33.0, 110.0];
-    let driving_lanes = endpoints
-        .windows(2)
-        .enumerate()
-        .map(|(index, pair)| DirectedLane {
-            index,
-            key: LaneKey {
-                road_id: index.to_string(),
-                section_index: 0,
-                lane_id: -1,
-            },
-            is_junction_lane: index == 1,
-            length: pair[1] - pair[0],
-            speed_limit: 11.0,
-            polyline: pair.iter().map(|&x| Vec3::new(x, 0.0, 0.0)).collect(),
-            widths: vec![3.5; 2],
-            predecessors: index.checked_sub(1).into_iter().collect(),
-            successors: (index + 1..3).take(1).collect(),
-            signal_group: None,
-        })
-        .collect();
-    let network = RoadNetwork {
-        name: "Short junction".into(),
-        bounds_min: Vec3::ZERO,
-        bounds_max: Vec3::new(110.0, 0.0, 0.0),
-        driving_lanes,
-        entry_lanes: vec![0],
-        exit_lanes: vec![2],
-        sidewalks: Vec::new(),
-        crosswalks: Vec::new(),
-        signals: Vec::new(),
+    let road = |id, junction, x, length, link, lane_link| {
+        format!(
+            r#"<road id="{id}" junction="{junction}" length="{length}">
+        <link>{link}</link><planView><geometry s="0" x="{x}" y="0" hdg="0" length="{length}"><line/></geometry></planView>
+        <lanes><laneOffset s="0" a="1.75" b="0" c="0" d="0"/><laneSection s="0"><right>
+        <lane id="-1" type="driving"><link>{lane_link}</link><width sOffset="0" a="3.5" b="0" c="0" d="0"/>
+        <speed sOffset="0" max="11" unit="m/s"/></lane></right></laneSection></lanes></road>"#
+        )
     };
+    let approach = road(
+        0,
+        -1,
+        0,
+        30,
+        r#"<successor elementType="junction" elementId="1"/>"#,
+        "",
+    );
+    let connector = road(
+        1,
+        1,
+        30,
+        3,
+        r#"<predecessor elementType="road" elementId="0" contactPoint="end"/><successor elementType="road" elementId="2" contactPoint="start"/>"#,
+        r#"<predecessor id="-1"/><successor id="-1"/>"#,
+    );
+    let exit = road(
+        2,
+        -1,
+        33,
+        77,
+        r#"<predecessor elementType="junction" elementId="1"/>"#,
+        "",
+    );
+    let map = parse_xodr(&format!(
+        r#"<OpenDRIVE><header revMajor="1" revMinor="8"/>{approach}{connector}{exit}
+        <junction id="1"><connection id="0" incomingRoad="0" connectingRoad="1" contactPoint="start">
+        <laneLink from="-1" to="-1"/></connection></junction></OpenDRIVE>"#
+    )).expect("parse short junction");
+    let network = RoadNetwork::from_opendrive(&map, 2.5).expect("build short junction");
     OpenWorldTraffic::new(
         network,
         TrafficFlowConfig {
