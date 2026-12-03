@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::f64::consts::PI;
+use std::ops::RangeInclusive;
 
 use serde::{Deserialize, Serialize};
 
@@ -27,6 +28,8 @@ const SIGNAL_STOP_MARGIN: f64 = 1.5;
 const FOLLOW_MARGIN_M: f64 = 3.2;
 const CROSS_LANE_RANGE_M: f64 = 12.5;
 const CROSS_LANE_MARGIN_M: f64 = 1.8;
+const CONFLICT_SAMPLE_M: f64 = 1.0;
+const MIN_EXIT_WIDTH_M: f64 = 2.0;
 
 /// Unique key tracing a directed lane back to its OpenDRIVE source road, laneSection, and lane ID.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -93,6 +96,13 @@ pub struct RoadNetwork {
     pub sidewalks: Vec<Vec<Vec3>>,
     pub crosswalks: Vec<Crosswalk3D>,
     pub signals: Vec<SignalMarker3D>,
+}
+
+#[derive(Debug, Clone)]
+struct JunctionConflict {
+    other_lane: usize,
+    own: RangeInclusive<f64>,
+    other: RangeInclusive<f64>,
 }
 
 impl RoadNetwork {
@@ -312,10 +322,41 @@ impl RoadNetwork {
         // connect to the nearest same-side driving lane in the adjacent section so vehicles
         // merge smoothly instead of despawning mid-map.
         let mut merge_edges = Vec::new();
-        for lane in &network.driving_lanes {
+        for index in 0..network.driving_lanes.len() {
+            let lane = &mut network.driving_lanes[index];
             if !lane.successors.is_empty() {
                 continue;
             }
+            // An unlinked lane that fades out ends at the last drivable station.
+            // Linking at the painted tip would route vehicles into the neighboring
+            // lane before the topology recognizes them as merged.
+            if lane
+                .widths
+                .last()
+                .is_some_and(|width| *width < MIN_EXIT_WIDTH_M)
+                && let Some(last_wide) = lane
+                    .widths
+                    .iter()
+                    .rposition(|width| *width >= MIN_EXIT_WIDTH_M)
+            {
+                if last_wide > 0 {
+                    lane.length *= last_wide as f64 / (lane.polyline.len() - 1) as f64;
+                    lane.polyline.truncate(last_wide + 1);
+                    lane.widths.truncate(last_wide + 1);
+                    continue;
+                }
+                let excess = lane.widths[0] - MIN_EXIT_WIDTH_M;
+                if excess > 0.0 {
+                    let fraction = excess / (lane.widths[0] - lane.widths[1]);
+                    lane.length *= fraction / (lane.polyline.len() - 1) as f64;
+                    lane.polyline[1] = blend_point(lane.polyline[0], lane.polyline[1], fraction);
+                    lane.widths[1] = MIN_EXIT_WIDTH_M;
+                    lane.polyline.truncate(2);
+                    lane.widths.truncate(2);
+                    continue;
+                }
+            }
+            let lane = &network.driving_lanes[index];
             let road = roads[lane.key.road_id.as_str()];
             let forward = travels_forward(road, lane.key.lane_id);
             let next_sec = if forward {
@@ -350,7 +391,7 @@ impl RoadNetwork {
                     .min_by(|a, b| a.1.total_cmp(&b.1))
                     && dist <= 2.2
                 {
-                    merge_edges.push((lane.index, to_idx));
+                    merge_edges.push((index, to_idx));
                 }
             }
         }
@@ -417,6 +458,85 @@ impl RoadNetwork {
                 "lane {lane_index} has an invalid polyline segment at s={s}"
             ))
         })
+    }
+
+    fn junction_conflicts(
+        &self,
+        config: TrafficFlowConfig,
+    ) -> Result<Vec<Vec<JunctionConflict>>, CoreError> {
+        let footprint = Footprint::Rectangle {
+            length: config.vehicle_length,
+            width: config.vehicle_width,
+        };
+        let diameter = config.vehicle_length.hypot(config.vehicle_width);
+        let mut samples = Vec::new();
+        for lane in self
+            .driving_lanes
+            .iter()
+            .filter(|lane| lane.is_junction_lane)
+        {
+            let intervals = (lane.length / CONFLICT_SAMPLE_M).ceil();
+            if intervals >= usize::MAX as f64 {
+                return Err(map_error(
+                    "junction lane requires too many conflict samples",
+                ));
+            }
+            let mut poses = Vec::new();
+            poses
+                .try_reserve_exact(intervals as usize + 1)
+                .map_err(|err| map_error(format!("allocate junction conflict samples: {err}")))?;
+            for index in 0..=intervals as usize {
+                let station = lane.length * (index as f64 / intervals);
+                poses.push((station, self.sample_lane_pose(lane.index, station)?));
+            }
+            samples.push((lane, poses));
+        }
+        let mut conflicts = vec![Vec::new(); self.driving_lanes.len()];
+        for (index, (a, poses_a)) in samples.iter().enumerate() {
+            for (b, poses_b) in &samples[index + 1..] {
+                let (mut start_a, mut end_a) = (f64::INFINITY, 0.0_f64);
+                let (mut start_b, mut end_b) = (f64::INFINITY, 0.0_f64);
+                for &(sa, pa) in poses_a {
+                    for &(sb, pb) in poses_b {
+                        if (pa.position.x - pb.position.x).abs() > diameter
+                            || (pa.position.y - pb.position.y).abs() > diameter
+                            || are_vertically_separated(
+                                pa.position.z,
+                                config.vehicle_height,
+                                pb.position.z,
+                                config.vehicle_height,
+                            )
+                            || !footprints_overlap(footprint, pa, footprint, pb)
+                        {
+                            continue;
+                        }
+                        start_a = start_a.min(sa);
+                        end_a = end_a.max(sa);
+                        start_b = start_b.min(sb);
+                        end_b = end_b.max(sb);
+                    }
+                }
+                if start_a.is_finite() {
+                    // Include the unsampled stations between poses on either side.
+                    let span = |start: f64, end: f64, length| {
+                        (start - CONFLICT_SAMPLE_M).max(0.0)..=(end + CONFLICT_SAMPLE_M).min(length)
+                    };
+                    let own = span(start_a, end_a, a.length);
+                    let other = span(start_b, end_b, b.length);
+                    conflicts[a.index].push(JunctionConflict {
+                        other_lane: b.index,
+                        own: own.clone(),
+                        other: other.clone(),
+                    });
+                    conflicts[b.index].push(JunctionConflict {
+                        other_lane: a.index,
+                        own: other,
+                        other: own,
+                    });
+                }
+            }
+        }
+        Ok(conflicts)
     }
 
     fn include_bound(&mut self, point: Vec3) {
@@ -927,6 +1047,7 @@ pub struct TrafficStepStats {
 #[derive(Debug, Clone)]
 pub struct OpenWorldTraffic {
     network: RoadNetwork,
+    junction_conflicts: Vec<Vec<JunctionConflict>>,
     config: TrafficFlowConfig,
     traffic_model_params: TrafficModelParams,
     signals: SignalController,
@@ -1047,8 +1168,10 @@ impl OpenWorldTraffic {
         let mut next_entity_id = total_spawned + 1;
         let pedestrians =
             spawn_pedestrians(&sidewalks, &pedestrian_crossings, seed, &mut next_entity_id)?;
+        let junction_conflicts = network.junction_conflicts(config)?;
         Ok(Self {
             network,
+            junction_conflicts,
             config,
             traffic_model_params: config.traffic_model.default_params(),
             signals: SignalController::new(SignalTimingConfig::default())?,
@@ -1642,6 +1765,24 @@ impl OpenWorldTraffic {
                 continue;
             }
             let other_lane = &self.network.driving_lanes[other.lane_index];
+            // Hold before the shared stretch so the vehicle already inside can clear it.
+            if !external
+                && let Some(conflict) = self.junction_conflicts[vehicle.lane_index]
+                    .iter()
+                    .find(|conflict| conflict.other_lane == other.lane_index)
+            {
+                let station = vehicle.s_along_lane;
+                let other_station = other.s_along_lane;
+                if station <= *conflict.own.end()
+                    && other_station <= *conflict.other.end()
+                    && other_station + CROSS_LANE_RANGE_M >= *conflict.other.start()
+                    && ((other_station <= *conflict.other.start()), other.id)
+                        < ((station <= *conflict.own.start()), vehicle.id)
+                {
+                    distance = distance.min((conflict.own.start() - station).max(0.0));
+                }
+                continue;
+            }
             // Vehicles already in the junction go first, then lower IDs. The same
             // priority order applies to every pair so yielding cannot form a cycle.
             let has_priority = external

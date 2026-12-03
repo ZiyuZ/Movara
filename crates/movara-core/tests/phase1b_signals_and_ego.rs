@@ -1,7 +1,10 @@
 //! Phase 1B acceptance tests: OpenDRIVE traffic signal binding, red-light stopping,
 //! external Jolt ego pose sync, and 3D vertical separation contact filtering.
 
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+};
 
 use movara_core::contact::footprints_overlap;
 use movara_core::traffic_model::{
@@ -13,6 +16,138 @@ use movara_core::{
     SimulationConfig, SurfacePatch, SurfacePatchShape, TrafficFlowConfig, TrafficModelPreset, Vec2,
     Vec3, are_vertically_separated, parse_xodr, parse_xodr_file,
 };
+
+#[test]
+fn tunnel_and_bridge_long_run_no_guardrail_stall() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.local/maps/TunnelAndBridge/TunnelAndBridge.xodr");
+    if !path.exists() {
+        return;
+    }
+    let map = parse_xodr_file(&path).expect("parse TunnelAndBridge");
+    let network = RoadNetwork::from_opendrive(&map, 2.5).expect("build TunnelAndBridge");
+    let taper = network
+        .driving_lanes
+        .iter()
+        .find(|lane| {
+            lane.key.road_id == "7" && lane.key.section_index == 0 && lane.key.lane_id == -2
+        })
+        .expect("find the guardrail taper");
+    assert!(taper.length < 153.3 && taper.widths.last().unwrap() >= &2.0);
+    assert!(taper.successors.is_empty() && network.exit_lanes.contains(&taper.index));
+    for preset in [
+        TrafficModelPreset::IdmStandard,
+        TrafficModelPreset::IdmCautious,
+        TrafficModelPreset::IdmAggressive,
+        TrafficModelPreset::Krauss,
+        TrafficModelPreset::Gipps,
+    ] {
+        let config = TrafficFlowConfig {
+            traffic_model: preset,
+            ..TrafficFlowConfig::default()
+        };
+        let footprint = Footprint::Rectangle {
+            length: config.vehicle_length,
+            width: config.vehicle_width,
+        };
+        let mut traffic =
+            OpenWorldTraffic::new(network.clone(), config, 2026).expect("spawn client traffic");
+        let mut last_motion = BTreeMap::new();
+        let mut first_stall = None;
+        let mut on_taper = BTreeSet::new();
+        let mut exited_taper = false;
+        let mut last_window_speed = 0.0;
+        let mut last_window_samples = 0;
+        for tick in 1..=12_000 {
+            traffic.step(0.02).expect("step TunnelAndBridge");
+            let cars = traffic.vehicles();
+            let signals = traffic.signal_snapshot();
+            // A vehicle that disappears after occupying the taper must have exited there.
+            exited_taper |= on_taper
+                .iter()
+                .any(|id| !cars.iter().any(|car| car.id == *id));
+            on_taper.clear();
+            last_motion.retain(|id, _| cars.iter().any(|car| car.id == *id));
+            for (index, car) in cars.iter().enumerate() {
+                if car.lane_index == taper.index {
+                    on_taper.insert(car.id);
+                }
+                if tick > 11_000 {
+                    last_window_speed += car.speed;
+                    last_window_samples += 1;
+                }
+                let lane = &traffic.network().driving_lanes[car.lane_index];
+                let waiting_at_signal = lane.signal_group.is_some_and(|group| match group {
+                    SignalGroup::NorthSouth => signals.north_south != SignalColor::Green,
+                    SignalGroup::EastWest => signals.east_west != SignalColor::Green,
+                });
+                let (last_tick, last_position, green_ticks) = last_motion
+                    .entry(car.id)
+                    .or_insert((tick, car.pose.position, 0));
+                let point = car.pose.position;
+                let displacement = (point.x - last_position.x)
+                    .hypot(point.y - last_position.y)
+                    .hypot(point.z - last_position.z);
+                if displacement > 0.1 {
+                    (*last_tick, *last_position, *green_ticks) = (tick, car.pose.position, 0);
+                } else if !waiting_at_signal {
+                    *green_ticks += 1;
+                }
+                if *green_ticks >= 500 && first_stall.is_none() {
+                    let nearby: Vec<_> = cars
+                        .iter()
+                        .filter(|other| {
+                            (other.pose.position.x - car.pose.position.x)
+                                .hypot(other.pose.position.y - car.pose.position.y)
+                                < 13.0
+                        })
+                        .map(|other| {
+                            let other_lane = &traffic.network().driving_lanes[other.lane_index];
+                            (
+                                other.id,
+                                other_lane.key.clone(),
+                                other.s_along_lane,
+                                other_lane.length,
+                                other.speed,
+                                other.pose,
+                            )
+                        })
+                        .collect();
+                    first_stall = Some((
+                        tick,
+                        *last_tick,
+                        car.id,
+                        lane.key.clone(),
+                        lane.successors.clone(),
+                        nearby,
+                    ));
+                }
+                for other in &cars[index + 1..] {
+                    assert!(
+                        are_vertically_separated(
+                            car.pose.position.z,
+                            config.vehicle_height,
+                            other.pose.position.z,
+                            config.vehicle_height,
+                        ) || !footprints_overlap(footprint, car.pose, footprint, other.pose),
+                        "overlap at step {tick}: {car:?} / {other:?}",
+                    );
+                }
+            }
+        }
+        let mean_speed = last_window_speed / f64::from(last_window_samples);
+        println!("TunnelAndBridge {preset:?}: last 20 s mean {mean_speed:.2} m/s");
+        assert!(
+            exited_taper,
+            "{preset:?}: no vehicle exited the guardrail taper"
+        );
+        assert!(
+            first_stall.is_none(),
+            "{preset:?}: stall {first_stall:#?}; last 20 s mean {mean_speed:.2} m/s"
+        );
+        assert!(mean_speed > 3.0, "last 20 s mean {mean_speed:.2} m/s");
+    }
+}
 
 #[test]
 fn opendrive_signal_binding_and_red_light_compliance() {
