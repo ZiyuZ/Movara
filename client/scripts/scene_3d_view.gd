@@ -185,41 +185,42 @@ func _make_sand_particles() -> GPUParticles3D:
 	var particles := GPUParticles3D.new()
 	particles.name = "SandParticles"
 	particles.top_level = true
-	particles.amount = 2600
-	particles.lifetime = 1.85
-	particles.preprocess = 1.0
+	particles.amount = 4200
+	particles.lifetime = 1.25
+	particles.preprocess = 0.8
 	particles.visibility_aabb = AABB(Vector3(-24.0, -10.0, -26.0), Vector3(94.0, 22.0, 52.0))
 	particles.emitting = false
 	particles.visible = false
 	var motion := ParticleProcessMaterial.new()
 	motion.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
-	motion.emission_box_extents = Vector3(20.0, 3.8, 22.0)
-	motion.direction = Vector3(1.0, -0.025, 0.23)
-	motion.spread = 8.0
-	motion.gravity = Vector3.DOWN * 0.72
+	motion.emission_box_extents = Vector3(18.0, 4.0, 20.0)
+	motion.direction = Vector3(1.0, -0.04, 0.22)
+	motion.spread = 9.0
+	motion.gravity = Vector3.DOWN * 1.1
 	motion.turbulence_enabled = true
-	motion.turbulence_noise_strength = 1.2
-	motion.scale_min = 0.45
-	motion.scale_max = 1.25
+	motion.turbulence_noise_strength = 1.6
+	motion.scale_min = 0.40
+	motion.scale_max = 1.10
 	particles.process_material = motion
 
 	var gradient := Gradient.new()
 	gradient.colors = PackedColorArray([Color.WHITE, Color(1.0, 1.0, 1.0, 0.0)])
 	var softness := GradientTexture2D.new()
 	softness.gradient = gradient
-	softness.width = 32
-	softness.height = 32
+	softness.width = 16
+	softness.height = 16
 	softness.fill = GradientTexture2D.FILL_RADIAL
 	softness.fill_from = Vector2(0.5, 0.5)
 	softness.fill_to = Vector2(1.0, 0.5)
 	var material := StandardMaterial3D.new()
-	material.albedo_color = Color(0.92, 0.75, 0.51, 0.58)
+	# Fine dark dusty-brown sand grains rather than bright floating puffs
+	material.albedo_color = Color(0.24, 0.18, 0.12, 0.72)
 	material.albedo_texture = softness
 	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	material.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 	var streak := QuadMesh.new()
-	streak.size = Vector2(0.55, 0.088)
+	streak.size = Vector2(0.042, 0.024)
 	streak.material = material
 	particles.draw_pass_1 = streak
 	camera.add_child(particles)
@@ -335,7 +336,7 @@ func _apply_atmosphere() -> void:
 	_env.fog_aerial_perspective = 0.55
 	_update_precipitation(_rain_particles, _weather_preset == "Rain", 16.0, 22.0)
 	_update_precipitation(_snow_particles, _weather_preset == "Snow", 1.5, 3.0)
-	_update_precipitation(_sand_particles, sandstorm, 13.0, 28.0)
+	_update_precipitation(_sand_particles, sandstorm, 22.0, 34.0)
 
 	_night_active = _sun_preset == "Night" or _sun_elevation < 2.0
 	var ground_bottom := Color(0.14, 0.16, 0.19)
