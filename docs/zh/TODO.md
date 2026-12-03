@@ -50,4 +50,6 @@
 - [x] Phase 2I：以离线静态冲突图（`ConflictGraph`）+ 底层扫掠 OBB 安全护盾重构通用冲突消解架构（详见[通用冲突消解与底层避障安全架构](core/conflict_resolution.md)）
 - [x] Phase 2J：客户端交互式视口组件布局编辑模式与上下文属性浮层（详见[客户端交互式视口组件布局编辑与属性浮层设计](client/hud_layout_editor.md)）
 - [x] Phase 2K：基础驾驶交互闭环（自动挡 `P / R / N / D` 与真实倒车灯、`L` 键主动车灯控制、基础驾驶与环境音效、人机共驾方向盘/刹车平滑接管）
+- [x] Phase 2L：真实 3D 路灯灯头绑定、恒定像素焦距无拉伸后视镜缩放、响应式自动停靠布局与多座舱切换框架
+- [x] Phase 2M：亮暗双主题与 `client/scripts/ui/` 组件底座、实体镜视锥裁剪与滚转角、F2 仪表盘编辑与浮动调试面板、夜间路灯与 NPC 车灯调光、`.cache/cockpit/*.scn` 二进制缓存与家用车座舱接入
 - [ ] Phase 3：接入罗技方向盘输入与纯 Rust DirectInput 力反馈（FFB）、前挡风玻璃雨滴/雨刮，以及 3DGS `.ply` 深度遮挡验证
