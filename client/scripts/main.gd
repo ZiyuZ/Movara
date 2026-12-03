@@ -127,6 +127,8 @@ var _status_label: Label
 var _telemetry_panel: PanelContainer
 var _telemetry_toggle: CheckButton
 var _telemetry_fps: int = -1
+var _top_bar: PanelContainer
+var _search_slot: Control
 var _command_search_button: Button
 var _hint_label: Label
 var _error_banner: PanelContainer
@@ -211,6 +213,7 @@ func _build_ui() -> void:
 
 	# Top light control bar (always on top)
 	var top_bar := PanelContainer.new()
+	_top_bar = top_bar
 	top_bar.z_index = 10
 	var bar_style := StyleBoxFlat.new()
 	bar_style.bg_color = Color(0.973, 0.980, 0.988, 1.0)
@@ -239,14 +242,17 @@ func _build_ui() -> void:
 
 	_populate_maps()
 	_build_titlebar_menus(hbox)
-	var search_slot := CenterContainer.new()
-	search_slot.mouse_filter = Control.MOUSE_FILTER_PASS
-	search_slot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	hbox.add_child(search_slot)
+	_search_slot = Control.new()
+	_search_slot.mouse_filter = Control.MOUSE_FILTER_PASS
+	_search_slot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_search_slot.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_search_slot.custom_minimum_size.x = 36
+	hbox.add_child(_search_slot)
 	_command_search_button = _make_button("Search commands…   Ctrl+K", _command_palette.execute_command.bind("ui.commands"),
 		"Command Palette (Ctrl+K or Ctrl+Shift+P)")
+	_command_search_button.theme_type_variation = &"ToolbarButton"
 	_command_search_button.icon = _toolbar_icons.get("search")
-	search_slot.add_child(_command_search_button)
+	_search_slot.add_child(_command_search_button)
 
 	_btn_play = _make_button("Pause", _command_palette.execute_command.bind("sim.run"), "Run / Pause (Space)")
 	_btn_view = _make_button("2D", _command_palette.execute_command.bind("view.toggle"), "Switch 2D / 3D (Tab)")
@@ -634,10 +640,7 @@ func _build_titlebar_menus(bar: HBoxContainer) -> void:
 	_add_menu_command(view, "view.edit_layout", true)
 
 	var simulation := _make_title_menu(bar, "Simulation", "仿真")
-	for id in ["sim.run", "sim.step", "sim.reset", "control.toggle", "contact.clear"]:
-		_add_menu_command(simulation, id)
-	simulation.add_separator()
-	for id in ["hazard.cone", "hazard.debris", "hazard.clear"]:
+	for id in ["sim.run", "sim.reset", "control.toggle"]:
 		_add_menu_command(simulation, id)
 	simulation.add_separator()
 	for preset in LAUNCHER_TRAFFIC_MODELS:
@@ -657,6 +660,14 @@ func _build_titlebar_menus(bar: HBoxContainer) -> void:
 	_add_menu_command(preferences, "preferences.mute_audio", true)
 	for id in ["preferences.volume_up", "preferences.volume_down"]:
 		_add_menu_command(preferences, id)
+
+	if OS.is_debug_build() or OS.has_feature("editor"):
+		var debug_menu := _make_title_menu(bar, "Debug", "调试")
+		for id in ["sim.step", "contact.clear"]:
+			_add_menu_command(debug_menu, id)
+		debug_menu.add_separator()
+		for id in ["hazard.cone", "hazard.debris", "hazard.clear"]:
+			_add_menu_command(debug_menu, id)
 
 
 func _text(english: String, chinese: String) -> String:
@@ -702,15 +713,29 @@ func _refresh_client_language() -> void:
 
 func _layout_titlebar_width() -> void:
 	var compact := size.x < 1400.0
-	_command_search_button.text = "" if compact else _text("Search commands…   Ctrl+K", "搜索命令… Ctrl+K")
-	_command_search_button.custom_minimum_size.x = 36 if compact else 210
 	(_btn_env.get_parent() as HBoxContainer).add_theme_constant_override("separation", 2 if compact else 6)
 	var panel_width := 82.0 if _command_palette.display_language == "zh" else 92.0
 	for button in [_btn_env, _btn_cockpit, _btn_traffic]:
 		panel_width = maxf(panel_width, ceilf(button.content_width()))
 	for button in [_btn_env, _btn_cockpit, _btn_traffic]:
 		button.custom_minimum_size.x = panel_width
+	_position_search_button.call_deferred()
 	_position_panels.call_deferred()
+
+
+func _position_search_button() -> void:
+	if _search_slot == null or _top_bar == null or _command_search_button == null:
+		return
+	var available := _search_slot.size.x
+	var collapsed := available < 120.0
+	var width := 36.0 if collapsed else clampf(available - 8.0, 120.0, 220.0)
+	_command_search_button.text = "" if collapsed else _text("Search commands…   Ctrl+K", "搜索命令… Ctrl+K")
+	_command_search_button.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER if collapsed else HORIZONTAL_ALIGNMENT_LEFT
+	_command_search_button.custom_minimum_size.x = width
+	var h := _btn_play.size.y if _btn_play.size.y > 0.0 else _btn_play.get_combined_minimum_size().y
+	var center_in_slot := _top_bar.size.x * 0.5 - (_search_slot.global_position.x - _top_bar.global_position.x) - width * 0.5
+	_command_search_button.size = Vector2(width, h)
+	_command_search_button.position = Vector2(clampf(center_in_slot, 0.0, maxf(0.0, available - width)), (_search_slot.size.y - h) * 0.5)
 
 
 func _make_title_menu(bar: HBoxContainer, title: String, title_zh: String) -> PopupMenu:
@@ -1075,8 +1100,9 @@ func _on_editor_camera_changed() -> void:
 
 
 func _refresh_physical_mirror_markers() -> void:
+	var physical_enabled := _in_driver_view() and not _side_mirrors_toggle.button_pressed
 	var markers := {}
-	if _hud_layout_editor.active and _in_driver_view() and not _side_mirrors_toggle.button_pressed:
+	if _hud_layout_editor.active and physical_enabled:
 		var camera := _scene_3d.camera
 		var mirrors := _scene_3d.ego_vehicle.physical_mirror_nodes()
 		var viewport_rect := Rect2(Vector2.ZERO, Vector2(_viewport_3d.size))
@@ -1096,7 +1122,7 @@ func _refresh_physical_mirror_markers() -> void:
 			rect = rect.grow(5.0).intersection(viewport_rect)
 			if rect.has_area():
 				markers[MIRROR_LAYOUT_IDS[index]] = rect
-	_hud_layout_editor.set_physical_mirror_markers(markers)
+	_hud_layout_editor.set_physical_mirror_markers(markers, physical_enabled)
 
 
 func _toggle_hud_layout() -> void:
@@ -1147,6 +1173,9 @@ func _apply_hud_component(id: String) -> void:
 			_update_windshield_hud()
 		"telemetry":
 			_telemetry_panel.modulate.a = settings["opacity"]
+			if settings["detailed"] and float(settings["width"]) < 460.0:
+				settings["width"] = 460.0
+				_hud_layout_editor.apply_layout()
 			_refresh_telemetry()
 		"event_feed":
 			_event_feed.item_lifetime = settings["lifetime_s"]
@@ -1359,7 +1388,7 @@ func _refresh_telemetry() -> void:
 		vehicles, _telemetry_fps,
 	]
 	if _client_config.values["layout"]["telemetry"]["detailed"]:
-		_status_label.text += _text("\nPedestrians: %d  Hazards: %d", "\n行人 %d  抛洒物 %d") % [
+		_status_label.text += _text("  Ped:%d  Haz:%d", "  行人:%d  抛洒物:%d") % [
 			snapshot_data.get("entities", []).size() - vehicles, snapshot_data.get("hazards", []).size()]
 
 

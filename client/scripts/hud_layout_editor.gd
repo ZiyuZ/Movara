@@ -8,6 +8,7 @@ signal camera_changed
 const HANDLE_SIZE := 8.0
 const CORNERS := [Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, 1)]
 const SNAP_DISTANCE := 14.0
+const EDGE_PADDING := 14.0
 const DOCK_DURATION := 0.12
 const ACCENT := Color("#0b827b")
 const INK := Color("#243a50")
@@ -166,11 +167,17 @@ func _on_component_visibility_changed(id: String) -> void:
 	apply_layout(true)
 
 
-func set_physical_mirror_markers(markers: Dictionary) -> void:
+func set_physical_mirror_markers(markers: Dictionary, physical_enabled: bool = false) -> void:
+	for index in range(1, _camera_buttons.size()):
+		_camera_buttons[index].visible = physical_enabled
+	if not physical_enabled and _camera_open and _camera_page > 0:
+		_camera_open = false
+		_rebuild_inspector()
 	if _physical_markers != markers:
 		_physical_markers = markers
 		if active:
 			queue_redraw()
+			_position_inspector()
 
 
 func _draw() -> void:
@@ -251,12 +258,20 @@ func _update_pointer_edit(point: Vector2) -> void:
 		_guides = Vector2(-1.0, -1.0)
 		rect.position = (rect.position + delta).clamp(Vector2.ZERO, (size - rect.size).max(Vector2.ZERO))
 		for axis in 2:
-			for edge in [0.0, 0.5, 1.0]:
-				var aligned := (size[axis] - rect.size[axis]) * float(edge)
+			var pad := minf(EDGE_PADDING, maxf(0.0, (size[axis] - rect.size[axis]) * 0.5))
+			var targets := [
+				[0.0, pad, pad],
+				[0.5, (size[axis] - rect.size[axis]) * 0.5, size[axis] * 0.5],
+				[1.0, size[axis] - rect.size[axis] - pad, size[axis] - pad],
+			]
+			for entry in targets:
+				var edge: float = entry[0]
+				var aligned: float = entry[1]
+				var guide: float = entry[2]
 				if absf(rect.position[axis] - aligned) <= SNAP_DISTANCE:
 					rect.position[axis] = aligned
 					anchor[axis] = edge
-					_guides[axis] = size[axis] * edge
+					_guides[axis] = guide
 					break
 	else:
 		var spec: Array = _components[_selected]["spec"]
@@ -482,13 +497,19 @@ func _reposition_chrome() -> void:
 func _position_inspector() -> void:
 	if not _inspector.visible:
 		return
+	var target := Rect2()
 	if _camera_open:
-		_inspector.position = Vector2(8.0, _mode_bar.get_rect().end.y + 8.0)
-		return
-	if _selected.is_empty():
-		return
-	var control: Control = _components[_selected]["control"]
-	var target := control.get_rect()
+		if _camera_page > 0:
+			var phys_id: String = PHYSICAL_MIRROR_IDS[_camera_page - 1]
+			if _physical_markers.has(phys_id):
+				target = _physical_markers[phys_id]
+		if not target.has_area():
+			_inspector.position = Vector2(8.0, _mode_bar.get_rect().end.y + 8.0)
+			return
+	else:
+		if _selected.is_empty():
+			return
+		target = (_components[_selected]["control"] as Control).get_rect()
 	var card_size := _inspector.size
 	var positions := [Vector2(target.end.x + 12.0, target.position.y), Vector2(target.position.x - card_size.x - 12.0, target.position.y),
 		Vector2(target.position.x, target.end.y + 12.0), Vector2(target.position.x, target.position.y - card_size.y - 12.0)]

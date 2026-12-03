@@ -229,16 +229,22 @@ func _refresh_controls() -> void:
 func _update_status() -> void:
 	_local_status.hide()
 	_remote_status.hide()
+	var launch_titles: Array = _localized[_launch]
+	var connect_titles: Array = _localized[_connect]
+	_launch.text = _text(launch_titles[0], launch_titles[1])
+	_connect.text = _text(connect_titles[0], connect_titles[1])
 	if not _pending_action in ["local", "remote"]:
 		return
-	var status := _local_status if _pending_action == "local" else _remote_status
 	if _busy:
-		status.text = _text("Starting local core…", "正在启动本地核心…") if _pending_action == "local" else _text("Connecting…", "正在连接…")
-		status.add_theme_color_override("font_color", MUTED)
-	else:
-		var prefix := _text("Could not start: ", "启动失败：") if _pending_action == "local" else _text("Could not connect: ", "连接失败：")
-		status.text = prefix + _error_message
-		status.add_theme_color_override("font_color", Color("#9f253c"))
+		if _pending_action == "local":
+			_launch.text = _text("Starting local core…", "正在启动本地核心…")
+		else:
+			_connect.text = _text("Connecting…", "正在连接…")
+		return
+	var status := _local_status if _pending_action == "local" else _remote_status
+	var prefix := _text("Could not start: ", "启动失败：") if _pending_action == "local" else _text("Could not connect: ", "连接失败：")
+	status.text = prefix + _error_message
+	status.add_theme_color_override("font_color", Color("#9f253c"))
 	status.show()
 
 
