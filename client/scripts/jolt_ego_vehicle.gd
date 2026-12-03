@@ -29,6 +29,8 @@ const MAX_STEER_RAD := 0.52
 const STEER_TORQUE := 5200.0
 const LATERAL_GRIP := 7500.0
 const MIRROR_SURFACE_LAYER := 1 << 19
+const MIRROR_NATIVE_SIZES := [Vector2i(240, 110), Vector2i(240, 110), Vector2i(320, 96)]
+const MIRROR_REFERENCE_HEIGHT := 152.0
 const LEXUS_MIRROR_CENTER := Vector3(0.486, 1.410, 0.0)
 const LEXUS_MIRROR_HOUSING := AABB(Vector3(0.483, 1.379, -0.117), Vector3(0.022, 0.062, 0.230))
 
@@ -37,6 +39,7 @@ var locked_by_contact: bool = false
 var driver_eye_mount: Node3D
 var surface_friction_scale: float = 1.0
 var gear := "D"
+var ego_model := VehicleAssetLibrary.EGO_ASSET_ID
 var headlight_mode := "Auto"
 var _automatic_headlights := false
 
@@ -63,10 +66,14 @@ var _headlights: Array[SpotLight3D] = []
 var _side_viewports: Array[SubViewport] = []
 var _side_cameras: Array[Camera3D] = []
 var _mirror_angles: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]
+var _mirror_base_fovs: Array[float] = [58.0, 58.0, 52.0]
 var _mounted_side_mirrors: Array[MeshInstance3D] = []
 var _virtual_mirrors_enabled: bool = false
 var _cluster: CockpitCluster
 var _vehicle_rig: Dictionary = {}
+var _model_library := VehicleAssetLibrary.new()
+var _driver_glass: Dictionary = {}
+var _driver_glass_material: StandardMaterial3D
 var _manual_brake_light: bool = false
 var _manual_left_blinker: bool = false
 var _manual_right_blinker: bool = false
@@ -86,6 +93,8 @@ func _ready() -> void:
 	_default_eye_position = driver_eye_mount.position
 	_build_rearview_mirror()
 	_build_side_mirrors()
+	for index in MIRROR_NATIVE_SIZES.size():
+		_update_mirror_projection(index, MIRROR_NATIVE_SIZES[index].y)
 	_build_suspension_rays()
 	set_cockpit_view(false)
 	set_manual_enabled(false)
@@ -98,17 +107,18 @@ func _build_visual_and_collider() -> void:
 	collider.shape = box
 	collider.position = Vector3(0.0, 0.72, 0.0)
 	add_child(collider)
+	_vehicle_rig = _model_library.instantiate_vehicle(ego_model, 4.7)
+	_build_exterior_visual()
 
+
+func _build_exterior_visual() -> void:
 	_exterior_root = Node3D.new()
 	_exterior_root.name = "ExteriorVisual"
 	add_child(_exterior_root)
 
-	var lib := VehicleAssetLibrary.new()
-	if lib.has_asset(VehicleAssetLibrary.EGO_ASSET_ID):
-		_vehicle_rig = lib.instantiate_vehicle(VehicleAssetLibrary.EGO_ASSET_ID, 4.7)
-		if not _vehicle_rig.is_empty():
-			_exterior_root.add_child(_vehicle_rig["node"])
-			return
+	if not _vehicle_rig.is_empty():
+		_exterior_root.add_child(_vehicle_rig["node"])
+		return
 
 	_body_material = StandardMaterial3D.new()
 	_body_material.albedo_color = Color(0.078, 0.722, 0.651, 1.0)
@@ -248,7 +258,10 @@ func _build_cockpit_interior() -> void:
 	add_child(driver_eye_mount)
 
 	if not _vehicle_rig.is_empty():
-		_build_lexus_cockpit()
+		if ego_model == VehicleAssetLibrary.EGO_ASSET_ID:
+			_build_lexus_cockpit()
+		else:
+			_build_alternate_cockpit()
 		return
 
 	# Modern PBR interior materials (soft-touch leather, brushed aluminum, piano black, OLED screen)
@@ -380,7 +393,7 @@ func _build_lexus_cockpit() -> void:
 	_steering_wheel = Node3D.new()
 	_steering_wheel.name = "LexusSteeringPivot"
 	_steering_wheel.position = pivot_in_ego
-	add_child(_steering_wheel)
+	_exterior_root.add_child(_steering_wheel)
 	wheel.reparent(_steering_wheel, true)
 	wheel.position *= 0.78
 	wheel.scale *= 0.78
@@ -391,10 +404,84 @@ func _build_lexus_cockpit() -> void:
 	_build_cluster_screen(wheel_center + Vector3(0.267, 0.059, 0.0), Vector2(0.37, 0.159), -0.32)
 
 
+func cockpit_models() -> Dictionary:
+	return _model_library.cockpit_models()
+
+
+func set_ego_model(id: String) -> bool:
+	if id == ego_model:
+		return true
+	if not cockpit_models().has(id):
+		return false
+	var rig := _model_library.instantiate_vehicle(id, 4.7)
+	if rig.is_empty():
+		return false
+	var in_cockpit := _cockpit_interior.visible
+	for node: Node3D in [_exterior_root, _cockpit_interior, driver_eye_mount]:
+		remove_child(node)
+		node.queue_free()
+	_vehicle_rig = rig
+	ego_model = id
+	_lexus_cockpit = false
+	_cabin_exterior = null
+	_steering_wheel = null
+	_mounted_rearview = null
+	_rearview_mount = null
+	_mounted_side_mirrors.clear()
+	_driver_glass.clear()
+	_build_exterior_visual()
+	_build_cockpit_interior()
+	_default_eye_position = driver_eye_mount.position
+	if _lexus_cockpit:
+		_build_lexus_rearview_glass()
+		_build_lexus_side_mirror_glass()
+	set_visual_steering(_steer_angle)
+	_set_gear(gear)
+	_apply_headlights()
+	set_cockpit_view(in_cockpit)
+	return true
+
+
+func _build_alternate_cockpit() -> void:
+	var concept := ego_model == "car_concept"
+	var parts: Array[Node] = []
+	if concept:
+		parts = _exterior_root.find_children("InteriorSteeringWheel*", "MeshInstance3D", true, false)
+	else:
+		var ferrari_wheel := _exterior_root.find_child("steering_wheel", true, false)
+		if ferrari_wheel != null:
+			parts.append(ferrari_wheel)
+	var wheel_center := Vector3(0.75, 0.87, 0.0) if concept else Vector3(0.40, 0.83, -0.36)
+	if not parts.is_empty():
+		var first := parts[0] as Node3D
+		var parent_in_ego := global_transform.affine_inverse() * first.get_parent_node_3d().global_transform
+		wheel_center = SpatialFrame.compute_world_aabb(first, parent_in_ego).get_center()
+		_steering_wheel = Node3D.new()
+		_steering_wheel.position = wheel_center
+		_exterior_root.add_child(_steering_wheel)
+		for part in parts:
+			part.reparent(_steering_wheel, true)
+		_steering_axis = Vector3.RIGHT
+		_steering_rest = _steering_wheel.basis
+	driver_eye_mount.position = wheel_center + Vector3(-0.36, 0.29, 0.0)
+	_build_cluster_screen(wheel_center + Vector3(0.24, 0.15, 0.0), Vector2(0.31, 0.133), -0.20)
+	if _driver_glass_material == null:
+		_driver_glass_material = StandardMaterial3D.new()
+		_driver_glass_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_driver_glass_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+		_driver_glass_material.albedo_color = Color(0.62, 0.77, 0.85, 0.10)
+		_driver_glass_material.roughness = 0.18
+	var glass_names := ["BodyWindshield", "BodyDoorLWindow", "BodyDoorRWindow"] if concept else ["glass"]
+	for name_key: String in glass_names:
+		var glass := _exterior_root.find_child(name_key, true, false) as MeshInstance3D
+		if glass != null:
+			_driver_glass[glass] = glass.material_override
+
+
 func _build_rearview_mirror() -> void:
 	_mirror_viewport = SubViewport.new()
 	_mirror_viewport.name = "RearviewViewport"
-	_mirror_viewport.size = Vector2i(320, 96)
+	_mirror_viewport.size = MIRROR_NATIVE_SIZES[2]
 	_mirror_viewport.world_3d = get_world_3d()
 	_mirror_viewport.gui_disable_input = true
 	_mirror_viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
@@ -402,15 +489,18 @@ func _build_rearview_mirror() -> void:
 
 	_mirror_camera = Camera3D.new()
 	_mirror_camera.name = "RearviewCamera"
-	_mirror_camera.keep_aspect = Camera3D.KEEP_WIDTH
+	_mirror_camera.keep_aspect = Camera3D.KEEP_HEIGHT
 	_mirror_camera.fov = 52.0
 	_mirror_camera.far = 220.0
 	_mirror_camera.cull_mask &= ~MIRROR_SURFACE_LAYER
 	_mirror_camera.current = true
 	_mirror_viewport.add_child(_mirror_camera)
 
-	if not _lexus_cockpit:
-		return
+	if _lexus_cockpit:
+		_build_lexus_rearview_glass()
+
+
+func _build_lexus_rearview_glass() -> void:
 	_rearview_mount = Node3D.new()
 	_rearview_mount.name = "RearviewMirrorMount"
 	_rearview_mount.position = LEXUS_MIRROR_CENTER
@@ -476,13 +566,13 @@ func _build_side_mirrors() -> void:
 	for index in 2:
 		var viewport := SubViewport.new()
 		viewport.name = "LeftMirrorViewport" if index == 0 else "RightMirrorViewport"
-		viewport.size = Vector2i(240, 110)
+		viewport.size = MIRROR_NATIVE_SIZES[index]
 		viewport.world_3d = get_world_3d()
 		viewport.gui_disable_input = true
 		viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 		add_child(viewport)
 		var mirror_camera := Camera3D.new()
-		mirror_camera.keep_aspect = Camera3D.KEEP_WIDTH
+		mirror_camera.keep_aspect = Camera3D.KEEP_HEIGHT
 		mirror_camera.fov = 58.0
 		mirror_camera.far = 170.0
 		mirror_camera.cull_mask &= ~MIRROR_SURFACE_LAYER
@@ -535,7 +625,7 @@ func _build_lexus_side_mirror_glass() -> void:
 			glass.layers = MIRROR_SURFACE_LAYER
 			glass.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			glass.material_override = _mirror_material(_side_viewports[side].get_texture())
-			add_child(glass)
+			_exterior_root.add_child(glass)
 			_mounted_side_mirrors.append(glass)
 		break
 
@@ -561,11 +651,33 @@ func mirror_texture(index: int) -> ViewportTexture:
 	return (_side_viewports[index] if index < _side_viewports.size() else _mirror_viewport).get_texture()
 
 
+func physical_mirror_nodes() -> Array[MeshInstance3D]:
+	if _mounted_side_mirrors.size() == 2:
+		return [_mounted_side_mirrors[0], _mounted_side_mirrors[1], _mounted_rearview]
+	return []
+
+
+func set_virtual_mirror_size(index: int, dimensions: Vector2) -> void:
+	var viewport := _side_viewports[index] if index < _side_viewports.size() else _mirror_viewport
+	var new_size := Vector2i(maxi(32, roundi(dimensions.x)), maxi(32, roundi(dimensions.y)))
+	if viewport.size != new_size:
+		viewport.size = new_size
+		_update_mirror_projection(index, new_size.y)
+
+
 func set_mirror_camera_params(index: int, yaw_deg: float, pitch_deg: float, fov_deg: float) -> void:
 	_mirror_angles[index] = Vector2(deg_to_rad(yaw_deg), deg_to_rad(pitch_deg))
-	var mirror_camera := _side_cameras[index] if index < _side_cameras.size() else _mirror_camera
-	mirror_camera.fov = fov_deg
+	_mirror_base_fovs[index] = fov_deg
+	var viewport := _side_viewports[index] if index < _side_viewports.size() else _mirror_viewport
+	_update_mirror_projection(index, viewport.size.y)
 	update_rearview_camera()
+
+
+func _update_mirror_projection(index: int, height: int) -> void:
+	var mirror_camera := _side_cameras[index] if index < _side_cameras.size() else _mirror_camera
+	var focal_px := MIRROR_REFERENCE_HEIGHT * 0.5 / tan(deg_to_rad(_mirror_base_fovs[index]) * 0.5)
+	mirror_camera.keep_aspect = Camera3D.KEEP_HEIGHT
+	mirror_camera.fov = clampf(rad_to_deg(2.0 * atan(float(height) * 0.5 / focal_px)), 12.0, 135.0)
 
 
 func _mirror_basis(direction: Vector3, index: int) -> Basis:
@@ -577,6 +689,9 @@ func _mirror_basis(direction: Vector3, index: int) -> Basis:
 
 func set_virtual_mirrors_enabled(enabled: bool) -> void:
 	_virtual_mirrors_enabled = enabled
+	if not enabled:
+		for index in MIRROR_NATIVE_SIZES.size():
+			set_virtual_mirror_size(index, MIRROR_NATIVE_SIZES[index])
 	var cockpit_visible := _cockpit_interior.visible
 	if _mounted_rearview != null:
 		_mounted_rearview.visible = cockpit_visible and not enabled
@@ -624,13 +739,14 @@ func _build_cluster_screen(
 	tilt: float,
 	bezel_material: StandardMaterial3D = null
 ) -> void:
-	_cluster_viewport = SubViewport.new()
-	_cluster_viewport.size = Vector2i(768, 330)
-	_cluster_viewport.disable_3d = true
-	_cluster_viewport.gui_disable_input = true
-	add_child(_cluster_viewport)
-	_cluster = CockpitCluster.new()
-	_cluster_viewport.add_child(_cluster)
+	if _cluster_viewport == null:
+		_cluster_viewport = SubViewport.new()
+		_cluster_viewport.size = Vector2i(768, 330)
+		_cluster_viewport.disable_3d = true
+		_cluster_viewport.gui_disable_input = true
+		add_child(_cluster_viewport)
+		_cluster = CockpitCluster.new()
+		_cluster_viewport.add_child(_cluster)
 
 	var screen := MeshInstance3D.new()
 	screen.name = "DigitalClusterScreen"
@@ -659,11 +775,13 @@ func _build_cluster_screen(
 
 func set_cockpit_view(enabled: bool) -> void:
 	if _exterior_root != null:
-		_exterior_root.visible = _lexus_cockpit or not enabled
+		_exterior_root.visible = not _vehicle_rig.is_empty() or not enabled
 	if _cabin_exterior != null:
 		_cabin_exterior.visible = not enabled
 	if _cockpit_interior != null:
 		_cockpit_interior.visible = enabled
+	for glass: MeshInstance3D in _driver_glass:
+		glass.material_override = _driver_glass_material if enabled else _driver_glass[glass]
 	set_steering_wheel_hidden(_steering_wheel_hidden)
 	set_virtual_mirrors_enabled(_virtual_mirrors_enabled)
 	_cluster_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS if enabled else SubViewport.UPDATE_DISABLED

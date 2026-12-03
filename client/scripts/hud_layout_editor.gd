@@ -3,17 +3,30 @@ extends Control
 signal component_changed(id: String)
 signal reset_requested
 signal finished
+signal camera_changed
 
 const HANDLE_SIZE := 8.0
 const CORNERS := [Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, 1)]
-const SNAP_DISTANCE := 8.0
+const SNAP_DISTANCE := 14.0
+const DOCK_DURATION := 0.12
 const ACCENT := Color("#0b827b")
 const INK := Color("#243a50")
+const PHYSICAL_MIRROR_COLOR := Color("#ffbf5a")
+const PHYSICAL_MIRROR_IDS := ["mirror_left", "mirror_center", "mirror_right"]
 
 var active := false
 var _components: Dictionary = {}
 var _layout: Dictionary = {}
-var _default_y_offsets: Dictionary = {}
+var _camera_settings: Dictionary = {}
+var _camera_properties: Dictionary = {}
+var _camera_open := false
+var _camera_page := 0
+var _camera_buttons: Array[Button] = []
+var _dock_button: Button
+var _physical_markers: Dictionary = {}
+var _dock_tweens: Dictionary = {}
+var _dock_targets: Dictionary = {}
+var _guides := Vector2(-1.0, -1.0)
 var _selected := ""
 var _dragging := false
 var _drag_anchor := Vector2.ZERO
@@ -45,6 +58,8 @@ func _ready() -> void:
 	_mode_label.add_theme_color_override("font_color", INK)
 	_mode_label.add_theme_font_size_override("font_size", 13)
 	row.add_child(_mode_label)
+	for index in 4:
+		_camera_buttons.append(_add_button(row, "", _open_camera_inspector.bind(index)))
 	_reset_button = _add_button(row, "", func() -> void: reset_requested.emit())
 	_done_button = _add_button(row, "", func() -> void: finished.emit())
 	_inspector = _make_card()
@@ -60,8 +75,9 @@ func _ready() -> void:
 func register_component(id: String, control: Control, spec: Array, defaults: Dictionary) -> void:
 	_components[id] = {"control": control, "spec": spec, "defaults": defaults}
 	control.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
-	control.minimum_size_changed.connect(_apply_component.bind(id))
+	control.minimum_size_changed.connect(apply_layout)
 	control.visibility_changed.connect(_on_component_visibility_changed.bind(id))
+	control.item_rect_changed.connect(_reposition_chrome)
 
 
 func set_layout(layout: Dictionary) -> void:
@@ -75,59 +91,98 @@ func set_language(language: String) -> void:
 	_mode_label.text = _text("HUD Layout Edit Mode", "界面布局编辑模式")
 	_reset_button.text = _text("Reset Layout", "重置布局")
 	_done_button.text = _text("Done", "完成")
+	var labels := [_text("Camera", "相机"), _text("Phys L", "实体左镜"), _text("Phys C", "实体中镜"), _text("Phys R", "实体右镜")]
+	for index in _camera_buttons.size():
+		_camera_buttons[index].text = labels[index]
 	_rebuild_inspector()
 
 
 func set_editing(enabled: bool) -> void:
 	active = enabled
 	_dragging = false
+	_guides = Vector2(-1.0, -1.0)
 	_selected = ""
+	_camera_open = false
 	_inspector.hide()
 	mouse_filter = Control.MOUSE_FILTER_STOP if enabled else Control.MOUSE_FILTER_IGNORE
 	visible = enabled
 	apply_layout()
 
 
-func set_default_y_offset(id: String, offset: float) -> void:
-	if is_equal_approx(float(_default_y_offsets.get(id, 0.0)), offset):
-		return
-	_default_y_offsets[id] = offset
-	if not active and not _layout.is_empty() and not _layout[id]["custom_position"]:
-		_apply_component(id)
+func set_camera_settings(settings: Dictionary, properties: Dictionary) -> void:
+	_camera_settings = settings
+	_camera_properties = properties
+	_rebuild_inspector()
 
 
-func apply_layout() -> void:
+func apply_layout(animate: bool = false) -> void:
 	for id in _components:
-		_apply_component(id)
+		_apply_component(id, animate)
 	_reposition_chrome()
 
 
-func _apply_component(id: String) -> void:
+func _apply_component(id: String, animate: bool) -> void:
 	if not _layout.has(id):
 		return
 	var settings: Dictionary = _layout[id]
 	var control: Control = _components[id]["control"]
-	var dimensions := Vector2(settings["width"], settings["height"]).min(size)
-	dimensions = dimensions.max(control.get_combined_minimum_size())
+	var requested := Vector2(settings["width"], settings["height"]).min(size)
+	var dimensions := requested.max(control.get_combined_minimum_size())
 	var anchor := Vector2(settings["anchor_x"], settings["anchor_y"])
 	var offset := Vector2(settings["offset_x"], settings["offset_y"])
-	if not settings["custom_position"]:
-		offset.y += float(_default_y_offsets.get(id, 0.0))
+	if settings["auto_dock"]:
+		var defaults: Dictionary = _components[id]["defaults"]
+		anchor = Vector2(defaults["anchor_x"], defaults["anchor_y"])
+		offset = Vector2(defaults["offset_x"], defaults["offset_y"])
+		var below := "mirror_left" if id == "event_feed" else ("mirror_right" if id == "key_hints" else "")
+		if not below.is_empty():
+			var lower: Control = _components[below]["control"]
+			if lower.visible and _layout[below]["auto_dock"]:
+				var lower_defaults: Dictionary = _components[below]["defaults"]
+				offset.y = lower_defaults["offset_y"] - lower.size.y - 10.0
 	control.size = dimensions
-	control.position = ((size - control.size) * anchor + offset).clamp(Vector2.ZERO, (size - control.size).max(Vector2.ZERO))
-	_reposition_chrome()
+	var target := (size - control.size) * anchor + offset
+	if id == "windshield_hud":
+		target = (size - requested) * anchor + offset - (control.size - requested) * 0.5
+	target = target.clamp(Vector2.ZERO, (size - control.size).max(Vector2.ZERO))
+	var tween: Tween = _dock_tweens.get(id)
+	if tween != null and tween.is_running() and target.is_equal_approx(_dock_targets[id]):
+		return
+	if tween != null and tween.is_running():
+		tween.kill()
+	if animate and settings["auto_dock"] and control.visible and DisplayServer.get_name() != "headless" and not control.position.is_equal_approx(target):
+		_dock_targets[id] = target
+		tween = create_tween().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		_dock_tweens[id] = tween
+		tween.tween_property(control, "position", target, DOCK_DURATION)
+	else:
+		control.position = target
 
 
 func _on_component_visibility_changed(id: String) -> void:
 	var control: Control = _components[id]["control"]
 	if _selected == id and not control.visible:
 		_select("")
-	_reposition_chrome()
+	apply_layout(true)
+
+
+func set_physical_mirror_markers(markers: Dictionary) -> void:
+	if _physical_markers != markers:
+		_physical_markers = markers
+		if active:
+			queue_redraw()
 
 
 func _draw() -> void:
 	if not active:
 		return
+	if _guides.x >= 0.0:
+		draw_dashed_line(Vector2(_guides.x, 0.0), Vector2(_guides.x, size.y), Color("#88eee2"), 1.0, 5.0)
+	if _guides.y >= 0.0:
+		draw_dashed_line(Vector2(0.0, _guides.y), Vector2(size.x, _guides.y), Color("#88eee2"), 1.0, 5.0)
+	for id in _physical_markers:
+		var selected := _camera_open and _camera_page == PHYSICAL_MIRROR_IDS.find(id) + 1
+		draw_rect(_physical_markers[id], PHYSICAL_MIRROR_COLOR, false, 2.0 if selected else 1.0)
 	for id in _components:
 		var control: Control = _components[id]["control"]
 		if not control.visible:
@@ -154,6 +209,8 @@ func _gui_input(event: InputEvent) -> void:
 			_start_pointer_edit(event.position)
 		else:
 			_dragging = false
+			_guides = Vector2(-1.0, -1.0)
+			_reposition_chrome()
 		accept_event()
 	elif event is InputEventMouseMotion:
 		if _dragging:
@@ -167,6 +224,10 @@ func _gui_input(event: InputEvent) -> void:
 func _start_pointer_edit(point: Vector2) -> void:
 	_corner = _handle_at(point)
 	if _corner == Vector2.ZERO:
+		for id in _physical_markers:
+			if _physical_markers[id].has_point(point):
+				_open_camera_inspector(PHYSICAL_MIRROR_IDS.find(id) + 1, false)
+				return
 		_select(_component_at(point))
 	if _selected.is_empty():
 		return
@@ -184,6 +245,10 @@ func _update_pointer_edit(point: Vector2) -> void:
 	var settings: Dictionary = _layout[_selected]
 	var anchor := Vector2(settings["anchor_x"], settings["anchor_y"])
 	if _corner == Vector2.ZERO:
+		settings["auto_dock"] = false
+		if is_instance_valid(_dock_button):
+			_dock_button.disabled = false
+		_guides = Vector2(-1.0, -1.0)
 		rect.position = (rect.position + delta).clamp(Vector2.ZERO, (size - rect.size).max(Vector2.ZERO))
 		for axis in 2:
 			for edge in [0.0, 0.5, 1.0]:
@@ -191,6 +256,7 @@ func _update_pointer_edit(point: Vector2) -> void:
 				if absf(rect.position[axis] - aligned) <= SNAP_DISTANCE:
 					rect.position[axis] = aligned
 					anchor[axis] = edge
+					_guides[axis] = size[axis] * edge
 					break
 	else:
 		var spec: Array = _components[_selected]["spec"]
@@ -204,9 +270,13 @@ func _update_pointer_edit(point: Vector2) -> void:
 		rect.position = fixed - rect.size * (Vector2.ONE - _corner) * 0.5
 		settings["width"] = rect.size.x
 		settings["height"] = rect.size.y
-	var offset := rect.position - (size - rect.size) * anchor
-	settings.merge({"anchor_x": anchor.x, "anchor_y": anchor.y, "offset_x": offset.x, "offset_y": offset.y, "custom_position": true}, true)
-	_apply_component(_selected)
+	if not settings["auto_dock"]:
+		var offset := rect.position - (size - rect.size) * anchor
+		if _selected == "windshield_hud":
+			var requested := Vector2(settings["width"], settings["height"]).min(size)
+			offset = rect.position - (size - requested) * anchor + (rect.size - requested) * 0.5
+		settings.merge({"anchor_x": anchor.x, "anchor_y": anchor.y, "offset_x": offset.x, "offset_y": offset.y}, true)
+	apply_layout()
 	component_changed.emit(_selected)
 
 
@@ -238,8 +308,9 @@ func _handle_at(point: Vector2) -> Vector2:
 
 
 func _select(id: String) -> void:
-	if id == _selected:
+	if id == _selected and not _camera_open:
 		return
+	_camera_open = false
 	_selected = id
 	_dragging = false
 	_rebuild_inspector()
@@ -275,11 +346,15 @@ func _text(english: String, chinese: String) -> String:
 
 
 func _rebuild_inspector() -> void:
+	_dock_button = null
 	for child in _inspector_content.get_children():
 		_inspector_content.remove_child(child)
 		child.queue_free()
-	_inspector.visible = active and not _selected.is_empty()
+	_inspector.visible = active and (_camera_open or not _selected.is_empty())
 	if not _inspector.visible:
+		return
+	if _camera_open:
+		_build_camera_inspector()
 		return
 	var id := _selected
 	var spec: Array = _components[id]["spec"]
@@ -288,8 +363,22 @@ func _rebuild_inspector() -> void:
 	header.text = _text(spec[0], spec[1])
 	header.add_theme_color_override("font_color", ACCENT)
 	_inspector_content.add_child(header)
-	for key in spec[6]:
-		var property: Array = spec[6][key]
+	_add_inspector_properties(id, settings, spec[6])
+	if id.begins_with("mirror_"):
+		_add_button(_inspector_content, _text("Reset", "恢复默认"), _reset_component_properties.bind(id))
+	elif id == "windshield_hud":
+		var style := Label.new()
+		style.text = _text("Style · Minimal", "样式 · 极简")
+		style.add_theme_color_override("font_color", INK)
+		_inspector_content.add_child(style)
+	_dock_button = _add_button(_inspector_content, _text("Auto Dock", "自动停靠"), _auto_dock.bind(id))
+	_dock_button.disabled = settings["auto_dock"]
+	_inspector.reset_size()
+
+
+func _add_inspector_properties(id: String, settings: Dictionary, properties: Dictionary) -> void:
+	for key in properties:
+		var property: Array = properties[key]
 		if property.size() == 3:
 			var toggle := CheckButton.new()
 			toggle.text = _text(property[0], property[1])
@@ -316,14 +405,42 @@ func _rebuild_inspector() -> void:
 		slider.value = settings[key]
 		slider.value_changed.connect(_set_numeric_property.bind(id, key, value_label, property[6]))
 		_inspector_content.add_child(slider)
-	if id.begins_with("mirror_"):
-		_add_button(_inspector_content, _text("Reset", "恢复默认"), _reset_component_properties.bind(id))
-	elif id == "windshield_hud":
-		var style := Label.new()
-		style.text = _text("Style · Minimal", "样式 · 极简")
-		style.add_theme_color_override("font_color", INK)
-		_inspector_content.add_child(style)
+
+
+func _open_camera_inspector(page: int, toggle_current: bool = true) -> void:
+	_camera_open = not (_camera_open and _camera_page == page and toggle_current)
+	_camera_page = page
+	_selected = ""
+	_dragging = false
+	_rebuild_inspector()
+	_reposition_chrome()
+
+
+func _build_camera_inspector() -> void:
+	var tabs := OptionButton.new()
+	for title in [_text("Driver Camera", "驾驶相机"), _text("Physical Left Mirror", "实体左镜"),
+		_text("Physical Center Mirror", "实体中镜"), _text("Physical Right Mirror", "实体右镜")]:
+		tabs.add_item(title)
+	tabs.select(_camera_page)
+	tabs.item_selected.connect(func(index: int) -> void:
+		_camera_page = index
+		_rebuild_inspector.call_deferred())
+	_inspector_content.add_child(tabs)
+	if _camera_page == 0:
+		_add_inspector_properties("camera", _camera_settings, _camera_properties)
+	else:
+		var id: String = PHYSICAL_MIRROR_IDS[_camera_page - 1]
+		var properties: Dictionary = _components[id]["spec"][6].duplicate()
+		properties.erase("flip_h")
+		_add_inspector_properties(id, _layout[id], properties)
 	_inspector.reset_size()
+
+
+func _auto_dock(id: String) -> void:
+	_layout[id]["auto_dock"] = true
+	apply_layout(true)
+	component_changed.emit(id)
+	_rebuild_inspector()
 
 
 func _formatted_value(value: float, unit: String) -> String:
@@ -331,6 +448,7 @@ func _formatted_value(value: float, unit: String) -> String:
 		"%": return "%d%%" % roundi(value * 100.0)
 		"×": return "%.2f×" % value
 		"s": return "%.1f s" % value
+		"m": return "%+.2f m" % value
 		_: return "%d%s" % [roundi(value), unit]
 
 
@@ -340,6 +458,10 @@ func _set_numeric_property(value: float, id: String, key: String, label: Label, 
 
 
 func _set_property(value: Variant, id: String, key: String) -> void:
+	if id == "camera":
+		_camera_settings[key] = value
+		camera_changed.emit()
+		return
 	_layout[id][key] = value
 	component_changed.emit(id)
 
@@ -358,7 +480,12 @@ func _reposition_chrome() -> void:
 
 
 func _position_inspector() -> void:
-	if not _inspector.visible or _selected.is_empty():
+	if not _inspector.visible:
+		return
+	if _camera_open:
+		_inspector.position = Vector2(8.0, _mode_bar.get_rect().end.y + 8.0)
+		return
+	if _selected.is_empty():
 		return
 	var control: Control = _components[_selected]["control"]
 	var target := control.get_rect()

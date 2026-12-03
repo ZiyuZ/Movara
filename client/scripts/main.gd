@@ -6,6 +6,7 @@ const CommandPalette := preload("res://scripts/command_palette.gd")
 const SimEventFeed := preload("res://scripts/sim_event_feed.gd")
 const HudLayoutEditor := preload("res://scripts/hud_layout_editor.gd")
 const DrivingAudio := preload("res://scripts/driving_audio.gd")
+const DropdownButton := preload("res://scripts/ui_dropdown_button.gd")
 const MIRROR_LAYOUT_IDS := ["mirror_left", "mirror_right", "mirror_center"]
 
 const FIXED_DT := 0.02
@@ -100,12 +101,13 @@ var _contact_overlay: CenterContainer
 var _contact_details: Label
 var _contact_clear_btn: Button
 var _detail_contact_key: String
-var _btn_env: Button
+var _btn_env: DropdownButton
 var _env_panel: PanelContainer
 var _cockpit_panel: PanelContainer
 var _traffic_panel: PanelContainer
-var _btn_cockpit: Button
-var _btn_traffic: Button
+var _btn_cockpit: DropdownButton
+var _btn_traffic: DropdownButton
+var _ego_model_picker: OptionButton
 var _cockpit_controls: Array[Control] = []
 var _driver_view_toggle: CheckButton
 var _immersive_toggle: CheckButton
@@ -251,20 +253,14 @@ func _build_ui() -> void:
 	_btn_view.icon = _toolbar_icons.get("layers")
 	_btn_mode = _make_button("Auto", _command_palette.execute_command.bind("control.toggle"), "Switch Auto / Jolt (M)")
 	_btn_mode.icon = _toolbar_icons.get("car")
-	_btn_env = _make_button("Env ▾", _command_palette.execute_command.bind("environment.controls"), "Environment and cockpit controls")
-	_btn_env.icon = _toolbar_icons.get("sun")
-	_localize_text(_btn_env, "Env ▾", "环境 ▾")
+	_btn_env = _make_toolbar_dropdown("Env", "环境", "sun", "environment.controls")
 	_localize_tooltip(_btn_env, "Environment and cockpit controls", "环境与座舱控制")
 	_localize_tooltip(_btn_play, "Run / Pause (Space)", "运行 / 暂停（空格）")
 	_localize_tooltip(_btn_view, "Switch 2D / 3D (Tab)", "切换二维 / 三维（Tab）")
 	_localize_tooltip(_btn_mode, "Switch Auto / Jolt (M)", "切换自动 / 手动（M）")
 	_localize_tooltip(_command_search_button, "Command Palette (Ctrl+K or Ctrl+Shift+P)", "命令面板（Ctrl+K 或 Ctrl+Shift+P）")
-	_btn_cockpit = _make_button("Cockpit ▾", _command_palette.execute_command.bind("cockpit.controls"))
-	_btn_cockpit.icon = _toolbar_icons.get("eye")
-	_btn_traffic = _make_button("Traffic ▾", _command_palette.execute_command.bind("traffic.controls"))
-	_btn_traffic.icon = _toolbar_icons.get("sliders-horizontal")
-	_localize_text(_btn_cockpit, "Cockpit ▾", "座舱 ▾")
-	_localize_text(_btn_traffic, "Traffic ▾", "交通流 ▾")
+	_btn_cockpit = _make_toolbar_dropdown("Cockpit", "座舱", "eye", "cockpit.controls")
+	_btn_traffic = _make_toolbar_dropdown("Traffic", "交通流", "sliders-horizontal", "traffic.controls")
 	var toolbar_buttons := [_btn_play, _btn_view, _btn_mode, _btn_env, _btn_cockpit, _btn_traffic]
 	var toolbar_widths := [80, 56, 72, 0, 0, 0]
 	for index in toolbar_buttons.size():
@@ -272,8 +268,6 @@ func _build_ui() -> void:
 		button.theme_type_variation = &"ToolbarButton"
 		button.custom_minimum_size.x = toolbar_widths[index]
 		hbox.add_child(button)
-	for button in [_btn_env, _btn_cockpit, _btn_traffic]:
-		button.add_theme_font_size_override("font_size", 14)
 
 	resized.connect(_layout_titlebar_width)
 	_layout_titlebar_width()
@@ -351,6 +345,9 @@ func _build_ui() -> void:
 	_build_environment_panel()
 	_build_cockpit_panel()
 	_build_traffic_panel()
+	for panel in _settings_panels():
+		var trigger := _panel_anchor(panel) as DropdownButton
+		panel.visibility_changed.connect(func() -> void: trigger.set_expanded(panel.visible))
 
 	# Floating notice overlay (never pushes or shrinks the main viewport)
 	_notice_banner = PanelContainer.new()
@@ -460,6 +457,8 @@ func _build_ui() -> void:
 	stage.add_child(hint_panel)
 
 	_hint_label = Label.new()
+	_hint_label.clip_text = true
+	_hint_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_hint_label.add_theme_color_override("font_color", Color(0.24, 0.31, 0.40, 1.0))
 	_hint_label.add_theme_font_size_override("font_size", 12)
 	hint_panel.add_child(_hint_label)
@@ -708,7 +707,7 @@ func _layout_titlebar_width() -> void:
 	(_btn_env.get_parent() as HBoxContainer).add_theme_constant_override("separation", 2 if compact else 6)
 	var panel_width := 82.0 if _command_palette.display_language == "zh" else 92.0
 	for button in [_btn_env, _btn_cockpit, _btn_traffic]:
-		panel_width = maxf(panel_width, ceilf(button.get_minimum_size().x))
+		panel_width = maxf(panel_width, ceilf(button.content_width()))
 	for button in [_btn_env, _btn_cockpit, _btn_traffic]:
 		button.custom_minimum_size.x = panel_width
 	_position_panels.call_deferred()
@@ -870,6 +869,8 @@ func _apply_client_settings() -> void:
 	for id in ClientConfig.LAYOUT_SPECS:
 		_apply_hud_component(id)
 	var cockpit: Dictionary = _client_config.values["cockpit"]
+	_hud_layout_editor.set_camera_settings(cockpit, ClientConfig.CAMERA_PROPERTIES)
+	_select_ego_model(String(cockpit["ego_model"]), false)
 	_scene_3d.ego_vehicle.set_headlight_mode(cockpit["headlight_mode"])
 	_apply_audio_settings()
 	_hide_wheel_toggle.set_pressed_no_signal(cockpit["hide_steering_wheel"])
@@ -1055,14 +1056,47 @@ func _on_windshield_hud_changed(enabled: bool) -> void:
 func _build_hud_layout_editor(stage: Control) -> void:
 	_hud_layout_editor = HudLayoutEditor.new()
 	stage.add_child(_hud_layout_editor)
-	var components: Array[Control] = [_mirror_panels[0], _mirror_panels[1], _mirror_panels[2], _windshield_hud, _telemetry_panel, _event_feed]
-	var ids := MIRROR_LAYOUT_IDS + ["windshield_hud", "telemetry", "event_feed"]
+	var components: Array[Control] = [_mirror_panels[0], _mirror_panels[1], _mirror_panels[2], _windshield_hud, _telemetry_panel, _event_feed, _hint_panel]
+	var ids := MIRROR_LAYOUT_IDS + ["windshield_hud", "telemetry", "event_feed", "key_hints"]
 	for index in ids.size():
 		var id: String = ids[index]
 		_hud_layout_editor.register_component(id, components[index], ClientConfig.LAYOUT_SPECS[id], ClientConfig.layout_defaults(id))
 	_hud_layout_editor.component_changed.connect(_on_hud_component_changed)
 	_hud_layout_editor.reset_requested.connect(_reset_hud_layout)
 	_hud_layout_editor.finished.connect(_set_hud_layout_editing.bind(false))
+	_hud_layout_editor.camera_changed.connect(_on_editor_camera_changed)
+
+
+func _on_editor_camera_changed() -> void:
+	_apply_cockpit_calibration()
+	_update_driver_projection()
+	_refresh_settings_controls()
+	_schedule_settings_save()
+
+
+func _refresh_physical_mirror_markers() -> void:
+	var markers := {}
+	if _hud_layout_editor.active and _in_driver_view() and not _side_mirrors_toggle.button_pressed:
+		var camera := _scene_3d.camera
+		var mirrors := _scene_3d.ego_vehicle.physical_mirror_nodes()
+		var viewport_rect := Rect2(Vector2.ZERO, Vector2(_viewport_3d.size))
+		for index in mirrors.size():
+			var glass := mirrors[index]
+			if glass == null or not glass.is_visible_in_tree():
+				continue
+			var bounds := glass.get_aabb()
+			var center := glass.global_transform * bounds.get_center()
+			if camera.is_position_behind(center):
+				continue
+			var rect := Rect2(camera.unproject_position(center), Vector2.ZERO)
+			for corner in 8:
+				var point := glass.global_transform * bounds.get_endpoint(corner)
+				if not camera.is_position_behind(point):
+					rect = rect.expand(camera.unproject_position(point))
+			rect = rect.grow(5.0).intersection(viewport_rect)
+			if rect.has_area():
+				markers[MIRROR_LAYOUT_IDS[index]] = rect
+	_hud_layout_editor.set_physical_mirror_markers(markers)
 
 
 func _toggle_hud_layout() -> void:
@@ -1077,9 +1111,9 @@ func _set_hud_layout_editing(enabled: bool) -> void:
 	if enabled:
 		_hide_settings_panels()
 	_hud_layout_editor.set_editing(enabled)
+	_refresh_physical_mirror_markers()
 	var item: Array = _menu_items["view.edit_layout"]
 	(item[0] as PopupMenu).set_item_checked(item[1], enabled)
-	_layout_side_mirrors()
 
 
 func _on_hud_component_changed(id: String) -> void:
@@ -1122,11 +1156,14 @@ func _apply_hud_component(id: String) -> void:
 
 func _scale_windshield_hud() -> void:
 	var base: Vector2 = ClientConfig.LAYOUT_SPECS["windshield_hud"][3]
-	var fit := _windshield_hud.size / base
-	var scale_factor := minf(fit.x, fit.y) * float(_client_config.values["layout"]["windshield_hud"]["scale"])
+	var layout: Dictionary = _client_config.values["layout"]["windshield_hud"]
+	var fit := Vector2(layout["width"], layout["height"]) / base
+	var scale_factor := minf(fit.x, fit.y) * float(layout["scale"])
 	_hud_content.size = base
 	_hud_content.scale = Vector2.ONE * scale_factor
-	_hud_content.position = (_windshield_hud.size - base * scale_factor) * 0.5
+	var measured := _hud_content.size * scale_factor
+	_windshield_hud.custom_minimum_size = measured
+	_hud_content.position = (_windshield_hud.size - measured) * 0.5
 
 
 func _build_windshield_hud(stage: Control) -> void:
@@ -1141,6 +1178,7 @@ func _build_windshield_hud(stage: Control) -> void:
 	_hud_content.add_theme_constant_override("separation", 0)
 	_windshield_hud.add_child(_hud_content)
 	_windshield_hud.resized.connect(_scale_windshield_hud)
+	_hud_content.minimum_size_changed.connect(_scale_windshield_hud)
 
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -1204,10 +1242,11 @@ func _build_mirror_panels(stage: Control) -> void:
 		var texture := TextureRect.new()
 		texture.texture = _scene_3d.ego_vehicle.mirror_texture(index)
 		texture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		texture.stretch_mode = TextureRect.STRETCH_SCALE
+		texture.stretch_mode = TextureRect.STRETCH_KEEP
 		texture.flip_h = true
 		texture.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		frame.add_child(texture)
+		texture.resized.connect(_resize_virtual_mirror.bind(index, texture))
 		var badge := Label.new()
 		badge.text = ["L", "R", "C"][index]
 		badge.position = Vector2(7, 4)
@@ -1226,7 +1265,13 @@ func _refresh_side_mirrors() -> void:
 	for panel in _mirror_panels:
 		panel.visible = enabled
 	_scene_3d.ego_vehicle.set_virtual_mirrors_enabled(enabled)
-	_layout_side_mirrors()
+	for index in _mirror_panels.size():
+		_resize_virtual_mirror(index, _mirror_panels[index].get_child(0) as TextureRect)
+
+
+func _resize_virtual_mirror(index: int, texture: TextureRect) -> void:
+	if texture.get_parent().visible:
+		_scene_3d.ego_vehicle.set_virtual_mirror_size(index, texture.size)
 
 
 func _build_telemetry_panel(stage: Control) -> void:
@@ -1257,22 +1302,6 @@ func _build_telemetry_panel(stage: Control) -> void:
 	_telemetry_panel.add_child(_status_label)
 
 
-func _layout_side_mirrors() -> void:
-	if _hud_layout_editor == null or not _mirror_panels[0].visible:
-		return
-	var stage := _mirror_panels[0].get_parent() as Control
-	var bottom := stage.get_global_rect().end.y
-	var left_inset := 18.0
-	for bubble in _event_feed.get_children():
-		if bubble is Control and bubble.visible and not bubble.is_queued_for_deletion():
-			left_inset = maxf(left_inset, bottom - bubble.get_global_rect().position.y + 8.0)
-	var right_inset := 18.0
-	if _hint_panel.visible:
-		right_inset = maxf(right_inset, bottom - _hint_panel.get_global_rect().position.y + 8.0)
-	_hud_layout_editor.set_default_y_offset("mirror_left", 18.0 - left_inset)
-	_hud_layout_editor.set_default_y_offset("mirror_right", 18.0 - right_inset)
-
-
 func _toggle_telemetry() -> void:
 	if _in_driver_view() and _immersive_toggle.button_pressed:
 		_telemetry_toggle.button_pressed = not _telemetry_toggle.button_pressed
@@ -1292,7 +1321,7 @@ func _on_cockpit_display_changed(enabled: bool, key: String) -> void:
 func _refresh_cockpit_interaction() -> void:
 	var driving := _in_driver_view()
 	var immersive := driving and _immersive_toggle.button_pressed
-	_btn_cockpit.disabled = not is_3d_view
+	_btn_cockpit.set_available(is_3d_view)
 	if not is_3d_view:
 		_cockpit_panel.hide()
 	_driver_view_toggle.set_pressed_no_signal(driving)
@@ -1313,7 +1342,6 @@ func _refresh_cockpit_interaction() -> void:
 	_event_feed.set_regular_events_visible(not immersive or _bubble_toggle.button_pressed)
 	_update_cockpit_menu_checks()
 	_refresh_telemetry()
-	_layout_side_mirrors()
 
 
 func _refresh_telemetry() -> void:
@@ -1461,9 +1489,10 @@ func _load_client_icons() -> void:
 	var icons := {"minimize": "minus", "maximize": "square", "restore": "copy", "close": "x"}
 	for name in icons:
 		# A neutral stroke lets the close button tint the same icon white on hover.
-		_window_icons[name] = CommandPalette.load_lucide_icon(icons[name], Color.WHITE)
+		_window_icons[name] = CommandPalette.load_lucide_icon(icons[name], Color.WHITE, 16 if name == "close" else 14)
 	for name in ["search", "layers", "car", "sun", "eye", "sliders-horizontal"]:
-		_toolbar_icons[name] = CommandPalette.load_lucide_icon(name, Color("#355167"), 14 if name == "search" else 16)
+		_toolbar_icons[name] = CommandPalette.load_lucide_icon(name, Color("#355167"), 16 if name in ["layers", "car"] else 14)
+	_toolbar_icons["chevron-down"] = CommandPalette.load_lucide_icon("chevron-down", Color("#355167"), 12)
 	for name in ["play", "pause"]:
 		_toolbar_icons[name] = CommandPalette.load_lucide_icon(name, Color.WHITE, 16)
 
@@ -1864,6 +1893,14 @@ func _make_button(label: String, callback: Callable, tip: String = "") -> Button
 	return btn
 
 
+func _make_toolbar_dropdown(english: String, chinese: String, icon_name: String, command: String) -> DropdownButton:
+	var button := DropdownButton.new()
+	button.configure(_toolbar_icons[icon_name], _toolbar_icons["chevron-down"])
+	_localize_text(button.caption, english, chinese)
+	button.pressed.connect(_command_palette.execute_command.bind(command))
+	return button
+
+
 func _populate_maps() -> void:
 	_available_maps.clear()
 	_available_maps.append({"id": BUILT_IN_MAP, "name": "Built-in Ring", "xodr": "", "glb": ""})
@@ -2084,7 +2121,6 @@ func _physics_process(delta: float) -> void:
 
 
 func _process(delta: float) -> void:
-	_layout_side_mirrors()
 	if _driving_audio != null and _driving_audio.playing:
 		var cluster := _scene_3d.ego_vehicle._cluster
 		var weather: Dictionary = _client_config.values["environment"]
@@ -2218,6 +2254,8 @@ func _render_views(delta: float, alpha: float) -> void:
 	_tactical_2d.set_snapshot_data(snapshot_data, prev_snapshot_data, alpha)
 	_scene_3d.sync_snapshot(bridge, snapshot_data, delta, prev_snapshot_data, alpha)
 	_update_windshield_hud()
+	if _hud_layout_editor.active:
+		_refresh_physical_mirror_markers()
 
 
 func _in_driver_view() -> bool:
@@ -2420,6 +2458,20 @@ func _build_cockpit_panel() -> void:
 	_cockpit_panel = column.get_parent() as PanelContainer
 	_cockpit_panel.custom_minimum_size.x = 380
 	_driver_view_toggle = _add_panel_toggle(column, "Driver Cockpit", "座舱视角", _set_driver_view)
+	var model_row := HBoxContainer.new()
+	column.add_child(model_row)
+	var model_label := _make_panel_label(model_row)
+	_localize_text(model_label, "Vehicle Model", "座舱车型")
+	_ego_model_picker = OptionButton.new()
+	_ego_model_picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	model_row.add_child(_ego_model_picker)
+	var models := _scene_3d.ego_vehicle.cockpit_models()
+	for id in models:
+		_ego_model_picker.add_item(models[id])
+		_ego_model_picker.set_item_metadata(_ego_model_picker.item_count - 1, id)
+	_ego_model_picker.disabled = models.is_empty()
+	_ego_model_picker.item_selected.connect(func(index: int) -> void:
+		_select_ego_model(String(_ego_model_picker.get_item_metadata(index)), true))
 	column.add_child(HSeparator.new())
 	_add_settings_slider(column, "Vertical FOV", "竖直视野", "vertical_fov_deg", 45.0, 90.0, 1.0, "cockpit")
 	column.add_child(HSeparator.new())
@@ -2466,6 +2518,24 @@ func _build_cockpit_panel() -> void:
 	calibration.add_child(reset)
 
 
+func _select_ego_model(id: String, save: bool) -> void:
+	var vehicle := _scene_3d.ego_vehicle
+	var changed := id != vehicle.ego_model
+	if changed and not vehicle.set_ego_model(id):
+		_push_sim_event(_text("Could not load vehicle model: ", "无法加载座舱车型：") + id, "warn")
+	else:
+		if changed:
+			_apply_cockpit_calibration()
+			_refresh_side_mirrors()
+		if save:
+			_schedule_settings_save()
+	_client_config.values["cockpit"]["ego_model"] = vehicle.ego_model
+	for index in _ego_model_picker.item_count:
+		if _ego_model_picker.get_item_metadata(index) == vehicle.ego_model:
+			_ego_model_picker.select(index)
+			break
+
+
 func _set_calibration_expanded(expanded: bool) -> void:
 	_calibration_scroll.visible = expanded
 	var arrow := " ▾" if expanded else " ▸"
@@ -2481,7 +2551,6 @@ func _apply_cockpit_calibration() -> void:
 		Vector3(cockpit["center_mirror_x"], cockpit["center_mirror_y"], cockpit["center_mirror_z"]),
 		cockpit["center_mirror_scale"]
 	)
-	_layout_side_mirrors()
 
 
 func _reset_cockpit_calibration() -> void:
@@ -2536,7 +2605,7 @@ func _add_panel_toggle(column: VBoxContainer, english: String, chinese: String, 
 	return button
 
 
-func _make_panel_label(column: VBoxContainer) -> Label:
+func _make_panel_label(column: Container) -> Label:
 	var label := Label.new()
 	label.add_theme_font_size_override("font_size", 12)
 	label.add_theme_color_override("font_color", Color("#596e81"))

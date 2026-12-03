@@ -12,8 +12,7 @@ const NPC_COLOR := Color(0.376, 0.647, 0.980, 1.0)
 const PED_WALK_COLOR := Color(0.204, 0.827, 0.600, 1.0)
 const PED_WAIT_COLOR := Color(0.984, 0.749, 0.141, 1.0)
 const PED_JAYWALK_COLOR := Color(0.957, 0.247, 0.369, 1.0)
-const STREETLIGHT_LIMIT := 16
-const STREETLIGHT_DISTANCE_SQ := 105.0 * 105.0
+const STREETLIGHT_LIMIT := 12
 const STOPPED_COLOR := Color(0.937, 0.267, 0.267, 1.0)
 
 var ego_vehicle: JoltEgoVehicle
@@ -52,7 +51,9 @@ var driver_fov_deg := 64.0
 var _hazard_nodes: Dictionary = {}
 var _night_active := false
 var _streetlight_positions: Array[Vector3] = []
-var _streetlights: Array[OmniLight3D] = []
+var _streetlights: Array[SpotLight3D] = []
+var _streetlight_lens_sizes: Array[Vector2] = []
+var _streetlight_lenses: MultiMeshInstance3D
 var _light_refresh_timer := 0.0
 
 
@@ -374,69 +375,73 @@ func _update_precipitation(particles: GPUParticles3D, active: bool, slow: float,
 	particles.emitting = particles.visible
 
 
-func _collect_streetlights(node: Node, in_fixture: bool = false) -> void:
-	var name_key := node.name.to_lower().replace("_", "").replace("-", "")
-	var fixture := in_fixture or "streetlight" in name_key or "lightpole" in name_key or "lamp" in name_key
-	if "signal" in name_key or "trafficlight" in name_key:
-		return
-	if fixture and node is MeshInstance3D and node.mesh != null:
-		var bounds: AABB = node.global_transform * node.mesh.get_aabb()
-		if bounds.end.y > 2.4 and bounds.size.x < 12.0 and bounds.size.z < 12.0:
-			var head := bounds.get_center()
-			head.y = bounds.end.y - 0.14
-			_register_streetlight(head)
+func _collect_streetlights(node: Node) -> void:
+	if node is MeshInstance3D and node.mesh != null:
+		var key := String(node.name).to_lower()
+		var is_head := "luminaire_head" in key or "streetlamp" in key or "streetlight" in key or "lamp_head" in key
+		if is_head and not ("signal" in key or "mast_arm" in key or "post" in key):
+			var bounds: AABB = node.global_transform * node.mesh.get_aabb()
+			var point := bounds.get_center()
+			point.y = bounds.position.y - 0.01
+			_streetlight_positions.append(point)
+			_streetlight_lens_sizes.append(Vector2(clampf(bounds.size.x * 0.68, 0.12, 0.58), clampf(bounds.size.z * 0.68, 0.12, 0.58)))
 	for child in node.get_children():
-		_collect_streetlights(child, fixture)
+		_collect_streetlights(child)
 
 
-func _register_streetlight(position: Vector3) -> void:
+func _build_streetlight_lenses() -> void:
+	if _streetlight_positions.is_empty():
+		return
+	var lens := BoxMesh.new()
+	lens.size = Vector3(1.0, 0.018, 1.0)
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.albedo_color = Color("#ffe7be")
+	material.emission_enabled = true
+	material.emission = Color("#ffe0a8")
+	material.emission_energy_multiplier = 2.6
+	lens.material = material
+	var instances := MultiMesh.new()
+	instances.transform_format = MultiMesh.TRANSFORM_3D
+	instances.mesh = lens
+	instances.instance_count = _streetlight_positions.size()
 	for index in _streetlight_positions.size():
-		var existing := _streetlight_positions[index]
-		if Vector2(existing.x, existing.z).distance_squared_to(Vector2(position.x, position.z)) < 2.25 and absf(existing.y - position.y) < 3.0:
-			if position.y > existing.y:
-				_streetlight_positions[index] = position
-			return
-	_streetlight_positions.append(position)
+		var dimensions := _streetlight_lens_sizes[index]
+		var basis := Basis.from_scale(Vector3(dimensions.x, 1.0, dimensions.y))
+		instances.set_instance_transform(index, Transform3D(basis, _streetlight_positions[index]))
+	_streetlight_lenses = MultiMeshInstance3D.new()
+	_streetlight_lenses.multimesh = instances
+	_streetlight_lenses.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_world_root.add_child(_streetlight_lenses)
 
 
 func _update_streetlights() -> void:
+	var active := _sun_elevation <= 8.0
+	if is_instance_valid(_streetlight_lenses):
+		_streetlight_lenses.visible = active
 	var nearby: Array[Vector3] = []
-	if _night_active:
+	if active:
 		var origin := ego_vehicle.global_position
-		for position in _streetlight_positions:
-			if origin.distance_squared_to(position) <= STREETLIGHT_DISTANCE_SQ:
-				nearby.append(position)
+		nearby.assign(_streetlight_positions)
 		nearby.sort_custom(func(a: Vector3, b: Vector3) -> bool:
 			return origin.distance_squared_to(a) < origin.distance_squared_to(b))
 	var count := mini(nearby.size(), STREETLIGHT_LIMIT)
 	while _streetlights.size() < count:
-		var light := OmniLight3D.new()
-		light.light_color = Color("#ffd49d")
-		light.light_energy = 2.3
-		light.omni_range = 21.0
-		light.omni_attenuation = 1.35
+		var light := SpotLight3D.new()
+		light.light_color = Color(1.0, 0.84, 0.62)
+		light.light_temperature = 3200.0
+		light.light_energy = 2.9
+		light.spot_range = 28.0
+		light.spot_angle = 62.0
+		light.spot_angle_attenuation = 0.65
+		light.rotation_degrees.x = -90.0
 		add_child(light)
 		_streetlights.append(light)
-
-		var emitter := MeshInstance3D.new()
-		var lens := SphereMesh.new()
-		lens.radius = 0.13
-		lens.height = 0.13
-		emitter.mesh = lens
-		var material := StandardMaterial3D.new()
-		material.albedo_color = Color("#ffe0ac")
-		material.emission_enabled = true
-		material.emission = Color("#ffd49d")
-		material.emission_energy_multiplier = 2.3
-		emitter.material_override = material
-		emitter.position.y = 0.10
-		light.add_child(emitter)
-
 	for index in _streetlights.size():
 		var light := _streetlights[index]
 		light.visible = index < count
 		if light.visible:
-			light.global_position = nearby[index]
+			light.global_position = nearby[index] + Vector3.DOWN * 0.08
 
 
 func clear_entities() -> void:
@@ -469,6 +474,8 @@ func mount_parsed_glb(parsed: Dictionary) -> Dictionary:
 	_signal_lamps.clear()
 	_glb_signal_nodes.clear()
 	_streetlight_positions.clear()
+	_streetlight_lens_sizes.clear()
+	_streetlight_lenses = null
 	_update_streetlights()
 	_road_surfaces.clear()
 	_ring_road_material = null
@@ -491,6 +498,7 @@ func mount_parsed_glb(parsed: Dictionary) -> Dictionary:
 	var collider_count := _attach_road_colliders(scene_node)
 	_collect_glb_signal_bulbs(scene_node)
 	_collect_streetlights(scene_node)
+	_build_streetlight_lenses()
 	_update_streetlights()
 	sync_environment({})
 	return {
@@ -581,6 +589,8 @@ func build_from_map(bridge: MovaraBridge, map_data: Dictionary) -> void:
 	_signal_lamps.clear()
 	_glb_signal_nodes.clear()
 	_streetlight_positions.clear()
+	_streetlight_lens_sizes.clear()
+	_streetlight_lenses = null
 	_update_streetlights()
 	_road_surfaces.clear()
 	_ring_road_material = null
@@ -690,7 +700,6 @@ func build_from_map(bridge: MovaraBridge, map_data: Dictionary) -> void:
 		pole.material_override = pole_mat
 		pole.position = pos + Vector3(0.0, 2.3, 0.0)
 		_world_root.add_child(pole)
-		_register_streetlight(pos + Vector3(0.0, 4.95, 0.0))
 
 		var lamp := MeshInstance3D.new()
 		var sphere := SphereMesh.new()
@@ -818,7 +827,7 @@ func sync_snapshot(
 	for contact in snapshot.get("active_contacts", []):
 		impact_ids[int(contact["first"])] = true
 		impact_ids[int(contact["second"])] = true
-	if _night_active:
+	if _sun_elevation <= 8.0:
 		_light_refresh_timer -= delta
 		if _light_refresh_timer <= 0.0:
 			_update_streetlights()

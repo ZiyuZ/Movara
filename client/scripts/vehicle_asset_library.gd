@@ -24,6 +24,7 @@ const NPC_PAINT_PALETTE: Array[Color] = [
 
 var _base_dir: String = ""
 var _manifest_by_id: Dictionary = {}
+var _cockpit_names: Dictionary = {}
 var _prototypes: Dictionary = {}
 var _loaded_manifest: bool = false
 
@@ -53,7 +54,10 @@ func _ensure_manifest() -> void:
 				_base_dir = candidate
 				for item in parsed.get("assets", []):
 					if typeof(item) == TYPE_DICTIONARY and item.has("id") and item.has("model"):
-						_manifest_by_id[String(item["id"])] = String(item["model"])
+						var id := String(item["id"])
+						_manifest_by_id[id] = String(item["model"])
+						if item.get("category") in ["ego", "cockpit"]:
+							_cockpit_names[id] = item.get("display_name", {"lexus_rx450h": "Lexus RX450h", "car_concept": "Car Concept", "ferrari_458": "Ferrari 458"}.get(id, id.capitalize()))
 				return
 
 
@@ -61,7 +65,20 @@ func has_asset(asset_id: String) -> bool:
 	_ensure_manifest()
 	if not _manifest_by_id.has(asset_id):
 		return false
-	return FileAccess.file_exists(_base_dir.path_join(String(_manifest_by_id[asset_id])))
+	return FileAccess.file_exists(_asset_path(asset_id))
+
+
+func cockpit_models() -> Dictionary:
+	_ensure_manifest()
+	var models := {}
+	for id in _cockpit_names:
+		if has_asset(id):
+			models[id] = _cockpit_names[id]
+	return models
+
+
+func _asset_path(asset_id: String) -> String:
+	return _base_dir.path_join(String(_manifest_by_id[asset_id]))
 
 
 func pick_npc_asset_id(entity_id: int, footprint_length: float) -> String:
@@ -205,13 +222,21 @@ func _get_or_load_prototype(asset_id: String) -> Node3D:
 		return _prototypes[asset_id]
 	if not has_asset(asset_id):
 		return null
-	var rel_path := String(_manifest_by_id[asset_id])
-	var full_path := _base_dir.path_join(rel_path)
-	var fbx := FBXDocument.new()
-	var state := FBXState.new()
-	if fbx.append_from_file(full_path, state) != OK:
-		return null
-	var raw_scene: Node = fbx.generate_scene(state)
+	var full_path := _asset_path(asset_id)
+	var gltf := full_path.get_extension().to_lower() in ["glb", "gltf"]
+	var raw_scene: Node
+	if gltf:
+		var doc := GLTFDocument.new()
+		var state := GLTFState.new()
+		if doc.append_from_file(full_path, state) != OK:
+			return null
+		raw_scene = doc.generate_scene(state)
+	else:
+		var fbx := FBXDocument.new()
+		var state := FBXState.new()
+		if fbx.append_from_file(full_path, state) != OK:
+			return null
+		raw_scene = fbx.generate_scene(state)
 	if raw_scene == null or not (raw_scene is Node3D):
 		if raw_scene != null:
 			raw_scene.free()
@@ -224,11 +249,13 @@ func _get_or_load_prototype(asset_id: String) -> Node3D:
 		return pedestrian
 
 	_strip_collider_meshes(raw_3d)
-	var body_tex := _find_body_texture(full_path.get_base_dir())
-	_polish_prototype_materials(raw_3d, body_tex, asset_id == EGO_ASSET_ID)
+	if not gltf:
+		var body_tex := _find_body_texture(full_path.get_base_dir())
+		_polish_prototype_materials(raw_3d, body_tex, asset_id == EGO_ASSET_ID)
 
 	# Normalize once at asset import boundary into MovaraEntityLocal (+X fwd, +Y up, -Z left)
-	var norm := SpatialFrame.normalize_entity_asset(raw_3d, "+Z", "+Y")
+	var forward := "-Z" if asset_id == "ferrari_458" else "+Z"
+	var norm := SpatialFrame.normalize_entity_asset(raw_3d, forward, "+Y")
 	var proto: Node3D = norm["node"]
 	proto.name = "Proto_" + asset_id
 	var bounds: AABB = norm["bounds"]

@@ -28,6 +28,12 @@ const MIRROR_PROPERTIES := {
 	"fov_deg": ["FOV", "视野", 58.0, 35.0, 85.0, 1.0, "°"],
 	"flip_h": ["Horizontal Mirror", "水平镜像", true],
 }
+const CAMERA_PROPERTIES := {
+	"seat_offset_x": ["Forward X", "前后 X", 0.0, -0.25, 0.25, 0.01, "m"],
+	"seat_offset_y": ["Height Y", "高度 Y", 0.0, -0.18, 0.18, 0.01, "m"],
+	"seat_offset_z": ["Lateral Z", "横向 Z", 0.0, -0.20, 0.20, 0.01, "m"],
+	"vertical_fov_deg": ["Vertical FOV", "竖直视野", 64.0, 45.0, 90.0, 1.0, "°"],
+}
 const LAYOUT_SPECS := {
 	"mirror_left": ["Left Mirror", "左后视镜", Vector4(0, 1, 18, -18), Vector2(244, 114), Vector2(112, 55), Vector2(620, 330), MIRROR_PROPERTIES],
 	"mirror_right": ["Right Mirror", "右后视镜", Vector4(1, 1, -18, -18), Vector2(244, 114), Vector2(112, 55), Vector2(620, 330), MIRROR_PROPERTIES],
@@ -46,6 +52,7 @@ const LAYOUT_SPECS := {
 		"fade_s": ["Fade", "淡出时长", 3.0, 0.5, 8.0, 0.5, "s"],
 		"max_items": ["Visible Bubbles", "可见条数", 5.0, 1.0, 8.0, 1.0, ""],
 	}],
+	"key_hints": ["Key Hints", "操作提示", Vector4(1, 1, -14, -12), Vector2(590, 29), Vector2(160, 27), Vector2(1000, 120), {}],
 }
 
 const DEFAULTS := {
@@ -53,6 +60,7 @@ const DEFAULTS := {
 	"ui": {"language": "en", "show_telemetry": true},
 	"audio": {"enabled": true, "master_volume": 0.6},
 	"cockpit": {
+		"ego_model": "lexus_rx450h",
 		"vertical_fov_deg": 64.0,
 		"headlight_mode": "Auto",
 		"hide_steering_wheel": false, "virtual_side_mirrors": false, "windshield_hud": false,
@@ -91,7 +99,7 @@ static func layout_defaults(id: String) -> Dictionary:
 	var placement: Vector4 = spec[2]
 	var dimensions: Vector2 = spec[3]
 	var result := {"anchor_x": placement.x, "anchor_y": placement.y, "offset_x": placement.z, "offset_y": placement.w,
-		"width": dimensions.x, "height": dimensions.y, "custom_position": false}
+		"width": dimensions.x, "height": dimensions.y, "auto_dock": true}
 	for key in spec[6]:
 		result[key] = spec[6][key][2]
 	if id == "mirror_center":
@@ -122,8 +130,8 @@ func _read_layout(parsed: Dictionary) -> Dictionary:
 					values_for_id[key] = _finite_number(value, fallback)
 				elif typeof(value) == typeof(fallback):
 					values_for_id[key] = value
-			if not fields.has("custom_position"):
-				values_for_id["custom_position"] = fields.has("offset_x") or fields.has("offset_y")
+			if not fields.has("auto_dock"):
+				values_for_id["auto_dock"] = not bool(fields.get("custom_position", fields.has("offset_x") or fields.has("offset_y")))
 		elif id.begins_with("mirror_"):
 			var previous_scale := clampf(_finite_number(old_cockpit.get("virtual_mirror_scale"), 1.0), 0.6, 1.6)
 			values_for_id["width"] *= previous_scale
