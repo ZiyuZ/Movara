@@ -231,28 +231,30 @@ func _build_ui() -> void:
 	search_slot.add_child(_command_search_button)
 
 	_btn_play = _make_button("Pause", _command_palette.execute_command.bind("sim.run"), "Run / Pause (Space)")
-	_btn_play.icon = _toolbar_icons.get("pause")
 	_btn_view = _make_button("2D", _command_palette.execute_command.bind("view.toggle"), "Switch 2D / 3D (Tab)")
+	_btn_view.icon = _toolbar_icons.get("layers")
 	_btn_mode = _make_button("Auto", _command_palette.execute_command.bind("control.toggle"), "Switch Auto / Jolt (M)")
+	_btn_mode.icon = _toolbar_icons.get("car")
 	_btn_env = _make_button("Env ▾", _command_palette.execute_command.bind("environment.controls"), "Environment and cockpit controls")
-	_btn_env.icon = _toolbar_icons.get("sliders-horizontal")
+	_btn_env.icon = _toolbar_icons.get("sun")
 	_localize_text(_btn_env, "Env ▾", "环境 ▾")
 	_localize_tooltip(_btn_env, "Environment and cockpit controls", "环境与座舱控制")
 	_localize_tooltip(_btn_play, "Run / Pause (Space)", "运行 / 暂停（空格）")
 	_localize_tooltip(_btn_view, "Switch 2D / 3D (Tab)", "切换二维 / 三维（Tab）")
 	_localize_tooltip(_btn_mode, "Switch Auto / Jolt (M)", "切换自动 / 手动（M）")
 	_localize_tooltip(_command_search_button, "Command Palette (Ctrl+K or Ctrl+Shift+P)", "命令面板（Ctrl+K 或 Ctrl+Shift+P）")
-	_btn_play.custom_minimum_size.x = 84
-	_btn_view.custom_minimum_size.x = 44
-	_btn_mode.custom_minimum_size.x = 62
-	_btn_env.custom_minimum_size.x = 96
 	_btn_cockpit = _make_button("Cockpit ▾", _command_palette.execute_command.bind("cockpit.controls"))
+	_btn_cockpit.icon = _toolbar_icons.get("eye")
 	_btn_traffic = _make_button("Traffic ▾", _command_palette.execute_command.bind("traffic.controls"))
-	_btn_cockpit.custom_minimum_size.x = 96
-	_btn_traffic.custom_minimum_size.x = 96
+	_btn_traffic.icon = _toolbar_icons.get("sliders-horizontal")
 	_localize_text(_btn_cockpit, "Cockpit ▾", "座舱 ▾")
 	_localize_text(_btn_traffic, "Traffic ▾", "交通流 ▾")
-	for button in [_btn_play, _btn_view, _btn_mode, _btn_env, _btn_cockpit, _btn_traffic]:
+	var toolbar_buttons := [_btn_play, _btn_view, _btn_mode, _btn_env, _btn_cockpit, _btn_traffic]
+	var toolbar_widths := [80, 56, 72, 82, 112, 104]
+	for index in toolbar_buttons.size():
+		var button: Button = toolbar_buttons[index]
+		button.theme_type_variation = &"ToolbarButton"
+		button.custom_minimum_size.x = toolbar_widths[index]
 		hbox.add_child(button)
 
 	resized.connect(_layout_titlebar_width)
@@ -655,12 +657,8 @@ func _refresh_client_language() -> void:
 func _layout_titlebar_width() -> void:
 	var compact := size.x < 1400.0
 	_command_search_button.text = "" if compact else _text("Search commands…   Ctrl+K", "搜索命令… Ctrl+K")
-	_command_search_button.custom_minimum_size.x = 44 if compact else 210
-	(_btn_env.get_parent() as HBoxContainer).add_theme_constant_override("separation", 4 if compact else 6)
-	_btn_play.custom_minimum_size.x = 68 if compact else 84
-	_btn_env.custom_minimum_size.x = 80 if compact else 96
-	_btn_cockpit.custom_minimum_size.x = 88 if compact else 96
-	_btn_traffic.custom_minimum_size.x = 88 if compact else 96
+	_command_search_button.custom_minimum_size.x = 36 if compact else 210
+	(_btn_env.get_parent() as HBoxContainer).add_theme_constant_override("separation", 2 if compact else 6)
 	_position_panels.call_deferred()
 
 
@@ -673,8 +671,8 @@ func _make_title_menu(bar: HBoxContainer, title: String, title_zh: String) -> Po
 	button.add_theme_font_size_override("font_size", 14)
 	for state in ["normal", "hover", "pressed"]:
 		var style := theme.get_stylebox(state, "Button").duplicate() as StyleBoxFlat
-		style.content_margin_left = 6
-		style.content_margin_right = 6
+		style.content_margin_left = 3
+		style.content_margin_right = 3
 		button.add_theme_stylebox_override(state, style)
 	bar.add_child(button)
 	var popup := button.get_popup()
@@ -1309,8 +1307,10 @@ func _load_client_icons() -> void:
 	for name in icons:
 		# A neutral stroke lets the close button tint the same icon white on hover.
 		_window_icons[name] = CommandPalette.load_lucide_icon(icons[name], Color.WHITE)
-	for name in ["search", "play", "pause", "sliders-horizontal"]:
-		_toolbar_icons[name] = CommandPalette.load_lucide_icon(name, Color("#355167"), 14)
+	for name in ["search", "layers", "car", "sun", "eye", "sliders-horizontal"]:
+		_toolbar_icons[name] = CommandPalette.load_lucide_icon(name, Color("#355167"), 14 if name == "search" else 16)
+	for name in ["play", "pause"]:
+		_toolbar_icons[name] = CommandPalette.load_lucide_icon(name, Color.WHITE, 16)
 
 
 func _build_window_controls(bar: HBoxContainer) -> void:
@@ -1595,6 +1595,15 @@ func _build_light_theme() -> Theme:
 		t.set_color("font_pressed_color", cls, Color(0.06, 0.46, 0.43, 1.0))
 		t.set_color("font_disabled_color", cls, Color(0.58, 0.64, 0.72, 1.0))
 
+	t.set_type_variation(&"ToolbarButton", &"Button")
+	for state in ["normal", "hover", "pressed", "hover_pressed", "disabled"]:
+		var style: StyleBoxFlat = t.get_stylebox("pressed" if state == "hover_pressed" else state, "Button").duplicate()
+		style.content_margin_left = 6
+		style.content_margin_right = 6
+		t.set_stylebox(state, "ToolbarButton", style)
+	_add_run_button_theme(t, &"PauseToolbarButton", Color("#fee2e2"), Color("#fca5a5"), Color("#b91c1c"), Color("#dc2626"))
+	_add_run_button_theme(t, &"RunToolbarButton", Color("#ccfbf1"), Color("#5eead4"), Color("#0f766e"), Color("#0d9488"))
+
 	var toggle_hover := normal.duplicate() as StyleBoxFlat
 	toggle_hover.bg_color = Color("#eef2f6")
 	var toggle_pressed := normal.duplicate() as StyleBoxFlat
@@ -1651,6 +1660,24 @@ func _build_light_theme() -> Theme:
 	t.set_stylebox("fill", "ProgressBar", pb_fill)
 	t.set_color("font_color", "ProgressBar", Color(0.09, 0.14, 0.21, 1.0))
 	return t
+
+
+func _add_run_button_theme(target: Theme, variation: StringName, background: Color, border: Color, foreground: Color, active: Color) -> void:
+	target.set_type_variation(variation, &"ToolbarButton")
+	var normal: StyleBoxFlat = target.get_stylebox("normal", "ToolbarButton").duplicate()
+	normal.bg_color = background
+	normal.border_color = border
+	target.set_stylebox("normal", variation, normal)
+	target.set_color("font_color", variation, foreground)
+	target.set_color("icon_normal_color", variation, foreground)
+
+	var highlighted := normal.duplicate() as StyleBoxFlat
+	highlighted.bg_color = active
+	highlighted.border_color = active
+	for state in ["hover", "pressed", "hover_pressed"]:
+		target.set_stylebox(state, variation, highlighted)
+		target.set_color("font_%s_color" % state, variation, Color.WHITE)
+		target.set_color("icon_%s_color" % state, variation, Color.WHITE)
 
 
 func _make_switch_icon(checked: bool, disabled: bool) -> ImageTexture:
@@ -1935,6 +1962,9 @@ func _pull_snapshot(reset_prev: bool, verify_manual_pose: bool = false) -> bool:
 		else:
 			_sync_error_banner()
 		return false
+	for entity in parsed.get("entities", []):
+		if entity.get("kind") == "EgoVehicle":
+			ego_entity_id = int(entity["id"])
 	if verify_manual_pose and is_manual_ego and not _check_ego_sync(parsed):
 		return false
 	snapshot_data = parsed
@@ -2544,6 +2574,7 @@ func _refresh_labels() -> void:
 	_btn_view.text = "3D" if is_3d_view else "2D"
 	_btn_play.text = _text("Pause", "暂停") if is_running else _text("Run", "运行")
 	_btn_play.icon = _toolbar_icons.get("pause" if is_running else "play")
+	_btn_play.theme_type_variation = &"PauseToolbarButton" if is_running else &"RunToolbarButton"
 	_btn_mode.text = _text("Jolt", "手动") if is_manual_ego else _text("Auto", "自动")
 	var critical := not _critical_sync_fault.is_empty()
 	_btn_mode.disabled = critical
