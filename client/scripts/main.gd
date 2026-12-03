@@ -13,9 +13,14 @@ const BUILT_IN_MAP := "map.built_in_ring"
 const TRAFFIC_DEFAULTS := ClientConfig.TRAFFIC_DEFAULTS
 const TRAFFIC_FIELDS := ["time_headway_s", "min_gap_m", "max_accel", "comfort_decel"]
 const TRAFFIC_MODELS := {
-	"IdmStandard": ["IDM Standard", "标准 IDM"],
+	"IdmStandard": ["IDM", "IDM"],
 	"IdmCautious": ["IDM Cautious", "保守 IDM"],
 	"IdmAggressive": ["IDM Aggressive", "激进 IDM"],
+	"Krauss": ["Krauss (SUMO)", "Krauss (SUMO)"],
+	"Gipps": ["Gipps (1981)", "Gipps (1981)"],
+}
+const LAUNCHER_TRAFFIC_MODELS := {
+	"IdmStandard": ["IDM", "IDM"],
 	"Krauss": ["Krauss (SUMO)", "Krauss (SUMO)"],
 	"Gipps": ["Gipps (1981)", "Gipps (1981)"],
 }
@@ -593,7 +598,7 @@ func _build_titlebar_menus(bar: HBoxContainer) -> void:
 	for id in ["hazard.cone", "hazard.debris", "hazard.clear"]:
 		_add_menu_command(simulation, id)
 	simulation.add_separator()
-	for preset in TRAFFIC_MODELS:
+	for preset in LAUNCHER_TRAFFIC_MODELS:
 		_add_menu_command(simulation, _traffic_command_id(preset))
 
 	var environment := _make_title_menu(bar, "Environment", "环境")
@@ -703,7 +708,7 @@ func _build_launcher(stage: Control) -> void:
 	_launcher = LauncherOverlay.new()
 	_launcher.theme = theme
 	stage.add_child(_launcher)
-	_launcher.configure(_available_maps, TRAFFIC_MODELS)
+	_launcher.configure(_available_maps, LAUNCHER_TRAFFIC_MODELS)
 	_launcher.local_requested.connect(_launch_local_from_overlay)
 	_launcher.remote_requested.connect(_launch_remote_from_overlay)
 	_launcher.startup_changed.connect(_set_launcher_on_startup)
