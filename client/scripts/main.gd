@@ -172,7 +172,7 @@ func _ready() -> void:
 	_settings_timer.wait_time = 0.45
 	_settings_timer.timeout.connect(_save_client_settings)
 	add_child(_settings_timer)
-	_apply_client_settings()
+	await _apply_client_settings()
 	if _window_chrome:
 		if _settings_load_error == ERR_FILE_NOT_FOUND:
 			_save_client_settings()
@@ -871,7 +871,7 @@ func _apply_client_settings() -> void:
 		_apply_hud_component(id)
 	var cockpit: Dictionary = _client_config.values["cockpit"]
 	_hud_layout_editor.set_camera_settings(cockpit, ClientConfig.CAMERA_PROPERTIES)
-	_select_ego_model(String(cockpit["ego_model"]), false)
+	await _select_ego_model(String(cockpit["ego_model"]), false)
 	_scene_3d.ego_vehicle.set_headlight_mode(cockpit["headlight_mode"])
 	_scene_3d.ego_vehicle.apply_cluster_settings(cockpit["cluster"])
 	_apply_audio_settings()
@@ -971,7 +971,7 @@ func _reload_client_settings() -> void:
 		_report_settings_error("Could not reload client settings", error)
 		return
 	_settings_ready = true
-	_apply_client_settings()
+	await _apply_client_settings()
 	_push_sim_event("Client settings reloaded")
 
 
@@ -2332,12 +2332,21 @@ func _build_environment_panel() -> void:
 	_sun_buttons = _add_environment_options(column, "Sun / Time", "光照时段", SUN_PRESETS, _sun_index, "sun")
 	_weather_buttons = _add_environment_options(column, "Weather", "天气", WEATHER_PRESETS, _weather_index, "weather")
 	column.add_child(HSeparator.new())
+	_add_settings_slider(column, "Streetlight Brightness", "路灯亮度", "streetlight_brightness", 0.0, 2.0, 0.05)
+	_add_settings_slider(column, "NPC Headlight Brightness", "NPC 车灯亮度", "npc_headlight_brightness", 0.0, 2.0, 0.05)
+	_scene_3d.lighting_availability_changed.connect(_refresh_night_lighting_controls)
+	_refresh_night_lighting_controls()
 	_add_settings_slider(column, "Sun Elevation", "太阳高度", "sun_elevation_deg", -15.0, 80.0, 1.0)
 	_add_settings_slider(column, "Fog Density", "雾浓度", "fog_visibility_m", 0.0, 100.0, 1.0)
 	_add_settings_slider(column, "Rain / Snow / Dust", "雨雪／沙尘强度", "precip_intensity", 0.0, 1.0, 0.01)
 	_add_settings_slider(column, "Cloud Cover", "云量", "cloud_cover", 0.0, 1.0, 0.01)
 	_env_summary = _make_panel_label(column)
 	resized.connect(_position_panels)
+
+
+func _refresh_night_lighting_controls() -> void:
+	_sliders["streetlight_brightness"].editable = _scene_3d.streetlights_available()
+	_sliders["npc_headlight_brightness"].editable = _scene_3d.night_lighting_available()
 
 
 func _build_cockpit_panel() -> void:
@@ -2408,7 +2417,17 @@ func _build_cockpit_panel() -> void:
 func _select_ego_model(id: String, save: bool) -> void:
 	var vehicle := _scene_3d.ego_vehicle
 	var changed := id != vehicle.ego_model
-	if changed and not vehicle.set_ego_model(id):
+	var show_loading := changed and _window_chrome and vehicle.cockpit_models().has(id)
+	var prepared := true
+	if show_loading:
+		_set_loading(true, _text("Loading cockpit model…", "正在加载座舱车型…"))
+		await get_tree().process_frame
+		await get_tree().process_frame
+		prepared = await vehicle.prepare_ego_model(id)
+	var loaded := not changed or (prepared and vehicle.set_ego_model(id))
+	if show_loading:
+		_set_loading(false)
+	if not loaded:
 		_push_sim_event(_text("Could not load vehicle model: ", "无法加载座舱车型：") + id, "warn")
 	else:
 		if changed:
@@ -2543,9 +2562,13 @@ func _on_settings_slider_changed(value: float, key: String, section: String) -> 
 				_send_traffic_heterogeneity()
 			else:
 				_send_traffic_params(false)
-		_:
-			_apply_environment_controls(true)
-			_refresh_environment_summary()
+		"environment":
+			if key in ClientConfig.LIGHT_BRIGHTNESS_KEYS:
+				var environment: Dictionary = _client_config.values["environment"]
+				_scene_3d.set_lighting_brightness(environment["streetlight_brightness"], environment["npc_headlight_brightness"])
+			else:
+				_apply_environment_controls(true)
+				_refresh_environment_summary()
 	_update_slider_label(key, value)
 	_schedule_settings_save()
 
@@ -2553,6 +2576,8 @@ func _on_settings_slider_changed(value: float, key: String, section: String) -> 
 func _update_slider_label(key: String, value: float) -> void:
 	var label: Label = _slider_labels[key]
 	match key:
+		"streetlight_brightness", "npc_headlight_brightness":
+			label.text = "%d%%" % roundi(value * 100.0)
 		"sun_elevation_deg":
 			label.text = "%d°" % roundi(value)
 		"vertical_fov_deg":

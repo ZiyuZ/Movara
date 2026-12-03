@@ -9,6 +9,14 @@ const PASSENGER_POOL: Array[String] = ["hatchback", "taxi", "van", "small_car"]
 const HEAVY_POOL: Array[String] = ["bus", "truck_2t"]
 const PEDESTRIAN_ASSETS: Array[String] = ["human_casual", "human_elegant"]
 const PEDESTRIAN_HEIGHTS: Array[float] = [1.38, 1.52, 1.62, 1.68, 1.74, 1.79, 1.84]
+const COCKPIT_CACHE_VERSION := 2
+# Measured in the imported coordinate system, including the centimeter units of Honda e.
+const CALIBRATED_COCKPITS := {
+	"corolla_e180": {"forward": "+Z", "units": 1.0, "bounds": AABB(Vector3(-1.01836, -0.00619, -2.17172), Vector3(2.03672, 1.38144, 4.34340))},
+	"mmc_small_suv": {"forward": "+Z", "units": 1.0, "bounds": AABB(Vector3(-0.97733, -0.80460, -2.14494), Vector3(1.95466, 1.55872, 4.19416))},
+	"passat_b5": {"forward": "+Z", "units": 1.0, "bounds": AABB(Vector3(-1.08092, -0.86985, -2.53837), Vector3(2.13544, 1.89531, 5.13581))},
+	"honda_e": {"forward": "-X", "units": 0.01, "bounds": AABB(Vector3(-77.49524, -0.96907, -112.636), Vector3(433.5266, 152.2149, 225.2721))},
+}
 const EGO_ASSET_ID := "lexus_rx450h"
 const NPC_PAINT_PALETTE: Array[Color] = [
 	Color(0.95, 0.96, 0.98, 1.0), # Pearl White
@@ -120,11 +128,13 @@ func instantiate_vehicle(asset_id: String, target_length: float = 0.0, paint_see
 		if proto_len > 0.5:
 			# Gently clamp scale so models stay natural while fitting lane footprint
 			var s := clampf(target_length / proto_len, 0.85, 1.12)
-			instance.scale = Vector3.ONE * s
+			instance.scale *= s
 	wrapper.add_child(instance)
 
 	var rig := {
 		"node": wrapper,
+		"bounds": Transform3D(instance.basis, instance.position) * (proto.get_meta("model_bounds") as AABB),
+		"source_frame": instance.transform * (proto.get_meta("source_frame", Transform3D.IDENTITY) as Transform3D),
 		"brake_mats": [] as Array[StandardMaterial3D],
 		"reverse_mats": [] as Array[StandardMaterial3D],
 		"headlight_mats": [] as Array[StandardMaterial3D],
@@ -217,12 +227,57 @@ static func apply_contact_tint(rig: Dictionary, stopped: bool) -> void:
 			sm.albedo_color = Color(0.95, 0.25, 0.25, 1.0) if stopped else bases[i]
 
 
+func prepare_cockpit(asset_id: String, tree: SceneTree) -> bool:
+	if _prototypes.has(asset_id):
+		return true
+	if not cockpit_models().has(asset_id):
+		return false
+	var source := _asset_path(asset_id)
+	if source.get_extension().to_lower() != "glb" or DisplayServer.get_name() == "headless":
+		return _get_or_load_prototype(asset_id) != null
+	var loader := Thread.new()
+	if loader.start(_load_prototype.bind(asset_id, source, _cockpit_cache_path(asset_id))) != OK:
+		return false
+	while loader.is_alive():
+		await tree.process_frame
+	var prototype := loader.wait_to_finish() as Node3D
+	if prototype == null:
+		return false
+	_prototypes[asset_id] = prototype
+	return true
+
+
+func _cockpit_cache_path(asset_id: String) -> String:
+	return ProjectSettings.globalize_path("res://../.cache/cockpit").simplify_path().path_join(asset_id + ".scn")
+
+
 func _get_or_load_prototype(asset_id: String) -> Node3D:
 	if _prototypes.has(asset_id):
 		return _prototypes[asset_id]
 	if not has_asset(asset_id):
 		return null
 	var full_path := _asset_path(asset_id)
+	var cache := _cockpit_cache_path(asset_id) if _cockpit_names.has(asset_id) and full_path.get_extension().to_lower() == "glb" else ""
+	var prototype := _load_prototype(asset_id, full_path, cache)
+	if prototype != null:
+		_prototypes[asset_id] = prototype
+	return prototype
+
+
+func _load_prototype(asset_id: String, full_path: String, cache: String) -> Node3D:
+	var stamp := {}
+	if not cache.is_empty():
+		stamp = {
+			"version": COCKPIT_CACHE_VERSION,
+			"source": full_path,
+			"size": FileAccess.get_size(full_path),
+			"mtime": FileAccess.get_modified_time(full_path),
+		}
+		if FileAccess.file_exists(cache):
+			var packed := ResourceLoader.load(cache, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE) as PackedScene
+			if packed != null and packed.get_meta("cockpit_source", {}) == stamp:
+				return packed.instantiate() as Node3D
+
 	var gltf := full_path.get_extension().to_lower() in ["glb", "gltf"]
 	var raw_scene: Node
 	if gltf:
@@ -245,7 +300,6 @@ func _get_or_load_prototype(asset_id: String) -> Node3D:
 	var raw_3d := raw_scene as Node3D
 	if asset_id in PEDESTRIAN_ASSETS:
 		var pedestrian := _prepare_pedestrian(raw_3d, full_path.get_base_dir(), asset_id == "human_elegant")
-		_prototypes[asset_id] = pedestrian
 		return pedestrian
 
 	_strip_collider_meshes(raw_3d)
@@ -254,14 +308,45 @@ func _get_or_load_prototype(asset_id: String) -> Node3D:
 		_polish_prototype_materials(raw_3d, body_tex, asset_id == EGO_ASSET_ID)
 
 	# Normalize once at asset import boundary into MovaraEntityLocal (+X fwd, +Y up, -Z left)
-	var forward := "-Z" if asset_id == "ferrari_458" else "+Z"
-	var norm := SpatialFrame.normalize_entity_asset(raw_3d, forward, "+Y")
+	var calibration: Dictionary = CALIBRATED_COCKPITS.get(asset_id, {})
+	var forward: String = calibration.get("forward", "-Z" if asset_id == "ferrari_458" else "+Z")
+	var units: float = calibration.get("units", 1.0)
+	var source_bounds: AABB = calibration.get("bounds", AABB())
+	raw_3d.scale *= units
+	var norm := SpatialFrame.normalize_entity_asset(raw_3d, forward, "+Y", AABB(source_bounds.position * units, source_bounds.size * units))
 	var proto: Node3D = norm["node"]
 	proto.name = "Proto_" + asset_id
 	var bounds: AABB = norm["bounds"]
+	proto.set_meta("model_bounds", bounds)
+	if not calibration.is_empty():
+		var source_basis := SpatialFrame.asset_alignment_basis(forward).scaled(Vector3.ONE * units)
+		var aligned := Transform3D(source_basis, Vector3.ZERO) * source_bounds
+		var origin := -aligned.get_center()
+		origin.y = -aligned.position.y
+		proto.set_meta("source_frame", Transform3D(source_basis, origin))
 	proto.set_meta("model_length", bounds.size.x if bounds.size.x > 0.5 else 4.5)
-	_prototypes[asset_id] = proto
+	if not cache.is_empty():
+		_save_cockpit_cache(proto, cache, stamp)
 	return proto
+
+
+func _save_cockpit_cache(prototype: Node3D, cache: String, stamp: Dictionary) -> void:
+	for child in prototype.find_children("*", "", true, false):
+		child.owner = prototype
+	var packed := PackedScene.new()
+	packed.set_meta("cockpit_source", stamp)
+	var error := packed.pack(prototype)
+	if error == OK:
+		error = DirAccess.make_dir_recursive_absolute(cache.get_base_dir())
+	if error == OK:
+		var temporary := "%s.%d.scn" % [cache.get_basename(), OS.get_process_id()]
+		error = ResourceSaver.save(packed, temporary)
+		if error == OK:
+			error = DirAccess.rename_absolute(temporary, cache)
+		if FileAccess.file_exists(temporary):
+			DirAccess.remove_absolute(temporary)
+	if error != OK:
+		push_warning("Could not cache cockpit %s (%s)" % [cache, error_string(error)])
 
 
 func _prepare_pedestrian(raw: Node3D, model_dir: String, elegant: bool) -> Node3D:

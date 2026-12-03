@@ -1,6 +1,7 @@
 extends RefCounted
 
 const WEATHER_PRESETS: Array[String] = ["Clear", "Fog", "Rain", "Snow", "Sandstorm"]
+const LIGHT_BRIGHTNESS_KEYS := ["streetlight_brightness", "npc_headlight_brightness"]
 const HEADLIGHT_MODES: Array[String] = ["Auto", "Off", "Low Beam", "High Beam"]
 const SANDSTORM_DEFAULTS := {"fog_visibility_m": 85.0, "precip_intensity": 0.85, "cloud_cover": 0.85}
 
@@ -93,6 +94,7 @@ const DEFAULTS := {
 		"heterogeneity": 0.35, "keep_clear": true,
 	},
 	"environment": {
+		"streetlight_brightness": 1.0, "npc_headlight_brightness": 1.0,
 		"sun_elevation_deg": 56.0, "fog_visibility_m": 2000.0, "precip_intensity": 0.0,
 		"cloud_cover": 0.15, "sun_preset": "Noon", "weather_preset": "Clear",
 	},
@@ -254,6 +256,8 @@ func load_settings() -> Error:
 	var environment: Dictionary = merged["environment"]
 	if environment["weather_preset"] not in WEATHER_PRESETS:
 		environment["weather_preset"] = "Clear"
+	for key in LIGHT_BRIGHTNESS_KEYS:
+		environment[key] = clampf(_finite_number(environment[key], 1.0), 0.0, 2.0)
 	environment["sun_elevation_deg"] = clampf(environment["sun_elevation_deg"], -15.0, 80.0)
 	environment["fog_visibility_m"] = clampf(environment["fog_visibility_m"], 30.0, 2000.0)
 	environment["precip_intensity"] = clampf(environment["precip_intensity"], 0.0, 1.0)

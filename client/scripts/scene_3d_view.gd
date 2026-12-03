@@ -13,6 +13,11 @@ const PED_WALK_COLOR := Color(0.204, 0.827, 0.600, 1.0)
 const PED_WAIT_COLOR := Color(0.984, 0.749, 0.141, 1.0)
 const PED_JAYWALK_COLOR := Color(0.957, 0.247, 0.369, 1.0)
 const STREETLIGHT_LIMIT := 12
+const NPC_HEADLIGHT_LIMIT := 8
+const NPC_HEADLIGHT_RADIUS_SQUARED := 65.0 * 65.0
+const NPC_HEADLIGHT_COLOR := Color("#fff2dc")
+
+signal lighting_availability_changed
 const STOPPED_COLOR := Color(0.937, 0.267, 0.267, 1.0)
 
 var ego_vehicle: JoltEgoVehicle
@@ -50,6 +55,10 @@ var _cloud_cover := 0.15
 var driver_fov_deg := 64.0
 var _hazard_nodes: Dictionary = {}
 var _night_active := false
+var _streetlight_brightness := 1.0
+var _npc_headlight_brightness := 1.0
+var _npc_headlights: Array[SpotLight3D] = []
+var _npc_lens_mesh: BoxMesh
 var _streetlight_positions: Array[Vector3] = []
 var _streetlights: Array[SpotLight3D] = []
 var _streetlight_lens_sizes: Array[Vector2] = []
@@ -85,11 +94,20 @@ func set_environment_controls(settings: Dictionary) -> void:
 	_sun_preset = settings["sun_preset"]
 	_weather_preset = settings["weather_preset"]
 	_sun_elevation = settings["sun_elevation_deg"]
+	_streetlight_brightness = settings["streetlight_brightness"]
+	_npc_headlight_brightness = settings["npc_headlight_brightness"]
 	_fog_visibility = settings["fog_visibility_m"]
 	_precip_intensity = settings["precip_intensity"]
 	_cloud_cover = settings["cloud_cover"]
 	_apply_atmosphere()
 	sync_environment({})
+
+
+func set_lighting_brightness(streetlights: float, npc_headlights: float) -> void:
+	_streetlight_brightness = streetlights
+	_npc_headlight_brightness = npc_headlights
+	_update_streetlights()
+	_update_npc_headlight_setting()
 
 
 func set_driver_fov(value: float) -> void:
@@ -354,6 +372,8 @@ func _apply_atmosphere() -> void:
 	_sun.visible = not _night_active
 	ego_vehicle.set_headlights_enabled(_night_active)
 	_update_streetlights()
+	_update_npc_headlight_setting()
+	lighting_availability_changed.emit()
 	_sky_mat.sky_top_color = sky_top
 	_sky_mat.sky_horizon_color = sky_hor
 	_sky_mat.ground_bottom_color = ground_bottom
@@ -415,10 +435,20 @@ func _build_streetlight_lenses() -> void:
 	_world_root.add_child(_streetlight_lenses)
 
 
+func night_lighting_available() -> bool:
+	return _sun_elevation <= 8.0
+
+
+func streetlights_available() -> bool:
+	return night_lighting_available() and not _streetlight_positions.is_empty()
+
+
 func _update_streetlights() -> void:
-	var active := _sun_elevation <= 8.0
+	var active := streetlights_available() and _streetlight_brightness > 0.0
 	if is_instance_valid(_streetlight_lenses):
 		_streetlight_lenses.visible = active
+		var lens := _streetlight_lenses.multimesh.mesh as BoxMesh
+		(lens.material as StandardMaterial3D).emission_energy_multiplier = 2.6 * _streetlight_brightness
 	var nearby: Array[Vector3] = []
 	if active:
 		var origin := ego_vehicle.global_position
@@ -430,7 +460,6 @@ func _update_streetlights() -> void:
 		var light := SpotLight3D.new()
 		light.light_color = Color(1.0, 0.84, 0.62)
 		light.light_temperature = 3200.0
-		light.light_energy = 2.9
 		light.spot_range = 28.0
 		light.spot_angle = 62.0
 		light.spot_angle_attenuation = 0.65
@@ -440,8 +469,72 @@ func _update_streetlights() -> void:
 	for index in _streetlights.size():
 		var light := _streetlights[index]
 		light.visible = index < count
+		light.light_energy = 2.9 * _streetlight_brightness if light.visible else 0.0
 		if light.visible:
 			light.global_position = nearby[index] + Vector3.DOWN * 0.08
+
+
+func _npc_headlights_active() -> bool:
+	return night_lighting_available() and _npc_headlight_brightness > 0.0
+
+
+func _add_npc_lenses(vehicle: Node3D, length: float, width: float, height: float) -> void:
+	if _npc_lens_mesh == null:
+		_npc_lens_mesh = BoxMesh.new()
+		_npc_lens_mesh.size = Vector3(0.04, 0.10, 0.24)
+		var material := StandardMaterial3D.new()
+		material.albedo_color = NPC_HEADLIGHT_COLOR.darkened(0.66)
+		_npc_lens_mesh.material = material
+		VehicleAssetLibrary.set_lamp_emission([material], NPC_HEADLIGHT_COLOR, 3.8 * _npc_headlight_brightness if _npc_headlights_active() else 0.0)
+	var lenses := Node3D.new()
+	lenses.position = Vector3(length * 0.5 + 0.02, height, 0.0)
+	lenses.visible = _npc_headlights_active()
+	vehicle.add_child(lenses)
+	vehicle.set_meta("headlight_lenses", lenses)
+	for side in [-1.0, 1.0]:
+		var lens := MeshInstance3D.new()
+		lens.mesh = _npc_lens_mesh
+		lens.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		lens.position.z = side * width * 0.39
+		lenses.add_child(lens)
+
+
+func _update_npc_headlight_setting() -> void:
+	var active := _npc_headlights_active()
+	if _npc_lens_mesh != null:
+		VehicleAssetLibrary.set_lamp_emission([_npc_lens_mesh.material], NPC_HEADLIGHT_COLOR, 3.8 * _npc_headlight_brightness if active else 0.0)
+	for node: Node3D in _entity_nodes.values():
+		if node.has_meta("headlight_lenses"):
+			(node.get_meta("headlight_lenses") as Node3D).visible = active
+	_update_npc_headlight_pool()
+
+
+func _update_npc_headlight_pool() -> void:
+	var nearby: Array[Node3D] = []
+	if _npc_headlights_active():
+		var origin := ego_vehicle.global_position
+		for node: Node3D in _entity_nodes.values():
+			if node.has_meta("headlight_lenses") and origin.distance_squared_to(node.global_position) <= NPC_HEADLIGHT_RADIUS_SQUARED:
+				nearby.append(node)
+		nearby.sort_custom(func(a: Node3D, b: Node3D) -> bool:
+			return origin.distance_squared_to(a.global_position) < origin.distance_squared_to(b.global_position))
+	var count := mini(nearby.size(), NPC_HEADLIGHT_LIMIT)
+	while _npc_headlights.size() < count:
+		var light := SpotLight3D.new()
+		light.light_color = NPC_HEADLIGHT_COLOR
+		light.shadow_enabled = false
+		light.spot_range = 23.0
+		light.spot_angle = 31.0
+		add_child(light)
+		_npc_headlights.append(light)
+	for index in _npc_headlights.size():
+		var light := _npc_headlights[index]
+		light.visible = index < count
+		light.light_energy = 1.6 * _npc_headlight_brightness if light.visible else 0.0
+		if light.visible:
+			var mount := nearby[index].get_meta("headlight_lenses") as Node3D
+			var aim := Basis.looking_at(Vector3(1.0, -0.12, 0.0))
+			light.global_transform = mount.global_transform * Transform3D(aim, Vector3.ZERO)
 
 
 func clear_entities() -> void:
@@ -450,6 +543,7 @@ func clear_entities() -> void:
 		if is_instance_valid(node):
 			node.queue_free()
 	_entity_nodes.clear()
+	_update_npc_headlight_pool()
 	_prev_by_id.clear()
 	for id in _hazard_nodes.keys():
 		_remove_hazard(id)
@@ -477,6 +571,7 @@ func mount_parsed_glb(parsed: Dictionary) -> Dictionary:
 	_streetlight_lens_sizes.clear()
 	_streetlight_lenses = null
 	_update_streetlights()
+	lighting_availability_changed.emit()
 	_road_surfaces.clear()
 	_ring_road_material = null
 	_cover_surfaces.clear()
@@ -500,6 +595,7 @@ func mount_parsed_glb(parsed: Dictionary) -> Dictionary:
 	_collect_streetlights(scene_node)
 	_build_streetlight_lenses()
 	_update_streetlights()
+	lighting_availability_changed.emit()
 	sync_environment({})
 	return {
 		"ok": true,
@@ -592,6 +688,7 @@ func build_from_map(bridge: MovaraBridge, map_data: Dictionary) -> void:
 	_streetlight_lens_sizes.clear()
 	_streetlight_lenses = null
 	_update_streetlights()
+	lighting_availability_changed.emit()
 	_road_surfaces.clear()
 	_ring_road_material = null
 	_cover_surfaces.clear()
@@ -960,6 +1057,8 @@ func sync_snapshot(
 			var orphan: Node3D = _entity_nodes[existing_id]
 			orphan.queue_free()
 			_entity_nodes.erase(existing_id)
+	if _npc_headlights_active():
+		_update_npc_headlight_pool()
 
 
 func _sync_hazards(bridge: MovaraBridge, hazards: Array) -> void:
@@ -1098,6 +1197,8 @@ func _create_npc_node(kind: String, entity: Dictionary) -> Node3D:
 			if not rig.is_empty():
 				root.add_child(rig["node"])
 				root.set_meta("light_rig", rig)
+				var vehicle_bounds: AABB = rig["bounds"]
+				_add_npc_lenses(root, vehicle_bounds.size.x, vehicle_bounds.size.z, clampf(vehicle_bounds.size.y * 0.39, 0.55, 0.95))
 				return root
 
 		var body := MeshInstance3D.new()
@@ -1144,6 +1245,7 @@ func _create_npc_node(kind: String, entity: Dictionary) -> Node3D:
 				lamp.position = Vector3(x_sign * l * 0.505, 0.66, side_sign * w * 0.38)
 				root.add_child(lamp)
 
+		_add_npc_lenses(root, l, w, 0.66)
 		root.set_meta("light_rig", {
 			"brake_mats": [brake_mat],
 			"left_blinker_mats": [left_mat],
