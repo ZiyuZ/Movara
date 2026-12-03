@@ -6,9 +6,12 @@
 //! - State/world errors (`EntityNotFound`, `InvalidStateTransition`, `InitialOverlap`,
 //!   `MapValidation`) -> Python `RuntimeError`
 
+use std::path::Path;
+
 use movara_core::{
     Command, ControlMode, CoreError, EntityId, EntityKind, EnvironmentState, HazardKind,
-    MotionStatus, Precipitation, Simulation, SimulationConfig, Vec2, Vec3,
+    MotionStatus, OpenWorldTraffic, Precipitation, RoadNetwork, Simulation, SimulationConfig,
+    TrafficFlowConfig, Vec2, Vec3, parse_xodr_file,
 };
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
@@ -277,9 +280,55 @@ impl NativeSimulation {
     }
 }
 
+/// In-process OpenDRIVE traffic simulation exposed to Python.
+#[pyclass(module = "movara._native")]
+pub struct NativeOpenWorldTraffic {
+    traffic: OpenWorldTraffic,
+}
+
+#[pymethods]
+impl NativeOpenWorldTraffic {
+    #[new]
+    #[pyo3(signature = (xodr_path, target_vehicle_count=24, seed=42))]
+    pub fn new(xodr_path: &str, target_vehicle_count: usize, seed: u64) -> PyResult<Self> {
+        let map = parse_xodr_file(Path::new(xodr_path)).map_err(core_error_to_py)?;
+        let network = RoadNetwork::from_opendrive(&map, 2.5).map_err(core_error_to_py)?;
+        let config = TrafficFlowConfig {
+            target_vehicle_count,
+            ..TrafficFlowConfig::default()
+        };
+        let traffic = OpenWorldTraffic::new(network, config, seed).map_err(core_error_to_py)?;
+        Ok(Self { traffic })
+    }
+
+    pub fn set_traffic_model(&mut self, preset: &str) -> PyResult<()> {
+        self.traffic
+            .set_traffic_model(preset.parse().map_err(core_error_to_py)?);
+        Ok(())
+    }
+
+    #[getter]
+    pub fn traffic_model(&self) -> &'static str {
+        self.traffic.traffic_model().as_str()
+    }
+
+    #[pyo3(signature = (dt=0.02))]
+    pub fn step(&mut self, py: Python<'_>, dt: f64) -> PyResult<String> {
+        let stats = py
+            .detach(|| self.traffic.step(dt))
+            .map_err(core_error_to_py)?;
+        serde_json::to_string(&stats).map_err(json_error_to_py)
+    }
+
+    pub fn vehicles_json(&self) -> PyResult<String> {
+        serde_json::to_string(self.traffic.vehicles()).map_err(json_error_to_py)
+    }
+}
+
 #[pymodule]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("ENTITY_STATE_STRIDE", ENTITY_STATE_STRIDE)?;
     m.add_class::<NativeSimulation>()?;
+    m.add_class::<NativeOpenWorldTraffic>()?;
     Ok(())
 }

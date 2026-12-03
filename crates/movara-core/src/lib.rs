@@ -16,6 +16,7 @@ pub mod road_network;
 pub mod schema;
 pub mod signal;
 pub mod simulation;
+pub mod traffic_model;
 
 pub use contact::{ActiveContact, ContactHit, SweptEntity};
 pub use entity::{
@@ -47,6 +48,7 @@ pub use road_network::{
 pub use schema::{Command, CommandResult, DomainEvent, StepResult, WorldSnapshot};
 pub use signal::{SignalColor, SignalController, SignalGroup, SignalSnapshot, SignalTimingConfig};
 pub use simulation::{PedestrianSpawnSpec, Simulation, SimulationConfig, VehicleSpawnSpec};
+pub use traffic_model::{IdmParameters, TrafficModelPreset};
 
 // Compile-time guarantee: Simulation must be `Send` so outer callers can run multiple
 // independent instances concurrently.

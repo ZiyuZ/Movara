@@ -17,7 +17,8 @@ use movara_core::{
     Command, ControlMode, CoordTransform, CoreError, EntityId, EntityKind, EntitySnapshot,
     EnvironmentState, Footprint, GodotQuat, GodotVec3, HazardKind, MotionStatus, OpenWorldTraffic,
     Pose3, Precipitation, Quat, RoadNetwork, SignalColor, SignalGroup, Simulation,
-    SimulationConfig, StepResult, TrafficFlowConfig, Vec2, Vec3, WorldSnapshot, parse_xodr_file,
+    SimulationConfig, StepResult, TrafficFlowConfig, TrafficModelPreset, Vec2, Vec3, WorldSnapshot,
+    parse_xodr_file,
 };
 use movara_server::protocol::{read_frame, write_frame};
 use movara_server::{ClientMessage, ClientRole, ServerMessage};
@@ -357,6 +358,26 @@ impl MovaraBridge {
     #[func]
     pub fn is_opendrive_mode(&self) -> bool {
         matches!(self.backend, Backend::OpenDrive { .. })
+    }
+
+    #[func]
+    pub fn set_traffic_model(&mut self, preset: GString) -> bool {
+        let preset = match preset.to_string().parse::<TrafficModelPreset>() {
+            Ok(preset) => preset,
+            Err(err) => return self.fail_non_fatal(err.to_string()),
+        };
+        let Backend::OpenDrive {
+            traffic,
+            flow_config,
+            ..
+        } = &mut self.backend
+        else {
+            return self.fail_non_fatal("Traffic model requires an OpenDRIVE map");
+        };
+        traffic.set_traffic_model(preset);
+        flow_config.traffic_model = preset;
+        self.last_error.clear();
+        true
     }
 
     #[func]

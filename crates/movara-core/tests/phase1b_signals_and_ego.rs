@@ -5,10 +5,10 @@ use std::{collections::BTreeMap, path::PathBuf};
 
 use movara_core::contact::footprints_overlap;
 use movara_core::{
-    CoreError, EnvironmentState, Footprint, OpenWorldTraffic, PedestrianBehaviorState, Pose3,
-    RoadNetwork, SignalColor, SignalGroup, Simulation, SimulationConfig, SurfacePatch,
-    SurfacePatchShape, TrafficFlowConfig, Vec2, Vec3, are_vertically_separated, parse_xodr,
-    parse_xodr_file,
+    CoreError, DirectedLane, EnvironmentState, Footprint, HazardKind, LaneKey, OpenWorldTraffic,
+    PedestrianBehaviorState, Pose3, RoadNetwork, SignalColor, SignalGroup, Simulation,
+    SimulationConfig, SurfacePatch, SurfacePatchShape, TrafficFlowConfig, TrafficModelPreset, Vec2,
+    Vec3, are_vertically_separated, parse_xodr, parse_xodr_file,
 };
 
 #[test]
@@ -392,6 +392,185 @@ fn opendrive_ego_external_physics_and_vertical_separation() {
     flow.clear_ego_contact().expect("clear ego contact");
     assert!(!flow.ego_contact_active());
     assert_eq!(flow.ego_contact_other_id(), None);
+}
+
+fn short_junction_traffic() -> OpenWorldTraffic {
+    let endpoints = [0.0, 30.0, 33.0, 110.0];
+    let driving_lanes = endpoints
+        .windows(2)
+        .enumerate()
+        .map(|(index, pair)| DirectedLane {
+            index,
+            key: LaneKey {
+                road_id: index.to_string(),
+                section_index: 0,
+                lane_id: -1,
+            },
+            is_junction_lane: index == 1,
+            length: pair[1] - pair[0],
+            speed_limit: 11.0,
+            polyline: pair.iter().map(|&x| Vec3::new(x, 0.0, 0.0)).collect(),
+            widths: vec![3.5; 2],
+            predecessors: index.checked_sub(1).into_iter().collect(),
+            successors: (index + 1..3).take(1).collect(),
+            signal_group: None,
+        })
+        .collect();
+    let network = RoadNetwork {
+        name: "Short junction".into(),
+        bounds_min: Vec3::ZERO,
+        bounds_max: Vec3::new(110.0, 0.0, 0.0),
+        driving_lanes,
+        entry_lanes: vec![0],
+        exit_lanes: vec![2],
+        sidewalks: Vec::new(),
+        crosswalks: Vec::new(),
+        signals: Vec::new(),
+    };
+    OpenWorldTraffic::new(
+        network,
+        TrafficFlowConfig {
+            target_vehicle_count: 2,
+            min_spawn_clearance_m: 10.0,
+            ..TrafficFlowConfig::default()
+        },
+        42,
+    )
+    .expect("spawn one car on each side of the junction")
+}
+
+#[test]
+fn opendrive_clear_contact_allows_driving_away_while_overlapping() {
+    let mut flow = short_junction_traffic();
+    flow.set_ego_external_physics(true)
+        .expect("enable external physics");
+    let other_id = flow.vehicles()[1].id;
+    flow.sync_ego_pose(flow.vehicles()[1].pose, Vec3::ZERO)
+        .expect("collide with NPC");
+    flow.step(0.02).expect("detect contact");
+    assert_eq!(flow.ego_contact_other_id(), Some(other_id));
+
+    flow.clear_ego_contact().expect("clear contact");
+    for _ in 0..4 {
+        flow.step(0.02).expect("advance while still overlapping");
+        assert_eq!(flow.ego_contact_other_id(), None);
+        assert!(footprints_overlap(
+            Footprint::Rectangle {
+                length: 4.4,
+                width: 1.8
+            },
+            flow.vehicles()[0].pose,
+            Footprint::Rectangle {
+                length: 4.4,
+                width: 1.8
+            },
+            flow.vehicles()[1].pose,
+        ));
+    }
+
+    let mut separated = flow.vehicles()[1].pose;
+    separated.position.x -= 8.0;
+    flow.sync_ego_pose(separated, Vec3::ZERO)
+        .expect("back away");
+    flow.step(0.02).expect("record separation");
+    assert_eq!(flow.ego_contact_other_id(), None);
+    flow.sync_ego_pose(flow.vehicles()[1].pose, Vec3::ZERO)
+        .expect("hit the same NPC again");
+    flow.step(0.02).expect("detect new contact");
+    assert_eq!(flow.ego_contact_other_id(), Some(other_id));
+}
+
+#[test]
+fn idm_traffic_model_presets_and_intersection_anti_gridlock() {
+    use TrafficModelPreset::{IdmAggressive, IdmCautious, IdmStandard};
+
+    let presets = [IdmCautious, IdmStandard, IdmAggressive];
+    let headways = presets.map(|preset| preset.parameters().time_headway_s);
+    assert!(headways[0] > headways[1] && headways[1] > headways[2]);
+    let acceleration =
+        presets.map(|preset| preset.compute_idm_acceleration(8.0, 11.0, 18.0, 2.0, 1.0));
+    assert!(acceleration[0] < acceleration[1] && acceleration[1] < acceleration[2]);
+    assert!(IdmStandard.compute_idm_acceleration(8.0, 11.0, 18.0, 2.0, 0.42) < acceleration[1]);
+
+    let mut flow = short_junction_traffic();
+    assert_eq!(flow.traffic_model(), IdmStandard);
+    flow.set_traffic_model(IdmCautious);
+    assert_eq!(flow.traffic_model(), IdmCautious);
+    flow.spawn_road_hazard(HazardKind::FallenCargo, Vec3::new(41.5, 0.0, 0.0), 0.0)
+        .expect("block the exit");
+    for _ in 0..500 {
+        flow.step(0.02).expect("step with blocked exit");
+        assert_eq!(flow.vehicles()[0].lane_index, 0);
+    }
+    let waiting = &flow.vehicles()[0];
+    assert!(
+        (27.0..=28.5).contains(&waiting.s_along_lane)
+            && waiting.speed < 0.35
+            && waiting.brake_light,
+        "{waiting:?}"
+    );
+    flow.clear_road_hazards();
+    for _ in 0..500 {
+        flow.step(0.02).expect("step with open exit");
+    }
+    assert_eq!(
+        flow.vehicles()[0].lane_index,
+        2,
+        "the waiting vehicle must clear the junction"
+    );
+
+    for map_name in ["ScenarioBasic", "USCityBlockBidirectional"] {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("../../.local/maps/{map_name}/{map_name}.xodr"));
+        if !path.exists() {
+            continue;
+        }
+        let map = parse_xodr_file(&path).expect("parse real map");
+        let network = RoadNetwork::from_opendrive(&map, 2.5).expect("build real map");
+        for preset in presets {
+            let config = TrafficFlowConfig {
+                traffic_model: preset,
+                ..TrafficFlowConfig::default()
+            };
+            let footprint = Footprint::Rectangle {
+                length: config.vehicle_length,
+                width: config.vehicle_width,
+            };
+            let mut traffic = OpenWorldTraffic::new(network.clone(), config, 2026)
+                .expect("spawn real map traffic");
+            let mut window_speed = 0.0;
+            for tick in 1..=1_500 {
+                traffic.step(0.02).expect("step real map traffic");
+                assert!(
+                    !traffic.ego_contact_active(),
+                    "{map_name} {preset:?} contact at tick {tick}"
+                );
+                for (index, car) in traffic.vehicles().iter().enumerate() {
+                    window_speed += car.speed;
+                    for other in &traffic.vehicles()[index + 1..] {
+                        assert!(
+                            are_vertically_separated(
+                                car.pose.position.z,
+                                config.vehicle_height,
+                                other.pose.position.z,
+                                config.vehicle_height
+                            ) || !footprints_overlap(footprint, car.pose, footprint, other.pose),
+                            "{map_name} {preset:?} overlap at tick {tick}: {} / {}",
+                            car.id,
+                            other.id,
+                        );
+                    }
+                }
+                if tick % 500 == 0 {
+                    assert!(
+                        window_speed / (500 * config.target_vehicle_count) as f64 > 1.0,
+                        "{map_name} {preset:?} stalled at tick {tick}"
+                    );
+                    window_speed = 0.0;
+                }
+            }
+        }
+    }
 }
 
 #[test]
