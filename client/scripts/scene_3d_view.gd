@@ -94,12 +94,19 @@ func set_driver_fov(value: float) -> void:
 		camera.fov = value
 
 
+func set_cockpit_calibration(seat_offset: Vector3, mirror_offset: Vector3, mirror_scale: float) -> void:
+	ego_vehicle.set_cockpit_calibration(seat_offset, mirror_offset, mirror_scale)
+	if driver_cockpit_mode:
+		_update_camera(0.0)
+
+
 func set_driver_cockpit_mode(enabled: bool) -> void:
 	driver_cockpit_mode = enabled
 	if ego_vehicle != null:
 		ego_vehicle.set_cockpit_view(enabled)
 	if camera != null:
 		camera.keep_aspect = Camera3D.KEEP_HEIGHT
+		camera.near = 0.04 if enabled else 0.05
 		camera.fov = driver_fov_deg if enabled else 62.0
 
 

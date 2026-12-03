@@ -8,6 +8,17 @@ const TRAFFIC_DEFAULTS := {
 	"Gipps": [1.0, 2.5, 1.6, 3.2],
 }
 
+const COCKPIT_CALIBRATION_LIMITS := {
+	"seat_offset_x": Vector2(-0.25, 0.25),
+	"seat_offset_y": Vector2(-0.18, 0.18),
+	"seat_offset_z": Vector2(-0.20, 0.20),
+	"center_mirror_x": Vector2(-0.20, 0.20),
+	"center_mirror_y": Vector2(-0.15, 0.15),
+	"center_mirror_z": Vector2(-0.20, 0.20),
+	"center_mirror_scale": Vector2(0.6, 1.6),
+	"virtual_mirror_scale": Vector2(0.6, 1.6),
+}
+
 const DEFAULTS := {
 	"window": {"width": 1600, "height": 900, "maximized": false},
 	"ui": {"bubble_lifetime_s": 11.0, "bubble_fade_s": 3.0, "language": "en", "show_telemetry": true},
@@ -15,6 +26,9 @@ const DEFAULTS := {
 		"vertical_fov_deg": 64.0,
 		"hide_steering_wheel": false, "virtual_side_mirrors": false, "windshield_hud": false,
 		"immersive_driving": true, "show_telemetry": false, "show_key_hints": false, "show_sim_bubbles": false,
+		"seat_offset_x": 0.0, "seat_offset_y": 0.0, "seat_offset_z": 0.0,
+		"center_mirror_x": 0.0, "center_mirror_y": 0.0, "center_mirror_z": 0.0,
+		"center_mirror_scale": 1.0, "virtual_mirror_scale": 1.0,
 	},
 	"connection": {
 		"show_launcher": true, "remote_address": "127.0.0.1:17890",
@@ -89,6 +103,9 @@ func load_settings() -> Error:
 		if (prior is int or prior is float) and is_finite(float(prior)):
 			cockpit["vertical_fov_deg"] = prior
 	cockpit["vertical_fov_deg"] = clampf(cockpit["vertical_fov_deg"], 45.0, 90.0)
+	for key in COCKPIT_CALIBRATION_LIMITS:
+		var limits: Vector2 = COCKPIT_CALIBRATION_LIMITS[key]
+		cockpit[key] = clampf(cockpit[key], limits.x, limits.y)
 	var traffic: Dictionary = merged["traffic"]
 	if not parsed.has("traffic"):
 		var prior_values: Array = TRAFFIC_DEFAULTS[connection["last_traffic_model"]]

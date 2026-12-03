@@ -56,6 +56,8 @@ var _hud_status: Label
 var _hud_left_indicator: Label
 var _hud_right_indicator: Label
 var _mirror_panels: Array[PanelContainer] = []
+var _calibration_toggle: Button
+var _calibration_scroll: ScrollContainer
 var _client_config := ClientConfig.new()
 var _settings_timer: Timer
 var _settings_ready := false
@@ -250,12 +252,14 @@ func _build_ui() -> void:
 	_localize_text(_btn_cockpit, "Cockpit ▾", "座舱 ▾")
 	_localize_text(_btn_traffic, "Traffic ▾", "交通流 ▾")
 	var toolbar_buttons := [_btn_play, _btn_view, _btn_mode, _btn_env, _btn_cockpit, _btn_traffic]
-	var toolbar_widths := [80, 56, 72, 82, 112, 104]
+	var toolbar_widths := [80, 56, 72, 0, 0, 0]
 	for index in toolbar_buttons.size():
 		var button: Button = toolbar_buttons[index]
 		button.theme_type_variation = &"ToolbarButton"
 		button.custom_minimum_size.x = toolbar_widths[index]
 		hbox.add_child(button)
+	for button in [_btn_env, _btn_cockpit, _btn_traffic]:
+		button.add_theme_font_size_override("font_size", 14)
 
 	resized.connect(_layout_titlebar_width)
 	_layout_titlebar_width()
@@ -659,6 +663,11 @@ func _layout_titlebar_width() -> void:
 	_command_search_button.text = "" if compact else _text("Search commands…   Ctrl+K", "搜索命令… Ctrl+K")
 	_command_search_button.custom_minimum_size.x = 36 if compact else 210
 	(_btn_env.get_parent() as HBoxContainer).add_theme_constant_override("separation", 2 if compact else 6)
+	var panel_width := 82.0 if _command_palette.display_language == "zh" else 92.0
+	for button in [_btn_env, _btn_cockpit, _btn_traffic]:
+		panel_width = maxf(panel_width, ceilf(button.get_minimum_size().x))
+	for button in [_btn_env, _btn_cockpit, _btn_traffic]:
+		button.custom_minimum_size.x = panel_width
 	_position_panels.call_deferred()
 
 
@@ -824,6 +833,7 @@ func _apply_client_settings() -> void:
 	_bubble_toggle.set_pressed_no_signal(cockpit["show_sim_bubbles"])
 	_traffic_keep_clear.set_pressed_no_signal(_client_config.values["traffic"]["keep_clear"])
 	_scene_3d.ego_vehicle.set_steering_wheel_hidden(_hide_wheel_toggle.button_pressed)
+	_apply_cockpit_calibration()
 	_update_driver_projection()
 	_refresh_side_mirrors()
 	_refresh_windshield_hud()
@@ -1030,16 +1040,6 @@ func _build_mirror_panels(stage: Control) -> void:
 		frame.add_theme_stylebox_override("panel", style)
 		stage.add_child(frame)
 		frame.set_anchors_and_offsets_preset(anchors[index])
-		if index == 2:
-			frame.offset_left = -138
-			frame.offset_right = 138
-			frame.offset_top = 18
-			frame.offset_bottom = 104
-		else:
-			frame.offset_left = 18 if index == 0 else -262
-			frame.offset_right = 262 if index == 0 else -18
-			frame.offset_top = -132
-			frame.offset_bottom = -18
 		var texture := TextureRect.new()
 		texture.texture = _scene_3d.ego_vehicle.mirror_texture(index)
 		texture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -1116,11 +1116,20 @@ func _layout_side_mirrors() -> void:
 	var right_inset := 18.0
 	if _hint_panel.visible:
 		right_inset = maxf(right_inset, bottom - _hint_panel.get_global_rect().position.y + 8.0)
+	var mirror_scale := float(_client_config.values["cockpit"]["virtual_mirror_scale"])
+	var side_width := 244.0 * mirror_scale
 	for index in 2:
 		var frame := _mirror_panels[index]
 		var inset := left_inset if index == 0 else right_inset
-		frame.offset_top = -inset - 114.0
+		frame.offset_left = 18.0 if index == 0 else -18.0 - side_width
+		frame.offset_right = 18.0 + side_width if index == 0 else -18.0
+		frame.offset_top = -inset - 114.0 * mirror_scale
 		frame.offset_bottom = -inset
+	var center := _mirror_panels[2]
+	center.offset_left = -138.0 * mirror_scale
+	center.offset_right = 138.0 * mirror_scale
+	center.offset_top = 18.0
+	center.offset_bottom = 18.0 + 86.0 * mirror_scale
 
 
 func _toggle_telemetry() -> void:
@@ -1150,8 +1159,10 @@ func _refresh_cockpit_interaction() -> void:
 		if control is HSlider:
 			control.editable = driving
 			control.modulate.a = 1.0 if driving else 0.45
-		elif control is CheckButton:
+		elif control is BaseButton:
 			control.disabled = not driving
+	if not driving and _calibration_toggle.button_pressed:
+		_calibration_toggle.button_pressed = false
 	for toggle in [_telemetry_toggle, _hint_toggle, _bubble_toggle]:
 		toggle.disabled = not immersive
 	for id in ["cockpit.steering_wheel", "cockpit.side_mirrors", "view.windshield_hud"]:
@@ -2226,6 +2237,58 @@ func _build_cockpit_panel() -> void:
 	for control in [_hide_wheel_toggle, _side_mirrors_toggle, _windshield_hud_toggle, _immersive_toggle,
 		_telemetry_toggle, _hint_toggle, _bubble_toggle]:
 		_cockpit_controls.append(control)
+	column.add_child(HSeparator.new())
+	_calibration_toggle = Button.new()
+	_calibration_toggle.toggle_mode = true
+	_calibration_toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_localize_text(_calibration_toggle, "Calibration ▸", "位置校准 ▸")
+	_calibration_toggle.toggled.connect(_set_calibration_expanded)
+	_cockpit_controls.append(_calibration_toggle)
+	column.add_child(_calibration_toggle)
+	_calibration_scroll = ScrollContainer.new()
+	_calibration_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	column.add_child(_calibration_scroll)
+	_calibration_scroll.hide()
+	var calibration := VBoxContainer.new()
+	calibration.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_calibration_scroll.add_child(calibration)
+	for row in [
+		["seat_offset_x", "Seat X", "座椅 X"], ["seat_offset_y", "Seat Y", "座椅 Y"], ["seat_offset_z", "Seat Z", "座椅 Z"],
+		["center_mirror_x", "Mirror X", "内后视镜 X"], ["center_mirror_y", "Mirror Y", "内后视镜 Y"],
+		["center_mirror_z", "Mirror Z", "内后视镜 Z"], ["center_mirror_scale", "Mirror Scale", "内后视镜大小"],
+		["virtual_mirror_scale", "Virtual Mirror Size", "虚拟后视镜大小"],
+	]:
+		var limits: Vector2 = ClientConfig.COCKPIT_CALIBRATION_LIMITS[row[0]]
+		_add_settings_slider(calibration, row[1], row[2], row[0], limits.x, limits.y, 0.01, "cockpit")
+	var reset := _make_button("Reset Calibration", _reset_cockpit_calibration)
+	_localize_text(reset, "Reset Calibration", "重置校准")
+	calibration.add_child(reset)
+
+
+func _set_calibration_expanded(expanded: bool) -> void:
+	_calibration_scroll.visible = expanded
+	var arrow := " ▾" if expanded else " ▸"
+	_localize_text(_calibration_toggle, "Calibration" + arrow, "位置校准" + arrow)
+	_cockpit_panel.reset_size()
+	_position_panels.call_deferred()
+
+
+func _apply_cockpit_calibration() -> void:
+	var cockpit: Dictionary = _client_config.values["cockpit"]
+	_scene_3d.set_cockpit_calibration(
+		Vector3(cockpit["seat_offset_x"], cockpit["seat_offset_y"], cockpit["seat_offset_z"]),
+		Vector3(cockpit["center_mirror_x"], cockpit["center_mirror_y"], cockpit["center_mirror_z"]),
+		cockpit["center_mirror_scale"]
+	)
+	_layout_side_mirrors()
+
+
+func _reset_cockpit_calibration() -> void:
+	for key in ClientConfig.COCKPIT_CALIBRATION_LIMITS:
+		_client_config.values["cockpit"][key] = ClientConfig.DEFAULTS["cockpit"][key]
+	_refresh_settings_controls()
+	_apply_cockpit_calibration()
+	_schedule_settings_save()
 
 
 func _build_traffic_panel() -> void:
@@ -2316,7 +2379,10 @@ func _on_settings_slider_changed(value: float, key: String, section: String) -> 
 	_client_config.values[section][key] = lerpf(2000.0, 30.0, value / 100.0) if key == "fog_visibility_m" else value
 	match section:
 		"cockpit":
-			_update_driver_projection()
+			if key == "vertical_fov_deg":
+				_update_driver_projection()
+			else:
+				_apply_cockpit_calibration()
 		"traffic":
 			if key == "heterogeneity":
 				_refresh_traffic_controls()
@@ -2343,8 +2409,10 @@ func _update_slider_label(key: String, value: float) -> void:
 			label.text = "%d%%" % roundi(value)
 		"precip_intensity", "cloud_cover", "heterogeneity":
 			label.text = "%d%%" % roundi(value * 100.0)
+		"center_mirror_scale", "virtual_mirror_scale":
+			label.text = "%.2f×" % value
 		_:
-			label.text = "%.1f" % value
+			label.text = "%+.2f m" % value if ClientConfig.COCKPIT_CALIBRATION_LIMITS.has(key) else "%.1f" % value
 
 
 func _refresh_settings_controls() -> void:
@@ -2446,9 +2514,17 @@ func _position_panels() -> void:
 		if not panel.visible:
 			continue
 		var trigger := _panel_anchor(panel).get_global_rect()
+		var y := trigger.end.y + 6.0
+		if panel == _cockpit_panel and _calibration_scroll.visible:
+			var fixed_height := panel.get_combined_minimum_size().y - _calibration_scroll.get_combined_minimum_size().y
+			var content_height := (_calibration_scroll.get_child(0) as Control).get_combined_minimum_size().y
+			var scroll_height := clampf(size.y - y - fixed_height - 8.0, 48.0, content_height)
+			if not is_equal_approx(_calibration_scroll.custom_minimum_size.y, scroll_height):
+				_calibration_scroll.custom_minimum_size.y = scroll_height
+				panel.reset_size()
 		panel.global_position = Vector2(
 			clampf(trigger.end.x - panel.size.x, 8.0, maxf(8.0, size.x - panel.size.x - 8.0)),
-			trigger.end.y + 6.0
+			y
 		)
 
 
