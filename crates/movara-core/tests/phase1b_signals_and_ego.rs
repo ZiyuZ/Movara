@@ -519,6 +519,10 @@ fn idm_traffic_model_presets_and_intersection_anti_gridlock() {
         "the waiting vehicle must clear the junction"
     );
 
+    assert_traffic_runs_without_deadlock_or_overlap(&presets);
+}
+
+fn assert_traffic_runs_without_deadlock_or_overlap(presets: &[TrafficModelPreset]) {
     for map_name in ["ScenarioBasic", "USCityBlockBidirectional"] {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join(format!("../../.local/maps/{map_name}/{map_name}.xodr"));
@@ -527,7 +531,7 @@ fn idm_traffic_model_presets_and_intersection_anti_gridlock() {
         }
         let map = parse_xodr_file(&path).expect("parse real map");
         let network = RoadNetwork::from_opendrive(&map, 2.5).expect("build real map");
-        for preset in presets {
+        for &preset in presets {
             let config = TrafficFlowConfig {
                 traffic_model: preset,
                 ..TrafficFlowConfig::default()
@@ -571,6 +575,94 @@ fn idm_traffic_model_presets_and_intersection_anti_gridlock() {
             }
         }
     }
+}
+
+#[test]
+fn krauss_and_gipps_use_their_speed_envelopes() {
+    use TrafficModelPreset::{Gipps, Krauss};
+
+    for (model, expected_safe, expected_free) in [
+        (Krauss, 4.844_370_860_927_152, 8.48),
+        (Gipps, 3.323_413_371_312_564, 9.231_138_997_708_854),
+    ] {
+        let safe = model.next_speed(8.0, 13.0, 9.0, 4.0, 0.68, 0.2);
+        let free = model.next_speed(8.0, 13.0, f64::INFINITY, 0.0, 0.68, 0.2);
+        assert!((safe - expected_safe).abs() < 1e-10, "{model:?}: {safe}");
+        assert!((free - expected_free).abs() < 1e-10, "{model:?}: {free}");
+        assert_eq!(
+            model.next_speed(8.0, 0.0, f64::INFINITY, 0.0, 0.68, 0.2),
+            0.0
+        );
+        assert_eq!(model.next_speed(8.0, 13.0, 2.5, 0.0, 0.68, 0.2), 0.0);
+    }
+}
+
+#[test]
+fn krauss_and_gipps_classic_models_run_without_deadlock_or_overlap() {
+    use TrafficModelPreset::{Gipps, Krauss};
+
+    let presets = [Krauss, Gipps];
+    let network = red_light_approach_network();
+    for preset in presets {
+        assert_eq!(preset.as_str().parse::<TrafficModelPreset>(), Ok(preset));
+        let config = TrafficFlowConfig {
+            target_vehicle_count: 2,
+            min_spawn_clearance_m: 8.0,
+            traffic_model: preset,
+            ..TrafficFlowConfig::default()
+        };
+        let footprint = Footprint::Rectangle {
+            length: config.vehicle_length,
+            width: config.vehicle_width,
+        };
+        let brake_stations = [
+            EnvironmentState::clear(),
+            EnvironmentState::rain(),
+            EnvironmentState::snow(),
+        ]
+        .map(|environment| {
+            let mut traffic = OpenWorldTraffic::new(network.clone(), config, 42)
+                .expect("spawn leader and follower");
+            traffic.set_environment(environment).unwrap();
+            traffic.set_signal_override(SignalGroup::EastWest, Some(SignalColor::Red));
+            let (mut first_brake, mut slowed_for_leader) = (None, false);
+            for _ in 0..500 {
+                traffic.step(0.05).expect("step red-light traffic");
+                let [follower, leader] = traffic.vehicles() else {
+                    panic!("expected both vehicles to remain on the red-light approach");
+                };
+                assert!(!traffic.ego_contact_active());
+                assert!(!footprints_overlap(
+                    footprint,
+                    follower.pose,
+                    footprint,
+                    leader.pose
+                ));
+                assert!(leader.s_along_lane - follower.s_along_lane >= config.vehicle_length);
+                assert!(
+                    leader.speed <= config.cruise_speed_mps
+                        && follower.speed <= config.cruise_speed_mps
+                );
+                assert!(
+                    leader.s_along_lane <= 78.5,
+                    "{preset:?} crossed the stop line"
+                );
+                if leader.brake_light {
+                    first_brake.get_or_insert(leader.s_along_lane);
+                } else if first_brake.is_none() && follower.speed < leader.speed {
+                    slowed_for_leader = true;
+                }
+            }
+            assert!(slowed_for_leader, "{preset:?} did not slow for its leader");
+            assert!(traffic.vehicles().iter().all(|car| car.speed < 0.05));
+            first_brake.expect("the leader must brake for red")
+        });
+        assert!(
+            brake_stations[2] < brake_stations[1] && brake_stations[1] < brake_stations[0],
+            "{preset:?} should brake progressively earlier in rain and snow: {brake_stations:?}"
+        );
+    }
+    assert_traffic_runs_without_deadlock_or_overlap(&presets);
 }
 
 #[test]
@@ -807,8 +899,7 @@ fn pedestrian_test_network() -> RoadNetwork {
     RoadNetwork::from_opendrive(&map, 2.5).expect("build crossing")
 }
 
-#[test]
-fn slippery_roads_brake_earlier_at_a_red_light() {
+fn red_light_approach_network() -> RoadNetwork {
     let map = parse_xodr(r#"<OpenDRIVE><header revMajor="1" revMinor="8"/>
         <road id="1" length="80" junction="-1">
         <planView><geometry s="0" x="0" y="0" hdg="0" length="80"><line/></geometry></planView>
@@ -817,7 +908,12 @@ fn slippery_roads_brake_earlier_at_a_red_light() {
         </lane></right></laneSection></lanes>
         <signals><signal id="1" dynamic="yes" s="78" t="0" zOffset="0" orientation="+" type="1000001"/></signals>
         </road></OpenDRIVE>"#).expect("parse approach");
-    let network = RoadNetwork::from_opendrive(&map, 2.5).expect("build approach");
+    RoadNetwork::from_opendrive(&map, 2.5).expect("build approach")
+}
+
+#[test]
+fn slippery_roads_brake_earlier_at_a_red_light() {
+    let network = red_light_approach_network();
     let braking_station = |environment, patches| {
         let config = TrafficFlowConfig {
             target_vehicle_count: 1,

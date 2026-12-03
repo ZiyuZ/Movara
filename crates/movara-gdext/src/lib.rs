@@ -360,6 +360,8 @@ impl MovaraBridge {
         matches!(self.backend, Backend::OpenDrive { .. })
     }
 
+    /// Set the OpenDRIVE car-following model by its PascalCase preset name
+    /// (IdmStandard, IdmCautious, IdmAggressive, Krauss, or Gipps).
     #[func]
     pub fn set_traffic_model(&mut self, preset: GString) -> bool {
         let preset = match preset.to_string().parse::<TrafficModelPreset>() {

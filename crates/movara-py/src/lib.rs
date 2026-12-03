@@ -301,6 +301,8 @@ impl NativeOpenWorldTraffic {
         Ok(Self { traffic })
     }
 
+    /// Set the OpenDRIVE car-following model by its PascalCase preset name
+    /// (IdmStandard, IdmCautious, IdmAggressive, Krauss, or Gipps).
     pub fn set_traffic_model(&mut self, preset: &str) -> PyResult<()> {
         self.traffic
             .set_traffic_model(preset.parse().map_err(core_error_to_py)?);

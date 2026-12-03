@@ -1067,6 +1067,10 @@ impl OpenWorldTraffic {
             .min_spawn_clearance_m
             .max(self.config.vehicle_length + FOLLOW_MARGIN_M);
         let model = self.traffic_model();
+        let enforce_limit_at_transition = matches!(
+            model,
+            TrafficModelPreset::Krauss | TrafficModelPreset::Gipps
+        );
         let parameters = model.parameters();
         let mut occupants = vec![Vec::new(); self.network.driving_lanes.len()];
         let mut occupied_poses: BTreeMap<_, _> = self
@@ -1161,23 +1165,23 @@ impl OpenWorldTraffic {
                 .min(hazard_distance);
             let stop_distance = signal_distance.min(yield_distance);
             // Virtual leaders sit one standstill gap beyond the intended stop line.
-            let acceleration = model
-                .compute_idm_acceleration(
+            vehicle.speed = model
+                .next_speed(
                     original.speed,
                     cruise,
                     gap - self.config.vehicle_length,
-                    original.speed - leader_speed,
+                    leader_speed,
                     friction,
+                    dt,
                 )
-                .min(model.compute_idm_acceleration(
+                .min(model.next_speed(
                     original.speed,
                     cruise,
                     stop_distance + parameters.minimum_gap_m,
-                    original.speed,
+                    0.0,
                     friction,
-                ))
-                .max(-2.5 * parameters.braking_mps2 * friction);
-            vehicle.speed = (original.speed + acceleration * dt).max(0.0);
+                    dt,
+                ));
             let requested_travel = (0.5 * original.speed + 0.5 * vehicle.speed) * dt;
             let travel = requested_travel.min(free_distance).min(stop_distance);
             let mut limited_by_traffic = gap.is_finite() || stop_distance.is_finite();
@@ -1249,8 +1253,9 @@ impl OpenWorldTraffic {
                 }
                 vehicle.lane_index = next;
                 lane_start_s = 0.0;
-                if self.network.driving_lanes[next].speed_limit == 0.0 {
-                    vehicle.speed = 0.0;
+                let next_limit = self.network.driving_lanes[next].speed_limit;
+                if enforce_limit_at_transition || next_limit == 0.0 {
+                    vehicle.speed = vehicle.speed.min(next_limit);
                 }
                 s = if vehicle.speed == 0.0 { 0.0 } else { remaining };
                 if let Some(first) = first
