@@ -149,6 +149,7 @@ impl EnvironmentState {
         Ok(state)
     }
 
+    /// Build continuous weather, deriving sand coverage from sandstorm intensity.
     pub fn from_params(
         sun_elevation_deg: f64,
         sun_azimuth_deg: f64,
@@ -159,13 +160,10 @@ impl EnvironmentState {
         snow_cover: f64,
     ) -> Result<Self, CoreError> {
         let sand_cover = match precipitation {
-            Precipitation::Sandstorm { intensity } => (intensity * 0.88).clamp(0.0, 1.0),
+            Precipitation::Sandstorm { intensity } => intensity * 0.85,
             _ => 0.0,
         };
-        let wet_grip = 1.0 - 0.32 * road_wetness;
-        let snow_grip = 1.0 - 0.58 * snow_cover;
-        let sand_grip = 1.0 - 0.40 * sand_cover;
-        let state = Self {
+        Self {
             sun_elevation_deg,
             sun_azimuth_deg,
             precipitation,
@@ -173,11 +171,21 @@ impl EnvironmentState {
             cloud_cover,
             road_wetness,
             snow_cover,
-            sand_cover,
-            global_friction_scale: wet_grip.min(snow_grip).min(sand_grip).clamp(0.25, 1.0),
-        };
-        state.validate()?;
-        Ok(state)
+            sand_cover: 0.0,
+            global_friction_scale: 1.0,
+        }
+        .with_sand_cover(sand_cover)
+    }
+
+    /// Set explicit ground sand coverage and re-derive grip from the surface conditions.
+    pub fn with_sand_cover(mut self, sand_cover: f64) -> Result<Self, CoreError> {
+        self.sand_cover = sand_cover;
+        let wet_grip = 1.0 - 0.32 * self.road_wetness;
+        let snow_grip = 1.0 - 0.58 * self.snow_cover;
+        let sand_grip = 1.0 - 0.40 * sand_cover;
+        self.global_friction_scale = wet_grip.min(snow_grip).min(sand_grip).clamp(0.25, 1.0);
+        self.validate()?;
+        Ok(self)
     }
 
     /// The lowest grip among the global surface and patches on this elevation.

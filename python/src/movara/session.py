@@ -55,13 +55,13 @@ _SUN_PRESETS = {
     'Night': (-12.0, 160.0),
 }
 
-# Precipitation intensity, fog visibility, cloud cover, road wetness, snow cover, friction scale.
+# Intensity, visibility, cloud cover, wetness, snow cover, sand cover, friction scale.
 _WEATHER_PRESETS = {
-    'Clear': (0.0, 2_000.0, 0.15, 0.0, 0.0, 1.0),
-    'Fog': (0.0, 65.0, 0.65, 0.0, 0.0, 1.0),
-    'Rain': (0.7, 350.0, 0.85, 1.0, 0.0, 0.68),
-    'Snow': (0.7, 160.0, 0.90, 0.0, 1.0, 0.42),
-    'Sandstorm': (0.85, 85.0, 0.85, 0.0, 0.0, 0.60),
+    'Clear': (0.0, 2_000.0, 0.15, 0.0, 0.0, 0.0, 1.0),
+    'Fog': (0.0, 65.0, 0.65, 0.0, 0.0, 0.0, 1.0),
+    'Rain': (0.7, 350.0, 0.85, 1.0, 0.0, 0.0, 0.68),
+    'Snow': (0.7, 160.0, 0.90, 0.0, 1.0, 0.0, 0.42),
+    'Sandstorm': (0.85, 85.0, 0.85, 0.0, 0.0, 0.75, 0.60),
 }
 
 
@@ -282,9 +282,11 @@ class RemoteSession:
         if not isinstance(sun, str) or sun not in _SUN_PRESETS:
             raise ValueError(f'Invalid sun preset: {sun!r}')
         elevation, azimuth = _SUN_PRESETS[sun]
-        intensity, visibility, clouds, wetness, snow, friction = _WEATHER_PRESETS[weather]
+        intensity, visibility, clouds, wetness, snow, sand, friction = _WEATHER_PRESETS[weather]
+        if weather == 'Clear' and sun == 'Night':
+            visibility, clouds = 1_200.0, 0.25
         spec = EnvironmentSpec(elevation, azimuth, weather, intensity, visibility, clouds, wetness, snow)
-        self._set_environment(spec, friction)
+        self._set_environment(spec, sand, friction)
 
     def set_environment_params(
         self,
@@ -308,15 +310,15 @@ class RemoteSession:
             road_wetness,
             snow_cover,
         )
-        sand_cover = min(max(precip_intensity * 0.88, 0.0), 1.0) if weather == 'Sandstorm' else 0.0
+        sand_cover = precip_intensity * 0.88 if weather == 'Sandstorm' else 0.0
         friction = min(
             1.0 - 0.32 * road_wetness,
             1.0 - 0.58 * snow_cover,
             1.0 - 0.40 * sand_cover,
         )
-        self._set_environment(spec, friction)
+        self._set_environment(spec, sand_cover, friction)
 
-    def _set_environment(self, spec: EnvironmentSpec, friction: float) -> None:
+    def _set_environment(self, spec: EnvironmentSpec, sand_cover: float, friction: float) -> None:
         environment = asdict(spec)
         del environment['weather'], environment['precip_intensity']
         environment['precipitation'] = (
@@ -324,9 +326,7 @@ class RemoteSession:
             if spec.weather in ('Rain', 'Snow', 'Sandstorm')
             else 'None'
         )
-        environment['sand_cover'] = (
-            min(max(spec.precip_intensity * 0.88, 0.0), 1.0) if spec.weather == 'Sandstorm' else 0.0
-        )
+        environment['sand_cover'] = sand_cover
         environment['global_friction_scale'] = friction
         self._request({'SetEnvironment': {'environment': environment}})['CommandAck']
 

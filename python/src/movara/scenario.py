@@ -23,7 +23,7 @@ def _require_finite(name: str, value: float) -> None:
 
 @dataclass(frozen=True)
 class EnvironmentSpec:
-    """Continuous weather, lighting, and road surface parameters."""
+    """Continuous lighting and road surface parameters, including Sandstorm weather."""
 
     sun_elevation_deg: float
     sun_azimuth_deg: float

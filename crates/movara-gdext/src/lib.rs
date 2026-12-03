@@ -803,7 +803,7 @@ impl MovaraBridge {
         })
     }
 
-    /// Set the weather and sun presets for the current world, including Night.
+    /// Set weather and sun presets for the current world, including Sandstorm and Night.
     #[func]
     pub fn set_environment_preset(&mut self, weather: GString, sun: GString) -> bool {
         self.apply_environment(EnvironmentState::from_presets(
@@ -812,6 +812,7 @@ impl MovaraBridge {
         ))
     }
 
+    /// Sandstorm derives ground sand coverage from the supplied precipitation intensity.
     #[func]
     #[allow(clippy::too_many_arguments)]
     pub fn set_environment_params(

@@ -1,6 +1,6 @@
 use movara_core::{
-    Command, ControlMode, DomainEvent, EntityId, EntityKind, EnvironmentState, HazardKind,
-    MotionStatus, OpenWorldTraffic, Pose3, Precipitation, RoadNetwork, Simulation,
+    Command, ControlMode, CoreError, DomainEvent, EntityId, EntityKind, EnvironmentState,
+    HazardKind, MotionStatus, OpenWorldTraffic, Pose3, Precipitation, RoadNetwork, Simulation,
     SimulationConfig, TrafficFlowConfig, Vec3, VehicleSpawnSpec, parse_xodr,
 };
 
@@ -34,6 +34,59 @@ fn continuous_environment_validates_and_derives_grip() {
         assert!(build(clouds, wetness, snow).is_err());
     }
     assert!(Precipitation::from_weather("Clear", f64::INFINITY).is_err());
+}
+
+#[test]
+fn sandstorm_preset_and_continuous_grip() {
+    let preset = EnvironmentState::sandstorm();
+    assert_eq!(
+        EnvironmentState::from_presets("Sandstorm", "Noon").unwrap(),
+        preset
+    );
+    assert_eq!(
+        preset.precipitation,
+        Precipitation::Sandstorm { intensity: 0.85 }
+    );
+    assert_eq!(preset.fog_visibility_m, 85.0);
+    assert_eq!(preset.cloud_cover, 0.85);
+    assert_eq!(preset.sand_cover, 0.75);
+    assert_eq!(preset.global_friction_scale, 0.60);
+    assert_eq!(EnvironmentState::clear().sand_cover, 0.0);
+
+    let precipitation = Precipitation::from_weather("Sandstorm", 0.5).unwrap();
+    let continuous = |weather, wet, snow| {
+        EnvironmentState::from_params(15.0, 160.0, weather, 100.0, 0.85, wet, snow)
+    };
+    for (wet, snow, grip) in [(0.25, 0.1, 0.83), (1.0, 0.1, 0.68), (1.0, 1.0, 0.42)] {
+        let state = continuous(precipitation, wet, snow).unwrap();
+        assert_eq!(state.precipitation, precipitation);
+        assert!((state.sand_cover - 0.425).abs() < 1e-12);
+        assert!((state.effective_friction_at(Vec3::ZERO, &[]) - grip).abs() < 1e-12);
+    }
+    let state = continuous(precipitation, 1.0, 0.1).unwrap();
+    let explicit = state.with_sand_cover(1.0).unwrap();
+    assert_eq!(explicit.sand_cover, 1.0);
+    assert!((explicit.global_friction_scale - 0.60).abs() < 1e-12);
+    assert_eq!(state.with_sand_cover(0.0).unwrap().sand_cover, 0.0);
+    assert!(continuous(Precipitation::Sandstorm { intensity: 1.01 }, 0.0, 0.0).is_err());
+    assert!(Precipitation::from_weather("Sandstorm", f64::NAN).is_err());
+    let mut traffic = road_traffic();
+    traffic.set_environment(preset).unwrap();
+    for sand_cover in [-0.01, 1.01, f64::NAN, f64::INFINITY] {
+        assert!(matches!(
+            state.with_sand_cover(sand_cover),
+            Err(CoreError::InvalidParameter { field, .. }) if field == "sand_cover"
+        ));
+        assert!(
+            traffic
+                .set_environment(EnvironmentState {
+                    sand_cover,
+                    ..preset
+                })
+                .is_err()
+        );
+        assert_eq!(*traffic.environment(), preset);
+    }
 }
 
 #[test]

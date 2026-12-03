@@ -55,6 +55,18 @@ def test_scenario_json_loads_old_files_with_default_traffic_model(
         ScenarioConfig.from_json(path)
 
 
+def test_sandstorm_night_scenario_json_round_trip(tmp_path: Path, scenario: ScenarioConfig) -> None:
+    environment = EnvironmentSpec(-12.0, 160.0, 'Sandstorm', 0.85, 85.0, 0.85, 0.0, 0.0)
+    scenario = replace(scenario, environment=environment)
+    path = tmp_path / 'scenario.json'
+    scenario.to_json(path)
+    assert json.loads(path.read_text(encoding='utf-8'))['environment']['weather'] == 'Sandstorm'
+    assert ScenarioConfig.from_json(path) == scenario
+
+    with pytest.raises(ValueError, match='precip_intensity'):
+        replace(environment, precip_intensity=1.01)
+
+
 @pytest.mark.parametrize(
     ('section', 'field', 'value'),
     [
@@ -168,6 +180,12 @@ def test_local_environment_and_hazard_snapshots(scenario: ScenarioConfig) -> Non
     assert environment['fog_visibility_m'] == pytest.approx(65.0)
     assert environment['sun_elevation_deg'] == pytest.approx(6.0)
 
+    session.set_environment_preset('Sandstorm', 'Night')
+    environment = session.snapshot_dict()['environment']
+    assert environment['precipitation'] == {'Sandstorm': {'intensity': 0.85}}
+    assert environment['sun_elevation_deg'] == -12.0
+    assert environment['sand_cover'] == 0.75
+
     session.set_environment_params(33.0, 45.0, 'Snow', 0.5, 190.0, 0.8, 0.0, 0.4)
     environment = session.snapshot_dict()['environment']
     assert environment['precipitation']['Snow']['intensity'] == pytest.approx(0.5)
@@ -242,11 +260,29 @@ def test_remote_environment_and_hazard_snapshots(scenario: ScenarioConfig) -> No
                     }
                 )
 
-                controller.set_environment_preset('Sandstorm', 'Noon')
+                with pytest.raises(ValueError, match='weather'):
+                    controller.set_environment_preset('sandstorm', 'Night')
+                with pytest.raises(ValueError, match='sun'):
+                    controller.set_environment_preset('Sandstorm', 'night')
+
+                controller.set_environment_preset('Clear', 'Night')
+                env = observer.snapshot_dict()['environment']
+                assert env['fog_visibility_m'] == 1_200.0
+                assert env['cloud_cover'] == 0.25
+
+                controller.set_environment_preset('Sandstorm', 'Night')
                 env = observer.snapshot_dict()['environment']
                 assert env['precipitation'] == {'Sandstorm': {'intensity': 0.85}}
-                assert env['global_friction_scale'] == pytest.approx(0.60)
-                assert env['sand_cover'] == pytest.approx(0.75, abs=0.02)
+                assert env['sun_elevation_deg'] == -12.0
+                assert env['sun_azimuth_deg'] == 160.0
+                assert env['global_friction_scale'] == 0.60
+                assert env['sand_cover'] == 0.75
+
+                controller.set_environment_params(-12.0, 160.0, 'Sandstorm', 0.5, 110.0, 0.8, 0.0, 0.0)
+                env = observer.snapshot_dict()['environment']
+                assert env['precipitation'] == {'Sandstorm': {'intensity': 0.5}}
+                assert env['sand_cover'] == pytest.approx(0.44)
+                assert env['global_friction_scale'] == pytest.approx(0.824)
 
                 controller.set_environment_preset('Snow', 'Noon')
                 env = observer.snapshot_dict()['environment']

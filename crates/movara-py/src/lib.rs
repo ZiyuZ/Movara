@@ -178,11 +178,13 @@ impl NativeSimulation {
         })
     }
 
+    /// Set weather and sun presets, including Sandstorm and Night.
     pub fn set_environment_preset(&mut self, weather: &str, sun: &str) -> PyResult<()> {
         let state = EnvironmentState::from_presets(weather, sun).map_err(core_error_to_py)?;
         self.sim.set_environment(state).map_err(core_error_to_py)
     }
 
+    /// Sandstorm derives ground sand coverage from the supplied precipitation intensity.
     #[allow(clippy::too_many_arguments)]
     pub fn set_environment_params(
         &mut self,
