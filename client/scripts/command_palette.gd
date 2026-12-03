@@ -68,6 +68,13 @@ func register_command(
 		_shortcuts[key] = id
 
 
+func command_title(id: String) -> String:
+	var command: Command = _commands.get(id)
+	if command == null:
+		return id
+	return command.title_zh if display_language == "zh" else command.title_en
+
+
 func execute_command(id: String) -> bool:
 	var command: Command = _commands.get(id)
 	if command == null or not command.callback.is_valid():
@@ -103,7 +110,7 @@ func _ready() -> void:
 	_card.offset_top = 72.0
 	var frame := StyleBoxFlat.new()
 	frame.bg_color = Color("#f8fbff")
-	frame.set_corner_radius_all(10)
+	frame.set_corner_radius_all(6)
 	frame.set_border_width_all(1)
 	frame.border_color = Color("#d5dfe9")
 	frame.shadow_color = Color(0.06, 0.10, 0.18, 0.10)
@@ -212,7 +219,7 @@ func _input(event: InputEvent) -> void:
 func _row_style(background: Color, marker: Color) -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
 	style.bg_color = background
-	style.set_corner_radius_all(5)
+	style.set_corner_radius_all(6)
 	style.border_width_left = 3
 	style.border_color = marker
 	style.content_margin_left = 12

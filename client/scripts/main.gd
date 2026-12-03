@@ -8,6 +8,12 @@ const FIXED_DT := 0.02
 const DEFAULT_SEED := 2026
 const EGO_SYNC_DRIFT_LIMIT_M := 1.5
 const WINDOW_RESIZE_MARGIN := 6.0
+const WINDOW_ICON_PATH := "res://assets/icons/window-%s.svg"
+const TRAFFIC_MODELS := {
+	"IdmStandard": ["IDM Standard", "标准 IDM"],
+	"IdmCautious": ["IDM Cautious", "保守 IDM"],
+	"IdmAggressive": ["IDM Aggressive", "激进 IDM"],
+}
 
 var bridge: MovaraBridge
 var map_data: Dictionary = {}
@@ -45,6 +51,10 @@ var _using_core_environment_params := false
 var _sliders: Dictionary = {}
 var _slider_labels: Dictionary = {}
 var _menu_items: Dictionary = {}
+var _localized_controls: Dictionary = {}
+var _localized_tooltips: Dictionary = {}
+var _file_menu: PopupMenu
+var _window_icons: Dictionary[String, Texture2D] = {}
 var _window_chrome: bool
 var _btn_maximize: Button
 var _windowed_rect: Rect2i
@@ -72,6 +82,9 @@ var _contact_border: Panel
 var _event_feed: SimEventFeed
 var _available_maps: Array[Dictionary] = []
 var _status_label: Label
+var _telemetry_panel: PanelContainer
+var _telemetry_toggle: CheckButton
+var _telemetry_fps: int = -1
 var _command_search_button: Button
 var _hint_label: Label
 var _error_banner: PanelContainer
@@ -99,6 +112,7 @@ func _ready() -> void:
 	bridge = MovaraBridge.new()
 	_command_palette = CommandPalette.new()
 	_register_commands()
+	_load_window_icons()
 	_build_ui()
 	add_child(_command_palette)
 	_settings_timer = Timer.new()
@@ -187,6 +201,12 @@ func _build_ui() -> void:
 	_btn_view = _make_button("2D", _command_palette.execute_command.bind("view.toggle"), "Switch 2D / 3D (Tab)")
 	_btn_mode = _make_button("Auto", _command_palette.execute_command.bind("control.toggle"), "Switch Auto / Jolt (M)")
 	_btn_env = _make_button("Env ▾", _command_palette.execute_command.bind("environment.controls"), "Environment and cockpit controls")
+	_localize_text(_btn_env, "Env ▾", "环境 ▾")
+	_localize_tooltip(_btn_env, "Environment and cockpit controls", "环境与座舱控制")
+	_localize_tooltip(_btn_play, "Run / Pause (Space)", "运行 / 暂停（空格）")
+	_localize_tooltip(_btn_view, "Switch 2D / 3D (Tab)", "切换二维 / 三维（Tab）")
+	_localize_tooltip(_btn_mode, "Switch Auto / Jolt (M)", "切换自动 / 手动（M）")
+	_localize_tooltip(_command_search_button, "Command Palette (Ctrl+K or Ctrl+Shift+P)", "命令面板（Ctrl+K 或 Ctrl+Shift+P）")
 	_btn_play.custom_minimum_size.x = 64
 	_btn_view.custom_minimum_size.x = 44
 	_btn_mode.custom_minimum_size.x = 62
@@ -194,14 +214,6 @@ func _build_ui() -> void:
 	for button in [_btn_play, _btn_view, _btn_mode, _btn_env]:
 		hbox.add_child(button)
 
-	_status_label = Label.new()
-	_status_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_status_label.custom_minimum_size.x = 132
-	_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_status_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	_status_label.add_theme_color_override("font_color", Color(0.20, 0.26, 0.34, 1.0))
-	_status_label.add_theme_font_size_override("font_size", 12)
-	hbox.add_child(_status_label)
 	resized.connect(_layout_titlebar_width)
 	_layout_titlebar_width()
 
@@ -238,6 +250,7 @@ func _build_ui() -> void:
 	_scene_3d = Scene3DView.new()
 	_viewport_3d.add_child(_scene_3d)
 	_build_side_mirror_panels(stage)
+	_build_telemetry_panel(stage)
 	_build_windshield_hud(stage)
 
 	# Viewport red alert border for active contact lock (never alters 3D vehicle paint)
@@ -456,9 +469,9 @@ func _register_commands() -> void:
 		"打开客户端配置文件", ["配置", "配置文件", "设置", "settings", "json"], _open_client_settings)
 	_command_palette.register_command("preferences.reload", "Preferences", "偏好设置", "Reload Client Settings",
 		"重载客户端设置", ["reload", "重载", "刷新设置"], _reload_client_settings)
-	_command_palette.register_command("hazard.cone", "Hazard", "抛洒物", "Spawn Cone Ahead", "在前方投放锥桶",
+	_command_palette.register_command("hazard.cone", "Hazard", "抛洒物", "Spawn Cone Ahead (18m)", "在前方 18 米投放锥桶",
 		["cone", "锥桶", "路锥"], _spawn_hazard.bind("Cone", 18.0))
-	_command_palette.register_command("hazard.debris", "Hazard", "抛洒物", "Spawn Debris Ahead", "在前方投放碎片",
+	_command_palette.register_command("hazard.debris", "Hazard", "抛洒物", "Spawn Debris Ahead (22m)", "在前方 22 米投放碎片",
 		["debris", "碎片", "纸箱"], _spawn_hazard.bind("Debris", 22.0))
 	_command_palette.register_command("hazard.clear", "Hazard", "抛洒物", "Clear All Hazards", "清除抛洒物",
 		["remove", "障碍"], _clear_hazards)
@@ -478,8 +491,14 @@ func _register_commands() -> void:
 		["physics", "manual", "cruise", "巡航", "物理"], _toggle_ego_mode, [KEY_M])
 	_command_palette.register_command("contact.clear", "Contact", "碰撞", "Clear Lock", "解除碰撞锁定",
 		["unlock", "collision", "解锁"], _do_clear_contact, [KEY_C])
-	_command_palette.register_command("backend.toggle", "Backend", "后端", "Toggle Local / Remote", "切换本地和远程",
+	_command_palette.register_command("backend.toggle", "Backend", "后端", "Switch Local / Remote", "切换本地和远程",
 		["server", "本机", "服务器"], _toggle_source)
+	_command_palette.register_command("view.telemetry", "View", "视图", "Toggle Telemetry Overlay",
+		"显示/隐藏状态信息", ["telemetry", "status", "fps", "状态", "帧率"], _toggle_telemetry)
+	for preset in TRAFFIC_MODELS:
+		var titles: Array = TRAFFIC_MODELS[preset]
+		_command_palette.register_command(_traffic_command_id(preset), "Traffic", "交通流",
+			titles[0], titles[1], ["traffic", "idm", "交通流"], _set_traffic_model.bind(preset))
 	var sun_titles := ["早晨", "正午", "黄金时刻", "黄昏"]
 	for index in SUN_PRESETS.size():
 		var preset := SUN_PRESETS[index]
@@ -497,60 +516,98 @@ func _register_commands() -> void:
 
 
 func _build_titlebar_menus(bar: HBoxContainer) -> void:
-	var file := _make_title_menu(bar, "File")
+	_file_menu = _make_title_menu(bar, "File", "文件")
 	var maps := PopupMenu.new()
 	maps.name = "Maps"
-	file.add_child(maps)
-	file.add_submenu_node_item("Map", maps)
+	maps.theme = theme
+	_file_menu.add_child(maps)
+	_file_menu.add_submenu_node_item(_text("Map", "地图"), maps)
 	for entry in _available_maps:
-		_add_menu_command(maps, entry["name"], entry["id"])
-	_add_menu_command(file, "Switch Local / Remote", "backend.toggle")
-	file.add_separator()
-	_add_menu_command(file, "Quit", "app.quit")
+		_add_menu_command(maps, entry["id"])
+	_add_menu_command(_file_menu, "backend.toggle")
+	_file_menu.add_separator()
+	_add_menu_command(_file_menu, "app.quit")
 
-	var view := _make_title_menu(bar, "View")
-	_add_menu_command(view, "Toggle 2D / 3D", "view.toggle")
-	_add_menu_command(view, "Toggle Chase / Driver Cockpit", "camera.toggle")
-	_add_menu_command(view, "Hide Steering Wheel", "cockpit.steering_wheel", true)
-	_add_menu_command(view, "Virtual Side Mirrors", "cockpit.side_mirrors", true)
-	_add_menu_command(view, "Toggle Windshield HUD", "view.windshield_hud", true)
+	var view := _make_title_menu(bar, "View", "视图")
+	_add_menu_command(view, "view.toggle")
+	_add_menu_command(view, "camera.toggle")
+	_add_menu_command(view, "cockpit.steering_wheel", true)
+	_add_menu_command(view, "cockpit.side_mirrors", true)
+	_add_menu_command(view, "view.windshield_hud", true)
+	_add_menu_command(view, "view.telemetry", true)
 
-	var simulation := _make_title_menu(bar, "Simulation")
-	_add_menu_command(simulation, "Run / Pause", "sim.run")
-	_add_menu_command(simulation, "Single Step", "sim.step")
-	_add_menu_command(simulation, "Reset", "sim.reset")
-	_add_menu_command(simulation, "Toggle Auto / Jolt", "control.toggle")
-	_add_menu_command(simulation, "Clear Contact", "contact.clear")
+	var simulation := _make_title_menu(bar, "Simulation", "仿真")
+	for id in ["sim.run", "sim.step", "sim.reset", "control.toggle", "contact.clear"]:
+		_add_menu_command(simulation, id)
 	simulation.add_separator()
-	_add_menu_command(simulation, "Spawn Cone Ahead (18m)", "hazard.cone")
-	_add_menu_command(simulation, "Spawn Debris Ahead (22m)", "hazard.debris")
-	_add_menu_command(simulation, "Clear Hazards", "hazard.clear")
+	for id in ["hazard.cone", "hazard.debris", "hazard.clear"]:
+		_add_menu_command(simulation, id)
+	simulation.add_separator()
+	for preset in TRAFFIC_MODELS:
+		_add_menu_command(simulation, _traffic_command_id(preset))
 
-	var environment := _make_title_menu(bar, "Environment")
-	_add_menu_command(environment, "Open Environment Controls", "environment.controls")
+	var environment := _make_title_menu(bar, "Environment", "环境")
+	_add_menu_command(environment, "environment.controls")
 	environment.add_separator()
 	for preset in WEATHER_PRESETS:
-		_add_menu_command(environment, preset, "weather." + preset.to_lower())
+		_add_menu_command(environment, "weather." + preset.to_lower())
 	environment.add_separator()
 	for preset in SUN_PRESETS:
-		_add_menu_command(environment, preset, "sun." + preset.to_lower())
+		_add_menu_command(environment, "sun." + preset.to_lower())
 
-	var preferences := _make_title_menu(bar, "Preferences")
-	_add_menu_command(preferences, "Open Client Settings (JSON)", "preferences.open")
-	_add_menu_command(preferences, "Reload Client Settings", "preferences.reload")
-	_add_menu_command(preferences, "Toggle Language (EN / 中文)", "preferences.language")
+	var preferences := _make_title_menu(bar, "Preferences", "偏好设置")
+	for id in ["preferences.open", "preferences.reload", "preferences.language"]:
+		_add_menu_command(preferences, id)
+
+
+func _text(english: String, chinese: String) -> String:
+	return chinese if _command_palette.display_language == "zh" else english
+
+
+func _localize_text(control: Control, english: String, chinese: String) -> void:
+	_localized_controls[control] = [english, chinese]
+	control.set("text", _text(english, chinese))
+
+
+func _localize_tooltip(control: Control, english: String, chinese: String) -> void:
+	_localized_tooltips[control] = [english, chinese]
+	control.tooltip_text = _text(english, chinese)
+
+
+func _refresh_client_language() -> void:
+	for control: Control in _localized_controls:
+		var titles: Array = _localized_controls[control]
+		control.set("text", _text(titles[0], titles[1]))
+	for control: Control in _localized_tooltips:
+		var titles: Array = _localized_tooltips[control]
+		control.tooltip_text = _text(titles[0], titles[1])
+	_file_menu.set_item_text(0, _text("Map", "地图"))
+	for id in _menu_items:
+		var item: Array = _menu_items[id]
+		(item[0] as PopupMenu).set_item_text(item[1], _command_palette.command_title(id))
+	for index in SUN_PRESETS.size():
+		_sun_buttons[index].text = _command_palette.command_title("sun." + SUN_PRESETS[index].to_lower())
+	for index in WEATHER_PRESETS.size():
+		_weather_buttons[index].text = _command_palette.command_title("weather." + WEATHER_PRESETS[index].to_lower())
+	_layout_titlebar_width()
+	if _window_chrome:
+		_layout_window_chrome()
+	_refresh_environment_summary()
+	_refresh_labels()
+	if _env_panel.visible:
+		_env_panel.reset_size()
+		_position_environment_panel.call_deferred()
 
 
 func _layout_titlebar_width() -> void:
 	var compact := size.x < 1250.0
-	_command_search_button.text = "Search…  Ctrl+K" if compact else "Search commands…   Ctrl+K"
+	_command_search_button.text = _text("Search…  Ctrl+K" if compact else "Search commands…   Ctrl+K", "搜索命令… Ctrl+K")
 	_command_search_button.custom_minimum_size.x = 150 if compact else 210
-	_status_label.custom_minimum_size.x = 74 if compact else 132
 
 
-func _make_title_menu(bar: HBoxContainer, title: String) -> PopupMenu:
+func _make_title_menu(bar: HBoxContainer, title: String, title_zh: String) -> PopupMenu:
 	var button := MenuButton.new()
-	button.text = title
+	_localize_text(button, title, title_zh)
 	button.flat = true
 	button.focus_mode = Control.FOCUS_NONE
 	button.switch_on_hover = true
@@ -561,11 +618,14 @@ func _make_title_menu(bar: HBoxContainer, title: String) -> PopupMenu:
 		style.content_margin_right = 6
 		button.add_theme_stylebox_override(state, style)
 	bar.add_child(button)
-	return button.get_popup()
+	var popup := button.get_popup()
+	popup.theme = theme
+	return popup
 
 
-func _add_menu_command(menu: PopupMenu, title: String, command_id: String, checkable: bool = false) -> void:
+func _add_menu_command(menu: PopupMenu, command_id: String, checkable: bool = false) -> void:
 	var index := menu.item_count
+	var title := _command_palette.command_title(command_id)
 	if checkable:
 		menu.add_check_item(title, index)
 	else:
@@ -598,12 +658,15 @@ func _toggle_command_language() -> void:
 	var language := "zh" if _command_palette.display_language == "en" else "en"
 	_client_config.values["ui"]["language"] = language
 	_command_palette.display_language = language
+	_refresh_client_language()
 	_schedule_settings_save()
 
 
 func _apply_client_settings() -> void:
 	var ui: Dictionary = _client_config.values["ui"]
 	_command_palette.display_language = ui["language"]
+	_telemetry_toggle.set_pressed_no_signal(ui["show_telemetry"])
+	_telemetry_panel.visible = ui["show_telemetry"]
 	_event_feed.item_lifetime = ui["bubble_lifetime_s"]
 	_event_feed.fade_duration = ui["bubble_fade_s"]
 	var cockpit: Dictionary = _client_config.values["cockpit"]
@@ -624,6 +687,7 @@ func _apply_client_settings() -> void:
 	environment["weather_preset"] = WEATHER_PRESETS[_weather_index]
 	_apply_environment_controls(not map_data.is_empty())
 	_refresh_settings_controls()
+	_refresh_client_language()
 
 
 func _open_client_settings() -> void:
@@ -711,6 +775,7 @@ func _update_cockpit_menu_checks() -> void:
 		"cockpit.steering_wheel": _hide_wheel_toggle.button_pressed,
 		"cockpit.side_mirrors": _side_mirrors_toggle.button_pressed,
 		"view.windshield_hud": _windshield_hud_toggle.button_pressed,
+		"view.telemetry": _telemetry_toggle.button_pressed,
 	}
 	for id in checks:
 		var item: Array = _menu_items[id]
@@ -832,6 +897,95 @@ func _refresh_side_mirrors() -> void:
 	for panel in _side_mirror_panels:
 		panel.visible = enabled
 	_scene_3d.ego_vehicle.set_side_mirrors_enabled(enabled)
+	_layout_telemetry()
+
+
+func _build_telemetry_panel(stage: Control) -> void:
+	_telemetry_panel = PanelContainer.new()
+	_telemetry_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_telemetry_panel.z_index = 10
+	_telemetry_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	var panel := StyleBoxFlat.new()
+	panel.bg_color = Color(0.965, 0.98, 0.995, 0.82)
+	panel.border_color = Color(0.57, 0.65, 0.73, 0.65)
+	panel.set_border_width_all(1)
+	panel.set_corner_radius_all(6)
+	panel.content_margin_left = 8
+	panel.content_margin_right = 8
+	panel.content_margin_top = 4
+	panel.content_margin_bottom = 4
+	_telemetry_panel.add_theme_stylebox_override("panel", panel)
+	stage.add_child(_telemetry_panel)
+	_telemetry_panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	_telemetry_panel.offset_left = -18.0
+	_telemetry_panel.offset_right = -18.0
+
+	_status_label = Label.new()
+	_status_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_status_label.add_theme_font_size_override("font_size", 11)
+	_status_label.add_theme_color_override("font_color", Color("#364b5d"))
+	var font := SystemFont.new()
+	font.font_names = PackedStringArray(["Cascadia Mono", "Consolas", "Monospace"])
+	_status_label.add_theme_font_override("font", font)
+	_telemetry_panel.add_child(_status_label)
+	_layout_telemetry()
+
+
+func _layout_telemetry() -> void:
+	var right_mirror := _side_mirror_panels[1]
+	var inset := right_mirror.offset_bottom + 8.0 if right_mirror.visible else 18.0
+	_telemetry_panel.offset_bottom = inset + _telemetry_panel.size.y
+	_telemetry_panel.offset_top = inset
+
+
+func _toggle_telemetry() -> void:
+	_telemetry_toggle.button_pressed = not _telemetry_toggle.button_pressed
+
+
+func _on_telemetry_changed(enabled: bool) -> void:
+	_client_config.values["ui"]["show_telemetry"] = enabled
+	_telemetry_panel.visible = enabled
+	_refresh_telemetry()
+	_update_cockpit_menu_checks()
+	_schedule_settings_save()
+
+
+func _refresh_telemetry() -> void:
+	if not _telemetry_panel.visible:
+		return
+	_telemetry_fps = Engine.get_frames_per_second()
+	var signals: Dictionary = snapshot_data.get("signals", {})
+	var vehicles := 0
+	for entity in snapshot_data.get("entities", []):
+		if entity["kind"] in ["EgoVehicle", "BackgroundVehicle"]:
+			vehicles += 1
+	_status_label.text = _text("Tick %d  %.1fs  NS:%s EW:%s  Veh:%d  %d FPS", "帧 %d  %.1f秒  南北:%s 东西:%s  车辆:%d  %d FPS") % [
+		int(snapshot_data.get("tick", 0)), float(snapshot_data.get("sim_time", 0.0)),
+		_signal_status_text(signals.get("north_south", "-")), _signal_status_text(signals.get("east_west", "-")),
+		vehicles, _telemetry_fps,
+	]
+
+
+func _signal_status_text(state: String) -> String:
+	if _command_palette.display_language == "zh":
+		return {"Red": "红", "Yellow": "黄", "Green": "绿"}.get(state, state.left(1))
+	return state.left(1)
+
+
+func _traffic_command_id(preset: String) -> String:
+	return "traffic." + preset.trim_prefix("Idm").to_lower()
+
+
+func _set_traffic_model(preset: String) -> void:
+	if _simulation_halted() or _loading_overlay.visible:
+		return
+	if not bridge.has_method("set_traffic_model"):
+		_push_sim_event(_text("Traffic presets require an updated Core bridge", "交通流预设需要更新核心桥接"), "warn")
+		return
+	if not bool(bridge.call("set_traffic_model", preset)):
+		_push_sim_event(_text("Could not switch traffic model: ", "无法切换交通流模型：") + bridge.last_error(), "warn")
+		return
+	_push_sim_event(_text("Traffic: ", "交通流：") + _command_palette.command_title(_traffic_command_id(preset)))
 
 
 func _spawn_hazard(kind: String, distance: float) -> void:
@@ -867,28 +1021,50 @@ func _minimize_window() -> void:
 	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_MINIMIZED)
 
 
+func _load_window_icons() -> void:
+	for name in ["minimize", "maximize", "restore", "close"]:
+		var path := WINDOW_ICON_PATH % name
+		var svg := FileAccess.get_file_as_string(path)
+		var image := Image.new()
+		# Rasterize a neutral mask so the theme can tint normal and hover states.
+		if image.load_svg_from_string(svg.replace("#1e293b", "#ffffff")) != OK:
+			push_error("Could not load window icon " + path)
+			continue
+		_window_icons[name] = ImageTexture.create_from_image(image)
+
+
 func _build_window_controls(bar: HBoxContainer) -> void:
 	var controls := HBoxContainer.new()
 	controls.add_theme_constant_override("separation", 0)
 	bar.add_child(controls)
-	var minimize := _make_button("─", _command_palette.execute_command.bind("window.minimize"), "Minimize")
-	_btn_maximize = _make_button("□", _command_palette.execute_command.bind("window.maximize"), "Maximize")
-	var close := _make_button("✕", _command_palette.execute_command.bind("app.quit"), "Close")
+	var minimize := _make_button("", _command_palette.execute_command.bind("window.minimize"))
+	minimize.icon = _window_icons.get("minimize")
+	_localize_tooltip(minimize, "Minimize", "最小化")
+	_btn_maximize = _make_button("", _command_palette.execute_command.bind("window.maximize"))
+	_btn_maximize.icon = _window_icons.get("maximize")
+	var close := _make_button("", _command_palette.execute_command.bind("app.quit"))
+	close.icon = _window_icons.get("close")
+	_localize_tooltip(close, "Close", "关闭")
 	var base := StyleBoxFlat.new()
 	base.bg_color = Color.TRANSPARENT
-	base.set_corner_radius_all(4)
+	base.set_corner_radius_all(6)
 	var hover := base.duplicate() as StyleBoxFlat
 	hover.bg_color = Color("#e4ebf4")
 	var danger := hover.duplicate() as StyleBoxFlat
-	danger.bg_color = Color("#c53c4d")
+	danger.bg_color = Color("#e11d48")
 	for button in [minimize, _btn_maximize, close]:
-		button.custom_minimum_size = Vector2(32, 30)
+		button.custom_minimum_size = Vector2(36, 28)
+		button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		button.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		button.add_theme_constant_override("icon_max_width", 16)
 		button.add_theme_stylebox_override("normal", base)
 		button.add_theme_stylebox_override("hover", danger if button == close else hover)
 		button.add_theme_stylebox_override("pressed", danger if button == close else hover)
+		button.add_theme_stylebox_override("hover_pressed", danger if button == close else hover)
+		button.add_theme_color_override("icon_normal_color", Color("#1e293b"))
+		for color_name in ["icon_hover_color", "icon_pressed_color", "icon_hover_pressed_color"]:
+			button.add_theme_color_override(color_name, Color.WHITE if button == close else Color("#1e293b"))
 		controls.add_child(button)
-	close.add_theme_color_override("font_hover_color", Color.WHITE)
-	close.add_theme_color_override("font_pressed_color", Color.WHITE)
 
 
 func _build_window_border() -> void:
@@ -924,8 +1100,8 @@ func _layout_window_chrome() -> void:
 	var can_resize := mode == DisplayServer.WINDOW_MODE_WINDOWED and not maximized
 	if can_resize:
 		_windowed_rect = Rect2i(DisplayServer.window_get_position(), DisplayServer.window_get_size())
-	_btn_maximize.text = "❐" if maximized else "□"
-	_btn_maximize.tooltip_text = "Restore" if maximized else "Maximize"
+	_btn_maximize.icon = _window_icons.get("restore" if maximized else "maximize")
+	_btn_maximize.tooltip_text = _text("Restore", "还原") if maximized else _text("Maximize", "最大化")
 	var t := WINDOW_RESIZE_MARGIN
 	var w := maxf(0.0, size.x - 2.0 * t)
 	var h := maxf(0.0, size.y - 2.0 * t)
@@ -1112,10 +1288,7 @@ func _build_light_theme() -> Theme:
 	normal.border_width_top = 1
 	normal.border_width_bottom = 1
 	normal.border_color = Color(0.79, 0.84, 0.89, 1.0)
-	normal.corner_radius_top_left = 5
-	normal.corner_radius_top_right = 5
-	normal.corner_radius_bottom_left = 5
-	normal.corner_radius_bottom_right = 5
+	normal.set_corner_radius_all(6)
 	normal.content_margin_left = 10
 	normal.content_margin_right = 10
 	normal.content_margin_top = 4
@@ -1141,6 +1314,29 @@ func _build_light_theme() -> Theme:
 		t.set_color("font_hover_color", cls, Color(0.05, 0.09, 0.15, 1.0))
 		t.set_color("font_pressed_color", cls, Color(0.06, 0.46, 0.43, 1.0))
 		t.set_color("font_disabled_color", cls, Color(0.58, 0.64, 0.72, 1.0))
+
+	var popup := StyleBoxFlat.new()
+	popup.bg_color = Color(0.985, 0.990, 0.996, 0.98)
+	popup.set_border_width_all(1)
+	popup.border_color = Color(0.82, 0.86, 0.91, 1.0)
+	popup.set_corner_radius_all(6)
+	popup.set_content_margin_all(5.0)
+	popup.shadow_size = 6
+	popup.shadow_offset = Vector2(0, 3)
+	popup.shadow_color = Color(0.06, 0.10, 0.18, 0.09)
+	t.set_stylebox("panel", "PopupMenu", popup)
+	var popup_hover := StyleBoxFlat.new()
+	popup_hover.bg_color = Color(0.88, 0.95, 0.98, 1.0)
+	popup_hover.set_corner_radius_all(4)
+	t.set_stylebox("hover", "PopupMenu", popup_hover)
+	var separator := StyleBoxLine.new()
+	separator.color = Color("#dce5ed")
+	t.set_stylebox("separator", "PopupMenu", separator)
+	t.set_color("font_color", "PopupMenu", Color(0.12, 0.17, 0.24))
+	t.set_color("font_hover_color", "PopupMenu", Color(0.06, 0.10, 0.16))
+	t.set_color("font_disabled_color", "PopupMenu", Color(0.55, 0.61, 0.69))
+	t.set_color("font_accelerator_color", "PopupMenu", Color(0.42, 0.49, 0.58))
+	t.set_color("font_separator_color", "PopupMenu", Color(0.42, 0.49, 0.58))
 
 	var pb_bg := StyleBoxFlat.new()
 	pb_bg.bg_color = Color(0.89, 0.92, 0.95, 1.0)
@@ -1200,7 +1396,8 @@ func _populate_maps() -> void:
 		dir.list_dir_end()
 	for index in _available_maps.size():
 		var name_text := String(_available_maps[index]["name"])
-		_command_palette.register_command(_map_command_id(index), "Map", "地图", name_text, name_text,
+		var title_zh := "内置环路" if String(_available_maps[index]["xodr"]).is_empty() else name_text
+		_command_palette.register_command(_map_command_id(index), "Map", "地图", name_text, title_zh,
 			["switch", "scenario", "切换", "场景"], _on_map_selected.bind(index))
 
 
@@ -1362,6 +1559,8 @@ func _physics_process(delta: float) -> void:
 
 
 func _process(delta: float) -> void:
+	if _telemetry_panel.visible and _telemetry_fps != Engine.get_frames_per_second():
+		_refresh_telemetry()
 	if bridge == null or not _critical_sync_fault.is_empty() or snapshot_data.is_empty() or (_loading_overlay != null and _loading_overlay.visible):
 		return
 	var alpha := clampf(_step_accum / FIXED_DT, 0.0, 1.0) if is_running else 1.0
@@ -1593,7 +1792,7 @@ func _build_environment_panel() -> void:
 	_env_panel.z_index = 24
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color("#f8fbff")
-	style.set_corner_radius_all(9)
+	style.set_corner_radius_all(6)
 	style.set_border_width_all(1)
 	style.border_color = Color(0.06, 0.10, 0.18, 0.12)
 	style.shadow_size = 6
@@ -1610,14 +1809,14 @@ func _build_environment_panel() -> void:
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 7)
 	_env_panel.add_child(column)
-	_sun_buttons = _add_environment_options(column, "Sun / Time", SUN_PRESETS, _sun_index, "sun")
-	_weather_buttons = _add_environment_options(column, "Weather", WEATHER_PRESETS, _weather_index, "weather")
+	_sun_buttons = _add_environment_options(column, "Sun / Time", "光照时段", SUN_PRESETS, _sun_index, "sun")
+	_weather_buttons = _add_environment_options(column, "Weather", "天气", WEATHER_PRESETS, _weather_index, "weather")
 	column.add_child(HSeparator.new())
-	_add_settings_slider(column, "Sun Elevation", "sun_elevation_deg", 5.0, 80.0, 1.0)
-	_add_settings_slider(column, "Fog Density", "fog_visibility_m", 0.0, 100.0, 1.0)
-	_add_settings_slider(column, "Rain / Snow Intensity", "precip_intensity", 0.0, 1.0, 0.01)
-	_add_settings_slider(column, "Cloud Cover", "cloud_cover", 0.0, 1.0, 0.01)
-	_add_settings_slider(column, "Driver FOV", "driver_fov_deg", 60.0, 100.0, 1.0)
+	_add_settings_slider(column, "Sun Elevation", "太阳高度", "sun_elevation_deg", 5.0, 80.0, 1.0)
+	_add_settings_slider(column, "Fog Density", "雾浓度", "fog_visibility_m", 0.0, 100.0, 1.0)
+	_add_settings_slider(column, "Rain / Snow Intensity", "雨雪强度", "precip_intensity", 0.0, 1.0, 0.01)
+	_add_settings_slider(column, "Cloud Cover", "云量", "cloud_cover", 0.0, 1.0, 0.01)
+	_add_settings_slider(column, "Driver FOV", "驾驶视野", "driver_fov_deg", 60.0, 100.0, 1.0)
 	column.add_child(HSeparator.new())
 
 	_env_summary = Label.new()
@@ -1625,7 +1824,7 @@ func _build_environment_panel() -> void:
 	_env_summary.add_theme_color_override("font_color", Color("#596e81"))
 	column.add_child(_env_summary)
 	_hide_wheel_toggle = CheckButton.new()
-	_hide_wheel_toggle.text = "Hide Steering Wheel"
+	_localize_text(_hide_wheel_toggle, "Hide Steering Wheel", "隐藏方向盘")
 	_hide_wheel_toggle.focus_mode = Control.FOCUS_NONE
 	_hide_wheel_toggle.add_theme_color_override("font_color", Color("#243a50"))
 	_hide_wheel_toggle.add_theme_color_override("font_pressed_color", Color("#09635c"))
@@ -1633,28 +1832,35 @@ func _build_environment_panel() -> void:
 	_hide_wheel_toggle.toggled.connect(_on_steering_wheel_changed)
 	column.add_child(_hide_wheel_toggle)
 	_side_mirrors_toggle = CheckButton.new()
-	_side_mirrors_toggle.text = "Virtual Side Mirrors"
+	_localize_text(_side_mirrors_toggle, "Virtual Side Mirrors", "虚拟外后视镜")
 	_side_mirrors_toggle.focus_mode = Control.FOCUS_NONE
 	_side_mirrors_toggle.add_theme_color_override("font_color", Color("#243a50"))
 	_side_mirrors_toggle.add_theme_color_override("font_pressed_color", Color("#09635c"))
 	_side_mirrors_toggle.toggled.connect(_on_side_mirrors_changed)
 	column.add_child(_side_mirrors_toggle)
 	_windshield_hud_toggle = CheckButton.new()
-	_windshield_hud_toggle.text = "Windshield HUD"
+	_localize_text(_windshield_hud_toggle, "Windshield HUD", "前挡抬头显示")
 	_windshield_hud_toggle.focus_mode = Control.FOCUS_NONE
 	_windshield_hud_toggle.add_theme_color_override("font_color", Color("#243a50"))
 	_windshield_hud_toggle.add_theme_color_override("font_pressed_color", Color("#09635c"))
 	_windshield_hud_toggle.toggled.connect(_on_windshield_hud_changed)
 	column.add_child(_windshield_hud_toggle)
+	_telemetry_toggle = CheckButton.new()
+	_localize_text(_telemetry_toggle, "Show Telemetry Overlay", "显示状态信息")
+	_telemetry_toggle.focus_mode = Control.FOCUS_NONE
+	_telemetry_toggle.add_theme_color_override("font_color", Color("#243a50"))
+	_telemetry_toggle.add_theme_color_override("font_pressed_color", Color("#09635c"))
+	_telemetry_toggle.toggled.connect(_on_telemetry_changed)
+	column.add_child(_telemetry_toggle)
 	resized.connect(_position_environment_panel)
 
 
-func _add_settings_slider(column: VBoxContainer, title: String, key: String, minimum: float, maximum: float, step: float) -> void:
+func _add_settings_slider(column: VBoxContainer, title: String, title_zh: String, key: String, minimum: float, maximum: float, step: float) -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 10)
 	column.add_child(row)
 	var label := Label.new()
-	label.text = title
+	_localize_text(label, title, title_zh)
 	label.custom_minimum_size.x = 143
 	label.add_theme_font_size_override("font_size", 13)
 	label.add_theme_color_override("font_color", Color("#243a50"))
@@ -1726,12 +1932,13 @@ func _refresh_settings_controls() -> void:
 func _add_environment_options(
 	column: VBoxContainer,
 	title: String,
+	title_zh: String,
 	options: Array[String],
 	selected: int,
 	command_group: String
 ) -> Array[Button]:
 	var label := Label.new()
-	label.text = title
+	_localize_text(label, title, title_zh)
 	label.add_theme_font_size_override("font_size", 13)
 	label.add_theme_color_override("font_color", Color("#243a50"))
 	column.add_child(label)
@@ -1743,11 +1950,11 @@ func _add_environment_options(
 	active.bg_color = Color("#d7eeeb")
 	active.border_color = Color("#79b6b0")
 	active.set_border_width_all(1)
-	active.set_corner_radius_all(5)
+	active.set_corner_radius_all(6)
 	var buttons: Array[Button] = []
 	for index in options.size():
 		var command_id := command_group + "." + options[index].to_lower()
-		var button := _make_button(options[index], _command_palette.execute_command.bind(command_id))
+		var button := _make_button(_command_palette.command_title(command_id), _command_palette.execute_command.bind(command_id))
 		button.custom_minimum_size.x = 88
 		button.toggle_mode = true
 		button.button_group = group
@@ -1821,7 +2028,7 @@ func _select_weather(index: int) -> void:
 func _refresh_environment_summary() -> void:
 	var visibility := float(_client_config.values["environment"]["fog_visibility_m"])
 	var grip := _scene_3d.ego_vehicle.surface_friction_scale
-	_env_summary.text = "Grip μ: %.2f · Visibility: %.0f m" % [grip, visibility]
+	_env_summary.text = _text("Grip μ: %.2f · Visibility: %.0f m", "附着 μ %.2f · 能见度 %.0f 米") % [grip, visibility]
 
 
 func _sync_environment_preset() -> void:
@@ -1889,10 +2096,9 @@ func _sync_error_banner() -> void:
 
 
 func _refresh_labels() -> void:
-	var is_xodr := bridge != null and bridge.is_opendrive_mode()
 	_btn_view.text = "3D" if is_3d_view else "2D"
-	_btn_play.text = "Pause" if is_running else "Run"
-	_btn_mode.text = "Jolt" if is_manual_ego else "Auto"
+	_btn_play.text = _text("Pause", "暂停") if is_running else _text("Run", "运行")
+	_btn_mode.text = _text("Jolt", "手动") if is_manual_ego else _text("Auto", "自动")
 	var critical := not _critical_sync_fault.is_empty()
 	_btn_mode.disabled = critical
 	_menu_disabled("control.toggle", critical)
@@ -1912,19 +2118,7 @@ func _refresh_labels() -> void:
 	_active_contact_keys = current_keys
 	_contact_clear_btn.disabled = critical or not current_keys.has(_detail_contact_key)
 
-	var tick := int(snapshot_data.get("tick", 0))
-	var sim_t := float(snapshot_data.get("sim_time", 0.0))
-	var sigs: Dictionary = snapshot_data.get("signals", {})
-	var ns_s := String(sigs.get("north_south", "-"))
-	var ew_s := String(sigs.get("east_west", "-"))
-	if is_xodr:
-		_status_label.text = "T:%d  %.1fs  NS:%s EW:%s  Veh:%d  %d FPS" % [
-			tick, sim_t, ns_s.left(1), ew_s.left(1), snapshot_data.get("entities", []).size(), Engine.get_frames_per_second()
-		]
-	else:
-		_status_label.text = "T:%d  %.1fs  NS:%s EW:%s  %d FPS" % [
-			tick, sim_t, ns_s.left(1), ew_s.left(1), Engine.get_frames_per_second()
-		]
+	_refresh_telemetry()
 
 	if is_3d_view:
 		_hint_label.text = "Tab 2D/3D · F Cam · M Auto/Jolt · WASD Drive · Space Run · R Reset"
