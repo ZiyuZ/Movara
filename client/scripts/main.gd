@@ -1818,7 +1818,7 @@ func _build_light_theme() -> Theme:
 	disabled.bg_color = Color(0.95, 0.96, 0.98, 1.0)
 	disabled.border_color = Color(0.86, 0.89, 0.93, 1.0)
 
-	for cls in ["Button", "OptionButton"]:
+	for cls in ["Button", "OptionButton", "MenuButton"]:
 		t.set_stylebox("normal", cls, normal)
 		t.set_stylebox("hover", cls, hover)
 		t.set_stylebox("pressed", cls, pressed)
@@ -1826,6 +1826,8 @@ func _build_light_theme() -> Theme:
 		t.set_color("font_color", cls, Color(0.09, 0.14, 0.21, 1.0))
 		t.set_color("font_hover_color", cls, Color(0.05, 0.09, 0.15, 1.0))
 		t.set_color("font_pressed_color", cls, Color(0.06, 0.46, 0.43, 1.0))
+		t.set_color("font_hover_pressed_color", cls, Color(0.06, 0.46, 0.43, 1.0))
+		t.set_color("font_focus_color", cls, Color(0.09, 0.14, 0.21, 1.0))
 		t.set_color("font_disabled_color", cls, Color(0.58, 0.64, 0.72, 1.0))
 
 	t.set_type_variation(&"ToolbarButton", &"Button")
