@@ -34,6 +34,7 @@ var weather_preset: String = "Clear"
 
 var _rays: Array[RayCast3D] = []
 var _prev_compressions: Array[float] = [0.0, 0.0, 0.0, 0.0]
+var _suspension_initialized := false
 var _steer_angle: float = 0.0
 var _body_material: StandardMaterial3D
 var _exterior_root: Node3D
@@ -50,7 +51,7 @@ var _mirror_camera: Camera3D
 var _headlights: Array[SpotLight3D] = []
 var _side_viewports: Array[SubViewport] = []
 var _side_cameras: Array[Camera3D] = []
-var _side_mirrors_enabled: bool = false
+var _virtual_mirrors_enabled: bool = false
 var _cluster: CockpitCluster
 var _vehicle_rig: Dictionary = {}
 var _manual_brake_light: bool = false
@@ -67,6 +68,7 @@ func _ready() -> void:
 	_build_visual_and_collider()
 	_build_headlights()
 	_build_cockpit_interior()
+	_build_rearview_mirror()
 	_build_side_mirrors()
 	_build_suspension_rays()
 	set_cockpit_view(false)
@@ -321,7 +323,6 @@ func _build_lexus_cockpit() -> void:
 	# Lexus binnacle offsets, measured in the normalized asset. The raised eye clears the wheel rim.
 	driver_eye_mount.position = wheel_center + Vector3(-0.33, 0.42, 0.0)
 	_build_cluster_screen(wheel_center + Vector3(0.267, 0.059, 0.0), Vector2(0.37, 0.159), -0.32)
-	_build_rearview_mirror()
 
 
 func _build_rearview_mirror() -> void:
@@ -340,33 +341,6 @@ func _build_rearview_mirror() -> void:
 	_mirror_camera.far = 220.0
 	_mirror_camera.current = true
 	_mirror_viewport.add_child(_mirror_camera)
-
-	var housing := MeshInstance3D.new()
-	var shell := BoxMesh.new()
-	shell.size = Vector3(0.197, 0.063, 0.015)
-	housing.mesh = shell
-	housing.position = Vector3(0.44, 1.48, -0.29)
-	housing.rotation.y = -PI * 0.5 - 0.32
-	housing.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var trim := StandardMaterial3D.new()
-	trim.albedo_color = Color("#20262c")
-	trim.roughness = 0.72
-	housing.material_override = trim
-	_cockpit_interior.add_child(housing)
-
-	var mirror := MeshInstance3D.new()
-	var quad := QuadMesh.new()
-	quad.size = Vector2(0.185, 0.0555)
-	mirror.mesh = quad
-	mirror.position.z = 0.008
-	mirror.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var material := StandardMaterial3D.new()
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.albedo_texture = _mirror_viewport.get_texture()
-	material.uv1_scale = Vector3(-1.0, 1.0, 1.0)
-	material.uv1_offset = Vector3(1.0, 0.0, 0.0)
-	mirror.material_override = material
-	housing.add_child(mirror)
 
 
 func _build_side_mirrors() -> void:
@@ -387,28 +361,30 @@ func _build_side_mirrors() -> void:
 		_side_cameras.append(mirror_camera)
 
 
-func side_mirror_texture(index: int) -> ViewportTexture:
-	return _side_viewports[index].get_texture()
+func mirror_texture(index: int) -> ViewportTexture:
+	return (_side_viewports[index] if index < _side_viewports.size() else _mirror_viewport).get_texture()
 
 
-func set_side_mirrors_enabled(enabled: bool) -> void:
-	_side_mirrors_enabled = enabled
+func set_virtual_mirrors_enabled(enabled: bool) -> void:
+	_virtual_mirrors_enabled = enabled
+	var update_mode := SubViewport.UPDATE_WHEN_VISIBLE if enabled and _cockpit_interior.visible else SubViewport.UPDATE_DISABLED
+	_mirror_viewport.render_target_update_mode = update_mode
 	for viewport in _side_viewports:
-		viewport.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE if enabled and _cockpit_interior.visible else SubViewport.UPDATE_DISABLED
+		viewport.render_target_update_mode = update_mode
 	update_rearview_camera()
 
 
 func update_rearview_camera() -> void:
-	if _mirror_camera != null and _cockpit_interior.visible:
-		# The bumper-mounted eye clears the cabin while looking along the vehicle's -X axis.
-		var rear_view := Transform3D(Basis.looking_at(Vector3.LEFT), Vector3(-2.4, 1.34, 0.0))
-		_mirror_camera.global_transform = global_transform * rear_view
-	if _side_mirrors_enabled and _cockpit_interior.visible:
-		for index in _side_cameras.size():
-			var side := -1.0 if index == 0 else 1.0
-			var outward := Vector3(-1.0, -0.04, side * 0.15)
-			var mount := Transform3D(Basis.looking_at(outward), Vector3(0.50, 1.22, side * 1.09))
-			_side_cameras[index].global_transform = global_transform * mount
+	if not _virtual_mirrors_enabled or not _cockpit_interior.visible:
+		return
+	# The bumper-mounted eye clears the cabin while looking along the vehicle's -X axis.
+	var rear_view := Transform3D(Basis.looking_at(Vector3.LEFT), Vector3(-2.4, 1.34, 0.0))
+	_mirror_camera.global_transform = global_transform * rear_view
+	for index in _side_cameras.size():
+		var side := -1.0 if index == 0 else 1.0
+		var outward := Vector3(-1.0, -0.04, side * 0.15)
+		var mount := Transform3D(Basis.looking_at(outward), Vector3(0.50, 1.22, side * 1.09))
+		_side_cameras[index].global_transform = global_transform * mount
 
 
 func _add_cockpit_shell(center: Vector3, dimensions: Vector3, material: StandardMaterial3D) -> void:
@@ -470,10 +446,8 @@ func set_cockpit_view(enabled: bool) -> void:
 	if _cockpit_interior != null:
 		_cockpit_interior.visible = enabled
 	set_steering_wheel_hidden(_steering_wheel_hidden)
-	set_side_mirrors_enabled(_side_mirrors_enabled)
+	set_virtual_mirrors_enabled(_virtual_mirrors_enabled)
 	_cluster_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS if enabled else SubViewport.UPDATE_DISABLED
-	if _mirror_viewport != null:
-		_mirror_viewport.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE if enabled else SubViewport.UPDATE_DISABLED
 
 
 func set_light_signals(brake_on: bool, left_on: bool, right_on: bool, blink_phase_on: bool) -> void:
@@ -521,6 +495,7 @@ func _build_suspension_rays() -> void:
 
 func set_manual_enabled(enabled: bool, initial_velocity: Vector3 = Vector3.ZERO) -> void:
 	manual_enabled = enabled
+	_suspension_initialized = false
 	if enabled:
 		collision_layer = 2
 		collision_mask = 1 | 4
@@ -588,13 +563,14 @@ func step_keyboard_physics(delta: float, accept_controls: bool = true) -> void:
 			var hit_pt := ray.get_collision_point()
 			var dist := ray.global_position.distance_to(hit_pt)
 			var compression := clampf(REST_LENGTH - dist, 0.0, REST_LENGTH)
-			var vel_comp := (compression - _prev_compressions[i]) / maxf(delta, 0.001)
+			var vel_comp := (compression - _prev_compressions[i]) / maxf(delta, 0.001) if _suspension_initialized else 0.0
 			_prev_compressions[i] = compression
 			var spring_force := maxf(0.0, compression * SPRING_STIFFNESS + vel_comp * SPRING_DAMPING)
 			var force_pos := ray.global_position - global_position
 			apply_force(up * spring_force, force_pos)
 		else:
 			_prev_compressions[i] = 0.0
+	_suspension_initialized = true
 
 	if grounded_wheels == 0:
 		return

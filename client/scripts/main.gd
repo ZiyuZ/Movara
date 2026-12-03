@@ -34,9 +34,8 @@ var _step_accum: float = 0.0
 var _critical_sync_fault: String = ""
 
 var _tactical_2d: Tactical2DView
-var _viewport_container: SubViewportContainer
 var _viewport_3d: SubViewport
-var _driver_texture: TextureRect
+var _viewport_display: TextureRect
 var _scene_3d: Scene3DView
 
 var _command_palette: CommandPalette
@@ -51,7 +50,7 @@ var _hud_speed: Label
 var _hud_status: Label
 var _hud_left_indicator: Label
 var _hud_right_indicator: Label
-var _side_mirror_panels: Array[PanelContainer] = []
+var _mirror_panels: Array[PanelContainer] = []
 var _client_config := ClientConfig.new()
 var _settings_timer: Timer
 var _settings_ready := false
@@ -90,7 +89,7 @@ var _traffic_panel: PanelContainer
 var _btn_cockpit: Button
 var _btn_traffic: Button
 var _cockpit_controls: Array[Control] = []
-var _cockpit_note: Label
+var _driver_view_toggle: CheckButton
 var _immersive_toggle: CheckButton
 var _hint_toggle: CheckButton
 var _bubble_toggle: CheckButton
@@ -270,33 +269,27 @@ func _build_ui() -> void:
 	_tactical_2d.pedestrian_clicked.connect(_on_pedestrian_clicked)
 	stage.add_child(_tactical_2d)
 
-	_viewport_container = SubViewportContainer.new()
-	_viewport_container.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_viewport_container.stretch = true
-	_viewport_container.visible = false
-	stage.add_child(_viewport_container)
-
 	_viewport_3d = SubViewport.new()
 	_viewport_3d.handle_input_locally = false
 	_viewport_3d.msaa_3d = Viewport.MSAA_4X
 	_viewport_3d.use_taa = true
 	_viewport_3d.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
-	_viewport_3d.render_target_update_mode = SubViewport.UPDATE_ALWAYS
-	_viewport_container.add_child(_viewport_3d)
+	_viewport_3d.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	stage.add_child(_viewport_3d)
 
-	_driver_texture = TextureRect.new()
-	_driver_texture.texture = _viewport_3d.get_texture()
-	_driver_texture.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_driver_texture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_driver_texture.stretch_mode = TextureRect.STRETCH_SCALE
-	stage.add_child(_driver_texture)
-	_driver_texture.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_driver_texture.hide()
+	_viewport_display = TextureRect.new()
+	_viewport_display.texture = _viewport_3d.get_texture()
+	_viewport_display.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_viewport_display.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_viewport_display.stretch_mode = TextureRect.STRETCH_SCALE
+	stage.add_child(_viewport_display)
+	_viewport_display.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_viewport_display.hide()
 	stage.resized.connect(_update_driver_projection)
 
 	_scene_3d = Scene3DView.new()
 	_viewport_3d.add_child(_scene_3d)
-	_build_side_mirror_panels(stage)
+	_build_mirror_panels(stage)
 	_build_telemetry_panel(stage)
 	_build_windshield_hud(stage)
 
@@ -516,8 +509,8 @@ func _register_commands() -> void:
 		["traffic", "headway", "交通流", "参数"], _toggle_panel.bind("traffic"))
 	_command_palette.register_command("environment.controls", "Environment", "环境", "Open Environment Controls",
 		"打开环境调节", ["sliders", "天气", "光照", "滑块"], _toggle_environment_panel)
-	_command_palette.register_command("cockpit.side_mirrors", "Cockpit", "座舱", "Virtual Side Mirrors",
-		"虚拟外后视镜", ["side", "mirror", "后视镜", "外后视镜", "左右镜"], _toggle_side_mirrors)
+	_command_palette.register_command("cockpit.side_mirrors", "Cockpit", "座舱", "Virtual Mirrors",
+		"虚拟后视镜", ["side", "rearview", "mirror", "后视镜", "外后视镜", "左右镜"], _toggle_side_mirrors)
 	_command_palette.register_command("view.windshield_hud", "View", "视图", "Toggle Windshield HUD",
 		"切换前挡抬头显示", ["hud", "抬头显示", "前挡"], _toggle_windshield_hud)
 	_command_palette.register_command("preferences.language", "Preferences", "偏好设置", "Toggle Language (EN / 中文)",
@@ -587,17 +580,13 @@ func _build_titlebar_menus(bar: HBoxContainer) -> void:
 	_add_menu_command(_file_menu, "app.quit")
 
 	var view := _make_title_menu(bar, "View", "视图")
-	_add_menu_command(view, "cockpit.controls")
 	_add_menu_command(view, "view.toggle")
-	_add_menu_command(view, "camera.toggle")
 	_add_menu_command(view, "cockpit.steering_wheel", true)
 	_add_menu_command(view, "cockpit.side_mirrors", true)
 	_add_menu_command(view, "view.windshield_hud", true)
 	_add_menu_command(view, "view.telemetry", true)
 
 	var simulation := _make_title_menu(bar, "Simulation", "仿真")
-	_add_menu_command(simulation, "traffic.controls")
-	simulation.add_separator()
 	for id in ["sim.run", "sim.step", "sim.reset", "control.toggle", "contact.clear"]:
 		_add_menu_command(simulation, id)
 	simulation.add_separator()
@@ -608,8 +597,6 @@ func _build_titlebar_menus(bar: HBoxContainer) -> void:
 		_add_menu_command(simulation, _traffic_command_id(preset))
 
 	var environment := _make_title_menu(bar, "Environment", "环境")
-	_add_menu_command(environment, "environment.controls")
-	environment.add_separator()
 	for preset in WEATHER_PRESETS:
 		_add_menu_command(environment, "weather." + preset.to_lower())
 	environment.add_separator()
@@ -661,11 +648,14 @@ func _refresh_client_language() -> void:
 
 
 func _layout_titlebar_width() -> void:
-	var compact := size.x < 1250.0
-	_command_search_button.text = _text("Search…  Ctrl+K" if compact else "Search commands…   Ctrl+K", "搜索命令… Ctrl+K")
-	_command_search_button.custom_minimum_size.x = 150 if compact else 210
-	_btn_cockpit.visible = size.x >= 1340.0
-	_btn_traffic.visible = _btn_cockpit.visible
+	var compact := size.x < 1400.0
+	_command_search_button.text = "" if compact else _text("Search commands…   Ctrl+K", "搜索命令… Ctrl+K")
+	_command_search_button.custom_minimum_size.x = 44 if compact else 210
+	(_btn_env.get_parent() as HBoxContainer).add_theme_constant_override("separation", 4 if compact else 6)
+	_btn_play.custom_minimum_size.x = 68 if compact else 84
+	_btn_env.custom_minimum_size.x = 80 if compact else 96
+	_btn_cockpit.custom_minimum_size.x = 88 if compact else 96
+	_btn_traffic.custom_minimum_size.x = 88 if compact else 96
 	_position_panels.call_deferred()
 
 
@@ -1020,7 +1010,7 @@ func _update_windshield_hud() -> void:
 	_hud_right_indicator.modulate.a = 1.0 if cluster.right_on else 0.0
 
 
-func _build_side_mirror_panels(stage: Control) -> void:
+func _build_mirror_panels(stage: Control) -> void:
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color("#192331")
 	style.border_color = Color("#8297aa")
@@ -1029,26 +1019,33 @@ func _build_side_mirror_panels(stage: Control) -> void:
 	style.shadow_size = 4
 	style.shadow_offset = Vector2(0, 2)
 	style.shadow_color = Color(0.06, 0.10, 0.18, 0.12)
-	for index in 2:
+	var anchors := [Control.PRESET_BOTTOM_LEFT, Control.PRESET_BOTTOM_RIGHT, Control.PRESET_CENTER_TOP]
+	for index in anchors.size():
 		var frame := PanelContainer.new()
 		frame.z_index = 9
 		frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		frame.add_theme_stylebox_override("panel", style)
 		stage.add_child(frame)
-		frame.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT if index == 0 else Control.PRESET_BOTTOM_RIGHT)
-		frame.offset_left = 18 if index == 0 else -262
-		frame.offset_right = 262 if index == 0 else -18
-		frame.offset_top = -132
-		frame.offset_bottom = -18
+		frame.set_anchors_and_offsets_preset(anchors[index])
+		if index == 2:
+			frame.offset_left = -138
+			frame.offset_right = 138
+			frame.offset_top = 18
+			frame.offset_bottom = 104
+		else:
+			frame.offset_left = 18 if index == 0 else -262
+			frame.offset_right = 262 if index == 0 else -18
+			frame.offset_top = -132
+			frame.offset_bottom = -18
 		var texture := TextureRect.new()
-		texture.texture = _scene_3d.ego_vehicle.side_mirror_texture(index)
+		texture.texture = _scene_3d.ego_vehicle.mirror_texture(index)
 		texture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		texture.stretch_mode = TextureRect.STRETCH_SCALE
 		texture.flip_h = true
 		texture.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		frame.add_child(texture)
 		var badge := Label.new()
-		badge.text = "L" if index == 0 else "R"
+		badge.text = ["L", "R", "C"][index]
 		badge.position = Vector2(7, 4)
 		badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		badge.add_theme_font_size_override("font_size", 12)
@@ -1057,14 +1054,14 @@ func _build_side_mirror_panels(stage: Control) -> void:
 		badge.add_theme_constant_override("outline_size", 5)
 		texture.add_child(badge)
 		frame.hide()
-		_side_mirror_panels.append(frame)
+		_mirror_panels.append(frame)
 
 
 func _refresh_side_mirrors() -> void:
 	var enabled := is_3d_view and is_driver_cam and _side_mirrors_toggle.button_pressed
-	for panel in _side_mirror_panels:
+	for panel in _mirror_panels:
 		panel.visible = enabled
-	_scene_3d.ego_vehicle.set_side_mirrors_enabled(enabled)
+	_scene_3d.ego_vehicle.set_virtual_mirrors_enabled(enabled)
 	_layout_side_mirrors()
 
 
@@ -1105,9 +1102,9 @@ func _layout_telemetry() -> void:
 
 
 func _layout_side_mirrors() -> void:
-	if not _side_mirror_panels[0].visible:
+	if not _mirror_panels[0].visible:
 		return
-	var stage := _side_mirror_panels[0].get_parent() as Control
+	var stage := _mirror_panels[0].get_parent() as Control
 	var bottom := stage.get_global_rect().end.y
 	var left_inset := 18.0
 	for bubble in _event_feed.get_children():
@@ -1117,7 +1114,7 @@ func _layout_side_mirrors() -> void:
 	if _hint_panel.visible:
 		right_inset = maxf(right_inset, bottom - _hint_panel.get_global_rect().position.y + 8.0)
 	for index in 2:
-		var frame := _side_mirror_panels[index]
+		var frame := _mirror_panels[index]
 		var inset := left_inset if index == 0 else right_inset
 		frame.offset_top = -inset - 114.0
 		frame.offset_bottom = -inset
@@ -1142,7 +1139,10 @@ func _on_cockpit_display_changed(enabled: bool, key: String) -> void:
 func _refresh_cockpit_interaction() -> void:
 	var driving := _in_driver_view()
 	var immersive := driving and _immersive_toggle.button_pressed
-	_cockpit_note.visible = not driving
+	_btn_cockpit.disabled = not is_3d_view
+	if not is_3d_view:
+		_cockpit_panel.hide()
+	_driver_view_toggle.set_pressed_no_signal(driving)
 	for control in _cockpit_controls:
 		if control is HSlider:
 			control.editable = driving
@@ -2012,40 +2012,42 @@ func _in_driver_view() -> bool:
 
 
 func _update_driver_projection() -> void:
-	if _driver_texture == null or _scene_3d == null:
+	if _viewport_display == null or _scene_3d == null:
 		return
 	var cockpit: Dictionary = _client_config.values["cockpit"]
 	_scene_3d.set_driver_fov(float(cockpit["vertical_fov_deg"]))
-	var active := _in_driver_view()
-	_driver_texture.visible = active
-	_viewport_container.visible = is_3d_view and not active
-	_viewport_container.stretch = not active
-	if not active:
+	_viewport_display.visible = is_3d_view
+	_viewport_3d.render_target_update_mode = SubViewport.UPDATE_ALWAYS if is_3d_view else SubViewport.UPDATE_DISABLED
+	if not is_3d_view:
+		return
+	var stage_size := (_viewport_3d.get_parent() as Control).size
+	if not _in_driver_view():
+		_viewport_3d.size = Vector2i(maxi(2, roundi(stage_size.x)), maxi(2, roundi(stage_size.y)))
 		return
 	# A vertical perspective lens renders at the aspect implied by the two angles.
 	# Presenting that image across the stage yields the independent horizontal lens.
 	var aspect := tan(deg_to_rad(float(cockpit["horizontal_fov_deg"])) * 0.5) / tan(deg_to_rad(float(cockpit["vertical_fov_deg"])) * 0.5)
-	var stage_size := _driver_texture.size
 	var height := maxf(2.0, minf(stage_size.y, stage_size.x / aspect))
-	_viewport_3d.size = Vector2i(maxi(2, roundi(height * aspect)), roundi(height))
+	_viewport_3d.size = Vector2i(maxi(2, 2 * roundi(height * aspect * 0.5)), maxi(2, 2 * roundi(height * 0.5)))
 
 
 func _toggle_view() -> void:
 	is_3d_view = not is_3d_view
-	_tactical_2d.visible = not is_3d_view
-	_scene_3d.set_driver_cockpit_mode(_in_driver_view())
-	_update_driver_projection()
-	_refresh_cockpit_interaction()
-	_refresh_side_mirrors()
-	_refresh_windshield_hud()
-	_refresh_labels()
+	_apply_view_mode()
 
 
 func _toggle_camera_mode() -> void:
-	is_driver_cam = not is_driver_cam
-	if not is_3d_view:
-		is_3d_view = true
-		_tactical_2d.visible = false
+	is_3d_view = true
+	_set_driver_view(not is_driver_cam)
+
+
+func _set_driver_view(enabled: bool) -> void:
+	is_driver_cam = enabled
+	_apply_view_mode()
+
+
+func _apply_view_mode() -> void:
+	_tactical_2d.visible = not is_3d_view
 	_scene_3d.set_driver_cockpit_mode(_in_driver_view())
 	_update_driver_projection()
 	_refresh_cockpit_interaction()
@@ -2112,8 +2114,13 @@ func _toggle_ego_mode() -> void:
 	var mode_str := "ExternalPhysics" if next_manual else "CoreRuleCruise"
 	if bridge.set_ego_control_mode(ego_entity_id, mode_str):
 		is_manual_ego = next_manual
+		var vehicle := _scene_3d.ego_vehicle
+		if next_manual and bridge.is_opendrive_mode():
+			var pos := vehicle.global_position
+			pos.y = maxf(pos.y, _scene_3d.snap_to_road_y(pos) + 0.04)
+			vehicle.global_position = pos
 		var init_vel := _get_ego_godot_velocity() if is_manual_ego else Vector3.ZERO
-		_scene_3d.ego_vehicle.set_manual_enabled(is_manual_ego, init_vel)
+		vehicle.set_manual_enabled(is_manual_ego, init_vel)
 		_push_sim_event("Control: Jolt Manual" if is_manual_ego else "Control: Auto Cruise", "info")
 		_refresh_labels()
 	else:
@@ -2176,13 +2183,13 @@ func _build_cockpit_panel() -> void:
 	var column := _make_settings_panel()
 	_cockpit_panel = column.get_parent() as PanelContainer
 	_cockpit_panel.custom_minimum_size.x = 350
-	_cockpit_note = _make_panel_label(column)
-	_localize_text(_cockpit_note, "Switch to Driver view to adjust the cockpit.", "切换到驾驶视角以调节座舱。")
+	_driver_view_toggle = _add_panel_toggle(column, "Driver Cockpit", "座舱视角", _set_driver_view)
+	column.add_child(HSeparator.new())
 	_add_settings_slider(column, "Horizontal FOV", "水平视野", "horizontal_fov_deg", 60.0, 120.0, 1.0, "cockpit")
 	_add_settings_slider(column, "Vertical FOV", "竖直视野", "vertical_fov_deg", 45.0, 95.0, 1.0, "cockpit")
 	column.add_child(HSeparator.new())
 	_hide_wheel_toggle = _add_panel_toggle(column, "Hide Steering Wheel", "隐藏方向盘", _on_steering_wheel_changed)
-	_side_mirrors_toggle = _add_panel_toggle(column, "Virtual Side Mirrors", "虚拟外后视镜", _on_side_mirrors_changed)
+	_side_mirrors_toggle = _add_panel_toggle(column, "Virtual Mirrors", "虚拟后视镜", _on_side_mirrors_changed)
 	_windshield_hud_toggle = _add_panel_toggle(column, "Windshield HUD", "前挡抬头显示", _on_windshield_hud_changed)
 	column.add_child(HSeparator.new())
 	_immersive_toggle = _add_panel_toggle(column, "Immersive Driving", "沉浸驾驶", _on_cockpit_display_changed.bind("immersive_driving"))
@@ -2369,13 +2376,9 @@ func _settings_panels() -> Array[PanelContainer]:
 func _panel_anchor(panel: PanelContainer) -> Control:
 	if panel == _env_panel:
 		return _btn_env
-	if panel == _cockpit_panel and _btn_cockpit.visible:
+	if panel == _cockpit_panel:
 		return _btn_cockpit
-	if panel == _traffic_panel and _btn_traffic.visible:
-		return _btn_traffic
-	var id := "cockpit.controls" if panel == _cockpit_panel else "traffic.controls"
-	var item: Array = _menu_items[id]
-	return (item[0] as PopupMenu).get_parent() as Control
+	return _btn_traffic
 
 
 func _hide_settings_panels() -> void:
@@ -2390,6 +2393,8 @@ func _toggle_environment_panel() -> void:
 func _toggle_panel(kind: String) -> void:
 	var target := _env_panel
 	if kind == "cockpit":
+		if not is_3d_view:
+			return
 		target = _cockpit_panel
 	elif kind == "traffic":
 		target = _traffic_panel

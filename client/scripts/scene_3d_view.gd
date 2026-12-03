@@ -397,6 +397,7 @@ func parse_glb_to_state(asset_path: String) -> Dictionary:
 func mount_parsed_glb(parsed: Dictionary) -> Dictionary:
 	clear_entities()
 	for child in _world_root.get_children():
+		_world_root.remove_child(child)
 		child.queue_free()
 	_signal_lamps.clear()
 	_glb_signal_nodes.clear()
@@ -725,6 +726,17 @@ func _signal_color(name_str: String) -> Color:
 			return Color(0.937, 0.267, 0.267, 1.0)
 
 
+func snap_to_road_y(pos: Vector3) -> float:
+	var origin := pos + Vector3.UP * 1.2
+	var query := PhysicsRayQueryParameters3D.create(origin, origin + Vector3.DOWN * 2.6, 1)
+	var hit := get_world_3d().direct_space_state.intersect_ray(query)
+	if not hit.is_empty():
+		var hit_pos: Vector3 = hit["position"]
+		if absf(hit_pos.y - pos.y) <= 1.2:
+			return hit_pos.y
+	return pos.y
+
+
 func sync_snapshot(
 	bridge: MovaraBridge,
 	snapshot: Dictionary,
@@ -768,6 +780,7 @@ func sync_snapshot(
 			n.visible = (bulb["color"] == target_color)
 
 	var a := clampf(alpha, 0.0, 1.0)
+	var snap_vehicles := bridge.is_opendrive_mode()
 	var seen: Dictionary = {}
 	for e in snapshot.get("entities", []):
 		var id := int(e["id"])
@@ -793,6 +806,9 @@ func sync_snapshot(
 			)
 			g_pos = prev_pos.lerp(g_pos, a)
 			g_rot = prev_rot.slerp(g_rot, a)
+
+		if snap_vehicles and (kind == "BackgroundVehicle" or (kind == "EgoVehicle" and not ego_vehicle.manual_enabled)):
+			g_pos.y = snap_to_road_y(g_pos)
 
 		if kind == "EgoVehicle":
 			ego_vehicle.set_stopped_visual(stopped)
