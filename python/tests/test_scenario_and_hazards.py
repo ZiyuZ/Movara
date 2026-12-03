@@ -1,15 +1,16 @@
-"""Acceptance tests for local scenario persistence and injection."""
+"""Acceptance tests for scenario persistence and local and remote injection."""
 
 from __future__ import annotations
 
 import json
+import subprocess
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock, call
 
 import pytest
 
-from movara import EnvironmentSpec, HazardSpec, LocalSession, ScenarioConfig, _native
+from movara import EnvironmentSpec, HazardSpec, LocalSession, RemoteSession, ScenarioConfig, _native
 
 
 @pytest.fixture
@@ -26,13 +27,32 @@ def scenario() -> ScenarioConfig:
     )
 
 
-def test_scenario_json_round_trip(tmp_path: Path, scenario: ScenarioConfig) -> None:
+@pytest.mark.parametrize('traffic_model', ['IdmStandard', 'IdmCautious', 'IdmAggressive', 'Krauss', 'Gipps'])
+def test_scenario_json_round_trip(tmp_path: Path, scenario: ScenarioConfig, traffic_model: str) -> None:
+    scenario = replace(scenario, traffic_model=traffic_model)
     path = tmp_path / 'scenario.json'
     scenario.to_json(path)
     data = json.loads(path.read_text(encoding='utf-8'))
-    assert set(data) == {'name', 'seed', 'dt', 'environment', 'hazards'}
+    assert set(data) == {'name', 'seed', 'dt', 'environment', 'hazards', 'traffic_model'}
     assert data['name'] == '雨天路障'
+    assert data['traffic_model'] == traffic_model
     assert ScenarioConfig.from_json(path) == scenario
+
+
+def test_scenario_json_loads_old_files_with_default_traffic_model(
+    tmp_path: Path, scenario: ScenarioConfig
+) -> None:
+    path = tmp_path / 'scenario.json'
+    scenario.to_json(path)
+    data = json.loads(path.read_text(encoding='utf-8'))
+    del data['traffic_model']
+    path.write_text(json.dumps(data), encoding='utf-8')
+    assert ScenarioConfig.from_json(path).traffic_model == 'IdmStandard'
+
+    data['traffic_model'] = 'krauss'
+    path.write_text(json.dumps(data), encoding='utf-8')
+    with pytest.raises(ValueError, match='traffic_model'):
+        ScenarioConfig.from_json(path)
 
 
 @pytest.mark.parametrize(
@@ -42,6 +62,8 @@ def test_scenario_json_round_trip(tmp_path: Path, scenario: ScenarioConfig) -> N
         ('scenario', 'dt', -0.1),
         ('scenario', 'dt', float('nan')),
         ('scenario', 'seed', -1),
+        ('scenario', 'traffic_model', 'InvalidModel'),
+        ('scenario', 'traffic_model', None),
         ('environment', 'cloud_cover', 1.01),
         ('environment', 'weather', 'InvalidWeather'),
         ('environment', 'fog_visibility_m', 0.0),
@@ -182,3 +204,84 @@ def test_local_environment_and_hazard_snapshots(scenario: ScenarioConfig) -> Non
     session.clear_hazards()
     assert session.snapshot_dict()['hazards'] == []
     assert session.tick == 0
+
+
+def test_remote_environment_and_hazard_snapshots(scenario: ScenarioConfig) -> None:
+    repo_root = Path(__file__).resolve().parents[2]
+    server_exe = repo_root / '.cache' / 'target' / 'debug' / 'movara-server.exe'
+    assert server_exe.exists(), f'missing built server binary: {server_exe}'
+
+    with subprocess.Popen(
+        [str(server_exe), '--bind', '127.0.0.1:0', '--lockstep'],
+        stdout=subprocess.PIPE,
+        text=True,
+    ) as proc:
+        try:
+            assert proc.stdout is not None
+            line = proc.stdout.readline().strip()
+            prefix = 'MOVARA_SERVER_LISTENING '
+            assert line.startswith(prefix), f'unexpected server output: {line}'
+            host, port = line.removeprefix(prefix).rsplit(':', 1)
+            with (
+                RemoteSession(host, int(port), client_name='scenario-controller') as controller,
+                RemoteSession(host, int(port), client_name='scenario-observer', role='Observer') as observer,
+            ):
+                controller.set_environment_preset('Fog', 'Dusk')
+                env = observer.snapshot_dict()['environment']
+                assert env == pytest.approx(
+                    {
+                        'sun_elevation_deg': 6.0,
+                        'sun_azimuth_deg': 138.0,
+                        'precipitation': 'None',
+                        'fog_visibility_m': 65.0,
+                        'cloud_cover': 0.65,
+                        'road_wetness': 0.0,
+                        'snow_cover': 0.0,
+                        'global_friction_scale': 1.0,
+                    }
+                )
+
+                controller.set_environment_preset('Snow', 'Noon')
+                env = observer.snapshot_dict()['environment']
+                assert env['precipitation'] == {'Snow': {'intensity': 0.7}}
+                assert env['global_friction_scale'] == 0.42
+
+                spec = scenario.environment
+                controller.set_environment_params(
+                    spec.sun_elevation_deg,
+                    spec.sun_azimuth_deg,
+                    spec.weather,
+                    spec.precip_intensity,
+                    spec.fog_visibility_m,
+                    spec.cloud_cover,
+                    spec.road_wetness,
+                    spec.snow_cover,
+                )
+                env = observer.snapshot_dict()['environment']
+                assert env['precipitation'] == {'Rain': {'intensity': 0.6}}
+                assert env['global_friction_scale'] == pytest.approx(0.776)
+                for field in (
+                    'sun_elevation_deg',
+                    'sun_azimuth_deg',
+                    'fog_visibility_m',
+                    'cloud_cover',
+                    'road_wetness',
+                    'snow_cover',
+                ):
+                    assert env[field] == pytest.approx(getattr(spec, field))
+
+                hazard = scenario.hazards[0]
+                hazard_id = controller.spawn_hazard(hazard.kind, hazard.x, hazard.y, hazard.z, hazard.yaw)
+                (spawned,) = observer.snapshot_dict()['hazards']
+                assert spawned['id'] == hazard_id
+                assert spawned['kind'] == hazard.kind
+                assert spawned['pose']['position'] == {'x': hazard.x, 'y': hazard.y, 'z': hazard.z}
+                assert spawned['pose']['yaw'] == pytest.approx(hazard.yaw)
+
+                controller.clear_hazards()
+                snapshot = observer.snapshot_dict()
+                assert snapshot['hazards'] == []
+                assert snapshot['tick'] == 0
+        finally:
+            proc.terminate()
+            proc.wait(timeout=5)

@@ -12,7 +12,7 @@ from typing import Any
 import numpy as np
 
 from movara import _native
-from movara.scenario import ScenarioConfig
+from movara.scenario import EnvironmentSpec, HazardSpec, ScenarioConfig
 
 ENTITY_STATE_COLUMNS: tuple[str, ...] = (
     'id',
@@ -45,6 +45,22 @@ _MODE_TO_FLOAT: dict[str, float] = {
 }
 
 _MAX_FRAME_BYTES = 16 * 1024 * 1024
+
+# The wire protocol takes a complete EnvironmentState, so expand presets as in movara-core.
+_SUN_PRESETS = {
+    'Noon': (56.0, 35.0),
+    'Morning': (22.0, -68.0),
+    'Golden': (13.0, 118.0),
+    'Dusk': (6.0, 138.0),
+}
+
+# Precipitation intensity, fog visibility, cloud cover, road wetness, snow cover, friction scale.
+_WEATHER_PRESETS = {
+    'Clear': (0.0, 2_000.0, 0.15, 0.0, 0.0, 1.0),
+    'Fog': (0.0, 65.0, 0.65, 0.0, 0.0, 1.0),
+    'Rain': (0.7, 350.0, 0.85, 1.0, 0.0, 0.68),
+    'Snow': (0.7, 160.0, 0.90, 0.0, 1.0, 0.42),
+}
 
 
 def _snapshot_dict_to_array(snapshot: dict[str, Any]) -> np.ndarray:
@@ -256,6 +272,65 @@ class RemoteSession:
 
     def submit_command(self, command: dict[str, Any]) -> dict[str, Any]:
         return self._request({'SubmitCommand': {'command': command}})['CommandAck']['result']
+
+    def set_environment_preset(self, weather: str, sun: str) -> None:
+        """Set the remote world's weather and sun presets."""
+        if not isinstance(weather, str) or weather not in _WEATHER_PRESETS:
+            raise ValueError(f'Invalid weather preset: {weather!r}')
+        if not isinstance(sun, str) or sun not in _SUN_PRESETS:
+            raise ValueError(f'Invalid sun preset: {sun!r}')
+        elevation, azimuth = _SUN_PRESETS[sun]
+        intensity, visibility, clouds, wetness, snow, friction = _WEATHER_PRESETS[weather]
+        spec = EnvironmentSpec(elevation, azimuth, weather, intensity, visibility, clouds, wetness, snow)
+        self._set_environment(spec, friction)
+
+    def set_environment_params(
+        self,
+        sun_elevation_deg: float,
+        sun_azimuth_deg: float,
+        weather: str,
+        precip_intensity: float,
+        fog_visibility_m: float,
+        cloud_cover: float,
+        road_wetness: float,
+        snow_cover: float,
+    ) -> None:
+        """Set the remote world's continuous environment parameters."""
+        spec = EnvironmentSpec(
+            sun_elevation_deg,
+            sun_azimuth_deg,
+            weather,
+            precip_intensity,
+            fog_visibility_m,
+            cloud_cover,
+            road_wetness,
+            snow_cover,
+        )
+        friction = min(1.0 - 0.32 * road_wetness, 1.0 - 0.58 * snow_cover)
+        self._set_environment(spec, friction)
+
+    def _set_environment(self, spec: EnvironmentSpec, friction: float) -> None:
+        environment = asdict(spec)
+        del environment['weather'], environment['precip_intensity']
+        environment['precipitation'] = (
+            {spec.weather: {'intensity': spec.precip_intensity}}
+            if spec.weather in ('Rain', 'Snow')
+            else 'None'
+        )
+        environment['global_friction_scale'] = friction
+        self._request({'SetEnvironment': {'environment': environment}})['CommandAck']
+
+    def spawn_hazard(self, kind: str, x: float, y: float, z: float, yaw: float) -> int:
+        """Spawn a road hazard at the given world pose and return its server-assigned ID."""
+        HazardSpec(kind, x, y, z, yaw)
+        response = self._request(
+            {'SpawnHazard': {'kind': kind, 'position': {'x': x, 'y': y, 'z': z}, 'yaw': yaw}}
+        )
+        return response['HazardSpawned']['id']
+
+    def clear_hazards(self) -> None:
+        """Remove all road hazards from the remote world."""
+        self._request('ClearHazards')['CommandAck']
 
     def trigger_pedestrian_jaywalk(
         self, entity_id: int, target_x: float, target_y: float, speed: float

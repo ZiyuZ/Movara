@@ -84,6 +84,7 @@ class ScenarioConfig:
     dt: float
     environment: EnvironmentSpec
     hazards: list[HazardSpec]
+    traffic_model: str = 'IdmStandard'
 
     def __post_init__(self) -> None:
         if not isinstance(self.name, str):
@@ -95,6 +96,14 @@ class ScenarioConfig:
             raise ValueError('dt must be positive')
         if not isinstance(self.environment, EnvironmentSpec):
             raise ValueError('environment must be an EnvironmentSpec')
+        if not isinstance(self.traffic_model, str) or self.traffic_model not in (
+            'IdmStandard',
+            'IdmCautious',
+            'IdmAggressive',
+            'Krauss',
+            'Gipps',
+        ):
+            raise ValueError(f'Invalid traffic_model: {self.traffic_model!r}')
         self._validate_hazards()
 
     def _validate_hazards(self) -> None:
