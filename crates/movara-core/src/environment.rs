@@ -57,6 +57,7 @@ impl EnvironmentState {
     pub const SUN_MORNING: (f64, f64) = (22.0, -68.0);
     pub const SUN_GOLDEN: (f64, f64) = (13.0, 118.0);
     pub const SUN_DUSK: (f64, f64) = (6.0, 138.0);
+    pub const SUN_NIGHT: (f64, f64) = (-12.0, 160.0);
 
     pub const fn clear() -> Self {
         Self {
@@ -101,8 +102,19 @@ impl EnvironmentState {
         }
     }
 
+    pub const fn night() -> Self {
+        Self {
+            sun_elevation_deg: Self::SUN_NIGHT.0,
+            sun_azimuth_deg: Self::SUN_NIGHT.1,
+            fog_visibility_m: 1_200.0,
+            cloud_cover: 0.25,
+            ..Self::clear()
+        }
+    }
+
     pub fn from_presets(weather: &str, sun: &str) -> Result<Self, CoreError> {
         let mut state = match weather {
+            "Clear" if sun == "Night" => Self::night(),
             "Clear" => Self::clear(),
             "Fog" => Self::fog(),
             "Rain" => Self::rain(),
@@ -114,6 +126,7 @@ impl EnvironmentState {
             "Morning" => Self::SUN_MORNING,
             "Golden" => Self::SUN_GOLDEN,
             "Dusk" => Self::SUN_DUSK,
+            "Night" => Self::SUN_NIGHT,
             _ => return Err(unknown_preset("sun", sun)),
         };
         Ok(state)
@@ -220,6 +233,10 @@ impl HazardKind {
 
     pub const fn is_blocking(self) -> bool {
         !matches!(self, Self::Pothole)
+    }
+
+    pub(crate) const fn locks_external_ego(self) -> bool {
+        matches!(self, Self::FallenCargo)
     }
 }
 

@@ -4,6 +4,7 @@
 use std::{collections::BTreeMap, path::PathBuf};
 
 use movara_core::contact::footprints_overlap;
+use movara_core::traffic_model::TrafficModelParams;
 use movara_core::{
     CoreError, DirectedLane, EnvironmentState, Footprint, HazardKind, LaneKey, OpenWorldTraffic,
     PedestrianBehaviorState, Pose3, RoadNetwork, SignalColor, SignalGroup, Simulation,
@@ -520,6 +521,94 @@ fn idm_traffic_model_presets_and_intersection_anti_gridlock() {
     );
 
     assert_traffic_runs_without_deadlock_or_overlap(&presets);
+}
+
+#[test]
+fn traffic_model_parameters_validate_and_change_following() {
+    use TrafficModelPreset::{Gipps, IdmStandard, Krauss};
+
+    assert_eq!("Idm".parse(), Ok(IdmStandard));
+    assert_eq!(TrafficModelParams::default(), IdmStandard.default_params());
+    let network = red_light_approach_network();
+    for preset in [IdmStandard, Krauss, Gipps] {
+        let config = TrafficFlowConfig {
+            target_vehicle_count: 2,
+            min_spawn_clearance_m: 24.0,
+            traffic_model: preset,
+            ..TrafficFlowConfig::default()
+        };
+        let mut standard = OpenWorldTraffic::new(network.clone(), config, 42).unwrap();
+        let mut tuned = standard.clone();
+        let defaults = preset.default_params();
+        assert_eq!(tuned.traffic_model_params(), defaults);
+        let params = TrafficModelParams {
+            time_headway_s: 4.0,
+            min_gap_m: 8.0,
+            ..defaults
+        };
+        tuned.set_traffic_model_with_params(preset, params).unwrap();
+        for invalid in [
+            TrafficModelParams {
+                time_headway_s: 0.39,
+                ..params
+            },
+            TrafficModelParams {
+                min_gap_m: 8.01,
+                ..params
+            },
+            TrafficModelParams {
+                max_accel: f64::NAN,
+                ..params
+            },
+            TrafficModelParams {
+                comfort_decel: f64::INFINITY,
+                ..params
+            },
+        ] {
+            assert!(
+                tuned
+                    .set_traffic_model_with_params(IdmStandard, invalid)
+                    .is_err()
+            );
+            assert_eq!(tuned.traffic_model(), preset);
+            assert_eq!(tuned.traffic_model_params(), params);
+        }
+        standard.step(0.02).unwrap();
+        tuned.step(0.02).unwrap();
+        assert!(
+            tuned.vehicles()[0].speed < standard.vehicles()[0].speed,
+            "{preset:?}"
+        );
+        tuned.set_traffic_model(preset);
+        assert_eq!(tuned.traffic_model_params(), defaults);
+    }
+}
+
+#[test]
+fn keep_clear_can_be_disabled_without_disabling_collision_avoidance() {
+    let mut enabled = short_junction_traffic();
+    enabled
+        .spawn_road_hazard(HazardKind::FallenCargo, Vec3::new(41.5, 0.0, 0.0), 0.0)
+        .unwrap();
+    let mut disabled = enabled.clone();
+    disabled
+        .set_traffic_model_with_params(
+            disabled.traffic_model(),
+            TrafficModelParams {
+                keep_clear: false,
+                ..disabled.traffic_model_params()
+            },
+        )
+        .unwrap();
+
+    for _ in 0..500 {
+        enabled.step(0.02).unwrap();
+        disabled.step(0.02).unwrap();
+        assert!(!disabled.ego_contact_active());
+    }
+    assert_eq!(enabled.vehicles()[0].lane_index, 0);
+    assert_eq!(disabled.vehicles()[0].lane_index, 1);
+    assert!(disabled.vehicles()[0].speed < 0.35);
 }
 
 fn assert_traffic_runs_without_deadlock_or_overlap(presets: &[TrafficModelPreset]) {

@@ -18,7 +18,7 @@ use crate::opendrive::{
 use crate::signal::{
     SignalColor, SignalController, SignalGroup, SignalSnapshot, SignalTimingConfig,
 };
-use crate::traffic_model::TrafficModelPreset;
+use crate::traffic_model::{TrafficModelParams, TrafficModelPreset};
 
 const DEFAULT_SPEED_LIMIT_MPS: f64 = 13.89;
 const SIGNAL_STOP_MARGIN: f64 = 1.5;
@@ -912,6 +912,7 @@ pub struct TrafficStepStats {
 pub struct OpenWorldTraffic {
     network: RoadNetwork,
     config: TrafficFlowConfig,
+    traffic_model_params: TrafficModelParams,
     signals: SignalController,
     environment: EnvironmentState,
     surface_patches: Vec<SurfacePatch>,
@@ -1032,6 +1033,7 @@ impl OpenWorldTraffic {
         Ok(Self {
             network,
             config,
+            traffic_model_params: config.traffic_model.default_params(),
             signals: SignalController::new(SignalTimingConfig::default())?,
             environment: EnvironmentState::default(),
             surface_patches: Vec::new(),
@@ -1071,7 +1073,7 @@ impl OpenWorldTraffic {
             model,
             TrafficModelPreset::Krauss | TrafficModelPreset::Gipps
         );
-        let parameters = model.parameters();
+        let parameters = self.traffic_model_params();
         let mut occupants = vec![Vec::new(); self.network.driving_lanes.len()];
         let mut occupied_poses: BTreeMap<_, _> = self
             .vehicles
@@ -1135,7 +1137,8 @@ impl OpenWorldTraffic {
             }
             let free_distance = (gap - hard_gap).max(0.0);
             let mut stop_line = red_or_yellow_stop(lane, &signals);
-            if !lane.is_junction_lane
+            if parameters.keep_clear
+                && !lane.is_junction_lane
                 && !lane.successors.is_empty()
                 && lane
                     .successors
@@ -1166,19 +1169,19 @@ impl OpenWorldTraffic {
             let stop_distance = signal_distance.min(yield_distance);
             // Virtual leaders sit one standstill gap beyond the intended stop line.
             vehicle.speed = model
-                .next_speed(
+                .next_speed_with_params(
+                    parameters,
                     original.speed,
                     cruise,
-                    gap - self.config.vehicle_length,
-                    leader_speed,
+                    (gap - self.config.vehicle_length, leader_speed),
                     friction,
                     dt,
                 )
-                .min(model.next_speed(
+                .min(model.next_speed_with_params(
+                    parameters,
                     original.speed,
                     cruise,
-                    stop_distance + parameters.minimum_gap_m,
-                    0.0,
+                    (stop_distance + parameters.min_gap_m, 0.0),
                     friction,
                     dt,
                 ));
@@ -1213,11 +1216,9 @@ impl OpenWorldTraffic {
                     exited = true;
                     break;
                 }
-                let mut available = lane
-                    .successors
-                    .iter()
-                    .copied()
-                    .filter(|&next| self.junction_route_open(next, &occupants));
+                let mut available = lane.successors.iter().copied().filter(|&next| {
+                    !parameters.keep_clear || self.junction_route_open(next, &occupants)
+                });
                 let open_count = available.clone().count();
                 if open_count == 0 && !lane.is_junction_lane {
                     s = (lane.length - SIGNAL_STOP_MARGIN).max(lane_start_s);
@@ -1372,7 +1373,9 @@ impl OpenWorldTraffic {
             let hazards = self
                 .hazards
                 .iter()
-                .filter(|hazard| hazard.overlaps(ego.pose, rect, height))
+                .filter(|hazard| {
+                    hazard.kind.locks_external_ego() && hazard.overlaps(ego.pose, rect, height)
+                })
                 .map(|hazard| (hazard.id, hazard.pose.position, self.ego_external_physics));
             for (other_id, point, can_trigger) in cars.chain(pedestrians).chain(hazards) {
                 if same_ego && self.cleared_contact_ids.contains(&other_id) {
@@ -1914,6 +1917,22 @@ impl OpenWorldTraffic {
 
     pub fn set_traffic_model(&mut self, preset: TrafficModelPreset) {
         self.config.traffic_model = preset;
+        self.traffic_model_params = preset.default_params();
+    }
+
+    pub fn set_traffic_model_with_params(
+        &mut self,
+        preset: TrafficModelPreset,
+        params: TrafficModelParams,
+    ) -> Result<(), CoreError> {
+        params.validate()?;
+        self.config.traffic_model = preset;
+        self.traffic_model_params = params;
+        Ok(())
+    }
+
+    pub fn traffic_model_params(&self) -> TrafficModelParams {
+        self.traffic_model_params
     }
 
     pub fn traffic_model(&self) -> TrafficModelPreset {

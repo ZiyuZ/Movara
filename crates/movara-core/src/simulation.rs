@@ -899,7 +899,7 @@ impl Simulation {
         for hazard in self
             .hazards
             .iter()
-            .filter(|hazard| hazard.kind.is_blocking())
+            .filter(|hazard| hazard.kind.locks_external_ego())
         {
             let stationary = SweptEntity {
                 id: EntityId(hazard.id),

@@ -37,8 +37,34 @@ fn continuous_environment_validates_and_derives_grip() {
 }
 
 #[test]
-fn opendrive_brakes_for_cones_and_cargo_but_crosses_potholes() {
-    for kind in [HazardKind::Cone, HazardKind::FallenCargo] {
+fn night_preset_combines_with_weather() {
+    let night = EnvironmentState::night();
+    assert_eq!(
+        (night.sun_elevation_deg, night.sun_azimuth_deg),
+        (-12.0, 160.0)
+    );
+    assert_eq!((night.cloud_cover, night.fog_visibility_m), (0.25, 1200.0));
+    assert_eq!(
+        EnvironmentState::from_presets("Clear", "Night").unwrap(),
+        night
+    );
+    assert_eq!(
+        EnvironmentState::from_presets("Rain", "Night").unwrap(),
+        EnvironmentState {
+            sun_elevation_deg: night.sun_elevation_deg,
+            sun_azimuth_deg: night.sun_azimuth_deg,
+            ..EnvironmentState::rain()
+        }
+    );
+}
+
+#[test]
+fn opendrive_brakes_for_light_debris_and_cargo_but_crosses_potholes() {
+    for kind in [
+        HazardKind::Cone,
+        HazardKind::Debris,
+        HazardKind::FallenCargo,
+    ] {
         let mut traffic = road_traffic();
         let start = traffic.vehicles()[0].pose.position;
         assert!(traffic.spawn_hazard_ahead_of_ego(kind, 2.0).is_err());
@@ -85,19 +111,31 @@ fn opendrive_brakes_for_cones_and_cargo_but_crosses_potholes() {
 }
 
 #[test]
-fn opendrive_external_ego_reports_only_same_level_blocking_hazard() {
+fn opendrive_external_ego_locks_only_for_same_level_cargo() {
     let mut traffic = road_traffic();
     traffic.set_ego_external_physics(true).unwrap();
     let pose = traffic.vehicles()[0].pose;
-    traffic
-        .spawn_road_hazard(HazardKind::Pothole, pose.position, pose.yaw)
-        .unwrap();
+    for kind in [HazardKind::Cone, HazardKind::Debris, HazardKind::Pothole] {
+        traffic
+            .spawn_road_hazard(kind, pose.position, pose.yaw)
+            .unwrap();
+    }
     let above = Vec3::new(pose.position.x, pose.position.y, pose.position.z + 5.0);
     let cargo = traffic
         .spawn_road_hazard(HazardKind::FallenCargo, above, pose.yaw)
         .unwrap();
     traffic.step(0.02).unwrap();
     assert_eq!(traffic.ego_contact_other_id(), None);
+    let past_debris = Pose3 {
+        position: Vec3::new(pose.position.x + 8.0, pose.position.y, pose.position.z),
+        ..pose
+    };
+    traffic
+        .sync_ego_pose(past_debris, Vec3::new(8.0, 0.0, 0.0))
+        .unwrap();
+    traffic.step(0.02).unwrap();
+    assert_eq!(traffic.vehicles()[0].pose, past_debris);
+    assert!(!traffic.ego_contact());
     traffic
         .sync_ego_pose(
             Pose3 {
@@ -118,10 +156,10 @@ fn opendrive_external_ego_reports_only_same_level_blocking_hazard() {
 }
 
 #[test]
-fn local_external_ego_sweeps_into_hazard_and_can_clear_it() {
+fn local_external_ego_sweeps_into_cargo_and_can_clear_it() {
     let mut world = Simulation::new_empty(SimulationConfig::default()).unwrap();
     let hazard = world
-        .spawn_road_hazard(HazardKind::Debris, Vec3::ZERO, 0.0)
+        .spawn_road_hazard(HazardKind::FallenCargo, Vec3::ZERO, 0.0)
         .unwrap();
     let ego = world
         .spawn_vehicle(vehicle(
@@ -165,6 +203,44 @@ fn local_external_ego_sweeps_into_hazard_and_can_clear_it() {
     assert!(world.step().unwrap().events.iter().any(|event| matches!(
         event, DomainEvent::ContactEnded { first, second, .. } if *first == EntityId(hazard) && *second == ego
     )));
+}
+
+#[test]
+fn local_external_ego_remains_active_after_sweeping_through_light_debris() {
+    let mut world = Simulation::new_empty(SimulationConfig::default()).unwrap();
+    let ego = world
+        .spawn_vehicle(vehicle(
+            EntityKind::EgoVehicle,
+            ControlMode::ExternalPhysics,
+            Vec3::new(-10.0, 0.0, 0.0),
+        ))
+        .unwrap();
+    world
+        .spawn_road_hazard(HazardKind::Cone, Vec3::new(-2.0, 0.0, 0.0), 0.0)
+        .unwrap();
+    world
+        .spawn_road_hazard(HazardKind::Debris, Vec3::new(2.0, 0.0, 0.0), 0.0)
+        .unwrap();
+    let destination = Pose3::planar(10.0, 0.0, 0.0);
+    world
+        .submit_command(Command::SyncExternalPose {
+            entity_id: ego,
+            pose: destination,
+            linear_velocity: Vec3::new(50.0, 0.0, 0.0),
+            angular_velocity: Vec3::ZERO,
+        })
+        .unwrap();
+    let step = world.step_with_dt(0.4).unwrap();
+    assert!(
+        !step
+            .events
+            .iter()
+            .any(|event| matches!(event, DomainEvent::ContactStarted { .. }))
+    );
+    let snapshot = world.snapshot();
+    assert!(snapshot.active_contacts.is_empty());
+    assert_eq!(snapshot.entities[0].motion_status, MotionStatus::Active);
+    assert_eq!(snapshot.entities[0].pose, destination);
 }
 
 #[test]

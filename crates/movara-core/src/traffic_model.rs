@@ -4,11 +4,12 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use crate::error::CoreError;
+use crate::error::{CoreError, ensure_finite};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum TrafficModelPreset {
     #[default]
+    #[serde(alias = "Idm")]
     IdmStandard,
     IdmCautious,
     IdmAggressive,
@@ -24,6 +25,41 @@ pub struct IdmParameters {
     pub braking_mps2: f64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct TrafficModelParams {
+    pub time_headway_s: f64,
+    pub min_gap_m: f64,
+    pub max_accel: f64,
+    pub comfort_decel: f64,
+    pub keep_clear: bool,
+}
+
+impl Default for TrafficModelParams {
+    fn default() -> Self {
+        TrafficModelPreset::default().default_params()
+    }
+}
+
+impl TrafficModelParams {
+    pub(crate) fn validate(self) -> Result<(), CoreError> {
+        for (field, value, min, max) in [
+            ("time_headway_s", self.time_headway_s, 0.4, 4.0),
+            ("min_gap_m", self.min_gap_m, 0.8, 8.0),
+            ("max_accel", self.max_accel, 0.5, 6.0),
+            ("comfort_decel", self.comfort_decel, 1.0, 8.0),
+        ] {
+            ensure_finite(field, value)?;
+            if !(min..=max).contains(&value) {
+                return Err(CoreError::InvalidParameter {
+                    field: field.to_owned(),
+                    reason: format!("{value} must be in [{min}, {max}]"),
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
 impl TrafficModelPreset {
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -36,7 +72,17 @@ impl TrafficModelPreset {
     }
 
     pub const fn parameters(self) -> IdmParameters {
-        let (time_headway_s, minimum_gap_m, acceleration_mps2, braking_mps2) = match self {
+        let params = self.default_params();
+        IdmParameters {
+            time_headway_s: params.time_headway_s,
+            minimum_gap_m: params.min_gap_m,
+            acceleration_mps2: params.max_accel,
+            braking_mps2: params.comfort_decel,
+        }
+    }
+
+    pub const fn default_params(self) -> TrafficModelParams {
+        let (time_headway_s, min_gap_m, max_accel, comfort_decel) = match self {
             Self::IdmStandard => (1.4, 2.5, 2.0, 3.0),
             Self::IdmCautious => (2.0, 3.2, 1.6, 2.6),
             Self::IdmAggressive => (0.9, 1.8, 2.8, 3.8),
@@ -44,11 +90,12 @@ impl TrafficModelPreset {
             // Use the original Gipps calibration relationship b = 2a.
             Self::Gipps => (1.0, 2.5, 1.6, 3.2),
         };
-        IdmParameters {
+        TrafficModelParams {
             time_headway_s,
-            minimum_gap_m,
-            acceleration_mps2,
-            braking_mps2,
+            min_gap_m,
+            max_accel,
+            comfort_decel,
+            keep_clear: true,
         }
     }
 
@@ -64,17 +111,35 @@ impl TrafficModelPreset {
         friction_scale: f64,
         dt: f64,
     ) -> f64 {
-        let params = self.parameters();
-        let braking = params.braking_mps2 * friction_scale;
+        self.next_speed_with_params(
+            self.default_params(),
+            speed,
+            desired_speed,
+            (gap, leader_speed),
+            friction_scale,
+            dt,
+        )
+    }
+
+    pub(crate) fn next_speed_with_params(
+        self,
+        params: TrafficModelParams,
+        speed: f64,
+        desired_speed: f64,
+        (gap, leader_speed): (f64, f64),
+        friction_scale: f64,
+        dt: f64,
+    ) -> f64 {
+        let braking = params.comfort_decel * friction_scale;
         let reaction = params.time_headway_s;
         match self {
             Self::Krauss => {
-                let usable_gap = gap - params.minimum_gap_m;
+                let usable_gap = gap - params.min_gap_m;
                 let safe = leader_speed
                     + (usable_gap - leader_speed * reaction)
                         / ((speed + leader_speed) / (2.0 * braking) + reaction);
                 desired_speed
-                    .min(speed + params.acceleration_mps2 * dt)
+                    .min(speed + params.max_accel * dt)
                     .min(safe.max(0.0))
             }
             Self::Gipps => {
@@ -83,21 +148,17 @@ impl TrafficModelPreset {
                 }
                 let ratio = speed / desired_speed;
                 let accelerated = speed
-                    + 2.5
-                        * params.acceleration_mps2
-                        * reaction
-                        * (1.0 - ratio)
-                        * (0.025 + ratio).sqrt();
+                    + 2.5 * params.max_accel * reaction * (1.0 - ratio) * (0.025 + ratio).sqrt();
                 let leader_braking = 3.5 * friction_scale;
                 let radicand = (braking * reaction).powi(2)
                     + braking
-                        * (2.0 * (gap - params.minimum_gap_m).max(0.0) - speed * reaction
+                        * (2.0 * (gap - params.min_gap_m).max(0.0) - speed * reaction
                             + leader_speed.powi(2) / leader_braking);
                 let safe = -braking * reaction + radicand.max(0.0).sqrt();
                 desired_speed.min(accelerated).min(safe).max(0.0)
             }
             Self::IdmStandard | Self::IdmCautious | Self::IdmAggressive => {
-                let acceleration = self.compute_idm_acceleration(
+                let acceleration = params.compute_idm_acceleration(
                     speed,
                     desired_speed,
                     gap,
@@ -119,21 +180,37 @@ impl TrafficModelPreset {
         closing_speed: f64,
         friction_scale: f64,
     ) -> f64 {
-        let params = self.parameters();
-        let braking = params.braking_mps2 * friction_scale;
+        self.default_params().compute_idm_acceleration(
+            speed,
+            desired_speed,
+            gap,
+            closing_speed,
+            friction_scale,
+        )
+    }
+}
+
+impl TrafficModelParams {
+    fn compute_idm_acceleration(
+        self,
+        speed: f64,
+        desired_speed: f64,
+        gap: f64,
+        closing_speed: f64,
+        friction_scale: f64,
+    ) -> f64 {
+        let braking = self.comfort_decel * friction_scale;
         if desired_speed == 0.0 {
             return if speed > 0.0 { -braking } else { 0.0 };
         }
         let interaction = if gap == f64::INFINITY {
             0.0
         } else {
-            let closing =
-                speed * closing_speed / (2.0 * (params.acceleration_mps2 * braking).sqrt());
-            let desired_gap =
-                params.minimum_gap_m + (speed * params.time_headway_s + closing).max(0.0);
+            let closing = speed * closing_speed / (2.0 * (self.max_accel * braking).sqrt());
+            let desired_gap = self.min_gap_m + (speed * self.time_headway_s + closing).max(0.0);
             (desired_gap / gap.max(0.1)).powi(2)
         };
-        params.acceleration_mps2 * (1.0 - (speed / desired_speed).powi(4) - interaction)
+        self.max_accel * (1.0 - (speed / desired_speed).powi(4) - interaction)
     }
 }
 
@@ -142,7 +219,7 @@ impl FromStr for TrafficModelPreset {
 
     fn from_str(name: &str) -> Result<Self, Self::Err> {
         match name {
-            "IdmStandard" => Ok(Self::IdmStandard),
+            "Idm" | "IdmStandard" => Ok(Self::IdmStandard),
             "IdmCautious" => Ok(Self::IdmCautious),
             "IdmAggressive" => Ok(Self::IdmAggressive),
             "Krauss" => Ok(Self::Krauss),

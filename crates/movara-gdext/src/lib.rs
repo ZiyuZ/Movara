@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use godot::prelude::*;
 use movara_core::road_network::NetworkPedestrian;
+use movara_core::traffic_model::TrafficModelParams;
 use movara_core::{
     Command, ControlMode, CoordTransform, CoreError, EntityId, EntityKind, EntitySnapshot,
     EnvironmentState, Footprint, GodotQuat, GodotVec3, HazardKind, MotionStatus, OpenWorldTraffic,
@@ -64,6 +65,22 @@ pub struct MovaraBridge {
 }
 
 impl MovaraBridge {
+    fn configure_traffic_model(&mut self, model: &str, params: Option<TrafficModelParams>) -> bool {
+        let preset = match model.parse::<TrafficModelPreset>() {
+            Ok(preset) => preset,
+            Err(err) => return self.fail_non_fatal(err.to_string()),
+        };
+        let Backend::OpenDrive { traffic, .. } = &mut self.backend else {
+            return self.fail_non_fatal("Traffic model requires an OpenDRIVE map");
+        };
+        let params = params.unwrap_or_else(|| preset.default_params());
+        if let Err(err) = traffic.set_traffic_model_with_params(preset, params) {
+            return self.fail_non_fatal(err.to_string());
+        }
+        self.last_error.clear();
+        true
+    }
+
     fn apply_environment(&mut self, environment: Result<EnvironmentState, CoreError>) -> bool {
         let environment = match environment {
             Ok(state) => state,
@@ -361,25 +378,32 @@ impl MovaraBridge {
     }
 
     /// Set the OpenDRIVE car-following model by its PascalCase preset name
-    /// (IdmStandard, IdmCautious, IdmAggressive, Krauss, or Gipps).
+    /// (Idm, IdmStandard, IdmCautious, IdmAggressive, Krauss, or Gipps).
     #[func]
     pub fn set_traffic_model(&mut self, preset: GString) -> bool {
-        let preset = match preset.to_string().parse::<TrafficModelPreset>() {
-            Ok(preset) => preset,
-            Err(err) => return self.fail_non_fatal(err.to_string()),
-        };
-        let Backend::OpenDrive {
-            traffic,
-            flow_config,
-            ..
-        } = &mut self.backend
-        else {
-            return self.fail_non_fatal("Traffic model requires an OpenDRIVE map");
-        };
-        traffic.set_traffic_model(preset);
-        flow_config.traffic_model = preset;
-        self.last_error.clear();
-        true
+        self.configure_traffic_model(&preset.to_string(), None)
+    }
+
+    #[func]
+    pub fn set_traffic_model_params(
+        &mut self,
+        model: GString,
+        time_headway_s: f64,
+        min_gap_m: f64,
+        max_accel: f64,
+        comfort_decel: f64,
+        keep_clear: bool,
+    ) -> bool {
+        self.configure_traffic_model(
+            &model.to_string(),
+            Some(TrafficModelParams {
+                time_headway_s,
+                min_gap_m,
+                max_accel,
+                comfort_decel,
+                keep_clear,
+            }),
+        )
     }
 
     #[func]
@@ -503,7 +527,12 @@ impl MovaraBridge {
                 ..
             } => {
                 let net = traffic.network().clone();
-                match OpenWorldTraffic::new(net, *flow_config, *seed) {
+                let preset = traffic.traffic_model();
+                let params = traffic.traffic_model_params();
+                match OpenWorldTraffic::new(net, *flow_config, *seed).and_then(|mut fresh| {
+                    fresh.set_traffic_model_with_params(preset, params)?;
+                    Ok(fresh)
+                }) {
                     Ok(fresh) => {
                         **traffic = fresh;
                         *tick = 0;
@@ -757,7 +786,7 @@ impl MovaraBridge {
         })
     }
 
-    /// Set the weather and sun presets for the current world.
+    /// Set the weather and sun presets for the current world, including Night.
     #[func]
     pub fn set_environment_preset(&mut self, weather: GString, sun: GString) -> bool {
         self.apply_environment(EnvironmentState::from_presets(

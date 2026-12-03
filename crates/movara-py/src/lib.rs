@@ -8,6 +8,7 @@
 
 use std::path::Path;
 
+use movara_core::traffic_model::TrafficModelParams;
 use movara_core::{
     Command, ControlMode, CoreError, EntityId, EntityKind, EnvironmentState, HazardKind,
     MotionStatus, OpenWorldTraffic, Precipitation, RoadNetwork, Simulation, SimulationConfig,
@@ -302,11 +303,41 @@ impl NativeOpenWorldTraffic {
     }
 
     /// Set the OpenDRIVE car-following model by its PascalCase preset name
-    /// (IdmStandard, IdmCautious, IdmAggressive, Krauss, or Gipps).
+    /// (Idm, IdmStandard, IdmCautious, IdmAggressive, Krauss, or Gipps).
     pub fn set_traffic_model(&mut self, preset: &str) -> PyResult<()> {
         self.traffic
             .set_traffic_model(preset.parse().map_err(core_error_to_py)?);
         Ok(())
+    }
+
+    pub fn set_traffic_model_params(
+        &mut self,
+        model: &str,
+        time_headway_s: f64,
+        min_gap_m: f64,
+        max_accel: f64,
+        comfort_decel: f64,
+        keep_clear: bool,
+    ) -> PyResult<bool> {
+        let preset = model.parse().map_err(core_error_to_py)?;
+        let params = TrafficModelParams {
+            time_headway_s,
+            min_gap_m,
+            max_accel,
+            comfort_decel,
+            keep_clear,
+        };
+        self.traffic
+            .set_traffic_model_with_params(preset, params)
+            .map_err(core_error_to_py)?;
+        Ok(true)
+    }
+
+    pub fn set_environment_preset(&mut self, weather: &str, sun: &str) -> PyResult<()> {
+        let state = EnvironmentState::from_presets(weather, sun).map_err(core_error_to_py)?;
+        self.traffic
+            .set_environment(state)
+            .map_err(core_error_to_py)
     }
 
     #[getter]
