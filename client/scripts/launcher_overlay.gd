@@ -1,0 +1,334 @@
+extends Control
+
+signal local_requested(map_id: String, preset: String)
+signal remote_requested(address: String)
+signal local_options_changed(map_id: String, preset: String)
+signal startup_changed(enabled: bool)
+signal language_requested
+signal return_requested
+
+const PALETTE := preload("res://scripts/command_palette.gd")
+const TEXT := Color("#20384f")
+const MUTED := Color("#5b7184")
+
+var _language := "en"
+var _localized: Dictionary = {}
+var _maps: Array[Dictionary] = []
+var _models: Dictionary = {}
+var _map: OptionButton
+var _model: OptionButton
+var _address: LineEdit
+var _launch: Button
+var _connect: Button
+var _back: Button
+var _startup: CheckButton
+var _local_status: Label
+var _remote_status: Label
+var _model_note: Label
+var _busy := false
+var _pending_action := ""
+var _error_message := ""
+
+
+func _ready() -> void:
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	z_index = 25
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var background := ColorRect.new()
+	background.color = Color("#f0f5fa")
+	background.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(background)
+	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	var center := CenterContainer.new()
+	center.mouse_filter = Control.MOUSE_FILTER_PASS
+	add_child(center)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	var card := PanelContainer.new()
+	card.custom_minimum_size.x = 755
+	var frame := _panel_style(Color("#fcfdff"), 22.0)
+	frame.shadow_size = 10
+	frame.shadow_offset = Vector2(0, 4)
+	frame.shadow_color = Color(0.06, 0.10, 0.18, 0.08)
+	card.add_theme_stylebox_override("panel", frame)
+	center.add_child(card)
+
+	var content := VBoxContainer.new()
+	content.add_theme_constant_override("separation", 16)
+	card.add_child(content)
+	var heading := HBoxContainer.new()
+	content.add_child(heading)
+	var header := VBoxContainer.new()
+	header.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_theme_constant_override("separation", 3)
+	heading.add_child(header)
+	var brand := _label(header, "MOVARA", "MOVARA", 33)
+	brand.add_theme_color_override("font_color", Color("#12635f"))
+	_label(header, "Multi-Agent Traffic & Driving Simulation", "多智能体交通与驾驶仿真平台", 14, MUTED)
+	var language := Button.new()
+	language.text = "EN / 中文"
+	language.focus_mode = Control.FOCUS_NONE
+	language.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	language.pressed.connect(func() -> void: language_requested.emit())
+	heading.add_child(language)
+
+	var choices := HBoxContainer.new()
+	choices.add_theme_constant_override("separation", 14)
+	content.add_child(choices)
+	var local := _mode(choices, "cpu", "Local Core", "本地核心")
+	_label(local, "Map", "地图", 12, MUTED)
+	_map = _picker(local)
+	_label(local, "Traffic model", "交通流模型", 12, MUTED)
+	_model = _picker(local)
+	_model_note = _label(local, "Traffic presets apply to OpenDRIVE maps.", "交通流预设适用于 OpenDRIVE 地图。", 11, MUTED)
+	_local_status = _status_label(local)
+	_launch = _primary(local, "Launch Local", "启动本地仿真")
+	_map.item_selected.connect(_local_option_changed)
+	_model.item_selected.connect(_local_option_changed)
+	_launch.pressed.connect(func() -> void: local_requested.emit(_map_id(), _model_id()))
+
+	var remote := _mode(choices, "server", "Remote Core", "远端核心")
+	_label(remote, "Server address", "服务器地址", 12, MUTED)
+	_address = LineEdit.new()
+	_address.placeholder_text = "127.0.0.1:17890"
+	_address.custom_minimum_size.y = 34
+	var field := _panel_style(Color.WHITE, 8.0)
+	_address.add_theme_stylebox_override("normal", field)
+	var focus := field.duplicate() as StyleBoxFlat
+	focus.border_color = Color("#349b8e")
+	_address.add_theme_stylebox_override("focus", focus)
+	_address.add_theme_color_override("font_color", TEXT)
+	_address.add_theme_color_override("font_placeholder_color", MUTED)
+	_address.add_theme_color_override("caret_color", TEXT)
+	remote.add_child(_address)
+	var spacer := Control.new()
+	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	remote.add_child(spacer)
+	_remote_status = _status_label(remote)
+	_connect = _primary(remote, "Connect Remote", "连接远端核心")
+	_connect.pressed.connect(_request_remote)
+	_address.text_submitted.connect(func(_text: String) -> void: _request_remote())
+
+	content.add_child(HSeparator.new())
+	var footer := HBoxContainer.new()
+	content.add_child(footer)
+	_startup = CheckButton.new()
+	_startup.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_startup.add_theme_color_override("font_color", TEXT)
+	_startup.add_theme_color_override("font_pressed_color", Color("#12635f"))
+	_localize(_startup, "Show launcher on startup", "启动时显示引导页")
+	_startup.toggled.connect(func(enabled: bool) -> void: startup_changed.emit(enabled))
+	footer.add_child(_startup)
+	_back = Button.new()
+	_back.focus_mode = Control.FOCUS_NONE
+	_localize(_back, "Return to simulation", "返回仿真")
+	_back.pressed.connect(func() -> void: return_requested.emit())
+	footer.add_child(_back)
+	hide()
+
+
+func configure(maps: Array[Dictionary], models: Dictionary) -> void:
+	_maps = maps
+	_models = models
+	for entry in _maps:
+		_map.add_item(String(entry["name"]))
+	for model in _models:
+		_model.add_item(String(_models[model][0]))
+	set_language(_language)
+
+
+func set_language(language: String) -> void:
+	_language = language
+	for control: Control in _localized:
+		var titles: Array = _localized[control]
+		control.set("text", _text(titles[0], titles[1]))
+	for index in _maps.size():
+		_map.set_item_text(index, _text("Built-in Ring", "内置环路") if _maps[index]["xodr"] == "" else _maps[index]["name"])
+	var index := 0
+	for titles in _models.values():
+		_model.set_item_text(index, _text(titles[0], titles[1]))
+		index += 1
+	_update_status()
+
+
+func apply_preferences(options: Dictionary) -> void:
+	var map_index := 0
+	for index in _maps.size():
+		if _maps[index]["id"] == options["local_map_id"]:
+			map_index = index
+			break
+	_map.select(map_index)
+	_model.select(maxi(0, _models.keys().find(options["traffic_model"])))
+	_address.text = options["remote_address"]
+	_startup.set_pressed_no_signal(options["show_launcher"])
+	_refresh_controls()
+
+
+func present(options: Dictionary, can_return: bool) -> void:
+	_pending_action = ""
+	_error_message = ""
+	_busy = false
+	apply_preferences(options)
+	_back.visible = can_return
+	_update_status()
+	show()
+
+
+func set_pending(action: String) -> void:
+	_busy = true
+	_error_message = ""
+	_pending_action = action
+	_refresh_controls()
+	_update_status()
+
+
+func show_failure(action: String, message: String) -> void:
+	_busy = false
+	_pending_action = action
+	_error_message = message
+	_refresh_controls()
+	_update_status()
+
+
+func complete() -> void:
+	_busy = false
+	_pending_action = ""
+	_error_message = ""
+	_refresh_controls()
+	_update_status()
+	hide()
+
+
+func _local_option_changed(_index: int) -> void:
+	_refresh_controls()
+	local_options_changed.emit(_map_id(), _model_id())
+
+
+func _request_remote() -> void:
+	if _busy:
+		return
+	var address := _address.text.strip_edges()
+	if address.is_empty():
+		show_failure("remote", _text("Enter a server address and port.", "请输入服务器地址与端口。"))
+		_address.grab_focus()
+		return
+	remote_requested.emit(address)
+
+
+func _refresh_controls() -> void:
+	var has_xodr: bool = _map.selected >= 0 and _map.selected < _maps.size() and _maps[_map.selected]["xodr"] != ""
+	_map.disabled = _busy
+	_model.disabled = _busy or not has_xodr
+	_model_note.visible = not has_xodr
+	_address.editable = not _busy
+	_startup.disabled = _busy
+	_launch.disabled = _busy or _maps.is_empty()
+	_connect.disabled = _busy
+	_back.disabled = _busy
+
+
+func _update_status() -> void:
+	_local_status.hide()
+	_remote_status.hide()
+	if not _pending_action in ["local", "remote"]:
+		return
+	var status := _local_status if _pending_action == "local" else _remote_status
+	if _busy:
+		status.text = _text("Starting local core…", "正在启动本地核心…") if _pending_action == "local" else _text("Connecting…", "正在连接…")
+		status.add_theme_color_override("font_color", MUTED)
+	else:
+		var prefix := _text("Could not start: ", "启动失败：") if _pending_action == "local" else _text("Could not connect: ", "连接失败：")
+		status.text = prefix + _error_message
+		status.add_theme_color_override("font_color", Color("#9f253c"))
+	status.show()
+
+
+func _map_id() -> String:
+	return _maps[_map.selected]["id"] if _map.selected >= 0 else ""
+
+
+func _model_id() -> String:
+	return _models.keys()[_model.selected] if _model.selected >= 0 else ""
+
+
+func _mode(parent: HBoxContainer, icon_name: String, title: String, title_zh: String) -> VBoxContainer:
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size.x = 340
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	panel.add_theme_stylebox_override("panel", _panel_style(Color("#f5f9fc"), 14.0))
+	parent.add_child(panel)
+	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", 9)
+	panel.add_child(column)
+	var header := HBoxContainer.new()
+	header.add_theme_constant_override("separation", 8)
+	column.add_child(header)
+	var icon := TextureRect.new()
+	icon.texture = PALETTE.load_lucide_icon(icon_name, Color("#14736b"), 18)
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	header.add_child(icon)
+	_label(header, title, title_zh, 18)
+	return column
+
+
+func _primary(parent: VBoxContainer, english: String, chinese: String) -> Button:
+	var button := Button.new()
+	button.custom_minimum_size.y = 36
+	_localize(button, english, chinese)
+	var base := _panel_style(Color("#16796f"), 6.0)
+	base.border_color = base.bg_color
+	var hover := base.duplicate() as StyleBoxFlat
+	hover.bg_color = Color("#10665f")
+	for state in ["normal", "hover", "pressed", "hover_pressed"]:
+		button.add_theme_stylebox_override(state, base if state == "normal" else hover)
+		button.add_theme_color_override("font_color" if state == "normal" else "font_" + state + "_color", Color.WHITE)
+	button.add_theme_color_override("font_focus_color", Color.WHITE)
+	parent.add_child(button)
+	return button
+
+
+func _picker(parent: VBoxContainer) -> OptionButton:
+	var button := OptionButton.new()
+	button.fit_to_longest_item = false
+	button.clip_text = true
+	button.custom_minimum_size.y = 34
+	parent.add_child(button)
+	button.get_popup().theme = theme
+	return button
+
+
+func _status_label(parent: VBoxContainer) -> Label:
+	var label := _label(parent, "", "", 12, MUTED)
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.hide()
+	return label
+
+
+func _label(parent: Control, english: String, chinese: String, font_size: int, color: Color = TEXT) -> Label:
+	var label := Label.new()
+	label.add_theme_font_size_override("font_size", font_size)
+	label.add_theme_color_override("font_color", color)
+	_localize(label, english, chinese)
+	parent.add_child(label)
+	return label
+
+
+func _panel_style(color: Color, margin: float) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = color
+	style.border_color = Color("#d6e2eb")
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(6)
+	style.set_content_margin_all(margin)
+	return style
+
+
+func _localize(control: Control, english: String, chinese: String) -> void:
+	_localized[control] = [english, chinese]
+	control.set("text", _text(english, chinese))
+
+
+func _text(english: String, chinese: String) -> String:
+	return chinese if _language == "zh" else english

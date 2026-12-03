@@ -1,5 +1,6 @@
 extends Control
 
+const LauncherOverlay := preload("res://scripts/launcher_overlay.gd")
 const ClientConfig := preload("res://scripts/client_config.gd")
 const CommandPalette := preload("res://scripts/command_palette.gd")
 const SimEventFeed := preload("res://scripts/sim_event_feed.gd")
@@ -8,11 +9,13 @@ const FIXED_DT := 0.02
 const DEFAULT_SEED := 2026
 const EGO_SYNC_DRIFT_LIMIT_M := 1.5
 const WINDOW_RESIZE_MARGIN := 6.0
-const WINDOW_ICON_PATH := "res://assets/icons/window-%s.svg"
+const BUILT_IN_MAP := "map.built_in_ring"
 const TRAFFIC_MODELS := {
 	"IdmStandard": ["IDM Standard", "标准 IDM"],
 	"IdmCautious": ["IDM Cautious", "保守 IDM"],
 	"IdmAggressive": ["IDM Aggressive", "激进 IDM"],
+	"Krauss": ["Krauss (SUMO)", "Krauss (SUMO)"],
+	"Gipps": ["Gipps (1981)", "Gipps (1981)"],
 }
 
 var bridge: MovaraBridge
@@ -34,6 +37,9 @@ var _viewport_3d: SubViewport
 var _scene_3d: Scene3DView
 
 var _command_palette: CommandPalette
+var _launcher: LauncherOverlay
+var _active_remote_address := ""
+var _quit_pending := false
 var _hide_wheel_toggle: CheckButton
 var _side_mirrors_toggle: CheckButton
 var _windshield_hud_toggle: CheckButton
@@ -55,6 +61,7 @@ var _localized_controls: Dictionary = {}
 var _localized_tooltips: Dictionary = {}
 var _file_menu: PopupMenu
 var _window_icons: Dictionary[String, Texture2D] = {}
+var _toolbar_icons: Dictionary[String, Texture2D] = {}
 var _window_chrome: bool
 var _btn_maximize: Button
 var _windowed_rect: Rect2i
@@ -112,7 +119,7 @@ func _ready() -> void:
 	bridge = MovaraBridge.new()
 	_command_palette = CommandPalette.new()
 	_register_commands()
-	_load_window_icons()
+	_load_client_icons()
 	_build_ui()
 	add_child(_command_palette)
 	_settings_timer = Timer.new()
@@ -146,9 +153,14 @@ func _ready() -> void:
 			remote_addr = arg.trim_prefix("--remote=")
 
 	if not remote_addr.is_empty():
-		_connect_remote(remote_addr)
+		var error := _connect_remote(remote_addr)
+		if not error.is_empty():
+			_show_remote_error(error)
+	elif _window_chrome and _client_config.values["connection"]["show_launcher"]:
+		is_running = false
+		_open_startup_launcher()
 	else:
-		_init_local()
+		_start_saved_local()
 
 
 func _build_ui() -> void:
@@ -195,22 +207,25 @@ func _build_ui() -> void:
 	hbox.add_child(search_slot)
 	_command_search_button = _make_button("Search commands…   Ctrl+K", _command_palette.execute_command.bind("ui.commands"),
 		"Command Palette (Ctrl+K or Ctrl+Shift+P)")
+	_command_search_button.icon = _toolbar_icons.get("search")
 	search_slot.add_child(_command_search_button)
 
 	_btn_play = _make_button("Pause", _command_palette.execute_command.bind("sim.run"), "Run / Pause (Space)")
+	_btn_play.icon = _toolbar_icons.get("pause")
 	_btn_view = _make_button("2D", _command_palette.execute_command.bind("view.toggle"), "Switch 2D / 3D (Tab)")
 	_btn_mode = _make_button("Auto", _command_palette.execute_command.bind("control.toggle"), "Switch Auto / Jolt (M)")
 	_btn_env = _make_button("Env ▾", _command_palette.execute_command.bind("environment.controls"), "Environment and cockpit controls")
+	_btn_env.icon = _toolbar_icons.get("sliders-horizontal")
 	_localize_text(_btn_env, "Env ▾", "环境 ▾")
 	_localize_tooltip(_btn_env, "Environment and cockpit controls", "环境与座舱控制")
 	_localize_tooltip(_btn_play, "Run / Pause (Space)", "运行 / 暂停（空格）")
 	_localize_tooltip(_btn_view, "Switch 2D / 3D (Tab)", "切换二维 / 三维（Tab）")
 	_localize_tooltip(_btn_mode, "Switch Auto / Jolt (M)", "切换自动 / 手动（M）")
 	_localize_tooltip(_command_search_button, "Command Palette (Ctrl+K or Ctrl+Shift+P)", "命令面板（Ctrl+K 或 Ctrl+Shift+P）")
-	_btn_play.custom_minimum_size.x = 64
+	_btn_play.custom_minimum_size.x = 84
 	_btn_view.custom_minimum_size.x = 44
 	_btn_mode.custom_minimum_size.x = 62
-	_btn_env.custom_minimum_size.x = 65
+	_btn_env.custom_minimum_size.x = 96
 	for button in [_btn_play, _btn_view, _btn_mode, _btn_env]:
 		hbox.add_child(button)
 
@@ -447,12 +462,15 @@ func _build_ui() -> void:
 	_loading_bar.custom_minimum_size = Vector2(316, 10)
 	card_vbox.add_child(_loading_bar)
 
+	_build_launcher(stage)
 	_refresh_labels()
 
 
 func _register_commands() -> void:
 	_command_palette.register_command("ui.commands", "View", "视图", "Open Command Palette", "打开命令面板",
 		["search", "搜索"], _toggle_command_palette)
+	_command_palette.register_command("file.launcher", "File", "文件", "Open Startup Launcher",
+		"打开启动引导页", ["startup", "launcher", "connection", "启动", "本地", "连接"], _open_startup_launcher)
 	_command_palette.register_command("app.quit", "File", "文件", "Quit", "退出客户端", ["close"], _quit_client)
 	if _window_chrome:
 		_command_palette.register_command("window.minimize", "Window", "窗口", "Minimize", "最小化", [], _minimize_window)
@@ -498,7 +516,7 @@ func _register_commands() -> void:
 	for preset in TRAFFIC_MODELS:
 		var titles: Array = TRAFFIC_MODELS[preset]
 		_command_palette.register_command(_traffic_command_id(preset), "Traffic", "交通流",
-			titles[0], titles[1], ["traffic", "idm", "交通流"], _set_traffic_model.bind(preset))
+			titles[0], titles[1], ["traffic", "交通流"], _set_traffic_model.bind(preset))
 	var sun_titles := ["早晨", "正午", "黄金时刻", "黄昏"]
 	for index in SUN_PRESETS.size():
 		var preset := SUN_PRESETS[index]
@@ -526,6 +544,7 @@ func _build_titlebar_menus(bar: HBoxContainer) -> void:
 		_add_menu_command(maps, entry["id"])
 	_add_menu_command(_file_menu, "backend.toggle")
 	_file_menu.add_separator()
+	_add_menu_command(_file_menu, "file.launcher")
 	_add_menu_command(_file_menu, "app.quit")
 
 	var view := _make_title_menu(bar, "View", "视图")
@@ -582,6 +601,7 @@ func _refresh_client_language() -> void:
 		var titles: Array = _localized_tooltips[control]
 		control.tooltip_text = _text(titles[0], titles[1])
 	_file_menu.set_item_text(0, _text("Map", "地图"))
+	_launcher.set_language(_command_palette.display_language)
 	for id in _menu_items:
 		var item: Array = _menu_items[id]
 		(item[0] as PopupMenu).set_item_text(item[1], _command_palette.command_title(id))
@@ -645,6 +665,88 @@ func _menu_disabled(id: String, disabled: bool) -> void:
 	(item[0] as PopupMenu).set_item_disabled(item[1], disabled)
 
 
+func _build_launcher(stage: Control) -> void:
+	_launcher = LauncherOverlay.new()
+	_launcher.theme = theme
+	stage.add_child(_launcher)
+	_launcher.configure(_available_maps, TRAFFIC_MODELS)
+	_launcher.local_requested.connect(_launch_local_from_overlay)
+	_launcher.remote_requested.connect(_launch_remote_from_overlay)
+	_launcher.local_options_changed.connect(_save_local_launcher_options)
+	_launcher.startup_changed.connect(_set_launcher_on_startup)
+	_launcher.language_requested.connect(_command_palette.execute_command.bind("preferences.language"))
+	_launcher.return_requested.connect(_launcher.complete)
+
+
+func _open_startup_launcher() -> void:
+	if _loading_overlay.visible or _launcher.visible:
+		return
+	_env_panel.hide()
+	_launcher.present(_client_config.values["connection"], not map_data.is_empty())
+
+
+func _set_launcher_on_startup(enabled: bool) -> void:
+	_client_config.values["connection"]["show_launcher"] = enabled
+	_schedule_settings_save()
+
+
+func _save_local_launcher_options(map_id: String, preset: String) -> void:
+	var connection: Dictionary = _client_config.values["connection"]
+	connection["local_map_id"] = map_id
+	connection["traffic_model"] = preset
+	_schedule_settings_save()
+
+
+func _start_saved_local() -> void:
+	var connection: Dictionary = _client_config.values["connection"]
+	await _start_local_map(connection["local_map_id"], connection["traffic_model"])
+
+
+func _start_local_map(map_id: String, preset: String) -> bool:
+	for entry in _available_maps:
+		if entry["id"] != map_id or entry["xodr"] == "":
+			continue
+		if not await _load_opendrive_package(entry["name"], entry["xodr"], entry["glb"]):
+			return false
+		if TRAFFIC_MODELS.has(preset) and (preset != "IdmStandard" or bridge.has_method("set_traffic_model")):
+			_command_palette.execute_command(_traffic_command_id(preset))
+		return true
+	if not _init_local():
+		return false
+	is_running = true
+	_step_accum = 0.0
+	_refresh_labels()
+	return true
+
+
+func _launch_local_from_overlay(map_id: String, preset: String) -> void:
+	if _loading_overlay.visible:
+		return
+	_save_local_launcher_options(map_id, preset)
+	_launcher.set_pending("local")
+	if await _start_local_map(map_id, preset):
+		_launcher.complete()
+	else:
+		_launcher.show_failure("local", bridge.last_error())
+
+
+func _launch_remote_from_overlay(address: String) -> void:
+	if _loading_overlay.visible:
+		return
+	_client_config.values["connection"]["remote_address"] = address
+	_schedule_settings_save()
+	_launcher.set_pending("remote")
+	await get_tree().process_frame
+	var error := _connect_remote(address)
+	if not error.is_empty():
+		_launcher.show_failure("remote", error)
+		return
+	is_running = true
+	_step_accum = 0.0
+	_refresh_labels()
+	_launcher.complete()
+
+
 func _toggle_command_palette() -> void:
 	_env_panel.hide()
 	_command_palette.toggle()
@@ -688,6 +790,7 @@ func _apply_client_settings() -> void:
 	_apply_environment_controls(not map_data.is_empty())
 	_refresh_settings_controls()
 	_refresh_client_language()
+	_launcher.apply_preferences(_client_config.values["connection"])
 
 
 func _open_client_settings() -> void:
@@ -748,6 +851,9 @@ func _report_settings_error(message: String, error: Error) -> void:
 
 
 func _quit_client() -> void:
+	if _loading_overlay.visible:
+		_quit_pending = true
+		return
 	_save_client_settings()
 	get_tree().quit()
 
@@ -977,7 +1083,7 @@ func _traffic_command_id(preset: String) -> String:
 
 
 func _set_traffic_model(preset: String) -> void:
-	if _simulation_halted() or _loading_overlay.visible:
+	if map_data.is_empty() or _simulation_halted() or _loading_overlay.visible:
 		return
 	if not bridge.has_method("set_traffic_model"):
 		_push_sim_event(_text("Traffic presets require an updated Core bridge", "交通流预设需要更新核心桥接"), "warn")
@@ -989,7 +1095,7 @@ func _set_traffic_model(preset: String) -> void:
 
 
 func _spawn_hazard(kind: String, distance: float) -> void:
-	if _simulation_halted() or _loading_overlay.visible:
+	if map_data.is_empty() or _simulation_halted() or _loading_overlay.visible:
 		return
 	if not bridge.has_method("spawn_hazard_ahead_of_ego"):
 		_push_sim_event("Hazard placement requires an updated Core bridge", "warn")
@@ -1004,7 +1110,7 @@ func _spawn_hazard(kind: String, distance: float) -> void:
 
 
 func _clear_hazards() -> void:
-	if _simulation_halted() or _loading_overlay.visible:
+	if map_data.is_empty() or _simulation_halted() or _loading_overlay.visible:
 		return
 	if not bridge.has_method("clear_hazards"):
 		_push_sim_event("Clearing hazards requires an updated Core bridge", "warn")
@@ -1021,16 +1127,13 @@ func _minimize_window() -> void:
 	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_MINIMIZED)
 
 
-func _load_window_icons() -> void:
-	for name in ["minimize", "maximize", "restore", "close"]:
-		var path := WINDOW_ICON_PATH % name
-		var svg := FileAccess.get_file_as_string(path)
-		var image := Image.new()
-		# Rasterize a neutral mask so the theme can tint normal and hover states.
-		if image.load_svg_from_string(svg.replace("#1e293b", "#ffffff")) != OK:
-			push_error("Could not load window icon " + path)
-			continue
-		_window_icons[name] = ImageTexture.create_from_image(image)
+func _load_client_icons() -> void:
+	var icons := {"minimize": "minus", "maximize": "square", "restore": "copy", "close": "x"}
+	for name in icons:
+		# A neutral stroke lets the close button tint the same icon white on hover.
+		_window_icons[name] = CommandPalette.load_lucide_icon(icons[name], Color.WHITE)
+	for name in ["search", "play", "pause", "sliders-horizontal"]:
+		_toolbar_icons[name] = CommandPalette.load_lucide_icon(name, Color("#355167"), 14)
 
 
 func _build_window_controls(bar: HBoxContainer) -> void:
@@ -1367,7 +1470,7 @@ func _make_button(label: String, callback: Callable, tip: String = "") -> Button
 
 func _populate_maps() -> void:
 	_available_maps.clear()
-	_available_maps.append({"id": "map.built_in_ring", "name": "Built-in Ring", "xodr": "", "glb": ""})
+	_available_maps.append({"id": BUILT_IN_MAP, "name": "Built-in Ring", "xodr": "", "glb": ""})
 
 	var project_dir := ProjectSettings.globalize_path("res://")
 	var repo_root := project_dir.path_join("..").simplify_path()
@@ -1424,16 +1527,14 @@ func _set_loading(active: bool, text: String = "", indeterminate: bool = true) -
 	if active:
 		_loading_label.text = text
 		_loading_bar.indeterminate = indeterminate
+	elif _quit_pending:
+		_quit_client.call_deferred()
 
 
-func _load_opendrive_package(map_name: String, xodr_path: String, glb_path: String) -> void:
+func _load_opendrive_package(map_name: String, xodr_path: String, glb_path: String) -> bool:
 	_notice_banner.visible = false
 	var was_running := is_running
 	is_running = false
-	snapshot_data = {}
-	prev_snapshot_data = {}
-	_reset_contact_ui()
-	_scene_3d.clear_entities()
 	_set_loading(true, "1/3 · Parsing OpenDRIVE (%s)..." % map_name, true)
 	await get_tree().process_frame
 
@@ -1442,8 +1543,14 @@ func _load_opendrive_package(map_name: String, xodr_path: String, glb_path: Stri
 		is_running = was_running
 		_notice_label.text = "Failed to load OpenDRIVE `%s`: %s" % [map_name, bridge.last_error()]
 		_notice_banner.visible = true
-		return
+		return false
 
+	_critical_sync_fault = ""
+	snapshot_data = {}
+	prev_snapshot_data = {}
+	_reset_contact_ui()
+	_scene_3d.clear_entities()
+	_active_remote_address = ""
 	ego_entity_id = bridge.get_ego_entity_id()
 	is_manual_ego = false
 	_scene_3d.ego_vehicle.set_manual_enabled(false)
@@ -1486,27 +1593,40 @@ func _load_opendrive_package(map_name: String, xodr_path: String, glb_path: Stri
 	is_running = true
 	_sync_error_banner()
 	_refresh_labels()
+	return true
 
 
-func _init_local() -> void:
+func _init_local() -> bool:
 	_notice_banner.visible = false
 	if not bridge.init_local(FIXED_DT, DEFAULT_SEED):
 		_sync_error_banner()
-		return
+		return false
+	_active_remote_address = ""
 	_on_backend_ready()
+	return true
 
 
-func _connect_remote(addr: String) -> void:
-	if not bridge.connect_remote(addr, "godot-client", "Controller"):
-		_notice_label.text = "Remote connect failed: " + bridge.last_error()
-		_notice_banner.visible = true
-		_sync_error_banner()
-		return
+func _connect_remote(addr: String) -> String:
+	if bridge.is_remote() and addr == _active_remote_address:
+		return ""
+	# Preserve the active session if the new connection or its handshake fails.
+	var candidate := MovaraBridge.new()
+	if not candidate.connect_remote(addr, "godot-client", "Controller"):
+		return candidate.last_error()
+	bridge = candidate
+	_active_remote_address = addr
 	_notice_banner.visible = false
 	_on_backend_ready()
+	return ""
+
+
+func _show_remote_error(error: String) -> void:
+	_notice_label.text = _text("Remote connect failed: ", "远端连接失败：") + error
+	_notice_banner.visible = true
 
 
 func _on_backend_ready() -> void:
+	_critical_sync_fault = ""
 	ego_entity_id = bridge.get_ego_entity_id()
 	is_manual_ego = false
 	_scene_3d.ego_vehicle.set_manual_enabled(false)
@@ -1522,7 +1642,7 @@ func _on_backend_ready() -> void:
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
-	if _command_palette.visible or not event is InputEventKey or not event.pressed or event.echo:
+	if _command_palette.visible or _launcher.visible or not event is InputEventKey or not event.pressed or event.echo:
 		return
 	if not event.ctrl_pressed and not event.alt_pressed and not event.meta_pressed:
 		if _command_palette.execute_shortcut(event.keycode):
@@ -1541,7 +1661,7 @@ func _physics_process(delta: float) -> void:
 			return
 		if _using_core_environment_params and bridge.has_method("get_friction_at_godot_pos"):
 			vehicle.surface_friction_scale = float(bridge.call("get_friction_at_godot_pos", vehicle.global_position))
-		vehicle.step_keyboard_physics(delta, not _command_palette.visible)
+		vehicle.step_keyboard_physics(delta, not _command_palette.visible and not _launcher.visible)
 
 	if not is_running:
 		return
@@ -1708,14 +1828,14 @@ func _toggle_camera_mode() -> void:
 
 
 func _toggle_running() -> void:
-	if _simulation_halted() or _loading_overlay.visible:
+	if map_data.is_empty() or _simulation_halted() or _loading_overlay.visible:
 		return
 	is_running = not is_running
 	_refresh_labels()
 
 
 func _do_single_step() -> void:
-	if _simulation_halted() or _loading_overlay.visible:
+	if map_data.is_empty() or _simulation_halted() or _loading_overlay.visible:
 		return
 	is_running = false
 	prev_snapshot_data = snapshot_data
@@ -1726,7 +1846,7 @@ func _do_single_step() -> void:
 
 
 func _do_reset() -> void:
-	if _loading_overlay.visible:
+	if map_data.is_empty() or _loading_overlay.visible:
 		return
 	if bridge.reset():
 		_critical_sync_fault = ""
@@ -1773,7 +1893,7 @@ func _toggle_ego_mode() -> void:
 
 
 func _do_clear_contact() -> void:
-	if _simulation_halted():
+	if map_data.is_empty() or _simulation_halted():
 		return
 	var contacts: Array = snapshot_data.get("active_contacts", [])
 	for c in contacts:
@@ -2033,7 +2153,7 @@ func _refresh_environment_summary() -> void:
 
 func _sync_environment_preset() -> void:
 	_apply_environment_controls(true)
-	if not _critical_sync_fault.is_empty() or bridge.is_remote():
+	if map_data.is_empty() or not _critical_sync_fault.is_empty() or bridge.is_remote():
 		return
 	if not bridge.has_method("set_environment_params") and bridge.has_method("set_environment_preset"):
 		if not bool(bridge.call("set_environment_preset", WEATHER_PRESETS[_weather_index], SUN_PRESETS[_sun_index])):
@@ -2045,7 +2165,7 @@ func _sync_environment_preset() -> void:
 func _apply_environment_controls(send_to_core: bool) -> void:
 	var environment: Dictionary = _client_config.values["environment"]
 	_scene_3d.set_environment_controls(environment)
-	if not send_to_core or not _critical_sync_fault.is_empty() or bridge.is_remote() or not bridge.has_method("set_environment_params"):
+	if not send_to_core or map_data.is_empty() or not _critical_sync_fault.is_empty() or bridge.is_remote() or not bridge.has_method("set_environment_params"):
 		_using_core_environment_params = false
 		return
 	var weather: String = environment["weather_preset"]
@@ -2065,9 +2185,11 @@ func _toggle_source() -> void:
 	if not _critical_sync_fault.is_empty() or _loading_overlay.visible:
 		return
 	if bridge.is_remote():
-		_init_local()
+		_start_saved_local()
 	else:
-		_connect_remote("127.0.0.1:17890")
+		var error := _connect_remote(_client_config.values["connection"]["remote_address"])
+		if not error.is_empty():
+			_show_remote_error(error)
 
 
 func _on_pedestrian_clicked(entity_id: int, target_core: Vector2) -> void:
@@ -2098,6 +2220,7 @@ func _sync_error_banner() -> void:
 func _refresh_labels() -> void:
 	_btn_view.text = "3D" if is_3d_view else "2D"
 	_btn_play.text = _text("Pause", "暂停") if is_running else _text("Run", "运行")
+	_btn_play.icon = _toolbar_icons.get("pause" if is_running else "play")
 	_btn_mode.text = _text("Jolt", "手动") if is_manual_ego else _text("Auto", "自动")
 	var critical := not _critical_sync_fault.is_empty()
 	_btn_mode.disabled = critical

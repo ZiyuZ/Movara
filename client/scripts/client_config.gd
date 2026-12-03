@@ -4,6 +4,10 @@ const DEFAULTS := {
 	"window": {"width": 1600, "height": 900, "maximized": false},
 	"ui": {"bubble_lifetime_s": 11.0, "bubble_fade_s": 3.0, "language": "en", "show_telemetry": true},
 	"cockpit": {"driver_fov_deg": 72.0, "hide_steering_wheel": false, "virtual_side_mirrors": false, "windshield_hud": false},
+	"connection": {
+		"show_launcher": true, "remote_address": "127.0.0.1:17890",
+		"local_map_id": "map.built_in_ring", "traffic_model": "IdmStandard",
+	},
 	"environment": {
 		"sun_elevation_deg": 56.0, "fog_visibility_m": 2000.0, "precip_intensity": 0.0,
 		"cloud_cover": 0.15, "sun_preset": "Noon", "weather_preset": "Clear",

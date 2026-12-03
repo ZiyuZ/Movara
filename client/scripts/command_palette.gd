@@ -47,6 +47,16 @@ var _hover_row: StyleBoxFlat
 var _selected_row: StyleBoxFlat
 
 
+static func load_lucide_icon(name: String, color: Color, px: int = 16) -> ImageTexture:
+	var path := "res://assets/icons/lucide/%s.svg" % name
+	var svg := FileAccess.get_file_as_string(path)
+	var image := Image.new()
+	if svg.is_empty() or image.load_svg_from_string(svg.replace("currentColor", "#" + color.to_html(false)), float(px) / 24.0) != OK:
+		push_error("Could not load Lucide icon: " + path)
+		return null
+	return ImageTexture.create_from_image(image)
+
+
 func register_command(
 	id: String, category_en: String, category_zh: String, title_en: String, title_zh: String,
 	keywords: PackedStringArray, callback: Callable, keys: Array[int] = []
