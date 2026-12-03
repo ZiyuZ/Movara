@@ -3,10 +3,12 @@ extends VBoxContainer
 ## Bottom-left fading simulation event bubble feed (AutoCAD / HUD style).
 ## Newest event enters at the bottom; older bubbles push upward and fade out.
 
-const MAX_ITEMS := 5
-
 var item_lifetime: float = 11.0
 var fade_duration: float = 3.0
+var max_items := 5:
+	set(value):
+		max_items = maxi(1, value)
+		_trim_items()
 
 var _regular_events_visible: bool = true
 var _items: Array[Dictionary] = [] # { "panel": PanelContainer, "age": float }
@@ -21,7 +23,7 @@ func _ready() -> void:
 func push(text: String, level: String = "info", action_label: String = "", action_cb: Callable = Callable()) -> void:
 	var panel := PanelContainer.new()
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	panel.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color("#e4f4f6e8")
@@ -74,6 +76,8 @@ func push(text: String, level: String = "info", action_label: String = "", actio
 	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	lbl.add_theme_font_size_override("font_size", 12)
 	lbl.add_theme_color_override("font_color", Color(0.14, 0.19, 0.26, 0.95))
+	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	row.add_child(lbl)
 	if not action_label.is_empty() and action_cb.is_valid():
 		var action := Button.new()
@@ -90,13 +94,17 @@ func push(text: String, level: String = "info", action_label: String = "", actio
 	add_child(panel)
 	_items.append({"panel": panel, "age": 0.0, "level": level})
 	panel.visible = _regular_events_visible or level in ["alert", "critical"]
+	_trim_items()
+	_refresh_opacities()
 
-	while _items.size() > MAX_ITEMS:
+
+func _trim_items() -> void:
+	while _items.size() > max_items:
 		var oldest: Dictionary = _items.pop_front()
 		var old_panel: PanelContainer = oldest["panel"]
 		if is_instance_valid(old_panel):
+			old_panel.hide()
 			old_panel.queue_free()
-	_refresh_opacities()
 
 
 func set_regular_events_visible(enabled: bool) -> void:

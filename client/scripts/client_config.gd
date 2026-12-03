@@ -19,19 +19,44 @@ const COCKPIT_CALIBRATION_LIMITS := {
 	"center_mirror_y": Vector2(-0.15, 0.15),
 	"center_mirror_z": Vector2(-0.20, 0.20),
 	"center_mirror_scale": Vector2(0.6, 1.6),
-	"virtual_mirror_scale": Vector2(0.6, 1.6),
+}
+
+const MIRROR_PROPERTIES := {
+	"yaw_deg": ["Yaw", "偏航角", 0.0, -25.0, 25.0, 1.0, "°"],
+	"pitch_deg": ["Pitch", "俯仰角", 0.0, -20.0, 20.0, 1.0, "°"],
+	"fov_deg": ["FOV", "视野", 58.0, 35.0, 85.0, 1.0, "°"],
+	"flip_h": ["Horizontal Mirror", "水平镜像", true],
+}
+const LAYOUT_SPECS := {
+	"mirror_left": ["Left Mirror", "左后视镜", Vector4(0, 1, 18, -18), Vector2(244, 114), Vector2(112, 55), Vector2(620, 330), MIRROR_PROPERTIES],
+	"mirror_right": ["Right Mirror", "右后视镜", Vector4(1, 1, -18, -18), Vector2(244, 114), Vector2(112, 55), Vector2(620, 330), MIRROR_PROPERTIES],
+	"mirror_center": ["Center Mirror", "中后视镜", Vector4(0.5, 0, 0, 18), Vector2(276, 86), Vector2(112, 48), Vector2(620, 330), MIRROR_PROPERTIES],
+	"windshield_hud": ["Windshield HUD", "前挡抬头显示", Vector4(0.5, 0.55, 0, 0), Vector2(208, 54), Vector2(120, 38), Vector2(524, 190), {
+		"opacity": ["Opacity", "透明度", 1.0, 0.3, 1.0, 0.01, "%"],
+		"scale": ["Scale", "缩放", 1.0, 0.7, 1.5, 0.05, "×"],
+		"show_speed": ["Speed", "车速", true], "show_gear": ["Gear", "档位", true], "show_turn_signals": ["Turn Signals", "转向灯", true],
+	}],
+	"telemetry": ["Status Overlay", "状态浮层", Vector4(1, 0, -18, 18), Vector2(320, 38), Vector2(145, 28), Vector2(650, 130), {
+		"opacity": ["Opacity", "透明度", 1.0, 0.3, 1.0, 0.01, "%"],
+		"detailed": ["Detailed", "详细模式", false],
+	}],
+	"event_feed": ["Event Feed", "事件气泡", Vector4(0, 1, 14, -14), Vector2(366, 226), Vector2(190, 90), Vector2(660, 410), {
+		"lifetime_s": ["Lifetime", "停留时长", 11.0, 3.0, 30.0, 0.5, "s"],
+		"fade_s": ["Fade", "淡出时长", 3.0, 0.5, 8.0, 0.5, "s"],
+		"max_items": ["Visible Bubbles", "可见条数", 5.0, 1.0, 8.0, 1.0, ""],
+	}],
 }
 
 const DEFAULTS := {
 	"window": {"width": 1600, "height": 900, "maximized": false},
-	"ui": {"bubble_lifetime_s": 11.0, "bubble_fade_s": 3.0, "language": "en", "show_telemetry": true},
+	"ui": {"language": "en", "show_telemetry": true},
 	"cockpit": {
 		"vertical_fov_deg": 64.0,
 		"hide_steering_wheel": false, "virtual_side_mirrors": false, "windshield_hud": false,
 		"immersive_driving": true, "show_telemetry": false, "show_key_hints": false, "show_sim_bubbles": false,
 		"seat_offset_x": 0.0, "seat_offset_y": 0.0, "seat_offset_z": 0.0,
 		"center_mirror_x": 0.0, "center_mirror_y": 0.0, "center_mirror_z": 0.0,
-		"center_mirror_scale": 1.0, "virtual_mirror_scale": 1.0,
+		"center_mirror_scale": 1.0,
 	},
 	"connection": {
 		"show_launcher": true, "remote_address": "127.0.0.1:17890",
@@ -55,6 +80,65 @@ func _init(file_path: String = "") -> void:
 	path = file_path if not file_path.is_empty() else (
 		ProjectSettings.globalize_path("res://..").simplify_path().path_join(".local/config/client.json")
 	)
+	values["layout"] = _read_layout({})
+
+
+static func layout_defaults(id: String) -> Dictionary:
+	var spec: Array = LAYOUT_SPECS[id]
+	var placement: Vector4 = spec[2]
+	var dimensions: Vector2 = spec[3]
+	var result := {"anchor_x": placement.x, "anchor_y": placement.y, "offset_x": placement.z, "offset_y": placement.w,
+		"width": dimensions.x, "height": dimensions.y, "custom_position": false}
+	for key in spec[6]:
+		result[key] = spec[6][key][2]
+	if id == "mirror_center":
+		result["fov_deg"] = 52.0
+	if id == "windshield_hud":
+		result["style"] = "minimal"
+	return result
+
+
+static func _finite_number(value: Variant, fallback: float) -> float:
+	return float(value) if (value is float or value is int) and is_finite(float(value)) else fallback
+
+
+func _read_layout(parsed: Dictionary) -> Dictionary:
+	var saved: Dictionary = parsed["layout"] if parsed.get("layout") is Dictionary else {}
+	var old_ui: Dictionary = parsed["ui"] if parsed.get("ui") is Dictionary else {}
+	var old_cockpit: Dictionary = parsed["cockpit"] if parsed.get("cockpit") is Dictionary else {}
+	var result := {}
+	for id in LAYOUT_SPECS:
+		var values_for_id := layout_defaults(id)
+		var fields: Variant = saved.get(id)
+		var spec: Array = LAYOUT_SPECS[id]
+		if fields is Dictionary:
+			for key in values_for_id:
+				var value: Variant = fields.get(key)
+				var fallback: Variant = values_for_id[key]
+				if fallback is float:
+					values_for_id[key] = _finite_number(value, fallback)
+				elif typeof(value) == typeof(fallback):
+					values_for_id[key] = value
+			if not fields.has("custom_position"):
+				values_for_id["custom_position"] = fields.has("offset_x") or fields.has("offset_y")
+		elif id.begins_with("mirror_"):
+			var previous_scale := clampf(_finite_number(old_cockpit.get("virtual_mirror_scale"), 1.0), 0.6, 1.6)
+			values_for_id["width"] *= previous_scale
+			values_for_id["height"] *= previous_scale
+		elif id == "event_feed":
+			values_for_id["lifetime_s"] = _finite_number(old_ui.get("bubble_lifetime_s"), 11.0)
+			values_for_id["fade_s"] = _finite_number(old_ui.get("bubble_fade_s"), 3.0)
+		for axis in ["x", "y"]:
+			values_for_id["anchor_" + axis] = clampf(values_for_id["anchor_" + axis], 0.0, 1.0)
+			values_for_id["offset_" + axis] = clampf(values_for_id["offset_" + axis], -10000.0, 10000.0)
+		values_for_id["width"] = clampf(values_for_id["width"], spec[4].x, spec[5].x)
+		values_for_id["height"] = clampf(values_for_id["height"], spec[4].y, spec[5].y)
+		for key in spec[6]:
+			var property: Array = spec[6][key]
+			if property.size() > 3:
+				values_for_id[key] = clampf(values_for_id[key], property[3], property[4])
+		result[id] = values_for_id
+	return result
 
 
 func load_settings() -> Error:
@@ -91,8 +175,6 @@ func load_settings() -> Error:
 	var ui: Dictionary = merged["ui"]
 	if ui["language"] not in ["en", "zh"]:
 		ui["language"] = "en"
-	ui["bubble_lifetime_s"] = clampf(ui["bubble_lifetime_s"], 1.0, 300.0)
-	ui["bubble_fade_s"] = clampf(ui["bubble_fade_s"], 0.0, ui["bubble_lifetime_s"])
 	var connection: Dictionary = merged["connection"]
 	var old_connection: Variant = parsed.get("connection")
 	if old_connection is Dictionary:
@@ -131,6 +213,7 @@ func load_settings() -> Error:
 	environment["fog_visibility_m"] = clampf(environment["fog_visibility_m"], 30.0, 2000.0)
 	environment["precip_intensity"] = clampf(environment["precip_intensity"], 0.0, 1.0)
 	environment["cloud_cover"] = clampf(environment["cloud_cover"], 0.0, 1.0)
+	merged["layout"] = _read_layout(parsed)
 	values = merged
 	return OK
 

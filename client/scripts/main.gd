@@ -4,6 +4,8 @@ const LauncherOverlay := preload("res://scripts/launcher_overlay.gd")
 const ClientConfig := preload("res://scripts/client_config.gd")
 const CommandPalette := preload("res://scripts/command_palette.gd")
 const SimEventFeed := preload("res://scripts/sim_event_feed.gd")
+const HudLayoutEditor := preload("res://scripts/hud_layout_editor.gd")
+const MIRROR_LAYOUT_IDS := ["mirror_left", "mirror_right", "mirror_center"]
 
 const FIXED_DT := 0.02
 const DEFAULT_SEED := 2026
@@ -50,7 +52,9 @@ var _quit_pending := false
 var _hide_wheel_toggle: CheckButton
 var _side_mirrors_toggle: CheckButton
 var _windshield_hud_toggle: CheckButton
-var _windshield_hud: VBoxContainer
+var _windshield_hud: Control
+var _hud_content: VBoxContainer
+var _hud_layout_editor: HudLayoutEditor
 var _hud_speed: Label
 var _hud_status: Label
 var _hud_left_indicator: Label
@@ -503,10 +507,13 @@ func _build_ui() -> void:
 	card_vbox.add_child(_loading_bar)
 
 	_build_launcher(stage)
+	_build_hud_layout_editor(stage)
 	_refresh_labels()
 
 
 func _register_commands() -> void:
+	_command_palette.register_command("view.edit_layout", "View", "视图", "Edit HUD Layout", "编辑界面布局",
+		["layout", "edit", "布局", "调整", "后视镜"], _toggle_hud_layout, [KEY_F2])
 	_command_palette.register_command("ui.commands", "View", "视图", "Open Command Palette", "打开命令面板",
 		["search", "搜索"], _toggle_command_palette)
 	_command_palette.register_command("file.launcher", "File", "文件", "Open Startup Launcher",
@@ -604,6 +611,7 @@ func _build_titlebar_menus(bar: HBoxContainer) -> void:
 	_add_menu_command(view, "cockpit.side_mirrors", true)
 	_add_menu_command(view, "view.windshield_hud", true)
 	_add_menu_command(view, "view.telemetry", true)
+	_add_menu_command(view, "view.edit_layout", true)
 
 	var simulation := _make_title_menu(bar, "Simulation", "仿真")
 	for id in ["sim.run", "sim.step", "sim.reset", "control.toggle", "contact.clear"]:
@@ -642,6 +650,7 @@ func _localize_tooltip(control: Control, english: String, chinese: String) -> vo
 
 
 func _refresh_client_language() -> void:
+	_hud_layout_editor.set_language(_command_palette.display_language)
 	for control: Control in _localized_controls:
 		var titles: Array = _localized_controls[control]
 		control.set("text", _text(titles[0], titles[1]))
@@ -734,6 +743,7 @@ func _build_launcher(stage: Control) -> void:
 func _open_startup_launcher() -> void:
 	if _loading_overlay.visible or _launcher.visible:
 		return
+	_set_hud_layout_editing(false)
 	_hide_settings_panels()
 	_launcher.present(_client_config.values["connection"], not map_data.is_empty())
 
@@ -807,6 +817,7 @@ func _launch_remote_from_overlay(address: String) -> void:
 
 
 func _toggle_command_palette() -> void:
+	_set_hud_layout_editing(false)
 	_hide_settings_panels()
 	_command_palette.toggle()
 
@@ -829,8 +840,9 @@ func _apply_client_settings() -> void:
 	var ui: Dictionary = _client_config.values["ui"]
 	_command_palette.display_language = ui["language"]
 
-	_event_feed.item_lifetime = ui["bubble_lifetime_s"]
-	_event_feed.fade_duration = ui["bubble_fade_s"]
+	_hud_layout_editor.set_layout(_client_config.values["layout"])
+	for id in ClientConfig.LAYOUT_SPECS:
+		_apply_hud_component(id)
 	var cockpit: Dictionary = _client_config.values["cockpit"]
 	_hide_wheel_toggle.set_pressed_no_signal(cockpit["hide_steering_wheel"])
 	_side_mirrors_toggle.set_pressed_no_signal(cockpit["virtual_side_mirrors"])
@@ -972,33 +984,106 @@ func _on_windshield_hud_changed(enabled: bool) -> void:
 	_schedule_settings_save()
 
 
+func _build_hud_layout_editor(stage: Control) -> void:
+	_hud_layout_editor = HudLayoutEditor.new()
+	stage.add_child(_hud_layout_editor)
+	var components: Array[Control] = [_mirror_panels[0], _mirror_panels[1], _mirror_panels[2], _windshield_hud, _telemetry_panel, _event_feed]
+	var ids := MIRROR_LAYOUT_IDS + ["windshield_hud", "telemetry", "event_feed"]
+	for index in ids.size():
+		var id: String = ids[index]
+		_hud_layout_editor.register_component(id, components[index], ClientConfig.LAYOUT_SPECS[id], ClientConfig.layout_defaults(id))
+	_hud_layout_editor.component_changed.connect(_on_hud_component_changed)
+	_hud_layout_editor.reset_requested.connect(_reset_hud_layout)
+	_hud_layout_editor.finished.connect(_set_hud_layout_editing.bind(false))
+
+
+func _toggle_hud_layout() -> void:
+	if _launcher.visible or _loading_overlay.visible:
+		return
+	_set_hud_layout_editing(not _hud_layout_editor.active)
+
+
+func _set_hud_layout_editing(enabled: bool) -> void:
+	if _hud_layout_editor == null or enabled == _hud_layout_editor.active:
+		return
+	if enabled:
+		_hide_settings_panels()
+	_hud_layout_editor.set_editing(enabled)
+	var item: Array = _menu_items["view.edit_layout"]
+	(item[0] as PopupMenu).set_item_checked(item[1], enabled)
+	_layout_side_mirrors()
+
+
+func _on_hud_component_changed(id: String) -> void:
+	_apply_hud_component(id)
+	_schedule_settings_save()
+
+
+func _reset_hud_layout() -> void:
+	var layout: Dictionary = _client_config.values["layout"]
+	for id in ClientConfig.LAYOUT_SPECS:
+		layout[id] = ClientConfig.layout_defaults(id)
+		_apply_hud_component(id)
+	_hud_layout_editor.set_layout(layout)
+	_schedule_settings_save()
+
+
+func _apply_hud_component(id: String) -> void:
+	var settings: Dictionary = _client_config.values["layout"][id]
+	var mirror_index := MIRROR_LAYOUT_IDS.find(id)
+	if mirror_index >= 0:
+		_scene_3d.ego_vehicle.set_mirror_camera_params(mirror_index, settings["yaw_deg"], settings["pitch_deg"], settings["fov_deg"])
+		(_mirror_panels[mirror_index].get_child(0) as TextureRect).flip_h = settings["flip_h"]
+		return
+	match id:
+		"windshield_hud":
+			_windshield_hud.modulate.a = settings["opacity"]
+			_hud_speed.visible = settings["show_speed"]
+			_hud_left_indicator.visible = settings["show_turn_signals"]
+			_hud_right_indicator.visible = settings["show_turn_signals"]
+			_scale_windshield_hud()
+			_update_windshield_hud()
+		"telemetry":
+			_telemetry_panel.modulate.a = settings["opacity"]
+			_refresh_telemetry()
+		"event_feed":
+			_event_feed.item_lifetime = settings["lifetime_s"]
+			_event_feed.fade_duration = settings["fade_s"]
+			_event_feed.max_items = int(settings["max_items"])
+
+
+func _scale_windshield_hud() -> void:
+	var base: Vector2 = ClientConfig.LAYOUT_SPECS["windshield_hud"][3]
+	var fit := _windshield_hud.size / base
+	var scale_factor := minf(fit.x, fit.y) * float(_client_config.values["layout"]["windshield_hud"]["scale"])
+	_hud_content.size = base
+	_hud_content.scale = Vector2.ONE * scale_factor
+	_hud_content.position = (_windshield_hud.size - base * scale_factor) * 0.5
+
+
 func _build_windshield_hud(stage: Control) -> void:
-	_windshield_hud = VBoxContainer.new()
+	_windshield_hud = Control.new()
 	_windshield_hud.z_index = 9
 	_windshield_hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_windshield_hud.alignment = BoxContainer.ALIGNMENT_CENTER
-	_windshield_hud.add_theme_constant_override("separation", 0)
 	stage.add_child(_windshield_hud)
-	_windshield_hud.anchor_left = 0.5
-	_windshield_hud.anchor_right = 0.5
-	_windshield_hud.anchor_top = 0.55
-	_windshield_hud.anchor_bottom = 0.55
-	_windshield_hud.offset_left = -104.0
-	_windshield_hud.offset_right = 104.0
-	_windshield_hud.offset_top = -27.0
-	_windshield_hud.offset_bottom = 27.0
 	_windshield_hud.hide()
+	_hud_content = VBoxContainer.new()
+	_hud_content.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud_content.alignment = BoxContainer.ALIGNMENT_CENTER
+	_hud_content.add_theme_constant_override("separation", 0)
+	_windshield_hud.add_child(_hud_content)
+	_windshield_hud.resized.connect(_scale_windshield_hud)
 
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_theme_constant_override("separation", 12)
-	_windshield_hud.add_child(row)
+	_hud_content.add_child(row)
 	_hud_left_indicator = _make_hud_label(row, "◀", 15)
 	_hud_speed = _make_hud_label(row, "0", 29)
 	_hud_speed.custom_minimum_size.x = 62.0
 	_hud_right_indicator = _make_hud_label(row, "▶", 15)
-	_hud_status = _make_hud_label(_windshield_hud, "km/h    D    AUTO", 13)
+	_hud_status = _make_hud_label(_hud_content, "km/h    D    AUTO", 13)
 
 
 func _make_hud_label(parent: Control, text: String, font_size: int) -> Label:
@@ -1025,8 +1110,9 @@ func _update_windshield_hud() -> void:
 		return
 	# Use the same telemetry and blinker phase as the in-dash instrument screen.
 	var cluster := _scene_3d.ego_vehicle._cluster
+	var settings: Dictionary = _client_config.values["layout"]["windshield_hud"]
 	_hud_speed.text = str(roundi(cluster.speed_kmh))
-	_hud_status.text = "km/h    D    %s" % cluster.drive_mode
+	_hud_status.text = "%s%s%s" % ["km/h    " if settings["show_speed"] else "", "D    " if settings["show_gear"] else "", cluster.drive_mode]
 	_hud_left_indicator.modulate.a = 1.0 if cluster.left_on else 0.0
 	_hud_right_indicator.modulate.a = 1.0 if cluster.right_on else 0.0
 
@@ -1040,14 +1126,12 @@ func _build_mirror_panels(stage: Control) -> void:
 	style.shadow_size = 4
 	style.shadow_offset = Vector2(0, 2)
 	style.shadow_color = Color(0.06, 0.10, 0.18, 0.12)
-	var anchors := [Control.PRESET_BOTTOM_LEFT, Control.PRESET_BOTTOM_RIGHT, Control.PRESET_CENTER_TOP]
-	for index in anchors.size():
+	for index in MIRROR_LAYOUT_IDS.size():
 		var frame := PanelContainer.new()
 		frame.z_index = 9
 		frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		frame.add_theme_stylebox_override("panel", style)
 		stage.add_child(frame)
-		frame.set_anchors_and_offsets_preset(anchors[index])
 		var texture := TextureRect.new()
 		texture.texture = _scene_3d.ego_vehicle.mirror_texture(index)
 		texture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -1080,7 +1164,6 @@ func _build_telemetry_panel(stage: Control) -> void:
 	_telemetry_panel = PanelContainer.new()
 	_telemetry_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_telemetry_panel.z_index = 10
-	_telemetry_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	var panel := StyleBoxFlat.new()
 	panel.bg_color = Color(0.965, 0.98, 0.995, 0.82)
 	panel.border_color = Color(0.57, 0.65, 0.73, 0.65)
@@ -1092,28 +1175,21 @@ func _build_telemetry_panel(stage: Control) -> void:
 	panel.content_margin_bottom = 4
 	_telemetry_panel.add_theme_stylebox_override("panel", panel)
 	stage.add_child(_telemetry_panel)
-	_telemetry_panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
-	_telemetry_panel.offset_left = -18.0
-	_telemetry_panel.offset_right = -18.0
 
 	_status_label = Label.new()
 	_status_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_status_label.clip_text = true
+	_status_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_status_label.add_theme_font_size_override("font_size", 11)
 	_status_label.add_theme_color_override("font_color", Color("#364b5d"))
 	var font := SystemFont.new()
 	font.font_names = PackedStringArray(["Cascadia Mono", "Consolas", "Monospace"])
 	_status_label.add_theme_font_override("font", font)
 	_telemetry_panel.add_child(_status_label)
-	_layout_telemetry()
-
-
-func _layout_telemetry() -> void:
-	_telemetry_panel.offset_top = 18.0
-	_telemetry_panel.offset_bottom = 18.0 + _telemetry_panel.size.y
 
 
 func _layout_side_mirrors() -> void:
-	if not _mirror_panels[0].visible:
+	if _hud_layout_editor == null or not _mirror_panels[0].visible:
 		return
 	var stage := _mirror_panels[0].get_parent() as Control
 	var bottom := stage.get_global_rect().end.y
@@ -1124,20 +1200,8 @@ func _layout_side_mirrors() -> void:
 	var right_inset := 18.0
 	if _hint_panel.visible:
 		right_inset = maxf(right_inset, bottom - _hint_panel.get_global_rect().position.y + 8.0)
-	var mirror_scale := float(_client_config.values["cockpit"]["virtual_mirror_scale"])
-	var side_width := 244.0 * mirror_scale
-	for index in 2:
-		var frame := _mirror_panels[index]
-		var inset := left_inset if index == 0 else right_inset
-		frame.offset_left = 18.0 if index == 0 else -18.0 - side_width
-		frame.offset_right = 18.0 + side_width if index == 0 else -18.0
-		frame.offset_top = -inset - 114.0 * mirror_scale
-		frame.offset_bottom = -inset
-	var center := _mirror_panels[2]
-	center.offset_left = -138.0 * mirror_scale
-	center.offset_right = 138.0 * mirror_scale
-	center.offset_top = 18.0
-	center.offset_bottom = 18.0 + 86.0 * mirror_scale
+	_hud_layout_editor.set_default_y_offset("mirror_left", 18.0 - left_inset)
+	_hud_layout_editor.set_default_y_offset("mirror_right", 18.0 - right_inset)
 
 
 func _toggle_telemetry() -> void:
@@ -1197,6 +1261,9 @@ func _refresh_telemetry() -> void:
 		_signal_status_text(signals.get("north_south", "-")), _signal_status_text(signals.get("east_west", "-")),
 		vehicles, _telemetry_fps,
 	]
+	if _client_config.values["layout"]["telemetry"]["detailed"]:
+		_status_label.text += _text("\nPedestrians: %d  Hazards: %d", "\n行人 %d  抛洒物 %d") % [
+			snapshot_data.get("entities", []).size() - vehicles, snapshot_data.get("hazards", []).size()]
 
 
 func _signal_status_text(state: String) -> String:
@@ -1777,6 +1844,7 @@ func _set_loading(active: bool, text: String = "", indeterminate: bool = true) -
 		return
 	_loading_overlay.visible = active
 	if active:
+		_set_hud_layout_editing(false)
 		_loading_label.text = text
 		_loading_bar.indeterminate = indeterminate
 	elif _quit_pending:
@@ -1896,6 +1964,8 @@ func _on_backend_ready() -> void:
 func _unhandled_key_input(event: InputEvent) -> void:
 	if _command_palette.visible or _launcher.visible or not event is InputEventKey or not event.pressed or event.echo:
 		return
+	if _hud_layout_editor.active and event.keycode != KEY_F2:
+		return
 	if not event.ctrl_pressed and not event.alt_pressed and not event.meta_pressed:
 		if _command_palette.execute_shortcut(event.keycode):
 			get_viewport().set_input_as_handled()
@@ -1913,7 +1983,7 @@ func _physics_process(delta: float) -> void:
 			return
 		if _using_core_environment_params and bridge.has_method("get_friction_at_godot_pos"):
 			vehicle.surface_friction_scale = float(bridge.call("get_friction_at_godot_pos", vehicle.global_position))
-		vehicle.step_keyboard_physics(delta, not _command_palette.visible and not _launcher.visible)
+		vehicle.step_keyboard_physics(delta, not _command_palette.visible and not _launcher.visible and not _hud_layout_editor.active)
 
 	if not is_running:
 		return
@@ -2246,6 +2316,9 @@ func _build_cockpit_panel() -> void:
 		_telemetry_toggle, _hint_toggle, _bubble_toggle]:
 		_cockpit_controls.append(control)
 	column.add_child(HSeparator.new())
+	var edit_layout := _make_button("Edit HUD Layout", _command_palette.execute_command.bind("view.edit_layout"))
+	_localize_text(edit_layout, "Edit HUD Layout", "编辑界面布局")
+	column.add_child(edit_layout)
 	_calibration_toggle = Button.new()
 	_calibration_toggle.toggle_mode = true
 	_calibration_toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -2264,7 +2337,6 @@ func _build_cockpit_panel() -> void:
 		["seat_offset_x", "Seat X", "座椅 X"], ["seat_offset_y", "Seat Y", "座椅 Y"], ["seat_offset_z", "Seat Z", "座椅 Z"],
 		["center_mirror_x", "Mirror X", "内后视镜 X"], ["center_mirror_y", "Mirror Y", "内后视镜 Y"],
 		["center_mirror_z", "Mirror Z", "内后视镜 Z"], ["center_mirror_scale", "Mirror Scale", "内后视镜大小"],
-		["virtual_mirror_scale", "Virtual Mirror Size", "虚拟后视镜大小"],
 	]:
 		var limits: Vector2 = ClientConfig.COCKPIT_CALIBRATION_LIMITS[row[0]]
 		_add_settings_slider(calibration, row[1], row[2], row[0], limits.x, limits.y, 0.01, "cockpit")
@@ -2417,7 +2489,7 @@ func _update_slider_label(key: String, value: float) -> void:
 			label.text = "%d%%" % roundi(value)
 		"precip_intensity", "cloud_cover", "heterogeneity":
 			label.text = "%d%%" % roundi(value * 100.0)
-		"center_mirror_scale", "virtual_mirror_scale":
+		"center_mirror_scale":
 			label.text = "%.2f×" % value
 		_:
 			label.text = "%+.2f m" % value if ClientConfig.COCKPIT_CALIBRATION_LIMITS.has(key) else "%.1f" % value
@@ -2537,6 +2609,10 @@ func _position_panels() -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if _hud_layout_editor != null and _hud_layout_editor.active and event.is_action_pressed("ui_cancel"):
+		_set_hud_layout_editing(false)
+		get_viewport().set_input_as_handled()
+		return
 	if event is InputEventKey and event.pressed and not event.echo and event.ctrl_pressed and not event.alt_pressed:
 		if (event.keycode == KEY_K and not event.shift_pressed) or (event.keycode == KEY_P and event.shift_pressed):
 			_command_palette.execute_command("ui.commands")

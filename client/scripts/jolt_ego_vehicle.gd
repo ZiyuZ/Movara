@@ -56,6 +56,7 @@ var _default_eye_position: Vector3
 var _headlights: Array[SpotLight3D] = []
 var _side_viewports: Array[SubViewport] = []
 var _side_cameras: Array[Camera3D] = []
+var _mirror_angles: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]
 var _mounted_side_mirrors: Array[MeshInstance3D] = []
 var _virtual_mirrors_enabled: bool = false
 var _cluster: CockpitCluster
@@ -504,6 +505,20 @@ func mirror_texture(index: int) -> ViewportTexture:
 	return (_side_viewports[index] if index < _side_viewports.size() else _mirror_viewport).get_texture()
 
 
+func set_mirror_camera_params(index: int, yaw_deg: float, pitch_deg: float, fov_deg: float) -> void:
+	_mirror_angles[index] = Vector2(deg_to_rad(yaw_deg), deg_to_rad(pitch_deg))
+	var mirror_camera := _side_cameras[index] if index < _side_cameras.size() else _mirror_camera
+	mirror_camera.fov = fov_deg
+	update_rearview_camera()
+
+
+func _mirror_basis(direction: Vector3, index: int) -> Basis:
+	var angles := _mirror_angles[index]
+	var heading := direction.rotated(Vector3.UP, angles.x).normalized()
+	var pitch_axis := heading.cross(Vector3.UP).normalized()
+	return Basis.looking_at(heading.rotated(pitch_axis, angles.y))
+
+
 func set_virtual_mirrors_enabled(enabled: bool) -> void:
 	_virtual_mirrors_enabled = enabled
 	var cockpit_visible := _cockpit_interior.visible
@@ -524,14 +539,14 @@ func update_rearview_camera() -> void:
 		return
 	if _virtual_mirrors_enabled or _mounted_rearview != null:
 		# The bumper-mounted eye clears the cabin while looking along the vehicle's -X axis.
-		var rear_view := Transform3D(Basis.looking_at(Vector3.LEFT), Vector3(-2.4, 1.34, 0.0))
+		var rear_view := Transform3D(_mirror_basis(Vector3.LEFT, 2), Vector3(-2.4, 1.34, 0.0))
 		_mirror_camera.global_transform = global_transform * rear_view
 	if not _virtual_mirrors_enabled and _mounted_side_mirrors.is_empty():
 		return
 	for index in _side_cameras.size():
 		var side := -1.0 if index == 0 else 1.0
 		var outward := Vector3(-1.0, -0.04, side * 0.15)
-		var mount := Transform3D(Basis.looking_at(outward), Vector3(0.50, 1.22, side * 1.09))
+		var mount := Transform3D(_mirror_basis(outward, index), Vector3(0.50, 1.22, side * 1.09))
 		_side_cameras[index].global_transform = global_transform * mount
 
 
