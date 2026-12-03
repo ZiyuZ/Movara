@@ -20,7 +20,10 @@ const DEFAULTS := {
 		"show_launcher": true, "remote_address": "127.0.0.1:17890",
 		"last_map": "", "last_traffic_model": "IdmStandard",
 	},
-	"traffic": {"time_headway_s": 1.4, "min_gap_m": 2.5, "max_accel": 2.0, "comfort_decel": 3.0, "keep_clear": true},
+	"traffic": {
+		"time_headway_s": 1.4, "min_gap_m": 2.5, "max_accel": 2.0, "comfort_decel": 3.0,
+		"heterogeneity": 0.35, "keep_clear": true,
+	},
 	"environment": {
 		"sun_elevation_deg": 56.0, "fog_visibility_m": 2000.0, "precip_intensity": 0.0,
 		"cloud_cover": 0.15, "sun_preset": "Noon", "weather_preset": "Clear",
@@ -98,6 +101,7 @@ func load_settings() -> Error:
 	traffic["min_gap_m"] = clampf(traffic["min_gap_m"], 0.8, 8.0)
 	traffic["max_accel"] = clampf(traffic["max_accel"], 0.5, 6.0)
 	traffic["comfort_decel"] = clampf(traffic["comfort_decel"], 1.0, 8.0)
+	traffic["heterogeneity"] = clampf(traffic["heterogeneity"], 0.0, 1.0)
 	var environment: Dictionary = merged["environment"]
 	environment["sun_elevation_deg"] = clampf(environment["sun_elevation_deg"], -15.0, 80.0)
 	environment["fog_visibility_m"] = clampf(environment["fog_visibility_m"], 30.0, 2000.0)

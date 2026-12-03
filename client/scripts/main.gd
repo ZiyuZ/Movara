@@ -756,6 +756,7 @@ func _start_local_map(map_id: String, preset: String) -> bool:
 		_save_local_launcher_options(map_id, preset)
 		_send_traffic_params(true)
 		_refresh_settings_controls()
+		_send_traffic_heterogeneity()
 		return true
 	if not _init_local():
 		return false
@@ -847,6 +848,7 @@ func _apply_client_settings() -> void:
 	_refresh_client_language()
 	_launcher.apply_preferences(_client_config.values["connection"])
 	_send_traffic_params(true)
+	_send_traffic_heterogeneity()
 
 
 func _open_client_settings() -> void:
@@ -1228,6 +1230,8 @@ func _refresh_traffic_controls() -> void:
 		_traffic_status.text = _text("Settings apply to OpenDRIVE maps.", "设置适用于 OpenDRIVE 地图。")
 	elif not bridge.has_method("set_traffic_model_params"):
 		_traffic_status.text = _text("Live parameters require an updated Core bridge.", "实时参数需要更新核心桥接。")
+	elif not bridge.has_method("set_traffic_heterogeneity"):
+		_traffic_status.text = _text("Heterogeneity requires an updated Core bridge.", "车流多样性需要更新核心桥接。")
 	else:
 		_traffic_status.text = ""
 
@@ -1250,6 +1254,16 @@ func _send_traffic_params(allow_preset_fallback: bool) -> bool:
 	if not ok:
 		_traffic_status.text = _text("Traffic update failed: ", "交通流参数更新失败：") + bridge.last_error()
 	return ok
+
+
+func _send_traffic_heterogeneity() -> void:
+	if not bridge.is_opendrive_mode() or _simulation_halted() or _loading_overlay.visible:
+		return
+	if not bridge.has_method("set_traffic_heterogeneity"):
+		return
+	var value := float(_client_config.values["traffic"]["heterogeneity"])
+	if not bridge.call("set_traffic_heterogeneity", value):
+		_traffic_status.text = _text("Heterogeneity update failed: ", "车流多样性更新失败：") + bridge.last_error()
 
 
 func _spawn_hazard(kind: String, distance: float) -> void:
@@ -2071,6 +2085,7 @@ func _do_reset() -> void:
 		_step_accum = 0.0
 		_sync_environment_preset()
 		_send_traffic_params(true)
+		_send_traffic_heterogeneity()
 		_render_views(0.0, 1.0)
 		_push_sim_event("Scenario reset", "info")
 	_sync_error_banner()
@@ -2208,6 +2223,7 @@ func _build_traffic_panel() -> void:
 	_add_settings_slider(column, "Min Gap s₀ (m)", "最小净距 s₀ (米)", "min_gap_m", 0.8, 8.0, 0.1, "traffic")
 	_add_settings_slider(column, "Max Accel a", "最大加速度 a", "max_accel", 0.5, 6.0, 0.1, "traffic")
 	_add_settings_slider(column, "Comfort Decel b", "舒适减速度 b", "comfort_decel", 1.0, 8.0, 0.1, "traffic")
+	_add_settings_slider(column, "Heterogeneity", "车流多样性", "heterogeneity", 0.0, 1.0, 0.01, "traffic")
 	_traffic_keep_clear = _add_panel_toggle(column, "Junction Keep-Clear", "保持路口畅通", _on_keep_clear_changed)
 	_traffic_status = _make_panel_label(column)
 	_traffic_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -2268,7 +2284,11 @@ func _on_settings_slider_changed(value: float, key: String, section: String) -> 
 		"cockpit":
 			_update_driver_projection()
 		"traffic":
-			_send_traffic_params(false)
+			if key == "heterogeneity":
+				_refresh_traffic_controls()
+				_send_traffic_heterogeneity()
+			else:
+				_send_traffic_params(false)
 		_:
 			_apply_environment_controls(true)
 			_refresh_environment_summary()
@@ -2283,7 +2303,7 @@ func _update_slider_label(key: String, value: float) -> void:
 			label.text = "%d°" % roundi(value)
 		"fog_visibility_m":
 			label.text = "%d%%" % roundi(value)
-		"precip_intensity", "cloud_cover":
+		"precip_intensity", "cloud_cover", "heterogeneity":
 			label.text = "%d%%" % roundi(value * 100.0)
 		_:
 			label.text = "%.1f" % value
