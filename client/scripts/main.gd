@@ -2111,6 +2111,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 
 
 func _physics_process(delta: float) -> void:
+	if _scene_3d != null and _scene_3d.ego_vehicle != null:
+		_scene_3d.ego_vehicle.set_simulation_paused(not is_running or _simulation_halted())
 	if bridge == null or map_data.is_empty() or _simulation_halted():
 		_update_takeover_intent(0.0, false, false)
 		_sync_error_banner()
@@ -2333,6 +2335,8 @@ func _toggle_running() -> void:
 	if map_data.is_empty() or _simulation_halted() or _loading_overlay.visible:
 		return
 	is_running = not is_running
+	if _scene_3d != null and _scene_3d.ego_vehicle != null:
+		_scene_3d.ego_vehicle.set_simulation_paused(not is_running)
 	_refresh_labels()
 
 
@@ -2418,6 +2422,7 @@ func _toggle_ego_mode(driver_takeover: bool = false) -> void:
 			pos.y = maxf(pos.y, _scene_3d.snap_to_road_y(pos) + 0.04)
 			vehicle.global_position = pos
 		var init_vel := _get_ego_godot_velocity() if is_manual_ego else Vector3.ZERO
+		vehicle.set_simulation_paused(not is_running or _simulation_halted())
 		vehicle.set_manual_enabled(is_manual_ego, init_vel)
 		if _driving_audio != null and is_manual_ego:
 			_driving_audio.play_cue(false)

@@ -79,6 +79,9 @@ var _manual_left_blinker: bool = false
 var _manual_right_blinker: bool = false
 var _manual_hazard_lights: bool = false
 var _blinker_armed_cancel: bool = false
+var _paused: bool = false
+var _paused_linear_velocity: Vector3 = Vector3.ZERO
+var _paused_angular_velocity: Vector3 = Vector3.ZERO
 
 
 func _ready() -> void:
@@ -225,15 +228,18 @@ func shift_gear(direction: int) -> bool:
 	var next := GEARS[clampi(GEARS.find(gear) + direction, 0, GEARS.size() - 1)]
 	if next == gear:
 		return true
-	if next in ["P", "R"] and linear_velocity.length() >= SHIFT_SPEED_LIMIT:
+	var current_speed := (_paused_linear_velocity if _paused else linear_velocity).length()
+	if next in ["P", "R"] and current_speed >= SHIFT_SPEED_LIMIT:
 		return false
 	var leaving_park := gear == "P"
 	_set_gear(next)
 	if next == "P":
+		_paused_linear_velocity = Vector3.ZERO
+		_paused_angular_velocity = Vector3.ZERO
 		linear_velocity = Vector3.ZERO
 		angular_velocity = Vector3.ZERO
 		freeze = true
-	elif leaving_park:
+	elif leaving_park and not _paused:
 		freeze = false
 		sleeping = false
 		_suspension_initialized = false
@@ -851,6 +857,27 @@ func _build_suspension_rays() -> void:
 		_rays.append(ray)
 
 
+func set_simulation_paused(paused: bool) -> void:
+	if paused == _paused:
+		return
+	_paused = paused
+	if not manual_enabled:
+		return
+	if paused:
+		if not freeze:
+			_paused_linear_velocity = linear_velocity
+			_paused_angular_velocity = angular_velocity
+		linear_velocity = Vector3.ZERO
+		angular_velocity = Vector3.ZERO
+		freeze = true
+	elif gear != "P":
+		freeze = false
+		sleeping = false
+		linear_velocity = _paused_linear_velocity
+		angular_velocity = _paused_angular_velocity
+		_suspension_initialized = false
+
+
 func set_manual_enabled(enabled: bool, initial_velocity: Vector3 = Vector3.ZERO) -> void:
 	manual_enabled = enabled
 	_set_gear("D")
@@ -858,11 +885,20 @@ func set_manual_enabled(enabled: bool, initial_velocity: Vector3 = Vector3.ZERO)
 	if enabled:
 		collision_layer = 2
 		collision_mask = 1 | 4
-		freeze = false
-		sleeping = false
-		linear_velocity = initial_velocity
-		angular_velocity = Vector3.ZERO
+		_paused_linear_velocity = initial_velocity
+		_paused_angular_velocity = Vector3.ZERO
+		if _paused:
+			linear_velocity = Vector3.ZERO
+			angular_velocity = Vector3.ZERO
+			freeze = true
+		else:
+			freeze = false
+			sleeping = false
+			linear_velocity = initial_velocity
+			angular_velocity = Vector3.ZERO
 	else:
+		_paused_linear_velocity = Vector3.ZERO
+		_paused_angular_velocity = Vector3.ZERO
 		linear_velocity = Vector3.ZERO
 		angular_velocity = Vector3.ZERO
 		freeze = true
