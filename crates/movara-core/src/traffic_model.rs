@@ -5,6 +5,68 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{CoreError, ensure_finite};
+use crate::math::DeterministicRng;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DriverStyle {
+    Cautious,
+    Standard,
+    Aggressive,
+    SlowReaction,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct DriverProfile {
+    pub style: DriverStyle,
+    pub speed_scale: f64,
+    pub headway_scale: f64,
+    pub accel_scale: f64,
+    pub reaction_delay_s: f64,
+}
+
+impl Default for DriverProfile {
+    fn default() -> Self {
+        Self {
+            style: DriverStyle::Standard,
+            speed_scale: 1.0,
+            headway_scale: 1.0,
+            accel_scale: 1.0,
+            reaction_delay_s: 0.0,
+        }
+    }
+}
+
+/// Sample from the vehicle ID alone so routing and spawn RNG streams stay independent.
+/// The caller supplies a validated heterogeneity in `[0, 1]`.
+pub fn sample_driver_profile(vehicle_id: u64, heterogeneity: f64) -> DriverProfile {
+    if heterogeneity == 0.0 {
+        return DriverProfile::default();
+    }
+    let mut rng = DeterministicRng::from_seed_and_entity(0, vehicle_id);
+    let draw = rng.next_f64();
+    let (style, speed, headway, accel, delay) = if draw < 0.25 {
+        (DriverStyle::Cautious, 0.86, 1.35, 0.82, 0.0)
+    } else if draw < 0.65 {
+        return DriverProfile::default();
+    } else if draw < 0.85 {
+        (DriverStyle::Aggressive, 1.14, 0.72, 1.25, 0.0)
+    } else {
+        (
+            DriverStyle::SlowReaction,
+            0.94,
+            1.20,
+            0.90,
+            rng.next_range_f64(0.45, 0.75),
+        )
+    };
+    DriverProfile {
+        style,
+        speed_scale: 1.0 + (speed - 1.0) * heterogeneity,
+        headway_scale: 1.0 + (headway - 1.0) * heterogeneity,
+        accel_scale: 1.0 + (accel - 1.0) * heterogeneity,
+        reaction_delay_s: delay * heterogeneity,
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum TrafficModelPreset {

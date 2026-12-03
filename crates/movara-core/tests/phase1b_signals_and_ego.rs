@@ -4,7 +4,9 @@
 use std::{collections::BTreeMap, path::PathBuf};
 
 use movara_core::contact::footprints_overlap;
-use movara_core::traffic_model::TrafficModelParams;
+use movara_core::traffic_model::{
+    DriverProfile, DriverStyle, TrafficModelParams, sample_driver_profile,
+};
 use movara_core::{
     CoreError, DirectedLane, EnvironmentState, Footprint, HazardKind, LaneKey, OpenWorldTraffic,
     PedestrianBehaviorState, Pose3, RoadNetwork, SignalColor, SignalGroup, Simulation,
@@ -287,6 +289,7 @@ fn parallel_opendrive_lanes_do_not_brake_for_each_other() {
         let network = RoadNetwork::from_opendrive(&map, 2.5).expect("build parallel lanes");
         let config = TrafficFlowConfig {
             target_vehicle_count: 2,
+            heterogeneity: 0.0,
             ..Default::default()
         };
         let mut flow =
@@ -520,7 +523,7 @@ fn idm_traffic_model_presets_and_intersection_anti_gridlock() {
         "the waiting vehicle must clear the junction"
     );
 
-    assert_traffic_runs_without_deadlock_or_overlap(&presets);
+    assert_traffic_runs_without_deadlock_or_overlap(&presets, 0.35);
 }
 
 #[test]
@@ -611,7 +614,146 @@ fn keep_clear_can_be_disabled_without_disabling_collision_avoidance() {
     assert!(disabled.vehicles()[0].speed < 0.35);
 }
 
-fn assert_traffic_runs_without_deadlock_or_overlap(presets: &[TrafficModelPreset]) {
+#[test]
+fn heterogeneous_traffic_mixes_driver_styles_safely() {
+    use DriverStyle::{Aggressive, Cautious, SlowReaction, Standard};
+
+    let mut network = red_light_approach_network();
+    let lane = network.driving_lanes[0].clone();
+    network.driving_lanes = (0..24)
+        .map(|index| {
+            let mut lane = lane.clone();
+            lane.index = index;
+            lane.key.road_id = index.to_string();
+            for point in &mut lane.polyline {
+                point.y += index as f64 * 20.0;
+            }
+            lane
+        })
+        .collect();
+    network.entry_lanes = (0..24).collect();
+    network.exit_lanes = network.entry_lanes.clone();
+    network.bounds_max.y += 23.0 * 20.0;
+
+    let config = TrafficFlowConfig::default();
+    assert_eq!(config.heterogeneity, 0.35);
+    assert!(
+        OpenWorldTraffic::new(
+            network.clone(),
+            TrafficFlowConfig {
+                heterogeneity: 1.01,
+                ..config
+            },
+            42,
+        )
+        .is_err()
+    );
+    let mut traffic = OpenWorldTraffic::new(
+        network.clone(),
+        TrafficFlowConfig {
+            heterogeneity: 0.0,
+            ..config
+        },
+        42,
+    )
+    .unwrap();
+    assert_eq!(traffic.vehicles().len(), 24);
+    assert!(
+        traffic
+            .vehicles()
+            .iter()
+            .all(|car| car.driver_profile == DriverProfile::default())
+    );
+    for invalid in [-0.01, 1.01, f64::NAN, f64::INFINITY] {
+        assert!(traffic.set_traffic_heterogeneity(invalid).is_err());
+        assert_eq!(traffic.traffic_heterogeneity(), 0.0);
+    }
+    traffic.set_traffic_heterogeneity(0.5).unwrap();
+    for car in traffic.vehicles() {
+        let full = sample_driver_profile(car.id, 1.0);
+        assert_eq!(car.driver_profile.style, full.style);
+        assert!((car.driver_profile.speed_scale - (1.0 + full.speed_scale) * 0.5).abs() < 1e-12);
+        assert_eq!(
+            car.driver_profile.reaction_delay_s,
+            full.reaction_delay_s * 0.5
+        );
+    }
+    let config = TrafficFlowConfig {
+        heterogeneity: 1.0,
+        ..config
+    };
+    let mut cruise = OpenWorldTraffic::new(network.clone(), config, 42).unwrap();
+    traffic.set_traffic_heterogeneity(1.0).unwrap();
+    for (updated, spawned) in traffic.vehicles().iter().zip(cruise.vehicles()) {
+        assert_eq!(updated.driver_profile, spawned.driver_profile);
+    }
+    cruise.set_signal_override(SignalGroup::EastWest, Some(SignalColor::Green));
+    for _ in 0..225 {
+        cruise.step(0.02).unwrap();
+    }
+    let driver = |style| {
+        cruise
+            .vehicles()
+            .iter()
+            .find(|car| car.driver_profile.style == style)
+            .unwrap()
+    };
+    let (cautious_speed, aggressive_speed) = (driver(Cautious).speed, driver(Aggressive).speed);
+    let (slow_id, slow_speed) = (driver(SlowReaction).id, driver(SlowReaction).speed);
+    let (standard_id, standard_speed) = (driver(Standard).id, driver(Standard).speed);
+    assert!(aggressive_speed - cautious_speed > 2.0);
+    assert!((0.45..=0.75).contains(&driver(SlowReaction).driver_profile.reaction_delay_s));
+    // Begin a perception interval at the light change while both drivers are cruising.
+    cruise.set_traffic_heterogeneity(0.0).unwrap();
+    cruise.set_traffic_heterogeneity(1.0).unwrap();
+    cruise.set_signal_override(SignalGroup::EastWest, Some(SignalColor::Red));
+    cruise.step(0.02).unwrap();
+    assert_eq!(cruise.vehicles()[(slow_id - 1) as usize].speed, slow_speed);
+    assert!(cruise.vehicles()[(standard_id - 1) as usize].speed < standard_speed);
+    for _ in 0..500 {
+        cruise.step(0.02).unwrap();
+        assert_eq!(cruise.vehicles().len(), 24);
+        assert!(cruise.vehicles().iter().all(|car| car.s_along_lane <= 78.5));
+    }
+    let slow = &cruise.vehicles()[(slow_id - 1) as usize];
+    assert!(slow.speed < 0.1 && slow.brake_light);
+
+    let mut following = OpenWorldTraffic::new(
+        network,
+        TrafficFlowConfig {
+            target_vehicle_count: 48,
+            ..config
+        },
+        42,
+    )
+    .unwrap();
+    following.set_signal_override(SignalGroup::EastWest, Some(SignalColor::Green));
+    for _ in 0..150 {
+        following.step(0.02).unwrap();
+    }
+    let gap_behind_standard_leader = |style| {
+        following.vehicles()[..24]
+            .iter()
+            .zip(&following.vehicles()[24..])
+            .find(|(follower, leader)| {
+                follower.driver_profile.style == style && leader.driver_profile.style == Standard
+            })
+            .map(|(follower, leader)| {
+                assert_eq!(follower.lane_index, leader.lane_index);
+                assert_eq!(leader.speed, config.cruise_speed_mps);
+                leader.s_along_lane - follower.s_along_lane
+            })
+            .unwrap()
+    };
+    assert!(gap_behind_standard_leader(Cautious) > gap_behind_standard_leader(Aggressive) + 2.0);
+
+    assert_traffic_runs_without_deadlock_or_overlap(&[TrafficModelPreset::IdmStandard], 1.0);
+}
+
+fn assert_traffic_runs_without_deadlock_or_overlap(
+    presets: &[TrafficModelPreset],
+    heterogeneity: f64,
+) {
     for map_name in ["ScenarioBasic", "USCityBlockBidirectional"] {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join(format!("../../.local/maps/{map_name}/{map_name}.xodr"));
@@ -623,6 +765,7 @@ fn assert_traffic_runs_without_deadlock_or_overlap(presets: &[TrafficModelPreset
         for &preset in presets {
             let config = TrafficFlowConfig {
                 traffic_model: preset,
+                heterogeneity,
                 ..TrafficFlowConfig::default()
             };
             let footprint = Footprint::Rectangle {
@@ -639,6 +782,10 @@ fn assert_traffic_runs_without_deadlock_or_overlap(presets: &[TrafficModelPreset
                     "{map_name} {preset:?} contact at tick {tick}"
                 );
                 for (index, car) in traffic.vehicles().iter().enumerate() {
+                    assert_eq!(
+                        car.driver_profile,
+                        sample_driver_profile(car.id, heterogeneity)
+                    );
                     window_speed += car.speed;
                     for other in &traffic.vehicles()[index + 1..] {
                         assert!(
@@ -698,6 +845,7 @@ fn krauss_and_gipps_classic_models_run_without_deadlock_or_overlap() {
             target_vehicle_count: 2,
             min_spawn_clearance_m: 8.0,
             traffic_model: preset,
+            heterogeneity: 0.0,
             ..TrafficFlowConfig::default()
         };
         let footprint = Footprint::Rectangle {
@@ -751,7 +899,7 @@ fn krauss_and_gipps_classic_models_run_without_deadlock_or_overlap() {
             "{preset:?} should brake progressively earlier in rain and snow: {brake_stations:?}"
         );
     }
-    assert_traffic_runs_without_deadlock_or_overlap(&presets);
+    assert_traffic_runs_without_deadlock_or_overlap(&presets, 0.35);
 }
 
 #[test]

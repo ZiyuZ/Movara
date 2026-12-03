@@ -333,6 +333,12 @@ impl NativeOpenWorldTraffic {
         Ok(true)
     }
 
+    pub fn set_traffic_heterogeneity(&mut self, heterogeneity: f64) -> PyResult<()> {
+        self.traffic
+            .set_traffic_heterogeneity(heterogeneity)
+            .map_err(core_error_to_py)
+    }
+
     pub fn set_environment_preset(&mut self, weather: &str, sun: &str) -> PyResult<()> {
         let state = EnvironmentState::from_presets(weather, sun).map_err(core_error_to_py)?;
         self.traffic

@@ -18,7 +18,9 @@ use crate::opendrive::{
 use crate::signal::{
     SignalColor, SignalController, SignalGroup, SignalSnapshot, SignalTimingConfig,
 };
-use crate::traffic_model::{TrafficModelParams, TrafficModelPreset};
+use crate::traffic_model::{
+    DriverProfile, TrafficModelParams, TrafficModelPreset, sample_driver_profile,
+};
 
 const DEFAULT_SPEED_LIMIT_MPS: f64 = 13.89;
 const SIGNAL_STOP_MARGIN: f64 = 1.5;
@@ -728,6 +730,13 @@ pub struct TrafficFlowConfig {
     pub vehicle_height: f64,
     #[serde(default)]
     pub traffic_model: TrafficModelPreset,
+    /// Strength of per-driver variation in `[0, 1]`.
+    #[serde(default = "default_heterogeneity")]
+    pub heterogeneity: f64,
+}
+
+const fn default_heterogeneity() -> f64 {
+    0.35
 }
 
 impl Default for TrafficFlowConfig {
@@ -740,6 +749,7 @@ impl Default for TrafficFlowConfig {
             vehicle_width: 1.9,
             vehicle_height: 1.5,
             traffic_model: TrafficModelPreset::default(),
+            heterogeneity: default_heterogeneity(),
         }
     }
 }
@@ -752,6 +762,12 @@ pub struct NetworkVehicle {
     pub s_along_lane: f64,
     pub speed: f64,
     pub pose: Pose3,
+    #[serde(default)]
+    pub driver_profile: DriverProfile,
+    #[serde(default)]
+    perceived_accel_timer: f64,
+    #[serde(default)]
+    held_accel: f64,
     #[serde(default)]
     pub brake_light: bool,
     #[serde(default)]
@@ -945,6 +961,7 @@ impl OpenWorldTraffic {
         ] {
             positive_parameter(field, value)?;
         }
+        validate_heterogeneity(config.heterogeneity)?;
         let lane_count = network.driving_lanes.len();
         let mut preferred = vec![false; lane_count];
         for &entry in &network.entry_lanes {
@@ -1105,7 +1122,16 @@ impl OpenWorldTraffic {
         for original in by_lane {
             let mut vehicle = original.clone();
             let lane = &self.network.driving_lanes[vehicle.lane_index];
-            let cruise = lane.speed_limit.min(self.config.cruise_speed_mps);
+            let profile = vehicle.driver_profile;
+            let cruise = lane
+                .speed_limit
+                .min(self.config.cruise_speed_mps * profile.speed_scale);
+            let parameters = TrafficModelParams {
+                time_headway_s: parameters.time_headway_s * profile.headway_scale,
+                max_accel: parameters.max_accel * profile.accel_scale,
+                comfort_decel: parameters.comfort_decel * profile.accel_scale,
+                ..parameters
+            };
             let friction = self.effective_friction_at(original.pose.position);
             let current = &mut occupants[vehicle.lane_index];
             let occupied = current
@@ -1168,7 +1194,7 @@ impl OpenWorldTraffic {
                 .min(hazard_distance);
             let stop_distance = signal_distance.min(yield_distance);
             // Virtual leaders sit one standstill gap beyond the intended stop line.
-            vehicle.speed = model
+            let nominal_speed = model
                 .next_speed_with_params(
                     parameters,
                     original.speed,
@@ -1185,6 +1211,27 @@ impl OpenWorldTraffic {
                     friction,
                     dt,
                 ));
+            vehicle.speed = nominal_speed;
+            if profile.reaction_delay_s > 0.0 {
+                if vehicle.perceived_accel_timer == 0.0 {
+                    vehicle.held_accel = ((nominal_speed - original.speed) / dt).clamp(
+                        -2.5 * parameters.comfort_decel * friction,
+                        parameters.max_accel,
+                    );
+                    vehicle.perceived_accel_timer = profile.reaction_delay_s;
+                }
+                vehicle.perceived_accel_timer = (vehicle.perceived_accel_timer - dt).max(0.0);
+                vehicle.speed = (original.speed + vehicle.held_accel * dt)
+                    .clamp(0.0, cruise.max(original.speed));
+                let held_travel = (0.5 * original.speed + 0.5 * vehicle.speed) * dt;
+                // Unfiltered braking can override slow perception near a vehicle or stop line.
+                if gap - self.config.vehicle_length < 4.0
+                    || stop_distance <= 4.0
+                    || held_travel >= stop_distance.min(free_distance)
+                {
+                    vehicle.speed = vehicle.speed.min(nominal_speed);
+                }
+            }
             let requested_travel = (0.5 * original.speed + 0.5 * vehicle.speed) * dt;
             let travel = requested_travel.min(free_distance).min(stop_distance);
             let mut limited_by_traffic = gap.is_finite() || stop_distance.is_finite();
@@ -1878,6 +1925,8 @@ impl OpenWorldTraffic {
             ego.pose = self.network.sample_lane_pose(ego.lane_index, s)?;
             ego.s_along_lane = s;
             ego.speed = ego.speed.min(lane.speed_limit);
+            ego.held_accel = 0.0;
+            ego.perceived_accel_timer = 0.0;
         }
         if enabled {
             ego.brake_light = false;
@@ -1937,6 +1986,23 @@ impl OpenWorldTraffic {
 
     pub fn traffic_model(&self) -> TrafficModelPreset {
         self.config.traffic_model
+    }
+
+    pub fn traffic_heterogeneity(&self) -> f64 {
+        self.config.heterogeneity
+    }
+
+    pub fn set_traffic_heterogeneity(&mut self, heterogeneity: f64) -> Result<(), CoreError> {
+        validate_heterogeneity(heterogeneity)?;
+        if heterogeneity != self.config.heterogeneity {
+            self.config.heterogeneity = heterogeneity;
+            for vehicle in &mut self.vehicles {
+                vehicle.driver_profile = sample_driver_profile(vehicle.id, heterogeneity);
+                vehicle.perceived_accel_timer = vehicle.driver_profile.reaction_delay_s;
+                vehicle.held_accel = 0.0;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -2048,6 +2114,14 @@ fn spawn_is_clear(config: TrafficFlowConfig, pose: Pose3, vehicles: &[NetworkVeh
     })
 }
 
+fn validate_heterogeneity(heterogeneity: f64) -> Result<(), CoreError> {
+    ensure_finite("heterogeneity", heterogeneity)?;
+    if !(0.0..=1.0).contains(&heterogeneity) {
+        return Err(parameter_error("heterogeneity", "must be in [0, 1]"));
+    }
+    Ok(())
+}
+
 fn spawn_vehicle(
     network: &RoadNetwork,
     config: TrafficFlowConfig,
@@ -2056,15 +2130,19 @@ fn spawn_vehicle(
     s: f64,
 ) -> Result<NetworkVehicle, CoreError> {
     let pose = network.sample_lane_pose(lane_index, s)?;
+    let driver_profile = sample_driver_profile(id, config.heterogeneity);
     let speed = network.driving_lanes[lane_index]
         .speed_limit
-        .min(config.cruise_speed_mps);
+        .min(config.cruise_speed_mps * driver_profile.speed_scale);
     Ok(NetworkVehicle {
         id,
         lane_index,
         s_along_lane: s,
         speed,
         pose,
+        driver_profile,
+        perceived_accel_timer: driver_profile.reaction_delay_s,
+        held_accel: 0.0,
         brake_light: false,
         left_blinker: false,
         right_blinker: false,

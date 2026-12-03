@@ -407,6 +407,18 @@ impl MovaraBridge {
     }
 
     #[func]
+    pub fn set_traffic_heterogeneity(&mut self, heterogeneity: f64) -> bool {
+        let Backend::OpenDrive { traffic, .. } = &mut self.backend else {
+            return self.fail_non_fatal("Traffic heterogeneity requires an OpenDRIVE map");
+        };
+        if let Err(err) = traffic.set_traffic_heterogeneity(heterogeneity) {
+            return self.fail_non_fatal(err.to_string());
+        }
+        self.last_error.clear();
+        true
+    }
+
+    #[func]
     pub fn get_opendrive_network_json(&mut self) -> GString {
         match &self.backend {
             Backend::OpenDrive { traffic, .. } => match serde_json::to_string(traffic.network()) {
@@ -529,7 +541,12 @@ impl MovaraBridge {
                 let net = traffic.network().clone();
                 let preset = traffic.traffic_model();
                 let params = traffic.traffic_model_params();
-                match OpenWorldTraffic::new(net, *flow_config, *seed).and_then(|mut fresh| {
+                let config = TrafficFlowConfig {
+                    traffic_model: preset,
+                    heterogeneity: traffic.traffic_heterogeneity(),
+                    ..*flow_config
+                };
+                match OpenWorldTraffic::new(net, config, *seed).and_then(|mut fresh| {
                     fresh.set_traffic_model_with_params(preset, params)?;
                     Ok(fresh)
                 }) {
