@@ -46,7 +46,7 @@ var _sun_elevation := 56.0
 var _fog_visibility := 2000.0
 var _precip_intensity := 0.0
 var _cloud_cover := 0.15
-var driver_fov_deg := 72.0
+var driver_fov_deg := 64.0
 var _hazard_nodes: Dictionary = {}
 var _night_active := false
 var _streetlight_positions: Array[Vector3] = []
@@ -84,7 +84,6 @@ func set_environment_controls(settings: Dictionary) -> void:
 	_fog_visibility = settings["fog_visibility_m"]
 	_precip_intensity = settings["precip_intensity"]
 	_cloud_cover = settings["cloud_cover"]
-	ego_vehicle.weather_preset = _weather_preset
 	_apply_atmosphere()
 	sync_environment({})
 

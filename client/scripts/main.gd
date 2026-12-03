@@ -288,7 +288,7 @@ func _build_ui() -> void:
 	_viewport_display.texture = _viewport_3d.get_texture()
 	_viewport_display.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_viewport_display.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_viewport_display.stretch_mode = TextureRect.STRETCH_SCALE
+	_viewport_display.stretch_mode = TextureRect.STRETCH_KEEP
 	stage.add_child(_viewport_display)
 	_viewport_display.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_viewport_display.hide()
@@ -980,7 +980,7 @@ func _build_windshield_hud(stage: Control) -> void:
 	_hud_speed = _make_hud_label(row, "0", 29)
 	_hud_speed.custom_minimum_size.x = 62.0
 	_hud_right_indicator = _make_hud_label(row, "▶", 15)
-	_hud_status = _make_hud_label(_windshield_hud, "km/h    AUTO    μ 1.00", 13)
+	_hud_status = _make_hud_label(_windshield_hud, "km/h    D    AUTO", 13)
 
 
 func _make_hud_label(parent: Control, text: String, font_size: int) -> Label:
@@ -1008,7 +1008,7 @@ func _update_windshield_hud() -> void:
 	# Use the same telemetry and blinker phase as the in-dash instrument screen.
 	var cluster := _scene_3d.ego_vehicle._cluster
 	_hud_speed.text = str(roundi(cluster.speed_kmh))
-	_hud_status.text = "km/h    %s    μ %.2f" % [cluster.drive_mode, cluster.friction]
+	_hud_status.text = "km/h    D    %s" % cluster.drive_mode
 	_hud_left_indicator.modulate.a = 1.0 if cluster.left_on else 0.0
 	_hud_right_indicator.modulate.a = 1.0 if cluster.right_on else 0.0
 
@@ -2049,21 +2049,14 @@ func _in_driver_view() -> bool:
 func _update_driver_projection() -> void:
 	if _viewport_display == null or _scene_3d == null:
 		return
-	var cockpit: Dictionary = _client_config.values["cockpit"]
-	_scene_3d.set_driver_fov(float(cockpit["vertical_fov_deg"]))
+	var vertical_fov := float(_client_config.values["cockpit"]["vertical_fov_deg"])
+	_scene_3d.set_driver_fov(vertical_fov)
 	_viewport_display.visible = is_3d_view
 	_viewport_3d.render_target_update_mode = SubViewport.UPDATE_ALWAYS if is_3d_view else SubViewport.UPDATE_DISABLED
-	if not is_3d_view:
-		return
 	var stage_size := (_viewport_3d.get_parent() as Control).size
-	if not _in_driver_view():
-		_viewport_3d.size = Vector2i(maxi(2, roundi(stage_size.x)), maxi(2, roundi(stage_size.y)))
-		return
-	# A vertical perspective lens renders at the aspect implied by the two angles.
-	# Presenting that image across the stage yields the independent horizontal lens.
-	var aspect := tan(deg_to_rad(float(cockpit["horizontal_fov_deg"])) * 0.5) / tan(deg_to_rad(float(cockpit["vertical_fov_deg"])) * 0.5)
-	var height := maxf(2.0, minf(stage_size.y, stage_size.x / aspect))
-	_viewport_3d.size = Vector2i(maxi(2, 2 * roundi(height * aspect * 0.5)), maxi(2, 2 * roundi(height * 0.5)))
+	_viewport_3d.size = Vector2i(maxi(2, roundi(stage_size.x)), maxi(2, roundi(stage_size.y)))
+	if _slider_labels.has("vertical_fov_deg"):
+		_update_slider_label("vertical_fov_deg", vertical_fov)
 
 
 func _toggle_view() -> void:
@@ -2217,11 +2210,10 @@ func _build_environment_panel() -> void:
 func _build_cockpit_panel() -> void:
 	var column := _make_settings_panel()
 	_cockpit_panel = column.get_parent() as PanelContainer
-	_cockpit_panel.custom_minimum_size.x = 350
+	_cockpit_panel.custom_minimum_size.x = 380
 	_driver_view_toggle = _add_panel_toggle(column, "Driver Cockpit", "座舱视角", _set_driver_view)
 	column.add_child(HSeparator.new())
-	_add_settings_slider(column, "Horizontal FOV", "水平视野", "horizontal_fov_deg", 60.0, 120.0, 1.0, "cockpit")
-	_add_settings_slider(column, "Vertical FOV", "竖直视野", "vertical_fov_deg", 45.0, 95.0, 1.0, "cockpit")
+	_add_settings_slider(column, "Vertical FOV", "竖直视野", "vertical_fov_deg", 45.0, 90.0, 1.0, "cockpit")
 	column.add_child(HSeparator.new())
 	_hide_wheel_toggle = _add_panel_toggle(column, "Hide Steering Wheel", "隐藏方向盘", _on_steering_wheel_changed)
 	_side_mirrors_toggle = _add_panel_toggle(column, "Virtual Mirrors", "虚拟后视镜", _on_side_mirrors_changed)
@@ -2312,7 +2304,7 @@ func _add_settings_slider(column: VBoxContainer, title: String, title_zh: String
 	row.add_child(slider)
 	_sliders[key] = slider
 	var value := Label.new()
-	value.custom_minimum_size.x = 42
+	value.custom_minimum_size.x = 112 if key == "vertical_fov_deg" else 42
 	value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	value.add_theme_font_size_override("font_size", 13)
 	value.add_theme_color_override("font_color", Color("#476479"))
@@ -2341,8 +2333,12 @@ func _on_settings_slider_changed(value: float, key: String, section: String) -> 
 func _update_slider_label(key: String, value: float) -> void:
 	var label: Label = _slider_labels[key]
 	match key:
-		"sun_elevation_deg", "horizontal_fov_deg", "vertical_fov_deg":
+		"sun_elevation_deg":
 			label.text = "%d°" % roundi(value)
+		"vertical_fov_deg":
+			var aspect := float(_viewport_3d.size.x) / float(_viewport_3d.size.y)
+			var horizontal_fov := rad_to_deg(2.0 * atan(tan(deg_to_rad(value) * 0.5) * aspect))
+			label.text = "V: %d° · H: %d°" % [roundi(value), roundi(horizontal_fov)]
 		"fog_visibility_m":
 			label.text = "%d%%" % roundi(value)
 		"precip_intensity", "cloud_cover", "heterogeneity":

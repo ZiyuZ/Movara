@@ -30,7 +30,6 @@ var manual_enabled: bool = false
 var locked_by_contact: bool = false
 var driver_eye_mount: Node3D
 var surface_friction_scale: float = 1.0
-var weather_preset: String = "Clear"
 
 var _rays: Array[RayCast3D] = []
 var _prev_compressions: Array[float] = [0.0, 0.0, 0.0, 0.0]
@@ -48,7 +47,7 @@ var _lexus_cockpit: bool = false
 var _cluster_viewport: SubViewport
 var _mirror_viewport: SubViewport
 var _mirror_camera: Camera3D
-var _mounted_rearview: Node3D
+var _mounted_rearview: MeshInstance3D
 var _headlights: Array[SpotLight3D] = []
 var _side_viewports: Array[SubViewport] = []
 var _side_cameras: Array[Camera3D] = []
@@ -345,41 +344,15 @@ func _build_rearview_mirror() -> void:
 
 	if not _lexus_cockpit:
 		return
-	_mounted_rearview = Node3D.new()
-	_mounted_rearview.name = "WindshieldRearviewMirror"
-	_cockpit_interior.add_child(_mounted_rearview)
-
-	# Measured on the normalized windshield. The mirror is right of the driver's eye.
-	var mirror_center := Vector3(0.48, 1.415, -0.12)
-	var windshield_mount := Vector3(0.395, 1.51, mirror_center.z)
-	var stem_end := mirror_center + Vector3(0.0, 0.025, 0.0)
-	var stem_axis := windshield_mount - stem_end
-	var trim := StandardMaterial3D.new()
-	trim.albedo_color = Color("#20262c")
-	trim.roughness = 0.72
-	var stem := MeshInstance3D.new()
-	var stem_box := BoxMesh.new()
-	stem_box.size = Vector3(0.019, stem_axis.length(), 0.019)
-	stem.mesh = stem_box
-	stem.position = (windshield_mount + stem_end) * 0.5
-	stem.rotation.z = atan2(-stem_axis.x, stem_axis.y)
-	stem.material_override = trim
-	_mounted_rearview.add_child(stem)
-
-	var housing := MeshInstance3D.new()
-	var shell := BoxMesh.new()
-	shell.size = Vector3(0.188, 0.054, 0.015)
-	housing.mesh = shell
-	housing.position = mirror_center
-	housing.rotation.y = -PI * 0.5 - 0.28
-	housing.material_override = trim
-	_mounted_rearview.add_child(housing)
-
+	# The Lexus interior mesh includes the windshield bracket and housing.
+	# Fit the glass just in front of its face, measured in MovaraEntityLocal.
 	var glass := MeshInstance3D.new()
+	glass.name = "WindshieldRearviewMirror"
 	var quad := QuadMesh.new()
-	quad.size = Vector2(0.178, 0.046)
+	quad.size = Vector2(0.178, 0.044)
 	glass.mesh = quad
-	glass.position.z = 0.008
+	glass.position = Vector3(0.479, 1.410, 0.0)
+	glass.rotation.y = -PI * 0.5 - deg_to_rad(3.0)
 	glass.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var reflection := StandardMaterial3D.new()
 	reflection.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -387,7 +360,8 @@ func _build_rearview_mirror() -> void:
 	reflection.uv1_scale = Vector3(-1.0, 1.0, 1.0)
 	reflection.uv1_offset = Vector3(1.0, 0.0, 0.0)
 	glass.material_override = reflection
-	housing.add_child(glass)
+	_cockpit_interior.add_child(glass)
+	_mounted_rearview = glass
 
 
 func _build_side_mirrors() -> void:
@@ -517,8 +491,6 @@ func update_cockpit_hud(speed_mps: float) -> void:
 	if manual_enabled:
 		_cluster.speed_kmh = Vector2(linear_velocity.x, linear_velocity.z).length() * 3.6
 	_cluster.drive_mode = "LOCK" if locked_by_contact else ("JOLT" if manual_enabled else "AUTO")
-	_cluster.weather = weather_preset
-	_cluster.friction = surface_friction_scale
 	if _cockpit_interior.visible:
 		_cluster.queue_redraw()
 

@@ -12,7 +12,7 @@ const DEFAULTS := {
 	"window": {"width": 1600, "height": 900, "maximized": false},
 	"ui": {"bubble_lifetime_s": 11.0, "bubble_fade_s": 3.0, "language": "en", "show_telemetry": true},
 	"cockpit": {
-		"horizontal_fov_deg": 105.0, "vertical_fov_deg": 72.0,
+		"vertical_fov_deg": 64.0,
 		"hide_steering_wheel": false, "virtual_side_mirrors": false, "windshield_hud": false,
 		"immersive_driving": true, "show_telemetry": false, "show_key_hints": false, "show_sim_bubbles": false,
 	},
@@ -88,8 +88,7 @@ func load_settings() -> Error:
 		var prior: Variant = old_cockpit.get("driver_fov_deg")
 		if (prior is int or prior is float) and is_finite(float(prior)):
 			cockpit["vertical_fov_deg"] = prior
-	cockpit["horizontal_fov_deg"] = clampf(cockpit["horizontal_fov_deg"], 60.0, 120.0)
-	cockpit["vertical_fov_deg"] = clampf(cockpit["vertical_fov_deg"], 45.0, 95.0)
+	cockpit["vertical_fov_deg"] = clampf(cockpit["vertical_fov_deg"], 45.0, 90.0)
 	var traffic: Dictionary = merged["traffic"]
 	if not parsed.has("traffic"):
 		var prior_values: Array = TRAFFIC_DEFAULTS[connection["last_traffic_model"]]

@@ -7,8 +7,6 @@ const RAIL := Color("#273a4e")
 
 var speed_kmh: float = 0.0
 var drive_mode: String = "AUTO"
-var weather: String = "Clear"
-var friction: float = 1.0
 var left_on: bool = false
 var right_on: bool = false
 
@@ -38,12 +36,8 @@ func _draw() -> void:
 		mode_color = Color("#ff7277")
 	elif drive_mode == "JOLT":
 		mode_color = Color("#ffca64")
-	_centered_text(drive_mode, Vector2(622, 72), 32, mode_color)
-	_centered_text("D", Vector2(622, 147), 60, INK)
-	_centered_text(weather.to_upper(), Vector2(622, 206), 27, MUTED)
-	_centered_text("μ  %.2f" % friction, Vector2(622, 254), 27, INK)
-	draw_rect(Rect2(537, 275, 170, 10), RAIL)
-	draw_rect(Rect2(537, 275, 170 * clampf(friction, 0.0, 1.0), 10), TEAL)
+	_centered_text(drive_mode, Vector2(622, 124), 32, mode_color)
+	_centered_text("D", Vector2(622, 226), 72, INK)
 
 
 func _centered_text(value: String, baseline: Vector2, font_size: int, color: Color) -> void:
