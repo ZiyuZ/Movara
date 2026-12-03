@@ -30,6 +30,12 @@ var _scene_3d: Scene3DView
 var _command_palette: CommandPalette
 var _hide_wheel_toggle: CheckButton
 var _side_mirrors_toggle: CheckButton
+var _windshield_hud_toggle: CheckButton
+var _windshield_hud: VBoxContainer
+var _hud_speed: Label
+var _hud_status: Label
+var _hud_left_indicator: Label
+var _hud_right_indicator: Label
 var _side_mirror_panels: Array[PanelContainer] = []
 var _client_config := ClientConfig.new()
 var _settings_timer: Timer
@@ -232,6 +238,7 @@ func _build_ui() -> void:
 	_scene_3d = Scene3DView.new()
 	_viewport_3d.add_child(_scene_3d)
 	_build_side_mirror_panels(stage)
+	_build_windshield_hud(stage)
 
 	# Viewport red alert border for active contact lock (never alters 3D vehicle paint)
 	_contact_border = Panel.new()
@@ -441,6 +448,10 @@ func _register_commands() -> void:
 		"打开环境调节", ["sliders", "天气", "光照", "滑块"], _toggle_environment_panel)
 	_command_palette.register_command("cockpit.side_mirrors", "Cockpit", "座舱", "Virtual Side Mirrors",
 		"虚拟外后视镜", ["side", "mirror", "后视镜", "外后视镜", "左右镜"], _toggle_side_mirrors)
+	_command_palette.register_command("view.windshield_hud", "View", "视图", "Toggle Windshield HUD",
+		"切换前挡抬头显示", ["hud", "抬头显示", "前挡"], _toggle_windshield_hud)
+	_command_palette.register_command("preferences.language", "Preferences", "偏好设置", "Toggle Language (EN / 中文)",
+		"切换语言（英文 / 中文）", ["language", "语言", "中文", "英文"], _toggle_command_language)
 	_command_palette.register_command("preferences.open", "Preferences", "偏好设置", "Open Client Settings (JSON)",
 		"打开客户端配置文件", ["配置", "配置文件", "设置", "settings", "json"], _open_client_settings)
 	_command_palette.register_command("preferences.reload", "Preferences", "偏好设置", "Reload Client Settings",
@@ -502,6 +513,7 @@ func _build_titlebar_menus(bar: HBoxContainer) -> void:
 	_add_menu_command(view, "Toggle Chase / Driver Cockpit", "camera.toggle")
 	_add_menu_command(view, "Hide Steering Wheel", "cockpit.steering_wheel", true)
 	_add_menu_command(view, "Virtual Side Mirrors", "cockpit.side_mirrors", true)
+	_add_menu_command(view, "Toggle Windshield HUD", "view.windshield_hud", true)
 
 	var simulation := _make_title_menu(bar, "Simulation")
 	_add_menu_command(simulation, "Run / Pause", "sim.run")
@@ -526,6 +538,7 @@ func _build_titlebar_menus(bar: HBoxContainer) -> void:
 	var preferences := _make_title_menu(bar, "Preferences")
 	_add_menu_command(preferences, "Open Client Settings (JSON)", "preferences.open")
 	_add_menu_command(preferences, "Reload Client Settings", "preferences.reload")
+	_add_menu_command(preferences, "Toggle Language (EN / 中文)", "preferences.language")
 
 
 func _layout_titlebar_width() -> void:
@@ -581,16 +594,26 @@ func _toggle_steering_wheel() -> void:
 	_hide_wheel_toggle.button_pressed = not _hide_wheel_toggle.button_pressed
 
 
+func _toggle_command_language() -> void:
+	var language := "zh" if _command_palette.display_language == "en" else "en"
+	_client_config.values["ui"]["language"] = language
+	_command_palette.display_language = language
+	_schedule_settings_save()
+
+
 func _apply_client_settings() -> void:
 	var ui: Dictionary = _client_config.values["ui"]
+	_command_palette.display_language = ui["language"]
 	_event_feed.item_lifetime = ui["bubble_lifetime_s"]
 	_event_feed.fade_duration = ui["bubble_fade_s"]
 	var cockpit: Dictionary = _client_config.values["cockpit"]
 	_hide_wheel_toggle.set_pressed_no_signal(cockpit["hide_steering_wheel"])
 	_side_mirrors_toggle.set_pressed_no_signal(cockpit["virtual_side_mirrors"])
+	_windshield_hud_toggle.set_pressed_no_signal(cockpit["windshield_hud"])
 	_scene_3d.ego_vehicle.set_steering_wheel_hidden(_hide_wheel_toggle.button_pressed)
 	_scene_3d.set_driver_fov(cockpit["driver_fov_deg"])
 	_refresh_side_mirrors()
+	_refresh_windshield_hud()
 	_update_cockpit_menu_checks()
 	var environment: Dictionary = _client_config.values["environment"]
 	_sun_index = SUN_PRESETS.find(environment["sun_preset"])
@@ -684,10 +707,84 @@ func _on_side_mirrors_changed(enabled: bool) -> void:
 
 
 func _update_cockpit_menu_checks() -> void:
-	for id in ["cockpit.steering_wheel", "cockpit.side_mirrors"]:
+	var checks := {
+		"cockpit.steering_wheel": _hide_wheel_toggle.button_pressed,
+		"cockpit.side_mirrors": _side_mirrors_toggle.button_pressed,
+		"view.windshield_hud": _windshield_hud_toggle.button_pressed,
+	}
+	for id in checks:
 		var item: Array = _menu_items[id]
-		var checked := _hide_wheel_toggle.button_pressed if id == "cockpit.steering_wheel" else _side_mirrors_toggle.button_pressed
-		(item[0] as PopupMenu).set_item_checked(item[1], checked)
+		(item[0] as PopupMenu).set_item_checked(item[1], checks[id])
+
+
+func _toggle_windshield_hud() -> void:
+	_windshield_hud_toggle.button_pressed = not _windshield_hud_toggle.button_pressed
+
+
+func _on_windshield_hud_changed(enabled: bool) -> void:
+	_client_config.values["cockpit"]["windshield_hud"] = enabled
+	_refresh_windshield_hud()
+	_update_cockpit_menu_checks()
+	_schedule_settings_save()
+
+
+func _build_windshield_hud(stage: Control) -> void:
+	_windshield_hud = VBoxContainer.new()
+	_windshield_hud.z_index = 9
+	_windshield_hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_windshield_hud.alignment = BoxContainer.ALIGNMENT_CENTER
+	_windshield_hud.add_theme_constant_override("separation", 0)
+	stage.add_child(_windshield_hud)
+	_windshield_hud.anchor_left = 0.5
+	_windshield_hud.anchor_right = 0.5
+	_windshield_hud.anchor_top = 0.55
+	_windshield_hud.anchor_bottom = 0.55
+	_windshield_hud.offset_left = -104.0
+	_windshield_hud.offset_right = 104.0
+	_windshield_hud.offset_top = -27.0
+	_windshield_hud.offset_bottom = 27.0
+	_windshield_hud.hide()
+
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", 12)
+	_windshield_hud.add_child(row)
+	_hud_left_indicator = _make_hud_label(row, "◀", 15)
+	_hud_speed = _make_hud_label(row, "0", 29)
+	_hud_speed.custom_minimum_size.x = 62.0
+	_hud_right_indicator = _make_hud_label(row, "▶", 15)
+	_hud_status = _make_hud_label(_windshield_hud, "km/h    AUTO    μ 1.00", 13)
+
+
+func _make_hud_label(parent: Control, text: String, font_size: int) -> Label:
+	var label := Label.new()
+	label.text = text
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.add_theme_font_size_override("font_size", font_size)
+	label.add_theme_color_override("font_color", Color(0.46, 1.0, 0.83, 0.85))
+	label.add_theme_color_override("font_outline_color", Color(0.03, 0.17, 0.16, 0.68))
+	label.add_theme_constant_override("outline_size", 2)
+	parent.add_child(label)
+	return label
+
+
+func _refresh_windshield_hud() -> void:
+	_windshield_hud.visible = is_3d_view and is_driver_cam and _windshield_hud_toggle.button_pressed
+	_update_windshield_hud()
+
+
+func _update_windshield_hud() -> void:
+	if not _windshield_hud.visible:
+		return
+	# Use the same telemetry and blinker phase as the in-dash instrument screen.
+	var cluster := _scene_3d.ego_vehicle._cluster
+	_hud_speed.text = str(roundi(cluster.speed_kmh))
+	_hud_status.text = "km/h    %s    μ %.2f" % [cluster.drive_mode, cluster.friction]
+	_hud_left_indicator.modulate.a = 1.0 if cluster.left_on else 0.0
+	_hud_right_indicator.modulate.a = 1.0 if cluster.right_on else 0.0
 
 
 func _build_side_mirror_panels(stage: Control) -> void:
@@ -1386,6 +1483,7 @@ func _simulation_halted() -> bool:
 func _render_views(delta: float, alpha: float) -> void:
 	_tactical_2d.set_snapshot_data(snapshot_data, prev_snapshot_data, alpha)
 	_scene_3d.sync_snapshot(bridge, snapshot_data, delta, prev_snapshot_data, alpha)
+	_update_windshield_hud()
 
 
 func _toggle_view() -> void:
@@ -1394,6 +1492,7 @@ func _toggle_view() -> void:
 	_viewport_container.visible = is_3d_view
 	_scene_3d.set_driver_cockpit_mode(is_3d_view and is_driver_cam)
 	_refresh_side_mirrors()
+	_refresh_windshield_hud()
 	_refresh_labels()
 
 
@@ -1405,6 +1504,7 @@ func _toggle_camera_mode() -> void:
 		_viewport_container.visible = true
 	_scene_3d.set_driver_cockpit_mode(is_driver_cam)
 	_refresh_side_mirrors()
+	_refresh_windshield_hud()
 	_refresh_labels()
 
 
@@ -1539,6 +1639,13 @@ func _build_environment_panel() -> void:
 	_side_mirrors_toggle.add_theme_color_override("font_pressed_color", Color("#09635c"))
 	_side_mirrors_toggle.toggled.connect(_on_side_mirrors_changed)
 	column.add_child(_side_mirrors_toggle)
+	_windshield_hud_toggle = CheckButton.new()
+	_windshield_hud_toggle.text = "Windshield HUD"
+	_windshield_hud_toggle.focus_mode = Control.FOCUS_NONE
+	_windshield_hud_toggle.add_theme_color_override("font_color", Color("#243a50"))
+	_windshield_hud_toggle.add_theme_color_override("font_pressed_color", Color("#09635c"))
+	_windshield_hud_toggle.toggled.connect(_on_windshield_hud_changed)
+	column.add_child(_windshield_hud_toggle)
 	resized.connect(_position_environment_panel)
 
 

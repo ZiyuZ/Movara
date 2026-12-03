@@ -134,14 +134,14 @@ func _draw() -> void:
 	_draw_grid()
 	if not opendrive_network.is_empty():
 		_draw_opendrive_network()
+	elif not map_data.is_empty():
+		_draw_map()
 		if not snapshot_data.is_empty():
-			_draw_entities()
+			_draw_signals()
+	else:
 		return
-	if map_data.is_empty():
-		return
-	_draw_map()
 	if not snapshot_data.is_empty():
-		_draw_signals()
+		_draw_hazards()
 		_draw_entities()
 
 
@@ -319,6 +319,50 @@ func _draw_signals() -> void:
 		var col := ns_col if String(s["group"]) == "NorthSouth" else ew_col
 		draw_circle(p, 7.0, Color(0.08, 0.1, 0.14, 1.0), true, -1.0, true)
 		draw_circle(p, 4.8, col, true, -1.0, true)
+
+
+func _draw_hazards() -> void:
+	for hazard in snapshot_data.get("hazards", []):
+		var pose: Dictionary = hazard["pose"]
+		var position: Dictionary = pose["position"]
+		var pos := Vector2(float(position["x"]), float(position["y"]))
+		var center := core_to_screen(pos)
+		var kind: String = hazard["kind"]
+		if kind == "Cone":
+			draw_circle(center, 5.0, Color("#ff852d"), true, -1.0, true)
+			draw_circle(center, 5.0, Color("#fff5e8"), false, 1.4, true)
+			draw_string(ThemeDB.fallback_font, center + Vector2(7, -4), "C",
+				HORIZONTAL_ALIGNMENT_LEFT, -1.0, 11, Color("#fff5e8"))
+			continue
+
+		var fwd := Vector2.from_angle(float(pose["yaw"]))
+		var lat := fwd.orthogonal()
+		var half_length := maxf(float(hazard["length"]) * 0.5, 3.5 / pixels_per_meter)
+		var half_width := maxf(float(hazard["width"]) * 0.5, 2.5 / pixels_per_meter)
+		var points := PackedVector2Array()
+		var fill: Color
+		var outline: Color
+		match kind:
+			"Debris", "FallenCargo":
+				var front := fwd * half_length
+				var side := lat * half_width
+				points = PackedVector2Array([
+					core_to_screen(pos + front + side), core_to_screen(pos + front - side),
+					core_to_screen(pos - front - side), core_to_screen(pos - front + side),
+				])
+				fill = Color("#e5a43a") if kind == "Debris" else Color("#aa7851")
+				outline = Color("#f7d695") if kind == "Debris" else Color("#e4c3a3")
+			"Pothole":
+				for index in 24:
+					var angle := TAU * float(index) / 24.0
+					points.append(core_to_screen(pos + fwd * (cos(angle) * half_length) + lat * (sin(angle) * half_width)))
+				fill = Color("#242a33bb")
+				outline = Color("#232932dd")
+			_:
+				continue
+		draw_colored_polygon(points, fill)
+		points.append(points[0])
+		draw_polyline(points, outline, 1.3, true)
 
 
 func _interp_pose_2d(entity: Dictionary) -> Array:

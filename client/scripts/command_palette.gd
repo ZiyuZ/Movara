@@ -14,6 +14,11 @@ class Command extends RefCounted:
 	var keywords: PackedStringArray
 	var callback: Callable
 
+	func display_title(language: String) -> String:
+		if language == "zh":
+			return "%s：%s" % [category_zh, title_zh]
+		return "%s: %s" % [category_en, title_en]
+
 	func matches(tokens: PackedStringArray) -> bool:
 		var text := ("%s %s %s %s %s" % [category_en, title_en, category_zh, title_zh, " ".join(keywords)]).to_lower()
 		for token in tokens:
@@ -21,6 +26,11 @@ class Command extends RefCounted:
 				return false
 		return true
 
+
+var display_language: String = "en":
+	set(value):
+		display_language = "zh" if value == "zh" else "en"
+		_refresh_language()
 
 var _commands: Dictionary[String, Command] = {}
 var _shortcuts: Dictionary[int, String] = {}
@@ -145,10 +155,20 @@ func _ready() -> void:
 	_empty.custom_minimum_size.y = ROW_HEIGHT
 	_empty.add_theme_color_override("font_color", Color("#61758a"))
 	column.add_child(_empty)
+	_refresh_language()
 	_normal_row = _row_style(Color.TRANSPARENT, Color.TRANSPARENT)
 	_hover_row = _row_style(Color("#eaf2f8"), Color.TRANSPARENT)
 	_selected_row = _row_style(Color("#d8eeeb"), Color("#329589"))
 	hide()
+
+
+func _refresh_language() -> void:
+	if _query == null or _empty == null:
+		return
+	_query.placeholder_text = "搜索命令" if display_language == "zh" else "Search commands"
+	_empty.text = "没有匹配的命令" if display_language == "zh" else "No matching commands"
+	for index in _rows.size():
+		_rows[index].text = _matches[index].display_title(display_language)
 
 
 func toggle() -> void:
@@ -209,7 +229,7 @@ func _rebuild_results(query: String) -> void:
 
 	for command in _matches:
 		var row := Button.new()
-		row.text = "%s: %s" % [command.category_en, command.title_en]
+		row.text = command.display_title(display_language)
 		row.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		row.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		row.focus_mode = Control.FOCUS_NONE

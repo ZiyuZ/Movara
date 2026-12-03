@@ -2,8 +2,8 @@ extends RefCounted
 
 const DEFAULTS := {
 	"window": {"width": 1600, "height": 900, "maximized": false},
-	"ui": {"bubble_lifetime_s": 11.0, "bubble_fade_s": 3.0},
-	"cockpit": {"driver_fov_deg": 72.0, "hide_steering_wheel": false, "virtual_side_mirrors": false},
+	"ui": {"bubble_lifetime_s": 11.0, "bubble_fade_s": 3.0, "language": "en"},
+	"cockpit": {"driver_fov_deg": 72.0, "hide_steering_wheel": false, "virtual_side_mirrors": false, "windshield_hud": false},
 	"environment": {
 		"sun_elevation_deg": 56.0, "fog_visibility_m": 2000.0, "precip_intensity": 0.0,
 		"cloud_cover": 0.15, "sun_preset": "Noon", "weather_preset": "Clear",
@@ -49,6 +49,8 @@ func load_settings() -> Error:
 	window["width"] = clampi(int(window["width"]), 1120, 10000)
 	window["height"] = clampi(int(window["height"]), 680, 10000)
 	var ui: Dictionary = merged["ui"]
+	if ui["language"] not in ["en", "zh"]:
+		ui["language"] = "en"
 	ui["bubble_lifetime_s"] = clampf(ui["bubble_lifetime_s"], 1.0, 300.0)
 	ui["bubble_fade_s"] = clampf(ui["bubble_fade_s"], 0.0, ui["bubble_lifetime_s"])
 	var cockpit: Dictionary = merged["cockpit"]
