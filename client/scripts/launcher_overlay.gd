@@ -2,7 +2,6 @@ extends Control
 
 signal local_requested(map_id: String, preset: String)
 signal remote_requested(address: String)
-signal local_options_changed(map_id: String, preset: String)
 signal startup_changed(enabled: bool)
 signal language_requested
 signal return_requested
@@ -155,11 +154,11 @@ func set_language(language: String) -> void:
 func apply_preferences(options: Dictionary) -> void:
 	var map_index := 0
 	for index in _maps.size():
-		if _maps[index]["id"] == options["local_map_id"]:
+		if _maps[index]["id"] == options["last_map"]:
 			map_index = index
 			break
 	_map.select(map_index)
-	_model.select(maxi(0, _models.keys().find(options["traffic_model"])))
+	_model.select(maxi(0, _models.keys().find(options["last_traffic_model"])))
 	_address.text = options["remote_address"]
 	_startup.set_pressed_no_signal(options["show_launcher"])
 	_refresh_controls()
@@ -202,7 +201,6 @@ func complete() -> void:
 
 func _local_option_changed(_index: int) -> void:
 	_refresh_controls()
-	local_options_changed.emit(_map_id(), _model_id())
 
 
 func _request_remote() -> void:

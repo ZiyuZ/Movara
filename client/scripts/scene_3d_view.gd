@@ -12,6 +12,8 @@ const NPC_COLOR := Color(0.376, 0.647, 0.980, 1.0)
 const PED_WALK_COLOR := Color(0.204, 0.827, 0.600, 1.0)
 const PED_WAIT_COLOR := Color(0.984, 0.749, 0.141, 1.0)
 const PED_JAYWALK_COLOR := Color(0.957, 0.247, 0.369, 1.0)
+const STREETLIGHT_LIMIT := 16
+const STREETLIGHT_DISTANCE_SQ := 105.0 * 105.0
 const STOPPED_COLOR := Color(0.937, 0.267, 0.267, 1.0)
 
 var ego_vehicle: JoltEgoVehicle
@@ -46,6 +48,10 @@ var _precip_intensity := 0.0
 var _cloud_cover := 0.15
 var driver_fov_deg := 72.0
 var _hazard_nodes: Dictionary = {}
+var _night_active := false
+var _streetlight_positions: Array[Vector3] = []
+var _streetlights: Array[OmniLight3D] = []
+var _light_refresh_timer := 0.0
 
 
 func _ready() -> void:
@@ -94,6 +100,7 @@ func set_driver_cockpit_mode(enabled: bool) -> void:
 	if ego_vehicle != null:
 		ego_vehicle.set_cockpit_view(enabled)
 	if camera != null:
+		camera.keep_aspect = Camera3D.KEEP_HEIGHT
 		camera.fov = driver_fov_deg if enabled else 62.0
 
 
@@ -264,9 +271,24 @@ func _apply_atmosphere() -> void:
 	_update_precipitation(_rain_particles, _weather_preset == "Rain", 16.0, 22.0)
 	_update_precipitation(_snow_particles, _weather_preset == "Snow", 1.5, 3.0)
 
+	_night_active = _sun_preset == "Night" or _sun_elevation < 2.0
+	var ground_bottom := Color(0.14, 0.16, 0.19)
+	if _night_active:
+		sky_top = Color("#080e24").lerp(sky_top, 0.07)
+		sky_hor = Color("#182641").lerp(sky_hor, 0.09)
+		gnd_hor = Color("#101727").lerp(gnd_hor, 0.05)
+		ground_bottom = Color("#080d16")
+		sun_energy = 0.0
+		amb_energy = 0.23
+	_sky_mat.energy_multiplier = 0.22 if _night_active else 1.0
+	_env.fog_sky_affect = 0.18 if _night_active else 1.0
+	_env.fog_light_energy = 0.45 if _night_active else 1.0
+	_sun.visible = not _night_active
+	ego_vehicle.set_headlights_enabled(_night_active)
+	_update_streetlights()
 	_sky_mat.sky_top_color = sky_top
 	_sky_mat.sky_horizon_color = sky_hor
-	_sky_mat.ground_bottom_color = Color(0.14, 0.16, 0.19, 1.0)
+	_sky_mat.ground_bottom_color = ground_bottom
 	_sky_mat.ground_horizon_color = gnd_hor
 	_env.ambient_light_energy = amb_energy
 	_sun.light_color = sun_col
@@ -283,6 +305,71 @@ func _update_precipitation(particles: GPUParticles3D, active: bool, slow: float,
 	motion.initial_velocity_max = fast * speed
 	particles.visible = active and _precip_intensity > 0.0
 	particles.emitting = particles.visible
+
+
+func _collect_streetlights(node: Node, in_fixture: bool = false) -> void:
+	var name_key := node.name.to_lower().replace("_", "").replace("-", "")
+	var fixture := in_fixture or "streetlight" in name_key or "lightpole" in name_key or "lamp" in name_key
+	if "signal" in name_key or "trafficlight" in name_key:
+		return
+	if fixture and node is MeshInstance3D and node.mesh != null:
+		var bounds: AABB = node.global_transform * node.mesh.get_aabb()
+		if bounds.end.y > 2.4 and bounds.size.x < 12.0 and bounds.size.z < 12.0:
+			var head := bounds.get_center()
+			head.y = bounds.end.y - 0.14
+			_register_streetlight(head)
+	for child in node.get_children():
+		_collect_streetlights(child, fixture)
+
+
+func _register_streetlight(position: Vector3) -> void:
+	for index in _streetlight_positions.size():
+		var existing := _streetlight_positions[index]
+		if Vector2(existing.x, existing.z).distance_squared_to(Vector2(position.x, position.z)) < 2.25 and absf(existing.y - position.y) < 3.0:
+			if position.y > existing.y:
+				_streetlight_positions[index] = position
+			return
+	_streetlight_positions.append(position)
+
+
+func _update_streetlights() -> void:
+	var nearby: Array[Vector3] = []
+	if _night_active:
+		var origin := ego_vehicle.global_position
+		for position in _streetlight_positions:
+			if origin.distance_squared_to(position) <= STREETLIGHT_DISTANCE_SQ:
+				nearby.append(position)
+		nearby.sort_custom(func(a: Vector3, b: Vector3) -> bool:
+			return origin.distance_squared_to(a) < origin.distance_squared_to(b))
+	var count := mini(nearby.size(), STREETLIGHT_LIMIT)
+	while _streetlights.size() < count:
+		var light := OmniLight3D.new()
+		light.light_color = Color("#ffd49d")
+		light.light_energy = 2.3
+		light.omni_range = 21.0
+		light.omni_attenuation = 1.35
+		add_child(light)
+		_streetlights.append(light)
+
+		var emitter := MeshInstance3D.new()
+		var lens := SphereMesh.new()
+		lens.radius = 0.13
+		lens.height = 0.13
+		emitter.mesh = lens
+		var material := StandardMaterial3D.new()
+		material.albedo_color = Color("#ffe0ac")
+		material.emission_enabled = true
+		material.emission = Color("#ffd49d")
+		material.emission_energy_multiplier = 2.3
+		emitter.material_override = material
+		emitter.position.y = 0.10
+		light.add_child(emitter)
+
+	for index in _streetlights.size():
+		var light := _streetlights[index]
+		light.visible = index < count
+		if light.visible:
+			light.global_position = nearby[index]
 
 
 func clear_entities() -> void:
@@ -313,6 +400,8 @@ func mount_parsed_glb(parsed: Dictionary) -> Dictionary:
 		child.queue_free()
 	_signal_lamps.clear()
 	_glb_signal_nodes.clear()
+	_streetlight_positions.clear()
+	_update_streetlights()
 	_road_surfaces.clear()
 	_ring_road_material = null
 	_snow_surfaces.clear()
@@ -333,6 +422,8 @@ func mount_parsed_glb(parsed: Dictionary) -> Dictionary:
 
 	var collider_count := _attach_road_colliders(scene_node)
 	_collect_glb_signal_bulbs(scene_node)
+	_collect_streetlights(scene_node)
+	_update_streetlights()
 	sync_environment({})
 	return {
 		"ok": true,
@@ -421,6 +512,8 @@ func build_from_map(bridge: MovaraBridge, map_data: Dictionary) -> void:
 		child.queue_free()
 	_signal_lamps.clear()
 	_glb_signal_nodes.clear()
+	_streetlight_positions.clear()
+	_update_streetlights()
 	_road_surfaces.clear()
 	_ring_road_material = null
 	_snow_surfaces.clear()
@@ -529,6 +622,7 @@ func build_from_map(bridge: MovaraBridge, map_data: Dictionary) -> void:
 		pole.material_override = pole_mat
 		pole.position = pos + Vector3(0.0, 2.3, 0.0)
 		_world_root.add_child(pole)
+		_register_streetlight(pos + Vector3(0.0, 4.95, 0.0))
 
 		var lamp := MeshInstance3D.new()
 		var sphere := SphereMesh.new()
@@ -641,6 +735,15 @@ func sync_snapshot(
 	if snapshot.is_empty():
 		return
 	_sync_hazards(bridge, snapshot.get("hazards", []))
+	var impact_ids := {}
+	for contact in snapshot.get("active_contacts", []):
+		impact_ids[int(contact["first"])] = true
+		impact_ids[int(contact["second"])] = true
+	if _night_active:
+		_light_refresh_timer -= delta
+		if _light_refresh_timer <= 0.0:
+			_update_streetlights()
+			_light_refresh_timer = 0.35
 	_ped_phase += delta * 7.5
 	_blinker_clock += delta
 	var blink_on := fmod(_blinker_clock, 0.9) < 0.45
@@ -722,6 +825,8 @@ func sync_snapshot(
 			add_child(node)
 
 		node.global_transform = Transform3D(Basis(g_rot), g_pos)
+		if kind == "Pedestrian":
+			_set_pedestrian_impact(node, impact_ids.has(id))
 
 		if kind == "BackgroundVehicle":
 			var light_rig: Dictionary = node.get_meta("light_rig", {})
@@ -771,7 +876,7 @@ func _sync_hazards(bridge: MovaraBridge, hazards: Array) -> void:
 		var id := int(hazard["id"])
 		seen[id] = true
 		var previous: Dictionary = _hazard_nodes.get(id, {})
-		if previous.get("data") == hazard:
+		if previous.get("data") == hazard or (previous.get("node") is RigidBody3D and previous["data"]["kind"] == hazard["kind"]):
 			continue
 		_remove_hazard(id)
 		var body := _create_hazard(hazard)
@@ -809,9 +914,24 @@ func _create_hazard(hazard: Dictionary) -> Node3D:
 		visual.scale = Vector3(size.x, 1.0, size.z)
 		return patch
 
-	var body := StaticBody3D.new()
+	var body: PhysicsBody3D
+	if kind in ["Cone", "Debris"]:
+		var lightweight := RigidBody3D.new()
+		lightweight.mass = 2.5 if kind == "Cone" else 8.0
+		lightweight.continuous_cd = true
+		lightweight.sleeping = true
+		lightweight.linear_damp = 0.24
+		lightweight.angular_damp = 0.55
+		lightweight.collision_mask = 1 | 2 | 4
+		var material := PhysicsMaterial.new()
+		material.friction = 0.68
+		material.bounce = 0.25 if kind == "Cone" else 0.15
+		lightweight.physics_material_override = material
+		body = lightweight
+	else:
+		body = StaticBody3D.new()
+		body.collision_mask = 0
 	body.collision_layer = 4
-	body.collision_mask = 0
 	var collider := CollisionShape3D.new()
 	var shape := BoxShape3D.new()
 	shape.size = size
@@ -940,13 +1060,16 @@ func _create_npc_node(kind: String, entity: Dictionary) -> Node3D:
 		})
 	else:
 		var id := int(entity["id"])
+		var reaction := Node3D.new()
+		root.add_child(reaction)
+		root.set_meta("impact_pivot", reaction)
 		var pedestrian := _asset_library.instantiate_pedestrian(id)
 		if pedestrian != null:
-			root.add_child(pedestrian)
+			reaction.add_child(pedestrian)
 			root.set_meta("pedestrian_visual", pedestrian)
 			return root
 		var capsule_visual := Node3D.new()
-		root.add_child(capsule_visual)
+		reaction.add_child(capsule_visual)
 		var torso := MeshInstance3D.new()
 		var tm := CapsuleMesh.new()
 		tm.radius = 0.22
@@ -989,6 +1112,28 @@ func _create_npc_node(kind: String, entity: Dictionary) -> Node3D:
 		capsule_visual.scale = Vector3.ONE * size_scale
 		capsule_visual.position.y = -bounds.position.y * size_scale
 	return root
+
+
+func _set_pedestrian_impact(pedestrian: Node3D, hit: bool) -> void:
+	if hit == bool(pedestrian.get_meta("impact_active", false)):
+		return
+	pedestrian.set_meta("impact_active", hit)
+	var pivot: Node3D = pedestrian.get_meta("impact_pivot")
+	var previous: Tween = pivot.get_meta("impact_tween") if pivot.has_meta("impact_tween") else null
+	if previous != null and previous.is_valid():
+		previous.kill()
+	var tween := pivot.create_tween().set_trans(Tween.TRANS_QUAD)
+	pivot.set_meta("impact_tween", tween)
+	if hit:
+		var away := pedestrian.to_local(ego_vehicle.global_position)
+		var direction := 1.0 if away.x <= 0.0 else -1.0
+		tween.tween_property(pivot, "position", Vector3(direction * 0.32, 0.22, 0.0), 0.15).set_ease(Tween.EASE_OUT)
+		tween.parallel().tween_property(pivot, "rotation:z", -direction * 0.63, 0.15)
+		tween.tween_property(pivot, "position", Vector3(direction * 0.63, 0.17, 0.0), 0.30).set_ease(Tween.EASE_IN)
+		tween.parallel().tween_property(pivot, "rotation:z", -direction * 1.48, 0.30)
+	else:
+		tween.tween_property(pivot, "position", Vector3.ZERO, 0.34).set_ease(Tween.EASE_OUT)
+		tween.parallel().tween_property(pivot, "rotation", Vector3.ZERO, 0.34)
 
 
 func _update_camera(delta: float) -> void:

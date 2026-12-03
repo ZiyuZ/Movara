@@ -8,6 +8,7 @@ const MAX_ITEMS := 5
 var item_lifetime: float = 11.0
 var fade_duration: float = 3.0
 
+var _regular_events_visible: bool = true
 var _items: Array[Dictionary] = [] # { "panel": PanelContainer, "age": float }
 
 
@@ -87,7 +88,8 @@ func push(text: String, level: String = "info", action_label: String = "", actio
 		row.add_child(action)
 
 	add_child(panel)
-	_items.append({"panel": panel, "age": 0.0})
+	_items.append({"panel": panel, "age": 0.0, "level": level})
+	panel.visible = _regular_events_visible or level in ["alert", "critical"]
 
 	while _items.size() > MAX_ITEMS:
 		var oldest: Dictionary = _items.pop_front()
@@ -95,6 +97,15 @@ func push(text: String, level: String = "info", action_label: String = "", actio
 		if is_instance_valid(old_panel):
 			old_panel.queue_free()
 	_refresh_opacities()
+
+
+func set_regular_events_visible(enabled: bool) -> void:
+	if _regular_events_visible == enabled:
+		return
+	_regular_events_visible = enabled
+	for item in _items:
+		var panel: PanelContainer = item["panel"]
+		panel.visible = enabled or item["level"] in ["alert", "critical"]
 
 
 func clear() -> void:

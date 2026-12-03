@@ -47,6 +47,7 @@ var _lexus_cockpit: bool = false
 var _cluster_viewport: SubViewport
 var _mirror_viewport: SubViewport
 var _mirror_camera: Camera3D
+var _headlights: Array[SpotLight3D] = []
 var _side_viewports: Array[SubViewport] = []
 var _side_cameras: Array[Camera3D] = []
 var _side_mirrors_enabled: bool = false
@@ -64,6 +65,7 @@ func _ready() -> void:
 	can_sleep = false
 	continuous_cd = true
 	_build_visual_and_collider()
+	_build_headlights()
 	_build_cockpit_interior()
 	_build_side_mirrors()
 	_build_suspension_rays()
@@ -144,6 +146,27 @@ func _build_visual_and_collider() -> void:
 		wheel.rotation = Vector3(PI * 0.5, 0.0, 0.0)
 		wheel.position = Vector3(offset.x, 0.34, offset.z)
 		_exterior_root.add_child(wheel)
+
+
+func _build_headlights() -> void:
+	for side in [-1.0, 1.0]:
+		var beam := SpotLight3D.new()
+		beam.position = Vector3(2.23, 0.72, side * 0.65)
+		beam.basis = Basis.looking_at(Vector3(1.0, -0.11, side * 0.035))
+		beam.light_color = Color("#fff2dc")
+		beam.light_energy = 4.8
+		beam.spot_range = 57.0
+		beam.spot_angle = 24.0
+		beam.spot_angle_attenuation = 1.2
+		beam.spot_attenuation = 0.55
+		beam.visible = false
+		add_child(beam)
+		_headlights.append(beam)
+
+
+func set_headlights_enabled(enabled: bool) -> void:
+	for beam in _headlights:
+		beam.visible = enabled
 
 
 func _build_cockpit_interior() -> void:

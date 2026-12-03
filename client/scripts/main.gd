@@ -10,6 +10,8 @@ const DEFAULT_SEED := 2026
 const EGO_SYNC_DRIFT_LIMIT_M := 1.5
 const WINDOW_RESIZE_MARGIN := 6.0
 const BUILT_IN_MAP := "map.built_in_ring"
+const TRAFFIC_DEFAULTS := ClientConfig.TRAFFIC_DEFAULTS
+const TRAFFIC_FIELDS := ["time_headway_s", "min_gap_m", "max_accel", "comfort_decel"]
 const TRAFFIC_MODELS := {
 	"IdmStandard": ["IDM Standard", "标准 IDM"],
 	"IdmCautious": ["IDM Cautious", "保守 IDM"],
@@ -34,6 +36,7 @@ var _critical_sync_fault: String = ""
 var _tactical_2d: Tactical2DView
 var _viewport_container: SubViewportContainer
 var _viewport_3d: SubViewport
+var _driver_texture: TextureRect
 var _scene_3d: Scene3DView
 
 var _command_palette: CommandPalette
@@ -70,7 +73,7 @@ var _resize_handles: Array[Control] = []
 var _btn_view: Button
 var _btn_play: Button
 var _btn_mode: Button
-const SUN_PRESETS: Array[String] = ["Morning", "Noon", "Golden", "Dusk"]
+const SUN_PRESETS: Array[String] = ["Morning", "Noon", "Golden", "Dusk", "Night"]
 const WEATHER_PRESETS: Array[String] = ["Clear", "Fog", "Rain", "Snow"]
 
 var _sun_index: int = 1
@@ -82,6 +85,19 @@ var _contact_clear_btn: Button
 var _detail_contact_key: String
 var _btn_env: Button
 var _env_panel: PanelContainer
+var _cockpit_panel: PanelContainer
+var _traffic_panel: PanelContainer
+var _btn_cockpit: Button
+var _btn_traffic: Button
+var _cockpit_controls: Array[Control] = []
+var _cockpit_note: Label
+var _immersive_toggle: CheckButton
+var _hint_toggle: CheckButton
+var _bubble_toggle: CheckButton
+var _traffic_status: Label
+var _traffic_keep_clear: CheckButton
+var _traffic_family_buttons: Dictionary = {}
+var _hint_panel: PanelContainer
 var _env_summary: Label
 var _sun_buttons: Array[Button] = []
 var _weather_buttons: Array[Button] = []
@@ -226,7 +242,13 @@ func _build_ui() -> void:
 	_btn_view.custom_minimum_size.x = 44
 	_btn_mode.custom_minimum_size.x = 62
 	_btn_env.custom_minimum_size.x = 96
-	for button in [_btn_play, _btn_view, _btn_mode, _btn_env]:
+	_btn_cockpit = _make_button("Cockpit ▾", _command_palette.execute_command.bind("cockpit.controls"))
+	_btn_traffic = _make_button("Traffic ▾", _command_palette.execute_command.bind("traffic.controls"))
+	_btn_cockpit.custom_minimum_size.x = 96
+	_btn_traffic.custom_minimum_size.x = 96
+	_localize_text(_btn_cockpit, "Cockpit ▾", "座舱 ▾")
+	_localize_text(_btn_traffic, "Traffic ▾", "交通流 ▾")
+	for button in [_btn_play, _btn_view, _btn_mode, _btn_env, _btn_cockpit, _btn_traffic]:
 		hbox.add_child(button)
 
 	resized.connect(_layout_titlebar_width)
@@ -261,6 +283,16 @@ func _build_ui() -> void:
 	_viewport_3d.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
 	_viewport_3d.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	_viewport_container.add_child(_viewport_3d)
+
+	_driver_texture = TextureRect.new()
+	_driver_texture.texture = _viewport_3d.get_texture()
+	_driver_texture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_driver_texture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_driver_texture.stretch_mode = TextureRect.STRETCH_SCALE
+	stage.add_child(_driver_texture)
+	_driver_texture.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_driver_texture.hide()
+	stage.resized.connect(_update_driver_projection)
 
 	_scene_3d = Scene3DView.new()
 	_viewport_3d.add_child(_scene_3d)
@@ -299,6 +331,8 @@ func _build_ui() -> void:
 	stage.add_child(_event_feed)
 	_build_contact_card(stage)
 	_build_environment_panel()
+	_build_cockpit_panel()
+	_build_traffic_panel()
 
 	# Floating notice overlay (never pushes or shrinks the main viewport)
 	_notice_banner = PanelContainer.new()
@@ -379,7 +413,8 @@ func _build_ui() -> void:
 	err_row.add_child(_make_button("Reset", _command_palette.execute_command.bind("sim.reset")))
 
 	# Bottom-right subtle hotkey hint (light frosted pill)
-	var hint_panel := PanelContainer.new()
+	_hint_panel = PanelContainer.new()
+	var hint_panel := _hint_panel
 	var hint_style := StyleBoxFlat.new()
 	hint_style.bg_color = Color(0.973, 0.980, 0.988, 0.90)
 	hint_style.border_width_left = 1
@@ -475,6 +510,10 @@ func _register_commands() -> void:
 	if _window_chrome:
 		_command_palette.register_command("window.minimize", "Window", "窗口", "Minimize", "最小化", [], _minimize_window)
 		_command_palette.register_command("window.maximize", "Window", "窗口", "Maximize / Restore", "最大化或还原", [], _toggle_window_maximized)
+	_command_palette.register_command("cockpit.controls", "Cockpit", "座舱", "Open Cockpit Controls", "打开座舱调节",
+		["cockpit", "fov", "座舱", "视野"], _toggle_panel.bind("cockpit"))
+	_command_palette.register_command("traffic.controls", "Traffic", "交通流", "Open Traffic Controls", "打开交通流调节",
+		["traffic", "headway", "交通流", "参数"], _toggle_panel.bind("traffic"))
 	_command_palette.register_command("environment.controls", "Environment", "环境", "Open Environment Controls",
 		"打开环境调节", ["sliders", "天气", "光照", "滑块"], _toggle_environment_panel)
 	_command_palette.register_command("cockpit.side_mirrors", "Cockpit", "座舱", "Virtual Side Mirrors",
@@ -517,7 +556,7 @@ func _register_commands() -> void:
 		var titles: Array = TRAFFIC_MODELS[preset]
 		_command_palette.register_command(_traffic_command_id(preset), "Traffic", "交通流",
 			titles[0], titles[1], ["traffic", "交通流"], _set_traffic_model.bind(preset))
-	var sun_titles := ["早晨", "正午", "黄金时刻", "黄昏"]
+	var sun_titles := ["早晨", "正午", "黄金时刻", "黄昏", "夜间"]
 	for index in SUN_PRESETS.size():
 		var preset := SUN_PRESETS[index]
 		_command_palette.register_command("sun." + preset.to_lower(), "Sun", "光照",
@@ -548,6 +587,7 @@ func _build_titlebar_menus(bar: HBoxContainer) -> void:
 	_add_menu_command(_file_menu, "app.quit")
 
 	var view := _make_title_menu(bar, "View", "视图")
+	_add_menu_command(view, "cockpit.controls")
 	_add_menu_command(view, "view.toggle")
 	_add_menu_command(view, "camera.toggle")
 	_add_menu_command(view, "cockpit.steering_wheel", true)
@@ -556,6 +596,8 @@ func _build_titlebar_menus(bar: HBoxContainer) -> void:
 	_add_menu_command(view, "view.telemetry", true)
 
 	var simulation := _make_title_menu(bar, "Simulation", "仿真")
+	_add_menu_command(simulation, "traffic.controls")
+	simulation.add_separator()
 	for id in ["sim.run", "sim.step", "sim.reset", "control.toggle", "contact.clear"]:
 		_add_menu_command(simulation, id)
 	simulation.add_separator()
@@ -614,15 +656,17 @@ func _refresh_client_language() -> void:
 		_layout_window_chrome()
 	_refresh_environment_summary()
 	_refresh_labels()
-	if _env_panel.visible:
-		_env_panel.reset_size()
-		_position_environment_panel.call_deferred()
+	_refresh_traffic_controls()
+	_position_panels.call_deferred()
 
 
 func _layout_titlebar_width() -> void:
 	var compact := size.x < 1250.0
 	_command_search_button.text = _text("Search…  Ctrl+K" if compact else "Search commands…   Ctrl+K", "搜索命令… Ctrl+K")
 	_command_search_button.custom_minimum_size.x = 150 if compact else 210
+	_btn_cockpit.visible = size.x >= 1340.0
+	_btn_traffic.visible = _btn_cockpit.visible
+	_position_panels.call_deferred()
 
 
 func _make_title_menu(bar: HBoxContainer, title: String, title_zh: String) -> PopupMenu:
@@ -672,7 +716,6 @@ func _build_launcher(stage: Control) -> void:
 	_launcher.configure(_available_maps, TRAFFIC_MODELS)
 	_launcher.local_requested.connect(_launch_local_from_overlay)
 	_launcher.remote_requested.connect(_launch_remote_from_overlay)
-	_launcher.local_options_changed.connect(_save_local_launcher_options)
 	_launcher.startup_changed.connect(_set_launcher_on_startup)
 	_launcher.language_requested.connect(_command_palette.execute_command.bind("preferences.language"))
 	_launcher.return_requested.connect(_launcher.complete)
@@ -681,7 +724,7 @@ func _build_launcher(stage: Control) -> void:
 func _open_startup_launcher() -> void:
 	if _loading_overlay.visible or _launcher.visible:
 		return
-	_env_panel.hide()
+	_hide_settings_panels()
 	_launcher.present(_client_config.values["connection"], not map_data.is_empty())
 
 
@@ -692,14 +735,16 @@ func _set_launcher_on_startup(enabled: bool) -> void:
 
 func _save_local_launcher_options(map_id: String, preset: String) -> void:
 	var connection: Dictionary = _client_config.values["connection"]
-	connection["local_map_id"] = map_id
-	connection["traffic_model"] = preset
+	connection["last_map"] = map_id
+	if preset != connection["last_traffic_model"] and TRAFFIC_MODELS.has(preset):
+		connection["last_traffic_model"] = preset
+		_assign_traffic_values(preset)
 	_schedule_settings_save()
 
 
 func _start_saved_local() -> void:
 	var connection: Dictionary = _client_config.values["connection"]
-	await _start_local_map(connection["local_map_id"], connection["traffic_model"])
+	await _start_local_map(connection["last_map"], connection["last_traffic_model"])
 
 
 func _start_local_map(map_id: String, preset: String) -> bool:
@@ -708,11 +753,14 @@ func _start_local_map(map_id: String, preset: String) -> bool:
 			continue
 		if not await _load_opendrive_package(entry["name"], entry["xodr"], entry["glb"]):
 			return false
-		if TRAFFIC_MODELS.has(preset) and (preset != "IdmStandard" or bridge.has_method("set_traffic_model")):
-			_command_palette.execute_command(_traffic_command_id(preset))
+		_save_local_launcher_options(map_id, preset)
+		_send_traffic_params(true)
+		_refresh_settings_controls()
 		return true
 	if not _init_local():
 		return false
+	_save_local_launcher_options(BUILT_IN_MAP, preset)
+	_refresh_settings_controls()
 	is_running = true
 	_step_accum = 0.0
 	_refresh_labels()
@@ -748,11 +796,13 @@ func _launch_remote_from_overlay(address: String) -> void:
 
 
 func _toggle_command_palette() -> void:
-	_env_panel.hide()
+	_hide_settings_panels()
 	_command_palette.toggle()
 
 
 func _toggle_steering_wheel() -> void:
+	if not _in_driver_view():
+		return
 	_hide_wheel_toggle.button_pressed = not _hide_wheel_toggle.button_pressed
 
 
@@ -767,18 +817,23 @@ func _toggle_command_language() -> void:
 func _apply_client_settings() -> void:
 	var ui: Dictionary = _client_config.values["ui"]
 	_command_palette.display_language = ui["language"]
-	_telemetry_toggle.set_pressed_no_signal(ui["show_telemetry"])
-	_telemetry_panel.visible = ui["show_telemetry"]
+
 	_event_feed.item_lifetime = ui["bubble_lifetime_s"]
 	_event_feed.fade_duration = ui["bubble_fade_s"]
 	var cockpit: Dictionary = _client_config.values["cockpit"]
 	_hide_wheel_toggle.set_pressed_no_signal(cockpit["hide_steering_wheel"])
 	_side_mirrors_toggle.set_pressed_no_signal(cockpit["virtual_side_mirrors"])
 	_windshield_hud_toggle.set_pressed_no_signal(cockpit["windshield_hud"])
+	_immersive_toggle.set_pressed_no_signal(cockpit["immersive_driving"])
+	_telemetry_toggle.set_pressed_no_signal(cockpit["show_telemetry"])
+	_hint_toggle.set_pressed_no_signal(cockpit["show_key_hints"])
+	_bubble_toggle.set_pressed_no_signal(cockpit["show_sim_bubbles"])
+	_traffic_keep_clear.set_pressed_no_signal(_client_config.values["traffic"]["keep_clear"])
 	_scene_3d.ego_vehicle.set_steering_wheel_hidden(_hide_wheel_toggle.button_pressed)
-	_scene_3d.set_driver_fov(cockpit["driver_fov_deg"])
+	_update_driver_projection()
 	_refresh_side_mirrors()
 	_refresh_windshield_hud()
+	_refresh_cockpit_interaction()
 	_update_cockpit_menu_checks()
 	var environment: Dictionary = _client_config.values["environment"]
 	_sun_index = SUN_PRESETS.find(environment["sun_preset"])
@@ -791,6 +846,7 @@ func _apply_client_settings() -> void:
 	_refresh_settings_controls()
 	_refresh_client_language()
 	_launcher.apply_preferences(_client_config.values["connection"])
+	_send_traffic_params(true)
 
 
 func _open_client_settings() -> void:
@@ -866,6 +922,8 @@ func _on_steering_wheel_changed(enabled: bool) -> void:
 
 
 func _toggle_side_mirrors() -> void:
+	if not _in_driver_view():
+		return
 	_side_mirrors_toggle.button_pressed = not _side_mirrors_toggle.button_pressed
 
 
@@ -881,7 +939,7 @@ func _update_cockpit_menu_checks() -> void:
 		"cockpit.steering_wheel": _hide_wheel_toggle.button_pressed,
 		"cockpit.side_mirrors": _side_mirrors_toggle.button_pressed,
 		"view.windshield_hud": _windshield_hud_toggle.button_pressed,
-		"view.telemetry": _telemetry_toggle.button_pressed,
+		"view.telemetry": _telemetry_panel.visible,
 	}
 	for id in checks:
 		var item: Array = _menu_items[id]
@@ -889,6 +947,8 @@ func _update_cockpit_menu_checks() -> void:
 
 
 func _toggle_windshield_hud() -> void:
+	if not _in_driver_view():
+		return
 	_windshield_hud_toggle.button_pressed = not _windshield_hud_toggle.button_pressed
 
 
@@ -973,11 +1033,11 @@ func _build_side_mirror_panels(stage: Control) -> void:
 		frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		frame.add_theme_stylebox_override("panel", style)
 		stage.add_child(frame)
-		frame.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT if index == 0 else Control.PRESET_TOP_RIGHT)
+		frame.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT if index == 0 else Control.PRESET_BOTTOM_RIGHT)
 		frame.offset_left = 18 if index == 0 else -262
 		frame.offset_right = 262 if index == 0 else -18
-		frame.offset_top = 18
-		frame.offset_bottom = 132
+		frame.offset_top = -132
+		frame.offset_bottom = -18
 		var texture := TextureRect.new()
 		texture.texture = _scene_3d.ego_vehicle.side_mirror_texture(index)
 		texture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -1003,7 +1063,7 @@ func _refresh_side_mirrors() -> void:
 	for panel in _side_mirror_panels:
 		panel.visible = enabled
 	_scene_3d.ego_vehicle.set_side_mirrors_enabled(enabled)
-	_layout_telemetry()
+	_layout_side_mirrors()
 
 
 func _build_telemetry_panel(stage: Control) -> void:
@@ -1038,22 +1098,65 @@ func _build_telemetry_panel(stage: Control) -> void:
 
 
 func _layout_telemetry() -> void:
-	var right_mirror := _side_mirror_panels[1]
-	var inset := right_mirror.offset_bottom + 8.0 if right_mirror.visible else 18.0
-	_telemetry_panel.offset_bottom = inset + _telemetry_panel.size.y
-	_telemetry_panel.offset_top = inset
+	_telemetry_panel.offset_top = 18.0
+	_telemetry_panel.offset_bottom = 18.0 + _telemetry_panel.size.y
+
+
+func _layout_side_mirrors() -> void:
+	if not _side_mirror_panels[0].visible:
+		return
+	var stage := _side_mirror_panels[0].get_parent() as Control
+	var bottom := stage.get_global_rect().end.y
+	var left_inset := 18.0
+	for bubble in _event_feed.get_children():
+		if bubble is Control and bubble.visible and not bubble.is_queued_for_deletion():
+			left_inset = maxf(left_inset, bottom - bubble.get_global_rect().position.y + 8.0)
+	var right_inset := 18.0
+	if _hint_panel.visible:
+		right_inset = maxf(right_inset, bottom - _hint_panel.get_global_rect().position.y + 8.0)
+	for index in 2:
+		var frame := _side_mirror_panels[index]
+		var inset := left_inset if index == 0 else right_inset
+		frame.offset_top = -inset - 114.0
+		frame.offset_bottom = -inset
 
 
 func _toggle_telemetry() -> void:
-	_telemetry_toggle.button_pressed = not _telemetry_toggle.button_pressed
+	if _in_driver_view() and _immersive_toggle.button_pressed:
+		_telemetry_toggle.button_pressed = not _telemetry_toggle.button_pressed
+	else:
+		var ui: Dictionary = _client_config.values["ui"]
+		ui["show_telemetry"] = not bool(ui["show_telemetry"])
+		_refresh_cockpit_interaction()
+		_schedule_settings_save()
 
 
-func _on_telemetry_changed(enabled: bool) -> void:
-	_client_config.values["ui"]["show_telemetry"] = enabled
-	_telemetry_panel.visible = enabled
-	_refresh_telemetry()
-	_update_cockpit_menu_checks()
+func _on_cockpit_display_changed(enabled: bool, key: String) -> void:
+	_client_config.values["cockpit"][key] = enabled
+	_refresh_cockpit_interaction()
 	_schedule_settings_save()
+
+
+func _refresh_cockpit_interaction() -> void:
+	var driving := _in_driver_view()
+	var immersive := driving and _immersive_toggle.button_pressed
+	_cockpit_note.visible = not driving
+	for control in _cockpit_controls:
+		if control is HSlider:
+			control.editable = driving
+			control.modulate.a = 1.0 if driving else 0.45
+		elif control is CheckButton:
+			control.disabled = not driving
+	for toggle in [_telemetry_toggle, _hint_toggle, _bubble_toggle]:
+		toggle.disabled = not immersive
+	for id in ["cockpit.steering_wheel", "cockpit.side_mirrors", "view.windshield_hud"]:
+		_menu_disabled(id, not driving)
+	_telemetry_panel.visible = _telemetry_toggle.button_pressed if immersive else bool(_client_config.values["ui"]["show_telemetry"])
+	_hint_panel.visible = not immersive or _hint_toggle.button_pressed
+	_event_feed.set_regular_events_visible(not immersive or _bubble_toggle.button_pressed)
+	_update_cockpit_menu_checks()
+	_refresh_telemetry()
+	_layout_side_mirrors()
 
 
 func _refresh_telemetry() -> void:
@@ -1082,16 +1185,71 @@ func _traffic_command_id(preset: String) -> String:
 	return "traffic." + preset.trim_prefix("Idm").to_lower()
 
 
+func _assign_traffic_values(preset: String) -> void:
+	var values: Array = TRAFFIC_DEFAULTS[preset]
+	var parameters: Dictionary = _client_config.values["traffic"]
+	for index in TRAFFIC_FIELDS.size():
+		parameters[TRAFFIC_FIELDS[index]] = values[index]
+
+
 func _set_traffic_model(preset: String) -> void:
-	if map_data.is_empty() or _simulation_halted() or _loading_overlay.visible:
+	if _loading_overlay.visible:
 		return
-	if not bridge.has_method("set_traffic_model"):
-		_push_sim_event(_text("Traffic presets require an updated Core bridge", "交通流预设需要更新核心桥接"), "warn")
-		return
-	if not bool(bridge.call("set_traffic_model", preset)):
-		_push_sim_event(_text("Could not switch traffic model: ", "无法切换交通流模型：") + bridge.last_error(), "warn")
-		return
-	_push_sim_event(_text("Traffic: ", "交通流：") + _command_palette.command_title(_traffic_command_id(preset)))
+	_client_config.values["connection"]["last_traffic_model"] = preset
+	_assign_traffic_values(preset)
+	_refresh_settings_controls()
+	if _send_traffic_params(true):
+		_push_sim_event(_text("Traffic: ", "交通流：") + _command_palette.command_title(_traffic_command_id(preset)))
+	_schedule_settings_save()
+
+
+func _select_traffic_style(idm_preset: String) -> void:
+	var connection: Dictionary = _client_config.values["connection"]
+	if String(connection["last_traffic_model"]).begins_with("Idm"):
+		connection["last_traffic_model"] = idm_preset
+	_assign_traffic_values(idm_preset)
+	_refresh_settings_controls()
+	_send_traffic_params(false)
+	_schedule_settings_save()
+
+
+func _on_keep_clear_changed(enabled: bool) -> void:
+	_client_config.values["traffic"]["keep_clear"] = enabled
+	_send_traffic_params(false)
+	_schedule_settings_save()
+
+
+func _refresh_traffic_controls() -> void:
+	var model := String(_client_config.values["connection"]["last_traffic_model"])
+	var family := "IdmStandard" if model.begins_with("Idm") else model
+	for key in _traffic_family_buttons:
+		(_traffic_family_buttons[key] as Button).set_pressed_no_signal(key == family)
+	if not bridge.is_opendrive_mode():
+		_traffic_status.text = _text("Settings apply to OpenDRIVE maps.", "设置适用于 OpenDRIVE 地图。")
+	elif not bridge.has_method("set_traffic_model_params"):
+		_traffic_status.text = _text("Live parameters require an updated Core bridge.", "实时参数需要更新核心桥接。")
+	else:
+		_traffic_status.text = ""
+
+
+func _send_traffic_params(allow_preset_fallback: bool) -> bool:
+	_refresh_traffic_controls()
+	if not bridge.is_opendrive_mode() or _simulation_halted() or _loading_overlay.visible:
+		return false
+	var preset: String = _client_config.values["connection"]["last_traffic_model"]
+	var params: Dictionary = _client_config.values["traffic"]
+	var ok: bool
+	if bridge.has_method("set_traffic_model_params"):
+		ok = bool(bridge.call("set_traffic_model_params", preset, float(params["time_headway_s"]),
+			float(params["min_gap_m"]), float(params["max_accel"]), float(params["comfort_decel"]),
+			bool(params["keep_clear"])))
+	elif allow_preset_fallback and bridge.has_method("set_traffic_model"):
+		ok = bool(bridge.call("set_traffic_model", preset))
+	else:
+		return false
+	if not ok:
+		_traffic_status.text = _text("Traffic update failed: ", "交通流参数更新失败：") + bridge.last_error()
+	return ok
 
 
 func _spawn_hazard(kind: String, distance: float) -> void:
@@ -1418,6 +1576,23 @@ func _build_light_theme() -> Theme:
 		t.set_color("font_pressed_color", cls, Color(0.06, 0.46, 0.43, 1.0))
 		t.set_color("font_disabled_color", cls, Color(0.58, 0.64, 0.72, 1.0))
 
+	var toggle_hover := normal.duplicate() as StyleBoxFlat
+	toggle_hover.bg_color = Color("#eef2f6")
+	var toggle_pressed := normal.duplicate() as StyleBoxFlat
+	toggle_pressed.bg_color = Color("#e0f0ed")
+	t.set_stylebox("normal", "CheckButton", normal)
+	t.set_stylebox("hover", "CheckButton", toggle_hover)
+	t.set_stylebox("pressed", "CheckButton", toggle_pressed)
+	t.set_stylebox("hover_pressed", "CheckButton", toggle_hover)
+	t.set_stylebox("disabled", "CheckButton", disabled)
+	for variant in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color", "font_focus_color"]:
+		t.set_color(variant, "CheckButton", Color("#1e293b"))
+	t.set_color("font_disabled_color", "CheckButton", Color("#8292a4"))
+	for checked in [true, false]:
+		var icon_name := "checked" if checked else "unchecked"
+		t.set_icon(icon_name, "CheckButton", _make_switch_icon(checked, false))
+		t.set_icon(icon_name + "_disabled", "CheckButton", _make_switch_icon(checked, true))
+
 	var popup := StyleBoxFlat.new()
 	popup.bg_color = Color(0.985, 0.990, 0.996, 0.98)
 	popup.set_border_width_all(1)
@@ -1457,6 +1632,22 @@ func _build_light_theme() -> Theme:
 	t.set_stylebox("fill", "ProgressBar", pb_fill)
 	t.set_color("font_color", "ProgressBar", Color(0.09, 0.14, 0.21, 1.0))
 	return t
+
+
+func _make_switch_icon(checked: bool, disabled: bool) -> ImageTexture:
+	var track := "#16847a" if checked else "#b9c5d1"
+	if disabled:
+		track = "#9eb8b7" if checked else "#d4dde6"
+	var knob := 26 if checked else 10
+	var svg := '<svg xmlns="http://www.w3.org/2000/svg" width="36" height="20" viewBox="0 0 36 20">' + (
+		'<rect x="1" y="1" width="34" height="18" rx="9" fill="%s"/>' % track
+	) + ('<circle cx="%d" cy="10.8" r="7" fill="#0f2930" opacity=".16"/>' % knob
+	) + ('<circle cx="%d" cy="10" r="6.8" fill="#ffffff"/></svg>' % knob)
+	var image := Image.new()
+	if image.load_svg_from_string(svg) != OK:
+		push_error("Could not load CheckButton switch icon")
+		return null
+	return ImageTexture.create_from_image(image)
 
 
 func _make_button(label: String, callback: Callable, tip: String = "") -> Button:
@@ -1513,11 +1704,7 @@ func _on_map_selected(index: int) -> void:
 		return
 	if not _critical_sync_fault.is_empty() or _loading_overlay.visible:
 		return
-	var entry: Dictionary = _available_maps[index]
-	if String(entry["xodr"]).is_empty():
-		_init_local()
-		return
-	_load_opendrive_package(String(entry["name"]), String(entry["xodr"]), String(entry["glb"]))
+	await _start_local_map(_map_command_id(index), _client_config.values["connection"]["last_traffic_model"])
 
 
 func _set_loading(active: bool, text: String = "", indeterminate: bool = true) -> void:
@@ -1679,6 +1866,7 @@ func _physics_process(delta: float) -> void:
 
 
 func _process(delta: float) -> void:
+	_layout_side_mirrors()
 	if _telemetry_panel.visible and _telemetry_fps != Engine.get_frames_per_second():
 		_refresh_telemetry()
 	if bridge == null or not _critical_sync_fault.is_empty() or snapshot_data.is_empty() or (_loading_overlay != null and _loading_overlay.visible):
@@ -1805,11 +1993,35 @@ func _render_views(delta: float, alpha: float) -> void:
 	_update_windshield_hud()
 
 
+func _in_driver_view() -> bool:
+	return is_3d_view and is_driver_cam
+
+
+func _update_driver_projection() -> void:
+	if _driver_texture == null or _scene_3d == null:
+		return
+	var cockpit: Dictionary = _client_config.values["cockpit"]
+	_scene_3d.set_driver_fov(float(cockpit["vertical_fov_deg"]))
+	var active := _in_driver_view()
+	_driver_texture.visible = active
+	_viewport_container.visible = is_3d_view and not active
+	_viewport_container.stretch = not active
+	if not active:
+		return
+	# A vertical perspective lens renders at the aspect implied by the two angles.
+	# Presenting that image across the stage yields the independent horizontal lens.
+	var aspect := tan(deg_to_rad(float(cockpit["horizontal_fov_deg"])) * 0.5) / tan(deg_to_rad(float(cockpit["vertical_fov_deg"])) * 0.5)
+	var stage_size := _driver_texture.size
+	var height := maxf(2.0, minf(stage_size.y, stage_size.x / aspect))
+	_viewport_3d.size = Vector2i(maxi(2, roundi(height * aspect)), roundi(height))
+
+
 func _toggle_view() -> void:
 	is_3d_view = not is_3d_view
 	_tactical_2d.visible = not is_3d_view
-	_viewport_container.visible = is_3d_view
-	_scene_3d.set_driver_cockpit_mode(is_3d_view and is_driver_cam)
+	_scene_3d.set_driver_cockpit_mode(_in_driver_view())
+	_update_driver_projection()
+	_refresh_cockpit_interaction()
 	_refresh_side_mirrors()
 	_refresh_windshield_hud()
 	_refresh_labels()
@@ -1820,8 +2032,9 @@ func _toggle_camera_mode() -> void:
 	if not is_3d_view:
 		is_3d_view = true
 		_tactical_2d.visible = false
-		_viewport_container.visible = true
-	_scene_3d.set_driver_cockpit_mode(is_driver_cam)
+	_scene_3d.set_driver_cockpit_mode(_in_driver_view())
+	_update_driver_projection()
+	_refresh_cockpit_interaction()
 	_refresh_side_mirrors()
 	_refresh_windshield_hud()
 	_refresh_labels()
@@ -1852,10 +2065,12 @@ func _do_reset() -> void:
 		_critical_sync_fault = ""
 		is_manual_ego = false
 		_reset_contact_ui()
+		_scene_3d.clear_entities()
 		_scene_3d.ego_vehicle.set_manual_enabled(false)
 		is_running = true
 		_step_accum = 0.0
 		_sync_environment_preset()
+		_send_traffic_params(true)
 		_render_views(0.0, 1.0)
 		_push_sim_event("Scenario reset", "info")
 	_sync_error_banner()
@@ -1907,9 +2122,9 @@ func _do_clear_contact() -> void:
 	_refresh_labels()
 
 
-func _build_environment_panel() -> void:
-	_env_panel = PanelContainer.new()
-	_env_panel.z_index = 24
+func _make_settings_panel() -> VBoxContainer:
+	var panel := PanelContainer.new()
+	panel.z_index = 24
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color("#f8fbff")
 	style.set_corner_radius_all(6)
@@ -1918,64 +2133,104 @@ func _build_environment_panel() -> void:
 	style.shadow_size = 6
 	style.shadow_offset = Vector2(0, 2)
 	style.shadow_color = Color(0.06, 0.10, 0.18, 0.08)
-	style.content_margin_left = 12
-	style.content_margin_right = 12
-	style.content_margin_top = 10
-	style.content_margin_bottom = 10
-	_env_panel.add_theme_stylebox_override("panel", style)
-	add_child(_env_panel)
-	_env_panel.hide()
-
+	style.set_content_margin_all(12)
+	panel.add_theme_stylebox_override("panel", style)
+	add_child(panel)
+	panel.hide()
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 7)
-	_env_panel.add_child(column)
+	panel.add_child(column)
+	return column
+
+
+func _build_environment_panel() -> void:
+	var column := _make_settings_panel()
+	_env_panel = column.get_parent() as PanelContainer
 	_sun_buttons = _add_environment_options(column, "Sun / Time", "光照时段", SUN_PRESETS, _sun_index, "sun")
 	_weather_buttons = _add_environment_options(column, "Weather", "天气", WEATHER_PRESETS, _weather_index, "weather")
 	column.add_child(HSeparator.new())
-	_add_settings_slider(column, "Sun Elevation", "太阳高度", "sun_elevation_deg", 5.0, 80.0, 1.0)
+	_add_settings_slider(column, "Sun Elevation", "太阳高度", "sun_elevation_deg", -15.0, 80.0, 1.0)
 	_add_settings_slider(column, "Fog Density", "雾浓度", "fog_visibility_m", 0.0, 100.0, 1.0)
 	_add_settings_slider(column, "Rain / Snow Intensity", "雨雪强度", "precip_intensity", 0.0, 1.0, 0.01)
 	_add_settings_slider(column, "Cloud Cover", "云量", "cloud_cover", 0.0, 1.0, 0.01)
-	_add_settings_slider(column, "Driver FOV", "驾驶视野", "driver_fov_deg", 60.0, 100.0, 1.0)
+	_env_summary = _make_panel_label(column)
+	resized.connect(_position_panels)
+
+
+func _build_cockpit_panel() -> void:
+	var column := _make_settings_panel()
+	_cockpit_panel = column.get_parent() as PanelContainer
+	_cockpit_panel.custom_minimum_size.x = 350
+	_cockpit_note = _make_panel_label(column)
+	_localize_text(_cockpit_note, "Switch to Driver view to adjust the cockpit.", "切换到驾驶视角以调节座舱。")
+	_add_settings_slider(column, "Horizontal FOV", "水平视野", "horizontal_fov_deg", 60.0, 120.0, 1.0, "cockpit")
+	_add_settings_slider(column, "Vertical FOV", "竖直视野", "vertical_fov_deg", 45.0, 95.0, 1.0, "cockpit")
 	column.add_child(HSeparator.new())
-
-	_env_summary = Label.new()
-	_env_summary.add_theme_font_size_override("font_size", 12)
-	_env_summary.add_theme_color_override("font_color", Color("#596e81"))
-	column.add_child(_env_summary)
-	_hide_wheel_toggle = CheckButton.new()
-	_localize_text(_hide_wheel_toggle, "Hide Steering Wheel", "隐藏方向盘")
-	_hide_wheel_toggle.focus_mode = Control.FOCUS_NONE
-	_hide_wheel_toggle.add_theme_color_override("font_color", Color("#243a50"))
-	_hide_wheel_toggle.add_theme_color_override("font_pressed_color", Color("#09635c"))
-	_hide_wheel_toggle.add_theme_color_override("font_hover_color", Color("#09635c"))
-	_hide_wheel_toggle.toggled.connect(_on_steering_wheel_changed)
-	column.add_child(_hide_wheel_toggle)
-	_side_mirrors_toggle = CheckButton.new()
-	_localize_text(_side_mirrors_toggle, "Virtual Side Mirrors", "虚拟外后视镜")
-	_side_mirrors_toggle.focus_mode = Control.FOCUS_NONE
-	_side_mirrors_toggle.add_theme_color_override("font_color", Color("#243a50"))
-	_side_mirrors_toggle.add_theme_color_override("font_pressed_color", Color("#09635c"))
-	_side_mirrors_toggle.toggled.connect(_on_side_mirrors_changed)
-	column.add_child(_side_mirrors_toggle)
-	_windshield_hud_toggle = CheckButton.new()
-	_localize_text(_windshield_hud_toggle, "Windshield HUD", "前挡抬头显示")
-	_windshield_hud_toggle.focus_mode = Control.FOCUS_NONE
-	_windshield_hud_toggle.add_theme_color_override("font_color", Color("#243a50"))
-	_windshield_hud_toggle.add_theme_color_override("font_pressed_color", Color("#09635c"))
-	_windshield_hud_toggle.toggled.connect(_on_windshield_hud_changed)
-	column.add_child(_windshield_hud_toggle)
-	_telemetry_toggle = CheckButton.new()
-	_localize_text(_telemetry_toggle, "Show Telemetry Overlay", "显示状态信息")
-	_telemetry_toggle.focus_mode = Control.FOCUS_NONE
-	_telemetry_toggle.add_theme_color_override("font_color", Color("#243a50"))
-	_telemetry_toggle.add_theme_color_override("font_pressed_color", Color("#09635c"))
-	_telemetry_toggle.toggled.connect(_on_telemetry_changed)
-	column.add_child(_telemetry_toggle)
-	resized.connect(_position_environment_panel)
+	_hide_wheel_toggle = _add_panel_toggle(column, "Hide Steering Wheel", "隐藏方向盘", _on_steering_wheel_changed)
+	_side_mirrors_toggle = _add_panel_toggle(column, "Virtual Side Mirrors", "虚拟外后视镜", _on_side_mirrors_changed)
+	_windshield_hud_toggle = _add_panel_toggle(column, "Windshield HUD", "前挡抬头显示", _on_windshield_hud_changed)
+	column.add_child(HSeparator.new())
+	_immersive_toggle = _add_panel_toggle(column, "Immersive Driving", "沉浸驾驶", _on_cockpit_display_changed.bind("immersive_driving"))
+	_telemetry_toggle = _add_panel_toggle(column, "Show Telemetry", "显示状态数据", _on_cockpit_display_changed.bind("show_telemetry"))
+	_hint_toggle = _add_panel_toggle(column, "Show Key Hints", "显示操作提示", _on_cockpit_display_changed.bind("show_key_hints"))
+	_bubble_toggle = _add_panel_toggle(column, "Show Sim Bubbles", "显示仿真通知", _on_cockpit_display_changed.bind("show_sim_bubbles"))
+	for control in [_hide_wheel_toggle, _side_mirrors_toggle, _windshield_hud_toggle, _immersive_toggle,
+		_telemetry_toggle, _hint_toggle, _bubble_toggle]:
+		_cockpit_controls.append(control)
 
 
-func _add_settings_slider(column: VBoxContainer, title: String, title_zh: String, key: String, minimum: float, maximum: float, step: float) -> void:
+func _build_traffic_panel() -> void:
+	var column := _make_settings_panel()
+	_traffic_panel = column.get_parent() as PanelContainer
+	_traffic_panel.custom_minimum_size.x = 365
+	var model_row := HBoxContainer.new()
+	column.add_child(model_row)
+	for preset in ["IdmStandard", "Krauss", "Gipps"]:
+		var title: String = "IDM" if preset == "IdmStandard" else preset
+		var button := _make_button(title, _command_palette.execute_command.bind(_traffic_command_id(preset)))
+		button.toggle_mode = true
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		model_row.add_child(button)
+		_traffic_family_buttons[preset] = button
+
+	var style_row := HBoxContainer.new()
+	column.add_child(style_row)
+	var styles := ["IdmCautious", "IdmStandard", "IdmAggressive"]
+	var english := ["Cautious", "Standard", "Aggressive"]
+	var chinese := ["保守", "标准", "激进"]
+	for index in styles.size():
+		var button := _make_button(english[index], _select_traffic_style.bind(styles[index]))
+		_localize_text(button, english[index], chinese[index])
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		style_row.add_child(button)
+	column.add_child(HSeparator.new())
+	_add_settings_slider(column, "Time Headway T (s)", "车头时距 T (秒)", "time_headway_s", 0.4, 4.0, 0.1, "traffic")
+	_add_settings_slider(column, "Min Gap s₀ (m)", "最小净距 s₀ (米)", "min_gap_m", 0.8, 8.0, 0.1, "traffic")
+	_add_settings_slider(column, "Max Accel a", "最大加速度 a", "max_accel", 0.5, 6.0, 0.1, "traffic")
+	_add_settings_slider(column, "Comfort Decel b", "舒适减速度 b", "comfort_decel", 1.0, 8.0, 0.1, "traffic")
+	_traffic_keep_clear = _add_panel_toggle(column, "Junction Keep-Clear", "保持路口畅通", _on_keep_clear_changed)
+	_traffic_status = _make_panel_label(column)
+	_traffic_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+
+
+func _add_panel_toggle(column: VBoxContainer, english: String, chinese: String, callback: Callable) -> CheckButton:
+	var button := CheckButton.new()
+	_localize_text(button, english, chinese)
+	button.focus_mode = Control.FOCUS_NONE
+	button.toggled.connect(callback)
+	column.add_child(button)
+	return button
+
+
+func _make_panel_label(column: VBoxContainer) -> Label:
+	var label := Label.new()
+	label.add_theme_font_size_override("font_size", 12)
+	label.add_theme_color_override("font_color", Color("#596e81"))
+	column.add_child(label)
+	return label
+
+
+func _add_settings_slider(column: VBoxContainer, title: String, title_zh: String, key: String, minimum: float, maximum: float, step: float, section: String = "environment") -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 10)
 	column.add_child(row)
@@ -1992,7 +2247,10 @@ func _add_settings_slider(column: VBoxContainer, title: String, title_zh: String
 	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	slider.focus_mode = Control.FOCUS_CLICK
-	slider.value_changed.connect(_on_settings_slider_changed.bind(key))
+	slider.set_meta("settings_section", section)
+	slider.value_changed.connect(_on_settings_slider_changed.bind(key, section))
+	if section == "cockpit":
+		_cockpit_controls.append(slider)
 	row.add_child(slider)
 	_sliders[key] = slider
 	var value := Label.new()
@@ -2004,42 +2262,39 @@ func _add_settings_slider(column: VBoxContainer, title: String, title_zh: String
 	_slider_labels[key] = value
 
 
-func _on_settings_slider_changed(value: float, key: String) -> void:
-	if key == "driver_fov_deg":
-		_client_config.values["cockpit"][key] = value
-		_scene_3d.set_driver_fov(value)
-	else:
-		var environment: Dictionary = _client_config.values["environment"]
-		environment[key] = lerpf(2000.0, 30.0, value / 100.0) if key == "fog_visibility_m" else value
-		_apply_environment_controls(true)
+func _on_settings_slider_changed(value: float, key: String, section: String) -> void:
+	_client_config.values[section][key] = lerpf(2000.0, 30.0, value / 100.0) if key == "fog_visibility_m" else value
+	match section:
+		"cockpit":
+			_update_driver_projection()
+		"traffic":
+			_send_traffic_params(false)
+		_:
+			_apply_environment_controls(true)
+			_refresh_environment_summary()
 	_update_slider_label(key, value)
-	_refresh_environment_summary()
 	_schedule_settings_save()
 
 
 func _update_slider_label(key: String, value: float) -> void:
 	var label: Label = _slider_labels[key]
 	match key:
-		"sun_elevation_deg", "driver_fov_deg":
+		"sun_elevation_deg", "horizontal_fov_deg", "vertical_fov_deg":
 			label.text = "%d°" % roundi(value)
 		"fog_visibility_m":
 			label.text = "%d%%" % roundi(value)
-		_:
+		"precip_intensity", "cloud_cover":
 			label.text = "%d%%" % roundi(value * 100.0)
+		_:
+			label.text = "%.1f" % value
 
 
 func _refresh_settings_controls() -> void:
-	var environment: Dictionary = _client_config.values["environment"]
 	for key in _sliders:
 		var slider: HSlider = _sliders[key]
-		var value: float
-		match key:
-			"fog_visibility_m":
-				value = inverse_lerp(2000.0, 30.0, float(environment[key])) * 100.0
-			"driver_fov_deg":
-				value = float(_client_config.values["cockpit"][key])
-			_:
-				value = float(environment[key])
+		var value := float(_client_config.values[slider.get_meta("settings_section")][key])
+		if key == "fog_visibility_m":
+			value = inverse_lerp(2000.0, 30.0, value) * 100.0
 		slider.set_value_no_signal(value)
 		_update_slider_label(key, slider.value)
 	for index in _sun_buttons.size():
@@ -2047,6 +2302,7 @@ func _refresh_settings_controls() -> void:
 	for index in _weather_buttons.size():
 		_weather_buttons[index].set_pressed_no_signal(index == _weather_index)
 	_refresh_environment_summary()
+	_refresh_traffic_controls()
 
 
 func _add_environment_options(
@@ -2075,7 +2331,7 @@ func _add_environment_options(
 	for index in options.size():
 		var command_id := command_group + "." + options[index].to_lower()
 		var button := _make_button(_command_palette.command_title(command_id), _command_palette.execute_command.bind(command_id))
-		button.custom_minimum_size.x = 88
+		button.custom_minimum_size.x = 74
 		button.toggle_mode = true
 		button.button_group = group
 		button.button_pressed = index == selected
@@ -2086,25 +2342,58 @@ func _add_environment_options(
 	return buttons
 
 
+func _settings_panels() -> Array[PanelContainer]:
+	return [_env_panel, _cockpit_panel, _traffic_panel]
+
+
+func _panel_anchor(panel: PanelContainer) -> Control:
+	if panel == _env_panel:
+		return _btn_env
+	if panel == _cockpit_panel and _btn_cockpit.visible:
+		return _btn_cockpit
+	if panel == _traffic_panel and _btn_traffic.visible:
+		return _btn_traffic
+	var id := "cockpit.controls" if panel == _cockpit_panel else "traffic.controls"
+	var item: Array = _menu_items[id]
+	return (item[0] as PopupMenu).get_parent() as Control
+
+
+func _hide_settings_panels() -> void:
+	for panel in _settings_panels():
+		panel.hide()
+
+
 func _toggle_environment_panel() -> void:
-	if _env_panel.visible:
-		_env_panel.hide()
-		return
-	_refresh_environment_summary()
-	_env_panel.reset_size()
-	_position_environment_panel()
-	_env_panel.show()
-	_position_environment_panel.call_deferred()
+	_toggle_panel("environment")
 
 
-func _position_environment_panel() -> void:
-	if _env_panel == null:
+func _toggle_panel(kind: String) -> void:
+	var target := _env_panel
+	if kind == "cockpit":
+		target = _cockpit_panel
+	elif kind == "traffic":
+		target = _traffic_panel
+	var open := not target.visible
+	_hide_settings_panels()
+	if open:
+		target.show()
+		target.reset_size()
+		_refresh_cockpit_interaction()
+		_refresh_traffic_controls()
+		_position_panels.call_deferred()
+
+
+func _position_panels() -> void:
+	if _env_panel == null or _traffic_panel == null:
 		return
-	var trigger := _btn_env.get_global_rect()
-	_env_panel.global_position = Vector2(
-		clampf(trigger.end.x - _env_panel.size.x, 8.0, maxf(8.0, size.x - _env_panel.size.x - 8.0)),
-		trigger.end.y + 6.0
-	)
+	for panel in _settings_panels():
+		if not panel.visible:
+			continue
+		var trigger := _panel_anchor(panel).get_global_rect()
+		panel.global_position = Vector2(
+			clampf(trigger.end.x - panel.size.x, 8.0, maxf(8.0, size.x - panel.size.x - 8.0)),
+			trigger.end.y + 6.0
+		)
 
 
 func _input(event: InputEvent) -> void:
@@ -2113,21 +2402,25 @@ func _input(event: InputEvent) -> void:
 			_command_palette.execute_command("ui.commands")
 			get_viewport().set_input_as_handled()
 			return
-	if _env_panel == null or not _env_panel.visible:
-		return
-	if event is InputEventMouseButton and event.pressed:
-		if not _env_panel.get_global_rect().has_point(event.position) and not _btn_env.get_global_rect().has_point(event.position):
-			_env_panel.hide()
-	elif event.is_action_pressed("ui_cancel"):
-		_env_panel.hide()
-		get_viewport().set_input_as_handled()
+	for panel in _settings_panels():
+		if panel == null or not panel.visible:
+			continue
+		if event is InputEventMouseButton and event.pressed:
+			if not panel.get_global_rect().has_point(event.position) and not _panel_anchor(panel).get_global_rect().has_point(event.position):
+				panel.hide()
+		elif event.is_action_pressed("ui_cancel"):
+			panel.hide()
+			get_viewport().set_input_as_handled()
 
 
 func _select_sun(index: int) -> void:
 	_sun_index = index
 	var environment: Dictionary = _client_config.values["environment"]
 	environment["sun_preset"] = SUN_PRESETS[index]
-	environment["sun_elevation_deg"] = [22.0, 56.0, 13.0, 6.0][index]
+	environment["sun_elevation_deg"] = [22.0, 56.0, 13.0, 6.0, -12.0][index]
+	if _weather_index == 0:
+		environment["fog_visibility_m"] = 1200.0 if SUN_PRESETS[index] == "Night" else 2000.0
+		environment["cloud_cover"] = 0.25 if SUN_PRESETS[index] == "Night" else 0.15
 	_sync_environment_preset()
 	_refresh_settings_controls()
 	_schedule_settings_save()
@@ -2137,9 +2430,9 @@ func _select_weather(index: int) -> void:
 	_weather_index = index
 	var environment: Dictionary = _client_config.values["environment"]
 	environment["weather_preset"] = WEATHER_PRESETS[index]
-	environment["fog_visibility_m"] = [2000.0, 65.0, 350.0, 160.0][index]
+	environment["fog_visibility_m"] = 1200.0 if index == 0 and SUN_PRESETS[_sun_index] == "Night" else [2000.0, 65.0, 350.0, 160.0][index]
 	environment["precip_intensity"] = [0.0, 0.0, 1.0, 1.0][index]
-	environment["cloud_cover"] = [0.15, 0.65, 0.85, 0.90][index]
+	environment["cloud_cover"] = 0.25 if index == 0 and SUN_PRESETS[_sun_index] == "Night" else [0.15, 0.65, 0.85, 0.90][index]
 	_sync_environment_preset()
 	_refresh_settings_controls()
 	_schedule_settings_save()
@@ -2170,7 +2463,7 @@ func _apply_environment_controls(send_to_core: bool) -> void:
 		return
 	var weather: String = environment["weather_preset"]
 	var intensity: float = environment["precip_intensity"]
-	var azimuth: float = [-68.0, 35.0, 118.0, 138.0][_sun_index]
+	var azimuth: float = [-68.0, 35.0, 118.0, 138.0, 160.0][_sun_index]
 	_using_core_environment_params = bool(bridge.call("set_environment_params",
 		float(environment["sun_elevation_deg"]), azimuth, weather,
 		intensity if weather in ["Rain", "Snow"] else 0.0,

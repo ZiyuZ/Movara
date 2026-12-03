@@ -1,13 +1,26 @@
 extends RefCounted
 
+const TRAFFIC_DEFAULTS := {
+	"IdmStandard": [1.4, 2.5, 2.0, 3.0],
+	"IdmCautious": [2.0, 3.2, 1.6, 2.6],
+	"IdmAggressive": [0.9, 1.8, 2.8, 3.8],
+	"Krauss": [1.0, 2.5, 2.4, 4.5],
+	"Gipps": [1.0, 2.5, 1.6, 3.2],
+}
+
 const DEFAULTS := {
 	"window": {"width": 1600, "height": 900, "maximized": false},
 	"ui": {"bubble_lifetime_s": 11.0, "bubble_fade_s": 3.0, "language": "en", "show_telemetry": true},
-	"cockpit": {"driver_fov_deg": 72.0, "hide_steering_wheel": false, "virtual_side_mirrors": false, "windshield_hud": false},
+	"cockpit": {
+		"horizontal_fov_deg": 105.0, "vertical_fov_deg": 72.0,
+		"hide_steering_wheel": false, "virtual_side_mirrors": false, "windshield_hud": false,
+		"immersive_driving": true, "show_telemetry": false, "show_key_hints": false, "show_sim_bubbles": false,
+	},
 	"connection": {
 		"show_launcher": true, "remote_address": "127.0.0.1:17890",
-		"local_map_id": "map.built_in_ring", "traffic_model": "IdmStandard",
+		"last_map": "", "last_traffic_model": "IdmStandard",
 	},
+	"traffic": {"time_headway_s": 1.4, "min_gap_m": 2.5, "max_accel": 2.0, "comfort_decel": 3.0, "keep_clear": true},
 	"environment": {
 		"sun_elevation_deg": 56.0, "fog_visibility_m": 2000.0, "precip_intensity": 0.0,
 		"cloud_cover": 0.15, "sun_preset": "Noon", "weather_preset": "Clear",
@@ -57,10 +70,36 @@ func load_settings() -> Error:
 		ui["language"] = "en"
 	ui["bubble_lifetime_s"] = clampf(ui["bubble_lifetime_s"], 1.0, 300.0)
 	ui["bubble_fade_s"] = clampf(ui["bubble_fade_s"], 0.0, ui["bubble_lifetime_s"])
+	var connection: Dictionary = merged["connection"]
+	var old_connection: Variant = parsed.get("connection")
+	if old_connection is Dictionary:
+		if not old_connection.has("last_map") and old_connection.get("local_map_id") is String:
+			connection["last_map"] = old_connection["local_map_id"]
+		if not old_connection.has("last_traffic_model") and old_connection.get("traffic_model") is String:
+			connection["last_traffic_model"] = old_connection["traffic_model"]
+	if connection["last_traffic_model"] not in ["IdmStandard", "IdmCautious", "IdmAggressive", "Krauss", "Gipps"]:
+		connection["last_traffic_model"] = "IdmStandard"
 	var cockpit: Dictionary = merged["cockpit"]
-	cockpit["driver_fov_deg"] = clampf(cockpit["driver_fov_deg"], 60.0, 100.0)
+	var old_cockpit: Variant = parsed.get("cockpit")
+	if old_cockpit is Dictionary and not old_cockpit.has("vertical_fov_deg"):
+		var prior: Variant = old_cockpit.get("driver_fov_deg")
+		if (prior is int or prior is float) and is_finite(float(prior)):
+			cockpit["vertical_fov_deg"] = prior
+	cockpit["horizontal_fov_deg"] = clampf(cockpit["horizontal_fov_deg"], 60.0, 120.0)
+	cockpit["vertical_fov_deg"] = clampf(cockpit["vertical_fov_deg"], 45.0, 95.0)
+	var traffic: Dictionary = merged["traffic"]
+	if not parsed.has("traffic"):
+		var prior_values: Array = TRAFFIC_DEFAULTS[connection["last_traffic_model"]]
+		traffic["time_headway_s"] = prior_values[0]
+		traffic["min_gap_m"] = prior_values[1]
+		traffic["max_accel"] = prior_values[2]
+		traffic["comfort_decel"] = prior_values[3]
+	traffic["time_headway_s"] = clampf(traffic["time_headway_s"], 0.4, 4.0)
+	traffic["min_gap_m"] = clampf(traffic["min_gap_m"], 0.8, 8.0)
+	traffic["max_accel"] = clampf(traffic["max_accel"], 0.5, 6.0)
+	traffic["comfort_decel"] = clampf(traffic["comfort_decel"], 1.0, 8.0)
 	var environment: Dictionary = merged["environment"]
-	environment["sun_elevation_deg"] = clampf(environment["sun_elevation_deg"], 5.0, 80.0)
+	environment["sun_elevation_deg"] = clampf(environment["sun_elevation_deg"], -15.0, 80.0)
 	environment["fog_visibility_m"] = clampf(environment["fog_visibility_m"], 30.0, 2000.0)
 	environment["precip_intensity"] = clampf(environment["precip_intensity"], 0.0, 1.0)
 	environment["cloud_cover"] = clampf(environment["cloud_cover"], 0.0, 1.0)
