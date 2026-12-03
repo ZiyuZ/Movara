@@ -71,7 +71,12 @@ impl MovaraBridge {
         let result = match &mut self.backend {
             Backend::Local { sim, .. } => sim.set_environment(environment),
             Backend::OpenDrive { traffic, .. } => traffic.set_environment(environment),
-            _ => return self.fail_non_fatal("environment controls require an in-process world"),
+            Backend::Remote { .. } => {
+                return self.remote_mutation(&ClientMessage::SetEnvironment { environment });
+            }
+            Backend::Uninitialized => {
+                return self.fail_non_fatal("MovaraBridge is not initialized");
+            }
         };
         match result {
             Ok(()) => true,
@@ -113,18 +118,49 @@ impl MovaraBridge {
         let Backend::Remote { stream, .. } = &mut self.backend else {
             return Err("not connected to a remote movara-server".to_owned());
         };
-        write_frame(stream, request).map_err(|err| format!("remote write failed: {err}"))?;
-        let reply: ServerMessage =
-            read_frame(stream).map_err(|err| format!("remote read failed: {err}"))?;
+        if let Err(err) = write_frame(stream, request) {
+            self.halted = true;
+            return Err(format!("remote write failed: {err}"));
+        }
+        let reply: ServerMessage = match read_frame(stream) {
+            Ok(reply) => reply,
+            Err(err) => {
+                self.halted = true;
+                return Err(format!("remote read failed: {err}"));
+            }
+        };
         if let ServerMessage::Error {
             code,
             message,
             halted,
         } = &reply
         {
+            self.halted |= *halted;
             return Err(format!("[{code}] {message} (halted={halted})"));
         }
         Ok(reply)
+    }
+
+    fn remote_mutation(&mut self, request: &ClientMessage) -> bool {
+        match self.remote_request(request) {
+            Ok(ServerMessage::CommandAck { .. }) => true,
+            Ok(other) => self.fail(format!("unexpected remote command response: {other:?}")),
+            Err(err) => self.fail_non_fatal(err),
+        }
+    }
+
+    fn remote_hazard_id(&mut self, request: &ClientMessage) -> i64 {
+        match self.remote_request(request) {
+            Ok(ServerMessage::HazardSpawned { id }) => id as i64,
+            Ok(other) => {
+                self.fail(format!("unexpected remote hazard response: {other:?}"));
+                -1
+            }
+            Err(err) => {
+                self.fail_non_fatal(err);
+                -1
+            }
+        }
     }
 
     fn step_internal(&mut self, dt: Option<f64>) -> GString {
@@ -698,7 +734,7 @@ impl MovaraBridge {
         })
     }
 
-    /// Set the weather and sun presets for an in-process world.
+    /// Set the weather and sun presets for the current world.
     #[func]
     pub fn set_environment_preset(&mut self, weather: GString, sun: GString) -> bool {
         self.apply_environment(EnvironmentState::from_presets(
@@ -743,13 +779,21 @@ impl MovaraBridge {
             Ok(kind) => kind,
             Err(err) => return self.hazard_id_or_error(Err(err)),
         };
+        if !distance_m.is_finite() || distance_m <= 2.0 {
+            self.fail_non_fatal("distance_m must be finite and exceed 2 m");
+            return -1;
+        }
         let result = match &mut self.backend {
             Backend::Local { sim, .. } => sim.spawn_hazard_ahead_of_ego(kind, distance_m),
             Backend::OpenDrive { traffic, .. } => {
                 traffic.spawn_hazard_ahead_of_ego(kind, distance_m)
             }
-            _ => {
-                self.fail_non_fatal("hazard controls require an in-process world");
+            Backend::Remote { .. } => {
+                return self
+                    .remote_hazard_id(&ClientMessage::SpawnHazardAheadOfEgo { kind, distance_m });
+            }
+            Backend::Uninitialized => {
+                self.fail_non_fatal("MovaraBridge is not initialized");
                 return -1;
             }
         };
@@ -768,11 +812,22 @@ impl MovaraBridge {
             Ok(position) => position,
             Err(err) => return self.hazard_id_or_error(Err(err)),
         };
+        if !yaw.is_finite() {
+            self.fail_non_fatal("hazard yaw must be finite");
+            return -1;
+        }
         let result = match &mut self.backend {
             Backend::Local { sim, .. } => sim.spawn_road_hazard(kind, position, yaw),
             Backend::OpenDrive { traffic, .. } => traffic.spawn_road_hazard(kind, position, yaw),
-            _ => {
-                self.fail_non_fatal("hazard controls require an in-process world");
+            Backend::Remote { .. } => {
+                return self.remote_hazard_id(&ClientMessage::SpawnHazard {
+                    kind,
+                    position,
+                    yaw,
+                });
+            }
+            Backend::Uninitialized => {
+                self.fail_non_fatal("MovaraBridge is not initialized");
                 return -1;
             }
         };
@@ -784,7 +839,10 @@ impl MovaraBridge {
         match &mut self.backend {
             Backend::Local { sim, .. } => sim.clear_road_hazards(),
             Backend::OpenDrive { traffic, .. } => traffic.clear_road_hazards(),
-            _ => return self.fail_non_fatal("hazard controls require an in-process world"),
+            Backend::Remote { .. } => return self.remote_mutation(&ClientMessage::ClearHazards),
+            Backend::Uninitialized => {
+                return self.fail_non_fatal("MovaraBridge is not initialized");
+            }
         }
         true
     }

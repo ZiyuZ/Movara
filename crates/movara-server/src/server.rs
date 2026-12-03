@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use movara_core::{Simulation, SimulationConfig};
+use movara_core::{CommandResult, Simulation, SimulationConfig};
 
 use crate::protocol::{
     ClientMessage, ClientRole, PROTOCOL_VERSION, ServerMessage, read_frame, write_frame,
@@ -134,6 +134,15 @@ impl RunMode {
 }
 
 impl ServerState {
+    fn command_ack(&self) -> ServerMessage {
+        ServerMessage::CommandAck {
+            result: CommandResult {
+                effective_tick: self.sim.tick(),
+                state_version: self.sim.state_version(),
+            },
+        }
+    }
+
     fn halt(&mut self, code: &str, message: String) -> ServerMessage {
         if !matches!(self.mode, RunMode::Faulted(_)) {
             self.mode = RunMode::Faulted(message.clone());
@@ -189,6 +198,29 @@ impl ServerState {
                 .sim
                 .submit_command(command)
                 .map(|result| ServerMessage::CommandAck { result }),
+            (_, ClientMessage::SetEnvironment { environment }) => self
+                .sim
+                .set_environment(environment)
+                .map(|()| self.command_ack()),
+            (
+                _,
+                ClientMessage::SpawnHazard {
+                    kind,
+                    position,
+                    yaw,
+                },
+            ) => self
+                .sim
+                .spawn_road_hazard(kind, position, yaw)
+                .map(|id| ServerMessage::HazardSpawned { id }),
+            (_, ClientMessage::SpawnHazardAheadOfEgo { kind, distance_m }) => self
+                .sim
+                .spawn_hazard_ahead_of_ego(kind, distance_m)
+                .map(|id| ServerMessage::HazardSpawned { id }),
+            (_, ClientMessage::ClearHazards) => {
+                self.sim.clear_road_hazards();
+                return self.command_ack();
+            }
             (_, ClientMessage::Step { dt }) => match dt {
                 Some(dt) => self.sim.step_with_dt(dt),
                 None => self.sim.step(),

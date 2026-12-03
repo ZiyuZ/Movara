@@ -6,7 +6,8 @@
 use std::io::{self, Read, Write};
 
 use movara_core::{
-    Command, CommandResult, EntityId, StandardIntersection, StepResult, WorldSnapshot,
+    Command, CommandResult, EntityId, EnvironmentState, HazardKind, StandardIntersection,
+    StepResult, Vec3, WorldSnapshot,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
@@ -36,6 +37,19 @@ pub enum ClientMessage {
     SubmitCommand {
         command: Command,
     },
+    SetEnvironment {
+        environment: EnvironmentState,
+    },
+    SpawnHazard {
+        kind: HazardKind,
+        position: Vec3,
+        yaw: f64,
+    },
+    SpawnHazardAheadOfEgo {
+        kind: HazardKind,
+        distance_m: f64,
+    },
+    ClearHazards,
     Step {
         dt: Option<f64>,
     },
@@ -62,6 +76,9 @@ pub enum ServerMessage {
     },
     CommandAck {
         result: CommandResult,
+    },
+    HazardSpawned {
+        id: u64,
     },
     StepAck {
         result: StepResult,

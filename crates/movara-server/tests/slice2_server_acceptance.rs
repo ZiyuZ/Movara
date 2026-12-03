@@ -3,7 +3,10 @@
 use std::net::TcpStream;
 use std::time::Duration;
 
-use movara_core::{Command, EntityId, EntityKind, PedestrianBehaviorState, Vec2};
+use movara_core::{
+    Command, EntityId, EntityKind, EnvironmentState, HazardKind, PedestrianBehaviorState,
+    Precipitation, Vec2, Vec3,
+};
 use movara_server::protocol::{read_frame, write_frame};
 use movara_server::{ClientMessage, ClientRole, RunningServer, ServerConfig, ServerMessage};
 
@@ -195,5 +198,122 @@ fn observer_can_read_but_cannot_modify_the_world() {
         read_frame::<_, ServerMessage>(&mut controller).expect("read step"),
         ServerMessage::StepAck { result } if result.to_tick == 1
     ));
+    server.shutdown();
+}
+
+#[test]
+fn remote_environment_and_hazard_commands() {
+    let server = RunningServer::start(ServerConfig {
+        bind_addr: "127.0.0.1:0".to_owned(),
+        ..ServerConfig::default()
+    })
+    .expect("start server");
+    let addr = server.local_addr();
+    let mut driver = connect_client(addr, "ego-driver", ClientRole::CriticalDriver);
+    let mut controller = connect_client(addr, "godot-controller", ClientRole::Controller);
+    let mut observer = connect_client(addr, "observer", ClientRole::Observer);
+    let request = |stream: &mut TcpStream, message: ClientMessage| -> ServerMessage {
+        write_frame(stream, &message).expect("write request");
+        read_frame(stream).expect("read response")
+    };
+    let snapshot = |stream: &mut TcpStream| {
+        let ServerMessage::Snapshot { snapshot } = request(stream, ClientMessage::GetSnapshot)
+        else {
+            panic!("expected world snapshot");
+        };
+        snapshot
+    };
+
+    let rain = EnvironmentState::from_params(
+        25.0,
+        110.0,
+        Precipitation::Rain { intensity: 0.5 },
+        320.0,
+        0.8,
+        0.6,
+        0.0,
+    )
+    .expect("create rain environment");
+    assert!(matches!(
+        request(
+            &mut driver,
+            ClientMessage::SetEnvironment { environment: rain }
+        ),
+        ServerMessage::CommandAck { .. }
+    ));
+    let position = Vec3::new(20.0, 15.0, 0.0);
+    let ServerMessage::HazardSpawned { id: cone } = request(
+        &mut driver,
+        ClientMessage::SpawnHazard {
+            kind: HazardKind::Cone,
+            position,
+            yaw: 0.0,
+        },
+    ) else {
+        panic!("expected cone ID");
+    };
+    let ServerMessage::HazardSpawned { id: cargo } = request(
+        &mut controller,
+        ClientMessage::SpawnHazardAheadOfEgo {
+            kind: HazardKind::FallenCargo,
+            distance_m: 15.0,
+        },
+    ) else {
+        panic!("expected cargo ID");
+    };
+    assert_ne!(cone, cargo);
+
+    let state = snapshot(&mut driver);
+    assert_eq!(state, snapshot(&mut controller));
+    assert_eq!(state, snapshot(&mut observer));
+    assert_eq!(state.environment, rain);
+    assert_eq!(state.hazards.len(), 2);
+    assert_eq!(
+        (
+            state.hazards[0].id,
+            state.hazards[0].kind,
+            state.hazards[0].pose.position
+        ),
+        (cone, HazardKind::Cone, position)
+    );
+    let ego = state
+        .entities
+        .iter()
+        .find(|entity| entity.kind == EntityKind::EgoVehicle)
+        .expect("ego vehicle");
+    let cargo_position = state.hazards[1].pose.position;
+    assert_eq!(state.hazards[1].id, cargo);
+    assert!((cargo_position.x - ego.pose.position.x - 15.0 * ego.pose.yaw.cos()).abs() < 1e-9);
+    assert!((cargo_position.y - ego.pose.position.y - 15.0 * ego.pose.yaw.sin()).abs() < 1e-9);
+
+    for message in [
+        ClientMessage::SetEnvironment {
+            environment: EnvironmentState::clear(),
+        },
+        ClientMessage::SpawnHazard {
+            kind: HazardKind::Debris,
+            position,
+            yaw: 0.0,
+        },
+        ClientMessage::SpawnHazardAheadOfEgo {
+            kind: HazardKind::Cone,
+            distance_m: 15.0,
+        },
+        ClientMessage::ClearHazards,
+    ] {
+        assert!(matches!(
+            request(&mut observer, message),
+            ServerMessage::Error { code, halted: false, .. } if code == "ReadOnlyRole"
+        ));
+    }
+    assert_eq!(snapshot(&mut observer), state);
+    assert!(matches!(
+        request(&mut controller, ClientMessage::ClearHazards),
+        ServerMessage::CommandAck { .. }
+    ));
+    let cleared = snapshot(&mut observer);
+    assert!(cleared.hazards.is_empty());
+    assert_eq!(cleared.environment, rain);
+    assert_eq!(cleared, snapshot(&mut driver));
     server.shutdown();
 }
