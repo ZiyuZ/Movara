@@ -7,8 +7,8 @@ signal language_requested
 signal return_requested
 
 const PALETTE := preload("res://scripts/command_palette.gd")
-const TEXT := Color("#20384f")
-const MUTED := Color("#5b7184")
+var _background: ColorRect
+var _icons: Array[TextureRect] = []
 
 var _language := "en"
 var _localized: Dictionary = {}
@@ -33,11 +33,10 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	z_index = 25
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var background := ColorRect.new()
-	background.color = Color("#f0f5fa")
-	background.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(background)
-	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_background = ColorRect.new()
+	_background.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_background)
+	_background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 	var center := CenterContainer.new()
 	center.mouse_filter = Control.MOUSE_FILTER_PASS
@@ -46,11 +45,7 @@ func _ready() -> void:
 
 	var card := PanelContainer.new()
 	card.custom_minimum_size.x = 755
-	var frame := _panel_style(Color("#fcfdff"), 22.0)
-	frame.shadow_size = 10
-	frame.shadow_offset = Vector2(0, 4)
-	frame.shadow_color = Color(0.06, 0.10, 0.18, 0.08)
-	card.add_theme_stylebox_override("panel", frame)
+	card.theme_type_variation = &"LauncherCard"
 	center.add_child(card)
 
 	var content := VBoxContainer.new()
@@ -76,8 +71,8 @@ func _ready() -> void:
 	header.add_theme_constant_override("separation", 3)
 	heading.add_child(header)
 	var brand := _label(header, "MOVARA", "MOVARA", 33)
-	brand.add_theme_color_override("font_color", Color("#12635f"))
-	_label(header, "Multi-Agent Traffic & Driving Simulation", "多智能体交通与驾驶仿真平台", 14, MUTED)
+	brand.theme_type_variation = &"AccentLabel"
+	_label(header, "Multi-Agent Traffic & Driving Simulation", "多智能体交通与驾驶仿真平台", 14, true)
 	var language := Button.new()
 	language.text = "EN / 中文"
 	language.focus_mode = Control.FOCUS_NONE
@@ -89,11 +84,11 @@ func _ready() -> void:
 	choices.add_theme_constant_override("separation", 14)
 	content.add_child(choices)
 	var local := _mode(choices, "cpu", "Local Core", "本地核心")
-	_label(local, "Map", "地图", 12, MUTED)
+	_label(local, "Map", "地图", 12, true)
 	_map = _picker(local)
-	_label(local, "Traffic model", "交通流模型", 12, MUTED)
+	_label(local, "Traffic model", "交通流模型", 12, true)
 	_model = _picker(local)
-	_model_note = _label(local, "Traffic presets apply to OpenDRIVE maps.", "交通流预设适用于 OpenDRIVE 地图。", 11, MUTED)
+	_model_note = _label(local, "Traffic presets apply to OpenDRIVE maps.", "交通流预设适用于 OpenDRIVE 地图。", 11, true)
 	_local_status = _status_label(local)
 	_launch = _primary(local, "Launch Local", "启动本地仿真")
 	_map.item_selected.connect(_local_option_changed)
@@ -101,18 +96,10 @@ func _ready() -> void:
 	_launch.pressed.connect(func() -> void: local_requested.emit(_map_id(), _model_id()))
 
 	var remote := _mode(choices, "server", "Remote Core", "远端核心")
-	_label(remote, "Server address", "服务器地址", 12, MUTED)
+	_label(remote, "Server address", "服务器地址", 12, true)
 	_address = LineEdit.new()
 	_address.placeholder_text = "127.0.0.1:17890"
 	_address.custom_minimum_size.y = 34
-	var field := _panel_style(Color.WHITE, 8.0)
-	_address.add_theme_stylebox_override("normal", field)
-	var focus := field.duplicate() as StyleBoxFlat
-	focus.border_color = Color("#349b8e")
-	_address.add_theme_stylebox_override("focus", focus)
-	_address.add_theme_color_override("font_color", TEXT)
-	_address.add_theme_color_override("font_placeholder_color", MUTED)
-	_address.add_theme_color_override("caret_color", TEXT)
 	remote.add_child(_address)
 	var spacer := Control.new()
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -127,8 +114,6 @@ func _ready() -> void:
 	content.add_child(footer)
 	_startup = CheckButton.new()
 	_startup.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_startup.add_theme_color_override("font_color", TEXT)
-	_startup.add_theme_color_override("font_pressed_color", Color("#12635f"))
 	_localize(_startup, "Show launcher on startup", "启动时显示引导页")
 	_startup.toggled.connect(func(enabled: bool) -> void: startup_changed.emit(enabled))
 	footer.add_child(_startup)
@@ -137,6 +122,7 @@ func _ready() -> void:
 	_localize(_back, "Return to simulation", "返回仿真")
 	_back.pressed.connect(func() -> void: return_requested.emit())
 	footer.add_child(_back)
+	_refresh_colors()
 	hide()
 
 
@@ -257,7 +243,7 @@ func _update_status() -> void:
 	var status := _local_status if _pending_action == "local" else _remote_status
 	var prefix := _text("Could not start: ", "启动失败：") if _pending_action == "local" else _text("Could not connect: ", "连接失败：")
 	status.text = prefix + _error_message
-	status.add_theme_color_override("font_color", Color("#9f253c"))
+	status.theme_type_variation = &"DangerLabel"
 	status.show()
 
 
@@ -273,7 +259,7 @@ func _mode(parent: HBoxContainer, icon_name: String, title: String, title_zh: St
 	var panel := PanelContainer.new()
 	panel.custom_minimum_size.x = 340
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	panel.add_theme_stylebox_override("panel", _panel_style(Color("#f5f9fc"), 14.0))
+	panel.theme_type_variation = &"LauncherTile"
 	parent.add_child(panel)
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 9)
@@ -282,7 +268,8 @@ func _mode(parent: HBoxContainer, icon_name: String, title: String, title_zh: St
 	header.add_theme_constant_override("separation", 8)
 	column.add_child(header)
 	var icon := TextureRect.new()
-	icon.texture = PALETTE.load_lucide_icon(icon_name, Color("#14736b"), 18)
+	icon.texture = PALETTE.load_lucide_icon(icon_name, Color.WHITE, 18)
+	_icons.append(icon)
 	icon.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
 	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	header.add_child(icon)
@@ -294,14 +281,7 @@ func _primary(parent: VBoxContainer, english: String, chinese: String) -> Button
 	var button := Button.new()
 	button.custom_minimum_size.y = 36
 	_localize(button, english, chinese)
-	var base := _panel_style(Color("#16796f"), 6.0)
-	base.border_color = base.bg_color
-	var hover := base.duplicate() as StyleBoxFlat
-	hover.bg_color = Color("#10665f")
-	for state in ["normal", "hover", "pressed", "hover_pressed"]:
-		button.add_theme_stylebox_override(state, base if state == "normal" else hover)
-		button.add_theme_color_override("font_color" if state == "normal" else "font_" + state + "_color", Color.WHITE)
-	button.add_theme_color_override("font_focus_color", Color.WHITE)
+	button.theme_type_variation = &"PrimaryButton"
 	parent.add_child(button)
 	return button
 
@@ -312,34 +292,35 @@ func _picker(parent: VBoxContainer) -> OptionButton:
 	button.clip_text = true
 	button.custom_minimum_size.y = 34
 	parent.add_child(button)
-	button.get_popup().theme = theme
 	return button
 
 
 func _status_label(parent: VBoxContainer) -> Label:
-	var label := _label(parent, "", "", 12, MUTED)
+	var label := _label(parent, "", "", 12, true)
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	label.hide()
 	return label
 
 
-func _label(parent: Control, english: String, chinese: String, font_size: int, color: Color = TEXT) -> Label:
+func _label(parent: Control, english: String, chinese: String, font_size: int, muted: bool = false) -> Label:
 	var label := Label.new()
 	label.add_theme_font_size_override("font_size", font_size)
-	label.add_theme_color_override("font_color", color)
+	if muted:
+		label.theme_type_variation = &"MutedLabel"
 	_localize(label, english, chinese)
 	parent.add_child(label)
 	return label
 
 
-func _panel_style(color: Color, margin: float) -> StyleBoxFlat:
-	var style := StyleBoxFlat.new()
-	style.bg_color = color
-	style.border_color = Color("#d6e2eb")
-	style.set_border_width_all(1)
-	style.set_corner_radius_all(6)
-	style.set_content_margin_all(margin)
-	return style
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_THEME_CHANGED and is_node_ready():
+		_refresh_colors()
+
+
+func _refresh_colors() -> void:
+	_background.color = get_theme_color("surface", "Movara")
+	for icon in _icons:
+		icon.self_modulate = get_theme_color("accent", "Movara")
 
 
 func _localize(control: Control, english: String, chinese: String) -> void:

@@ -9,7 +9,10 @@ var max_items := 5:
 	set(value):
 		max_items = maxi(1, value)
 		_trim_items()
+		_refresh_previews()
 
+var _preview_language := "en"
+var _preview_enabled := false
 var _regular_events_visible: bool = true
 var _items: Array[Dictionary] = [] # { "panel": PanelContainer, "age": float }
 
@@ -20,39 +23,17 @@ func _ready() -> void:
 	add_theme_constant_override("separation", 6)
 
 
-func push(text: String, level: String = "info", action_label: String = "", action_cb: Callable = Callable()) -> void:
+func push(text: String, level: String = "info", action_label: String = "", action_cb: Callable = Callable(), preview: bool = false) -> void:
+	if not preview:
+		_clear_previews()
 	var panel := PanelContainer.new()
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color("#e4f4f6e8")
-	style.border_width_left = 3
-	style.border_width_top = 1
-	style.border_width_right = 1
-	style.border_width_bottom = 1
-	style.corner_radius_top_left = 8
-	style.corner_radius_top_right = 8
-	style.corner_radius_bottom_left = 8
-	style.corner_radius_bottom_right = 8
-	style.content_margin_left = 10
-	style.content_margin_right = 12
-	style.content_margin_top = 5
-	style.content_margin_bottom = 5
-
-	var accent := Color(0.08, 0.62, 0.56, 0.90)
 	match level:
-		"critical":
-			accent = Color("#881a31")
-			style.bg_color = Color("#fbe5ebf5")
-		"alert":
-			accent = Color(0.88, 0.22, 0.24, 0.95)
-			style.bg_color = Color(0.99, 0.94, 0.94, 0.84)
-		"warn":
-			accent = Color(0.88, 0.56, 0.08, 0.95)
-			style.bg_color = Color(0.99, 0.97, 0.92, 0.82)
-	style.border_color = accent if level == "critical" else Color(accent.r, accent.g, accent.b, 0.72)
-	panel.add_theme_stylebox_override("panel", style)
+		"critical", "alert": panel.theme_type_variation = &"DangerBubble"
+		"warn": panel.theme_type_variation = &"WarningBubble"
+		_: panel.theme_type_variation = &"InfoBubble"
 
 	var row := HBoxContainer.new()
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -64,7 +45,7 @@ func push(text: String, level: String = "info", action_label: String = "", actio
 		prefix.text = "CRITICAL"
 		prefix.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		prefix.add_theme_font_size_override("font_size", 12)
-		prefix.add_theme_color_override("font_color", accent)
+		prefix.theme_type_variation = &"DangerLabel"
 		var bold := FontVariation.new()
 		bold.base_font = ThemeDB.fallback_font
 		bold.variation_embolden = 0.75
@@ -75,7 +56,6 @@ func push(text: String, level: String = "info", action_label: String = "", actio
 	lbl.text = text
 	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	lbl.add_theme_font_size_override("font_size", 12)
-	lbl.add_theme_color_override("font_color", Color(0.14, 0.19, 0.26, 0.95))
 	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	row.add_child(lbl)
@@ -86,14 +66,12 @@ func push(text: String, level: String = "info", action_label: String = "", actio
 		action.focus_mode = Control.FOCUS_NONE
 		action.mouse_filter = Control.MOUSE_FILTER_STOP
 		action.add_theme_font_size_override("font_size", 12)
-		action.add_theme_color_override("font_color", Color("#086761"))
-		action.add_theme_color_override("font_hover_color", Color("#094840"))
 		action.pressed.connect(action_cb)
 		row.add_child(action)
 
 	add_child(panel)
-	_items.append({"panel": panel, "age": 0.0, "level": level})
-	panel.visible = _regular_events_visible or level in ["alert", "critical"]
+	_items.append({"panel": panel, "age": 0.0, "level": level, "preview": preview})
+	panel.visible = preview or _regular_events_visible or level in ["alert", "critical"]
 	_trim_items()
 	_refresh_opacities()
 
@@ -113,7 +91,40 @@ func set_regular_events_visible(enabled: bool) -> void:
 	_regular_events_visible = enabled
 	for item in _items:
 		var panel: PanelContainer = item["panel"]
-		panel.visible = enabled or item["level"] in ["alert", "critical"]
+		panel.visible = item["preview"] or enabled or item["level"] in ["alert", "critical"]
+
+
+func set_preview(enabled: bool, language: String) -> void:
+	_preview_enabled = enabled
+	_preview_language = language
+	_clear_previews()
+	_refresh_previews()
+
+
+func _clear_previews() -> void:
+	for index in range(_items.size() - 1, -1, -1):
+		if _items[index]["preview"]:
+			var panel: PanelContainer = _items[index]["panel"]
+			panel.hide()
+			panel.queue_free()
+			_items.remove_at(index)
+
+
+func _refresh_previews() -> void:
+	if not _preview_enabled:
+		return
+	for item in _items:
+		if not item["preview"]:
+			return
+	_clear_previews()
+	var chinese := _preview_language == "zh"
+	var examples := [
+		["Preview · Route updated", "预览 · 路线已更新", "info"],
+		["Preview · Reduced visibility", "预览 · 能见度降低", "warn"],
+		["Preview · Collision warning", "预览 · 碰撞警告", "alert"],
+	]
+	for entry in examples.slice(maxi(0, 3 - max_items)):
+		push(entry[1] if chinese else entry[0], entry[2], "", Callable(), true)
 
 
 func clear() -> void:
@@ -126,9 +137,13 @@ func clear() -> void:
 
 func _process(delta: float) -> void:
 	if _items.is_empty():
+		_refresh_previews()
 		return
 	var kept: Array[Dictionary] = []
 	for item in _items:
+		if item["preview"]:
+			kept.append(item)
+			continue
 		item["age"] = float(item["age"]) + delta
 		if float(item["age"]) >= item_lifetime:
 			var p: PanelContainer = item["panel"]
@@ -137,6 +152,8 @@ func _process(delta: float) -> void:
 		else:
 			kept.append(item)
 	_items = kept
+	if _items.is_empty():
+		_refresh_previews()
 	_refresh_opacities()
 
 

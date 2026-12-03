@@ -3,10 +3,10 @@ class_name UiDropdownButton
 
 var caption: Label
 var _row: HBoxContainer
-var _expanded_style: StyleBoxFlat
 
 
 func configure(icon_texture: Texture2D, chevron_texture: Texture2D) -> void:
+	toggle_mode = true
 	focus_mode = Control.FOCUS_NONE
 	_row = HBoxContainer.new()
 	_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -22,9 +22,10 @@ func configure(icon_texture: Texture2D, chevron_texture: Texture2D) -> void:
 	caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	caption.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	caption.add_theme_font_size_override("font_size", 14)
-	caption.add_theme_color_override("font_color", Color("#1e293b"))
+	
 	_row.add_child(caption)
 	_add_icon(chevron_texture)
+	_refresh_colors()
 
 
 func _add_icon(texture: Texture2D) -> void:
@@ -40,18 +41,24 @@ func content_width() -> float:
 
 
 func set_expanded(expanded: bool) -> void:
-	if expanded:
-		if _expanded_style == null:
-			_expanded_style = get_theme_stylebox("normal").duplicate() as StyleBoxFlat
-			_expanded_style.bg_color = Color("#d7eeeb")
-			_expanded_style.border_color = Color("#79b6b0")
-		for state in ["normal", "hover", "pressed"]:
-			add_theme_stylebox_override(state, _expanded_style)
-	else:
-		for state in ["normal", "hover", "pressed"]:
-			remove_theme_stylebox_override(state)
+	set_pressed_no_signal(expanded)
 
 
 func set_available(available: bool) -> void:
 	disabled = not available
-	_row.modulate.a = 1.0 if available else 0.5
+	_refresh_colors()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_THEME_CHANGED and is_instance_valid(_row):
+		_refresh_colors()
+
+
+func _refresh_colors() -> void:
+	if not is_instance_valid(_row):
+		return
+	var color := get_theme_color("icon_disabled_color" if disabled else "icon_normal_color")
+	for child in _row.get_children():
+		if child is TextureRect:
+			child.self_modulate = color
+	caption.add_theme_color_override("font_color", color)

@@ -26,7 +26,21 @@ const MIRROR_PROPERTIES := {
 	"yaw_deg": ["Yaw", "偏航角", 0.0, -25.0, 25.0, 1.0, "°"],
 	"pitch_deg": ["Pitch", "俯仰角", 0.0, -20.0, 20.0, 1.0, "°"],
 	"fov_deg": ["FOV", "视野", 58.0, 35.0, 85.0, 1.0, "°"],
+	"roll_deg": ["Roll", "滚转角", 0.0, -20.0, 20.0, 0.5, "°"],
 	"flip_h": ["Horizontal Mirror", "水平镜像", true],
+}
+const CENTER_MIRROR_PROPERTIES := {
+	"center_mirror_x": ["Forward X", "前后 X", 0.0, -0.20, 0.20, 0.01, "m"],
+	"center_mirror_y": ["Height Y", "高度 Y", 0.0, -0.15, 0.15, 0.01, "m"],
+	"center_mirror_z": ["Lateral Z", "横向 Z", 0.0, -0.20, 0.20, 0.01, "m"],
+	"center_mirror_scale": ["Scale", "缩放", 1.0, 0.6, 1.6, 0.05, "×"],
+}
+const CLUSTER_PROPERTIES := {
+	"show_speed": ["Speed", "车速", true],
+	"show_gear": ["Gear", "挡位", true],
+	"show_turn_signals": ["Turn Signals", "转向灯", true],
+	"show_lights": ["Headlights", "车灯", true],
+	"brightness": ["Brightness", "亮度", 1.0, 0.35, 1.0, 0.05, "%"],
 }
 const CAMERA_PROPERTIES := {
 	"seat_offset_x": ["Forward X", "前后 X", 0.0, -0.25, 0.25, 0.01, "m"],
@@ -57,10 +71,11 @@ const LAYOUT_SPECS := {
 
 const DEFAULTS := {
 	"window": {"width": 1600, "height": 900, "maximized": false},
-	"ui": {"language": "en", "show_telemetry": true},
+	"ui": {"language": "en", "theme": "light", "show_telemetry": true},
 	"audio": {"enabled": true, "master_volume": 0.6},
 	"cockpit": {
 		"ego_model": "lexus_rx450h",
+		"cluster": {"show_speed": true, "show_gear": true, "show_turn_signals": true, "show_lights": true, "brightness": 1.0},
 		"vertical_fov_deg": 64.0,
 		"headlight_mode": "Auto",
 		"hide_steering_wheel": false, "virtual_side_mirrors": false, "windshield_hud": false,
@@ -106,6 +121,8 @@ static func layout_defaults(id: String) -> Dictionary:
 		result["fov_deg"] = 52.0
 	if id == "windshield_hud":
 		result["style"] = "minimal"
+	if id in ["event_feed", "key_hints"]:
+		result["dock_direction"] = "above"
 	return result
 
 
@@ -148,6 +165,8 @@ func _read_layout(parsed: Dictionary) -> Dictionary:
 			var property: Array = spec[6][key]
 			if property.size() > 3:
 				values_for_id[key] = clampf(values_for_id[key], property[3], property[4])
+		if values_for_id.has("dock_direction") and values_for_id["dock_direction"] not in ["above", "beside"]:
+			values_for_id["dock_direction"] = "above"
 		result[id] = values_for_id
 	return result
 
@@ -186,6 +205,8 @@ func load_settings() -> Error:
 	var ui: Dictionary = merged["ui"]
 	if ui["language"] not in ["en", "zh"]:
 		ui["language"] = "en"
+	if ui["theme"] not in ["light", "dark"]:
+		ui["theme"] = "light"
 	var audio: Dictionary = merged["audio"]
 	audio["master_volume"] = clampf(audio["master_volume"], 0.0, 1.0)
 	var connection: Dictionary = merged["connection"]
@@ -209,6 +230,15 @@ func load_settings() -> Error:
 	for key in COCKPIT_CALIBRATION_LIMITS:
 		var limits: Vector2 = COCKPIT_CALIBRATION_LIMITS[key]
 		cockpit[key] = clampf(cockpit[key], limits.x, limits.y)
+	var saved_cluster: Dictionary = cockpit["cluster"]
+	var cluster: Dictionary = DEFAULTS["cockpit"]["cluster"].duplicate()
+	for key in CLUSTER_PROPERTIES:
+		var value: Variant = saved_cluster.get(key)
+		if cluster[key] is bool and value is bool:
+			cluster[key] = value
+		elif key == "brightness":
+			cluster[key] = clampf(_finite_number(value, 1.0), 0.35, 1.0)
+	cockpit["cluster"] = cluster
 	var traffic: Dictionary = merged["traffic"]
 	if not parsed.has("traffic"):
 		var prior_values: Array = TRAFFIC_DEFAULTS[connection["last_traffic_model"]]

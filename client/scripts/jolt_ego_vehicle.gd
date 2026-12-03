@@ -56,6 +56,7 @@ var _steering_wheel_hidden: bool = false
 var _steering_axis := Vector3.RIGHT
 var _steering_rest: Basis
 var _lexus_cockpit: bool = false
+var cluster_screen: MeshInstance3D
 var _cluster_viewport: SubViewport
 var _mirror_viewport: SubViewport
 var _mirror_camera: Camera3D
@@ -65,7 +66,7 @@ var _default_eye_position: Vector3
 var _headlights: Array[SpotLight3D] = []
 var _side_viewports: Array[SubViewport] = []
 var _side_cameras: Array[Camera3D] = []
-var _mirror_angles: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]
+var _mirror_angles: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO, Vector3.ZERO]
 var _mirror_base_fovs: Array[float] = [58.0, 58.0, 52.0]
 var _mounted_side_mirrors: Array[MeshInstance3D] = []
 var _virtual_mirrors_enabled: bool = false
@@ -671,8 +672,8 @@ func set_virtual_mirror_size(index: int, dimensions: Vector2) -> void:
 		_update_mirror_projection(index, new_size.y)
 
 
-func set_mirror_camera_params(index: int, yaw_deg: float, pitch_deg: float, fov_deg: float) -> void:
-	_mirror_angles[index] = Vector2(deg_to_rad(yaw_deg), deg_to_rad(pitch_deg))
+func set_mirror_camera_params(index: int, yaw_deg: float, pitch_deg: float, fov_deg: float, roll_deg: float = 0.0) -> void:
+	_mirror_angles[index] = Vector3(deg_to_rad(yaw_deg), deg_to_rad(pitch_deg), deg_to_rad(roll_deg))
 	_mirror_base_fovs[index] = fov_deg
 	var viewport := _side_viewports[index] if index < _side_viewports.size() else _mirror_viewport
 	_update_mirror_projection(index, viewport.size.y)
@@ -690,7 +691,8 @@ func _mirror_basis(direction: Vector3, index: int) -> Basis:
 	var angles := _mirror_angles[index]
 	var heading := direction.rotated(Vector3.UP, angles.x).normalized()
 	var pitch_axis := heading.cross(Vector3.UP).normalized()
-	return Basis.looking_at(heading.rotated(pitch_axis, angles.y))
+	var orientation := Basis.looking_at(heading.rotated(pitch_axis, angles.y))
+	return orientation.rotated(-orientation.z, angles.z)
 
 
 func set_virtual_mirrors_enabled(enabled: bool) -> void:
@@ -701,14 +703,30 @@ func set_virtual_mirrors_enabled(enabled: bool) -> void:
 	var cockpit_visible := _cockpit_interior.visible
 	if _mounted_rearview != null:
 		_mounted_rearview.visible = cockpit_visible and not enabled
-	var rearview_visible := cockpit_visible and (enabled or _mounted_rearview != null)
+	var rearview_visible := cockpit_visible and enabled
 	_mirror_viewport.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE if rearview_visible else SubViewport.UPDATE_DISABLED
 	var physical_sides := cockpit_visible and not enabled and not _mounted_side_mirrors.is_empty()
 	for glass in _mounted_side_mirrors:
 		glass.visible = physical_sides
 	for viewport in _side_viewports:
-		viewport.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE if cockpit_visible and (enabled or physical_sides) else SubViewport.UPDATE_DISABLED
+		viewport.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE if cockpit_visible and enabled else SubViewport.UPDATE_DISABLED
 	update_rearview_camera()
+
+
+func set_physical_mirror_visible(index: int, visible_in_camera: bool) -> void:
+	if _virtual_mirrors_enabled:
+		return
+	var viewport := _side_viewports[index] if index < _side_viewports.size() else _mirror_viewport
+	var mode := SubViewport.UPDATE_ALWAYS if visible_in_camera else SubViewport.UPDATE_DISABLED
+	if viewport.render_target_update_mode != mode:
+		viewport.render_target_update_mode = mode
+
+
+func apply_cluster_settings(settings: Dictionary) -> void:
+	_cluster.settings = settings
+	var brightness: float = settings["brightness"]
+	_cluster.modulate = Color(brightness, brightness, brightness)
+	_cluster.queue_redraw()
 
 
 func update_rearview_camera() -> void:
@@ -755,6 +773,7 @@ func _build_cluster_screen(
 		_cluster_viewport.add_child(_cluster)
 
 	var screen := MeshInstance3D.new()
+	cluster_screen = screen
 	screen.name = "DigitalClusterScreen"
 	var panel := QuadMesh.new()
 	panel.size = dimensions

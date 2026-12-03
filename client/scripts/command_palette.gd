@@ -42,9 +42,6 @@ var _query: LineEdit
 var _scroll: ScrollContainer
 var _list: VBoxContainer
 var _empty: Label
-var _normal_row: StyleBoxFlat
-var _hover_row: StyleBoxFlat
-var _selected_row: StyleBoxFlat
 
 
 static func load_lucide_icon(name: String, color: Color, px: int = 16) -> ImageTexture:
@@ -118,19 +115,7 @@ func _ready() -> void:
 	_card.offset_left = -260.0
 	_card.offset_right = 260.0
 	_card.offset_top = 72.0
-	var frame := StyleBoxFlat.new()
-	frame.bg_color = Color("#f8fbff")
-	frame.set_corner_radius_all(6)
-	frame.set_border_width_all(1)
-	frame.border_color = Color("#d5dfe9")
-	frame.shadow_color = Color(0.06, 0.10, 0.18, 0.10)
-	frame.shadow_offset = Vector2(0, 3)
-	frame.shadow_size = 8
-	frame.content_margin_left = 10
-	frame.content_margin_right = 10
-	frame.content_margin_top = 10
-	frame.content_margin_bottom = 10
-	_card.add_theme_stylebox_override("panel", frame)
+	_card.theme_type_variation = &"CommandCard"
 	add_child(_card)
 
 	var column := VBoxContainer.new()
@@ -139,22 +124,6 @@ func _ready() -> void:
 	_query = LineEdit.new()
 	_query.placeholder_text = "Search commands"
 	_query.clear_button_enabled = true
-	_query.add_theme_color_override("font_color", Color("#162c41"))
-	_query.add_theme_color_override("caret_color", Color("#12665e"))
-	_query.add_theme_color_override("font_placeholder_color", Color("#61758a"))
-	var field := StyleBoxFlat.new()
-	field.bg_color = Color.WHITE
-	field.border_color = Color("#c1d3dc")
-	field.set_border_width_all(1)
-	field.set_corner_radius_all(6)
-	field.content_margin_left = 10
-	field.content_margin_right = 10
-	field.content_margin_top = 7
-	field.content_margin_bottom = 7
-	var focused := field.duplicate() as StyleBoxFlat
-	focused.border_color = Color("#38988d")
-	_query.add_theme_stylebox_override("normal", field)
-	_query.add_theme_stylebox_override("focus", focused)
 	_query.text_changed.connect(_rebuild_results)
 	column.add_child(_query)
 
@@ -170,12 +139,9 @@ func _ready() -> void:
 	_empty.text = "No matching commands"
 	_empty.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_empty.custom_minimum_size.y = ROW_HEIGHT
-	_empty.add_theme_color_override("font_color", Color("#61758a"))
+	_empty.theme_type_variation = &"MutedLabel"
 	column.add_child(_empty)
 	_refresh_language()
-	_normal_row = _row_style(Color.TRANSPARENT, Color.TRANSPARENT)
-	_hover_row = _row_style(Color("#eaf2f8"), Color.TRANSPARENT)
-	_selected_row = _row_style(Color("#d8eeeb"), Color("#329589"))
 	hide()
 
 
@@ -226,17 +192,6 @@ func _input(event: InputEvent) -> void:
 	get_viewport().set_input_as_handled()
 
 
-func _row_style(background: Color, marker: Color) -> StyleBoxFlat:
-	var style := StyleBoxFlat.new()
-	style.bg_color = background
-	style.set_corner_radius_all(6)
-	style.border_width_left = 3
-	style.border_color = marker
-	style.content_margin_left = 12
-	style.content_margin_right = 12
-	return style
-
-
 func _rebuild_results(query: String) -> void:
 	_matches = search(query)
 	for row in _rows:
@@ -252,11 +207,7 @@ func _rebuild_results(query: String) -> void:
 		row.focus_mode = Control.FOCUS_NONE
 		row.custom_minimum_size.y = ROW_HEIGHT
 		row.add_theme_font_size_override("font_size", 14)
-		row.add_theme_color_override("font_color", Color("#20384f"))
-		row.add_theme_color_override("font_hover_color", Color("#12392f"))
-		row.add_theme_stylebox_override("normal", _normal_row)
-		row.add_theme_stylebox_override("hover", _hover_row)
-		row.add_theme_stylebox_override("pressed", _selected_row)
+		row.theme_type_variation = &"CommandRow"
 		row.pressed.connect(_execute_and_close.bind(command.id))
 		_list.add_child(row)
 		_rows.append(row)
@@ -265,13 +216,7 @@ func _rebuild_results(query: String) -> void:
 			badge.text = command.shortcut
 			badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			badge.add_theme_font_size_override("font_size", 11)
-			badge.add_theme_color_override("font_color", Color("#64788a"))
-			var badge_style := StyleBoxFlat.new()
-			badge_style.bg_color = Color("#edf2f6")
-			badge_style.set_corner_radius_all(4)
-			badge_style.content_margin_left = 5
-			badge_style.content_margin_right = 5
-			badge.add_theme_stylebox_override("normal", badge_style)
+			badge.theme_type_variation = &"ShortcutLabel"
 			row.add_child(badge)
 			badge.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT)
 			badge.offset_left -= 10
@@ -290,12 +235,10 @@ func _rebuild_results(query: String) -> void:
 
 func _select(index: int, scroll_to_row: bool) -> void:
 	if _selected >= 0:
-		_rows[_selected].add_theme_stylebox_override("normal", _normal_row)
-		_rows[_selected].add_theme_stylebox_override("hover", _hover_row)
+		_rows[_selected].theme_type_variation = &"CommandRow"
 	_selected = index
 	var row := _rows[index]
-	row.add_theme_stylebox_override("normal", _selected_row)
-	row.add_theme_stylebox_override("hover", _selected_row)
+	row.theme_type_variation = &"CommandSelected"
 	if scroll_to_row:
 		_scroll.ensure_control_visible(row)
 

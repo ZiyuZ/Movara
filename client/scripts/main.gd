@@ -6,7 +6,10 @@ const CommandPalette := preload("res://scripts/command_palette.gd")
 const SimEventFeed := preload("res://scripts/sim_event_feed.gd")
 const HudLayoutEditor := preload("res://scripts/hud_layout_editor.gd")
 const DrivingAudio := preload("res://scripts/driving_audio.gd")
-const DropdownButton := preload("res://scripts/ui_dropdown_button.gd")
+const DropdownButton := preload("res://scripts/ui/ui_dropdown_button.gd")
+const ClientTheme := preload("res://scripts/ui/ui_theme.gd")
+const FloatingPanel := preload("res://scripts/ui/ui_floating_panel.gd")
+const CollapsibleSection := preload("res://scripts/ui/ui_collapsible_section.gd")
 const MIRROR_LAYOUT_IDS := ["mirror_left", "mirror_right", "mirror_center"]
 
 const FIXED_DT := 0.02
@@ -133,10 +136,12 @@ var _command_search_button: Button
 var _hint_label: Label
 var _error_banner: PanelContainer
 var _error_label: Label
-var _error_style: StyleBoxFlat
-var _critical_error_style: StyleBoxFlat
 var _notice_banner: PanelContainer
 var _notice_label: Label
+var _theme_mode := ""
+var _debug_panel: FloatingPanel
+var _debug_sections: Array[CollapsibleSection] = []
+var _debug_actions: Dictionary = {}
 var _loading_overlay: ColorRect
 var _loading_label: Label
 var _loading_bar: ProgressBar
@@ -205,7 +210,8 @@ func _ready() -> void:
 
 func _build_ui() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	theme = _build_light_theme()
+	_theme_mode = _client_config.values["ui"]["theme"]
+	theme = ClientTheme.build(_theme_mode)
 	var root_vbox := VBoxContainer.new()
 	root_vbox.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root_vbox.add_theme_constant_override("separation", 0)
@@ -215,15 +221,7 @@ func _build_ui() -> void:
 	var top_bar := PanelContainer.new()
 	_top_bar = top_bar
 	top_bar.z_index = 10
-	var bar_style := StyleBoxFlat.new()
-	bar_style.bg_color = Color(0.973, 0.980, 0.988, 1.0)
-	bar_style.border_width_bottom = 1
-	bar_style.border_color = Color(0.80, 0.84, 0.89, 1.0)
-	bar_style.content_margin_left = 12
-	bar_style.content_margin_right = 12
-	bar_style.content_margin_top = 8
-	bar_style.content_margin_bottom = 8
-	top_bar.add_theme_stylebox_override("panel", bar_style)
+	top_bar.theme_type_variation = &"TitleBar"
 	root_vbox.add_child(top_bar)
 
 	var hbox := HBoxContainer.new()
@@ -252,7 +250,7 @@ func _build_ui() -> void:
 	var brand := Label.new()
 	brand.text = "MOVARA"
 	brand.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	brand.add_theme_color_override("font_color", Color(0.059, 0.463, 0.431, 1.0))
+	brand.theme_type_variation = &"AccentLabel"
 	brand.add_theme_font_size_override("font_size", 15)
 	hbox.add_child(brand)
 
@@ -380,22 +378,7 @@ func _build_ui() -> void:
 	_notice_banner.anchor_bottom = 0.0
 	_notice_banner.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_notice_banner.offset_top = 12
-	var notice_style := StyleBoxFlat.new()
-	notice_style.bg_color = Color(0.996, 0.965, 0.855, 0.96)
-	notice_style.border_width_left = 1
-	notice_style.border_width_right = 1
-	notice_style.border_width_top = 1
-	notice_style.border_width_bottom = 1
-	notice_style.border_color = Color(0.92, 0.65, 0.12, 1.0)
-	notice_style.corner_radius_top_left = 6
-	notice_style.corner_radius_top_right = 6
-	notice_style.corner_radius_bottom_left = 6
-	notice_style.corner_radius_bottom_right = 6
-	notice_style.content_margin_left = 14
-	notice_style.content_margin_right = 10
-	notice_style.content_margin_top = 6
-	notice_style.content_margin_bottom = 6
-	_notice_banner.add_theme_stylebox_override("panel", notice_style)
+	_notice_banner.theme_type_variation = &"WarningCard"
 	_notice_banner.visible = false
 	stage.add_child(_notice_banner)
 
@@ -403,7 +386,7 @@ func _build_ui() -> void:
 	notice_row.add_theme_constant_override("separation", 10)
 	_notice_banner.add_child(notice_row)
 	_notice_label = Label.new()
-	_notice_label.add_theme_color_override("font_color", Color(0.471, 0.208, 0.059, 1.0))
+	_notice_label.theme_type_variation = &"WarningLabel"
 	_notice_label.add_theme_font_size_override("font_size", 12)
 	notice_row.add_child(_notice_label)
 	notice_row.add_child(_make_button("Dismiss", func() -> void: _notice_banner.visible = false))
@@ -417,26 +400,7 @@ func _build_ui() -> void:
 	_error_banner.anchor_bottom = 0.0
 	_error_banner.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_error_banner.offset_top = 12
-	var err_style := StyleBoxFlat.new()
-	err_style.bg_color = Color(0.996, 0.90, 0.90, 0.97)
-	err_style.border_width_left = 1
-	err_style.border_width_right = 1
-	err_style.border_width_top = 1
-	err_style.border_width_bottom = 1
-	err_style.border_color = Color(0.90, 0.26, 0.26, 1.0)
-	err_style.corner_radius_top_left = 6
-	err_style.corner_radius_top_right = 6
-	err_style.corner_radius_bottom_left = 6
-	err_style.corner_radius_bottom_right = 6
-	err_style.content_margin_left = 14
-	err_style.content_margin_right = 10
-	err_style.content_margin_top = 6
-	err_style.content_margin_bottom = 6
-	_error_style = err_style
-	_critical_error_style = err_style.duplicate() as StyleBoxFlat
-	_critical_error_style.bg_color = Color("#a51d2e")
-	_critical_error_style.border_color = Color("#761522")
-	_error_banner.add_theme_stylebox_override("panel", _error_style)
+	_error_banner.theme_type_variation = &"DangerCard"
 	_error_banner.visible = false
 	stage.add_child(_error_banner)
 
@@ -444,7 +408,6 @@ func _build_ui() -> void:
 	err_row.add_theme_constant_override("separation", 10)
 	_error_banner.add_child(err_row)
 	_error_label = Label.new()
-	_error_label.add_theme_color_override("font_color", Color(0.600, 0.106, 0.106, 1.0))
 	_error_label.add_theme_font_size_override("font_size", 12)
 	err_row.add_child(_error_label)
 	err_row.add_child(_make_button("Reset", _command_palette.execute_command.bind("sim.reset")))
@@ -452,22 +415,7 @@ func _build_ui() -> void:
 	# Bottom-right subtle hotkey hint (light frosted pill)
 	_hint_panel = PanelContainer.new()
 	var hint_panel := _hint_panel
-	var hint_style := StyleBoxFlat.new()
-	hint_style.bg_color = Color(0.973, 0.980, 0.988, 0.90)
-	hint_style.border_width_left = 1
-	hint_style.border_width_right = 1
-	hint_style.border_width_top = 1
-	hint_style.border_width_bottom = 1
-	hint_style.border_color = Color(0.80, 0.84, 0.89, 1.0)
-	hint_style.corner_radius_top_left = 6
-	hint_style.corner_radius_top_right = 6
-	hint_style.corner_radius_bottom_left = 6
-	hint_style.corner_radius_bottom_right = 6
-	hint_style.content_margin_left = 10
-	hint_style.content_margin_right = 10
-	hint_style.content_margin_top = 6
-	hint_style.content_margin_bottom = 6
-	hint_panel.add_theme_stylebox_override("panel", hint_style)
+	hint_panel.theme_type_variation = &"HintCard"
 	hint_panel.anchor_left = 1.0
 	hint_panel.anchor_right = 1.0
 	hint_panel.anchor_top = 1.0
@@ -481,7 +429,6 @@ func _build_ui() -> void:
 	_hint_label = Label.new()
 	_hint_label.clip_text = true
 	_hint_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	_hint_label.add_theme_color_override("font_color", Color(0.24, 0.31, 0.40, 1.0))
 	_hint_label.add_theme_font_size_override("font_size", 12)
 	hint_panel.add_child(_hint_label)
 
@@ -498,22 +445,7 @@ func _build_ui() -> void:
 	_loading_overlay.add_child(center_box)
 
 	var card := PanelContainer.new()
-	var card_style := StyleBoxFlat.new()
-	card_style.bg_color = Color(1.0, 1.0, 1.0, 0.98)
-	card_style.border_width_left = 1
-	card_style.border_width_right = 1
-	card_style.border_width_top = 1
-	card_style.border_width_bottom = 1
-	card_style.border_color = Color(0.78, 0.83, 0.88, 1.0)
-	card_style.corner_radius_top_left = 8
-	card_style.corner_radius_top_right = 8
-	card_style.corner_radius_bottom_left = 8
-	card_style.corner_radius_bottom_right = 8
-	card_style.content_margin_left = 22
-	card_style.content_margin_right = 22
-	card_style.content_margin_top = 16
-	card_style.content_margin_bottom = 16
-	card.add_theme_stylebox_override("panel", card_style)
+	card.theme_type_variation = &"InputCard"
 	card.custom_minimum_size = Vector2(360, 0)
 	center_box.add_child(card)
 
@@ -523,7 +455,6 @@ func _build_ui() -> void:
 
 	_loading_label = Label.new()
 	_loading_label.text = "Loading map..."
-	_loading_label.add_theme_color_override("font_color", Color(0.06, 0.09, 0.16, 1.0))
 	_loading_label.add_theme_font_size_override("font_size", 14)
 	card_vbox.add_child(_loading_label)
 
@@ -537,11 +468,18 @@ func _build_ui() -> void:
 	card_vbox.add_child(_loading_bar)
 
 	_build_launcher(stage)
+	_build_debug_panel(stage)
+	_loading_overlay.visibility_changed.connect(_refresh_toolbar_availability)
 	_build_hud_layout_editor(stage)
 	_refresh_labels()
 
 
 func _register_commands() -> void:
+	_command_palette.register_command("preferences.theme", "Preferences", "偏好设置", "Toggle Light / Dark Theme",
+		"切换亮色 / 暗色主题", ["theme", "light", "dark", "主题", "亮色", "暗色"], _toggle_theme)
+	if OS.is_debug_build() or OS.has_feature("editor"):
+		_command_palette.register_command("debug.panel", "Debug", "调试", "Debug Panel", "调试面板",
+			["debug", "调试"], _toggle_debug_panel)
 	_command_palette.register_command("view.edit_layout", "View", "视图", "Edit HUD Layout", "编辑界面布局",
 		["layout", "edit", "布局", "调整", "后视镜"], _toggle_hud_layout, [KEY_F2])
 	_command_palette.register_command("ui.commands", "View", "视图", "Open Command Palette", "打开命令面板",
@@ -670,7 +608,7 @@ func _build_titlebar_menus(bar: HBoxContainer) -> void:
 		_add_menu_command(environment, "sun." + preset.to_lower())
 
 	var preferences := _make_title_menu(bar, "Preferences", "偏好设置")
-	for id in ["preferences.open", "preferences.reload", "preferences.language"]:
+	for id in ["preferences.open", "preferences.reload", "preferences.language", "preferences.theme"]:
 		_add_menu_command(preferences, id)
 	preferences.add_separator()
 	_add_menu_command(preferences, "preferences.mute_audio", true)
@@ -679,6 +617,8 @@ func _build_titlebar_menus(bar: HBoxContainer) -> void:
 
 	if OS.is_debug_build() or OS.has_feature("editor"):
 		var debug_menu := _make_title_menu(bar, "Debug", "调试")
+		_add_menu_command(debug_menu, "debug.panel", true)
+		debug_menu.add_separator()
 		for id in ["sim.step", "contact.clear"]:
 			_add_menu_command(debug_menu, id)
 		debug_menu.add_separator()
@@ -710,6 +650,8 @@ func _refresh_client_language() -> void:
 		control.tooltip_text = _text(titles[0], titles[1])
 	_file_menu.set_item_text(0, _text("Map", "地图"))
 	_launcher.set_language(_command_palette.display_language)
+	_event_feed.set_preview(_hud_layout_editor.active, _command_palette.display_language)
+	_refresh_debug_panel()
 	for id in _menu_items:
 		var item: Array = _menu_items[id]
 		(item[0] as PopupMenu).set_item_text(item[1], _command_palette.command_title(id))
@@ -761,11 +703,7 @@ func _make_title_menu(bar: HBoxContainer, title: String, title_zh: String) -> Po
 	button.focus_mode = Control.FOCUS_NONE
 	button.switch_on_hover = true
 	button.add_theme_font_size_override("font_size", 14)
-	for state in ["normal", "hover", "pressed"]:
-		var style := theme.get_stylebox(state, "Button").duplicate() as StyleBoxFlat
-		style.content_margin_left = 3
-		style.content_margin_right = 3
-		button.add_theme_stylebox_override(state, style)
+	button.theme_type_variation = &"TitleMenu"
 	bar.add_child(button)
 	var popup := button.get_popup()
 	popup.theme = theme
@@ -804,6 +742,7 @@ func _build_launcher(stage: Control) -> void:
 	_launcher.startup_changed.connect(_set_launcher_on_startup)
 	_launcher.language_requested.connect(_command_palette.execute_command.bind("preferences.language"))
 	_launcher.return_requested.connect(_launcher.complete)
+	_launcher.visibility_changed.connect(_refresh_toolbar_availability)
 
 
 func _open_startup_launcher() -> void:
@@ -883,6 +822,8 @@ func _launch_remote_from_overlay(address: String) -> void:
 
 
 func _toggle_command_palette() -> void:
+	if _command_search_button.disabled:
+		return
 	_set_hud_layout_editing(false)
 	_hide_settings_panels()
 	_command_palette.toggle()
@@ -902,7 +843,26 @@ func _toggle_command_language() -> void:
 	_schedule_settings_save()
 
 
+func _toggle_theme() -> void:
+	var settings: Dictionary = _client_config.values["ui"]
+	settings["theme"] = "light" if settings["theme"] == "dark" else "dark"
+	_apply_theme()
+	_schedule_settings_save()
+
+
+func _apply_theme() -> void:
+	var mode: String = _client_config.values["ui"]["theme"]
+	if mode != _theme_mode:
+		_theme_mode = mode
+		theme = ClientTheme.build(mode)
+		for item: Array in _menu_items.values():
+			(item[0] as PopupMenu).theme = theme
+		_launcher.theme = theme
+	_loading_overlay.color = Color(get_theme_color("surface", "Movara"), 0.76)
+
+
 func _apply_client_settings() -> void:
+	_apply_theme()
 	var ui: Dictionary = _client_config.values["ui"]
 	_command_palette.display_language = ui["language"]
 
@@ -913,6 +873,7 @@ func _apply_client_settings() -> void:
 	_hud_layout_editor.set_camera_settings(cockpit, ClientConfig.CAMERA_PROPERTIES)
 	_select_ego_model(String(cockpit["ego_model"]), false)
 	_scene_3d.ego_vehicle.set_headlight_mode(cockpit["headlight_mode"])
+	_scene_3d.ego_vehicle.apply_cluster_settings(cockpit["cluster"])
 	_apply_audio_settings()
 	_hide_wheel_toggle.set_pressed_no_signal(cockpit["hide_steering_wheel"])
 	_side_mirrors_toggle.set_pressed_no_signal(cockpit["virtual_side_mirrors"])
@@ -1106,39 +1067,99 @@ func _build_hud_layout_editor(stage: Control) -> void:
 	_hud_layout_editor.reset_requested.connect(_reset_hud_layout)
 	_hud_layout_editor.finished.connect(_set_hud_layout_editing.bind(false))
 	_hud_layout_editor.camera_changed.connect(_on_editor_camera_changed)
+	_hud_layout_editor.center_mirror_dragged.connect(_drag_center_mirror)
 
 
 func _on_editor_camera_changed() -> void:
+	_scene_3d.ego_vehicle.apply_cluster_settings(_client_config.values["cockpit"]["cluster"])
 	_apply_cockpit_calibration()
 	_update_driver_projection()
+	_refresh_physical_mirror_markers()
 	_refresh_settings_controls()
 	_schedule_settings_save()
 
 
+func _drag_center_mirror(delta: Vector2) -> void:
+	var ego := _scene_3d.ego_vehicle
+	var mirrors := ego.physical_mirror_nodes()
+	if mirrors.size() < 3:
+		return
+	var glass := mirrors[2]
+	if not is_instance_valid(glass):
+		return
+	var camera := _scene_3d.camera
+	var center := glass.global_transform * glass.get_aabb().get_center()
+	var depth := -camera.to_local(center).z
+	if depth <= camera.near:
+		return
+	var pixel := camera.unproject_position(center)
+	var displacement := camera.project_position(pixel + delta, depth) - camera.project_position(pixel, depth)
+	var shift := ego.global_basis.inverse() * displacement
+	var cockpit: Dictionary = _client_config.values["cockpit"]
+	var keys := ["center_mirror_x", "center_mirror_y", "center_mirror_z"]
+	for axis in 3:
+		var key: String = keys[axis]
+		var limits: Vector2 = ClientConfig.COCKPIT_CALIBRATION_LIMITS[key]
+		cockpit[key] = clampf(float(cockpit[key]) + shift[axis], limits.x, limits.y)
+	_on_editor_camera_changed()
+
+
 func _refresh_physical_mirror_markers() -> void:
+	var camera := _scene_3d.camera
+	var vehicle := _scene_3d.ego_vehicle
 	var physical_enabled := _in_driver_view() and not _side_mirrors_toggle.button_pressed
 	var markers := {}
-	if _hud_layout_editor.active and physical_enabled:
-		var camera := _scene_3d.camera
-		var mirrors := _scene_3d.ego_vehicle.physical_mirror_nodes()
-		var viewport_rect := Rect2(Vector2.ZERO, Vector2(_viewport_3d.size))
-		for index in mirrors.size():
-			var glass := mirrors[index]
-			if glass == null or not glass.is_visible_in_tree():
-				continue
-			var bounds := glass.get_aabb()
-			var center := glass.global_transform * bounds.get_center()
-			if camera.is_position_behind(center):
-				continue
-			var rect := Rect2(camera.unproject_position(center), Vector2.ZERO)
-			for corner in 8:
-				var point := glass.global_transform * bounds.get_endpoint(corner)
-				if not camera.is_position_behind(point):
-					rect = rect.expand(camera.unproject_position(point))
-			rect = rect.grow(5.0).intersection(viewport_rect)
-			if rect.has_area():
-				markers[MIRROR_LAYOUT_IDS[index]] = rect
-	_hud_layout_editor.set_physical_mirror_markers(markers, physical_enabled)
+	var viewport_rect := Rect2(Vector2.ZERO, Vector2(_viewport_3d.size))
+	var mirrors := vehicle.physical_mirror_nodes()
+	for index in mirrors.size():
+		var rect := _project_cockpit_surface(mirrors[index], camera, viewport_rect) if physical_enabled else Rect2()
+		vehicle.set_physical_mirror_visible(index, rect.has_area())
+		if _hud_layout_editor.active and rect.has_area():
+			markers[MIRROR_LAYOUT_IDS[index]] = rect.grow(5.0).intersection(viewport_rect)
+	if _hud_layout_editor.active and _in_driver_view():
+		var cluster := _project_cockpit_surface(vehicle.cluster_screen, camera, viewport_rect)
+		if cluster.has_area():
+			markers["cluster"] = cluster.grow(5.0).intersection(viewport_rect)
+	_hud_layout_editor.set_physical_mirror_markers(markers)
+
+
+func _project_cockpit_surface(mesh: MeshInstance3D, camera: Camera3D, viewport_rect: Rect2) -> Rect2:
+	if not is_instance_valid(mesh) or not mesh.is_visible_in_tree():
+		return Rect2()
+	var bounds := mesh.get_aabb()
+	var transform := camera.global_transform.affine_inverse() * mesh.global_transform
+	var projected := PackedVector2Array()
+	var near_plane := -camera.near
+	for corner in 8:
+		var point := transform * bounds.get_endpoint(corner)
+		if point.z <= near_plane:
+			projected.append(camera.unproject_position(camera.to_global(point)))
+			continue
+		for axis in [1, 2, 4]:
+			var neighbor := transform * bounds.get_endpoint(corner ^ axis)
+			if neighbor.z < near_plane:
+				var clipped := point.lerp(neighbor, (near_plane - point.z) / (neighbor.z - point.z))
+				projected.append(camera.unproject_position(camera.to_global(clipped)))
+	if projected.is_empty():
+		return Rect2()
+	var rect := Rect2(projected[0], Vector2.ZERO)
+	for point in projected:
+		rect = rect.expand(point)
+	if viewport_rect.encloses(rect) or not viewport_rect.intersects(rect):
+		return rect.intersection(viewport_rect)
+	var hull := Geometry2D.convex_hull(projected)
+	if hull.size() > 1 and hull[0].is_equal_approx(hull[-1]):
+		hull.remove_at(hull.size() - 1)
+	var screen := PackedVector2Array([viewport_rect.position, Vector2(viewport_rect.end.x, viewport_rect.position.y),
+		viewport_rect.end, Vector2(viewport_rect.position.x, viewport_rect.end.y)])
+	if hull.size() < 3:
+		return Rect2()
+	for polygon in Geometry2D.intersect_polygons(hull, screen):
+		var clipped_rect := Rect2(polygon[0], Vector2.ZERO)
+		for point in polygon:
+			clipped_rect = clipped_rect.expand(point)
+		return clipped_rect
+	return Rect2()
 
 
 func _toggle_hud_layout() -> void:
@@ -1153,6 +1174,7 @@ func _set_hud_layout_editing(enabled: bool) -> void:
 	if enabled:
 		_hide_settings_panels()
 	_hud_layout_editor.set_editing(enabled)
+	_event_feed.set_preview(enabled, _command_palette.display_language)
 	_refresh_physical_mirror_markers()
 	var item: Array = _menu_items["view.edit_layout"]
 	(item[0] as PopupMenu).set_item_checked(item[1], enabled)
@@ -1176,7 +1198,7 @@ func _apply_hud_component(id: String) -> void:
 	var settings: Dictionary = _client_config.values["layout"][id]
 	var mirror_index := MIRROR_LAYOUT_IDS.find(id)
 	if mirror_index >= 0:
-		_scene_3d.ego_vehicle.set_mirror_camera_params(mirror_index, settings["yaw_deg"], settings["pitch_deg"], settings["fov_deg"])
+		_scene_3d.ego_vehicle.set_mirror_camera_params(mirror_index, settings["yaw_deg"], settings["pitch_deg"], settings["fov_deg"], settings["roll_deg"])
 		(_mirror_panels[mirror_index].get_child(0) as TextureRect).flip_h = settings["flip_h"]
 		return
 	match id:
@@ -1312,6 +1334,8 @@ func _refresh_side_mirrors() -> void:
 	_scene_3d.ego_vehicle.set_virtual_mirrors_enabled(enabled)
 	for index in _mirror_panels.size():
 		_resize_virtual_mirror(index, _mirror_panels[index].get_child(0) as TextureRect)
+	if _hud_layout_editor != null:
+		_refresh_physical_mirror_markers()
 
 
 func _resize_virtual_mirror(index: int, texture: TextureRect) -> void:
@@ -1323,16 +1347,7 @@ func _build_telemetry_panel(stage: Control) -> void:
 	_telemetry_panel = PanelContainer.new()
 	_telemetry_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_telemetry_panel.z_index = 10
-	var panel := StyleBoxFlat.new()
-	panel.bg_color = Color(0.965, 0.98, 0.995, 0.82)
-	panel.border_color = Color(0.57, 0.65, 0.73, 0.65)
-	panel.set_border_width_all(1)
-	panel.set_corner_radius_all(6)
-	panel.content_margin_left = 8
-	panel.content_margin_right = 8
-	panel.content_margin_top = 4
-	panel.content_margin_bottom = 4
-	_telemetry_panel.add_theme_stylebox_override("panel", panel)
+	_telemetry_panel.theme_type_variation = &"StatusCard"
 	stage.add_child(_telemetry_panel)
 
 	_status_label = Label.new()
@@ -1340,7 +1355,6 @@ func _build_telemetry_panel(stage: Control) -> void:
 	_status_label.clip_text = true
 	_status_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_status_label.add_theme_font_size_override("font_size", 11)
-	_status_label.add_theme_color_override("font_color", Color("#364b5d"))
 	var font := SystemFont.new()
 	font.font_names = PackedStringArray(["Cascadia Mono", "Consolas", "Monospace"])
 	_status_label.add_theme_font_override("font", font)
@@ -1366,7 +1380,7 @@ func _on_cockpit_display_changed(enabled: bool, key: String) -> void:
 func _refresh_cockpit_interaction() -> void:
 	var driving := _in_driver_view()
 	var immersive := driving and _immersive_toggle.button_pressed
-	_btn_cockpit.set_available(is_3d_view)
+	_refresh_toolbar_availability()
 	if not is_3d_view:
 		_cockpit_panel.hide()
 	_driver_view_toggle.set_pressed_no_signal(driving)
@@ -1536,8 +1550,8 @@ func _load_client_icons() -> void:
 		# A neutral stroke lets the close button tint the same icon white on hover.
 		_window_icons[name] = CommandPalette.load_lucide_icon(icons[name], Color.WHITE, 16 if name == "close" else 14)
 	for name in ["search", "layers", "car", "sun", "eye", "sliders-horizontal"]:
-		_toolbar_icons[name] = CommandPalette.load_lucide_icon(name, Color("#355167"), 16 if name in ["layers", "car"] else 14)
-	_toolbar_icons["chevron-down"] = CommandPalette.load_lucide_icon("chevron-down", Color("#355167"), 12)
+		_toolbar_icons[name] = CommandPalette.load_lucide_icon(name, Color.WHITE, 16 if name in ["layers", "car"] else 14)
+	_toolbar_icons["chevron-down"] = CommandPalette.load_lucide_icon("chevron-down", Color.WHITE, 12)
 	for name in ["play", "pause"]:
 		_toolbar_icons[name] = CommandPalette.load_lucide_icon(name, Color.WHITE, 16)
 
@@ -1554,25 +1568,12 @@ func _build_window_controls(bar: HBoxContainer) -> void:
 	var close := _make_button("", _command_palette.execute_command.bind("app.quit"))
 	close.icon = _window_icons.get("close")
 	_localize_tooltip(close, "Close", "关闭")
-	var base := StyleBoxFlat.new()
-	base.bg_color = Color.TRANSPARENT
-	base.set_corner_radius_all(6)
-	var hover := base.duplicate() as StyleBoxFlat
-	hover.bg_color = Color("#e4ebf4")
-	var danger := hover.duplicate() as StyleBoxFlat
-	danger.bg_color = Color("#e11d48")
 	for button in [minimize, _btn_maximize, close]:
 		button.custom_minimum_size = Vector2(36, 28)
 		button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		button.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		button.add_theme_constant_override("icon_max_width", 16)
-		button.add_theme_stylebox_override("normal", base)
-		button.add_theme_stylebox_override("hover", danger if button == close else hover)
-		button.add_theme_stylebox_override("pressed", danger if button == close else hover)
-		button.add_theme_stylebox_override("hover_pressed", danger if button == close else hover)
-		button.add_theme_color_override("icon_normal_color", Color("#1e293b"))
-		for color_name in ["icon_hover_color", "icon_pressed_color", "icon_hover_pressed_color"]:
-			button.add_theme_color_override(color_name, Color.WHITE if button == close else Color("#1e293b"))
+		button.theme_type_variation = &"WindowCloseButton" if button == close else &"WindowButton"
 		controls.add_child(button)
 
 
@@ -1580,11 +1581,7 @@ func _build_window_border() -> void:
 	var border := Panel.new()
 	border.z_index = 48
 	border.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color.TRANSPARENT
-	style.border_color = Color(0.22, 0.35, 0.48, 0.25)
-	style.set_border_width_all(1)
-	border.add_theme_stylebox_override("panel", style)
+	border.theme_type_variation = &"WindowOutline"
 	add_child(border)
 	border.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
@@ -1678,19 +1675,7 @@ func _build_contact_card(stage: Control) -> void:
 
 	var card := PanelContainer.new()
 	card.custom_minimum_size.x = 370
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color("#f8fbff")
-	style.set_corner_radius_all(10)
-	style.set_border_width_all(1)
-	style.border_color = Color("#bbc8d6")
-	style.content_margin_left = 20
-	style.content_margin_right = 20
-	style.content_margin_top = 16
-	style.content_margin_bottom = 16
-	style.shadow_color = Color(0.06, 0.10, 0.18, 0.09)
-	style.shadow_size = 6
-	style.shadow_offset = Vector2(0, 3)
-	card.add_theme_stylebox_override("panel", style)
+	card.theme_type_variation = &"InputCard"
 	_contact_overlay.add_child(card)
 
 	var column := VBoxContainer.new()
@@ -1699,11 +1684,9 @@ func _build_contact_card(stage: Control) -> void:
 	var heading := Label.new()
 	heading.text = "Contact details"
 	heading.add_theme_font_size_override("font_size", 18)
-	heading.add_theme_color_override("font_color", Color("#182b3d"))
 	column.add_child(heading)
 
 	_contact_details = Label.new()
-	_contact_details.add_theme_color_override("font_color", Color("#243a50"))
 	column.add_child(_contact_details)
 
 	var actions := HBoxContainer.new()
@@ -1792,145 +1775,6 @@ func _reset_contact_ui() -> void:
 	_event_feed.clear()
 
 
-func _build_light_theme() -> Theme:
-	var t := Theme.new()
-	var normal := StyleBoxFlat.new()
-	normal.bg_color = Color(1.0, 1.0, 1.0, 1.0)
-	normal.border_width_left = 1
-	normal.border_width_right = 1
-	normal.border_width_top = 1
-	normal.border_width_bottom = 1
-	normal.border_color = Color(0.79, 0.84, 0.89, 1.0)
-	normal.set_corner_radius_all(6)
-	normal.content_margin_left = 10
-	normal.content_margin_right = 10
-	normal.content_margin_top = 4
-	normal.content_margin_bottom = 4
-
-	var hover := normal.duplicate() as StyleBoxFlat
-	hover.bg_color = Color(0.92, 0.95, 0.97, 1.0)
-	hover.border_color = Color(0.09, 0.49, 0.47, 0.7)
-
-	var pressed := normal.duplicate() as StyleBoxFlat
-	pressed.bg_color = Color(0.86, 0.93, 0.92, 1.0)
-
-	var disabled := normal.duplicate() as StyleBoxFlat
-	disabled.bg_color = Color(0.95, 0.96, 0.98, 1.0)
-	disabled.border_color = Color(0.86, 0.89, 0.93, 1.0)
-
-	for cls in ["Button", "OptionButton", "MenuButton"]:
-		t.set_stylebox("normal", cls, normal)
-		t.set_stylebox("hover", cls, hover)
-		t.set_stylebox("pressed", cls, pressed)
-		t.set_stylebox("disabled", cls, disabled)
-		t.set_color("font_color", cls, Color(0.09, 0.14, 0.21, 1.0))
-		t.set_color("font_hover_color", cls, Color(0.05, 0.09, 0.15, 1.0))
-		t.set_color("font_pressed_color", cls, Color(0.06, 0.46, 0.43, 1.0))
-		t.set_color("font_hover_pressed_color", cls, Color(0.06, 0.46, 0.43, 1.0))
-		t.set_color("font_focus_color", cls, Color(0.09, 0.14, 0.21, 1.0))
-		t.set_color("font_disabled_color", cls, Color(0.58, 0.64, 0.72, 1.0))
-
-	t.set_type_variation(&"ToolbarButton", &"Button")
-	for state in ["normal", "hover", "pressed", "hover_pressed", "disabled"]:
-		var style: StyleBoxFlat = t.get_stylebox("pressed" if state == "hover_pressed" else state, "Button").duplicate()
-		style.content_margin_left = 6
-		style.content_margin_right = 6
-		t.set_stylebox(state, "ToolbarButton", style)
-	_add_run_button_theme(t, &"PauseToolbarButton", Color("#fee2e2"), Color("#fca5a5"), Color("#b91c1c"), Color("#dc2626"))
-	_add_run_button_theme(t, &"RunToolbarButton", Color("#ccfbf1"), Color("#5eead4"), Color("#0f766e"), Color("#0d9488"))
-
-	var toggle_hover := normal.duplicate() as StyleBoxFlat
-	toggle_hover.bg_color = Color("#eef2f6")
-	var toggle_pressed := normal.duplicate() as StyleBoxFlat
-	toggle_pressed.bg_color = Color("#e0f0ed")
-	t.set_stylebox("normal", "CheckButton", normal)
-	t.set_stylebox("hover", "CheckButton", toggle_hover)
-	t.set_stylebox("pressed", "CheckButton", toggle_pressed)
-	t.set_stylebox("hover_pressed", "CheckButton", toggle_hover)
-	t.set_stylebox("disabled", "CheckButton", disabled)
-	for variant in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color", "font_focus_color"]:
-		t.set_color(variant, "CheckButton", Color("#1e293b"))
-	t.set_color("font_disabled_color", "CheckButton", Color("#8292a4"))
-	for checked in [true, false]:
-		var icon_name := "checked" if checked else "unchecked"
-		t.set_icon(icon_name, "CheckButton", _make_switch_icon(checked, false))
-		t.set_icon(icon_name + "_disabled", "CheckButton", _make_switch_icon(checked, true))
-
-	var popup := StyleBoxFlat.new()
-	popup.bg_color = Color(0.985, 0.990, 0.996, 0.98)
-	popup.set_border_width_all(1)
-	popup.border_color = Color(0.82, 0.86, 0.91, 1.0)
-	popup.set_corner_radius_all(6)
-	popup.set_content_margin_all(5.0)
-	popup.shadow_size = 6
-	popup.shadow_offset = Vector2(0, 3)
-	popup.shadow_color = Color(0.06, 0.10, 0.18, 0.09)
-	t.set_stylebox("panel", "PopupMenu", popup)
-	var popup_hover := StyleBoxFlat.new()
-	popup_hover.bg_color = Color(0.88, 0.95, 0.98, 1.0)
-	popup_hover.set_corner_radius_all(4)
-	t.set_stylebox("hover", "PopupMenu", popup_hover)
-	var separator := StyleBoxLine.new()
-	separator.color = Color("#dce5ed")
-	t.set_stylebox("separator", "PopupMenu", separator)
-	t.set_color("font_color", "PopupMenu", Color(0.12, 0.17, 0.24))
-	t.set_color("font_hover_color", "PopupMenu", Color(0.06, 0.10, 0.16))
-	t.set_color("font_disabled_color", "PopupMenu", Color(0.55, 0.61, 0.69))
-	t.set_color("font_accelerator_color", "PopupMenu", Color(0.42, 0.49, 0.58))
-	t.set_color("font_separator_color", "PopupMenu", Color(0.42, 0.49, 0.58))
-
-	var pb_bg := StyleBoxFlat.new()
-	pb_bg.bg_color = Color(0.89, 0.92, 0.95, 1.0)
-	pb_bg.corner_radius_top_left = 4
-	pb_bg.corner_radius_top_right = 4
-	pb_bg.corner_radius_bottom_left = 4
-	pb_bg.corner_radius_bottom_right = 4
-	var pb_fill := StyleBoxFlat.new()
-	pb_fill.bg_color = Color(0.09, 0.49, 0.47, 1.0)
-	pb_fill.corner_radius_top_left = 4
-	pb_fill.corner_radius_top_right = 4
-	pb_fill.corner_radius_bottom_left = 4
-	pb_fill.corner_radius_bottom_right = 4
-	t.set_stylebox("background", "ProgressBar", pb_bg)
-	t.set_stylebox("fill", "ProgressBar", pb_fill)
-	t.set_color("font_color", "ProgressBar", Color(0.09, 0.14, 0.21, 1.0))
-	return t
-
-
-func _add_run_button_theme(target: Theme, variation: StringName, background: Color, border: Color, foreground: Color, active: Color) -> void:
-	target.set_type_variation(variation, &"ToolbarButton")
-	var normal: StyleBoxFlat = target.get_stylebox("normal", "ToolbarButton").duplicate()
-	normal.bg_color = background
-	normal.border_color = border
-	target.set_stylebox("normal", variation, normal)
-	target.set_color("font_color", variation, foreground)
-	target.set_color("icon_normal_color", variation, foreground)
-
-	var highlighted := normal.duplicate() as StyleBoxFlat
-	highlighted.bg_color = active
-	highlighted.border_color = active
-	for state in ["hover", "pressed", "hover_pressed"]:
-		target.set_stylebox(state, variation, highlighted)
-		target.set_color("font_%s_color" % state, variation, Color.WHITE)
-		target.set_color("icon_%s_color" % state, variation, Color.WHITE)
-
-
-func _make_switch_icon(checked: bool, disabled: bool) -> ImageTexture:
-	var track := "#16847a" if checked else "#b9c5d1"
-	if disabled:
-		track = "#9eb8b7" if checked else "#d4dde6"
-	var knob := 26 if checked else 10
-	var svg := '<svg xmlns="http://www.w3.org/2000/svg" width="36" height="20" viewBox="0 0 36 20">' + (
-		'<rect x="1" y="1" width="34" height="18" rx="9" fill="%s"/>' % track
-	) + ('<circle cx="%d" cy="10.8" r="7" fill="#0f2930" opacity=".16"/>' % knob
-	) + ('<circle cx="%d" cy="10" r="6.8" fill="#ffffff"/></svg>' % knob)
-	var image := Image.new()
-	if image.load_svg_from_string(svg) != OK:
-		push_error("Could not load CheckButton switch icon")
-		return null
-	return ImageTexture.create_from_image(image)
-
-
 func _make_button(label: String, callback: Callable, tip: String = "") -> Button:
 	var btn := Button.new()
 	btn.text = label
@@ -1942,6 +1786,7 @@ func _make_button(label: String, callback: Callable, tip: String = "") -> Button
 
 func _make_toolbar_dropdown(english: String, chinese: String, icon_name: String, command: String) -> DropdownButton:
 	var button := DropdownButton.new()
+	button.theme_type_variation = &"ToolbarButton"
 	button.configure(_toolbar_icons[icon_name], _toolbar_icons["chevron-down"])
 	_localize_text(button.caption, english, chinese)
 	button.pressed.connect(_command_palette.execute_command.bind(command))
@@ -2303,8 +2148,7 @@ func _render_views(delta: float, alpha: float) -> void:
 	_tactical_2d.set_snapshot_data(snapshot_data, prev_snapshot_data, alpha)
 	_scene_3d.sync_snapshot(bridge, snapshot_data, delta, prev_snapshot_data, alpha)
 	_update_windshield_hud()
-	if _hud_layout_editor.active:
-		_refresh_physical_mirror_markers()
+	_refresh_physical_mirror_markers()
 
 
 func _in_driver_view() -> bool:
@@ -2473,16 +2317,7 @@ func _do_clear_contact() -> void:
 func _make_settings_panel() -> VBoxContainer:
 	var panel := PanelContainer.new()
 	panel.z_index = 24
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color("#f8fbff")
-	style.set_corner_radius_all(6)
-	style.set_border_width_all(1)
-	style.border_color = Color(0.06, 0.10, 0.18, 0.12)
-	style.shadow_size = 6
-	style.shadow_offset = Vector2(0, 2)
-	style.shadow_color = Color(0.06, 0.10, 0.18, 0.08)
-	style.set_content_margin_all(12)
-	panel.add_theme_stylebox_override("panel", style)
+	panel.theme_type_variation = &"SettingsCard"
 	add_child(panel)
 	panel.hide()
 	var column := VBoxContainer.new()
@@ -2660,7 +2495,6 @@ func _add_panel_toggle(column: VBoxContainer, english: String, chinese: String, 
 func _make_panel_label(column: Container) -> Label:
 	var label := Label.new()
 	label.add_theme_font_size_override("font_size", 12)
-	label.add_theme_color_override("font_color", Color("#596e81"))
 	column.add_child(label)
 	return label
 
@@ -2673,7 +2507,6 @@ func _add_settings_slider(column: VBoxContainer, title: String, title_zh: String
 	_localize_text(label, title, title_zh)
 	label.custom_minimum_size.x = 143
 	label.add_theme_font_size_override("font_size", 13)
-	label.add_theme_color_override("font_color", Color("#243a50"))
 	row.add_child(label)
 	var slider := HSlider.new()
 	slider.min_value = minimum
@@ -2692,7 +2525,6 @@ func _add_settings_slider(column: VBoxContainer, title: String, title_zh: String
 	value.custom_minimum_size.x = 112 if key == "vertical_fov_deg" else 42
 	value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	value.add_theme_font_size_override("font_size", 13)
-	value.add_theme_color_override("font_color", Color("#476479"))
 	row.add_child(value)
 	_slider_labels[key] = value
 
@@ -2764,17 +2596,11 @@ func _add_environment_options(
 	var label := Label.new()
 	_localize_text(label, title, title_zh)
 	label.add_theme_font_size_override("font_size", 13)
-	label.add_theme_color_override("font_color", Color("#243a50"))
 	column.add_child(label)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 4)
 	column.add_child(row)
 	var group := ButtonGroup.new()
-	var active := StyleBoxFlat.new()
-	active.bg_color = Color("#d7eeeb")
-	active.border_color = Color("#79b6b0")
-	active.set_border_width_all(1)
-	active.set_corner_radius_all(6)
 	var buttons: Array[Button] = []
 	for index in options.size():
 		var command_id := command_group + "." + options[index].to_lower()
@@ -2783,8 +2609,6 @@ func _add_environment_options(
 		button.toggle_mode = true
 		button.button_group = group
 		button.button_pressed = index == selected
-		button.add_theme_stylebox_override("pressed", active)
-		button.add_theme_stylebox_override("hover_pressed", active)
 		row.add_child(button)
 		buttons.append(button)
 	return buttons
@@ -2971,17 +2795,81 @@ func _on_pedestrian_clicked(entity_id: int, target_core: Vector2) -> void:
 	_render_views(0.0, 1.0)
 
 
+func _refresh_toolbar_availability() -> void:
+	if _launcher == null or _loading_overlay == null:
+		return
+	var ready := not map_data.is_empty() and not _launcher.visible and not _loading_overlay.visible
+	_btn_play.disabled = not ready or _simulation_halted()
+	_btn_mode.disabled = not ready or not _critical_sync_fault.is_empty()
+	_btn_view.disabled = not ready
+	_btn_env.set_available(ready)
+	_btn_cockpit.set_available(ready and is_3d_view)
+	_btn_traffic.set_available(ready)
+	_command_search_button.disabled = not ready
+	_refresh_debug_panel()
+
+
+func _build_debug_panel(stage: Control) -> void:
+	if not _menu_items.has("debug.panel"):
+		return
+	_debug_panel = FloatingPanel.new()
+	_debug_panel.name = "DebugPanel"
+	_debug_panel.z_index = 28
+	_debug_panel.position = Vector2(28, 56)
+	_debug_panel.custom_minimum_size.x = 245
+	stage.add_child(_debug_panel)
+	_debug_panel.close_button.icon = _window_icons["close"]
+	for ids in [["sim.step", "contact.clear"], ["hazard.cone", "hazard.debris", "hazard.clear"]]:
+		var section := CollapsibleSection.new()
+		_debug_panel.content.add_child(section)
+		section.configure("", _debug_sections.is_empty())
+		section.content.visibility_changed.connect(func() -> void: _debug_panel.reset_size.call_deferred())
+		_debug_sections.append(section)
+		for id in ids:
+			var button := _make_button("", _command_palette.execute_command.bind(id))
+			section.content.add_child(button)
+			_debug_actions[id] = button
+	_debug_panel.visibility_changed.connect(_refresh_debug_panel)
+	_debug_panel.hide()
+
+
+func _toggle_debug_panel() -> void:
+	if _debug_panel != null:
+		_debug_panel.visible = not _debug_panel.visible
+
+
+func _refresh_debug_panel() -> void:
+	if _debug_panel == null:
+		return
+	_debug_panel.heading.text = _text("Debug Panel", "调试面板")
+	_debug_panel.close_button.tooltip_text = _text("Close", "关闭")
+	_debug_sections[0].set_title(_text("Simulation", "仿真"))
+	_debug_sections[1].set_title(_text("Hazards", "抛洒物"))
+	var item: Array = _menu_items["debug.panel"]
+	(item[0] as PopupMenu).set_item_checked(item[1], _debug_panel.visible)
+	for id in _debug_actions:
+		var button: Button = _debug_actions[id]
+		button.text = _command_palette.command_title(id)
+		button.disabled = _command_search_button.disabled or _simulation_halted()
+		if id == "contact.clear":
+			button.disabled = button.disabled or snapshot_data.get("active_contacts", []).is_empty()
+
+
 func _sync_error_banner() -> void:
 	var critical := not _critical_sync_fault.is_empty()
 	var halted := _simulation_halted()
-	_btn_play.disabled = halted
+	_refresh_toolbar_availability()
 	_menu_disabled("sim.run", halted)
 	_menu_disabled("sim.step", halted)
 	_error_banner.visible = halted
 	if not halted:
 		return
-	_error_banner.add_theme_stylebox_override("panel", _critical_error_style if critical else _error_style)
-	_error_label.add_theme_color_override("font_color", Color.WHITE if critical else Color("#991b1b"))
+	_error_banner.theme_type_variation = &"CriticalCard" if critical else &"DangerCard"
+	_error_label.theme_type_variation = &"" if critical else &"DangerLabel"
+	if critical:
+		_error_label.add_theme_color_override("font_color", Color.WHITE)
+	else:
+		_error_label.remove_theme_color_override("font_color")
 	_error_label.text = "[CRITICAL] " + _critical_sync_fault if critical else "HALTED: " + bridge.last_error()
 
 
@@ -2992,7 +2880,7 @@ func _refresh_labels() -> void:
 	_btn_play.theme_type_variation = &"PauseToolbarButton" if is_running else &"RunToolbarButton"
 	_btn_mode.text = _text("Jolt", "手动") if is_manual_ego else _text("Auto", "自动")
 	var critical := not _critical_sync_fault.is_empty()
-	_btn_mode.disabled = critical
+	_refresh_toolbar_availability()
 	_menu_disabled("control.toggle", critical)
 	_menu_disabled("backend.toggle", critical)
 
