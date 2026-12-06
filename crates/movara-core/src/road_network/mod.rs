@@ -162,6 +162,8 @@ pub struct NetworkVehicle {
     held_accel: f64,
     #[serde(default)]
     positive_accel: f64,
+    #[serde(default, skip_serializing)]
+    yielding_time: f64,
     #[serde(default)]
     pub brake_light: bool,
     #[serde(default)]
@@ -471,19 +473,22 @@ impl OpenWorldTraffic {
 
     /// Toggle external Jolt physics control for the ego vehicle (`vehicles[0]`).
     pub fn set_ego_external_physics(&mut self, enabled: bool) -> Result<(), CoreError> {
+        let takeover = (self.ego_external_physics && !enabled)
+            .then(|| self.automatic_takeover_pose())
+            .transpose()?;
         let ego = self
             .vehicles
             .first_mut()
             .ok_or_else(|| ego_transition_error("no ego vehicle"))?;
-        if self.ego_external_physics && !enabled {
-            let lane = &self.network.driving_lanes[ego.lane_index];
-            let s = ego.s_along_lane.clamp(0.0, lane.length);
-            ego.pose = self.network.sample_lane_pose(ego.lane_index, s)?;
+        if let Some((lane, s, pose)) = takeover {
+            ego.lane_index = lane;
+            ego.pose = pose;
             ego.s_along_lane = s;
-            ego.speed = ego.speed.min(lane.speed_limit);
+            ego.speed = ego.speed.min(self.network.driving_lanes[lane].speed_limit);
             ego.held_accel = 0.0;
             ego.perceived_accel_timer = 0.0;
             ego.positive_accel = 0.0;
+            ego.yielding_time = 0.0;
         }
         if enabled {
             ego.brake_light = false;

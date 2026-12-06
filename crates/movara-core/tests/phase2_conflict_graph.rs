@@ -324,3 +324,151 @@ fn assert_no_overlap(world: &OpenWorldTraffic, config: TrafficFlowConfig) {
         }
     }
 }
+
+#[test]
+fn ego_and_background_signal_at_least_fifteen_metres_before_turning() {
+    use std::f64::consts::FRAC_PI_2;
+
+    for direction in [-1.0, 1.0] {
+        let radius = 14.0;
+        let arc = radius * FRAC_PI_2;
+        let total = 140.0 + arc;
+        let road = road(1, -80.0, 0.0, 0.0, total, None)
+            .replace(&format!(r#"hdg="0" length="{total}""#), r#"hdg="0" length="80""#)
+            .replace("</planView>", &format!(
+                r#"<geometry s="80" x="0" y="0" hdg="0" length="{arc}"><arc curvature="{}"/></geometry>
+                <geometry s="{}" x="{radius}" y="{}" hdg="{}" length="60"><line/></geometry></planView>"#,
+                direction / radius, 80.0 + arc, direction * radius, direction * FRAC_PI_2,
+            ));
+        let config = TrafficFlowConfig {
+            target_vehicle_count: 2,
+            heterogeneity: 1.0,
+            ..TrafficFlowConfig::default()
+        };
+        let mut flow = OpenWorldTraffic::new(network(&[road]), config, 42).unwrap();
+        let mut on = [None; 2];
+        let mut off = [false; 2];
+        for _ in 0..1600 {
+            flow.step(0.02).unwrap();
+            for car in flow.vehicles().iter().filter(|car| car.id <= 2) {
+                let index = (car.id - 1) as usize;
+                let (correct, wrong) = if direction > 0.0 {
+                    (car.left_blinker, car.right_blinker)
+                } else {
+                    (car.right_blinker, car.left_blinker)
+                };
+                if correct {
+                    on[index].get_or_insert(80.0 - car.s_along_lane);
+                }
+                assert!(!wrong);
+                if car.s_along_lane > 80.0 + arc + 3.0 {
+                    off[index] |= !correct;
+                }
+            }
+            if off == [true; 2] {
+                break;
+            }
+        }
+        assert!(
+            on.iter()
+                .all(|distance| distance.is_some_and(|d| d >= 15.0)),
+            "{on:?}"
+        );
+        assert_eq!(off, [true; 2]);
+    }
+}
+
+#[test]
+fn manual_ego_can_park_beside_a_junction_then_rejoin_traffic() {
+    let net = network(&[
+        road(1, -80.0, 0.0, 0.0, 180.0, None),
+        road(2, 0.0, -80.0, std::f64::consts::FRAC_PI_2, 180.0, None),
+    ]);
+    let config = TrafficFlowConfig {
+        target_vehicle_count: 8,
+        heterogeneity: 0.0,
+        ..TrafficFlowConfig::default()
+    };
+    let mut flow = OpenWorldTraffic::new(net, config, 42).unwrap();
+    flow.set_ego_external_physics(true).unwrap();
+    let mut x = 11.0;
+    let mut passed_parked_ego = false;
+    for step in 0..900 {
+        let speed: f64 = match step {
+            0..=99 => 4.0 * (1.0 - f64::from(step) / 100.0),
+            100..=549 => 0.0,
+            _ => 11.0,
+        };
+        x += speed * 0.02;
+        flow.sync_ego_pose(Pose3::planar(x, 2.0, 0.0), Vec3::new(speed, 0.0, 0.0))
+            .unwrap();
+        flow.step(0.02).unwrap();
+        assert_no_overlap(&flow, config);
+        assert!(!flow.ego_contact_active());
+        assert_eq!(flow.vehicles()[0].pose.position.x, x);
+        if (100..550).contains(&step) {
+            passed_parked_ego |= flow.vehicles().iter().skip(1).any(|car| {
+                car.lane_index == 0 && (x + 5.0..x + 9.0).contains(&car.pose.position.x)
+            });
+        }
+    }
+    assert!(passed_parked_ego, "parked ego blocked the adjacent lane");
+    flow.set_ego_external_physics(false).unwrap();
+    let ego = &flow.vehicles()[0];
+    assert_eq!(ego.lane_index, 0);
+    assert!((ego.pose.position.x - x).abs() < 1e-6);
+    assert_no_overlap(&flow, config);
+    let completed = flow.total_despawned();
+    for _ in 0..500 {
+        flow.step(0.02).unwrap();
+        assert_no_overlap(&flow, config);
+    }
+    assert!(flow.total_despawned() > completed);
+}
+
+#[test]
+fn stopped_cross_traffic_reservation_allows_a_safe_creep() {
+    let perpendicular = road(2, 0.0, -15.0, std::f64::consts::FRAC_PI_2, 70.0, None).replace(
+        "</lane>",
+        r#"<speed sOffset="0" max="0" unit="m/s"/></lane>"#,
+    );
+    let net = network(&[
+        road(1, -80.0, -40.0, 0.0, 120.0, None),
+        perpendicular,
+        road(3, -55.0, 0.0, 0.0, 120.0, None),
+    ]);
+    let config = TrafficFlowConfig {
+        target_vehicle_count: 3,
+        heterogeneity: 0.0,
+        ..TrafficFlowConfig::default()
+    };
+    let mut flow = (0..32)
+        .find_map(|seed| {
+            let world = OpenWorldTraffic::new(net.clone(), config, seed).unwrap();
+            world
+                .vehicles()
+                .iter()
+                .map(|car| car.lane_index)
+                .eq([0, 1, 2])
+                .then_some(world)
+        })
+        .expect("parked crossing vehicle has priority over the approaching vehicle");
+    flow.set_ego_external_physics(true).unwrap();
+    let mut saw_yield = false;
+    let mut saw_creep = false;
+    let mut cleared = false;
+    for _ in 0..1250 {
+        flow.step(0.02).unwrap();
+        assert_no_overlap(&flow, config);
+        let Some(car) = flow.vehicles().iter().find(|car| car.id == 3) else {
+            break;
+        };
+        saw_yield |= car.speed < 0.1 && car.brake_light && car.pose.position.x < -4.0;
+        saw_creep |= saw_yield && (0.2..=0.8).contains(&car.speed);
+        if car.pose.position.x > 6.0 {
+            cleared = true;
+            break;
+        }
+    }
+    assert!(saw_yield && saw_creep && cleared);
+}

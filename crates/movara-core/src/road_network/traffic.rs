@@ -9,7 +9,9 @@ use crate::error::{CoreError, ensure_finite};
 use crate::math::{Pose3, Vec3, normalize_angle};
 use crate::opendrive::parameter_error;
 use crate::signal::{SignalColor, SignalController};
-use crate::traffic_model::{TrafficModelParams, TrafficModelPreset, sample_driver_profile};
+use crate::traffic_model::{
+    DriverStyle, TrafficModelParams, TrafficModelPreset, sample_driver_profile,
+};
 
 use super::geometry::{CURVE_LOOKAHEAD_M, blend_point, curve_approach_speed};
 use super::{
@@ -23,6 +25,8 @@ const CONFLICT_STOP_MARGIN: f64 = 0.35;
 const SAFETY_MARGIN_M: f64 = 0.15;
 const MAX_ACCEL_JERK: f64 = 2.4;
 const TURN_SIGNAL_ANGLE: f64 = 0.25;
+const YIELD_RECOVERY_DELAY: f64 = 4.0;
+const YIELD_RECOVERY_SPEED: f64 = 0.8;
 
 fn red_or_yellow_stop(lane: &DirectedLane, signals: &SignalController) -> Option<f64> {
     lane.signal_group
@@ -35,13 +39,14 @@ struct SweptObbSafetyFilter<'a> {
     clearance: Footprint,
     height: f64,
     vehicles: &'a BTreeMap<u64, Pose3>,
+    external_ego: Option<u64>,
     pedestrians: &'a [NetworkPedestrian],
     hazards: &'a [RoadHazard],
 }
 
 impl SweptObbSafetyFilter<'_> {
     fn blocks(&self, vehicle: &NetworkVehicle, pose: Pose3) -> bool {
-        let hits = |other: Pose3, footprint, height| {
+        let hits = |other: Pose3, footprint, height, clearance| {
             if are_vertically_separated(pose.position.z, self.height, other.position.z, height) {
                 return false;
             }
@@ -60,35 +65,42 @@ impl SweptObbSafetyFilter<'_> {
             }
             // Existing proximity within the skin may occur when an external body
             // moves into it. Continue to enforce the actual footprint.
-            let shape = if !are_vertically_separated(
-                vehicle.pose.position.z,
-                self.height,
-                other.position.z,
-                height,
-            ) && footprints_overlap(self.clearance, vehicle.pose, footprint, other)
-            {
-                self.footprint
-            } else {
+            let within_skin = clearance
+                && !are_vertically_separated(
+                    vehicle.pose.position.z,
+                    self.height,
+                    other.position.z,
+                    height,
+                )
+                && footprints_overlap(self.clearance, vehicle.pose, footprint, other);
+            let shape = if clearance && !within_skin {
                 self.clearance
+            } else {
+                self.footprint
             };
             footprints_overlap(shape, pose, footprint, other)
         };
-        self.vehicles
-            .iter()
-            .any(|(&id, &other)| id != vehicle.id && hits(other, self.footprint, self.height))
-            || self.pedestrians.iter().any(|other| {
-                matches!(other.behavior, PedestrianBehaviorState::Crossing { .. })
-                    && hits(
-                        other.pose,
-                        Footprint::Circle {
-                            radius: NetworkPedestrian::RADIUS,
-                        },
-                        NetworkPedestrian::HEIGHT,
-                    )
-            })
-            || self.hazards.iter().any(|hazard| {
-                hazard.kind.is_blocking() && hits(hazard.pose, hazard.footprint(), hazard.height)
-            })
+        self.vehicles.iter().any(|(&id, &other)| {
+            id != vehicle.id
+                && hits(
+                    other,
+                    self.footprint,
+                    self.height,
+                    self.external_ego != Some(id),
+                )
+        }) || self.pedestrians.iter().any(|other| {
+            matches!(other.behavior, PedestrianBehaviorState::Crossing { .. })
+                && hits(
+                    other.pose,
+                    Footprint::Circle {
+                        radius: NetworkPedestrian::RADIUS,
+                    },
+                    NetworkPedestrian::HEIGHT,
+                    true,
+                )
+        }) || self.hazards.iter().any(|hazard| {
+            hazard.kind.is_blocking() && hits(hazard.pose, hazard.footprint(), hazard.height, true)
+        })
     }
 
     /// Sweep each traversed lane in order and refine the first blocked station.
@@ -145,6 +157,83 @@ impl SweptObbSafetyFilter<'_> {
 }
 
 impl OpenWorldTraffic {
+    pub(super) fn automatic_takeover_pose(&self) -> Result<(usize, f64, Pose3), CoreError> {
+        let ego = self
+            .vehicles
+            .first()
+            .ok_or_else(|| super::ego_transition_error("no ego vehicle"))?;
+        let footprint = Footprint::Rectangle {
+            length: self.config.vehicle_length,
+            width: self.config.vehicle_width,
+        };
+        let occupied = self
+            .vehicles
+            .iter()
+            .skip(1)
+            .map(|car| (car.id, car.pose))
+            .collect();
+        let safety = SweptObbSafetyFilter {
+            footprint,
+            clearance: footprint,
+            height: self.config.vehicle_height,
+            vehicles: &occupied,
+            external_ego: None,
+            pedestrians: &self.pedestrians,
+            hazards: &self.hazards,
+        };
+        let point = ego.pose.position;
+        let mut best = None;
+        let mut best_score = f64::INFINITY;
+        for lane in self
+            .network
+            .driving_lanes
+            .iter()
+            .filter(|lane| lane.speed_limit > 0.0)
+        {
+            let spacing = lane.length / (lane.polyline.len() - 1) as f64;
+            for (index, pair) in lane.polyline.windows(2).enumerate() {
+                let a = pair[0];
+                let b = pair[1];
+                let (dx, dy) = (b.x - a.x, b.y - a.y);
+                let squared = dx * dx + dy * dy;
+                if squared == 0.0 {
+                    continue;
+                }
+                let fraction =
+                    (((point.x - a.x) * dx + (point.y - a.y) * dy) / squared).clamp(0.0, 1.0);
+                let center = blend_point(a, b, fraction);
+                let distance = (center.x - point.x).hypot(center.y - point.y);
+                if distance > 4.0 || (center.z - point.z).abs() > 1.0 {
+                    continue;
+                }
+                let station = ((index as f64 + fraction) * spacing).min(lane.length);
+                let pose = self.network.sample_lane_pose(lane.index, station)?;
+                let turn = normalize_angle(pose.yaw - ego.pose.yaw);
+                let alignment = turn.cos();
+                let score = distance + 1.5 * (1.0 - alignment);
+                if alignment < -0.1 || score >= best_score {
+                    continue;
+                }
+                if (0..=16).any(|sample| {
+                    let t = f64::from(sample) / 16.0;
+                    safety.blocks(
+                        ego,
+                        Pose3 {
+                            position: blend_point(point, pose.position, t),
+                            yaw: normalize_angle(ego.pose.yaw + turn * t),
+                            ..pose
+                        },
+                    )
+                }) {
+                    continue;
+                }
+                best_score = score;
+                best = Some((lane.index, station, pose));
+            }
+        }
+        best.ok_or_else(|| super::ego_transition_error("no clear lane near the ego vehicle"))
+    }
+
     /// Advance all traffic vehicles by `dt` seconds:
     /// 1. Validate `dt > 0` (finite).
     /// 2. Compute deterministic car-following speeds (same-lane spacing).
@@ -184,6 +273,7 @@ impl OpenWorldTraffic {
         let height = self.config.vehicle_height;
         // An externally controlled pose has no current lane station.
         let external_count = usize::from(self.ego_external_physics);
+        let external_ego = self.ego_external_physics.then(|| self.vehicles[0].id);
         let mut by_lane: Vec<_> = self.vehicles.iter().skip(external_count).collect();
         by_lane.sort_by(|a, b| {
             a.lane_index
@@ -288,9 +378,20 @@ impl OpenWorldTraffic {
                 })
                 .min_by(f64::total_cmp)
                 .unwrap_or(f64::INFINITY);
+            let conflict_distance = self.conflict_stop_distance(original, &occupants, false);
+            let can_recover = (self.ego_external_physics || original.yielding_time > 0.0)
+                && conflict_distance.is_finite()
+                && free_distance > CONFLICT_STOP_MARGIN
+                && stop_line.is_none();
+            let recovering = can_recover && original.yielding_time >= YIELD_RECOVERY_DELAY;
+            let conflict_stop = if recovering {
+                self.conflict_stop_distance(original, &occupants, true)
+            } else {
+                conflict_distance
+            };
             let yield_distance = self
                 .pedestrian_yield_distance(original, &pedestrians)
-                .min(self.conflict_stop_distance(original, &occupants))
+                .min(conflict_stop)
                 .min(hazard_distance);
             let mut stop_distance = signal_distance.min(yield_distance);
             if self.ego_external_physics {
@@ -300,20 +401,23 @@ impl OpenWorldTraffic {
                     clearance: safety_clearance,
                     height,
                     vehicles: &BTreeMap::from([(ego.id, ego.pose)]),
+                    external_ego,
                     pedestrians: &[],
                     hazards: &[],
                 };
                 let braking = parameters.comfort_decel * friction;
                 let end = (vehicle.s_along_lane
                     + 0.4 * original.speed
-                    + original.speed.powi(2) / (2.0 * braking))
+                    + original.speed.powi(2) / (2.0 * braking)
+                    + SAFETY_MARGIN_M
+                    + 0.5)
                     .min(lane.length);
                 if let Some((_, _, distance)) = preview.clip(
                     &self.network,
                     original,
                     &[(lane.index, vehicle.s_along_lane, end)],
                 )? {
-                    stop_distance = stop_distance.min(distance);
+                    stop_distance = stop_distance.min((distance - SAFETY_MARGIN_M).max(0.0));
                 }
             }
             // Virtual leaders sit one standstill gap beyond the intended stop line.
@@ -363,6 +467,9 @@ impl OpenWorldTraffic {
                 .min(curve_speed.max(original.speed - curve_braking * dt));
             let accel_limit = original.positive_accel + MAX_ACCEL_JERK * dt;
             vehicle.speed = vehicle.speed.min(original.speed + accel_limit * dt);
+            if recovering {
+                vehicle.speed = vehicle.speed.min(YIELD_RECOVERY_SPEED);
+            }
             let requested_travel = (0.5 * original.speed + 0.5 * vehicle.speed) * dt;
             let travel = requested_travel.min(free_distance).min(stop_distance);
             let mut limited_by_traffic = gap.is_finite() || stop_distance.is_finite();
@@ -413,7 +520,7 @@ impl OpenWorldTraffic {
                         .nth((rng.next_u64() % open_count as u64) as usize)
                         .expect("available successor")
                 };
-                if self.lane_conflict_distance(original, next, 0.0, &occupants) <= 0.0 {
+                if self.lane_conflict_distance(original, next, 0.0, &occupants, recovering) <= 0.0 {
                     s = (lane.length - CONFLICT_STOP_MARGIN).max(lane_start_s);
                     vehicle.speed = 0.0;
                     limited_by_traffic = true;
@@ -460,6 +567,7 @@ impl OpenWorldTraffic {
                 clearance: safety_clearance,
                 height,
                 vehicles: &occupied_poses,
+                external_ego,
                 pedestrians: &pedestrians,
                 hazards: &self.hazards,
             };
@@ -479,6 +587,11 @@ impl OpenWorldTraffic {
                 vehicle.s_along_lane = s;
                 vehicle.pose = self.network.sample_lane_pose(vehicle.lane_index, s)?;
                 vehicle.positive_accel = ((vehicle.speed - original.speed) / dt).max(0.0);
+                vehicle.yielding_time = if can_recover && (recovering || vehicle.speed < 0.15) {
+                    (original.yielding_time + dt).min(YIELD_RECOVERY_DELAY)
+                } else {
+                    0.0
+                };
                 vehicle.brake_light = clipped.is_some()
                     || (vehicle.speed - original.speed) / dt < -0.5
                     || (limited_by_traffic
@@ -632,16 +745,23 @@ impl OpenWorldTraffic {
         &self,
         vehicle: &NetworkVehicle,
         occupants: &[Vec<(u64, f64, f64)>],
+        recovering: bool,
     ) -> f64 {
         let lane = &self.network.driving_lanes[vehicle.lane_index];
-        let mut distance =
-            self.lane_conflict_distance(vehicle, lane.index, vehicle.s_along_lane, occupants);
+        let mut distance = self.lane_conflict_distance(
+            vehicle,
+            lane.index,
+            vehicle.s_along_lane,
+            occupants,
+            recovering,
+        );
         let remaining = lane.length - vehicle.s_along_lane;
         if let [next] = lane.successors.as_slice()
             && remaining < CROSS_LANE_RANGE_M
         {
-            distance = distance
-                .min(remaining + self.lane_conflict_distance(vehicle, *next, 0.0, occupants));
+            distance = distance.min(
+                remaining + self.lane_conflict_distance(vehicle, *next, 0.0, occupants, recovering),
+            );
         }
         distance.max(0.0)
     }
@@ -652,6 +772,7 @@ impl OpenWorldTraffic {
         lane_index: usize,
         station: f64,
         occupants: &[Vec<(u64, f64, f64)>],
+        recovering: bool,
     ) -> f64 {
         let mut distance = f64::INFINITY;
         for zone in self.network.lane_conflicts(lane_index) {
@@ -669,10 +790,13 @@ impl OpenWorldTraffic {
                 vehicle.id,
             );
             let other_lane = &self.network.driving_lanes[zone.other_lane];
-            if occupants[zone.other_lane].iter().any(|&(id, s, _)| {
+            if occupants[zone.other_lane].iter().any(|&(id, s, speed)| {
                 let other_stop = zone.other_s_enter - CONFLICT_STOP_MARGIN;
                 s >= zone.other_s_enter - CROSS_LANE_RANGE_M
                     && s <= zone.other_s_exit
+                    // Give a stopped vehicle's reservation a chance to clear.
+                    // The swept filter still checks every part of the creep.
+                    && !(recovering && speed < 0.15)
                     && (s <= other_stop, !other_lane.is_junction_lane, id) < priority
             }) {
                 distance = distance.min(stop - station);
@@ -683,28 +807,53 @@ impl OpenWorldTraffic {
 }
 
 fn lookahead_turn(network: &RoadNetwork, vehicle: &NetworkVehicle) -> Result<f64, CoreError> {
-    const LOOKAHEAD: f64 = 12.0;
-    let lane = &network.driving_lanes[vehicle.lane_index];
-    let remaining = lane.length - vehicle.s_along_lane;
-    if remaining < LOOKAHEAD && !lane.successors.is_empty() {
-        let (mut leftmost, mut rightmost) = (f64::NEG_INFINITY, f64::INFINITY);
+    let lead_time = match vehicle.driver_profile.style {
+        DriverStyle::Cautious => 2.8,
+        DriverStyle::Aggressive => 1.6,
+        DriverStyle::Standard | DriverStyle::SlowReaction => 2.2,
+    };
+    let mut distance = (vehicle.speed * lead_time).clamp(20.0, 38.0);
+    let (mut index, mut station) = (vehicle.lane_index, vehicle.s_along_lane);
+    for _ in 0..network.driving_lanes.len() {
+        let lane = &network.driving_lanes[index];
+        let remaining = lane.length - station;
+        let ahead = network.sample_lane_pose(index, (station + distance).min(lane.length))?;
+        let turn = normalize_angle(ahead.yaw - vehicle.pose.yaw);
+        if turn.abs() > TURN_SIGNAL_ANGLE || remaining > distance || lane.successors.is_empty() {
+            return Ok(turn);
+        }
+        distance -= remaining;
+        if let [next] = lane.successors.as_slice() {
+            // Sample enough of the bend to recognize it at the approach horizon.
+            let probe = network
+                .sample_lane_pose(*next, 5.0_f64.min(network.driving_lanes[*next].length))?;
+            let turn = normalize_angle(probe.yaw - vehicle.pose.yaw);
+            if turn.abs() > TURN_SIGNAL_ANGLE {
+                return Ok(turn);
+            }
+            (index, station) = (*next, 0.0);
+            continue;
+        }
+        // At an unresolved fork, signal only a direction shared by all choices.
+        let (mut least, mut greatest) = (f64::INFINITY, f64::NEG_INFINITY);
         for &next in &lane.successors {
-            let station = (LOOKAHEAD - remaining).min(network.driving_lanes[next].length);
-            let ahead = network.sample_lane_pose(next, station)?;
-            let turn = normalize_angle(ahead.yaw - vehicle.pose.yaw);
-            leftmost = leftmost.max(turn);
-            rightmost = rightmost.min(turn);
+            let probe = network.sample_lane_pose(
+                next,
+                distance.max(5.0).min(network.driving_lanes[next].length),
+            )?;
+            let turn = normalize_angle(probe.yaw - vehicle.pose.yaw);
+            least = least.min(turn);
+            greatest = greatest.max(turn);
         }
-        if rightmost > TURN_SIGNAL_ANGLE {
-            return Ok(rightmost);
-        }
-        if leftmost < -TURN_SIGNAL_ANGLE {
-            return Ok(leftmost);
-        }
+        return Ok(if least > TURN_SIGNAL_ANGLE {
+            least
+        } else if greatest < -TURN_SIGNAL_ANGLE {
+            greatest
+        } else {
+            0.0
+        });
     }
-    let ahead =
-        network.sample_lane_pose(lane.index, vehicle.s_along_lane + LOOKAHEAD.min(remaining))?;
-    Ok(normalize_angle(ahead.yaw - vehicle.pose.yaw))
+    Ok(0.0)
 }
 
 pub(super) fn spawn_is_clear(
@@ -764,6 +913,7 @@ pub(super) fn spawn_vehicle(
         perceived_accel_timer: driver_profile.reaction_delay_s,
         held_accel: 0.0,
         positive_accel: 0.0,
+        yielding_time: 0.0,
         brake_light: false,
         left_blinker: false,
         right_blinker: false,
