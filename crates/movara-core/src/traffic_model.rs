@@ -209,8 +209,10 @@ impl TrafficModelPreset {
                     return 0.0;
                 }
                 let ratio = speed / desired_speed;
-                let accelerated = speed
-                    + 2.5 * params.max_accel * reaction * (1.0 - ratio) * (0.025 + ratio).sqrt();
+                // The free-flow envelope is a speed change over one reaction
+                // interval. Apply its acceleration over the actual tick.
+                let acceleration = 2.5 * params.max_accel * (1.0 - ratio) * (0.025 + ratio).sqrt();
+                let accelerated = speed + acceleration.min(params.max_accel) * dt;
                 let leader_braking = 3.5 * friction_scale;
                 let radicand = (braking * reaction).powi(2)
                     + braking

@@ -11,7 +11,7 @@ use crate::contact::{ActiveContact, footprints_overlap};
 use crate::entity::{ContactId, EntityId, Footprint, PedestrianBehaviorState};
 use crate::environment::{EnvironmentState, HazardKind, RoadHazard, SurfacePatch};
 use crate::error::{CoreError, ensure_finite};
-use crate::math::{DeterministicRng, Pose3, Vec3, normalize_angle};
+use crate::math::{DeterministicRng, Pose3, Vec2, Vec3, normalize_angle};
 use crate::opendrive::{
     ContactPoint, LaneSpec, LinkElementType, OpenDriveMap, RoadSpec, checked_station, map_error,
     parameter_error, travels_forward,
@@ -30,6 +30,11 @@ const CROSS_LANE_RANGE_M: f64 = 12.5;
 const CROSS_LANE_MARGIN_M: f64 = 1.8;
 const CONFLICT_STOP_MARGIN: f64 = 0.35;
 const SAFETY_MARGIN_M: f64 = 0.15;
+const COMFORT_LATERAL_ACCEL: f64 = 2.4;
+const CURVE_APPROACH_DECEL: f64 = 1.5;
+const CURVE_LOOKAHEAD_M: f64 = 60.0;
+const MAX_ACCEL_JERK: f64 = 2.4;
+const TURN_SIGNAL_ANGLE: f64 = 0.25;
 const MIN_EXIT_WIDTH_M: f64 = 2.0;
 
 /// Unique key tracing a directed lane back to its OpenDRIVE source road, laneSection, and lane ID.
@@ -816,6 +821,8 @@ pub struct NetworkVehicle {
     #[serde(default)]
     held_accel: f64,
     #[serde(default)]
+    positive_accel: f64,
+    #[serde(default)]
     pub brake_light: bool,
     #[serde(default)]
     pub left_blinker: bool,
@@ -1088,6 +1095,7 @@ impl SweptObbSafetyFilter<'_> {
 #[derive(Debug, Clone)]
 pub struct OpenWorldTraffic {
     network: RoadNetwork,
+    curve_limits: Vec<Vec<f64>>,
     config: TrafficFlowConfig,
     traffic_model_params: TrafficModelParams,
     signals: SignalController,
@@ -1154,6 +1162,11 @@ impl OpenWorldTraffic {
                 candidates.push((priority, index));
             }
         }
+        let curve_limits: Vec<_> = network
+            .driving_lanes
+            .iter()
+            .map(curve_speed_limits)
+            .collect();
         let mut rng = DeterministicRng::from_seed_and_entity(seed, 0);
         candidates.sort_unstable();
         let mut positions = Vec::new();
@@ -1183,7 +1196,7 @@ impl OpenWorldTraffic {
                     break;
                 }
                 let id = vehicles.len() as u64 + 1;
-                let candidate = spawn_vehicle(&network, config, id, lane_index, s)?;
+                let candidate = spawn_vehicle(&network, &curve_limits, config, id, lane_index, s)?;
                 if spawn_is_clear(config, candidate.pose, &vehicles) {
                     vehicles.push(candidate);
                 }
@@ -1213,6 +1226,7 @@ impl OpenWorldTraffic {
         }
         Ok(Self {
             network,
+            curve_limits,
             config,
             traffic_model_params: config.traffic_model.default_params(),
             signals: SignalController::new(SignalTimingConfig::default())?,
@@ -1291,7 +1305,7 @@ impl OpenWorldTraffic {
             let mut vehicle = original.clone();
             let lane = &self.network.driving_lanes[vehicle.lane_index];
             let profile = vehicle.driver_profile;
-            let cruise = lane
+            let mut cruise = lane
                 .speed_limit
                 .min(self.config.cruise_speed_mps * profile.speed_scale);
             let parameters = TrafficModelParams {
@@ -1301,6 +1315,25 @@ impl OpenWorldTraffic {
                 ..parameters
             };
             let friction = self.effective_friction_at(original.pose.position);
+            let remaining = lane.length - vehicle.s_along_lane;
+            let mut curve_speed = curve_approach_speed(
+                lane,
+                &self.curve_limits[lane.index],
+                vehicle.s_along_lane,
+                0.0,
+            );
+            if remaining < CURVE_LOOKAHEAD_M {
+                // Allow for every possible branch while the route is still unselected.
+                for &next in &lane.successors {
+                    curve_speed = curve_speed.min(curve_approach_speed(
+                        &self.network.driving_lanes[next],
+                        &self.curve_limits[next],
+                        0.0,
+                        remaining,
+                    ));
+                }
+            }
+            cruise = cruise.min(curve_speed);
             let current = &mut occupants[vehicle.lane_index];
             let occupied = current
                 .iter()
@@ -1424,6 +1457,14 @@ impl OpenWorldTraffic {
                     vehicle.speed = vehicle.speed.min(nominal_speed);
                 }
             }
+            // Follow the curve envelope with bounded service braking. Physical
+            // conflicts can still demand stronger braking later in the step.
+            let curve_braking = parameters.comfort_decel * friction;
+            vehicle.speed = vehicle
+                .speed
+                .min(curve_speed.max(original.speed - curve_braking * dt));
+            let accel_limit = original.positive_accel + MAX_ACCEL_JERK * dt;
+            vehicle.speed = vehicle.speed.min(original.speed + accel_limit * dt);
             let requested_travel = (0.5 * original.speed + 0.5 * vehicle.speed) * dt;
             let travel = requested_travel.min(free_distance).min(stop_distance);
             let mut limited_by_traffic = gap.is_finite() || stop_distance.is_finite();
@@ -1539,12 +1580,15 @@ impl OpenWorldTraffic {
             } else {
                 vehicle.s_along_lane = s;
                 vehicle.pose = self.network.sample_lane_pose(vehicle.lane_index, s)?;
+                vehicle.positive_accel = ((vehicle.speed - original.speed) / dt).max(0.0);
                 vehicle.brake_light = clipped.is_some()
                     || (vehicle.speed - original.speed) / dt < -0.5
-                    || (limited_by_traffic && vehicle.speed < 0.35);
+                    || (limited_by_traffic
+                        && vehicle.speed < 0.35
+                        && vehicle.speed <= original.speed);
                 let turn = lookahead_turn(&self.network, &vehicle)?;
-                vehicle.left_blinker = turn > 0.25;
-                vehicle.right_blinker = turn < -0.25;
+                vehicle.left_blinker = turn > TURN_SIGNAL_ANGLE;
+                vehicle.right_blinker = turn < -TURN_SIGNAL_ANGLE;
                 occupants[vehicle.lane_index].push((
                     vehicle.id,
                     vehicle.s_along_lane,
@@ -1568,8 +1612,14 @@ impl OpenWorldTraffic {
                     .iter()
                     .all(|&(_, s, _)| s >= clearance)
                 {
-                    let candidate =
-                        spawn_vehicle(&self.network, self.config, next_entity_id, lane_index, 0.0)?;
+                    let candidate = spawn_vehicle(
+                        &self.network,
+                        &self.curve_limits,
+                        self.config,
+                        next_entity_id,
+                        lane_index,
+                        0.0,
+                    )?;
                     if !spawn_is_clear(self.config, candidate.pose, &vehicles)
                         || self
                             .hazards
@@ -2094,6 +2144,7 @@ impl OpenWorldTraffic {
             ego.speed = ego.speed.min(lane.speed_limit);
             ego.held_accel = 0.0;
             ego.perceived_accel_timer = 0.0;
+            ego.positive_accel = 0.0;
         }
         if enabled {
             ego.brake_light = false;
@@ -2180,22 +2231,66 @@ fn ego_transition_error(reason: &str) -> CoreError {
     }
 }
 
+fn curve_speed_limits(lane: &DirectedLane) -> Vec<f64> {
+    let mut limits = vec![f64::INFINITY; lane.polyline.len()];
+    for (index, points) in lane.polyline.windows(3).enumerate() {
+        let (a, b, c) = (points[0], points[1], points[2]);
+        let u = Vec2::new(b.x - a.x, b.y - a.y);
+        let v = Vec2::new(c.x - b.x, c.y - b.y);
+        let chord = (c.x - a.x).hypot(c.y - a.y);
+        let product = u.length() * v.length() * chord;
+        if product > 0.0 {
+            // Inverse radius of the circle through three consecutive XY samples.
+            let curvature = 2.0 * (u.x * v.y - u.y * v.x).abs() / product;
+            if curvature > 1e-6 {
+                limits[index + 1] = (COMFORT_LATERAL_ACCEL / curvature).sqrt();
+            }
+        }
+    }
+    if limits.len() > 2 {
+        limits[0] = limits[1];
+        let last = limits.len() - 1;
+        limits[last] = limits[last - 1];
+    }
+    limits
+}
+
+fn curve_approach_speed(lane: &DirectedLane, limits: &[f64], station: f64, offset: f64) -> f64 {
+    let spacing = lane.length / (limits.len() - 1) as f64;
+    let start = ((station / spacing) as usize).min(limits.len() - 1);
+    let mut target = f64::INFINITY;
+    for (index, &limit) in limits.iter().enumerate().skip(start) {
+        let distance = offset + (index as f64 * spacing - station).max(0.0);
+        if distance > CURVE_LOOKAHEAD_M {
+            break;
+        }
+        target = target.min((limit.powi(2) + 2.0 * CURVE_APPROACH_DECEL * distance).sqrt());
+    }
+    target
+}
+
 fn lookahead_turn(network: &RoadNetwork, vehicle: &NetworkVehicle) -> Result<f64, CoreError> {
     const LOOKAHEAD: f64 = 12.0;
     let lane = &network.driving_lanes[vehicle.lane_index];
     let remaining = lane.length - vehicle.s_along_lane;
-    let (index, station) = match lane.successors.as_slice() {
-        // A lookahead that crosses the lane end is already within the 15 m approach window.
-        &[next] if remaining < LOOKAHEAD => (
-            next,
-            (LOOKAHEAD - remaining).min(network.driving_lanes[next].length),
-        ),
-        _ => (
-            vehicle.lane_index,
-            vehicle.s_along_lane + LOOKAHEAD.min(remaining),
-        ),
-    };
-    let ahead = network.sample_lane_pose(index, station)?;
+    if remaining < LOOKAHEAD && !lane.successors.is_empty() {
+        let (mut leftmost, mut rightmost) = (f64::NEG_INFINITY, f64::INFINITY);
+        for &next in &lane.successors {
+            let station = (LOOKAHEAD - remaining).min(network.driving_lanes[next].length);
+            let ahead = network.sample_lane_pose(next, station)?;
+            let turn = normalize_angle(ahead.yaw - vehicle.pose.yaw);
+            leftmost = leftmost.max(turn);
+            rightmost = rightmost.min(turn);
+        }
+        if rightmost > TURN_SIGNAL_ANGLE {
+            return Ok(rightmost);
+        }
+        if leftmost < -TURN_SIGNAL_ANGLE {
+            return Ok(leftmost);
+        }
+    }
+    let ahead =
+        network.sample_lane_pose(lane.index, vehicle.s_along_lane + LOOKAHEAD.min(remaining))?;
     Ok(normalize_angle(ahead.yaw - vehicle.pose.yaw))
 }
 
@@ -2291,6 +2386,7 @@ fn validate_heterogeneity(heterogeneity: f64) -> Result<(), CoreError> {
 
 fn spawn_vehicle(
     network: &RoadNetwork,
+    curve_limits: &[Vec<f64>],
     config: TrafficFlowConfig,
     id: u64,
     lane_index: usize,
@@ -2298,9 +2394,16 @@ fn spawn_vehicle(
 ) -> Result<NetworkVehicle, CoreError> {
     let pose = network.sample_lane_pose(lane_index, s)?;
     let driver_profile = sample_driver_profile(id, config.heterogeneity);
-    let speed = network.driving_lanes[lane_index]
+    let lane = &network.driving_lanes[lane_index];
+    let speed = lane
         .speed_limit
-        .min(config.cruise_speed_mps * driver_profile.speed_scale);
+        .min(config.cruise_speed_mps * driver_profile.speed_scale)
+        .min(curve_approach_speed(
+            lane,
+            &curve_limits[lane_index],
+            s,
+            0.0,
+        ));
     Ok(NetworkVehicle {
         id,
         lane_index,
@@ -2310,6 +2413,7 @@ fn spawn_vehicle(
         driver_profile,
         perceived_accel_timer: driver_profile.reaction_delay_s,
         held_accel: 0.0,
+        positive_accel: 0.0,
         brake_light: false,
         left_blinker: false,
         right_blinker: false,

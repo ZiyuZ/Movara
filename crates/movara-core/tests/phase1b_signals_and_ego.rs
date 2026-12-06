@@ -961,7 +961,7 @@ fn krauss_and_gipps_use_their_speed_envelopes() {
 
     for (model, expected_safe, expected_free) in [
         (Krauss, 4.844_370_860_927_152, 8.48),
-        (Gipps, 3.323_413_371_312_564, 9.231_138_997_708_854),
+        (Gipps, 3.323_413_371_312_564, 8.246_227_799_541_77),
     ] {
         let safe = model.next_speed(8.0, 13.0, 9.0, 4.0, 0.68, 0.2);
         let free = model.next_speed(8.0, 13.0, f64::INFINITY, 0.0, 0.68, 0.2);
@@ -972,6 +972,130 @@ fn krauss_and_gipps_use_their_speed_envelopes() {
             0.0
         );
         assert_eq!(model.next_speed(8.0, 13.0, 2.5, 0.0, 0.68, 0.2), 0.0);
+    }
+}
+
+#[test]
+fn gipps_free_acceleration_scales_with_the_tick() {
+    let model = TrafficModelPreset::Gipps;
+    for initial in [0.0, 2.0, 5.0, 10.0] {
+        let mut previous_accel = None::<f64>;
+        for dt in [0.001, 0.02, 0.1, 1.0] {
+            let speed = model.next_speed(initial, 13.0, f64::INFINITY, initial, 1.0, dt);
+            let acceleration = (speed - initial) / dt;
+            assert!(acceleration > 0.0 && acceleration <= model.default_params().max_accel);
+            if let Some(previous) = previous_accel {
+                assert!((acceleration - previous).abs() < 1e-9);
+            }
+            previous_accel = Some(acceleration);
+        }
+    }
+}
+
+#[test]
+fn stopped_traffic_builds_acceleration_gradually_when_the_light_turns_green() {
+    let config = TrafficFlowConfig {
+        target_vehicle_count: 2,
+        heterogeneity: 0.0,
+        traffic_model: TrafficModelPreset::Gipps,
+        ..Default::default()
+    };
+    let mut flow = OpenWorldTraffic::new(red_light_approach_network(), config, 42).unwrap();
+    flow.set_signal_override(SignalGroup::EastWest, Some(SignalColor::Red));
+    let dt = 0.02;
+    for _ in 0..1300 {
+        flow.step(dt).unwrap();
+    }
+    let mut leader = flow.vehicles()[1].clone();
+    assert!(leader.speed < 0.01 && leader.brake_light);
+    flow.set_signal_override(SignalGroup::EastWest, Some(SignalColor::Green));
+    let mut previous_accel = 0.0;
+    for _ in 0..12 {
+        flow.step(dt).unwrap();
+        let next = &flow.vehicles()[1];
+        let acceleration = (next.speed - leader.speed) / dt;
+        assert!(acceleration > previous_accel && acceleration <= previous_accel + 2.4 * dt + 1e-9);
+        assert!(!next.brake_light);
+        previous_accel = acceleration;
+        leader = next.clone();
+    }
+    assert!(previous_accel > 0.5);
+}
+
+#[test]
+fn sharp_turns_slow_traffic_before_entry_and_signal_in_both_directions() {
+    use std::f64::consts::FRAC_PI_2;
+
+    for direction in [-1.0, 1.0] {
+        let radius = 12.5;
+        let end_y = direction * radius;
+        let end_heading = direction * FRAC_PI_2;
+        let arc_length = radius * FRAC_PI_2;
+        let curvature = direction / radius;
+        let lanes = |next| {
+            let link = if next {
+                r#"<link><successor id="-1"/></link>"#
+            } else {
+                ""
+            };
+            format!(
+                r#"<lanes><laneOffset s="0" a="1.75" b="0" c="0" d="0"/>
+                <laneSection s="0"><right><lane id="-1" type="driving">{link}
+                <width sOffset="0" a="3.5" b="0" c="0" d="0"/></lane></right></laneSection></lanes>"#
+            )
+        };
+        let through = lanes(true);
+        let exit = lanes(false);
+        let map = parse_xodr(&format!(
+            r#"<OpenDRIVE><header revMajor="1" revMinor="8"/>
+            <road id="1" length="65" junction="-1">
+            <link><successor elementType="road" elementId="2" contactPoint="start"/></link>
+            <planView><geometry s="0" x="-65" y="0" hdg="0" length="65"><line/></geometry></planView>{through}</road>
+            <road id="2" length="{arc_length}" junction="-1">
+            <link><successor elementType="road" elementId="3" contactPoint="start"/></link>
+            <planView><geometry s="0" x="0" y="0" hdg="0" length="{arc_length}">
+            <arc curvature="{curvature}"/></geometry></planView>{through}</road>
+            <road id="3" length="85" junction="-1">
+            <planView><geometry s="0" x="{radius}" y="{end_y}" hdg="{end_heading}" length="85"><line/></geometry></planView>{exit}</road>
+            </OpenDRIVE>"#
+        )).unwrap();
+        let network = RoadNetwork::from_opendrive(&map, 2.5).unwrap();
+        let config = TrafficFlowConfig {
+            target_vehicle_count: 1,
+            heterogeneity: 0.0,
+            ..Default::default()
+        };
+        let mut flow = OpenWorldTraffic::new(network, config, 2026).unwrap();
+        let mut brake_before_turn = false;
+        let mut signalled_before_turn = false;
+        let mut curve_samples = 0;
+        let mut recovered = false;
+        for _ in 0..900 {
+            let before = flow.vehicles()[0].speed;
+            flow.step(0.02).unwrap();
+            let car = &flow.vehicles()[0];
+            if car.id != 1 {
+                break;
+            }
+            assert!(
+                (before - car.speed).abs() <= 0.16,
+                "abrupt speed change: {car:?}"
+            );
+            if car.lane_index == 0 {
+                brake_before_turn |= car.brake_light && car.speed < before;
+                signalled_before_turn |= if direction > 0.0 {
+                    car.left_blinker && !car.right_blinker
+                } else {
+                    car.right_blinker && !car.left_blinker
+                };
+            } else if car.lane_index == 1 {
+                assert!(car.speed <= 6.1, "curve entered too quickly: {car:?}");
+                curve_samples += 1;
+            } else {
+                recovered |= car.speed > 8.5;
+            }
+        }
+        assert!(brake_before_turn && signalled_before_turn && curve_samples > 50 && recovered);
     }
 }
 

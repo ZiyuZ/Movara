@@ -154,10 +154,16 @@ fn opendrive_brakes_for_light_debris_and_cargo_but_crosses_potholes() {
         );
         assert!(stopped.pose.position.x + 2.2 + kind.dimensions().0 * 0.5 < hazard_x);
         assert!(stopped.speed < 0.05 && stopped.brake_light);
+        let stopped_speed = stopped.speed;
         assert!(!traffic.ego_contact());
         traffic.clear_road_hazards();
         assert!(traffic.hazards().is_empty());
         traffic.step(0.05).unwrap();
+        let first_speed_gain = traffic.vehicles()[0].speed - stopped_speed;
+        assert!(first_speed_gain > 0.0 && first_speed_gain <= 2.4 * 0.05 * 0.05 + 1e-9);
+        for _ in 1..6 {
+            traffic.step(0.05).unwrap();
+        }
         assert!(traffic.vehicles()[0].speed > 0.05);
         assert!(traffic.spawn_hazard_ahead_of_ego(kind, 10.0).unwrap() > id);
     }
