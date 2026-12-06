@@ -16,6 +16,7 @@ pub mod opendrive;
 pub mod road_network;
 pub mod schema;
 pub mod signal;
+pub mod signal_control;
 pub mod simulation;
 pub mod traffic_model;
 
@@ -49,6 +50,11 @@ pub use road_network::{
 };
 pub use schema::{Command, CommandResult, DomainEvent, StepResult, WorldSnapshot};
 pub use signal::{SignalColor, SignalController, SignalGroup, SignalSnapshot, SignalTimingConfig};
+pub use signal_control::{
+    JunctionDemand, JunctionPhase, JunctionSignalController, JunctionSignalOverride,
+    JunctionSignalSnapshot, JunctionTiming, ProgressionAxis, SignalControlStrategy,
+    SignalControllerConfig,
+};
 pub use simulation::{PedestrianSpawnSpec, Simulation, SimulationConfig, VehicleSpawnSpec};
 pub use traffic_model::{IdmParameters, TrafficModelPreset};
 

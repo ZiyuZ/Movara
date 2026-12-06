@@ -317,3 +317,54 @@ fn remote_environment_and_hazard_commands() {
     assert_eq!(cleared, snapshot(&mut driver));
     server.shutdown();
 }
+
+#[test]
+fn remote_signal_controls_update_the_shared_snapshot() {
+    use movara_core::{
+        JunctionPhase, JunctionSignalOverride, JunctionTiming, SignalControlStrategy,
+        SignalControllerConfig,
+    };
+
+    let server = RunningServer::start(ServerConfig {
+        bind_addr: "127.0.0.1:0".to_owned(),
+        realtime: false,
+        ..ServerConfig::default()
+    })
+    .unwrap();
+    let mut controller = connect_client(server.local_addr(), "signals", ClientRole::Controller);
+    let mut observer = connect_client(server.local_addr(), "observer", ClientRole::Observer);
+    let config = SignalControllerConfig {
+        strategy: SignalControlStrategy::MaxPressure,
+        ..Default::default()
+    };
+    let timing = JunctionTiming {
+        yellow_s: 2.0,
+        ..Default::default()
+    };
+    for message in [
+        ClientMessage::SetSignalController { config },
+        ClientMessage::SetJunctionSignal {
+            junction_id: 0,
+            timing,
+            override_mode: JunctionSignalOverride::HoldNorthSouthGreen,
+        },
+        ClientMessage::AdvanceJunctionSignalPhase { junction_id: 0 },
+    ] {
+        write_frame(&mut controller, &message).unwrap();
+        assert!(matches!(
+            read_frame(&mut controller).unwrap(),
+            ServerMessage::CommandAck { .. }
+        ));
+    }
+    write_frame(&mut observer, &ClientMessage::GetSnapshot).unwrap();
+    let ServerMessage::Snapshot { snapshot } = read_frame(&mut observer).unwrap() else {
+        panic!("expected snapshot");
+    };
+    assert_eq!(snapshot.signal_controller, config);
+    let junction = &snapshot.junction_signals[0];
+    assert_eq!(junction.timing, timing);
+    assert_eq!(junction.phase, JunctionPhase::NorthSouthYellow);
+    assert_eq!(junction.remaining_s, Some(2.0));
+    assert_eq!(junction.north_south, snapshot.signals.north_south);
+    assert_eq!(junction.east_west, snapshot.signals.east_west);
+}

@@ -198,6 +198,25 @@ impl ServerState {
                 .sim
                 .submit_command(command)
                 .map(|result| ServerMessage::CommandAck { result }),
+            (_, ClientMessage::SetSignalController { config }) => self
+                .sim
+                .set_signal_controller(config)
+                .map(|result| ServerMessage::CommandAck { result }),
+            (
+                _,
+                ClientMessage::SetJunctionSignal {
+                    junction_id,
+                    timing,
+                    override_mode,
+                },
+            ) => self
+                .sim
+                .set_junction_signal(junction_id, timing, override_mode)
+                .map(|result| ServerMessage::CommandAck { result }),
+            (_, ClientMessage::AdvanceJunctionSignalPhase { junction_id }) => self
+                .sim
+                .advance_junction_signal_phase(junction_id)
+                .map(|result| ServerMessage::CommandAck { result }),
             (_, ClientMessage::SetEnvironment { environment }) => self
                 .sim
                 .set_environment(environment)

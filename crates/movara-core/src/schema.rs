@@ -10,6 +10,10 @@ use crate::math::{Pose3, Vec2, Vec3};
 use crate::motion::{PedestrianControl, VehicleControl};
 use crate::signal::{SignalColor, SignalGroup, SignalSnapshot};
 
+use crate::signal_control::{
+    JunctionSignalOverride, JunctionSignalSnapshot, JunctionTiming, SignalControllerConfig,
+};
+
 /// Unified command submitted to `Simulation` at a tick boundary.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Command {
@@ -46,9 +50,22 @@ pub enum Command {
         group: SignalGroup,
         color: Option<SignalColor>,
     },
+    SetSignalController {
+        config: SignalControllerConfig,
+    },
+    SetJunctionSignal {
+        junction_id: u64,
+        timing: JunctionTiming,
+        override_mode: JunctionSignalOverride,
+    },
+    AdvanceJunctionSignalPhase {
+        junction_id: u64,
+    },
     /// Explicitly clear an accident contact involving `entity_id`, restoring active motion
     /// for all entities locked by that contact process.
-    ClearContact { entity_id: EntityId },
+    ClearContact {
+        entity_id: EntityId,
+    },
 }
 
 /// Immediate outcome of submitting a command.
@@ -112,6 +129,10 @@ pub struct WorldSnapshot {
     pub sim_time: f64,
     pub state_version: u64,
     pub signals: SignalSnapshot,
+    #[serde(default)]
+    pub junction_signals: Vec<JunctionSignalSnapshot>,
+    #[serde(default)]
+    pub signal_controller: SignalControllerConfig,
     /// Entities ordered by ascending [`EntityId`].
     pub entities: Vec<EntitySnapshot>,
     /// Active accident contacts ordered by ascending [`ContactId`].

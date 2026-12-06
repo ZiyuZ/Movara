@@ -229,6 +229,37 @@ impl NativeSimulation {
         serde_json::to_string(self.sim.map()).map_err(json_error_to_py)
     }
 
+    pub fn set_signal_controller(&mut self, config_json: &str) -> PyResult<()> {
+        let config = serde_json::from_str(config_json).map_err(json_error_to_py)?;
+        self.sim
+            .set_signal_controller(config)
+            .map(|_| ())
+            .map_err(core_error_to_py)
+    }
+
+    pub fn set_junction_signal(
+        &mut self,
+        junction_id: u64,
+        timing_json: &str,
+        override_mode: &str,
+    ) -> PyResult<()> {
+        let timing = serde_json::from_str(timing_json).map_err(json_error_to_py)?;
+        let override_mode =
+            serde_json::from_value(serde_json::Value::String(override_mode.to_owned()))
+                .map_err(json_error_to_py)?;
+        self.sim
+            .set_junction_signal(junction_id, timing, override_mode)
+            .map(|_| ())
+            .map_err(core_error_to_py)
+    }
+
+    pub fn advance_junction_signal_phase(&mut self, junction_id: u64) -> PyResult<()> {
+        self.sim
+            .advance_junction_signal_phase(junction_id)
+            .map(|_| ())
+            .map_err(core_error_to_py)
+    }
+
     /// Return the committed `WorldSnapshot` as JSON.
     pub fn snapshot_json(&self) -> PyResult<String> {
         serde_json::to_string(&self.sim.snapshot()).map_err(json_error_to_py)
@@ -302,6 +333,43 @@ impl NativeOpenWorldTraffic {
         };
         let traffic = OpenWorldTraffic::new(network, config, seed).map_err(core_error_to_py)?;
         Ok(Self { traffic })
+    }
+
+    pub fn set_signal_controller(&mut self, config_json: &str) -> PyResult<()> {
+        let config = serde_json::from_str(config_json).map_err(json_error_to_py)?;
+        self.traffic
+            .set_signal_controller(config)
+            .map_err(core_error_to_py)
+    }
+
+    pub fn set_junction_signal(
+        &mut self,
+        junction_id: u64,
+        timing_json: &str,
+        override_mode: &str,
+    ) -> PyResult<()> {
+        let timing = serde_json::from_str(timing_json).map_err(json_error_to_py)?;
+        let override_mode =
+            serde_json::from_value(serde_json::Value::String(override_mode.to_owned()))
+                .map_err(json_error_to_py)?;
+        self.traffic
+            .set_junction_signal(junction_id, timing, override_mode)
+            .map_err(core_error_to_py)
+    }
+
+    pub fn advance_junction_signal_phase(&mut self, junction_id: u64) -> PyResult<()> {
+        self.traffic
+            .advance_junction_signal_phase(junction_id)
+            .map_err(core_error_to_py)
+    }
+
+    pub fn signal_snapshot_json(&self) -> PyResult<String> {
+        serde_json::to_string(&serde_json::json!({
+            "signals": self.traffic.signal_snapshot(),
+            "junction_signals": self.traffic.junction_signals(),
+            "signal_controller": self.traffic.signal_controller_config(),
+        }))
+        .map_err(json_error_to_py)
     }
 
     /// Set the OpenDRIVE car-following model by its PascalCase preset name

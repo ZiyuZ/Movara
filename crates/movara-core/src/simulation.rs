@@ -25,6 +25,10 @@ use crate::motion::{
 };
 use crate::schema::{Command, CommandResult, DomainEvent, StepResult, WorldSnapshot};
 use crate::signal::{SignalController, SignalGroup, SignalSnapshot, SignalTimingConfig};
+use crate::signal_control::{
+    JunctionDemand, JunctionSignalController, JunctionSignalOverride, JunctionTiming,
+    SignalControllerConfig,
+};
 
 /// Top-level simulation configuration.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -250,7 +254,7 @@ struct PendingExternalPose {
 pub struct Simulation {
     config: SimulationConfig,
     map: StandardIntersection,
-    signals: SignalController,
+    signals: JunctionSignalController,
     tick: u64,
     sim_time: f64,
     state_version: u64,
@@ -275,10 +279,21 @@ impl Simulation {
     pub fn new_empty(config: SimulationConfig) -> Result<Self, CoreError> {
         validate_dt(config.dt)?;
         validate_substeps(config.motion_substeps)?;
+        let mut signals = JunctionSignalController::new([(0, 0.0, 0.0)]);
+        if config.signal_timing != SignalTimingConfig::default() {
+            SignalController::new(config.signal_timing)?;
+            signals = signals.with_defaults(JunctionTiming {
+                ns_green_s: config.signal_timing.green_duration,
+                ew_green_s: config.signal_timing.green_duration,
+                yellow_s: config.signal_timing.yellow_duration,
+                all_red_s: config.signal_timing.all_red_duration,
+                offset_s: 0.0,
+            });
+        }
         Ok(Self {
             config,
             map: StandardIntersection::build(config.intersection)?,
-            signals: SignalController::new(config.signal_timing)?,
+            signals,
             tick: 0,
             sim_time: 0.0,
             state_version: 0,
@@ -518,6 +533,89 @@ impl Simulation {
         })
     }
 
+    pub fn set_signal_controller(
+        &mut self,
+        config: SignalControllerConfig,
+    ) -> Result<CommandResult, CoreError> {
+        let previous = self.signals.snapshot();
+        self.signals.set_signal_controller(config)?;
+        Ok(self.commit_signal_change(previous))
+    }
+
+    pub fn set_junction_signal(
+        &mut self,
+        junction_id: u64,
+        timing: JunctionTiming,
+        override_mode: JunctionSignalOverride,
+    ) -> Result<CommandResult, CoreError> {
+        let previous = self.signals.snapshot();
+        self.signals
+            .set_junction_signal(junction_id, timing, override_mode)?;
+        Ok(self.commit_signal_change(previous))
+    }
+
+    pub fn advance_junction_signal_phase(
+        &mut self,
+        junction_id: u64,
+    ) -> Result<CommandResult, CoreError> {
+        let previous = self.signals.snapshot();
+        self.signals.advance_junction_signal_phase(junction_id)?;
+        Ok(self.commit_signal_change(previous))
+    }
+
+    fn commit_signal_change(&mut self, previous: SignalSnapshot) -> CommandResult {
+        append_signal_events(&mut self.pending_events, previous, self.signals.snapshot());
+        self.state_version += 1;
+        CommandResult {
+            effective_tick: self.tick,
+            state_version: self.state_version,
+        }
+    }
+
+    fn junction_demand(&self) -> JunctionDemand {
+        let mut demand = JunctionDemand::default();
+        for entity in self.entities.values() {
+            let EntityMotionModel::Vehicle { state, .. } = &entity.model else {
+                continue;
+            };
+            let (sin, cos) = entity.pose.yaw.sin_cos();
+            let pos = entity.pose.position.xy();
+            let approach = self
+                .map
+                .lanes
+                .iter()
+                .filter_map(|lane| {
+                    let (ls, lc) = lane.heading.sin_cos();
+                    let alignment = lc * cos + ls * sin;
+                    let line = lane.stop_line.unwrap_or(lane.start);
+                    let (x, y) = (pos.x - line.x, pos.y - line.y);
+                    let lateral = (-x * ls + y * lc).abs();
+                    let distance = x * lc + y * ls;
+                    (alignment >= 0.7
+                        && lateral <= lane.width * 0.75
+                        && if lane.is_incoming {
+                            (-35.0..=0.0).contains(&distance)
+                        } else {
+                            (0.0..=35.0).contains(&distance)
+                        })
+                    .then_some((lane, lateral, distance))
+                })
+                .min_by(|a, b| a.1.total_cmp(&b.1));
+            if let Some((lane, _, distance)) = approach {
+                let speed = state.longitudinal_speed.abs();
+                if let Some(group) = lane.signal_group {
+                    demand.observe_approach(group, -distance, speed);
+                } else if speed < 1.5 {
+                    // Lane headings are axis-aligned on the built-in map.
+                    let direction =
+                        usize::from(lane.heading.cos().abs() > lane.heading.sin().abs());
+                    demand.downstream[direction] += 1.0;
+                }
+            }
+        }
+        demand
+    }
+
     /// Validate and stage/apply a command at the current tick boundary.
     ///
     /// Hard-abort rule: invalid entity ID, kind mismatch, non-finite values, out-of-range controls,
@@ -525,6 +623,19 @@ impl Simulation {
     /// for an entity not in `ExternalPhysics`) must return `Err(CoreError)` without mutating state.
     pub fn submit_command(&mut self, command: Command) -> Result<CommandResult, CoreError> {
         match command {
+            Command::SetSignalController { config } => {
+                return self.set_signal_controller(config);
+            }
+            Command::SetJunctionSignal {
+                junction_id,
+                timing,
+                override_mode,
+            } => {
+                return self.set_junction_signal(junction_id, timing, override_mode);
+            }
+            Command::AdvanceJunctionSignalPhase { junction_id } => {
+                return self.advance_junction_signal_phase(junction_id);
+            }
             Command::SetEgoControlMode { entity_id, mode } => {
                 let entity = self.entity(entity_id)?;
                 require_kind(entity, EntityKind::EgoVehicle)?;
@@ -685,7 +796,9 @@ impl Simulation {
         validate_dt(dt)?;
         let sim_time = ensure_finite("sim_time", self.sim_time + dt)?;
         let mut signals = self.signals.clone();
-        let (previous, current) = signals.advance(dt)?;
+        let previous = signals.snapshot();
+        signals.advance(dt, &BTreeMap::from([(0, self.junction_demand())]))?;
+        let current = signals.snapshot();
         let mut events = self.pending_events.clone();
         append_signal_events(&mut events, previous, current);
 
@@ -1105,6 +1218,8 @@ impl Simulation {
             sim_time: self.sim_time,
             state_version: self.state_version,
             signals: self.signals.snapshot(),
+            junction_signals: self.signals.snapshots(),
+            signal_controller: self.signals.config(),
             entities: self.entities.values().map(Entity::to_snapshot).collect(),
             active_contacts: self.active_contacts.clone(),
             environment: self.environment,

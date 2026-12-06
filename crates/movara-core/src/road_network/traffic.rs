@@ -8,7 +8,8 @@ use crate::environment::RoadHazard;
 use crate::error::{CoreError, ensure_finite};
 use crate::math::{Pose3, Vec3, normalize_angle};
 use crate::opendrive::parameter_error;
-use crate::signal::{SignalColor, SignalController};
+use crate::signal::SignalColor;
+use crate::signal_control::{JunctionDemand, JunctionSignalController};
 use crate::traffic_model::{
     DriverStyle, TrafficModelParams, TrafficModelPreset, sample_driver_profile,
 };
@@ -28,10 +29,13 @@ const TURN_SIGNAL_ANGLE: f64 = 0.25;
 const YIELD_RECOVERY_DELAY: f64 = 4.0;
 const YIELD_RECOVERY_SPEED: f64 = 0.8;
 
-fn red_or_yellow_stop(lane: &DirectedLane, signals: &SignalController) -> Option<f64> {
-    lane.signal_group
-        .filter(|&group| signals.color(group) != SignalColor::Green)
-        .map(|_| (lane.length - SIGNAL_STOP_MARGIN).max(0.0))
+fn signal_stop(lane: &DirectedLane) -> f64 {
+    (lane.length - SIGNAL_STOP_MARGIN).max(0.0)
+}
+
+fn red_or_yellow_stop(lane: &DirectedLane, signals: &JunctionSignalController) -> Option<f64> {
+    let (id, group) = lane.signal_junction_id.zip(lane.signal_group)?;
+    (signals.color(id, group) != SignalColor::Green).then(|| signal_stop(lane))
 }
 
 struct SweptObbSafetyFilter<'a> {
@@ -241,7 +245,24 @@ impl OpenWorldTraffic {
     /// 4. Spawn replacements on clear `entry_lanes` up to `config.target_vehicle_count`.
     pub fn step(&mut self, dt: f64) -> Result<TrafficStepStats, CoreError> {
         let mut signals = self.signals.clone();
-        signals.advance(dt)?;
+        let mut demand = BTreeMap::<_, JunctionDemand>::new();
+        for vehicle in &self.vehicles {
+            let lane = &self.network.driving_lanes[vehicle.lane_index];
+            if let Some((id, group)) = lane.signal_junction_id.zip(lane.signal_group) {
+                let distance = signal_stop(lane) - vehicle.s_along_lane;
+                demand.entry(id).or_default().observe_approach(
+                    group,
+                    if distance.abs() < 1e-6 { 0.0 } else { distance },
+                    vehicle.speed,
+                );
+            }
+            if vehicle.s_along_lane <= 35.0 && vehicle.speed < 1.5 {
+                for &(id, direction) in &self.downstream_signals[vehicle.lane_index] {
+                    demand.entry(id).or_default().downstream[direction] += 1.0;
+                }
+            }
+        }
+        signals.advance(dt, &demand)?;
         let pedestrians = self.advance_pedestrians(&signals, dt)?;
         let mut rng = self.rng;
         let mut next_entity_id = self.next_entity_id;

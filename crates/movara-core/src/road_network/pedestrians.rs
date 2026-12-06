@@ -7,13 +7,15 @@ use crate::entity::{Footprint, PedestrianBehaviorState};
 use crate::error::CoreError;
 use crate::math::{DeterministicRng, Pose3, Vec3, normalize_angle};
 use crate::opendrive::map_error;
-use crate::signal::{SignalColor, SignalController, SignalGroup};
+use crate::signal::{SignalColor, SignalGroup};
 
+use super::SignalizedJunction;
 use super::geometry::{blend_point, sample_segment_pose, signal_group_for_direction};
 use super::{
     CROSS_LANE_RANGE_M, Crosswalk3D, NetworkPedestrian, NetworkVehicle, OpenWorldTraffic,
     are_vertically_separated,
 };
+use crate::signal_control::JunctionSignalController;
 
 const CROSS_LANE_MARGIN_M: f64 = 1.8;
 
@@ -78,11 +80,13 @@ pub(super) struct PedestrianCrossing {
     sidewalks: [(usize, f64); 2],
     path: WalkingPath,
     group: SignalGroup,
+    junction_id: Option<u64>,
 }
 
 pub(super) fn connect_crosswalk(
     crosswalk: &Crosswalk3D,
     sidewalks: &[WalkingPath],
+    junctions: &[SignalizedJunction],
 ) -> Result<Option<PedestrianCrossing>, CoreError> {
     let (sin, cos) = crosswalk.heading.sin_cos();
     let edge = |sign: f64| {
@@ -138,13 +142,23 @@ pub(super) fn connect_crosswalk(
         sidewalks: [(a, s_a), (b, s_b)],
         path: WalkingPath::new(&[point_a, edge(-1.0), edge(1.0), point_b])?,
         group: signal_group_for_direction(cos, sin),
+        junction_id: junctions
+            .iter()
+            .filter_map(|junction| {
+                let distance = (junction.center.x - crosswalk.center.x)
+                    .hypot(junction.center.y - crosswalk.center.y);
+                (distance <= 35.0 && (junction.center.z - crosswalk.center.z).abs() <= 2.0)
+                    .then_some((junction.junction_id, distance))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(id, _)| id),
     }))
 }
 
 impl OpenWorldTraffic {
     pub(super) fn advance_pedestrians(
         &self,
-        signals: &SignalController,
+        signals: &JunctionSignalController,
         dt: f64,
     ) -> Result<Vec<NetworkPedestrian>, CoreError> {
         let travel = NetworkPedestrian::WALK_SPEED * dt;
@@ -193,9 +207,15 @@ impl OpenWorldTraffic {
                     let crossing = self.pedestrian_crossings[crosswalk_id as usize]
                         .as_ref()
                         .expect("pedestrian crosses only connected routes");
-                    if signals.color(crossing.group) != SignalColor::Green
-                        || !self.crosswalk_clear(crosswalk_id)
-                    {
+                    let color = crossing.junction_id.map_or_else(
+                        || {
+                            signals
+                                .legacy_override(crossing.group)
+                                .unwrap_or(SignalColor::Green)
+                        },
+                        |id| signals.color(id, crossing.group),
+                    );
+                    if color != SignalColor::Green || !self.crosswalk_clear(crosswalk_id) {
                         continue;
                     }
                     let from_start = crossing.sidewalks[0].0 == pedestrian.sidewalk_index;

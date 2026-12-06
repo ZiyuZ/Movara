@@ -16,10 +16,10 @@ use movara_core::road_network::NetworkPedestrian;
 use movara_core::traffic_model::TrafficModelParams;
 use movara_core::{
     Command, ControlMode, CoordTransform, CoreError, EntityId, EntityKind, EntitySnapshot,
-    EnvironmentState, Footprint, GodotQuat, GodotVec3, HazardKind, MotionStatus, OpenWorldTraffic,
-    Pose3, Precipitation, Quat, RoadNetwork, SignalColor, SignalGroup, Simulation,
-    SimulationConfig, StepResult, TrafficFlowConfig, TrafficModelPreset, Vec2, Vec3, WorldSnapshot,
-    parse_xodr_file,
+    EnvironmentState, Footprint, GodotQuat, GodotVec3, HazardKind, JunctionSignalOverride,
+    MotionStatus, OpenWorldTraffic, Pose3, Precipitation, Quat, RoadNetwork, SignalColor,
+    SignalGroup, Simulation, SimulationConfig, StepResult, TrafficFlowConfig, TrafficModelPreset,
+    Vec2, Vec3, WorldSnapshot, parse_xodr_file,
 };
 use movara_server::protocol::{read_frame, write_frame};
 use movara_server::{ClientMessage, ClientRole, ServerMessage};
@@ -286,6 +286,26 @@ impl MovaraBridge {
                     Command::SetSignalOverride { group, color } => {
                         traffic.set_signal_override(group, color);
                         true
+                    }
+                    Command::SetSignalController { config } => {
+                        match traffic.set_signal_controller(config) {
+                            Ok(()) => true,
+                            Err(err) => self.fail_non_fatal(err.to_string()),
+                        }
+                    }
+                    Command::SetJunctionSignal {
+                        junction_id,
+                        timing,
+                        override_mode,
+                    } => match traffic.set_junction_signal(junction_id, timing, override_mode) {
+                        Ok(()) => true,
+                        Err(err) => self.fail_non_fatal(err.to_string()),
+                    },
+                    Command::AdvanceJunctionSignalPhase { junction_id } => {
+                        match traffic.advance_junction_signal_phase(junction_id) {
+                            Ok(()) => true,
+                            Err(err) => self.fail_non_fatal(err.to_string()),
+                        }
                     }
                     _ => self.fail_non_fatal("command not applicable in OpenDRIVE traffic mode"),
                 }
@@ -715,6 +735,8 @@ impl MovaraBridge {
                     sim_time: *sim_time,
                     state_version: *tick,
                     signals: traffic.signal_snapshot(),
+                    junction_signals: traffic.junction_signals(),
+                    signal_controller: traffic.signal_controller_config(),
                     entities,
                     active_contacts: ego_contact.into_iter().collect(),
                     environment: *traffic.environment(),
@@ -781,6 +803,49 @@ impl MovaraBridge {
         self.submit_command_internal(Command::ClearContact {
             entity_id: EntityId(entity_id as u64),
         })
+    }
+
+    #[func]
+    pub fn set_signal_controller(&mut self, config_json: GString) -> bool {
+        match serde_json::from_str(&config_json.to_string()) {
+            Ok(config) => self.submit_command_internal(Command::SetSignalController { config }),
+            Err(err) => self.fail_non_fatal(err.to_string()),
+        }
+    }
+
+    #[func]
+    pub fn set_junction_signal(
+        &mut self,
+        junction_id: i64,
+        timing_json: GString,
+        override_mode: GString,
+    ) -> bool {
+        let Ok(junction_id) = u64::try_from(junction_id) else {
+            return self.fail_non_fatal("junction_id must be non-negative");
+        };
+        let timing = match serde_json::from_str(&timing_json.to_string()) {
+            Ok(timing) => timing,
+            Err(err) => return self.fail_non_fatal(err.to_string()),
+        };
+        let override_mode = match serde_json::from_value::<JunctionSignalOverride>(
+            serde_json::Value::String(override_mode.to_string()),
+        ) {
+            Ok(mode) => mode,
+            Err(err) => return self.fail_non_fatal(err.to_string()),
+        };
+        self.submit_command_internal(Command::SetJunctionSignal {
+            junction_id,
+            timing,
+            override_mode,
+        })
+    }
+
+    #[func]
+    pub fn advance_junction_signal_phase(&mut self, junction_id: i64) -> bool {
+        let Ok(junction_id) = u64::try_from(junction_id) else {
+            return self.fail_non_fatal("junction_id must be non-negative");
+        };
+        self.submit_command_internal(Command::AdvanceJunctionSignalPhase { junction_id })
     }
 
     #[func]

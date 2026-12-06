@@ -16,7 +16,11 @@ use crate::environment::{EnvironmentState, HazardKind, RoadHazard, SurfacePatch}
 use crate::error::{CoreError, ensure_finite};
 use crate::math::{DeterministicRng, Pose3, Vec3};
 use crate::opendrive::map_error;
-use crate::signal::{SignalController, SignalGroup, SignalSnapshot, SignalTimingConfig};
+use crate::signal::{SignalGroup, SignalSnapshot};
+use crate::signal_control::{
+    JunctionSignalController, JunctionSignalOverride, JunctionSignalSnapshot, JunctionTiming,
+    SignalControllerConfig,
+};
 use crate::traffic_model::{
     DriverProfile, TrafficModelParams, TrafficModelPreset, sample_driver_profile,
 };
@@ -54,6 +58,8 @@ pub struct DirectedLane {
     pub successors: Vec<usize>,
     /// Traffic signal group governing the exit stop-line of this lane, if any.
     pub signal_group: Option<SignalGroup>,
+    #[serde(default)]
+    pub signal_junction_id: Option<u64>,
 }
 
 /// 3D crosswalk rectangle derived from OpenDRIVE `<object type="crosswalk">`.
@@ -78,6 +84,16 @@ pub struct SignalMarker3D {
     pub signal_group: Option<SignalGroup>,
 }
 
+/// A signalized junction and its incoming/outgoing lane indices, ordered by signal group.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SignalizedJunction {
+    pub junction_id: u64,
+    pub center: Vec3,
+    pub ns_entrances: Vec<usize>,
+    pub ew_entrances: Vec<usize>,
+    pub(super) downstream: [Vec<usize>; 2],
+}
+
 /// Runtime OpenDRIVE road network ready for simulation and Godot 2D/3D visualization.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RoadNetwork {
@@ -93,6 +109,8 @@ pub struct RoadNetwork {
     pub sidewalks: Vec<Vec<Vec3>>,
     pub crosswalks: Vec<Crosswalk3D>,
     pub signals: Vec<SignalMarker3D>,
+    #[serde(default)]
+    pub signalized_junctions: Vec<SignalizedJunction>,
     #[serde(default)]
     conflict_graph: ConflictGraph,
 }
@@ -202,7 +220,8 @@ pub struct OpenWorldTraffic {
     curve_limits: Vec<Vec<f64>>,
     config: TrafficFlowConfig,
     traffic_model_params: TrafficModelParams,
-    signals: SignalController,
+    signals: JunctionSignalController,
+    downstream_signals: Vec<Vec<(u64, usize)>>,
     environment: EnvironmentState,
     surface_patches: Vec<SurfacePatch>,
     hazards: Vec<RoadHazard>,
@@ -320,7 +339,9 @@ impl OpenWorldTraffic {
         let pedestrian_crossings = network
             .crosswalks
             .iter()
-            .map(|crosswalk| connect_crosswalk(crosswalk, &sidewalks))
+            .map(|crosswalk| {
+                connect_crosswalk(crosswalk, &sidewalks, &network.signalized_junctions)
+            })
             .collect::<Result<Vec<_>, _>>()?;
         let mut next_entity_id = total_spawned + 1;
         let pedestrians =
@@ -328,12 +349,27 @@ impl OpenWorldTraffic {
         if network.conflict_graph.lane_count() != lane_count {
             network.conflict_graph = ConflictGraph::build(&network.driving_lanes);
         }
+        let signals = JunctionSignalController::new(
+            network
+                .signalized_junctions
+                .iter()
+                .map(|junction| (junction.junction_id, junction.center.x, junction.center.y)),
+        );
+        let mut downstream_signals = vec![Vec::new(); lane_count];
+        for junction in &network.signalized_junctions {
+            for (direction, lanes) in junction.downstream.iter().enumerate() {
+                for &lane in lanes {
+                    downstream_signals[lane].push((junction.junction_id, direction));
+                }
+            }
+        }
         Ok(Self {
             network,
             curve_limits,
             config,
             traffic_model_params: config.traffic_model.default_params(),
-            signals: SignalController::new(SignalTimingConfig::default())?,
+            signals,
+            downstream_signals,
             environment: EnvironmentState::default(),
             surface_patches: Vec::new(),
             hazards: Vec::new(),
@@ -369,6 +405,35 @@ impl OpenWorldTraffic {
 
     pub fn total_despawned(&self) -> u64 {
         self.total_despawned
+    }
+
+    pub fn junction_signals(&self) -> Vec<JunctionSignalSnapshot> {
+        self.signals.snapshots()
+    }
+
+    pub fn signal_controller_config(&self) -> SignalControllerConfig {
+        self.signals.config()
+    }
+
+    pub fn set_signal_controller(
+        &mut self,
+        config: SignalControllerConfig,
+    ) -> Result<(), CoreError> {
+        self.signals.set_signal_controller(config)
+    }
+
+    pub fn set_junction_signal(
+        &mut self,
+        junction_id: u64,
+        timing: JunctionTiming,
+        override_mode: JunctionSignalOverride,
+    ) -> Result<(), CoreError> {
+        self.signals
+            .set_junction_signal(junction_id, timing, override_mode)
+    }
+
+    pub fn advance_junction_signal_phase(&mut self, junction_id: u64) -> Result<(), CoreError> {
+        self.signals.advance_junction_signal_phase(junction_id)
     }
 
     pub fn signal_snapshot(&self) -> SignalSnapshot {

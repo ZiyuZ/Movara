@@ -6,8 +6,8 @@
 use std::io::{self, Read, Write};
 
 use movara_core::{
-    Command, CommandResult, EntityId, EnvironmentState, HazardKind, StandardIntersection,
-    StepResult, Vec3, WorldSnapshot,
+    Command, CommandResult, EntityId, EnvironmentState, HazardKind, JunctionSignalOverride,
+    JunctionTiming, SignalControllerConfig, StandardIntersection, StepResult, Vec3, WorldSnapshot,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
@@ -36,6 +36,17 @@ pub enum ClientMessage {
     GetSnapshot,
     SubmitCommand {
         command: Command,
+    },
+    SetSignalController {
+        config: SignalControllerConfig,
+    },
+    SetJunctionSignal {
+        junction_id: u64,
+        timing: JunctionTiming,
+        override_mode: JunctionSignalOverride,
+    },
+    AdvanceJunctionSignalPhase {
+        junction_id: u64,
     },
     SetEnvironment {
         environment: EnvironmentState,
