@@ -12,14 +12,12 @@ use std::path::Path;
 use std::time::Duration;
 
 use godot::prelude::*;
-use movara_core::road_network::NetworkPedestrian;
 use movara_core::traffic_model::TrafficModelParams;
 use movara_core::{
-    Command, ControlMode, CoordTransform, CoreError, EntityId, EntityKind, EntitySnapshot,
-    EnvironmentState, Footprint, GodotQuat, GodotVec3, HazardKind, JunctionSignalOverride,
-    MotionStatus, OpenWorldTraffic, Pose3, Precipitation, Quat, RoadNetwork, SignalColor,
-    SignalGroup, Simulation, SimulationConfig, StepResult, TrafficFlowConfig, TrafficModelPreset,
-    Vec2, Vec3, WorldSnapshot, parse_xodr_file,
+    Command, ControlMode, CoordTransform, CoreError, EntityId, EnvironmentState, GodotQuat,
+    GodotVec3, HazardKind, JunctionSignalOverride, OpenWorldTraffic, Pose3, Precipitation, Quat,
+    RoadNetwork, SignalColor, SignalGroup, Simulation, SimulationConfig, StepResult,
+    TrafficFlowConfig, TrafficModelPreset, Vec2, Vec3, WorldSnapshot, parse_xodr_file,
 };
 use movara_server::protocol::{read_frame, write_frame};
 use movara_server::{ClientMessage, ClientRole, ServerMessage};
@@ -647,89 +645,12 @@ impl MovaraBridge {
             },
             Backend::OpenDrive {
                 traffic,
-                flow_config,
                 tick,
                 sim_time,
                 ..
             } => {
-                let ego_manual = traffic.ego_external_physics();
                 let ego_contact = traffic.ego_contact_record();
-                let mut entities: Vec<_> = traffic
-                    .vehicles()
-                    .iter()
-                    .enumerate()
-                    .map(|(i, v)| {
-                        let (sy, cy) = v.pose.yaw.sin_cos();
-                        let is_ego = i == 0;
-                        EntitySnapshot {
-                            id: EntityId(v.id),
-                            kind: if is_ego {
-                                EntityKind::EgoVehicle
-                            } else {
-                                EntityKind::BackgroundVehicle
-                            },
-                            control_mode: if is_ego && ego_manual {
-                                ControlMode::ExternalPhysics
-                            } else {
-                                ControlMode::CoreRuleCruise
-                            },
-                            motion_status: if let Some(contact) = ego_contact
-                                && is_ego
-                                && contact.first == EntityId(v.id)
-                            {
-                                MotionStatus::AccidentStopped {
-                                    contact_id: contact.id,
-                                }
-                            } else {
-                                MotionStatus::Active
-                            },
-                            footprint: Footprint::Rectangle {
-                                length: flow_config.vehicle_length,
-                                width: flow_config.vehicle_width,
-                            },
-                            height: flow_config.vehicle_height,
-                            pose: v.pose,
-                            linear_velocity: Vec3::new(v.speed * cy, v.speed * sy, 0.0),
-                            angular_velocity: Vec3::ZERO,
-                            acceleration: Vec3::ZERO,
-                            speed: v.speed,
-                            steering_angle: 0.0,
-                            brake_light: v.brake_light,
-                            left_blinker: v.left_blinker,
-                            right_blinker: v.right_blinker,
-                            pedestrian_behavior: None,
-                        }
-                    })
-                    .collect();
-                entities.extend(traffic.pedestrians().iter().map(|pedestrian| {
-                    let (sin, cos) = pedestrian.pose.yaw.sin_cos();
-                    let (slope, horizontal) = pedestrian.pose.pitch.sin_cos();
-                    EntitySnapshot {
-                        id: EntityId(pedestrian.id),
-                        kind: EntityKind::Pedestrian,
-                        control_mode: ControlMode::CoreRuleCruise,
-                        motion_status: MotionStatus::Active,
-                        footprint: Footprint::Circle {
-                            radius: NetworkPedestrian::RADIUS,
-                        },
-                        height: NetworkPedestrian::HEIGHT,
-                        pose: pedestrian.pose,
-                        linear_velocity: Vec3::new(
-                            pedestrian.speed * horizontal * cos,
-                            pedestrian.speed * horizontal * sin,
-                            -pedestrian.speed * slope,
-                        ),
-                        angular_velocity: Vec3::ZERO,
-                        acceleration: Vec3::ZERO,
-                        speed: pedestrian.speed,
-                        steering_angle: 0.0,
-                        brake_light: false,
-                        left_blinker: false,
-                        right_blinker: false,
-                        pedestrian_behavior: Some(pedestrian.behavior),
-                    }
-                }));
-                entities.sort_unstable_by_key(|entity| entity.id);
+                let entities = traffic.entity_snapshots();
                 let snapshot = WorldSnapshot {
                     tick: *tick,
                     sim_time: *sim_time,

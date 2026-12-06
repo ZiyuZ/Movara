@@ -21,7 +21,7 @@ use pyo3::types::PyBytes;
 /// Number of `f64` columns exported per entity in [`NativeSimulation::snapshot_bytes`].
 ///
 /// Column order:
-/// 0: id, 1: kind (0=Ego, 1=Background, 2=Pedestrian),
+/// 0: id, 1: kind (0=Ego, 1=Background, 2=Pedestrian, 3=Cyclist),
 /// 2: control_mode (0=CoreRuleCruise, 1=ExternalPhysics, 2=ExternalControl),
 /// 3: motion_status (0=Active, 1=AccidentStopped),
 /// 4: x, 5: y, 6: z, 7: yaw,
@@ -276,6 +276,7 @@ impl NativeSimulation {
                 EntityKind::EgoVehicle => 0.0,
                 EntityKind::BackgroundVehicle => 1.0,
                 EntityKind::Pedestrian => 2.0,
+                EntityKind::Cyclist => 3.0,
             };
             let control_mode = match entity.control_mode {
                 ControlMode::CoreRuleCruise => 0.0,
@@ -427,6 +428,15 @@ impl NativeOpenWorldTraffic {
             .detach(|| self.traffic.step(dt))
             .map_err(core_error_to_py)?;
         serde_json::to_string(&stats).map_err(json_error_to_py)
+    }
+
+    /// Return all OpenDRIVE road users in ascending entity-ID order.
+    pub fn entities_json(&self) -> PyResult<String> {
+        serde_json::to_string(&self.traffic.entity_snapshots()).map_err(json_error_to_py)
+    }
+
+    pub fn cyclists_json(&self) -> PyResult<String> {
+        serde_json::to_string(self.traffic.cyclists()).map_err(json_error_to_py)
     }
 
     pub fn vehicles_json(&self) -> PyResult<String> {

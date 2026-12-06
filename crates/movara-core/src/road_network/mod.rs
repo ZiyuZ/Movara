@@ -1,6 +1,7 @@
 //! Runtime directed road network built from OpenDRIVE, with open-boundary traffic flow management
 //! and 3D elevation separation checks.
 
+mod cyclists;
 mod geometry;
 mod lane_change;
 mod pedestrians;
@@ -12,7 +13,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::conflict_graph::{ConflictGraph, ConflictZone};
 use crate::contact::ActiveContact;
-use crate::entity::PedestrianBehaviorState;
+use crate::entity::{
+    ControlMode, EntityId, EntityKind, EntitySnapshot, Footprint, MotionStatus,
+    PedestrianBehaviorState,
+};
 use crate::environment::{EnvironmentState, HazardKind, RoadHazard, SurfacePatch};
 use crate::error::{CoreError, ensure_finite};
 use crate::math::{DeterministicRng, Pose3, Vec3};
@@ -47,6 +51,8 @@ pub struct DirectedLane {
     pub index: usize,
     pub key: LaneKey,
     pub is_junction_lane: bool,
+    #[serde(default)]
+    pub bicycle_only: bool,
     pub length: f64,
     pub speed_limit: f64,
     /// Centerline 3D samples ordered in actual travel direction (start = entry, end = exit).
@@ -121,6 +127,41 @@ pub struct RoadNetwork {
 }
 
 impl RoadNetwork {
+    fn usable_successors<'a>(
+        &'a self,
+        lane: &'a DirectedLane,
+        cyclist: bool,
+    ) -> impl Iterator<Item = usize> + Clone + 'a {
+        let permitted = move |next: usize| !cyclist || self.driving_lanes[next].speed_limit > 0.0;
+        let dedicated = cyclist
+            && lane
+                .successors
+                .iter()
+                .copied()
+                .any(|next| permitted(next) && self.driving_lanes[next].bicycle_only);
+        let edge_lane = move |next: usize| {
+            let lane = &self.driving_lanes[next];
+            lane.right_adjacent_lane.is_none()
+                && (lane.successors.is_empty()
+                    || lane
+                        .successors
+                        .iter()
+                        .any(|&exit| self.driving_lanes[exit].right_adjacent_lane.is_none()))
+        };
+        let prefer_edge = cyclist
+            && !dedicated
+            && lane
+                .successors
+                .iter()
+                .copied()
+                .any(|next| permitted(next) && edge_lane(next));
+        lane.successors.iter().copied().filter(move |&next| {
+            permitted(next)
+                && self.driving_lanes[next].bicycle_only == dedicated
+                && (!prefer_edge || edge_lane(next))
+        })
+    }
+
     pub fn conflict_graph(&self) -> &ConflictGraph {
         &self.conflict_graph
     }
@@ -148,6 +189,9 @@ pub struct TrafficFlowConfig {
     /// Strength of per-driver variation in `[0, 1]`.
     #[serde(default = "default_heterogeneity")]
     pub heterogeneity: f64,
+    /// Explicit cyclist population; the default derives it from suitable roads.
+    #[serde(default)]
+    pub target_cyclist_count: Option<usize>,
 }
 
 const fn default_heterogeneity() -> f64 {
@@ -165,6 +209,7 @@ impl Default for TrafficFlowConfig {
             vehicle_height: 1.5,
             traffic_model: TrafficModelPreset::default(),
             heterogeneity: default_heterogeneity(),
+            target_cyclist_count: None,
         }
     }
 }
@@ -183,6 +228,8 @@ pub struct LaneChange {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NetworkVehicle {
     pub id: u64,
+    #[serde(default = "background_vehicle_kind")]
+    pub kind: EntityKind,
     pub lane_index: usize,
     pub s_along_lane: f64,
     pub speed: f64,
@@ -215,13 +262,18 @@ pub struct NetworkVehicle {
     pub right_blinker: bool,
 }
 
+fn background_vehicle_kind() -> EntityKind {
+    EntityKind::BackgroundVehicle
+}
+
 /// A pedestrian walking a sidewalk or traversing a marked crosswalk.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct NetworkPedestrian {
     pub id: u64,
     pub pose: Pose3,
     pub speed: f64,
     pub behavior: PedestrianBehaviorState,
+    pub running: bool,
     pub sidewalk_index: usize,
     pub s_along_path: f64,
     pub direction: f64,
@@ -251,8 +303,13 @@ pub struct OpenWorldTraffic {
     surface_patches: Vec<SurfacePatch>,
     hazards: Vec<RoadHazard>,
     rng: DeterministicRng,
+    cyclist_rng: DeterministicRng,
     next_entity_id: u64,
     vehicles: Vec<NetworkVehicle>,
+    cyclists: Vec<NetworkVehicle>,
+    cyclist_spawn_slots: Vec<(usize, f64)>,
+    cyclist_target: usize,
+    cyclist_curve_limits: Vec<Vec<f64>>,
     sidewalks: Vec<WalkingPath>,
     pedestrian_crossings: Vec<Option<PedestrianCrossing>>,
     pedestrians: Vec<NetworkPedestrian>,
@@ -303,7 +360,7 @@ impl OpenWorldTraffic {
                     "lane {index} has invalid indexing, geometry, or successors"
                 )));
             }
-            if lane.length >= config.vehicle_length {
+            if !lane.bicycle_only && lane.length >= config.vehicle_length {
                 let priority = if preferred[index] {
                     0
                 } else if !lane.is_junction_lane && lane.length >= 12.0 {
@@ -349,7 +406,7 @@ impl OpenWorldTraffic {
                 }
                 let id = vehicles.len() as u64 + 1;
                 let candidate = spawn_vehicle(&network, &curve_limits, config, id, lane_index, s)?;
-                if spawn_is_clear(config, candidate.pose, &vehicles) {
+                if spawn_is_clear(config, &candidate, vehicles.iter()) {
                     vehicles.push(candidate);
                 }
                 let next = s + clearance;
@@ -392,7 +449,17 @@ impl OpenWorldTraffic {
                 }
             }
         }
-        Ok(Self {
+        let cyclist_spawn_slots =
+            cyclists::spawn_slots(&network, seed, config.target_cyclist_count.is_some());
+        let cyclist_target = config
+            .target_cyclist_count
+            .unwrap_or_else(|| cyclists::automatic_count(&network, &cyclist_spawn_slots));
+        let cyclist_curve_limits = network
+            .driving_lanes
+            .iter()
+            .map(|lane| geometry::curve_speed_limits_with_acceleration(lane, 1.2))
+            .collect();
+        let mut traffic = Self {
             network,
             curve_limits,
             config,
@@ -403,8 +470,13 @@ impl OpenWorldTraffic {
             surface_patches: Vec::new(),
             hazards: Vec::new(),
             rng,
+            cyclist_rng: DeterministicRng::from_seed_and_entity(seed, u64::MAX - 2),
             next_entity_id,
             vehicles,
+            cyclists: Vec::new(),
+            cyclist_spawn_slots,
+            cyclist_target,
+            cyclist_curve_limits,
             sidewalks,
             pedestrian_crossings,
             pedestrians,
@@ -413,7 +485,16 @@ impl OpenWorldTraffic {
             cleared_contact_ids: HashSet::new(),
             total_spawned,
             total_despawned: 0,
-        })
+        };
+        let mut next_id = traffic.next_entity_id;
+        traffic.cyclists = traffic.replenish_cyclists(
+            &mut next_id,
+            &traffic.vehicles,
+            Vec::new(),
+            &traffic.pedestrians,
+        )?;
+        traffic.next_entity_id = next_id;
+        Ok(traffic)
     }
 
     pub fn network(&self) -> &RoadNetwork {
@@ -424,8 +505,98 @@ impl OpenWorldTraffic {
         &self.vehicles
     }
 
+    pub fn cyclists(&self) -> &[NetworkVehicle] {
+        &self.cyclists
+    }
+
+    pub(super) fn road_users(&self) -> impl Iterator<Item = &NetworkVehicle> {
+        self.vehicles.iter().chain(&self.cyclists)
+    }
+
     pub fn pedestrians(&self) -> &[NetworkPedestrian] {
         &self.pedestrians
+    }
+
+    /// Entity state shared by the OpenDRIVE Python and Godot frontends.
+    pub fn entity_snapshots(&self) -> Vec<EntitySnapshot> {
+        let velocity = |pose: Pose3, speed: f64| {
+            let (sin, cos) = pose.yaw.sin_cos();
+            let (slope, horizontal) = pose.pitch.sin_cos();
+            Vec3::new(
+                speed * horizontal * cos,
+                speed * horizontal * sin,
+                -speed * slope,
+            )
+        };
+        let ego = self.vehicles.first().map(|first| first.id);
+        let mut entities: Vec<_> = self
+            .road_users()
+            .map(|vehicle| {
+                let is_ego = ego == Some(vehicle.id);
+                let (length, width, height) = vehicle.dimensions(self.config);
+                EntitySnapshot {
+                    id: EntityId(vehicle.id),
+                    kind: if is_ego {
+                        EntityKind::EgoVehicle
+                    } else {
+                        vehicle.kind
+                    },
+                    control_mode: if is_ego && self.ego_external_physics {
+                        ControlMode::ExternalPhysics
+                    } else {
+                        ControlMode::CoreRuleCruise
+                    },
+                    motion_status: if let Some(contact) = &self.ego_contact
+                        && contact.first == EntityId(vehicle.id)
+                    {
+                        MotionStatus::AccidentStopped {
+                            contact_id: contact.id,
+                        }
+                    } else {
+                        MotionStatus::Active
+                    },
+                    footprint: Footprint::Rectangle { length, width },
+                    height,
+                    pose: vehicle.pose,
+                    linear_velocity: if vehicle.is_cyclist() {
+                        velocity(vehicle.pose, vehicle.speed)
+                    } else {
+                        let (sin, cos) = vehicle.pose.yaw.sin_cos();
+                        Vec3::new(vehicle.speed * cos, vehicle.speed * sin, 0.0)
+                    },
+                    angular_velocity: Vec3::ZERO,
+                    acceleration: Vec3::ZERO,
+                    speed: vehicle.speed,
+                    steering_angle: 0.0,
+                    brake_light: vehicle.brake_light,
+                    left_blinker: vehicle.left_blinker,
+                    right_blinker: vehicle.right_blinker,
+                    pedestrian_behavior: None,
+                }
+            })
+            .collect();
+        entities.extend(self.pedestrians.iter().map(|pedestrian| EntitySnapshot {
+            id: EntityId(pedestrian.id),
+            kind: EntityKind::Pedestrian,
+            control_mode: ControlMode::CoreRuleCruise,
+            motion_status: MotionStatus::Active,
+            footprint: Footprint::Circle {
+                radius: NetworkPedestrian::RADIUS,
+            },
+            height: NetworkPedestrian::HEIGHT,
+            pose: pedestrian.pose,
+            linear_velocity: velocity(pedestrian.pose, pedestrian.speed),
+            angular_velocity: Vec3::ZERO,
+            acceleration: Vec3::ZERO,
+            speed: pedestrian.speed,
+            steering_angle: 0.0,
+            brake_light: false,
+            left_blinker: false,
+            right_blinker: false,
+            pedestrian_behavior: Some(pedestrian.behavior),
+        }));
+        entities.sort_unstable_by_key(|entity| entity.id);
+        entities
     }
 
     pub fn total_spawned(&self) -> u64 {

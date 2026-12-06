@@ -421,7 +421,7 @@ impl Simulation {
     }
 
     /// Spawn a vehicle entity after validating parameters, initial bounds, and zero initial overlap.
-    pub fn spawn_vehicle(&mut self, spec: VehicleSpawnSpec) -> Result<EntityId, CoreError> {
+    pub fn spawn_vehicle(&mut self, mut spec: VehicleSpawnSpec) -> Result<EntityId, CoreError> {
         let id = EntityId(self.next_entity_id);
         if spec.kind == EntityKind::Pedestrian {
             return Err(CoreError::InvalidEntityKind {
@@ -452,6 +452,18 @@ impl Simulation {
             });
         }
         spec.params.validate()?;
+        if spec.kind == EntityKind::Cyclist {
+            use crate::entity::{CYCLIST_HEIGHT, CYCLIST_LENGTH, CYCLIST_MAX_SPEED, CYCLIST_WIDTH};
+            spec.length = CYCLIST_LENGTH;
+            spec.width = CYCLIST_WIDTH;
+            spec.height = CYCLIST_HEIGHT;
+            spec.params.wheelbase = 1.08;
+            spec.params.rear_axle_offset_x = -0.54;
+            spec.params.speed_min = 0.0;
+            spec.params.speed_max = spec.params.speed_max.min(CYCLIST_MAX_SPEED);
+            spec.params.acceleration_max = spec.params.acceleration_max.min(1.35);
+            spec.params.turning_radius_min = None;
+        }
         let state = VehicleMotionState {
             longitudinal_speed: spec.initial_speed,
             steering_angle: spec.initial_steering_angle,

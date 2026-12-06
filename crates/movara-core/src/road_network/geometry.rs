@@ -92,7 +92,7 @@ impl RoadNetwork {
                     )));
                 }
                 for lane in section.left.iter().chain(&section.right) {
-                    let driving = is_driving(lane);
+                    let driving = is_travel_lane(lane);
                     if !driving && lane.lane_type != "sidewalk" {
                         continue;
                     }
@@ -145,6 +145,7 @@ impl RoadNetwork {
                             index,
                             key,
                             is_junction_lane: road.junction_id.is_some(),
+                            bicycle_only: matches!(lane.lane_type.as_str(), "biking" | "bicycle"),
                             length,
                             speed_limit,
                             polyline,
@@ -288,7 +289,13 @@ impl RoadNetwork {
                 };
                 if let Some((to_idx, dist)) = target_side
                     .iter()
-                    .filter(|cand| is_driving(cand))
+                    .filter(|cand| {
+                        is_travel_lane(cand)
+                            && (!lane.bicycle_only
+                                || matches!(cand.lane_type.as_str(), "biking" | "bicycle"))
+                            && (lane.bicycle_only
+                                || !matches!(cand.lane_type.as_str(), "biking" | "bicycle"))
+                    })
                     .filter_map(|cand| {
                         let to_idx = *indices.get(&LaneKey {
                             road_id: lane.key.road_id.clone(),
@@ -322,7 +329,11 @@ impl RoadNetwork {
             lane.predecessors.dedup();
             lane.successors.sort_unstable();
             lane.successors.dedup();
-            if lane.predecessors.is_empty() && !lane.is_junction_lane && lane.length >= 4.0 {
+            if !lane.bicycle_only
+                && lane.predecessors.is_empty()
+                && !lane.is_junction_lane
+                && lane.length >= 4.0
+            {
                 network.entry_lanes.push(lane.index);
             }
             if lane.successors.is_empty() {
@@ -359,7 +370,7 @@ impl RoadNetwork {
     fn bind_adjacent_lanes(&mut self) {
         let mut sections = BTreeMap::<_, Vec<usize>>::new();
         for lane in &self.driving_lanes {
-            if !lane.is_junction_lane {
+            if !lane.is_junction_lane && !lane.bicycle_only {
                 sections
                     .entry((lane.key.road_id.clone(), lane.key.section_index))
                     .or_default()
@@ -681,8 +692,11 @@ pub(super) fn validate_speed_limit(value: f64) -> Result<(), CoreError> {
     Ok(())
 }
 
-fn is_driving(lane: &LaneSpec) -> bool {
-    matches!(lane.lane_type.as_str(), "driving" | "bidirectional")
+fn is_travel_lane(lane: &LaneSpec) -> bool {
+    matches!(
+        lane.lane_type.as_str(),
+        "driving" | "bidirectional" | "biking" | "bicycle"
+    )
 }
 
 fn road_marker(
@@ -843,11 +857,11 @@ fn lane_edges(
                 };
                 let exit = section_at(incoming, exit_contact);
                 let target = lane_at(connecting, entry, link.to)?;
-                if !is_driving(target) {
+                if !is_travel_lane(target) {
                     continue;
                 }
                 let source = lane_at(incoming, exit, link.from)?;
-                if !is_driving(source) {
+                if !is_travel_lane(source) {
                     continue;
                 }
                 if travels_forward(connecting, link.to)
@@ -875,6 +889,13 @@ pub fn are_vertically_separated(z_a: f64, height_a: f64, z_b: f64, height_b: f64
 }
 
 pub(super) fn curve_speed_limits(lane: &DirectedLane) -> Vec<f64> {
+    curve_speed_limits_with_acceleration(lane, COMFORT_LATERAL_ACCEL)
+}
+
+pub(super) fn curve_speed_limits_with_acceleration(
+    lane: &DirectedLane,
+    lateral_accel: f64,
+) -> Vec<f64> {
     let mut limits = vec![f64::INFINITY; lane.polyline.len()];
     for (index, points) in lane.polyline.windows(3).enumerate() {
         let (a, b, c) = (points[0], points[1], points[2]);
@@ -886,7 +907,7 @@ pub(super) fn curve_speed_limits(lane: &DirectedLane) -> Vec<f64> {
             // Inverse radius of the circle through three consecutive XY samples.
             let curvature = 2.0 * (u.x * v.y - u.y * v.x).abs() / product;
             if curvature > 1e-6 {
-                limits[index + 1] = (COMFORT_LATERAL_ACCEL / curvature).sqrt();
+                limits[index + 1] = (lateral_accel / curvature).sqrt();
             }
         }
     }
@@ -904,6 +925,16 @@ pub(super) fn curve_approach_speed(
     station: f64,
     offset: f64,
 ) -> f64 {
+    curve_approach_speed_with_decel(lane, limits, station, offset, CURVE_APPROACH_DECEL)
+}
+
+pub(super) fn curve_approach_speed_with_decel(
+    lane: &DirectedLane,
+    limits: &[f64],
+    station: f64,
+    offset: f64,
+    decel: f64,
+) -> f64 {
     let spacing = lane.length / (limits.len() - 1) as f64;
     let start = ((station / spacing) as usize).min(limits.len() - 1);
     let mut target = f64::INFINITY;
@@ -912,7 +943,7 @@ pub(super) fn curve_approach_speed(
         if distance > CURVE_LOOKAHEAD_M {
             break;
         }
-        target = target.min((limit.powi(2) + 2.0 * CURVE_APPROACH_DECEL * distance).sqrt());
+        target = target.min((limit.powi(2) + 2.0 * decel * distance).sqrt());
     }
     target
 }

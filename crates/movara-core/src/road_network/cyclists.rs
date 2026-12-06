@@ -1,0 +1,210 @@
+use std::collections::BTreeSet;
+
+use crate::contact::footprints_overlap;
+use crate::entity::{
+    CYCLIST_HEIGHT as HEIGHT, CYCLIST_LENGTH as LENGTH, CYCLIST_MAX_SPEED as MAX_SPEED,
+    CYCLIST_WIDTH as WIDTH, EntityKind, Footprint,
+};
+use crate::error::CoreError;
+use crate::math::{DeterministicRng, Pose3, normalize_angle};
+use crate::traffic_model::{DriverProfile, TrafficModelParams};
+
+use super::geometry::curve_approach_speed_with_decel;
+use super::traffic::{spawn_is_clear, spawn_vehicle};
+use super::{
+    NetworkPedestrian, NetworkVehicle, OpenWorldTraffic, RoadNetwork, are_vertically_separated,
+};
+
+const MIN_SPEED: f64 = 4.2;
+const EDGE_OFFSET: f64 = 0.75;
+const OFFSET_RAMP: f64 = 7.0;
+const COMFORT_DECEL: f64 = 1.6;
+
+impl NetworkVehicle {
+    pub(super) fn is_cyclist(&self) -> bool {
+        self.kind == EntityKind::Cyclist
+    }
+
+    pub(super) fn dimensions(&self, config: super::TrafficFlowConfig) -> (f64, f64, f64) {
+        if self.is_cyclist() {
+            (LENGTH, WIDTH, HEIGHT)
+        } else {
+            (
+                config.vehicle_length,
+                config.vehicle_width,
+                config.vehicle_height,
+            )
+        }
+    }
+
+    pub(super) fn lane_pose(
+        &self,
+        network: &RoadNetwork,
+        index: usize,
+        s: f64,
+    ) -> Result<Pose3, CoreError> {
+        let mut pose = network.sample_lane_pose(index, s)?;
+        let lane = &network.driving_lanes[index];
+        if self.is_cyclist() && !lane.bicycle_only && !lane.is_junction_lane {
+            let distance = s.min(lane.length - s);
+            let t = (distance / OFFSET_RAMP).clamp(0.0, 1.0);
+            let half_width = lane.widths.iter().copied().reduce(f64::min).unwrap_or(0.0) * 0.5;
+            let offset = EDGE_OFFSET.min((half_width - WIDTH / 2.0 - 0.1).max(0.0));
+            let shift = offset * t * t * (3.0 - 2.0 * t);
+            let (sin, cos) = pose.yaw.sin_cos();
+            pose.position.x += shift * sin;
+            pose.position.y -= shift * cos;
+            let derivative = offset * 6.0 * t * (1.0 - t) / OFFSET_RAMP;
+            let direction = if s <= lane.length / 2.0 { -1.0 } else { 1.0 };
+            pose.yaw = normalize_angle(pose.yaw + direction * derivative.atan());
+        }
+        Ok(pose)
+    }
+}
+
+pub(super) fn spawn_slots(
+    network: &RoadNetwork,
+    seed: u64,
+    explicit_count: bool,
+) -> Vec<(usize, f64)> {
+    let mut rng = DeterministicRng::from_seed_and_entity(seed, u64::MAX - 1);
+    let mut eligible = Vec::new();
+    for lane in &network.driving_lanes {
+        if lane.is_junction_lane || lane.speed_limit < 4.2 {
+            continue;
+        }
+        let fits = if lane.bicycle_only {
+            lane.length >= 12.0 && lane.widths.iter().all(|&width| width >= 1.0)
+        } else {
+            lane.length >= if explicit_count { 26.0 } else { 50.0 }
+                && (explicit_count || !lane.predecessors.is_empty() || !lane.successors.is_empty())
+                && lane.right_adjacent_lane.is_none()
+                && lane.widths.iter().all(|&width| width >= 2.9)
+        };
+        if fits {
+            eligible.push((!lane.bicycle_only, rng.next_u64(), lane.index));
+        }
+    }
+    eligible.sort_unstable();
+    let mut slots = Vec::new();
+    for shared in [false, true] {
+        for fraction in [0.15, 0.4, 0.65] {
+            for &(_, _, index) in eligible.iter().filter(|item| item.0 == shared) {
+                let lane = &network.driving_lanes[index];
+                slots.push((
+                    index,
+                    (lane.length * fraction).clamp(3.0, lane.length - 3.0),
+                ));
+            }
+        }
+    }
+    slots
+}
+
+pub(super) fn automatic_count(network: &RoadNetwork, slots: &[(usize, f64)]) -> usize {
+    let roads: BTreeSet<_> = slots
+        .iter()
+        .map(|&(index, _)| network.driving_lanes[index].key.road_id.as_str())
+        .collect();
+    let dedicated = slots
+        .iter()
+        .any(|&(index, _)| network.driving_lanes[index].bicycle_only);
+    if dedicated || roads.len() >= 4 {
+        (3 + roads.len() / 12).min(6)
+    } else {
+        0
+    }
+}
+
+pub(super) fn desired_speed(vehicle: &NetworkVehicle) -> f64 {
+    DeterministicRng::from_seed_and_entity(u64::MAX - 1, vehicle.id)
+        .next_range_f64(MIN_SPEED, MAX_SPEED)
+}
+
+pub(super) fn parameters() -> TrafficModelParams {
+    TrafficModelParams {
+        time_headway_s: 0.9,
+        min_gap_m: 1.2,
+        max_accel: 1.35,
+        comfort_decel: COMFORT_DECEL,
+        keep_clear: true,
+    }
+}
+
+impl OpenWorldTraffic {
+    pub(super) fn cyclist_curve_speed(&self, index: usize, station: f64, offset: f64) -> f64 {
+        curve_approach_speed_with_decel(
+            &self.network.driving_lanes[index],
+            &self.cyclist_curve_limits[index],
+            station,
+            offset,
+            COMFORT_DECEL,
+        )
+    }
+
+    pub(super) fn replenish_cyclists(
+        &self,
+        next_id: &mut u64,
+        vehicles: &[NetworkVehicle],
+        mut cyclists: Vec<NetworkVehicle>,
+        pedestrians: &[NetworkPedestrian],
+    ) -> Result<Vec<NetworkVehicle>, CoreError> {
+        let footprint = Footprint::Rectangle {
+            length: LENGTH,
+            width: WIDTH,
+        };
+        for &(index, station) in &self.cyclist_spawn_slots {
+            if cyclists.len() >= self.cyclist_target {
+                break;
+            }
+            let mut candidate = spawn_vehicle(
+                &self.network,
+                &self.curve_limits,
+                self.config,
+                *next_id,
+                index,
+                station,
+            )?;
+            candidate.kind = EntityKind::Cyclist;
+            candidate.driver_profile = DriverProfile::default();
+            candidate.speed = 0.0;
+            candidate.perceived_accel_timer = 0.0;
+            candidate.pose = candidate.lane_pose(&self.network, index, station)?;
+            let same_lane_near = |other: &NetworkVehicle| {
+                let minimum = 3.0 + (LENGTH + other.dimensions(self.config).0) / 2.0;
+                (other.lane_index == index
+                    || other
+                        .lane_change
+                        .is_some_and(|change| change.target_lane == index))
+                    && (other.s_along_lane - station).abs() < minimum
+            };
+            if vehicles.iter().chain(&cyclists).any(same_lane_near)
+                || !spawn_is_clear(self.config, &candidate, vehicles.iter().chain(&cyclists))
+                || pedestrians.iter().any(|pedestrian| {
+                    !are_vertically_separated(
+                        candidate.pose.position.z,
+                        HEIGHT,
+                        pedestrian.pose.position.z,
+                        NetworkPedestrian::HEIGHT,
+                    ) && footprints_overlap(
+                        footprint,
+                        candidate.pose,
+                        Footprint::Circle {
+                            radius: NetworkPedestrian::RADIUS,
+                        },
+                        pedestrian.pose,
+                    )
+                })
+                || self
+                    .hazards
+                    .iter()
+                    .any(|hazard| hazard.overlaps(candidate.pose, footprint, HEIGHT))
+            {
+                continue;
+            }
+            cyclists.push(candidate);
+            *next_id += 1;
+        }
+        Ok(cyclists)
+    }
+}

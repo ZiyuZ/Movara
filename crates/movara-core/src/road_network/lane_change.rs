@@ -68,7 +68,7 @@ impl OpenWorldTraffic {
         occupants: &LaneOccupants,
         signals: &JunctionSignalController,
     ) -> Result<(), CoreError> {
-        if vehicle.lane_change.is_some() {
+        if vehicle.is_cyclist() || vehicle.lane_change.is_some() {
             return Ok(());
         }
         let lane = &self.network.driving_lanes[vehicle.lane_index];
@@ -91,7 +91,10 @@ impl OpenWorldTraffic {
             let mut routes: Vec<_> = std::iter::once(lane)
                 .chain(adjacent.clone())
                 .flat_map(|lane| lane.successors.iter().copied())
-                .filter(|&index| self.network.driving_lanes[index].is_junction_lane)
+                .filter(|&index| {
+                    self.network.driving_lanes[index].is_junction_lane
+                        && !self.network.driving_lanes[index].bicycle_only
+                })
                 .collect();
             routes.sort_unstable();
             routes.dedup();
@@ -122,7 +125,8 @@ impl OpenWorldTraffic {
             return Ok(());
         }
         let here = Neighbors::at(&occupants[lane.index], vehicle);
-        let length = self.config.vehicle_length;
+        let dimensions = vehicle.dimensions(self.config);
+        let length = dimensions.0;
         let desired = |lane: &DirectedLane, profile: DriverProfile| {
             lane.speed_limit
                 .min(self.config.cruise_speed_mps * profile.speed_scale)
@@ -146,7 +150,10 @@ impl OpenWorldTraffic {
                     .is_some_and(|car| car.stopped_s >= STOPPED_S)
         });
         let blocked = stalled
-            || self.hazard_distance(self.network.sample_lane_pose(lane.index, station)?) <= 30.0;
+            || self.hazard_distance(
+                self.network.sample_lane_pose(lane.index, station)?,
+                dimensions,
+            ) <= 30.0;
         let current_red = red_or_yellow_stop(lane, signals).is_some();
         let mut best = None;
         for target in adjacent {
@@ -170,7 +177,7 @@ impl OpenWorldTraffic {
                 continue;
             }
             let target_pose = self.network.sample_lane_pose(target.index, station)?;
-            if self.hazard_distance(target_pose) <= 30.0 {
+            if self.hazard_distance(target_pose, dimensions) <= 30.0 {
                 continue;
             }
             let neighbors = Neighbors::at(&occupants[target.index], vehicle);
@@ -273,24 +280,25 @@ impl OpenWorldTraffic {
         Ok(())
     }
 
-    fn vehicle_by_id(&self, id: u64) -> Option<&NetworkVehicle> {
-        self.vehicles
-            .binary_search_by_key(&id, |car| car.id)
-            .ok()
-            .map(|index| &self.vehicles[index])
+    pub(super) fn vehicle_by_id(&self, id: u64) -> Option<&NetworkVehicle> {
+        [&self.vehicles, &self.cyclists]
+            .into_iter()
+            .find_map(|users| {
+                users
+                    .binary_search_by_key(&id, |car| car.id)
+                    .ok()
+                    .map(|index| &users[index])
+            })
     }
 
-    pub(super) fn hazard_distance(&self, pose: Pose3) -> f64 {
+    pub(super) fn hazard_distance(
+        &self,
+        pose: Pose3,
+        (length, width, height): (f64, f64, f64),
+    ) -> f64 {
         self.hazards
             .iter()
-            .filter_map(|hazard| {
-                hazard.stop_distance(
-                    pose,
-                    self.config.vehicle_length,
-                    self.config.vehicle_width,
-                    self.config.vehicle_height,
-                )
-            })
+            .filter_map(|hazard| hazard.stop_distance(pose, length, width, height))
             .min_by(f64::total_cmp)
             .unwrap_or(f64::INFINITY)
     }

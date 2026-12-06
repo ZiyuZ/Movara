@@ -1,5 +1,6 @@
 //! Sidewalk and crosswalk topology, pedestrian navigation, and crossing clearance.
 
+use std::collections::BTreeSet;
 use std::f64::consts::PI;
 
 use crate::contact::footprints_overlap;
@@ -23,6 +24,8 @@ impl NetworkPedestrian {
     pub const RADIUS: f64 = 0.35;
     pub const HEIGHT: f64 = 1.7;
     const WALK_SPEED: f64 = 1.45;
+    const RUN_SPEED: f64 = 3.05;
+    const GAIT_ACCEL: f64 = 3.5;
 }
 
 #[derive(Debug, Clone)]
@@ -81,6 +84,27 @@ pub(super) struct PedestrianCrossing {
     path: WalkingPath,
     group: SignalGroup,
     junction_id: Option<u64>,
+}
+
+impl PedestrianCrossing {
+    fn color(&self, signals: &JunctionSignalController) -> SignalColor {
+        self.junction_id.map_or_else(
+            || {
+                signals
+                    .legacy_override(self.group)
+                    .unwrap_or(SignalColor::Green)
+            },
+            |id| signals.color(id, self.group),
+        )
+    }
+
+    fn green_expiring(&self, signals: &JunctionSignalController) -> bool {
+        signals.legacy_override(self.group).is_none()
+            && self
+                .junction_id
+                .and_then(|id| signals.remaining_s(id))
+                .is_some_and(|remaining| remaining < 3.0)
+    }
 }
 
 pub(super) fn connect_crosswalk(
@@ -161,12 +185,25 @@ impl OpenWorldTraffic {
         signals: &JunctionSignalController,
         dt: f64,
     ) -> Result<Vec<NetworkPedestrian>, CoreError> {
-        let travel = NetworkPedestrian::WALK_SPEED * dt;
         let mut pedestrians = self.pedestrians.clone();
+        let mut occupied_crosswalks: BTreeSet<_> = pedestrians
+            .iter()
+            .filter_map(|pedestrian| {
+                if let PedestrianBehaviorState::Crossing { crosswalk_id, .. } = pedestrian.behavior
+                {
+                    Some(crosswalk_id)
+                } else {
+                    None
+                }
+            })
+            .collect();
         for pedestrian in &mut pedestrians {
             let sidewalk = &self.sidewalks[pedestrian.sidewalk_index];
             match pedestrian.behavior {
                 PedestrianBehaviorState::SidewalkWalk { .. } => {
+                    let pace = (pedestrian.speed - NetworkPedestrian::GAIT_ACCEL * dt)
+                        .max(NetworkPedestrian::WALK_SPEED);
+                    let travel = pace * dt;
                     let s = pedestrian.s_along_path;
                     let direction = pedestrian.direction;
                     let next = self
@@ -199,25 +236,20 @@ impl OpenWorldTraffic {
                         }
                         pedestrian.s_along_path = next;
                         pedestrian.pose = sidewalk.pose(next, pedestrian.direction)?;
-                        pedestrian.speed =
-                            ((next - s).abs() / dt).min(NetworkPedestrian::WALK_SPEED);
+                        pedestrian.speed = ((next - s).abs() / dt).min(pace);
                     }
                 }
                 PedestrianBehaviorState::WaitingAtCrosswalk { crosswalk_id } => {
                     let crossing = self.pedestrian_crossings[crosswalk_id as usize]
                         .as_ref()
                         .expect("pedestrian crosses only connected routes");
-                    let color = crossing.junction_id.map_or_else(
-                        || {
-                            signals
-                                .legacy_override(crossing.group)
-                                .unwrap_or(SignalColor::Green)
-                        },
-                        |id| signals.color(id, crossing.group),
-                    );
-                    if color != SignalColor::Green || !self.crosswalk_clear(crosswalk_id) {
+                    if crossing.color(signals) != SignalColor::Green
+                        || occupied_crosswalks.contains(&crosswalk_id)
+                        || !self.crosswalk_clear(crosswalk_id)
+                    {
                         continue;
                     }
+                    occupied_crosswalks.insert(crosswalk_id);
                     let from_start = crossing.sidewalks[0].0 == pedestrian.sidewalk_index;
                     let target = if from_start {
                         crossing.path.points.last()
@@ -238,12 +270,43 @@ impl OpenWorldTraffic {
                         .expect("pedestrian crosses only connected routes");
                     let from_start = crossing.sidewalks[0].0 == pedestrian.sidewalk_index;
                     let end = crossing.path.length();
-                    let progress = (pedestrian.s_along_path + travel).min(end);
-                    pedestrian.speed = ((progress - pedestrian.s_along_path) / dt)
-                        .min(NetworkPedestrian::WALK_SPEED);
+                    let start = pedestrian.s_along_path;
+                    let direction = if from_start { 1.0 } else { -1.0 };
+                    let pose_at = |progress| {
+                        crossing.path.pose(
+                            if from_start { progress } else { end - progress },
+                            direction,
+                        )
+                    };
+                    pedestrian.running |= crossing.color(signals) != SignalColor::Green
+                        || crossing.green_expiring(signals)
+                        || self.crossing_threat(pedestrian);
+                    let pace = if pedestrian.running {
+                        (pedestrian.speed.max(NetworkPedestrian::WALK_SPEED)
+                            + NetworkPedestrian::GAIT_ACCEL * dt)
+                            .min(NetworkPedestrian::RUN_SPEED)
+                    } else {
+                        NetworkPedestrian::WALK_SPEED
+                    };
+                    let travel = (pace * dt).min(end - start);
+                    let samples = (travel / 0.2).ceil().max(1.0) as usize;
+                    let mut progress = start;
+                    for step in 1..=samples {
+                        let next = if step == samples {
+                            (start + travel).min(end)
+                        } else {
+                            start + travel * (step as f64 / samples as f64)
+                        };
+                        if self.crossing_pose_blocked(pose_at(next)?) {
+                            break;
+                        }
+                        progress = next;
+                    }
+                    pedestrian.speed = ((progress - start) / dt).min(pace);
                     if progress == end {
                         let (index, station) = crossing.sidewalks[usize::from(from_start)];
                         let sidewalk = &self.sidewalks[index];
+                        pedestrian.running = false;
                         pedestrian.sidewalk_index = index;
                         pedestrian.s_along_path = station;
                         pedestrian.direction = if station <= 0.5 * sidewalk.length() {
@@ -256,13 +319,8 @@ impl OpenWorldTraffic {
                             waypoint_index: index,
                         };
                     } else {
-                        let (s, direction) = if from_start {
-                            (progress, 1.0)
-                        } else {
-                            (end - progress, -1.0)
-                        };
                         pedestrian.s_along_path = progress;
-                        pedestrian.pose = crossing.path.pose(s, direction)?;
+                        pedestrian.pose = pose_at(progress)?;
                     }
                 }
                 PedestrianBehaviorState::Jaywalking { .. } => {
@@ -273,14 +331,57 @@ impl OpenWorldTraffic {
         Ok(pedestrians)
     }
 
+    fn crossing_threat(&self, pedestrian: &NetworkPedestrian) -> bool {
+        self.road_users().any(|vehicle| {
+            let (_, width, height) = vehicle.dimensions(self.config);
+            if vehicle.speed < 1.0
+                || are_vertically_separated(
+                    pedestrian.pose.position.z,
+                    NetworkPedestrian::HEIGHT,
+                    vehicle.pose.position.z,
+                    height,
+                )
+            {
+                return false;
+            }
+            let (sin, cos) = vehicle.pose.yaw.sin_cos();
+            let dx = pedestrian.pose.position.x - vehicle.pose.position.x;
+            let dy = pedestrian.pose.position.y - vehicle.pose.position.y;
+            let (walk_sin, walk_cos) = pedestrian.pose.yaw.sin_cos();
+            let vx = vehicle.speed * cos - pedestrian.speed * walk_cos;
+            let vy = vehicle.speed * sin - pedestrian.speed * walk_sin;
+            let closing = dx * vx + dy * vy;
+            let time = closing / (vx * vx + vy * vy).max(0.01);
+            (0.0..=2.3).contains(&time)
+                && dx.hypot(dy) <= 13.0
+                && (dx - time * vx).hypot(dy - time * vy) <= width / 2.0 + 1.8
+        })
+    }
+
+    fn crossing_pose_blocked(&self, pose: Pose3) -> bool {
+        let pedestrian_shape = Footprint::Circle {
+            radius: NetworkPedestrian::RADIUS,
+        };
+        self.road_users().any(|vehicle| {
+            let (length, width, height) = vehicle.dimensions(self.config);
+            !are_vertically_separated(
+                pose.position.z,
+                NetworkPedestrian::HEIGHT,
+                vehicle.pose.position.z,
+                height,
+            ) && footprints_overlap(
+                pedestrian_shape,
+                pose,
+                Footprint::Rectangle { length, width },
+                vehicle.pose,
+            )
+        })
+    }
+
     fn crosswalk_clear(&self, crosswalk_id: u32) -> bool {
         let crossing = self.pedestrian_crossings[crosswalk_id as usize]
             .as_ref()
             .expect("pedestrian crosses only connected routes");
-        let car = Footprint::Rectangle {
-            length: self.config.vehicle_length,
-            width: self.config.vehicle_width,
-        };
         // Check the sidewalk connectors as well as the painted part of the crossing.
         crossing.path.points.windows(2).all(|pair| {
             let (a, b) = (pair[0], pair[1]);
@@ -294,13 +395,19 @@ impl OpenWorldTraffic {
                 yaw: dy.atan2(dx),
                 ..Pose3::default()
             };
-            !self.vehicles.iter().any(|vehicle| {
+            !self.road_users().any(|vehicle| {
+                let (length, width, height) = vehicle.dimensions(self.config);
                 !are_vertically_separated(
                     a.z.min(b.z),
                     NetworkPedestrian::HEIGHT + (a.z - b.z).abs(),
                     vehicle.pose.position.z,
-                    self.config.vehicle_height,
-                ) && footprints_overlap(strip, pose, car, vehicle.pose)
+                    height,
+                ) && footprints_overlap(
+                    strip,
+                    pose,
+                    Footprint::Rectangle { length, width },
+                    vehicle.pose,
+                )
             })
         })
     }
@@ -312,13 +419,14 @@ impl OpenWorldTraffic {
     ) -> f64 {
         let position = vehicle.pose.position;
         let (sin, cos) = vehicle.pose.yaw.sin_cos();
-        let half_length = self.config.vehicle_length * 0.5;
-        let half_width = self.config.vehicle_width * 0.5;
+        let (length, width, height) = vehicle.dimensions(self.config);
+        let half_length = length * 0.5;
+        let half_width = width * 0.5;
         let mut distance = f64::INFINITY;
         for pedestrian in pedestrians {
             if are_vertically_separated(
                 position.z,
-                self.config.vehicle_height,
+                height,
                 pedestrian.pose.position.z,
                 NetworkPedestrian::HEIGHT,
             ) {
@@ -446,6 +554,7 @@ pub(super) fn spawn_pedestrians(
                 id,
                 pose,
                 speed: NetworkPedestrian::WALK_SPEED,
+                running: false,
                 behavior: PedestrianBehaviorState::SidewalkWalk {
                     waypoint_index: index,
                 },

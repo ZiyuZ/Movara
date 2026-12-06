@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use crate::contact::{ActiveContact, footprints_overlap};
-use crate::entity::{ContactId, EntityId, Footprint, PedestrianBehaviorState};
+use crate::entity::{ContactId, EntityId, EntityKind, Footprint, PedestrianBehaviorState};
 use crate::environment::RoadHazard;
 use crate::error::{CoreError, ensure_finite};
 use crate::math::{Pose3, Vec3, normalize_angle};
@@ -12,6 +12,7 @@ use crate::signal::SignalColor;
 use crate::signal_control::{JunctionDemand, JunctionSignalController};
 use crate::traffic_model::{DriverStyle, TrafficModelPreset, sample_driver_profile};
 
+use super::cyclists;
 use super::geometry::{CURVE_LOOKAHEAD_M, blend_point, curve_approach_speed};
 use super::lane_change::{COOLDOWN_S, Neighbors, driver_parameters};
 use super::{
@@ -103,7 +104,7 @@ struct SweptObbSafetyFilter<'a> {
     footprint: Footprint,
     clearance: Footprint,
     height: f64,
-    vehicles: &'a BTreeMap<u64, Pose3>,
+    vehicles: &'a BTreeMap<u64, (Pose3, Footprint, f64)>,
     external_ego: Option<u64>,
     pedestrians: &'a [NetworkPedestrian],
     hazards: &'a [RoadHazard],
@@ -145,27 +146,26 @@ impl SweptObbSafetyFilter<'_> {
             };
             footprints_overlap(shape, pose, footprint, other)
         };
-        self.vehicles.iter().any(|(&id, &other)| {
-            id != vehicle.id
-                && hits(
-                    other,
-                    self.footprint,
-                    self.height,
-                    self.external_ego != Some(id),
-                )
-        }) || self.pedestrians.iter().any(|other| {
-            matches!(other.behavior, PedestrianBehaviorState::Crossing { .. })
-                && hits(
-                    other.pose,
-                    Footprint::Circle {
-                        radius: NetworkPedestrian::RADIUS,
-                    },
-                    NetworkPedestrian::HEIGHT,
-                    true,
-                )
-        }) || self.hazards.iter().any(|hazard| {
-            hazard.kind.is_blocking() && hits(hazard.pose, hazard.footprint(), hazard.height, true)
-        })
+        self.vehicles
+            .iter()
+            .any(|(&id, &(other, footprint, height))| {
+                id != vehicle.id && hits(other, footprint, height, self.external_ego != Some(id))
+            })
+            || self.pedestrians.iter().any(|other| {
+                matches!(other.behavior, PedestrianBehaviorState::Crossing { .. })
+                    && hits(
+                        other.pose,
+                        Footprint::Circle {
+                            radius: NetworkPedestrian::RADIUS,
+                        },
+                        NetworkPedestrian::HEIGHT,
+                        true,
+                    )
+            })
+            || self.hazards.iter().any(|hazard| {
+                hazard.kind.is_blocking()
+                    && hits(hazard.pose, hazard.footprint(), hazard.height, true)
+            })
     }
 
     /// Sweep the combined longitudinal and lateral motion, including a stopped
@@ -218,8 +218,8 @@ impl SweptObbSafetyFilter<'_> {
         for &(lane, start, end) in path {
             let length = end - start;
             if lane != previous.0 {
-                let before = network.sample_lane_pose(previous.0, previous.1)?;
-                let after = network.sample_lane_pose(lane, start)?;
+                let before = vehicle.lane_pose(network, previous.0, previous.1)?;
+                let after = vehicle.lane_pose(network, lane, start)?;
                 let midpoint = Pose3 {
                     position: blend_point(before.position, after.position, 0.5),
                     yaw: normalize_angle(
@@ -238,11 +238,11 @@ impl SweptObbSafetyFilter<'_> {
             let mut safe = start;
             for step in 1..=samples {
                 let s = start + length * (step as f64 / samples as f64);
-                if self.blocks(vehicle, network.sample_lane_pose(lane, s)?) {
+                if self.blocks(vehicle, vehicle.lane_pose(network, lane, s)?) {
                     let mut blocked = s;
                     for _ in 0..6 {
                         let mid = safe.midpoint(blocked);
-                        if self.blocks(vehicle, network.sample_lane_pose(lane, mid)?) {
+                        if self.blocks(vehicle, vehicle.lane_pose(network, lane, mid)?) {
                             blocked = mid;
                         } else {
                             safe = mid;
@@ -270,10 +270,9 @@ impl OpenWorldTraffic {
             width: self.config.vehicle_width,
         };
         let occupied = self
-            .vehicles
-            .iter()
+            .road_users()
             .skip(1)
-            .map(|car| (car.id, car.pose))
+            .map(|car| (car.id, body(car, self.config)))
             .collect();
         let safety = SweptObbSafetyFilter {
             footprint,
@@ -291,7 +290,7 @@ impl OpenWorldTraffic {
             .network
             .driving_lanes
             .iter()
-            .filter(|lane| lane.speed_limit > 0.0)
+            .filter(|lane| !lane.bicycle_only && lane.speed_limit > 0.0)
         {
             let spacing = lane.length / (lane.polyline.len() - 1) as f64;
             for (index, pair) in lane.polyline.windows(2).enumerate() {
@@ -345,7 +344,7 @@ impl OpenWorldTraffic {
     pub fn step(&mut self, dt: f64) -> Result<TrafficStepStats, CoreError> {
         let mut signals = self.signals.clone();
         let mut demand = BTreeMap::<_, JunctionDemand>::new();
-        for vehicle in &self.vehicles {
+        for vehicle in self.road_users() {
             let lane = &self.network.driving_lanes[vehicle.lane_index];
             if let Some((id, group)) = lane.signal_junction_id.zip(lane.signal_group) {
                 let distance = signal_stop(lane) - vehicle.s_along_lane;
@@ -364,37 +363,28 @@ impl OpenWorldTraffic {
         signals.advance(dt, &demand)?;
         let pedestrians = self.advance_pedestrians(&signals, dt)?;
         let mut rng = self.rng;
+        let mut cyclist_rng = self.cyclist_rng;
         let mut next_entity_id = self.next_entity_id;
-        let hard_gap = self.config.vehicle_length + 0.35;
         let clearance = self
             .config
             .min_spawn_clearance_m
             .max(self.config.vehicle_length + FOLLOW_MARGIN_M);
-        let model = self.traffic_model();
-        let enforce_limit_at_transition = matches!(
-            model,
-            TrafficModelPreset::Krauss | TrafficModelPreset::Gipps
-        );
-        let parameters = self.traffic_model_params();
+        let motor_model = self.traffic_model();
+        let motor_parameters = self.traffic_model_params();
         let mut occupants = vec![Vec::new(); self.network.driving_lanes.len()];
         let mut occupied_poses: BTreeMap<_, _> = self
-            .vehicles
-            .iter()
-            .map(|vehicle| (vehicle.id, vehicle.pose))
+            .road_users()
+            .map(|vehicle| (vehicle.id, body(vehicle, self.config)))
             .collect();
-        let rect = Footprint::Rectangle {
+        let car_shape = Footprint::Rectangle {
             length: self.config.vehicle_length,
             width: self.config.vehicle_width,
         };
-        let safety_clearance = Footprint::Rectangle {
-            length: self.config.vehicle_length + 2.0 * SAFETY_MARGIN_M,
-            width: self.config.vehicle_width + 2.0 * SAFETY_MARGIN_M,
-        };
-        let height = self.config.vehicle_height;
+        let car_height = self.config.vehicle_height;
         // An externally controlled pose has no current lane station.
         let external_count = usize::from(self.ego_external_physics);
         let external_ego = self.ego_external_physics.then(|| self.vehicles[0].id);
-        let mut by_lane: Vec<_> = self.vehicles.iter().skip(external_count).collect();
+        let mut by_lane: Vec<_> = self.road_users().skip(external_count).collect();
         by_lane.sort_by(|a, b| {
             a.lane_index
                 .cmp(&b.lane_index)
@@ -422,73 +412,117 @@ impl OpenWorldTraffic {
         }
 
         let mut vehicles = Vec::with_capacity(self.vehicles.len());
+        let mut cyclists = Vec::with_capacity(self.cyclists.len());
         vehicles.extend(self.vehicles.iter().take(external_count).cloned());
         let mut despawned_count = 0;
         for original in &planned {
             let mut vehicle = original.clone();
             let lane = &self.network.driving_lanes[vehicle.lane_index];
+            let is_cyclist = vehicle.is_cyclist();
+            let (length, width, height) = vehicle.dimensions(self.config);
+            let rect = Footprint::Rectangle { length, width };
+            let safety_clearance = Footprint::Rectangle {
+                length: length + 2.0 * SAFETY_MARGIN_M,
+                width: width + 2.0 * SAFETY_MARGIN_M,
+            };
+            let model = if is_cyclist {
+                TrafficModelPreset::IdmStandard
+            } else {
+                motor_model
+            };
+            let enforce_limit_at_transition = matches!(
+                model,
+                TrafficModelPreset::Krauss | TrafficModelPreset::Gipps
+            );
+            let route_rng = if is_cyclist {
+                &mut cyclist_rng
+            } else {
+                &mut rng
+            };
             let profile = vehicle.driver_profile;
-            let mut cruise = lane
-                .speed_limit
-                .min(self.config.cruise_speed_mps * profile.speed_scale);
-            let parameters = driver_parameters(parameters, profile);
+            let mut cruise = lane.speed_limit.min(if is_cyclist {
+                cyclists::desired_speed(&vehicle)
+            } else {
+                self.config.cruise_speed_mps * profile.speed_scale
+            });
+            let parameters = if is_cyclist {
+                cyclists::parameters()
+            } else {
+                driver_parameters(motor_parameters, profile)
+            };
             let friction = self.effective_friction_at(original.pose.position);
             let remaining = lane.length - vehicle.s_along_lane;
-            let mut curve_speed = curve_approach_speed(
-                lane,
-                &self.curve_limits[lane.index],
-                vehicle.s_along_lane,
-                0.0,
-            );
+            let curve_limit = |index, station, offset| {
+                if is_cyclist {
+                    self.cyclist_curve_speed(index, station, offset)
+                } else {
+                    curve_approach_speed(
+                        &self.network.driving_lanes[index],
+                        &self.curve_limits[index],
+                        station,
+                        offset,
+                    )
+                }
+            };
+            let mut curve_speed = curve_limit(lane.index, vehicle.s_along_lane, 0.0);
+            let successors = self.network.usable_successors(lane, is_cyclist);
             if remaining < CURVE_LOOKAHEAD_M {
-                // Allow for every possible branch while the route is still unselected.
-                for &next in &lane.successors {
-                    curve_speed = curve_speed.min(curve_approach_speed(
-                        &self.network.driving_lanes[next],
-                        &self.curve_limits[next],
-                        0.0,
-                        remaining,
-                    ));
+                for next in successors.clone() {
+                    curve_speed = curve_speed.min(curve_limit(next, 0.0, remaining));
                 }
             }
             cruise = cruise.min(curve_speed);
             vacate(&mut occupants, &vehicle);
-            let (mut gap, mut leader_speed) = Neighbors::at(&occupants[lane.index], &vehicle)
-                .leader(vehicle.s_along_lane, cruise);
+            let center_clearance = |id| {
+                self.vehicle_by_id(id).map_or(length, |leader| {
+                    (length + leader.dimensions(self.config).0) / 2.0
+                })
+            };
+            let leader = |index: usize| {
+                Neighbors::at(&occupants[index], &vehicle).ahead.map_or(
+                    (f64::INFINITY, cruise),
+                    |(id, station, speed)| {
+                        (station - vehicle.s_along_lane - center_clearance(id), speed)
+                    },
+                )
+            };
+            let (mut gap, mut leader_speed) = leader(lane.index);
             let target_leader = vehicle.lane_change.map(|change| {
                 let target = &self.network.driving_lanes[change.target_lane];
-                curve_speed = curve_speed.min(curve_approach_speed(
-                    target,
-                    &self.curve_limits[target.index],
+                curve_speed = curve_speed.min(curve_limit(
+                    target.index,
                     vehicle.s_along_lane.min(target.length),
                     0.0,
                 ));
-                cruise = cruise.min(target.speed_limit).min(curve_speed);
-                Neighbors::at(&occupants[target.index], &vehicle)
-                    .leader(vehicle.s_along_lane, cruise)
+                leader(target.index)
             });
+            if let Some(change) = vehicle.lane_change {
+                cruise = cruise
+                    .min(self.network.driving_lanes[change.target_lane].speed_limit)
+                    .min(curve_speed);
+            }
             // A leader just beyond a section boundary is still ahead of us.
-            if let [next] = lane.successors.as_slice()
-                && let Some(&(_, first, speed)) =
-                    occupants[*next].iter().min_by(|a, b| a.1.total_cmp(&b.1))
+            if successors.clone().count() == 1
+                && let Some(next) = successors.clone().next()
+                && let Some(&(id, first, speed)) =
+                    occupants[next].iter().min_by(|a, b| a.1.total_cmp(&b.1))
             {
-                let distance = lane.length - original.s_along_lane + first;
+                let distance = lane.length - original.s_along_lane + first - center_clearance(id);
                 if distance < gap {
                     (gap, leader_speed) = (distance, speed);
                 }
             }
             let nearest_gap = target_leader.map_or(gap, |(target_gap, _)| gap.min(target_gap));
-            let free_distance = (nearest_gap - hard_gap).max(0.0);
+            let free_distance = (nearest_gap - 0.35).max(0.0);
             let mut stop_line = red_or_yellow_stop(lane, &signals);
             if parameters.keep_clear
                 && !lane.is_junction_lane
-                && !lane.successors.is_empty()
-                && lane
-                    .successors
-                    .iter()
-                    .all(|&next| !self.junction_route_open(next, &occupants))
+                && successors.clone().next().is_some()
+                && successors
+                    .clone()
+                    .all(|next| !self.junction_route_open(next, &occupants))
             {
-                let junction_stop = (lane.length - SIGNAL_STOP_MARGIN).max(0.0);
+                let junction_stop = signal_stop(lane);
                 stop_line = Some(stop_line.map_or(junction_stop, |stop| stop.min(junction_stop)));
             }
             let signal_distance =
@@ -500,15 +534,15 @@ impl OpenWorldTraffic {
                     .yaw,
                 ..original.pose
             };
-            let hazard_distance = self.hazard_distance(hazard_pose);
+            let hazard_distance = self.hazard_distance(hazard_pose, (length, width, height));
             let queued = lane.signal_junction_id.is_some()
                 && vehicle.queue_departure(
                     red_or_yellow_stop(lane, &signals).is_some(),
                     remaining,
-                    gap,
+                    gap + length,
                     leader_speed,
                     dt,
-                    self.config.vehicle_length,
+                    length,
                 );
             let conflict_distance = self.conflict_stop_distance(original, &occupants, false);
             let target_conflict = vehicle.lane_change.map_or(f64::INFINITY, |change| {
@@ -520,8 +554,7 @@ impl OpenWorldTraffic {
                     false,
                 )
             });
-            let can_recover = (self.ego_external_physics || original.yielding_time > 0.0)
-                && conflict_distance.is_finite()
+            let can_recover = conflict_distance.is_finite()
                 && free_distance > CONFLICT_STOP_MARGIN
                 && stop_line.is_none();
             let recovering = can_recover && original.yielding_time >= YIELD_RECOVERY_DELAY;
@@ -552,7 +585,7 @@ impl OpenWorldTraffic {
                     footprint: rect,
                     clearance: safety_clearance,
                     height,
-                    vehicles: &BTreeMap::from([(ego.id, ego.pose)]),
+                    vehicles: &BTreeMap::from([(ego.id, body(ego, self.config))]),
                     external_ego,
                     pedestrians: &[],
                     hazards: &[],
@@ -583,13 +616,10 @@ impl OpenWorldTraffic {
                 )
             };
             // Virtual leaders sit one standstill gap beyond the intended stop line.
-            let mut nominal_speed = follow_speed(gap - self.config.vehicle_length, leader_speed)
+            let mut nominal_speed = follow_speed(gap, leader_speed)
                 .min(follow_speed(stop_distance + parameters.min_gap_m, 0.0));
             if let Some((target_gap, target_speed)) = target_leader {
-                nominal_speed = nominal_speed.min(follow_speed(
-                    target_gap - self.config.vehicle_length,
-                    target_speed,
-                ));
+                nominal_speed = nominal_speed.min(follow_speed(target_gap, target_speed));
             }
             vehicle.speed = nominal_speed;
             if profile.reaction_delay_s > 0.0 {
@@ -605,7 +635,7 @@ impl OpenWorldTraffic {
                     .clamp(0.0, cruise.max(original.speed));
                 let held_travel = (0.5 * original.speed + 0.5 * vehicle.speed) * dt;
                 // Unfiltered braking can override slow perception near a vehicle or stop line.
-                if nearest_gap - self.config.vehicle_length < 4.0
+                if nearest_gap < 4.0
                     || stop_distance <= 4.0
                     || held_travel >= stop_distance.min(free_distance)
                 {
@@ -618,8 +648,12 @@ impl OpenWorldTraffic {
             vehicle.speed = vehicle
                 .speed
                 .min(curve_speed.max(original.speed - curve_braking * dt));
-            let accel_limit = original.positive_accel + MAX_ACCEL_JERK * dt;
+            let jerk = if is_cyclist { 1.6 } else { MAX_ACCEL_JERK };
+            let accel_limit = original.positive_accel + jerk * dt;
             vehicle.speed = vehicle.speed.min(original.speed + accel_limit * dt);
+            if is_cyclist {
+                vehicle.speed = vehicle.speed.min(crate::entity::CYCLIST_MAX_SPEED);
+            }
             if recovering {
                 vehicle.speed = vehicle.speed.min(YIELD_RECOVERY_SPEED);
             }
@@ -689,7 +723,7 @@ impl OpenWorldTraffic {
                     limited_by_traffic,
                 );
                 occupy(&mut occupants, &vehicle);
-                occupied_poses.insert(vehicle.id, vehicle.pose);
+                occupied_poses.insert(vehicle.id, body(&vehicle, self.config));
                 vehicles.push(vehicle);
                 continue;
             }
@@ -711,29 +745,31 @@ impl OpenWorldTraffic {
                 if s < lane.length {
                     break;
                 }
-                if lane.successors.is_empty() {
+                let successors = self.network.usable_successors(lane, is_cyclist);
+                let total_count = successors.clone().count();
+                if total_count == 0 {
                     exited = true;
                     s = lane.length;
                     break;
                 }
-                let mut available = lane.successors.iter().copied().filter(|&next| {
+                let mut available = successors.clone().filter(|&next| {
                     !parameters.keep_clear || self.junction_route_open(next, &occupants)
                 });
                 let open_count = available.clone().count();
                 if open_count == 0 && !lane.is_junction_lane {
-                    s = (lane.length - SIGNAL_STOP_MARGIN).max(lane_start_s);
+                    s = signal_stop(lane).max(lane_start_s);
                     vehicle.speed = 0.0;
                     limited_by_traffic = true;
                     break;
                 }
                 let planned = vehicle
                     .planned_successor
-                    .filter(|next| lane.successors.contains(next));
+                    .filter(|next| successors.clone().any(|candidate| candidate == *next));
                 if let Some(next) = planned
                     && open_count > 0
                     && !available.clone().any(|open| open == next)
                 {
-                    s = (lane.length - SIGNAL_STOP_MARGIN).max(lane_start_s);
+                    s = signal_stop(lane).max(lane_start_s);
                     vehicle.speed = 0.0;
                     limited_by_traffic = true;
                     break;
@@ -741,10 +777,13 @@ impl OpenWorldTraffic {
                 let next = if let Some(next) = planned {
                     next
                 } else if open_count == 0 {
-                    lane.successors[(rng.next_u64() % lane.successors.len() as u64) as usize]
+                    successors
+                        .clone()
+                        .nth((route_rng.next_u64() % total_count as u64) as usize)
+                        .expect("usable successor")
                 } else {
                     available
-                        .nth((rng.next_u64() % open_count as u64) as usize)
+                        .nth((route_rng.next_u64() % open_count as u64) as usize)
                         .expect("available successor")
                 };
                 if self.lane_conflict_distance(original, next, 0.0, &occupants, recovering) <= 0.0 {
@@ -755,12 +794,12 @@ impl OpenWorldTraffic {
                 }
                 let first = occupants[next]
                     .iter()
-                    .map(|&(_, s, _)| s)
+                    .map(|&(id, s, _)| s - center_clearance(id) - 0.35)
                     .min_by(f64::total_cmp);
                 if let Some(first) = first
-                    && first < hard_gap
+                    && first < 0.0
                 {
-                    s = (lane.length - (hard_gap - first)).max(lane_start_s);
+                    s = (lane.length + first).max(lane_start_s);
                     vehicle.speed = 0.0;
                     limited_by_traffic = true;
                     break;
@@ -783,9 +822,9 @@ impl OpenWorldTraffic {
                 }
                 s = if vehicle.speed == 0.0 { 0.0 } else { remaining };
                 if let Some(first) = first
-                    && s > first - hard_gap
+                    && s > first
                 {
-                    s = first - hard_gap;
+                    s = first;
                     vehicle.speed = 0.0;
                     limited_by_traffic = true;
                 }
@@ -802,10 +841,10 @@ impl OpenWorldTraffic {
             }
             if exited {
                 occupied_poses.remove(&vehicle.id);
-                despawned_count += 1;
+                despawned_count += usize::from(!is_cyclist);
             } else {
                 vehicle.s_along_lane = s;
-                vehicle.pose = self.network.sample_lane_pose(vehicle.lane_index, s)?;
+                vehicle.pose = vehicle.lane_pose(&self.network, vehicle.lane_index, s)?;
                 update_vehicle_motion(
                     &mut vehicle,
                     original,
@@ -822,11 +861,16 @@ impl OpenWorldTraffic {
                 vehicle.left_blinker = turn > TURN_SIGNAL_ANGLE;
                 vehicle.right_blinker = turn < -TURN_SIGNAL_ANGLE;
                 occupy(&mut occupants, &vehicle);
-                occupied_poses.insert(vehicle.id, vehicle.pose);
-                vehicles.push(vehicle);
+                occupied_poses.insert(vehicle.id, body(&vehicle, self.config));
+                if is_cyclist {
+                    cyclists.push(vehicle);
+                } else {
+                    vehicles.push(vehicle);
+                }
             }
         }
         vehicles.sort_unstable_by_key(|vehicle| vehicle.id);
+        cyclists.sort_unstable_by_key(|vehicle| vehicle.id);
 
         let mut spawned_count = 0;
         let entries = &self.network.entry_lanes;
@@ -848,11 +892,11 @@ impl OpenWorldTraffic {
                         lane_index,
                         0.0,
                     )?;
-                    if !spawn_is_clear(self.config, candidate.pose, &vehicles)
+                    if !spawn_is_clear(self.config, &candidate, vehicles.iter().chain(&cyclists))
                         || self
                             .hazards
                             .iter()
-                            .any(|hazard| hazard.overlaps(candidate.pose, rect, height))
+                            .any(|hazard| hazard.overlaps(candidate.pose, car_shape, car_height))
                     {
                         continue;
                     }
@@ -863,6 +907,8 @@ impl OpenWorldTraffic {
                 }
             }
         }
+        let cyclists =
+            self.replenish_cyclists(&mut next_entity_id, &vehicles, cyclists, &pedestrians)?;
         let mut still_overlapping = HashSet::new();
         if let Some((ego, others)) = vehicles.split_first() {
             let same_ego = self
@@ -872,14 +918,18 @@ impl OpenWorldTraffic {
             let overlapping = |pose: Pose3, footprint, other_height| {
                 !are_vertically_separated(
                     ego.pose.position.z,
-                    height,
+                    car_height,
                     pose.position.z,
                     other_height,
-                ) && footprints_overlap(rect, ego.pose, footprint, pose)
+                ) && footprints_overlap(car_shape, ego.pose, footprint, pose)
             };
             let cars = others
                 .iter()
-                .filter(|other| overlapping(other.pose, rect, height))
+                .chain(&cyclists)
+                .filter(|other| {
+                    let (pose, shape, height) = body(other, self.config);
+                    overlapping(pose, shape, height)
+                })
                 .map(|other| (other.id, other.pose.position, true));
             let pedestrians = pedestrians
                 .iter()
@@ -897,7 +947,8 @@ impl OpenWorldTraffic {
                 .hazards
                 .iter()
                 .filter(|hazard| {
-                    hazard.kind.locks_external_ego() && hazard.overlaps(ego.pose, rect, height)
+                    hazard.kind.locks_external_ego()
+                        && hazard.overlaps(ego.pose, car_shape, car_height)
                 })
                 .map(|hazard| (hazard.id, hazard.pose.position, self.ego_external_physics));
             for (other_id, point, can_trigger) in cars.chain(pedestrians).chain(hazards) {
@@ -921,10 +972,12 @@ impl OpenWorldTraffic {
         self.cleared_contact_ids = still_overlapping;
         self.signals = signals;
         self.rng = rng;
+        self.cyclist_rng = cyclist_rng;
         self.next_entity_id = next_entity_id;
         self.total_spawned += spawned_count as u64;
         self.total_despawned += despawned_count as u64;
         self.vehicles = vehicles;
+        self.cyclists = cyclists;
         self.pedestrians = pedestrians;
         Ok(TrafficStepStats {
             active_count: self.vehicles.len(),
@@ -1012,8 +1065,14 @@ impl OpenWorldTraffic {
                 id != vehicle.id
                     && s >= zone.other_s_enter - CROSS_LANE_RANGE_M
                     && s <= zone.other_s_exit
-                    // Give a stopped vehicle's reservation a chance to clear.
-                    // The swept filter still checks every part of the creep.
+                    // A long merge can remain occupied far downstream. Its local conflict
+                    // is only relevant when the other body is close enough to interact.
+                    && (zone.kind != crate::conflict_graph::ConflictKind::Merging
+                        || self.vehicle_by_id(id).is_none_or(|other| {
+                            let dx = other.pose.position.x - vehicle.pose.position.x;
+                            let dy = other.pose.position.y - vehicle.pose.position.y;
+                            dx.hypot(dy) <= CROSS_LANE_RANGE_M + 0.5 * speed
+                        }))
                     && !(recovering && speed < 0.15)
                     && (s <= other_stop, !other_lane.is_junction_lane, id) < priority
             }) {
@@ -1051,30 +1110,38 @@ fn lookahead_turn(network: &RoadNetwork, vehicle: &NetworkVehicle) -> Result<f64
     };
     let mut distance = (vehicle.speed * lead_time).clamp(20.0, 38.0);
     let (mut index, mut station) = (vehicle.lane_index, vehicle.s_along_lane);
+    let is_cyclist = vehicle.is_cyclist();
+    let heading = if is_cyclist {
+        network.sample_lane_pose(index, station)?.yaw
+    } else {
+        vehicle.pose.yaw
+    };
     for _ in 0..network.driving_lanes.len() {
         let lane = &network.driving_lanes[index];
         let remaining = lane.length - station;
         let ahead = network.sample_lane_pose(index, (station + distance).min(lane.length))?;
-        let turn = normalize_angle(ahead.yaw - vehicle.pose.yaw);
-        if turn.abs() > TURN_SIGNAL_ANGLE || remaining > distance || lane.successors.is_empty() {
+        let turn = normalize_angle(ahead.yaw - heading);
+        let successors = network.usable_successors(lane, is_cyclist);
+        if turn.abs() > TURN_SIGNAL_ANGLE
+            || remaining > distance
+            || successors.clone().next().is_none()
+        {
             return Ok(turn);
         }
         distance -= remaining;
         if let Some(next) = vehicle
             .planned_successor
-            .filter(|next| lane.successors.contains(next))
-            .or({
-                if let [next] = lane.successors.as_slice() {
-                    Some(*next)
-                } else {
-                    None
-                }
+            .filter(|next| successors.clone().any(|candidate| candidate == *next))
+            .or_else(|| {
+                (successors.clone().count() == 1)
+                    .then(|| successors.clone().next())
+                    .flatten()
             })
         {
             // Sample enough of the bend to recognize it at the approach horizon.
             let probe =
                 network.sample_lane_pose(next, 5.0_f64.min(network.driving_lanes[next].length))?;
-            let turn = normalize_angle(probe.yaw - vehicle.pose.yaw);
+            let turn = normalize_angle(probe.yaw - heading);
             if turn.abs() > TURN_SIGNAL_ANGLE {
                 return Ok(turn);
             }
@@ -1083,12 +1150,12 @@ fn lookahead_turn(network: &RoadNetwork, vehicle: &NetworkVehicle) -> Result<f64
         }
         // At an unresolved fork, signal only a direction shared by all choices.
         let (mut least, mut greatest) = (f64::INFINITY, f64::NEG_INFINITY);
-        for &next in &lane.successors {
+        for next in successors {
             let probe = network.sample_lane_pose(
                 next,
                 distance.max(5.0).min(network.driving_lanes[next].length),
             )?;
-            let turn = normalize_angle(probe.yaw - vehicle.pose.yaw);
+            let turn = normalize_angle(probe.yaw - heading);
             least = least.min(turn);
             greatest = greatest.max(turn);
         }
@@ -1103,22 +1170,35 @@ fn lookahead_turn(network: &RoadNetwork, vehicle: &NetworkVehicle) -> Result<f64
     Ok(0.0)
 }
 
-pub(super) fn spawn_is_clear(
+fn body(vehicle: &NetworkVehicle, config: TrafficFlowConfig) -> (Pose3, Footprint, f64) {
+    let (length, width, height) = vehicle.dimensions(config);
+    (vehicle.pose, Footprint::Rectangle { length, width }, height)
+}
+
+pub(super) fn spawn_is_clear<'a>(
     config: TrafficFlowConfig,
-    pose: Pose3,
-    vehicles: &[NetworkVehicle],
+    vehicle: &NetworkVehicle,
+    mut others: impl Iterator<Item = &'a NetworkVehicle>,
 ) -> bool {
-    let footprint = Footprint::Rectangle {
-        length: config.vehicle_length + 0.6,
-        width: config.vehicle_width + 0.2,
+    let expanded = |car: &NetworkVehicle| {
+        let (length, width, height) = car.dimensions(config);
+        (
+            Footprint::Rectangle {
+                length: length + 0.6,
+                width: width + 0.2,
+            },
+            height,
+        )
     };
-    vehicles.iter().all(|other| {
+    let (footprint, height) = expanded(vehicle);
+    others.all(|other| {
+        let (other_shape, other_height) = expanded(other);
         are_vertically_separated(
-            pose.position.z,
-            config.vehicle_height,
+            vehicle.pose.position.z,
+            height,
             other.pose.position.z,
-            config.vehicle_height,
-        ) || !footprints_overlap(footprint, pose, footprint, other.pose)
+            other_height,
+        ) || !footprints_overlap(footprint, vehicle.pose, other_shape, other.pose)
     })
 }
 
@@ -1152,6 +1232,7 @@ pub(super) fn spawn_vehicle(
         ));
     Ok(NetworkVehicle {
         id,
+        kind: EntityKind::BackgroundVehicle,
         lane_index,
         s_along_lane: s,
         speed,

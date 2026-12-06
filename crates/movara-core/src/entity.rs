@@ -21,7 +21,13 @@ pub enum EntityKind {
     EgoVehicle,
     BackgroundVehicle,
     Pedestrian,
+    Cyclist,
 }
+
+pub(crate) const CYCLIST_LENGTH: f64 = 1.85;
+pub(crate) const CYCLIST_WIDTH: f64 = 0.72;
+pub(crate) const CYCLIST_HEIGHT: f64 = 1.55;
+pub(crate) const CYCLIST_MAX_SPEED: f64 = 7.5;
 
 /// Control ownership mode of an entity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

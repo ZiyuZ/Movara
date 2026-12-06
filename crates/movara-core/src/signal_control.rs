@@ -616,6 +616,11 @@ impl JunctionSignalController {
         }
     }
 
+    pub(crate) fn remaining_s(&self, junction_id: u64) -> Option<f64> {
+        let state = self.junctions.get(&junction_id)?;
+        (!state.held()).then(|| (state.duration(self.config) - state.elapsed).max(0.0))
+    }
+
     pub fn snapshots(&self) -> Vec<JunctionSignalSnapshot> {
         self.junctions
             .iter()
@@ -628,8 +633,7 @@ impl JunctionSignalController {
                     north_south: colors.north_south,
                     east_west: colors.east_west,
                     phase: state.phase,
-                    remaining_s: (!state.held())
-                        .then(|| (state.duration(self.config) - state.elapsed).max(0.0)),
+                    remaining_s: self.remaining_s(junction_id),
                     timing: state.timing,
                     override_mode: state.override_mode,
                     ns_queue: state.demand.queued[0],
