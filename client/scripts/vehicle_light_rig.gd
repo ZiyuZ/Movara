@@ -3,7 +3,8 @@ extends Node3D
 const Profiles := preload("res://scripts/vehicle_profiles.gd")
 const HEADLIGHT_COLOR := Color("#fff2dc")
 const COLORS := [HEADLIGHT_COLOR, Color("#ff231d"), Color("#ff9908"), Color("#ff9908"), Color.WHITE]
-const ENERGIES := [0.0, 4.2, 4.6, 4.6, 4.0]
+const ENERGIES := [0.0, 4.5, 4.6, 4.6, 4.0]
+const TAIL_LIGHT_ENERGY := 0.85
 
 var headlight_mounts: Array[Vector3] = []
 var lens_bounds: Dictionary = {}
@@ -31,7 +32,9 @@ func mount(visual: Node3D, profile: Dictionary, model_scale: float = 1.0) -> voi
 			var matched := false
 			var shared := false
 			for group in Profiles.LIGHT_GROUPS:
-				for selector: String in rules[group].get("surfaces", []):
+				var rule: Dictionary = rules[group]
+				var lift: float = rule.get("lift", profile.get("lamp_lift", 0.0)) * model_scale
+				for selector: String in rule.get("surfaces", []):
 					var split := selector.begins_with("<") or selector.begins_with(">")
 					if not Profiles.matches(selector.substr(1) if split else selector, mesh.name, material.resource_name):
 						continue
@@ -39,23 +42,27 @@ func mount(visual: Node3D, profile: Dictionary, model_scale: float = 1.0) -> voi
 					var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 					if vertices.is_empty():
 						continue
-					if split:
+					var box := AABB(xf * vertices[0], Vector3.ZERO)
+					for vertex in vertices:
+						var point := xf * vertex
+						box = box.expand(point)
+						if group == "headlights":
+							var band := 0 if point.z < 0.0 else 1
+							point.x += lift
+							head_bands[band] = head_bands[band].expand(point) if head_bands[band].size != Vector3.ZERO else AABB(point, Vector3.ONE * 0.000001)
+					if split or lift > 0.0:
 						shared = true
-						var overlay := _mount_half(arrays, xf, selector.begins_with("<"), group)
+						var side := (-1 if selector.begins_with("<") else 1) if split else 0
+						var overlay := _mount_surface_overlay(arrays, xf, side, lift, group)
 						if overlay != null:
 							lens_bounds[group].append(overlay.mesh.get_aabb())
 					else:
 						var instance := material.duplicate() as StandardMaterial3D
+						instance.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
+						instance.cull_mode = BaseMaterial3D.CULL_DISABLED
 						instance.emission_enabled = false
 						mesh.set_surface_override_material(surface, instance)
 						_materials[group].append(instance)
-						var box := AABB(xf * vertices[0], Vector3.ZERO)
-						for vertex in vertices:
-							var point := xf * vertex
-							box = box.expand(point)
-							if group == "headlights":
-								var side := 0 if point.z < 0 else 1
-								head_bands[side] = head_bands[side].expand(point) if head_bands[side].size != Vector3.ZERO else AABB(point, Vector3(0.000001, 0.000001, 0.000001))
 						lens_bounds[group].append(box)
 						matched = true
 					break
@@ -71,6 +78,8 @@ func mount(visual: Node3D, profile: Dictionary, model_scale: float = 1.0) -> voi
 			for point in rule["mounts"]:
 				var position := Profiles.vec3(point) * model_scale
 				_mount_quad(group, position, Profiles.vec2(rule["size"]) * model_scale)
+		for point in rule.get("extra_mounts", []):
+			_mount_quad(group, Profiles.vec3(point) * model_scale, Profiles.vec2(rule["size"]) * model_scale)
 		if group == "headlights":
 			if rule.get("explicit_mounts", false) or not head_bands[0].has_surface() or not head_bands[1].has_surface():
 				for point in rule["mounts"]:
@@ -92,24 +101,29 @@ func _relative_transform(mesh: Node3D, visual: Node3D) -> Transform3D:
 	return xf
 
 
-func _mount_half(arrays: Array, xf: Transform3D, left: bool, group: String) -> MeshInstance3D:
+func _mount_surface_overlay(arrays: Array, xf: Transform3D, side: int, lift: float, group: String) -> MeshInstance3D:
 	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 	var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
 	var result := PackedVector3Array()
+	var normals := PackedVector3Array()
 	var count := indices.size() if not indices.is_empty() else vertices.size()
 	for i in range(0, count - 2, 3):
 		var a := xf * vertices[indices[i] if not indices.is_empty() else i]
 		var b := xf * vertices[indices[i + 1] if not indices.is_empty() else i + 1]
 		var c := xf * vertices[indices[i + 2] if not indices.is_empty() else i + 2]
 		var center := (a + b + c) / 3.0
-		if (center.z < 0.0) == left:
+		if side == 0 or (center.z < 0.0) == (side < 0):
 			var outward := Vector3(center.x, 0, center.z).normalized() * 0.002
+			outward.x += signf(center.x) * lift
 			result.append_array([a + outward, b + outward, c + outward])
+			var normal := (c - a).cross(b - a).normalized()
+			normals.append_array([normal, normal, normal])
 	if result.is_empty():
 		return null
 	var data := []
 	data.resize(Mesh.ARRAY_MAX)
 	data[Mesh.ARRAY_VERTEX] = result
+	data[Mesh.ARRAY_NORMAL] = normals
 	var geometry := ArrayMesh.new()
 	geometry.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, data)
 	return _mount_overlay(group, geometry)
@@ -130,9 +144,9 @@ func _mount_overlay(group: String, geometry: Mesh) -> MeshInstance3D:
 	lens.visible = false
 	lens.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var material := StandardMaterial3D.new()
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
 	material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	material.albedo_color = Color.BLACK
+	material.albedo_color = COLORS[Profiles.LIGHT_GROUPS.find(group)].darkened(0.88)
 	lens.material_override = material
 	add_child(lens)
 	_materials[group].append(material)
@@ -145,6 +159,8 @@ func set_light_state(headlights_on: bool, headlight_energy: float, brake: bool, 
 	for index in active.size():
 		var group: String = Profiles.LIGHT_GROUPS[index]
 		var energy := (headlight_energy if index == 0 else float(ENERGIES[index])) if active[index] else 0.0
+		if group == "brake" and not brake and headlights_on and headlight_energy > 0.0:
+			energy = TAIL_LIGHT_ENERGY
 		if _energy.get(group, -1.0) == energy:
 			continue
 		_energy[group] = energy

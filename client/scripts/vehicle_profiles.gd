@@ -7,11 +7,12 @@ const CLUSTER_STYLES := ["wide_oled", "twin_dial"]
 # Cluster anchors are on the measured driver-facing instrument surfaces.
 # Selectors use the imported mesh name and optional surface material, separated by |.
 # A leading < or > restricts a shared lens mesh to the left or right side.
+# Lift measured lens surfaces through overlapping bodywork or outer glass.
 const PROFILES := {
 	"small_car": {"lights": ["*|SmallCar_Headlights", "*|SmallCar_Stop_Light", "*|SmallCar_Turn_Signal_L", "*|SmallCar_Turn_Signal_R", "*|SmallCar_Reverse_Light"]},
 	"hatchback": {"lights": ["*|Headlights", "*|Stop_Lights", "*|Turn_Signal_L", "*|Turn_Signal_R", "*|Reverse_Lights"]},
-	"taxi": {"lights": ["*|Headlights", "*|Brake_Light", "*|Turn_Signal_L", "*|Turn_Signal_R", "*|Reverse_Light"]},
-	"van": {"lights": ["*|HeadLight", "*|BrakeLight", "*|TurnSignalL", "*|TurnSignalR", "*|ReverseLight"]},
+	"taxi": {"lamp_lift": 0.014, "lights": ["*|Headlights", "*|Brake_Light", "*|Turn_Signal_L", "*|Turn_Signal_R", "*|Reverse_Light"]},
+	"van": {"lamp_lift": 0.014, "lights": [{"surfaces": ["*|HeadLight"], "lift": 0.0}, "*|BrakeLight", "*|TurnSignalL", "*|TurnSignalR", "*|ReverseLight"]},
 	"bus": {"lights": ["*|Headlight", "*|Brake_Light", "*|Turn_Signal_L", "*|Turn_Signal_R", "*|Reverse_Light"]},
 	"truck_2t": {"lights": ["*|head_Light", "*|brake_Light", "*|turn_signal_L", "*|turn_signal_R", "*|reverse_Light"]},
 	"lexus_rx450h": {
@@ -29,7 +30,7 @@ const PROFILES := {
 	},
 	"corolla_e180": {
 		"bounds": AABB(Vector3(-1.01836, -0.00619, -2.17172), Vector3(2.03672, 1.38144, 4.34340)),
-		"lights": ["*frontlights_klosz_*", "corolla_e180_body_Material_003_*", "<*frontlights_Material_014_*", ">*frontlights_Material_014_*", {"mounts": [Vector3(-2.052, 0.799, -0.57), Vector3(-2.052, 0.799, 0.57)], "size": Vector2(0.09, 0.04)}],
+		"lights": ["*frontlights_klosz_*", "corolla_e180_body_Material_003_*", {"surfaces": ["<*frontlights_Material_014_*"], "lift": 0.05}, {"surfaces": [">*frontlights_Material_014_*"], "lift": 0.05}, {"mounts": [Vector3(-2.052, 0.799, -0.57), Vector3(-2.052, 0.799, 0.57)], "size": Vector2(0.09, 0.04)}],
 		"cockpit": {
 			"eye": Vector3(0.10, 1.141, -0.359), "wheel": Vector3(0.535, 0.849, -0.359), "wheel_parts": ["corolla_e180_steering_wheel_*"], "glass": ["corolla_e180_windows_*"],
 			"mirrors": {
@@ -70,7 +71,8 @@ const PROFILES := {
 	"honda_e": {
 		"forward_axis": "-X", "units": 0.01,
 		"bounds": AABB(Vector3(-77.49524, -0.96907, -112.636), Vector3(433.5266, 152.2149, 225.2721)),
-		"lights": ["LUZ_circuloLuzFarosDelanteros_*", "LUZ_circuloLuzFarosTrasero_*", "<IntermitenteRetrovisorLateral_*", ">IntermitenteRetrovisorLateral_*", "BackWardLights_*"],
+		"lights": ["LUZ_circuloLuzFarosDelanteros_*", "LUZ_circuloLuzFarosTrasero_*", {"surfaces": ["<IntermitenteRetrovisorLateral_*"], "extra_mounts": [Vector3(1.926, 0.692, -0.56), Vector3(-1.805, 0.771, -0.56)], "size": Vector2(0.073, 0.024)},
+			{"surfaces": [">IntermitenteRetrovisorLateral_*"], "extra_mounts": [Vector3(1.926, 0.692, 0.56), Vector3(-1.805, 0.771, 0.56)], "size": Vector2(0.073, 0.024)}, "BackWardLights_*"],
 		"cockpit": {
 			"eye": Vector3(-0.0273, 1.28, -0.330), "wheel": Vector3(0.3912, 0.9942, -0.3301),
 			"wheel_parts": ["*_SteeringWheel_*", "HondaLogoVolante_*", "BlackVolante_*"], "wheel_exclude": ["Intermitentes*", "BolaIntermitentes*"],
@@ -84,7 +86,7 @@ const PROFILES := {
 		},
 	},
 	"volvo_s90": {
-		"lights": ["Emitters Headlight_*", ["MainReflectors Taillight_*", "Reflector TrunkTaillight_*"], ["<Glass Turnsignal_turnsignal_*", "<Diffuser 3 Taillight_*", "<MIrrorTurnSignal Glass_*"], [">Glass Turnsignal_turnsignal_*", ">Diffuser 3 Taillight_*", ">MIrrorTurnSignal Glass_*"], "Diffuser ReverseLight_*"],
+		"lights": ["Emitters Headlight_*", {"surfaces": ["Diffusers Taillight_Translucent_Glass_*", "Diffuser TrunkTaillight_Translucent_Glass_*"], "lift": 0.035}, ["<Glass Turnsignal_turnsignal_*", "<Diffuser 3 Taillight_*", "<MIrrorTurnSignal Glass_*"], [">Glass Turnsignal_turnsignal_*", ">Diffuser 3 Taillight_*", ">MIrrorTurnSignal Glass_*"], "Diffuser ReverseLight_*"],
 		"cockpit": {
 			"eye": Vector3(0.137, 1.173, -0.386), "wheel": Vector3(0.56, 0.842, -0.386), "wheel_parts": ["SteeringWheel_Steeringwheel_*", "SteeringWheel Emblem_*"],
 			"glass": ["Windsheild*|Glass", "*DoorGlass*|Glass", "QuarterpanelGlass*|Glass", "SpeedoGlass|Glass", "SpeedoGlass_*"],

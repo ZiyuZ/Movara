@@ -7,6 +7,7 @@ const SimEventFeed := preload("res://scripts/sim_event_feed.gd")
 const HudLayoutEditor := preload("res://scripts/hud_layout_editor.gd")
 const DrivingAudio := preload("res://scripts/driving_audio.gd")
 const DropdownButton := preload("res://scripts/ui/ui_dropdown_button.gd")
+const ClientIcons := preload("res://scripts/ui/client_icons.gd")
 const ClientTheme := preload("res://scripts/ui/ui_theme.gd")
 const FloatingPanel := preload("res://scripts/ui/ui_floating_panel.gd")
 const CollapsibleSection := preload("res://scripts/ui/ui_collapsible_section.gd")
@@ -84,8 +85,7 @@ var _menu_items: Dictionary = {}
 var _localized_controls: Dictionary = {}
 var _localized_tooltips: Dictionary = {}
 var _file_menu: PopupMenu
-var _window_icons: Dictionary[String, Texture2D] = {}
-var _toolbar_icons: Dictionary[String, Texture2D] = {}
+var _icons: Dictionary[String, Texture2D] = {}
 var _window_chrome: bool
 var _btn_maximize: Button
 var _windowed_rect: Rect2i
@@ -161,7 +161,7 @@ func _ready() -> void:
 	bridge = MovaraBridge.new()
 	_command_palette = CommandPalette.new()
 	_register_commands()
-	_load_client_icons()
+	_icons = ClientIcons.load_controls()
 	_build_ui()
 	add_child(_command_palette)
 	if _window_chrome:
@@ -231,22 +231,7 @@ func _build_ui() -> void:
 		hbox.mouse_filter = Control.MOUSE_FILTER_PASS
 		top_bar.gui_input.connect(_on_titlebar_input)
 
-	var brand_bytes := FileAccess.get_file_as_bytes("res://assets/icons/movara.svg")
-	if not brand_bytes.is_empty():
-		if DisplayServer.get_name() != "headless":
-			var win_img := Image.new()
-			if win_img.load_svg_from_buffer(brand_bytes, 128.0 / 1254.0) == OK:
-				DisplayServer.set_icon(win_img)
-		var bar_img := Image.new()
-		if bar_img.load_svg_from_buffer(brand_bytes, 44.0 / 1254.0) == OK:
-			var brand_icon := TextureRect.new()
-			brand_icon.texture = ImageTexture.create_from_image(bar_img)
-			brand_icon.custom_minimum_size = Vector2(22, 22)
-			brand_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-			brand_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-			brand_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-			brand_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			hbox.add_child(brand_icon)
+	ClientIcons.add_brand_icon(hbox, _window_chrome)
 	var brand := Label.new()
 	brand.text = "MOVARA"
 	brand.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -265,14 +250,14 @@ func _build_ui() -> void:
 	_command_search_button = _make_button("Search commands…   Ctrl+K", _command_palette.execute_command.bind("ui.commands"),
 		"Command Palette (Ctrl+K or Ctrl+Shift+P)")
 	_command_search_button.theme_type_variation = &"ToolbarButton"
-	_command_search_button.icon = _toolbar_icons.get("search")
+	_command_search_button.icon = _icons.get("search")
 	_search_slot.add_child(_command_search_button)
 
 	_btn_play = _make_button("Pause", _command_palette.execute_command.bind("sim.run"), "Run / Pause (Space)")
 	_btn_view = _make_button("2D", _command_palette.execute_command.bind("view.toggle"), "Switch 2D / 3D (Tab)")
-	_btn_view.icon = _toolbar_icons.get("layers")
+	_btn_view.icon = _icons.get("layers")
 	_btn_mode = _make_button("Auto", _command_palette.execute_command.bind("control.toggle"), "Switch Auto / Jolt (M)")
-	_btn_mode.icon = _toolbar_icons.get("car")
+	_btn_mode.icon = _icons.get("car")
 	_btn_env = _make_toolbar_dropdown("Env", "环境", "sun", "environment.controls")
 	_localize_tooltip(_btn_env, "Environment and cockpit controls", "环境与座舱控制")
 	_localize_tooltip(_btn_play, "Run / Pause (Space)", "运行 / 暂停（空格）")
@@ -1544,29 +1529,17 @@ func _minimize_window() -> void:
 	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_MINIMIZED)
 
 
-func _load_client_icons() -> void:
-	var icons := {"minimize": "minus", "maximize": "square", "restore": "copy", "close": "x"}
-	for name in icons:
-		# A neutral stroke lets the close button tint the same icon white on hover.
-		_window_icons[name] = CommandPalette.load_lucide_icon(icons[name], Color.WHITE, 16 if name == "close" else 14)
-	for name in ["search", "layers", "car", "sun", "eye", "sliders-horizontal"]:
-		_toolbar_icons[name] = CommandPalette.load_lucide_icon(name, Color.WHITE, 16 if name in ["layers", "car"] else 14)
-	_toolbar_icons["chevron-down"] = CommandPalette.load_lucide_icon("chevron-down", Color.WHITE, 12)
-	for name in ["play", "pause"]:
-		_toolbar_icons[name] = CommandPalette.load_lucide_icon(name, Color.WHITE, 16)
-
-
 func _build_window_controls(bar: HBoxContainer) -> void:
 	var controls := HBoxContainer.new()
 	controls.add_theme_constant_override("separation", 0)
 	bar.add_child(controls)
 	var minimize := _make_button("", _command_palette.execute_command.bind("window.minimize"))
-	minimize.icon = _window_icons.get("minimize")
+	minimize.icon = _icons.get("minimize")
 	_localize_tooltip(minimize, "Minimize", "最小化")
 	_btn_maximize = _make_button("", _command_palette.execute_command.bind("window.maximize"))
-	_btn_maximize.icon = _window_icons.get("maximize")
+	_btn_maximize.icon = _icons.get("maximize")
 	var close := _make_button("", _command_palette.execute_command.bind("app.quit"))
-	close.icon = _window_icons.get("close")
+	close.icon = _icons.get("close")
 	_localize_tooltip(close, "Close", "关闭")
 	for button in [minimize, _btn_maximize, close]:
 		button.custom_minimum_size = Vector2(36, 28)
@@ -1606,7 +1579,7 @@ func _layout_window_chrome() -> void:
 	var can_resize := mode == DisplayServer.WINDOW_MODE_WINDOWED and not maximized
 	if can_resize:
 		_windowed_rect = Rect2i(DisplayServer.window_get_position(), DisplayServer.window_get_size())
-	_btn_maximize.icon = _window_icons.get("restore" if maximized else "maximize")
+	_btn_maximize.icon = _icons.get("restore" if maximized else "maximize")
 	_btn_maximize.tooltip_text = _text("Restore", "还原") if maximized else _text("Maximize", "最大化")
 	var t := WINDOW_RESIZE_MARGIN
 	var w := maxf(0.0, size.x - 2.0 * t)
@@ -1787,7 +1760,7 @@ func _make_button(label: String, callback: Callable, tip: String = "") -> Button
 func _make_toolbar_dropdown(english: String, chinese: String, icon_name: String, command: String) -> DropdownButton:
 	var button := DropdownButton.new()
 	button.theme_type_variation = &"ToolbarButton"
-	button.configure(_toolbar_icons[icon_name], _toolbar_icons["chevron-down"])
+	button.configure(_icons[icon_name], _icons["chevron-down"])
 	_localize_text(button.caption, english, chinese)
 	button.pressed.connect(_command_palette.execute_command.bind(command))
 	return button
@@ -2858,7 +2831,7 @@ func _build_debug_panel(stage: Control) -> void:
 	_debug_panel.position = Vector2(28, 56)
 	_debug_panel.custom_minimum_size.x = 245
 	stage.add_child(_debug_panel)
-	_debug_panel.close_button.icon = _window_icons["close"]
+	_debug_panel.close_button.icon = _icons["close"]
 	for ids in [["sim.step", "contact.clear"], ["hazard.cone", "hazard.debris", "hazard.clear"]]:
 		var section := CollapsibleSection.new()
 		_debug_panel.content.add_child(section)
@@ -2916,7 +2889,7 @@ func _sync_error_banner() -> void:
 func _refresh_labels() -> void:
 	_btn_view.text = "3D" if is_3d_view else "2D"
 	_btn_play.text = _text("Pause", "暂停") if is_running else _text("Run", "运行")
-	_btn_play.icon = _toolbar_icons.get("pause" if is_running else "play")
+	_btn_play.icon = _icons.get("pause" if is_running else "play")
 	_btn_play.theme_type_variation = &"PauseToolbarButton" if is_running else &"RunToolbarButton"
 	_btn_mode.text = _text("Jolt", "手动") if is_manual_ego else _text("Auto", "自动")
 	var critical := not _critical_sync_fault.is_empty()

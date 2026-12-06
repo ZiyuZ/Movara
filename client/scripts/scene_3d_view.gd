@@ -27,7 +27,9 @@ var driver_cockpit_mode: bool = false
 var _world_root: Node3D
 var _entity_nodes: Dictionary = {} # entity_id -> Node3D
 var _signal_lamps: Array[Dictionary] = []
-var _glb_signal_nodes: Array[Dictionary] = [] # { group: String, color: String, node: Node3D }
+var _glb_signal_nodes: Array[Dictionary] = []
+var _north_south_signal := "Red"
+var _east_west_signal := "Red"
 var _ped_phase: float = 0.0
 var _blinker_clock: float = 0.0
 var _prev_by_id: Dictionary = {}
@@ -145,6 +147,11 @@ func _setup_environment() -> void:
 	_env.ambient_light_sky_contribution = 0.75
 	_env.ambient_light_energy = 0.85
 	_env.tonemap_mode = Environment.TONE_MAPPER_AGX
+	_env.glow_intensity = 0.24
+	_env.glow_strength = 0.75
+	_env.glow_hdr_threshold = 1.35
+	_env.glow_hdr_scale = 1.0
+	_env.glow_bloom = 0.0
 
 	var world_env := WorldEnvironment.new()
 	world_env.environment = _env
@@ -369,6 +376,8 @@ func _apply_atmosphere() -> void:
 	_env.fog_sky_affect = 0.18 if _night_active else 1.0
 	_env.fog_light_energy = 0.45 if _night_active else 1.0
 	_sun.visible = not _night_active
+	_env.glow_enabled = night_lighting_available()
+	_refresh_signal_lamps()
 	ego_vehicle.set_headlights_enabled(_night_active)
 	_update_streetlights()
 	_update_npc_headlight_setting()
@@ -587,36 +596,57 @@ func mount_parsed_glb(parsed: Dictionary) -> Dictionary:
 
 
 func _collect_glb_signal_bulbs(node: Node) -> void:
-	if node is MeshInstance3D:
-		var m := node as MeshInstance3D
-		var lower := m.name.to_lower()
-		var bulb_color := ""
-		var is_on := false
-		if "light_red_on" in lower:
-			bulb_color = "Red"
-			is_on = true
-		elif "light_yellow_on" in lower:
-			bulb_color = "Yellow"
-			is_on = true
-		elif "light_green_on" in lower:
-			bulb_color = "Green"
-			is_on = true
-		if is_on and m.mesh != null:
-			var grp := SpatialFrame.signal_group_from_flat_mesh(m)
-			var em := StandardMaterial3D.new()
-			var col := _signal_color(bulb_color)
-			em.albedo_color = col
-			em.emission_enabled = true
-			em.emission = col
-			em.emission_energy_multiplier = 2.6
-			m.material_override = em
-			_glb_signal_nodes.append({
-				"group": grp,
-				"color": bulb_color,
-				"node": m,
-			})
-	for child in node.get_children():
-		_collect_glb_signal_bulbs(child)
+	var pairs := {}
+	for lens: MeshInstance3D in node.find_children("*", "MeshInstance3D", true, false):
+		if lens.mesh == null:
+			continue
+		var key := lens.name.to_lower()
+		for color in ["Red", "Yellow", "Green"]:
+			var prefix := "light_%s_" % String(color).to_lower()
+			var powered := prefix + "on" in key
+			if not powered and not prefix + "off" in key:
+				continue
+			var suffix := key.replace(prefix + ("on" if powered else "off"), prefix)
+			var pair_key := "%d/%s" % [lens.get_parent().get_instance_id(), suffix]
+			var pair: Dictionary = pairs.get_or_add(pair_key, {"color": color})
+			pair["on" if powered else "off"] = lens
+			break
+	for pair: Dictionary in pairs.values():
+		var powered: MeshInstance3D = pair.get("on")
+		if powered == null:
+			continue
+		pair["group"] = SpatialFrame.signal_group_from_flat_mesh(powered)
+		pair["mat"] = _signal_material(_signal_color(pair["color"]))
+		powered.material_override = pair["mat"]
+		_glb_signal_nodes.append(pair)
+	_refresh_signal_lamps()
+
+
+func _signal_material(color: Color) -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	material.albedo_color = color
+	material.emission_enabled = true
+	material.emission = color
+	return material
+
+
+func _refresh_signal_lamps() -> void:
+	var energy := 5.5 if night_lighting_available() else 2.6
+	for lamp in _signal_lamps:
+		var material: StandardMaterial3D = lamp["mat"]
+		var color := _signal_color(_north_south_signal if lamp["group"] == "NorthSouth" else _east_west_signal)
+		material.albedo_color = color
+		material.emission = color
+		material.emission_energy_multiplier = energy
+	for bulb in _glb_signal_nodes:
+		var powered: MeshInstance3D = bulb["on"]
+		var unpowered: MeshInstance3D = bulb.get("off")
+		var target := _north_south_signal if bulb["group"] == "NorthSouth" else _east_west_signal
+		powered.visible = bulb["color"] == target
+		if unpowered != null:
+			unpowered.visible = not powered.visible
+		(bulb["mat"] as StandardMaterial3D).emission_energy_multiplier = energy
 
 
 func load_roadrunner_glb(asset_path: String) -> Dictionary:
@@ -781,9 +811,7 @@ func build_from_map(bridge: MovaraBridge, map_data: Dictionary) -> void:
 		var lamp := MeshInstance3D.new()
 		var sphere := SphereMesh.new()
 		sphere.radius = 0.38
-		var lamp_mat := StandardMaterial3D.new()
-		lamp_mat.emission_enabled = true
-		lamp_mat.emission_energy_multiplier = 2.2
+		var lamp_mat := _signal_material(_signal_color("Red"))
 		lamp.mesh = sphere
 		lamp.material_override = lamp_mat
 		lamp.position = pos + Vector3(0.0, 4.75, 0.0)
@@ -792,6 +820,7 @@ func build_from_map(bridge: MovaraBridge, map_data: Dictionary) -> void:
 			"group": String(sig["group"]),
 			"mat": lamp_mat,
 		})
+	_refresh_signal_lamps()
 
 
 func _add_ring_mesh(r_in: float, r_out: float, y: float, segments: int, mat: StandardMaterial3D) -> void:
@@ -919,18 +948,10 @@ func sync_snapshot(
 	var sigs: Dictionary = snapshot.get("signals", {})
 	var ns_str := String(sigs.get("north_south", "Red"))
 	var ew_str := String(sigs.get("east_west", "Red"))
-	var ns_col := _signal_color(ns_str)
-	var ew_col := _signal_color(ew_str)
-	for lamp_info in _signal_lamps:
-		var mat: StandardMaterial3D = lamp_info["mat"]
-		var col := ns_col if lamp_info["group"] == "NorthSouth" else ew_col
-		mat.albedo_color = col
-		mat.emission = col
-	for bulb in _glb_signal_nodes:
-		var target_color := ns_str if bulb["group"] == "NorthSouth" else ew_str
-		var n: Node3D = bulb["node"]
-		if is_instance_valid(n):
-			n.visible = (bulb["color"] == target_color)
+	if ns_str != _north_south_signal or ew_str != _east_west_signal:
+		_north_south_signal = ns_str
+		_east_west_signal = ew_str
+		_refresh_signal_lamps()
 
 	var a := clampf(alpha, 0.0, 1.0)
 	var snap_vehicles := bridge.is_opendrive_mode()
