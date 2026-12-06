@@ -1,0 +1,70 @@
+# 交通信号控制系统与单路口交互设计
+
+本文定义 Movara 在 Core、Server、Python SDK 与 Godot 客户端之间的**按路口独立信号控制架构**、四种交通工程标准调度模型，以及 2D 视图单路口交互边界。
+
+## 设计目标
+
+1. **按路口独立状态机**：摆脱全图共用单一相位的限制，使城市多路口地图支持独立配时、干道绿波错峰与局部感应自适应控制。
+2. **交通科研标准模型**：在 `movara-core` 内置固定配时、感应控制、干道绿波与最大压力四种经典信号调度模型，全部保持确定性可复现。
+3. **全局与单路口交互分离**：客户端顶栏新增独立 `Signals`（信号）面板仅管理全局调度模型与默认参数，单路口配时微调与相位干预只在 2D 视图点击具体路口时弹出专属卡片操作。
+4. **全栈透传**：Rust Core、GDExtension、Server JSON 协议与 Python SDK 共享同一份信号配置、单路口状态与排队指标语义。
+
+## 核心数据模型（`crates/movara-core/src/signal_control.rs`）
+
+### 1. 路口信号定义与实时状态
+
+每个受信号控制的路口由唯一整数 `junction_id` 标识（内置环路地图使用默认路口 `0`，OpenDRIVE 地图从包含信号灯的 `junction` 自动提取中心坐标与南北／东西入口车道集合）：
+
+- **相位状态（`JunctionPhase`）**：
+  - `NorthSouthGreen`
+  - `NorthSouthYellow`
+  - `AllRedToEastWest`
+  - `EastWestGreen`
+  - `EastWestYellow`
+  - `AllRedToNorthSouth`
+- **单路口配时参数（`JunctionTiming`）**：
+  - `ns_green_s`（默认 `14.0` s，范围 `4.0..90.0`）
+  - `ew_green_s`（默认 `14.0` s，范围 `4.0..90.0`）
+  - `yellow_s`（默认 `3.0` s，范围 `1.0..8.0`）
+  - `all_red_s`（默认 `1.0` s，范围 `0.0..5.0`）
+  - `offset_s`（默认 `0.0` s，绿波或手动相位差）
+- **单路口人工干预（`JunctionSignalOverride`）**：
+  - `Auto`（遵循当前全局调度模型）
+  - `HoldNorthSouthGreen`（锁定南北绿灯）
+  - `HoldEastWestGreen`（锁定东西绿灯）
+  - `HoldAllRed`（锁定全红清空）
+- **实时排队观测**：每步统计各路口南北与东西入口距停止线 `35 m` 内、车速低于 `1.5 m/s` 的车辆数（`ns_queue`、`ew_queue`）及累计等待时长，用于自适应调度和界面显示。
+
+### 2. 四种全局调度模型（`SignalControlStrategy`）
+
+| 调度模型 | 标识符 | 控制机理 | 适用场景 |
+| :--- | :--- | :--- | :--- |
+| **固定配时** | `FixedTime` | 按各路口 `ns_green_s / ew_green_s / yellow_s / all_red_s` 与 `offset_s` 固定循环 | 确定性基准对照实验 |
+| **感应控制** | `Actuated` | 满足 `min_green_s` 后，若当前放行方向连续 `gap_out_s` 无车流且垂直方向有排队则提前切相位，最长不超过 `max_green_s` | 非均衡车流与低谷减延误 |
+| **干道绿波** | `GreenWave` | 按各路口沿主干道投影坐标与 `progression_speed_mps` 自动计算协调相位差 `offset_s`，形成干道连续绿波 | 多路口城市干道协同通行 |
+| **最大压力** | `MaxPressure` | 每达到 `min_green_s` 时比较南北与东西相的上下游排队压力差，动态延长高压相或切换至高压相（上限 `max_green_s`） | 高峰拥堵疏导与交通控制科研对比 |
+
+### 3. 快照与向后兼容
+
+- `SimulationSnapshot.signals` 保留既有 `north_south` / `east_west` 字段（取代表路口状态），保证历史接口与测试零回归。
+- 新增 `SimulationSnapshot.junction_signals: Vec<JunctionSignalSnapshot>`，包含每个路口的 `junction_id`、`x`、`y`、`north_south`、`east_west`、`phase`、`remaining_s`、`timing`、`override_mode`、`ns_queue`、`ew_queue`。
+- 新增 `SimulationSnapshot.signal_controller: SignalControllerConfig`，透传当前全局调度模型与全局参数（`strategy`、`min_green_s`、`max_green_s`、`yellow_s`、`all_red_s`、`gap_out_s`、`progression_speed_mps`）。
+
+## 跨层控制接口
+
+- **Rust Core / GDExtension / Server / Python SDK**：
+  - `set_signal_controller(config)`：切换全局调度模型与全局默认参数。
+  - `set_junction_signal(junction_id, timing, override_mode)`：设置单路口配时与锁定状态（或恢复 `Auto`）。
+  - `advance_junction_signal_phase(junction_id)`：立即推动指定路口进入下一个安全切换相位（绿灯切黄灯，再进入全红与垂直方向绿灯）。
+- **OpenDRIVE 3D 与 2D 联动**：
+  - 3D 场景加载 `.glb` 信号灯时，将每个信号灯网格绑定到水平距离最近的 `junction_id`，实现多路口独立变灯与绿波错峰显示。
+  - 2D 战术视图在每个 `junction_signal` 位置绘制清晰的路口信号徽章（含红／黄／绿状态与倒计时），支持直接点击交互。
+
+## 客户端 UI 边界
+
+1. **顶栏 `Signals`（信号）面板**：
+   - 基于统一 `UiFloatingPanel` 构建（支持下拉弹出与“固定”拖拽）。
+   - 仅提供全局调度模型切换（`FixedTime` / `Actuated` / `GreenWave` / `MaxPressure`）与全局参数滑块（最小绿、最大绿、黄灯、全红、绿波车速），不混入单路口控件。
+2. **2D 视口单路口相位卡片**：
+   - 仅在 2D 视图点击某个路口信号徽章后在邻近位置弹出，展示该路口 ID、南北／东西排队车辆数、当前相位与剩余秒数。
+   - 提供该路口独立的南北绿、东西绿、黄灯、全红与相位差调节、一键“切换相位”、相位锁定选项及“恢复自动”按钮。
