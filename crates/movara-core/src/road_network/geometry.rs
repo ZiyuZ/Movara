@@ -1,0 +1,711 @@
+//! OpenDRIVE topology, pose sampling, and the curvature-based speed envelope.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::f64::consts::PI;
+
+use crate::conflict_graph::ConflictGraph;
+use crate::error::CoreError;
+use crate::math::{Pose3, Vec2, Vec3, normalize_angle};
+use crate::opendrive::{
+    ContactPoint, LaneSpec, LinkElementType, OpenDriveMap, RoadSpec, checked_station, map_error,
+    parameter_error, travels_forward,
+};
+use crate::signal::SignalGroup;
+
+use super::{Crosswalk3D, DirectedLane, LaneKey, RoadNetwork, SignalMarker3D};
+
+const DEFAULT_SPEED_LIMIT_MPS: f64 = 13.89;
+const COMFORT_LATERAL_ACCEL: f64 = 2.4;
+const CURVE_APPROACH_DECEL: f64 = 1.5;
+pub(super) const CURVE_LOOKAHEAD_M: f64 = 60.0;
+const MIN_EXIT_WIDTH_M: f64 = 2.0;
+
+impl RoadNetwork {
+    /// Build a runtime [`RoadNetwork`] from a parsed [`OpenDriveMap`].
+    ///
+    /// - `sample_step_m`: target longitudinal sampling interval (must be finite and `> 0`, e.g. `2.0`).
+    /// - Resolves lane-section internal links, road-to-road links (`start`/`end`), and junction
+    ///   `<connection><laneLink>` topology.
+    pub fn from_opendrive(map: &OpenDriveMap, sample_step_m: f64) -> Result<Self, CoreError> {
+        positive_parameter("sample_step_m", sample_step_m)?;
+        let mut roads = BTreeMap::new();
+        let mut junction_ids = BTreeMap::new();
+        for road in &map.roads {
+            if roads.insert(road.id.as_str(), road).is_some() {
+                return Err(map_error(format!("duplicate road ID {}", road.id)));
+            }
+        }
+        for junction in &map.junctions {
+            if junction_ids.insert(junction.id.as_str(), ()).is_some() {
+                return Err(map_error(format!("duplicate junction ID {}", junction.id)));
+            }
+        }
+        let mut network = Self {
+            name: map.name.clone(),
+            bounds_min: Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY),
+            bounds_max: Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY),
+            driving_lanes: Vec::new(),
+            entry_lanes: Vec::new(),
+            exit_lanes: Vec::new(),
+            sidewalks: Vec::new(),
+            crosswalks: Vec::new(),
+            signals: Vec::new(),
+            conflict_graph: ConflictGraph::default(),
+        };
+        let mut indices = BTreeMap::new();
+        let mut signalized_roads = BTreeSet::new();
+        let mut signalized_junctions = BTreeSet::new();
+        for road in &map.roads {
+            if road.lane_sections.is_empty() {
+                return Err(map_error(format!("road {} has no lane sections", road.id)));
+            }
+            for link in road.predecessor.iter().chain(&road.successor) {
+                let id = link.element_id.as_str();
+                let exists = match link.element_type {
+                    LinkElementType::Road => roads.contains_key(id),
+                    LinkElementType::Junction => junction_ids.contains_key(id),
+                };
+                if !exists {
+                    return Err(map_error(format!(
+                        "road {} links to unknown {:?} {id}",
+                        road.id, link.element_type
+                    )));
+                }
+            }
+            if let Some(junction) = &road.junction_id
+                && !junction_ids.contains_key(junction.as_str())
+            {
+                return Err(map_error(format!(
+                    "road {} belongs to unknown junction {junction}",
+                    road.id
+                )));
+            }
+            for (section_index, section) in road.lane_sections.iter().enumerate() {
+                let end = road
+                    .lane_sections
+                    .get(section_index + 1)
+                    .map_or(road.length, |next| next.s);
+                let length = end - section.s;
+                if !length.is_finite() || length <= 0.0 {
+                    return Err(map_error(format!(
+                        "road {} section {section_index} has invalid length",
+                        road.id
+                    )));
+                }
+                for lane in section.left.iter().chain(&section.right) {
+                    let driving = is_driving(lane);
+                    if !driving && lane.lane_type != "sidewalk" {
+                        continue;
+                    }
+                    let forward = travels_forward(road, lane.id);
+                    let intervals = (length / sample_step_m).ceil().max(1.0);
+                    if intervals >= usize::MAX as f64 {
+                        return Err(parameter_error(
+                            "sample_step_m",
+                            "requested too many lane samples",
+                        ));
+                    }
+                    let steps = intervals as usize;
+                    let mut polyline = Vec::new();
+                    let mut widths = Vec::new();
+                    polyline
+                        .try_reserve_exact(steps + 1)
+                        .map_err(|err| parameter_error("sample_step_m", err.to_string()))?;
+                    if driving {
+                        widths
+                            .try_reserve_exact(steps + 1)
+                            .map_err(|err| parameter_error("sample_step_m", err.to_string()))?;
+                    }
+                    for index in 0..=steps {
+                        let step = if forward { index } else { steps - index };
+                        let s = if step == steps {
+                            end
+                        } else {
+                            section.s + length * (step as f64 / intervals)
+                        };
+                        let sample = road.eval_lane_center(section_index, lane.id, s)?;
+                        network.include_bound(sample.position);
+                        polyline.push(sample.position);
+                        if driving {
+                            widths.push(sample.width);
+                        }
+                    }
+                    if driving {
+                        let key = LaneKey {
+                            road_id: road.id.clone(),
+                            section_index,
+                            lane_id: lane.id,
+                        };
+                        let index = network.driving_lanes.len();
+                        if indices.insert(key.clone(), index).is_some() {
+                            return Err(map_error(format!("duplicate lane {key:?}")));
+                        }
+                        let speed_limit = lane.speed_limit.unwrap_or(DEFAULT_SPEED_LIMIT_MPS);
+                        validate_speed_limit(speed_limit)?;
+                        network.driving_lanes.push(DirectedLane {
+                            index,
+                            key,
+                            is_junction_lane: road.junction_id.is_some(),
+                            length,
+                            speed_limit,
+                            polyline,
+                            widths,
+                            predecessors: Vec::new(),
+                            successors: Vec::new(),
+                            signal_group: None,
+                        });
+                    } else {
+                        network.sidewalks.push(polyline);
+                    }
+                }
+            }
+            for object in road
+                .objects
+                .iter()
+                .filter(|object| object.object_type == "crosswalk")
+            {
+                positive_parameter("crosswalk.length", object.length)?;
+                positive_parameter("crosswalk.width", object.width)?;
+                let (center, heading) =
+                    road_marker(road, object.s, object.t, object.z_offset, object.hdg)?;
+                let (sin, cos) = heading.sin_cos();
+                for x in [-0.5 * object.length, 0.5 * object.length] {
+                    for y in [-0.5 * object.width, 0.5 * object.width] {
+                        let corner = Vec3::new(
+                            center.x + x * cos - y * sin,
+                            center.y + x * sin + y * cos,
+                            center.z,
+                        );
+                        if !corner.x.is_finite() || !corner.y.is_finite() {
+                            return Err(map_error(format!(
+                                "crosswalk {} has non-finite bounds",
+                                object.id
+                            )));
+                        }
+                        network.include_bound(corner);
+                    }
+                }
+                network.crosswalks.push(Crosswalk3D {
+                    id: object.id.clone(),
+                    center,
+                    heading,
+                    length: object.length,
+                    width: object.width,
+                });
+            }
+            for signal in &road.signals {
+                let offset = signal.h_offset + if signal.orientation == "-" { PI } else { 0.0 };
+                let (position, heading) =
+                    road_marker(road, signal.s, signal.t, signal.z_offset, offset)?;
+                network.include_bound(position);
+                let signal_group = signal.dynamic.then(|| {
+                    signalized_roads.insert(road.id.as_str());
+                    if let Some(junction) = &road.junction_id {
+                        signalized_junctions.insert(junction.as_str());
+                    }
+                    let (sin, cos) = heading.sin_cos();
+                    signal_group_for_direction(cos, sin)
+                });
+                network.signals.push(SignalMarker3D {
+                    id: signal.id.clone(),
+                    name: signal.name.clone(),
+                    position,
+                    heading,
+                    dynamic: signal.dynamic,
+                    signal_group,
+                });
+            }
+        }
+        if !network.bounds_min.x.is_finite() {
+            for road in &map.roads {
+                for geometry in &road.geometries {
+                    network.include_bound(road.eval_reference_line(geometry.s)?.position);
+                }
+                network.include_bound(road.eval_reference_line(road.length)?.position);
+            }
+            if !network.bounds_min.x.is_finite() {
+                return Err(map_error("road network has no geometry"));
+            }
+        }
+
+        let edges = lane_edges(map, &roads, &network.driving_lanes, &indices)?;
+        for (from, to) in edges {
+            network.driving_lanes[from].successors.push(to);
+            network.driving_lanes[to].predecessors.push(from);
+        }
+
+        // For tapered lanes ending inside a multi-section road without an explicit link,
+        // connect to the nearest same-side driving lane in the adjacent section so vehicles
+        // merge smoothly instead of despawning mid-map.
+        let mut merge_edges = Vec::new();
+        for index in 0..network.driving_lanes.len() {
+            let lane = &mut network.driving_lanes[index];
+            if !lane.successors.is_empty() {
+                continue;
+            }
+            // An unlinked lane that fades out ends at the last drivable station.
+            // Linking at the painted tip would route vehicles into the neighboring
+            // lane before the topology recognizes them as merged.
+            if lane
+                .widths
+                .last()
+                .is_some_and(|width| *width < MIN_EXIT_WIDTH_M)
+                && let Some(last_wide) = lane
+                    .widths
+                    .iter()
+                    .rposition(|width| *width >= MIN_EXIT_WIDTH_M)
+            {
+                if last_wide > 0 {
+                    lane.length *= last_wide as f64 / (lane.polyline.len() - 1) as f64;
+                    lane.polyline.truncate(last_wide + 1);
+                    lane.widths.truncate(last_wide + 1);
+                    continue;
+                }
+                let excess = lane.widths[0] - MIN_EXIT_WIDTH_M;
+                if excess > 0.0 {
+                    let fraction = excess / (lane.widths[0] - lane.widths[1]);
+                    lane.length *= fraction / (lane.polyline.len() - 1) as f64;
+                    lane.polyline[1] = blend_point(lane.polyline[0], lane.polyline[1], fraction);
+                    lane.widths[1] = MIN_EXIT_WIDTH_M;
+                    lane.polyline.truncate(2);
+                    lane.widths.truncate(2);
+                    continue;
+                }
+            }
+            let lane = &network.driving_lanes[index];
+            let road = roads[lane.key.road_id.as_str()];
+            let forward = travels_forward(road, lane.key.lane_id);
+            let next_sec = if forward {
+                (lane.key.section_index + 1 < road.lane_sections.len())
+                    .then_some(lane.key.section_index + 1)
+            } else {
+                lane.key.section_index.checked_sub(1)
+            };
+            if let Some(sec_idx) = next_sec {
+                let exit_pt = *lane.polyline.last().expect("non-empty polyline");
+                let target_side = if lane.key.lane_id > 0 {
+                    &road.lane_sections[sec_idx].left
+                } else {
+                    &road.lane_sections[sec_idx].right
+                };
+                if let Some((to_idx, dist)) = target_side
+                    .iter()
+                    .filter(|cand| is_driving(cand))
+                    .filter_map(|cand| {
+                        let to_idx = *indices.get(&LaneKey {
+                            road_id: lane.key.road_id.clone(),
+                            section_index: sec_idx,
+                            lane_id: cand.id,
+                        })?;
+                        let entry_pt = network.driving_lanes[to_idx].polyline[0];
+                        let dist = ((exit_pt.x - entry_pt.x).powi(2)
+                            + (exit_pt.y - entry_pt.y).powi(2)
+                            + (exit_pt.z - entry_pt.z).powi(2))
+                        .sqrt();
+                        Some((to_idx, dist))
+                    })
+                    .min_by(|a, b| a.1.total_cmp(&b.1))
+                    && dist <= 2.2
+                {
+                    merge_edges.push((index, to_idx));
+                }
+            }
+        }
+        for (from, to) in merge_edges {
+            network.driving_lanes[from].successors.push(to);
+            network.driving_lanes[to].predecessors.push(from);
+        }
+
+        let lanes = &mut network.driving_lanes;
+        for index in 0..lanes.len() {
+            let lane = &lanes[index];
+            if !lane.is_junction_lane
+                && (signalized_roads.contains(lane.key.road_id.as_str())
+                    || lane.successors.iter().any(|&next| {
+                        roads[lanes[next].key.road_id.as_str()]
+                            .junction_id
+                            .as_deref()
+                            .is_some_and(|id| signalized_junctions.contains(id))
+                    }))
+            {
+                let [.., previous, end] = lane.polyline.as_slice() else {
+                    unreachable!("a sampled lane has at least two points");
+                };
+                lanes[index].signal_group = Some(signal_group_for_direction(
+                    end.x - previous.x,
+                    end.y - previous.y,
+                ));
+            }
+        }
+
+        for lane in &mut network.driving_lanes {
+            lane.predecessors.sort_unstable();
+            lane.predecessors.dedup();
+            lane.successors.sort_unstable();
+            lane.successors.dedup();
+            if lane.predecessors.is_empty() && !lane.is_junction_lane && lane.length >= 4.0 {
+                network.entry_lanes.push(lane.index);
+            }
+            if lane.successors.is_empty() {
+                network.exit_lanes.push(lane.index);
+            }
+        }
+        network.conflict_graph = ConflictGraph::build(&network.driving_lanes);
+        Ok(network)
+    }
+
+    /// Evaluate `(pose_3d, tangent_speed_dir)` at arc-length `s` along `lane_index` (in travel direction).
+    pub fn sample_lane_pose(&self, lane_index: usize, s: f64) -> Result<Pose3, CoreError> {
+        let lane = self
+            .driving_lanes
+            .get(lane_index)
+            .ok_or_else(|| parameter_error("lane_index", format!("unknown lane {lane_index}")))?;
+        let s = checked_station(s, 0.0, lane.length)?;
+        let segments = lane.polyline.len().saturating_sub(1);
+        if segments == 0 || lane.length <= 0.0 {
+            return Err(map_error(format!(
+                "lane {lane_index} has no usable polyline"
+            )));
+        }
+        let station = s / lane.length * segments as f64;
+        let index = (station as usize).min(segments - 1);
+        let fraction = station - index as f64;
+        sample_segment_pose(&lane.polyline, index, fraction).ok_or_else(|| {
+            map_error(format!(
+                "lane {lane_index} has an invalid polyline segment at s={s}"
+            ))
+        })
+    }
+
+    fn include_bound(&mut self, point: Vec3) {
+        let min = self.bounds_min;
+        let max = self.bounds_max;
+        self.bounds_min = Vec3::new(min.x.min(point.x), min.y.min(point.y), min.z.min(point.z));
+        self.bounds_max = Vec3::new(max.x.max(point.x), max.y.max(point.y), max.z.max(point.z));
+    }
+}
+
+pub(super) fn sample_segment_pose(points: &[Vec3], index: usize, fraction: f64) -> Option<Pose3> {
+    let a = points[index];
+    let b = points[index + 1];
+    let position = blend_point(a, b, fraction);
+    if ![position.x, position.y, position.z]
+        .into_iter()
+        .all(f64::is_finite)
+    {
+        return None;
+    }
+    let segment = unit_segment_direction(a, b)?;
+    let mut start_tangent = segment;
+    let mut end_tangent = segment;
+    if index > 0 {
+        let previous = unit_segment_direction(points[index - 1], a)?;
+        start_tangent = vertex_direction(previous, segment);
+    }
+    if let Some(&next) = points.get(index + 2) {
+        end_tangent = vertex_direction(segment, unit_segment_direction(b, next)?);
+    }
+    let yaw_a = start_tangent.y.atan2(start_tangent.x);
+    let yaw_b = end_tangent.y.atan2(end_tangent.x);
+    let pitch = |tangent: Vec3| -tangent.z.atan2(tangent.x.hypot(tangent.y));
+    let pitch_a = pitch(start_tangent);
+    Some(Pose3 {
+        position,
+        yaw: normalize_angle(yaw_a + fraction * normalize_angle(yaw_b - yaw_a)),
+        pitch: pitch_a + fraction * (pitch(end_tangent) - pitch_a),
+        roll: 0.0,
+    })
+}
+
+pub(super) fn blend_point(a: Vec3, b: Vec3, fraction: f64) -> Vec3 {
+    let blend = |start: f64, end: f64| start * (1.0 - fraction) + end * fraction;
+    Vec3::new(blend(a.x, b.x), blend(a.y, b.y), blend(a.z, b.z))
+}
+
+fn unit_segment_direction(from: Vec3, to: Vec3) -> Option<Vec3> {
+    let x = to.x - from.x;
+    let y = to.y - from.y;
+    let z = to.z - from.z;
+    let scale = x.abs().max(y.abs()).max(z.abs());
+    if scale == 0.0 || ![x, y, z].into_iter().all(f64::is_finite) {
+        return None;
+    }
+    let (x, y, z) = (x / scale, y / scale, z / scale);
+    let norm = x.hypot(y).hypot(z);
+    Some(Vec3::new(x / norm, y / norm, z / norm))
+}
+
+fn vertex_direction(incoming: Vec3, outgoing: Vec3) -> Vec3 {
+    let sum = Vec3::new(
+        incoming.x + outgoing.x,
+        incoming.y + outgoing.y,
+        incoming.z + outgoing.z,
+    );
+    if sum.x.hypot(sum.y).hypot(sum.z) <= 1e-12 {
+        outgoing
+    } else {
+        // Yaw and pitch depend only on direction, so the sum need not be rescaled.
+        sum
+    }
+}
+
+pub(super) fn signal_group_for_direction(x: f64, y: f64) -> SignalGroup {
+    if x.abs() >= y.abs() {
+        SignalGroup::EastWest
+    } else {
+        SignalGroup::NorthSouth
+    }
+}
+
+pub(super) fn positive_parameter(field: &str, value: f64) -> Result<(), CoreError> {
+    if !value.is_finite() || value <= 0.0 {
+        return Err(parameter_error(field, "must be finite and positive"));
+    }
+    Ok(())
+}
+
+pub(super) fn validate_speed_limit(value: f64) -> Result<(), CoreError> {
+    if !value.is_finite() || value < 0.0 {
+        return Err(parameter_error(
+            "speed_limit",
+            "must be finite and nonnegative",
+        ));
+    }
+    Ok(())
+}
+
+fn is_driving(lane: &LaneSpec) -> bool {
+    matches!(lane.lane_type.as_str(), "driving" | "bidirectional")
+}
+
+fn road_marker(
+    road: &RoadSpec,
+    s: f64,
+    t: f64,
+    z: f64,
+    yaw: f64,
+) -> Result<(Vec3, f64), CoreError> {
+    let reference = road.eval_reference_line(s)?;
+    let (sin, cos) = reference.heading.sin_cos();
+    let position = Vec3::new(
+        reference.position.x - t * sin,
+        reference.position.y + t * cos,
+        reference.position.z + z,
+    );
+    let heading = reference.heading + yaw;
+    if ![position.x, position.y, position.z, heading]
+        .into_iter()
+        .all(f64::is_finite)
+    {
+        return Err(map_error(format!(
+            "road {} has a non-finite marker at s={s}",
+            road.id
+        )));
+    }
+    Ok((position, normalize_angle(heading)))
+}
+
+fn section_at(road: &RoadSpec, contact: ContactPoint) -> usize {
+    match contact {
+        ContactPoint::Start => 0,
+        ContactPoint::End => road.lane_sections.len() - 1,
+    }
+}
+
+fn lane_at(road: &RoadSpec, section: usize, lane_id: i32) -> Result<&LaneSpec, CoreError> {
+    let lanes = &road.lane_sections[section];
+    let side = if lane_id > 0 {
+        &lanes.left
+    } else {
+        &lanes.right
+    };
+    side.iter().find(|lane| lane.id == lane_id).ok_or_else(|| {
+        map_error(format!(
+            "road {} section {section} has no lane {lane_id}",
+            road.id
+        ))
+    })
+}
+
+fn lane_edges(
+    map: &OpenDriveMap,
+    roads: &BTreeMap<&str, &RoadSpec>,
+    lanes: &[DirectedLane],
+    indices: &BTreeMap<LaneKey, usize>,
+) -> Result<Vec<(usize, usize)>, CoreError> {
+    let mut edges = Vec::new();
+    let index = |road: &RoadSpec, section_index, lane_id| {
+        indices
+            .get(&LaneKey {
+                road_id: road.id.clone(),
+                section_index,
+                lane_id,
+            })
+            .copied()
+    };
+    for lane in lanes {
+        let road = roads[lane.key.road_id.as_str()];
+        let section = lane.key.section_index;
+        let spec = lane_at(road, section, lane.key.lane_id)?;
+        let forward = travels_forward(road, spec.id);
+        // Read both ends to honor declarations present on only one side of a connection.
+        for (at_end, link_id, road_link) in [
+            (false, spec.predecessor_id, &road.predecessor),
+            (true, spec.successor_id, &road.successor),
+        ] {
+            let Some(link_id) = link_id else { continue };
+            let is_exit = at_end == forward;
+            let adjacent = if at_end {
+                (section + 1 < road.lane_sections.len()).then_some(section + 1)
+            } else {
+                section.checked_sub(1)
+            };
+            let (target, target_section, target_contact) = if let Some(adjacent) = adjacent {
+                (
+                    road,
+                    adjacent,
+                    if at_end {
+                        ContactPoint::Start
+                    } else {
+                        ContactPoint::End
+                    },
+                )
+            } else if let Some(link) = road_link
+                && link.element_type == LinkElementType::Road
+            {
+                let target = roads[link.element_id.as_str()];
+                let contact = link.contact_point.ok_or_else(|| {
+                    map_error(format!(
+                        "road link from {} to {} lacks contactPoint",
+                        road.id, target.id
+                    ))
+                })?;
+                (target, section_at(target, contact), contact)
+            } else {
+                continue;
+            };
+            if let Some(other) = index(target, target_section, link_id) {
+                let enters_target =
+                    travels_forward(target, link_id) == (target_contact == ContactPoint::Start);
+                if enters_target != is_exit {
+                    return Err(map_error(format!(
+                        "road {} lane {} has an incompatible travel direction to road {} lane {link_id}",
+                        road.id, spec.id, target.id
+                    )));
+                }
+                edges.push(if is_exit {
+                    (lane.index, other)
+                } else {
+                    (other, lane.index)
+                });
+            } else {
+                lane_at(target, target_section, link_id)?;
+            }
+        }
+    }
+
+    for junction in &map.junctions {
+        for connection in &junction.connections {
+            let incoming = roads
+                .get(connection.incoming_road.as_str())
+                .copied()
+                .ok_or_else(|| {
+                    map_error(format!(
+                        "junction {} references unknown incoming road {}",
+                        junction.id, connection.incoming_road
+                    ))
+                })?;
+            let connecting = roads
+                .get(connection.connecting_road.as_str())
+                .copied()
+                .ok_or_else(|| {
+                    map_error(format!(
+                        "junction {} references unknown connecting road {}",
+                        junction.id, connection.connecting_road
+                    ))
+                })?;
+            let entry = section_at(connecting, connection.contact_point);
+            for link in &connection.lane_links {
+                if link.from == 0 || link.to == 0 {
+                    continue;
+                }
+                let exit_contact = if travels_forward(incoming, link.from) {
+                    ContactPoint::End
+                } else {
+                    ContactPoint::Start
+                };
+                let exit = section_at(incoming, exit_contact);
+                let target = lane_at(connecting, entry, link.to)?;
+                if !is_driving(target) {
+                    continue;
+                }
+                let source = lane_at(incoming, exit, link.from)?;
+                if !is_driving(source) {
+                    continue;
+                }
+                if travels_forward(connecting, link.to)
+                    != (connection.contact_point == ContactPoint::Start)
+                {
+                    return Err(map_error(format!(
+                        "junction {} connects to the exit of road {} lane {}",
+                        junction.id, connecting.id, link.to
+                    )));
+                }
+                edges.push((
+                    index(incoming, exit, link.from).expect("driving lane was sampled"),
+                    index(connecting, entry, link.to).expect("driving lane was sampled"),
+                ));
+            }
+        }
+    }
+    Ok(edges)
+}
+
+/// Returns `true` when two vertical intervals `[z_a, z_a + h_a]` and `[z_b, z_b + h_b]`
+/// do not overlap (e.g., overpass vs tunnel separated in Z).
+pub fn are_vertically_separated(z_a: f64, height_a: f64, z_b: f64, height_b: f64) -> bool {
+    (z_a + height_a) < z_b || (z_b + height_b) < z_a
+}
+
+pub(super) fn curve_speed_limits(lane: &DirectedLane) -> Vec<f64> {
+    let mut limits = vec![f64::INFINITY; lane.polyline.len()];
+    for (index, points) in lane.polyline.windows(3).enumerate() {
+        let (a, b, c) = (points[0], points[1], points[2]);
+        let u = Vec2::new(b.x - a.x, b.y - a.y);
+        let v = Vec2::new(c.x - b.x, c.y - b.y);
+        let chord = (c.x - a.x).hypot(c.y - a.y);
+        let product = u.length() * v.length() * chord;
+        if product > 0.0 {
+            // Inverse radius of the circle through three consecutive XY samples.
+            let curvature = 2.0 * (u.x * v.y - u.y * v.x).abs() / product;
+            if curvature > 1e-6 {
+                limits[index + 1] = (COMFORT_LATERAL_ACCEL / curvature).sqrt();
+            }
+        }
+    }
+    if limits.len() > 2 {
+        limits[0] = limits[1];
+        let last = limits.len() - 1;
+        limits[last] = limits[last - 1];
+    }
+    limits
+}
+
+pub(super) fn curve_approach_speed(
+    lane: &DirectedLane,
+    limits: &[f64],
+    station: f64,
+    offset: f64,
+) -> f64 {
+    let spacing = lane.length / (limits.len() - 1) as f64;
+    let start = ((station / spacing) as usize).min(limits.len() - 1);
+    let mut target = f64::INFINITY;
+    for (index, &limit) in limits.iter().enumerate().skip(start) {
+        let distance = offset + (index as f64 * spacing - station).max(0.0);
+        if distance > CURVE_LOOKAHEAD_M {
+            break;
+        }
+        target = target.min((limit.powi(2) + 2.0 * CURVE_APPROACH_DECEL * distance).sqrt());
+    }
+    target
+}

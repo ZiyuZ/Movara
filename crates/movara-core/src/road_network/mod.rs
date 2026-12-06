@@ -1,0 +1,571 @@
+//! Runtime directed road network built from OpenDRIVE, with open-boundary traffic flow management
+//! and 3D elevation separation checks.
+
+mod geometry;
+mod pedestrians;
+mod traffic;
+
+use std::collections::HashSet;
+
+use serde::{Deserialize, Serialize};
+
+use crate::conflict_graph::{ConflictGraph, ConflictZone};
+use crate::contact::ActiveContact;
+use crate::entity::PedestrianBehaviorState;
+use crate::environment::{EnvironmentState, HazardKind, RoadHazard, SurfacePatch};
+use crate::error::{CoreError, ensure_finite};
+use crate::math::{DeterministicRng, Pose3, Vec3};
+use crate::opendrive::map_error;
+use crate::signal::{SignalController, SignalGroup, SignalSnapshot, SignalTimingConfig};
+use crate::traffic_model::{
+    DriverProfile, TrafficModelParams, TrafficModelPreset, sample_driver_profile,
+};
+
+pub use geometry::are_vertically_separated;
+use geometry::{curve_speed_limits, positive_parameter, validate_speed_limit};
+use pedestrians::{PedestrianCrossing, WalkingPath, connect_crosswalk, spawn_pedestrians};
+use traffic::{FOLLOW_MARGIN_M, spawn_is_clear, spawn_vehicle, validate_heterogeneity};
+
+const CROSS_LANE_RANGE_M: f64 = 12.5;
+
+/// Unique key tracing a directed lane back to its OpenDRIVE source road, laneSection, and lane ID.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct LaneKey {
+    pub road_id: String,
+    pub section_index: usize,
+    pub lane_id: i32,
+}
+
+/// One directed drivable lane segment sampled along its actual travel direction.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DirectedLane {
+    pub index: usize,
+    pub key: LaneKey,
+    pub is_junction_lane: bool,
+    pub length: f64,
+    pub speed_limit: f64,
+    /// Centerline 3D samples ordered in actual travel direction (start = entry, end = exit).
+    pub polyline: Vec<Vec3>,
+    /// Lane width at each sample point (m).
+    pub widths: Vec<f64>,
+    /// Upstream directed lane indices.
+    pub predecessors: Vec<usize>,
+    /// Downstream directed lane indices.
+    pub successors: Vec<usize>,
+    /// Traffic signal group governing the exit stop-line of this lane, if any.
+    pub signal_group: Option<SignalGroup>,
+}
+
+/// 3D crosswalk rectangle derived from OpenDRIVE `<object type="crosswalk">`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Crosswalk3D {
+    pub id: String,
+    pub center: Vec3,
+    pub heading: f64,
+    pub length: f64,
+    pub width: f64,
+}
+
+/// 3D traffic signal marker derived from OpenDRIVE `<signal>`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SignalMarker3D {
+    pub id: String,
+    pub name: String,
+    pub position: Vec3,
+    pub heading: f64,
+    pub dynamic: bool,
+    /// Assigned phase group for dynamic traffic lights (`None` for static signs).
+    pub signal_group: Option<SignalGroup>,
+}
+
+/// Runtime OpenDRIVE road network ready for simulation and Godot 2D/3D visualization.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RoadNetwork {
+    pub name: String,
+    pub bounds_min: Vec3,
+    pub bounds_max: Vec3,
+    pub driving_lanes: Vec<DirectedLane>,
+    /// Open-boundary entry lane indices (`predecessors.is_empty()` and non-junction).
+    pub entry_lanes: Vec<usize>,
+    /// Open-boundary exit lane indices (`successors.is_empty()`).
+    pub exit_lanes: Vec<usize>,
+    /// Sidewalk polylines for 2D visualization and pedestrian grounding.
+    pub sidewalks: Vec<Vec<Vec3>>,
+    pub crosswalks: Vec<Crosswalk3D>,
+    pub signals: Vec<SignalMarker3D>,
+    #[serde(default)]
+    conflict_graph: ConflictGraph,
+}
+
+impl RoadNetwork {
+    pub fn conflict_graph(&self) -> &ConflictGraph {
+        &self.conflict_graph
+    }
+
+    pub fn lane_conflicts(&self, lane_index: usize) -> &[ConflictZone] {
+        self.conflict_graph.lane_conflicts(lane_index)
+    }
+}
+
+/// Configuration for open-boundary traffic density control.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct TrafficFlowConfig {
+    /// Desired total number of background vehicles kept active in the network.
+    pub target_vehicle_count: usize,
+    /// Minimum longitudinal clearance required before spawning a new vehicle at an entry lane (m).
+    pub min_spawn_clearance_m: f64,
+    /// Nominal cruise speed for spawned vehicles (m/s).
+    pub cruise_speed_mps: f64,
+    /// Vehicle bounding length (m) and width (m).
+    pub vehicle_length: f64,
+    pub vehicle_width: f64,
+    pub vehicle_height: f64,
+    #[serde(default)]
+    pub traffic_model: TrafficModelPreset,
+    /// Strength of per-driver variation in `[0, 1]`.
+    #[serde(default = "default_heterogeneity")]
+    pub heterogeneity: f64,
+}
+
+const fn default_heterogeneity() -> f64 {
+    0.35
+}
+
+impl Default for TrafficFlowConfig {
+    fn default() -> Self {
+        Self {
+            target_vehicle_count: 24,
+            min_spawn_clearance_m: 14.0,
+            cruise_speed_mps: 11.0,
+            vehicle_length: 4.4,
+            vehicle_width: 1.9,
+            vehicle_height: 1.5,
+            traffic_model: TrafficModelPreset::default(),
+            heterogeneity: default_heterogeneity(),
+        }
+    }
+}
+
+/// Lightweight deterministic road-following vehicle managed by [`OpenWorldTraffic`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NetworkVehicle {
+    pub id: u64,
+    pub lane_index: usize,
+    pub s_along_lane: f64,
+    pub speed: f64,
+    pub pose: Pose3,
+    #[serde(default)]
+    pub driver_profile: DriverProfile,
+    #[serde(default)]
+    perceived_accel_timer: f64,
+    #[serde(default)]
+    held_accel: f64,
+    #[serde(default)]
+    positive_accel: f64,
+    #[serde(default)]
+    pub brake_light: bool,
+    #[serde(default)]
+    pub left_blinker: bool,
+    #[serde(default)]
+    pub right_blinker: bool,
+}
+
+/// A pedestrian walking a sidewalk or traversing a marked crosswalk.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NetworkPedestrian {
+    pub id: u64,
+    pub pose: Pose3,
+    pub speed: f64,
+    pub behavior: PedestrianBehaviorState,
+    pub sidewalk_index: usize,
+    pub s_along_path: f64,
+    pub direction: f64,
+}
+
+/// Step statistics reported by [`OpenWorldTraffic::step`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct TrafficStepStats {
+    pub active_count: usize,
+    pub spawned_count: usize,
+    pub despawned_count: usize,
+}
+
+/// Deterministic open-boundary traffic flow simulator on a [`RoadNetwork`]:
+/// - Vehicles follow directed lanes and choose downstream junction branches deterministically.
+/// - Vehicles reaching the end of an open exit lane (`successors.is_empty()`) are automatically despawned.
+/// - New vehicles are deterministically spawned on clear `entry_lanes` to maintain `target_vehicle_count`.
+#[derive(Debug, Clone)]
+pub struct OpenWorldTraffic {
+    network: RoadNetwork,
+    curve_limits: Vec<Vec<f64>>,
+    config: TrafficFlowConfig,
+    traffic_model_params: TrafficModelParams,
+    signals: SignalController,
+    environment: EnvironmentState,
+    surface_patches: Vec<SurfacePatch>,
+    hazards: Vec<RoadHazard>,
+    rng: DeterministicRng,
+    next_entity_id: u64,
+    vehicles: Vec<NetworkVehicle>,
+    sidewalks: Vec<WalkingPath>,
+    pedestrian_crossings: Vec<Option<PedestrianCrossing>>,
+    pedestrians: Vec<NetworkPedestrian>,
+    ego_external_physics: bool,
+    ego_contact: Option<ActiveContact>,
+    cleared_contact_ids: HashSet<u64>,
+    total_spawned: u64,
+    total_despawned: u64,
+}
+
+impl OpenWorldTraffic {
+    pub fn new(
+        mut network: RoadNetwork,
+        config: TrafficFlowConfig,
+        seed: u64,
+    ) -> Result<Self, CoreError> {
+        for (field, value) in [
+            ("min_spawn_clearance_m", config.min_spawn_clearance_m),
+            ("cruise_speed_mps", config.cruise_speed_mps),
+            ("vehicle_length", config.vehicle_length),
+            ("vehicle_width", config.vehicle_width),
+            ("vehicle_height", config.vehicle_height),
+        ] {
+            positive_parameter(field, value)?;
+        }
+        validate_heterogeneity(config.heterogeneity)?;
+        let lane_count = network.driving_lanes.len();
+        let mut preferred = vec![false; lane_count];
+        for &entry in &network.entry_lanes {
+            let lane = preferred
+                .get_mut(entry)
+                .ok_or_else(|| map_error(format!("unknown entry lane {entry}")))?;
+            *lane = true;
+        }
+        let mut candidates = Vec::new();
+        for (index, lane) in network.driving_lanes.iter().enumerate() {
+            positive_parameter("lane.length", lane.length)?;
+            validate_speed_limit(lane.speed_limit)?;
+            if lane.index != index
+                || lane.polyline.len() < 2
+                || lane.successors.iter().any(|&next| next >= lane_count)
+            {
+                return Err(map_error(format!(
+                    "lane {index} has invalid indexing, geometry, or successors"
+                )));
+            }
+            if lane.length >= config.vehicle_length {
+                let priority = if preferred[index] {
+                    0
+                } else if !lane.is_junction_lane && lane.length >= 12.0 {
+                    1
+                } else {
+                    2
+                };
+                candidates.push((priority, index));
+            }
+        }
+        let curve_limits: Vec<_> = network
+            .driving_lanes
+            .iter()
+            .map(curve_speed_limits)
+            .collect();
+        let mut rng = DeterministicRng::from_seed_and_entity(seed, 0);
+        candidates.sort_unstable();
+        let mut positions = Vec::new();
+        let clearance = config
+            .min_spawn_clearance_m
+            .max(config.vehicle_length + FOLLOW_MARGIN_M);
+        let half_length = config.vehicle_length * 0.5;
+        // Seed different lanes before adding a second vehicle to any one lane.
+        for priority in 0..=2 {
+            let start = candidates.partition_point(|&(rank, _)| rank < priority);
+            let end = candidates.partition_point(|&(rank, _)| rank <= priority);
+            if start != end {
+                let offset = (rng.next_u64() % (end - start) as u64) as usize;
+                candidates[start..end].rotate_left(offset);
+            }
+        }
+        for &(_, lane_index) in &candidates {
+            let length = network.driving_lanes[lane_index].length;
+            let s = (0.5 * clearance).min(0.5 * length);
+            positions.push((lane_index, s));
+        }
+        let mut vehicles = Vec::new();
+        while vehicles.len() < config.target_vehicle_count && !positions.is_empty() {
+            let mut next_positions = Vec::new();
+            for (lane_index, s) in positions {
+                if vehicles.len() == config.target_vehicle_count {
+                    break;
+                }
+                let id = vehicles.len() as u64 + 1;
+                let candidate = spawn_vehicle(&network, &curve_limits, config, id, lane_index, s)?;
+                if spawn_is_clear(config, candidate.pose, &vehicles) {
+                    vehicles.push(candidate);
+                }
+                let next = s + clearance;
+                if next > s && next <= network.driving_lanes[lane_index].length - half_length {
+                    next_positions.push((lane_index, next));
+                }
+            }
+            positions = next_positions;
+        }
+        let total_spawned = vehicles.len() as u64;
+        let sidewalks = network
+            .sidewalks
+            .iter()
+            .map(|points| WalkingPath::new(points))
+            .collect::<Result<Vec<_>, _>>()?;
+        let pedestrian_crossings = network
+            .crosswalks
+            .iter()
+            .map(|crosswalk| connect_crosswalk(crosswalk, &sidewalks))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut next_entity_id = total_spawned + 1;
+        let pedestrians =
+            spawn_pedestrians(&sidewalks, &pedestrian_crossings, seed, &mut next_entity_id)?;
+        if network.conflict_graph.lane_count() != lane_count {
+            network.conflict_graph = ConflictGraph::build(&network.driving_lanes);
+        }
+        Ok(Self {
+            network,
+            curve_limits,
+            config,
+            traffic_model_params: config.traffic_model.default_params(),
+            signals: SignalController::new(SignalTimingConfig::default())?,
+            environment: EnvironmentState::default(),
+            surface_patches: Vec::new(),
+            hazards: Vec::new(),
+            rng,
+            next_entity_id,
+            vehicles,
+            sidewalks,
+            pedestrian_crossings,
+            pedestrians,
+            ego_external_physics: false,
+            ego_contact: None,
+            cleared_contact_ids: HashSet::new(),
+            total_spawned,
+            total_despawned: 0,
+        })
+    }
+
+    pub fn network(&self) -> &RoadNetwork {
+        &self.network
+    }
+
+    pub fn vehicles(&self) -> &[NetworkVehicle] {
+        &self.vehicles
+    }
+
+    pub fn pedestrians(&self) -> &[NetworkPedestrian] {
+        &self.pedestrians
+    }
+
+    pub fn total_spawned(&self) -> u64 {
+        self.total_spawned
+    }
+
+    pub fn total_despawned(&self) -> u64 {
+        self.total_despawned
+    }
+
+    pub fn signal_snapshot(&self) -> SignalSnapshot {
+        self.signals.snapshot()
+    }
+
+    pub fn set_signal_override(
+        &mut self,
+        group: SignalGroup,
+        color: Option<crate::signal::SignalColor>,
+    ) {
+        self.signals.set_override(group, color);
+    }
+
+    pub fn ego_external_physics(&self) -> bool {
+        self.ego_external_physics
+    }
+
+    pub fn ego_contact_active(&self) -> bool {
+        self.ego_contact()
+    }
+
+    pub fn ego_contact(&self) -> bool {
+        self.ego_contact.is_some()
+    }
+
+    pub fn ego_contact_other_id(&self) -> Option<u64> {
+        self.ego_contact.map(|contact| contact.second.0)
+    }
+
+    pub fn ego_contact_record(&self) -> Option<ActiveContact> {
+        self.ego_contact
+    }
+
+    pub fn environment(&self) -> &EnvironmentState {
+        &self.environment
+    }
+
+    pub fn set_environment(&mut self, environment: EnvironmentState) -> Result<(), CoreError> {
+        environment.validate()?;
+        self.environment = environment;
+        Ok(())
+    }
+
+    pub fn set_surface_patches(&mut self, patches: Vec<SurfacePatch>) -> Result<(), CoreError> {
+        for patch in &patches {
+            patch.validate()?;
+        }
+        self.surface_patches = patches;
+        Ok(())
+    }
+
+    pub fn effective_friction_at(&self, pos: Vec3) -> f64 {
+        self.environment
+            .effective_friction_at(pos, &self.surface_patches)
+    }
+
+    pub fn hazards(&self) -> &[RoadHazard] {
+        &self.hazards
+    }
+
+    pub fn spawn_road_hazard(
+        &mut self,
+        kind: HazardKind,
+        position: Vec3,
+        yaw: f64,
+    ) -> Result<u64, CoreError> {
+        let id = self.next_entity_id;
+        let hazard = RoadHazard::new(id, kind, position, yaw)?;
+        self.hazards.push(hazard);
+        self.next_entity_id += 1;
+        Ok(id)
+    }
+
+    pub fn spawn_hazard_ahead_of_ego(
+        &mut self,
+        kind: HazardKind,
+        distance_m: f64,
+    ) -> Result<u64, CoreError> {
+        let ego = self
+            .vehicles
+            .first()
+            .ok_or_else(|| ego_transition_error("no ego vehicle"))?
+            .pose;
+        let position = RoadHazard::position_ahead(ego, distance_m)?;
+        self.spawn_road_hazard(kind, position, ego.yaw)
+    }
+
+    pub fn clear_road_hazards(&mut self) {
+        for hazard in &self.hazards {
+            self.cleared_contact_ids.remove(&hazard.id);
+        }
+        if self.ego_contact.is_some_and(|contact| {
+            self.hazards
+                .iter()
+                .any(|hazard| hazard.id == contact.second.0)
+        }) {
+            self.ego_contact = None;
+        }
+        self.hazards.clear();
+    }
+
+    /// Toggle external Jolt physics control for the ego vehicle (`vehicles[0]`).
+    pub fn set_ego_external_physics(&mut self, enabled: bool) -> Result<(), CoreError> {
+        let ego = self
+            .vehicles
+            .first_mut()
+            .ok_or_else(|| ego_transition_error("no ego vehicle"))?;
+        if self.ego_external_physics && !enabled {
+            let lane = &self.network.driving_lanes[ego.lane_index];
+            let s = ego.s_along_lane.clamp(0.0, lane.length);
+            ego.pose = self.network.sample_lane_pose(ego.lane_index, s)?;
+            ego.s_along_lane = s;
+            ego.speed = ego.speed.min(lane.speed_limit);
+            ego.held_accel = 0.0;
+            ego.perceived_accel_timer = 0.0;
+            ego.positive_accel = 0.0;
+        }
+        if enabled {
+            ego.brake_light = false;
+            ego.left_blinker = false;
+            ego.right_blinker = false;
+        }
+        self.ego_external_physics = enabled;
+        Ok(())
+    }
+
+    /// Sync ego vehicle 3D pose and linear velocity from external Jolt physics.
+    /// Rejects non-finite values and requires `ego_external_physics == true`.
+    pub fn sync_ego_pose(&mut self, pose: Pose3, linear_velocity: Vec3) -> Result<(), CoreError> {
+        if !self.ego_external_physics {
+            return Err(ego_transition_error("ego external physics is disabled"));
+        }
+        let ego = self
+            .vehicles
+            .first_mut()
+            .ok_or_else(|| ego_transition_error("no ego vehicle"))?;
+        pose.validate_finite("pose")?;
+        linear_velocity.validate_finite("linear_velocity")?;
+        let speed = ensure_finite("speed", linear_velocity.x.hypot(linear_velocity.y))?;
+        ego.pose = pose;
+        ego.speed = speed;
+        Ok(())
+    }
+
+    /// Explicitly clear an active ego contact lock.
+    pub fn clear_ego_contact(&mut self) -> Result<(), CoreError> {
+        let Some(contact) = self.ego_contact.take() else {
+            return Err(ego_transition_error("no active ego contact"));
+        };
+        self.cleared_contact_ids.insert(contact.second.0);
+        Ok(())
+    }
+
+    pub fn set_traffic_model(&mut self, preset: TrafficModelPreset) {
+        self.config.traffic_model = preset;
+        self.traffic_model_params = preset.default_params();
+    }
+
+    pub fn set_traffic_model_with_params(
+        &mut self,
+        preset: TrafficModelPreset,
+        params: TrafficModelParams,
+    ) -> Result<(), CoreError> {
+        params.validate()?;
+        self.config.traffic_model = preset;
+        self.traffic_model_params = params;
+        Ok(())
+    }
+
+    pub fn traffic_model_params(&self) -> TrafficModelParams {
+        self.traffic_model_params
+    }
+
+    pub fn traffic_model(&self) -> TrafficModelPreset {
+        self.config.traffic_model
+    }
+
+    pub fn traffic_heterogeneity(&self) -> f64 {
+        self.config.heterogeneity
+    }
+
+    pub fn set_traffic_heterogeneity(&mut self, heterogeneity: f64) -> Result<(), CoreError> {
+        validate_heterogeneity(heterogeneity)?;
+        if heterogeneity != self.config.heterogeneity {
+            self.config.heterogeneity = heterogeneity;
+            for vehicle in &mut self.vehicles {
+                vehicle.driver_profile = sample_driver_profile(vehicle.id, heterogeneity);
+                vehicle.perceived_accel_timer = vehicle.driver_profile.reaction_delay_s;
+                vehicle.held_accel = 0.0;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn ego_transition_error(reason: &str) -> CoreError {
+    CoreError::InvalidStateTransition {
+        entity_id: None,
+        reason: reason.to_owned(),
+    }
+}
