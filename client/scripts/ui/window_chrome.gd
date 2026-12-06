@@ -1,0 +1,412 @@
+extends PanelContainer
+
+const DropdownButton := preload("res://scripts/ui/ui_dropdown_button.gd")
+const ClientIcons := preload("res://scripts/ui/client_icons.gd")
+const UiStrings := preload("res://scripts/ui/ui_strings.gd")
+const CommandPalette := preload("res://scripts/command_palette.gd")
+const WINDOW_RESIZE_MARGIN := 6.0
+
+signal window_changed
+signal toolbar_layout_changed
+
+var native_enabled := false
+var _strings: UiStrings
+var _command_palette: CommandPalette
+var _window_root: Control
+var _icons: Dictionary[String, Texture2D]
+var _menu_items: Dictionary = {}
+var _debug_button: MenuButton
+var _file_menu: PopupMenu
+var _btn_maximize: Button
+var _windowed_rect: Rect2i
+var _resize_handles: Array[Control] = []
+var _btn_view: Button
+var _btn_play: Button
+var _btn_mode: Button
+var _btn_env: DropdownButton
+var _btn_cockpit: DropdownButton
+var _btn_traffic: DropdownButton
+var _search_slot: Control
+var _command_search_button: Button
+
+
+func configure_native(root: Control, settings: Dictionary, on_close: Callable) -> void:
+	_window_root = root
+	native_enabled = DisplayServer.get_name() != "headless"
+	if not native_enabled:
+		return
+	DisplayServer.window_set_min_size(Vector2i(1120, 680))
+	DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_BORDERLESS, true)
+	DisplayServer.window_set_size(Vector2i(int(settings["width"]), int(settings["height"])))
+	root.get_tree().auto_accept_quit = false
+	root.get_window().close_requested.connect(on_close)
+
+
+func build(palette: CommandPalette, strings: UiStrings, maps: Array[Dictionary], traffic: Dictionary, weather: Array[String], sun: Array[String]) -> void:
+	_command_palette = palette
+	_strings = strings
+	_icons = ClientIcons.load_controls()
+	z_index = 10
+	theme_type_variation = &"TitleBar"
+	var hbox := HBoxContainer.new()
+	hbox.add_theme_constant_override("separation", 6)
+	add_child(hbox)
+	if native_enabled:
+		hbox.mouse_filter = Control.MOUSE_FILTER_PASS
+		gui_input.connect(_on_titlebar_input)
+
+	ClientIcons.add_brand_icon(hbox, native_enabled)
+	var brand := Label.new()
+	brand.text = "MOVARA"
+	brand.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	brand.theme_type_variation = &"AccentLabel"
+	brand.add_theme_font_size_override("font_size", 15)
+	hbox.add_child(brand)
+
+	_build_titlebar_menus(hbox, maps, traffic, weather, sun)
+	_search_slot = Control.new()
+	_search_slot.mouse_filter = Control.MOUSE_FILTER_PASS
+	_search_slot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_search_slot.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_search_slot.custom_minimum_size.x = 36
+	hbox.add_child(_search_slot)
+	_command_search_button = UiStrings.button("Search commands…   Ctrl+K", _command_palette.execute_command.bind("ui.commands"),
+		"Command Palette (Ctrl+K or Ctrl+Shift+P)")
+	_command_search_button.theme_type_variation = &"ToolbarButton"
+	_command_search_button.icon = _icons.get("search")
+	_search_slot.add_child(_command_search_button)
+
+	_btn_play = UiStrings.button("Pause", _command_palette.execute_command.bind("sim.run"), "Run / Pause (Space)")
+	_btn_view = UiStrings.button("2D", _command_palette.execute_command.bind("view.toggle"), "Switch 2D / 3D (Tab)")
+	_btn_view.icon = _icons.get("layers")
+	_btn_mode = UiStrings.button("Auto", _command_palette.execute_command.bind("control.toggle"), "Switch Auto / Jolt (M)")
+	_btn_mode.icon = _icons.get("car")
+	_btn_env = _make_toolbar_dropdown("Env", "环境", "sun", "environment.controls")
+	_strings.tooltip(_btn_env, "Environment and cockpit controls", "环境与座舱控制")
+	_strings.tooltip(_btn_play, "Run / Pause (Space)", "运行 / 暂停（空格）")
+	_strings.tooltip(_btn_view, "Switch 2D / 3D (Tab)", "切换二维 / 三维（Tab）")
+	_strings.tooltip(_btn_mode, "Switch Auto / Jolt (M)", "切换自动 / 手动（M）")
+	_strings.tooltip(_command_search_button, "Command Palette (Ctrl+K or Ctrl+Shift+P)", "命令面板（Ctrl+K 或 Ctrl+Shift+P）")
+	_btn_cockpit = _make_toolbar_dropdown("Cockpit", "座舱", "eye", "cockpit.controls")
+	_btn_traffic = _make_toolbar_dropdown("Traffic", "交通流", "sliders-horizontal", "traffic.controls")
+	var toolbar_buttons := [_btn_play, _btn_view, _btn_mode, _btn_env, _btn_cockpit, _btn_traffic]
+	var toolbar_widths := [80, 56, 72, 0, 0, 0]
+	for index in toolbar_buttons.size():
+		var button: Button = toolbar_buttons[index]
+		button.theme_type_variation = &"ToolbarButton"
+		button.custom_minimum_size.x = toolbar_widths[index]
+		hbox.add_child(button)
+
+	resized.connect(_layout_titlebar_width)
+	_window_root.resized.connect(func() -> void: window_changed.emit())
+	_layout_titlebar_width()
+
+	if native_enabled:
+		_build_window_controls(hbox)
+
+
+func panel_anchors() -> Dictionary:
+	return {"environment": _btn_env, "cockpit": _btn_cockpit, "traffic": _btn_traffic, "debug": _debug_button}
+
+
+func icon(icon_name: String) -> Texture2D:
+	return _icons[icon_name]
+
+
+func set_command_checked(id: String, checked: bool) -> void:
+	if _menu_items.has(id):
+		var item: Array = _menu_items[id]
+		(item[0] as PopupMenu).set_item_checked(item[1], checked)
+
+
+func refresh_theme() -> void:
+	for item: Array in _menu_items.values():
+		(item[0] as PopupMenu).theme = _window_root.theme
+	var maps := _file_menu.get_node("Maps") as PopupMenu
+	maps.theme = _window_root.theme
+
+
+func refresh_language() -> void:
+	_file_menu.set_item_text(0, _strings.text("Map", "地图"))
+	for id in _menu_items:
+		var item: Array = _menu_items[id]
+		(item[0] as PopupMenu).set_item_text(item[1], _command_palette.command_title(id))
+	_layout_titlebar_width()
+	if native_enabled:
+		_layout_window_chrome()
+
+
+func toolbar_ready() -> bool:
+	return not _command_search_button.disabled
+
+
+func refresh_toolbar(ready: bool, is_3d: bool, halted: bool, critical: bool) -> void:
+	_btn_play.disabled = not ready or halted
+	_btn_mode.disabled = not ready or critical
+	_btn_view.disabled = not ready
+	_btn_env.set_available(ready)
+	_btn_cockpit.set_available(ready and is_3d)
+	_btn_traffic.set_available(ready)
+	_command_search_button.disabled = not ready
+
+
+func refresh_modes(running: bool, is_3d: bool, manual: bool) -> void:
+	_btn_view.text = "3D" if is_3d else "2D"
+	_btn_play.text = _strings.text("Pause", "暂停") if running else _strings.text("Run", "运行")
+	_btn_play.icon = _icons.get("pause" if running else "play")
+	_btn_play.theme_type_variation = &"PauseToolbarButton" if running else &"RunToolbarButton"
+	_btn_mode.text = _strings.text("Jolt", "手动") if manual else _strings.text("Auto", "自动")
+
+
+func save_window_geometry(window: Dictionary) -> void:
+	if DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_MINIMIZED:
+		return
+	window["maximized"] = _window_is_maximized()
+	var dimensions := _windowed_rect.size if window["maximized"] else DisplayServer.window_get_size()
+	if dimensions.x > 0 and dimensions.y > 0:
+		window["width"] = dimensions.x
+		window["height"] = dimensions.y
+
+
+func _build_titlebar_menus(bar: HBoxContainer, entries: Array[Dictionary], traffic: Dictionary, weather: Array[String], sun: Array[String]) -> void:
+	_file_menu = _make_title_menu(bar, "File", "文件")
+	var maps := PopupMenu.new()
+	maps.name = "Maps"
+	maps.theme = _window_root.theme
+	_file_menu.add_child(maps)
+	_file_menu.add_submenu_node_item(_strings.text("Map", "地图"), maps)
+	for entry in entries:
+		_add_menu_command(maps, entry["id"])
+	_add_menu_command(_file_menu, "backend.toggle")
+	_file_menu.add_separator()
+	_add_menu_command(_file_menu, "file.launcher")
+	_add_menu_command(_file_menu, "app.quit")
+
+	var view := _make_title_menu(bar, "View", "视图")
+	_add_menu_command(view, "view.toggle")
+	_add_menu_command(view, "cockpit.steering_wheel", true)
+	_add_menu_command(view, "cockpit.side_mirrors", true)
+	_add_menu_command(view, "view.windshield_hud", true)
+	_add_menu_command(view, "view.telemetry", true)
+	_add_menu_command(view, "view.edit_layout", true)
+
+	var simulation := _make_title_menu(bar, "Simulation", "仿真")
+	for id in ["sim.run", "sim.reset", "control.toggle"]:
+		_add_menu_command(simulation, id)
+	simulation.add_separator()
+	for preset in traffic:
+		_add_menu_command(simulation, "traffic." + preset.trim_prefix("Idm").to_lower())
+
+	var environment := _make_title_menu(bar, "Environment", "环境")
+	for preset in weather:
+		_add_menu_command(environment, "weather." + preset.to_lower())
+	environment.add_separator()
+	for preset in sun:
+		_add_menu_command(environment, "sun." + preset.to_lower())
+
+	var preferences := _make_title_menu(bar, "Preferences", "偏好设置")
+	for id in ["preferences.open", "preferences.reload", "preferences.language", "preferences.theme"]:
+		_add_menu_command(preferences, id)
+	preferences.add_separator()
+	_add_menu_command(preferences, "preferences.mute_audio", true)
+	for id in ["preferences.volume_up", "preferences.volume_down"]:
+		_add_menu_command(preferences, id)
+
+	if OS.is_debug_build() or OS.has_feature("editor"):
+		var debug_menu := _make_title_menu(bar, "Debug", "调试")
+		_debug_button = debug_menu.get_parent() as MenuButton
+		_add_menu_command(debug_menu, "debug.panel", true)
+		debug_menu.add_separator()
+		for id in ["sim.step", "contact.clear"]:
+			_add_menu_command(debug_menu, id)
+		debug_menu.add_separator()
+		for id in ["hazard.cone", "hazard.debris", "hazard.clear"]:
+			_add_menu_command(debug_menu, id)
+
+
+func _layout_titlebar_width() -> void:
+	var compact := size.x < 1400.0
+	(_btn_env.get_parent() as HBoxContainer).add_theme_constant_override("separation", 2 if compact else 6)
+	var panel_width := 82.0 if _command_palette.display_language == "zh" else 92.0
+	for button in [_btn_env, _btn_cockpit, _btn_traffic]:
+		panel_width = maxf(panel_width, ceilf(button.content_width()))
+	for button in [_btn_env, _btn_cockpit, _btn_traffic]:
+		button.custom_minimum_size.x = panel_width
+	_position_search_button.call_deferred()
+	toolbar_layout_changed.emit()
+
+
+func _position_search_button() -> void:
+	if _search_slot == null or _command_search_button == null:
+		return
+	var available := _search_slot.size.x
+	var collapsed := available < 120.0
+	var width := 36.0 if collapsed else clampf(available - 8.0, 120.0, 220.0)
+	_command_search_button.text = "" if collapsed else _strings.text("Search commands…   Ctrl+K", "搜索命令… Ctrl+K")
+	_command_search_button.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER if collapsed else HORIZONTAL_ALIGNMENT_LEFT
+	_command_search_button.custom_minimum_size.x = width
+	var h := _btn_play.size.y if _btn_play.size.y > 0.0 else _btn_play.get_combined_minimum_size().y
+	var center_in_slot := size.x * 0.5 - (_search_slot.global_position.x - global_position.x) - width * 0.5
+	_command_search_button.size = Vector2(width, h)
+	_command_search_button.position = Vector2(clampf(center_in_slot, 0.0, maxf(0.0, available - width)), (_search_slot.size.y - h) * 0.5)
+
+
+func _make_title_menu(bar: HBoxContainer, title: String, title_zh: String) -> PopupMenu:
+	var button := MenuButton.new()
+	_strings.label(button, title, title_zh)
+	button.flat = true
+	button.focus_mode = Control.FOCUS_NONE
+	button.switch_on_hover = true
+	button.add_theme_font_size_override("font_size", 14)
+	button.theme_type_variation = &"TitleMenu"
+	bar.add_child(button)
+	var popup := button.get_popup()
+	popup.theme = _window_root.theme
+	return popup
+
+
+func _add_menu_command(menu: PopupMenu, command_id: String, checkable: bool = false) -> void:
+	var index := menu.item_count
+	var title := _command_palette.command_title(command_id)
+	if checkable:
+		menu.add_check_item(title, index)
+	else:
+		menu.add_item(title, index)
+	menu.set_item_metadata(index, command_id)
+	if not menu.id_pressed.is_connected(_dispatch_menu_command.bind(menu)):
+		menu.id_pressed.connect(_dispatch_menu_command.bind(menu))
+	_menu_items[command_id] = [menu, index]
+
+
+func _dispatch_menu_command(id: int, menu: PopupMenu) -> void:
+	_command_palette.execute_command(String(menu.get_item_metadata(menu.get_item_index(id))))
+
+
+func set_command_disabled(id: String, disabled: bool) -> void:
+	var item: Array = _menu_items[id]
+	(item[0] as PopupMenu).set_item_disabled(item[1], disabled)
+
+
+func minimize_window() -> void:
+	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_MINIMIZED)
+
+
+func _build_window_controls(bar: HBoxContainer) -> void:
+	var controls := HBoxContainer.new()
+	controls.add_theme_constant_override("separation", 0)
+	bar.add_child(controls)
+	var minimize := UiStrings.button("", _command_palette.execute_command.bind("window.minimize"))
+	minimize.icon = _icons.get("minimize")
+	_strings.tooltip(minimize, "Minimize", "最小化")
+	_btn_maximize = UiStrings.button("", _command_palette.execute_command.bind("window.maximize"))
+	_btn_maximize.icon = _icons.get("maximize")
+	var close := UiStrings.button("", _command_palette.execute_command.bind("app.quit"))
+	close.icon = _icons.get("close")
+	_strings.tooltip(close, "Close", "关闭")
+	for button in [minimize, _btn_maximize, close]:
+		button.custom_minimum_size = Vector2(36, 28)
+		button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		button.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		button.add_theme_constant_override("icon_max_width", 16)
+		button.theme_type_variation = &"WindowCloseButton" if button == close else &"WindowButton"
+		controls.add_child(button)
+
+
+func install_resize_handles() -> void:
+	if not native_enabled:
+		return
+	var border := Panel.new()
+	border.z_index = 48
+	border.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	border.theme_type_variation = &"WindowOutline"
+	_window_root.add_child(border)
+	border.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	var cursors := [
+		CURSOR_FDIAGSIZE, CURSOR_VSIZE, CURSOR_BDIAGSIZE, CURSOR_HSIZE,
+		CURSOR_HSIZE, CURSOR_BDIAGSIZE, CURSOR_VSIZE, CURSOR_FDIAGSIZE
+	]
+	for edge in DisplayServer.WINDOW_EDGE_MAX:
+		var handle := Control.new()
+		handle.z_index = 49
+		handle.mouse_default_cursor_shape = cursors[edge]
+		handle.gui_input.connect(_on_resize_input.bind(edge))
+		_window_root.add_child(handle)
+		_resize_handles.append(handle)
+	_window_root.resized.connect(_layout_window_chrome)
+	_layout_window_chrome()
+
+
+func _layout_window_chrome() -> void:
+	var mode := DisplayServer.window_get_mode()
+	var maximized := _window_is_maximized()
+	var can_resize := mode == DisplayServer.WINDOW_MODE_WINDOWED and not maximized
+	if can_resize:
+		_windowed_rect = Rect2i(DisplayServer.window_get_position(), DisplayServer.window_get_size())
+	_btn_maximize.icon = _icons.get("restore" if maximized else "maximize")
+	_btn_maximize.tooltip_text = _strings.text("Restore", "还原") if maximized else _strings.text("Maximize", "最大化")
+	var window_size := _window_root.size
+	var t := WINDOW_RESIZE_MARGIN
+	var w := maxf(0.0, window_size.x - 2.0 * t)
+	var h := maxf(0.0, window_size.y - 2.0 * t)
+	# The order matches DisplayServer.WindowResizeEdge.
+	var rects := [
+		Rect2(0, 0, t, t), Rect2(t, 0, w, t), Rect2(window_size.x - t, 0, t, t),
+		Rect2(0, t, t, h), Rect2(window_size.x - t, t, t, h),
+		Rect2(0, window_size.y - t, t, t), Rect2(t, window_size.y - t, w, t), Rect2(window_size.x - t, window_size.y - t, t, t)
+	]
+	for edge in _resize_handles.size():
+		var handle := _resize_handles[edge]
+		handle.position = rects[edge].position
+		handle.size = rects[edge].size
+		handle.visible = can_resize
+
+
+func _on_titlebar_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.double_click:
+			toggle_window_maximized()
+		else:
+			DisplayServer.window_start_drag()
+		get_viewport().set_input_as_handled()
+
+
+func _on_resize_input(event: InputEvent, edge: int) -> void:
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		if DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_WINDOWED and not _window_is_maximized():
+			DisplayServer.window_start_resize(edge)
+			get_viewport().set_input_as_handled()
+
+
+func _window_is_maximized() -> bool:
+	var mode := DisplayServer.window_get_mode()
+	if mode == DisplayServer.WINDOW_MODE_MAXIMIZED or mode == DisplayServer.WINDOW_MODE_FULLSCREEN:
+		return true
+	# Windows can report windowed after expanding a borderless window to the work area.
+	var usable := DisplayServer.screen_get_usable_rect(DisplayServer.window_get_current_screen())
+	return mode == DisplayServer.WINDOW_MODE_WINDOWED and (
+		usable == Rect2i(DisplayServer.window_get_position(), DisplayServer.window_get_size())
+	)
+
+
+func toggle_window_maximized() -> void:
+	if _window_is_maximized():
+		var restore := _windowed_rect
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+		if _window_is_maximized() and restore.has_area():
+			DisplayServer.window_set_size(restore.size)
+			DisplayServer.window_set_position(restore.position)
+	else:
+		_windowed_rect = Rect2i(DisplayServer.window_get_position(), DisplayServer.window_get_size())
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_MAXIMIZED)
+	_layout_window_chrome()
+	window_changed.emit()
+
+
+func _make_toolbar_dropdown(english: String, chinese: String, icon_name: String, command: String) -> DropdownButton:
+	var button := DropdownButton.new()
+	button.theme_type_variation = &"ToolbarButton"
+	button.configure(_icons[icon_name], _icons["chevron-down"])
+	_strings.label(button.caption, english, chinese)
+	button.pressed.connect(_command_palette.execute_command.bind(command))
+	return button

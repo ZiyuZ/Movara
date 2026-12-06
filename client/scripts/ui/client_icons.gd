@@ -5,7 +5,7 @@ const BRAND_PATH := "res://assets/icons/movara.svg"
 const BRAND_NATIVE_WIDTH := 1254.0
 const CONTROL_ICONS := {
 	"minimize": ["minus", 14], "maximize": ["square", 14],
-	"restore": ["copy", 14], "close": ["x", 16],
+	"restore": ["copy", 14], "close": ["x", 16], "pin": ["pin", 16],
 	"search": ["search", 14], "layers": ["layers", 16], "car": ["car", 16],
 	"sun": ["sun", 14], "eye": ["eye", 14], "sliders-horizontal": ["sliders-horizontal", 14],
 	"chevron-down": ["chevron-down", 12], "play": ["play", 16], "pause": ["pause", 16],
@@ -39,3 +39,4 @@ static func add_brand_icon(parent: Control, set_window_icon: bool) -> void:
 	icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	parent.add_child(icon)
+
