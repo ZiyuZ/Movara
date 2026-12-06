@@ -163,7 +163,7 @@ func telemetry_visible() -> bool:
 	return _telemetry_panel.visible
 
 
-func update_status(snapshot: Dictionary, bridge: MovaraBridge, ego_id: int, halted: bool, is_3d_view: bool) -> void:
+func update_status(snapshot: Dictionary, bridge: MovaraBridge, ego_id: int, halted: bool, is_3d_view: bool, map_orbit: bool = false) -> void:
 	snapshot_data = snapshot
 	_halted = halted
 	var contacts: Array = snapshot_data.get("active_contacts", [])
@@ -181,12 +181,15 @@ func update_status(snapshot: Dictionary, bridge: MovaraBridge, ego_id: int, halt
 
 	_refresh_telemetry()
 
-	if is_3d_view:
-		_hint_label.text = _strings.text("RMB Look · Tab 2D/3D · F Cam · M Auto/Jolt · WASD Drive · Z/X Gear · L Lights · Space Run · R Reset",
-			"右键环顾 · Tab 二维／三维 · F 视角 · M 自动／手动 · WASD 驾驶 · Z/X 换挡 · L 车灯 · 空格运行 · R 重置")
+	if map_orbit:
+		_hint_label.text = _strings.text("Wheel Zoom · LMB Pan / Select · RMB Orbit · Tab View · F Cockpit",
+			"滚轮缩放 · 左键平移或选择 · 右键旋转 · Tab 切换视图 · F 座舱")
+	elif is_3d_view:
+		_hint_label.text = _strings.text("RMB Look · Tab View · F Camera · M Auto/Jolt · WASD Drive · Z/X Gear · L Lights · Space Run · R Reset",
+			"右键环顾 · Tab 切换视图 · F 视角 · M 自动／手动 · WASD 驾驶 · Z/X 换挡 · L 车灯 · 空格运行 · R 重置")
 	else:
-		_hint_label.text = _strings.text("Wheel Zoom · RMB Pan · Tab 2D/3D · F Driver · Space Run · R Reset",
-			"滚轮缩放 · 右键平移 · Tab 二维／三维 · F 驾驶视角 · 空格运行 · R 重置")
+		_hint_label.text = _strings.text("Wheel Zoom · RMB Pan · LMB Select · Tab View · F Cockpit",
+			"滚轮缩放 · 右键平移 · 左键选择 · Tab 切换视图 · F 座舱")
 
 
 func _process(_delta: float) -> void:

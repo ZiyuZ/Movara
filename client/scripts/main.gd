@@ -37,7 +37,13 @@ var prev_snapshot_data: Dictionary = {}
 var snapshot_data: Dictionary = {}
 var ego_entity_id: int = -1
 var is_running: bool = true
+const MapViewOverlay := preload("res://scripts/ui/map_view_overlay.gd")
 var is_3d_view: bool = false
+var map_orbit_mode := false
+var _map_overlay: MapViewOverlay
+var _map_press := Vector2.INF
+var _map_left_drag := false
+var _map_right_drag := false
 var is_driver_cam: bool = false
 var is_manual_ego: bool = false
 var _brake_hold := 0.0
@@ -166,9 +172,6 @@ func _build_ui() -> void:
 	_tactical_2d.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_tactical_2d.pedestrian_clicked.connect(_on_pedestrian_clicked)
 	stage.add_child(_tactical_2d)
-	_tactical_2d.build_junction_card(_strings, _chrome.icon("close"))
-	_tactical_2d.junction_card.timing_requested.connect(_set_junction_signal)
-	_tactical_2d.junction_card.advance_requested.connect(_advance_junction_signal)
 
 	_viewport_3d = SubViewport.new()
 	_viewport_3d.handle_input_locally = false
@@ -186,6 +189,7 @@ func _build_ui() -> void:
 	stage.add_child(_viewport_display)
 	_viewport_display.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_viewport_display.hide()
+	_viewport_display.gui_input.connect(_on_map_gui_input)
 	stage.resized.connect(_update_driver_projection)
 
 	_scene_3d = Scene3DView.new()
@@ -193,6 +197,20 @@ func _build_ui() -> void:
 	_hud = ViewportHud.new()
 	stage.add_child(_hud)
 	_hud.build(_client_config, _command_palette, _strings, _scene_3d, _viewport_3d)
+	_map_overlay = MapViewOverlay.new()
+	stage.add_child(_map_overlay)
+	_map_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_map_overlay.build(_strings, _chrome.icon("close"))
+	_map_overlay.junction_card.timing_requested.connect(_set_junction_signal)
+	_map_overlay.junction_card.advance_requested.connect(_advance_junction_signal)
+	_map_overlay.junction_focus_requested.connect(_focus_map_junction)
+	_map_overlay.driver_view_requested.connect(_change_view.bind(true, true))
+	_map_overlay.follow_changed.connect(_set_map_follow)
+	_tactical_2d.map_clicked.connect(_pick_map)
+	_tactical_2d.map_pointer_moved.connect(_map_overlay.set_pointer)
+	_tactical_2d.map_panned.connect(_map_overlay.set_follow.bind(-1))
+	_tactical_2d.map_projection_changed.connect(_refresh_map_overlay)
+	_viewport_display.mouse_exited.connect(_map_overlay.set_pointer.bind(Vector2.INF))
 	_hud.settings_changed.connect(_schedule_settings_save)
 	_hud.camera_changed.connect(_on_editor_camera_changed)
 	_hud.calibration_reset_requested.connect(_reset_cockpit_calibration)
@@ -222,6 +240,7 @@ func _build_ui() -> void:
 	_panels.debug_visibility_changed.connect(func(visible: bool) -> void: _chrome.set_command_checked("debug.panel", visible))
 	_loading_overlay.visibility_changed.connect(_refresh_toolbar_availability)
 	get_window().focus_exited.connect(_end_free_look)
+	get_window().focus_exited.connect(_reset_map_gesture)
 	_chrome.install_resize_handles()
 	_refresh_labels()
 
@@ -374,8 +393,14 @@ func _register_commands() -> void:
 		["audio", "volume", "音效", "音量"], _change_audio_volume.bind(0.1))
 	_command_palette.register_command("preferences.volume_down", "Preferences", "偏好设置", "Decrease Audio Volume", "降低音量",
 		["audio", "volume", "音效", "音量"], _change_audio_volume.bind(-0.1))
-	_command_palette.register_command("view.toggle", "View", "视图", "Toggle 2D / 3D", "切换二维三维",
+	_command_palette.register_command("view.toggle", "View", "视图", "Cycle Map / Drive / 2D", "切换地图、驾驶与二维视图",
 		["switch", "视角"], _toggle_view, [KEY_TAB, KEY_V])
+	_command_palette.register_command("view.map", "View", "视图", "Map View", "连续地图",
+		["map", "地图"], _change_view.bind(true, false, true))
+	_command_palette.register_command("view.flat", "View", "视图", "Flat 2D View", "平面二维视图",
+		["map", "二维"], _change_view.bind(false, false))
+	_command_palette.register_command("view.drive", "View", "视图", "Driving View", "驾驶视图",
+		["camera", "驾驶"], _change_view.bind(true, true))
 	_command_palette.register_command("camera.toggle", "Camera", "相机", "Toggle Chase / Driver Cockpit", "切换追尾与座舱视角",
 		["camera", "first person", "第一人称", "驾驶舱"], _toggle_camera_mode, [KEY_F])
 	_command_palette.register_command("cockpit.steering_wheel", "Cockpit", "座舱", "Toggle Hide Steering Wheel", "隐藏方向盘",
@@ -459,6 +484,8 @@ func _start_saved_local() -> bool:
 func _apply_startup_options() -> void:
 	var connection: Dictionary = _client_config.values["connection"]
 	is_3d_view = connection["start_in_3d"]
+	map_orbit_mode = is_3d_view
+	is_driver_cam = false
 	is_running = not connection["start_paused"] and not _simulation_halted()
 	_step_accum = 0.0
 	_scene_3d.ego_vehicle.set_simulation_paused(not is_running)
@@ -774,6 +801,7 @@ func _load_opendrive_package(map_name: String, xodr_path: String, glb_path: Stri
 	map_data = {"opendrive": map_name}
 	var net: Dictionary = JSON.parse_string(bridge.get_opendrive_network_json())
 	_tactical_2d.set_opendrive_network(net)
+	_reset_map_context()
 
 	var glb_mb := 0.0
 	if FileAccess.file_exists(glb_path):
@@ -850,6 +878,7 @@ func _on_backend_ready() -> void:
 	_scene_3d.ego_vehicle.set_manual_enabled(false)
 	map_data = JSON.parse_string(bridge.get_map_json())
 	_tactical_2d.set_map_data(map_data)
+	_reset_map_context()
 	_scene_3d.build_from_map(bridge, map_data)
 	_hud.reset_contacts()
 	prev_snapshot_data = {}
@@ -917,6 +946,9 @@ func _process(delta: float) -> void:
 	_update_titlebar()
 	if _free_look_dragging and not _can_free_look():
 		_end_free_look()
+	if _map_press.is_finite() or _map_right_drag:
+		if not _map_workspace_available():
+			_reset_map_gesture()
 	if _driving_audio != null and _driving_audio.playing:
 		var cluster := _scene_3d.ego_vehicle._cluster
 		var weather: Dictionary = _client_config.values["environment"]
@@ -1047,12 +1079,14 @@ func _simulation_halted() -> bool:
 func _render_views(delta: float, alpha: float) -> void:
 	_tactical_2d.set_snapshot_data(snapshot_data, prev_snapshot_data, alpha)
 	_scene_3d.sync_snapshot(bridge, snapshot_data, delta, prev_snapshot_data, alpha)
+	_follow_flat_entity(delta)
+	_refresh_map_overlay()
 	_hud.update_windshield_hud()
 	_hud.refresh_physical_mirror_markers()
 
 
 func _in_driver_view() -> bool:
-	return is_3d_view and is_driver_cam
+	return is_3d_view and not map_orbit_mode and is_driver_cam
 
 
 func _update_driver_projection() -> void:
@@ -1069,14 +1103,19 @@ func _update_driver_projection() -> void:
 
 
 func _toggle_view() -> void:
-	await _change_view(not is_3d_view, is_driver_cam)
+	if not is_3d_view:
+		await _change_view(true, false, true)
+	elif map_orbit_mode:
+		await _change_view(true, false)
+	else:
+		await _change_view(false, false)
 
 
 func _toggle_camera_mode() -> void:
-	_change_view(true, not is_driver_cam)
+	_change_view(true, map_orbit_mode or not is_driver_cam)
 
 
-func _change_view(use_3d: bool, driver: bool) -> void:
+func _change_view(use_3d: bool, driver: bool, orbit: bool = false) -> void:
 	if _loading_overlay.visible or _launcher.visible:
 		return
 	var warm_up := use_3d and not is_3d_view and not snapshot_data.is_empty()
@@ -1089,7 +1128,9 @@ func _change_view(use_3d: bool, driver: bool) -> void:
 		if _chrome.native_enabled and RenderingServer.is_render_loop_enabled() and get_window().mode != Window.MODE_MINIMIZED:
 			await RenderingServer.frame_post_draw
 	is_3d_view = use_3d
-	_set_driver_view(driver)
+	map_orbit_mode = use_3d and orbit
+	is_driver_cam = driver
+	_apply_view_mode()
 	if warm_up:
 		_render_views(FIXED_DT, 1.0)
 		await get_tree().process_frame
@@ -1102,6 +1143,7 @@ func _change_view(use_3d: bool, driver: bool) -> void:
 
 
 func _set_driver_view(enabled: bool) -> void:
+	map_orbit_mode = false
 	is_driver_cam = enabled
 	_apply_view_mode()
 
@@ -1110,13 +1152,113 @@ func _apply_view_mode() -> void:
 	_end_free_look()
 	_scene_3d.reset_free_look()
 	_update_titlebar()
-	if is_3d_view:
-		_tactical_2d.junction_card.dismiss()
+	_reset_map_gesture()
+	_map_overlay.dismiss_cards()
+	_map_overlay.visible = not is_3d_view or map_orbit_mode
 	_tactical_2d.visible = not is_3d_view
+	_viewport_display.mouse_filter = Control.MOUSE_FILTER_STOP if map_orbit_mode else Control.MOUSE_FILTER_IGNORE
+	_scene_3d.map_orbit_mode = map_orbit_mode
+	if not _map_overlay.visible:
+		_map_overlay.set_follow(-1)
 	_scene_3d.set_driver_cockpit_mode(_in_driver_view())
 	_update_driver_projection()
 	_refresh_cockpit_interaction()
 	_refresh_labels()
+
+
+func _map_workspace_available() -> bool:
+	return (not is_3d_view or map_orbit_mode) and not (
+		_loading_overlay.visible or _launcher.visible or _command_palette.visible or _hud.editing()
+		or _hud.contact_details_visible() or _chrome.menu_open())
+
+
+func _reset_map_context() -> void:
+	_map_overlay.dismiss_cards()
+	_map_overlay.set_follow(-1)
+	var center := _tactical_2d.camera_center_core
+	_scene_3d.reset_map_orbit(bridge.core_pos_to_godot(center.x, center.y, 0.0))
+
+
+func _refresh_map_overlay() -> void:
+	if not _map_overlay.visible:
+		return
+	if map_orbit_mode:
+		_map_overlay.sync_projection(snapshot_data, _scene_3d.map_semantic_tier(),
+			_scene_3d.project_map_junction.bind(bridge), _scene_3d.project_map_entity)
+	else:
+		var tier := MapViewOverlay.semantic_tier(_tactical_2d.pixels_per_meter)
+		_map_overlay.sync_projection(snapshot_data, tier, _tactical_2d.project_junction, _tactical_2d.project_entity)
+
+
+func _pick_map(pointer: Vector2) -> void:
+	if _map_workspace_available():
+		_map_overlay.pick(pointer)
+
+
+func _focus_map_junction(junction: Dictionary) -> void:
+	_map_overlay.set_follow(-1)
+	if map_orbit_mode:
+		_scene_3d.focus_map(bridge.core_pos_to_godot(junction["x"], junction["y"], 0.0))
+	else:
+		_tactical_2d.focus_junction(junction)
+
+
+func _set_map_follow(id: int) -> void:
+	_tactical_2d.cancel_focus()
+	_scene_3d.map_follow_id = id
+
+
+func _follow_flat_entity(delta: float) -> void:
+	if is_3d_view or _map_overlay.follow_id < 0:
+		return
+	for entity: Dictionary in snapshot_data.get("entities", []):
+		if int(entity["id"]) == _map_overlay.follow_id:
+			var bounds := _tactical_2d.project_entity(entity)
+			var target := _tactical_2d.screen_to_core(bounds.get_center())
+			_tactical_2d.camera_center_core = _tactical_2d.camera_center_core.lerp(target, 1.0 - exp(-10.0 * delta))
+			return
+	_map_overlay.set_follow(-1)
+
+
+func _reset_map_gesture() -> void:
+	_map_press = Vector2.INF
+	_map_left_drag = false
+	_map_right_drag = false
+
+
+func _on_map_gui_input(event: InputEvent) -> void:
+	if not map_orbit_mode or not _map_workspace_available():
+		_reset_map_gesture()
+		return
+	if event is InputEventMouseButton:
+		if event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+			var direction := 1.0 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -1.0
+			_scene_3d.zoom_map(direction * (event.factor if event.factor > 0.0 else 1.0))
+		elif event.button_index == MOUSE_BUTTON_LEFT:
+			if event.pressed:
+				_map_press = event.position
+				_map_left_drag = false
+			else:
+				if _map_press.is_finite() and not _map_left_drag:
+					_pick_map(event.position)
+				_map_press = Vector2.INF
+				_map_left_drag = false
+		elif event.button_index == MOUSE_BUTTON_RIGHT:
+			_map_right_drag = event.pressed
+	elif event is InputEventMouseMotion:
+		_map_overlay.set_pointer(event.position)
+		if _map_right_drag:
+			_scene_3d.rotate_map(event.relative)
+		elif _map_press.is_finite():
+			var displacement: Vector2 = event.position - _map_press
+			if _map_left_drag:
+				_scene_3d.pan_map(event.relative)
+			elif displacement.length_squared() >= 25.0:
+				_map_left_drag = true
+				_map_overlay.set_follow(-1)
+				_scene_3d.begin_map_pan()
+				_scene_3d.pan_map(displacement)
+	_viewport_display.accept_event()
 
 
 func _toggle_running() -> void:
@@ -1316,7 +1458,7 @@ func _advance_junction_signal(id: int) -> void:
 
 
 func _can_edit_junction() -> bool:
-	return not (is_3d_view or _loading_overlay.visible or _launcher.visible or _simulation_halted())
+	return _map_workspace_available() and not _simulation_halted()
 
 
 func _finish_signal_command(success: bool) -> void:
@@ -1327,6 +1469,7 @@ func _finish_signal_command(success: bool) -> void:
 		# Update signal widgets immediately, including while the simulation is paused.
 		_tactical_2d.set_snapshot_data(snapshot_data, prev_snapshot_data)
 		_scene_3d.sync_signals(bridge, snapshot_data)
+		_refresh_map_overlay()
 
 
 func _on_pedestrian_clicked(entity_id: int, target_core: Vector2) -> void:
@@ -1365,7 +1508,7 @@ func _refresh_client_language() -> void:
 	_launcher.set_language(_strings.language)
 	_hud.refresh_language()
 	_panels.refresh_language()
-	_tactical_2d.junction_card.refresh_language()
+	_map_overlay.junction_card.refresh_language()
 	_refresh_labels()
 
 
@@ -1511,7 +1654,7 @@ func _refresh_titlebar_preferences() -> void:
 
 
 func _can_free_look() -> bool:
-	return is_3d_view and not snapshot_data.is_empty() and not (
+	return is_3d_view and not map_orbit_mode and not snapshot_data.is_empty() and not (
 		_hud.editing() or _hud.contact_details_visible() or _command_palette.visible
 		or _launcher.visible or _loading_overlay.visible or _chrome.menu_open())
 
@@ -1563,7 +1706,8 @@ func _refresh_toolbar_availability() -> void:
 		_end_free_look()
 	var modal := _launcher.visible or _loading_overlay.visible
 	if modal or _command_palette.visible or _hud.editing():
-		_tactical_2d.junction_card.dismiss()
+		_map_overlay.dismiss_cards()
+		_reset_map_gesture()
 	var ready := not map_data.is_empty() and not modal
 	var halted := _simulation_halted()
 	var critical := not _critical_sync_fault.is_empty()
@@ -1574,13 +1718,13 @@ func _refresh_toolbar_availability() -> void:
 
 
 func _refresh_labels() -> void:
-	_chrome.refresh_modes(is_running, is_3d_view, is_manual_ego)
+	_chrome.refresh_modes(is_running, is_3d_view, map_orbit_mode, is_manual_ego)
 	var critical := not _critical_sync_fault.is_empty()
 	_refresh_toolbar_availability()
 	_chrome.set_command_disabled("control.toggle", critical)
 	_chrome.set_command_disabled("backend.toggle", critical)
 	_chrome.set_command_disabled("contact.clear", critical or snapshot_data.get("active_contacts", []).is_empty())
-	_hud.update_status(snapshot_data, bridge, ego_entity_id, _simulation_halted(), is_3d_view)
+	_hud.update_status(snapshot_data, bridge, ego_entity_id, _simulation_halted(), is_3d_view, map_orbit_mode)
 
 
 func _select_ego_model(id: String, save: bool) -> void:
@@ -1627,7 +1771,7 @@ func _run_headless_verification() -> void:
 				return
 		var before_json := bridge.get_snapshot_json()
 		var expected_3d := not is_3d_view
-		await _toggle_view()
+		await _change_view(expected_3d, false, expected_3d)
 		if is_3d_view != expected_3d:
 			printerr("FAIL: view did not switch at iteration ", i)
 			get_tree().quit(1)

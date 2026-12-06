@@ -2,10 +2,11 @@ extends Control
 class_name Tactical2DView
 
 signal pedestrian_clicked(entity_id: int, target_core: Vector2)
+signal map_clicked(pointer: Vector2)
+signal map_pointer_moved(pointer: Vector2)
+signal map_panned
+signal map_projection_changed
 
-const UiStrings := preload("res://scripts/ui/ui_strings.gd")
-const JunctionSignalCard := preload("res://scripts/ui/junction_signal_card.gd")
-const BADGE_SIZE := Vector2(108, 26)
 
 const BG_COLOR := Color(0.945, 0.961, 0.976, 1.0)
 const GRID_COLOR := Color(0.84, 0.88, 0.92, 0.85)
@@ -30,41 +31,50 @@ var camera_center_core: Vector2 = Vector2.ZERO
 var _dragging: bool = false
 var _last_mouse: Vector2 = Vector2.ZERO
 var _prev_by_id: Dictionary = {}
-var junction_card: JunctionSignalCard
-var _junctions: Array = []
-var _hovered_junction := -1
-var _junction_badge_style := StyleBoxFlat.new()
-var _highlight_badge_style := StyleBoxFlat.new()
+var _focus_tween: Tween
 
 
 func _ready() -> void:
 	clip_contents = true
-	for style in [_junction_badge_style, _highlight_badge_style]:
-		style.set_corner_radius_all(7)
-		style.set_border_width_all(1)
-	theme_changed.connect(_update_badge_theme)
-	_update_badge_theme()
-	resized.connect(_refresh_junction_card)
-	mouse_exited.connect(_set_hovered_junction.bind(-1))
+	mouse_exited.connect(func() -> void: map_pointer_moved.emit(Vector2.INF))
 
 
-func build_junction_card(strings: UiStrings, close_icon: Texture2D) -> void:
-	junction_card = JunctionSignalCard.new()
-	add_child(junction_card)
-	junction_card.build(strings, close_icon)
-	junction_card.visibility_changed.connect(queue_redraw)
+func focus_junction(junction: Dictionary) -> void:
+	cancel_focus()
+	_focus_tween = create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	_focus_tween.tween_property(self, "camera_center_core", Vector2(junction["x"], junction["y"]), 0.40)
+	_focus_tween.tween_property(self, "pixels_per_meter", 5.6, 0.40)
 
 
-func _update_badge_theme() -> void:
-	_junction_badge_style.bg_color = get_theme_color("card", "Movara")
-	_junction_badge_style.border_color = get_theme_color("border", "Movara")
-	_highlight_badge_style.bg_color = get_theme_color("panel", "Movara")
-	_highlight_badge_style.border_color = get_theme_color("accent", "Movara")
-	queue_redraw()
+func cancel_focus() -> void:
+	if _focus_tween != null:
+		_focus_tween.kill()
+		_focus_tween = null
+
+
+func project_junction(junction: Dictionary) -> Vector2:
+	return core_to_screen(Vector2(junction["x"], junction["y"]))
+
+
+func project_entity(entity: Dictionary) -> Rect2:
+	var pose := _interp_pose_2d(entity)
+	var position_core: Vector2 = pose[0]
+	var center := core_to_screen(position_core)
+	var footprint: Dictionary = entity["footprint"]
+	if footprint.has("Rectangle"):
+		var rect: Dictionary = footprint["Rectangle"]
+		var yaw: float = pose[1]
+		var fwd := Vector2(cos(yaw), sin(yaw))
+		var side := fwd.orthogonal()
+		var half := (fwd.abs() * float(rect["length"]) + side.abs() * float(rect["width"])) * (0.5 * pixels_per_meter)
+		half = half.max(Vector2(6, 6))
+		return Rect2(center - half, half * 2)
+	var radius := maxf(7.0, float(footprint.get("Circle", {}).get("radius", 0.35)) * pixels_per_meter)
+	return Rect2(center - Vector2.ONE * radius, Vector2.ONE * radius * 2)
 
 
 func set_map_data(data: Dictionary) -> void:
-	_clear_junctions()
+	cancel_focus()
 	map_data = data
 	opendrive_network = {}
 	camera_center_core = Vector2.ZERO
@@ -73,7 +83,7 @@ func set_map_data(data: Dictionary) -> void:
 
 
 func set_opendrive_network(net: Dictionary) -> void:
-	_clear_junctions()
+	cancel_focus()
 	opendrive_network = net
 	map_data = {}
 	if not net.is_empty() and net.has("bounds_min") and net.has("bounds_max"):
@@ -92,8 +102,6 @@ func set_opendrive_network(net: Dictionary) -> void:
 
 func set_snapshot_data(data: Dictionary, prev_data: Dictionary = {}, alpha: float = 1.0) -> void:
 	snapshot_data = data
-	_junctions = data.get("junction_signals", [])
-	_refresh_junction_card()
 	prev_snapshot_data = prev_data
 	interp_alpha = clampf(alpha, 0.0, 1.0)
 	_prev_by_id.clear()
@@ -124,109 +132,33 @@ func screen_to_core(screen_pos: Vector2) -> Vector2:
 
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
-		var mb := event as InputEventMouseButton
-		if (mb.button_index == MOUSE_BUTTON_WHEEL_UP or mb.button_index == MOUSE_BUTTON_WHEEL_DOWN) and mb.pressed:
-			var before_core := screen_to_core(mb.position)
-			var factor := 1.15 if mb.button_index == MOUSE_BUTTON_WHEEL_UP else (1.0 / 1.15)
+		if event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN] and event.pressed:
+			cancel_focus()
+			var before_core := screen_to_core(event.position)
+			var factor := 1.15 if event.button_index == MOUSE_BUTTON_WHEEL_UP else (1.0 / 1.15)
 			pixels_per_meter = clampf(pixels_per_meter * factor, 0.3, 42.0)
-			var after_core := screen_to_core(mb.position)
-			camera_center_core += (before_core - after_core)
-			_refresh_junction_card()
+			camera_center_core += before_core - screen_to_core(event.position)
+			map_projection_changed.emit()
 			queue_redraw()
-		elif mb.button_index == MOUSE_BUTTON_RIGHT:
-			_dragging = mb.pressed
-			_last_mouse = mb.position
-		elif mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
-			var picked := _pick_junction(mb.position)
-			if picked >= 0 and junction_card != null:
-				junction_card.junction_id = picked
-				junction_card.show()
-				junction_card.reset_size()
-				_refresh_junction_card()
-				queue_redraw()
-				accept_event()
+		elif event.button_index == MOUSE_BUTTON_RIGHT:
+			_dragging = event.pressed
+			_last_mouse = event.position
+		elif event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+			if event.shift_pressed:
+				_try_pick_pedestrian(event.position)
 			else:
-				if junction_card != null:
-					junction_card.dismiss()
-				_try_pick_pedestrian(mb.position)
-	elif event is InputEventMouseMotion and not _dragging:
-		_set_hovered_junction(_pick_junction(event.position))
-	elif event is InputEventMouseMotion and _dragging:
-		var mm := event as InputEventMouseMotion
-		var delta := mm.position - _last_mouse
-		_last_mouse = mm.position
-		camera_center_core.x -= delta.x / pixels_per_meter
-		camera_center_core.y += delta.y / pixels_per_meter
-		_refresh_junction_card()
-		queue_redraw()
-
-
-func _clear_junctions() -> void:
-	_junctions = []
-	_set_hovered_junction(-1)
-	if junction_card != null:
-		junction_card.dismiss()
-
-
-func _set_hovered_junction(id: int) -> void:
-	if _hovered_junction != id:
-		_hovered_junction = id
-		mouse_default_cursor_shape = CURSOR_POINTING_HAND if id >= 0 else CURSOR_ARROW
-		queue_redraw()
-
-
-func _junction_position(junction: Dictionary) -> Vector2:
-	return core_to_screen(Vector2(junction["x"], junction["y"]))
-
-
-func _pick_junction(pointer: Vector2) -> int:
-	var nearest := -1
-	var distance := INF
-	for junction: Dictionary in _junctions:
-		var center := _junction_position(junction)
-		var d := center.distance_squared_to(pointer)
-		if d < distance and Rect2(center - BADGE_SIZE * 0.5, BADGE_SIZE).has_point(pointer):
-			nearest = int(junction["junction_id"])
-			distance = d
-	return nearest
-
-
-func _refresh_junction_card() -> void:
-	if junction_card == null or junction_card.junction_id < 0:
-		return
-	for junction: Dictionary in _junctions:
-		if int(junction["junction_id"]) != junction_card.junction_id:
-			continue
-		var controller: Dictionary = snapshot_data.get("signal_controller", {})
-		var wave_offset := 0.0
-		if controller.get("strategy") == "GreenWave":
-			var axis := "y" if controller.get("progression_axis") == "Y" else "x"
-			var origin := float(junction[axis])
-			for entry: Dictionary in _junctions:
-				origin = minf(origin, entry[axis])
-			wave_offset = (float(junction[axis]) - origin) / float(controller["progression_speed_mps"])
-		junction_card.sync_state(junction, controller, wave_offset)
-		junction_card.place_near(_junction_position(junction), size)
-		return
-	junction_card.dismiss()
-
-
-func _draw_junction_badges() -> void:
-	var font := get_theme_default_font()
-	var ink := get_theme_color("text", "Movara")
-	var muted := get_theme_color("muted", "Movara")
-	for junction: Dictionary in _junctions:
-		var id := int(junction["junction_id"])
-		var p := _junction_position(junction) - BADGE_SIZE * 0.5
-		var highlighted := id == _hovered_junction or (junction_card != null and id == junction_card.junction_id)
-		draw_style_box(_highlight_badge_style if highlighted else _junction_badge_style, Rect2(p, BADGE_SIZE))
-		draw_circle(p + Vector2(10, 13), 4, _signal_color_value(junction["north_south"]), true, -1.0, true)
-		draw_circle(p + Vector2(43, 13), 4, _signal_color_value(junction["east_west"]), true, -1.0, true)
-		draw_string(font, p + Vector2(17, 17), "NS", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, muted)
-		draw_string(font, p + Vector2(50, 17), "EW", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, muted)
-		var remaining: Variant = junction["remaining_s"]
-		var timer := "—" if remaining == null else "%ds" % ceili(float(remaining))
-		draw_string(font, p + Vector2(71, 17), timer, HORIZONTAL_ALIGNMENT_RIGHT, 30, 12, ink)
+				map_clicked.emit(event.position)
+			accept_event()
+	elif event is InputEventMouseMotion:
+		map_pointer_moved.emit(event.position)
+		if _dragging:
+			cancel_focus()
+			var delta: Vector2 = event.position - _last_mouse
+			_last_mouse = event.position
+			camera_center_core += Vector2(-delta.x, delta.y) / pixels_per_meter
+			map_panned.emit()
+			map_projection_changed.emit()
+			queue_redraw()
 
 
 func _try_pick_pedestrian(screen_pos: Vector2) -> void:
@@ -254,14 +186,13 @@ func _draw() -> void:
 		_draw_opendrive_network()
 	elif not map_data.is_empty():
 		_draw_map()
-		if not snapshot_data.is_empty() and _junctions.is_empty():
+		if not snapshot_data.is_empty() and snapshot_data.get("junction_signals", []).is_empty():
 			_draw_signals()
 	else:
 		return
 	if not snapshot_data.is_empty():
 		_draw_hazards()
 		_draw_entities()
-		_draw_junction_badges()
 
 
 func _draw_opendrive_network() -> void:
@@ -310,7 +241,7 @@ func _draw_opendrive_network() -> void:
 		var p := core_to_screen(Vector2(float(sig["position"]["x"]), float(sig["position"]["y"])))
 		var is_dyn := bool(sig.get("dynamic", false))
 		var grp = sig.get("signal_group")
-		if is_dyn and not _junctions.is_empty():
+		if is_dyn and not snapshot_data.get("junction_signals", []).is_empty():
 			continue
 		if is_dyn and grp != null:
 			var col := ns_col if String(grp) == "NorthSouth" else ew_col

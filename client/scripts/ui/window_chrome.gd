@@ -85,14 +85,14 @@ func build(palette: CommandPalette, strings: UiStrings, maps: Array[Dictionary],
 	_search_slot.add_child(_command_search_button)
 
 	_btn_play = UiStrings.button("Pause", _command_palette.execute_command.bind("sim.run"), "Run / Pause (Space)")
-	_btn_view = UiStrings.button("2D", _command_palette.execute_command.bind("view.toggle"), "Switch 2D / 3D (Tab)")
+	_btn_view = UiStrings.button("2D", _command_palette.execute_command.bind("view.toggle"), "Cycle Map / Drive / 2D (Tab)")
 	_btn_view.icon = _icons.get("layers")
 	_btn_mode = UiStrings.button("Auto", _command_palette.execute_command.bind("control.toggle"), "Switch Auto / Jolt (M)")
 	_btn_mode.icon = _icons.get("car")
 	_btn_env = _make_toolbar_dropdown("Env", "环境", "sun", "environment.controls")
 	_strings.tooltip(_btn_env, "Environment and cockpit controls", "环境与座舱控制")
 	_strings.tooltip(_btn_play, "Run / Pause (Space)", "运行 / 暂停（空格）")
-	_strings.tooltip(_btn_view, "Switch 2D / 3D (Tab)", "切换二维 / 三维（Tab）")
+	_strings.tooltip(_btn_view, "Cycle Map / Drive / 2D (Tab)", "切换地图／驾驶／二维（Tab）")
 	_strings.tooltip(_btn_mode, "Switch Auto / Jolt (M)", "切换自动 / 手动（M）")
 	_strings.tooltip(_command_search_button, "Command Palette (Ctrl+K or Ctrl+Shift+P)", "命令面板（Ctrl+K 或 Ctrl+Shift+P）")
 	_btn_cockpit = _make_toolbar_dropdown("Cockpit", "座舱", "eye", "cockpit.controls")
@@ -202,8 +202,8 @@ func refresh_toolbar(ready: bool, is_3d: bool, halted: bool, critical: bool) -> 
 	_command_search_button.disabled = not ready
 
 
-func refresh_modes(running: bool, is_3d: bool, manual: bool) -> void:
-	_btn_view.text = "3D" if is_3d else "2D"
+func refresh_modes(running: bool, is_3d: bool, orbit: bool, manual: bool) -> void:
+	_btn_view.text = _strings.text("Map", "地图") if orbit else (_strings.text("Drive", "驾驶") if is_3d else "2D")
 	_btn_play.text = _strings.text("Pause", "暂停") if running else _strings.text("Run", "运行")
 	_btn_play.icon = _icons.get("pause" if running else "play")
 	_btn_play.theme_type_variation = &"PauseToolbarButton" if running else &"RunToolbarButton"
@@ -236,6 +236,8 @@ func _build_titlebar_menus(bar: HBoxContainer, entries: Array[Dictionary], traff
 
 	var view := _make_title_menu(bar, "View", "视图")
 	_add_menu_command(view, "view.toggle")
+	for id in ["view.map", "view.drive", "view.flat"]:
+		_add_menu_command(view, id)
 	_add_menu_command(view, "cockpit.steering_wheel", true)
 	_add_menu_command(view, "cockpit.side_mirrors", true)
 	_add_menu_command(view, "view.windshield_hud", true)

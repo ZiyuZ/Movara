@@ -23,7 +23,20 @@ const STOPPED_COLOR := Color(0.937, 0.267, 0.267, 1.0)
 
 var ego_vehicle: JoltEgoVehicle
 const ENVIRONMENT_TRANSITION_SECONDS := 1.1
+const MAP_MIN_ALTITUDE := 18.0
+const MAP_MAX_ALTITUDE := 240.0
+const MAP_HIGH_ALTITUDE := 115.0
+const MAP_NEAR_ALTITUDE := 22.0
 var camera: Camera3D
+var map_orbit_mode := false
+var map_altitude := 155.0
+var map_pitch_deg := -88.0
+var map_follow_id := -1
+var _map_target_altitude := 155.0
+var _map_focus := Vector3.ZERO
+var _map_target_focus := Vector3.ZERO
+var _map_yaw := 0.0
+var _map_tilt := 0.0
 var _free_look := Vector2.ZERO
 var _free_look_dragging := false
 var _chase_offset := Vector3.ZERO
@@ -155,6 +168,95 @@ func drag_free_look(motion: Vector2) -> void:
 func reset_free_look() -> void:
 	_free_look = Vector2.ZERO
 	_chase_offset = Vector3.ZERO
+
+
+func reset_map_orbit(focus: Vector3) -> void:
+	_map_focus = focus
+	_map_target_focus = focus
+	map_altitude = 155.0
+	_map_target_altitude = map_altitude
+	_map_yaw = 0.0
+	_map_tilt = 0.0
+	map_follow_id = -1
+
+
+func zoom_map(steps: float) -> void:
+	_map_target_altitude = clampf(_map_target_altitude * pow(0.82, steps), MAP_MIN_ALTITUDE, MAP_MAX_ALTITUDE)
+
+
+func focus_map(focus: Vector3) -> void:
+	_map_target_focus = focus
+	_map_target_altitude = 40.0
+
+
+func begin_map_pan() -> void:
+	_map_target_focus = _map_focus
+
+
+func pan_map(motion: Vector2) -> void:
+	var meters_per_pixel := 2.0 * tan(deg_to_rad(camera.fov * 0.5)) * camera.global_position.distance_to(_map_focus)
+	meters_per_pixel /= maxf(float(get_viewport().get_visible_rect().size.y), 1.0)
+	var right := camera.global_basis.x
+	var forward := Vector3.UP.cross(right)
+	var pitch_scale := maxf(sin(deg_to_rad(-map_pitch_deg)), 0.5)
+	_map_target_focus += (-right * motion.x + forward * motion.y / pitch_scale) * meters_per_pixel
+
+
+func rotate_map(motion: Vector2) -> void:
+	_map_yaw = wrapf(_map_yaw - motion.x * 0.005, -PI, PI)
+	_map_tilt = clampf(_map_tilt - motion.y * 0.14, -14.0, 14.0)
+
+
+func map_semantic_tier() -> int:
+	if map_altitude >= MAP_HIGH_ALTITUDE:
+		return 0
+	return 1 if map_altitude >= 48.0 else 2
+
+
+func _update_map_camera(delta: float, ego_id: int) -> void:
+	if map_follow_id >= 0:
+		var target: Node3D = ego_vehicle if map_follow_id == ego_id else _entity_nodes.get(map_follow_id)
+		if is_instance_valid(target):
+			_map_target_focus = target.global_position
+		else:
+			map_follow_id = -1
+	var weight := 1.0 - exp(-11.0 * delta)
+	map_altitude = lerpf(map_altitude, _map_target_altitude, weight)
+	_map_focus = _map_focus.lerp(_map_target_focus, weight)
+	var overhead := smoothstep(MAP_NEAR_ALTITUDE, MAP_HIGH_ALTITUDE, map_altitude)
+	map_pitch_deg = clampf(lerpf(-42.0, -88.0, overhead) + _map_tilt * (1.0 - 0.8 * overhead), -89.5, -28.0)
+	var back := Vector3.BACK.rotated(Vector3.UP, _map_yaw)
+	var horizontal := map_altitude / tan(deg_to_rad(-map_pitch_deg))
+	camera.global_position = _map_focus + Vector3.UP * map_altitude + back * horizontal
+	camera.look_at(_map_focus, Vector3.UP)
+
+
+func project_map_junction(junction: Dictionary, bridge: MovaraBridge) -> Vector2:
+	var world := bridge.core_pos_to_godot(junction["x"], junction["y"], 0.20)
+	return Vector2.INF if camera.is_position_behind(world) else camera.unproject_position(world)
+
+
+func project_map_entity(entity: Dictionary) -> Rect2:
+	var kind: String = entity["kind"]
+	var node: Node3D = ego_vehicle if kind == "EgoVehicle" else _entity_nodes.get(int(entity["id"]))
+	if not is_instance_valid(node) or not node.visible:
+		return Rect2()
+	var footprint: Dictionary = entity["footprint"]
+	var dimensions := Vector3(0.7, 1.7, 0.7)
+	if footprint.has("Rectangle"):
+		dimensions = Vector3(footprint["Rectangle"]["length"], 1.5, footprint["Rectangle"]["width"])
+	var center := node.global_position + Vector3.UP * dimensions.y * 0.5
+	if camera.is_position_behind(center):
+		return Rect2()
+	var screen := camera.unproject_position(center)
+	var bounds := Rect2(screen - Vector2(6, 6), Vector2(12, 12))
+	for x in [-0.5, 0.5]:
+		for z in [-0.5, 0.5]:
+			for y in [0.0, 1.0]:
+				var corner := node.global_transform * (dimensions * Vector3(x, y, z))
+				if not camera.is_position_behind(corner):
+					bounds = bounds.expand(camera.unproject_position(corner))
+	return bounds
 
 
 func set_driver_cockpit_mode(enabled: bool) -> void:
@@ -1074,6 +1176,7 @@ func sync_snapshot(
 	var a := clampf(alpha, 0.0, 1.0)
 	var snap_vehicles := bridge.is_opendrive_mode()
 	var seen: Dictionary = {}
+	var ego_id := -1
 	for e in snapshot.get("entities", []):
 		var id := int(e["id"])
 		seen[id] = true
@@ -1116,7 +1219,7 @@ func sync_snapshot(
 				ego_vehicle.set_visual_steering(float(e.get("steering_angle", 0.0)))
 			elif stopped:
 				ego_vehicle.apply_kinematic_pose(g_pos, g_rot)
-			_update_camera(delta)
+			ego_id = id
 			continue
 
 		var node: Node3D = _entity_nodes.get(id)
@@ -1173,6 +1276,8 @@ func sync_snapshot(
 			left_leg.rotation.z = swing
 			right_leg.rotation.z = -swing
 
+	if ego_id >= 0:
+		_update_camera(delta, ego_id)
 	for existing_id in _entity_nodes.keys():
 		if not seen.has(existing_id):
 			var orphan: Node3D = _entity_nodes[existing_id]
@@ -1419,7 +1524,7 @@ func _set_pedestrian_impact(pedestrian: Node3D, hit: bool) -> void:
 		tween.parallel().tween_property(pivot, "rotation", Vector3.ZERO, 0.34)
 
 
-func _update_camera(delta: float) -> void:
+func _update_camera(delta: float, ego_id: int = -1) -> void:
 	if camera == null or ego_vehicle == null:
 		return
 	if not _free_look_dragging:
@@ -1428,7 +1533,9 @@ func _update_camera(delta: float) -> void:
 			_free_look = Vector2.ZERO
 	var fwd := ego_vehicle.global_transform.basis.x.normalized()
 	var up := ego_vehicle.global_transform.basis.y.normalized()
-	if driver_cockpit_mode and ego_vehicle.driver_eye_mount != null:
+	if map_orbit_mode:
+		_update_map_camera(delta, ego_id)
+	elif driver_cockpit_mode and ego_vehicle.driver_eye_mount != null:
 		ego_vehicle.update_rearview_camera()
 		camera.global_position = ego_vehicle.driver_eye_mount.global_position
 		var direction := (fwd - up * 0.2).normalized().rotated(up, -_free_look.x)
