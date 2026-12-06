@@ -255,7 +255,7 @@ impl TrafficModelPreset {
 }
 
 impl TrafficModelParams {
-    fn compute_idm_acceleration(
+    pub(crate) fn compute_idm_acceleration(
         self,
         speed: f64,
         desired_speed: f64,

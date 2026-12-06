@@ -2,6 +2,7 @@
 //! and 3D elevation separation checks.
 
 mod geometry;
+mod lane_change;
 mod pedestrians;
 mod traffic;
 
@@ -56,6 +57,10 @@ pub struct DirectedLane {
     pub predecessors: Vec<usize>,
     /// Downstream directed lane indices.
     pub successors: Vec<usize>,
+    #[serde(default)]
+    pub left_adjacent_lane: Option<usize>,
+    #[serde(default)]
+    pub right_adjacent_lane: Option<usize>,
     /// Traffic signal group governing the exit stop-line of this lane, if any.
     pub signal_group: Option<SignalGroup>,
     #[serde(default)]
@@ -164,6 +169,16 @@ impl Default for TrafficFlowConfig {
     }
 }
 
+/// A signalled lateral maneuver. Progress is zero during the indication lead time.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct LaneChange {
+    pub source_lane: usize,
+    pub target_lane: usize,
+    pub progress: f64,
+    pub duration_s: f64,
+    pub(super) signal_lead_s: f64,
+}
+
 /// Lightweight deterministic road-following vehicle managed by [`OpenWorldTraffic`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NetworkVehicle {
@@ -174,6 +189,16 @@ pub struct NetworkVehicle {
     pub pose: Pose3,
     #[serde(default)]
     pub driver_profile: DriverProfile,
+    #[serde(default)]
+    pub lane_change: Option<LaneChange>,
+    #[serde(default)]
+    pub lane_change_cooldown_s: f64,
+    #[serde(default, skip_serializing)]
+    stopped_s: f64,
+    #[serde(default, skip_serializing)]
+    departure_delay_s: Option<f64>,
+    #[serde(default, skip_serializing)]
+    planned_successor: Option<usize>,
     #[serde(default)]
     perceived_accel_timer: f64,
     #[serde(default)]
@@ -269,6 +294,10 @@ impl OpenWorldTraffic {
             if lane.index != index
                 || lane.polyline.len() < 2
                 || lane.successors.iter().any(|&next| next >= lane_count)
+                || [lane.left_adjacent_lane, lane.right_adjacent_lane]
+                    .into_iter()
+                    .flatten()
+                    .any(|next| next >= lane_count || next == index)
             {
                 return Err(map_error(format!(
                     "lane {index} has invalid indexing, geometry, or successors"
@@ -554,8 +583,12 @@ impl OpenWorldTraffic {
             ego.perceived_accel_timer = 0.0;
             ego.positive_accel = 0.0;
             ego.yielding_time = 0.0;
+            ego.stopped_s = 0.0;
+            ego.departure_delay_s = None;
+            ego.planned_successor = None;
         }
         if enabled {
+            ego.lane_change = None;
             ego.brake_light = false;
             ego.left_blinker = false;
             ego.right_blinker = false;

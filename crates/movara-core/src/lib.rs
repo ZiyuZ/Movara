@@ -45,7 +45,7 @@ pub use opendrive::{
     RoadLinkTarget, RoadObjectSpec, RoadSpec, SignalSpec, parse_xodr, parse_xodr_file,
 };
 pub use road_network::{
-    Crosswalk3D, DirectedLane, LaneKey, NetworkVehicle, OpenWorldTraffic, RoadNetwork,
+    Crosswalk3D, DirectedLane, LaneChange, LaneKey, NetworkVehicle, OpenWorldTraffic, RoadNetwork,
     SignalMarker3D, TrafficFlowConfig, TrafficStepStats, are_vertically_separated,
 };
 pub use schema::{Command, CommandResult, DomainEvent, StepResult, WorldSnapshot};

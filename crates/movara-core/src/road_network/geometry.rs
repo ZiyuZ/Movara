@@ -151,6 +151,8 @@ impl RoadNetwork {
                             widths,
                             predecessors: Vec::new(),
                             successors: Vec::new(),
+                            left_adjacent_lane: None,
+                            right_adjacent_lane: None,
                             signal_group: None,
                             signal_junction_id: None,
                         });
@@ -312,6 +314,7 @@ impl RoadNetwork {
             network.driving_lanes[to].predecessors.push(from);
         }
 
+        network.bind_adjacent_lanes();
         network.bind_signals(&roads, junction_ids.keys().copied());
 
         for lane in &mut network.driving_lanes {
@@ -351,6 +354,74 @@ impl RoadNetwork {
                 "lane {lane_index} has an invalid polyline segment at s={s}"
             ))
         })
+    }
+
+    fn bind_adjacent_lanes(&mut self) {
+        let mut sections = BTreeMap::<_, Vec<usize>>::new();
+        for lane in &self.driving_lanes {
+            if !lane.is_junction_lane {
+                sections
+                    .entry((lane.key.road_id.clone(), lane.key.section_index))
+                    .or_default()
+                    .push(lane.index);
+            }
+        }
+        for indices in sections.values() {
+            for &source in indices {
+                let lane = &self.driving_lanes[source];
+                let mut adjacent = [None; 2];
+                'candidate: for &target in indices {
+                    let other = &self.driving_lanes[target];
+                    if source == target
+                        || (lane.length - other.length).abs() > 0.01
+                        || lane.polyline.len() != other.polyline.len()
+                    {
+                        continue;
+                    }
+                    let mut first_offset: Option<f64> = None;
+                    let mut distance_sum = 0.0;
+                    for index in 0..lane.polyline.len() - 1 {
+                        let Some(a) = sample_segment_pose(&lane.polyline, index, 0.0) else {
+                            continue 'candidate;
+                        };
+                        let Some(b) = sample_segment_pose(&other.polyline, index, 0.0) else {
+                            continue 'candidate;
+                        };
+                        if (a.yaw - b.yaw).cos() < 0.978 {
+                            continue 'candidate;
+                        }
+                        let (sin, cos) = a.yaw.sin_cos();
+                        // With linear centerline samples, the extrema of separation
+                        // along this segment occur at its two endpoints.
+                        for point in [index, index + 1] {
+                            let a = lane.polyline[point];
+                            let b = other.polyline[point];
+                            let (dx, dy) = (b.x - a.x, b.y - a.y);
+                            let lateral = dy * cos - dx * sin;
+                            let spacing = (lane.widths[point] + other.widths[point]) * 0.5;
+                            if (a.z - b.z).abs() > 0.75
+                                || (dx * cos + dy * sin).abs() > 0.8
+                                || lateral.abs() < 2.1_f64.max(0.75 * spacing)
+                                || lateral.abs() > 5.5_f64.min(1.25 * spacing)
+                                || first_offset
+                                    .is_some_and(|first| first.signum() != lateral.signum())
+                            {
+                                continue 'candidate;
+                            }
+                            first_offset.get_or_insert(lateral);
+                            distance_sum += lateral.abs();
+                        }
+                    }
+                    let side = usize::from(first_offset.is_some_and(|offset| offset < 0.0));
+                    if adjacent[side].is_none_or(|(_, best)| distance_sum < best) {
+                        adjacent[side] = Some((target, distance_sum));
+                    }
+                }
+                let lane = &mut self.driving_lanes[source];
+                lane.left_adjacent_lane = adjacent[0].map(|(index, _)| index);
+                lane.right_adjacent_lane = adjacent[1].map(|(index, _)| index);
+            }
+        }
     }
 
     fn bind_signals<'a>(
