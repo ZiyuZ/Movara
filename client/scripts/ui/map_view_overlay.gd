@@ -67,7 +67,7 @@ func sync_projection(snapshot: Dictionary, tier: int, project_junction: Callable
 			}
 	var follow_seen := false
 	for entity: Dictionary in snapshot.get("entities", []):
-		if entity["kind"] not in ["EgoVehicle", "BackgroundVehicle", "Pedestrian"]:
+		if entity["kind"] not in ["EgoVehicle", "BackgroundVehicle", "Pedestrian", "Cyclist"]:
 			continue
 		var id := int(entity["id"])
 		follow_seen = follow_seen or id == follow_id

@@ -4,6 +4,32 @@ class_name VehicleProfiles
 const LIGHT_GROUPS := ["headlights", "brake", "left_blinker", "right_blinker", "reverse"]
 const CLUSTER_STYLES := ["wide_oled", "twin_dial"]
 
+# Lamp centers measured on the normalized nose and tail of the CARLA meshes.
+# The exported material slots are unnamed and some combine glass and bodywork.
+const CARLA_LAMP_CENTERS := {
+	"audia2": [Vector3(1.727, 0.743, 0.61), Vector3(-1.789, 0.843, 0.68)],
+	"audietron": [Vector3(2.134, 0.884, 0.75), Vector3(-2.045, 0.954, 0.78)],
+	"bmwgrantourer": [Vector3(2.061, 0.779, 0.80), Vector3(-2.208, 0.949, 0.77)],
+	"citroenc3": [Vector3(1.834, 0.807, 0.65), Vector3(-1.875, 0.967, 0.67)],
+	"jeepwranglerrubicon": [Vector3(1.668, 0.977, 0.42), Vector3(-1.640, 0.987, 0.71)],
+	"kianiro": [Vector3(1.956, 0.776, 0.71), Vector3(-2.042, 0.896, 0.74)],
+	"lincolnmkz": [Vector3(2.127, 0.729, 0.72), Vector3(-2.371, 0.769, 0.67)],
+	"mercedesccc": [Vector3(2.087, 0.721, 0.71), Vector3(-2.070, 0.821, 0.68)],
+	"minicooper": [Vector3(1.714, 0.928, 0.74), Vector3(-2.100, 0.858, 0.78)],
+	"mitsubishifusorosa": [Vector3(3.893, 0.900, 0.97), Vector3(-4.026, 1.060, 1.12)],
+	"nissanmicra": [Vector3(1.589, 0.839, 0.61), Vector3(-1.742, 0.899, 0.67)],
+	"nissanpatrol": [Vector3(2.348, 1.040, 0.88), Vector3(-2.379, 1.160, 0.94)],
+	"seatleon": [Vector3(1.891, 0.767, 0.69), Vector3(-1.987, 0.877, 0.69)],
+	"toyotaprius": [Vector3(2.144, 0.808, 0.66), Vector3(-2.197, 0.978, 0.65)],
+	"crossbike": [Vector3(0.53, 0.99, 0.0), Vector3(-0.58, 0.79, 0.0)],
+	"leisurebike": [Vector3(0.44, 0.96, 0.0), Vector3(-0.82, 0.63, 0.0)],
+	"roadbike": [Vector3(0.53, 0.89, 0.0), Vector3(-0.63, 0.76, 0.0)],
+	"vespa": [Vector3(0.44, 1.12, 0.0), Vector3(-0.84, 0.63, 0.0)],
+	"yamaha": [Vector3(0.89, 0.96, 0.0), Vector3(-1.14, 0.78, 0.0)],
+	"harley": [Vector3(0.60, 0.98, 0.0), Vector3(-1.11, 0.74, 0.0)],
+	"kawasakininja": [Vector3(0.91, 0.87, 0.0), Vector3(-0.99, 0.77, 0.0)],
+}
+
 # Cluster anchors are on the measured driver-facing instrument surfaces.
 # Selectors use the imported mesh name and optional surface material, separated by |.
 # A leading < or > restricts a shared lens mesh to the left or right side.
@@ -109,6 +135,9 @@ static func source_profile(id: String, overrides: Dictionary = {}) -> Dictionary
 	for index in entries.size():
 		var entry: Variant = entries[index]
 		lights[LIGHT_GROUPS[index]] = entry if entry is Dictionary else {"surfaces": entry if entry is Array else [entry]}
+	if CARLA_LAMP_CENTERS.has(id):
+		var centers: Array = CARLA_LAMP_CENTERS[id]
+		lights = two_wheeler_lights(centers[0], centers[1]) if centers[0].z == 0.0 else _carla_car_lights(centers[0], centers[1])
 	profile["lights"] = lights
 	profile["forward_axis"] = profile.get("forward_axis", "-Z" if id == "ferrari_458" else "+Z")
 	profile["units"] = profile.get("units", 1.0)
@@ -122,6 +151,33 @@ static func source_profile(id: String, overrides: Dictionary = {}) -> Dictionary
 			if override.has("mounts") and not override.has("surfaces"):
 				rule.erase("surfaces")
 	return result
+
+
+static func _carla_car_lights(front: Vector3, rear: Vector3) -> Dictionary:
+	var front_turn := front + Vector3(0.0, -0.039, 0.0)
+	var rear_turn := rear + Vector3(0.0, -0.039, 0.0)
+	var reverse := rear + Vector3(0.0, -0.078, 0.0)
+	return {
+		"headlights": {"mounts": [_mirror_lamp(front), front], "size": Vector2(0.14, 0.035)},
+		"brake": {"mounts": [_mirror_lamp(rear), rear], "size": Vector2(0.13, 0.035)},
+		"left_blinker": {"mounts": [_mirror_lamp(front_turn), _mirror_lamp(rear_turn)], "size": Vector2(0.09, 0.024)},
+		"right_blinker": {"mounts": [front_turn, rear_turn], "size": Vector2(0.09, 0.024)},
+		"reverse": {"mounts": [_mirror_lamp(reverse), reverse], "size": Vector2(0.08, 0.022)},
+	}
+
+
+static func _mirror_lamp(point: Vector3) -> Vector3:
+	return Vector3(point.x, point.y, -point.z)
+
+
+static func two_wheeler_lights(front: Vector3, rear: Vector3) -> Dictionary:
+	return {
+		"headlights": {"mounts": [front], "size": Vector2(0.08, 0.05)},
+		"brake": {"mounts": [rear], "size": Vector2(0.07, 0.035)},
+		"left_blinker": {"mounts": [front + Vector3(0, -0.03, -0.11), rear + Vector3(0, -0.02, -0.10)], "size": Vector2(0.046, 0.026)},
+		"right_blinker": {"mounts": [front + Vector3(0, -0.03, 0.11), rear + Vector3(0, -0.02, 0.10)], "size": Vector2(0.046, 0.026)},
+		"reverse": {"mounts": []},
+	}
 
 
 static func resolve(profile: Dictionary, bounds: AABB) -> Dictionary:

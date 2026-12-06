@@ -1,6 +1,7 @@
 extends Node3D
 class_name Scene3DView
 
+const VehicleProfiles := preload("res://scripts/vehicle_profiles.gd")
 const PedestrianGait := preload("res://scripts/pedestrian_gait.gd")
 const VehicleAssetLibrary := preload("res://scripts/vehicle_asset_library.gd")
 const SpatialFrame := preload("res://scripts/spatial_frame.gd")
@@ -242,9 +243,9 @@ func project_map_entity(entity: Dictionary) -> Rect2:
 	if not is_instance_valid(node) or not node.visible:
 		return Rect2()
 	var footprint: Dictionary = entity["footprint"]
-	var dimensions := Vector3(0.7, 1.7, 0.7)
+	var dimensions := Vector3(1.8, 1.3, 0.62) if kind == "Cyclist" else Vector3(0.7, 1.7, 0.7)
 	if footprint.has("Rectangle"):
-		dimensions = Vector3(footprint["Rectangle"]["length"], 1.5, footprint["Rectangle"]["width"])
+		dimensions = Vector3(footprint["Rectangle"]["length"], dimensions.y if kind == "Cyclist" else 1.5, footprint["Rectangle"]["width"])
 	var center := node.global_position + Vector3.UP * dimensions.y * 0.5
 	if camera.is_position_behind(center):
 		return Rect2()
@@ -1202,7 +1203,7 @@ func sync_snapshot(
 			g_pos = prev_pos.lerp(g_pos, a)
 			g_rot = prev_rot.slerp(g_rot, a)
 
-		if snap_vehicles and (kind == "BackgroundVehicle" or (kind == "EgoVehicle" and not ego_vehicle.manual_enabled)):
+		if snap_vehicles and (kind in ["BackgroundVehicle", "Cyclist"] or (kind == "EgoVehicle" and not ego_vehicle.manual_enabled)):
 			g_pos.y = snap_to_road_y(g_pos)
 
 		if kind == "EgoVehicle":
@@ -1240,7 +1241,7 @@ func sync_snapshot(
 		if kind == "Pedestrian":
 			_set_pedestrian_impact(node, impact_ids.has(id))
 
-		if kind == "BackgroundVehicle":
+		if kind in ["BackgroundVehicle", "Cyclist"]:
 			_sync_npc_lights(node, [
 				bool(e.get("brake_light", false)),
 				bool(e.get("left_blinker", false)) and blink_on,
@@ -1253,7 +1254,7 @@ func sync_snapshot(
 				gait = PedestrianGait.new(node.get_meta("pedestrian_visual"), id)
 				node.set_meta("gait", gait)
 			var speed := float(e.get("speed", 0.0)) if not stopped else 0.0
-			gait.update(speed, minf(travel, speed * maxf(delta, 0.04) * 1.5))
+			gait.update(speed, minf(travel, speed * maxf(delta, 0.04) * 1.5), delta)
 		else:
 			var mat: StandardMaterial3D = node.get_meta("body_mat")
 			var col := PED_WALK_COLOR
@@ -1272,7 +1273,10 @@ func sync_snapshot(
 			node.set_meta("step_phase", phase)
 			var left_leg: Node3D = node.get_meta("left_leg")
 			var right_leg: Node3D = node.get_meta("right_leg")
-			var swing := sin(phase) * clampf(speed * 0.35, 0.0, 0.6)
+			var running := speed >= PedestrianGait.RUN_SPEED
+			var swing := sin(phase) * clampf(speed * 0.35, 0.0, 0.95 if running else 0.6)
+			var visual := left_leg.get_parent() as Node3D
+			visual.rotation.z = lerpf(visual.rotation.z, -0.16 if running else 0.0, 1.0 - exp(-delta * 14.0))
 			left_leg.rotation.z = swing
 			right_leg.rotation.z = -swing
 
@@ -1399,6 +1403,8 @@ func _add_hazard_mesh(root: Node3D, mesh: Mesh, center: Vector3, color: Color) -
 
 
 func _create_npc_node(kind: String, entity: Dictionary) -> Node3D:
+	if kind == "Cyclist":
+		return _create_cyclist(entity)
 	var root: Node3D = AnimatableBody3D.new() if kind == "BackgroundVehicle" else Node3D.new()
 	var mat := StandardMaterial3D.new()
 	mat.roughness = 0.45
@@ -1499,6 +1505,50 @@ func _create_npc_node(kind: String, entity: Dictionary) -> Node3D:
 		var size_scale := VehicleAssetLibrary.pedestrian_height(id) / bounds.size.y
 		capsule_visual.scale = Vector3.ONE * size_scale
 		capsule_visual.position.y = -bounds.position.y * size_scale
+	return root
+
+
+func _create_cyclist(entity: Dictionary) -> Node3D:
+	var root := Node3D.new()
+	var asset_id := _asset_library.pick_cyclist_asset_id(int(entity["id"]))
+	var footprint: Dictionary = entity.get("footprint", {}).get("Rectangle", {})
+	if not asset_id.is_empty():
+		var rig := _asset_library.instantiate_vehicle(asset_id, float(footprint.get("length", 0.0)))
+		if not rig.is_empty():
+			VehicleAssetLibrary.configure_npc_shadows(rig["node"])
+			root.add_child(rig["node"])
+			root.set_meta("vehicle_lights", rig["lights"])
+			return root
+
+	var length := float(footprint.get("length", 1.8))
+	var tire := TorusMesh.new()
+	tire.inner_radius = 0.26
+	tire.outer_radius = 0.32
+	var rubber := StandardMaterial3D.new()
+	rubber.albedo_color = Color("#232a32")
+	tire.material = rubber
+	for x in [-length * 0.32, length * 0.32]:
+		var wheel := MeshInstance3D.new()
+		wheel.mesh = tire
+		wheel.position = Vector3(x, 0.32, 0.0)
+		wheel.rotation.x = PI * 0.5
+		root.add_child(wheel)
+	var frame := MeshInstance3D.new()
+	var bar := BoxMesh.new()
+	bar.size = Vector3(length * 0.68, 0.10, 0.14)
+	var paint := StandardMaterial3D.new()
+	paint.albedo_color = Color("#168475")
+	bar.material = paint
+	frame.mesh = bar
+	frame.position.y = 0.59
+	root.add_child(frame)
+	var lights := LightRig.new()
+	var bounds := AABB(Vector3(-length * 0.5, 0.0, -0.2), Vector3(length, 0.70, 0.4))
+	var front := Vector3(length * 0.36, 0.59, 0.0)
+	var rear := Vector3(-front.x, front.y, 0.0)
+	lights.mount(root, VehicleProfiles.resolve({"lights": VehicleProfiles.two_wheeler_lights(front, rear)}, bounds))
+	root.add_child(lights)
+	root.set_meta("vehicle_lights", lights)
 	return root
 
 

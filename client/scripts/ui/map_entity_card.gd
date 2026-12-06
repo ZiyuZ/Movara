@@ -57,7 +57,10 @@ func sync_state(entity: Dictionary, following: bool) -> void:
 		_speed.text = _strings.text("Speed  %.1f m/s", "速度  %.1f 米/秒") % speed
 		_state.text = _pedestrian_state(entity.get("pedestrian_behavior"))
 	else:
-		_heading.text = _strings.text("Ego Vehicle", "主车") if kind == "EgoVehicle" else _strings.text("Traffic Vehicle", "背景车")
+		if kind == "Cyclist":
+			_heading.text = _strings.text("Cyclist", "两轮车")
+		else:
+			_heading.text = _strings.text("Ego Vehicle", "主车") if kind == "EgoVehicle" else _strings.text("Traffic Vehicle", "背景车")
 		_speed.text = _strings.text("Speed  %.1f km/h", "速度  %.1f 公里/小时") % (speed * 3.6)
 		_state.text = _strings.text("Waiting", "停等") if speed < 0.1 else _strings.text("Driving", "行驶")
 	if status is Dictionary and status.has("AccidentStopped"):

@@ -3,8 +3,9 @@ extends RefCounted
 const Profiles := preload("res://scripts/vehicle_profiles.gd")
 const LightRig := preload("res://scripts/vehicle_light_rig.gd")
 const SpatialFrame := preload("res://scripts/spatial_frame.gd")
+const CarlaAnimations := preload("res://scripts/carla_pedestrian_animations.gd")
 
-## Lightweight runtime loader and prototype cache for local AWSIM FBX vehicles.
+## Runtime loader and prototype cache for local CARLA and AWSIM assets.
 ## Falls back cleanly when `.local/assets/manifest.json` is absent.
 
 const PASSENGER_POOL: Array[String] = ["hatchback", "taxi", "van", "small_car"]
@@ -12,6 +13,7 @@ const HEAVY_POOL: Array[String] = ["bus", "truck_2t"]
 const PEDESTRIAN_ASSETS: Array[String] = ["human_casual", "human_elegant"]
 const PEDESTRIAN_HEIGHTS: Array[float] = [1.38, 1.52, 1.62, 1.68, 1.74, 1.79, 1.84]
 const COCKPIT_CACHE_VERSION := 2
+const LARGE_GLB_BYTES := 8 * 1024 * 1024
 # Measured in the imported coordinate system, including the centimeter units of Honda e.
 const EGO_ASSET_ID := "lexus_rx450h"
 const NPC_PAINT_PALETTE: Array[Color] = [
@@ -32,6 +34,13 @@ var _profile_overrides: Dictionary = {}
 var _cockpit_names: Dictionary = {}
 var _prototypes: Dictionary = {}
 var _loaded_manifest: bool = false
+var _carla_passenger: Array[String] = []
+var _carla_heavy: Array[String] = []
+var _carla_cyclists: Array[String] = []
+var _carla_pedestrians: Array[String] = []
+var _carla_vehicle_ids: Dictionary = {}
+var _motion_sets: Dictionary = {}
+var _carla_animations := CarlaAnimations.new()
 
 
 func _notification(what: int) -> void:
@@ -61,11 +70,29 @@ func _ensure_manifest() -> void:
 					if typeof(item) == TYPE_DICTIONARY and item.has("id") and item.has("model"):
 						var id := String(item["id"])
 						_manifest_by_id[id] = String(item["model"])
+						if item.get("source") == "CARLA UE5" and not item.get("archived", false):
+							_register_carla(id, item)
 						if item.get("profile") is Dictionary:
 							_profile_overrides[id] = item["profile"]
 						if item.get("category") in ["ego", "cockpit"]:
 							_cockpit_names[id] = item.get("display_name", {"lexus_rx450h": "Lexus RX450h", "car_concept": "Car Concept", "ferrari_458": "Ferrari 458"}.get(id, id.capitalize()))
 				return
+
+
+func _register_carla(id: String, item: Dictionary) -> void:
+	match item.get("category"):
+		"pedestrian":
+			_carla_pedestrians.append(id)
+			_motion_sets[id] = String(item.get("motion_set", ""))
+		"cyclist":
+			_carla_cyclists.append(id)
+			_carla_vehicle_ids[id] = true
+		"bus", "truck":
+			_carla_heavy.append(id)
+			_carla_vehicle_ids[id] = true
+		"sedan", "van":
+			_carla_passenger.append(id)
+			_carla_vehicle_ids[id] = true
 
 
 func has_asset(asset_id: String) -> bool:
@@ -90,14 +117,27 @@ func _asset_path(asset_id: String) -> String:
 
 func pick_npc_asset_id(entity_id: int, footprint_length: float) -> String:
 	_ensure_manifest()
-	var pool := HEAVY_POOL if footprint_length >= 7.5 else PASSENGER_POOL
+	var heavy := footprint_length >= 7.5
+	var available := _available_assets(_carla_heavy if heavy else _carla_passenger)
+	if available.is_empty():
+		available = _available_assets(_carla_passenger)
+	if available.is_empty():
+		available = _available_assets(HEAVY_POOL if heavy else PASSENGER_POOL)
+	return "" if available.is_empty() else available[posmod(entity_id, available.size())]
+
+
+func pick_cyclist_asset_id(entity_id: int) -> String:
+	_ensure_manifest()
+	var available := _available_assets(_carla_cyclists)
+	return "" if available.is_empty() else available[posmod(entity_id, available.size())]
+
+
+func _available_assets(pool: Array[String]) -> Array[String]:
 	var available: Array[String] = []
 	for aid in pool:
 		if has_asset(aid):
 			available.append(aid)
-	if available.is_empty():
-		return ""
-	return available[absi(entity_id) % available.size()]
+	return available
 
 
 static func pedestrian_height(entity_id: int) -> float:
@@ -105,12 +145,18 @@ static func pedestrian_height(entity_id: int) -> float:
 
 
 func instantiate_pedestrian(entity_id: int) -> Node3D:
-	var index := posmod(entity_id, PEDESTRIAN_ASSETS.size())
-	for offset in PEDESTRIAN_ASSETS.size():
-		var prototype := _get_or_load_prototype(PEDESTRIAN_ASSETS[(index + offset) % PEDESTRIAN_ASSETS.size()])
+	_ensure_manifest()
+	var preferred := _available_assets(_carla_pedestrians)
+	var pool := preferred if not preferred.is_empty() else PEDESTRIAN_ASSETS
+	var index := posmod(entity_id, pool.size())
+	for offset in pool.size():
+		var id := pool[(index + offset) % pool.size()]
+		var prototype := _get_or_load_prototype(id)
 		if prototype != null:
 			var instance := prototype.duplicate() as Node3D
-			instance.scale = Vector3.ONE * (pedestrian_height(entity_id) / float(prototype.get_meta("pose_height")))
+			if id in PEDESTRIAN_ASSETS:
+				instance.scale = Vector3.ONE * (pedestrian_height(entity_id) / float(prototype.get_meta("pose_height")))
+			configure_npc_shadows(instance)
 			return instance
 	return null
 
@@ -143,7 +189,8 @@ func instantiate_vehicle(asset_id: String, target_length: float = 0.0, paint_see
 		"lights": lights,
 		"body_mats": [] as Array[StandardMaterial3D],
 	}
-	_bind_instance_paint(instance, rig["body_mats"])
+	if not _carla_vehicle_ids.has(asset_id):
+		_bind_instance_paint(instance, rig["body_mats"])
 	if paint_seed >= 0 and asset_id != "taxi" and asset_id != EGO_ASSET_ID:
 		var idx := absi(paint_seed * 2654435761) % NPC_PAINT_PALETTE.size()
 		var tint := NPC_PAINT_PALETTE[idx]
@@ -213,7 +260,12 @@ func _get_or_load_prototype(asset_id: String) -> Node3D:
 	if not has_asset(asset_id):
 		return null
 	var full_path := _asset_path(asset_id)
-	var cache := _cockpit_cache_path(asset_id) if _cockpit_names.has(asset_id) and full_path.get_extension().to_lower() == "glb" else ""
+	var cache := ""
+	if full_path.get_extension().to_lower() == "glb":
+		if _cockpit_names.has(asset_id):
+			cache = _cockpit_cache_path(asset_id)
+		elif _carla_vehicle_ids.has(asset_id) and FileAccess.get_size(full_path) > LARGE_GLB_BYTES:
+			cache = ProjectSettings.globalize_path("res://../.cache/carla").simplify_path().path_join(asset_id + ".scn")
 	var prototype := _load_prototype(asset_id, full_path, cache, _source_profile(asset_id))
 	if prototype != null:
 		_prototypes[asset_id] = prototype
@@ -241,7 +293,12 @@ func _load_prototype(asset_id: String, full_path: String, cache: String, profile
 	if gltf:
 		var doc := GLTFDocument.new()
 		var state := GLTFState.new()
-		if doc.append_from_file(full_path, state) != OK:
+		var error: Error
+		if asset_id == "crossbike" and _carla_vehicle_ids.has(asset_id):
+			error = doc.append_from_buffer(_crossbike_glb(full_path), full_path.get_base_dir(), state)
+		else:
+			error = doc.append_from_file(full_path, state)
+		if error != OK:
 			return null
 		raw_scene = doc.generate_scene(state)
 	else:
@@ -276,12 +333,43 @@ func _load_prototype(asset_id: String, full_path: String, cache: String, profile
 	var bounds: AABB = norm["bounds"]
 	proto.set_meta("model_bounds", bounds)
 	proto.set_meta("model_length", bounds.size.x if bounds.size.x > 0.5 else 4.5)
+	if _motion_sets.has(asset_id):
+		_carla_animations.bind_clips(proto, _base_dir.path_join("carla/animations"), _motion_sets[asset_id])
 	if not cache.is_empty():
-		_save_cockpit_cache(proto, cache, stamp)
+		_save_prototype_cache(proto, cache, stamp)
 	return proto
 
 
-func _save_cockpit_cache(prototype: Node3D, cache: String, stamp: Dictionary) -> void:
+# The crossbike export contains two unreferenced zero-count accessors at the end of
+# the JSON table. Remove them from the in-memory GLB before Godot validates it.
+static func _crossbike_glb(path: String) -> PackedByteArray:
+	var data := FileAccess.get_file_as_bytes(path)
+	if data.size() < 20 or data.decode_u32(0) != 0x46546c67 or data.decode_u32(16) != 0x4e4f534a:
+		return data
+	var json_end := 20 + int(data.decode_u32(12))
+	if json_end > data.size():
+		return data
+	var document: Variant = JSON.parse_string(data.slice(20, json_end).get_string_from_utf8())
+	if not document is Dictionary or not document.get("accessors") is Array:
+		return data
+	var accessors: Array = document["accessors"]
+	var count := accessors.size()
+	while not accessors.is_empty() and int(accessors.back().get("count", -1)) == 0:
+		accessors.pop_back()
+	if accessors.size() == count:
+		return data
+	var json := JSON.stringify(document).to_utf8_buffer()
+	while json.size() % 4 != 0:
+		json.append(0x20)
+	var result := data.slice(0, 20)
+	result.append_array(json)
+	result.append_array(data.slice(json_end))
+	result.encode_u32(8, result.size())
+	result.encode_u32(12, json.size())
+	return result
+
+
+func _save_prototype_cache(prototype: Node3D, cache: String, stamp: Dictionary) -> void:
 	for child in prototype.find_children("*", "", true, false):
 		child.owner = prototype
 	var packed := PackedScene.new()
@@ -297,7 +385,7 @@ func _save_cockpit_cache(prototype: Node3D, cache: String, stamp: Dictionary) ->
 		if FileAccess.file_exists(temporary):
 			DirAccess.remove_absolute(temporary)
 	if error != OK:
-		push_warning("Could not cache cockpit %s (%s)" % [cache, error_string(error)])
+		push_warning("Could not cache asset %s (%s)" % [cache, error_string(error)])
 
 
 func _prepare_pedestrian(raw: Node3D, model_dir: String, elegant: bool) -> Node3D:

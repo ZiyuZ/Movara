@@ -15,6 +15,7 @@ const SIDEWALK_COLOR := Color(0.79, 0.83, 0.88, 1.0)
 const LANE_MARK_COLOR := Color(0.88, 0.91, 0.95, 0.78)
 const CROSSWALK_COLOR := Color(0.97, 0.98, 0.99, 0.94)
 const EGO_COLOR := Color(0.051, 0.580, 0.533, 1.0)
+const CYCLIST_COLOR := Color("#7c3aed")
 const NPC_COLOR := Color(0.145, 0.388, 0.922, 1.0)
 const PED_WALK_COLOR := Color(0.063, 0.725, 0.506, 1.0)
 const PED_WAIT_COLOR := Color(0.851, 0.467, 0.024, 1.0)
@@ -431,6 +432,21 @@ func _interp_pose_2d(entity: Dictionary) -> Array:
 	return [pos, yaw]
 
 
+func _draw_cyclist(pos: Vector2, yaw: float, footprint: Dictionary, stopped: bool) -> void:
+	var center := core_to_screen(pos)
+	var direction := Vector2(cos(yaw), -sin(yaw))
+	var length := float(footprint.get("Rectangle", {}).get("length", 1.8))
+	var half := maxf(length * pixels_per_meter * 0.40, 4.0)
+	var heading := direction * half
+	var ink := STOPPED_COLOR if stopped else CYCLIST_COLOR
+	draw_line(center - heading, center + heading, Color.WHITE, 5.0, true)
+	draw_line(center - heading, center + heading, ink, 3.0, true)
+	draw_circle(center - heading, 2.5, ink, true, -1.0, true)
+	draw_circle(center + heading, 2.5, ink, true, -1.0, true)
+	var handlebar := direction.orthogonal() * 3.0
+	draw_line(center + heading * 0.62 - handlebar, center + heading * 0.62 + handlebar, ink, 2.0, true)
+
+
 func _draw_entities() -> void:
 	for e in snapshot_data.get("entities", []):
 		var kind: String = e["kind"]
@@ -440,7 +456,9 @@ func _draw_entities() -> void:
 		var yaw: float = interp[1]
 		var fp: Dictionary = e["footprint"]
 
-		if fp.has("Rectangle"):
+		if kind == "Cyclist":
+			_draw_cyclist(pos, yaw, fp, stopped)
+		elif fp.has("Rectangle"):
 			var rect: Dictionary = fp["Rectangle"]
 			var hl := float(rect["length"]) * 0.5
 			var hw := float(rect["width"]) * 0.5
