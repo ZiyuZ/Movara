@@ -288,6 +288,7 @@ impl Simulation {
                 yellow_s: config.signal_timing.yellow_duration,
                 all_red_s: config.signal_timing.all_red_duration,
                 offset_s: 0.0,
+                ..Default::default()
             });
         }
         Ok(Self {

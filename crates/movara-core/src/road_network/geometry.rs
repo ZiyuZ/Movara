@@ -11,6 +11,7 @@ use crate::opendrive::{
     parameter_error, travels_forward,
 };
 use crate::signal::SignalGroup;
+use crate::signal_control::ApproachDirection;
 
 use super::{Crosswalk3D, DirectedLane, LaneKey, RoadNetwork, SignalMarker3D, SignalizedJunction};
 
@@ -19,6 +20,7 @@ const COMFORT_LATERAL_ACCEL: f64 = 2.4;
 const CURVE_APPROACH_DECEL: f64 = 1.5;
 pub(super) const CURVE_LOOKAHEAD_M: f64 = 60.0;
 const MIN_EXIT_WIDTH_M: f64 = 2.0;
+const TURN_MIN_ANGLE_RAD: f64 = 25.0 * PI / 180.0;
 
 impl RoadNetwork {
     /// Build a runtime [`RoadNetwork`] from a parsed [`OpenDriveMap`].
@@ -156,6 +158,9 @@ impl RoadNetwork {
                             right_adjacent_lane: None,
                             signal_group: None,
                             signal_junction_id: None,
+                            approach_direction: None,
+                            left_turn_only: false,
+                            right_turn_only: false,
                         });
                     } else {
                         network.sidewalks.push(polyline);
@@ -543,15 +548,22 @@ impl RoadNetwork {
             } else {
                 continue;
             };
-            let direction = signal_group_for_direction(end.x - previous.x, end.y - previous.y);
+            let (dx, dy) = (end.x - previous.x, end.y - previous.y);
+            let direction = signal_group_for_direction(dx, dy);
             lane.signal_group = Some(direction);
             lane.signal_junction_id = Some(id);
+            lane.approach_direction = Some(approach_for_direction(dx, dy));
             let entry = groups.entry(id).or_insert_with(|| SignalizedJunction {
                 junction_id: id,
                 center: Vec3::default(),
                 ns_entrances: Vec::new(),
                 ew_entrances: Vec::new(),
+                ns_left_entrances: Vec::new(),
+                ew_left_entrances: Vec::new(),
                 downstream: Default::default(),
+                through_downstream: Default::default(),
+                left_downstream: Default::default(),
+                approach_downstream: Default::default(),
             });
             let entrances = match direction {
                 SignalGroup::NorthSouth => &mut entry.ns_entrances,
@@ -562,6 +574,16 @@ impl RoadNetwork {
             entry.center.y += end.y;
             entry.center.z += end.z;
         }
+        let mut turn_flags = vec![(false, false); lanes.len()];
+        for (index, flags) in turn_flags.iter_mut().enumerate() {
+            if lanes[index].signal_junction_id.is_some() {
+                *flags = classify_turn_only_entrance(lanes, index);
+            }
+        }
+        for (lane, &(is_left, is_right)) in lanes.iter_mut().zip(&turn_flags) {
+            lane.left_turn_only = is_left;
+            lane.right_turn_only = is_right;
+        }
         self.signalized_junctions = groups
             .into_values()
             .map(|mut junction| {
@@ -569,26 +591,63 @@ impl RoadNetwork {
                 junction.center.x /= count as f64;
                 junction.center.y /= count as f64;
                 junction.center.z /= count as f64;
-                for (entrances, downstream) in [&junction.ns_entrances, &junction.ew_entrances]
-                    .into_iter()
-                    .zip(&mut junction.downstream)
+                junction.ns_left_entrances = junction
+                    .ns_entrances
+                    .iter()
+                    .copied()
+                    .filter(|&lane| lanes[lane].left_turn_only)
+                    .collect();
+                junction.ew_left_entrances = junction
+                    .ew_entrances
+                    .iter()
+                    .copied()
+                    .filter(|&lane| lanes[lane].left_turn_only)
+                    .collect();
+                let ns_through: Vec<_> = junction
+                    .ns_entrances
+                    .iter()
+                    .copied()
+                    .filter(|&lane| !lanes[lane].left_turn_only)
+                    .collect();
+                let ew_through: Vec<_> = junction
+                    .ew_entrances
+                    .iter()
+                    .copied()
+                    .filter(|&lane| !lanes[lane].left_turn_only)
+                    .collect();
+                junction.downstream = [
+                    collect_downstream(lanes, &junction.ns_entrances),
+                    collect_downstream(lanes, &junction.ew_entrances),
+                ];
+                junction.through_downstream = [
+                    collect_downstream(lanes, &ns_through),
+                    collect_downstream(lanes, &ew_through),
+                ];
+                junction.left_downstream = [
+                    collect_downstream(lanes, &junction.ns_left_entrances),
+                    collect_downstream(lanes, &junction.ew_left_entrances),
+                ];
+                let all_entrances: Vec<_> = junction
+                    .ns_entrances
+                    .iter()
+                    .chain(&junction.ew_entrances)
+                    .copied()
+                    .collect();
+                for (slot, target) in [
+                    ApproachDirection::North,
+                    ApproachDirection::South,
+                    ApproachDirection::East,
+                    ApproachDirection::West,
+                ]
+                .into_iter()
+                .enumerate()
                 {
-                    let mut visited = BTreeSet::new();
-                    let mut exits = BTreeSet::new();
-                    let mut pending: Vec<_> = entrances
+                    let approach_lanes: Vec<_> = all_entrances
                         .iter()
-                        .flat_map(|&lane| lanes[lane].successors.iter().copied())
+                        .copied()
+                        .filter(|&lane| lanes[lane].approach_direction == Some(target))
                         .collect();
-                    while let Some(index) = pending.pop() {
-                        if visited.insert(index) {
-                            if lanes[index].is_junction_lane {
-                                pending.extend(lanes[index].successors.iter().copied());
-                            } else {
-                                exits.insert(index);
-                            }
-                        }
-                    }
-                    downstream.extend(exits);
+                    junction.approach_downstream[slot] = collect_downstream(lanes, &approach_lanes);
                 }
                 junction
             })
@@ -673,6 +732,86 @@ pub(super) fn signal_group_for_direction(x: f64, y: f64) -> SignalGroup {
     } else {
         SignalGroup::NorthSouth
     }
+}
+
+fn approach_for_direction(dx: f64, dy: f64) -> ApproachDirection {
+    if dx.abs() >= dy.abs() {
+        if dx < 0.0 {
+            ApproachDirection::East
+        } else {
+            ApproachDirection::West
+        }
+    } else if dy < 0.0 {
+        ApproachDirection::North
+    } else {
+        ApproachDirection::South
+    }
+}
+
+fn classify_turn_only_entrance(lanes: &[DirectedLane], lane_index: usize) -> (bool, bool) {
+    let entrance = &lanes[lane_index];
+    if entrance.polyline.len() < 2 || entrance.successors.is_empty() {
+        return (false, false);
+    }
+    let Some(entry_pose) =
+        sample_segment_pose(&entrance.polyline, entrance.polyline.len() - 2, 1.0)
+    else {
+        return (false, false);
+    };
+    let mut stack = entrance.successors.clone();
+    let mut visited = BTreeSet::new();
+    let mut exit_headings = Vec::new();
+    while let Some(next) = stack.pop() {
+        if !visited.insert(next) {
+            continue;
+        }
+        let candidate = &lanes[next];
+        if candidate.is_junction_lane {
+            if candidate.successors.is_empty() {
+                if candidate.polyline.len() >= 2
+                    && let Some(pose) =
+                        sample_segment_pose(&candidate.polyline, candidate.polyline.len() - 2, 1.0)
+                {
+                    exit_headings.push(pose.yaw);
+                }
+            } else {
+                stack.extend(candidate.successors.iter().copied());
+            }
+        } else if candidate.polyline.len() >= 2
+            && let Some(pose) = sample_segment_pose(&candidate.polyline, 0, 0.0)
+        {
+            exit_headings.push(pose.yaw);
+        }
+    }
+    if exit_headings.is_empty() {
+        return (false, false);
+    }
+    let left_only = exit_headings
+        .iter()
+        .all(|&exit_yaw| normalize_angle(exit_yaw - entry_pose.yaw) > TURN_MIN_ANGLE_RAD);
+    let right_only = exit_headings
+        .iter()
+        .all(|&exit_yaw| normalize_angle(exit_yaw - entry_pose.yaw) < -TURN_MIN_ANGLE_RAD);
+    (left_only, right_only)
+}
+
+fn collect_downstream(lanes: &[DirectedLane], entrances: &[usize]) -> Vec<usize> {
+    let mut visited = BTreeSet::new();
+    let mut exits = BTreeSet::new();
+    let mut pending: Vec<_> = entrances
+        .iter()
+        .flat_map(|&lane| lanes[lane].successors.iter().copied())
+        .collect();
+    while let Some(index) = pending.pop() {
+        if visited.insert(index) {
+            if lanes[index].is_junction_lane {
+                pending.extend(lanes[index].successors.iter().copied());
+            } else {
+                exits.insert(index);
+            }
+        }
+    }
+    exits.into_iter().collect()
 }
 
 pub(super) fn positive_parameter(field: &str, value: f64) -> Result<(), CoreError> {

@@ -367,4 +367,14 @@ fn remote_signal_controls_update_the_shared_snapshot() {
     assert_eq!(junction.remaining_s, Some(2.0));
     assert_eq!(junction.north_south, snapshot.signals.north_south);
     assert_eq!(junction.east_west, snapshot.signals.east_west);
+
+    // Legacy JunctionTiming JSON without phasing_scheme/right_turn_on_red fields remains deserializable.
+    let legacy: JunctionTiming = serde_json::from_str(
+        r#"{"ns_green_s":10.0,"ew_green_s":12.0,"yellow_s":2.0,"all_red_s":1.0,"offset_s":0.0}"#,
+    )
+    .unwrap();
+    assert_eq!(legacy.phasing_scheme, movara_core::PhasingScheme::TwoPhase);
+    assert_eq!(legacy.ns_left_green_s, 8.0);
+    assert_eq!(legacy.ew_left_green_s, 8.0);
+    assert!(legacy.right_turn_on_red);
 }

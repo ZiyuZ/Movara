@@ -23,8 +23,8 @@ use crate::math::{DeterministicRng, Pose3, Vec3};
 use crate::opendrive::map_error;
 use crate::signal::{SignalGroup, SignalSnapshot};
 use crate::signal_control::{
-    JunctionSignalController, JunctionSignalOverride, JunctionSignalSnapshot, JunctionTiming,
-    SignalControllerConfig,
+    ApproachDirection, JunctionSignalController, JunctionSignalOverride, JunctionSignalSnapshot,
+    JunctionTiming, SignalControllerConfig,
 };
 use crate::traffic_model::{
     DriverProfile, TrafficModelParams, TrafficModelPreset, sample_driver_profile,
@@ -71,6 +71,12 @@ pub struct DirectedLane {
     pub signal_group: Option<SignalGroup>,
     #[serde(default)]
     pub signal_junction_id: Option<u64>,
+    #[serde(default)]
+    pub approach_direction: Option<ApproachDirection>,
+    #[serde(default)]
+    pub left_turn_only: bool,
+    #[serde(default)]
+    pub right_turn_only: bool,
 }
 
 /// 3D crosswalk rectangle derived from OpenDRIVE `<object type="crosswalk">`.
@@ -102,7 +108,23 @@ pub struct SignalizedJunction {
     pub center: Vec3,
     pub ns_entrances: Vec<usize>,
     pub ew_entrances: Vec<usize>,
+    #[serde(default)]
+    pub ns_left_entrances: Vec<usize>,
+    #[serde(default)]
+    pub ew_left_entrances: Vec<usize>,
     pub(super) downstream: [Vec<usize>; 2],
+    #[serde(default)]
+    pub(super) through_downstream: [Vec<usize>; 2],
+    #[serde(default)]
+    pub(super) left_downstream: [Vec<usize>; 2],
+    #[serde(default)]
+    pub(super) approach_downstream: [Vec<usize>; 4],
+}
+
+impl SignalizedJunction {
+    pub fn has_dedicated_left_turn_lanes(&self) -> bool {
+        !self.ns_left_entrances.is_empty() || !self.ew_left_entrances.is_empty()
+    }
 }
 
 /// Runtime OpenDRIVE road network ready for simulation and Godot 2D/3D visualization.
@@ -299,6 +321,9 @@ pub struct OpenWorldTraffic {
     traffic_model_params: TrafficModelParams,
     signals: JunctionSignalController,
     downstream_signals: Vec<Vec<(u64, usize)>>,
+    through_downstream_signals: Vec<Vec<(u64, usize)>>,
+    left_downstream_signals: Vec<Vec<(u64, usize)>>,
+    approach_downstream_signals: Vec<Vec<(u64, usize)>>,
     environment: EnvironmentState,
     surface_patches: Vec<SurfacePatch>,
     hazards: Vec<RoadHazard>,
@@ -442,10 +467,28 @@ impl OpenWorldTraffic {
                 .map(|junction| (junction.junction_id, junction.center.x, junction.center.y)),
         );
         let mut downstream_signals = vec![Vec::new(); lane_count];
+        let mut through_downstream_signals = vec![Vec::new(); lane_count];
+        let mut left_downstream_signals = vec![Vec::new(); lane_count];
+        let mut approach_downstream_signals = vec![Vec::new(); lane_count];
         for junction in &network.signalized_junctions {
             for (direction, lanes) in junction.downstream.iter().enumerate() {
                 for &lane in lanes {
                     downstream_signals[lane].push((junction.junction_id, direction));
+                }
+            }
+            for (direction, lanes) in junction.through_downstream.iter().enumerate() {
+                for &lane in lanes {
+                    through_downstream_signals[lane].push((junction.junction_id, direction));
+                }
+            }
+            for (direction, lanes) in junction.left_downstream.iter().enumerate() {
+                for &lane in lanes {
+                    left_downstream_signals[lane].push((junction.junction_id, direction));
+                }
+            }
+            for (approach, lanes) in junction.approach_downstream.iter().enumerate() {
+                for &lane in lanes {
+                    approach_downstream_signals[lane].push((junction.junction_id, approach));
                 }
             }
         }
@@ -466,6 +509,9 @@ impl OpenWorldTraffic {
             traffic_model_params: config.traffic_model.default_params(),
             signals,
             downstream_signals,
+            through_downstream_signals,
+            left_downstream_signals,
+            approach_downstream_signals,
             environment: EnvironmentState::default(),
             surface_patches: Vec::new(),
             hazards: Vec::new(),

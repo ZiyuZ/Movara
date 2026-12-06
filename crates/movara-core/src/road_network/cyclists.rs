@@ -46,17 +46,20 @@ impl NetworkVehicle {
         let mut pose = network.sample_lane_pose(index, s)?;
         let lane = &network.driving_lanes[index];
         if self.is_cyclist() && !lane.bicycle_only && !lane.is_junction_lane {
-            let distance = s.min(lane.length - s);
-            let t = (distance / OFFSET_RAMP).clamp(0.0, 1.0);
-            let half_width = lane.widths.iter().copied().reduce(f64::min).unwrap_or(0.0) * 0.5;
-            let offset = EDGE_OFFSET.min((half_width - WIDTH / 2.0 - 0.1).max(0.0));
-            let shift = offset * t * t * (3.0 - 2.0 * t);
-            let (sin, cos) = pose.yaw.sin_cos();
-            pose.position.x += shift * sin;
-            pose.position.y -= shift * cos;
-            let derivative = offset * 6.0 * t * (1.0 - t) / OFFSET_RAMP;
-            let direction = if s <= lane.length / 2.0 { -1.0 } else { 1.0 };
-            pose.yaw = normalize_angle(pose.yaw + direction * derivative.atan());
+            let ramp = OFFSET_RAMP.min(0.5 * lane.length);
+            if ramp > 0.0 {
+                let distance = s.min(lane.length - s).max(0.0);
+                let t = (distance / ramp).clamp(0.0, 1.0);
+                let half_width = lane.widths.iter().copied().reduce(f64::min).unwrap_or(0.0) * 0.5;
+                let offset = EDGE_OFFSET.min((half_width - WIDTH / 2.0 - 0.1).max(0.0));
+                let shift = offset * t * t * (3.0 - 2.0 * t);
+                let (sin, cos) = pose.yaw.sin_cos();
+                pose.position.x += shift * sin;
+                pose.position.y -= shift * cos;
+                let derivative = offset * 6.0 * t * (1.0 - t) / ramp;
+                let direction = if s <= lane.length / 2.0 { -1.0 } else { 1.0 };
+                pose.yaw = normalize_angle(pose.yaw + direction * derivative.atan());
+            }
         }
         Ok(pose)
     }

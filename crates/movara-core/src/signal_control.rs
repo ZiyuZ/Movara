@@ -88,6 +88,33 @@ impl SignalControllerConfig {
     }
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PhasingScheme {
+    #[default]
+    TwoPhase,
+    ProtectedLeft,
+    SplitApproach,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ApproachDirection {
+    North,
+    South,
+    East,
+    West,
+}
+
+impl ApproachDirection {
+    pub(crate) const fn index(self) -> usize {
+        match self {
+            Self::North => 0,
+            Self::South => 1,
+            Self::East => 2,
+            Self::West => 3,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct JunctionTiming {
@@ -96,6 +123,10 @@ pub struct JunctionTiming {
     pub yellow_s: f64,
     pub all_red_s: f64,
     pub offset_s: f64,
+    pub phasing_scheme: PhasingScheme,
+    pub ns_left_green_s: f64,
+    pub ew_left_green_s: f64,
+    pub right_turn_on_red: bool,
 }
 
 impl Default for JunctionTiming {
@@ -106,6 +137,10 @@ impl Default for JunctionTiming {
             yellow_s: 3.0,
             all_red_s: 1.0,
             offset_s: 0.0,
+            phasing_scheme: PhasingScheme::TwoPhase,
+            ns_left_green_s: 8.0,
+            ew_left_green_s: 8.0,
+            right_turn_on_red: true,
         }
     }
 }
@@ -114,6 +149,8 @@ impl JunctionTiming {
     pub fn validate(self) -> Result<(), CoreError> {
         bounded("ns_green_s", self.ns_green_s, 4.0, 90.0)?;
         bounded("ew_green_s", self.ew_green_s, 4.0, 90.0)?;
+        bounded("ns_left_green_s", self.ns_left_green_s, 3.0, 60.0)?;
+        bounded("ew_left_green_s", self.ew_left_green_s, 3.0, 60.0)?;
         bounded("yellow_s", self.yellow_s, 1.0, 8.0)?;
         bounded("all_red_s", self.all_red_s, 0.0, 5.0)?;
         ensure_finite("offset_s", self.offset_s)?;
@@ -121,7 +158,45 @@ impl JunctionTiming {
     }
 
     fn cycle(self) -> f64 {
-        self.ns_green_s + self.ew_green_s + 2.0 * (self.yellow_s + self.all_red_s)
+        let clearance = self.yellow_s + self.all_red_s;
+        match self.phasing_scheme {
+            PhasingScheme::TwoPhase => self.ns_green_s + self.ew_green_s + 2.0 * clearance,
+            PhasingScheme::ProtectedLeft => {
+                self.ns_green_s
+                    + self.ns_left_green_s
+                    + self.ew_green_s
+                    + self.ew_left_green_s
+                    + 4.0 * clearance
+            }
+            PhasingScheme::SplitApproach => {
+                2.0 * (self.ns_green_s + self.ew_green_s) + 4.0 * clearance
+            }
+        }
+    }
+
+    fn phase_start(self, phase: JunctionPhase) -> f64 {
+        let clearance = self.yellow_s + self.all_red_s;
+        match (self.phasing_scheme, phase) {
+            (PhasingScheme::TwoPhase, NorthSouthGreen) => 0.0,
+            (PhasingScheme::TwoPhase, EastWestGreen) => self.ns_green_s + clearance,
+            (PhasingScheme::ProtectedLeft, NorthSouthGreen) => 0.0,
+            (PhasingScheme::ProtectedLeft, NorthSouthLeftGreen) => self.ns_green_s + clearance,
+            (PhasingScheme::ProtectedLeft, EastWestGreen) => {
+                self.ns_green_s + self.ns_left_green_s + 2.0 * clearance
+            }
+            (PhasingScheme::ProtectedLeft, EastWestLeftGreen) => {
+                self.ns_green_s + self.ns_left_green_s + self.ew_green_s + 3.0 * clearance
+            }
+            (PhasingScheme::SplitApproach, NorthApproachGreen) => 0.0,
+            (PhasingScheme::SplitApproach, SouthApproachGreen) => self.ns_green_s + clearance,
+            (PhasingScheme::SplitApproach, EastApproachGreen) => {
+                2.0 * (self.ns_green_s + clearance)
+            }
+            (PhasingScheme::SplitApproach, WestApproachGreen) => {
+                2.0 * (self.ns_green_s + clearance) + self.ew_green_s + clearance
+            }
+            _ => 0.0,
+        }
     }
 }
 
@@ -129,32 +204,135 @@ impl JunctionTiming {
 pub enum JunctionPhase {
     NorthSouthGreen,
     NorthSouthYellow,
+    AllRedToNorthSouthLeft,
+    NorthSouthLeftGreen,
+    NorthSouthLeftYellow,
     AllRedToEastWest,
     EastWestGreen,
     EastWestYellow,
+    AllRedToEastWestLeft,
+    EastWestLeftGreen,
+    EastWestLeftYellow,
     AllRedToNorthSouth,
+    AllRedToNorthApproach,
+    NorthApproachGreen,
+    NorthApproachYellow,
+    AllRedToSouthApproach,
+    SouthApproachGreen,
+    SouthApproachYellow,
+    AllRedToEastApproach,
+    EastApproachGreen,
+    EastApproachYellow,
+    AllRedToWestApproach,
+    WestApproachGreen,
+    WestApproachYellow,
 }
 
 use JunctionPhase::*;
 
-impl JunctionPhase {
-    fn next(self) -> Self {
+impl PhasingScheme {
+    const fn first_green(self) -> JunctionPhase {
         match self {
-            NorthSouthGreen => NorthSouthYellow,
-            NorthSouthYellow => AllRedToEastWest,
-            AllRedToEastWest => EastWestGreen,
-            EastWestGreen => EastWestYellow,
-            EastWestYellow => AllRedToNorthSouth,
-            AllRedToNorthSouth => NorthSouthGreen,
+            Self::TwoPhase | Self::ProtectedLeft => NorthSouthGreen,
+            Self::SplitApproach => NorthApproachGreen,
+        }
+    }
+
+    const fn cycle_phase_count(self) -> usize {
+        match self {
+            Self::TwoPhase => 6,
+            Self::ProtectedLeft | Self::SplitApproach => 12,
+        }
+    }
+}
+
+impl JunctionPhase {
+    fn next(self, scheme: PhasingScheme) -> Self {
+        match (self, scheme) {
+            (NorthSouthGreen, _) => NorthSouthYellow,
+            (NorthSouthLeftGreen, _) => NorthSouthLeftYellow,
+            (EastWestGreen, _) => EastWestYellow,
+            (EastWestLeftGreen, _) => EastWestLeftYellow,
+            (NorthApproachGreen, _) => NorthApproachYellow,
+            (SouthApproachGreen, _) => SouthApproachYellow,
+            (EastApproachGreen, _) => EastApproachYellow,
+            (WestApproachGreen, _) => WestApproachYellow,
+
+            (NorthSouthYellow, PhasingScheme::ProtectedLeft) => AllRedToNorthSouthLeft,
+            (NorthSouthYellow, PhasingScheme::TwoPhase) => AllRedToEastWest,
+            (NorthSouthYellow, PhasingScheme::SplitApproach) => AllRedToNorthApproach,
+            (NorthSouthLeftYellow, PhasingScheme::SplitApproach) => AllRedToNorthApproach,
+            (NorthSouthLeftYellow, _) => AllRedToEastWest,
+            (EastWestYellow, PhasingScheme::ProtectedLeft) => AllRedToEastWestLeft,
+            (EastWestYellow, PhasingScheme::TwoPhase) => AllRedToNorthSouth,
+            (EastWestYellow, PhasingScheme::SplitApproach) => AllRedToNorthApproach,
+            (EastWestLeftYellow, PhasingScheme::SplitApproach) => AllRedToNorthApproach,
+            (EastWestLeftYellow, _) => AllRedToNorthSouth,
+
+            (NorthApproachYellow, PhasingScheme::SplitApproach) => AllRedToSouthApproach,
+            (SouthApproachYellow, PhasingScheme::SplitApproach) => AllRedToEastApproach,
+            (EastApproachYellow, PhasingScheme::SplitApproach) => AllRedToWestApproach,
+            (WestApproachYellow, PhasingScheme::SplitApproach) => AllRedToNorthApproach,
+            (
+                NorthApproachYellow | SouthApproachYellow | EastApproachYellow | WestApproachYellow,
+                _,
+            ) => AllRedToNorthSouth,
+
+            (AllRedToNorthSouthLeft, PhasingScheme::ProtectedLeft) => NorthSouthLeftGreen,
+            (AllRedToNorthSouthLeft, PhasingScheme::TwoPhase) => EastWestGreen,
+            (AllRedToEastWest, PhasingScheme::TwoPhase | PhasingScheme::ProtectedLeft) => {
+                EastWestGreen
+            }
+            (AllRedToEastWestLeft, PhasingScheme::ProtectedLeft) => EastWestLeftGreen,
+            (AllRedToEastWestLeft, PhasingScheme::TwoPhase) => NorthSouthGreen,
+            (AllRedToNorthSouth, PhasingScheme::TwoPhase | PhasingScheme::ProtectedLeft) => {
+                NorthSouthGreen
+            }
+            (AllRedToNorthApproach, PhasingScheme::SplitApproach) => NorthApproachGreen,
+            (AllRedToSouthApproach, PhasingScheme::SplitApproach) => SouthApproachGreen,
+            (AllRedToEastApproach, PhasingScheme::SplitApproach) => EastApproachGreen,
+            (AllRedToWestApproach, PhasingScheme::SplitApproach) => WestApproachGreen,
+
+            (
+                AllRedToNorthSouthLeft
+                | AllRedToEastWest
+                | AllRedToEastWestLeft
+                | AllRedToNorthSouth
+                | AllRedToNorthApproach
+                | AllRedToSouthApproach
+                | AllRedToEastApproach
+                | AllRedToWestApproach,
+                _,
+            ) => scheme.first_green(),
         }
     }
 
     fn green_index(self) -> Option<usize> {
         match self {
             NorthSouthGreen => Some(0),
-            EastWestGreen => Some(1),
+            NorthSouthLeftGreen => Some(1),
+            EastWestGreen => Some(2),
+            EastWestLeftGreen => Some(3),
+            NorthApproachGreen => Some(4),
+            SouthApproachGreen => Some(5),
+            EastApproachGreen => Some(6),
+            WestApproachGreen => Some(7),
             _ => None,
         }
+    }
+
+    fn is_all_red(self) -> bool {
+        matches!(
+            self,
+            AllRedToNorthSouthLeft
+                | AllRedToEastWest
+                | AllRedToEastWestLeft
+                | AllRedToNorthSouth
+                | AllRedToNorthApproach
+                | AllRedToSouthApproach
+                | AllRedToEastApproach
+                | AllRedToWestApproach
+        )
     }
 
     fn colors(self) -> SignalSnapshot {
@@ -171,6 +349,36 @@ impl JunctionPhase {
             east_west,
         }
     }
+
+    fn left_colors(self) -> (SignalColor, SignalColor) {
+        use SignalColor::*;
+        match self {
+            NorthSouthLeftGreen => (Green, Red),
+            NorthSouthLeftYellow => (Yellow, Red),
+            EastWestLeftGreen => (Red, Green),
+            EastWestLeftYellow => (Red, Yellow),
+            _ => (Red, Red),
+        }
+    }
+
+    fn approach_colors(self) -> [SignalColor; 4] {
+        use SignalColor::*;
+        match self {
+            NorthSouthGreen => [Green, Green, Red, Red],
+            NorthSouthYellow => [Yellow, Yellow, Red, Red],
+            EastWestGreen => [Red, Red, Green, Green],
+            EastWestYellow => [Red, Red, Yellow, Yellow],
+            NorthApproachGreen => [Green, Red, Red, Red],
+            NorthApproachYellow => [Yellow, Red, Red, Red],
+            SouthApproachGreen => [Red, Green, Red, Red],
+            SouthApproachYellow => [Red, Yellow, Red, Red],
+            EastApproachGreen => [Red, Red, Green, Red],
+            EastApproachYellow => [Red, Red, Yellow, Red],
+            WestApproachGreen => [Red, Red, Red, Green],
+            WestApproachYellow => [Red, Red, Red, Yellow],
+            _ => [Red, Red, Red, Red],
+        }
+    }
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -178,7 +386,13 @@ pub enum JunctionSignalOverride {
     #[default]
     Auto,
     HoldNorthSouthGreen,
+    HoldNorthSouthLeftGreen,
     HoldEastWestGreen,
+    HoldEastWestLeftGreen,
+    HoldNorthApproachGreen,
+    HoldSouthApproachGreen,
+    HoldEastApproachGreen,
+    HoldWestApproachGreen,
     HoldAllRed,
 }
 
@@ -186,18 +400,30 @@ impl JunctionSignalOverride {
     fn target(self) -> Option<JunctionPhase> {
         match self {
             Self::HoldNorthSouthGreen => Some(NorthSouthGreen),
+            Self::HoldNorthSouthLeftGreen => Some(NorthSouthLeftGreen),
             Self::HoldEastWestGreen => Some(EastWestGreen),
+            Self::HoldEastWestLeftGreen => Some(EastWestLeftGreen),
+            Self::HoldNorthApproachGreen => Some(NorthApproachGreen),
+            Self::HoldSouthApproachGreen => Some(SouthApproachGreen),
+            Self::HoldEastApproachGreen => Some(EastApproachGreen),
+            Self::HoldWestApproachGreen => Some(WestApproachGreen),
             _ => None,
         }
     }
 }
 
-/// Observations ordered north/south, then east/west.
+/// Observations ordered north/south, then east/west, plus optional per-approach counts.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct JunctionDemand {
     pub queued: [u32; 2],
     pub approaching: [bool; 2],
     pub downstream: [f64; 2],
+    pub left_queued: [u32; 2],
+    pub left_approaching: [bool; 2],
+    pub left_downstream: [f64; 2],
+    pub approach_queued: [u32; 4],
+    pub approach_approaching: [bool; 4],
+    pub approach_downstream: [f64; 4],
 }
 
 impl JunctionDemand {
@@ -210,6 +436,31 @@ impl JunctionDemand {
             }
         }
     }
+
+    pub(crate) fn observe_left_approach(&mut self, group: SignalGroup, distance: f64, speed: f64) {
+        if (0.0..=35.0).contains(&distance) {
+            let direction = usize::from(group == SignalGroup::EastWest);
+            self.left_approaching[direction] = true;
+            if speed < 1.5 {
+                self.left_queued[direction] += 1;
+            }
+        }
+    }
+
+    pub(crate) fn observe_approach_direction(
+        &mut self,
+        approach: ApproachDirection,
+        distance: f64,
+        speed: f64,
+    ) {
+        if (0.0..=35.0).contains(&distance) {
+            let index = approach.index();
+            self.approach_approaching[index] = true;
+            if speed < 1.5 {
+                self.approach_queued[index] += 1;
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -217,8 +468,15 @@ pub struct JunctionSignalSnapshot {
     pub junction_id: u64,
     pub x: f64,
     pub y: f64,
+    pub phasing_scheme: PhasingScheme,
     pub north_south: SignalColor,
     pub east_west: SignalColor,
+    pub north_south_left: SignalColor,
+    pub east_west_left: SignalColor,
+    pub north_approach: SignalColor,
+    pub south_approach: SignalColor,
+    pub east_approach: SignalColor,
+    pub west_approach: SignalColor,
     pub phase: JunctionPhase,
     /// Seconds until the scheduled transition. Held phases have no countdown.
     pub remaining_s: Option<f64>,
@@ -226,6 +484,8 @@ pub struct JunctionSignalSnapshot {
     pub override_mode: JunctionSignalOverride,
     pub ns_queue: u32,
     pub ew_queue: u32,
+    pub ns_left_queue: usize,
+    pub ew_left_queue: usize,
     /// Cumulative vehicle-seconds of queueing since simulation start.
     pub ns_wait_s: f64,
     pub ew_wait_s: f64,
@@ -251,9 +511,13 @@ struct JunctionState {
 impl JunctionState {
     fn fixed_duration(&self) -> f64 {
         match self.phase {
-            NorthSouthGreen => self.timing.ns_green_s,
-            EastWestGreen => self.timing.ew_green_s,
-            NorthSouthYellow | EastWestYellow => self.timing.yellow_s,
+            NorthSouthGreen | NorthApproachGreen | SouthApproachGreen => self.timing.ns_green_s,
+            NorthSouthLeftGreen => self.timing.ns_left_green_s,
+            EastWestGreen | EastApproachGreen | WestApproachGreen => self.timing.ew_green_s,
+            EastWestLeftGreen => self.timing.ew_left_green_s,
+            NorthSouthYellow | NorthSouthLeftYellow | EastWestYellow | EastWestLeftYellow
+            | NorthApproachYellow | SouthApproachYellow | EastApproachYellow
+            | WestApproachYellow => self.timing.yellow_s,
             _ => self.timing.all_red_s,
         }
     }
@@ -268,7 +532,7 @@ impl JunctionState {
     fn held(&self) -> bool {
         self.override_mode.target() == Some(self.phase)
             || (self.override_mode == JunctionSignalOverride::HoldAllRed
-                && matches!(self.phase, AllRedToEastWest | AllRedToNorthSouth)
+                && self.phase.is_all_red()
                 && self.elapsed >= self.clearance)
     }
 
@@ -277,7 +541,7 @@ impl JunctionState {
             && self.phase.green_index().is_some()
             && !self.held()
         {
-            self.enter(self.phase.next());
+            self.enter(self.phase.next(self.timing.phasing_scheme));
         }
     }
 
@@ -288,6 +552,33 @@ impl JunctionState {
         self.green_duration(config, index, self.elapsed, self.gap)
     }
 
+    fn active_indices(&self) -> &'static [usize] {
+        match self.timing.phasing_scheme {
+            PhasingScheme::TwoPhase => &[0, 2],
+            PhasingScheme::ProtectedLeft => &[0, 1, 2, 3],
+            PhasingScheme::SplitApproach => &[4, 5, 6, 7],
+        }
+    }
+
+    fn other_queued(&self, index: usize) -> u32 {
+        self.active_indices()
+            .iter()
+            .copied()
+            .filter(|&other| other != index)
+            .map(|other| self.queued_for(other))
+            .sum()
+    }
+
+    fn max_other_pressure(&self, index: usize) -> f64 {
+        self.active_indices()
+            .iter()
+            .copied()
+            .filter(|&other| other != index)
+            .map(|other| self.pressure(other))
+            .reduce(f64::max)
+            .unwrap_or(f64::NEG_INFINITY)
+    }
+
     fn green_duration(
         &self,
         config: SignalControllerConfig,
@@ -295,10 +586,9 @@ impl JunctionState {
         elapsed: f64,
         gap: f64,
     ) -> f64 {
-        let other = 1 - index;
         match config.strategy {
             SignalControlStrategy::Actuated
-                if !self.has_flow(index) && self.demand.queued[other] > 0 =>
+                if !self.has_flow(index) && self.other_queued(index) > 0 =>
             {
                 config.max_green_s.min(
                     config
@@ -306,29 +596,74 @@ impl JunctionState {
                         .max(elapsed + (config.gap_out_s - gap).max(0.0)),
                 )
             }
-            SignalControlStrategy::MaxPressure if self.pressure(other) > self.pressure(index) => {
+            SignalControlStrategy::MaxPressure
+                if self.max_other_pressure(index) > self.pressure(index) =>
+            {
                 config.min_green_s
             }
             _ if config.adaptive() => config.max_green_s,
-            _ if index == 0 => self.timing.ns_green_s,
-            _ => self.timing.ew_green_s,
+            _ => match index {
+                0 | 4 | 5 => self.timing.ns_green_s,
+                1 => self.timing.ns_left_green_s,
+                2 | 6 | 7 => self.timing.ew_green_s,
+                _ => self.timing.ew_left_green_s,
+            },
+        }
+    }
+
+    fn queued_for(&self, index: usize) -> u32 {
+        if index >= 4 {
+            return self.demand.approach_queued[index - 4];
+        }
+        let dir = index / 2;
+        if self.timing.phasing_scheme == PhasingScheme::TwoPhase && (index == 0 || index == 2) {
+            self.demand.queued[dir] + self.demand.left_queued[dir]
+        } else if index.is_multiple_of(2) {
+            self.demand.queued[dir]
+        } else {
+            self.demand.left_queued[dir]
         }
     }
 
     fn has_flow(&self, index: usize) -> bool {
-        self.demand.approaching[index] || self.demand.queued[index] > 0
+        if index >= 4 {
+            let slot = index - 4;
+            return self.demand.approach_approaching[slot] || self.demand.approach_queued[slot] > 0;
+        }
+        let dir = index / 2;
+        if self.timing.phasing_scheme == PhasingScheme::TwoPhase && (index == 0 || index == 2) {
+            self.demand.approaching[dir]
+                || self.demand.left_approaching[dir]
+                || self.demand.queued[dir] > 0
+                || self.demand.left_queued[dir] > 0
+        } else if index.is_multiple_of(2) {
+            self.demand.approaching[dir] || self.demand.queued[dir] > 0
+        } else {
+            self.demand.left_approaching[dir] || self.demand.left_queued[dir] > 0
+        }
     }
 
     fn pressure(&self, index: usize) -> f64 {
-        f64::from(self.demand.queued[index]) - self.demand.downstream[index]
+        if index >= 4 {
+            let slot = index - 4;
+            return f64::from(self.demand.approach_queued[slot])
+                - self.demand.approach_downstream[slot];
+        }
+        let dir = index / 2;
+        let downstream = if index.is_multiple_of(2) {
+            self.demand.downstream[dir]
+        } else {
+            self.demand.left_downstream[dir]
+        };
+        f64::from(self.queued_for(index)) - downstream
     }
 
     fn initialize_offset(&mut self) {
-        self.enter(NorthSouthGreen);
+        self.enter(self.timing.phasing_scheme.first_green());
         let mut elapsed = (-self.timing.offset_s).rem_euclid(self.timing.cycle());
         while elapsed >= self.fixed_duration() {
             elapsed -= self.fixed_duration();
-            self.enter(self.phase.next());
+            self.enter(self.phase.next(self.timing.phasing_scheme));
         }
         self.elapsed = elapsed;
         self.align = false;
@@ -338,6 +673,7 @@ impl JunctionState {
         let cycle = self.timing.cycle();
         let mut clock = start.rem_euclid(cycle);
         let mut completed = 0;
+        let cycle_phases = self.timing.phasing_scheme.cycle_phase_count();
         while !self.held() {
             let remaining = (self.duration(config) - self.elapsed).max(0.0);
             let advance = remaining.min(dt);
@@ -354,18 +690,14 @@ impl JunctionState {
             }
             dt -= advance;
             clock = (clock + advance).rem_euclid(cycle);
-            let next = self.phase.next();
+            let next = self.phase.next(self.timing.phasing_scheme);
             if next.green_index().is_some() {
                 if let Some(target) = self.override_mode.target() {
                     self.enter(target);
                     break;
                 }
                 if self.align && !config.adaptive() {
-                    let phase_start = if next == NorthSouthGreen {
-                        0.0
-                    } else {
-                        self.timing.ns_green_s + self.timing.yellow_s + self.timing.all_red_s
-                    };
+                    let phase_start = self.timing.phase_start(next);
                     let delay = (self.timing.offset_s.rem_euclid(cycle) + phase_start - clock)
                         .rem_euclid(cycle);
                     self.align = false;
@@ -377,11 +709,16 @@ impl JunctionState {
             }
             self.enter(next);
             // With a constant observation, full cycles repeat after the initial partial cycle.
-            if completed == 6 {
-                let period = self.green_duration(config, 0, 0.0, 0.0)
-                    + self.green_duration(config, 1, 0.0, 0.0)
-                    + 2.0 * (self.timing.yellow_s + self.timing.all_red_s);
-                dt %= period;
+            if completed == cycle_phases {
+                let active = self.active_indices();
+                let period = active
+                    .iter()
+                    .map(|&idx| self.green_duration(config, idx, 0.0, 0.0))
+                    .sum::<f64>()
+                    + active.len() as f64 * (self.timing.yellow_s + self.timing.all_red_s);
+                if period > 0.0 {
+                    dt %= period;
+                }
             }
             completed += 1;
         }
@@ -437,6 +774,7 @@ impl JunctionSignalController {
         self.config.all_red_s = timing.all_red_s;
         for state in self.junctions.values_mut() {
             state.timing = timing;
+            state.phase = timing.phasing_scheme.first_green();
         }
         self
     }
@@ -475,6 +813,7 @@ impl JunctionSignalController {
                     state.initialize_offset();
                 } else {
                     state.align |= old.offset_s != state.timing.offset_s
+                        || old.phasing_scheme != state.timing.phasing_scheme
                         || (config.strategy == SignalControlStrategy::GreenWave
                             && (old != state.timing || previous.strategy != config.strategy));
                 }
@@ -545,6 +884,7 @@ impl JunctionSignalController {
                 state.initialize_offset();
             } else {
                 state.align |= old.offset_s != state.timing.offset_s
+                    || old.phasing_scheme != state.timing.phasing_scheme
                     || (config.strategy == SignalControlStrategy::GreenWave
                         && (old != state.timing || old_override != override_mode));
             }
@@ -558,7 +898,7 @@ impl JunctionSignalController {
         if state.phase.green_index().is_some() {
             state.override_mode = JunctionSignalOverride::Auto;
             state.intervened = true;
-            state.enter(state.phase.next());
+            state.enter(state.phase.next(state.timing.phasing_scheme));
         }
         Ok(())
     }
@@ -575,7 +915,8 @@ impl JunctionSignalController {
         for (&id, state) in &mut self.junctions {
             state.demand = demand.get(&id).copied().unwrap_or_default();
             for (index, wait) in state.wait.iter_mut().enumerate() {
-                *wait = (*wait + f64::from(state.demand.queued[index]) * dt).min(f64::MAX);
+                let queued = state.demand.queued[index] + state.demand.left_queued[index];
+                *wait = (*wait + f64::from(queued) * dt).min(f64::MAX);
             }
             if let Some(index) = state.phase.green_index()
                 && state.has_flow(index)
@@ -616,6 +957,46 @@ impl JunctionSignalController {
         }
     }
 
+    pub(crate) fn lane_color(
+        &self,
+        junction_id: u64,
+        group: SignalGroup,
+        approach: Option<ApproachDirection>,
+        left_turn_only: bool,
+    ) -> SignalColor {
+        if let Some(state) = self.junctions.get(&junction_id) {
+            match state.timing.phasing_scheme {
+                PhasingScheme::TwoPhase => {}
+                PhasingScheme::ProtectedLeft if left_turn_only => {
+                    let (ns_left, ew_left) = state.phase.left_colors();
+                    return match group {
+                        SignalGroup::NorthSouth => ns_left,
+                        SignalGroup::EastWest => ew_left,
+                    };
+                }
+                PhasingScheme::ProtectedLeft => {}
+                PhasingScheme::SplitApproach => {
+                    if let Some(approach) = approach {
+                        return state.phase.approach_colors()[approach.index()];
+                    }
+                }
+            }
+        }
+        self.color(junction_id, group)
+    }
+
+    pub(crate) fn phasing_scheme(&self, junction_id: u64) -> PhasingScheme {
+        self.junctions
+            .get(&junction_id)
+            .map_or(PhasingScheme::TwoPhase, |state| state.timing.phasing_scheme)
+    }
+
+    pub(crate) fn allows_right_turn_on_red(&self, junction_id: u64) -> bool {
+        self.junctions
+            .get(&junction_id)
+            .is_none_or(|state| state.timing.right_turn_on_red)
+    }
+
     pub(crate) fn remaining_s(&self, junction_id: u64) -> Option<f64> {
         let state = self.junctions.get(&junction_id)?;
         (!state.held()).then(|| (state.duration(self.config) - state.elapsed).max(0.0))
@@ -626,18 +1007,48 @@ impl JunctionSignalController {
             .iter()
             .map(|(&junction_id, state)| {
                 let colors = self.colors(Some(state));
+                let (north_south_left, east_west_left) = state.phase.left_colors();
+                let mut approach = state.phase.approach_colors();
+                if state.timing.phasing_scheme == PhasingScheme::TwoPhase {
+                    if let Some(ns) = self.legacy_colors[0] {
+                        approach[0] = ns;
+                        approach[1] = ns;
+                    }
+                    if let Some(ew) = self.legacy_colors[1] {
+                        approach[2] = ew;
+                        approach[3] = ew;
+                    }
+                }
+                let (ns_queue, ew_queue) = match state.timing.phasing_scheme {
+                    PhasingScheme::TwoPhase => (
+                        state.demand.queued[0] + state.demand.left_queued[0],
+                        state.demand.queued[1] + state.demand.left_queued[1],
+                    ),
+                    PhasingScheme::ProtectedLeft | PhasingScheme::SplitApproach => {
+                        (state.demand.queued[0], state.demand.queued[1])
+                    }
+                };
                 JunctionSignalSnapshot {
                     junction_id,
                     x: state.x,
                     y: state.y,
+                    phasing_scheme: state.timing.phasing_scheme,
                     north_south: colors.north_south,
                     east_west: colors.east_west,
+                    north_south_left,
+                    east_west_left,
+                    north_approach: approach[0],
+                    south_approach: approach[1],
+                    east_approach: approach[2],
+                    west_approach: approach[3],
                     phase: state.phase,
                     remaining_s: self.remaining_s(junction_id),
                     timing: state.timing,
                     override_mode: state.override_mode,
-                    ns_queue: state.demand.queued[0],
-                    ew_queue: state.demand.queued[1],
+                    ns_queue,
+                    ew_queue,
+                    ns_left_queue: state.demand.left_queued[0] as usize,
+                    ew_left_queue: state.demand.left_queued[1] as usize,
                     ns_wait_s: state.wait[0],
                     ew_wait_s: state.wait[1],
                 }

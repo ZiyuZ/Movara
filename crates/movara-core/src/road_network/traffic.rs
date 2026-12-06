@@ -9,7 +9,7 @@ use crate::error::{CoreError, ensure_finite};
 use crate::math::{Pose3, Vec3, normalize_angle};
 use crate::opendrive::parameter_error;
 use crate::signal::SignalColor;
-use crate::signal_control::{JunctionDemand, JunctionSignalController};
+use crate::signal_control::{JunctionDemand, JunctionSignalController, PhasingScheme};
 use crate::traffic_model::{DriverStyle, TrafficModelPreset, sample_driver_profile};
 
 use super::cyclists;
@@ -38,7 +38,9 @@ pub(super) fn red_or_yellow_stop(
     signals: &JunctionSignalController,
 ) -> Option<f64> {
     let (id, group) = lane.signal_junction_id.zip(lane.signal_group)?;
-    (signals.color(id, group) != SignalColor::Green).then(|| signal_stop(lane))
+    (signals.lane_color(id, group, lane.approach_direction, lane.left_turn_only)
+        != SignalColor::Green)
+        .then(|| signal_stop(lane))
 }
 
 pub(super) type Occupant = (u64, f64, f64);
@@ -348,15 +350,37 @@ impl OpenWorldTraffic {
             let lane = &self.network.driving_lanes[vehicle.lane_index];
             if let Some((id, group)) = lane.signal_junction_id.zip(lane.signal_group) {
                 let distance = signal_stop(lane) - vehicle.s_along_lane;
-                demand.entry(id).or_default().observe_approach(
-                    group,
-                    if distance.abs() < 1e-6 { 0.0 } else { distance },
-                    vehicle.speed,
-                );
+                let distance = if distance.abs() < 1e-6 { 0.0 } else { distance };
+                let entry = demand.entry(id).or_default();
+                if lane.left_turn_only {
+                    entry.observe_left_approach(group, distance, vehicle.speed);
+                } else {
+                    entry.observe_approach(group, distance, vehicle.speed);
+                }
+                if let Some(approach) = lane.approach_direction {
+                    entry.observe_approach_direction(approach, distance, vehicle.speed);
+                }
             }
             if vehicle.s_along_lane <= 35.0 && vehicle.speed < 1.5 {
                 for &(id, direction) in &self.downstream_signals[vehicle.lane_index] {
-                    demand.entry(id).or_default().downstream[direction] += 1.0;
+                    if signals.phasing_scheme(id) == PhasingScheme::TwoPhase {
+                        demand.entry(id).or_default().downstream[direction] += 1.0;
+                    }
+                }
+                for &(id, direction) in &self.through_downstream_signals[vehicle.lane_index] {
+                    if signals.phasing_scheme(id) == PhasingScheme::ProtectedLeft {
+                        demand.entry(id).or_default().downstream[direction] += 1.0;
+                    }
+                }
+                for &(id, direction) in &self.left_downstream_signals[vehicle.lane_index] {
+                    if signals.phasing_scheme(id) == PhasingScheme::ProtectedLeft {
+                        demand.entry(id).or_default().left_downstream[direction] += 1.0;
+                    }
+                }
+                for &(id, slot) in &self.approach_downstream_signals[vehicle.lane_index] {
+                    if signals.phasing_scheme(id) == PhasingScheme::SplitApproach {
+                        demand.entry(id).or_default().approach_downstream[slot] += 1.0;
+                    }
                 }
             }
         }
@@ -514,7 +538,21 @@ impl OpenWorldTraffic {
             }
             let nearest_gap = target_leader.map_or(gap, |(target_gap, _)| gap.min(target_gap));
             let free_distance = (nearest_gap - 0.35).max(0.0);
-            let mut stop_line = red_or_yellow_stop(lane, &signals);
+            let rtor_permitted = self.right_turn_on_red_permitted(
+                original,
+                lane,
+                &signals,
+                &occupants,
+                &pedestrians,
+            );
+            if rtor_permitted {
+                cruise = cruise.min(4.5);
+            }
+            let mut stop_line = if rtor_permitted {
+                None
+            } else {
+                red_or_yellow_stop(lane, &signals)
+            };
             if parameters.keep_clear
                 && !lane.is_junction_lane
                 && successors.clone().next().is_some()
@@ -537,7 +575,7 @@ impl OpenWorldTraffic {
             let hazard_distance = self.hazard_distance(hazard_pose, (length, width, height));
             let queued = lane.signal_junction_id.is_some()
                 && vehicle.queue_departure(
-                    red_or_yellow_stop(lane, &signals).is_some(),
+                    !rtor_permitted && red_or_yellow_stop(lane, &signals).is_some(),
                     remaining,
                     gap + length,
                     leader_speed,
@@ -732,7 +770,9 @@ impl OpenWorldTraffic {
             let mut path = Vec::new();
             loop {
                 let lane = &self.network.driving_lanes[vehicle.lane_index];
-                if let Some(stop) = red_or_yellow_stop(lane, &signals) {
+                if !(path.is_empty() && rtor_permitted)
+                    && let Some(stop) = red_or_yellow_stop(lane, &signals)
+                {
                     // If the light changed after the vehicle passed the line, hold its position.
                     limited_by_traffic |= s > stop.max(lane_start_s);
                     s = s.min(stop.max(lane_start_s));
@@ -983,6 +1023,64 @@ impl OpenWorldTraffic {
             active_count: self.vehicles.len(),
             spawned_count,
             despawned_count,
+        })
+    }
+
+    fn right_turn_on_red_permitted(
+        &self,
+        vehicle: &NetworkVehicle,
+        lane: &DirectedLane,
+        signals: &JunctionSignalController,
+        occupants: &LaneOccupants,
+        pedestrians: &[NetworkPedestrian],
+    ) -> bool {
+        let Some((id, group)) = lane.signal_junction_id.zip(lane.signal_group) else {
+            return false;
+        };
+        if !lane.right_turn_only || !signals.allows_right_turn_on_red(id) {
+            return false;
+        }
+        if signals.lane_color(id, group, lane.approach_direction, lane.left_turn_only)
+            != SignalColor::Red
+        {
+            return false;
+        }
+        // Require slowing near the stop line before checking cross-traffic and pedestrians.
+        if signal_stop(lane) - vehicle.s_along_lane > 1.5 || vehicle.speed > 2.0 {
+            return false;
+        }
+        if self.pedestrian_yield_distance(vehicle, pedestrians) <= 12.0 {
+            return false;
+        }
+        let mut successors = self.network.usable_successors(lane, vehicle.is_cyclist());
+        let Some(first) = successors.next() else {
+            return false;
+        };
+        std::iter::once(first).chain(successors).all(|next| {
+            self.junction_route_open(next, occupants)
+                && self
+                    .network
+                    .conflict_graph
+                    .lane_conflicts(next)
+                    .iter()
+                    .all(|zone| {
+                        let lo = zone.other_s_enter - CROSS_LANE_RANGE_M - 8.0;
+                        let hi = zone.other_s_exit;
+                        let conflict_occupied = occupants[zone.other_lane]
+                            .iter()
+                            .any(|&(other_id, s, _)| other_id != vehicle.id && s >= lo && s <= hi);
+                        let upstream_occupied = lo < 0.0
+                            && self.network.driving_lanes[zone.other_lane]
+                                .predecessors
+                                .iter()
+                                .any(|&pred| {
+                                    let pred_len = self.network.driving_lanes[pred].length;
+                                    occupants[pred].iter().any(|&(other_id, s, _)| {
+                                        other_id != vehicle.id && pred_len - s <= -lo
+                                    })
+                                });
+                        !conflict_occupied && !upstream_occupied
+                    })
         })
     }
 

@@ -38,6 +38,11 @@ impl WalkingPath {
     pub(super) fn new(points: &[Vec3]) -> Result<Self, CoreError> {
         let mut points = points.to_vec();
         points.dedup();
+        if points.len() < 2 {
+            return Err(map_error(
+                "walking path requires at least two distinct points",
+            ));
+        }
         let mut stations = Vec::with_capacity(points.len());
         let mut length = 0.0;
         for (index, point) in points.iter().enumerate() {

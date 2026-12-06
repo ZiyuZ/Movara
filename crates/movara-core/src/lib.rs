@@ -46,14 +46,15 @@ pub use opendrive::{
 };
 pub use road_network::{
     Crosswalk3D, DirectedLane, LaneChange, LaneKey, NetworkVehicle, OpenWorldTraffic, RoadNetwork,
-    SignalMarker3D, TrafficFlowConfig, TrafficStepStats, are_vertically_separated,
+    SignalMarker3D, SignalizedJunction, TrafficFlowConfig, TrafficStepStats,
+    are_vertically_separated,
 };
 pub use schema::{Command, CommandResult, DomainEvent, StepResult, WorldSnapshot};
 pub use signal::{SignalColor, SignalController, SignalGroup, SignalSnapshot, SignalTimingConfig};
 pub use signal_control::{
-    JunctionDemand, JunctionPhase, JunctionSignalController, JunctionSignalOverride,
-    JunctionSignalSnapshot, JunctionTiming, ProgressionAxis, SignalControlStrategy,
-    SignalControllerConfig,
+    ApproachDirection, JunctionDemand, JunctionPhase, JunctionSignalController,
+    JunctionSignalOverride, JunctionSignalSnapshot, JunctionTiming, PhasingScheme, ProgressionAxis,
+    SignalControlStrategy, SignalControllerConfig,
 };
 pub use simulation::{PedestrianSpawnSpec, Simulation, SimulationConfig, VehicleSpawnSpec};
 pub use traffic_model::{IdmParameters, TrafficModelPreset};
