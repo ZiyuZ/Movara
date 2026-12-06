@@ -2,6 +2,7 @@ extends PanelContainer
 class_name UiFloatingPanel
 
 signal pinned_changed(pinned: bool)
+signal close_requested
 
 @export var pinned := false:
 	set(value):
@@ -19,11 +20,28 @@ var pin_button: Button
 var close_button: Button
 var anchor_button: Control
 var _header: HBoxContainer
+var _header_separator: HSeparator
+var _chrome_built := false
 var _dragging := false
 var _chinese := false
 
 
 func _ready() -> void:
+	_ensure_chrome()
+	var host := get_parent()
+	if host is Control and not host.resized.is_connected(reflow):
+		host.resized.connect(reflow)
+	if not resized.is_connected(reflow):
+		resized.connect(reflow)
+	if not visibility_changed.is_connected(_on_visibility_changed):
+		visibility_changed.connect(_on_visibility_changed)
+	_refresh_pin()
+
+
+func _ensure_chrome() -> void:
+	if _chrome_built:
+		return
+	_chrome_built = true
 	theme_type_variation = &"FloatingCard"
 	var column := VBoxContainer.new()
 	add_child(column)
@@ -38,24 +56,41 @@ func _ready() -> void:
 	pin_button.toggle_mode = true
 	pin_button.toggled.connect(func(value: bool) -> void: pinned = value)
 	close_button = _header_button()
-	close_button.pressed.connect(hide)
-	column.add_child(HSeparator.new())
+	close_button.add_theme_constant_override("icon_max_width", 16)
+	close_button.pressed.connect(_on_close_pressed)
+	_header_separator = HSeparator.new()
+	column.add_child(_header_separator)
 	content = VBoxContainer.new()
 	content.add_theme_constant_override("separation", 7)
 	column.add_child(content)
-	get_parent().resized.connect(reflow)
-	resized.connect(reflow)
-	visibility_changed.connect(func() -> void: _dragging = false)
-	_refresh_pin()
 
 
-func configure(title: String, anchor: Control, pin_icon: Texture2D, close_icon: Texture2D) -> void:
+func _on_visibility_changed() -> void:
+	_dragging = false
+
+
+func _on_close_pressed() -> void:
+	hide()
+	close_requested.emit()
+
+
+func configure(title: String, anchor: Control, pin_icon: Texture2D, close_icon: Texture2D, options: Dictionary = {}) -> void:
+	_ensure_chrome()
 	heading.text = title
+	if is_instance_valid(anchor_button) and anchor_button != anchor and anchor_button.item_rect_changed.is_connected(reflow):
+		anchor_button.item_rect_changed.disconnect(reflow)
 	anchor_button = anchor
-	pin_button.icon = pin_icon
+	if pin_icon != null:
+		pin_button.icon = pin_icon
 	pin_button.add_theme_constant_override("icon_max_width", 16)
-	close_button.icon = close_icon
-	if anchor_button != null:
+	pin_button.visible = bool(options.get("show_pin", true))
+	if close_icon != null:
+		close_button.icon = close_icon
+	close_button.add_theme_constant_override("icon_max_width", 16)
+	_header_separator.visible = bool(options.get("show_separator", true))
+	heading.theme_type_variation = &"AccentLabel" if bool(options.get("accent_heading", false)) else &""
+	content.add_theme_constant_override("separation", int(options.get("separation", 7)))
+	if anchor_button != null and not anchor_button.item_rect_changed.is_connected(reflow):
 		anchor_button.item_rect_changed.connect(reflow)
 
 
@@ -69,6 +104,8 @@ func reflow() -> void:
 	if not is_inside_tree() or not visible:
 		return
 	var host := get_parent() as Control
+	if host == null:
+		return
 	if pinned or not is_instance_valid(anchor_button):
 		position = position.clamp(Vector2.ZERO, (host.size - size).max(Vector2.ZERO))
 		return
@@ -104,6 +141,9 @@ func _on_header_input(event: InputEvent) -> void:
 		_dragging = event.pressed
 		accept_event()
 	elif event is InputEventMouseMotion and _dragging:
+		if (event.button_mask & MOUSE_BUTTON_MASK_LEFT) == 0:
+			_dragging = false
+			return
 		position += event.relative
 		reflow()
 		accept_event()

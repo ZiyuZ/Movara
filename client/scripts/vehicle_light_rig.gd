@@ -44,9 +44,13 @@ func mount(visual: Node3D, profile: Dictionary, model_scale: float = 1.0) -> voi
 						continue
 					var box := AABB(xf * vertices[0], Vector3.ZERO)
 					for vertex in vertices:
-						var point := xf * vertex
-						box = box.expand(point)
-						if group == "headlights":
+						box = box.expand(xf * vertex)
+					var x_sign := int(rule.get("x_sign", 0))
+					if (x_sign > 0 and box.get_center().x <= 0.3) or (x_sign < 0 and box.get_center().x >= -0.3):
+						continue
+					if group == "headlights":
+						for vertex in vertices:
+							var point := xf * vertex
 							var band := 0 if point.z < 0.0 else 1
 							point.x += lift
 							head_bands[band] = head_bands[band].expand(point) if head_bands[band].size != Vector3.ZERO else AABB(point, Vector3.ONE * 0.000001)
@@ -61,6 +65,9 @@ func mount(visual: Node3D, profile: Dictionary, model_scale: float = 1.0) -> voi
 						instance.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
 						instance.cull_mode = BaseMaterial3D.CULL_DISABLED
 						instance.emission_enabled = false
+						if instance.albedo_texture != null and instance.emission_texture == null:
+							instance.emission_texture = instance.albedo_texture
+							instance.emission_operator = BaseMaterial3D.EMISSION_OP_MULTIPLY
 						mesh.set_surface_override_material(surface, instance)
 						_materials[group].append(instance)
 						lens_bounds[group].append(box)
@@ -113,10 +120,12 @@ func _mount_surface_overlay(arrays: Array, xf: Transform3D, side: int, lift: flo
 		var c := xf * vertices[indices[i + 2] if not indices.is_empty() else i + 2]
 		var center := (a + b + c) / 3.0
 		if side == 0 or (center.z < 0.0) == (side < 0):
-			var outward := Vector3(center.x, 0, center.z).normalized() * 0.002
+			var radial := Vector3(center.x, 0.0, center.z)
+			var outward := (radial.normalized() * 0.002) if radial.length_squared() > 1e-8 else Vector3.ZERO
 			outward.x += signf(center.x) * lift
 			result.append_array([a + outward, b + outward, c + outward])
-			var normal := (c - a).cross(b - a).normalized()
+			var cross := (c - a).cross(b - a)
+			var normal := cross.normalized() if cross.length_squared() > 1e-10 else Vector3.UP
 			normals.append_array([normal, normal, normal])
 	if result.is_empty():
 		return null

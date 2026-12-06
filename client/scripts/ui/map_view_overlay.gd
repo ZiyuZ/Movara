@@ -3,17 +3,19 @@ extends Control
 signal junction_focus_requested(junction: Dictionary)
 signal follow_changed(id: int)
 signal driver_view_requested
+signal reset_north_requested
 
 const UiStrings := preload("res://scripts/ui/ui_strings.gd")
 const JunctionSignalCard := preload("res://scripts/ui/junction_signal_card.gd")
 const EntityCard := preload("res://scripts/ui/map_entity_card.gd")
-const BADGE_SIZES := [Vector2(16, 8), Vector2(40, 16), Vector2(108, 26)]
+const BADGE_SIZES := [Vector2(24, 12), Vector2(56, 22), Vector2(142, 34)]
 const LAMP_COLORS := {"Red": Color("#ef4444"), "Yellow": Color("#f6b51e"), "Green": Color("#22c55e")}
 
 var junction_card: JunctionSignalCard
 var entity_card: EntityCard
 var selected_entity := -1
 var follow_id := -1
+var _strings: UiStrings
 var _junctions: Dictionary = {}
 var _entities: Dictionary = {}
 var _snapshot: Dictionary = {}
@@ -21,13 +23,30 @@ var _tier := 0
 var _pointer := Vector2.INF
 var _badge_style := StyleBoxFlat.new()
 var _active_style := StyleBoxFlat.new()
+var _compass_button: Button
+var _compass_dial: Control
+var _compass_label: Label
+var _compass_yaw := 0.0
+var _compass_last_yaw := NAN
+var _compass_last_top := NAN
+var _compass_normal_style := StyleBoxFlat.new()
+var _compass_active_style := StyleBoxFlat.new()
 
 
 func build(strings: UiStrings, close_icon: Texture2D) -> void:
+	_strings = strings
+	z_index = 2
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	for style in [_badge_style, _active_style]:
 		style.set_corner_radius_all(8)
 		style.set_border_width_all(1)
+	for style in [_compass_normal_style, _compass_active_style]:
+		style.set_corner_radius_all(6)
+		style.set_border_width_all(1)
+		style.content_margin_left = 8
+		style.content_margin_right = 8
+		style.content_margin_top = 4
+		style.content_margin_bottom = 4
 	theme_changed.connect(_refresh_theme)
 	_refresh_theme()
 	junction_card = JunctionSignalCard.new()
@@ -35,7 +54,6 @@ func build(strings: UiStrings, close_icon: Texture2D) -> void:
 	junction_card.build(strings, close_icon)
 	junction_card.visibility_changed.connect(queue_redraw)
 	entity_card = EntityCard.new()
-	entity_card.z_index = 11
 	add_child(entity_card)
 	entity_card.build(strings, close_icon)
 	entity_card.visibility_changed.connect(func() -> void:
@@ -44,12 +62,116 @@ func build(strings: UiStrings, close_icon: Texture2D) -> void:
 			queue_redraw())
 	entity_card.follow_requested.connect(func() -> void: set_follow(-1 if follow_id == selected_entity else selected_entity))
 	entity_card.drive_requested.connect(func() -> void: driver_view_requested.emit())
+	_build_compass_button()
+
+
+func _build_compass_button() -> void:
+	_compass_button = Button.new()
+	_compass_button.name = "CompassButton"
+	_compass_button.z_as_relative = false
+	_compass_button.z_index = 20
+	_compass_button.focus_mode = Control.FOCUS_NONE
+	_compass_button.anchor_left = 1.0
+	_compass_button.anchor_right = 1.0
+	_compass_button.anchor_top = 0.0
+	_compass_button.anchor_bottom = 0.0
+	_compass_button.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_compass_button.offset_right = -18.0
+	_compass_button.offset_top = 64.0
+	_compass_button.custom_minimum_size = Vector2(48, 30)
+	_compass_button.pressed.connect(func() -> void: reset_north_requested.emit())
+	add_child(_compass_button)
+
+	var row := HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 5)
+	row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_compass_button.add_child(row)
+
+	_compass_dial = Control.new()
+	_compass_dial.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_compass_dial.custom_minimum_size = Vector2(18, 18)
+	_compass_dial.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_compass_dial.draw.connect(_draw_compass_dial)
+	row.add_child(_compass_dial)
+
+	_compass_label = Label.new()
+	_compass_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_compass_label.text = "N"
+	_compass_label.add_theme_font_size_override("font_size", 12)
+	row.add_child(_compass_label)
+	_refresh_compass_style()
+
+
+func refresh_language() -> void:
+	if junction_card != null:
+		junction_card.refresh_language()
+	if entity_card != null:
+		entity_card.refresh_language()
+	if _compass_button != null and _strings != null:
+		_compass_button.tooltip_text = _strings.text("Reset North (Yaw 0°)", "点击回正北（偏航归零）")
+
+
+func set_compass_state(yaw_rad: float, top_offset: float = 64.0) -> void:
+	var wrapped := wrapf(yaw_rad, -PI, PI)
+	if is_equal_approx(wrapped, _compass_last_yaw) and is_equal_approx(top_offset, _compass_last_top):
+		return
+	_compass_last_yaw = wrapped
+	_compass_last_top = top_offset
+	_compass_yaw = wrapped
+	if _compass_button == null:
+		return
+	_compass_button.offset_top = top_offset
+	var deg := roundi(rad_to_deg(_compass_yaw))
+	var deviated := absf(_compass_yaw) >= deg_to_rad(0.8) and deg != 0
+	_compass_label.text = ("N %+d°" % deg) if deviated else "N"
+	_compass_button.custom_minimum_size.x = 76.0 if deviated else 48.0
+	_compass_button.reset_size()
+	_refresh_compass_style()
+	_compass_dial.queue_redraw()
+
+
+func _refresh_compass_style() -> void:
+	if _compass_button == null:
+		return
+	var deviated := absf(_compass_yaw) >= deg_to_rad(0.8) and roundi(rad_to_deg(_compass_yaw)) != 0
+	var style := _compass_active_style if deviated else _compass_normal_style
+	for state in ["normal", "hover", "pressed"]:
+		_compass_button.add_theme_stylebox_override(state, style)
+	if _compass_label != null:
+		var ink := get_theme_color("accent", "Movara") if deviated else get_theme_color("text", "Movara")
+		_compass_label.add_theme_color_override("font_color", ink)
+	if _strings != null:
+		_compass_button.tooltip_text = _strings.text("Reset North (Yaw 0°)", "点击回正北（偏航归零）")
+
+
+func _draw_compass_dial() -> void:
+	var center := _compass_dial.size * 0.5
+	var r := minf(center.x, center.y) - 1.5
+	var deviated := absf(_compass_yaw) >= deg_to_rad(0.8) and roundi(rad_to_deg(_compass_yaw)) != 0
+	var ring := get_theme_color("accent", "Movara") if deviated else get_theme_color("muted", "Movara")
+	_compass_dial.draw_arc(center, r, 0.0, TAU, 24, ring, 1.3, true)
+	var north_dir := Vector2.UP.rotated(-_compass_yaw)
+	var side := north_dir.orthogonal()
+	var tip := center + north_dir * (r - 1.5)
+	var tail := center - north_dir * (r * 0.55)
+	_compass_dial.draw_colored_polygon(PackedVector2Array([
+		tip,
+		center + side * 3.2,
+		center - side * 3.2,
+	]), Color("#ef4444"))
+	_compass_dial.draw_colored_polygon(PackedVector2Array([
+		tail,
+		center - side * 2.8,
+		center + side * 2.8,
+	]), ring)
 
 
 static func semantic_tier(pixels_per_meter: float) -> int:
-	if pixels_per_meter < 2.2:
+	if pixels_per_meter < 1.8:
 		return 0
-	return 1 if pixels_per_meter < 4.2 else 2
+	return 1 if pixels_per_meter < 3.6 else 2
 
 
 func sync_projection(snapshot: Dictionary, tier: int, project_junction: Callable, project_entity: Callable) -> void:
@@ -60,7 +182,7 @@ func sync_projection(snapshot: Dictionary, tier: int, project_junction: Callable
 	for junction: Dictionary in snapshot.get("junction_signals", []):
 		var anchor: Vector2 = project_junction.call(junction)
 		if anchor.is_finite():
-			var center := anchor if tier == 0 else anchor + (Vector2(34, -24) if tier == 1 else Vector2(60, -30))
+			var center := anchor if tier == 0 else anchor + (Vector2(42, -26) if tier == 1 else Vector2(82, -34))
 			var dimensions: Vector2 = BADGE_SIZES[tier]
 			_junctions[int(junction["junction_id"])] = {
 				"state": junction, "anchor": anchor, "bounds": Rect2(center - dimensions * 0.5, dimensions),
@@ -122,7 +244,7 @@ func _hit_junction(pointer: Vector2) -> int:
 	for id in _junctions:
 		var bounds: Rect2 = _junctions[id]["bounds"]
 		var d := bounds.get_center().distance_squared_to(pointer)
-		if bounds.grow(2).has_point(pointer) and d < distance:
+		if bounds.grow(4).has_point(pointer) and d < distance:
 			hit = id
 			distance = d
 	return hit
@@ -153,7 +275,7 @@ func _refresh_cards() -> void:
 			if controller.get("strategy") == "GreenWave":
 				var axis := "y" if controller.get("progression_axis") == "Y" else "x"
 				var origin := float(junction[axis])
-				for item: Dictionary in _snapshot["junction_signals"]:
+				for item: Dictionary in _snapshot.get("junction_signals", []):
 					origin = minf(origin, item[axis])
 				offset = (float(junction[axis]) - origin) / float(controller["progression_speed_mps"])
 			junction_card.sync_state(junction, controller, offset)
@@ -173,6 +295,13 @@ func _refresh_theme() -> void:
 	_badge_style.border_color = get_theme_color("border", "Movara")
 	_active_style.bg_color = get_theme_color("accent_fill", "Movara")
 	_active_style.border_color = get_theme_color("accent", "Movara")
+	_compass_normal_style.bg_color = get_theme_color("card", "Movara")
+	_compass_normal_style.border_color = get_theme_color("border", "Movara")
+	_compass_active_style.bg_color = get_theme_color("accent_fill", "Movara")
+	_compass_active_style.border_color = get_theme_color("accent", "Movara")
+	_refresh_compass_style()
+	if _compass_dial != null:
+		_compass_dial.queue_redraw()
 	queue_redraw()
 
 
@@ -189,29 +318,30 @@ func _draw() -> void:
 			continue
 		var active: bool = id == hovered or id == junction_card.junction_id
 		var state: Dictionary = entry["state"]
-		var left: Color = LAMP_COLORS[state["north_south"]]
-		var right: Color = LAMP_COLORS[state["east_west"]]
+		var left: Color = LAMP_COLORS.get(String(state.get("north_south", "Red")), LAMP_COLORS["Red"])
+		var right: Color = LAMP_COLORS.get(String(state.get("east_west", "Red")), LAMP_COLORS["Red"])
 		var center := bounds.get_center()
 		if _tier == 0:
-			draw_circle(center - Vector2(4, 0), 3.0, left, true, -1.0, true)
-			draw_circle(center + Vector2(4, 0), 3.0, right, true, -1.0, true)
+			draw_style_box(_active_style if active else _badge_style, bounds)
+			draw_circle(center - Vector2(5, 0), 3.6, left, true, -1.0, true)
+			draw_circle(center + Vector2(5, 0), 3.6, right, true, -1.0, true)
 			continue
 		var anchor: Vector2 = entry["anchor"]
-		draw_line(anchor, Vector2(bounds.position.x + 5.0, bounds.end.y - 3.0),
-			Color(_active_style.border_color if active else _badge_style.border_color, 0.8), 1.0, true)
+		draw_line(anchor, Vector2(bounds.position.x + 6.0, bounds.end.y - 3.0),
+			Color(_active_style.border_color if active else _badge_style.border_color, 0.8), 1.2, true)
 		draw_style_box(_active_style if active else _badge_style, bounds)
 		if _tier == 1:
-			draw_circle(center - Vector2(8, 0), 4, left, true, -1.0, true)
-			draw_circle(center + Vector2(8, 0), 4, right, true, -1.0, true)
+			draw_circle(center - Vector2(11, 0), 5.5, left, true, -1.0, true)
+			draw_circle(center + Vector2(11, 0), 5.5, right, true, -1.0, true)
 			continue
 		var p := bounds.position
-		draw_circle(p + Vector2(10, 13), 4, left, true, -1.0, true)
-		draw_circle(p + Vector2(43, 13), 4, right, true, -1.0, true)
-		draw_string(font, p + Vector2(17, 17), "NS", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, ink)
-		draw_string(font, p + Vector2(50, 17), "EW", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, ink)
+		draw_circle(p + Vector2(13, 17), 6.0, left, true, -1.0, true)
+		draw_circle(p + Vector2(58, 17), 6.0, right, true, -1.0, true)
+		draw_string(font, p + Vector2(22, 22), "NS", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, ink)
+		draw_string(font, p + Vector2(67, 22), "EW", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, ink)
 		var remaining: Variant = state["remaining_s"]
 		var timer := "—" if remaining == null else "%ds" % ceili(float(remaining))
-		draw_string(font, p + Vector2(71, 17), timer, HORIZONTAL_ALIGNMENT_RIGHT, 30, 12, ink)
+		draw_string(font, p + Vector2(96, 22), timer, HORIZONTAL_ALIGNMENT_RIGHT, 38, 14, ink)
 	if _entities.has(selected_entity):
 		var bounds: Rect2 = _entities[selected_entity]["bounds"]
 		var outline := bounds.grow(3)

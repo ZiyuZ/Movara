@@ -80,6 +80,7 @@ func build(config: ClientConfig, palette: CommandPalette, strings: UiStrings, sc
 	_icons = icons
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	z_index = 30
 	_build_environment_panel()
 	_build_cockpit_panel()
 	_build_traffic_panel()
@@ -91,7 +92,7 @@ func build(config: ClientConfig, palette: CommandPalette, strings: UiStrings, sc
 func _make_settings_panel(id: String, english: String, chinese: String, start_pinned: bool = false) -> FloatingPanel:
 	var panel := FloatingPanel.new()
 	panel.name = id.capitalize() + "Panel"
-	panel.z_index = 17
+	panel.z_index = 0
 	panel.pinned = start_pinned
 	panel.hide()
 	add_child(panel)

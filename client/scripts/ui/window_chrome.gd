@@ -53,7 +53,7 @@ func build(palette: CommandPalette, strings: UiStrings, maps: Array[Dictionary],
 	_command_palette = palette
 	_strings = strings
 	_icons = ClientIcons.load_controls()
-	z_index = 10
+	z_index = 30
 	theme_type_variation = &"TitleBar"
 	var hbox := HBoxContainer.new()
 	hbox.add_theme_constant_override("separation", 6)
@@ -85,14 +85,14 @@ func build(palette: CommandPalette, strings: UiStrings, maps: Array[Dictionary],
 	_search_slot.add_child(_command_search_button)
 
 	_btn_play = UiStrings.button("Pause", _command_palette.execute_command.bind("sim.run"), "Run / Pause (Space)")
-	_btn_view = UiStrings.button("2D", _command_palette.execute_command.bind("view.toggle"), "Cycle Map / Drive / 2D (Tab)")
+	_btn_view = UiStrings.button("Map", _command_palette.execute_command.bind("view.toggle"), "Toggle Map / Drive (Tab)")
 	_btn_view.icon = _icons.get("layers")
 	_btn_mode = UiStrings.button("Auto", _command_palette.execute_command.bind("control.toggle"), "Switch Auto / Jolt (M)")
 	_btn_mode.icon = _icons.get("car")
 	_btn_env = _make_toolbar_dropdown("Env", "环境", "sun", "environment.controls")
 	_strings.tooltip(_btn_env, "Environment and cockpit controls", "环境与座舱控制")
 	_strings.tooltip(_btn_play, "Run / Pause (Space)", "运行 / 暂停（空格）")
-	_strings.tooltip(_btn_view, "Cycle Map / Drive / 2D (Tab)", "切换地图／驾驶／二维（Tab）")
+	_strings.tooltip(_btn_view, "Toggle Map / Drive (Tab)", "切换地图／驾驶（Tab）")
 	_strings.tooltip(_btn_mode, "Switch Auto / Jolt (M)", "切换自动 / 手动（M）")
 	_strings.tooltip(_command_search_button, "Command Palette (Ctrl+K or Ctrl+Shift+P)", "命令面板（Ctrl+K 或 Ctrl+Shift+P）")
 	_btn_cockpit = _make_toolbar_dropdown("Cockpit", "座舱", "eye", "cockpit.controls")
@@ -191,10 +191,10 @@ func toolbar_ready() -> bool:
 	return not _command_search_button.disabled
 
 
-func refresh_toolbar(ready: bool, is_3d: bool, halted: bool, critical: bool) -> void:
+func refresh_toolbar(ready: bool, is_3d: bool, halted: bool, critical: bool, flat_2d_only: bool = false) -> void:
 	_btn_play.disabled = not ready or halted
 	_btn_mode.disabled = not ready or critical
-	_btn_view.disabled = not ready
+	_btn_view.disabled = not ready or flat_2d_only
 	_btn_env.set_available(ready)
 	_btn_cockpit.set_available(ready and is_3d)
 	_btn_traffic.set_available(ready)
@@ -262,6 +262,7 @@ func _build_titlebar_menus(bar: HBoxContainer, entries: Array[Dictionary], traff
 	for id in ["preferences.open", "preferences.reload", "preferences.language", "preferences.theme"]:
 		_add_menu_command(preferences, id)
 	preferences.add_separator()
+	_add_menu_command(preferences, "preferences.flat_2d_mode", true)
 	_add_menu_command(preferences, "preferences.auto_hide_titlebar", true)
 	_add_menu_command(preferences, "preferences.auto_hide_titlebar_in_3d", true)
 	preferences.add_separator()

@@ -158,8 +158,14 @@ static func _carla_car_lights(front: Vector3, rear: Vector3) -> Dictionary:
 	var rear_turn := rear + Vector3(0.0, -0.039, 0.0)
 	var reverse := rear + Vector3(0.0, -0.078, 0.0)
 	return {
-		"headlights": {"mounts": [_mirror_lamp(front), front], "size": Vector2(0.14, 0.035)},
-		"brake": {"mounts": [_mirror_lamp(rear), rear], "size": Vector2(0.13, 0.035)},
+		"headlights": {
+			"surfaces": ["*|M_*_FrontLight*", "*|M_*_LightFront*", "*|M_*_LightsFront*", "*|M_*_HeadLights*"],
+			"x_sign": 1, "mounts": [_mirror_lamp(front), front], "size": Vector2(0.14, 0.035),
+		},
+		"brake": {
+			"surfaces": ["*|M_*_BackLight*", "*|M_*_LightBack*", "*|M_*_LightsBack*", "*|M_*_RearLight*", "*|M_BMWGranTourer_HeadLights"],
+			"x_sign": -1, "mounts": [_mirror_lamp(rear), rear], "size": Vector2(0.13, 0.035),
+		},
 		"left_blinker": {"mounts": [_mirror_lamp(front_turn), _mirror_lamp(rear_turn)], "size": Vector2(0.09, 0.024)},
 		"right_blinker": {"mounts": [front_turn, rear_turn], "size": Vector2(0.09, 0.024)},
 		"reverse": {"mounts": [_mirror_lamp(reverse), reverse], "size": Vector2(0.08, 0.022)},
@@ -172,7 +178,7 @@ static func _mirror_lamp(point: Vector3) -> Vector3:
 
 static func two_wheeler_lights(front: Vector3, rear: Vector3) -> Dictionary:
 	return {
-		"headlights": {"mounts": [front], "size": Vector2(0.08, 0.05)},
+		"headlights": {"surfaces": ["*|MI_*_FrontLamp*"], "x_sign": 1, "mounts": [front], "size": Vector2(0.08, 0.05)},
 		"brake": {"mounts": [rear], "size": Vector2(0.07, 0.035)},
 		"left_blinker": {"mounts": [front + Vector3(0, -0.03, -0.11), rear + Vector3(0, -0.02, -0.10)], "size": Vector2(0.046, 0.026)},
 		"right_blinker": {"mounts": [front + Vector3(0, -0.03, 0.11), rear + Vector3(0, -0.02, 0.10)], "size": Vector2(0.046, 0.026)},

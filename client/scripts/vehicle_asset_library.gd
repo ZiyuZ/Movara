@@ -12,7 +12,7 @@ const PASSENGER_POOL: Array[String] = ["hatchback", "taxi", "van", "small_car"]
 const HEAVY_POOL: Array[String] = ["bus", "truck_2t"]
 const PEDESTRIAN_ASSETS: Array[String] = ["human_casual", "human_elegant"]
 const PEDESTRIAN_HEIGHTS: Array[float] = [1.38, 1.52, 1.62, 1.68, 1.74, 1.79, 1.84]
-const COCKPIT_CACHE_VERSION := 2
+const COCKPIT_CACHE_VERSION := 3
 const LARGE_GLB_BYTES := 8 * 1024 * 1024
 # Measured in the imported coordinate system, including the centimeter units of Honda e.
 const EGO_ASSET_ID := "lexus_rx450h"
@@ -161,7 +161,7 @@ func instantiate_pedestrian(entity_id: int) -> Node3D:
 	return null
 
 
-func instantiate_vehicle(asset_id: String, target_length: float = 0.0, paint_seed: int = -1) -> Dictionary:
+func instantiate_vehicle(asset_id: String, target_length: float = 0.0, paint_seed: int = -1, rider_seed: int = -1) -> Dictionary:
 	var proto := _get_or_load_prototype(asset_id)
 	if proto == null:
 		return {}
@@ -199,17 +199,197 @@ func instantiate_vehicle(asset_id: String, target_length: float = 0.0, paint_see
 			var sm := mats[i] as StandardMaterial3D
 			if sm != null:
 				sm.albedo_color = tint
+	if _carla_cyclists.has(asset_id):
+		_attach_cyclist_rider(wrapper, instance, instance.scale.x, maxi(0, rider_seed if rider_seed >= 0 else paint_seed))
+	configure_npc_shadows(wrapper)
 	return rig
 
 
+func _pick_adult_carla_pedestrian_id(seed: int) -> String:
+	_ensure_manifest()
+	var adults: Array[String] = []
+	for id in _carla_pedestrians:
+		if _motion_sets.get(id, "") in ["gen2", "gen3"] and has_asset(id):
+			adults.append(id)
+	if adults.is_empty():
+		adults = _available_assets(_carla_pedestrians)
+	return "" if adults.is_empty() else adults[posmod(seed, adults.size())]
+
+
+func _attach_cyclist_rider(wrapper: Node3D, bike_instance: Node3D, bike_scale: float, seed: int) -> void:
+	var bike_sk := bike_instance.find_child("Skeleton3D", true, false) as Skeleton3D
+	if bike_sk == null:
+		return
+	var ped_id := _pick_adult_carla_pedestrian_id(seed)
+	if ped_id.is_empty():
+		return
+	var ped_proto := _get_or_load_prototype(ped_id)
+	if ped_proto == null:
+		return
+
+	var seat_idx := bike_sk.find_bone(&"Seat")
+	var hl_idx := bike_sk.find_bone(&"HandlerLeftSocket")
+	var hr_idx := bike_sk.find_bone(&"HandlerRightSocket")
+	var pl_idx := bike_sk.find_bone(&"LeftPedalGeo")
+	var pr_idx := bike_sk.find_bone(&"RightPedalGeo")
+	if seat_idx < 0 or hl_idx < 0 or hr_idx < 0:
+		return
+
+	var bike_to_wrapper := _transform_relative_to(bike_sk, wrapper)
+	var seat_pos := bike_to_wrapper * bike_sk.get_bone_global_pose(seat_idx).origin
+	var hand_l := bike_to_wrapper * bike_sk.get_bone_global_pose(hl_idx).origin
+	var hand_r := bike_to_wrapper * bike_sk.get_bone_global_pose(hr_idx).origin
+	var pedal_l := bike_to_wrapper * bike_sk.get_bone_global_pose(pl_idx).origin if pl_idx >= 0 else seat_pos + Vector3(0.05, -0.58, -0.16)
+	var pedal_r := bike_to_wrapper * bike_sk.get_bone_global_pose(pr_idx).origin if pr_idx >= 0 else seat_pos + Vector3(-0.08, -0.58, 0.16)
+	pedal_l.z = minf(pedal_l.z, -0.14)
+	pedal_r.z = maxf(pedal_r.z, 0.14)
+
+	var rider := ped_proto.duplicate() as Node3D
+	rider.name = "CyclistRider"
+	var locomotion := rider.find_child("Locomotion", false, false)
+	if locomotion != null:
+		rider.remove_child(locomotion)
+		locomotion.free()
+	var ped_sk := rider.find_child("Skeleton3D", true, false) as Skeleton3D
+	if ped_sk == null:
+		rider.free()
+		return
+	ped_sk.reset_bone_poses()
+	ped_sk.force_update_all_bone_transforms()
+	rider.scale = Vector3.ONE * clampf(bike_scale, 0.90, 1.05)
+	wrapper.add_child(rider)
+
+	var sk_to_wrapper := _transform_relative_to(ped_sk, wrapper)
+	var hips_idx := ped_sk.find_bone(&"crl_hips__C")
+	var handle_mid := 0.5 * (hand_l + hand_r)
+	var seat_anchor := seat_pos + Vector3(clampf((handle_mid.x - seat_pos.x - 0.55) * 0.45, 0.0, 0.12), 0.05, 0.0)
+	if hips_idx >= 0:
+		var hips_pos := sk_to_wrapper * _bone_global_pose(ped_sk, hips_idx).origin
+		rider.position += seat_anchor - hips_pos
+		sk_to_wrapper = _transform_relative_to(ped_sk, wrapper)
+
+	var reach := handle_mid - seat_anchor
+	var lean_rad := clampf(atan2(maxf(reach.x - 0.06, 0.08), 0.34 + maxf(reach.y, -0.15)), deg_to_rad(14.0), deg_to_rad(60.0))
+	var sk_right := (sk_to_wrapper.basis.inverse() * Vector3.BACK).normalized()
+	_rotate_bone_around_sk_axis(ped_sk, &"crl_spine__C", sk_right, -lean_rad * 0.5)
+	_rotate_bone_around_sk_axis(ped_sk, &"crl_spine01__C", sk_right, -lean_rad * 0.5)
+	_rotate_bone_around_sk_axis(ped_sk, &"crl_neck__C", sk_right, lean_rad * 0.72)
+
+	_solve_two_bone_ik(ped_sk, sk_to_wrapper, &"crl_thigh__L", &"crl_leg__L", &"crl_foot__L", pedal_l, Vector3(1.0, 0.2, -0.25))
+	_solve_two_bone_ik(ped_sk, sk_to_wrapper, &"crl_thigh__R", &"crl_leg__R", &"crl_foot__R", pedal_r, Vector3(1.0, 0.2, 0.25))
+	_solve_two_bone_ik(ped_sk, sk_to_wrapper, &"crl_arm__L", &"crl_foreArm__L", &"crl_hand__L", hand_l, Vector3(-0.35, -0.85, -0.45))
+	_solve_two_bone_ik(ped_sk, sk_to_wrapper, &"crl_arm__R", &"crl_foreArm__R", &"crl_hand__R", hand_r, Vector3(-0.35, -0.85, 0.45))
+	ped_sk.force_update_all_bone_transforms()
+
+
+static func _bone_global_pose(sk: Skeleton3D, idx: int) -> Transform3D:
+	var xf := sk.get_bone_pose(idx)
+	var parent := sk.get_bone_parent(idx)
+	while parent >= 0:
+		xf = sk.get_bone_pose(parent) * xf
+		parent = sk.get_bone_parent(parent)
+	return xf
+
+
+static func _transform_relative_to(node: Node3D, ancestor: Node3D) -> Transform3D:
+	var xf := Transform3D.IDENTITY
+	var cur: Node = node
+	while cur != null and cur != ancestor:
+		if cur is Node3D:
+			xf = (cur as Node3D).transform * xf
+		cur = cur.get_parent()
+	return xf
+
+
+static func _rotate_bone_around_sk_axis(sk: Skeleton3D, bone_name: StringName, sk_axis: Vector3, angle_rad: float) -> void:
+	var idx := sk.find_bone(bone_name)
+	if idx < 0:
+		return
+	var b_global := _bone_global_pose(sk, idx).basis
+	var local_axis := (b_global.inverse() * sk_axis).normalized()
+	var cur := sk.get_bone_pose_rotation(idx)
+	sk.set_bone_pose_rotation(idx, (cur * Quaternion(local_axis, angle_rad)).normalized())
+
+
+static func _aim_bone_sk(sk: Skeleton3D, bone_idx: int, from_dir_sk: Vector3, to_dir_sk: Vector3) -> void:
+	if from_dir_sk.length_squared() < 1e-6 or to_dir_sk.length_squared() < 1e-6:
+		return
+	var f := from_dir_sk.normalized()
+	var t := to_dir_sk.normalized()
+	var dot := clampf(f.dot(t), -1.0, 1.0)
+	if dot > 0.9999:
+		return
+	var delta_sk: Quaternion
+	if dot < -0.9999:
+		var ortho := Vector3.UP.cross(f)
+		if ortho.length_squared() < 1e-4:
+			ortho = Vector3.RIGHT.cross(f)
+		delta_sk = Quaternion(ortho.normalized(), PI)
+	else:
+		delta_sk = Quaternion(f, t)
+	var b_global := _bone_global_pose(sk, bone_idx).basis
+	var q_local := (b_global.inverse() * Basis(delta_sk) * b_global).get_rotation_quaternion()
+	var cur := sk.get_bone_pose_rotation(bone_idx)
+	sk.set_bone_pose_rotation(bone_idx, (cur * q_local).normalized())
+
+
+static func _solve_two_bone_ik(
+	sk: Skeleton3D,
+	sk_to_wrapper: Transform3D,
+	root_name: StringName,
+	mid_name: StringName,
+	end_name: StringName,
+	target_wrapper: Vector3,
+	pole_dir_wrapper: Vector3
+) -> void:
+	var b_root := sk.find_bone(root_name)
+	var b_mid := sk.find_bone(mid_name)
+	var b_end := sk.find_bone(end_name)
+	if b_root < 0 or b_mid < 0 or b_end < 0:
+		return
+	var target_sk := sk_to_wrapper.affine_inverse() * target_wrapper
+	var pole_sk := (sk_to_wrapper.basis.inverse() * pole_dir_wrapper).normalized()
+	var p_root := _bone_global_pose(sk, b_root).origin
+	var p_mid := _bone_global_pose(sk, b_mid).origin
+	var p_end := _bone_global_pose(sk, b_end).origin
+	var l1 := p_root.distance_to(p_mid)
+	var l2 := p_mid.distance_to(p_end)
+	if l1 < 0.01 or l2 < 0.01:
+		return
+	var to_target := target_sk - p_root
+	var dist := clampf(to_target.length(), absf(l1 - l2) + 0.02, l1 + l2 - 0.008)
+	var dir := to_target.normalized() if to_target.length_squared() > 1e-6 else Vector3.DOWN
+	var bend_normal := dir.cross(pole_sk)
+	if bend_normal.length_squared() < 1e-5:
+		bend_normal = dir.cross(Vector3.UP)
+	bend_normal = bend_normal.normalized()
+	var bend_out := bend_normal.cross(dir).normalized()
+	var cos_alpha := clampf((l1 * l1 + dist * dist - l2 * l2) / (2.0 * l1 * dist), -1.0, 1.0)
+	var sin_alpha := sqrt(maxf(0.0, 1.0 - cos_alpha * cos_alpha))
+	var desired_mid := p_root + dir * (l1 * cos_alpha) + bend_out * (l1 * sin_alpha)
+	_aim_bone_sk(sk, b_root, p_mid - p_root, desired_mid - p_root)
+	var p_mid_new := _bone_global_pose(sk, b_mid).origin
+	var p_end_new := _bone_global_pose(sk, b_end).origin
+	_aim_bone_sk(sk, b_mid, p_end_new - p_mid_new, target_sk - p_mid_new)
+
+
 static func configure_npc_shadows(visual: Node3D) -> void:
-	for mesh: MeshInstance3D in visual.find_children("*", "MeshInstance3D", true, false):
-		if mesh.mesh == null or mesh.get_parent() is LightRig:
+	var meshes: Array[Node] = visual.find_children("*", "MeshInstance3D", true, false)
+	if visual is MeshInstance3D:
+		meshes.append(visual)
+	for child in meshes:
+		var mesh := child as MeshInstance3D
+		if mesh == null or mesh.mesh == null or mesh.get_parent() is LightRig:
+			continue
+		if (mesh.layers & 1) == 0 or mesh.name in ["DigitalClusterScreen", "ClusterBacking"]:
 			continue
 		var opaque := false
 		for surface in mesh.mesh.get_surface_count():
 			var material := mesh.get_active_material(surface)
-			if not material is BaseMaterial3D or material.transparency != BaseMaterial3D.TRANSPARENCY_ALPHA:
+			if not material is BaseMaterial3D or (
+				material.transparency != BaseMaterial3D.TRANSPARENCY_ALPHA
+				and material.transparency != BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS
+			):
 				opaque = true
 				break
 		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if opaque else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

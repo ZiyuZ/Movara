@@ -24,23 +24,36 @@ const STOPPED_COLOR := Color(0.937, 0.267, 0.267, 1.0)
 
 var ego_vehicle: JoltEgoVehicle
 const ENVIRONMENT_TRANSITION_SECONDS := 1.1
-const MAP_MIN_ALTITUDE := 18.0
-const MAP_MAX_ALTITUDE := 240.0
-const MAP_HIGH_ALTITUDE := 115.0
-const MAP_NEAR_ALTITUDE := 22.0
+const MAP_MIN_ALTITUDE := 15.0
+const MAP_MAX_ALTITUDE := 280.0
+const MAP_DEFAULT_ALTITUDE := 90.0
+const MAP_2D_BLEND_START := 105.0
+const MAP_2D_BLEND_END := 150.0
+const MAP_HIGH_ALTITUDE := 120.0
+const MAP_MID_ALTITUDE := 72.0
+const MAP_NEAR_ALTITUDE := 20.0
+const CHASE_MIN_DISTANCE := 3.8
+const CHASE_MAX_DISTANCE := 16.0
+const CHASE_DEFAULT_DISTANCE := 11.5
+const CHASE_EXIT_COCKPIT_DISTANCE := 6.0
+const CHASE_ENTER_FROM_MAP_DISTANCE := 13.5
+var defer_ego_visual: bool = false
 var camera: Camera3D
 var map_orbit_mode := false
-var map_altitude := 155.0
+var map_altitude := MAP_DEFAULT_ALTITUDE
 var map_pitch_deg := -88.0
 var map_follow_id := -1
-var _map_target_altitude := 155.0
+var _map_target_altitude := MAP_DEFAULT_ALTITUDE
 var _map_focus := Vector3.ZERO
 var _map_target_focus := Vector3.ZERO
 var _map_yaw := 0.0
 var _map_tilt := 0.0
+var _map_north_tween: Tween
 var _free_look := Vector2.ZERO
 var _free_look_dragging := false
 var _chase_offset := Vector3.ZERO
+var _chase_distance := CHASE_DEFAULT_DISTANCE
+var _chase_target_distance := CHASE_DEFAULT_DISTANCE
 var _atmosphere := {}
 var _atmosphere_tween: Tween
 var _surface_from := Vector4.ZERO
@@ -100,6 +113,7 @@ func _ready() -> void:
 
 	ego_vehicle = JoltEgoVehicle.new()
 	ego_vehicle.name = "JoltEgoVehicle"
+	ego_vehicle.defer_visual = defer_ego_visual
 	add_child(ego_vehicle)
 
 	camera = Camera3D.new()
@@ -172,17 +186,62 @@ func reset_free_look() -> void:
 
 
 func reset_map_orbit(focus: Vector3) -> void:
+	if _map_north_tween != null:
+		_map_north_tween.kill()
 	_map_focus = focus
 	_map_target_focus = focus
-	map_altitude = 155.0
+	map_altitude = MAP_DEFAULT_ALTITUDE
 	_map_target_altitude = map_altitude
 	_map_yaw = 0.0
 	_map_tilt = 0.0
 	map_follow_id = -1
 
 
-func zoom_map(steps: float) -> void:
-	_map_target_altitude = clampf(_map_target_altitude * pow(0.82, steps), MAP_MIN_ALTITUDE, MAP_MAX_ALTITUDE)
+func prepare_map_from_chase() -> void:
+	if _map_north_tween != null:
+		_map_north_tween.kill()
+	if ego_vehicle == null:
+		return
+	var offset := camera.global_position - ego_vehicle.global_position
+	_map_focus = ego_vehicle.global_position
+	_map_target_focus = ego_vehicle.global_position
+	map_altitude = clampf(offset.y, MAP_MIN_ALTITUDE + 1.0, MAP_MAX_ALTITUDE)
+	_map_target_altitude = clampf(maxf(map_altitude * 1.18, 22.0), MAP_MIN_ALTITUDE + 2.0, MAP_MAX_ALTITUDE)
+	var xz := Vector2(offset.x, offset.z)
+	_map_yaw = atan2(xz.x, xz.y) if xz.length_squared() > 0.001 else 0.0
+	_map_tilt = 0.0
+	map_follow_id = -1
+
+
+func scroll_driving_camera(steps: float) -> String:
+	if driver_cockpit_mode:
+		if steps < 0.0:
+			_chase_distance = CHASE_EXIT_COCKPIT_DISTANCE
+			_chase_target_distance = clampf(CHASE_EXIT_COCKPIT_DISTANCE * pow(0.85, steps), CHASE_MIN_DISTANCE + 0.8, CHASE_MAX_DISTANCE - 0.5)
+			_chase_offset = Vector3.ZERO
+			return "chase"
+		return ""
+	_chase_target_distance = _chase_target_distance * pow(0.85, steps)
+	if steps > 0.0 and _chase_target_distance < CHASE_MIN_DISTANCE:
+		_chase_target_distance = CHASE_MIN_DISTANCE
+		return "cockpit"
+	if steps < 0.0 and _chase_target_distance > CHASE_MAX_DISTANCE:
+		_chase_target_distance = CHASE_MAX_DISTANCE
+		return "map"
+	_chase_target_distance = clampf(_chase_target_distance, CHASE_MIN_DISTANCE, CHASE_MAX_DISTANCE)
+	return ""
+
+
+func zoom_map(steps: float, allow_chase_handoff: bool = true) -> bool:
+	var next_alt := _map_target_altitude * pow(0.82, steps)
+	if allow_chase_handoff and steps > 0.0 and next_alt < MAP_MIN_ALTITUDE:
+		_chase_distance = CHASE_ENTER_FROM_MAP_DISTANCE
+		_chase_target_distance = CHASE_ENTER_FROM_MAP_DISTANCE
+		_chase_offset = Vector3.ZERO
+		_free_look = Vector2.ZERO
+		return true
+	_map_target_altitude = clampf(next_alt, MAP_MIN_ALTITUDE, MAP_MAX_ALTITUDE)
+	return false
 
 
 func focus_map(focus: Vector3) -> void:
@@ -204,14 +263,45 @@ func pan_map(motion: Vector2) -> void:
 
 
 func rotate_map(motion: Vector2) -> void:
+	if _map_north_tween != null:
+		_map_north_tween.kill()
 	_map_yaw = wrapf(_map_yaw - motion.x * 0.005, -PI, PI)
 	_map_tilt = clampf(_map_tilt - motion.y * 0.14, -14.0, 14.0)
+
+
+func reset_map_north() -> void:
+	if _map_north_tween != null:
+		_map_north_tween.kill()
+	_map_north_tween = create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	_map_north_tween.tween_property(self, "_map_yaw", 0.0, 0.35)
+
+
+func map_yaw() -> float:
+	return _map_yaw
+
+
+func map_focus() -> Vector3:
+	return _map_focus
+
+
+func map_2d_blend() -> float:
+	if not map_orbit_mode:
+		return 0.0
+	return clampf(smoothstep(MAP_2D_BLEND_START, MAP_2D_BLEND_END, map_altitude), 0.0, 1.0)
+
+
+func map_pixels_per_meter(viewport_height: float) -> float:
+	if camera == null:
+		return 5.6
+	var dist := maxf(camera.global_position.distance_to(_map_focus), 1.0)
+	var world_h := 2.0 * dist * tan(deg_to_rad(camera.fov * 0.5))
+	return maxf(viewport_height, 1.0) / maxf(world_h, 0.01)
 
 
 func map_semantic_tier() -> int:
 	if map_altitude >= MAP_HIGH_ALTITUDE:
 		return 0
-	return 1 if map_altitude >= 48.0 else 2
+	return 1 if map_altitude >= MAP_MID_ALTITUDE else 2
 
 
 func _update_map_camera(delta: float, ego_id: int) -> void:
@@ -225,7 +315,9 @@ func _update_map_camera(delta: float, ego_id: int) -> void:
 	map_altitude = lerpf(map_altitude, _map_target_altitude, weight)
 	_map_focus = _map_focus.lerp(_map_target_focus, weight)
 	var overhead := smoothstep(MAP_NEAR_ALTITUDE, MAP_HIGH_ALTITUDE, map_altitude)
-	map_pitch_deg = clampf(lerpf(-42.0, -88.0, overhead) + _map_tilt * (1.0 - 0.8 * overhead), -89.5, -28.0)
+	var blend_2d := map_2d_blend()
+	var base_pitch := lerpf(-42.0, -88.0, overhead) + _map_tilt * (1.0 - 0.8 * overhead)
+	map_pitch_deg = clampf(lerpf(base_pitch, -89.5, blend_2d), -89.5, -28.0)
 	var back := Vector3.BACK.rotated(Vector3.UP, _map_yaw)
 	var horizontal := map_altitude / tan(deg_to_rad(-map_pitch_deg))
 	camera.global_position = _map_focus + Vector3.UP * map_altitude + back * horizontal
@@ -261,7 +353,12 @@ func project_map_entity(entity: Dictionary) -> Rect2:
 
 
 func set_driver_cockpit_mode(enabled: bool) -> void:
+	var was_cockpit := driver_cockpit_mode
 	driver_cockpit_mode = enabled
+	if was_cockpit and not enabled and _chase_target_distance < CHASE_MIN_DISTANCE + 0.8:
+		_chase_distance = CHASE_EXIT_COCKPIT_DISTANCE
+		_chase_target_distance = CHASE_EXIT_COCKPIT_DISTANCE
+		_chase_offset = Vector3.ZERO
 	if ego_vehicle != null:
 		ego_vehicle.set_cockpit_view(enabled)
 	if camera != null:
@@ -296,9 +393,17 @@ func _setup_environment() -> void:
 
 	_sun = DirectionalLight3D.new()
 	_sun.shadow_enabled = true
-	_sun.shadow_bias = 0.045
-	_sun.shadow_normal_bias = 0.75
-	_sun.directional_shadow_max_distance = 180.0
+	_sun.light_cull_mask = 0xFFFFFFFF
+	_sun.shadow_opacity = 1.0
+	_sun.shadow_bias = 0.015
+	_sun.shadow_normal_bias = 0.25
+	_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	_sun.directional_shadow_split_1 = 0.06
+	_sun.directional_shadow_split_2 = 0.16
+	_sun.directional_shadow_split_3 = 0.40
+	_sun.directional_shadow_blend_splits = true
+	_sun.directional_shadow_fade_start = 0.85
+	_sun.directional_shadow_max_distance = 260.0
 	add_child(_sun)
 
 
@@ -419,9 +524,12 @@ func _apply_surface_blend() -> void:
 		_ring_road_material.roughness = lerpf(0.88, 0.18, wetness)
 		_ring_road_material.albedo_color = ROAD_MAT_COLOR.darkened(wetness * 0.22)
 	for mesh: MeshInstance3D in _cover_surfaces:
-		mesh.material_overlay = _surface_cover_overlay if cover > 0.0 or sand > 0.0 else _cover_surfaces[mesh]
+		if is_instance_valid(mesh):
+			mesh.material_overlay = _surface_cover_overlay if cover > 0.0 or sand > 0.0 else _cover_surfaces[mesh]
 	for entry in _road_surfaces:
 		var mesh: MeshInstance3D = entry["mesh"]
+		if not is_instance_valid(mesh):
+			continue
 		var original: StandardMaterial3D = entry["original"]
 		var wet: StandardMaterial3D = entry["wet"]
 		wet.roughness = lerpf(original.roughness, 0.18, wetness)
@@ -732,7 +840,7 @@ func parse_glb_to_state(asset_path: String) -> Dictionary:
 	return {"ok": true, "doc": doc, "state": state}
 
 
-func mount_parsed_glb(parsed: Dictionary) -> Dictionary:
+func _clear_world() -> void:
 	clear_entities()
 	for child in _world_root.get_children():
 		_world_root.remove_child(child)
@@ -750,6 +858,10 @@ func mount_parsed_glb(parsed: Dictionary) -> Dictionary:
 	_ring_road_material = null
 	_cover_surfaces.clear()
 	_road_wetness = -1.0
+
+
+func mount_parsed_glb(parsed: Dictionary) -> Dictionary:
+	_clear_world()
 
 	if not bool(parsed.get("ok", false)):
 		return {"ok": false, "error": String(parsed.get("error", "parse failed")), "collider_meshes": 0}
@@ -915,22 +1027,7 @@ func _attach_road_colliders(node: Node) -> int:
 
 
 func build_from_map(bridge: MovaraBridge, map_data: Dictionary) -> void:
-	clear_entities()
-	for child in _world_root.get_children():
-		child.queue_free()
-	_signal_lamps.clear()
-	_glb_signal_nodes.clear()
-	_signal_centers.clear()
-	_junction_light_states.clear()
-	_streetlight_positions.clear()
-	_streetlight_lens_sizes.clear()
-	_streetlight_lenses = null
-	_update_streetlights()
-	lighting_availability_changed.emit()
-	_road_surfaces.clear()
-	_ring_road_material = null
-	_cover_surfaces.clear()
-	_road_wetness = -1.0
+	_clear_world()
 
 	if map_data.is_empty():
 		return
@@ -1427,7 +1524,6 @@ func _create_npc_node(kind: String, entity: Dictionary) -> Node3D:
 		if asset_id != "":
 			var rig := _asset_library.instantiate_vehicle(asset_id, l, int(entity["id"]))
 			if not rig.is_empty():
-				VehicleAssetLibrary.configure_npc_shadows(rig["node"])
 				root.add_child(rig["node"])
 				root.set_meta("vehicle_lights", rig["lights"])
 				return root
@@ -1452,6 +1548,7 @@ func _create_npc_node(kind: String, entity: Dictionary) -> Node3D:
 
 		var bounds := AABB(Vector3(-l * 0.5 - 0.002, 0, -w * 0.5), Vector3(l + 0.004, 1.56, w))
 		root.set_meta("vehicle_lights", VehicleAssetLibrary.mount_fallback_lights(root, bounds))
+		VehicleAssetLibrary.configure_npc_shadows(root)
 	else:
 		var id := int(entity["id"])
 		var reaction := Node3D.new()
@@ -1510,12 +1607,12 @@ func _create_npc_node(kind: String, entity: Dictionary) -> Node3D:
 
 func _create_cyclist(entity: Dictionary) -> Node3D:
 	var root := Node3D.new()
-	var asset_id := _asset_library.pick_cyclist_asset_id(int(entity["id"]))
+	var id := int(entity["id"])
+	var asset_id := _asset_library.pick_cyclist_asset_id(id)
 	var footprint: Dictionary = entity.get("footprint", {}).get("Rectangle", {})
 	if not asset_id.is_empty():
-		var rig := _asset_library.instantiate_vehicle(asset_id, float(footprint.get("length", 0.0)))
+		var rig := _asset_library.instantiate_vehicle(asset_id, float(footprint.get("length", 0.0)), -1, id)
 		if not rig.is_empty():
-			VehicleAssetLibrary.configure_npc_shadows(rig["node"])
 			root.add_child(rig["node"])
 			root.set_meta("vehicle_lights", rig["lights"])
 			return root
@@ -1549,6 +1646,7 @@ func _create_cyclist(entity: Dictionary) -> Node3D:
 	lights.mount(root, VehicleProfiles.resolve({"lights": VehicleProfiles.two_wheeler_lights(front, rear)}, bounds))
 	root.add_child(lights)
 	root.set_meta("vehicle_lights", lights)
+	VehicleAssetLibrary.configure_npc_shadows(root)
 	return root
 
 
@@ -1592,11 +1690,14 @@ func _update_camera(delta: float, ego_id: int = -1) -> void:
 		direction = direction.rotated(direction.cross(up).normalized(), -_free_look.y)
 		camera.look_at(camera.global_position + direction, up)
 	else:
-		var pivot := ego_vehicle.global_position + Vector3.UP * 1.2
-		var target_offset := -fwd * 11.5 + Vector3.UP * 4.8
+		_chase_distance = lerpf(_chase_distance, _chase_target_distance, 1.0 - exp(-12.0 * delta))
+		var t := inverse_lerp(CHASE_MIN_DISTANCE, CHASE_MAX_DISTANCE, _chase_distance)
+		var chase_height := lerpf(1.65, 6.8, clampf(t, 0.0, 1.0))
+		var pivot := ego_vehicle.global_position + Vector3.UP * lerpf(1.35, 1.15, clampf(t, 0.0, 1.0))
+		var target_offset := -fwd * _chase_distance + Vector3.UP * chase_height
 		if _chase_offset == Vector3.ZERO:
 			_chase_offset = target_offset
-		_chase_offset = _chase_offset.lerp(target_offset, 1.0 - exp(-10.0 * delta))
+		_chase_offset = _chase_offset.lerp(target_offset, 1.0 - exp(-12.0 * delta))
 		var orbit := _chase_offset.rotated(Vector3.UP, -_free_look.x)
 		orbit = orbit.rotated(orbit.cross(Vector3.UP).normalized(), _free_look.y)
 		camera.global_position = pivot + orbit

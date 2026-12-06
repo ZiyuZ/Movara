@@ -1,4 +1,4 @@
-extends PanelContainer
+extends "res://scripts/ui/ui_floating_panel.gd"
 
 signal timing_requested(junction_id: int, timing: Dictionary, mode: String)
 signal advance_requested(junction_id: int)
@@ -31,8 +31,7 @@ var _strings: UiStrings
 var _junction: Dictionary = {}
 var _controller: Dictionary = {}
 var _wave_offset := 0.0
-var _dragging := ""
-var _heading: Label
+var _slider_dragging := ""
 var _phase: Label
 var _queues: Label
 var _mode: OptionButton
@@ -44,22 +43,17 @@ var _values: Dictionary[String, Label] = {}
 func build(strings: UiStrings, close_icon: Texture2D) -> void:
 	_strings = strings
 	custom_minimum_size.x = 336
-	theme_type_variation = &"SettingsCard"
-	z_index = 11
+	z_as_relative = false
+	z_index = 12
 	hide()
-	var column := VBoxContainer.new()
-	column.add_theme_constant_override("separation", 8)
-	add_child(column)
-	var header := HBoxContainer.new()
-	column.add_child(header)
-	_heading = Label.new()
-	_heading.theme_type_variation = &"AccentLabel"
-	_heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	header.add_child(_heading)
-	var close := UiStrings.button("", dismiss)
-	close.icon = close_icon
-	_strings.tooltip(close, "Close", "关闭")
-	header.add_child(close)
+	configure("", null, null, close_icon, {
+		"show_pin": false,
+		"show_separator": false,
+		"accent_heading": true,
+		"separation": 8,
+	})
+	close_requested.connect(dismiss)
+	var column := content
 	_phase = Label.new()
 	column.add_child(_phase)
 	_queues = Label.new()
@@ -80,7 +74,7 @@ func build(strings: UiStrings, close_icon: Texture2D) -> void:
 		slider.step = 0.1
 		slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		slider.drag_started.connect(func() -> void: _dragging = key)
+		slider.drag_started.connect(func() -> void: _slider_dragging = key)
 		slider.drag_ended.connect(_finish_drag.bind(key))
 		slider.value_changed.connect(_on_value_changed.bind(key))
 		row.add_child(slider)
@@ -110,11 +104,12 @@ func build(strings: UiStrings, close_icon: Texture2D) -> void:
 
 func dismiss() -> void:
 	junction_id = -1
-	_dragging = ""
+	_slider_dragging = ""
 	hide()
 
 
 func refresh_language() -> void:
+	set_language(_strings.language)
 	var index := 0
 	for titles in MODES.values():
 		_mode.set_item_text(index, _strings.text(titles[0], titles[1]))
@@ -132,7 +127,7 @@ func sync_state(junction: Dictionary, controller: Dictionary, wave_offset: float
 	_mode.select(MODES.keys().find(mode))
 	_next.disabled = mode == "HoldAllRed" or junction["phase"] not in ["NorthSouthGreen", "EastWestGreen"]
 	for key in FIELDS:
-		if _dragging == key:
+		if _slider_dragging == key:
 			continue
 		var value := float(junction["timing"][key])
 		if key == "offset_s":
@@ -157,7 +152,7 @@ static func place_card(card: Control, anchor: Vector2, view_size: Vector2, clear
 
 
 func _refresh_readout() -> void:
-	_heading.text = _strings.text("Junction %d", "路口 %d") % junction_id
+	heading.text = _strings.text("Junction %d", "路口 %d") % junction_id
 	var phase: String = _junction["phase"]
 	var names: Array = PHASE_NAMES.get(phase, [phase, phase])
 	var remaining: Variant = _junction["remaining_s"]
@@ -170,14 +165,14 @@ func _refresh_readout() -> void:
 
 func _on_value_changed(value: float, key: String) -> void:
 	_values[key].text = "%.1f" % value
-	if _dragging.is_empty():
+	if _slider_dragging.is_empty():
 		_commit_value(key, value)
 
 
 func _finish_drag(changed: bool, key: String) -> void:
-	if _dragging != key:
+	if _slider_dragging != key:
 		return
-	_dragging = ""
+	_slider_dragging = ""
 	if changed:
 		_commit_value(key, _sliders[key].value)
 

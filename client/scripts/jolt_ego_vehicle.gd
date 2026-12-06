@@ -34,6 +34,7 @@ const MIRROR_NATIVE_SIZES := [Vector2i(240, 110), Vector2i(240, 110), Vector2i(3
 const MIRROR_REFERENCE_HEIGHT := 152.0
 var manual_enabled: bool = false
 var locked_by_contact: bool = false
+var defer_visual: bool = false
 var driver_eye_mount: Node3D
 var surface_friction_scale: float = 1.0
 var gear := "D"
@@ -118,7 +119,8 @@ func _build_visual_and_collider() -> void:
 	collider.shape = box
 	collider.position = Vector3(0.0, 0.72, 0.0)
 	add_child(collider)
-	_vehicle_rig = _model_library.instantiate_vehicle(ego_model, 4.7)
+	if not defer_visual:
+		_vehicle_rig = _model_library.instantiate_vehicle(ego_model, 4.7)
 	_build_exterior_visual()
 
 
@@ -173,6 +175,7 @@ func _build_exterior_visual() -> void:
 		wheel.rotation = Vector3(PI * 0.5, 0.0, 0.0)
 		wheel.position = Vector3(offset.x, 0.34, offset.z)
 		_exterior_root.add_child(wheel)
+	VehicleAssetLibrary.configure_npc_shadows(_exterior_root)
 
 
 func _build_headlights() -> void:
@@ -380,14 +383,22 @@ func prepare_ego_model(id: String) -> bool:
 	return await _model_library.prepare_cockpit(id, get_tree())
 
 
+func ensure_visual_loaded() -> bool:
+	if not _vehicle_rig.is_empty():
+		return true
+	defer_visual = false
+	return set_ego_model(ego_model)
+
+
 func set_ego_model(id: String) -> bool:
-	if id == ego_model:
+	if id == ego_model and not _vehicle_rig.is_empty():
 		return true
 	if not cockpit_models().has(id):
 		return false
 	var rig := _model_library.instantiate_vehicle(id, 4.7)
 	if rig.is_empty():
 		return false
+	defer_visual = false
 	var in_cockpit := _cockpit_interior.visible
 	for node: Node3D in [_exterior_root, _cockpit_interior, driver_eye_mount]:
 		remove_child(node)
@@ -405,6 +416,7 @@ func set_ego_model(id: String) -> bool:
 	_build_cockpit_interior()
 	_default_eye_position = driver_eye_mount.position
 	_build_physical_mirrors()
+	VehicleAssetLibrary.configure_npc_shadows(_exterior_root)
 	set_visual_steering(_steer_angle)
 	_set_gear(gear)
 	_apply_headlights()

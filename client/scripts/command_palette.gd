@@ -104,7 +104,7 @@ func search(query: String) -> Array[Command]:
 
 
 func _ready() -> void:
-	z_index = 32
+	z_index = 40
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_card = PanelContainer.new()

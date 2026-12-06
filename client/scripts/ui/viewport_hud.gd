@@ -57,7 +57,7 @@ func build(config: ClientConfig, palette: CommandPalette, strings: UiStrings, sc
 	_build_windshield_hud(self)
 	# Viewport red alert border for active contact lock (never alters 3D vehicle paint)
 	_contact_border = Panel.new()
-	_contact_border.z_index = 12
+	_contact_border.z_index = 20
 	_contact_border.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_contact_border.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var border_style := StyleBoxFlat.new()
@@ -73,7 +73,7 @@ func build(config: ClientConfig, palette: CommandPalette, strings: UiStrings, sc
 
 	# Bottom-left fading simulation event bubble feed (AutoCAD / HUD style)
 	_event_feed = SimEventFeed.new()
-	_event_feed.z_index = 14
+	_event_feed.z_index = 20
 	_event_feed.anchor_left = 0.0
 	_event_feed.anchor_right = 0.0
 	_event_feed.anchor_top = 1.0
@@ -88,6 +88,7 @@ func build(config: ClientConfig, palette: CommandPalette, strings: UiStrings, sc
 	# Bottom-right subtle hotkey hint (light frosted pill)
 	_hint_panel = PanelContainer.new()
 	var hint_panel := _hint_panel
+	hint_panel.z_index = 20
 	hint_panel.theme_type_variation = &"StatusCard"
 	hint_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hint_panel.anchor_left = 1.0
@@ -185,11 +186,11 @@ func update_status(snapshot: Dictionary, bridge: MovaraBridge, ego_id: int, halt
 		_hint_label.text = _strings.text("Wheel Zoom · LMB Pan / Select · RMB Orbit · Tab View · F Cockpit",
 			"滚轮缩放 · 左键平移或选择 · 右键旋转 · Tab 切换视图 · F 座舱")
 	elif is_3d_view:
-		_hint_label.text = _strings.text("RMB Look · Tab View · F Camera · M Auto/Jolt · WASD Drive · Z/X Gear · L Lights · Space Run · R Reset",
-			"右键环顾 · Tab 切换视图 · F 视角 · M 自动／手动 · WASD 驾驶 · Z/X 换挡 · L 车灯 · 空格运行 · R 重置")
+		_hint_label.text = _strings.text("Wheel Zoom · RMB Look · Tab View · F Camera · M Auto/Jolt · WASD Drive · Z/X Gear · L Lights · Space Run · R Reset",
+			"滚轮缩放 · 右键环顾 · Tab 切换视图 · F 视角 · M 自动／手动 · WASD 驾驶 · Z/X 换挡 · L 车灯 · 空格运行 · R 重置")
 	else:
-		_hint_label.text = _strings.text("Wheel Zoom · RMB Pan · LMB Select · Tab View · F Cockpit",
-			"滚轮缩放 · 右键平移 · 左键选择 · Tab 切换视图 · F 座舱")
+		_hint_label.text = _strings.text("Wheel Zoom · LMB Pan / Select · RMB Rotate",
+			"滚轮缩放 · 左键平移或选择 · 右键旋转")
 
 
 func _process(_delta: float) -> void:
@@ -363,7 +364,7 @@ func _scale_windshield_hud() -> void:
 
 func _build_windshield_hud(stage: Control) -> void:
 	_windshield_hud = Control.new()
-	_windshield_hud.z_index = 9
+	_windshield_hud.z_index = 20
 	_windshield_hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	stage.add_child(_windshield_hud)
 	_windshield_hud.hide()
@@ -425,7 +426,7 @@ func _build_mirror_panels(stage: Control) -> void:
 	style.shadow_color = Color(0.06, 0.10, 0.18, 0.12)
 	for index in MIRROR_LAYOUT_IDS.size():
 		var frame := PanelContainer.new()
-		frame.z_index = 9
+		frame.z_index = 20
 		frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		frame.add_theme_stylebox_override("panel", style)
 		stage.add_child(frame)
@@ -469,7 +470,7 @@ func _resize_virtual_mirror(index: int, texture: TextureRect) -> void:
 func _build_telemetry_panel(stage: Control) -> void:
 	_telemetry_panel = PanelContainer.new()
 	_telemetry_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_telemetry_panel.z_index = 10
+	_telemetry_panel.z_index = 20
 	_telemetry_panel.theme_type_variation = &"StatusCard"
 	stage.add_child(_telemetry_panel)
 
@@ -513,7 +514,7 @@ func _build_contact_card(stage: Control) -> void:
 	_contact_overlay = CenterContainer.new()
 	_contact_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_contact_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_contact_overlay.z_index = 15
+	_contact_overlay.z_index = 22
 	_contact_overlay.hide()
 	stage.add_child(_contact_overlay)
 

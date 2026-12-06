@@ -2,7 +2,7 @@ extends Control
 
 signal local_requested(map_id: String, preset: String)
 signal remote_requested(address: String)
-signal launch_option_changed(key: String, enabled: bool)
+signal launch_option_changed(key: String, value: Variant)
 signal startup_changed(enabled: bool)
 signal language_requested
 signal return_requested
@@ -28,13 +28,14 @@ var _local_status: Label
 var _remote_status: Label
 var _model_note: Label
 var _busy := false
+var _flat_2d_only := false
 var _pending_action := ""
 var _error_message := ""
 
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
-	z_index = 25
+	z_index = 40
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_background = ColorRect.new()
 	_background.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -115,7 +116,7 @@ func _ready() -> void:
 	var options := HBoxContainer.new()
 	options.add_theme_constant_override("separation", 16)
 	content.add_child(options)
-	_initial_view = _add_launch_option(options, "Initial View", "初始视角", "start_in_3d")
+	_initial_view = _add_launch_option(options, "Initial View", "初始视角", "startup_view")
 	_initial_state = _add_launch_option(options, "Startup State", "启动状态", "start_paused")
 	content.add_child(HSeparator.new())
 	var footer := HBoxContainer.new()
@@ -142,7 +143,11 @@ func _add_launch_option(parent: HBoxContainer, title: String, chinese: String, k
 	var option := OptionButton.new()
 	option.add_item("")
 	option.add_item("")
-	option.item_selected.connect(func(index: int) -> void: launch_option_changed.emit(key, index == 1))
+	option.item_selected.connect(func(index: int) -> void:
+		if key == "startup_view":
+			launch_option_changed.emit(key, "driving" if index == 1 else "map")
+		else:
+			launch_option_changed.emit(key, index == 1))
 	column.add_child(option)
 	return option
 
@@ -168,14 +173,24 @@ func set_language(language: String) -> void:
 	for titles in _models.values():
 		_model.set_item_text(index, _text(titles[0], titles[1]))
 		index += 1
-	_initial_view.set_item_text(0, "2D")
-	_initial_view.set_item_text(1, "3D")
+	_refresh_initial_view_items()
 	_initial_state.set_item_text(0, _text("Run Immediately", "立即运行"))
 	_initial_state.set_item_text(1, _text("Start Paused", "暂停启动"))
 	_update_status()
 
 
-func apply_preferences(options: Dictionary) -> void:
+func _refresh_initial_view_items() -> void:
+	if _flat_2d_only:
+		_initial_view.set_item_text(0, _text("Flat 2D Mode (No 3D)", "纯 2D 轻量模式（不加载 3D）"))
+		_initial_view.set_item_text(1, _text("Driving View", "驾驶视角"))
+		_initial_view.select(0)
+	else:
+		_initial_view.set_item_text(0, _text("Map Overview", "地图总览"))
+		_initial_view.set_item_text(1, _text("Driving View", "驾驶视角"))
+
+
+func apply_preferences(options: Dictionary, flat_2d_only: bool = false) -> void:
+	_flat_2d_only = flat_2d_only
 	var map_index := 0
 	for index in _maps.size():
 		if _maps[index]["id"] == options["last_map"]:
@@ -184,17 +199,19 @@ func apply_preferences(options: Dictionary) -> void:
 	_map.select(map_index)
 	_model.select(maxi(0, _models.keys().find(options["last_traffic_model"])))
 	_address.text = options["remote_address"]
-	_initial_view.select(int(options["start_in_3d"]))
+	_refresh_initial_view_items()
+	if not _flat_2d_only:
+		_initial_view.select(1 if String(options.get("startup_view", "map")) == "driving" else 0)
 	_initial_state.select(int(options["start_paused"]))
 	_startup.set_pressed_no_signal(options["show_launcher"])
 	_refresh_controls()
 
 
-func present(options: Dictionary, can_return: bool) -> void:
+func present(options: Dictionary, can_return: bool, flat_2d_only: bool = false) -> void:
 	_pending_action = ""
 	_error_message = ""
 	_busy = false
-	apply_preferences(options)
+	apply_preferences(options, flat_2d_only)
 	_back.visible = can_return
 	_update_status()
 	show()
@@ -252,7 +269,7 @@ func _refresh_controls() -> void:
 	_model_note.visible = not has_xodr
 	_address.editable = not _busy
 	_startup.disabled = _busy
-	_initial_view.disabled = _busy
+	_initial_view.disabled = _busy or _flat_2d_only
 	_initial_state.disabled = _busy
 	_launch.disabled = _busy or _maps.is_empty()
 	_connect.disabled = _busy

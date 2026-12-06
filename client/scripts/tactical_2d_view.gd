@@ -29,15 +29,33 @@ var snapshot_data: Dictionary = {}
 var interp_alpha: float = 1.0
 var pixels_per_meter: float = 5.6
 var camera_center_core: Vector2 = Vector2.ZERO
-var _dragging: bool = false
+var camera_yaw: float = 0.0
+var _left_press: Vector2 = Vector2.INF
+var _left_dragging: bool = false
+var _right_dragging: bool = false
 var _last_mouse: Vector2 = Vector2.ZERO
 var _prev_by_id: Dictionary = {}
 var _focus_tween: Tween
+var _north_tween: Tween
 
 
 func _ready() -> void:
 	clip_contents = true
 	mouse_exited.connect(func() -> void: map_pointer_moved.emit(Vector2.INF))
+	visibility_changed.connect(func() -> void:
+		if not visible:
+			reset_gestures())
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		reset_gestures()
+
+
+func reset_gestures() -> void:
+	_left_press = Vector2.INF
+	_left_dragging = false
+	_right_dragging = false
 
 
 func focus_junction(junction: Dictionary) -> void:
@@ -45,12 +63,28 @@ func focus_junction(junction: Dictionary) -> void:
 	_focus_tween = create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	_focus_tween.tween_property(self, "camera_center_core", Vector2(junction["x"], junction["y"]), 0.40)
 	_focus_tween.tween_property(self, "pixels_per_meter", 5.6, 0.40)
+	_focus_tween.tween_method(func(_v: float) -> void:
+		map_projection_changed.emit()
+		queue_redraw(), 0.0, 1.0, 0.40)
+
+
+func reset_north() -> void:
+	if _north_tween != null:
+		_north_tween.kill()
+	_north_tween = create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	_north_tween.tween_property(self, "camera_yaw", 0.0, 0.35)
+	_north_tween.parallel().tween_method(func(_v: float) -> void:
+		map_projection_changed.emit()
+		queue_redraw(), 0.0, 1.0, 0.35)
 
 
 func cancel_focus() -> void:
 	if _focus_tween != null:
 		_focus_tween.kill()
 		_focus_tween = null
+	if _north_tween != null:
+		_north_tween.kill()
+		_north_tween = null
 
 
 func project_junction(junction: Dictionary) -> Vector2:
@@ -65,9 +99,9 @@ func project_entity(entity: Dictionary) -> Rect2:
 	if footprint.has("Rectangle"):
 		var rect: Dictionary = footprint["Rectangle"]
 		var yaw: float = pose[1]
-		var fwd := Vector2(cos(yaw), sin(yaw))
-		var side := fwd.orthogonal()
-		var half := (fwd.abs() * float(rect["length"]) + side.abs() * float(rect["width"])) * (0.5 * pixels_per_meter)
+		var fwd_px := core_to_screen(position_core + Vector2(cos(yaw), sin(yaw))) - center
+		var side_px := fwd_px.orthogonal()
+		var half := (fwd_px.abs() * float(rect["length"]) + side_px.abs() * float(rect["width"])) * 0.5
 		half = half.max(Vector2(6, 6))
 		return Rect2(center - half, half * 2)
 	var radius := maxf(7.0, float(footprint.get("Circle", {}).get("radius", 0.35)) * pixels_per_meter)
@@ -79,6 +113,7 @@ func set_map_data(data: Dictionary) -> void:
 	map_data = data
 	opendrive_network = {}
 	camera_center_core = Vector2.ZERO
+	camera_yaw = 0.0
 	pixels_per_meter = 5.6
 	queue_redraw()
 
@@ -87,6 +122,7 @@ func set_opendrive_network(net: Dictionary) -> void:
 	cancel_focus()
 	opendrive_network = net
 	map_data = {}
+	camera_yaw = 0.0
 	if not net.is_empty() and net.has("bounds_min") and net.has("bounds_max"):
 		var mn: Dictionary = net["bounds_min"]
 		var mx: Dictionary = net["bounds_max"]
@@ -119,15 +155,22 @@ func set_interp_alpha(alpha: float) -> void:
 func core_to_screen(core_pos: Vector2) -> Vector2:
 	var center := size * 0.5
 	var rel := core_pos - camera_center_core
-	return Vector2(center.x + rel.x * pixels_per_meter, center.y - rel.y * pixels_per_meter)
+	var c := cos(camera_yaw)
+	var s := sin(camera_yaw)
+	var rx := rel.x * c + rel.y * s
+	var ry := -rel.x * s + rel.y * c
+	return Vector2(center.x + rx * pixels_per_meter, center.y - ry * pixels_per_meter)
 
 
 func screen_to_core(screen_pos: Vector2) -> Vector2:
 	var center := size * 0.5
-	var rel := screen_pos - center
+	var sx := (screen_pos.x - center.x) / pixels_per_meter
+	var sy := -(screen_pos.y - center.y) / pixels_per_meter
+	var c := cos(camera_yaw)
+	var s := sin(camera_yaw)
 	return Vector2(
-		camera_center_core.x + rel.x / pixels_per_meter,
-		camera_center_core.y - rel.y / pixels_per_meter
+		camera_center_core.x + sx * c - sy * s,
+		camera_center_core.y + sx * s + sy * c
 	)
 
 
@@ -142,24 +185,42 @@ func _gui_input(event: InputEvent) -> void:
 			map_projection_changed.emit()
 			queue_redraw()
 		elif event.button_index == MOUSE_BUTTON_RIGHT:
-			_dragging = event.pressed
+			_right_dragging = event.pressed
 			_last_mouse = event.position
-		elif event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
-			if event.shift_pressed:
-				_try_pick_pedestrian(event.position)
+		elif event.button_index == MOUSE_BUTTON_LEFT:
+			if event.pressed:
+				_left_press = event.position
+				_left_dragging = false
+				_last_mouse = event.position
 			else:
-				map_clicked.emit(event.position)
+				if _left_press.is_finite() and not _left_dragging:
+					if event.shift_pressed:
+						_try_pick_pedestrian(event.position)
+					else:
+						map_clicked.emit(event.position)
+				_left_press = Vector2.INF
+				_left_dragging = false
 			accept_event()
 	elif event is InputEventMouseMotion:
 		map_pointer_moved.emit(event.position)
-		if _dragging:
+		if _right_dragging:
 			cancel_focus()
 			var delta: Vector2 = event.position - _last_mouse
 			_last_mouse = event.position
-			camera_center_core += Vector2(-delta.x, delta.y) / pixels_per_meter
-			map_panned.emit()
+			camera_yaw = wrapf(camera_yaw - delta.x * 0.005, -PI, PI)
 			map_projection_changed.emit()
 			queue_redraw()
+		elif _left_press.is_finite():
+			if _left_dragging or _left_press.distance_squared_to(event.position) >= 25.0:
+				_left_dragging = true
+				cancel_focus()
+				camera_center_core += screen_to_core(_last_mouse) - screen_to_core(event.position)
+				_last_mouse = event.position
+				map_panned.emit()
+				map_projection_changed.emit()
+				queue_redraw()
+			else:
+				_last_mouse = event.position
 
 
 func _try_pick_pedestrian(screen_pos: Vector2) -> void:
@@ -254,12 +315,21 @@ func _draw_opendrive_network() -> void:
 
 func _draw_grid() -> void:
 	var step_m := 10.0
-	var top_left := screen_to_core(Vector2.ZERO)
-	var bottom_right := screen_to_core(size)
-	var x0 := floorf(top_left.x / step_m) * step_m
-	var x1 := ceilf(bottom_right.x / step_m) * step_m
-	var y0 := floorf(bottom_right.y / step_m) * step_m
-	var y1 := ceilf(top_left.y / step_m) * step_m
+	var corners: Array[Vector2] = [
+		screen_to_core(Vector2.ZERO),
+		screen_to_core(Vector2(size.x, 0.0)),
+		screen_to_core(Vector2(0.0, size.y)),
+		screen_to_core(size),
+	]
+	var min_c: Vector2 = corners[0]
+	var max_c: Vector2 = corners[0]
+	for corner: Vector2 in corners:
+		min_c = min_c.min(corner)
+		max_c = max_c.max(corner)
+	var x0 := floorf(min_c.x / step_m) * step_m
+	var x1 := ceilf(max_c.x / step_m) * step_m
+	var y0 := floorf(min_c.y / step_m) * step_m
+	var y1 := ceilf(max_c.y / step_m) * step_m
 	var x := x0
 	while x <= x1:
 		draw_line(core_to_screen(Vector2(x, y0)), core_to_screen(Vector2(x, y1)), GRID_COLOR, 1.0, true)
@@ -271,9 +341,13 @@ func _draw_grid() -> void:
 
 
 func _draw_core_rect(min_pt: Vector2, max_pt: Vector2, color: Color) -> void:
-	var a := core_to_screen(Vector2(min_pt.x, max_pt.y))
-	var b := core_to_screen(Vector2(max_pt.x, min_pt.y))
-	draw_rect(Rect2(a, b - a), color, true)
+	var poly := PackedVector2Array([
+		core_to_screen(Vector2(min_pt.x, max_pt.y)),
+		core_to_screen(Vector2(max_pt.x, max_pt.y)),
+		core_to_screen(Vector2(max_pt.x, min_pt.y)),
+		core_to_screen(Vector2(min_pt.x, min_pt.y)),
+	])
+	draw_colored_polygon(poly, color)
 
 
 func _draw_ring_band(radius_inner: float, radius_outer: float, color: Color, segments: int = 96) -> void:
@@ -313,7 +387,7 @@ func _draw_map() -> void:
 	var dash_count := 64
 	var step_ang := TAU / float(dash_count)
 	for i in range(dash_count):
-		var a0 := float(i) * step_ang
+		var a0 := float(i) * step_ang + camera_yaw
 		var a1 := a0 + step_ang * 0.52
 		draw_arc(center_px, ring_r * pixels_per_meter, a0, a1, 4, LANE_MARK_COLOR, 1.4, true)
 
@@ -434,7 +508,7 @@ func _interp_pose_2d(entity: Dictionary) -> Array:
 
 func _draw_cyclist(pos: Vector2, yaw: float, footprint: Dictionary, stopped: bool) -> void:
 	var center := core_to_screen(pos)
-	var direction := Vector2(cos(yaw), -sin(yaw))
+	var direction := (core_to_screen(pos + Vector2(cos(yaw), sin(yaw))) - center).normalized()
 	var length := float(footprint.get("Rectangle", {}).get("length", 1.8))
 	var half := maxf(length * pixels_per_meter * 0.40, 4.0)
 	var heading := direction * half

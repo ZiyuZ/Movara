@@ -100,7 +100,7 @@ const DEFAULT_REMOTE_ADDRESS := "127.0.0.1:17890"
 const DEFAULTS := {
 	"window": {"width": 1600, "height": 900, "maximized": false},
 	"ui": {"language": "en", "theme": "light", "show_telemetry": true,
-		"auto_hide_titlebar": false, "auto_hide_titlebar_in_3d": false},
+		"auto_hide_titlebar": false, "auto_hide_titlebar_in_3d": false, "flat_2d_only": false},
 	"audio": {"enabled": true, "master_volume": 0.6},
 	"cockpit": {
 		"ego_model": "lexus_rx450h",
@@ -113,7 +113,7 @@ const DEFAULTS := {
 	"cockpit_overrides": {},
 	"connection": {
 		"show_launcher": true, "remote_address": DEFAULT_REMOTE_ADDRESS,
-		"start_in_3d": false, "start_paused": false,
+		"startup_view": "map", "start_paused": false,
 		"last_map": "", "last_traffic_model": "IdmStandard",
 	},
 	"traffic": {
@@ -252,6 +252,17 @@ func load_settings() -> Error:
 			connection["last_map"] = old_connection["local_map_id"]
 		if not old_connection.has("last_traffic_model") and old_connection.get("traffic_model") is String:
 			connection["last_traffic_model"] = old_connection["traffic_model"]
+		var sv := String(old_connection.get("startup_view", connection["startup_view"])).to_lower()
+		if sv == "2d":
+			connection["startup_view"] = "map"
+		elif sv == "3d":
+			connection["startup_view"] = "driving"
+		elif sv in ["map", "driving"]:
+			connection["startup_view"] = sv
+		else:
+			connection["startup_view"] = "map"
+	if connection["startup_view"] not in ["map", "driving"]:
+		connection["startup_view"] = "map"
 	if connection["last_traffic_model"] not in ["IdmStandard", "IdmCautious", "IdmAggressive", "Krauss", "Gipps"]:
 		connection["last_traffic_model"] = "IdmStandard"
 	var cockpit: Dictionary = merged["cockpit"]
