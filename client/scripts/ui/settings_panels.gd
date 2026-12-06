@@ -21,6 +21,7 @@ signal calibration_reset_requested
 signal environment_changed(preset: bool)
 signal traffic_params_changed(allow_preset_fallback: bool)
 signal traffic_heterogeneity_changed
+signal signal_controller_changed
 signal debug_visibility_changed(visible: bool)
 
 var _client_config: ClientConfig
@@ -50,6 +51,7 @@ var _weather_index: int = 0
 var _env_panel: FloatingPanel
 var _cockpit_panel: FloatingPanel
 var _traffic_panel: FloatingPanel
+var _signal_strategy: OptionButton
 var _ego_model_picker: OptionButton
 var _cockpit_controls: Array[Control] = []
 var _driver_view_toggle: CheckButton
@@ -81,6 +83,7 @@ func build(config: ClientConfig, palette: CommandPalette, strings: UiStrings, sc
 	_build_environment_panel()
 	_build_cockpit_panel()
 	_build_traffic_panel()
+	_build_signals_panel()
 	_build_debug_panel()
 	resized.connect(reflow)
 
@@ -209,6 +212,7 @@ func refresh_view(is_3d: bool, driving: bool) -> void:
 
 
 func refresh_language() -> void:
+	_refresh_signal_controls()
 	for panel in _panels.values():
 		panel.set_language(_strings.language)
 	for index in SUN_PRESETS.size():
@@ -420,6 +424,52 @@ func _build_traffic_panel() -> void:
 	_traffic_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
 
+func _build_signals_panel() -> void:
+	var panel := _make_settings_panel("signals", "Signals", "信号")
+	panel.custom_minimum_size.x = 370
+	var label := _make_panel_label(panel.content)
+	_strings.label(label, "Scheduling Model", "调度模型")
+	_signal_strategy = OptionButton.new()
+	for strategy in ClientConfig.SIGNAL_STRATEGIES:
+		_signal_strategy.add_item(strategy)
+	_signal_strategy.item_selected.connect(func(index: int) -> void:
+		select_signal_strategy(ClientConfig.SIGNAL_STRATEGIES.keys()[index]))
+	panel.content.add_child(_signal_strategy)
+	for key in ClientConfig.SIGNAL_PARAMETERS:
+		var spec: Array = ClientConfig.SIGNAL_PARAMETERS[key]
+		_add_settings_slider(panel.content, spec[0], spec[1], key, spec[2], spec[3], spec[4], "signal_controller")
+	_refresh_signal_controls()
+
+
+func select_signal_strategy(strategy: String) -> void:
+	_client_config.values["signal_controller"]["strategy"] = strategy
+	_refresh_signal_controls()
+	signal_controller_changed.emit()
+	settings_changed.emit()
+
+
+func _refresh_signal_controls() -> void:
+	var controller: Dictionary = _client_config.values["signal_controller"]
+	var strategies := ClientConfig.SIGNAL_STRATEGIES.keys()
+	for index in strategies.size():
+		var titles: Array = ClientConfig.SIGNAL_STRATEGIES[strategies[index]]
+		_signal_strategy.set_item_text(index, _strings.text(titles[0], titles[1]))
+	var strategy: String = controller["strategy"]
+	_signal_strategy.select(strategies.find(strategy))
+	for key in ["min_green_s", "max_green_s", "gap_out_s"]:
+		_sliders[key].set_block_signals(true)
+	_sliders["min_green_s"].max_value = controller["max_green_s"]
+	_sliders["max_green_s"].min_value = controller["min_green_s"]
+	_sliders["gap_out_s"].max_value = controller["max_green_s"]
+	for key in ["min_green_s", "max_green_s", "gap_out_s"]:
+		_sliders[key].set_block_signals(false)
+	var adaptive := strategy in ["Actuated", "MaxPressure"]
+	_sliders["min_green_s"].editable = adaptive
+	_sliders["max_green_s"].editable = adaptive
+	_sliders["gap_out_s"].editable = strategy == "Actuated"
+	_sliders["progression_speed_mps"].editable = strategy == "GreenWave"
+
+
 func _add_panel_toggle(column: VBoxContainer, english: String, chinese: String, callback: Callable) -> CheckButton:
 	var button := CheckButton.new()
 	_strings.label(button, english, chinese)
@@ -483,6 +533,14 @@ func _on_settings_slider_changed(value: float, key: String, section: String) -> 
 				traffic_heterogeneity_changed.emit()
 			else:
 				traffic_params_changed.emit(false)
+		"signal_controller":
+			if key == "max_green_s":
+				var controller: Dictionary = _client_config.values[section]
+				controller["gap_out_s"] = minf(controller["gap_out_s"], value)
+				_sliders["gap_out_s"].set_value_no_signal(controller["gap_out_s"])
+				update_slider_label("gap_out_s", controller["gap_out_s"])
+			_refresh_signal_controls()
+			signal_controller_changed.emit()
 		"environment":
 			if key in ClientConfig.LIGHT_BRIGHTNESS_KEYS:
 				var environment: Dictionary = _client_config.values["environment"]
@@ -509,6 +567,8 @@ func update_slider_label(key: String, value: float) -> void:
 			label.text = "%d%%" % roundi(value)
 		"precip_intensity", "cloud_cover", "heterogeneity":
 			label.text = "%d%%" % roundi(value * 100.0)
+		"progression_speed_mps":
+			label.text = "%.2f" % value
 		"center_mirror_scale":
 			label.text = "%.2f×" % value
 		_:
@@ -516,6 +576,7 @@ func update_slider_label(key: String, value: float) -> void:
 
 
 func refresh_controls() -> void:
+	_refresh_signal_controls()
 	for key in _sliders:
 		var slider: HSlider = _sliders[key]
 		var value := float(_settings_for_section(slider.get_meta("settings_section"))[key])

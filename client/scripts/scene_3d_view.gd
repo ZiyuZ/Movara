@@ -38,6 +38,8 @@ var _world_root: Node3D
 var _entity_nodes: Dictionary = {} # entity_id -> Node3D
 var _signal_lamps: Array[Dictionary] = []
 var _glb_signal_nodes: Array[Dictionary] = []
+var _signal_centers: Dictionary = {}
+var _junction_light_states: Dictionary = {}
 var _north_south_signal := "Red"
 var _east_west_signal := "Red"
 var _blinker_clock: float = 0.0
@@ -634,6 +636,8 @@ func mount_parsed_glb(parsed: Dictionary) -> Dictionary:
 		child.queue_free()
 	_signal_lamps.clear()
 	_glb_signal_nodes.clear()
+	_signal_centers.clear()
+	_junction_light_states.clear()
 	_streetlight_positions.clear()
 	_streetlight_lens_sizes.clear()
 	_streetlight_lenses = null
@@ -694,6 +698,9 @@ func _collect_glb_signal_bulbs(node: Node) -> void:
 		if powered == null:
 			continue
 		pair["group"] = SpatialFrame.signal_group_from_flat_mesh(powered)
+		var center := powered.global_transform * powered.mesh.get_aabb().get_center()
+		pair["position_xz"] = Vector2(center.x, center.z)
+		pair["junction_id"] = -1
 		pair["mat"] = _signal_material(_signal_color(pair["color"]))
 		powered.material_override = pair["mat"]
 		_glb_signal_nodes.append(pair)
@@ -720,11 +727,49 @@ func _refresh_signal_lamps() -> void:
 	for bulb in _glb_signal_nodes:
 		var powered: MeshInstance3D = bulb["on"]
 		var unpowered: MeshInstance3D = bulb.get("off")
-		var target := _north_south_signal if bulb["group"] == "NorthSouth" else _east_west_signal
+		var east_west: bool = bulb["group"] == "EastWest"
+		var target := _east_west_signal if east_west else _north_south_signal
+		if _junction_light_states.has(bulb["junction_id"]):
+			target = _junction_light_states[bulb["junction_id"]][int(east_west)]
 		powered.visible = bulb["color"] == target
 		if unpowered != null:
 			unpowered.visible = not powered.visible
 		(bulb["mat"] as StandardMaterial3D).emission_energy_multiplier = energy
+
+
+func sync_signals(bridge: MovaraBridge, snapshot: Dictionary) -> void:
+	var centers := {}
+	var states := {}
+	for junction: Dictionary in snapshot.get("junction_signals", []):
+		var id := int(junction["junction_id"])
+		centers[id] = Vector2(junction["x"], junction["y"])
+		states[id] = [junction["north_south"], junction["east_west"]]
+	var changed := centers != _signal_centers or states != _junction_light_states
+	if centers != _signal_centers:
+		var world_centers := {}
+		for id in centers:
+			var point: Vector2 = centers[id]
+			var world := bridge.core_pos_to_godot(point.x, point.y, 0.0)
+			world_centers[id] = Vector2(world.x, world.z)
+		for bulb in _glb_signal_nodes:
+			var closest := -1
+			var distance := INF
+			var position_xz: Vector2 = bulb["position_xz"]
+			for id in world_centers:
+				var d := position_xz.distance_squared_to(world_centers[id])
+				if d < distance:
+					distance = d
+					closest = id
+			bulb["junction_id"] = closest
+		_signal_centers = centers
+	_junction_light_states = states
+	var representative: Dictionary = snapshot.get("signals", {})
+	var ns := String(representative.get("north_south", "Red"))
+	var ew := String(representative.get("east_west", "Red"))
+	if changed or ns != _north_south_signal or ew != _east_west_signal:
+		_north_south_signal = ns
+		_east_west_signal = ew
+		_refresh_signal_lamps()
 
 
 func load_roadrunner_glb(asset_path: String) -> Dictionary:
@@ -772,6 +817,8 @@ func build_from_map(bridge: MovaraBridge, map_data: Dictionary) -> void:
 		child.queue_free()
 	_signal_lamps.clear()
 	_glb_signal_nodes.clear()
+	_signal_centers.clear()
+	_junction_light_states.clear()
 	_streetlight_positions.clear()
 	_streetlight_lens_sizes.clear()
 	_streetlight_lenses = null
@@ -1022,13 +1069,7 @@ func sync_snapshot(
 	for pe in prev_snapshot.get("entities", []):
 		_prev_by_id[int(pe["id"])] = pe
 
-	var sigs: Dictionary = snapshot.get("signals", {})
-	var ns_str := String(sigs.get("north_south", "Red"))
-	var ew_str := String(sigs.get("east_west", "Red"))
-	if ns_str != _north_south_signal or ew_str != _east_west_signal:
-		_north_south_signal = ns_str
-		_east_west_signal = ew_str
-		_refresh_signal_lamps()
+	sync_signals(bridge, snapshot)
 
 	var a := clampf(alpha, 0.0, 1.0)
 	var snap_vehicles := bridge.is_opendrive_mode()

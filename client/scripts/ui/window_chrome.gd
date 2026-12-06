@@ -31,6 +31,8 @@ var _btn_mode: Button
 var _btn_env: DropdownButton
 var _btn_cockpit: DropdownButton
 var _btn_traffic: DropdownButton
+var _btn_signals: DropdownButton
+var _brand_label: Label
 var _search_slot: Control
 var _command_search_button: Button
 
@@ -62,6 +64,7 @@ func build(palette: CommandPalette, strings: UiStrings, maps: Array[Dictionary],
 
 	ClientIcons.add_brand_icon(hbox, native_enabled)
 	var brand := Label.new()
+	_brand_label = brand
 	brand.text = "MOVARA"
 	brand.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	brand.theme_type_variation = &"AccentLabel"
@@ -94,8 +97,9 @@ func build(palette: CommandPalette, strings: UiStrings, maps: Array[Dictionary],
 	_strings.tooltip(_command_search_button, "Command Palette (Ctrl+K or Ctrl+Shift+P)", "命令面板（Ctrl+K 或 Ctrl+Shift+P）")
 	_btn_cockpit = _make_toolbar_dropdown("Cockpit", "座舱", "eye", "cockpit.controls")
 	_btn_traffic = _make_toolbar_dropdown("Traffic", "交通流", "sliders-horizontal", "traffic.controls")
-	var toolbar_buttons := [_btn_play, _btn_view, _btn_mode, _btn_env, _btn_cockpit, _btn_traffic]
-	var toolbar_widths := [80, 56, 72, 0, 0, 0]
+	_btn_signals = _make_toolbar_dropdown("Signals", "信号", "sliders-horizontal", "signals.controls")
+	var toolbar_buttons := [_btn_play, _btn_view, _btn_mode, _btn_env, _btn_cockpit, _btn_traffic, _btn_signals]
+	var toolbar_widths := [80, 56, 72, 0, 0, 0, 0]
 	for index in toolbar_buttons.size():
 		var button: Button = toolbar_buttons[index]
 		button.theme_type_variation = &"ToolbarButton"
@@ -103,6 +107,7 @@ func build(palette: CommandPalette, strings: UiStrings, maps: Array[Dictionary],
 		hbox.add_child(button)
 
 	resized.connect(_layout_titlebar_width)
+	_window_root.resized.connect(_layout_titlebar_width)
 	_window_root.resized.connect(func() -> void: window_changed.emit())
 	_layout_titlebar_width()
 
@@ -152,7 +157,7 @@ func _set_titlebar_offset(y: float) -> void:
 
 
 func panel_anchors() -> Dictionary:
-	return {"environment": _btn_env, "cockpit": _btn_cockpit, "traffic": _btn_traffic, "debug": _debug_button}
+	return {"environment": _btn_env, "cockpit": _btn_cockpit, "traffic": _btn_traffic, "signals": _btn_signals, "debug": _debug_button}
 
 
 func icon(icon_name: String) -> Texture2D:
@@ -193,6 +198,7 @@ func refresh_toolbar(ready: bool, is_3d: bool, halted: bool, critical: bool) -> 
 	_btn_env.set_available(ready)
 	_btn_cockpit.set_available(ready and is_3d)
 	_btn_traffic.set_available(ready)
+	_btn_signals.set_available(ready)
 	_command_search_button.disabled = not ready
 
 
@@ -274,13 +280,16 @@ func _build_titlebar_menus(bar: HBoxContainer, entries: Array[Dictionary], traff
 
 
 func _layout_titlebar_width() -> void:
-	var compact := size.x < 1400.0
+	var compact := _window_root.size.x < 1400.0
 	(_btn_env.get_parent() as HBoxContainer).add_theme_constant_override("separation", 2 if compact else 6)
-	var panel_width := 82.0 if _command_palette.display_language == "zh" else 92.0
-	for button in [_btn_env, _btn_cockpit, _btn_traffic]:
-		panel_width = maxf(panel_width, ceilf(button.content_width()))
-	for button in [_btn_env, _btn_cockpit, _btn_traffic]:
-		button.custom_minimum_size.x = panel_width
+	_brand_label.visible = not compact
+	_btn_play.custom_minimum_size.x = 60.0 if compact else 80.0
+	_btn_view.custom_minimum_size.x = 44.0 if compact else 56.0
+	_btn_mode.custom_minimum_size.x = 58.0 if compact else 72.0
+	var panel_width := 52.0 if compact else (82.0 if _command_palette.display_language == "zh" else 92.0)
+	for button: DropdownButton in [_btn_env, _btn_cockpit, _btn_traffic, _btn_signals]:
+		button.set_compact(compact)
+		button.custom_minimum_size.x = maxf(panel_width, ceilf(button.content_width()))
 	_position_search_button.call_deferred()
 	toolbar_layout_changed.emit()
 

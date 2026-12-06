@@ -166,6 +166,9 @@ func _build_ui() -> void:
 	_tactical_2d.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_tactical_2d.pedestrian_clicked.connect(_on_pedestrian_clicked)
 	stage.add_child(_tactical_2d)
+	_tactical_2d.build_junction_card(_strings, _chrome.icon("close"))
+	_tactical_2d.junction_card.timing_requested.connect(_set_junction_signal)
+	_tactical_2d.junction_card.advance_requested.connect(_advance_junction_signal)
 
 	_viewport_3d = SubViewport.new()
 	_viewport_3d.handle_input_locally = false
@@ -215,6 +218,7 @@ func _build_ui() -> void:
 	_panels.environment_changed.connect(_on_environment_changed)
 	_panels.traffic_params_changed.connect(_send_traffic_params)
 	_panels.traffic_heterogeneity_changed.connect(_send_traffic_heterogeneity)
+	_panels.signal_controller_changed.connect(_send_signal_controller)
 	_panels.debug_visibility_changed.connect(func(visible: bool) -> void: _chrome.set_command_checked("debug.panel", visible))
 	_loading_overlay.visibility_changed.connect(_refresh_toolbar_availability)
 	get_window().focus_exited.connect(_end_free_look)
@@ -324,6 +328,12 @@ func _register_commands() -> void:
 		["cockpit", "fov", "座舱", "视野"], _panels.toggle_panel.bind("cockpit"))
 	_command_palette.register_command("traffic.controls", "Traffic", "交通流", "Open Traffic Controls", "打开交通流调节",
 		["traffic", "headway", "交通流", "参数"], _panels.toggle_panel.bind("traffic"))
+	_command_palette.register_command("signals.controls", "Signals", "信号", "Open Signal Controls", "打开信号调节",
+		["signal", "junction", "信号灯", "路口"], _panels.toggle_panel.bind("signals"))
+	for strategy in ClientConfig.SIGNAL_STRATEGIES:
+		var titles: Array = ClientConfig.SIGNAL_STRATEGIES[strategy]
+		_command_palette.register_command("signals." + strategy.to_lower(), "Signals", "信号", titles[0], titles[1],
+			["signal", "信号调度"], _panels.select_signal_strategy.bind(strategy))
 	_command_palette.register_command("environment.controls", "Environment", "环境", "Open Environment Controls",
 		"打开环境调节", ["sliders", "天气", "光照", "滑块"], _panels.toggle_panel.bind("environment"))
 	_command_palette.register_command("cockpit.side_mirrors", "Cockpit", "座舱", "Virtual Mirrors",
@@ -795,6 +805,7 @@ func _load_opendrive_package(map_name: String, xodr_path: String, glb_path: Stri
 
 	prev_snapshot_data = {}
 	_sync_environment_preset()
+	_send_signal_controller(true)
 	_render_views(0.0, 1.0)
 	_set_loading(false)
 	is_running = true
@@ -843,6 +854,9 @@ func _on_backend_ready() -> void:
 	_hud.reset_contacts()
 	prev_snapshot_data = {}
 	_sync_environment_preset()
+	# A remote session retains the server controller until an explicit user change.
+	if not bridge.is_remote():
+		_send_signal_controller()
 	_render_views(0.0, 1.0)
 	_sync_error_banner()
 	_refresh_labels()
@@ -1096,6 +1110,8 @@ func _apply_view_mode() -> void:
 	_end_free_look()
 	_scene_3d.reset_free_look()
 	_update_titlebar()
+	if is_3d_view:
+		_tactical_2d.junction_card.dismiss()
 	_tactical_2d.visible = not is_3d_view
 	_scene_3d.set_driver_cockpit_mode(_in_driver_view())
 	_update_driver_projection()
@@ -1137,6 +1153,7 @@ func _do_reset() -> void:
 		_sync_environment_preset()
 		_send_traffic_params(true)
 		_send_traffic_heterogeneity()
+		_send_signal_controller()
 		_render_views(0.0, 1.0)
 		_push_sim_event("Scenario reset", "info")
 	_sync_error_banner()
@@ -1278,6 +1295,40 @@ func _toggle_source() -> void:
 			_launcher.focus_remote()
 
 
+func _send_signal_controller(during_load: bool = false) -> void:
+	if map_data.is_empty() or _simulation_halted() or (_loading_overlay.visible and not during_load):
+		return
+	if bridge.has_method("set_signal_controller"):
+		var wire := JSON.stringify(_client_config.values["signal_controller"])
+		_finish_signal_command(bool(bridge.call("set_signal_controller", wire)))
+
+
+func _set_junction_signal(id: int, timing: Dictionary, mode: String) -> void:
+	if not _can_edit_junction() or not bridge.has_method("set_junction_signal"):
+		return
+	_finish_signal_command(bool(bridge.call("set_junction_signal", id, JSON.stringify(timing), mode)))
+
+
+func _advance_junction_signal(id: int) -> void:
+	if not _can_edit_junction() or not bridge.has_method("advance_junction_signal_phase"):
+		return
+	_finish_signal_command(bool(bridge.call("advance_junction_signal_phase", id)))
+
+
+func _can_edit_junction() -> bool:
+	return not (is_3d_view or _loading_overlay.visible or _launcher.visible or _simulation_halted())
+
+
+func _finish_signal_command(success: bool) -> void:
+	if not success:
+		_notice_label.text = _strings.text("Signal update failed: ", "信号更新失败：") + bridge.last_error()
+		_notice_banner.show()
+	if _pull_snapshot(true):
+		# Update signal widgets immediately, including while the simulation is paused.
+		_tactical_2d.set_snapshot_data(snapshot_data, prev_snapshot_data)
+		_scene_3d.sync_signals(bridge, snapshot_data)
+
+
 func _on_pedestrian_clicked(entity_id: int, target_core: Vector2) -> void:
 	if _simulation_halted():
 		return
@@ -1314,6 +1365,7 @@ func _refresh_client_language() -> void:
 	_launcher.set_language(_strings.language)
 	_hud.refresh_language()
 	_panels.refresh_language()
+	_tactical_2d.junction_card.refresh_language()
 	_refresh_labels()
 
 
@@ -1347,6 +1399,7 @@ func _apply_client_settings() -> void:
 	_launcher.apply_preferences(_client_config.values["connection"])
 	_send_traffic_params(true)
 	_send_traffic_heterogeneity()
+	_send_signal_controller()
 
 
 func _apply_audio_settings() -> void:
@@ -1509,6 +1562,8 @@ func _refresh_toolbar_availability() -> void:
 	if _free_look_dragging and not _can_free_look():
 		_end_free_look()
 	var modal := _launcher.visible or _loading_overlay.visible
+	if modal or _command_palette.visible or _hud.editing():
+		_tactical_2d.junction_card.dismiss()
 	var ready := not map_data.is_empty() and not modal
 	var halted := _simulation_halted()
 	var critical := not _critical_sync_fault.is_empty()

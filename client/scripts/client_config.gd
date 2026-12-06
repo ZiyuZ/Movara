@@ -80,6 +80,21 @@ const LAYOUT_SPECS := {
 	"key_hints": ["Key Hints", "操作提示", Vector4(1, 1, -14, -12), Vector2(590, 29), Vector2(160, 27), Vector2(1000, 120), {}],
 }
 
+const SIGNAL_STRATEGIES := {
+	"FixedTime": ["Fixed Time", "固定配时"],
+	"Actuated": ["Actuated", "感应控制"],
+	"GreenWave": ["Green Wave", "干道绿波"],
+	"MaxPressure": ["Max Pressure", "最大压力"],
+}
+const SIGNAL_PARAMETERS := {
+	"min_green_s": ["Min Green (s)", "最短绿灯（秒）", 4.0, 90.0, 0.1],
+	"max_green_s": ["Max Green (s)", "最长绿灯（秒）", 4.0, 90.0, 0.1],
+	"yellow_s": ["Yellow (s)", "黄灯（秒）", 1.0, 8.0, 0.1],
+	"all_red_s": ["All-Red (s)", "全红（秒）", 0.0, 5.0, 0.1],
+	"gap_out_s": ["Gap-Out (s)", "感应间隙（秒）", 0.1, 90.0, 0.1],
+	"progression_speed_mps": ["Wave Speed (m/s)", "绿波车速（米/秒）", 1.0, 90.0, 0.01],
+}
+
 const DEFAULT_REMOTE_ADDRESS := "127.0.0.1:17890"
 
 const DEFAULTS := {
@@ -104,6 +119,10 @@ const DEFAULTS := {
 	"traffic": {
 		"time_headway_s": 1.4, "min_gap_m": 2.5, "max_accel": 2.0, "comfort_decel": 3.0,
 		"heterogeneity": 0.35, "keep_clear": true,
+	},
+	"signal_controller": {
+		"strategy": "FixedTime", "min_green_s": 4.0, "max_green_s": 30.0,
+		"yellow_s": 3.0, "all_red_s": 1.0, "gap_out_s": 2.0, "progression_speed_mps": 13.89,
 	},
 	"environment": {
 		"streetlight_brightness": 1.0, "npc_headlight_brightness": 1.0,
@@ -266,6 +285,14 @@ func load_settings() -> Error:
 	traffic["max_accel"] = clampf(traffic["max_accel"], 0.5, 6.0)
 	traffic["comfort_decel"] = clampf(traffic["comfort_decel"], 1.0, 8.0)
 	traffic["heterogeneity"] = clampf(traffic["heterogeneity"], 0.0, 1.0)
+	var controller: Dictionary = merged["signal_controller"]
+	if not SIGNAL_STRATEGIES.has(controller["strategy"]):
+		controller["strategy"] = "FixedTime"
+	for key in SIGNAL_PARAMETERS:
+		var spec: Array = SIGNAL_PARAMETERS[key]
+		controller[key] = clampf(controller[key], spec[2], spec[3])
+	controller["max_green_s"] = maxf(controller["max_green_s"], controller["min_green_s"])
+	controller["gap_out_s"] = minf(controller["gap_out_s"], controller["max_green_s"])
 	var environment: Dictionary = merged["environment"]
 	if environment["weather_preset"] not in WEATHER_PRESETS:
 		environment["weather_preset"] = "Clear"
