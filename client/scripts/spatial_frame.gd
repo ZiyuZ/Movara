@@ -88,6 +88,19 @@ static func normalize_map_root(map_root: Node3D) -> bool:
 static func signal_group_from_flat_mesh(mesh_inst: MeshInstance3D) -> String:
 	if mesh_inst == null or mesh_inst.mesh == null:
 		return "EastWest"
+	# Opposite lens faces reinforce the same road axis. Transform normals with
+	# the inverse transpose so scaled instances retain the right orientation.
+	var basis := mesh_inst.global_basis.inverse().transposed()
+	var facing := Vector2.ZERO
+	for surface in mesh_inst.mesh.get_surface_count():
+		var normals: Variant = mesh_inst.mesh.surface_get_arrays(surface)[Mesh.ARRAY_NORMAL]
+		if not normals is PackedVector3Array:
+			continue
+		for normal: Vector3 in normals:
+			var world := (basis * normal).normalized()
+			facing += Vector2(world.x * world.x, world.z * world.z)
+	if facing.length_squared() > 0.0001 and not is_equal_approx(facing.x, facing.y):
+		return "EastWest" if facing.x > facing.y else "NorthSouth"
 	var world_bb := mesh_inst.global_transform * mesh_inst.mesh.get_aabb()
 	# Flat circular lens is thin (~0.06m) along its facing normal.
 	return "EastWest" if world_bb.size.x <= world_bb.size.z else "NorthSouth"

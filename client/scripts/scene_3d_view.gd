@@ -1,6 +1,7 @@
 extends Node3D
 class_name Scene3DView
 
+const PedestrianGait := preload("res://scripts/pedestrian_gait.gd")
 const VehicleAssetLibrary := preload("res://scripts/vehicle_asset_library.gd")
 const SpatialFrame := preload("res://scripts/spatial_frame.gd")
 
@@ -30,7 +31,6 @@ var _signal_lamps: Array[Dictionary] = []
 var _glb_signal_nodes: Array[Dictionary] = []
 var _north_south_signal := "Red"
 var _east_west_signal := "Red"
-var _ped_phase: float = 0.0
 var _blinker_clock: float = 0.0
 var _prev_by_id: Dictionary = {}
 var _asset_library := VehicleAssetLibrary.new()
@@ -159,8 +159,8 @@ func _setup_environment() -> void:
 
 	_sun = DirectionalLight3D.new()
 	_sun.shadow_enabled = true
-	_sun.shadow_bias = 0.08
-	_sun.shadow_normal_bias = 1.5
+	_sun.shadow_bias = 0.045
+	_sun.shadow_normal_bias = 0.75
 	_sun.directional_shadow_max_distance = 180.0
 	add_child(_sun)
 
@@ -938,7 +938,6 @@ func sync_snapshot(
 		if _light_refresh_timer <= 0.0:
 			_update_streetlights()
 			_light_refresh_timer = 0.35
-	_ped_phase += delta * 7.5
 	_blinker_clock += delta
 	var blink_on := fmod(_blinker_clock, 0.9) < 0.45
 	_prev_by_id.clear()
@@ -1014,6 +1013,7 @@ func sync_snapshot(
 			node.transform = Transform3D(Basis(g_rot), g_pos)
 			add_child(node)
 
+		var travel := Vector2(node.global_position.x - g_pos.x, node.global_position.z - g_pos.z).length()
 		node.global_transform = Transform3D(Basis(g_rot), g_pos)
 		if kind == "Pedestrian":
 			_set_pedestrian_impact(node, impact_ids.has(id))
@@ -1026,10 +1026,12 @@ func sync_snapshot(
 				bool(e.get("reverse_light", float(e.get("speed", 0.0)) < 0.0)),
 			])
 		elif node.has_meta("pedestrian_visual"):
-			var visual: Node3D = node.get_meta("pedestrian_visual")
+			var gait: PedestrianGait = node.get_meta("gait", null)
+			if gait == null:
+				gait = PedestrianGait.new(node.get_meta("pedestrian_visual"), id)
+				node.set_meta("gait", gait)
 			var speed := float(e.get("speed", 0.0)) if not stopped else 0.0
-			var stride := sin(_ped_phase + float(id))
-			visual.position.y = absf(stride) * minf(speed * 0.008, 0.024)
+			gait.update(speed, minf(travel, speed * maxf(delta, 0.04) * 1.5))
 		else:
 			var mat: StandardMaterial3D = node.get_meta("body_mat")
 			var col := PED_WALK_COLOR
@@ -1043,10 +1045,12 @@ func sync_snapshot(
 					elif beh.has("WaitingAtCrosswalk"):
 						col = PED_WAIT_COLOR
 			mat.albedo_color = col
-			var speed := float(e.get("speed", 0.0))
+			var speed := float(e.get("speed", 0.0)) if not stopped else 0.0
+			var phase := fposmod(float(node.get_meta("step_phase", float(id))) + minf(travel, speed * maxf(delta, 0.04) * 1.5) * TAU / 1.35, TAU)
+			node.set_meta("step_phase", phase)
 			var left_leg: Node3D = node.get_meta("left_leg")
 			var right_leg: Node3D = node.get_meta("right_leg")
-			var swing := sin(_ped_phase + float(id)) * clampf(speed * 0.35, 0.0, 0.6)
+			var swing := sin(phase) * clampf(speed * 0.35, 0.0, 0.6)
 			left_leg.rotation.z = swing
 			right_leg.rotation.z = -swing
 
@@ -1193,6 +1197,7 @@ func _create_npc_node(kind: String, entity: Dictionary) -> Node3D:
 		if asset_id != "":
 			var rig := _asset_library.instantiate_vehicle(asset_id, l, int(entity["id"]))
 			if not rig.is_empty():
+				VehicleAssetLibrary.configure_npc_shadows(rig["node"])
 				root.add_child(rig["node"])
 				root.set_meta("vehicle_lights", rig["lights"])
 				return root

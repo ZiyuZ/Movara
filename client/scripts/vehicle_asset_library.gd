@@ -155,6 +155,19 @@ func instantiate_vehicle(asset_id: String, target_length: float = 0.0, paint_see
 	return rig
 
 
+static func configure_npc_shadows(visual: Node3D) -> void:
+	for mesh: MeshInstance3D in visual.find_children("*", "MeshInstance3D", true, false):
+		if mesh.mesh == null or mesh.get_parent() is LightRig:
+			continue
+		var opaque := false
+		for surface in mesh.mesh.get_surface_count():
+			var material := mesh.get_active_material(surface)
+			if not material is BaseMaterial3D or material.transparency != BaseMaterial3D.TRANSPARENCY_ALPHA:
+				opaque = true
+				break
+		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if opaque else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
 static func mount_fallback_lights(visual: Node3D, bounds: AABB) -> LightRig:
 	var lights := LightRig.new()
 	lights.mount(visual, Profiles.resolve({}, bounds))

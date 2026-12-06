@@ -50,7 +50,8 @@ const CLUSTER_CALIBRATION_PROPERTIES := {
 	"offset_y": ["Height Y", "高度 Y", 0.0, -0.12, 0.12, 0.001, "m"],
 	"offset_z": ["Lateral Z", "横向 Z", 0.0, -0.15, 0.15, 0.001, "m"],
 	"tilt_deg": ["Tilt", "倾角", 0.0, -35.0, 35.0, 0.5, "°"],
-	"scale": ["Scale", "缩放", 1.0, 0.65, 1.4, 0.025, "×"],
+	"width_scale": ["Width Scale", "宽度缩放", 1.0, 0.65, 1.4, 0.025, "×"],
+	"height_scale": ["Height Scale", "高度缩放", 1.0, 0.65, 1.4, 0.025, "×"],
 }
 const CAMERA_PROPERTIES := {
 	"seat_offset_x": ["Forward X", "前后 X", 0.0, -0.25, 0.25, 0.01, "m"],
@@ -299,7 +300,10 @@ func _clean_model_calibration(saved: Dictionary) -> Dictionary:
 	if old_cluster is Dictionary:
 		for key in CLUSTER_CALIBRATION_PROPERTIES:
 			var spec: Array = CLUSTER_CALIBRATION_PROPERTIES[key]
-			cluster[key] = clampf(_finite_number(old_cluster.get(key), spec[2]), spec[3], spec[4])
+			var value: Variant = old_cluster.get(key)
+			if value == null and key in ["width_scale", "height_scale"]:
+				value = old_cluster.get("scale")
+			cluster[key] = clampf(_finite_number(value, spec[2]), spec[3], spec[4])
 		if old_cluster.get("style") in Profiles.CLUSTER_STYLES:
 			cluster["style"] = old_cluster["style"]
 	return calibration

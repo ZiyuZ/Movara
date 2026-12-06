@@ -24,6 +24,7 @@ var _layout: Dictionary = {}
 var _camera_settings: Dictionary = {}
 var _camera_properties: Dictionary = {}
 var _camera_open := false
+var _inspector_dragging := false
 var _camera_page := 0
 var _camera_button: Button
 var _dragging_center := false
@@ -219,8 +220,6 @@ func set_physical_mirror_markers(markers: Dictionary) -> void:
 	if _physical_markers == markers:
 		return
 	_physical_markers = markers
-	if _camera_open and _camera_page > 0 and not _dragging_center and not markers.has(PHYSICAL_MIRROR_IDS[_camera_page - 1]):
-		_select("")
 	_reposition_chrome()
 
 
@@ -406,6 +405,7 @@ func _text(english: String, chinese: String) -> String:
 
 
 func _rebuild_inspector() -> void:
+	_inspector_dragging = false
 	_dock_button = null
 	for child in _inspector_content.get_children():
 		_inspector_content.remove_child(child)
@@ -467,6 +467,10 @@ func _add_inspector_properties(id: String, settings: Dictionary, properties: Dic
 		slider.max_value = property[4]
 		slider.step = property[5]
 		slider.value = settings[key]
+		slider.drag_started.connect(func() -> void: _inspector_dragging = true)
+		slider.drag_ended.connect(func(_changed: bool) -> void:
+			_inspector_dragging = false
+			_position_inspector())
 		slider.value_changed.connect(_set_numeric_property.bind(id, key, value_label, property[6]))
 		_inspector_content.add_child(slider)
 
@@ -508,7 +512,15 @@ func _build_camera_inspector() -> void:
 		_add_inspector_properties(id, _layout[id], properties)
 		if id == "mirror_center":
 			_add_inspector_properties("camera", _model_calibration, ClientConfig.CENTER_MIRROR_PROPERTIES)
+			_add_button(_inspector_content, _text("Reset Center Mirror", "恢复中镜默认"), _reset_center_mirror)
 	_inspector.reset_size()
+
+
+func _reset_center_mirror() -> void:
+	for key in ClientConfig.CENTER_MIRROR_PROPERTIES:
+		_model_calibration[key] = ClientConfig.CENTER_MIRROR_PROPERTIES[key][2]
+	camera_changed.emit()
+	_rebuild_inspector()
 
 
 func _set_dock_direction(index: int, id: String) -> void:
@@ -577,7 +589,7 @@ func _reposition_chrome() -> void:
 
 
 func _position_inspector() -> void:
-	if not _inspector.visible:
+	if not _inspector.visible or _inspector_dragging:
 		return
 	var target := Rect2()
 	if _camera_open:

@@ -21,7 +21,7 @@ const PROFILES := {
 			"eye": Vector3(0.094, 1.47, -0.502), "wheel": Vector3(0.384, 1.091, -0.502), "wheel_parts": ["SteeringWheel"],
 			"wheel_authored_axis": true, "wheel_scale": 0.78, "glass": ["BodyCar|Window"],
 			"mirrors": {
-				"center": {"position": Vector3(0.505, 1.466, -0.083), "size": Vector2(0.185, 0.046), "housing": AABB(Vector3(0.502, 1.434, -0.122), Vector3(0.023, 0.064, 0.239))},
+				"center": {"position": Vector3(0.505, 1.466, -0.083), "yaw_deg": -3.0, "size": Vector2(0.185, 0.046), "housing": AABB(Vector3(0.502, 1.434, -0.122), Vector3(0.023, 0.064, 0.239))},
 				"left": {"surface": "BodyCar|Mirror", "camera": Vector3(0.56, 1.25, -1.09)},
 				"right": {"surface": "BodyCar|Mirror", "camera": Vector3(0.56, 1.25, 1.09)},
 			},
@@ -30,13 +30,14 @@ const PROFILES := {
 	},
 	"corolla_e180": {
 		"bounds": AABB(Vector3(-1.01836, -0.00619, -2.17172), Vector3(2.03672, 1.38144, 4.34340)),
-		"lights": ["*frontlights_klosz_*", "corolla_e180_body_Material_003_*", {"surfaces": ["<*frontlights_Material_014_*"], "lift": 0.05}, {"surfaces": [">*frontlights_Material_014_*"], "lift": 0.05}, {"mounts": [Vector3(-2.052, 0.799, -0.57), Vector3(-2.052, 0.799, 0.57)], "size": Vector2(0.09, 0.04)}],
+		"lights": ["*frontlights_klosz_*", "corolla_e180_body_Material_003_*", {"surfaces": ["<*frontlights_Material_014_*"], "lift": 0.048, "extra_mounts": [Vector3(-1.995, 0.832, -0.665)], "size": Vector2(0.092, 0.028)},
+			{"surfaces": [">*frontlights_Material_014_*"], "lift": 0.048, "extra_mounts": [Vector3(-1.995, 0.832, 0.665)], "size": Vector2(0.092, 0.028)}, {"mounts": [Vector3(-2.052, 0.799, -0.57), Vector3(-2.052, 0.799, 0.57)], "size": Vector2(0.09, 0.04)}],
 		"cockpit": {
 			"eye": Vector3(0.10, 1.141, -0.359), "wheel": Vector3(0.535, 0.849, -0.359), "wheel_parts": ["corolla_e180_steering_wheel_*"], "glass": ["corolla_e180_windows_*"],
 			"mirrors": {
 				"left": {"surface": "corolla_e180_body_miror_*", "camera": Vector3(0.65, 0.997, -1.03)},
 				"right": {"surface": "corolla_e180_body_miror_*", "camera": Vector3(0.65, 0.997, 1.03)},
-				"center": {"position": Vector3(0.60, 1.246, 0.0), "size": Vector2(0.185, 0.05)},
+				"center": {"position": Vector3(0.432, 1.173, -0.001), "surface": "corolla_e180_interior1_miror_*", "housing_parts": ["corolla_e180_interior1_miror_*"]},
 			},
 			"cluster": {"position": Vector3(0.824, 0.905, -0.359), "size": Vector2(0.284, 0.095), "tilt_deg": -7.0, "style": "twin_dial"},
 		},
@@ -50,7 +51,7 @@ const PROFILES := {
 			"mirrors": {
 				"left": {"surface": "mirror-left_mirror_*", "camera": Vector3(0.59, 1.15, -0.974)},
 				"right": {"surface": "mirror-right_mirror_*", "camera": Vector3(0.59, 1.15, 0.974)},
-				"center": {"position": Vector3(0.251, 1.423, 0.0), "size": Vector2(0.175, 0.059)},
+				"center": {"position": Vector3(0.253, 1.421, 0.0), "size": Vector2(0.171, 0.053), "pitch_deg": 8.0, "housing_parts": ["rearview-mirror-intern_interior_*"]},
 			},
 			"cluster": {"position": Vector3(0.556, 1.10, -0.369), "size": Vector2(0.267, 0.094), "tilt_deg": -6.0, "style": "twin_dial"},
 		},
@@ -63,9 +64,9 @@ const PROFILES := {
 			"mirrors": {
 				"left": {"surface": "MirrorLeftMesh_zerkaloL_*", "camera": Vector3(0.66, 1.15, -1.066)},
 				"right": {"surface": "MirrorRightMesh_zerkaloR_*", "camera": Vector3(0.66, 1.15, 1.066)},
-				"center": {"position": Vector3(0.45, 1.439, 0.0), "size": Vector2(0.19, 0.051)},
+				"center": {"position": Vector3(0.519, 1.392, 0.0), "size": Vector2(0.183, 0.047), "yaw_deg": -13.5, "pitch_deg": 0.6},
 			},
-			"cluster": {"position": Vector3(0.783, 1.017, -0.424), "size": Vector2(0.289, 0.119), "tilt_deg": -8.0, "style": "twin_dial"},
+			"cluster": {"position": Vector3(0.783, 1.017, -0.424), "size": Vector2(0.289, 0.119), "tilt_deg": -8.0, "style": "twin_dial", "stock_needles": ["arrowSpeed_*", "arrowTahom_*"]},
 		},
 	},
 	"honda_e": {
@@ -80,7 +81,7 @@ const PROFILES := {
 			"mirrors": {
 				"left": {"surface": "PantallasRetrovisores_RetroScreens_*", "camera": Vector3(0.70, 0.95, -0.88)},
 				"right": {"surface": "PantallasRetrovisores_RetroScreens_*", "camera": Vector3(0.70, 0.95, 0.88)},
-				"center": {"position": Vector3(0.357, 1.339, -0.009), "size": Vector2(0.20, 0.049)},
+				"center": {"position": Vector3(0.386, 1.339, -0.009), "surface": "CristalRetrovisorCentral_CenterRetro_*", "housing_parts": ["CristalRetrovisorCentral_CenterRetro_*", "RetrovisorCentral_Plastic*"]},
 			},
 			"cluster": {"position": Vector3(0.620, 1.053, -0.309), "size": Vector2(0.292, 0.132), "style": "wide_oled"},
 		},
@@ -93,7 +94,7 @@ const PROFILES := {
 			"mirrors": {
 				"left": {"surface": "MIrror_Chrome_*", "camera": Vector3(0.56, 1.06, -1.003)},
 				"right": {"surface": "MIrror_Chrome_*", "camera": Vector3(0.56, 1.06, 1.003)},
-				"center": {"position": Vector3(0.382, 1.26, 0.0), "size": Vector2(0.182, 0.046)},
+				"center": {"position": Vector3(0.389, 1.256, 0.0), "size": Vector2(0.176, 0.040), "yaw_deg": -9.0, "pitch_deg": 8.5, "housing_parts": ["RearviewMirror_Shell_*"]},
 			},
 			"cluster": {"position": Vector3(0.785, 0.896, -0.389), "size": Vector2(0.336, 0.141), "tilt_deg": 8.5, "style": "wide_oled"},
 		},
