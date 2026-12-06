@@ -2,6 +2,7 @@ extends Control
 
 signal component_changed(id: String)
 signal reset_requested
+signal cockpit_reset_requested
 signal finished
 signal camera_changed
 signal center_mirror_dragged(delta: Vector2)
@@ -110,7 +111,11 @@ func set_editing(enabled: bool) -> void:
 	apply_layout()
 
 
-func set_camera_settings(settings: Dictionary, properties: Dictionary) -> void:
+var _model_calibration: Dictionary = {}
+
+
+func set_camera_settings(settings: Dictionary, properties: Dictionary, model_calibration: Dictionary) -> void:
+	_model_calibration = model_calibration
 	_camera_settings = settings
 	_camera_properties = properties
 	_rebuild_inspector()
@@ -484,16 +489,25 @@ func _build_camera_inspector() -> void:
 	heading.theme_type_variation = &"AccentLabel"
 	_inspector_content.add_child(heading)
 	if _camera_page == 0:
-		_add_inspector_properties("camera", _camera_settings, _camera_properties)
+		_add_inspector_properties("camera", _camera_settings.merged(_model_calibration), _camera_properties)
 	elif _camera_page == PHYSICAL_MIRROR_IDS.size():
 		_add_inspector_properties("cluster", _camera_settings["cluster"], ClientConfig.CLUSTER_PROPERTIES)
+		_add_inspector_properties("cluster_calibration", _model_calibration["cluster"], ClientConfig.CLUSTER_CALIBRATION_PROPERTIES)
+		var styles := OptionButton.new()
+		styles.add_item(_text("Wide OLED", "宽屏 OLED"))
+		styles.add_item(_text("Twin Dial", "双圆表盘"))
+		styles.select(1 if _model_calibration["cluster"]["style"] == "twin_dial" else 0)
+		styles.item_selected.connect(func(index: int) -> void:
+			_set_property("twin_dial" if index == 1 else "wide_oled", "cluster_calibration", "style"))
+		_inspector_content.add_child(styles)
+		_add_button(_inspector_content, _text("Reset Model Calibration", "恢复本车型校准"), func() -> void: cockpit_reset_requested.emit())
 	else:
 		var id: String = PHYSICAL_MIRROR_IDS[_camera_page - 1]
 		var properties: Dictionary = _components[id]["spec"][6].duplicate()
 		properties.erase("flip_h")
 		_add_inspector_properties(id, _layout[id], properties)
 		if id == "mirror_center":
-			_add_inspector_properties("camera", _camera_settings, ClientConfig.CENTER_MIRROR_PROPERTIES)
+			_add_inspector_properties("camera", _model_calibration, ClientConfig.CENTER_MIRROR_PROPERTIES)
 	_inspector.reset_size()
 
 
@@ -525,7 +539,7 @@ func _formatted_value(value: float, unit: String) -> String:
 		"×": return "%.2f×" % value
 		"s": return "%.1f s" % value
 		"°": return "%.1f°" % value
-		"m": return "%+.2f m" % value
+		"m": return "%+.3f m" % value
 		_: return "%d%s" % [roundi(value), unit]
 
 
@@ -536,11 +550,13 @@ func _set_numeric_property(value: float, id: String, key: String, label: Label, 
 
 func _set_property(value: Variant, id: String, key: String) -> void:
 	if id == "camera":
-		_camera_settings[key] = value
+		var settings := _model_calibration if ClientConfig.COCKPIT_CALIBRATION_LIMITS.has(key) else _camera_settings
+		settings[key] = value
 		camera_changed.emit()
 		return
-	if id == "cluster":
-		_camera_settings["cluster"][key] = value
+	if id == "cluster" or id == "cluster_calibration":
+		var settings := _model_calibration if id == "cluster_calibration" else _camera_settings
+		settings["cluster"][key] = value
 		camera_changed.emit()
 		return
 	_layout[id][key] = value

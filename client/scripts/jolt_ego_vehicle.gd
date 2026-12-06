@@ -2,7 +2,8 @@ extends RigidBody3D
 class_name JoltEgoVehicle
 
 const CockpitCluster := preload("res://scripts/cockpit_cluster_ui.gd")
-const SpatialFrame := preload("res://scripts/spatial_frame.gd")
+const Profiles := preload("res://scripts/vehicle_profiles.gd")
+const LightRig := preload("res://scripts/vehicle_light_rig.gd")
 const VehicleAssetLibrary := preload("res://scripts/vehicle_asset_library.gd")
 
 ## Jolt Physics 4-wheel raycast-suspension ego vehicle (keyboard-driven in Phase 0).
@@ -31,34 +32,6 @@ const LATERAL_GRIP := 7500.0
 const MIRROR_SURFACE_LAYER := 1 << 19
 const MIRROR_NATIVE_SIZES := [Vector2i(240, 110), Vector2i(240, 110), Vector2i(320, 96)]
 const MIRROR_REFERENCE_HEIGHT := 152.0
-const LEXUS_MIRROR_CENTER := Vector3(0.486, 1.410, 0.0)
-const LEXUS_MIRROR_HOUSING := AABB(Vector3(0.483, 1.379, -0.117), Vector3(0.022, 0.062, 0.230))
-
-# Positions are in source model coordinates. Screen dimensions are in meters.
-const FAMILY_COCKPITS := {
-	"corolla_e180": {
-		"eye": Vector3(0.359, 1.135, 0.10), "wheel": Vector3(0.359, 0.843, 0.535), "wheel_parts": "corolla_e180_steering_wheel_*",
-		"cluster": Vector3(0.36, 0.898, 0.796), "cluster_size": Vector2(0.28, 0.095),
-		"mirror": Vector3(0, 1.24, 0.60), "glass": ["corolla_e180_windows_*"],
-	},
-	"mmc_small_suv": {
-		"eye": Vector3(0.369, 0.49, -0.02), "wheel": Vector3(0.369, 0.216, 0.341), "wheel_parts": "steering-wheel_interior_*",
-		"cluster": Vector3(0.37, 0.31, 0.55), "cluster_size": Vector2(0.27, 0.105),
-		"mirror": Vector3(0, 0.619, 0.196), "glass": ["glass-windshield_*", "glass-*_Glass ext-tinted_*"],
-	},
-	"passat_b5": {
-		"eye": Vector3(0.402, 0.435, 0.13), "wheel": Vector3(0.402, 0.115, 0.541), "wheel_parts": "SteeringWheel",
-		"cluster": Vector3(0.40, 0.265, 0.742), "cluster_size": Vector2(0.255, 0.10),
-		"mirror": Vector3(0, 0.569, 0.48), "glass": ["GlassWindow*_window_*"],
-	},
-	"honda_e": {
-		"eye": Vector3(142.0, 127.0, 33.0), "wheel": Vector3(100.150, 98.453, 33.011), "wheel_parts": "*_SteeringWheel_*",
-		"cluster": Vector3(78.0, 104.28, 32.0), "cluster_size": Vector2(0.27, 0.12),
-		"mirror": Vector3(103.6, 132.9, 0.86), "glass": ["FrontWindshield_Cristal_*", "CristalLateral*_Cristal*", "CristalTrasero_CristalTintado_*"],
-	},
-}
-
-
 var manual_enabled: bool = false
 var locked_by_contact: bool = false
 var driver_eye_mount: Node3D
@@ -80,7 +53,13 @@ var _steering_wheel: Node3D
 var _steering_wheel_hidden: bool = false
 var _steering_axis := Vector3.RIGHT
 var _steering_rest: Basis
-var _lexus_cockpit: bool = false
+var _lights: LightRig
+var _turn_left := false
+var _turn_right := false
+var _braking := false
+var _cluster_position := Vector3.ZERO
+var _cluster_tilt := 0.0
+var _cluster_style := "wide_oled"
 var cluster_screen: MeshInstance3D
 var _cluster_viewport: SubViewport
 var _mirror_viewport: SubViewport
@@ -123,6 +102,7 @@ func _ready() -> void:
 	_default_eye_position = driver_eye_mount.position
 	_build_rearview_mirror()
 	_build_side_mirrors()
+	_build_physical_mirrors()
 	for index in MIRROR_NATIVE_SIZES.size():
 		_update_mirror_projection(index, MIRROR_NATIVE_SIZES[index].y)
 	_build_suspension_rays()
@@ -148,6 +128,7 @@ func _build_exterior_visual() -> void:
 
 	if not _vehicle_rig.is_empty():
 		_exterior_root.add_child(_vehicle_rig["node"])
+		_lights = _vehicle_rig["lights"]
 		return
 
 	_body_material = StandardMaterial3D.new()
@@ -174,20 +155,7 @@ func _build_exterior_visual() -> void:
 	_cabin_exterior.position = Vector3(-0.25, 1.24, 0.0)
 	_exterior_root.add_child(_cabin_exterior)
 
-	# Headlights (+X front)
-	var head_mat := StandardMaterial3D.new()
-	head_mat.albedo_color = Color(0.95, 0.98, 1.0, 1.0)
-	head_mat.emission_enabled = true
-	head_mat.emission = Color(0.95, 0.98, 1.0, 1.0)
-	head_mat.emission_energy_multiplier = 1.6
-	for z_off in [-0.62, 0.62]:
-		var lamp := MeshInstance3D.new()
-		var lamp_mesh := BoxMesh.new()
-		lamp_mesh.size = Vector3(0.12, 0.16, 0.34)
-		lamp.mesh = lamp_mesh
-		lamp.material_override = head_mat
-		lamp.position = Vector3(2.18, 0.64, z_off)
-		_exterior_root.add_child(lamp)
+	_lights = VehicleAssetLibrary.mount_fallback_lights(_exterior_root, AABB(Vector3(-2.202, 0.0, -0.95), Vector3(4.404, 1.55, 1.90)))
 
 	# Wheel visuals
 	var wheel_mat := StandardMaterial3D.new()
@@ -209,9 +177,8 @@ func _build_exterior_visual() -> void:
 func _build_headlights() -> void:
 	for side in [-1.0, 1.0]:
 		var beam := SpotLight3D.new()
-		beam.position = Vector3(2.23, 0.72, side * 0.65)
 		beam.basis = Basis.looking_at(Vector3(1.0, -0.11, side * 0.035))
-		beam.light_color = Color("#fff2dc")
+		beam.light_color = LightRig.HEADLIGHT_COLOR
 		beam.light_energy = 4.8
 		beam.spot_range = 57.0
 		beam.spot_angle = 24.0
@@ -241,11 +208,11 @@ func _apply_headlights() -> void:
 		var beam := _headlights[index]
 		var side := -1.0 if index == 0 else 1.0
 		beam.visible = lit
-		beam.basis = Basis.looking_at(Vector3(1.0, -0.035 if high else -0.11, side * 0.035))
+		beam.global_transform = _lights.headlight_transform(index, Vector3(1.0, -0.035 if high else -0.11, side * 0.035))
 		beam.spot_range = 105.0 if high else 57.0
 		beam.light_energy = 8.0 if high else 4.8
-	VehicleAssetLibrary.set_lamp_emission(_vehicle_rig.get("headlight_mats", []), Color("#fff2dc"), (4.0 if high else 2.4) if lit else 0.0)
 	_cluster.headlight_level = 2 if high else (1 if lit else 0)
+	_sync_light_state()
 	_cluster.queue_redraw()
 
 
@@ -276,7 +243,7 @@ func shift_gear(direction: int) -> bool:
 func _set_gear(value: String) -> void:
 	gear = value
 	_cluster.gear = gear
-	VehicleAssetLibrary.set_lamp_emission(_vehicle_rig.get("reverse_mats", []), Color.WHITE, 4.0 if gear == "R" else 0.0)
+	_sync_light_state()
 	_cluster.queue_redraw()
 
 
@@ -291,12 +258,7 @@ func _build_cockpit_interior() -> void:
 	add_child(driver_eye_mount)
 
 	if not _vehicle_rig.is_empty():
-		if ego_model == VehicleAssetLibrary.EGO_ASSET_ID:
-			_build_lexus_cockpit()
-		elif FAMILY_COCKPITS.has(ego_model):
-			_build_family_cockpit()
-		else:
-			_build_alternate_cockpit()
+		_build_profile_cockpit()
 		return
 
 	# Modern PBR interior materials (soft-touch leather, brushed aluminum, piano black, OLED screen)
@@ -342,7 +304,7 @@ func _build_cockpit_interior() -> void:
 	_add_cockpit_shell(Vector3(0.93, 0.80, 0.0), Vector3(1.05, 0.54, 1.86), leather_mat)
 	_add_cockpit_shell(Vector3(0.42, 0.78, 0.04), Vector3(0.92, 0.36, 0.32), leather_mat)
 	_add_cockpit_shell(Vector3(0.89, 1.12, -0.36), Vector3(0.43, 0.35, 0.63), upper_cowl_mat)
-	_build_cluster_screen(Vector3(0.58, 1.18, -0.36), Vector2(0.53, 0.228), -0.24, upper_cowl_mat)
+	_build_cluster_screen(Vector3(0.58, 1.18, -0.36), Vector2(0.53, 0.228), -0.24)
 
 	# Sculpted 3-spoke sport steering wheel assembly (rotates around local +X)
 	_steering_wheel = Node3D.new()
@@ -409,36 +371,6 @@ func _build_cockpit_interior() -> void:
 	_steering_wheel.add_child(marker)
 
 
-func _build_lexus_cockpit() -> void:
-	_lexus_cockpit = true
-	var wheel: MeshInstance3D = _vehicle_rig["steering_wheel"]
-	if wheel == null:
-		push_error("Lexus asset is missing the SteeringWheel mesh")
-		_build_cluster_screen(Vector3(0.66, 1.16, -0.48), Vector2(0.25, 0.107), -0.24)
-		return
-
-	var ego_from_world := global_transform.affine_inverse()
-	var parent_in_ego := ego_from_world * wheel.get_parent_node_3d().global_transform
-	var wheel_center := SpatialFrame.compute_world_aabb(wheel, parent_in_ego).get_center()
-	var wheel_rest := ego_from_world * wheel.global_transform
-	# This FBX's wheel lies in its local XZ plane. Its authored +Y axis is the column.
-	_steering_axis = wheel_rest.basis.y.normalized()
-	# Move the pivot along the authored column to the center depth of the rim.
-	var pivot_in_ego := wheel_rest.origin + _steering_axis * (wheel_center - wheel_rest.origin).dot(_steering_axis)
-	_steering_wheel = Node3D.new()
-	_steering_wheel.name = "LexusSteeringPivot"
-	_steering_wheel.position = pivot_in_ego
-	_exterior_root.add_child(_steering_wheel)
-	wheel.reparent(_steering_wheel, true)
-	wheel.position *= 0.78
-	wheel.scale *= 0.78
-	_steering_rest = _steering_wheel.basis
-
-	# Move the eye forward and down from the headliner and keep it above the wheel rim.
-	driver_eye_mount.position = wheel_center + Vector3(-0.29, 0.38, 0.0)
-	_build_cluster_screen(wheel_center + Vector3(0.267, 0.059, 0.0), Vector2(0.37, 0.159), -0.32)
-
-
 func cockpit_models() -> Dictionary:
 	return _model_library.cockpit_models()
 
@@ -461,7 +393,6 @@ func set_ego_model(id: String) -> bool:
 		node.queue_free()
 	_vehicle_rig = rig
 	ego_model = id
-	_lexus_cockpit = false
 	_cabin_exterior = null
 	_steering_wheel = null
 	_mounted_rearview = null
@@ -471,11 +402,7 @@ func set_ego_model(id: String) -> bool:
 	_build_exterior_visual()
 	_build_cockpit_interior()
 	_default_eye_position = driver_eye_mount.position
-	if _lexus_cockpit:
-		_build_lexus_rearview_glass()
-		_build_lexus_side_mirror_glass()
-	elif FAMILY_COCKPITS.has(ego_model):
-		_build_family_mirrors()
+	_build_physical_mirrors()
 	set_visual_steering(_steer_angle)
 	_set_gear(gear)
 	_apply_headlights()
@@ -483,34 +410,49 @@ func set_ego_model(id: String) -> bool:
 	return true
 
 
-func _build_family_cockpit() -> void:
-	var config: Dictionary = FAMILY_COCKPITS[ego_model]
-	var frame: Transform3D = _vehicle_rig["source_frame"]
-	driver_eye_mount.position = frame * (config["eye"] as Vector3)
-	var parts := _exterior_root.find_children(config["wheel_parts"], "Node3D", true, false)
-	if ego_model == "honda_e":
-		parts = parts.filter(func(part: Node) -> bool:
-			return not String(part.name).begins_with("Intermitentes") and not String(part.name).begins_with("BolaIntermitentes"))
-		parts.append_array(_exterior_root.find_children("HondaLogoVolante_*", "MeshInstance3D", true, false))
-		parts.append_array(_exterior_root.find_children("BlackVolante_*", "MeshInstance3D", true, false))
+func _build_profile_cockpit() -> void:
+	var config: Dictionary = _vehicle_rig["profile"]["cockpit"]
+	var model_scale: float = _vehicle_rig["model_scale"]
+	driver_eye_mount.position = Profiles.vec3(config["eye"]) * model_scale
+	var parts: Array[Node] = []
+	for pattern: String in config["wheel_parts"]:
+		for part in _exterior_root.find_children(pattern, "Node3D", true, false):
+			if not parts.has(part) and not config.get("wheel_exclude", []).any(func(excluded: String) -> bool: return String(part.name).matchn(excluded)):
+				parts.append(part)
 	if not parts.is_empty():
 		_steering_wheel = Node3D.new()
-		_steering_wheel.position = frame * (config["wheel"] as Vector3)
+		_steering_wheel.position = Profiles.vec3(config["wheel"]) * model_scale
 		_exterior_root.add_child(_steering_wheel)
-		for part in parts:
-			if ego_model == "mmc_small_suv":
-				_separate_mmc_wheel_bracket(part as MeshInstance3D)
+		_steering_axis = Profiles.vec3(config.get("wheel_axis", Vector3(1.0, -0.26, 0.0))).normalized()
+		if config.get("wheel_authored_axis", false):
+			var first := parts[0] as Node3D
+			_steering_axis = (global_basis.inverse() * first.global_basis.y).normalized()
+		var wheel_scale: float = config.get("wheel_scale", 1.0)
+		for part: Node3D in parts:
+			if part is MeshInstance3D and config.has("wheel_trim_x"):
+				_trim_wheel_mesh(part, float(config["wheel_trim_x"]) * model_scale)
 			part.reparent(_steering_wheel, true)
-		_steering_axis = Vector3(1.0, -0.26, 0.0).normalized()
+			part.position *= wheel_scale
+			part.scale *= wheel_scale
 		_steering_rest = _steering_wheel.basis
-	_build_cluster_screen(frame * (config["cluster"] as Vector3), config["cluster_size"], 0.0)
+	var cluster: Dictionary = config["cluster"]
+	var tilt := deg_to_rad(float(cluster["tilt_deg"]))
+	var face := Profiles.vec3(cluster["position"]) * model_scale
+	var normal := Vector3.LEFT.rotated(Vector3.BACK, tilt)
+	_build_cluster_screen(face + normal * 0.003, Profiles.vec2(cluster["size"]) * model_scale, tilt, cluster["style"])
 	_ensure_driver_glass_material()
-	for pattern: String in config["glass"]:
-		for glass: MeshInstance3D in _exterior_root.find_children(pattern, "MeshInstance3D", true, false):
-			_driver_glass[glass] = glass.material_override
+	for mesh: MeshInstance3D in _exterior_root.find_children("*", "MeshInstance3D", true, false):
+		if mesh.mesh == null:
+			continue
+		for surface in mesh.mesh.get_surface_count():
+			var material := mesh.get_active_material(surface)
+			if config["glass"].any(func(selector: String) -> bool: return Profiles.matches(selector, mesh.name, material.resource_name if material else "")):
+				if not _driver_glass.has(mesh):
+					_driver_glass[mesh] = {}
+				_driver_glass[mesh][surface] = mesh.get_surface_override_material(surface)
 
 
-func _separate_mmc_wheel_bracket(wheel: MeshInstance3D) -> void:
+func _trim_wheel_mesh(wheel: MeshInstance3D, cutoff: float) -> void:
 	var arrays := wheel.mesh.surface_get_arrays(0)
 	var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 	var source_indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
@@ -522,7 +464,7 @@ func _separate_mmc_wheel_bracket(wheel: MeshInstance3D) -> void:
 		var b := source_indices[i + 1]
 		var c := source_indices[i + 2]
 		var center := in_ego * ((points[a] + points[b] + points[c]) / 3.0)
-		if center.x - _steering_wheel.position.x > 0.42:
+		if center.x - _steering_wheel.position.x > cutoff:
 			bracket_indices.append_array([a, b, c])
 		else:
 			wheel_indices.append_array([a, b, c])
@@ -544,47 +486,36 @@ func _separate_mmc_wheel_bracket(wheel: MeshInstance3D) -> void:
 	wheel.material_override = material
 
 
-func _build_family_mirrors() -> void:
-	var frame: Transform3D = _vehicle_rig["source_frame"]
-	var config: Dictionary = FAMILY_COCKPITS[ego_model]
-	_build_rearview_surface(frame * (config["mirror"] as Vector3), Vector2(0.18, 0.05))
-	if ego_model != "honda_e":
+func _build_physical_mirrors() -> void:
+	if _vehicle_rig.is_empty():
 		return
-	var source := _exterior_root.find_child("PantallasRetrovisores_RetroScreens_*", true, false) as MeshInstance3D
-	if source == null:
-		return
-	_mount_side_mirror_surfaces(source, 0, true)
-
-
-func _build_alternate_cockpit() -> void:
-	var concept := ego_model == "car_concept"
-	var parts: Array[Node] = []
-	if concept:
-		parts = _exterior_root.find_children("InteriorSteeringWheel*", "MeshInstance3D", true, false)
-	else:
-		var ferrari_wheel := _exterior_root.find_child("steering_wheel", true, false)
-		if ferrari_wheel != null:
-			parts.append(ferrari_wheel)
-	var wheel_center := Vector3(0.75, 0.87, 0.0) if concept else Vector3(0.40, 0.83, -0.36)
-	if not parts.is_empty():
-		var first := parts[0] as Node3D
-		var parent_in_ego := global_transform.affine_inverse() * first.get_parent_node_3d().global_transform
-		wheel_center = SpatialFrame.compute_world_aabb(first, parent_in_ego).get_center()
-		_steering_wheel = Node3D.new()
-		_steering_wheel.position = wheel_center
-		_exterior_root.add_child(_steering_wheel)
-		for part in parts:
-			part.reparent(_steering_wheel, true)
-		_steering_axis = Vector3.RIGHT
-		_steering_rest = _steering_wheel.basis
-	driver_eye_mount.position = wheel_center + Vector3(-0.36, 0.29, 0.0)
-	_build_cluster_screen(wheel_center + Vector3(0.24, 0.15, 0.0), Vector2(0.31, 0.133), -0.20)
-	_ensure_driver_glass_material()
-	var glass_names := ["BodyWindshield", "BodyDoorLWindow", "BodyDoorRWindow"] if concept else ["glass"]
-	for name_key: String in glass_names:
-		var glass := _exterior_root.find_child(name_key, true, false) as MeshInstance3D
-		if glass != null:
-			_driver_glass[glass] = glass.material_override
+	var mirrors: Dictionary = _vehicle_rig["profile"]["cockpit"]["mirrors"]
+	var model_scale: float = _vehicle_rig["model_scale"]
+	var center: Dictionary = mirrors["center"]
+	_build_rearview_surface(Profiles.vec3(center["position"]) * model_scale, Profiles.vec2(center["size"]) * model_scale)
+	if center.has("housing"):
+		var body := _exterior_root.find_child("BodyCar", true, false) as MeshInstance3D
+		if body != null:
+			var area: AABB = center["housing"]
+			_move_mirror_housing(body, AABB(area.position * model_scale, area.size * model_scale))
+	for index in 2:
+		var side: Dictionary = mirrors["left" if index == 0 else "right"]
+		var glass: MeshInstance3D
+		if side.has("surface"):
+			glass = _authored_side_glass(index, side["surface"])
+		if glass == null:
+			var panel := QuadMesh.new()
+			panel.size = Profiles.vec2(side["size"]) * model_scale
+			glass = MeshInstance3D.new()
+			glass.mesh = panel
+			glass.position = Profiles.vec3(side["position"]) * model_scale
+			glass.rotation.y = -PI * 0.5 + deg_to_rad(side["yaw_deg"])
+		glass.name = "LeftMirrorSurface" if index == 0 else "RightMirrorSurface"
+		glass.layers = MIRROR_SURFACE_LAYER
+		glass.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		glass.material_override = _mirror_material(_side_viewports[index].get_texture())
+		_exterior_root.add_child(glass)
+		_mounted_side_mirrors.append(glass)
 
 
 func _ensure_driver_glass_material() -> void:
@@ -592,7 +523,7 @@ func _ensure_driver_glass_material() -> void:
 		_driver_glass_material = StandardMaterial3D.new()
 		_driver_glass_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		_driver_glass_material.cull_mode = BaseMaterial3D.CULL_DISABLED
-		_driver_glass_material.albedo_color = Color(0.62, 0.77, 0.85, 0.10)
+		_driver_glass_material.albedo_color = Color(0.86, 0.93, 0.98, 0.035)
 		_driver_glass_material.roughness = 0.18
 
 
@@ -614,16 +545,6 @@ func _build_rearview_mirror() -> void:
 	_mirror_camera.current = true
 	_mirror_viewport.add_child(_mirror_camera)
 
-	if _lexus_cockpit:
-		_build_lexus_rearview_glass()
-
-
-func _build_lexus_rearview_glass() -> void:
-	_build_rearview_surface(LEXUS_MIRROR_CENTER, Vector2(0.178, 0.044))
-	var body := _exterior_root.find_child("BodyCar", true, false) as MeshInstance3D
-	if body != null:
-		_move_lexus_mirror_housing(body)
-	_rearview_rest += Vector3(0.0, 0.0, -0.08)
 
 
 func _build_rearview_surface(center: Vector3, dimensions: Vector2) -> void:
@@ -646,7 +567,7 @@ func _build_rearview_surface(center: Vector3, dimensions: Vector2) -> void:
 	_mounted_rearview = glass
 
 
-func _move_lexus_mirror_housing(body: MeshInstance3D) -> void:
+func _move_mirror_housing(body: MeshInstance3D, area: AABB) -> void:
 	var source := body.mesh as ArrayMesh
 	var body_in_ego := global_transform.affine_inverse() * body.global_transform
 	var body_mesh := ArrayMesh.new()
@@ -665,7 +586,7 @@ func _move_lexus_mirror_housing(body: MeshInstance3D) -> void:
 				var a := indices[index]
 				var b := indices[index + 1]
 				var c := indices[index + 2]
-				if LEXUS_MIRROR_HOUSING.has_point(body_in_ego * points[a]) and LEXUS_MIRROR_HOUSING.has_point(body_in_ego * points[b]) and LEXUS_MIRROR_HOUSING.has_point(body_in_ego * points[c]):
+				if area.has_point(body_in_ego * points[a]) and area.has_point(body_in_ego * points[b]) and area.has_point(body_in_ego * points[c]):
 					housing_indices.append_array([a, b, c])
 				else:
 					body_indices.append_array([a, b, c])
@@ -676,7 +597,7 @@ func _move_lexus_mirror_housing(body: MeshInstance3D) -> void:
 				var housing := MeshInstance3D.new()
 				housing.mesh = housing_mesh
 				housing.material_override = override if override != null else material
-				housing.transform = Transform3D(body_in_ego.basis, body_in_ego.origin - LEXUS_MIRROR_CENTER)
+				housing.transform = Transform3D(body_in_ego.basis, body_in_ego.origin - _rearview_mount.position)
 				_rearview_mount.add_child(housing)
 				arrays[Mesh.ARRAY_INDEX] = body_indices
 		body_mesh.add_surface_from_arrays(source.surface_get_primitive_type(surface), arrays)
@@ -703,65 +624,52 @@ func _build_side_mirrors() -> void:
 		viewport.add_child(mirror_camera)
 		_side_viewports.append(viewport)
 		_side_cameras.append(mirror_camera)
-	if _lexus_cockpit:
-		_build_lexus_side_mirror_glass()
 
 
-func _build_lexus_side_mirror_glass() -> void:
-	var body := _exterior_root.find_child("BodyCar", true, false) as MeshInstance3D
-	if body == null:
-		return
-	for surface in body.mesh.get_surface_count():
-		var material := body.get_active_material(surface)
-		if material != null and material.resource_name == "Mirror":
-			_mount_side_mirror_surfaces(body, surface, false)
-			return
-
-
-func _mount_side_mirror_surfaces(source: MeshInstance3D, surface: int, digital: bool) -> void:
-	var in_ego := global_transform.affine_inverse() * source.global_transform
-	var arrays := source.mesh.surface_get_arrays(surface)
-	var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-	var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
-	for side in 2:
-		var vertices := PackedVector3Array()
-		var bounds := AABB()
-		for index in range(0, indices.size(), 3):
-			var a := in_ego * points[indices[index]]
-			if (a.z < 0.0) != (side == 0):
-				continue
-			for corner in 3:
-				var point := in_ego * points[indices[index + corner]] + Vector3.LEFT * 0.002
-				if vertices.is_empty():
-					bounds.position = point
-				bounds = bounds.expand(point)
-				vertices.append(point)
-		if vertices.is_empty():
+func _authored_side_glass(side: int, selector: String) -> MeshInstance3D:
+	var vertices := PackedVector3Array()
+	var bounds := AABB()
+	for source: MeshInstance3D in _exterior_root.find_children("*", "MeshInstance3D", true, false):
+		if source.mesh == null:
 			continue
-		var uv := PackedVector2Array()
-		for point in vertices:
-			uv.append(Vector2(inverse_lerp(bounds.position.z, bounds.end.z, point.z), inverse_lerp(bounds.end.y, bounds.position.y, point.y)))
-		var mesh_arrays := []
-		mesh_arrays.resize(Mesh.ARRAY_MAX)
-		mesh_arrays[Mesh.ARRAY_VERTEX] = vertices
-		mesh_arrays[Mesh.ARRAY_TEX_UV] = uv
-		var mesh := ArrayMesh.new()
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, mesh_arrays)
-		var glass := MeshInstance3D.new()
-		glass.name = ("Left" if side == 0 else "Right") + ("CameraScreen" if digital else "ExteriorMirrorGlass")
-		glass.mesh = mesh
-		glass.layers = MIRROR_SURFACE_LAYER
-		glass.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		var reflection := _mirror_material(_side_viewports[side].get_texture())
-		if digital:
-			reflection.cull_mode = BaseMaterial3D.CULL_DISABLED
-		glass.material_override = reflection
-		_exterior_root.add_child(glass)
-		_mounted_side_mirrors.append(glass)
+		var in_ego := global_transform.affine_inverse() * source.global_transform
+		for surface in source.mesh.get_surface_count():
+			var material := source.get_active_material(surface)
+			if not Profiles.matches(selector, source.name, material.resource_name if material else ""):
+				continue
+			var arrays := source.mesh.surface_get_arrays(surface)
+			var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+			var count := points.size() if indices.is_empty() else indices.size()
+			for i in range(0, count - 2, 3):
+				var a := in_ego * points[i if indices.is_empty() else indices[i]]
+				if (a.z < 0.0) != (side == 0):
+					continue
+				for corner in 3:
+					var point := in_ego * points[i + corner if indices.is_empty() else indices[i + corner]] + Vector3.LEFT * 0.003
+					if vertices.is_empty():
+						bounds.position = point
+					bounds = bounds.expand(point)
+					vertices.append(point)
+	if vertices.is_empty() or bounds.size.y < 0.001:
+		return null
+	var uv := PackedVector2Array()
+	for point in vertices:
+		uv.append(Vector2(inverse_lerp(bounds.position.z, bounds.end.z, point.z), inverse_lerp(bounds.end.y, bounds.position.y, point.y)))
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_TEX_UV] = uv
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var glass := MeshInstance3D.new()
+	glass.mesh = mesh
+	return glass
 
 
 func _mirror_material(texture: Texture2D) -> StandardMaterial3D:
 	var reflection := StandardMaterial3D.new()
+	reflection.cull_mode = BaseMaterial3D.CULL_DISABLED
 	reflection.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	reflection.albedo_texture = texture
 	reflection.uv1_scale = Vector3(-1.0, 1.0, 1.0)
@@ -867,9 +775,12 @@ func update_rearview_camera() -> void:
 		var side := -1.0 if index == 0 else 1.0
 		var outward := Vector3(-1.0, -0.04, side * 0.15)
 		var position := Vector3(0.50, 1.22, side * 1.09)
-		if ego_model == "honda_e":
-			var frame: Transform3D = _vehicle_rig["source_frame"]
-			position = frame * Vector3(69.0, 94.0, -side * 88.0)
+		if _mounted_side_mirrors.size() == 2:
+			var side_config: Dictionary = _vehicle_rig["profile"]["cockpit"]["mirrors"]["left" if index == 0 else "right"]
+			var glass := _mounted_side_mirrors[index]
+			position = glass.transform * glass.get_aabb().get_center() + Vector3(0.0, 0.0, side * 0.12)
+			if side_config.has("camera"):
+				position = Profiles.vec3(side_config["camera"]) * float(_vehicle_rig["model_scale"])
 		var mount := Transform3D(_mirror_basis(outward, index), position)
 		_side_cameras[index].global_transform = global_transform * mount
 
@@ -890,12 +801,13 @@ func _build_cluster_screen(
 	center: Vector3,
 	dimensions: Vector2,
 	tilt: float,
-	bezel_material: StandardMaterial3D = null
+	style: String = "wide_oled"
 ) -> void:
 	if _cluster_viewport == null:
 		_cluster_viewport = SubViewport.new()
 		_cluster_viewport.size = Vector2i(768, 330)
 		_cluster_viewport.disable_3d = true
+		_cluster_viewport.transparent_bg = true
 		_cluster_viewport.gui_disable_input = true
 		add_child(_cluster_viewport)
 		_cluster = CockpitCluster.new()
@@ -907,23 +819,19 @@ func _build_cluster_screen(
 	var panel := QuadMesh.new()
 	panel.size = dimensions
 	screen.mesh = panel
+	_cluster_position = center
+	_cluster_tilt = tilt
+	_cluster_style = style
 	screen.position = center
-	screen.rotation.y = -PI * 0.5
-	screen.rotate_z(tilt)
+	screen.basis = Basis(Vector3.BACK, tilt) * Basis(Vector3.UP, -PI * 0.5)
+	_cluster.style = style
+	_cluster.queue_redraw()
 	var material := StandardMaterial3D.new()
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	material.albedo_texture = _cluster_viewport.get_texture()
-	material.emission_enabled = true
-	material.emission_texture = material.albedo_texture
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	screen.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	screen.material_override = material
-	if bezel_material != null:
-		var bezel := MeshInstance3D.new()
-		var backing := BoxMesh.new()
-		backing.size = Vector3(dimensions.x + 0.022, dimensions.y + 0.022, 0.052)
-		bezel.mesh = backing
-		bezel.material_override = bezel_material
-		bezel.position.z = -0.028
-		screen.add_child(bezel)
 	_cockpit_interior.add_child(screen)
 
 
@@ -935,7 +843,8 @@ func set_cockpit_view(enabled: bool) -> void:
 	if _cockpit_interior != null:
 		_cockpit_interior.visible = enabled
 	for glass: MeshInstance3D in _driver_glass:
-		glass.material_override = _driver_glass_material if enabled else _driver_glass[glass]
+		for surface in _driver_glass[glass]:
+			glass.set_surface_override_material(surface, _driver_glass_material if enabled else _driver_glass[glass][surface])
 	set_steering_wheel_hidden(_steering_wheel_hidden)
 	set_virtual_mirrors_enabled(_virtual_mirrors_enabled)
 	_cluster_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS if enabled else SubViewport.UPDATE_DISABLED
@@ -968,9 +877,29 @@ func set_light_signals(brake_on: bool, left_on: bool, right_on: bool, blink_phas
 	var b := _manual_brake_light if manual_enabled else brake_on
 	var l := (_manual_left_blinker or _manual_hazard_lights) if manual_enabled else left_on
 	var r := (_manual_right_blinker or _manual_hazard_lights) if manual_enabled else right_on
-	VehicleAssetLibrary.apply_light_signals(_vehicle_rig, b, l, r, blink_phase_on)
-	_cluster.left_on = l and blink_phase_on
-	_cluster.right_on = r and blink_phase_on
+	_braking = b
+	_turn_left = l and blink_phase_on
+	_turn_right = r and blink_phase_on
+	_sync_light_state()
+	_cluster.left_on = _turn_left
+	_cluster.right_on = _turn_right
+
+
+func _sync_light_state() -> void:
+	var level: int = _cluster.headlight_level
+	_lights.set_light_state(level > 0, 4.0 if level == 2 else 2.4, _braking, _turn_left, _turn_right, gear == "R")
+
+
+func cluster_default_style() -> String:
+	return _cluster_style
+
+
+func apply_cluster_calibration(settings: Dictionary) -> void:
+	cluster_screen.position = _cluster_position + Vector3(settings["offset_x"], settings["offset_y"], settings["offset_z"])
+	var tilt := _cluster_tilt + deg_to_rad(settings["tilt_deg"])
+	cluster_screen.basis = (Basis(Vector3.BACK, tilt) * Basis(Vector3.UP, -PI * 0.5)).scaled(Vector3.ONE * float(settings["scale"]))
+	_cluster.style = settings["style"]
+	_cluster.queue_redraw()
 
 
 func update_cockpit_hud(speed_mps: float) -> void:

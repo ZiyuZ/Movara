@@ -1,0 +1,175 @@
+extends RefCounted
+class_name VehicleProfiles
+
+const LIGHT_GROUPS := ["headlights", "brake", "left_blinker", "right_blinker", "reverse"]
+const CLUSTER_STYLES := ["wide_oled", "twin_dial"]
+
+# Cluster anchors are on the measured driver-facing instrument surfaces.
+# Selectors use the imported mesh name and optional surface material, separated by |.
+# A leading < or > restricts a shared lens mesh to the left or right side.
+const PROFILES := {
+	"small_car": {"lights": ["*|SmallCar_Headlights", "*|SmallCar_Stop_Light", "*|SmallCar_Turn_Signal_L", "*|SmallCar_Turn_Signal_R", "*|SmallCar_Reverse_Light"]},
+	"hatchback": {"lights": ["*|Headlights", "*|Stop_Lights", "*|Turn_Signal_L", "*|Turn_Signal_R", "*|Reverse_Lights"]},
+	"taxi": {"lights": ["*|Headlights", "*|Brake_Light", "*|Turn_Signal_L", "*|Turn_Signal_R", "*|Reverse_Light"]},
+	"van": {"lights": ["*|HeadLight", "*|BrakeLight", "*|TurnSignalL", "*|TurnSignalR", "*|ReverseLight"]},
+	"bus": {"lights": ["*|Headlight", "*|Brake_Light", "*|Turn_Signal_L", "*|Turn_Signal_R", "*|Reverse_Light"]},
+	"truck_2t": {"lights": ["*|head_Light", "*|brake_Light", "*|turn_signal_L", "*|turn_signal_R", "*|reverse_Light"]},
+	"lexus_rx450h": {
+		"lights": ["HeadLight|HeadLight", "BreakLight", "TurnSignalL|TurnSignalL", "TurnSignalR|TurnSignalR", "ReverseLight"],
+		"cockpit": {
+			"eye": Vector3(0.094, 1.47, -0.502), "wheel": Vector3(0.384, 1.091, -0.502), "wheel_parts": ["SteeringWheel"],
+			"wheel_authored_axis": true, "wheel_scale": 0.78, "glass": ["BodyCar|Window"],
+			"mirrors": {
+				"center": {"position": Vector3(0.505, 1.466, -0.083), "size": Vector2(0.185, 0.046), "housing": AABB(Vector3(0.502, 1.434, -0.122), Vector3(0.023, 0.064, 0.239))},
+				"left": {"surface": "BodyCar|Mirror", "camera": Vector3(0.56, 1.25, -1.09)},
+				"right": {"surface": "BodyCar|Mirror", "camera": Vector3(0.56, 1.25, 1.09)},
+			},
+			"cluster": {"position": Vector3(0.750, 1.145, -0.502), "size": Vector2(0.301, 0.112), "tilt_deg": -34.0, "style": "wide_oled"},
+		},
+	},
+	"corolla_e180": {
+		"bounds": AABB(Vector3(-1.01836, -0.00619, -2.17172), Vector3(2.03672, 1.38144, 4.34340)),
+		"lights": ["*frontlights_klosz_*", "corolla_e180_body_Material_003_*", "<*frontlights_Material_014_*", ">*frontlights_Material_014_*", {"mounts": [Vector3(-2.052, 0.799, -0.57), Vector3(-2.052, 0.799, 0.57)], "size": Vector2(0.09, 0.04)}],
+		"cockpit": {
+			"eye": Vector3(0.10, 1.141, -0.359), "wheel": Vector3(0.535, 0.849, -0.359), "wheel_parts": ["corolla_e180_steering_wheel_*"], "glass": ["corolla_e180_windows_*"],
+			"mirrors": {
+				"left": {"surface": "corolla_e180_body_miror_*", "camera": Vector3(0.65, 0.997, -1.03)},
+				"right": {"surface": "corolla_e180_body_miror_*", "camera": Vector3(0.65, 0.997, 1.03)},
+				"center": {"position": Vector3(0.60, 1.246, 0.0), "size": Vector2(0.185, 0.05)},
+			},
+			"cluster": {"position": Vector3(0.824, 0.905, -0.359), "size": Vector2(0.284, 0.095), "tilt_deg": -7.0, "style": "twin_dial"},
+		},
+	},
+	"mmc_small_suv": {
+		"bounds": AABB(Vector3(-0.97733, -0.80460, -2.14494), Vector3(1.95466, 1.55872, 4.19416)),
+		"lights": [["headlight-led-*_headligth-lines_*"], "taillight-trunk-led-*_Glass - Red_0", ["headlight-frame-left_*lines_*", "taillight-body-led-left_*Red_0"], ["headlight-frame-right_*lines_*", "taillight-body-led-right_*Red_0"], {"mounts": [Vector3(-1.96, 1.065, -0.52), Vector3(-1.96, 1.065, 0.52)], "size": Vector2(0.08, 0.025)}],
+		"cockpit": {
+			"eye": Vector3(0.0279, 1.295, -0.369), "wheel": Vector3(0.389, 1.021, -0.369), "wheel_parts": ["steering-wheel_interior_*"], "wheel_trim_x": 0.42,
+			"glass": ["glass-windshield_*", "glass-*|Glass_ext-tinted"],
+			"mirrors": {
+				"left": {"surface": "mirror-left_mirror_*", "camera": Vector3(0.59, 1.15, -0.974)},
+				"right": {"surface": "mirror-right_mirror_*", "camera": Vector3(0.59, 1.15, 0.974)},
+				"center": {"position": Vector3(0.251, 1.423, 0.0), "size": Vector2(0.175, 0.059)},
+			},
+			"cluster": {"position": Vector3(0.556, 1.10, -0.369), "size": Vector2(0.267, 0.094), "tilt_deg": -6.0, "style": "twin_dial"},
+		},
+	},
+	"passat_b5": {
+		"bounds": AABB(Vector3(-1.08092, -0.86985, -2.53837), Vector3(2.13544, 1.89531, 5.13581)),
+		"lights": ["GlassFaraFront*1_front_*", "GlassMarkerBack*_brake_*", ["GlassTurnFrontLeft_*", "GlassMarkerBackLeft_*left_*"], ["GlassTurnFrontRight_*", "GlassMarkerBackRight_*right_*"], "GlassReverse*"],
+		"cockpit": {
+			"eye": Vector3(0.1005, 1.305, -0.415), "wheel": Vector3(0.5115, 0.985, -0.415), "wheel_parts": ["SteeringWheel"], "glass": ["GlassWindow*_window_*"],
+			"mirrors": {
+				"left": {"surface": "MirrorLeftMesh_zerkaloL_*", "camera": Vector3(0.66, 1.15, -1.066)},
+				"right": {"surface": "MirrorRightMesh_zerkaloR_*", "camera": Vector3(0.66, 1.15, 1.066)},
+				"center": {"position": Vector3(0.45, 1.439, 0.0), "size": Vector2(0.19, 0.051)},
+			},
+			"cluster": {"position": Vector3(0.783, 1.017, -0.424), "size": Vector2(0.289, 0.119), "tilt_deg": -8.0, "style": "twin_dial"},
+		},
+	},
+	"honda_e": {
+		"forward_axis": "-X", "units": 0.01,
+		"bounds": AABB(Vector3(-77.49524, -0.96907, -112.636), Vector3(433.5266, 152.2149, 225.2721)),
+		"lights": ["LUZ_circuloLuzFarosDelanteros_*", "LUZ_circuloLuzFarosTrasero_*", "<IntermitenteRetrovisorLateral_*", ">IntermitenteRetrovisorLateral_*", "BackWardLights_*"],
+		"cockpit": {
+			"eye": Vector3(-0.0273, 1.28, -0.330), "wheel": Vector3(0.3912, 0.9942, -0.3301),
+			"wheel_parts": ["*_SteeringWheel_*", "HondaLogoVolante_*", "BlackVolante_*"], "wheel_exclude": ["Intermitentes*", "BolaIntermitentes*"],
+			"glass": ["FrontWindshield_Cristal_*", "CristalLateral*_Cristal*", "CristalTrasero_CristalTintado_*"],
+			"mirrors": {
+				"left": {"surface": "PantallasRetrovisores_RetroScreens_*", "camera": Vector3(0.70, 0.95, -0.88)},
+				"right": {"surface": "PantallasRetrovisores_RetroScreens_*", "camera": Vector3(0.70, 0.95, 0.88)},
+				"center": {"position": Vector3(0.357, 1.339, -0.009), "size": Vector2(0.20, 0.049)},
+			},
+			"cluster": {"position": Vector3(0.620, 1.053, -0.309), "size": Vector2(0.292, 0.132), "style": "wide_oled"},
+		},
+	},
+	"volvo_s90": {
+		"lights": ["Emitters Headlight_*", ["MainReflectors Taillight_*", "Reflector TrunkTaillight_*"], ["<Glass Turnsignal_turnsignal_*", "<Diffuser 3 Taillight_*", "<MIrrorTurnSignal Glass_*"], [">Glass Turnsignal_turnsignal_*", ">Diffuser 3 Taillight_*", ">MIrrorTurnSignal Glass_*"], "Diffuser ReverseLight_*"],
+		"cockpit": {
+			"eye": Vector3(0.137, 1.173, -0.386), "wheel": Vector3(0.56, 0.842, -0.386), "wheel_parts": ["SteeringWheel_Steeringwheel_*", "SteeringWheel Emblem_*"],
+			"glass": ["Windsheild*|Glass", "*DoorGlass*|Glass", "QuarterpanelGlass*|Glass", "SpeedoGlass|Glass", "SpeedoGlass_*"],
+			"mirrors": {
+				"left": {"surface": "MIrror_Chrome_*", "camera": Vector3(0.56, 1.06, -1.003)},
+				"right": {"surface": "MIrror_Chrome_*", "camera": Vector3(0.56, 1.06, 1.003)},
+				"center": {"position": Vector3(0.382, 1.26, 0.0), "size": Vector2(0.182, 0.046)},
+			},
+			"cluster": {"position": Vector3(0.785, 0.896, -0.389), "size": Vector2(0.336, 0.141), "tilt_deg": 8.5, "style": "wide_oled"},
+		},
+	},
+}
+
+
+static func source_profile(id: String, overrides: Dictionary = {}) -> Dictionary:
+	var profile: Dictionary = PROFILES.get(id, {}).duplicate(true)
+	var lights: Dictionary = {}
+	var entries: Array = profile.get("lights", [])
+	for index in entries.size():
+		var entry: Variant = entries[index]
+		lights[LIGHT_GROUPS[index]] = entry if entry is Dictionary else {"surfaces": entry if entry is Array else [entry]}
+	profile["lights"] = lights
+	profile["forward_axis"] = profile.get("forward_axis", "-Z" if id == "ferrari_458" else "+Z")
+	profile["units"] = profile.get("units", 1.0)
+	var result := _merge(profile, overrides)
+	var light_overrides: Dictionary = overrides.get("lights", {})
+	for group in result["lights"]:
+		var rule: Dictionary = result["lights"][group]
+		if rule.has("mounts"):
+			rule["explicit_mounts"] = true
+			var override: Dictionary = light_overrides.get(group, {})
+			if override.has("mounts") and not override.has("surfaces"):
+				rule.erase("surfaces")
+	return result
+
+
+static func resolve(profile: Dictionary, bounds: AABB) -> Dictionary:
+	var front := bounds.end.x
+	var rear := bounds.position.x
+	var y := bounds.position.y + bounds.size.y * 0.42
+	var z := bounds.size.z * 0.36
+	var defaults := {
+		"headlights": {"mounts": [Vector3(front, y, -z), Vector3(front, y, z)], "size": Vector2(0.23, 0.085)},
+		"brake": {"mounts": [Vector3(rear, y, -z), Vector3(rear, y, z)], "size": Vector2(0.19, 0.08)},
+		"left_blinker": {"mounts": [Vector3(front, y - 0.09, -z), Vector3(rear, y - 0.09, -z)], "size": Vector2(0.12, 0.055)},
+		"right_blinker": {"mounts": [Vector3(front, y - 0.09, z), Vector3(rear, y - 0.09, z)], "size": Vector2(0.12, 0.055)},
+		"reverse": {"mounts": [Vector3(rear, y, -z * 0.61), Vector3(rear, y, z * 0.61)], "size": Vector2(0.09, 0.045)},
+	}
+	var eye := Vector3(-bounds.size.x * 0.055, bounds.position.y + bounds.size.y * 0.83, -bounds.size.z * 0.18)
+	var cockpit := {
+		"eye": eye, "wheel": eye + Vector3(0.37, -0.27, 0), "wheel_parts": ["*steering*wheel*"],
+		"glass": ["*windshield*", "*window*"],
+		"mirrors": {
+			"left": {"position": Vector3(bounds.size.x * 0.13, y + 0.32, bounds.position.z), "size": Vector2(0.18, 0.09), "yaw_deg": -15.0},
+			"right": {"position": Vector3(bounds.size.x * 0.13, y + 0.32, bounds.end.z), "size": Vector2(0.18, 0.09), "yaw_deg": 15.0},
+			"center": {"position": Vector3(bounds.size.x * 0.11, eye.y + 0.13, 0), "size": Vector2(0.18, 0.05)},
+		},
+		"cluster": {"position": eye + Vector3(0.64, -0.22, 0), "size": Vector2(0.28, 0.11), "tilt_deg": 0.0, "style": "wide_oled"},
+	}
+	return _merge({"lights": defaults, "cockpit": cockpit}, profile)
+
+
+static func matches(selector: String, mesh_name: String, material_name: String = "") -> bool:
+	var pattern := selector.split("|", true, 1)
+	return mesh_name.matchn(pattern[0]) and (pattern.size() == 1 or material_name.matchn(pattern[1]))
+
+
+static func vec3(value: Variant) -> Vector3:
+	if value is Array and value.size() == 3:
+		return Vector3(float(value[0]), float(value[1]), float(value[2]))
+	return value if value is Vector3 else Vector3.ZERO
+
+
+static func vec2(value: Variant) -> Vector2:
+	if value is Array and value.size() == 2:
+		return Vector2(float(value[0]), float(value[1]))
+	return value if value is Vector2 else Vector2.ZERO
+
+
+static func _merge(base: Dictionary, overrides: Dictionary) -> Dictionary:
+	var merged := base.duplicate(true)
+	for key in overrides:
+		var value: Variant = overrides[key]
+		if value is Dictionary and merged.get(key) is Dictionary:
+			merged[key] = _merge(merged[key], value)
+		else:
+			merged[key] = value
+	return merged

@@ -15,7 +15,7 @@ const PED_JAYWALK_COLOR := Color(0.957, 0.247, 0.369, 1.0)
 const STREETLIGHT_LIMIT := 12
 const NPC_HEADLIGHT_LIMIT := 8
 const NPC_HEADLIGHT_RADIUS_SQUARED := 65.0 * 65.0
-const NPC_HEADLIGHT_COLOR := Color("#fff2dc")
+const LightRig := preload("res://scripts/vehicle_light_rig.gd")
 
 signal lighting_availability_changed
 const STOPPED_COLOR := Color(0.937, 0.267, 0.267, 1.0)
@@ -58,7 +58,6 @@ var _night_active := false
 var _streetlight_brightness := 1.0
 var _npc_headlight_brightness := 1.0
 var _npc_headlights: Array[SpotLight3D] = []
-var _npc_lens_mesh: BoxMesh
 var _streetlight_positions: Array[Vector3] = []
 var _streetlights: Array[SpotLight3D] = []
 var _streetlight_lens_sizes: Array[Vector2] = []
@@ -478,35 +477,17 @@ func _npc_headlights_active() -> bool:
 	return night_lighting_available() and _npc_headlight_brightness > 0.0
 
 
-func _add_npc_lenses(vehicle: Node3D, length: float, width: float, height: float) -> void:
-	if _npc_lens_mesh == null:
-		_npc_lens_mesh = BoxMesh.new()
-		_npc_lens_mesh.size = Vector3(0.04, 0.10, 0.24)
-		var material := StandardMaterial3D.new()
-		material.albedo_color = NPC_HEADLIGHT_COLOR.darkened(0.66)
-		_npc_lens_mesh.material = material
-		VehicleAssetLibrary.set_lamp_emission([material], NPC_HEADLIGHT_COLOR, 3.8 * _npc_headlight_brightness if _npc_headlights_active() else 0.0)
-	var lenses := Node3D.new()
-	lenses.position = Vector3(length * 0.5 + 0.02, height, 0.0)
-	lenses.visible = _npc_headlights_active()
-	vehicle.add_child(lenses)
-	vehicle.set_meta("headlight_lenses", lenses)
-	for side in [-1.0, 1.0]:
-		var lens := MeshInstance3D.new()
-		lens.mesh = _npc_lens_mesh
-		lens.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		lens.position.z = side * width * 0.39
-		lenses.add_child(lens)
-
-
 func _update_npc_headlight_setting() -> void:
-	var active := _npc_headlights_active()
-	if _npc_lens_mesh != null:
-		VehicleAssetLibrary.set_lamp_emission([_npc_lens_mesh.material], NPC_HEADLIGHT_COLOR, 3.8 * _npc_headlight_brightness if active else 0.0)
 	for node: Node3D in _entity_nodes.values():
-		if node.has_meta("headlight_lenses"):
-			(node.get_meta("headlight_lenses") as Node3D).visible = active
+		if node.has_meta("vehicle_lights"):
+			_sync_npc_lights(node, node.get_meta("signals", [false, false, false, false]))
 	_update_npc_headlight_pool()
+
+
+func _sync_npc_lights(node: Node3D, signals: Array) -> void:
+	var lights := node.get_meta("vehicle_lights") as LightRig
+	node.set_meta("signals", signals)
+	lights.set_light_state(_npc_headlights_active(), 3.8 * _npc_headlight_brightness, signals[0], signals[1], signals[2], signals[3])
 
 
 func _update_npc_headlight_pool() -> void:
@@ -514,14 +495,14 @@ func _update_npc_headlight_pool() -> void:
 	if _npc_headlights_active():
 		var origin := ego_vehicle.global_position
 		for node: Node3D in _entity_nodes.values():
-			if node.has_meta("headlight_lenses") and origin.distance_squared_to(node.global_position) <= NPC_HEADLIGHT_RADIUS_SQUARED:
+			if node.has_meta("vehicle_lights") and origin.distance_squared_to(node.global_position) <= NPC_HEADLIGHT_RADIUS_SQUARED:
 				nearby.append(node)
 		nearby.sort_custom(func(a: Node3D, b: Node3D) -> bool:
 			return origin.distance_squared_to(a.global_position) < origin.distance_squared_to(b.global_position))
 	var count := mini(nearby.size(), NPC_HEADLIGHT_LIMIT)
 	while _npc_headlights.size() < count:
 		var light := SpotLight3D.new()
-		light.light_color = NPC_HEADLIGHT_COLOR
+		light.light_color = LightRig.HEADLIGHT_COLOR
 		light.shadow_enabled = false
 		light.spot_range = 23.0
 		light.spot_angle = 31.0
@@ -532,9 +513,8 @@ func _update_npc_headlight_pool() -> void:
 		light.visible = index < count
 		light.light_energy = 1.6 * _npc_headlight_brightness if light.visible else 0.0
 		if light.visible:
-			var mount := nearby[index].get_meta("headlight_lenses") as Node3D
-			var aim := Basis.looking_at(Vector3(1.0, -0.12, 0.0))
-			light.global_transform = mount.global_transform * Transform3D(aim, Vector3.ZERO)
+			var rig := nearby[index].get_meta("vehicle_lights") as LightRig
+			light.global_transform = rig.headlight_transform(-1, Vector3(1.0, -0.12, 0.0))
 
 
 func clear_entities() -> void:
@@ -1018,15 +998,12 @@ func sync_snapshot(
 			_set_pedestrian_impact(node, impact_ids.has(id))
 
 		if kind == "BackgroundVehicle":
-			var light_rig: Dictionary = node.get_meta("light_rig", {})
-			VehicleAssetLibrary.apply_light_signals(
-				light_rig,
+			_sync_npc_lights(node, [
 				bool(e.get("brake_light", false)),
-				bool(e.get("left_blinker", false)),
-				bool(e.get("right_blinker", false)),
-				blink_on
-			)
-			# Never mutate 3D vehicle paint on contact; status alerts belong on viewport HUD.
+				bool(e.get("left_blinker", false)) and blink_on,
+				bool(e.get("right_blinker", false)) and blink_on,
+				bool(e.get("reverse_light", float(e.get("speed", 0.0)) < 0.0)),
+			])
 		elif node.has_meta("pedestrian_visual"):
 			var visual: Node3D = node.get_meta("pedestrian_visual")
 			var speed := float(e.get("speed", 0.0)) if not stopped else 0.0
@@ -1196,9 +1173,7 @@ func _create_npc_node(kind: String, entity: Dictionary) -> Node3D:
 			var rig := _asset_library.instantiate_vehicle(asset_id, l, int(entity["id"]))
 			if not rig.is_empty():
 				root.add_child(rig["node"])
-				root.set_meta("light_rig", rig)
-				var vehicle_bounds: AABB = rig["bounds"]
-				_add_npc_lenses(root, vehicle_bounds.size.x, vehicle_bounds.size.z, clampf(vehicle_bounds.size.y * 0.39, 0.55, 0.95))
+				root.set_meta("vehicle_lights", rig["lights"])
 				return root
 
 		var body := MeshInstance3D.new()
@@ -1219,39 +1194,8 @@ func _create_npc_node(kind: String, entity: Dictionary) -> Node3D:
 		cabin.position = Vector3(-l * 0.06, 1.24, 0.0)
 		root.add_child(cabin)
 
-		var brake_mat := StandardMaterial3D.new()
-		brake_mat.albedo_color = Color(0.32, 0.05, 0.05, 1.0)
-		var brake_bar := MeshInstance3D.new()
-		var brake_mesh := BoxMesh.new()
-		brake_mesh.size = Vector3(0.08, 0.14, w * 0.58)
-		brake_bar.mesh = brake_mesh
-		brake_bar.material_override = brake_mat
-		brake_bar.position = Vector3(-l * 0.505, 0.66, 0.0)
-		root.add_child(brake_bar)
-
-		var left_mat := StandardMaterial3D.new()
-		left_mat.albedo_color = Color(0.36, 0.24, 0.06, 1.0)
-		var right_mat := StandardMaterial3D.new()
-		right_mat.albedo_color = Color(0.36, 0.24, 0.06, 1.0)
-		for side_info in [[-1.0, left_mat], [1.0, right_mat]]:
-			var side_sign: float = side_info[0]
-			var smat: StandardMaterial3D = side_info[1]
-			for x_sign in [-1.0, 1.0]:
-				var lamp := MeshInstance3D.new()
-				var lm := BoxMesh.new()
-				lm.size = Vector3(0.10, 0.14, 0.22)
-				lamp.mesh = lm
-				lamp.material_override = smat
-				lamp.position = Vector3(x_sign * l * 0.505, 0.66, side_sign * w * 0.38)
-				root.add_child(lamp)
-
-		_add_npc_lenses(root, l, w, 0.66)
-		root.set_meta("light_rig", {
-			"brake_mats": [brake_mat],
-			"left_blinker_mats": [left_mat],
-			"right_blinker_mats": [right_mat],
-			"body_mats": [],
-		})
+		var bounds := AABB(Vector3(-l * 0.5 - 0.002, 0, -w * 0.5), Vector3(l + 0.004, 1.56, w))
+		root.set_meta("vehicle_lights", VehicleAssetLibrary.mount_fallback_lights(root, bounds))
 	else:
 		var id := int(entity["id"])
 		var reaction := Node3D.new()

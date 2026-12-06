@@ -870,7 +870,6 @@ func _apply_client_settings() -> void:
 	for id in ClientConfig.LAYOUT_SPECS:
 		_apply_hud_component(id)
 	var cockpit: Dictionary = _client_config.values["cockpit"]
-	_hud_layout_editor.set_camera_settings(cockpit, ClientConfig.CAMERA_PROPERTIES)
 	await _select_ego_model(String(cockpit["ego_model"]), false)
 	_scene_3d.ego_vehicle.set_headlight_mode(cockpit["headlight_mode"])
 	_scene_3d.ego_vehicle.apply_cluster_settings(cockpit["cluster"])
@@ -1067,6 +1066,7 @@ func _build_hud_layout_editor(stage: Control) -> void:
 	_hud_layout_editor.reset_requested.connect(_reset_hud_layout)
 	_hud_layout_editor.finished.connect(_set_hud_layout_editing.bind(false))
 	_hud_layout_editor.camera_changed.connect(_on_editor_camera_changed)
+	_hud_layout_editor.cockpit_reset_requested.connect(_reset_cockpit_calibration)
 	_hud_layout_editor.center_mirror_dragged.connect(_drag_center_mirror)
 
 
@@ -1095,7 +1095,7 @@ func _drag_center_mirror(delta: Vector2) -> void:
 	var pixel := camera.unproject_position(center)
 	var displacement := camera.project_position(pixel + delta, depth) - camera.project_position(pixel, depth)
 	var shift := ego.global_basis.inverse() * displacement
-	var cockpit: Dictionary = _client_config.values["cockpit"]
+	var cockpit := _model_calibration()
 	var keys := ["center_mirror_x", "center_mirror_y", "center_mirror_z"]
 	for axis in 3:
 		var key: String = keys[axis]
@@ -2408,7 +2408,7 @@ func _build_cockpit_panel() -> void:
 		["center_mirror_z", "Mirror Z", "内后视镜 Z"], ["center_mirror_scale", "Mirror Scale", "内后视镜大小"],
 	]:
 		var limits: Vector2 = ClientConfig.COCKPIT_CALIBRATION_LIMITS[row[0]]
-		_add_settings_slider(calibration, row[1], row[2], row[0], limits.x, limits.y, 0.01, "cockpit")
+		_add_settings_slider(calibration, row[1], row[2], row[0], limits.x, limits.y, 0.01, "cockpit_calibration")
 	var reset := _make_button("Reset Calibration", _reset_cockpit_calibration)
 	_localize_text(reset, "Reset Calibration", "重置校准")
 	calibration.add_child(reset)
@@ -2431,11 +2431,13 @@ func _select_ego_model(id: String, save: bool) -> void:
 		_push_sim_event(_text("Could not load vehicle model: ", "无法加载座舱车型：") + id, "warn")
 	else:
 		if changed:
-			_apply_cockpit_calibration()
 			_refresh_side_mirrors()
 		if save:
 			_schedule_settings_save()
 	_client_config.values["cockpit"]["ego_model"] = vehicle.ego_model
+	_bind_model_calibration()
+	_apply_cockpit_calibration()
+	_refresh_settings_controls()
 	for index in _ego_model_picker.item_count:
 		if _ego_model_picker.get_item_metadata(index) == vehicle.ego_model:
 			_ego_model_picker.select(index)
@@ -2450,8 +2452,18 @@ func _set_calibration_expanded(expanded: bool) -> void:
 	_position_panels.call_deferred()
 
 
+func _model_calibration() -> Dictionary:
+	var ego := _scene_3d.ego_vehicle
+	return _client_config.model_calibration(ego.ego_model, ego.cluster_default_style())
+
+
+func _bind_model_calibration() -> void:
+	_hud_layout_editor.set_camera_settings(_client_config.values["cockpit"], ClientConfig.CAMERA_PROPERTIES, _model_calibration())
+
+
 func _apply_cockpit_calibration() -> void:
-	var cockpit: Dictionary = _client_config.values["cockpit"]
+	var cockpit := _model_calibration()
+	_scene_3d.ego_vehicle.apply_cluster_calibration(cockpit["cluster"])
 	_scene_3d.set_cockpit_calibration(
 		Vector3(cockpit["seat_offset_x"], cockpit["seat_offset_y"], cockpit["seat_offset_z"]),
 		Vector3(cockpit["center_mirror_x"], cockpit["center_mirror_y"], cockpit["center_mirror_z"]),
@@ -2460,8 +2472,8 @@ func _apply_cockpit_calibration() -> void:
 
 
 func _reset_cockpit_calibration() -> void:
-	for key in ClientConfig.COCKPIT_CALIBRATION_LIMITS:
-		_client_config.values["cockpit"][key] = ClientConfig.DEFAULTS["cockpit"][key]
+	_client_config.reset_model_calibration(_scene_3d.ego_vehicle.ego_model)
+	_bind_model_calibration()
 	_refresh_settings_controls()
 	_apply_cockpit_calibration()
 	_schedule_settings_save()
@@ -2536,7 +2548,7 @@ func _add_settings_slider(column: VBoxContainer, title: String, title_zh: String
 	slider.focus_mode = Control.FOCUS_CLICK
 	slider.set_meta("settings_section", section)
 	slider.value_changed.connect(_on_settings_slider_changed.bind(key, section))
-	if section == "cockpit":
+	if section in ["cockpit", "cockpit_calibration"]:
 		_cockpit_controls.append(slider)
 	row.add_child(slider)
 	_sliders[key] = slider
@@ -2548,14 +2560,17 @@ func _add_settings_slider(column: VBoxContainer, title: String, title_zh: String
 	_slider_labels[key] = value
 
 
+func _settings_for_section(section: String) -> Dictionary:
+	return _model_calibration() if section == "cockpit_calibration" else _client_config.values[section]
+
+
 func _on_settings_slider_changed(value: float, key: String, section: String) -> void:
-	_client_config.values[section][key] = lerpf(2000.0, 30.0, value / 100.0) if key == "fog_visibility_m" else value
+	_settings_for_section(section)[key] = lerpf(2000.0, 30.0, value / 100.0) if key == "fog_visibility_m" else value
 	match section:
 		"cockpit":
-			if key == "vertical_fov_deg":
-				_update_driver_projection()
-			else:
-				_apply_cockpit_calibration()
+			_update_driver_projection()
+		"cockpit_calibration":
+			_apply_cockpit_calibration()
 		"traffic":
 			if key == "heterogeneity":
 				_refresh_traffic_controls()
@@ -2597,7 +2612,7 @@ func _update_slider_label(key: String, value: float) -> void:
 func _refresh_settings_controls() -> void:
 	for key in _sliders:
 		var slider: HSlider = _sliders[key]
-		var value := float(_client_config.values[slider.get_meta("settings_section")][key])
+		var value := float(_settings_for_section(slider.get_meta("settings_section"))[key])
 		if key == "fog_visibility_m":
 			value = inverse_lerp(2000.0, 30.0, value) * 100.0
 		slider.set_value_no_signal(value)

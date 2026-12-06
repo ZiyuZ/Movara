@@ -1,5 +1,7 @@
 extends RefCounted
 
+const Profiles := preload("res://scripts/vehicle_profiles.gd")
+
 const WEATHER_PRESETS: Array[String] = ["Clear", "Fog", "Rain", "Snow", "Sandstorm"]
 const LIGHT_BRIGHTNESS_KEYS := ["streetlight_brightness", "npc_headlight_brightness"]
 const HEADLIGHT_MODES: Array[String] = ["Auto", "Off", "Low Beam", "High Beam"]
@@ -43,6 +45,13 @@ const CLUSTER_PROPERTIES := {
 	"show_lights": ["Headlights", "车灯", true],
 	"brightness": ["Brightness", "亮度", 1.0, 0.35, 1.0, 0.05, "%"],
 }
+const CLUSTER_CALIBRATION_PROPERTIES := {
+	"offset_x": ["Forward X", "前后 X", 0.0, -0.12, 0.12, 0.001, "m"],
+	"offset_y": ["Height Y", "高度 Y", 0.0, -0.12, 0.12, 0.001, "m"],
+	"offset_z": ["Lateral Z", "横向 Z", 0.0, -0.15, 0.15, 0.001, "m"],
+	"tilt_deg": ["Tilt", "倾角", 0.0, -35.0, 35.0, 0.5, "°"],
+	"scale": ["Scale", "缩放", 1.0, 0.65, 1.4, 0.025, "×"],
+}
 const CAMERA_PROPERTIES := {
 	"seat_offset_x": ["Forward X", "前后 X", 0.0, -0.25, 0.25, 0.01, "m"],
 	"seat_offset_y": ["Height Y", "高度 Y", 0.0, -0.18, 0.18, 0.01, "m"],
@@ -81,10 +90,8 @@ const DEFAULTS := {
 		"headlight_mode": "Auto",
 		"hide_steering_wheel": false, "virtual_side_mirrors": false, "windshield_hud": false,
 		"immersive_driving": true, "show_telemetry": false, "show_key_hints": false, "show_sim_bubbles": false,
-		"seat_offset_x": 0.0, "seat_offset_y": 0.0, "seat_offset_z": 0.0,
-		"center_mirror_x": 0.0, "center_mirror_y": 0.0, "center_mirror_z": 0.0,
-		"center_mirror_scale": 1.0,
 	},
+	"cockpit_overrides": {},
 	"connection": {
 		"show_launcher": true, "remote_address": "127.0.0.1:17890",
 		"last_map": "", "last_traffic_model": "IdmStandard",
@@ -102,6 +109,7 @@ const DEFAULTS := {
 
 var path: String
 var values: Dictionary = DEFAULTS.duplicate(true)
+
 
 
 func _init(file_path: String = "") -> void:
@@ -229,9 +237,7 @@ func load_settings() -> Error:
 		if (prior is int or prior is float) and is_finite(float(prior)):
 			cockpit["vertical_fov_deg"] = prior
 	cockpit["vertical_fov_deg"] = clampf(cockpit["vertical_fov_deg"], 45.0, 90.0)
-	for key in COCKPIT_CALIBRATION_LIMITS:
-		var limits: Vector2 = COCKPIT_CALIBRATION_LIMITS[key]
-		cockpit[key] = clampf(cockpit[key], limits.x, limits.y)
+	merged["cockpit_overrides"] = _read_cockpit_overrides(parsed, cockpit["ego_model"])
 	var saved_cluster: Dictionary = cockpit["cluster"]
 	var cluster: Dictionary = DEFAULTS["cockpit"]["cluster"].duplicate()
 	for key in CLUSTER_PROPERTIES:
@@ -265,6 +271,61 @@ func load_settings() -> Error:
 	merged["layout"] = _read_layout(parsed)
 	values = merged
 	return OK
+
+
+func _read_cockpit_overrides(parsed: Dictionary, selected_model: String) -> Dictionary:
+	var result := {}
+	var saved: Variant = parsed.get("cockpit_overrides", {})
+	if saved is Dictionary:
+		for model_id: String in saved:
+			if saved[model_id] is Dictionary:
+				result[model_id] = _clean_model_calibration(saved[model_id])
+	if not result.has(selected_model) and parsed.get("cockpit") is Dictionary:
+		var legacy: Dictionary = parsed["cockpit"]
+		for key in COCKPIT_CALIBRATION_LIMITS:
+			if legacy.has(key):
+				result[selected_model] = _clean_model_calibration(legacy)
+				break
+	return result
+
+
+func _clean_model_calibration(saved: Dictionary) -> Dictionary:
+	var calibration := _model_calibration_defaults()
+	for key in COCKPIT_CALIBRATION_LIMITS:
+		var limits: Vector2 = COCKPIT_CALIBRATION_LIMITS[key]
+		calibration[key] = clampf(_finite_number(saved.get(key), calibration[key]), limits.x, limits.y)
+	var cluster: Dictionary = calibration["cluster"]
+	var old_cluster: Variant = saved.get("cluster")
+	if old_cluster is Dictionary:
+		for key in CLUSTER_CALIBRATION_PROPERTIES:
+			var spec: Array = CLUSTER_CALIBRATION_PROPERTIES[key]
+			cluster[key] = clampf(_finite_number(old_cluster.get(key), spec[2]), spec[3], spec[4])
+		if old_cluster.get("style") in Profiles.CLUSTER_STYLES:
+			cluster["style"] = old_cluster["style"]
+	return calibration
+
+
+func model_calibration(model_id: String, default_style: String) -> Dictionary:
+	var overrides: Dictionary = values["cockpit_overrides"]
+	if not overrides.has(model_id):
+		overrides[model_id] = _model_calibration_defaults()
+	var calibration: Dictionary = overrides[model_id]
+	if not calibration["cluster"].has("style"):
+		calibration["cluster"]["style"] = default_style
+	return calibration
+
+
+func reset_model_calibration(model_id: String) -> void:
+	values["cockpit_overrides"].erase(model_id)
+
+
+func _model_calibration_defaults() -> Dictionary:
+	var calibration := {"cluster": {}}
+	for key in COCKPIT_CALIBRATION_LIMITS:
+		calibration[key] = 1.0 if key == "center_mirror_scale" else 0.0
+	for key in CLUSTER_CALIBRATION_PROPERTIES:
+		calibration["cluster"][key] = CLUSTER_CALIBRATION_PROPERTIES[key][2]
+	return calibration
 
 
 func save_settings() -> Error:

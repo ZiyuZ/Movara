@@ -1,5 +1,7 @@
 extends RefCounted
 
+const Profiles := preload("res://scripts/vehicle_profiles.gd")
+const LightRig := preload("res://scripts/vehicle_light_rig.gd")
 const SpatialFrame := preload("res://scripts/spatial_frame.gd")
 
 ## Lightweight runtime loader and prototype cache for local AWSIM FBX vehicles.
@@ -11,12 +13,6 @@ const PEDESTRIAN_ASSETS: Array[String] = ["human_casual", "human_elegant"]
 const PEDESTRIAN_HEIGHTS: Array[float] = [1.38, 1.52, 1.62, 1.68, 1.74, 1.79, 1.84]
 const COCKPIT_CACHE_VERSION := 2
 # Measured in the imported coordinate system, including the centimeter units of Honda e.
-const CALIBRATED_COCKPITS := {
-	"corolla_e180": {"forward": "+Z", "units": 1.0, "bounds": AABB(Vector3(-1.01836, -0.00619, -2.17172), Vector3(2.03672, 1.38144, 4.34340))},
-	"mmc_small_suv": {"forward": "+Z", "units": 1.0, "bounds": AABB(Vector3(-0.97733, -0.80460, -2.14494), Vector3(1.95466, 1.55872, 4.19416))},
-	"passat_b5": {"forward": "+Z", "units": 1.0, "bounds": AABB(Vector3(-1.08092, -0.86985, -2.53837), Vector3(2.13544, 1.89531, 5.13581))},
-	"honda_e": {"forward": "-X", "units": 0.01, "bounds": AABB(Vector3(-77.49524, -0.96907, -112.636), Vector3(433.5266, 152.2149, 225.2721))},
-}
 const EGO_ASSET_ID := "lexus_rx450h"
 const NPC_PAINT_PALETTE: Array[Color] = [
 	Color(0.95, 0.96, 0.98, 1.0), # Pearl White
@@ -32,6 +28,7 @@ const NPC_PAINT_PALETTE: Array[Color] = [
 
 var _base_dir: String = ""
 var _manifest_by_id: Dictionary = {}
+var _profile_overrides: Dictionary = {}
 var _cockpit_names: Dictionary = {}
 var _prototypes: Dictionary = {}
 var _loaded_manifest: bool = false
@@ -64,6 +61,8 @@ func _ensure_manifest() -> void:
 					if typeof(item) == TYPE_DICTIONARY and item.has("id") and item.has("model"):
 						var id := String(item["id"])
 						_manifest_by_id[id] = String(item["model"])
+						if item.get("profile") is Dictionary:
+							_profile_overrides[id] = item["profile"]
 						if item.get("category") in ["ego", "cockpit"]:
 							_cockpit_names[id] = item.get("display_name", {"lexus_rx450h": "Lexus RX450h", "car_concept": "Car Concept", "ferrari_458": "Ferrari 458"}.get(id, id.capitalize()))
 				return
@@ -131,100 +130,44 @@ func instantiate_vehicle(asset_id: String, target_length: float = 0.0, paint_see
 			instance.scale *= s
 	wrapper.add_child(instance)
 
+	var bounds: AABB = proto.get_meta("model_bounds")
+	var profile := Profiles.resolve(_source_profile(asset_id), bounds)
+	var lights := LightRig.new()
+	lights.mount(wrapper, profile, instance.scale.x)
+	wrapper.add_child(lights)
 	var rig := {
 		"node": wrapper,
-		"bounds": Transform3D(instance.basis, instance.position) * (proto.get_meta("model_bounds") as AABB),
-		"source_frame": instance.transform * (proto.get_meta("source_frame", Transform3D.IDENTITY) as Transform3D),
-		"brake_mats": [] as Array[StandardMaterial3D],
-		"reverse_mats": [] as Array[StandardMaterial3D],
-		"headlight_mats": [] as Array[StandardMaterial3D],
-		"left_blinker_mats": [] as Array[StandardMaterial3D],
-		"right_blinker_mats": [] as Array[StandardMaterial3D],
+		"bounds": instance.transform * bounds,
+		"model_scale": instance.scale.x,
+		"profile": profile,
+		"lights": lights,
 		"body_mats": [] as Array[StandardMaterial3D],
-		"body_base_colors": [] as Array[Color],
-		"steering_wheel": null,
 	}
-	_bind_instance_materials(instance, rig)
+	_bind_instance_paint(instance, rig["body_mats"])
 	if paint_seed >= 0 and asset_id != "taxi" and asset_id != EGO_ASSET_ID:
 		var idx := absi(paint_seed * 2654435761) % NPC_PAINT_PALETTE.size()
 		var tint := NPC_PAINT_PALETTE[idx]
 		var mats: Array = rig["body_mats"]
-		var bases: Array = rig["body_base_colors"]
 		for i in range(mats.size()):
 			var sm := mats[i] as StandardMaterial3D
 			if sm != null:
 				sm.albedo_color = tint
-				bases[i] = tint
 	return rig
 
 
-static func set_lamp_emission(materials: Array, color: Color, energy: float) -> void:
-	for material: StandardMaterial3D in materials:
-		material.emission = color
-		material.emission_energy_multiplier = energy
-		material.emission_enabled = energy > 0.0
+static func mount_fallback_lights(visual: Node3D, bounds: AABB) -> LightRig:
+	var lights := LightRig.new()
+	lights.mount(visual, Profiles.resolve({}, bounds))
+	visual.add_child(lights)
+	return lights
 
 
-static func apply_light_signals(
-	rig: Dictionary,
-	brake_on: bool,
-	left_on: bool,
-	right_on: bool,
-	blink_phase_on: bool
-) -> void:
-	if rig.is_empty():
-		return
-	for mat in rig.get("brake_mats", []):
-		var sm := mat as StandardMaterial3D
-		if sm == null:
-			continue
-		sm.emission_enabled = brake_on
-		if brake_on:
-			sm.albedo_color = Color(0.95, 0.10, 0.08, 1.0)
-			sm.emission = Color(1.0, 0.08, 0.06, 1.0)
-			sm.emission_energy_multiplier = 4.2
-		else:
-			sm.albedo_color = Color(0.32, 0.05, 0.05, 1.0)
-			sm.emission_energy_multiplier = 0.0
-
-	var left_lit := left_on and blink_phase_on
-	for mat in rig.get("left_blinker_mats", []):
-		var sm := mat as StandardMaterial3D
-		if sm == null:
-			continue
-		sm.emission_enabled = left_lit
-		if left_lit:
-			sm.albedo_color = Color(1.0, 0.65, 0.08, 1.0)
-			sm.emission = Color(1.0, 0.58, 0.04, 1.0)
-			sm.emission_energy_multiplier = 4.6
-		else:
-			sm.albedo_color = Color(0.36, 0.24, 0.06, 1.0)
-			sm.emission_energy_multiplier = 0.0
-
-	var right_lit := right_on and blink_phase_on
-	for mat in rig.get("right_blinker_mats", []):
-		var sm := mat as StandardMaterial3D
-		if sm == null:
-			continue
-		sm.emission_enabled = right_lit
-		if right_lit:
-			sm.albedo_color = Color(1.0, 0.65, 0.08, 1.0)
-			sm.emission = Color(1.0, 0.58, 0.04, 1.0)
-			sm.emission_energy_multiplier = 4.6
-		else:
-			sm.albedo_color = Color(0.36, 0.24, 0.06, 1.0)
-			sm.emission_energy_multiplier = 0.0
-
-
-static func apply_contact_tint(rig: Dictionary, stopped: bool) -> void:
-	if rig.is_empty():
-		return
-	var mats: Array = rig.get("body_mats", [])
-	var bases: Array = rig.get("body_base_colors", [])
-	for i in range(mini(mats.size(), bases.size())):
-		var sm := mats[i] as StandardMaterial3D
-		if sm != null:
-			sm.albedo_color = Color(0.95, 0.25, 0.25, 1.0) if stopped else bases[i]
+func _source_profile(id: String) -> Dictionary:
+	var overrides: Dictionary = _profile_overrides.get(id, {})
+	var profile := Profiles.source_profile(id, overrides)
+	if overrides.has("forward_axis") or overrides.has("units"):
+		profile["normalization_override"] = true
+	return profile
 
 
 func prepare_cockpit(asset_id: String, tree: SceneTree) -> bool:
@@ -236,7 +179,7 @@ func prepare_cockpit(asset_id: String, tree: SceneTree) -> bool:
 	if source.get_extension().to_lower() != "glb" or DisplayServer.get_name() == "headless":
 		return _get_or_load_prototype(asset_id) != null
 	var loader := Thread.new()
-	if loader.start(_load_prototype.bind(asset_id, source, _cockpit_cache_path(asset_id))) != OK:
+	if loader.start(_load_prototype.bind(asset_id, source, _cockpit_cache_path(asset_id), _source_profile(asset_id))) != OK:
 		return false
 	while loader.is_alive():
 		await tree.process_frame
@@ -258,13 +201,13 @@ func _get_or_load_prototype(asset_id: String) -> Node3D:
 		return null
 	var full_path := _asset_path(asset_id)
 	var cache := _cockpit_cache_path(asset_id) if _cockpit_names.has(asset_id) and full_path.get_extension().to_lower() == "glb" else ""
-	var prototype := _load_prototype(asset_id, full_path, cache)
+	var prototype := _load_prototype(asset_id, full_path, cache, _source_profile(asset_id))
 	if prototype != null:
 		_prototypes[asset_id] = prototype
 	return prototype
 
 
-func _load_prototype(asset_id: String, full_path: String, cache: String) -> Node3D:
+func _load_prototype(asset_id: String, full_path: String, cache: String, profile: Dictionary) -> Node3D:
 	var stamp := {}
 	if not cache.is_empty():
 		stamp = {
@@ -273,6 +216,8 @@ func _load_prototype(asset_id: String, full_path: String, cache: String) -> Node
 			"size": FileAccess.get_size(full_path),
 			"mtime": FileAccess.get_modified_time(full_path),
 		}
+		if profile.get("normalization_override", false):
+			stamp["normalization"] = [profile["forward_axis"], profile["units"]]
 		if FileAccess.file_exists(cache):
 			var packed := ResourceLoader.load(cache, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE) as PackedScene
 			if packed != null and packed.get_meta("cockpit_source", {}) == stamp:
@@ -308,22 +253,15 @@ func _load_prototype(asset_id: String, full_path: String, cache: String) -> Node
 		_polish_prototype_materials(raw_3d, body_tex, asset_id == EGO_ASSET_ID)
 
 	# Normalize once at asset import boundary into MovaraEntityLocal (+X fwd, +Y up, -Z left)
-	var calibration: Dictionary = CALIBRATED_COCKPITS.get(asset_id, {})
-	var forward: String = calibration.get("forward", "-Z" if asset_id == "ferrari_458" else "+Z")
-	var units: float = calibration.get("units", 1.0)
-	var source_bounds: AABB = calibration.get("bounds", AABB())
+	var forward: String = profile["forward_axis"]
+	var units: float = profile["units"]
+	var source_bounds: AABB = profile.get("bounds", AABB())
 	raw_3d.scale *= units
 	var norm := SpatialFrame.normalize_entity_asset(raw_3d, forward, "+Y", AABB(source_bounds.position * units, source_bounds.size * units))
 	var proto: Node3D = norm["node"]
 	proto.name = "Proto_" + asset_id
 	var bounds: AABB = norm["bounds"]
 	proto.set_meta("model_bounds", bounds)
-	if not calibration.is_empty():
-		var source_basis := SpatialFrame.asset_alignment_basis(forward).scaled(Vector3.ONE * units)
-		var aligned := Transform3D(source_basis, Vector3.ZERO) * source_bounds
-		var origin := -aligned.get_center()
-		origin.y = -aligned.position.y
-		proto.set_meta("source_frame", Transform3D(source_basis, origin))
 	proto.set_meta("model_length", bounds.size.x if bounds.size.x > 0.5 else 4.5)
 	if not cache.is_empty():
 		_save_cockpit_cache(proto, cache, stamp)
@@ -472,11 +410,6 @@ func _polish_prototype_materials(node: Node, body_tex: ImageTexture, lexus: bool
 					dup.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 					dup.roughness = 0.08
 					dup.metallic = 0.25
-				elif mname.contains("headlight") or mname.contains("head_light") or mname.contains("foglight"):
-					dup.albedo_color = Color(0.96, 0.98, 1.0, 1.0)
-					dup.emission_enabled = true
-					dup.emission = Color(0.96, 0.98, 1.0, 1.0)
-					dup.emission_energy_multiplier = 1.4
 				elif mname.contains("whitemetal"):
 					dup.albedo_color = Color(0.92, 0.94, 0.97, 1.0)
 					dup.roughness = 0.26
@@ -486,51 +419,19 @@ func _polish_prototype_materials(node: Node, body_tex: ImageTexture, lexus: bool
 		_polish_prototype_materials(child, body_tex, lexus)
 
 
-func _bind_instance_materials(node: Node, rig: Dictionary) -> void:
-	var nlower := node.name.to_lower()
-	if node is MeshInstance3D and nlower == "steeringwheel":
-		rig["steering_wheel"] = node
-
-	if node is MeshInstance3D:
-		var mi := node as MeshInstance3D
-		if mi.mesh != null:
-			for i in range(mi.mesh.get_surface_count()):
-				var src := mi.get_surface_override_material(i)
-				if src == null:
-					src = mi.mesh.surface_get_material(i)
-				if src == null or not (src is StandardMaterial3D):
-					continue
-				var mname := src.resource_name.to_lower()
-				var is_brake := (
-					(mname.contains("brake") or mname.contains("break") or mname.contains("stop_light"))
-					and not mname.contains("caliper")
-					and not mname.contains("disc")
-				)
-				var is_turn_l := mname.contains("turn") and (mname.ends_with("l") or mname.contains("_l"))
-				var is_turn_r := mname.contains("turn") and (mname.ends_with("r") or mname.contains("_r"))
-				var is_reverse := mname in ["reverselight", "reverse_light"]
-				var is_headlight := mname in ["headlight", "head_light"]
-				var is_body := mname == "body" or mname.contains("whitemetal") or mname == "mhatchback" or mname.contains("body_white")
-
-				if is_brake or is_turn_l or is_turn_r or is_reverse or is_headlight or is_body:
-					var inst_mat := src.duplicate() as StandardMaterial3D
-					mi.set_surface_override_material(i, inst_mat)
-					if is_brake:
-						rig["brake_mats"].append(inst_mat)
-					elif is_turn_l:
-						rig["left_blinker_mats"].append(inst_mat)
-					elif is_turn_r:
-						rig["right_blinker_mats"].append(inst_mat)
-					elif is_reverse:
-						rig["reverse_mats"].append(inst_mat)
-					elif is_headlight:
-						rig["headlight_mats"].append(inst_mat)
-					elif is_body:
-						rig["body_mats"].append(inst_mat)
-						rig["body_base_colors"].append(inst_mat.albedo_color)
-
+func _bind_instance_paint(node: Node, materials: Array[StandardMaterial3D]) -> void:
+	if node is MeshInstance3D and node.mesh != null:
+		for surface in node.mesh.get_surface_count():
+			var source := node.get_active_material(surface) as StandardMaterial3D
+			if source == null:
+				continue
+			var key := source.resource_name.to_lower()
+			if key == "body" or "whitemetal" in key or key == "mhatchback" or "body_white" in key:
+				var paint := source.duplicate() as StandardMaterial3D
+				node.set_surface_override_material(surface, paint)
+				materials.append(paint)
 	for child in node.get_children():
-		_bind_instance_materials(child, rig)
+		_bind_instance_paint(child, materials)
 
 
 func _compute_aabb(node: Node, parent_xf: Transform3D) -> AABB:
