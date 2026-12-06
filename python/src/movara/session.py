@@ -12,7 +12,14 @@ from typing import Any
 import numpy as np
 
 from movara import _native
-from movara.scenario import EnvironmentSpec, HazardSpec, ScenarioConfig
+from movara.scenario import (
+    EnvironmentSpec,
+    HazardSpec,
+    ScenarioConfig,
+    SignalControllerConfig,
+    _require_finite,
+    _require_range,
+)
 
 ENTITY_STATE_COLUMNS: tuple[str, ...] = (
     'id',
@@ -91,6 +98,35 @@ def _snapshot_dict_to_array(snapshot: dict[str, Any]) -> np.ndarray:
         arr[i, 13] = acc['y']
         arr[i, 14] = e['speed']
     return arr
+
+
+def _validate_junction_id(junction_id: int) -> None:
+    if type(junction_id) is not int or not 0 <= junction_id < 2**64:
+        raise ValueError('junction_id must be an unsigned 64-bit integer')
+
+
+def _junction_timing(
+    ns_green_s: float,
+    ew_green_s: float,
+    yellow_s: float,
+    all_red_s: float,
+    offset_s: float,
+    override_mode: str,
+) -> dict[str, float]:
+    if override_mode not in ('Auto', 'HoldNorthSouthGreen', 'HoldEastWestGreen', 'HoldAllRed'):
+        raise ValueError(f'Invalid override_mode: {override_mode!r}')
+    _require_range('ns_green_s', ns_green_s, 4.0, 90.0)
+    _require_range('ew_green_s', ew_green_s, 4.0, 90.0)
+    _require_range('yellow_s', yellow_s, 1.0, 8.0)
+    _require_range('all_red_s', all_red_s, 0.0, 5.0)
+    _require_finite('offset_s', offset_s)
+    return {
+        'ns_green_s': ns_green_s,
+        'ew_green_s': ew_green_s,
+        'yellow_s': yellow_s,
+        'all_red_s': all_red_s,
+        'offset_s': offset_s,
+    }
 
 
 class LocalSession:
@@ -184,14 +220,41 @@ class LocalSession:
         """Remove all road hazards from the local world."""
         self._scenario_method('clear_hazards')()
 
+    def set_signal_controller(self, config: SignalControllerConfig) -> None:
+        """Replace the local world's signal controller configuration."""
+        self._scenario_method('set_signal_controller')(json.dumps(asdict(config)))
+
+    def set_junction_signal(
+        self,
+        junction_id: int,
+        *,
+        ns_green_s: float = 14.0,
+        ew_green_s: float = 14.0,
+        yellow_s: float = 3.0,
+        all_red_s: float = 1.0,
+        offset_s: float = 0.0,
+        override_mode: str = 'Auto',
+    ) -> None:
+        """Replace one junction's timing and override mode."""
+        _validate_junction_id(junction_id)
+        timing = _junction_timing(ns_green_s, ew_green_s, yellow_s, all_red_s, offset_s, override_mode)
+        self._scenario_method('set_junction_signal')(junction_id, json.dumps(timing), override_mode)
+
+    def advance_junction_signal_phase(self, junction_id: int) -> None:
+        """Request a manual phase advance through the mandatory clearance phases."""
+        _validate_junction_id(junction_id)
+        self._scenario_method('advance_junction_signal_phase')(junction_id)
+
     def apply_scenario(self, config: ScenarioConfig) -> None:
-        """Set the environment and replace all hazards in a matching local session."""
+        """Set the environment, hazards, and optional signal controller in a matching session."""
         if config.dt != self._dt or config.seed != self._seed:
             raise ValueError('Scenario dt and seed must match the local session')
         config._validate_hazards()
         set_environment = self._scenario_method('set_environment_params')
         clear_hazards = self._scenario_method('clear_hazards')
         spawn_hazard = self._scenario_method('spawn_hazard')
+        if config.signal_controller is not None:
+            self.set_signal_controller(config.signal_controller)
         set_environment(**asdict(config.environment))
         clear_hazards()
         for hazard in config.hazards:
@@ -274,6 +337,32 @@ class RemoteSession:
 
     def submit_command(self, command: dict[str, Any]) -> dict[str, Any]:
         return self._request({'SubmitCommand': {'command': command}})['CommandAck']['result']
+
+    def set_signal_controller(self, config: SignalControllerConfig) -> None:
+        """Replace the remote world's signal controller configuration."""
+        self._request({'SetSignalController': {'config': asdict(config)}})['CommandAck']
+
+    def set_junction_signal(
+        self,
+        junction_id: int,
+        *,
+        ns_green_s: float = 14.0,
+        ew_green_s: float = 14.0,
+        yellow_s: float = 3.0,
+        all_red_s: float = 1.0,
+        offset_s: float = 0.0,
+        override_mode: str = 'Auto',
+    ) -> None:
+        """Replace one junction's timing and override mode."""
+        _validate_junction_id(junction_id)
+        timing = _junction_timing(ns_green_s, ew_green_s, yellow_s, all_red_s, offset_s, override_mode)
+        payload = {'junction_id': junction_id, 'timing': timing, 'override_mode': override_mode}
+        self._request({'SetJunctionSignal': payload})['CommandAck']
+
+    def advance_junction_signal_phase(self, junction_id: int) -> None:
+        """Request a manual phase advance through the mandatory clearance phases."""
+        _validate_junction_id(junction_id)
+        self._request({'AdvanceJunctionSignalPhase': {'junction_id': junction_id}})['CommandAck']
 
     def set_environment_preset(self, weather: str, sun: str) -> None:
         """Set the remote world's weather and sun presets."""

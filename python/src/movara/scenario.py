@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -19,6 +20,12 @@ def _require_finite(name: str, value: float) -> None:
     except OverflowError:
         pass
     raise ValueError(f'{name} must be a finite number')
+
+
+def _require_range(name: str, value: float, lower: float, upper: float) -> None:
+    _require_finite(name, value)
+    if not lower <= value <= upper:
+        raise ValueError(f'{name} must be in [{lower}, {upper}]')
 
 
 @dataclass(frozen=True)
@@ -76,6 +83,32 @@ class HazardSpec:
 
 
 @dataclass(frozen=True)
+class SignalControllerConfig:
+    """Global scheduling strategy and timing, using movara-core defaults."""
+
+    strategy: str = 'FixedTime'
+    min_green_s: float = 4.0
+    max_green_s: float = 30.0
+    yellow_s: float = 3.0
+    all_red_s: float = 1.0
+    gap_out_s: float = 2.0
+    progression_speed_mps: float = 13.89
+    progression_axis: str = 'X'
+
+    def __post_init__(self) -> None:
+        if self.strategy not in ('FixedTime', 'Actuated', 'GreenWave', 'MaxPressure'):
+            raise ValueError(f'Invalid signal controller strategy: {self.strategy!r}')
+        if self.progression_axis not in ('X', 'Y'):
+            raise ValueError(f'Invalid progression_axis: {self.progression_axis!r}')
+        _require_range('min_green_s', self.min_green_s, 4.0, 90.0)
+        _require_range('max_green_s', self.max_green_s, self.min_green_s, 90.0)
+        _require_range('yellow_s', self.yellow_s, 1.0, 8.0)
+        _require_range('all_red_s', self.all_red_s, 0.0, 5.0)
+        _require_range('gap_out_s', self.gap_out_s, sys.float_info.min, self.max_green_s)
+        _require_range('progression_speed_mps', self.progression_speed_mps, 1.0, 90.0)
+
+
+@dataclass(frozen=True)
 class ScenarioConfig:
     """Session construction parameters and world state to inject."""
 
@@ -85,6 +118,7 @@ class ScenarioConfig:
     environment: EnvironmentSpec
     hazards: list[HazardSpec]
     traffic_model: str = 'IdmStandard'
+    signal_controller: SignalControllerConfig | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.name, str):
@@ -104,6 +138,10 @@ class ScenarioConfig:
             'Gipps',
         ):
             raise ValueError(f'Invalid traffic_model: {self.traffic_model!r}')
+        if self.signal_controller is not None and not isinstance(
+            self.signal_controller, SignalControllerConfig
+        ):
+            raise ValueError('signal_controller must be a SignalControllerConfig')
         self._validate_hazards()
 
     def _validate_hazards(self) -> None:
@@ -113,7 +151,10 @@ class ScenarioConfig:
     def to_json(self, path: str | Path) -> None:
         """Write the scenario as UTF-8 JSON."""
         self._validate_hazards()
-        payload = json.dumps(asdict(self), indent=2, ensure_ascii=False, allow_nan=False)
+        data = asdict(self)
+        if self.signal_controller is None:
+            del data['signal_controller']
+        payload = json.dumps(data, indent=2, ensure_ascii=False, allow_nan=False)
         Path(path).write_text(payload + '\n', encoding='utf-8')
 
     @classmethod
@@ -129,6 +170,8 @@ class ScenarioConfig:
         try:
             data['environment'] = EnvironmentSpec(**data['environment'])
             data['hazards'] = [HazardSpec(**hazard) for hazard in data['hazards']]
+            if data.get('signal_controller') is not None:
+                data['signal_controller'] = SignalControllerConfig(**data['signal_controller'])
             return cls(**data)
         except TypeError as exc:
             raise ValueError(f'Invalid scenario JSON: {exc}') from exc
