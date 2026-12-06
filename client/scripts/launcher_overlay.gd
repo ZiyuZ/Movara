@@ -2,6 +2,7 @@ extends Control
 
 signal local_requested(map_id: String, preset: String)
 signal remote_requested(address: String)
+signal launch_option_changed(key: String, enabled: bool)
 signal startup_changed(enabled: bool)
 signal language_requested
 signal return_requested
@@ -18,6 +19,8 @@ var _map: OptionButton
 var _model: OptionButton
 var _address: LineEdit
 var _launch: Button
+var _initial_view: OptionButton
+var _initial_state: OptionButton
 var _connect: Button
 var _back: Button
 var _startup: CheckButton
@@ -109,6 +112,11 @@ func _ready() -> void:
 	_connect.pressed.connect(_request_remote)
 	_address.text_submitted.connect(func(_text: String) -> void: _request_remote())
 
+	var options := HBoxContainer.new()
+	options.add_theme_constant_override("separation", 16)
+	content.add_child(options)
+	_initial_view = _add_launch_option(options, "Initial View", "初始视角", "start_in_3d")
+	_initial_state = _add_launch_option(options, "Startup State", "启动状态", "start_paused")
 	content.add_child(HSeparator.new())
 	var footer := HBoxContainer.new()
 	content.add_child(footer)
@@ -124,6 +132,19 @@ func _ready() -> void:
 	footer.add_child(_back)
 	_refresh_colors()
 	hide()
+
+
+func _add_launch_option(parent: HBoxContainer, title: String, chinese: String, key: String) -> OptionButton:
+	var column := VBoxContainer.new()
+	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	parent.add_child(column)
+	_label(column, title, chinese, 12, true)
+	var option := OptionButton.new()
+	option.add_item("")
+	option.add_item("")
+	option.item_selected.connect(func(index: int) -> void: launch_option_changed.emit(key, index == 1))
+	column.add_child(option)
+	return option
 
 
 func configure(maps: Array[Dictionary], models: Dictionary) -> void:
@@ -147,6 +168,10 @@ func set_language(language: String) -> void:
 	for titles in _models.values():
 		_model.set_item_text(index, _text(titles[0], titles[1]))
 		index += 1
+	_initial_view.set_item_text(0, "2D")
+	_initial_view.set_item_text(1, "3D")
+	_initial_state.set_item_text(0, _text("Run Immediately", "立即运行"))
+	_initial_state.set_item_text(1, _text("Start Paused", "暂停启动"))
 	_update_status()
 
 
@@ -159,6 +184,8 @@ func apply_preferences(options: Dictionary) -> void:
 	_map.select(map_index)
 	_model.select(maxi(0, _models.keys().find(options["last_traffic_model"])))
 	_address.text = options["remote_address"]
+	_initial_view.select(int(options["start_in_3d"]))
+	_initial_state.select(int(options["start_paused"]))
 	_startup.set_pressed_no_signal(options["show_launcher"])
 	_refresh_controls()
 
@@ -171,6 +198,11 @@ func present(options: Dictionary, can_return: bool) -> void:
 	_back.visible = can_return
 	_update_status()
 	show()
+
+
+func focus_remote() -> void:
+	_address.grab_focus()
+	_address.select_all()
 
 
 func set_pending(action: String) -> void:
@@ -220,6 +252,8 @@ func _refresh_controls() -> void:
 	_model_note.visible = not has_xodr
 	_address.editable = not _busy
 	_startup.disabled = _busy
+	_initial_view.disabled = _busy
+	_initial_state.disabled = _busy
 	_launch.disabled = _busy or _maps.is_empty()
 	_connect.disabled = _busy
 	_back.disabled = _busy

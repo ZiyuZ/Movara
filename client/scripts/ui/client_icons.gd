@@ -5,7 +5,7 @@ const BRAND_PATH := "res://assets/icons/movara.svg"
 const BRAND_NATIVE_WIDTH := 1254.0
 const CONTROL_ICONS := {
 	"minimize": ["minus", 14], "maximize": ["square", 14],
-	"restore": ["copy", 14], "close": ["x", 16], "pin": ["pin", 16],
+	"restore": ["copy", 14], "close": ["x", 16], "pin": ["pin", 32],
 	"search": ["search", 14], "layers": ["layers", 16], "car": ["car", 16],
 	"sun": ["sun", 14], "eye": ["eye", 14], "sliders-horizontal": ["sliders-horizontal", 14],
 	"chevron-down": ["chevron-down", 12], "play": ["play", 16], "pause": ["pause", 16],

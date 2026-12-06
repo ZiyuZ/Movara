@@ -5,6 +5,7 @@ const ClientIcons := preload("res://scripts/ui/client_icons.gd")
 const UiStrings := preload("res://scripts/ui/ui_strings.gd")
 const CommandPalette := preload("res://scripts/command_palette.gd")
 const WINDOW_RESIZE_MARGIN := 6.0
+const TITLEBAR_REVEAL_MARGIN := 8.0
 
 signal window_changed
 signal toolbar_layout_changed
@@ -17,6 +18,10 @@ var _icons: Dictionary[String, Texture2D]
 var _menu_items: Dictionary = {}
 var _debug_button: MenuButton
 var _file_menu: PopupMenu
+var _title_menus: Array[PopupMenu] = []
+var _titlebar_revealed := true
+var _titlebar_slide: Tween
+var _titlebar_height := 0.0
 var _btn_maximize: Button
 var _windowed_rect: Rect2i
 var _resize_handles: Array[Control] = []
@@ -105,6 +110,47 @@ func build(palette: CommandPalette, strings: UiStrings, maps: Array[Dictionary],
 		_build_window_controls(hbox)
 
 
+func menu_open() -> bool:
+	for menu in _title_menus:
+		if menu.visible:
+			return true
+	return false
+
+
+func set_titlebar_height(height: float) -> void:
+	_titlebar_height = height
+	_set_titlebar_offset(offset_top)
+
+
+func update_auto_hide(enabled: bool, keep_open: bool) -> void:
+	var pointer := get_viewport().get_mouse_position()
+	if native_enabled:
+		pointer = Vector2(DisplayServer.mouse_get_position() - DisplayServer.window_get_position())
+	var hover_limit := _titlebar_height if _titlebar_revealed else TITLEBAR_REVEAL_MARGIN
+	var hover := get_viewport_rect().has_point(pointer) and pointer.y < hover_limit
+	var reveal := not enabled or keep_open or hover or menu_open()
+	if reveal == _titlebar_revealed:
+		return
+	_titlebar_revealed = reveal
+	if _titlebar_slide != null:
+		_titlebar_slide.kill()
+	if not enabled:
+		show()
+		_set_titlebar_offset(0.0)
+		return
+	if reveal:
+		show()
+	_titlebar_slide = create_tween().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	_titlebar_slide.tween_method(_set_titlebar_offset, offset_top, 0.0 if reveal else -_titlebar_height, 0.15)
+	if not reveal:
+		_titlebar_slide.tween_callback(hide)
+
+
+func _set_titlebar_offset(y: float) -> void:
+	offset_top = y
+	offset_bottom = y + _titlebar_height
+
+
 func panel_anchors() -> Dictionary:
 	return {"environment": _btn_env, "cockpit": _btn_cockpit, "traffic": _btn_traffic, "debug": _debug_button}
 
@@ -188,7 +234,7 @@ func _build_titlebar_menus(bar: HBoxContainer, entries: Array[Dictionary], traff
 	_add_menu_command(view, "cockpit.side_mirrors", true)
 	_add_menu_command(view, "view.windshield_hud", true)
 	_add_menu_command(view, "view.telemetry", true)
-	_add_menu_command(view, "view.edit_layout", true)
+	_add_menu_command(view, "view.edit_layout")
 
 	var simulation := _make_title_menu(bar, "Simulation", "仿真")
 	for id in ["sim.run", "sim.reset", "control.toggle"]:
@@ -207,6 +253,9 @@ func _build_titlebar_menus(bar: HBoxContainer, entries: Array[Dictionary], traff
 	var preferences := _make_title_menu(bar, "Preferences", "偏好设置")
 	for id in ["preferences.open", "preferences.reload", "preferences.language", "preferences.theme"]:
 		_add_menu_command(preferences, id)
+	preferences.add_separator()
+	_add_menu_command(preferences, "preferences.auto_hide_titlebar", true)
+	_add_menu_command(preferences, "preferences.auto_hide_titlebar_in_3d", true)
 	preferences.add_separator()
 	_add_menu_command(preferences, "preferences.mute_audio", true)
 	for id in ["preferences.volume_up", "preferences.volume_down"]:
@@ -261,6 +310,7 @@ func _make_title_menu(bar: HBoxContainer, title: String, title_zh: String) -> Po
 	button.theme_type_variation = &"TitleMenu"
 	bar.add_child(button)
 	var popup := button.get_popup()
+	_title_menus.append(popup)
 	popup.theme = _window_root.theme
 	return popup
 

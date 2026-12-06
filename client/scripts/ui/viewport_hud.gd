@@ -88,7 +88,8 @@ func build(config: ClientConfig, palette: CommandPalette, strings: UiStrings, sc
 	# Bottom-right subtle hotkey hint (light frosted pill)
 	_hint_panel = PanelContainer.new()
 	var hint_panel := _hint_panel
-	hint_panel.theme_type_variation = &"HintCard"
+	hint_panel.theme_type_variation = &"StatusCard"
+	hint_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hint_panel.anchor_left = 1.0
 	hint_panel.anchor_right = 1.0
 	hint_panel.anchor_top = 1.0
@@ -181,8 +182,8 @@ func update_status(snapshot: Dictionary, bridge: MovaraBridge, ego_id: int, halt
 	_refresh_telemetry()
 
 	if is_3d_view:
-		_hint_label.text = _strings.text("Tab 2D/3D · F Cam · M Auto/Jolt · WASD Drive · Z/X Gear · L Lights · Space Run · R Reset",
-			"Tab 二维／三维 · F 视角 · M 自动／手动 · WASD 驾驶 · Z/X 换挡 · L 车灯 · 空格运行 · R 重置")
+		_hint_label.text = _strings.text("RMB Look · Tab 2D/3D · F Cam · M Auto/Jolt · WASD Drive · Z/X Gear · L Lights · Space Run · R Reset",
+			"右键环顾 · Tab 二维／三维 · F 视角 · M 自动／手动 · WASD 驾驶 · Z/X 换挡 · L 车灯 · 空格运行 · R 重置")
 	else:
 		_hint_label.text = _strings.text("Wheel Zoom · RMB Pan · Tab 2D/3D · F Driver · Space Run · R Reset",
 			"滚轮缩放 · 右键平移 · Tab 二维／三维 · F 驾驶视角 · 空格运行 · R 重置")
@@ -195,6 +196,10 @@ func _process(_delta: float) -> void:
 
 func push_event(text: String, level: String) -> void:
 	_event_feed.push(text, level)
+
+
+func contact_details_visible() -> bool:
+	return _contact_overlay.visible
 
 
 func hide_contact_details() -> void:
@@ -469,7 +474,7 @@ func _build_telemetry_panel(stage: Control) -> void:
 	_status_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_status_label.clip_text = true
 	_status_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	_status_label.add_theme_font_size_override("font_size", 11)
+	_status_label.add_theme_font_size_override("font_size", 12)
 	var font := SystemFont.new()
 	font.font_names = PackedStringArray(["Cascadia Mono", "Consolas", "Monospace"])
 	_status_label.add_theme_font_override("font", font)

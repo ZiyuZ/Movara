@@ -22,7 +22,16 @@ signal lighting_availability_changed
 const STOPPED_COLOR := Color(0.937, 0.267, 0.267, 1.0)
 
 var ego_vehicle: JoltEgoVehicle
+const ENVIRONMENT_TRANSITION_SECONDS := 1.1
 var camera: Camera3D
+var _free_look := Vector2.ZERO
+var _free_look_dragging := false
+var _chase_offset := Vector3.ZERO
+var _atmosphere := {}
+var _atmosphere_tween: Tween
+var _surface_from := Vector4.ZERO
+var _surface_target := Vector4.ZERO
+var _environment_blend := 1.0
 var driver_cockpit_mode: bool = false
 
 var _world_root: Node3D
@@ -91,7 +100,11 @@ func _ready() -> void:
 	_apply_atmosphere()
 
 
-func set_environment_controls(settings: Dictionary) -> void:
+func set_environment_controls(settings: Dictionary, animate: bool = false) -> void:
+	if _atmosphere_tween != null:
+		_atmosphere_tween.kill()
+	_environment_blend = 0.0 if animate else 1.0
+	_surface_from = Vector4(maxf(_road_wetness, 0.0), maxf(_snow_cover, 0.0), maxf(_sand_cover, 0.0), ego_vehicle.surface_friction_scale)
 	_sun_preset = settings["sun_preset"]
 	_weather_preset = settings["weather_preset"]
 	_sun_elevation = settings["sun_elevation_deg"]
@@ -100,7 +113,7 @@ func set_environment_controls(settings: Dictionary) -> void:
 	_fog_visibility = settings["fog_visibility_m"]
 	_precip_intensity = settings["precip_intensity"]
 	_cloud_cover = settings["cloud_cover"]
-	_apply_atmosphere()
+	_apply_atmosphere(animate)
 	sync_environment({})
 
 
@@ -121,6 +134,25 @@ func set_cockpit_calibration(seat_offset: Vector3, mirror_offset: Vector3, mirro
 	ego_vehicle.set_cockpit_calibration(seat_offset, mirror_offset, mirror_scale)
 	if driver_cockpit_mode:
 		_update_camera(0.0)
+
+
+func set_free_look_dragging(enabled: bool) -> void:
+	_free_look_dragging = enabled
+
+
+func drag_free_look(motion: Vector2) -> void:
+	_free_look += motion * 0.003
+	if driver_cockpit_mode:
+		_free_look.x = clampf(_free_look.x, deg_to_rad(-110.0), deg_to_rad(110.0))
+		_free_look.y = clampf(_free_look.y, deg_to_rad(-45.0), deg_to_rad(45.0))
+	else:
+		_free_look.x = wrapf(_free_look.x, -PI, PI)
+		_free_look.y = clampf(_free_look.y, deg_to_rad(-20.0), deg_to_rad(50.0))
+
+
+func reset_free_look() -> void:
+	_free_look = Vector2.ZERO
+	_chase_offset = Vector3.ZERO
 
 
 func set_driver_cockpit_mode(enabled: bool) -> void:
@@ -257,10 +289,20 @@ func sync_environment(environment: Dictionary) -> void:
 	var snow := _weather_preset == "Snow"
 	var sandstorm := _weather_preset == "Sandstorm"
 	var local_grip := 0.60 if sandstorm else 1.0 - _precip_intensity * (0.58 if snow else (0.32 if rain else 0.0))
-	ego_vehicle.surface_friction_scale = float(environment.get("global_friction_scale", local_grip))
+
 	var wetness := clampf(float(environment.get("road_wetness", _precip_intensity if rain else 0.0)), 0.0, 1.0)
 	var cover := clampf(float(environment.get("snow_cover", _precip_intensity if snow else 0.0)), 0.0, 1.0)
 	var sand := clampf(float(environment.get("sand_cover", _precip_intensity if sandstorm else 0.0)), 0.0, 1.0)
+	_surface_target = Vector4(wetness, cover, sand, float(environment.get("global_friction_scale", local_grip)))
+	_apply_surface_blend()
+
+
+func _apply_surface_blend() -> void:
+	var surface := _surface_from.lerp(_surface_target, _environment_blend)
+	var wetness := surface.x
+	var cover := surface.y
+	var sand := surface.z
+	ego_vehicle.surface_friction_scale = surface.w
 	if wetness == _road_wetness and cover == _snow_cover and sand == _sand_cover:
 		return
 	_road_wetness = wetness
@@ -282,7 +324,7 @@ func sync_environment(environment: Dictionary) -> void:
 		mesh.set_surface_override_material(entry["surface"], wet if wetness > 0.0 else entry["override"])
 
 
-func _apply_atmosphere() -> void:
+func _apply_atmosphere(animate: bool = false) -> void:
 	if _sky_mat == null or _env == null or _sun == null:
 		return
 
@@ -292,7 +334,7 @@ func _apply_atmosphere() -> void:
 	var sun_col := Color(1.0, 0.98, 0.94, 1.0)
 	var sun_energy := 1.38
 	var amb_energy := 0.85
-	var sun_rot := Vector3(-56.0, 35.0, 0.0)
+	var azimuth := 35.0
 	var sandstorm := _weather_preset == "Sandstorm"
 
 	match _sun_preset:
@@ -303,7 +345,7 @@ func _apply_atmosphere() -> void:
 			sun_col = Color(1.0, 0.92, 0.80, 1.0)
 			sun_energy = 1.18
 			amb_energy = 0.78
-			sun_rot = Vector3(-22.0, -68.0, 0.0)
+			azimuth = -68.0
 		"Golden":
 			sky_top = Color(0.20, 0.30, 0.52, 1.0)
 			sky_hor = Color(0.95, 0.58, 0.34, 1.0)
@@ -311,7 +353,7 @@ func _apply_atmosphere() -> void:
 			sun_col = Color(1.0, 0.72, 0.44, 1.0)
 			sun_energy = 1.08
 			amb_energy = 0.68
-			sun_rot = Vector3(-13.0, 118.0, 0.0)
+			azimuth = 118.0
 		"Dusk":
 			sky_top = Color(0.08, 0.12, 0.24, 1.0)
 			sky_hor = Color(0.24, 0.30, 0.46, 1.0)
@@ -319,7 +361,9 @@ func _apply_atmosphere() -> void:
 			sun_col = Color(0.56, 0.68, 0.92, 1.0)
 			sun_energy = 0.42
 			amb_energy = 0.46
-			sun_rot = Vector3(-6.0, 138.0, 0.0)
+			azimuth = 138.0
+		"Night":
+			azimuth = 160.0
 
 	match _weather_preset:
 		"Fog":
@@ -353,15 +397,6 @@ func _apply_atmosphere() -> void:
 	gnd_hor = gnd_hor.lerp(sky_hor, _cloud_cover * 0.35)
 	sun_energy *= lerpf(1.0, 0.36, _cloud_cover)
 	amb_energy *= lerpf(1.0, 0.72, _cloud_cover)
-	_sky_mat.sun_angle_max = lerpf(30.0, 65.0, _cloud_cover)
-	_env.fog_enabled = _fog_visibility < 1999.5
-	_env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-	_env.fog_light_color = Color(0.75, 0.58, 0.36) if sandstorm else sky_hor
-	_env.fog_density = 3.0 / _fog_visibility
-	_env.fog_aerial_perspective = 0.55
-	_update_precipitation(_rain_particles, _weather_preset == "Rain", 16.0, 22.0)
-	_update_precipitation(_snow_particles, _weather_preset == "Snow", 1.5, 3.0)
-	_update_precipitation(_sand_particles, sandstorm, 22.0, 34.0)
 
 	_night_active = _sun_preset == "Night" or _sun_elevation < 2.0
 	var ground_bottom := Color(0.14, 0.16, 0.19)
@@ -372,34 +407,77 @@ func _apply_atmosphere() -> void:
 		ground_bottom = Color("#080d16")
 		sun_energy = 0.0
 		amb_energy = 0.23
-	_sky_mat.energy_multiplier = 0.22 if _night_active else 1.0
-	_env.fog_sky_affect = 0.18 if _night_active else 1.0
-	_env.fog_light_energy = 0.45 if _night_active else 1.0
-	_sun.visible = not _night_active
 	_env.glow_enabled = night_lighting_available()
 	_refresh_signal_lamps()
 	ego_vehicle.set_headlights_enabled(_night_active)
 	_update_streetlights()
 	_update_npc_headlight_setting()
 	lighting_availability_changed.emit()
-	_sky_mat.sky_top_color = sky_top
-	_sky_mat.sky_horizon_color = sky_hor
-	_sky_mat.ground_bottom_color = ground_bottom
-	_sky_mat.ground_horizon_color = gnd_hor
-	_env.ambient_light_energy = amb_energy
-	_sun.light_color = sun_col
-	_sun.light_energy = sun_energy
-	sun_rot.x = -_sun_elevation
-	_sun.rotation_degrees = sun_rot
+	var target := {
+		"sky_top": sky_top, "sky_horizon": sky_hor, "ground_bottom": ground_bottom, "ground_horizon": gnd_hor,
+		"sky_energy": 0.22 if _night_active else 1.0, "sun_angle": lerpf(30.0, 65.0, _cloud_cover),
+		"ambient_energy": amb_energy, "sun_color": sun_col, "sun_energy": sun_energy,
+		"elevation": _sun_elevation, "azimuth": azimuth,
+		"fog_color": Color(0.75, 0.58, 0.36) if sandstorm else sky_hor,
+		"fog_density": 3.0 / _fog_visibility if _fog_visibility < 1999.5 else 0.0,
+		"fog_sky": 0.18 if _night_active else 1.0, "fog_energy": 0.45 if _night_active else 1.0,
+		"rain": _precip_intensity if _weather_preset == "Rain" else 0.0,
+		"snow": _precip_intensity if _weather_preset == "Snow" else 0.0,
+		"sand": _precip_intensity if sandstorm else 0.0,
+	}
+	if animate:
+		_atmosphere_tween = create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		_atmosphere_tween.tween_method(_blend_atmosphere.bind(_atmosphere, target),
+			0.0, 1.0, ENVIRONMENT_TRANSITION_SECONDS)
+	else:
+		_set_atmosphere(target)
 
 
-func _update_precipitation(particles: GPUParticles3D, active: bool, slow: float, fast: float) -> void:
-	particles.amount_ratio = _precip_intensity
+func _blend_atmosphere(weight: float, from: Dictionary, target: Dictionary) -> void:
+	var state := {}
+	for key in target:
+		state[key] = lerp(from[key], target[key], weight)
+	state["azimuth"] = rad_to_deg(lerp_angle(deg_to_rad(from["azimuth"]), deg_to_rad(target["azimuth"]), weight))
+	_set_atmosphere(state)
+	_environment_blend = weight
+	_apply_surface_blend()
+
+
+func _set_atmosphere(state: Dictionary) -> void:
+	_atmosphere = state
+	_sky_mat.sky_top_color = state["sky_top"]
+	_sky_mat.sky_horizon_color = state["sky_horizon"]
+	_sky_mat.ground_bottom_color = state["ground_bottom"]
+	_sky_mat.ground_horizon_color = state["ground_horizon"]
+	_sky_mat.energy_multiplier = state["sky_energy"]
+	_sky_mat.sun_angle_max = state["sun_angle"]
+	_env.ambient_light_energy = state["ambient_energy"]
+	_env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
+	_env.fog_aerial_perspective = 0.55
+	_env.fog_density = state["fog_density"]
+	_env.fog_enabled = state["fog_density"] > 0.0
+	_env.fog_light_color = state["fog_color"]
+	_env.fog_light_energy = state["fog_energy"]
+	_env.fog_sky_affect = state["fog_sky"]
+	_sun.light_color = state["sun_color"]
+	_sun.light_energy = state["sun_energy"]
+	_sun.visible = state["sun_energy"] > 0.0
+	_sun.rotation_degrees = Vector3(-state["elevation"], state["azimuth"], 0.0)
+	_update_precipitation(_rain_particles, state["rain"], 16.0, 22.0)
+	_update_precipitation(_snow_particles, state["snow"], 1.5, 3.0)
+	_update_precipitation(_sand_particles, state["sand"], 22.0, 34.0)
+
+
+func _update_precipitation(particles: GPUParticles3D, intensity: float, slow: float, fast: float) -> void:
+	if is_equal_approx(particles.amount_ratio, intensity) and particles.visible == (intensity > 0.0):
+		return
+	particles.amount_ratio = intensity
+	particles.transparency = 1.0 - intensity
 	var motion := particles.process_material as ParticleProcessMaterial
-	var speed := lerpf(0.7, 1.12, _precip_intensity)
+	var speed := lerpf(0.7, 1.12, intensity)
 	motion.initial_velocity_min = slow * speed
 	motion.initial_velocity_max = fast * speed
-	particles.visible = active and _precip_intensity > 0.0
+	particles.visible = intensity > 0.0
 	particles.emitting = particles.visible
 
 
@@ -1026,7 +1104,7 @@ func sync_snapshot(
 				bool(e.get("reverse_light", float(e.get("speed", 0.0)) < 0.0)),
 			])
 		elif node.has_meta("pedestrian_visual"):
-			var gait: PedestrianGait = node.get_meta("gait", null)
+			var gait: PedestrianGait = node.get_meta("gait") if node.has_meta("gait") else null
 			if gait == null:
 				gait = PedestrianGait.new(node.get_meta("pedestrian_visual"), id)
 				node.set_meta("gait", gait)
@@ -1303,16 +1381,28 @@ func _set_pedestrian_impact(pedestrian: Node3D, hit: bool) -> void:
 func _update_camera(delta: float) -> void:
 	if camera == null or ego_vehicle == null:
 		return
+	if not _free_look_dragging:
+		_free_look *= exp(-5.0 * delta)
+		if _free_look.length_squared() < 0.000001:
+			_free_look = Vector2.ZERO
 	var fwd := ego_vehicle.global_transform.basis.x.normalized()
 	var up := ego_vehicle.global_transform.basis.y.normalized()
 	if driver_cockpit_mode and ego_vehicle.driver_eye_mount != null:
 		ego_vehicle.update_rearview_camera()
 		camera.global_position = ego_vehicle.driver_eye_mount.global_position
-		camera.look_at(camera.global_position + fwd * 20.0 - up * 4.0, up)
+		var direction := (fwd - up * 0.2).normalized().rotated(up, -_free_look.x)
+		direction = direction.rotated(direction.cross(up).normalized(), -_free_look.y)
+		camera.look_at(camera.global_position + direction, up)
 	else:
-		var target_pos := ego_vehicle.global_position - fwd * 11.5 + Vector3(0.0, 6.0, 0.0)
-		camera.global_position = camera.global_position.lerp(target_pos, clampf(delta * 10.0, 0.0, 1.0))
-		camera.look_at(ego_vehicle.global_position + fwd * 4.0 + Vector3(0.0, 1.2, 0.0), Vector3.UP)
+		var pivot := ego_vehicle.global_position + Vector3.UP * 1.2
+		var target_offset := -fwd * 11.5 + Vector3.UP * 4.8
+		if _chase_offset == Vector3.ZERO:
+			_chase_offset = target_offset
+		_chase_offset = _chase_offset.lerp(target_offset, 1.0 - exp(-10.0 * delta))
+		var orbit := _chase_offset.rotated(Vector3.UP, -_free_look.x)
+		orbit = orbit.rotated(orbit.cross(Vector3.UP).normalized(), _free_look.y)
+		camera.global_position = pivot + orbit
+		camera.look_at(pivot + fwd.rotated(Vector3.UP, -_free_look.x) * 4.0, Vector3.UP)
 
 	# Keep precipitation world-aligned while the camera pitches and rolls.
 	var weather_center := camera.global_position.lerp(ego_vehicle.global_position, 0.5) + fwd * 6.0

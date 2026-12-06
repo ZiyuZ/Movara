@@ -142,6 +142,13 @@ func set_interactive(enabled: bool) -> void:
 	mouse_behavior_recursive = Control.MOUSE_BEHAVIOR_ENABLED if enabled else Control.MOUSE_BEHAVIOR_DISABLED
 
 
+func has_open_dropdown() -> bool:
+	for panel: FloatingPanel in _panels.values():
+		if panel.visible and not panel.pinned:
+			return true
+	return false
+
+
 func environment_visible() -> bool:
 	return _env_panel.visible
 

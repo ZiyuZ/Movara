@@ -80,9 +80,12 @@ const LAYOUT_SPECS := {
 	"key_hints": ["Key Hints", "操作提示", Vector4(1, 1, -14, -12), Vector2(590, 29), Vector2(160, 27), Vector2(1000, 120), {}],
 }
 
+const DEFAULT_REMOTE_ADDRESS := "127.0.0.1:17890"
+
 const DEFAULTS := {
 	"window": {"width": 1600, "height": 900, "maximized": false},
-	"ui": {"language": "en", "theme": "light", "show_telemetry": true},
+	"ui": {"language": "en", "theme": "light", "show_telemetry": true,
+		"auto_hide_titlebar": false, "auto_hide_titlebar_in_3d": false},
 	"audio": {"enabled": true, "master_volume": 0.6},
 	"cockpit": {
 		"ego_model": "lexus_rx450h",
@@ -94,7 +97,8 @@ const DEFAULTS := {
 	},
 	"cockpit_overrides": {},
 	"connection": {
-		"show_launcher": true, "remote_address": "127.0.0.1:17890",
+		"show_launcher": true, "remote_address": DEFAULT_REMOTE_ADDRESS,
+		"start_in_3d": false, "start_paused": false,
 		"last_map": "", "last_traffic_model": "IdmStandard",
 	},
 	"traffic": {
@@ -221,6 +225,8 @@ func load_settings() -> Error:
 	var audio: Dictionary = merged["audio"]
 	audio["master_volume"] = clampf(audio["master_volume"], 0.0, 1.0)
 	var connection: Dictionary = merged["connection"]
+	if String(connection["remote_address"]).is_empty() or String(connection["remote_address"]).get_slice(":", 0) == "127.0.0.0":
+		connection["remote_address"] = DEFAULT_REMOTE_ADDRESS
 	var old_connection: Variant = parsed.get("connection")
 	if old_connection is Dictionary:
 		if not old_connection.has("last_map") and old_connection.get("local_map_id") is String:

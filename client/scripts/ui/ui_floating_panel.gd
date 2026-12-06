@@ -53,6 +53,7 @@ func configure(title: String, anchor: Control, pin_icon: Texture2D, close_icon: 
 	heading.text = title
 	anchor_button = anchor
 	pin_button.icon = pin_icon
+	pin_button.add_theme_constant_override("icon_max_width", 16)
 	close_button.icon = close_icon
 	if anchor_button != null:
 		anchor_button.item_rect_changed.connect(reflow)
@@ -92,7 +93,7 @@ func _refresh_pin() -> void:
 	var tint := Color("#17b7b2") if pinned else Color("#82919e")
 	for state in ["icon_normal_color", "icon_hover_color", "icon_pressed_color", "icon_hover_pressed_color", "icon_focus_color"]:
 		pin_button.add_theme_color_override(state, tint)
-	pin_button.tooltip_text = ("取消钉住" if pinned else "钉住") if _chinese else ("Unpin" if pinned else "Pin")
+	pin_button.tooltip_text = ("取消固定" if pinned else "固定") if _chinese else ("Unpin" if pinned else "Pin")
 	_header.mouse_default_cursor_shape = Control.CURSOR_MOVE if pinned else Control.CURSOR_ARROW
 
 

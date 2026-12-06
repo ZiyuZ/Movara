@@ -70,6 +70,8 @@ var _loading_label: Label
 var _loading_bar: ProgressBar
 var _strings := UiStrings.new()
 var _chrome: WindowChrome
+var _titlebar_space: Control
+var _free_look_dragging := false
 var _panels: SettingsPanels
 var _hud: ViewportHud
 
@@ -121,29 +123,41 @@ func _ready() -> void:
 
 	if not remote_addr.is_empty():
 		var error := _connect_remote(remote_addr)
-		if not error.is_empty():
+		if error.is_empty():
+			_apply_startup_options()
+		else:
 			_show_remote_error(error)
 	elif _chrome.native_enabled and _client_config.values["connection"]["show_launcher"]:
 		is_running = false
 		_open_startup_launcher()
 	else:
-		_start_saved_local()
+		if await _start_saved_local():
+			_apply_startup_options()
 
 
 func _build_ui() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_theme_mode = _client_config.values["ui"]["theme"]
 	theme = ClientTheme.build(_theme_mode)
 	var root_vbox := VBoxContainer.new()
+	root_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root_vbox.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root_vbox.add_theme_constant_override("separation", 0)
 	add_child(root_vbox)
 	_populate_maps()
-	root_vbox.add_child(_chrome)
+	_titlebar_space = Control.new()
+	_titlebar_space.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root_vbox.add_child(_titlebar_space)
+	add_child(_chrome)
+	_chrome.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	_chrome.minimum_size_changed.connect(_update_titlebar_height)
 	_chrome.build(_command_palette, _strings, _available_maps, LAUNCHER_TRAFFIC_MODELS, WEATHER_PRESETS, SUN_PRESETS)
+	_update_titlebar_height()
 	# Main view area hosting both 2D tactical view and 3D SubViewport (clipped below top bar)
 	var stage := Control.new()
 	stage.clip_contents = true
+	stage.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	stage.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	stage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	root_vbox.add_child(stage)
@@ -203,6 +217,7 @@ func _build_ui() -> void:
 	_panels.traffic_heterogeneity_changed.connect(_send_traffic_heterogeneity)
 	_panels.debug_visibility_changed.connect(func(visible: bool) -> void: _chrome.set_command_checked("debug.panel", visible))
 	_loading_overlay.visibility_changed.connect(_refresh_toolbar_availability)
+	get_window().focus_exited.connect(_end_free_look)
 	_chrome.install_resize_handles()
 	_refresh_labels()
 
@@ -317,6 +332,10 @@ func _register_commands() -> void:
 		"切换前挡抬头显示", ["hud", "抬头显示", "前挡"], _toggle_cockpit_option.bind("windshield_hud"))
 	_command_palette.register_command("preferences.language", "Preferences", "偏好设置", "Toggle Language (EN / 中文)",
 		"切换语言（英文 / 中文）", ["language", "语言", "中文", "英文"], _toggle_command_language)
+	_command_palette.register_command("preferences.auto_hide_titlebar", "Preferences", "偏好设置", "Auto-hide Titlebar",
+		"自动隐藏标题栏", ["titlebar", "标题栏"], _toggle_titlebar_option.bind("auto_hide_titlebar"))
+	_command_palette.register_command("preferences.auto_hide_titlebar_in_3d", "Preferences", "偏好设置", "Auto-hide in 3D",
+		"3D 视角自动隐藏标题栏", ["titlebar", "标题栏"], _toggle_titlebar_option.bind("auto_hide_titlebar_in_3d"))
 	_command_palette.register_command("preferences.open", "Preferences", "偏好设置", "Open Client Settings (JSON)",
 		"打开客户端配置文件", ["配置", "配置文件", "设置", "settings", "json"], _open_client_settings)
 	_command_palette.register_command("preferences.reload", "Preferences", "偏好设置", "Reload Client Settings",
@@ -393,7 +412,8 @@ func _build_launcher(stage: Control) -> void:
 	_launcher.configure(_available_maps, LAUNCHER_TRAFFIC_MODELS)
 	_launcher.local_requested.connect(_launch_local_from_overlay)
 	_launcher.remote_requested.connect(_launch_remote_from_overlay)
-	_launcher.startup_changed.connect(_set_launcher_on_startup)
+	_launcher.startup_changed.connect(func(enabled: bool) -> void: _set_launch_option("show_launcher", enabled))
+	_launcher.launch_option_changed.connect(_set_launch_option)
 	_launcher.language_requested.connect(_command_palette.execute_command.bind("preferences.language"))
 	_launcher.return_requested.connect(_launcher.complete)
 	_launcher.visibility_changed.connect(_refresh_toolbar_availability)
@@ -407,8 +427,8 @@ func _open_startup_launcher() -> void:
 	_launcher.present(_client_config.values["connection"], not map_data.is_empty())
 
 
-func _set_launcher_on_startup(enabled: bool) -> void:
-	_client_config.values["connection"]["show_launcher"] = enabled
+func _set_launch_option(key: String, enabled: bool) -> void:
+	_client_config.values["connection"][key] = enabled
 	_schedule_settings_save()
 
 
@@ -421,9 +441,18 @@ func _save_local_launcher_options(map_id: String, preset: String) -> void:
 	_schedule_settings_save()
 
 
-func _start_saved_local() -> void:
+func _start_saved_local() -> bool:
 	var connection: Dictionary = _client_config.values["connection"]
-	await _start_local_map(connection["last_map"], connection["last_traffic_model"])
+	return await _start_local_map(connection["last_map"], connection["last_traffic_model"])
+
+
+func _apply_startup_options() -> void:
+	var connection: Dictionary = _client_config.values["connection"]
+	is_3d_view = connection["start_in_3d"]
+	is_running = not connection["start_paused"] and not _simulation_halted()
+	_step_accum = 0.0
+	_scene_3d.ego_vehicle.set_simulation_paused(not is_running)
+	_apply_view_mode()
 
 
 func _start_local_map(map_id: String, preset: String) -> bool:
@@ -453,6 +482,7 @@ func _launch_local_from_overlay(map_id: String, preset: String) -> void:
 	_save_local_launcher_options(map_id, preset)
 	_launcher.set_pending("local")
 	if await _start_local_map(map_id, preset):
+		_apply_startup_options()
 		_launcher.complete()
 	else:
 		_launcher.show_failure("local", bridge.last_error())
@@ -469,9 +499,7 @@ func _launch_remote_from_overlay(address: String) -> void:
 	if not error.is_empty():
 		_launcher.show_failure("remote", error)
 		return
-	is_running = true
-	_step_accum = 0.0
-	_refresh_labels()
+	_apply_startup_options()
 	_launcher.complete()
 
 
@@ -872,6 +900,9 @@ func _physics_process(delta: float) -> void:
 
 
 func _process(delta: float) -> void:
+	_update_titlebar()
+	if _free_look_dragging and not _can_free_look():
+		_end_free_look()
 	if _driving_audio != null and _driving_audio.playing:
 		var cluster := _scene_3d.ego_vehicle._cluster
 		var weather: Dictionary = _client_config.values["environment"]
@@ -1024,13 +1055,36 @@ func _update_driver_projection() -> void:
 
 
 func _toggle_view() -> void:
-	is_3d_view = not is_3d_view
-	_apply_view_mode()
+	await _change_view(not is_3d_view, is_driver_cam)
 
 
 func _toggle_camera_mode() -> void:
-	is_3d_view = true
-	_set_driver_view(not is_driver_cam)
+	_change_view(true, not is_driver_cam)
+
+
+func _change_view(use_3d: bool, driver: bool) -> void:
+	if _loading_overlay.visible or _launcher.visible:
+		return
+	var warm_up := use_3d and not is_3d_view and not snapshot_data.is_empty()
+	var was_running := is_running
+	if warm_up:
+		is_running = false
+		_scene_3d.ego_vehicle.set_simulation_paused(true)
+		_set_loading(true, _strings.text("Preparing 3D view…", "正在准备 3D 视角…"))
+		await get_tree().process_frame
+		if _chrome.native_enabled and RenderingServer.is_render_loop_enabled() and get_window().mode != Window.MODE_MINIMIZED:
+			await RenderingServer.frame_post_draw
+	is_3d_view = use_3d
+	_set_driver_view(driver)
+	if warm_up:
+		_render_views(FIXED_DT, 1.0)
+		await get_tree().process_frame
+		if _chrome.native_enabled and RenderingServer.is_render_loop_enabled() and get_window().mode != Window.MODE_MINIMIZED:
+			await RenderingServer.frame_post_draw
+		is_running = was_running and not _simulation_halted()
+		_scene_3d.ego_vehicle.set_simulation_paused(not is_running)
+		_set_loading(false)
+		_refresh_labels()
 
 
 func _set_driver_view(enabled: bool) -> void:
@@ -1039,6 +1093,9 @@ func _set_driver_view(enabled: bool) -> void:
 
 
 func _apply_view_mode() -> void:
+	_end_free_look()
+	_scene_3d.reset_free_look()
+	_update_titlebar()
 	_tactical_2d.visible = not is_3d_view
 	_scene_3d.set_driver_cockpit_mode(_in_driver_view())
 	_update_driver_projection()
@@ -1167,8 +1224,8 @@ func _do_clear_contact() -> void:
 	_refresh_labels()
 
 
-func _sync_environment_preset() -> void:
-	_apply_environment_controls(true)
+func _sync_environment_preset(animate: bool = false) -> void:
+	_apply_environment_controls(true, animate)
 	if map_data.is_empty() or not _critical_sync_fault.is_empty() or bridge.is_remote():
 		return
 	if not bridge.has_method("set_environment_params") and bridge.has_method("set_environment_preset"):
@@ -1181,9 +1238,9 @@ func _sync_environment_preset() -> void:
 	_pull_snapshot(true)
 
 
-func _apply_environment_controls(send_to_core: bool) -> void:
+func _apply_environment_controls(send_to_core: bool, animate: bool = false) -> void:
 	var environment: Dictionary = _client_config.values["environment"]
-	_scene_3d.set_environment_controls(environment)
+	_scene_3d.set_environment_controls(environment, animate)
 	if not send_to_core or map_data.is_empty() or not _critical_sync_fault.is_empty() or bridge.is_remote() or not bridge.has_method("set_environment_params"):
 		_using_core_environment_params = false
 		return
@@ -1216,9 +1273,9 @@ func _toggle_source() -> void:
 	if bridge.is_remote():
 		_start_saved_local()
 	else:
-		var error := _connect_remote(_client_config.values["connection"]["remote_address"])
-		if not error.is_empty():
-			_show_remote_error(error)
+		_open_startup_launcher()
+		if _launcher.visible:
+			_launcher.focus_remote()
 
 
 func _on_pedestrian_clicked(entity_id: int, target_core: Vector2) -> void:
@@ -1282,6 +1339,7 @@ func _apply_client_settings() -> void:
 	_scene_3d.ego_vehicle.set_steering_wheel_hidden(cockpit["hide_steering_wheel"])
 	_apply_audio_settings()
 	_panels.apply_preferences()
+	_refresh_titlebar_preferences()
 	_update_driver_projection()
 	_refresh_cockpit_interaction()
 	_apply_environment_controls(not map_data.is_empty())
@@ -1363,18 +1421,75 @@ func _set_hud_layout_editing(enabled: bool) -> void:
 	if enabled:
 		_panels.hide_dropdowns()
 	_hud.set_editing(enabled)
-	_chrome.set_command_checked("view.edit_layout", enabled)
 	_refresh_toolbar_availability()
 
 
 func _on_environment_changed(preset: bool) -> void:
 	if preset:
-		_sync_environment_preset()
+		_sync_environment_preset(true)
 	else:
 		_apply_environment_controls(true)
 
 
+func _update_titlebar_height() -> void:
+	var height := _chrome.get_combined_minimum_size().y
+	_titlebar_space.custom_minimum_size.y = height
+	_chrome.set_titlebar_height(height)
+
+
+func _update_titlebar() -> void:
+	var ui: Dictionary = _client_config.values["ui"]
+	var auto_hide: bool = ui["auto_hide_titlebar"] or (is_3d_view and ui["auto_hide_titlebar_in_3d"])
+	_titlebar_space.visible = not auto_hide
+	_chrome.update_auto_hide(auto_hide, _panels.has_open_dropdown())
+
+
+func _toggle_titlebar_option(key: String) -> void:
+	var ui: Dictionary = _client_config.values["ui"]
+	ui[key] = not ui[key]
+	_refresh_titlebar_preferences()
+	_schedule_settings_save()
+
+
+func _refresh_titlebar_preferences() -> void:
+	for key in ["auto_hide_titlebar", "auto_hide_titlebar_in_3d"]:
+		_chrome.set_command_checked("preferences." + key, _client_config.values["ui"][key])
+	_update_titlebar()
+
+
+func _can_free_look() -> bool:
+	return is_3d_view and not snapshot_data.is_empty() and not (
+		_hud.editing() or _hud.contact_details_visible() or _command_palette.visible
+		or _launcher.visible or _loading_overlay.visible or _chrome.menu_open())
+
+
+func _end_free_look() -> void:
+	if _free_look_dragging:
+		_free_look_dragging = false
+		_scene_3d.set_free_look_dragging(false)
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and event.pressed and _can_free_look():
+		_free_look_dragging = true
+		_scene_3d.set_free_look_dragging(true)
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		get_viewport().set_input_as_handled()
+
+
 func _input(event: InputEvent) -> void:
+	if _free_look_dragging:
+		if not _can_free_look():
+			_end_free_look()
+		elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and not event.pressed:
+			_end_free_look()
+			get_viewport().set_input_as_handled()
+			return
+		elif event is InputEventMouseMotion:
+			_scene_3d.drag_free_look(event.screen_relative)
+			get_viewport().set_input_as_handled()
+			return
 	if _hud != null and _hud.editing() and event.is_action_pressed("ui_cancel"):
 		_set_hud_layout_editing(false)
 		get_viewport().set_input_as_handled()
@@ -1391,6 +1506,8 @@ func _input(event: InputEvent) -> void:
 func _refresh_toolbar_availability() -> void:
 	if _launcher == null or _loading_overlay == null or not _panels.is_inside_tree():
 		return
+	if _free_look_dragging and not _can_free_look():
+		_end_free_look()
 	var modal := _launcher.visible or _loading_overlay.visible
 	var ready := not map_data.is_empty() and not modal
 	var halted := _simulation_halted()
@@ -1454,7 +1571,12 @@ func _run_headless_verification() -> void:
 				get_tree().quit(1)
 				return
 		var before_json := bridge.get_snapshot_json()
-		_toggle_view()
+		var expected_3d := not is_3d_view
+		await _toggle_view()
+		if is_3d_view != expected_3d:
+			printerr("FAIL: view did not switch at iteration ", i)
+			get_tree().quit(1)
+			return
 		_pull_snapshot(true)
 		_render_views(0.0, 1.0)
 		var after_json := bridge.get_snapshot_json()
