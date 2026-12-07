@@ -4,6 +4,7 @@ use std::path::Path;
 use movara_core::contact::footprints_overlap;
 use movara_core::road_network::are_vertically_separated;
 use movara_core::signal_control::JunctionPhase::*;
+use movara_core::traffic_model::DriverStyle;
 use movara_core::{
     ApproachDirection, Footprint, JunctionDemand, JunctionSignalController, JunctionSignalOverride,
     JunctionTiming, OpenWorldTraffic, PhasingScheme, ProgressionAxis, RoadNetwork, SignalColor,
@@ -589,6 +590,7 @@ fn protected_left_turn_all_strategies_support_four_phases() {
                 gap_out_s: 2.0,
                 progression_axis: ProgressionAxis::Y,
                 progression_speed_mps: 10.0,
+                ..Default::default()
             })
             .unwrap();
 
@@ -1497,6 +1499,7 @@ fn split_approach_supports_all_four_scheduling_strategies() {
                 gap_out_s: 2.0,
                 progression_axis: ProgressionAxis::X,
                 progression_speed_mps: 10.0,
+                ..Default::default()
             })
             .unwrap();
         let mut replay = controller.clone();
@@ -1521,4 +1524,589 @@ fn split_approach_supports_all_four_scheduling_strategies() {
         replay.advance(500.0, &observations).unwrap();
         assert_eq!(controller.snapshots(), replay.snapshots());
     }
+}
+
+fn rtor_gentle_curve_xodr(junction_count: usize) -> String {
+    let mut roads = String::new();
+    let mut junctions = String::new();
+    for idx in 0..junction_count {
+        let base = (idx + 1) * 100;
+        let y0 = idx as f64 * 200.0;
+        let jid = idx + 10;
+        roads.push_str(&format!(
+            r#"
+  <road id="{r_south}" length="60" junction="-1">
+    <link><successor elementType="junction" elementId="{jid}"/></link>
+    <planView><geometry s="0" x="0" y="{y_south}" hdg="1.5707963267948966" length="60"><line/></geometry></planView>
+    <lanes><laneSection s="0"><right>
+      <lane id="-1" type="driving"><width sOffset="0" a="3.5" b="0" c="0" d="0"/></lane>
+    </right></laneSection></lanes>
+    <signals>
+      <signal id="{sig_s}" name="sig_s_{jid}" s="58" t="0" zOffset="0" dynamic="yes" orientation="+" type="1000001" hOffset="0"/>
+    </signals>
+  </road>
+  <road id="{r_east}" length="60" junction="-1">
+    <link><predecessor elementType="junction" elementId="{jid}"/></link>
+    <planView><geometry s="0" x="25" y="{y0}" hdg="0" length="60"><line/></geometry></planView>
+    <lanes><laneSection s="0"><right>
+      <lane id="-1" type="driving"><width sOffset="0" a="3.5" b="0" c="0" d="0"/></lane>
+    </right></laneSection></lanes>
+  </road>
+  <road id="{r_west}" length="60" junction="-1">
+    <link><successor elementType="junction" elementId="{jid}"/></link>
+    <planView><geometry s="0" x="-85" y="{y0}" hdg="0" length="60"><line/></geometry></planView>
+    <lanes><laneSection s="0"><right>
+      <lane id="-1" type="driving"><width sOffset="0" a="3.5" b="0" c="0" d="0"/></lane>
+    </right></laneSection></lanes>
+    <signals>
+      <signal id="{sig_w}" name="sig_w_{jid}" s="58" t="0" zOffset="0" dynamic="yes" orientation="+" type="1000001" hOffset="0"/>
+    </signals>
+  </road>
+  <road id="{r_turn}" length="39.269908169872416" junction="{jid}">
+    <link>
+      <predecessor elementType="road" elementId="{r_south}" contactPoint="end"/>
+      <successor elementType="road" elementId="{r_east}" contactPoint="start"/>
+    </link>
+    <planView><geometry s="0" x="0" y="{y_turn}" hdg="1.5707963267948966" length="39.269908169872416"><arc curvature="-0.04"/></geometry></planView>
+    <lanes><laneSection s="0"><right>
+      <lane id="-1" type="driving"><link><predecessor id="-1"/><successor id="-1"/></link><width sOffset="0" a="3.5" b="0" c="0" d="0"/></lane>
+    </right></laneSection></lanes>
+  </road>
+  <road id="{r_straight}" length="50" junction="{jid}">
+    <link>
+      <predecessor elementType="road" elementId="{r_west}" contactPoint="end"/>
+      <successor elementType="road" elementId="{r_east}" contactPoint="start"/>
+    </link>
+    <planView><geometry s="0" x="-25" y="{y0}" hdg="0" length="50"><line/></geometry></planView>
+    <lanes><laneSection s="0"><right>
+      <lane id="-1" type="driving"><link><predecessor id="-1"/><successor id="-1"/></link><width sOffset="0" a="3.5" b="0" c="0" d="0"/></lane>
+    </right></laneSection></lanes>
+  </road>"#,
+            r_south = base + 1,
+            r_turn = base + 2,
+            r_east = base + 3,
+            r_west = base + 4,
+            r_straight = base + 5,
+            sig_s = base + 11,
+            sig_w = base + 12,
+            y_south = y0 - 85.0,
+            y_turn = y0 - 25.0,
+        ));
+        junctions.push_str(&format!(
+            r#"
+  <junction id="{jid}" name="J{jid}">
+    <connection id="1" incomingRoad="{r_south}" connectingRoad="{r_turn}" contactPoint="start"><laneLink from="-1" to="-1"/></connection>
+    <connection id="2" incomingRoad="{r_west}" connectingRoad="{r_straight}" contactPoint="start"><laneLink from="-1" to="-1"/></connection>
+  </junction>"#,
+            r_south = base + 1,
+            r_turn = base + 2,
+            r_west = base + 4,
+            r_straight = base + 5,
+        ));
+    }
+    format!(r#"<OpenDRIVE><header revMajor="1" revMinor="8"/>{roads}{junctions}</OpenDRIVE>"#)
+}
+
+#[test]
+fn rtor_config_validation_and_defaults() {
+    let defaults = SignalControllerConfig::default();
+    assert_eq!(defaults.rtor_speed_mps, 4.5);
+    assert_eq!(defaults.rtor_stop_speed_mps, 2.0);
+    assert_eq!(defaults.rtor_min_ped_gap_m, 12.0);
+    assert!(defaults.validate().is_ok());
+
+    for valid in [
+        SignalControllerConfig {
+            rtor_speed_mps: 1.5,
+            rtor_stop_speed_mps: 0.3,
+            rtor_min_ped_gap_m: 4.0,
+            ..defaults
+        },
+        SignalControllerConfig {
+            rtor_speed_mps: 10.0,
+            rtor_stop_speed_mps: 5.0,
+            rtor_min_ped_gap_m: 25.0,
+            ..defaults
+        },
+    ] {
+        assert!(valid.validate().is_ok());
+    }
+
+    for invalid in [
+        SignalControllerConfig {
+            rtor_speed_mps: 1.49,
+            ..defaults
+        },
+        SignalControllerConfig {
+            rtor_speed_mps: 10.01,
+            ..defaults
+        },
+        SignalControllerConfig {
+            rtor_speed_mps: f64::NAN,
+            ..defaults
+        },
+        SignalControllerConfig {
+            rtor_stop_speed_mps: 0.29,
+            ..defaults
+        },
+        SignalControllerConfig {
+            rtor_stop_speed_mps: 5.01,
+            ..defaults
+        },
+        SignalControllerConfig {
+            rtor_stop_speed_mps: f64::INFINITY,
+            ..defaults
+        },
+        SignalControllerConfig {
+            rtor_min_ped_gap_m: 3.99,
+            ..defaults
+        },
+        SignalControllerConfig {
+            rtor_min_ped_gap_m: 25.01,
+            ..defaults
+        },
+        SignalControllerConfig {
+            rtor_min_ped_gap_m: f64::NAN,
+            ..defaults
+        },
+    ] {
+        assert!(invalid.validate().is_err(), "expected invalid: {invalid:?}");
+    }
+}
+
+#[test]
+fn rtor_speed_and_stop_parameters_govern_right_turn_on_red() {
+    let xml = rtor_gentle_curve_xodr(1);
+    let mut net = RoadNetwork::from_opendrive(&parse_xodr(&xml).unwrap(), 2.0).unwrap();
+    let right_lane = net
+        .driving_lanes
+        .iter()
+        .find(|lane| lane.key.road_id == "101" && lane.key.lane_id == -1)
+        .unwrap()
+        .index;
+    net.entry_lanes = vec![right_lane];
+
+    let flow_cfg = TrafficFlowConfig {
+        target_vehicle_count: 1,
+        target_cyclist_count: Some(0),
+        heterogeneity: 0.0,
+        ..Default::default()
+    };
+
+    let run_case = |rtor_speed_mps: f64, rtor_stop_speed_mps: f64| {
+        let mut world = OpenWorldTraffic::new(net.clone(), flow_cfg, 5).unwrap();
+        world
+            .set_signal_controller(SignalControllerConfig {
+                rtor_speed_mps,
+                rtor_stop_speed_mps,
+                ..Default::default()
+            })
+            .unwrap();
+        let jid = world.junction_signals()[0].junction_id;
+        world
+            .set_junction_signal(
+                jid,
+                JunctionTiming {
+                    right_turn_on_red: true,
+                    ..Default::default()
+                },
+                JunctionSignalOverride::HoldEastWestGreen,
+            )
+            .unwrap();
+        let mut min_stop_zone_speed = f64::INFINITY;
+        let mut max_turn_speed = 0.0_f64;
+        let mut exited_turn_tick = None;
+        for tick in 1..=1800 {
+            world.step(0.02).unwrap();
+            let car = &world.vehicles()[0];
+            let road_id = net.driving_lanes[car.lane_index].key.road_id.as_str();
+            if road_id == "101" && car.s_along_lane >= 57.0 {
+                min_stop_zone_speed = min_stop_zone_speed.min(car.speed);
+            } else if road_id == "102" {
+                max_turn_speed = max_turn_speed.max(car.speed);
+            } else if road_id == "103" && exited_turn_tick.is_none() {
+                exited_turn_tick = Some(tick);
+                break;
+            }
+        }
+        (
+            min_stop_zone_speed,
+            max_turn_speed,
+            exited_turn_tick.expect("vehicle should complete RTOR"),
+        )
+    };
+
+    let (_, slow_turn_speed, slow_exit_tick) = run_case(2.0, 2.0);
+    let (_, fast_turn_speed, fast_exit_tick) = run_case(6.5, 2.0);
+    assert!(
+        slow_turn_speed <= 2.05,
+        "expected slow RTOR speed capped near 2.0 m/s, got {slow_turn_speed}"
+    );
+    assert!(
+        fast_turn_speed > 5.5 && fast_turn_speed <= 6.55,
+        "expected fast RTOR speed in (5.5, 6.55], got {fast_turn_speed}"
+    );
+    assert!(
+        fast_exit_tick < slow_exit_tick,
+        "expected higher rtor_speed_mps to clear turn earlier ({fast_exit_tick} vs {slow_exit_tick})"
+    );
+
+    let (strict_stop_min, _, strict_exit_tick) = run_case(4.5, 0.4);
+    let (loose_stop_min, _, loose_exit_tick) = run_case(4.5, 4.0);
+    assert!(
+        strict_stop_min <= 0.45,
+        "expected strict stop threshold <= 0.4 m/s near stop line, got {strict_stop_min}"
+    );
+    assert!(
+        loose_stop_min > 1.0,
+        "expected loose stop threshold to avoid deep stop, got {loose_stop_min}"
+    );
+    assert!(loose_exit_tick < strict_exit_tick);
+}
+
+#[test]
+fn rtor_behavior_scales_with_driver_profile() {
+    use DriverStyle::{Aggressive, Cautious, SlowReaction, Standard};
+
+    let xml = rtor_gentle_curve_xodr(16);
+    let mut net = RoadNetwork::from_opendrive(&parse_xodr(&xml).unwrap(), 2.0).unwrap();
+    let entry_lanes: Vec<usize> = (0..16)
+        .map(|idx| {
+            let road_id = ((idx + 1) * 100 + 1).to_string();
+            net.driving_lanes
+                .iter()
+                .find(|lane| lane.key.road_id == road_id && lane.key.lane_id == -1)
+                .unwrap()
+                .index
+        })
+        .collect();
+    net.entry_lanes = entry_lanes;
+
+    let mut world = OpenWorldTraffic::new(
+        net.clone(),
+        TrafficFlowConfig {
+            target_vehicle_count: 16,
+            target_cyclist_count: Some(0),
+            heterogeneity: 1.0,
+            ..Default::default()
+        },
+        7,
+    )
+    .unwrap();
+    assert_eq!(world.vehicles().len(), 16);
+
+    let jids: Vec<u64> = world
+        .junction_signals()
+        .iter()
+        .map(|s| s.junction_id)
+        .collect();
+    for jid in jids {
+        world
+            .set_junction_signal(
+                jid,
+                JunctionTiming {
+                    right_turn_on_red: true,
+                    ..Default::default()
+                },
+                JunctionSignalOverride::HoldEastWestGreen,
+            )
+            .unwrap();
+    }
+
+    let mut min_stop_speeds = BTreeMap::new();
+    let mut max_turn_speeds = BTreeMap::new();
+    let mut entered_ticks = BTreeMap::new();
+    let initial_drivers: BTreeMap<u64, DriverStyle> = world
+        .vehicles()
+        .iter()
+        .map(|car| (car.id, car.driver_profile.style))
+        .collect();
+
+    for tick in 1..=900 {
+        world.step(0.02).unwrap();
+        for car in world.vehicles() {
+            let Some(&style) = initial_drivers.get(&car.id) else {
+                continue;
+            };
+            let _ = style;
+            let road_num: usize = net.driving_lanes[car.lane_index]
+                .key
+                .road_id
+                .parse()
+                .unwrap();
+            let suffix = road_num % 100;
+            if suffix == 1 && car.s_along_lane >= 57.0 && !entered_ticks.contains_key(&car.id) {
+                let entry = min_stop_speeds.entry(car.id).or_insert(f64::INFINITY);
+                *entry = (*entry).min(car.speed);
+            } else if suffix == 2 {
+                entered_ticks.entry(car.id).or_insert(tick);
+                let entry = max_turn_speeds.entry(car.id).or_insert(0.0_f64);
+                *entry = (*entry).max(car.speed);
+            }
+        }
+    }
+
+    let metrics_for = |target: DriverStyle| {
+        let mut count = 0usize;
+        let mut min_stop_sum = 0.0;
+        let mut max_turn_sum = 0.0;
+        let mut tick_sum = 0.0;
+        for (&id, &style) in &initial_drivers {
+            if style == target {
+                let entered = *entered_ticks
+                    .get(&id)
+                    .unwrap_or_else(|| panic!("vehicle {id} ({target:?}) never entered RTOR"));
+                count += 1;
+                min_stop_sum += *min_stop_speeds.get(&id).unwrap_or(&0.0);
+                max_turn_sum += *max_turn_speeds.get(&id).unwrap_or(&0.0);
+                tick_sum += entered as f64;
+            }
+        }
+        assert!(count > 0, "expected at least one {target:?} driver");
+        (
+            min_stop_sum / count as f64,
+            max_turn_sum / count as f64,
+            tick_sum / count as f64,
+        )
+    };
+
+    let (cautious_stop, cautious_turn, cautious_tick) = metrics_for(Cautious);
+    let (slow_stop, slow_turn, _) = metrics_for(SlowReaction);
+    let (standard_stop, standard_turn, _) = metrics_for(Standard);
+    let (aggressive_stop, aggressive_turn, aggressive_tick) = metrics_for(Aggressive);
+
+    assert!(
+        cautious_turn <= 3.92,
+        "cautious RTOR speed should stay below ~3.87 m/s, got {cautious_turn}"
+    );
+    assert!(
+        aggressive_turn > 4.7,
+        "aggressive RTOR speed should exceed 4.5 m/s default, got {aggressive_turn}"
+    );
+    assert!(
+        cautious_turn < slow_turn && slow_turn < standard_turn && standard_turn < aggressive_turn,
+        "expected turn speed ordering Cautious < SlowReaction < Standard < Aggressive, got {cautious_turn}, {slow_turn}, {standard_turn}, {aggressive_turn}"
+    );
+    assert!(
+        aggressive_tick < cautious_tick,
+        "expected Aggressive to enter RTOR earlier than Cautious ({aggressive_tick} vs {cautious_tick})"
+    );
+    let _ = (cautious_stop, slow_stop, standard_stop, aggressive_stop);
+
+    // With rtor_stop_speed_mps = 3.2, Aggressive clears the stop line without a full stop
+    // (3.2 * 1.14 / sqrt(0.72) ~= 4.30 m/s), while Cautious must slow below ~2.37 m/s.
+    let mut stop_world = OpenWorldTraffic::new(
+        net.clone(),
+        TrafficFlowConfig {
+            target_vehicle_count: 16,
+            target_cyclist_count: Some(0),
+            heterogeneity: 1.0,
+            ..Default::default()
+        },
+        7,
+    )
+    .unwrap();
+    stop_world
+        .set_signal_controller(SignalControllerConfig {
+            rtor_stop_speed_mps: 3.2,
+            ..Default::default()
+        })
+        .unwrap();
+    for snap in stop_world.junction_signals() {
+        stop_world
+            .set_junction_signal(
+                snap.junction_id,
+                JunctionTiming {
+                    right_turn_on_red: true,
+                    ..Default::default()
+                },
+                JunctionSignalOverride::HoldEastWestGreen,
+            )
+            .unwrap();
+    }
+    let mut stop_mins = BTreeMap::new();
+    let mut stop_entered = BTreeMap::new();
+    for tick in 1..=900 {
+        stop_world.step(0.02).unwrap();
+        for car in stop_world.vehicles() {
+            if !initial_drivers.contains_key(&car.id) {
+                continue;
+            }
+            let suffix = net.driving_lanes[car.lane_index]
+                .key
+                .road_id
+                .parse::<usize>()
+                .unwrap()
+                % 100;
+            if suffix == 1 && car.s_along_lane >= 57.0 && !stop_entered.contains_key(&car.id) {
+                let entry = stop_mins.entry(car.id).or_insert(f64::INFINITY);
+                *entry = (*entry).min(car.speed);
+            } else if suffix == 2 {
+                stop_entered.entry(car.id).or_insert(tick);
+            }
+        }
+    }
+    let avg_stop_min = |target: DriverStyle| {
+        let vals: Vec<f64> = initial_drivers
+            .iter()
+            .filter(|&(_, &style)| style == target)
+            .map(|(id, _)| *stop_mins.get(id).unwrap())
+            .collect();
+        vals.iter().sum::<f64>() / vals.len() as f64
+    };
+    let cautious_stop_min = avg_stop_min(Cautious);
+    let aggressive_stop_min = avg_stop_min(Aggressive);
+    assert!(
+        cautious_stop_min < aggressive_stop_min,
+        "expected Cautious to decelerate more thoroughly at stop line ({cautious_stop_min} vs {aggressive_stop_min})"
+    );
+    assert!(
+        aggressive_stop_min > 1.0,
+        "expected Aggressive not to come to a near-halt with loose stop threshold, got {aggressive_stop_min}"
+    );
+}
+
+#[test]
+fn rtor_pedestrian_gap_config_governs_yielding() {
+    // South approach (road 1, y: -70 -> -10) stops at y = -11.5.
+    // Unsignalized North leg (road 2, y: 6 -> 36) has a crosswalk at s = 2 (y = 8),
+    // giving ~15.1 m clearance from the stop line (> 10.0 m, <= 20.0 m).
+    let xml = r#"<OpenDRIVE>
+  <header revMajor="1" revMinor="8"/>
+  <road id="1" length="60" junction="-1">
+    <link><successor elementType="junction" elementId="10"/></link>
+    <planView><geometry s="0" x="0" y="-70" hdg="1.5707963267948966" length="60"><line/></geometry></planView>
+    <lanes><laneSection s="0"><right>
+      <lane id="-1" type="driving"><width sOffset="0" a="3.5" b="0" c="0" d="0"/></lane>
+    </right></laneSection></lanes>
+    <signals>
+      <signal id="101" name="sig_s" s="58" t="0" zOffset="0" dynamic="yes" orientation="+" type="1000001" hOffset="0"/>
+    </signals>
+  </road>
+  <road id="2" length="30" junction="-1">
+    <planView><geometry s="0" x="0" y="6" hdg="1.5707963267948966" length="30"><line/></geometry></planView>
+    <lanes><laneSection s="0">
+      <left><lane id="1" type="sidewalk"><width sOffset="0" a="2" b="0" c="0" d="0"/></lane></left>
+      <right>
+        <lane id="-1" type="driving"><width sOffset="0" a="3.5" b="0" c="0" d="0"/></lane>
+        <lane id="-2" type="sidewalk"><width sOffset="0" a="2" b="0" c="0" d="0"/></lane>
+      </right>
+    </laneSection></lanes>
+    <objects><object id="1" type="crosswalk" s="2" t="-1.75" zOffset="0" hdg="1.5707963267948966" length="5.0" width="3" height="0"/></objects>
+  </road>
+  <road id="3" length="60" junction="-1">
+    <link><predecessor elementType="junction" elementId="10"/></link>
+    <planView><geometry s="0" x="10" y="0" hdg="0" length="60"><line/></geometry></planView>
+    <lanes><laneSection s="0"><right>
+      <lane id="-1" type="driving"><width sOffset="0" a="3.5" b="0" c="0" d="0"/></lane>
+    </right></laneSection></lanes>
+  </road>
+  <road id="4" length="60" junction="-1">
+    <link><successor elementType="junction" elementId="10"/></link>
+    <planView><geometry s="0" x="-70" y="0" hdg="0" length="60"><line/></geometry></planView>
+    <lanes><laneSection s="0"><right>
+      <lane id="-1" type="driving"><width sOffset="0" a="3.5" b="0" c="0" d="0"/></lane>
+    </right></laneSection></lanes>
+    <signals>
+      <signal id="102" name="sig_w" s="58" t="0" zOffset="0" dynamic="yes" orientation="+" type="1000001" hOffset="0"/>
+    </signals>
+  </road>
+  <road id="102" length="15.707963267948966" junction="10">
+    <link>
+      <predecessor elementType="road" elementId="1" contactPoint="end"/>
+      <successor elementType="road" elementId="3" contactPoint="start"/>
+    </link>
+    <planView><geometry s="0" x="0" y="-10" hdg="1.5707963267948966" length="15.707963267948966"><arc curvature="-0.1"/></geometry></planView>
+    <lanes><laneSection s="0"><right>
+      <lane id="-1" type="driving"><link><predecessor id="-1"/><successor id="-1"/></link><width sOffset="0" a="3.5" b="0" c="0" d="0"/></lane>
+    </right></laneSection></lanes>
+  </road>
+  <road id="103" length="20" junction="10">
+    <link>
+      <predecessor elementType="road" elementId="4" contactPoint="end"/>
+      <successor elementType="road" elementId="3" contactPoint="start"/>
+    </link>
+    <planView><geometry s="0" x="-10" y="0" hdg="0" length="20"><line/></geometry></planView>
+    <lanes><laneSection s="0"><right>
+      <lane id="-1" type="driving"><link><predecessor id="-1"/><successor id="-1"/></link><width sOffset="0" a="3.5" b="0" c="0" d="0"/></lane>
+    </right></laneSection></lanes>
+  </road>
+  <junction id="10" name="J10">
+    <connection id="1" incomingRoad="1" connectingRoad="102" contactPoint="start"><laneLink from="-1" to="-1"/></connection>
+    <connection id="2" incomingRoad="4" connectingRoad="103" contactPoint="start"><laneLink from="-1" to="-1"/></connection>
+  </junction>
+</OpenDRIVE>"#;
+
+    let mut net = RoadNetwork::from_opendrive(&parse_xodr(xml).unwrap(), 2.0).unwrap();
+    let right_lane = net
+        .driving_lanes
+        .iter()
+        .find(|lane| lane.key.road_id == "1" && lane.key.lane_id == -1)
+        .unwrap()
+        .index;
+    net.entry_lanes = vec![right_lane];
+
+    let run_with_ped_gap = |rtor_min_ped_gap_m: f64| {
+        let mut world = OpenWorldTraffic::new(
+            net.clone(),
+            TrafficFlowConfig {
+                target_vehicle_count: 1,
+                target_cyclist_count: Some(0),
+                heterogeneity: 0.0,
+                ..Default::default()
+            },
+            5,
+        )
+        .unwrap();
+        assert!(!world.pedestrians().is_empty());
+        world
+            .set_signal_controller(SignalControllerConfig {
+                rtor_min_ped_gap_m,
+                ..Default::default()
+            })
+            .unwrap();
+        let jid = world.junction_signals()[0].junction_id;
+        world
+            .set_junction_signal(
+                jid,
+                JunctionTiming {
+                    right_turn_on_red: true,
+                    ..Default::default()
+                },
+                JunctionSignalOverride::HoldEastWestGreen,
+            )
+            .unwrap();
+        let mut entered_while_crossing = false;
+        let mut entered_tick = None;
+        for tick in 1..=900 {
+            world.step(0.02).unwrap();
+            let car = &world.vehicles()[0];
+            if net.driving_lanes[car.lane_index].key.road_id == "102" {
+                entered_tick = Some(tick);
+                entered_while_crossing = world.pedestrians().iter().any(|ped| {
+                    matches!(
+                        ped.behavior,
+                        movara_core::PedestrianBehaviorState::Crossing { .. }
+                    )
+                });
+                break;
+            }
+        }
+        (
+            entered_tick.expect("should enter RTOR"),
+            entered_while_crossing,
+        )
+    };
+
+    let (loose_tick, loose_during_crossing) = run_with_ped_gap(10.0);
+    let (strict_tick, strict_during_crossing) = run_with_ped_gap(20.0);
+    assert!(
+        loose_during_crossing,
+        "10m gap should allow RTOR while far pedestrian crosses"
+    );
+    assert!(
+        !strict_during_crossing,
+        "20m gap should yield until pedestrian finishes crossing"
+    );
+    assert!(loose_tick < strict_tick);
 }

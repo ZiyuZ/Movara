@@ -18,7 +18,7 @@ use super::{
 };
 use crate::signal_control::JunctionSignalController;
 
-const CROSS_LANE_MARGIN_M: f64 = 1.8;
+pub(super) const CROSS_LANE_MARGIN_M: f64 = 1.8;
 
 impl NetworkPedestrian {
     pub const RADIUS: f64 = 0.35;
@@ -422,6 +422,15 @@ impl OpenWorldTraffic {
         vehicle: &NetworkVehicle,
         pedestrians: &[NetworkPedestrian],
     ) -> f64 {
+        self.pedestrian_yield_distance_within(vehicle, pedestrians, CROSS_LANE_RANGE_M)
+    }
+
+    pub(super) fn pedestrian_yield_distance_within(
+        &self,
+        vehicle: &NetworkVehicle,
+        pedestrians: &[NetworkPedestrian],
+        range_m: f64,
+    ) -> f64 {
         let position = vehicle.pose.position;
         let (sin, cos) = vehicle.pose.yaw.sin_cos();
         let (length, width, height) = vehicle.dimensions(self.config);
@@ -442,7 +451,7 @@ impl OpenWorldTraffic {
             let forward = dx * cos + dy * sin;
             let lateral = dy * cos - dx * sin;
             let buffer = half_length + NetworkPedestrian::RADIUS + CROSS_LANE_MARGIN_M;
-            if (0.0..CROSS_LANE_RANGE_M).contains(&forward) && lateral.abs() <= half_width + 0.6 {
+            if (0.0..range_m).contains(&forward) && lateral.abs() <= half_width + 0.6 {
                 distance = distance.min((forward - buffer).max(0.0));
             }
             let PedestrianBehaviorState::Crossing { crosswalk_id, .. } = pedestrian.behavior else {
@@ -492,8 +501,7 @@ impl OpenWorldTraffic {
                 let walk_station = -lateral / across;
                 let station =
                     dx * cos + dy * sin + walk_station * (cos * walk_cos + sin * walk_sin);
-                if (0.0..CROSS_LANE_RANGE_M).contains(&station)
-                    && (0.0..=walk_length).contains(&walk_station)
+                if (0.0..range_m).contains(&station) && (0.0..=walk_length).contains(&walk_station)
                 {
                     distance = distance.min((station - buffer).max(0.0));
                 }

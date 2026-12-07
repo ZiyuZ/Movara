@@ -32,6 +32,9 @@ pub struct SignalControllerConfig {
     pub gap_out_s: f64,
     pub progression_speed_mps: f64,
     pub progression_axis: ProgressionAxis,
+    pub rtor_speed_mps: f64,
+    pub rtor_stop_speed_mps: f64,
+    pub rtor_min_ped_gap_m: f64,
 }
 
 impl Default for SignalControllerConfig {
@@ -45,6 +48,9 @@ impl Default for SignalControllerConfig {
             gap_out_s: 2.0,
             progression_speed_mps: 13.89,
             progression_axis: ProgressionAxis::X,
+            rtor_speed_mps: 4.5,
+            rtor_stop_speed_mps: 2.0,
+            rtor_min_ped_gap_m: 12.0,
         }
     }
 }
@@ -77,7 +83,10 @@ impl SignalControllerConfig {
             self.progression_speed_mps,
             1.0,
             90.0,
-        )
+        )?;
+        bounded("rtor_speed_mps", self.rtor_speed_mps, 1.5, 10.0)?;
+        bounded("rtor_stop_speed_mps", self.rtor_stop_speed_mps, 0.3, 5.0)?;
+        bounded("rtor_min_ped_gap_m", self.rtor_min_ped_gap_m, 4.0, 25.0)
     }
 
     fn adaptive(self) -> bool {

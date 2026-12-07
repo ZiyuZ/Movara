@@ -9,8 +9,10 @@ use crate::error::{CoreError, ensure_finite};
 use crate::math::{Pose3, Vec3, normalize_angle};
 use crate::opendrive::parameter_error;
 use crate::signal::SignalColor;
-use crate::signal_control::{JunctionDemand, JunctionSignalController, PhasingScheme};
-use crate::traffic_model::{DriverStyle, TrafficModelPreset, sample_driver_profile};
+use crate::signal_control::{
+    JunctionDemand, JunctionSignalController, PhasingScheme, SignalControllerConfig,
+};
+use crate::traffic_model::{DriverProfile, DriverStyle, TrafficModelPreset, sample_driver_profile};
 
 use super::cyclists;
 use super::geometry::{CURVE_LOOKAHEAD_M, blend_point, curve_approach_speed};
@@ -28,6 +30,26 @@ const MAX_ACCEL_JERK: f64 = 2.4;
 const TURN_SIGNAL_ANGLE: f64 = 0.25;
 const YIELD_RECOVERY_DELAY: f64 = 4.0;
 const YIELD_RECOVERY_SPEED: f64 = 0.8;
+
+#[derive(Debug, Clone, Copy)]
+struct RtorThresholds {
+    max_turn_speed_mps: f64,
+    max_stop_speed_mps: f64,
+    min_ped_gap_m: f64,
+    cross_traffic_lookback_m: f64,
+}
+
+fn rtor_thresholds(config: SignalControllerConfig, profile: DriverProfile) -> RtorThresholds {
+    RtorThresholds {
+        max_turn_speed_mps: (config.rtor_speed_mps * profile.speed_scale).clamp(1.2, 10.0),
+        max_stop_speed_mps: (config.rtor_stop_speed_mps
+            * (profile.speed_scale / profile.headway_scale.sqrt()))
+        .clamp(0.25, 5.0),
+        min_ped_gap_m: (config.rtor_min_ped_gap_m * profile.headway_scale).clamp(4.0, 35.0),
+        cross_traffic_lookback_m: CROSS_LANE_RANGE_M
+            + (8.0 * profile.headway_scale).clamp(4.0, 16.0),
+    }
+}
 
 fn signal_stop(lane: &DirectedLane) -> f64 {
     (lane.length - SIGNAL_STOP_MARGIN).max(0.0)
@@ -538,15 +560,17 @@ impl OpenWorldTraffic {
             }
             let nearest_gap = target_leader.map_or(gap, |(target_gap, _)| gap.min(target_gap));
             let free_distance = (nearest_gap - 0.35).max(0.0);
+            let rtor = rtor_thresholds(signals.config(), profile);
             let rtor_permitted = self.right_turn_on_red_permitted(
                 original,
                 lane,
                 &signals,
                 &occupants,
                 &pedestrians,
+                rtor,
             );
-            if rtor_permitted {
-                cruise = cruise.min(4.5);
+            if rtor_permitted || self.in_rtor_junction_turn(lane, &signals) {
+                cruise = cruise.min(rtor.max_turn_speed_mps);
             }
             let mut stop_line = if rtor_permitted {
                 None
@@ -1033,6 +1057,7 @@ impl OpenWorldTraffic {
         signals: &JunctionSignalController,
         occupants: &LaneOccupants,
         pedestrians: &[NetworkPedestrian],
+        rtor: RtorThresholds,
     ) -> bool {
         let Some((id, group)) = lane.signal_junction_id.zip(lane.signal_group) else {
             return false;
@@ -1046,10 +1071,20 @@ impl OpenWorldTraffic {
             return false;
         }
         // Require slowing near the stop line before checking cross-traffic and pedestrians.
-        if signal_stop(lane) - vehicle.s_along_lane > 1.5 || vehicle.speed > 2.0 {
+        if signal_stop(lane) - vehicle.s_along_lane > 1.5 || vehicle.speed > rtor.max_stop_speed_mps
+        {
             return false;
         }
-        if self.pedestrian_yield_distance(vehicle, pedestrians) <= 12.0 {
+        let ped_range = CROSS_LANE_RANGE_M.max(
+            rtor.min_ped_gap_m
+                + vehicle.dimensions(self.config).0 * 0.5
+                + NetworkPedestrian::RADIUS
+                + super::pedestrians::CROSS_LANE_MARGIN_M
+                + 0.5,
+        );
+        if self.pedestrian_yield_distance_within(vehicle, pedestrians, ped_range)
+            <= rtor.min_ped_gap_m
+        {
             return false;
         }
         let mut successors = self.network.usable_successors(lane, vehicle.is_cyclist());
@@ -1064,7 +1099,7 @@ impl OpenWorldTraffic {
                     .lane_conflicts(next)
                     .iter()
                     .all(|zone| {
-                        let lo = zone.other_s_enter - CROSS_LANE_RANGE_M - 8.0;
+                        let lo = zone.other_s_enter - rtor.cross_traffic_lookback_m;
                         let hi = zone.other_s_exit;
                         let conflict_occupied = occupants[zone.other_lane]
                             .iter()
@@ -1080,6 +1115,41 @@ impl OpenWorldTraffic {
                                     })
                                 });
                         !conflict_occupied && !upstream_occupied
+                    })
+        })
+    }
+
+    fn in_rtor_junction_turn(
+        &self,
+        lane: &DirectedLane,
+        signals: &JunctionSignalController,
+    ) -> bool {
+        if !lane.is_junction_lane || lane.predecessors.is_empty() {
+            return false;
+        }
+        lane.predecessors.iter().all(|&pred_idx| {
+            let mut current = &self.network.driving_lanes[pred_idx];
+            for _ in 0..4 {
+                if !current.is_junction_lane {
+                    break;
+                }
+                let [prev] = current.predecessors.as_slice() else {
+                    return false;
+                };
+                current = &self.network.driving_lanes[*prev];
+            }
+            current.right_turn_only
+                && current
+                    .signal_junction_id
+                    .zip(current.signal_group)
+                    .is_some_and(|(id, group)| {
+                        signals.allows_right_turn_on_red(id)
+                            && signals.lane_color(
+                                id,
+                                group,
+                                current.approach_direction,
+                                current.left_turn_only,
+                            ) == SignalColor::Red
                     })
         })
     }

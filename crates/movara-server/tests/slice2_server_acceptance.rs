@@ -377,4 +377,11 @@ fn remote_signal_controls_update_the_shared_snapshot() {
     assert_eq!(legacy.ns_left_green_s, 8.0);
     assert_eq!(legacy.ew_left_green_s, 8.0);
     assert!(legacy.right_turn_on_red);
+
+    // Legacy SignalControllerConfig JSON without RTOR fields remains deserializable with defaults.
+    let legacy_ctrl: SignalControllerConfig = serde_json::from_str(
+        r#"{"strategy":"FixedTime","min_green_s":4.0,"max_green_s":30.0,"yellow_s":3.0,"all_red_s":1.0,"gap_out_s":2.0,"progression_speed_mps":13.89,"progression_axis":"X"}"#,
+    )
+    .unwrap();
+    assert_eq!(legacy_ctrl, SignalControllerConfig::default());
 }
