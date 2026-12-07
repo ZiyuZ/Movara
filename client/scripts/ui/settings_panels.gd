@@ -101,6 +101,7 @@ func _make_settings_panel(id: String, english: String, chinese: String, start_pi
 	panel.set_language(_strings.language)
 	panel.pinned_changed.connect(_on_panel_pin_changed.bind(panel))
 	panel.visibility_changed.connect(_on_panel_visibility_changed.bind(id, panel))
+	panel.closing_started.connect(_on_panel_visibility_changed.bind(id, panel))
 	_panels[id] = panel
 	return panel
 
@@ -108,9 +109,9 @@ func _make_settings_panel(id: String, english: String, chinese: String, start_pi
 func _on_panel_visibility_changed(id: String, panel: FloatingPanel) -> void:
 	var trigger := _anchors.get(id) as DropdownButton
 	if trigger != null:
-		trigger.set_expanded(panel.visible)
+		trigger.set_expanded(panel.is_open())
 	if id == "debug":
-		debug_visibility_changed.emit(panel.visible)
+		debug_visibility_changed.emit(panel.is_open())
 
 
 func _on_panel_pin_changed(pinned: bool, panel: FloatingPanel) -> void:
@@ -124,8 +125,8 @@ func toggle_panel(id: String) -> void:
 	var panel: FloatingPanel = _panels.get(id)
 	if panel == null or (id == "cockpit" and not _is_3d_view):
 		return
-	if panel.visible:
-		panel.hide()
+	if panel.is_open():
+		panel.dismiss_animated()
 		return
 	if not panel.pinned:
 		hide_dropdowns(panel)
@@ -139,7 +140,7 @@ func toggle_panel(id: String) -> void:
 func hide_dropdowns(except: FloatingPanel = null) -> void:
 	for panel in _panels.values():
 		if not panel.pinned and panel != except:
-			panel.hide()
+			panel.dismiss_animated()
 
 
 func set_interactive(enabled: bool) -> void:
@@ -148,13 +149,13 @@ func set_interactive(enabled: bool) -> void:
 
 func has_open_dropdown() -> bool:
 	for panel: FloatingPanel in _panels.values():
-		if panel.visible and not panel.pinned:
+		if panel.is_open() and not panel.pinned:
 			return true
 	return false
 
 
 func environment_visible() -> bool:
-	return _env_panel.visible
+	return _env_panel.is_open()
 
 
 func handle_panel_input(event: InputEvent) -> bool:
@@ -164,19 +165,19 @@ func handle_panel_input(event: InputEvent) -> bool:
 		var hit: FloatingPanel
 		for node in get_children():
 			var panel := node as FloatingPanel
-			if panel.visible and panel.get_global_rect().has_point(event.position):
+			if panel.is_open() and panel.get_global_rect().has_point(event.position):
 				hit = panel
 		for id in _panels:
 			var panel := _panels[id]
 			var trigger: Control = _anchors.get(id)
-			if panel.visible and not panel.pinned and panel != hit and (trigger == null or not trigger.get_global_rect().has_point(event.position)):
-				panel.hide()
+			if panel.is_open() and not panel.pinned and panel != hit and (trigger == null or not trigger.get_global_rect().has_point(event.position)):
+				panel.dismiss_animated()
 		if hit != null:
 			hit.move_to_front()
 	elif event.is_action_pressed("ui_cancel"):
 		for panel in _panels.values():
-			if panel.visible and not panel.pinned:
-				panel.hide()
+			if panel.is_open() and not panel.pinned:
+				panel.dismiss_animated()
 				return true
 	return false
 
@@ -197,7 +198,7 @@ func reflow() -> void:
 func refresh_view(is_3d: bool, driving: bool) -> void:
 	_is_3d_view = is_3d
 	if not is_3d and not _cockpit_panel.pinned:
-		_cockpit_panel.hide()
+		_cockpit_panel.dismiss_animated()
 	_driver_view_toggle.set_pressed_no_signal(driving)
 	for control in _cockpit_controls:
 		if control is HSlider:

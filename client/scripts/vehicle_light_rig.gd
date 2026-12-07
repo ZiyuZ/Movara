@@ -4,7 +4,7 @@ const Profiles := preload("res://scripts/vehicle_profiles.gd")
 const HEADLIGHT_COLOR := Color("#fff2dc")
 const COLORS := [HEADLIGHT_COLOR, Color("#ff231d"), Color("#ff9908"), Color("#ff9908"), Color.WHITE]
 const ENERGIES := [0.0, 4.5, 4.6, 4.6, 4.0]
-const TAIL_LIGHT_ENERGY := 0.85
+const TAIL_LIGHT_ENERGY := 1.45
 
 var headlight_mounts: Array[Vector3] = []
 var lens_bounds: Dictionary = {}
@@ -65,9 +65,8 @@ func mount(visual: Node3D, profile: Dictionary, model_scale: float = 1.0) -> voi
 						instance.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
 						instance.cull_mode = BaseMaterial3D.CULL_DISABLED
 						instance.emission_enabled = false
-						if instance.albedo_texture != null and instance.emission_texture == null:
-							instance.emission_texture = instance.albedo_texture
-							instance.emission_operator = BaseMaterial3D.EMISSION_OP_MULTIPLY
+						instance.emission_operator = BaseMaterial3D.EMISSION_OP_ADD
+						instance.emission_texture = null
 						mesh.set_surface_override_material(surface, instance)
 						_materials[group].append(instance)
 						lens_bounds[group].append(box)

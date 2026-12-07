@@ -37,6 +37,9 @@ const CHASE_MAX_DISTANCE := 16.0
 const CHASE_DEFAULT_DISTANCE := 11.5
 const CHASE_EXIT_COCKPIT_DISTANCE := 6.0
 const CHASE_ENTER_FROM_MAP_DISTANCE := 13.5
+const CAMERA_TRANSITION_SECONDS := 0.34
+const CHASE_FOV_DEG := 62.0
+const MAP_FOV_DEG := 56.0
 var defer_ego_visual: bool = false
 var camera: Camera3D
 var map_orbit_mode := false
@@ -60,6 +63,14 @@ var _surface_from := Vector4.ZERO
 var _surface_target := Vector4.ZERO
 var _environment_blend := 1.0
 var driver_cockpit_mode: bool = false
+var _cam_transition_active := false
+var _cam_transition_elapsed := 0.0
+var _cam_transition_duration := CAMERA_TRANSITION_SECONDS
+var _cam_from_transform := Transform3D.IDENTITY
+var _cam_from_local_to_ego := false
+var _cam_from_fov := CHASE_FOV_DEG
+var _cam_from_near := 0.05
+var _cam_pending_cockpit_reveal := false
 
 var _world_root: Node3D
 var _entity_nodes: Dictionary = {} # entity_id -> Node3D
@@ -156,7 +167,7 @@ func set_lighting_brightness(streetlights: float, npc_headlights: float) -> void
 
 func set_driver_fov(value: float) -> void:
 	driver_fov_deg = value
-	if driver_cockpit_mode:
+	if driver_cockpit_mode and not map_orbit_mode and not _cam_transition_active and camera != null:
 		camera.fov = value
 
 
@@ -213,6 +224,26 @@ func prepare_map_from_chase() -> void:
 	map_follow_id = -1
 
 
+func prepare_chase_from_map() -> void:
+	_chase_distance = CHASE_DEFAULT_DISTANCE
+	_chase_target_distance = CHASE_DEFAULT_DISTANCE
+	_chase_offset = Vector3.ZERO
+	_free_look = Vector2.ZERO
+
+
+func set_map_follow_id(id: int, animate: bool = true) -> void:
+	if map_follow_id == id:
+		return
+	map_follow_id = id
+	if id < 0:
+		_map_target_focus = _map_focus
+		return
+	if _map_target_altitude > MAP_HIGH_ALTITUDE - 15.0:
+		_map_target_altitude = MAP_MID_ALTITUDE
+	if animate and map_orbit_mode and camera != null and is_inside_tree():
+		_begin_camera_transition(false, 0.32)
+
+
 func scroll_driving_camera(steps: float) -> String:
 	if driver_cockpit_mode:
 		if steps < 0.0:
@@ -250,6 +281,7 @@ func focus_map(focus: Vector3) -> void:
 
 
 func begin_map_pan() -> void:
+	_cam_transition_active = false
 	_map_target_focus = _map_focus
 
 
@@ -272,6 +304,7 @@ func rotate_map(motion: Vector2) -> void:
 func reset_map_north() -> void:
 	if _map_north_tween != null:
 		_map_north_tween.kill()
+	_map_yaw = wrapf(_map_yaw, -PI, PI)
 	_map_north_tween = create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	_map_north_tween.tween_property(self, "_map_yaw", 0.0, 0.35)
 
@@ -304,24 +337,24 @@ func map_semantic_tier() -> int:
 	return 1 if map_altitude >= MAP_MID_ALTITUDE else 2
 
 
-func _update_map_camera(delta: float, ego_id: int) -> void:
+func _compute_map_camera_pose(delta: float, ego_id: int) -> Transform3D:
 	if map_follow_id >= 0:
 		var target: Node3D = ego_vehicle if map_follow_id == ego_id else _entity_nodes.get(map_follow_id)
 		if is_instance_valid(target):
 			_map_target_focus = target.global_position
 		else:
 			map_follow_id = -1
-	var weight := 1.0 - exp(-11.0 * delta)
+	var weight := 1.0 if delta <= 0.0 else (1.0 - exp(-11.0 * delta))
 	map_altitude = lerpf(map_altitude, _map_target_altitude, weight)
-	_map_focus = _map_focus.lerp(_map_target_focus, weight)
+	_map_focus = _map_focus.lerp(_map_target_focus, 1.0 if _cam_transition_active else weight)
 	var overhead := smoothstep(MAP_NEAR_ALTITUDE, MAP_HIGH_ALTITUDE, map_altitude)
 	var blend_2d := map_2d_blend()
 	var base_pitch := lerpf(-42.0, -88.0, overhead) + _map_tilt * (1.0 - 0.8 * overhead)
 	map_pitch_deg = clampf(lerpf(base_pitch, -89.5, blend_2d), -89.5, -28.0)
 	var back := Vector3.BACK.rotated(Vector3.UP, _map_yaw)
 	var horizontal := map_altitude / tan(deg_to_rad(-map_pitch_deg))
-	camera.global_position = _map_focus + Vector3.UP * map_altitude + back * horizontal
-	camera.look_at(_map_focus, Vector3.UP)
+	var cam_pos := _map_focus + Vector3.UP * map_altitude + back * horizontal
+	return Transform3D(Basis.looking_at((_map_focus - cam_pos).normalized(), Vector3.UP), cam_pos)
 
 
 func project_map_junction(junction: Dictionary, bridge: MovaraBridge) -> Vector2:
@@ -352,19 +385,52 @@ func project_map_entity(entity: Dictionary) -> Rect2:
 	return bounds
 
 
-func set_driver_cockpit_mode(enabled: bool) -> void:
+func _begin_camera_transition(relative_to_ego: bool, duration: float = CAMERA_TRANSITION_SECONDS) -> void:
+	if camera == null:
+		return
+	_cam_transition_active = true
+	_cam_transition_elapsed = 0.0
+	_cam_transition_duration = maxf(duration, 0.05)
+	_cam_from_fov = camera.fov
+	_cam_from_near = camera.near
+	if relative_to_ego and ego_vehicle != null and ego_vehicle.is_inside_tree():
+		_cam_from_local_to_ego = true
+		_cam_from_transform = ego_vehicle.global_transform.affine_inverse() * camera.global_transform
+	else:
+		_cam_from_local_to_ego = false
+		_cam_from_transform = camera.global_transform
+
+
+func set_driver_cockpit_mode(enabled: bool, animate: bool = false, was_map_mode: bool = false) -> void:
 	var was_cockpit := driver_cockpit_mode
 	driver_cockpit_mode = enabled
-	if was_cockpit and not enabled and _chase_target_distance < CHASE_MIN_DISTANCE + 0.8:
+	if was_cockpit and not enabled and not map_orbit_mode and _chase_target_distance < CHASE_MIN_DISTANCE + 0.8:
 		_chase_distance = CHASE_EXIT_COCKPIT_DISTANCE
 		_chase_target_distance = CHASE_EXIT_COCKPIT_DISTANCE
 		_chase_offset = Vector3.ZERO
-	if ego_vehicle != null:
-		ego_vehicle.set_cockpit_view(enabled)
 	if camera != null:
 		camera.keep_aspect = Camera3D.KEEP_HEIGHT
-		camera.near = 0.04 if enabled else 0.05
-		camera.fov = driver_fov_deg if enabled else 62.0
+	var mode_changed := (was_cockpit != enabled) or (was_map_mode != map_orbit_mode)
+	if animate and mode_changed and camera != null and is_inside_tree():
+		var stay_ego := not map_orbit_mode and not was_map_mode
+		_begin_camera_transition(stay_ego, CAMERA_TRANSITION_SECONDS)
+		if enabled and not map_orbit_mode:
+			_cam_pending_cockpit_reveal = true
+			if ego_vehicle != null:
+				ego_vehicle.set_cockpit_view(false)
+		else:
+			_cam_pending_cockpit_reveal = false
+			if ego_vehicle != null:
+				ego_vehicle.set_cockpit_view(false)
+	else:
+		_cam_transition_active = false
+		_cam_pending_cockpit_reveal = false
+		if ego_vehicle != null:
+			ego_vehicle.set_cockpit_view(enabled and not map_orbit_mode)
+		if camera != null:
+			camera.near = 0.04 if (enabled and not map_orbit_mode) else 0.05
+			camera.fov = driver_fov_deg if (enabled and not map_orbit_mode) else (MAP_FOV_DEG if map_orbit_mode else CHASE_FOV_DEG)
+			_update_camera(0.0)
 
 
 func _setup_environment() -> void:
@@ -622,7 +688,7 @@ func _apply_atmosphere(animate: bool = false) -> void:
 		amb_energy = 0.23
 	_env.glow_enabled = night_lighting_available()
 	_refresh_signal_lamps()
-	ego_vehicle.set_headlights_enabled(_night_active)
+	ego_vehicle.set_headlights_enabled(_night_active or night_lighting_available())
 	_update_streetlights()
 	_update_npc_headlight_setting()
 	lighting_availability_changed.emit()
@@ -1345,6 +1411,10 @@ func sync_snapshot(
 				bool(e.get("right_blinker", false)) and blink_on,
 				bool(e.get("reverse_light", float(e.get("speed", 0.0)) < 0.0)),
 			])
+			if kind == "Cyclist" and node.has_meta("cyclist_pedal"):
+				var speed := float(e.get("speed", 0.0)) if not stopped else 0.0
+				var pedal = node.get_meta("cyclist_pedal")
+				pedal.update(speed, minf(travel, speed * maxf(delta, 0.04) * 1.5), delta)
 		elif node.has_meta("pedestrian_visual"):
 			var gait: PedestrianGait = node.get_meta("gait") if node.has_meta("gait") else null
 			if gait == null:
@@ -1615,6 +1685,8 @@ func _create_cyclist(entity: Dictionary) -> Node3D:
 		if not rig.is_empty():
 			root.add_child(rig["node"])
 			root.set_meta("vehicle_lights", rig["lights"])
+			if rig.has("cyclist_pedal"):
+				root.set_meta("cyclist_pedal", rig["cyclist_pedal"])
 			return root
 
 	var length := float(footprint.get("length", 1.8))
@@ -1681,27 +1753,63 @@ func _update_camera(delta: float, ego_id: int = -1) -> void:
 			_free_look = Vector2.ZERO
 	var fwd := ego_vehicle.global_transform.basis.x.normalized()
 	var up := ego_vehicle.global_transform.basis.y.normalized()
+	var target_xf := Transform3D.IDENTITY
+	var target_fov := CHASE_FOV_DEG
+	var target_near := 0.05
 	if map_orbit_mode:
-		_update_map_camera(delta, ego_id)
+		target_xf = _compute_map_camera_pose(delta, ego_id)
+		target_fov = MAP_FOV_DEG
+		target_near = 0.05
 	elif driver_cockpit_mode and ego_vehicle.driver_eye_mount != null:
 		ego_vehicle.update_rearview_camera()
-		camera.global_position = ego_vehicle.driver_eye_mount.global_position
+		var eye_pos := ego_vehicle.driver_eye_mount.global_position
 		var direction := (fwd - up * 0.2).normalized().rotated(up, -_free_look.x)
 		direction = direction.rotated(direction.cross(up).normalized(), -_free_look.y)
-		camera.look_at(camera.global_position + direction, up)
+		target_xf = Transform3D(Basis.looking_at(direction, up), eye_pos)
+		target_fov = driver_fov_deg
+		target_near = 0.04
 	else:
-		_chase_distance = lerpf(_chase_distance, _chase_target_distance, 1.0 - exp(-12.0 * delta))
+		var chase_weight := 1.0 if delta <= 0.0 else (1.0 - exp(-12.0 * delta))
+		_chase_distance = lerpf(_chase_distance, _chase_target_distance, chase_weight)
 		var t := inverse_lerp(CHASE_MIN_DISTANCE, CHASE_MAX_DISTANCE, _chase_distance)
 		var chase_height := lerpf(1.65, 6.8, clampf(t, 0.0, 1.0))
 		var pivot := ego_vehicle.global_position + Vector3.UP * lerpf(1.35, 1.15, clampf(t, 0.0, 1.0))
 		var target_offset := -fwd * _chase_distance + Vector3.UP * chase_height
 		if _chase_offset == Vector3.ZERO:
 			_chase_offset = target_offset
-		_chase_offset = _chase_offset.lerp(target_offset, 1.0 - exp(-12.0 * delta))
+		_chase_offset = _chase_offset.lerp(target_offset, chase_weight)
 		var orbit := _chase_offset.rotated(Vector3.UP, -_free_look.x)
 		orbit = orbit.rotated(orbit.cross(Vector3.UP).normalized(), _free_look.y)
-		camera.global_position = pivot + orbit
-		camera.look_at(pivot + fwd.rotated(Vector3.UP, -_free_look.x) * 4.0, Vector3.UP)
+		var cam_pos := pivot + orbit
+		var look_target := pivot + fwd.rotated(Vector3.UP, -_free_look.x) * 4.0
+		target_xf = Transform3D(Basis.looking_at((look_target - cam_pos).normalized(), Vector3.UP), cam_pos)
+		target_fov = CHASE_FOV_DEG
+		target_near = 0.05
+
+	if _cam_transition_active:
+		_cam_transition_elapsed = minf(_cam_transition_elapsed + maxf(delta, 0.0), _cam_transition_duration)
+		var u := _cam_transition_elapsed / maxf(_cam_transition_duration, 0.001)
+		var ease_w := (4.0 * u * u * u) if u < 0.5 else (1.0 - pow(-2.0 * u + 2.0, 3.0) * 0.5)
+		var from_xf := (ego_vehicle.global_transform * _cam_from_transform) if (_cam_from_local_to_ego and ego_vehicle != null) else _cam_from_transform
+		var pos := from_xf.origin.lerp(target_xf.origin, ease_w)
+		var rot := from_xf.basis.get_rotation_quaternion().slerp(target_xf.basis.get_rotation_quaternion(), ease_w)
+		camera.global_transform = Transform3D(Basis(rot), pos)
+		camera.fov = lerpf(_cam_from_fov, target_fov, ease_w)
+		camera.near = lerpf(_cam_from_near, target_near, ease_w)
+		if _cam_transition_elapsed >= _cam_transition_duration:
+			_cam_transition_active = false
+			camera.global_transform = target_xf
+			camera.fov = target_fov
+			camera.near = target_near
+			if _cam_pending_cockpit_reveal:
+				_cam_pending_cockpit_reveal = false
+				if driver_cockpit_mode and not map_orbit_mode and ego_vehicle != null:
+					ego_vehicle.set_cockpit_view(true)
+					ego_vehicle.update_rearview_camera()
+	else:
+		camera.global_transform = target_xf
+		camera.fov = target_fov
+		camera.near = target_near
 
 	# Keep precipitation world-aligned while the camera pitches and rolls.
 	var weather_center := camera.global_position.lerp(ego_vehicle.global_position, 0.5) + fwd * 6.0

@@ -3,6 +3,10 @@ class_name UiFloatingPanel
 
 signal pinned_changed(pinned: bool)
 signal close_requested
+signal closing_started
+
+const PANEL_ANIM_SECONDS := 0.12
+const PANEL_SLIDE_OFFSET := Vector2(0.0, -6.0)
 
 @export var pinned := false:
 	set(value):
@@ -24,6 +28,9 @@ var _header_separator: HSeparator
 var _chrome_built := false
 var _dragging := false
 var _chinese := false
+var _closing := false
+var _anim_tween: Tween
+var _anim_offset := Vector2.ZERO
 
 
 func _ready() -> void:
@@ -53,9 +60,11 @@ func _ensure_chrome() -> void:
 	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_header.add_child(heading)
 	pin_button = _header_button()
+	pin_button.theme_type_variation = &"PanelIconButton"
 	pin_button.toggle_mode = true
 	pin_button.toggled.connect(func(value: bool) -> void: pinned = value)
 	close_button = _header_button()
+	close_button.theme_type_variation = &"PanelCloseButton"
 	close_button.add_theme_constant_override("icon_max_width", 16)
 	close_button.pressed.connect(_on_close_pressed)
 	_header_separator = HSeparator.new()
@@ -67,11 +76,87 @@ func _ensure_chrome() -> void:
 
 func _on_visibility_changed() -> void:
 	_dragging = false
+	if visible:
+		_closing = false
+		_play_open_animation()
+	else:
+		_closing = false
+		_reset_anim_state()
 
 
 func _on_close_pressed() -> void:
-	hide()
+	dismiss_animated()
 	close_requested.emit()
+
+
+func is_open() -> bool:
+	return visible and not _closing
+
+
+func _skip_animation() -> bool:
+	return DisplayServer.get_name() == "headless" or not is_inside_tree()
+
+
+func _reset_anim_state() -> void:
+	if _anim_tween != null and _anim_tween.is_valid():
+		_anim_tween.kill()
+	_anim_tween = null
+	_set_anim_offset(Vector2.ZERO)
+	modulate.a = 1.0
+	scale = Vector2.ONE
+
+
+func _set_anim_offset(next: Vector2) -> void:
+	if _anim_offset != next:
+		position += next - _anim_offset
+		_anim_offset = next
+
+
+func _play_open_animation() -> void:
+	if _skip_animation():
+		_reset_anim_state()
+		return
+	if _anim_tween != null and _anim_tween.is_valid():
+		_anim_tween.kill()
+	pivot_offset = size * 0.5
+	modulate.a = 0.0
+	scale = Vector2(0.98, 0.98)
+	_set_anim_offset(PANEL_SLIDE_OFFSET)
+	_anim_tween = create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	_anim_tween.tween_property(self, "modulate:a", 1.0, PANEL_ANIM_SECONDS)
+	_anim_tween.tween_property(self, "scale", Vector2.ONE, PANEL_ANIM_SECONDS)
+	_anim_tween.tween_method(_set_anim_offset, PANEL_SLIDE_OFFSET, Vector2.ZERO, PANEL_ANIM_SECONDS)
+	_anim_tween.chain().tween_callback(func() -> void:
+		_anim_tween = null
+		_anim_offset = Vector2.ZERO)
+
+
+func dismiss_animated() -> void:
+	if not visible:
+		_closing = false
+		_reset_anim_state()
+		return
+	if _skip_animation():
+		_closing = false
+		_reset_anim_state()
+		hide()
+		return
+	if _closing:
+		return
+	_closing = true
+	_dragging = false
+	closing_started.emit()
+	if _anim_tween != null and _anim_tween.is_valid():
+		_anim_tween.kill()
+	pivot_offset = size * 0.5
+	_anim_tween = create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
+	_anim_tween.tween_property(self, "modulate:a", 0.0, PANEL_ANIM_SECONDS)
+	_anim_tween.tween_property(self, "scale", Vector2(0.98, 0.98), PANEL_ANIM_SECONDS)
+	_anim_tween.tween_method(_set_anim_offset, _anim_offset, PANEL_SLIDE_OFFSET, PANEL_ANIM_SECONDS)
+	_anim_tween.chain().tween_callback(func() -> void:
+		_closing = false
+		hide()
+		_reset_anim_state())
 
 
 func configure(title: String, anchor: Control, pin_icon: Texture2D, close_icon: Texture2D, options: Dictionary = {}) -> void:
@@ -107,18 +192,19 @@ func reflow() -> void:
 	if host == null:
 		return
 	if pinned or not is_instance_valid(anchor_button):
-		position = position.clamp(Vector2.ZERO, (host.size - size).max(Vector2.ZERO))
+		position = position.clamp(Vector2.ZERO, (host.size - size).max(Vector2.ZERO)) + _anim_offset
 		return
 	var trigger := anchor_button.get_global_rect()
 	var left := host.global_position.x + 8.0
 	var right := maxf(left, host.global_position.x + host.size.x - size.x - 8.0)
-	global_position = Vector2(clampf(trigger.end.x - size.x, left, right), trigger.end.y + 6.0)
+	global_position = Vector2(clampf(trigger.end.x - size.x, left, right), trigger.end.y + 6.0) + _anim_offset
 
 
 func _header_button() -> Button:
 	var button := Button.new()
-	button.flat = true
 	button.focus_mode = Control.FOCUS_NONE
+	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	button.custom_minimum_size = Vector2(24, 24)
 	_header.add_child(button)
 	return button
 
@@ -127,9 +213,13 @@ func _refresh_pin() -> void:
 	if not is_instance_valid(pin_button):
 		return
 	pin_button.set_pressed_no_signal(pinned)
-	var tint := Color("#17b7b2") if pinned else Color("#82919e")
-	for state in ["icon_normal_color", "icon_hover_color", "icon_pressed_color", "icon_hover_pressed_color", "icon_focus_color"]:
-		pin_button.add_theme_color_override(state, tint)
+	if pinned:
+		var tint := get_theme_color("accent", "Movara") if is_inside_tree() else Color("#17b7b2")
+		for state in ["icon_normal_color", "icon_hover_color", "icon_pressed_color", "icon_hover_pressed_color", "icon_focus_color"]:
+			pin_button.add_theme_color_override(state, tint)
+	else:
+		for state in ["icon_normal_color", "icon_hover_color", "icon_pressed_color", "icon_hover_pressed_color", "icon_focus_color"]:
+			pin_button.remove_theme_color_override(state)
 	pin_button.tooltip_text = ("取消固定" if pinned else "固定") if _chinese else ("Unpin" if pinned else "Pin")
 	_header.mouse_default_cursor_shape = Control.CURSOR_MOVE if pinned else Control.CURSOR_ARROW
 

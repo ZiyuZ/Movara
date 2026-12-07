@@ -135,6 +135,7 @@ func _ready() -> void:
 	if not remote_addr.is_empty():
 		var error := _connect_remote(remote_addr)
 		if error.is_empty():
+			await _ensure_ego_visual_loaded()
 			_apply_startup_options()
 		else:
 			_show_remote_error(error)
@@ -198,7 +199,7 @@ func _build_ui() -> void:
 	stage.resized.connect(_update_driver_projection)
 
 	_scene_3d = Scene3DView.new()
-	_scene_3d.defer_ego_visual = _flat_2d_only()
+	_scene_3d.defer_ego_visual = true
 	_viewport_3d.add_child(_scene_3d)
 	_hud = ViewportHud.new()
 	stage.add_child(_hud)
@@ -504,7 +505,7 @@ func _apply_startup_options() -> void:
 	is_running = not connection["start_paused"] and not _simulation_halted()
 	_step_accum = 0.0
 	_scene_3d.ego_vehicle.set_simulation_paused(not is_running)
-	_apply_view_mode()
+	_apply_view_mode(false)
 
 
 func _start_local_map(map_id: String, preset: String) -> bool:
@@ -517,11 +518,13 @@ func _start_local_map(map_id: String, preset: String) -> bool:
 		_send_traffic_params(true)
 		_panels.refresh_controls()
 		_send_traffic_heterogeneity()
+		await _ensure_ego_visual_loaded()
 		return true
 	if not _init_local():
 		return false
 	_save_local_launcher_options(BUILT_IN_MAP, preset)
 	_panels.refresh_controls()
+	await _ensure_ego_visual_loaded()
 	is_running = true
 	_step_accum = 0.0
 	_refresh_labels()
@@ -551,6 +554,7 @@ func _launch_remote_from_overlay(address: String) -> void:
 	if not error.is_empty():
 		_launcher.show_failure("remote", error)
 		return
+	await _ensure_ego_visual_loaded()
 	_apply_startup_options()
 	_launcher.complete()
 
@@ -1203,6 +1207,7 @@ func _toggle_view() -> void:
 	if not is_3d_view or not map_orbit_mode:
 		await _change_view(true, false, true)
 	else:
+		_scene_3d.prepare_chase_from_map()
 		await _change_view(true, false, false)
 
 
@@ -1226,10 +1231,11 @@ func _change_view(use_3d: bool, driver: bool, orbit: bool = false) -> void:
 		await get_tree().process_frame
 		if _chrome.native_enabled and RenderingServer.is_render_loop_enabled() and get_window().mode != Window.MODE_MINIMIZED:
 			await RenderingServer.frame_post_draw
+	var was_3d := is_3d_view
 	is_3d_view = use_3d
 	map_orbit_mode = use_3d and orbit
 	is_driver_cam = driver
-	_apply_view_mode()
+	_apply_view_mode(was_3d and use_3d)
 	if warm_up:
 		_render_views(FIXED_DT, 1.0)
 		await get_tree().process_frame
@@ -1242,12 +1248,14 @@ func _change_view(use_3d: bool, driver: bool, orbit: bool = false) -> void:
 
 
 func _set_driver_view(enabled: bool) -> void:
+	var was_3d := is_3d_view
 	map_orbit_mode = false
 	is_driver_cam = enabled
-	_apply_view_mode()
+	_apply_view_mode(was_3d)
 
 
-func _apply_view_mode() -> void:
+func _apply_view_mode(animate_camera: bool = true) -> void:
+	var was_map := _scene_3d.map_orbit_mode
 	_end_free_look()
 	_scene_3d.reset_free_look()
 	_update_titlebar()
@@ -1258,7 +1266,7 @@ func _apply_view_mode() -> void:
 	_scene_3d.map_orbit_mode = map_orbit_mode
 	if not _map_overlay.visible:
 		_map_overlay.set_follow(-1)
-	_scene_3d.set_driver_cockpit_mode(_in_driver_view())
+	_scene_3d.set_driver_cockpit_mode(_in_driver_view(), animate_camera, was_map)
 	_update_driver_projection()
 	_refresh_cockpit_interaction()
 	_refresh_labels()
@@ -1282,8 +1290,7 @@ func _refresh_map_overlay() -> void:
 	if not _map_overlay.visible:
 		return
 	var yaw := _scene_3d.map_yaw() if map_orbit_mode else _tactical_2d.camera_yaw
-	var top_offset := 64.0 if _hud.telemetry_visible() else 18.0
-	_map_overlay.set_compass_state(yaw, top_offset)
+	_map_overlay.set_compass_state(yaw, 14.0)
 	if map_orbit_mode and _scene_3d.map_2d_blend() < 0.999:
 		_map_overlay.sync_projection(snapshot_data, _scene_3d.map_semantic_tier(),
 			_scene_3d.project_map_junction.bind(bridge), _scene_3d.project_map_entity)
@@ -1314,7 +1321,7 @@ func _focus_map_junction(junction: Dictionary) -> void:
 
 func _set_map_follow(id: int) -> void:
 	_tactical_2d.cancel_focus()
-	_scene_3d.map_follow_id = id
+	_scene_3d.set_map_follow_id(id)
 
 
 func _follow_flat_entity(delta: float) -> void:
@@ -1642,8 +1649,11 @@ func _apply_client_settings() -> void:
 	_strings.language = _command_palette.display_language
 	_hud.apply_layout()
 	var cockpit: Dictionary = _client_config.values["cockpit"]
-	if _flat_2d_only():
+	if _should_defer_ego_visual():
 		_scene_3d.ego_vehicle.ego_model = String(cockpit["ego_model"])
+		_hud.bind_model_calibration(_panels.model_calibration())
+		_panels.select_model(_scene_3d.ego_vehicle.ego_model)
+		_panels.refresh_controls()
 	else:
 		await _select_ego_model(String(cockpit["ego_model"]), false)
 	_scene_3d.ego_vehicle.set_headlight_mode(cockpit["headlight_mode"])
@@ -1859,6 +1869,16 @@ func _refresh_labels() -> void:
 	_chrome.set_command_disabled("backend.toggle", critical)
 	_chrome.set_command_disabled("contact.clear", critical or snapshot_data.get("active_contacts", []).is_empty())
 	_hud.update_status(snapshot_data, bridge, ego_entity_id, _simulation_halted(), is_3d_view, map_orbit_mode)
+
+
+func _should_defer_ego_visual() -> bool:
+	return _flat_2d_only() or map_data.is_empty() or (_launcher != null and _launcher.visible)
+
+
+func _ensure_ego_visual_loaded() -> void:
+	if _flat_2d_only():
+		return
+	await _select_ego_model(String(_client_config.values["cockpit"]["ego_model"]), false)
 
 
 func _select_ego_model(id: String, save: bool) -> void:

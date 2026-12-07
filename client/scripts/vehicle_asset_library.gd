@@ -12,6 +12,7 @@ const PASSENGER_POOL: Array[String] = ["hatchback", "taxi", "van", "small_car"]
 const HEAVY_POOL: Array[String] = ["bus", "truck_2t"]
 const PEDESTRIAN_ASSETS: Array[String] = ["human_casual", "human_elegant"]
 const PEDESTRIAN_HEIGHTS: Array[float] = [1.38, 1.52, 1.62, 1.68, 1.74, 1.79, 1.84]
+const BICYCLE_ASSETS: Array[String] = ["crossbike", "leisurebike", "roadbike"]
 const COCKPIT_CACHE_VERSION := 3
 const LARGE_GLB_BYTES := 8 * 1024 * 1024
 # Measured in the imported coordinate system, including the centimeter units of Honda e.
@@ -200,7 +201,9 @@ func instantiate_vehicle(asset_id: String, target_length: float = 0.0, paint_see
 			if sm != null:
 				sm.albedo_color = tint
 	if _carla_cyclists.has(asset_id):
-		_attach_cyclist_rider(wrapper, instance, instance.scale.x, maxi(0, rider_seed if rider_seed >= 0 else paint_seed))
+		var pedal_state := _attach_cyclist_rider(wrapper, instance, instance.scale.x, maxi(0, rider_seed if rider_seed >= 0 else paint_seed), asset_id in BICYCLE_ASSETS)
+		if pedal_state != null:
+			rig["cyclist_pedal"] = pedal_state
 	configure_npc_shadows(wrapper)
 	return rig
 
@@ -216,33 +219,200 @@ func _pick_adult_carla_pedestrian_id(seed: int) -> String:
 	return "" if adults.is_empty() else adults[posmod(seed, adults.size())]
 
 
-func _attach_cyclist_rider(wrapper: Node3D, bike_instance: Node3D, bike_scale: float, seed: int) -> void:
+class CyclistPedal extends RefCounted:
+	const PEDAL_REV_DISTANCE_M := 2.6
+
+	var is_bicycle := false
+	var phase := 0.0
+	var _initial_phase := 0.0
+	var _ped_sk: Skeleton3D
+	var _bike_sk: Skeleton3D
+	var _sk_to_wrapper: Transform3D
+	var _crank_center: Vector3
+	var _crank_radius := 0.15
+	var _pedal_z_l := -0.14
+	var _pedal_z_r := 0.14
+	var _pedals_bone := -1
+	var _pedals_rest_rot := Quaternion.IDENTITY
+	var _pedals_axis := Vector3.BACK
+	var _leg_bones: PackedInt32Array
+	var _leg_rests: Array[Quaternion] = []
+
+	func setup(
+		bicycle: bool,
+		ped_sk: Skeleton3D,
+		bike_sk: Skeleton3D,
+		sk_to_wrapper: Transform3D,
+		bike_to_wrapper: Transform3D,
+		crank_center: Vector3,
+		crank_radius: float,
+		pedal_l: Vector3,
+		pedal_r: Vector3
+	) -> void:
+		is_bicycle = bicycle
+		_ped_sk = ped_sk
+		_bike_sk = bike_sk
+		_sk_to_wrapper = sk_to_wrapper
+		_crank_center = crank_center
+		_crank_radius = crank_radius
+		_pedal_z_l = pedal_l.z
+		_pedal_z_r = pedal_r.z
+		_initial_phase = fposmod(atan2(-(pedal_l.y - crank_center.y), pedal_l.x - crank_center.x), TAU)
+		phase = _initial_phase
+		for bname in [&"crl_thigh__L", &"crl_leg__L", &"crl_foot__L", &"crl_thigh__R", &"crl_leg__R", &"crl_foot__R"]:
+			var idx := ped_sk.find_bone(bname)
+			_leg_bones.append(idx)
+			_leg_rests.append(ped_sk.get_bone_rest(idx).basis.get_rotation_quaternion() if idx >= 0 else Quaternion.IDENTITY)
+		if bike_sk != null:
+			_pedals_bone = bike_sk.find_bone(&"PedalsGeo")
+			if _pedals_bone >= 0:
+				_pedals_rest_rot = bike_sk.get_bone_pose_rotation(_pedals_bone)
+				var b_global := bone_global_pose(bike_sk, _pedals_bone).basis
+				var sk_right := (bike_to_wrapper.basis.inverse() * Vector3.BACK).normalized()
+				_pedals_axis = (b_global.inverse() * sk_right).normalized()
+
+	func update(speed: float, distance: float, _delta: float) -> void:
+		if not is_bicycle or not is_instance_valid(_ped_sk):
+			return
+		if speed <= 0.08 or distance <= 0.0001:
+			return
+		phase = fposmod(phase + TAU * distance / PEDAL_REV_DISTANCE_M, TAU)
+		for i in _leg_bones.size():
+			var idx := _leg_bones[i]
+			if idx >= 0:
+				_ped_sk.set_bone_pose_rotation(idx, _leg_rests[i])
+		var pedal_l := Vector3(
+			_crank_center.x + cos(phase) * _crank_radius,
+			_crank_center.y - sin(phase) * _crank_radius,
+			_pedal_z_l
+		)
+		var pedal_r := Vector3(
+			_crank_center.x + cos(phase + PI) * _crank_radius,
+			_crank_center.y - sin(phase + PI) * _crank_radius,
+			_pedal_z_r
+		)
+		solve_two_bone_ik(_ped_sk, _sk_to_wrapper, &"crl_thigh__L", &"crl_leg__L", &"crl_foot__L", pedal_l, Vector3(1.0, 0.2, -0.25))
+		solve_two_bone_ik(_ped_sk, _sk_to_wrapper, &"crl_thigh__R", &"crl_leg__R", &"crl_foot__R", pedal_r, Vector3(1.0, 0.2, 0.25))
+		align_rider_foot(_ped_sk, _sk_to_wrapper, &"crl_foot__L", &"crl_toe__L")
+		align_rider_foot(_ped_sk, _sk_to_wrapper, &"crl_foot__R", &"crl_toe__R")
+		if is_instance_valid(_bike_sk) and _pedals_bone >= 0:
+			_bike_sk.set_bone_pose_rotation(_pedals_bone, (_pedals_rest_rot * Quaternion(_pedals_axis, -(phase - _initial_phase))).normalized())
+
+	static func bone_global_pose(sk: Skeleton3D, idx: int) -> Transform3D:
+		var xf := sk.get_bone_pose(idx)
+		var parent := sk.get_bone_parent(idx)
+		while parent >= 0:
+			xf = sk.get_bone_pose(parent) * xf
+			parent = sk.get_bone_parent(parent)
+		return xf
+
+	static func aim_bone_sk(sk: Skeleton3D, bone_idx: int, from_dir_sk: Vector3, to_dir_sk: Vector3) -> void:
+		if from_dir_sk.length_squared() < 1e-6 or to_dir_sk.length_squared() < 1e-6:
+			return
+		var f := from_dir_sk.normalized()
+		var t := to_dir_sk.normalized()
+		var dot := clampf(f.dot(t), -1.0, 1.0)
+		if dot > 0.9999:
+			return
+		var delta_sk: Quaternion
+		if dot < -0.9999:
+			var ortho := Vector3.UP.cross(f)
+			if ortho.length_squared() < 1e-4:
+				ortho = Vector3.RIGHT.cross(f)
+			delta_sk = Quaternion(ortho.normalized(), PI)
+		else:
+			delta_sk = Quaternion(f, t)
+		var b_global := bone_global_pose(sk, bone_idx).basis
+		var q_local := (b_global.inverse() * Basis(delta_sk) * b_global).get_rotation_quaternion()
+		var cur := sk.get_bone_pose_rotation(bone_idx)
+		sk.set_bone_pose_rotation(bone_idx, (cur * q_local).normalized())
+
+	static func solve_two_bone_ik(
+		sk: Skeleton3D,
+		sk_to_wrapper: Transform3D,
+		root_name: StringName,
+		mid_name: StringName,
+		end_name: StringName,
+		target_wrapper: Vector3,
+		pole_dir_wrapper: Vector3
+	) -> void:
+		var b_root := sk.find_bone(root_name)
+		var b_mid := sk.find_bone(mid_name)
+		var b_end := sk.find_bone(end_name)
+		if b_root < 0 or b_mid < 0 or b_end < 0:
+			return
+		var target_sk := sk_to_wrapper.affine_inverse() * target_wrapper
+		var pole_sk := (sk_to_wrapper.basis.inverse() * pole_dir_wrapper).normalized()
+		var p_root := bone_global_pose(sk, b_root).origin
+		var p_mid := bone_global_pose(sk, b_mid).origin
+		var p_end := bone_global_pose(sk, b_end).origin
+		var l1 := p_root.distance_to(p_mid)
+		var l2 := p_mid.distance_to(p_end)
+		if l1 < 0.01 or l2 < 0.01:
+			return
+		var to_target := target_sk - p_root
+		var dist := clampf(to_target.length(), absf(l1 - l2) + 0.02, l1 + l2 - 0.008)
+		var dir := to_target.normalized() if to_target.length_squared() > 1e-6 else Vector3.DOWN
+		var bend_normal := dir.cross(pole_sk)
+		if bend_normal.length_squared() < 1e-5:
+			bend_normal = dir.cross(Vector3.UP)
+		bend_normal = bend_normal.normalized()
+		var bend_out := bend_normal.cross(dir).normalized()
+		var cos_alpha := clampf((l1 * l1 + dist * dist - l2 * l2) / (2.0 * l1 * dist), -1.0, 1.0)
+		var sin_alpha := sqrt(maxf(0.0, 1.0 - cos_alpha * cos_alpha))
+		var desired_mid := p_root + dir * (l1 * cos_alpha) + bend_out * (l1 * sin_alpha)
+		aim_bone_sk(sk, b_root, p_mid - p_root, desired_mid - p_root)
+		var p_mid_new := bone_global_pose(sk, b_mid).origin
+		var p_end_new := bone_global_pose(sk, b_end).origin
+		aim_bone_sk(sk, b_mid, p_end_new - p_mid_new, target_sk - p_mid_new)
+
+	static func align_rider_foot(sk: Skeleton3D, sk_to_wrapper: Transform3D, foot_name: StringName, toe_name: StringName) -> void:
+		var b_foot := sk.find_bone(foot_name)
+		var b_toe := sk.find_bone(toe_name)
+		if b_foot < 0 or b_toe < 0:
+			return
+		var p_foot := bone_global_pose(sk, b_foot).origin
+		var p_toe := bone_global_pose(sk, b_toe).origin
+		var desired := (sk_to_wrapper.basis.inverse() * Vector3(1.0, -0.14, 0.0)).normalized()
+		aim_bone_sk(sk, b_foot, p_toe - p_foot, desired)
+
+
+func _attach_cyclist_rider(wrapper: Node3D, bike_instance: Node3D, bike_scale: float, seed: int, is_bicycle: bool = false) -> CyclistPedal:
 	var bike_sk := bike_instance.find_child("Skeleton3D", true, false) as Skeleton3D
 	if bike_sk == null:
-		return
+		return null
 	var ped_id := _pick_adult_carla_pedestrian_id(seed)
 	if ped_id.is_empty():
-		return
+		return null
 	var ped_proto := _get_or_load_prototype(ped_id)
 	if ped_proto == null:
-		return
+		return null
 
 	var seat_idx := bike_sk.find_bone(&"Seat")
 	var hl_idx := bike_sk.find_bone(&"HandlerLeftSocket")
 	var hr_idx := bike_sk.find_bone(&"HandlerRightSocket")
 	var pl_idx := bike_sk.find_bone(&"LeftPedalGeo")
 	var pr_idx := bike_sk.find_bone(&"RightPedalGeo")
+	var pedals_idx := bike_sk.find_bone(&"PedalsGeo")
 	if seat_idx < 0 or hl_idx < 0 or hr_idx < 0:
-		return
+		return null
 
 	var bike_to_wrapper := _transform_relative_to(bike_sk, wrapper)
-	var seat_pos := bike_to_wrapper * bike_sk.get_bone_global_pose(seat_idx).origin
-	var hand_l := bike_to_wrapper * bike_sk.get_bone_global_pose(hl_idx).origin
-	var hand_r := bike_to_wrapper * bike_sk.get_bone_global_pose(hr_idx).origin
-	var pedal_l := bike_to_wrapper * bike_sk.get_bone_global_pose(pl_idx).origin if pl_idx >= 0 else seat_pos + Vector3(0.05, -0.58, -0.16)
-	var pedal_r := bike_to_wrapper * bike_sk.get_bone_global_pose(pr_idx).origin if pr_idx >= 0 else seat_pos + Vector3(-0.08, -0.58, 0.16)
+	var seat_pos := bike_to_wrapper * _bone_global_pose(bike_sk, seat_idx).origin
+	var hand_l := bike_to_wrapper * _bone_global_pose(bike_sk, hl_idx).origin
+	var hand_r := bike_to_wrapper * _bone_global_pose(bike_sk, hr_idx).origin
+	var pedal_l := bike_to_wrapper * _bone_global_pose(bike_sk, pl_idx).origin if pl_idx >= 0 else seat_pos + Vector3(0.05, -0.58, -0.16)
+	var pedal_r := bike_to_wrapper * _bone_global_pose(bike_sk, pr_idx).origin if pr_idx >= 0 else seat_pos + Vector3(-0.08, -0.58, 0.16)
 	pedal_l.z = minf(pedal_l.z, -0.14)
 	pedal_r.z = maxf(pedal_r.z, 0.14)
+
+	var crank_center := bike_to_wrapper * _bone_global_pose(bike_sk, pedals_idx).origin if pedals_idx >= 0 else 0.5 * (pedal_l + pedal_r)
+	var measured_r := 0.5 * Vector2(pedal_l.x - pedal_r.x, pedal_l.y - pedal_r.y).length()
+	var crank_radius := clampf(measured_r, 0.12, 0.165)
+	if is_bicycle:
+		var init_angle := atan2(-(pedal_l.y - crank_center.y), pedal_l.x - crank_center.x)
+		pedal_l = Vector3(crank_center.x + cos(init_angle) * crank_radius, crank_center.y - sin(init_angle) * crank_radius, pedal_l.z)
+		pedal_r = Vector3(crank_center.x + cos(init_angle + PI) * crank_radius, crank_center.y - sin(init_angle + PI) * crank_radius, pedal_r.z)
 
 	var rider := ped_proto.duplicate() as Node3D
 	rider.name = "CyclistRider"
@@ -253,42 +423,44 @@ func _attach_cyclist_rider(wrapper: Node3D, bike_instance: Node3D, bike_scale: f
 	var ped_sk := rider.find_child("Skeleton3D", true, false) as Skeleton3D
 	if ped_sk == null:
 		rider.free()
-		return
+		return null
+	# Do NOT call force_update_all_bone_transforms() while off-tree; Godot 4.7 caches
+	# the T-pose and skips skinning updates after entering the SceneTree.
 	ped_sk.reset_bone_poses()
-	ped_sk.force_update_all_bone_transforms()
 	rider.scale = Vector3.ONE * clampf(bike_scale, 0.90, 1.05)
 	wrapper.add_child(rider)
 
 	var sk_to_wrapper := _transform_relative_to(ped_sk, wrapper)
 	var hips_idx := ped_sk.find_bone(&"crl_hips__C")
 	var handle_mid := 0.5 * (hand_l + hand_r)
-	var seat_anchor := seat_pos + Vector3(clampf((handle_mid.x - seat_pos.x - 0.55) * 0.45, 0.0, 0.12), 0.05, 0.0)
+	var seat_anchor := seat_pos + Vector3(clampf((handle_mid.x - seat_pos.x - 0.50) * 0.48, 0.0, 0.18), 0.065, 0.0)
 	if hips_idx >= 0:
 		var hips_pos := sk_to_wrapper * _bone_global_pose(ped_sk, hips_idx).origin
 		rider.position += seat_anchor - hips_pos
 		sk_to_wrapper = _transform_relative_to(ped_sk, wrapper)
 
 	var reach := handle_mid - seat_anchor
-	var lean_rad := clampf(atan2(maxf(reach.x - 0.06, 0.08), 0.34 + maxf(reach.y, -0.15)), deg_to_rad(14.0), deg_to_rad(60.0))
+	var lean_rad := clampf(atan2(maxf(reach.x - 0.06, 0.08), 0.32 + maxf(reach.y, -0.15)), deg_to_rad(14.0), deg_to_rad(62.0))
 	var sk_right := (sk_to_wrapper.basis.inverse() * Vector3.BACK).normalized()
-	_rotate_bone_around_sk_axis(ped_sk, &"crl_spine__C", sk_right, -lean_rad * 0.5)
-	_rotate_bone_around_sk_axis(ped_sk, &"crl_spine01__C", sk_right, -lean_rad * 0.5)
+	_rotate_bone_around_sk_axis(ped_sk, &"crl_hips__C", sk_right, -lean_rad * 0.22)
+	_rotate_bone_around_sk_axis(ped_sk, &"crl_spine__C", sk_right, -lean_rad * 0.39)
+	_rotate_bone_around_sk_axis(ped_sk, &"crl_spine01__C", sk_right, -lean_rad * 0.39)
 	_rotate_bone_around_sk_axis(ped_sk, &"crl_neck__C", sk_right, lean_rad * 0.72)
 
 	_solve_two_bone_ik(ped_sk, sk_to_wrapper, &"crl_thigh__L", &"crl_leg__L", &"crl_foot__L", pedal_l, Vector3(1.0, 0.2, -0.25))
 	_solve_two_bone_ik(ped_sk, sk_to_wrapper, &"crl_thigh__R", &"crl_leg__R", &"crl_foot__R", pedal_r, Vector3(1.0, 0.2, 0.25))
+	_align_rider_foot(ped_sk, sk_to_wrapper, &"crl_foot__L", &"crl_toe__L")
+	_align_rider_foot(ped_sk, sk_to_wrapper, &"crl_foot__R", &"crl_toe__R")
 	_solve_two_bone_ik(ped_sk, sk_to_wrapper, &"crl_arm__L", &"crl_foreArm__L", &"crl_hand__L", hand_l, Vector3(-0.35, -0.85, -0.45))
 	_solve_two_bone_ik(ped_sk, sk_to_wrapper, &"crl_arm__R", &"crl_foreArm__R", &"crl_hand__R", hand_r, Vector3(-0.35, -0.85, 0.45))
-	ped_sk.force_update_all_bone_transforms()
+
+	var pedal_state := CyclistPedal.new()
+	pedal_state.setup(is_bicycle, ped_sk, bike_sk, sk_to_wrapper, bike_to_wrapper, crank_center, crank_radius, pedal_l, pedal_r)
+	return pedal_state
 
 
 static func _bone_global_pose(sk: Skeleton3D, idx: int) -> Transform3D:
-	var xf := sk.get_bone_pose(idx)
-	var parent := sk.get_bone_parent(idx)
-	while parent >= 0:
-		xf = sk.get_bone_pose(parent) * xf
-		parent = sk.get_bone_parent(parent)
-	return xf
+	return CyclistPedal.bone_global_pose(sk, idx)
 
 
 static func _transform_relative_to(node: Node3D, ancestor: Node3D) -> Transform3D:
@@ -312,25 +484,7 @@ static func _rotate_bone_around_sk_axis(sk: Skeleton3D, bone_name: StringName, s
 
 
 static func _aim_bone_sk(sk: Skeleton3D, bone_idx: int, from_dir_sk: Vector3, to_dir_sk: Vector3) -> void:
-	if from_dir_sk.length_squared() < 1e-6 or to_dir_sk.length_squared() < 1e-6:
-		return
-	var f := from_dir_sk.normalized()
-	var t := to_dir_sk.normalized()
-	var dot := clampf(f.dot(t), -1.0, 1.0)
-	if dot > 0.9999:
-		return
-	var delta_sk: Quaternion
-	if dot < -0.9999:
-		var ortho := Vector3.UP.cross(f)
-		if ortho.length_squared() < 1e-4:
-			ortho = Vector3.RIGHT.cross(f)
-		delta_sk = Quaternion(ortho.normalized(), PI)
-	else:
-		delta_sk = Quaternion(f, t)
-	var b_global := _bone_global_pose(sk, bone_idx).basis
-	var q_local := (b_global.inverse() * Basis(delta_sk) * b_global).get_rotation_quaternion()
-	var cur := sk.get_bone_pose_rotation(bone_idx)
-	sk.set_bone_pose_rotation(bone_idx, (cur * q_local).normalized())
+	CyclistPedal.aim_bone_sk(sk, bone_idx, from_dir_sk, to_dir_sk)
 
 
 static func _solve_two_bone_ik(
@@ -342,35 +496,11 @@ static func _solve_two_bone_ik(
 	target_wrapper: Vector3,
 	pole_dir_wrapper: Vector3
 ) -> void:
-	var b_root := sk.find_bone(root_name)
-	var b_mid := sk.find_bone(mid_name)
-	var b_end := sk.find_bone(end_name)
-	if b_root < 0 or b_mid < 0 or b_end < 0:
-		return
-	var target_sk := sk_to_wrapper.affine_inverse() * target_wrapper
-	var pole_sk := (sk_to_wrapper.basis.inverse() * pole_dir_wrapper).normalized()
-	var p_root := _bone_global_pose(sk, b_root).origin
-	var p_mid := _bone_global_pose(sk, b_mid).origin
-	var p_end := _bone_global_pose(sk, b_end).origin
-	var l1 := p_root.distance_to(p_mid)
-	var l2 := p_mid.distance_to(p_end)
-	if l1 < 0.01 or l2 < 0.01:
-		return
-	var to_target := target_sk - p_root
-	var dist := clampf(to_target.length(), absf(l1 - l2) + 0.02, l1 + l2 - 0.008)
-	var dir := to_target.normalized() if to_target.length_squared() > 1e-6 else Vector3.DOWN
-	var bend_normal := dir.cross(pole_sk)
-	if bend_normal.length_squared() < 1e-5:
-		bend_normal = dir.cross(Vector3.UP)
-	bend_normal = bend_normal.normalized()
-	var bend_out := bend_normal.cross(dir).normalized()
-	var cos_alpha := clampf((l1 * l1 + dist * dist - l2 * l2) / (2.0 * l1 * dist), -1.0, 1.0)
-	var sin_alpha := sqrt(maxf(0.0, 1.0 - cos_alpha * cos_alpha))
-	var desired_mid := p_root + dir * (l1 * cos_alpha) + bend_out * (l1 * sin_alpha)
-	_aim_bone_sk(sk, b_root, p_mid - p_root, desired_mid - p_root)
-	var p_mid_new := _bone_global_pose(sk, b_mid).origin
-	var p_end_new := _bone_global_pose(sk, b_end).origin
-	_aim_bone_sk(sk, b_mid, p_end_new - p_mid_new, target_sk - p_mid_new)
+	CyclistPedal.solve_two_bone_ik(sk, sk_to_wrapper, root_name, mid_name, end_name, target_wrapper, pole_dir_wrapper)
+
+
+static func _align_rider_foot(sk: Skeleton3D, sk_to_wrapper: Transform3D, foot_name: StringName, toe_name: StringName) -> void:
+	CyclistPedal.align_rider_foot(sk, sk_to_wrapper, foot_name, toe_name)
 
 
 static func configure_npc_shadows(visual: Node3D) -> void:

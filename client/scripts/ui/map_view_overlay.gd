@@ -30,7 +30,9 @@ var _compass_yaw := 0.0
 var _compass_last_yaw := NAN
 var _compass_last_top := NAN
 var _compass_normal_style := StyleBoxFlat.new()
+var _compass_hover_style := StyleBoxFlat.new()
 var _compass_active_style := StyleBoxFlat.new()
+var _compass_active_hover_style := StyleBoxFlat.new()
 
 
 func build(strings: UiStrings, close_icon: Texture2D) -> void:
@@ -40,7 +42,7 @@ func build(strings: UiStrings, close_icon: Texture2D) -> void:
 	for style in [_badge_style, _active_style]:
 		style.set_corner_radius_all(8)
 		style.set_border_width_all(1)
-	for style in [_compass_normal_style, _compass_active_style]:
+	for style in [_compass_normal_style, _compass_hover_style, _compass_active_style, _compass_active_hover_style]:
 		style.set_corner_radius_all(6)
 		style.set_border_width_all(1)
 		style.content_margin_left = 8
@@ -60,6 +62,9 @@ func build(strings: UiStrings, close_icon: Texture2D) -> void:
 		if not entity_card.visible:
 			selected_entity = -1
 			queue_redraw())
+	entity_card.close_requested.connect(func() -> void:
+		selected_entity = -1
+		queue_redraw())
 	entity_card.follow_requested.connect(func() -> void: set_follow(-1 if follow_id == selected_entity else selected_entity))
 	entity_card.drive_requested.connect(func() -> void: driver_view_requested.emit())
 	_build_compass_button()
@@ -71,13 +76,17 @@ func _build_compass_button() -> void:
 	_compass_button.z_as_relative = false
 	_compass_button.z_index = 20
 	_compass_button.focus_mode = Control.FOCUS_NONE
-	_compass_button.anchor_left = 1.0
-	_compass_button.anchor_right = 1.0
+	_compass_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_compass_button.anchor_left = 0.0
+	_compass_button.anchor_right = 0.0
 	_compass_button.anchor_top = 0.0
 	_compass_button.anchor_bottom = 0.0
-	_compass_button.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	_compass_button.offset_right = -18.0
-	_compass_button.offset_top = 64.0
+	_compass_button.grow_horizontal = Control.GROW_DIRECTION_END
+	_compass_button.grow_vertical = Control.GROW_DIRECTION_END
+	_compass_button.offset_left = 14.0
+	_compass_button.offset_top = 14.0
+	_compass_button.offset_right = 62.0
+	_compass_button.offset_bottom = 44.0
 	_compass_button.custom_minimum_size = Vector2(48, 30)
 	_compass_button.pressed.connect(func() -> void: reset_north_requested.emit())
 	add_child(_compass_button)
@@ -113,7 +122,7 @@ func refresh_language() -> void:
 		_compass_button.tooltip_text = _strings.text("Reset North (Yaw 0°)", "点击回正北（偏航归零）")
 
 
-func set_compass_state(yaw_rad: float, top_offset: float = 64.0) -> void:
+func set_compass_state(yaw_rad: float, top_offset: float = 14.0) -> void:
 	var wrapped := wrapf(yaw_rad, -PI, PI)
 	if is_equal_approx(wrapped, _compass_last_yaw) and is_equal_approx(top_offset, _compass_last_top):
 		return
@@ -122,12 +131,16 @@ func set_compass_state(yaw_rad: float, top_offset: float = 64.0) -> void:
 	_compass_yaw = wrapped
 	if _compass_button == null:
 		return
-	_compass_button.offset_top = top_offset
 	var deg := roundi(rad_to_deg(_compass_yaw))
 	var deviated := absf(_compass_yaw) >= deg_to_rad(0.8) and deg != 0
+	var target_w := 76.0 if deviated else 48.0
 	_compass_label.text = ("N %+d°" % deg) if deviated else "N"
-	_compass_button.custom_minimum_size.x = 76.0 if deviated else 48.0
-	_compass_button.reset_size()
+	_compass_button.custom_minimum_size = Vector2(target_w, 30.0)
+	_compass_button.offset_left = 14.0
+	_compass_button.offset_top = top_offset
+	_compass_button.offset_right = 14.0 + target_w
+	_compass_button.offset_bottom = top_offset + 30.0
+	_compass_button.size = Vector2(target_w, 30.0)
 	_refresh_compass_style()
 	_compass_dial.queue_redraw()
 
@@ -136,9 +149,11 @@ func _refresh_compass_style() -> void:
 	if _compass_button == null:
 		return
 	var deviated := absf(_compass_yaw) >= deg_to_rad(0.8) and roundi(rad_to_deg(_compass_yaw)) != 0
-	var style := _compass_active_style if deviated else _compass_normal_style
-	for state in ["normal", "hover", "pressed"]:
-		_compass_button.add_theme_stylebox_override(state, style)
+	var normal := _compass_active_style if deviated else _compass_normal_style
+	var hover := _compass_active_hover_style if deviated else _compass_hover_style
+	_compass_button.add_theme_stylebox_override("normal", normal)
+	_compass_button.add_theme_stylebox_override("hover", hover)
+	_compass_button.add_theme_stylebox_override("pressed", _compass_active_hover_style)
 	if _compass_label != null:
 		var ink := get_theme_color("accent", "Movara") if deviated else get_theme_color("text", "Movara")
 		_compass_label.add_theme_color_override("font_color", ink)
@@ -152,7 +167,7 @@ func _draw_compass_dial() -> void:
 	var deviated := absf(_compass_yaw) >= deg_to_rad(0.8) and roundi(rad_to_deg(_compass_yaw)) != 0
 	var ring := get_theme_color("accent", "Movara") if deviated else get_theme_color("muted", "Movara")
 	_compass_dial.draw_arc(center, r, 0.0, TAU, 24, ring, 1.3, true)
-	var north_dir := Vector2.UP.rotated(-_compass_yaw)
+	var north_dir := Vector2.UP.rotated(_compass_yaw)
 	var side := north_dir.orthogonal()
 	var tip := center + north_dir * (r - 1.5)
 	var tail := center - north_dir * (r * 0.55)
@@ -210,7 +225,7 @@ func set_pointer(pointer: Vector2) -> void:
 func pick(pointer: Vector2) -> void:
 	var hit := _hit_junction(pointer)
 	if hit >= 0:
-		entity_card.hide()
+		entity_card.dismiss_animated()
 		junction_card.junction_id = hit
 		junction_card.show()
 		junction_card.reset_size()
@@ -219,15 +234,18 @@ func pick(pointer: Vector2) -> void:
 	else:
 		junction_card.dismiss()
 		selected_entity = _hit_entity(pointer)
-		entity_card.visible = selected_entity >= 0
-		entity_card.reset_size()
+		if selected_entity >= 0:
+			entity_card.show()
+			entity_card.reset_size()
+		else:
+			entity_card.dismiss_animated()
 	_refresh_cards()
 	queue_redraw()
 
 
 func dismiss_cards() -> void:
 	junction_card.dismiss()
-	entity_card.hide()
+	entity_card.dismiss_animated()
 	selected_entity = -1
 	set_pointer(Vector2.INF)
 
@@ -283,7 +301,8 @@ func _refresh_cards() -> void:
 	if selected_entity >= 0:
 		var entry: Dictionary = _entities.get(selected_entity, {})
 		if entry.is_empty() or not viewport_bounds.intersects(entry["bounds"]):
-			entity_card.hide()
+			entity_card.dismiss_animated()
+			selected_entity = -1
 		else:
 			entity_card.sync_state(entry["state"], follow_id == selected_entity)
 			var bounds: Rect2 = entry["bounds"]
@@ -297,8 +316,15 @@ func _refresh_theme() -> void:
 	_active_style.border_color = get_theme_color("accent", "Movara")
 	_compass_normal_style.bg_color = get_theme_color("card", "Movara")
 	_compass_normal_style.border_color = get_theme_color("border", "Movara")
-	_compass_active_style.bg_color = get_theme_color("accent_fill", "Movara")
-	_compass_active_style.border_color = get_theme_color("accent", "Movara")
+	var hover_tint := get_theme_color("hover", "Movara")
+	var accent := get_theme_color("accent", "Movara")
+	var accent_fill := get_theme_color("accent_fill", "Movara")
+	_compass_hover_style.bg_color = hover_tint
+	_compass_hover_style.border_color = get_theme_color("border", "Movara").lerp(accent, 0.45)
+	_compass_active_style.bg_color = accent_fill
+	_compass_active_style.border_color = accent
+	_compass_active_hover_style.bg_color = accent_fill.lerp(accent, 0.14)
+	_compass_active_hover_style.border_color = accent
 	_refresh_compass_style()
 	if _compass_dial != null:
 		_compass_dial.queue_redraw()

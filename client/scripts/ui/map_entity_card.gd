@@ -35,8 +35,10 @@ func build(strings: UiStrings, close_icon: Texture2D) -> void:
 	column.add_child(_state)
 	column.add_child(HSeparator.new())
 	_follow = UiStrings.button("", func() -> void: follow_requested.emit())
+	_follow.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	column.add_child(_follow)
 	_drive = UiStrings.button("", func() -> void: drive_requested.emit())
+	_drive.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	_strings.label(_drive, "Driver View", "驾驶视角")
 	column.add_child(_drive)
 

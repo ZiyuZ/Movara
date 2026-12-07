@@ -39,16 +39,21 @@ static func build(mode: String) -> Theme:
 	var normal := box(p.panel, p.border, 4)
 	normal.content_margin_left = 10
 	normal.content_margin_right = 10
-	var hover := _recolor(normal, p.hover, p.border)
+	var hover_fill: Color = p.hover.darkened(0.05) if not dark else p.hover.lightened(0.07)
+	var hover_border: Color = p.border.lerp(p.accent, 0.55)
+	var hover := _recolor(normal, hover_fill, hover_border)
 	var pressed := _recolor(normal, p.accent_fill, p.accent)
 	var disabled := _recolor(normal, p.disabled, p.border)
 	var focus := box(Color.TRANSPARENT, p.accent, 4)
 	focus.set_border_width_all(2)
 	var states := {"normal": normal, "hover": hover, "pressed": pressed, "hover_pressed": pressed, "disabled": disabled, "focus": focus}
+	var hover_fg: Color = p.text.lerp(p.accent, 0.35)
 	for theme_type in ["Button", "MenuButton", "OptionButton", "CheckButton", "CheckBox"]:
 		for state in states:
 			t.set_stylebox(state, theme_type, states[state])
 		_button_colors(t, theme_type, p.text, p.disabled_text)
+		t.set_color("font_hover_color", theme_type, hover_fg)
+		t.set_color("icon_hover_color", theme_type, hover_fg)
 	for entry in [["ToolbarButton", "Button", 6.0], ["TitleMenu", "MenuButton", 3.0]]:
 		t.set_type_variation(entry[0], entry[1])
 		for state in states:
@@ -68,6 +73,25 @@ static func build(mode: String) -> Theme:
 		if type == "WindowCloseButton":
 			for state in ["hover", "pressed", "hover_pressed"]:
 				t.set_color("icon_%s_color" % state, type, Color.WHITE)
+	t.set_type_variation("PanelIconButton", "Button")
+	t.set_stylebox("normal", "PanelIconButton", box(Color.TRANSPARENT, Color.TRANSPARENT, 4, 5))
+	t.set_stylebox("hover", "PanelIconButton", box(p.hover.darkened(0.06) if not dark else p.hover.lightened(0.08), Color(p.accent, 0.45), 4, 5))
+	for state in ["pressed", "hover_pressed"]:
+		t.set_stylebox(state, "PanelIconButton", box(p.accent_fill, p.accent, 4, 5))
+	_button_colors(t, "PanelIconButton", p.muted, p.disabled_text)
+	t.set_color("icon_hover_color", "PanelIconButton", p.accent)
+	t.set_color("icon_pressed_color", "PanelIconButton", p.accent)
+	t.set_color("icon_hover_pressed_color", "PanelIconButton", p.accent)
+
+	t.set_type_variation("PanelCloseButton", "Button")
+	t.set_stylebox("normal", "PanelCloseButton", box(Color.TRANSPARENT, Color.TRANSPARENT, 4, 5))
+	t.set_stylebox("hover", "PanelCloseButton", box(Color(p.danger, 0.14) if not dark else Color(p.danger, 0.24), Color(p.danger, 0.45), 4, 5))
+	for state in ["pressed", "hover_pressed"]:
+		t.set_stylebox(state, "PanelCloseButton", box(p.danger, p.danger, 4, 5))
+	_button_colors(t, "PanelCloseButton", p.muted, p.disabled_text)
+	t.set_color("icon_hover_color", "PanelCloseButton", p.danger)
+	t.set_color("icon_pressed_color", "PanelCloseButton", Color.WHITE)
+	t.set_color("icon_hover_pressed_color", "PanelCloseButton", Color.WHITE)
 	for checked in [true, false]:
 		var name := "checked" if checked else "unchecked"
 		t.set_icon(name, "CheckButton", _switch_texture(Color("#16847a") if checked else p.border, checked))
