@@ -35,6 +35,7 @@ var _panels: Dictionary[String, FloatingPanel] = {}
 var _is_3d_view := false
 var _traffic_available := false
 var _traffic_params_supported := false
+var _traffic_extended_supported := false
 var _traffic_heterogeneity_supported := false
 var _debug_available := false
 var _has_contact := false
@@ -61,6 +62,9 @@ var _bubble_toggle: CheckButton
 var _traffic_status: Label
 var _traffic_keep_clear: CheckButton
 var _traffic_family_buttons: Dictionary = {}
+var _traffic_style_buttons: Dictionary = {}
+var _traffic_style_row: HBoxContainer
+var _headway_label: Label
 var _env_summary: Label
 var _sun_buttons: Array[Button] = []
 var _weather_buttons: Array[Button] = []
@@ -228,12 +232,13 @@ func refresh_language() -> void:
 	reflow.call_deferred()
 
 
-func set_runtime_state(ready: bool, halted: bool, has_contact: bool, opendrive: bool, params_supported: bool, heterogeneity_supported: bool) -> void:
+func set_runtime_state(ready: bool, halted: bool, has_contact: bool, opendrive: bool, params_supported: bool, heterogeneity_supported: bool, extended_supported: bool) -> void:
 	_debug_available = ready and not halted
 	_has_contact = has_contact
 	_traffic_params_supported = params_supported
 	_traffic_heterogeneity_supported = heterogeneity_supported
-	if _traffic_available != opendrive:
+	if _traffic_available != opendrive or _traffic_extended_supported != extended_supported:
+		_traffic_extended_supported = extended_supported
 		_traffic_available = opendrive
 		refresh_traffic_controls()
 	_refresh_debug_panel()
@@ -407,8 +412,8 @@ func _build_traffic_panel() -> void:
 		model_row.add_child(button)
 		_traffic_family_buttons[preset] = button
 
-	var style_row := HBoxContainer.new()
-	column.add_child(style_row)
+	_traffic_style_row = HBoxContainer.new()
+	column.add_child(_traffic_style_row)
 	var styles := ["IdmCautious", "IdmStandard", "IdmAggressive"]
 	var english := ["Cautious", "Standard", "Aggressive"]
 	var chinese := ["保守", "标准", "激进"]
@@ -416,14 +421,23 @@ func _build_traffic_panel() -> void:
 		var button := UiStrings.button(english[index], _select_traffic_style.bind(styles[index]))
 		_strings.label(button, english[index], chinese[index])
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		style_row.add_child(button)
+		button.toggle_mode = true
+		_traffic_style_row.add_child(button)
+		_traffic_style_buttons[styles[index]] = button
 	column.add_child(HSeparator.new())
-	_add_settings_slider(column, "Time Headway T (s)", "车头时距 T (秒)", "time_headway_s", 0.4, 4.0, 0.1, "traffic")
+	_add_settings_slider(column, "Target Vehicles", "目标车辆数", "target_vehicle_count", 8, 80, 2, "traffic")
 	_add_settings_slider(column, "Min Gap s₀ (m)", "最小净距 s₀ (米)", "min_gap_m", 0.8, 8.0, 0.1, "traffic")
 	_add_settings_slider(column, "Max Accel a", "最大加速度 a", "max_accel", 0.5, 6.0, 0.1, "traffic")
 	_add_settings_slider(column, "Comfort Decel b", "舒适减速度 b", "comfort_decel", 1.0, 8.0, 0.1, "traffic")
 	_add_settings_slider(column, "Heterogeneity", "车流多样性", "heterogeneity", 0.0, 1.0, 0.01, "traffic")
 	_traffic_keep_clear = _add_panel_toggle(column, "Junction Keep-Clear", "保持路口畅通", _on_keep_clear_changed)
+	column.add_child(HSeparator.new())
+	_headway_label = _add_settings_slider(column, "Time Headway (s)", "期望车头时距（秒）", "time_headway_s", 0.4, 4.0, 0.1, "traffic")
+	_add_settings_slider(column, "Dawdle", "随机慢化系数", "dawdle", 0.0, 1.0, 0.01, "traffic")
+	_add_settings_slider(column, "Leader Decel Estimate", "前车制动估计", "leader_decel_est", 1.0, 8.0, 0.1, "traffic")
+	_add_settings_slider(column, "Speed Difference", "超速倾向", "speed_diff_pct", -0.30, 0.40, 0.01, "traffic")
+	_add_settings_slider(column, "Ignore Signals", "抢灯／违规比例", "ignore_lights_ratio", 0.0, 0.5, 0.01, "traffic")
+	_add_settings_slider(column, "Lane Change Aggression", "换道积极度", "lane_change_aggression", 0.2, 2.5, 0.05, "traffic")
 	_traffic_status = _make_panel_label(column)
 	_traffic_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
@@ -490,7 +504,7 @@ func _make_panel_label(column: Container) -> Label:
 	return label
 
 
-func _add_settings_slider(column: VBoxContainer, title: String, title_zh: String, key: String, minimum: float, maximum: float, step: float, section: String = "environment") -> void:
+func _add_settings_slider(column: VBoxContainer, title: String, title_zh: String, key: String, minimum: float, maximum: float, step: float, section: String = "environment") -> Label:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 10)
 	column.add_child(row)
@@ -518,6 +532,7 @@ func _add_settings_slider(column: VBoxContainer, title: String, title_zh: String
 	value.add_theme_font_size_override("font_size", 13)
 	row.add_child(value)
 	_slider_labels[key] = value
+	return label
 
 
 func _settings_for_section(section: String) -> Dictionary:
@@ -525,7 +540,12 @@ func _settings_for_section(section: String) -> Dictionary:
 
 
 func _on_settings_slider_changed(value: float, key: String, section: String) -> void:
-	_settings_for_section(section)[key] = lerpf(2000.0, 30.0, value / 100.0) if key == "fog_visibility_m" else value
+	var stored: Variant = value
+	if key == "fog_visibility_m":
+		stored = lerpf(2000.0, 30.0, value / 100.0)
+	elif key == "target_vehicle_count":
+		stored = roundi(value)
+	_settings_for_section(section)[key] = stored
 	match section:
 		"cockpit":
 			projection_changed.emit()
@@ -569,9 +589,13 @@ func update_slider_label(key: String, value: float) -> void:
 			label.text = "V: %d° · H: %d°" % [roundi(value), roundi(horizontal_fov)]
 		"fog_visibility_m":
 			label.text = "%d%%" % roundi(value)
-		"precip_intensity", "cloud_cover", "heterogeneity":
+		"precip_intensity", "cloud_cover", "heterogeneity", "ignore_lights_ratio":
 			label.text = "%d%%" % roundi(value * 100.0)
-		"progression_speed_mps":
+		"speed_diff_pct":
+			label.text = "%+d%%" % roundi(value * 100.0)
+		"target_vehicle_count":
+			label.text = str(roundi(value))
+		"dawdle", "lane_change_aggression", "progression_speed_mps":
 			label.text = "%.2f" % value
 		"center_mirror_scale":
 			label.text = "%.2f×" % value
@@ -667,17 +691,16 @@ func refresh_headlight_button() -> void:
 	_headlight_button.tooltip_text = _strings.text("Cycle Headlights (L)", "切换车灯模式（L）")
 
 
-func assign_traffic_values(preset: String) -> void:
+func assign_traffic_values(preset: String, reset_common: bool = true) -> void:
 	var values: Array = TRAFFIC_DEFAULTS[preset]
 	var parameters: Dictionary = _client_config.values["traffic"]
-	for index in TRAFFIC_FIELDS.size():
+	for index in (TRAFFIC_FIELDS.size() if reset_common else 1):
 		parameters[TRAFFIC_FIELDS[index]] = values[index]
 
 
 func _select_traffic_style(idm_preset: String) -> void:
 	var connection: Dictionary = _client_config.values["connection"]
-	if String(connection["last_traffic_model"]).begins_with("Idm"):
-		connection["last_traffic_model"] = idm_preset
+	connection["last_traffic_model"] = idm_preset
 	assign_traffic_values(idm_preset)
 	refresh_controls()
 	traffic_params_changed.emit(false)
@@ -691,18 +714,43 @@ func _on_keep_clear_changed(enabled: bool) -> void:
 
 
 func refresh_traffic_controls() -> void:
+	var old_size := _traffic_panel.size
 	var model := String(_client_config.values["connection"]["last_traffic_model"])
 	var family := "IdmStandard" if model.begins_with("Idm") else model
 	for key in _traffic_family_buttons:
 		(_traffic_family_buttons[key] as Button).set_pressed_no_signal(key == family)
+	var is_idm := family == "IdmStandard"
+	_traffic_style_row.visible = is_idm
+	for key in _traffic_style_buttons:
+		(_traffic_style_buttons[key] as Button).set_pressed_no_signal(key == model)
+	var headway_title: Array = {
+		"Krauss": ["Reaction Time (s)", "反应时间（秒）"],
+		"Gipps": ["Reaction Interval (s)", "反应间隔（秒）"],
+	}.get(family, ["Time Headway (s)", "期望车头时距（秒）"])
+	_headway_label.text = _strings.text(headway_title[0], headway_title[1])
+	for key in ["time_headway_s", "dawdle", "leader_decel_est", "speed_diff_pct", "ignore_lights_ratio", "lane_change_aggression"]:
+		var row := (_sliders[key] as Control).get_parent() as Control
+		match key:
+			"time_headway_s":
+				row.visible = family != "CarlaTm"
+			"dawdle":
+				row.visible = family == "Krauss"
+			"leader_decel_est":
+				row.visible = family == "Gipps"
+			_:
+				row.visible = family == "CarlaTm"
 	if not _traffic_available:
 		_traffic_status.text = _strings.text("Settings apply to OpenDRIVE maps.", "设置适用于 OpenDRIVE 地图。")
 	elif not _traffic_params_supported:
 		_traffic_status.text = _strings.text("Live parameters require an updated Core bridge.", "实时参数需要更新核心桥接。")
+	elif not _traffic_extended_supported:
+		_traffic_status.text = _strings.text("This Core applies density on map load. Model-specific options are saved.", "当前核心在加载地图时应用车辆数。模型专属参数已保存。")
 	elif not _traffic_heterogeneity_supported:
 		_traffic_status.text = _strings.text("Heterogeneity requires an updated Core bridge.", "车流多样性需要更新核心桥接。")
 	else:
 		_traffic_status.text = ""
+	if _traffic_panel.get_combined_minimum_size().y != old_size.y:
+		_traffic_panel.reset_size.call_deferred()
 
 
 func _build_debug_panel() -> void:

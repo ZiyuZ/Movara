@@ -1,6 +1,7 @@
 extends "res://scripts/ui/ui_floating_panel.gd"
 
 signal timing_requested(junction_id: int, timing: Dictionary, mode: String)
+signal focus_requested
 signal advance_requested(junction_id: int)
 
 const UiStrings := preload("res://scripts/ui/ui_strings.gd")
@@ -92,6 +93,9 @@ func build(strings: UiStrings, close_icon: Texture2D) -> void:
 	column.add_child(_phase)
 	_queues = Label.new()
 	column.add_child(_queues)
+	var focus := UiStrings.button("", func() -> void: focus_requested.emit())
+	_strings.label(focus, "Focus Signal", "聚焦信号灯")
+	column.add_child(focus)
 	column.add_child(HSeparator.new())
 
 	var phasing_row := HBoxContainer.new()

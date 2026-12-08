@@ -183,11 +183,11 @@ func update_status(snapshot: Dictionary, bridge: MovaraBridge, ego_id: int, halt
 	_refresh_telemetry()
 
 	if map_orbit:
-		_hint_label.text = _strings.text("Wheel Zoom · LMB Pan / Select · RMB Orbit · Tab View · F Cockpit",
-			"滚轮缩放 · 左键平移或选择 · 右键旋转 · Tab 切换视图 · F 座舱")
+		_hint_label.text = _strings.text("Wheel Zoom · LMB Pan / Select · RMB Orbit · Tab View · V Cockpit · Home Ego",
+			"滚轮缩放 · 左键平移或选择 · 右键旋转 · Tab 切换视图 · V 座舱 · Home 主车")
 	elif is_3d_view:
-		_hint_label.text = _strings.text("Wheel Zoom · RMB Look · Tab View · F Camera · M Auto/Jolt · WASD Drive · Z/X Gear · L Lights · Space Run · R Reset",
-			"滚轮缩放 · 右键环顾 · Tab 切换视图 · F 视角 · M 自动／手动 · WASD 驾驶 · Z/X 换挡 · L 车灯 · 空格运行 · R 重置")
+		_hint_label.text = _strings.text("Wheel Zoom · RMB Look · Tab View · V Camera · Home Ego · M Auto/Jolt · WASD Drive · Z/X Gear · L Lights · Space Run · R Reset",
+			"滚轮缩放 · 右键环顾 · Tab 切换视图 · V 视角 · Home 主车 · M 自动／手动 · WASD 驾驶 · Z/X 换挡 · L 车灯 · 空格运行 · R 重置")
 	else:
 		_hint_label.text = _strings.text("Wheel Zoom · LMB Pan / Select · RMB Rotate",
 			"滚轮缩放 · 左键平移或选择 · 右键旋转")

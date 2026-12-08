@@ -2,7 +2,8 @@ extends Control
 
 signal junction_focus_requested(junction: Dictionary)
 signal follow_changed(id: int)
-signal driver_view_requested
+signal driver_view_requested(entity_id: int)
+signal return_to_ego_requested
 signal reset_north_requested
 
 const UiStrings := preload("res://scripts/ui/ui_strings.gd")
@@ -17,6 +18,8 @@ var junction_card: JunctionSignalCard
 var entity_card: EntityCard
 var selected_entity := -1
 var follow_id := -1
+var map_active := true
+var _return_to_ego: Button
 var _strings: UiStrings
 var _junctions: Dictionary = {}
 var _entities: Dictionary = {}
@@ -57,6 +60,7 @@ func build(strings: UiStrings, close_icon: Texture2D) -> void:
 	add_child(junction_card)
 	junction_card.build(strings, close_icon)
 	junction_card.visibility_changed.connect(queue_redraw)
+	junction_card.focus_requested.connect(_focus_selected_junction)
 	entity_card = EntityCard.new()
 	add_child(entity_card)
 	entity_card.build(strings, close_icon)
@@ -68,8 +72,44 @@ func build(strings: UiStrings, close_icon: Texture2D) -> void:
 		selected_entity = -1
 		queue_redraw())
 	entity_card.follow_requested.connect(func() -> void: set_follow(-1 if follow_id == selected_entity else selected_entity))
-	entity_card.drive_requested.connect(func() -> void: driver_view_requested.emit())
+	entity_card.drive_requested.connect(func() -> void: driver_view_requested.emit(selected_entity))
 	_build_compass_button()
+	_build_return_button()
+
+
+func _build_return_button() -> void:
+	var center := CenterContainer.new()
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(center)
+	center.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	center.offset_top = 14.0
+	_return_to_ego = UiStrings.button("", func() -> void: return_to_ego_requested.emit(), "Home")
+	_return_to_ego.custom_minimum_size = Vector2(156, 32)
+	_strings.label(_return_to_ego, "Return to Ego · Home", "回到主车 · Home")
+	for state in ["normal", "hover", "pressed"]:
+		var style := StyleBoxFlat.new()
+		style.set_corner_radius_all(16)
+		style.set_border_width_all(1)
+		_return_to_ego.add_theme_stylebox_override(state, style)
+	center.add_child(_return_to_ego)
+	_return_to_ego.hide()
+	_refresh_theme()
+
+
+func set_return_visible(enabled: bool) -> void:
+	_return_to_ego.visible = enabled
+
+
+func set_map_active(enabled: bool) -> void:
+	map_active = enabled
+	_compass_button.visible = enabled
+	queue_redraw()
+
+
+func _focus_selected_junction() -> void:
+	var entry: Dictionary = _junctions.get(junction_card.junction_id, {})
+	if not entry.is_empty():
+		junction_focus_requested.emit(entry["state"])
 
 
 func _build_compass_button() -> void:
@@ -227,21 +267,23 @@ func set_pointer(pointer: Vector2) -> void:
 	queue_redraw()
 
 
-func pick(pointer: Vector2) -> void:
+func pick(pointer: Vector2, activate: bool = false) -> void:
 	var hit := _hit_junction(pointer)
 	if hit >= 0:
 		entity_card.dismiss_animated()
 		junction_card.junction_id = hit
 		junction_card.show()
 		junction_card.reset_size()
-		if _tier == 0:
-			junction_focus_requested.emit(_junctions[hit]["state"])
+		if activate:
+			_focus_selected_junction()
 	else:
 		junction_card.dismiss()
 		selected_entity = _hit_entity(pointer)
 		if selected_entity >= 0:
 			entity_card.show()
 			entity_card.reset_size()
+			if activate:
+				set_follow(selected_entity)
 		else:
 			entity_card.dismiss_animated()
 	_refresh_cards()
@@ -330,6 +372,11 @@ func _refresh_theme() -> void:
 	_compass_active_style.border_color = accent
 	_compass_active_hover_style.bg_color = accent_fill.lerp(accent, 0.14)
 	_compass_active_hover_style.border_color = accent
+	if _return_to_ego != null:
+		for state in ["normal", "hover", "pressed"]:
+			var style := _return_to_ego.get_theme_stylebox(state) as StyleBoxFlat
+			style.bg_color = accent_fill if state == "normal" else accent_fill.lerp(accent, 0.18)
+			style.border_color = accent
 	_refresh_compass_style()
 	if _compass_dial != null:
 		_compass_dial.queue_redraw()
@@ -337,7 +384,7 @@ func _refresh_theme() -> void:
 
 
 func _draw() -> void:
-	if junction_card == null:
+	if junction_card == null or not map_active:
 		return
 	var hovered := _hit_junction(_pointer)
 	var font := get_theme_default_font()

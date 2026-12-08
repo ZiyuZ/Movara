@@ -119,7 +119,9 @@ const DEFAULTS := {
 	},
 	"traffic": {
 		"time_headway_s": 1.4, "min_gap_m": 2.5, "max_accel": 2.0, "comfort_decel": 3.0,
-		"heterogeneity": 0.35, "keep_clear": true,
+		"heterogeneity": 0.35, "keep_clear": true, "target_vehicle_count": 24,
+		"dawdle": 0.15, "leader_decel_est": 3.5, "speed_diff_pct": 0.0,
+		"ignore_lights_ratio": 0.08, "lane_change_aggression": 1.4,
 	},
 	"signal_controller": {
 		"strategy": "FixedTime", "min_green_s": 4.0, "max_green_s": 30.0,
@@ -297,6 +299,12 @@ func load_settings() -> Error:
 	traffic["max_accel"] = clampf(traffic["max_accel"], 0.5, 6.0)
 	traffic["comfort_decel"] = clampf(traffic["comfort_decel"], 1.0, 8.0)
 	traffic["heterogeneity"] = clampf(traffic["heterogeneity"], 0.0, 1.0)
+	traffic["target_vehicle_count"] = clampi(roundi(float(traffic["target_vehicle_count"]) / 2.0) * 2, 8, 80)
+	traffic["dawdle"] = clampf(traffic["dawdle"], 0.0, 1.0)
+	traffic["leader_decel_est"] = clampf(traffic["leader_decel_est"], 1.0, 8.0)
+	traffic["speed_diff_pct"] = clampf(traffic["speed_diff_pct"], -0.30, 0.40)
+	traffic["ignore_lights_ratio"] = clampf(traffic["ignore_lights_ratio"], 0.0, 0.5)
+	traffic["lane_change_aggression"] = clampf(traffic["lane_change_aggression"], 0.2, 2.5)
 	var controller: Dictionary = merged["signal_controller"]
 	if not SIGNAL_STRATEGIES.has(controller["strategy"]):
 		controller["strategy"] = "FixedTime"

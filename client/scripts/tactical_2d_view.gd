@@ -2,7 +2,8 @@ extends Control
 class_name Tactical2DView
 
 signal pedestrian_clicked(entity_id: int, target_core: Vector2)
-signal map_clicked(pointer: Vector2)
+signal map_clicked(pointer: Vector2, activate: bool)
+var _map_double_click := false
 signal map_pointer_moved(pointer: Vector2)
 signal map_panned
 signal map_projection_changed
@@ -189,6 +190,7 @@ func _gui_input(event: InputEvent) -> void:
 			_last_mouse = event.position
 		elif event.button_index == MOUSE_BUTTON_LEFT:
 			if event.pressed:
+				_map_double_click = event.double_click
 				_left_press = event.position
 				_left_dragging = false
 				_last_mouse = event.position
@@ -197,7 +199,7 @@ func _gui_input(event: InputEvent) -> void:
 					if event.shift_pressed:
 						_try_pick_pedestrian(event.position)
 					else:
-						map_clicked.emit(event.position)
+						map_clicked.emit(event.position, _map_double_click)
 				_left_press = Vector2.INF
 				_left_dragging = false
 			accept_event()

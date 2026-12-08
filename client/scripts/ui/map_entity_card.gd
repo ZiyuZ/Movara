@@ -39,7 +39,6 @@ func build(strings: UiStrings, close_icon: Texture2D) -> void:
 	column.add_child(_follow)
 	_drive = UiStrings.button("", func() -> void: drive_requested.emit())
 	_drive.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	_strings.label(_drive, "Driver View", "驾驶视角")
 	column.add_child(_drive)
 
 
@@ -67,8 +66,9 @@ func sync_state(entity: Dictionary, following: bool) -> void:
 		_state.text = _strings.text("Waiting", "停等") if speed < 0.1 else _strings.text("Driving", "行驶")
 	if status is Dictionary and status.has("AccidentStopped"):
 		_state.text = _strings.text("Collision Lock", "碰撞锁")
-	_follow.text = _strings.text("Stop Following", "停止跟随") if following else _strings.text("Follow", "跟随视角")
-	_drive.visible = kind == "EgoVehicle"
+	_follow.text = _strings.text("Stop Following", "停止跟随") if following else _strings.text("Focus / Follow", "聚焦／跟随")
+	_drive.visible = kind in ["EgoVehicle", "BackgroundVehicle", "Cyclist"]
+	_drive.text = _strings.text("Enter Cockpit", "进入座舱") if kind == "EgoVehicle" else _strings.text("Front View", "车前视角")
 
 
 func _pedestrian_state(behavior: Variant) -> String:
