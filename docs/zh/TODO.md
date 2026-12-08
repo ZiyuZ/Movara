@@ -2,9 +2,9 @@
 
 本文追踪当前设计与工程筹备阶段的工作项。稳定规范维护在各正式文档中，阶段目标见[路线图](ROADMAP.md)。
 
-## 当前阶段：融合架构文档重构（已完成初稿，待整体审查）
+## 当前阶段：Phase 2 核心与客户端闭环已收口
 
-仓库已恢复至 Rust 基线，完成 Monorepo 三大模块（`crates/`、`client/`、`python/`）与 `zh/`/`en/` 平级文档目录整理，并完成四批次正式文档重构。
+已完成 Rust 核心、Godot 4 统一客户端与 Python SDK 的 Phase 0 至 Phase 2U 全部主干闭环（含 OpenDRIVE 路网、四种交通流基准模型、多路口独立信号控制、环境与道路异常、通用场景事件系统、多座舱与连续地图/驾驶视角）。当前预留 Phase 2V/2W 深化项，后续推进 Phase 3（方向盘力反馈、雨刮与 3DGS）。
 
 ### 第 1 批：顶层共识与双语基座
 
@@ -61,5 +61,6 @@
 - [x] Phase 2T：CARLA Traffic Manager 交通流基线、运行时车流密度与分模型细粒度参数面板、地图/自由视角滚轮纯缩放重构
 - [x] Phase 2U：通用场景事件系统（`Trigger + Target + Action` 统一内核引擎、写实与自动生成双策略、Python SDK 与客户端 Debug 面板统一接入，详见[通用场景事件系统](core/scenario_events.md)）
 - [ ] Phase 2V：按 ASAM OpenDRIVE 标准解析静态交通标志（限速牌、Stop 停车让行、Yield 让行、黄闪警示）并耦合至微观交通流与 2D/3D 展示
-- [ ] Phase 2W：单信号灯头（Per-Head / Per-Lane）独立相位与灯型配置（支持对单个灯头独立控制与定制）
+- [ ] Phase 2W：单信号灯头（Per-Head / Per-Lane）独立相位与灯型配置（支持按 OpenDRIVE 车道功能将左转专用道与直行道精确绑定到对应 3D 信号灯灯头，并支持单个灯头独立控制）
+- [ ] 统一客户端人形骨骼规范（`SkeletonProfileHumanoid`）：将 CARLA `crl_*` 等外部行人资产与动画剪辑的骨骼重命名及标准姿态重定向前置到资源拉取/导入转换脚本，移除客户端运行期骨骼兼容分支
 - [ ] Phase 3：接入罗技方向盘输入与纯 Rust DirectInput 力反馈（FFB）、前挡风玻璃雨滴/雨刮，以及 3DGS `.ply` 深度遮挡验证
