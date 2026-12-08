@@ -59,6 +59,7 @@ const client = [{
     items: [
         link('设计入口', 'docs/zh/client/README'),
         link('客户端架构与双视角', 'docs/zh/client/architecture'),
+        link('三维资产制作与导入', 'docs/zh/client/asset_pipeline'),
         link('工作区与交互', 'docs/zh/client/workspace'),
         link('视觉与组件', 'docs/zh/client/visual-design'),
         link('设计参数', 'docs/zh/client/tokens'),

@@ -53,7 +53,7 @@ Movara 客户端是单一 Godot 4 程序，负责 2D 全局态势控制与 3D �
 2. **不可见代理路面与 Shadow Catcher**：在与 3DGS 对齐的坐标系下放置不可见代理网格（来自 RoadRunner 导出或离线深度重建），既为 Jolt 主车提供真实轮胎贴地与护栏碰撞，又通过透明 Shadow Catcher Shader 仅输出动态车人投下的实时阴影叠加到 3DGS 路面，消除车辆漂浮感。
 3. **光照匹配与多视口开销控制**：从 3DGS 场景采样环境探针（ReflectionProbe / SH 环境光）驱动动态车人明暗色温。三路后视镜采用降分辨率 `SubViewport` 与隔帧交替刷新，在 3DGS 模式下可按需降 LOD 或改用代理网格，确保主视窗维持 60+ FPS。
 
-外部地图包（`.glb` + `.xodr` + `.geojson`）支持运行期动态加载，新增实验场景无需重新编译或打包客户端。全部坐标转换由 `movara-gdext` 的 `CoordTransform`（Z-up 与 Y-up 互转）统一完成。
+外部地图包（`.glb` + `.xodr` + `.geojson`）支持运行期动态加载，新增实验场景无需重新编译或打包客户端。全部坐标转换由 `movara-gdext` 的 `CoordTransform`（Z-up 与 Y-up 互转）统一完成。运行时贴图压缩、材质规范化、高模阴影代理及资产导出注意事项见[三维场景与模型资产制作与导入指南](asset_pipeline.md)。
 
 ## 端内本地标定与全局控制边界
 
