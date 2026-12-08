@@ -430,8 +430,7 @@ func _sync_boot_window_override() -> void:
 	var width := clampi(int(win.get("width", 1600)), 1120, 7680)
 	var height := clampi(int(win.get("height", 900)), 680, 4320)
 	var mode := 2 if bool(win.get("maximized", false)) else 0
-	var override_path := ProjectSettings.globalize_path("res://override.cfg")
-	var f := FileAccess.open(override_path, FileAccess.WRITE)
+	var f := FileAccess.open("user://override.cfg", FileAccess.WRITE)
 	if f == null:
 		return
 	f.store_string("[display]\n\nwindow/size/viewport_width=%d\nwindow/size/viewport_height=%d\nwindow/size/mode=%d\n" % [width, height, mode])

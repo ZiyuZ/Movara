@@ -7,6 +7,7 @@ config_version=5
 
 config/name="Movara"
 config/description="Multi-Agent Traffic Simulation Unified Client (Phase 0)"
+config/project_settings_override="user://override.cfg"
 run/main_scene="res://scenes/main.tscn"
 boot_splash/bg_color=Color(0.945098, 0.960784, 0.976471, 1)
 boot_splash/image="res://assets/icons/movara_splash.png"
