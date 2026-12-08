@@ -9,3 +9,6 @@ __pycache__/
 /python/src/movara/*.pyd
 /python/src/movara/*.pdb
 /client/.godot/
+
+# Local Godot boot window override (generated from .local/config/client.json)
+client/override.cfg
