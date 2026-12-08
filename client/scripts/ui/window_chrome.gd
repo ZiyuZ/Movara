@@ -100,7 +100,7 @@ func build(palette: CommandPalette, strings: UiStrings, maps: Array[Dictionary],
 	_btn_env = _make_toolbar_dropdown("Env", "环境", "sun", "environment.controls")
 	_strings.tooltip(_btn_env, "Environment and cockpit controls", "环境与座舱控制")
 	_strings.tooltip(_btn_play, "Run / Pause (Space)", "运行 / 暂停（空格）")
-	_strings.tooltip(_btn_view, "Toggle Map / Drive (Tab)", "切换地图／驾驶（Tab）")
+	_strings.tooltip(_btn_view, "Toggle Map Overview / Driving View (Tab)", "切换地图总览与驾驶视角（Tab）")
 	_strings.tooltip(_btn_mode, "Switch Auto / Jolt (M)", "切换自动 / 手动（M）")
 	_strings.tooltip(_command_search_button, "Command Palette (Ctrl+K or Ctrl+Shift+P)", "命令面板（Ctrl+K 或 Ctrl+Shift+P）")
 	_btn_cockpit = _make_toolbar_dropdown("Cockpit", "座舱", "eye", "cockpit.controls")
@@ -238,7 +238,7 @@ func _apply_toolbar_availability() -> void:
 
 
 func refresh_modes(running: bool, is_3d: bool, orbit: bool, manual: bool) -> void:
-	_btn_view.text = _strings.text("Map", "地图") if orbit else (_strings.text("Drive", "驾驶") if is_3d else "2D")
+	_btn_view.text = _strings.text("Map", "地图") if orbit else (_strings.text("Drive", "驾驶") if is_3d else _strings.text("2D Only", "仅 2D"))
 	_btn_play.text = _strings.text("Pause", "暂停") if running else _strings.text("Run", "运行")
 	_btn_play.icon = _icons.get("pause" if running else "play")
 	_btn_play.theme_type_variation = &"PauseToolbarButton" if running else &"RunToolbarButton"

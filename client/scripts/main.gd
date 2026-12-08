@@ -449,13 +449,13 @@ func _register_commands() -> void:
 		["audio", "volume", "音效", "音量"], _change_audio_volume.bind(0.1))
 	_command_palette.register_command("preferences.volume_down", "Preferences", "偏好设置", "Decrease Audio Volume", "降低音量",
 		["audio", "volume", "音效", "音量"], _change_audio_volume.bind(-0.1))
-	_command_palette.register_command("view.toggle", "View", "视图", "Toggle Map / Drive", "切换地图和驾驶视图",
+	_command_palette.register_command("view.toggle", "View", "视图", "Toggle Map Overview / Driving View", "切换地图总览与驾驶视角",
 		["switch", "视角"], _toggle_view, [KEY_TAB])
-	_command_palette.register_command("view.map", "View", "视图", "Map View", "连续地图",
+	_command_palette.register_command("view.map", "View", "视图", "Map Overview", "地图总览",
 		["map", "地图"], _change_view.bind(true, false, true))
-	_command_palette.register_command("view.flat", "View", "视图", "Flat 2D View", "平面二维视图",
-		["map", "二维"], _change_view.bind(false, false))
-	_command_palette.register_command("view.drive", "View", "视图", "Driving View", "驾驶视图",
+	_command_palette.register_command("view.flat", "View", "视图", "2D Only View", "仅 2D 视图",
+		["map", "二维", "2d"], _change_view.bind(false, false))
+	_command_palette.register_command("view.drive", "View", "视图", "Driving View", "驾驶视角",
 		["camera", "驾驶"], _change_view.bind(true, true))
 	_command_palette.register_command("camera.toggle", "Camera", "相机", "Toggle Chase / Driver Cockpit", "切换追尾与座舱视角",
 		["camera", "first person", "第一人称", "驾驶舱"], _toggle_camera_mode, [KEY_V, KEY_F])
@@ -588,11 +588,21 @@ func _launch_local_from_overlay(map_id: String, preset: String) -> void:
 	if _loading_overlay.visible or _launcher.is_pending():
 		return
 	_save_local_launcher_options(map_id, preset)
-	_launcher.set_pending("local")
+	var duration_key := "%s|%s" % [map_id, "2d" if _flat_2d_only() else "3d"]
+	var durations: Dictionary = _client_config.values["connection"].get("launch_durations", {})
+	var estimated_s := float(durations.get(duration_key, 0.0))
+	var start_ms := Time.get_ticks_msec()
+	_launcher.set_pending("local", estimated_s)
 	set_ui_interaction_mode(UiInteractionMode.LOCKED_ALL)
 	if not _flat_2d_only():
 		await get_tree().create_timer(0.18).timeout
 	if await _start_local_map(map_id, preset):
+		var elapsed_s := float(Time.get_ticks_msec() - start_ms) / 1000.0
+		if elapsed_s >= 0.3:
+			var updated := elapsed_s if estimated_s <= 0.0 else (0.6 * elapsed_s + 0.4 * estimated_s)
+			durations[duration_key] = snappedf(updated, 0.05)
+			_client_config.values["connection"]["launch_durations"] = durations
+			_schedule_settings_save()
 		_apply_startup_options()
 		await _complete_launch()
 	else:

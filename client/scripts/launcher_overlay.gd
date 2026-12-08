@@ -37,6 +37,8 @@ var _busy := false
 var _flat_2d_only := false
 var _pending_action := ""
 var _error_message := ""
+var _launch_start_ms := 0
+var _launch_est_s := 0.0
 
 
 func _ready() -> void:
@@ -166,15 +168,11 @@ func is_pending() -> bool:
 	return _busy
 
 
-func set_stage(english: String, chinese: String, _progress: float = 0.0) -> void:
-	if not _busy:
-		return
-	_loading_stage.text = _text(english, chinese)
-
-
 func _restore_form(animate: bool) -> void:
 	if _transition != null:
 		_transition.kill()
+	set_process(false)
+	_launch_est_s = 0.0
 	if _launch_progress != null:
 		_launch_progress.set_active(false)
 	_loading_card.hide()
@@ -285,20 +283,46 @@ func focus_remote() -> void:
 	_host.select_all()
 
 
-func set_pending(action: String) -> void:
+func set_pending(action: String, estimated_s: float = 0.0) -> void:
 	_busy = true
 	_error_message = ""
 	_pending_action = action
 	_form.hide()
 	_loading_card.show()
-	_launch_progress.set_mode(UiProgressBar.Mode.INDETERMINATE)
-	_launch_progress.set_active(true)
+	_launch_start_ms = Time.get_ticks_msec()
+	_launch_est_s = estimated_s if estimated_s >= 0.6 else 0.0
+	if _launch_est_s > 0.0:
+		_launch_progress.set_mode(UiProgressBar.Mode.DETERMINATE)
+		_launch_progress.set_value(0.02)
+		_launch_progress.set_active(true)
+		set_process(true)
+	else:
+		_launch_progress.set_mode(UiProgressBar.Mode.INDETERMINATE)
+		_launch_progress.set_active(true)
+		set_process(false)
 	if action == "local":
 		set_stage("Starting simulation core…", "正在启动仿真核心…")
 	else:
 		set_stage("Connecting to remote core…", "正在连接远端核心…")
 	_refresh_controls()
 	_update_status()
+
+
+func _process(_delta: float) -> void:
+	if not _busy or _launch_est_s <= 0.0 or _launch_progress == null:
+		set_process(false)
+		return
+	var elapsed_s := float(Time.get_ticks_msec() - _launch_start_ms) / 1000.0
+	_launch_progress.set_value(clampf(elapsed_s / _launch_est_s, 0.02, 0.96))
+
+
+func set_stage(english: String, chinese: String, progress: float = 0.0) -> void:
+	if not _busy:
+		return
+	_loading_stage.text = _text(english, chinese)
+	if _launch_est_s > 0.0 and progress >= 99.5 and _launch_progress != null:
+		_launch_progress.set_value(1.0)
+		set_process(false)
 
 
 func show_failure(action: String, message: String) -> void:

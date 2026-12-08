@@ -125,6 +125,7 @@ const DEFAULTS := {
 		"show_launcher": true, "remote_address": DEFAULT_REMOTE_ADDRESS,
 		"startup_view": "map", "start_paused": false,
 		"last_map": "", "last_traffic_model": "IdmStandard",
+		"launch_durations": {},
 	},
 	"traffic": {
 		"time_headway_s": 1.4, "min_gap_m": 2.5, "max_accel": 2.0, "comfort_decel": 3.0,
