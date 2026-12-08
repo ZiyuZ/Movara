@@ -2346,8 +2346,9 @@ func set_ui_interaction_mode(mode: UiInteractionMode) -> void:
 	for control: Control in [_tactical_2d, _viewport_display, _map_overlay, _hud]:
 		control.mouse_behavior_recursive = Control.MOUSE_BEHAVIOR_ENABLED if viewport_enabled else Control.MOUSE_BEHAVIOR_DISABLED
 		control.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_ENABLED if viewport_enabled else Control.FOCUS_BEHAVIOR_DISABLED
-	_launcher.mouse_behavior_recursive = Control.MOUSE_BEHAVIOR_DISABLED if locked else Control.MOUSE_BEHAVIOR_ENABLED
-	_launcher.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED if locked else Control.FOCUS_BEHAVIOR_ENABLED
+	var launcher_interactive := _launcher.visible and not _launcher.is_pending()
+	_launcher.mouse_behavior_recursive = Control.MOUSE_BEHAVIOR_ENABLED if launcher_interactive else Control.MOUSE_BEHAVIOR_DISABLED
+	_launcher.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_ENABLED if launcher_interactive else Control.FOCUS_BEHAVIOR_DISABLED
 	_panels.set_panel_access(mode >= UiInteractionMode.MENU_AND_TOOLBAR)
 	_refresh_toolbar_availability()
 	_update_titlebar()

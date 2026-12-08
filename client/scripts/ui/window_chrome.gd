@@ -48,18 +48,13 @@ func configure_native(root: Control, settings: Dictionary, on_close: Callable) -
 	native_enabled = DisplayServer.get_name() != "headless"
 	if not native_enabled:
 		return
-	var win := root.get_window()
-	if win != null:
-		win.visible = false
 	DisplayServer.window_set_min_size(Vector2i(1120, 680))
 	DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_BORDERLESS, true)
 	var target_size := Vector2i(int(settings["width"]), int(settings["height"]))
 	if DisplayServer.window_get_size() != target_size:
 		DisplayServer.window_set_size(target_size)
 	root.get_tree().auto_accept_quit = false
-	if win != null:
-		win.close_requested.connect(on_close)
-		win.call_deferred("set_visible", true)
+	root.get_window().close_requested.connect(on_close)
 
 
 func build(palette: CommandPalette, strings: UiStrings, maps: Array[Dictionary], traffic: Dictionary, weather: Array[String], sun: Array[String]) -> void:
@@ -209,9 +204,9 @@ func set_ui_interaction_mode(mode: UiInteractionMode) -> void:
 		if locked:
 			button.get_popup().hide()
 	for button in _window_buttons:
-		button.disabled = locked
+		button.disabled = false
 	for handle in _resize_handles:
-		handle.mouse_filter = Control.MOUSE_FILTER_IGNORE if locked else Control.MOUSE_FILTER_STOP
+		handle.mouse_filter = Control.MOUSE_FILTER_STOP
 	_apply_toolbar_availability()
 
 
