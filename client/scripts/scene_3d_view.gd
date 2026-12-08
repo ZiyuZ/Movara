@@ -93,7 +93,8 @@ var _signal_lamps: Array[Dictionary] = []
 var _glb_signal_nodes: Array[Dictionary] = []
 var _left_turn_states: Dictionary = {}
 var _left_arrow_texture: ImageTexture
-var _left_arrow_housing: BoxMesh
+var _straight_arrow_texture: ImageTexture
+var _signal_arrow_style: String = "auto"
 var _left_arrow_lens: QuadMesh
 var _signal_centers: Dictionary = {}
 var _junction_light_states: Dictionary = {}
@@ -1330,27 +1331,43 @@ func _signal_material(color: Color) -> StandardMaterial3D:
 	return material
 
 
+func set_signal_arrow_style(style: String) -> void:
+	var next := style if style in ["auto", "left_and_circle", "left_and_straight"] else "auto"
+	if _signal_arrow_style == next:
+		return
+	_signal_arrow_style = next
+	_refresh_signal_lamps()
+
+
+func _ensure_signal_arrow_textures() -> void:
+	if _left_arrow_texture != null and _straight_arrow_texture != null:
+		return
+	var left_img := Image.create_empty(64, 64, false, Image.FORMAT_RGBA8)
+	var up_img := Image.create_empty(64, 64, false, Image.FORMAT_RGBA8)
+	left_img.fill(Color(0.0, 0.0, 0.0, 0.0))
+	up_img.fill(Color(0.0, 0.0, 0.0, 0.0))
+	for y in 64:
+		for x in 64:
+			var dx := float(x) - 31.5
+			var dy := float(y) - 31.5
+			if dx * dx + dy * dy > 30.0 * 30.0:
+				continue
+			var l_shaft := x >= 20 and x <= 50 and absi(y - 32) <= 4
+			var l_chevron := x >= 12 and x <= 30 and absi(absi(y - 32) - (x - 12)) <= 5
+			left_img.set_pixel(x, y, Color(1.0, 1.0, 1.0, 1.0) if (l_shaft or l_chevron) else Color(0.04, 0.05, 0.06, 0.92))
+			var u_shaft := y >= 20 and y <= 50 and absi(x - 32) <= 4
+			var u_chevron := y >= 12 and y <= 30 and absi(absi(x - 32) - (y - 12)) <= 5
+			up_img.set_pixel(x, y, Color(1.0, 1.0, 1.0, 1.0) if (u_shaft or u_chevron) else Color(0.04, 0.05, 0.06, 0.92))
+	_left_arrow_texture = ImageTexture.create_from_image(left_img)
+	_straight_arrow_texture = ImageTexture.create_from_image(up_img)
+	_left_arrow_lens = QuadMesh.new()
+	_left_arrow_lens.size = Vector2(0.30, 0.30)
+
+
 func _make_left_arrow(position: Vector3, facing: Vector3) -> MeshInstance3D:
-	if _left_arrow_texture == null:
-		var image := Image.create_empty(64, 64, false, Image.FORMAT_RGBA8)
-		image.fill(Color(0.0, 0.0, 0.0, 0.0))
-		for y in 64:
-			for x in 64:
-				var dx := float(x) - 31.5
-				var dy := float(y) - 31.5
-				if dx * dx + dy * dy > 30.0 * 30.0:
-					continue
-				var shaft := x >= 20 and x <= 50 and absi(y - 32) <= 4
-				var chevron := x >= 12 and x <= 30 and absi(absi(y - 32) - (x - 12)) <= 5
-				if shaft or chevron:
-					image.set_pixel(x, y, Color(1.0, 1.0, 1.0, 1.0))
-				else:
-					image.set_pixel(x, y, Color(0.04, 0.05, 0.06, 0.92))
-		_left_arrow_texture = ImageTexture.create_from_image(image)
-		_left_arrow_lens = QuadMesh.new()
-		_left_arrow_lens.size = Vector2(0.30, 0.30)
+	_ensure_signal_arrow_textures()
 	var lens := MeshInstance3D.new()
-	lens.name = "LeftTurnArrowOverlay"
+	lens.name = "SignalArrowOverlay"
 	lens.mesh = _left_arrow_lens
 	lens.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_world_root.add_child(lens)
@@ -1369,12 +1386,17 @@ func _make_left_arrow(position: Vector3, facing: Vector3) -> MeshInstance3D:
 	return lens
 
 
-func _refresh_left_arrow(head: Dictionary, energy: float) -> bool:
+func _refresh_left_arrow(head: Dictionary, energy: float, through_color: String = "") -> bool:
 	var turns: Dictionary = _left_turn_states.get(head.get("junction_id", -1), {})
-	var signal_color: String = turns.get(head["group"], turns.get(head.get("approach", ""), ""))
-	var active := signal_color in ["Green", "Yellow"]
+	var left_color: String = turns.get(head["group"], turns.get(head.get("approach", ""), ""))
+	var show_left := left_color in ["Green", "Yellow"]
+	var has_protected_scheme := not turns.is_empty()
+	var use_straight_arrow := has_protected_scheme and (through_color in ["Green", "Yellow"]) and (
+		_signal_arrow_style == "left_and_straight"
+		or (_signal_arrow_style == "auto" and turns.has(head["group"]))
+	)
 	var arrow: MeshInstance3D = head.get("arrow")
-	if not active:
+	if not show_left and not use_straight_arrow:
 		if arrow != null:
 			arrow.hide()
 		return false
@@ -1382,8 +1404,11 @@ func _refresh_left_arrow(head: Dictionary, energy: float) -> bool:
 		arrow = _make_left_arrow(head["position"], head["facing"])
 		head["arrow"] = arrow
 	arrow.show()
+	var tex := _left_arrow_texture if show_left else _straight_arrow_texture
+	var col := _signal_color(left_color if show_left else through_color)
 	var material := arrow.material_override as StandardMaterial3D
-	var col := _signal_color(signal_color)
+	material.albedo_texture = tex
+	material.emission_texture = tex
 	material.albedo_color = col
 	material.emission = col
 	material.emission_energy_multiplier = energy
@@ -1394,11 +1419,12 @@ func _refresh_signal_lamps() -> void:
 	var energy := 5.5 if night_lighting_available() else 2.6
 	for lamp in _signal_lamps:
 		var material: StandardMaterial3D = lamp["mat"]
-		var color := _signal_color(_north_south_signal if lamp["group"] == "NorthSouth" else _east_west_signal)
+		var target := _north_south_signal if lamp["group"] == "NorthSouth" else _east_west_signal
+		var color := _signal_color(target)
 		material.albedo_color = color
 		material.emission = color
 		material.emission_energy_multiplier = energy
-		_refresh_left_arrow(lamp, energy)
+		_refresh_left_arrow(lamp, energy, target)
 	for bulb in _glb_signal_nodes:
 		var powered: MeshInstance3D = bulb["on"]
 		var unpowered: MeshInstance3D = bulb.get("off")
@@ -1406,12 +1432,12 @@ func _refresh_signal_lamps() -> void:
 		var target := _east_west_signal if east_west else _north_south_signal
 		if _junction_light_states.has(bulb["junction_id"]):
 			target = _junction_light_states[bulb["junction_id"]][int(east_west)]
-		var left_override := false
+		var arrow_override := false
 		if bulb["color"] == "Green":
-			left_override = _refresh_left_arrow(bulb, energy)
-		powered.visible = (bulb["color"] == target) and not left_override
+			arrow_override = _refresh_left_arrow(bulb, energy, target)
+		powered.visible = (bulb["color"] == target) and not arrow_override
 		if unpowered != null:
-			unpowered.visible = not powered.visible and not left_override
+			unpowered.visible = not powered.visible and not arrow_override
 		(bulb["mat"] as StandardMaterial3D).emission_energy_multiplier = energy
 
 

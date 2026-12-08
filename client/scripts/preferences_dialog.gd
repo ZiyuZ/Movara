@@ -13,6 +13,7 @@ var _backdrop: ColorRect
 var _card: PanelContainer
 var _quality_picker: OptionButton
 var _shadow_picker: OptionButton
+var _signal_arrow_picker: OptionButton
 
 
 func build(config: ClientConfig, strings: UiStrings, close_icon: Texture2D = null) -> void:
@@ -79,6 +80,10 @@ func build(config: ClientConfig, strings: UiStrings, close_icon: Texture2D = nul
 	_strings.options(_shadow_picker, ClientConfig.SHADOW_QUALITIES, UiStrings.SHADOW_QUALITY_LABELS)
 	_shadow_picker.item_selected.connect(_on_shadow_selected)
 
+	_signal_arrow_picker = _add_picker_row(column, "Protected Left Style", "保护左转灯型")
+	_strings.options(_signal_arrow_picker, ClientConfig.SIGNAL_ARROW_STYLES, UiStrings.SIGNAL_ARROW_STYLE_LABELS)
+	_signal_arrow_picker.item_selected.connect(_on_signal_arrow_selected)
+
 	var note := Label.new()
 	note.theme_type_variation = &"MutedLabel"
 	note.add_theme_font_size_override("font_size", 12)
@@ -130,7 +135,11 @@ func apply_preferences() -> void:
 	if _client_config == null:
 		return
 	var graphics: Dictionary = _client_config.values["graphics"]
-	_sync_pickers(String(graphics.get("quality_preset", "medium")), String(graphics.get("shadow_quality", "medium")))
+	_sync_pickers(
+		String(graphics.get("quality_preset", "medium")),
+		String(graphics.get("shadow_quality", "medium")),
+		String(graphics.get("signal_arrow_style", "auto"))
+	)
 
 
 func refresh_theme() -> void:
@@ -146,7 +155,7 @@ func select_quality_preset(preset: String, notify: bool = true) -> void:
 	var graphics: Dictionary = _client_config.values["graphics"]
 	graphics["quality_preset"] = resolved
 	graphics["shadow_quality"] = linked_shadow
-	_sync_pickers(resolved, linked_shadow)
+	_sync_pickers(resolved, linked_shadow, String(graphics.get("signal_arrow_style", "auto")))
 	if notify:
 		graphics_settings_changed.emit(resolved, linked_shadow)
 		settings_changed.emit()
@@ -157,9 +166,19 @@ func select_shadow_quality(shadow: String, notify: bool = true) -> void:
 	var graphics: Dictionary = _client_config.values["graphics"]
 	graphics["shadow_quality"] = resolved
 	var quality := String(graphics.get("quality_preset", "medium"))
-	_sync_pickers(quality, resolved)
+	_sync_pickers(quality, resolved, String(graphics.get("signal_arrow_style", "auto")))
 	if notify:
 		graphics_settings_changed.emit(quality, resolved)
+		settings_changed.emit()
+
+
+func select_signal_arrow_style(style: String, notify: bool = true) -> void:
+	var resolved := style if style in ClientConfig.SIGNAL_ARROW_STYLES else "auto"
+	var graphics: Dictionary = _client_config.values["graphics"]
+	graphics["signal_arrow_style"] = resolved
+	_sync_pickers(String(graphics.get("quality_preset", "medium")), String(graphics.get("shadow_quality", "medium")), resolved)
+	if notify:
+		graphics_settings_changed.emit(String(graphics.get("quality_preset", "medium")), String(graphics.get("shadow_quality", "medium")))
 		settings_changed.emit()
 
 
@@ -180,11 +199,13 @@ func _add_picker_row(parent: VBoxContainer, english: String, chinese: String) ->
 	return picker
 
 
-func _sync_pickers(quality: String, shadow: String) -> void:
+func _sync_pickers(quality: String, shadow: String, arrow_style: String = "auto") -> void:
 	if _quality_picker != null:
 		_quality_picker.select(maxi(0, ClientConfig.QUALITY_PRESETS.find(quality)))
 	if _shadow_picker != null:
 		_shadow_picker.select(maxi(0, ClientConfig.SHADOW_QUALITIES.find(shadow)))
+	if _signal_arrow_picker != null:
+		_signal_arrow_picker.select(maxi(0, ClientConfig.SIGNAL_ARROW_STYLES.find(arrow_style)))
 
 
 func _on_quality_selected(index: int) -> void:
@@ -197,7 +218,13 @@ func _on_shadow_selected(index: int) -> void:
 		select_shadow_quality(ClientConfig.SHADOW_QUALITIES[index], true)
 
 
+func _on_signal_arrow_selected(index: int) -> void:
+	if index >= 0 and index < ClientConfig.SIGNAL_ARROW_STYLES.size():
+		select_signal_arrow_style(ClientConfig.SIGNAL_ARROW_STYLES[index], true)
+
+
 func _reset_graphics_defaults() -> void:
+	select_signal_arrow_style("auto", false)
 	select_quality_preset("medium", true)
 
 

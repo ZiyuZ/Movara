@@ -60,4 +60,6 @@
 - [x] Phase 2S：偏好设置新增纯 2D 轻量模式（`ui.flat_2d_only`，启用时跳过 3D 场景加载），常规模式下 `Tab` 精简为连续地图总览与驾驶视角二元切换
 - [x] Phase 2T：CARLA Traffic Manager 交通流基线、运行时车流密度与分模型细粒度参数面板、地图/自由视角滚轮纯缩放重构
 - [x] Phase 2U：通用场景事件系统（`Trigger + Target + Action` 统一内核引擎、写实与自动生成双策略、Python SDK 与客户端 Debug 面板统一接入，详见[通用场景事件系统](core/scenario_events.md)）
+- [ ] Phase 2V：按 ASAM OpenDRIVE 标准解析静态交通标志（限速牌、Stop 停车让行、Yield 让行、黄闪警示）并耦合至微观交通流与 2D/3D 展示
+- [ ] Phase 2W：单信号灯头（Per-Head / Per-Lane）独立相位与灯型配置（支持对单个灯头独立控制与定制）
 - [ ] Phase 3：接入罗技方向盘输入与纯 Rust DirectInput 力反馈（FFB）、前挡风玻璃雨滴/雨刮，以及 3DGS `.ply` 深度遮挡验证

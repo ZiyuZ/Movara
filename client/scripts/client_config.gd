@@ -7,6 +7,7 @@ const LIGHT_BRIGHTNESS_KEYS := ["streetlight_brightness", "npc_headlight_brightn
 const HEADLIGHT_MODES: Array[String] = ["Auto", "Off", "Low Beam", "High Beam"]
 const QUALITY_PRESETS: Array[String] = ["low", "medium", "high", "ultra"]
 const SHADOW_QUALITIES: Array[String] = ["off", "low", "medium", "high"]
+const SIGNAL_ARROW_STYLES: Array[String] = ["auto", "left_and_circle", "left_and_straight"]
 const QUALITY_DEFAULT_SHADOWS := {
 	"low": "low",
 	"medium": "medium",
@@ -143,6 +144,7 @@ const DEFAULTS := {
 	"graphics": {
 		"quality_preset": "medium",
 		"shadow_quality": "medium",
+		"signal_arrow_style": "auto",
 	},
 }
 
@@ -272,11 +274,11 @@ func load_settings() -> Error:
 			connection["startup_view"] = "map"
 		elif sv == "3d":
 			connection["startup_view"] = "driving"
-		elif sv in ["map", "driving"]:
+		elif sv in ["map", "driving", "flat_2d"]:
 			connection["startup_view"] = sv
 		else:
 			connection["startup_view"] = "map"
-	if connection["startup_view"] not in ["map", "driving"]:
+	if connection["startup_view"] not in ["map", "driving", "flat_2d"]:
 		connection["startup_view"] = "map"
 	if connection["last_traffic_model"] not in TRAFFIC_DEFAULTS:
 		connection["last_traffic_model"] = "IdmStandard"

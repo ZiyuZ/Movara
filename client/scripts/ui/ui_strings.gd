@@ -12,6 +12,11 @@ const SHADOW_QUALITY_LABELS := {
 	"medium": ["Medium", "中"],
 	"high": ["High", "高"],
 }
+const SIGNAL_ARROW_STYLE_LABELS := {
+	"auto": ["Auto (By Left-Turn Lane)", "自动（按左转专用道）"],
+	"left_and_circle": ["Left Arrow + Circle", "左箭头 + 圆形灯"],
+	"left_and_straight": ["Left Arrow + Straight Arrow", "左箭头 + 上箭头"],
+}
 
 var language := "en"
 var _labels: Dictionary = {}

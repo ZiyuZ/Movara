@@ -590,7 +590,8 @@ func _launch_local_from_overlay(map_id: String, preset: String) -> void:
 	_save_local_launcher_options(map_id, preset)
 	_launcher.set_pending("local")
 	set_ui_interaction_mode(UiInteractionMode.LOCKED_ALL)
-	await get_tree().create_timer(0.18).timeout
+	if not _flat_2d_only():
+		await get_tree().create_timer(0.18).timeout
 	if await _start_local_map(map_id, preset):
 		_apply_startup_options()
 		await _complete_launch()
@@ -623,7 +624,8 @@ func _launch_remote_from_overlay(address: String) -> void:
 
 func _complete_launch() -> void:
 	_launcher.set_stage("Ready", "准备就绪", 100.0)
-	await get_tree().create_timer(0.3).timeout
+	if not _flat_2d_only():
+		await get_tree().create_timer(0.3).timeout
 	_dismiss_launcher()
 	if _quit_pending:
 		_quit_client.call_deferred()
@@ -668,6 +670,7 @@ func _apply_graphics_settings() -> void:
 	var graphics: Dictionary = _client_config.values["graphics"]
 	if _scene_3d != null:
 		_scene_3d.apply_graphics_settings(String(graphics["quality_preset"]), String(graphics["shadow_quality"]))
+		_scene_3d.set_signal_arrow_style(String(graphics.get("signal_arrow_style", "auto")))
 	if _preferences_dialog != null:
 		_preferences_dialog.apply_preferences()
 
