@@ -47,6 +47,10 @@ const core = [
             },
             link('执行与记录', 'docs/zh/core/execution'),
             link('行为模型', 'docs/zh/core/models'),
+            link('环境与道路异常', 'docs/zh/core/environment'),
+            link('冲突消解与安全护盾', 'docs/zh/core/conflict_resolution'),
+            link('交通信号控制', 'docs/zh/core/signal_control'),
+            link('通用场景事件系统', 'docs/zh/core/scenario_events'),
         ],
     },
 ];
@@ -59,6 +63,7 @@ const client = [{
         link('视觉与组件', 'docs/zh/client/visual-design'),
         link('设计参数', 'docs/zh/client/tokens'),
         link('组件与操作规则', 'docs/zh/client/components'),
+        link('视口布局编辑与属性浮层', 'docs/zh/client/hud_layout_editor'),
         link('轨迹编辑交互', 'docs/zh/client/trajectory-editor'),
         link('工作区原型', 'docs/zh/client/prototype/README'),
     ],
