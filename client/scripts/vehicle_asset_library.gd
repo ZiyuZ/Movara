@@ -13,8 +13,10 @@ const HEAVY_POOL: Array[String] = ["bus", "truck_2t"]
 const PEDESTRIAN_ASSETS: Array[String] = ["human_casual", "human_elegant"]
 const PEDESTRIAN_HEIGHTS: Array[float] = [1.38, 1.52, 1.62, 1.68, 1.74, 1.79, 1.84]
 const BICYCLE_ASSETS: Array[String] = ["crossbike", "leisurebike", "roadbike"]
-const COCKPIT_CACHE_VERSION := 3
+const COCKPIT_CACHE_VERSION := 4
 const LARGE_GLB_BYTES := 8 * 1024 * 1024
+const COCKPIT_MAX_TEX_DIM := 1024
+const NPC_MAX_TEX_DIM := 512
 # Measured in the imported coordinate system, including the centimeter units of Honda e.
 const EGO_ASSET_ID := "lexus_rx450h"
 const NPC_PAINT_PALETTE: Array[Color] = [
@@ -171,7 +173,7 @@ func instantiate_pedestrian(entity_id: int) -> Node3D:
 			var instance := prototype.duplicate() as Node3D
 			if id in PEDESTRIAN_ASSETS:
 				instance.scale = Vector3.ONE * (pedestrian_height(entity_id) / float(prototype.get_meta("pose_height")))
-			configure_npc_shadows(instance)
+			_apply_pedestrian_shadow_proxy(instance)
 			return instance
 	return null
 
@@ -219,7 +221,10 @@ func instantiate_vehicle(asset_id: String, target_length: float = 0.0, paint_see
 		var pedal_state := _attach_cyclist_rider(wrapper, instance, instance.scale.x, maxi(0, rider_seed if rider_seed >= 0 else paint_seed), asset_id in BICYCLE_ASSETS)
 		if pedal_state != null:
 			rig["cyclist_pedal"] = pedal_state
-	configure_npc_shadows(wrapper)
+	if _carla_vehicle_ids.has(asset_id):
+		_apply_shadow_proxy(wrapper, rig["bounds"], _carla_cyclists.has(asset_id))
+	else:
+		configure_npc_shadows(wrapper)
 	return rig
 
 
@@ -540,6 +545,136 @@ static func configure_npc_shadows(visual: Node3D) -> void:
 		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if opaque else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
+static func _disable_visual_shadows(visual: Node3D, visibility_end: float = 0.0) -> void:
+	var meshes: Array[Node] = visual.find_children("*", "MeshInstance3D", true, false)
+	if visual is MeshInstance3D:
+		meshes.append(visual)
+	for child in meshes:
+		var mesh := child as MeshInstance3D
+		if mesh == null or mesh.mesh == null or mesh.get_parent() is LightRig:
+			continue
+		if (mesh.layers & 1) == 0 or mesh.name in ["DigitalClusterScreen", "ClusterBacking"]:
+			continue
+		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if visibility_end > 0.0:
+			mesh.visibility_range_end = visibility_end
+
+
+static func _attach_box_shadow_proxy(parent: Node3D, proxy_name: String, size: Vector3, center: Vector3, visibility_end: float) -> void:
+	var box := BoxMesh.new()
+	box.size = size
+	var proxy := MeshInstance3D.new()
+	proxy.name = proxy_name
+	proxy.mesh = box
+	proxy.position = center
+	proxy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+	proxy.visibility_range_end = visibility_end
+	parent.add_child(proxy)
+
+
+static func _apply_shadow_proxy(wrapper: Node3D, bounds: AABB, is_cyclist: bool) -> void:
+	_disable_visual_shadows(wrapper, 180.0 if is_cyclist else 220.0)
+	if bounds.size.length_squared() < 0.01:
+		return
+	var s := bounds.size
+	var c := bounds.get_center()
+	if is_cyclist:
+		_attach_box_shadow_proxy(wrapper, "CyclistShadowProxy", Vector3(s.x * 0.85, s.y * 0.85, maxf(s.z * 0.55, 0.35)), Vector3(c.x, bounds.position.y + s.y * 0.45, c.z), 100.0)
+		return
+	var lower_h := s.y * 0.52
+	_attach_box_shadow_proxy(wrapper, "BodyShadowProxy", Vector3(s.x * 0.94, lower_h, s.z * 0.90), Vector3(c.x, bounds.position.y + lower_h * 0.5 + 0.14, c.z), 135.0)
+	var upper_h := s.y * 0.42
+	_attach_box_shadow_proxy(wrapper, "CabinShadowProxy", Vector3(s.x * 0.54, upper_h, s.z * 0.78), Vector3(c.x - s.x * 0.06, bounds.position.y + lower_h + upper_h * 0.45, c.z), 135.0)
+
+
+static func _apply_pedestrian_shadow_proxy(visual: Node3D) -> void:
+	_disable_visual_shadows(visual, 120.0)
+	_attach_box_shadow_proxy(visual, "PedestrianShadowProxy", Vector3(0.38, 1.62, 0.38), Vector3(0.0, 0.82, 0.0), 85.0)
+
+
+static func configure_ego_shadows(visual: Node3D, bounds: AABB) -> void:
+	_disable_visual_shadows(visual, 0.0)
+	if bounds.size.length_squared() < 0.01:
+		return
+	var s := bounds.size
+	var c := bounds.get_center()
+	var lower_h := s.y * 0.52
+	_attach_box_shadow_proxy(visual, "EgoBodyShadowProxy", Vector3(s.x * 0.94, lower_h, s.z * 0.90), Vector3(c.x, bounds.position.y + lower_h * 0.5 + 0.14, c.z), 140.0)
+	var upper_h := s.y * 0.42
+	_attach_box_shadow_proxy(visual, "EgoCabinShadowProxy", Vector3(s.x * 0.54, upper_h, s.z * 0.78), Vector3(c.x - s.x * 0.06, bounds.position.y + lower_h + upper_h * 0.45, c.z), 140.0)
+	for child in visual.find_children("*", "MeshInstance3D", true, false):
+		var mesh := child as MeshInstance3D
+		if mesh == null or mesh.mesh == null or (mesh.layers & 1) == 0:
+			continue
+		var lower := mesh.name.to_lower()
+		if "seat" in lower or "dash" in lower or "doorpanel" in lower or "console" in lower or "caliper" in lower or "disc" in lower or "carpet" in lower:
+			mesh.visibility_range_end = 14.0
+
+
+static func optimize_image_in_place(img: Image, max_dim: int, use_s3tc: bool = true) -> bool:
+	if img == null or img.is_empty():
+		return false
+	var changed := false
+	var w := img.get_width()
+	var h := img.get_height()
+	if w > max_dim or h > max_dim:
+		var scale_f := float(max_dim) / float(maxi(w, h))
+		var nw := maxi(4, (roundi(float(w) * scale_f) + 3) & ~3)
+		var nh := maxi(4, (roundi(float(h) * scale_f) + 3) & ~3)
+		if img.is_compressed():
+			img.decompress()
+		img.resize(nw, nh, Image.INTERPOLATE_BILINEAR)
+		w = nw
+		h = nh
+		changed = true
+	if not img.has_mipmaps():
+		if img.is_compressed():
+			img.decompress()
+		img.generate_mipmaps()
+		changed = true
+	if use_s3tc and not img.is_compressed() and w >= 4 and h >= 4 and (w % 4 == 0) and (h % 4 == 0):
+		var fmt := img.get_format()
+		if fmt == Image.FORMAT_RGB8 or fmt == Image.FORMAT_RGBA8:
+			if img.compress(Image.COMPRESS_S3TC) == OK:
+				changed = true
+	return changed
+
+
+static func _optimize_subtree_textures(root: Node, max_dim: int) -> void:
+	var tex_cache: Dictionary = {}
+	var seen_mats: Dictionary = {}
+	var meshes: Array[Node] = root.find_children("*", "MeshInstance3D", true, false)
+	if root is MeshInstance3D:
+		meshes.append(root)
+	for child in meshes:
+		var mi := child as MeshInstance3D
+		if mi == null or mi.mesh == null:
+			continue
+		for s in mi.mesh.get_surface_count():
+			var mat := mi.get_active_material(s) as StandardMaterial3D
+			if mat == null or seen_mats.has(mat.get_instance_id()):
+				continue
+			seen_mats[mat.get_instance_id()] = true
+			for prop in ["albedo_texture", "normal_texture", "roughness_texture", "metallic_texture", "ao_texture", "emission_texture"]:
+				var tex = mat.get(prop)
+				if not tex is Texture2D:
+					continue
+				var rid: RID = (tex as Texture2D).get_rid()
+				if tex_cache.has(rid):
+					mat.set(prop, tex_cache[rid])
+					continue
+				var img := (tex as Texture2D).get_image()
+				if img == null or img.is_empty():
+					continue
+				var copy := img.duplicate() as Image
+				if optimize_image_in_place(copy, max_dim, true):
+					var new_tex := ImageTexture.create_from_image(copy)
+					tex_cache[rid] = new_tex
+					mat.set(prop, new_tex)
+				else:
+					tex_cache[rid] = tex
+
+
 static func mount_fallback_lights(visual: Node3D, bounds: AABB) -> LightRig:
 	var lights := LightRig.new()
 	lights.mount(visual, Profiles.resolve({}, bounds))
@@ -658,6 +793,7 @@ func _load_prototype(asset_id: String, full_path: String, cache: String, profile
 	var bounds: AABB = norm["bounds"]
 	proto.set_meta("model_bounds", bounds)
 	proto.set_meta("model_length", bounds.size.x if bounds.size.x > 0.5 else 4.5)
+	_optimize_subtree_textures(proto, COCKPIT_MAX_TEX_DIM if _cockpit_names.has(asset_id) else NPC_MAX_TEX_DIM)
 	if _motion_sets.has(asset_id):
 		_carla_animations.bind_clips(proto, _base_dir.path_join("carla/animations"), _motion_sets[asset_id])
 	if not cache.is_empty():
@@ -759,7 +895,10 @@ func _load_local_texture(path: String) -> ImageTexture:
 	if not FileAccess.file_exists(path):
 		return null
 	var image := Image.load_from_file(path)
-	return ImageTexture.create_from_image(image) if image != null and not image.is_empty() else null
+	if image == null or image.is_empty():
+		return null
+	optimize_image_in_place(image, NPC_MAX_TEX_DIM, true)
+	return ImageTexture.create_from_image(image)
 
 
 func _strip_collider_meshes(node: Node) -> void:

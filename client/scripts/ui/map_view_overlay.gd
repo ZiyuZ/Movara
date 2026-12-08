@@ -2,6 +2,7 @@ extends Control
 
 signal junction_focus_requested(junction: Dictionary)
 signal follow_changed(id: int)
+signal vehicle_chase_requested(entity_id: int)
 signal driver_view_requested(entity_id: int)
 signal return_to_ego_requested
 signal reset_north_requested
@@ -71,7 +72,7 @@ func build(strings: UiStrings, close_icon: Texture2D) -> void:
 	entity_card.close_requested.connect(func() -> void:
 		selected_entity = -1
 		queue_redraw())
-	entity_card.follow_requested.connect(func() -> void: set_follow(-1 if follow_id == selected_entity else selected_entity))
+	entity_card.follow_requested.connect(func() -> void: _activate_entity_follow(selected_entity, false))
 	entity_card.drive_requested.connect(func() -> void: driver_view_requested.emit(selected_entity))
 	_build_compass_button()
 	_build_return_button()
@@ -283,11 +284,22 @@ func pick(pointer: Vector2, activate: bool = false) -> void:
 			entity_card.show()
 			entity_card.reset_size()
 			if activate:
-				set_follow(selected_entity)
+				_activate_entity_follow(selected_entity, true)
 		else:
 			entity_card.dismiss_animated()
 	_refresh_cards()
 	queue_redraw()
+
+
+func _activate_entity_follow(id: int, is_double_click: bool) -> void:
+	var entry: Dictionary = _entities.get(id, {})
+	var kind := String(entry.get("state", {}).get("kind", ""))
+	if kind in ["EgoVehicle", "BackgroundVehicle", "Cyclist"]:
+		vehicle_chase_requested.emit(id)
+	elif is_double_click:
+		set_follow(id)
+	else:
+		set_follow(-1 if follow_id == id else id)
 
 
 func dismiss_cards() -> void:

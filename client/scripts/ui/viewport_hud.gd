@@ -102,10 +102,9 @@ func build(config: ClientConfig, palette: CommandPalette, strings: UiStrings, sc
 	add_child(hint_panel)
 
 	_hint_label = Label.new()
-	_hint_label.clip_text = true
-	_hint_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_hint_label.add_theme_font_size_override("font_size", 12)
 	hint_panel.add_child(_hint_label)
+	resized.connect(_fit_all_hud_labels)
 
 	_build_hud_layout_editor(self)
 
@@ -183,14 +182,15 @@ func update_status(snapshot: Dictionary, bridge: MovaraBridge, ego_id: int, halt
 	_refresh_telemetry()
 
 	if map_orbit:
-		_hint_label.text = _strings.text("Wheel Zoom · LMB Pan / Select · RMB Orbit · Tab View · V Cockpit · Home Ego",
-			"滚轮缩放 · 左键平移或选择 · 右键旋转 · Tab 切换视图 · V 座舱 · Home 主车")
+		_hint_label.text = _strings.text("Wheel Zoom · LMB Pan / Select · Dbl-Click Focus · RMB Orbit · Tab View · V First-Person · Home Ego",
+			"滚轮缩放 · 左键平移或选择 · 双击聚焦车辆 · 右键旋转 · Tab 切换视图 · V 第一人称 · Home 主车")
 	elif is_3d_view:
-		_hint_label.text = _strings.text("Wheel Zoom · RMB Look · Tab View · V Camera · Home Ego · M Auto/Jolt · WASD Drive · Z/X Gear · L Lights · Space Run · R Reset",
-			"滚轮缩放 · 右键环顾 · Tab 切换视图 · V 视角 · Home 主车 · M 自动／手动 · WASD 驾驶 · Z/X 换挡 · L 车灯 · 空格运行 · R 重置")
+		_hint_label.text = _strings.text("Wheel Zoom / Mode · LMB Drag Map · RMB Orbit · Tab Map · V First-Person · Home Ego · M Auto/Jolt · WASD Drive · Space Run",
+			"滚轮缩放或切视角 · 左键拖动进全局地图 · 右键环顾 · Tab 地图 · V 第一人称 · Home 主车 · M 自动／手动 · WASD 驾驶 · 空格运行")
 	else:
 		_hint_label.text = _strings.text("Wheel Zoom · LMB Pan / Select · RMB Rotate",
 			"滚轮缩放 · 左键平移或选择 · 右键旋转")
+	_fit_hud_label(_hint_panel, _hint_label)
 
 
 func _process(_delta: float) -> void:
@@ -476,13 +476,37 @@ func _build_telemetry_panel(stage: Control) -> void:
 
 	_status_label = Label.new()
 	_status_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_status_label.clip_text = true
-	_status_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_status_label.add_theme_font_size_override("font_size", 12)
 	var font := SystemFont.new()
 	font.font_names = PackedStringArray(["Cascadia Mono", "Consolas", "Monospace"])
 	_status_label.add_theme_font_override("font", font)
 	_telemetry_panel.add_child(_status_label)
+
+
+func _fit_all_hud_labels() -> void:
+	if _telemetry_panel != null and _status_label != null:
+		_fit_hud_label(_telemetry_panel, _status_label)
+	if _hint_panel != null and _hint_label != null:
+		_fit_hud_label(_hint_panel, _hint_label)
+
+
+func _fit_hud_label(panel: PanelContainer, label: Label) -> void:
+	if panel == null or label == null or size.x <= 0.0:
+		return
+	var font := label.get_theme_font("font")
+	var font_size := label.get_theme_font_size("font_size")
+	var text_w := font.get_string_size(label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x if font != null else 0.0
+	var max_safe_w := maxf(size.x - 36.0, 240.0)
+	var style := panel.get_theme_stylebox("panel")
+	var pad_x := (style.get_margin(SIDE_LEFT) + style.get_margin(SIDE_RIGHT)) if style != null else 18.0
+	if text_w + pad_x > max_safe_w:
+		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		label.custom_minimum_size.x = maxf(max_safe_w - pad_x, 120.0)
+	else:
+		label.autowrap_mode = TextServer.AUTOWRAP_OFF
+		label.custom_minimum_size.x = 0.0
+	if _hud_layout_editor != null:
+		_hud_layout_editor.apply_layout()
 
 
 func _refresh_telemetry() -> void:
@@ -502,6 +526,7 @@ func _refresh_telemetry() -> void:
 	if _client_config.values["layout"]["telemetry"]["detailed"]:
 		_status_label.text += _strings.text("  Ped:%d  Haz:%d", "  行人:%d  抛洒物:%d") % [
 			snapshot_data.get("entities", []).size() - vehicles, snapshot_data.get("hazards", []).size()]
+	_fit_hud_label(_telemetry_panel, _status_label)
 
 
 func _signal_status_text(state: String) -> String:

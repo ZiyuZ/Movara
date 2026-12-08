@@ -176,7 +176,10 @@ func _build_exterior_visual() -> void:
 		wheel.rotation = Vector3(PI * 0.5, 0.0, 0.0)
 		wheel.position = Vector3(offset.x, 0.34, offset.z)
 		_exterior_root.add_child(wheel)
-	VehicleAssetLibrary.configure_npc_shadows(_exterior_root)
+	if not _vehicle_rig.is_empty():
+		VehicleAssetLibrary.configure_ego_shadows(_exterior_root, _vehicle_rig["bounds"])
+	else:
+		VehicleAssetLibrary.configure_npc_shadows(_exterior_root)
 
 
 func _build_headlights() -> void:
@@ -417,7 +420,10 @@ func set_ego_model(id: String) -> bool:
 	_build_cockpit_interior()
 	_default_eye_position = driver_eye_mount.position
 	_build_physical_mirrors()
-	VehicleAssetLibrary.configure_npc_shadows(_exterior_root)
+	if not _vehicle_rig.is_empty():
+		VehicleAssetLibrary.configure_ego_shadows(_exterior_root, _vehicle_rig["bounds"])
+	else:
+		VehicleAssetLibrary.configure_npc_shadows(_exterior_root)
 	set_visual_steering(_steer_angle)
 	_set_gear(gear)
 	_apply_headlights()

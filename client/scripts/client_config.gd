@@ -69,7 +69,7 @@ const LAYOUT_SPECS := {
 		"scale": ["Scale", "缩放", 1.0, 0.7, 1.5, 0.05, "×"],
 		"show_speed": ["Speed", "车速", true], "show_gear": ["Gear", "档位", true], "show_turn_signals": ["Turn Signals", "转向灯", true],
 	}],
-	"telemetry": ["Status Overlay", "状态浮层", Vector4(1, 0, -18, 18), Vector2(320, 38), Vector2(145, 28), Vector2(650, 130), {
+	"telemetry": ["Status Overlay", "状态浮层", Vector4(1, 0, -18, 18), Vector2(380, 34), Vector2(145, 28), Vector2(920, 160), {
 		"opacity": ["Opacity", "透明度", 1.0, 0.3, 1.0, 0.01, "%"],
 		"detailed": ["Detailed", "详细模式", false],
 	}],
@@ -78,7 +78,7 @@ const LAYOUT_SPECS := {
 		"fade_s": ["Fade", "淡出时长", 3.0, 0.5, 8.0, 0.5, "s"],
 		"max_items": ["Visible Bubbles", "可见条数", 5.0, 1.0, 8.0, 1.0, ""],
 	}],
-	"key_hints": ["Key Hints", "操作提示", Vector4(1, 1, -14, -12), Vector2(590, 29), Vector2(160, 27), Vector2(1000, 120), {}],
+	"key_hints": ["Key Hints", "操作提示", Vector4(1, 1, -14, -12), Vector2(680, 29), Vector2(160, 27), Vector2(1280, 140), {}],
 }
 
 const SIGNAL_STRATEGIES := {

@@ -61,6 +61,7 @@ var is_3d_view: bool = false
 var map_orbit_mode := false
 var _map_overlay: MapViewOverlay
 var _map_press := Vector2.INF
+var _chase_lmb_press := Vector2.INF
 var _map_left_drag := false
 var _map_double_click := false
 var _map_right_drag := false
@@ -243,6 +244,7 @@ func _build_ui() -> void:
 	_map_overlay.junction_card.timing_requested.connect(_set_junction_signal)
 	_map_overlay.junction_card.advance_requested.connect(_advance_junction_signal)
 	_map_overlay.junction_focus_requested.connect(_focus_map_junction)
+	_map_overlay.vehicle_chase_requested.connect(_focus_vehicle_chase)
 	_map_overlay.driver_view_requested.connect(_open_entity_view)
 	_map_overlay.return_to_ego_requested.connect(_return_to_ego)
 	_map_overlay.follow_changed.connect(_set_map_follow)
@@ -1259,7 +1261,7 @@ func _physics_process(delta: float) -> void:
 		_sync_error_banner()
 		return
 
-	var accepts_controls := _viewport_input_enabled() and _scene_3d.front_view_id < 0 and not (_command_palette.visible or _launcher.visible or _hud.editing() or _loading_overlay.visible)
+	var accepts_controls := _viewport_input_enabled() and _scene_3d.is_ego_target() and not (_command_palette.visible or _launcher.visible or _hud.editing() or _loading_overlay.visible)
 	var can_take_over := is_running and accepts_controls and not is_manual_ego and not _scene_3d.ego_vehicle.locked_by_contact
 	if can_take_over:
 		var left := Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT)
@@ -1280,7 +1282,7 @@ func _physics_process(delta: float) -> void:
 	if not is_running:
 		return
 
-	_step_accum += delta
+	_step_accum = minf(_step_accum + delta, FIXED_DT * 3.0)
 	var stepped := false
 	while _step_accum >= FIXED_DT:
 		_step_accum -= FIXED_DT
@@ -1484,7 +1486,7 @@ func _sync_2d_3d_blend() -> void:
 
 
 func _in_driver_view() -> bool:
-	return is_3d_view and not map_orbit_mode and is_driver_cam
+	return is_3d_view and not map_orbit_mode and is_driver_cam and _scene_3d != null and _scene_3d.is_ego_target()
 
 
 func _update_driver_projection() -> void:
@@ -1506,23 +1508,40 @@ func _toggle_view() -> void:
 		return
 	if not is_3d_view or not map_orbit_mode:
 		if is_3d_view:
-			_scene_3d.prepare_map_from_vehicle()
+			_scene_3d.prepare_map_from_target(_scene_3d.target_entity_id, false)
 		await _change_view(true, false, true)
 	else:
-		await _change_view(true, true, false)
+		var want_first := _scene_3d.last_vehicle_mode() == Scene3DView.CameraMode.FIRST_PERSON
+		if not want_first:
+			_scene_3d.prepare_vehicle_chase()
+		await _change_view(true, want_first, false, _scene_3d.target_entity_id)
 
 
 func _toggle_camera_mode() -> void:
 	if _flat_2d_only():
 		return
-	_change_view(true, map_orbit_mode or not is_driver_cam or _scene_3d.front_view_id >= 0)
+	if not is_3d_view or map_orbit_mode:
+		await _change_view(true, true, false, ego_entity_id)
+	else:
+		var want_first := _scene_3d.camera_mode != Scene3DView.CameraMode.FIRST_PERSON
+		if not want_first:
+			_scene_3d.prepare_vehicle_chase(Scene3DView.CHASE_MIN_DISTANCE)
+		await _change_view(true, want_first, false, _scene_3d.target_entity_id)
+
+
+func _focus_vehicle_chase(id: int) -> void:
+	if _flat_2d_only():
+		_map_overlay.set_follow(id)
+		return
+	if id != ego_entity_id and not _scene_3d.has_entity(id):
+		return
+	_scene_3d.prepare_vehicle_chase()
+	await _change_view(true, false, false, id)
 
 
 func _open_entity_view(id: int) -> void:
-	if id == ego_entity_id:
-		await _change_view(true, true)
-	elif id >= 0 and _scene_3d.has_entity(id):
-		await _change_view(true, false, false, id)
+	if id == ego_entity_id or (id >= 0 and _scene_3d.has_entity(id)):
+		await _change_view(true, true, false, id)
 
 
 func _can_return_to_ego() -> bool:
@@ -1536,14 +1555,13 @@ func _return_to_ego() -> void:
 	if _flat_2d_only():
 		_map_overlay.set_follow(ego_entity_id)
 		return
-	if _scene_3d.front_view_id >= 0 or map_orbit_mode or not is_3d_view:
-		_scene_3d.prepare_ego_chase()
-		await _change_view(true, false)
+	_scene_3d.prepare_vehicle_chase()
+	await _change_view(true, false, false, ego_entity_id)
 
 
 func _refresh_return_to_ego() -> void:
-	var front := _scene_3d.front_view_id
-	if front >= 0 and not _scene_3d.has_entity(front):
+	var viewing_other := is_3d_view and not map_orbit_mode and not _scene_3d.is_ego_target()
+	if viewing_other and not _scene_3d.has_entity(_scene_3d.target_entity_id):
 		_return_to_ego()
 		return
 	var away := false
@@ -1558,10 +1576,10 @@ func _refresh_return_to_ego() -> void:
 					away = follow or _tactical_2d.camera_center_core.distance_to(Vector2(position["x"], position["y"])) > 30.0
 					break
 	_map_overlay.set_return_visible(_viewport_input_enabled() and not snapshot_data.is_empty()
-		and (front >= 0 or map_orbit_mode or away))
+		and (viewing_other or map_orbit_mode or away))
 
 
-func _change_view(use_3d: bool, driver: bool, orbit: bool = false, front_id: int = -1) -> void:
+func _change_view(use_3d: bool, driver: bool, orbit: bool = false, target_id: int = -1) -> void:
 	if _loading_overlay.visible or _launcher.visible:
 		return
 	if _flat_2d_only() and use_3d:
@@ -1578,8 +1596,8 @@ func _change_view(use_3d: bool, driver: bool, orbit: bool = false, front_id: int
 	var was_3d := is_3d_view
 	is_3d_view = use_3d
 	map_orbit_mode = use_3d and orbit
-	is_driver_cam = driver
-	_apply_view_mode(was_3d and use_3d, front_id)
+	is_driver_cam = driver and not map_orbit_mode
+	_apply_view_mode(was_3d and use_3d, target_id)
 	if warm_up:
 		_render_views(FIXED_DT, 1.0)
 		await get_tree().process_frame
@@ -1593,13 +1611,13 @@ func _change_view(use_3d: bool, driver: bool, orbit: bool = false, front_id: int
 
 func _set_driver_view(enabled: bool) -> void:
 	var was_3d := is_3d_view
+	is_3d_view = true
 	map_orbit_mode = false
 	is_driver_cam = enabled
-	_apply_view_mode(was_3d)
+	_apply_view_mode(was_3d, ego_entity_id)
 
 
-func _apply_view_mode(animate_camera: bool = true, front_id: int = -1) -> void:
-	var was_map := _scene_3d.map_orbit_mode
+func _apply_view_mode(animate_camera: bool = true, target_id: int = -1) -> void:
 	_end_free_look()
 	_scene_3d.reset_free_look()
 	_update_titlebar()
@@ -1607,10 +1625,11 @@ func _apply_view_mode(animate_camera: bool = true, front_id: int = -1) -> void:
 	_map_overlay.dismiss_cards()
 	_map_overlay.set_map_active(not is_3d_view or map_orbit_mode)
 	_viewport_display.mouse_filter = Control.MOUSE_FILTER_STOP if map_orbit_mode else Control.MOUSE_FILTER_IGNORE
-	_scene_3d.map_orbit_mode = map_orbit_mode
 	if not _map_overlay.map_active:
 		_map_overlay.set_follow(-1)
-	_scene_3d.set_driver_cockpit_mode(_in_driver_view(), animate_camera, was_map, front_id)
+	var next_mode := Scene3DView.CameraMode.FREE_MAP if map_orbit_mode else (Scene3DView.CameraMode.FIRST_PERSON if is_driver_cam else Scene3DView.CameraMode.CHASE)
+	var resolved_id := target_id if target_id >= 0 else (_scene_3d.target_entity_id if _scene_3d.target_entity_id >= 0 else ego_entity_id)
+	_scene_3d.set_camera_mode(next_mode, resolved_id, animate_camera)
 	_update_driver_projection()
 	_refresh_cockpit_interaction()
 	_refresh_labels()
@@ -1682,6 +1701,7 @@ func _follow_flat_entity(delta: float) -> void:
 
 func _reset_map_gesture() -> void:
 	_map_press = Vector2.INF
+	_chase_lmb_press = Vector2.INF
 	_map_left_drag = false
 	_map_right_drag = false
 
@@ -2143,18 +2163,44 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not _viewport_input_enabled():
 		get_viewport().set_input_as_handled()
 		return
+	var in_vehicle_3d := is_3d_view and not map_orbit_mode and not snapshot_data.is_empty() and not (
+		_hud.editing() or _hud.contact_details_visible() or _command_palette.visible
+		or _launcher.visible or _loading_overlay.visible or _chrome.menu_open())
 	if event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
-		if is_3d_view and not map_orbit_mode and not snapshot_data.is_empty() and not (
-			_hud.editing() or _hud.contact_details_visible() or _command_palette.visible
-			or _launcher.visible or _loading_overlay.visible or _chrome.menu_open()):
+		if in_vehicle_3d:
 			var direction := 1.0 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -1.0
 			var steps: float = direction * (float(event.factor) if float(event.factor) > 0.0 else 1.0)
-			var map_steps := _scene_3d.scroll_driving_camera(steps)
+			var res := _scene_3d.scroll_vehicle_camera(steps)
 			get_viewport().set_input_as_handled()
-			if map_steps < 0.0:
-				_scene_3d.prepare_map_from_vehicle(true)
-				_scene_3d.zoom_map(map_steps)
-				await _change_view(true, false, true)
+			match String(res.get("action", "none")):
+				"enter_first_person":
+					await _change_view(true, true, false, _scene_3d.target_entity_id)
+				"exit_chase":
+					await _change_view(true, false, false, _scene_3d.target_entity_id)
+				"enter_free_map":
+					_scene_3d.prepare_map_from_target(_scene_3d.target_entity_id, true)
+					_scene_3d.zoom_map(float(res.get("map_steps", 0.0)))
+					await _change_view(true, false, true)
+			return
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed and in_vehicle_3d and _scene_3d.is_chase():
+			_chase_lmb_press = event.position
+			get_viewport().set_input_as_handled()
+			return
+		if not event.pressed and _chase_lmb_press.is_finite():
+			_chase_lmb_press = Vector2.INF
+	if event is InputEventMouseMotion and _chase_lmb_press.is_finite():
+		if not in_vehicle_3d or not _scene_3d.is_chase():
+			_chase_lmb_press = Vector2.INF
+		elif event.position.distance_squared_to(_chase_lmb_press) >= 25.0:
+			_chase_lmb_press = Vector2.INF
+			_scene_3d.prepare_map_from_target(_scene_3d.target_entity_id, false)
+			_change_view(true, false, true)
+			_map_left_drag = true
+			_map_press = event.position
+			_scene_3d.begin_map_pan()
+			_scene_3d.pan_map(event.relative)
+			get_viewport().set_input_as_handled()
 			return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and event.pressed and _can_free_look():
 		_free_look_dragging = true
