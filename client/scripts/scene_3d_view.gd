@@ -556,6 +556,18 @@ func _make_sand_particles() -> GPUParticles3D:
 	return particles
 
 
+func sync_scenario_fog(visibility: float) -> void:
+	if _atmosphere.is_empty():
+		return
+	if _atmosphere_tween != null and _atmosphere_tween.is_running():
+		_atmosphere_tween.kill()
+		_environment_blend = 1.0
+	var density := 3.0 / maxf(visibility, 1.0) if visibility < 1999.5 else 0.0
+	_atmosphere["fog_density"] = density
+	_env.fog_density = density
+	_env.fog_enabled = density > 0.0
+
+
 func sync_environment(environment: Dictionary) -> void:
 	var rain := _weather_preset == "Rain"
 	var snow := _weather_preset == "Snow"

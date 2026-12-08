@@ -7,6 +7,7 @@ const FloatingPanel := preload("res://scripts/ui/ui_floating_panel.gd")
 const DropdownButton := preload("res://scripts/ui/ui_dropdown_button.gd")
 const CollapsibleSection := preload("res://scripts/ui/ui_collapsible_section.gd")
 const TRAFFIC_DEFAULTS := ClientConfig.TRAFFIC_DEFAULTS
+const DebugScenarioPresets := preload("res://scripts/debug_scenario_presets.gd")
 const TRAFFIC_FIELDS := ["time_headway_s", "min_gap_m", "max_accel", "comfort_decel"]
 const SUN_PRESETS: Array[String] = ["Morning", "Noon", "Golden", "Dusk", "Night"]
 const WEATHER_PRESETS: Array[String] = ClientConfig.WEATHER_PRESETS
@@ -22,6 +23,7 @@ signal environment_changed(preset: bool)
 signal traffic_params_changed(allow_preset_fallback: bool)
 signal traffic_heterogeneity_changed
 signal signal_controller_changed
+signal debug_resolution_changed(resolution: String)
 signal debug_visibility_changed(visible: bool)
 
 var _client_config: ClientConfig
@@ -72,6 +74,10 @@ var _telemetry_toggle: CheckButton
 var _debug_panel: FloatingPanel
 var _debug_sections: Array[CollapsibleSection] = []
 var _debug_actions: Dictionary = {}
+var _debug_resolution_picker: OptionButton
+var _debug_event_status: Label
+var _debug_status_text: Array[String] = ["", ""]
+var _debug_events_busy := false
 
 
 func build(config: ClientConfig, palette: CommandPalette, strings: UiStrings, scene: Scene3DView, viewport: SubViewport, anchors: Dictionary, icons: Dictionary) -> void:
@@ -758,29 +764,88 @@ func _build_debug_panel() -> void:
 		return
 	_debug_panel = _make_settings_panel("debug", "Debug Panel", "调试面板", true)
 	_debug_panel.position = Vector2(28, 56)
-	_debug_panel.custom_minimum_size.x = 245
-	for ids in [["sim.step", "contact.clear", "pedestrian.sudden_cross"], ["hazard.cone", "hazard.debris", "hazard.clear"]]:
+	_debug_panel.custom_minimum_size.x = 300
+	for index in 2:
 		var section := CollapsibleSection.new()
 		_debug_panel.content.add_child(section)
-		section.configure("", _debug_sections.is_empty())
+		section.configure("", index == 0)
 		section.content.visibility_changed.connect(func() -> void: _debug_panel.reset_size.call_deferred())
 		_debug_sections.append(section)
-		for id in ids:
-			var button := UiStrings.button("", _command_palette.execute_command.bind(id))
-			section.content.add_child(button)
-			_debug_actions[id] = button
+	var events := _debug_sections[0].content
+	var row := HBoxContainer.new()
+	events.add_child(row)
+	var label := Label.new()
+	_strings.label(label, "Resolution", "目标解析")
+	row.add_child(label)
+	_debug_resolution_picker = OptionButton.new()
+	_debug_resolution_picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for resolution: String in DebugScenarioPresets.RESOLUTIONS:
+		_debug_resolution_picker.add_item(resolution)
+	_debug_resolution_picker.select(1)
+	_debug_resolution_picker.item_selected.connect(func(index: int) -> void:
+		debug_resolution_changed.emit(DebugScenarioPresets.RESOLUTIONS[index]))
+	row.add_child(_debug_resolution_picker)
+	for key: String in DebugScenarioPresets.PRESETS:
+		_add_debug_button(events, "scenario." + key)
+	_debug_event_status = _make_panel_label(events)
+	_debug_event_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	for id in ["sim.step", "contact.clear", "hazard.clear"]:
+		_add_debug_button(_debug_sections[1].content, id)
 	_debug_panel.visibility_changed.connect(_refresh_debug_panel)
 	_debug_panel.hide()
+
+
+func _add_debug_button(parent: Control, id: String) -> void:
+	var button := UiStrings.button("", _command_palette.execute_command.bind(id))
+	parent.add_child(button)
+	_debug_actions[id] = button
+
+
+func set_debug_resolution(resolution: String) -> void:
+	if _debug_resolution_picker != null:
+		_debug_resolution_picker.select(DebugScenarioPresets.RESOLUTIONS.find(resolution))
+
+
+func set_debug_events_busy(busy: bool) -> void:
+	_debug_events_busy = busy
+	_refresh_debug_panel()
+
+
+func set_debug_event_status(english: String, chinese: String) -> void:
+	_debug_status_text = [english, chinese]
+	if _debug_event_status != null:
+		_debug_event_status.text = _strings.text(english, chinese)
+
+
+func set_debug_event_result(titles: Array, phase: String, result: Dictionary) -> void:
+	if phase == "skipped":
+		var reason := String(result["reason"])
+		set_debug_event_status("%s · Skipped · %s" % [titles[0], reason], "%s · 已跳过 · %s" % [titles[1], reason])
+		return
+	var en := "%s · %s" % [titles[0], "Completed" if phase == "completed" else "Triggered"]
+	var zh := "%s · %s" % [titles[1], "已完成" if phase == "completed" else "已触发"]
+	var target: Variant = result.get("target_id")
+	if target != null:
+		en += " · Target #%d" % int(target)
+		zh += " · 目标 #%d" % int(target)
+	if result.get("spawned_ephemeral", false):
+		en += " · Temporary spawn"
+		zh += " · 临时生成"
+	set_debug_event_status(en, zh)
 
 
 func _refresh_debug_panel() -> void:
 	if _debug_panel == null:
 		return
-	_debug_sections[0].set_title(_strings.text("Simulation", "仿真"))
-	_debug_sections[1].set_title(_strings.text("Hazards", "抛洒物"))
-	for id in _debug_actions:
+	_debug_sections[0].set_title(_strings.text("Scenario Events", "场景事件"))
+	_debug_sections[1].set_title(_strings.text("Simulation", "仿真"))
+	_debug_resolution_picker.set_item_text(0, _strings.text("Existing Only", "仅用现有主体"))
+	_debug_resolution_picker.set_item_text(1, _strings.text("Existing or Spawn", "优先现有／允许生成"))
+	_debug_resolution_picker.disabled = not _debug_available or _debug_events_busy
+	_debug_event_status.text = _strings.text(_debug_status_text[0], _debug_status_text[1])
+	for id: String in _debug_actions:
 		var button: Button = _debug_actions[id]
 		button.text = _command_palette.command_title(id)
-		button.disabled = not _debug_available
+		button.disabled = not _debug_available or (id.begins_with("scenario.") and _debug_events_busy)
 		if id == "contact.clear":
 			button.disabled = button.disabled or not _has_contact

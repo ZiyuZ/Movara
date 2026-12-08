@@ -278,7 +278,7 @@ func _build_titlebar_menus(bar: HBoxContainer, entries: Array[Dictionary], traff
 		for id in ["sim.step", "contact.clear"]:
 			_add_menu_command(debug_menu, id)
 		debug_menu.add_separator()
-		for id in ["hazard.cone", "hazard.debris", "hazard.clear"]:
+		for id in ["scenario.hazard", "hazard.clear"]:
 			_add_menu_command(debug_menu, id)
 
 

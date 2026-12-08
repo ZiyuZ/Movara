@@ -1,5 +1,7 @@
 extends Control
 
+const DebugScenarioPresets := preload("res://scripts/debug_scenario_presets.gd")
+const RemoteMovaraClient := preload("res://scripts/remote_movara_client.gd")
 const LauncherOverlay := preload("res://scripts/launcher_overlay.gd")
 const ClientConfig := preload("res://scripts/client_config.gd")
 const CommandPalette := preload("res://scripts/command_palette.gd")
@@ -34,6 +36,19 @@ const SUN_PRESETS := SettingsPanels.SUN_PRESETS
 const WEATHER_PRESETS := SettingsPanels.WEATHER_PRESETS
 
 var _remote_connect_worker: Thread
+var _remote_events: RemoteMovaraClient
+var _debug_resolution := "ExistingOrSpawn"
+var _debug_event_ids: Dictionary = {}
+var _debug_signal_ids: Dictionary = {}
+var _debug_event_keys: Dictionary = {}
+var _debug_event_active: Dictionary = {}
+var _debug_event_pending: Dictionary = {}
+var _debug_event_epoch := 0
+var _debug_remote_scope := ""
+var _debug_status_event_id := ""
+var _debug_event_serial := 0
+var _debug_events_busy := false
+var _debug_fog := false
 var bridge: MovaraBridge
 var map_data: Dictionary = {}
 var prev_snapshot_data: Dictionary = {}
@@ -250,6 +265,7 @@ func _build_ui() -> void:
 	_panels.traffic_params_changed.connect(_send_traffic_params)
 	_panels.traffic_heterogeneity_changed.connect(_send_traffic_heterogeneity)
 	_panels.signal_controller_changed.connect(_send_signal_controller)
+	_panels.debug_resolution_changed.connect(_set_debug_resolution)
 	_panels.debug_visibility_changed.connect(func(visible: bool) -> void: _chrome.set_command_checked("debug.panel", visible))
 	_loading_overlay.visibility_changed.connect(_refresh_toolbar_availability)
 	get_window().focus_exited.connect(_end_free_look)
@@ -384,12 +400,12 @@ func _register_commands() -> void:
 		"打开客户端配置文件", ["配置", "配置文件", "设置", "settings", "json"], _open_client_settings)
 	_command_palette.register_command("preferences.reload", "Preferences", "偏好设置", "Reload Client Settings",
 		"重载客户端设置", ["reload", "重载", "刷新设置"], _reload_client_settings)
+	for key: String in DebugScenarioPresets.PRESETS:
+		var titles: Array = DebugScenarioPresets.PRESETS[key]
+		_command_palette.register_command("scenario." + key, "Debug", "调试", titles[0], titles[1],
+			["scenario", "event", "场景事件"], _trigger_debug_event.bind(key))
 	_command_palette.register_command("pedestrian.sudden_cross", "Debug", "调试", "Trigger Sudden Cross", "触发鬼探头",
-		["pedestrian", "行人", "鬼探头"], _trigger_sudden_cross)
-	_command_palette.register_command("hazard.cone", "Hazard", "抛洒物", "Spawn Cone Ahead (18m)", "在前方 18 米投放锥桶",
-		["cone", "锥桶", "路锥"], _spawn_hazard.bind("Cone", 18.0))
-	_command_palette.register_command("hazard.debris", "Hazard", "抛洒物", "Spawn Debris Ahead (22m)", "在前方 22 米投放碎片",
-		["debris", "碎片", "纸箱"], _spawn_hazard.bind("Debris", 22.0))
+		["pedestrian", "行人", "鬼探头"], _trigger_debug_event.bind("sudden_cross"))
 	_command_palette.register_command("hazard.clear", "Hazard", "抛洒物", "Clear All Hazards", "清除抛洒物",
 		["remove", "障碍"], _clear_hazards)
 	_command_palette.register_command("ego.blinker_left", "Driving", "驾驶", "Toggle Left Blinker", "左转向灯",
@@ -502,7 +518,7 @@ func _start_saved_local() -> bool:
 
 func _apply_startup_options() -> void:
 	var connection: Dictionary = _client_config.values["connection"]
-	if _flat_2d_only():
+	if _flat_2d_only() or (bridge.is_remote() and map_data.has("driving_lanes") and _pending_opendrive_map.is_empty()):
 		is_3d_view = false
 		map_orbit_mode = false
 		is_driver_cam = false
@@ -741,32 +757,182 @@ func _send_traffic_heterogeneity() -> void:
 		_panels.traffic_status(_strings.text("Heterogeneity update failed: ", "车流多样性更新失败：") + bridge.last_error())
 
 
-func _trigger_sudden_cross() -> void:
-	if map_data.is_empty() or _launcher.visible or _loading_overlay.visible or _simulation_halted():
+func _reset_debug_events() -> void:
+	_debug_event_epoch += 1
+	_debug_events_busy = false
+	if _remote_events != null:
+		_remote_events.close()
+	_remote_events = RemoteMovaraClient.new() if bridge.is_remote() else null
+	_debug_event_ids.clear()
+	_debug_signal_ids.clear()
+	_debug_event_keys.clear()
+	_debug_event_active.clear()
+	_debug_event_pending.clear()
+	_debug_status_event_id = ""
+	_debug_fog = false
+	_panels.set_debug_event_status("", "")
+	_panels.set_debug_events_busy(false)
+
+
+func _next_debug_event_id(key: String) -> String:
+	_debug_event_serial += 1
+	# A remote world can host several controller sessions.
+	if bridge.is_remote() and _debug_remote_scope.is_empty():
+		_debug_remote_scope = Crypto.new().generate_random_bytes(8).hex_encode() + "."
+	var scope := _debug_remote_scope if bridge.is_remote() else ""
+	return "movara.debug.%s%d.%s" % [scope, _debug_event_serial, key]
+
+
+func _set_debug_events_busy(busy: bool) -> void:
+	_debug_events_busy = busy
+	_panels.set_debug_events_busy(busy)
+
+
+func _debug_register(events: Array, remote: RemoteMovaraClient) -> String:
+	if remote != null:
+		if not await remote.connect_server(_active_remote_address, get_tree()):
+			return remote.last_error
+		if not await remote.register_scenario_events(events, get_tree()):
+			return remote.last_error
+		return ""
+	var reply: Variant = JSON.parse_string(bridge.call("register_scenario_events_json", JSON.stringify(events)))
+	if reply is Dictionary and int(reply.get("registered", -1)) == events.size():
+		return ""
+	return str(reply.get("error", "Invalid registration reply")) if reply is Dictionary else "Invalid registration reply"
+
+
+func _set_debug_resolution(resolution: String) -> void:
+	if _debug_events_busy or _simulation_halted() or map_data.is_empty():
+		_panels.set_debug_resolution(_debug_resolution)
 		return
-	if bridge.has_method("trigger_sudden_cross"):
-		if bool(bridge.call("trigger_sudden_cross")):
-			_pull_snapshot(true)
-			_render_views(0.0, 1.0)
+	await _register_debug_presets(resolution)
+
+
+func _register_debug_presets(resolution: String) -> bool:
+	if _remote_events == null and not bridge.has_method("register_scenario_events_json"):
+		_debug_resolution = resolution
+		return false
+	var epoch := _debug_event_epoch
+	var remote := _remote_events
+	var ids := {}
+	var events := []
+	var junction := DebugScenarioPresets.nearest_junction(snapshot_data)
+	for key: String in DebugScenarioPresets.PRESETS:
+		var id := _next_debug_event_id(key)
+		ids[key] = id
+		events.append(DebugScenarioPresets.spec(key, id, resolution, snapshot_data))
+	_set_debug_events_busy(true)
+	var error := await _debug_register(events, remote)
+	if epoch != _debug_event_epoch:
+		return false
+	if not error.is_empty():
+		_set_debug_events_busy(false)
+		_panels.set_debug_resolution(_debug_resolution)
+		_panels.set_debug_event_status("Registration failed · " + error, "注册失败 · " + error)
+		return false
+	var old_ids := _debug_event_keys.keys()
+	_debug_event_ids = ids
+	_debug_signal_ids = {junction: ids["all_red"]}
+	for key: String in ids:
+		_debug_event_keys[ids[key]] = key
+	_debug_resolution = resolution
+	_panels.set_debug_resolution(resolution)
+	for id: String in old_ids:
+		# Let running actions finish under the policy they were triggered with.
+		if not _debug_event_active.has(id) and not _debug_event_pending.has(id):
+			var cancelled := await _cancel_debug_event(id, remote)
+			if epoch != _debug_event_epoch:
+				return false
+			if cancelled:
+				_debug_event_keys.erase(id)
+	_set_debug_events_busy(false)
+	_panels.set_debug_event_status("Manual events ready", "手动事件已就绪")
+	return true
+
+
+func _cancel_debug_event(id: String, remote: RemoteMovaraClient) -> bool:
+	if remote != null:
+		return await remote.cancel_scenario_event(id, get_tree())
+	return bool(bridge.call("cancel_scenario_event", id))
+
+
+func _trigger_debug_event(key: String) -> void:
+	if _debug_events_busy or map_data.is_empty() or _launcher.visible or _loading_overlay.visible or _simulation_halted():
+		return
+	var remote := _remote_events
+	if remote == null and not bridge.has_method("trigger_scenario_event_now"):
+		if key == "sudden_cross" and bridge.has_method("trigger_sudden_cross"):
+			var triggered := bool(bridge.call("trigger_sudden_cross"))
+			_panels.set_debug_event_status("Legacy crossing triggered" if triggered else "No qualifying target",
+				"已触发旧版鬼探头" if triggered else "无合规主体")
+			if triggered:
+				_pull_snapshot(true)
 		else:
-			_push_sim_event(_strings.text("No sudden crossing triggered.", "未能触发鬼探头。"), "warn")
-	else:
-		_push_sim_event(_strings.text("Sudden crossing requires an updated Core bridge.", "触发鬼探头需要更新核心桥接。"), "warn")
+			_panels.set_debug_event_status("Scenario events require an updated Core", "场景事件需要更新核心")
+		return
+	var epoch := _debug_event_epoch
+	if _debug_event_ids.is_empty() and not await _register_debug_presets(_debug_resolution):
+		return
+	if epoch != _debug_event_epoch:
+		return
+	_set_debug_events_busy(true)
+	var id: String = _debug_event_ids[key]
+	var error := ""
+	if key == "all_red":
+		var junction := DebugScenarioPresets.nearest_junction(snapshot_data)
+		if not _debug_signal_ids.has(junction):
+			id = _next_debug_event_id(key)
+			error = await _debug_register([DebugScenarioPresets.spec(key, id, _debug_resolution, snapshot_data)], remote)
+			if epoch != _debug_event_epoch:
+				return
+			if error.is_empty():
+				_debug_signal_ids[junction] = id
+				_debug_event_keys[id] = key
+		else:
+			id = _debug_signal_ids[junction]
+	var ok := false
+	if error.is_empty():
+		_debug_status_event_id = id
+		_debug_event_pending[id] = int(snapshot_data.get("tick", 0))
+		_panels.set_debug_event_status("Queued · runs on the next simulation step", "已排队 · 下个仿真步执行")
+		if remote != null:
+			ok = await remote.connect_server(_active_remote_address, get_tree()) and await remote.trigger_scenario_event_now(id, get_tree())
+			error = remote.last_error
+		else:
+			ok = bool(bridge.call("trigger_scenario_event_now", id))
+			error = bridge.last_error()
+	if epoch != _debug_event_epoch:
+		return
+	if not ok:
+		_debug_event_pending.erase(id)
+		_panels.set_debug_event_status("Trigger failed · " + error, "触发失败 · " + error)
+	_set_debug_events_busy(false)
 
 
-func _spawn_hazard(kind: String, distance: float) -> void:
-	if map_data.is_empty() or _simulation_halted() or _loading_overlay.visible:
-		return
-	if not bridge.has_method("spawn_hazard_ahead_of_ego"):
-		_push_sim_event("Hazard placement requires an updated Core bridge", "warn")
-		return
-	var id := int(bridge.call("spawn_hazard_ahead_of_ego", kind, distance))
-	if id < 0:
-		_push_sim_event("Could not place hazard: " + bridge.last_error(), "warn")
-		return
-	_pull_snapshot(true)
-	_render_views(0.0, 1.0)
-	_push_sim_event("%s #%d placed %.0f m ahead" % [kind, id, distance])
+func _consume_debug_events(events: Array) -> void:
+	for record: Dictionary in events:
+		for phase in ["ScenarioEventTriggered", "ScenarioEventSkipped", "ScenarioEventCompleted"]:
+			if not record.has(phase):
+				continue
+			var result: Dictionary = record[phase]
+			var id := String(result["event_id"])
+			var key: String = _debug_event_keys.get(id, "")
+			if key.is_empty():
+				continue
+			_debug_event_pending.erase(id)
+			var titles: Array = DebugScenarioPresets.PRESETS[key]
+			if phase == "ScenarioEventTriggered":
+				_debug_status_event_id = id
+				_debug_event_active[id] = result
+				_debug_fog = _debug_fog or key == "fog"
+				_panels.set_debug_event_result(titles, "triggered", result)
+			elif phase == "ScenarioEventSkipped":
+				_debug_status_event_id = id
+				_panels.set_debug_event_result(titles, "skipped", result)
+			elif _debug_event_active.has(id):
+				if id == _debug_status_event_id:
+					_panels.set_debug_event_result(titles, "completed", _debug_event_active[id])
+				_debug_event_active.erase(id)
 
 
 func _clear_hazards() -> void:
@@ -863,7 +1029,7 @@ func _toggle_flat_2d_mode() -> void:
 		is_running = false
 		_scene_3d.ego_vehicle.set_simulation_paused(true)
 		await _select_ego_model(String(_client_config.values["cockpit"]["ego_model"]), false)
-		if bridge.is_opendrive_mode() and not _pending_opendrive_map.is_empty() and not bool(_pending_opendrive_map.get("loaded", false)):
+		if not _pending_opendrive_map.is_empty() and not bool(_pending_opendrive_map.get("loaded", false)):
 			await _mount_opendrive_glb(String(_pending_opendrive_map["name"]), String(_pending_opendrive_map["glb"]))
 			_pending_opendrive_map["loaded"] = true
 		elif _pending_ring_3d:
@@ -898,6 +1064,7 @@ func _load_opendrive_package(map_name: String, xodr_path: String, glb_path: Stri
 	_hud.reset_contacts()
 	_scene_3d.clear_entities()
 	_active_remote_address = ""
+	_reset_debug_events()
 	ego_entity_id = bridge.get_ego_entity_id()
 	is_manual_ego = false
 	_scene_3d.ego_vehicle.set_manual_enabled(false)
@@ -915,6 +1082,7 @@ func _load_opendrive_package(map_name: String, xodr_path: String, glb_path: Stri
 
 	prev_snapshot_data = {}
 	_sync_environment_preset()
+	await _register_debug_presets(_debug_resolution)
 	_send_signal_controller(true)
 	_render_views(0.0, 1.0)
 	_set_loading(false)
@@ -989,6 +1157,8 @@ func _connect_remote(addr: String) -> String:
 
 
 func _exit_tree() -> void:
+	if _remote_events != null:
+		_remote_events.close()
 	if _remote_connect_worker != null:
 		_remote_connect_worker.wait_to_finish()
 
@@ -999,16 +1169,31 @@ func _show_remote_error(error: String) -> void:
 
 
 func _on_backend_ready() -> void:
+	_reset_debug_events()
 	_critical_sync_fault = ""
 	ego_entity_id = bridge.get_ego_entity_id()
 	is_manual_ego = false
 	_scene_3d.ego_vehicle.set_manual_enabled(false)
 	await _launch_stage("Loading road network…", "正在加载路网…", 52.0)
 	map_data = JSON.parse_string(bridge.get_map_json())
-	_tactical_2d.set_map_data(map_data)
+	var remote_opendrive := bridge.is_remote() and map_data.has("driving_lanes")
+	if remote_opendrive:
+		_tactical_2d.set_opendrive_network(map_data)
+	else:
+		_tactical_2d.set_map_data(map_data)
 	_reset_map_context()
 	_pending_opendrive_map = {}
-	if _flat_2d_only():
+	if remote_opendrive:
+		_pending_ring_3d = false
+		_scene_3d.build_from_map(bridge, {})
+		for entry: Dictionary in _available_maps:
+			if entry["name"] == map_data.get("name") and not String(entry["glb"]).is_empty():
+				_pending_opendrive_map = {"name": entry["name"], "glb": entry["glb"], "loaded": false}
+				if not _flat_2d_only():
+					await _mount_opendrive_glb(entry["name"], entry["glb"])
+					_pending_opendrive_map["loaded"] = true
+				break
+	elif _flat_2d_only():
 		_pending_ring_3d = true
 	else:
 		_pending_ring_3d = false
@@ -1017,6 +1202,8 @@ func _on_backend_ready() -> void:
 	_hud.reset_contacts()
 	prev_snapshot_data = {}
 	_sync_environment_preset()
+	_pull_snapshot(true)
+	await _register_debug_presets(_debug_resolution)
 	# A remote session retains the server controller until an explicit user change.
 	if not bridge.is_remote():
 		_send_signal_controller()
@@ -1120,14 +1307,23 @@ func _advance_core_step() -> bool:
 		is_running = false
 		_sync_error_banner()
 		return false
-	if _pull_snapshot(false, true):
+	var step_result: Variant = JSON.parse_string(res_json)
+	var step_events: Array = step_result.get("events", []) if step_result is Dictionary else []
+	_consume_debug_events(step_events)
+	if _pull_snapshot(false, true, step_events):
+		for id: String in _debug_event_pending.keys():
+			if not _debug_events_busy and int(snapshot_data.get("tick", 0)) > int(_debug_event_pending[id]):
+				_debug_event_pending.erase(id)
+				if id == _debug_status_event_id:
+					_panels.set_debug_event_status("No new event · cooldown or action still active",
+						"无新事件 · 冷却中或动作仍在执行")
 		return true
 	is_running = false
 	_refresh_labels()
 	return false
 
 
-func _pull_snapshot(reset_prev: bool, verify_manual_pose: bool = false) -> bool:
+func _pull_snapshot(reset_prev: bool, verify_manual_pose: bool = false, step_events: Array = []) -> bool:
 	var raw := bridge.get_snapshot_json()
 	var parsed: Variant = JSON.parse_string(raw) if not raw.is_empty() else null
 	if not parsed is Dictionary:
@@ -1141,8 +1337,15 @@ func _pull_snapshot(reset_prev: bool, verify_manual_pose: bool = false) -> bool:
 			ego_entity_id = int(entity["id"])
 	if verify_manual_pose and is_manual_ego and not _check_ego_sync(parsed):
 		return false
+	var previous_tick := int(snapshot_data.get("tick", -1))
 	snapshot_data = parsed
-	_scene_3d.sync_environment(snapshot_data.get("environment", {}) if _using_core_environment_params else {})
+	var snapshot_events: Array = parsed.get("events", [])
+	if int(parsed.get("tick", -1)) != previous_tick and snapshot_events != step_events:
+		_consume_debug_events(snapshot_events)
+	var environment: Dictionary = snapshot_data.get("environment", {})
+	_scene_3d.sync_environment(environment if _using_core_environment_params or _debug_fog else {})
+	if _debug_fog and environment.has("fog_visibility_m"):
+		_scene_3d.sync_scenario_fog(float(environment["fog_visibility_m"]))
 	if _panels.environment_visible():
 		_panels.refresh_environment_summary()
 	if reset_prev or prev_snapshot_data.is_empty():
@@ -1511,7 +1714,7 @@ func _do_single_step() -> void:
 
 
 func _do_reset() -> void:
-	if map_data.is_empty() or _loading_overlay.visible:
+	if map_data.is_empty() or _loading_overlay.visible or _debug_events_busy:
 		return
 	if bridge.reset():
 		_critical_sync_fault = ""
@@ -1521,7 +1724,10 @@ func _do_reset() -> void:
 		_scene_3d.ego_vehicle.set_manual_enabled(false)
 		is_running = true
 		_step_accum = 0.0
+		_reset_debug_events()
 		_sync_environment_preset()
+		_pull_snapshot(true)
+		await _register_debug_presets(_debug_resolution)
 		_send_traffic_params(true)
 		_send_traffic_heterogeneity()
 		_send_signal_controller()
@@ -1627,6 +1833,7 @@ func _sync_environment_preset(animate: bool = false) -> void:
 
 
 func _apply_environment_controls(send_to_core: bool, animate: bool = false) -> void:
+	_debug_fog = false
 	var environment: Dictionary = _client_config.values["environment"]
 	_scene_3d.set_environment_controls(environment, animate)
 	if not send_to_core or map_data.is_empty() or not _critical_sync_fault.is_empty() or bridge.is_remote() or not bridge.has_method("set_environment_params"):
