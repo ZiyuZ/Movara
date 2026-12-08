@@ -134,8 +134,19 @@ func set_opendrive_network(net: Dictionary) -> void:
 		camera_center_core = Vector2(cx, cy)
 		var view_w := maxf(size.x, 960.0)
 		var view_h := maxf(size.y, 540.0)
-		pixels_per_meter = clampf(minf(view_w * 0.85 / span_x, view_h * 0.85 / span_y), 0.4, 24.0)
+		pixels_per_meter = clampf(minf(view_w * 0.85 / span_x, view_h * 0.85 / span_y), 0.08, 24.0)
 	queue_redraw()
+
+
+func get_map_span_m() -> float:
+	if not opendrive_network.is_empty() and opendrive_network.has("bounds_min") and opendrive_network.has("bounds_max"):
+		var mn: Dictionary = opendrive_network["bounds_min"]
+		var mx: Dictionary = opendrive_network["bounds_max"]
+		return maxf(float(mx["x"]) - float(mn["x"]), float(mx["y"]) - float(mn["y"]))
+	if not map_data.is_empty():
+		var cfg: Dictionary = map_data.get("config", {})
+		return maxf(float(cfg.get("arm_length", 120.0)) * 2.4, 240.0)
+	return 240.0
 
 
 func set_snapshot_data(data: Dictionary, prev_data: Dictionary = {}, alpha: float = 1.0) -> void:
@@ -181,7 +192,7 @@ func _gui_input(event: InputEvent) -> void:
 			cancel_focus()
 			var before_core := screen_to_core(event.position)
 			var factor := 1.15 if event.button_index == MOUSE_BUTTON_WHEEL_UP else (1.0 / 1.15)
-			pixels_per_meter = clampf(pixels_per_meter * factor, 0.3, 42.0)
+			pixels_per_meter = clampf(pixels_per_meter * factor, 0.08, 42.0)
 			camera_center_core += before_core - screen_to_core(event.position)
 			map_projection_changed.emit()
 			queue_redraw()

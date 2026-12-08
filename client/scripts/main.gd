@@ -171,7 +171,7 @@ func _ready() -> void:
 		else:
 			_open_startup_launcher()
 			_launcher.show_failure("remote", error)
-	elif _chrome.native_enabled and _client_config.values["connection"]["show_launcher"]:
+	elif _chrome.native_enabled:
 		is_running = false
 		_open_startup_launcher()
 	else:
@@ -520,11 +520,13 @@ func _open_startup_launcher() -> void:
 	if _preferences_dialog != null:
 		_preferences_dialog.close_dialog()
 	_launcher.present(_client_config.values["connection"], not map_data.is_empty(), _flat_2d_only())
-	set_ui_interaction_mode(UiInteractionMode.MENU_ONLY)
+	set_ui_interaction_mode(UiInteractionMode.LOCKED_ALL)
 
 
 func _set_launch_option(key: String, value: Variant) -> void:
 	_client_config.values["connection"][key] = value
+	if key == "startup_view":
+		_client_config.values["ui"]["flat_2d_only"] = String(value) == "flat_2d"
 	_schedule_settings_save()
 
 
@@ -594,7 +596,7 @@ func _launch_local_from_overlay(map_id: String, preset: String) -> void:
 		await _complete_launch()
 	else:
 		_launcher.show_failure("local", bridge.last_error())
-		set_ui_interaction_mode(UiInteractionMode.MENU_ONLY)
+		set_ui_interaction_mode(UiInteractionMode.LOCKED_ALL)
 		if _quit_pending:
 			_quit_client.call_deferred()
 
@@ -610,7 +612,7 @@ func _launch_remote_from_overlay(address: String) -> void:
 	var error := await _connect_remote(address)
 	if not error.is_empty():
 		_launcher.show_failure("remote", error)
-		set_ui_interaction_mode(UiInteractionMode.MENU_ONLY)
+		set_ui_interaction_mode(UiInteractionMode.LOCKED_ALL)
 		if _quit_pending:
 			_quit_client.call_deferred()
 		return
@@ -1144,7 +1146,7 @@ func _load_opendrive_package(map_name: String, xodr_path: String, glb_path: Stri
 	_pending_opendrive_map = {"name": map_name, "xodr": xodr_path, "glb": glb_path, "loaded": false}
 	var net: Dictionary = JSON.parse_string(bridge.get_opendrive_network_json())
 	_tactical_2d.set_opendrive_network(net)
-	_reset_map_context()
+	_scene_3d.set_map_extent(_tactical_2d.get_map_span_m())
 
 	if not _flat_2d_only():
 		await _mount_opendrive_glb(map_name, glb_path, false)
@@ -1155,6 +1157,7 @@ func _load_opendrive_package(map_name: String, xodr_path: String, glb_path: Stri
 	await _prepare_fleet_for_snapshot()
 	await _register_debug_presets(_debug_resolution)
 	_send_signal_controller(true)
+	_reset_map_context()
 	_render_views(0.0, 1.0)
 	_set_loading(false)
 	is_running = true
@@ -1259,7 +1262,7 @@ func _on_backend_ready() -> void:
 		_tactical_2d.set_opendrive_network(map_data)
 	else:
 		_tactical_2d.set_map_data(map_data)
-	_reset_map_context()
+	_scene_3d.set_map_extent(_tactical_2d.get_map_span_m())
 	_pending_opendrive_map = {}
 	if remote_opendrive:
 		_pending_ring_3d = false
@@ -1286,6 +1289,7 @@ func _on_backend_ready() -> void:
 	# A remote session retains the server controller until an explicit user change.
 	if not bridge.is_remote():
 		_send_signal_controller()
+	_reset_map_context()
 	_render_views(0.0, 1.0)
 	_set_loading(false)
 	_sync_error_banner()
@@ -1496,10 +1500,10 @@ func _simulation_halted() -> bool:
 	return not _critical_sync_fault.is_empty() or (bridge != null and bridge.is_halted())
 
 
-func _render_views(delta: float, alpha: float) -> void:
+func _render_views(delta: float, alpha: float, sim_moving: bool = false) -> void:
 	_tactical_2d.set_snapshot_data(snapshot_data, prev_snapshot_data, alpha)
 	if not _flat_2d_only():
-		_scene_3d.sync_snapshot(bridge, snapshot_data, delta, prev_snapshot_data, alpha)
+		_scene_3d.sync_snapshot(bridge, snapshot_data, delta, prev_snapshot_data, alpha, is_running or sim_moving)
 	_sync_2d_3d_blend()
 	_follow_flat_entity(delta)
 	_refresh_map_overlay()
@@ -1827,7 +1831,7 @@ func _do_single_step() -> void:
 	prev_snapshot_data = snapshot_data
 	if _advance_core_step():
 		prev_snapshot_data = snapshot_data
-		_render_views(FIXED_DT, 1.0)
+		_render_views(FIXED_DT, 1.0, true)
 	_refresh_labels()
 
 

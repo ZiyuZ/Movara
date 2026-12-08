@@ -18,13 +18,13 @@ var _maps: Array[Dictionary] = []
 var _models: Dictionary = {}
 var _map: OptionButton
 var _model: OptionButton
-var _address: LineEdit
+var _host: LineEdit
+var _port: LineEdit
 var _launch: Button
 var _initial_view: OptionButton
 var _initial_state: OptionButton
 var _connect: Button
 var _back: Button
-var _startup: CheckButton
 var _local_status: Label
 var _remote_status: Label
 var _model_note: Label
@@ -108,32 +108,33 @@ func _ready() -> void:
 	_launch.pressed.connect(func() -> void: local_requested.emit(_map_id(), _model_id()))
 
 	var remote := _mode(choices, "server", "Remote Core", "远端核心")
-	_label(remote, "Server address", "服务器地址", 12, true)
-	_address = LineEdit.new()
-	_address.placeholder_text = "127.0.0.1:17890"
-	_address.custom_minimum_size.y = 34
-	remote.add_child(_address)
+	_label(remote, "Server IP", "服务器 IP", 12, true)
+	_host = LineEdit.new()
+	_host.placeholder_text = "127.0.0.1"
+	_host.custom_minimum_size.y = 34
+	remote.add_child(_host)
+	_label(remote, "Port", "端口", 12, true)
+	_port = LineEdit.new()
+	_port.placeholder_text = "17890"
+	_port.custom_minimum_size.y = 34
+	remote.add_child(_port)
 	var spacer := Control.new()
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	remote.add_child(spacer)
 	_remote_status = _status_label(remote)
 	_connect = _primary(remote, "Connect Remote", "连接远端核心")
 	_connect.pressed.connect(_request_remote)
-	_address.text_submitted.connect(func(_text: String) -> void: _request_remote())
+	_host.text_submitted.connect(func(_text: String) -> void: _request_remote())
+	_port.text_submitted.connect(func(_text: String) -> void: _request_remote())
 
 	var options := HBoxContainer.new()
 	options.add_theme_constant_override("separation", 16)
 	content.add_child(options)
 	_initial_view = _add_launch_option(options, "Initial View", "初始视角", "startup_view")
 	_initial_state = _add_launch_option(options, "Startup State", "启动状态", "start_paused")
-	content.add_child(HSeparator.new())
 	var footer := HBoxContainer.new()
+	footer.alignment = BoxContainer.ALIGNMENT_END
 	content.add_child(footer)
-	_startup = CheckButton.new()
-	_startup.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_localize(_startup, "Show launcher on startup", "启动时显示引导页")
-	_startup.toggled.connect(func(enabled: bool) -> void: startup_changed.emit(enabled))
-	footer.add_child(_startup)
 	_back = Button.new()
 	_back.focus_mode = Control.FOCUS_NONE
 	_localize(_back, "Return to simulation", "返回仿真")
@@ -193,9 +194,13 @@ func _add_launch_option(parent: HBoxContainer, title: String, chinese: String, k
 	var option := OptionButton.new()
 	option.add_item("")
 	option.add_item("")
+	if key == "startup_view":
+		option.add_item("")
 	option.item_selected.connect(func(index: int) -> void:
 		if key == "startup_view":
-			launch_option_changed.emit(key, "driving" if index == 1 else "map")
+			var value := "map" if index == 0 else ("driving" if index == 1 else "flat_2d")
+			_flat_2d_only = value == "flat_2d"
+			launch_option_changed.emit(key, value)
 		else:
 			launch_option_changed.emit(key, index == 1))
 	column.add_child(option)
@@ -230,13 +235,9 @@ func set_language(language: String) -> void:
 
 
 func _refresh_initial_view_items() -> void:
-	if _flat_2d_only:
-		_initial_view.set_item_text(0, _text("Flat 2D Mode (No 3D)", "纯 2D 轻量模式（不加载 3D）"))
-		_initial_view.set_item_text(1, _text("Driving View", "驾驶视角"))
-		_initial_view.select(0)
-	else:
-		_initial_view.set_item_text(0, _text("Map Overview", "地图总览"))
-		_initial_view.set_item_text(1, _text("Driving View", "驾驶视角"))
+	_initial_view.set_item_text(0, _text("3D Map Overview", "3D 地图总览"))
+	_initial_view.set_item_text(1, _text("Driving View", "3D 驾驶视角"))
+	_initial_view.set_item_text(2, _text("2D Only (Lightweight)", "仅 2D 轻量模式"))
 
 
 func apply_preferences(options: Dictionary, flat_2d_only: bool = false) -> void:
@@ -248,12 +249,23 @@ func apply_preferences(options: Dictionary, flat_2d_only: bool = false) -> void:
 			break
 	_map.select(map_index)
 	_model.select(maxi(0, _models.keys().find(options["last_traffic_model"])))
-	_address.text = options["remote_address"]
+	var raw_addr := String(options.get("remote_address", "127.0.0.1:17890")).strip_edges()
+	var split_idx := raw_addr.rfind(":")
+	if split_idx > 0 and split_idx < raw_addr.length() - 1:
+		_host.text = raw_addr.substr(0, split_idx)
+		_port.text = raw_addr.substr(split_idx + 1)
+	else:
+		_host.text = raw_addr if not raw_addr.is_empty() else "127.0.0.1"
+		_port.text = "17890"
 	_refresh_initial_view_items()
-	if not _flat_2d_only:
-		_initial_view.select(1 if String(options.get("startup_view", "map")) == "driving" else 0)
+	var view_pref := String(options.get("startup_view", "map"))
+	if _flat_2d_only or view_pref == "flat_2d":
+		_initial_view.select(2)
+	elif view_pref == "driving":
+		_initial_view.select(1)
+	else:
+		_initial_view.select(0)
 	_initial_state.select(int(options["start_paused"]))
-	_startup.set_pressed_no_signal(options["show_launcher"])
 	_refresh_controls()
 
 
@@ -269,8 +281,8 @@ func present(options: Dictionary, can_return: bool, flat_2d_only: bool = false) 
 
 
 func focus_remote() -> void:
-	_address.grab_focus()
-	_address.select_all()
+	_host.grab_focus()
+	_host.select_all()
 
 
 func set_pending(action: String) -> void:
@@ -315,12 +327,17 @@ func _local_option_changed(_index: int) -> void:
 func _request_remote() -> void:
 	if _busy:
 		return
-	var address := _address.text.strip_edges()
-	if address.is_empty():
-		show_failure("remote", _text("Enter a server address and port.", "请输入服务器地址与端口。"))
-		_address.grab_focus()
+	var host := _host.text.strip_edges()
+	var port := _port.text.strip_edges()
+	if host.is_empty():
+		show_failure("remote", _text("Enter a server IP address.", "请输入服务器 IP 地址。"))
+		_host.grab_focus()
 		return
-	remote_requested.emit(address)
+	if port.is_empty() or not port.is_valid_int():
+		show_failure("remote", _text("Enter a valid numeric port.", "请输入有效的数字端口。"))
+		_port.grab_focus()
+		return
+	remote_requested.emit("%s:%s" % [host, port])
 
 
 func _refresh_controls() -> void:
@@ -328,9 +345,9 @@ func _refresh_controls() -> void:
 	_map.disabled = _busy
 	_model.disabled = _busy or not has_xodr
 	_model_note.visible = not has_xodr
-	_address.editable = not _busy
-	_startup.disabled = _busy
-	_initial_view.disabled = _busy or _flat_2d_only
+	_host.editable = not _busy
+	_port.editable = not _busy
+	_initial_view.disabled = _busy
 	_initial_state.disabled = _busy
 	_launch.disabled = _busy or _maps.is_empty()
 	_connect.disabled = _busy

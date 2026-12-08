@@ -27,7 +27,8 @@ const STOPPED_COLOR := Color(0.937, 0.267, 0.267, 1.0)
 var ego_vehicle: JoltEgoVehicle
 const ENVIRONMENT_TRANSITION_SECONDS := 1.1
 const MAP_MIN_ALTITUDE := 3.5
-const MAP_MAX_ALTITUDE := 280.0
+const MAP_DEFAULT_MAX_ALTITUDE := 600.0
+var map_max_altitude: float = MAP_DEFAULT_MAX_ALTITUDE
 const MAP_DEFAULT_ALTITUDE := 90.0
 const MAP_2D_BLEND_START := 110.0
 const MAP_2D_BLEND_END := 150.0
@@ -323,6 +324,12 @@ func reset_map_orbit(focus: Vector3) -> void:
 	map_follow_id = -1
 
 
+func set_map_extent(span_m: float) -> void:
+	map_max_altitude = maxf(MAP_DEFAULT_MAX_ALTITUDE, span_m * 1.8)
+	if camera != null:
+		camera.far = maxf(1800.0, map_max_altitude * 3.5)
+
+
 func prepare_map_from_target(target_id: int = -1, from_scroll: bool = false) -> void:
 	if _map_north_tween != null:
 		_map_north_tween.kill()
@@ -340,8 +347,8 @@ func prepare_map_from_target(target_id: int = -1, from_scroll: bool = false) -> 
 	var offset := camera.global_position - anchor.global_position
 	_map_focus = anchor.global_position
 	_map_target_focus = anchor.global_position
-	map_altitude = clampf(offset.y, MAP_MIN_ALTITUDE, MAP_MAX_ALTITUDE)
-	_map_target_altitude = map_altitude if from_scroll else clampf(maxf(map_altitude * 1.18, 22.0), MAP_MIN_ALTITUDE, MAP_MAX_ALTITUDE)
+	map_altitude = clampf(offset.y, MAP_MIN_ALTITUDE, map_max_altitude)
+	_map_target_altitude = map_altitude if from_scroll else clampf(maxf(map_altitude * 1.18, 22.0), MAP_MIN_ALTITUDE, map_max_altitude)
 	var xz := Vector2(offset.x, offset.z)
 	_map_yaw = atan2(xz.x, xz.y) if xz.length_squared() > 0.001 else 0.0
 	_map_tilt = 0.0
@@ -397,7 +404,7 @@ func scroll_vehicle_camera(steps: float) -> Dictionary:
 
 
 func zoom_map(steps: float) -> void:
-	_map_target_altitude = clampf(_map_target_altitude * pow(0.82, steps), MAP_MIN_ALTITUDE, MAP_MAX_ALTITUDE)
+	_map_target_altitude = clampf(_map_target_altitude * pow(0.82, steps), MAP_MIN_ALTITUDE, map_max_altitude)
 
 
 func focus_map_junction(focus: Vector3, junction_id: int) -> void:
@@ -1325,54 +1332,62 @@ func _signal_material(color: Color) -> StandardMaterial3D:
 
 func _make_left_arrow(position: Vector3, facing: Vector3) -> MeshInstance3D:
 	if _left_arrow_texture == null:
-		var image := Image.create_empty(64, 64, false, Image.FORMAT_RGB8)
+		var image := Image.create_empty(64, 64, false, Image.FORMAT_RGBA8)
+		image.fill(Color(0.0, 0.0, 0.0, 0.0))
 		for y in 64:
 			for x in 64:
-				var shaft := x >= 17 and x <= 53 and absi(y - 32) <= 4
-				var chevron := x >= 10 and x <= 29 and absi(absi(y - 32) - (x - 10)) <= 5
-				image.set_pixel(x, y, Color.WHITE if shaft or chevron else Color.BLACK)
+				var dx := float(x) - 31.5
+				var dy := float(y) - 31.5
+				if dx * dx + dy * dy > 30.0 * 30.0:
+					continue
+				var shaft := x >= 20 and x <= 50 and absi(y - 32) <= 4
+				var chevron := x >= 12 and x <= 30 and absi(absi(y - 32) - (x - 12)) <= 5
+				if shaft or chevron:
+					image.set_pixel(x, y, Color(1.0, 1.0, 1.0, 1.0))
+				else:
+					image.set_pixel(x, y, Color(0.04, 0.05, 0.06, 0.92))
 		_left_arrow_texture = ImageTexture.create_from_image(image)
-		_left_arrow_housing = BoxMesh.new()
-		_left_arrow_housing.size = Vector3(0.37, 0.35, 0.16)
-		var housing_mat := StandardMaterial3D.new()
-		housing_mat.albedo_color = Color(0.07, 0.08, 0.09)
-		_left_arrow_housing.material = housing_mat
 		_left_arrow_lens = QuadMesh.new()
-		_left_arrow_lens.size = Vector2(0.32, 0.30)
-	var housing := MeshInstance3D.new()
-	housing.name = "LeftTurnSignal"
-	housing.mesh = _left_arrow_housing
-	housing.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_world_root.add_child(housing)
-	housing.global_basis = Basis.looking_at(facing, Vector3.UP, true)
-	housing.global_position = position - housing.global_basis.x * 0.48
+		_left_arrow_lens.size = Vector2(0.30, 0.30)
 	var lens := MeshInstance3D.new()
+	lens.name = "LeftTurnArrowOverlay"
 	lens.mesh = _left_arrow_lens
 	lens.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	lens.position.z = 0.081
-	var material := _signal_material(Color.BLACK)
+	_world_root.add_child(lens)
+	lens.global_basis = Basis.looking_at(facing, Vector3.UP, true)
+	lens.global_position = position + facing.normalized() * 0.04
+	var material := StandardMaterial3D.new()
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	material.alpha_scissor_threshold = 0.5
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	material.albedo_texture = _left_arrow_texture
+	material.albedo_color = Color.WHITE
+	material.emission_enabled = true
 	material.emission_texture = _left_arrow_texture
 	material.emission_operator = BaseMaterial3D.EMISSION_OP_MULTIPLY
 	lens.material_override = material
-	housing.add_child(lens)
-	return housing
+	return lens
 
 
-func _refresh_left_arrow(head: Dictionary, energy: float) -> void:
+func _refresh_left_arrow(head: Dictionary, energy: float) -> bool:
 	var turns: Dictionary = _left_turn_states.get(head.get("junction_id", -1), {})
 	var signal_color: String = turns.get(head["group"], turns.get(head.get("approach", ""), ""))
+	var active := signal_color in ["Green", "Yellow"]
 	var arrow: MeshInstance3D = head.get("arrow")
-	if signal_color.is_empty():
+	if not active:
 		if arrow != null:
 			arrow.hide()
-		return
+		return false
 	if arrow == null:
 		arrow = _make_left_arrow(head["position"], head["facing"])
 		head["arrow"] = arrow
 	arrow.show()
-	var material := (arrow.get_child(0) as MeshInstance3D).material_override as StandardMaterial3D
-	material.emission = _signal_color(signal_color)
+	var material := arrow.material_override as StandardMaterial3D
+	var col := _signal_color(signal_color)
+	material.albedo_color = col
+	material.emission = col
 	material.emission_energy_multiplier = energy
+	return true
 
 
 func _refresh_signal_lamps() -> void:
@@ -1391,12 +1406,13 @@ func _refresh_signal_lamps() -> void:
 		var target := _east_west_signal if east_west else _north_south_signal
 		if _junction_light_states.has(bulb["junction_id"]):
 			target = _junction_light_states[bulb["junction_id"]][int(east_west)]
-		powered.visible = bulb["color"] == target
+		var left_override := false
+		if bulb["color"] == "Green":
+			left_override = _refresh_left_arrow(bulb, energy)
+		powered.visible = (bulb["color"] == target) and not left_override
 		if unpowered != null:
-			unpowered.visible = not powered.visible
+			unpowered.visible = not powered.visible and not left_override
 		(bulb["mat"] as StandardMaterial3D).emission_energy_multiplier = energy
-		if bulb["color"] == "Red":
-			_refresh_left_arrow(bulb, energy)
 
 
 func sync_signals(bridge: MovaraBridge, snapshot: Dictionary) -> void:
@@ -1729,7 +1745,8 @@ func sync_snapshot(
 	snapshot: Dictionary,
 	delta: float,
 	prev_snapshot: Dictionary = {},
-	alpha: float = 1.0
+	alpha: float = 1.0,
+	simulation_running: bool = true
 ) -> void:
 	if snapshot.is_empty():
 		return
@@ -1819,26 +1836,29 @@ func sync_snapshot(
 			_set_pedestrian_impact(node, impact_ids.has(id))
 
 		if kind in ["BackgroundVehicle", "Cyclist"]:
-			var veh_speed := float(e.get("speed", 0.0)) if not stopped else 0.0
+			var veh_speed := float(e.get("speed", 0.0)) if (simulation_running and not stopped) else 0.0
+			var active_travel := travel if simulation_running else 0.0
+			var active_delta := delta if simulation_running else 0.0
 			_sync_npc_lights(node, [
 				bool(e.get("brake_light", false)),
 				bool(e.get("left_blinker", false)) and blink_on,
 				bool(e.get("right_blinker", false)) and blink_on,
 				bool(e.get("reverse_light", float(e.get("speed", 0.0)) < 0.0)),
 			])
-			if node.has_meta("wheel_spin"):
+			if node.has_meta("wheel_spin") and simulation_running:
 				var spin: WheelSpin = node.get_meta("wheel_spin")
-				spin.update(veh_speed, travel, delta, float(e.get("steering_angle", 0.0)))
-			if kind == "Cyclist" and node.has_meta("cyclist_pedal"):
+				spin.update(veh_speed, active_travel, active_delta, float(e.get("steering_angle", 0.0)))
+			if kind == "Cyclist" and node.has_meta("cyclist_pedal") and simulation_running:
 				var pedal = node.get_meta("cyclist_pedal")
-				pedal.update(veh_speed, minf(travel, veh_speed * maxf(delta, 0.04) * 1.5), delta)
+				pedal.update(veh_speed, minf(active_travel, veh_speed * maxf(active_delta, 0.04) * 1.5), active_delta)
 		elif node.has_meta("pedestrian_visual"):
 			var gait: PedestrianGait = node.get_meta("gait") if node.has_meta("gait") else null
 			if gait == null:
 				gait = PedestrianGait.new(node.get_meta("pedestrian_visual"), id)
 				node.set_meta("gait", gait)
-			var speed := float(e.get("speed", 0.0)) if not stopped else 0.0
-			gait.update(speed, minf(travel, speed * maxf(delta, 0.04) * 1.5), delta)
+			if simulation_running:
+				var speed := float(e.get("speed", 0.0)) if not stopped else 0.0
+				gait.update(speed, minf(travel, speed * maxf(delta, 0.04) * 1.5), delta)
 		else:
 			var mat: StandardMaterial3D = node.get_meta("body_mat")
 			var col := PED_WALK_COLOR
