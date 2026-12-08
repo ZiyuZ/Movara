@@ -73,6 +73,8 @@ pub enum PedestrianBehaviorState {
     WaitingAtCrosswalk { crosswalk_id: u32 },
     Crossing { crosswalk_id: u32, target: Vec2 },
     Jaywalking { target: Vec2, speed: f64 },
+    SuddenCross { target: Vec2, speed: f64 },
+    SidewalkRide { waypoint_index: usize },
 }
 
 /// Kind-specific kinematic configuration and runtime state.

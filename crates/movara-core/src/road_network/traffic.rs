@@ -6,7 +6,7 @@ use crate::contact::{ActiveContact, footprints_overlap};
 use crate::entity::{ContactId, EntityId, EntityKind, Footprint, PedestrianBehaviorState};
 use crate::environment::RoadHazard;
 use crate::error::{CoreError, ensure_finite};
-use crate::math::{Pose3, Vec3, normalize_angle};
+use crate::math::{DeterministicRng, Pose3, Vec3, normalize_angle};
 use crate::opendrive::parameter_error;
 use crate::signal::SignalColor;
 use crate::signal_control::{
@@ -176,15 +176,13 @@ impl SweptObbSafetyFilter<'_> {
                 id != vehicle.id && hits(other, footprint, height, self.external_ego != Some(id))
             })
             || self.pedestrians.iter().any(|other| {
-                matches!(other.behavior, PedestrianBehaviorState::Crossing { .. })
-                    && hits(
-                        other.pose,
-                        Footprint::Circle {
-                            radius: NetworkPedestrian::RADIUS,
-                        },
-                        NetworkPedestrian::HEIGHT,
-                        true,
-                    )
+                (other.is_sidewalk_cyclist()
+                    || matches!(
+                        other.behavior,
+                        PedestrianBehaviorState::Crossing { .. }
+                            | PedestrianBehaviorState::SuddenCross { .. }
+                    ))
+                    && hits(other.pose, other.footprint(), other.height(), true)
             })
             || self.hazards.iter().any(|hazard| {
                 hazard.kind.is_blocking()
@@ -366,6 +364,7 @@ impl OpenWorldTraffic {
     /// 3. Advance `s_along_lane`, transition across `successors`, and despawn vehicles exiting open boundaries.
     /// 4. Spawn replacements on clear `entry_lanes` up to `config.target_vehicle_count`.
     pub fn step(&mut self, dt: f64) -> Result<TrafficStepStats, CoreError> {
+        crate::motion::validate_dt(dt)?;
         let mut signals = self.signals.clone();
         let mut demand = BTreeMap::<_, JunctionDemand>::new();
         for vehicle in self.road_users() {
@@ -407,7 +406,10 @@ impl OpenWorldTraffic {
             }
         }
         signals.advance(dt, &demand)?;
-        let pedestrians = self.advance_pedestrians(&signals, dt)?;
+        let mut pedestrians = self.advance_pedestrians(&signals, dt)?;
+        let sidewalk_cyclists = self.advance_sidewalk_cyclists(&pedestrians, dt)?;
+        let pedestrian_count = pedestrians.len();
+        pedestrians.extend(sidewalk_cyclists);
         let mut rng = self.rng;
         let mut cyclist_rng = self.cyclist_rng;
         let mut next_entity_id = self.next_entity_id;
@@ -491,6 +493,17 @@ impl OpenWorldTraffic {
             } else {
                 self.config.cruise_speed_mps * profile.speed_scale
             });
+            if model == TrafficModelPreset::CarlaTm {
+                let draw = DeterministicRng::from_seed_and_entity(0xca71a, vehicle.id).next_f64();
+                let preference = match profile.style {
+                    DriverStyle::Aggressive => 0.65,
+                    DriverStyle::Standard => 0.16,
+                    _ => 0.0,
+                };
+                if draw < preference {
+                    cruise *= 1.08;
+                }
+            }
             let parameters = if is_cyclist {
                 cyclists::parameters()
             } else {
@@ -572,7 +585,26 @@ impl OpenWorldTraffic {
             if rtor_permitted || self.in_rtor_junction_turn(lane, &signals) {
                 cruise = cruise.min(rtor.max_turn_speed_mps);
             }
-            let mut stop_line = if rtor_permitted {
+            let rush_light = model == TrafficModelPreset::CarlaTm
+                && original.speed >= 2.0
+                && (signal_stop(lane) - original.s_along_lane) <= original.speed * 1.5
+                && lane
+                    .signal_junction_id
+                    .zip(lane.signal_group)
+                    .is_some_and(|(id, group)| {
+                        signals.late_yellow_or_recent_red(
+                            id,
+                            group,
+                            lane.approach_direction,
+                            lane.left_turn_only,
+                        )
+                    })
+                && DeterministicRng::from_seed_and_entity(0x119475, vehicle.id).next_f64()
+                    < parameters.ignore_lights_ratio;
+            let past_line = model == TrafficModelPreset::CarlaTm
+                && original.s_along_lane > signal_stop(lane) + 1e-6;
+            let pass_signal = rtor_permitted || rush_light || past_line;
+            let mut stop_line = if pass_signal {
                 None
             } else {
                 red_or_yellow_stop(lane, &signals)
@@ -599,7 +631,7 @@ impl OpenWorldTraffic {
             let hazard_distance = self.hazard_distance(hazard_pose, (length, width, height));
             let queued = lane.signal_junction_id.is_some()
                 && vehicle.queue_departure(
-                    !rtor_permitted && red_or_yellow_stop(lane, &signals).is_some(),
+                    !pass_signal && red_or_yellow_stop(lane, &signals).is_some(),
                     remaining,
                     gap + length,
                     leader_speed,
@@ -677,9 +709,21 @@ impl OpenWorldTraffic {
                     dt,
                 )
             };
+            // Use the shared IDM approach to stationary signal and conflict reservations.
             // Virtual leaders sit one standstill gap beyond the intended stop line.
-            let mut nominal_speed = follow_speed(gap, leader_speed)
-                .min(follow_speed(stop_distance + parameters.min_gap_m, 0.0));
+            let stop_speed = if model == TrafficModelPreset::CarlaTm && stop_distance.is_finite() {
+                TrafficModelPreset::IdmStandard.next_speed_with_params(
+                    parameters,
+                    original.speed,
+                    cruise,
+                    (stop_distance + parameters.min_gap_m, 0.0),
+                    friction,
+                    dt,
+                )
+            } else {
+                follow_speed(stop_distance + parameters.min_gap_m, 0.0)
+            };
+            let mut nominal_speed = follow_speed(gap, leader_speed).min(stop_speed);
             if let Some((target_gap, target_speed)) = target_leader {
                 nominal_speed = nominal_speed.min(follow_speed(target_gap, target_speed));
             }
@@ -794,7 +838,7 @@ impl OpenWorldTraffic {
             let mut path = Vec::new();
             loop {
                 let lane = &self.network.driving_lanes[vehicle.lane_index];
-                if !(path.is_empty() && rtor_permitted)
+                if !(path.is_empty() && pass_signal)
                     && let Some(stop) = red_or_yellow_stop(lane, &signals)
                 {
                     // If the light changed after the vehicle passed the line, hold its position.
@@ -997,15 +1041,7 @@ impl OpenWorldTraffic {
                 .map(|other| (other.id, other.pose.position, true));
             let pedestrians = pedestrians
                 .iter()
-                .filter(|other| {
-                    overlapping(
-                        other.pose,
-                        Footprint::Circle {
-                            radius: NetworkPedestrian::RADIUS,
-                        },
-                        NetworkPedestrian::HEIGHT,
-                    )
-                })
+                .filter(|other| overlapping(other.pose, other.footprint(), other.height()))
                 .map(|other| (other.id, other.pose.position, true));
             let hazards = self
                 .hazards
@@ -1042,6 +1078,7 @@ impl OpenWorldTraffic {
         self.total_despawned += despawned_count as u64;
         self.vehicles = vehicles;
         self.cyclists = cyclists;
+        self.sidewalk_cyclists = pedestrians.split_off(pedestrian_count);
         self.pedestrians = pedestrians;
         Ok(TrafficStepStats {
             active_count: self.vehicles.len(),

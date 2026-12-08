@@ -116,6 +116,12 @@ impl OpenWorldTraffic {
             DriverStyle::Aggressive => (0.12, 0.16, 2.2),
             DriverStyle::SlowReaction => (0.4, 0.36, 2.9),
         };
+        let (politeness, threshold) = if self.traffic_model() == crate::TrafficModelPreset::CarlaTm
+        {
+            (politeness * 0.45, threshold * 0.5)
+        } else {
+            (politeness, threshold)
+        };
         let params = driver_parameters(self.traffic_model_params(), vehicle.driver_profile);
         let friction = self.effective_friction_at(vehicle.pose.position);
         let station = vehicle.s_along_lane;

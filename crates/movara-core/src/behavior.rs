@@ -60,6 +60,12 @@ pub fn decide_vehicle_rule_cruise(
     });
     let front = extent(entity.footprint, entity.pose.yaw, forward);
     let mut braking = 0.0_f64;
+    target_speed = target_speed.min(sudden_cross_speed(
+        entity,
+        all_snapshots,
+        forward,
+        params.acceleration_min,
+    ));
     if let Some(lane) = lane
         && let (Some(line), Some(group)) = (lane.stop_line, lane.signal_group)
         && color(signals, group) != SignalColor::Green
@@ -260,6 +266,12 @@ fn decide_vehicle_ring_loop(
         }
     }
 
+    target_speed = target_speed.min(sudden_cross_speed(
+        entity,
+        all_snapshots,
+        forward,
+        params.acceleration_min,
+    ));
     let mut acceleration = 1.4 * (target_speed - speed);
     if braking > 0.0 {
         acceleration = acceleration.min(-braking);
@@ -291,6 +303,41 @@ fn extent(footprint: Footprint, yaw: f64, axis: Vec2) -> f64 {
         }
         Footprint::Circle { radius } => radius,
     }
+}
+
+fn sudden_cross_speed(
+    entity: &Entity,
+    entities: &[EntitySnapshot],
+    forward: Vec2,
+    deceleration: f64,
+) -> f64 {
+    let lateral = Vec2::new(-forward.y, forward.x);
+    let front = extent(entity.footprint, entity.pose.yaw, forward);
+    entities
+        .iter()
+        .filter_map(|other| {
+            let Some(PedestrianBehaviorState::SuddenCross { target, .. }) =
+                other.pedestrian_behavior
+            else {
+                return None;
+            };
+            let position = entity.pose.position.xy();
+            let start = other.pose.position.xy();
+            let route = Vec2::new(target.x - start.x, target.y - start.y);
+            let across = route.dot(lateral);
+            let offset = Vec2::new(start.x - position.x, start.y - position.y);
+            let side = offset.dot(lateral);
+            let fraction = if side.abs() <= extent(entity.footprint, entity.pose.yaw, lateral) + 0.4
+            {
+                0.0
+            } else {
+                -side / across
+            };
+            let distance = offset.dot(forward) + fraction * route.dot(forward);
+            ((0.0..=1.0).contains(&fraction) && (0.0..45.0).contains(&distance))
+                .then(|| (-1.4 * deceleration * (distance - front - 1.7).max(0.0)).sqrt())
+        })
+        .fold(f64::INFINITY, f64::min)
 }
 
 fn crossing_axes(point: Vec2, zone: &CrosswalkZone) -> (f64, f64) {
@@ -471,7 +518,8 @@ pub fn decide_pedestrian_behavior(
                 repulsion = true;
             }
         }
-        PedestrianBehaviorState::Jaywalking { target, speed } => {
+        PedestrianBehaviorState::Jaywalking { target, speed }
+        | PedestrianBehaviorState::SuddenCross { target, speed } => {
             if distance(target) < 0.35 {
                 next = PedestrianBehaviorState::SidewalkWalk {
                     waypoint_index: nearest_waypoint(position),
@@ -482,6 +530,7 @@ pub fn decide_pedestrian_behavior(
                 repulsion = true;
             }
         }
+        PedestrianBehaviorState::SidewalkRide { .. } => unreachable!("cyclists use vehicle motion"),
     }
     if repulsion {
         let forward = desired;
@@ -499,7 +548,8 @@ pub fn decide_pedestrian_behavior(
         }
     }
     let speed_cap = match next {
-        PedestrianBehaviorState::Jaywalking { speed, .. } => speed.min(params.speed_max),
+        PedestrianBehaviorState::Jaywalking { speed, .. }
+        | PedestrianBehaviorState::SuddenCross { speed, .. } => speed.min(params.speed_max),
         _ => walk_speed,
     };
     let speed = desired.x.hypot(desired.y);

@@ -68,6 +68,9 @@ impl MovaraBridge {
             Ok(preset) => preset,
             Err(err) => return self.fail_non_fatal(err.to_string()),
         };
+        if matches!(self.backend, Backend::Remote { .. }) {
+            return self.remote_mutation(&ClientMessage::SetTrafficModel { preset, params });
+        }
         let Backend::OpenDrive { traffic, .. } = &mut self.backend else {
             return self.fail_non_fatal("Traffic model requires an OpenDRIVE map");
         };
@@ -396,7 +399,7 @@ impl MovaraBridge {
     }
 
     /// Set the OpenDRIVE car-following model by its PascalCase preset name
-    /// (Idm, IdmStandard, IdmCautious, IdmAggressive, Krauss, or Gipps).
+    /// (Idm, IdmStandard, IdmCautious, IdmAggressive, Krauss, Gipps, or CarlaTm).
     #[func]
     pub fn set_traffic_model(&mut self, preset: GString) -> bool {
         self.configure_traffic_model(&preset.to_string(), None)
@@ -412,16 +415,39 @@ impl MovaraBridge {
         comfort_decel: f64,
         keep_clear: bool,
     ) -> bool {
+        let model = model.to_string();
+        let Ok(preset) = model.parse::<TrafficModelPreset>() else {
+            return self.configure_traffic_model(&model, None);
+        };
         self.configure_traffic_model(
-            &model.to_string(),
+            &model,
             Some(TrafficModelParams {
                 time_headway_s,
                 min_gap_m,
                 max_accel,
                 comfort_decel,
                 keep_clear,
+                ..preset.default_params()
             }),
         )
+    }
+
+    #[func]
+    pub fn trigger_sudden_cross(&mut self) -> bool {
+        if self.halted {
+            return false;
+        }
+        match &mut self.backend {
+            Backend::OpenDrive { traffic, .. } => traffic.trigger_sudden_cross(),
+            Backend::Local { sim, .. } => sim.trigger_sudden_cross(),
+            Backend::Remote { .. } => match self.remote_request(&ClientMessage::TriggerSuddenCross)
+            {
+                Ok(ServerMessage::SuddenCrossTriggered { triggered }) => triggered,
+                Ok(other) => self.fail(format!("unexpected sudden crossing response: {other:?}")),
+                Err(err) => self.fail_non_fatal(err),
+            },
+            Backend::Uninitialized => false,
+        }
     }
 
     #[func]
@@ -629,6 +655,12 @@ impl MovaraBridge {
                     Ok(json) => GString::from(&json),
                     Err(err) => self.fail_string(err.to_string()),
                 },
+                Ok(ServerMessage::OpenDriveMap { network }) => {
+                    match serde_json::to_string(&network) {
+                        Ok(json) => GString::from(&json),
+                        Err(err) => self.fail_string(err.to_string()),
+                    }
+                }
                 Ok(other) => self.fail_string(format!("unexpected map response: {other:?}")),
                 Err(err) => self.fail_string(err),
             },

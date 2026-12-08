@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use crate::contact::footprints_overlap;
 use crate::entity::{
     CYCLIST_HEIGHT as HEIGHT, CYCLIST_LENGTH as LENGTH, CYCLIST_MAX_SPEED as MAX_SPEED,
-    CYCLIST_WIDTH as WIDTH, EntityKind, Footprint,
+    CYCLIST_WIDTH as WIDTH, EntityKind, Footprint, PedestrianBehaviorState,
 };
 use crate::error::CoreError;
 use crate::math::{DeterministicRng, Pose3, normalize_angle};
@@ -131,10 +131,140 @@ pub(super) fn parameters() -> TrafficModelParams {
         max_accel: 1.35,
         comfort_decel: COMFORT_DECEL,
         keep_clear: true,
+        ignore_lights_ratio: 0.0,
     }
 }
 
 impl OpenWorldTraffic {
+    pub(super) fn spawn_sidewalk_cyclists(
+        &self,
+        next_id: &mut u64,
+    ) -> Result<Vec<NetworkPedestrian>, CoreError> {
+        let count = if self.config.target_cyclist_count.is_some() {
+            (self.cyclist_target / 2).min(2)
+        } else {
+            usize::from(self.cyclist_target > 0)
+        };
+        let mut bikes = Vec::new();
+        for (index, path) in self
+            .sidewalks
+            .iter()
+            .enumerate()
+            .filter(|(_, path)| path.length() >= 24.0)
+        {
+            if bikes.len() == count {
+                break;
+            }
+            for fraction in [0.2, 0.5, 0.8] {
+                let station = path.length() * fraction;
+                let pose = path.pose(station, 1.0)?;
+                let bike = NetworkPedestrian {
+                    id: *next_id,
+                    pose,
+                    speed: 2.8,
+                    behavior: PedestrianBehaviorState::SidewalkRide {
+                        waypoint_index: index,
+                    },
+                    running: false,
+                    sidewalk_index: index,
+                    s_along_path: station,
+                    direction: 1.0,
+                    cyclist: true,
+                    sudden_cross: None,
+                };
+                if self.crossing_body_blocked(&bike, pose)
+                    || self.pedestrians.iter().chain(&bikes).any(|other| {
+                        bike.overlaps_user(pose, other)
+                            || (other.sidewalk_index == index
+                                && (other.s_along_path - station).abs() < 3.0)
+                    })
+                {
+                    continue;
+                }
+                bikes.push(bike);
+                *next_id += 1;
+                break;
+            }
+        }
+        Ok(bikes)
+    }
+
+    pub(super) fn advance_sidewalk_cyclists(
+        &self,
+        pedestrians: &[NetworkPedestrian],
+        dt: f64,
+    ) -> Result<Vec<NetworkPedestrian>, CoreError> {
+        let mut bikes = self.sidewalk_cyclists.clone();
+        for index in 0..bikes.len() {
+            let (earlier, rest) = bikes.split_at_mut(index);
+            let (bike, later) = rest.split_first_mut().expect("valid bike index");
+            let others: Vec<_> = pedestrians
+                .iter()
+                .chain(earlier.iter())
+                .chain(later.iter())
+                .cloned()
+                .collect();
+            if bike.sudden_cross.is_some() {
+                self.advance_sudden_cross(bike, &others, dt)?;
+                continue;
+            }
+            let path = &self.sidewalks[bike.sidewalk_index];
+            let station = bike.s_along_path;
+            let mut direction = bike.direction;
+            let pace =
+                DeterministicRng::from_seed_and_entity(0xb1ce, bike.id).next_range_f64(2.8, 4.6);
+            let nearby = |other: &&NetworkPedestrian| {
+                other.sidewalk_index == bike.sidewalk_index
+                    && matches!(
+                        other.behavior,
+                        PedestrianBehaviorState::SidewalkWalk { .. }
+                            | PedestrianBehaviorState::WaitingAtCrosswalk { .. }
+                            | PedestrianBehaviorState::SidewalkRide { .. }
+                    )
+            };
+            let approaching = others.iter().filter(nearby).any(|other| {
+                (0.0..4.0).contains(&((other.s_along_path - station) * direction))
+                    && other.direction != direction
+                    && other.speed > 0.0
+            });
+            if approaching
+                || (direction > 0.0 && station == path.length())
+                || (direction < 0.0 && station == 0.0)
+            {
+                direction = -direction;
+            }
+            let room = others
+                .iter()
+                .filter(nearby)
+                .filter_map(|other| {
+                    let gap = (other.s_along_path - station) * direction;
+                    (gap >= 0.0).then(|| (gap - 2.0).max(0.0))
+                })
+                .fold(f64::INFINITY, f64::min);
+            let travel = (pace * dt).min(room).min(if direction > 0.0 {
+                path.length() - station
+            } else {
+                station
+            });
+            let samples = (travel / 0.15).ceil().max(1.0) as usize;
+            for step in 1..=samples {
+                let next = (station + direction * travel * (step as f64 / samples as f64))
+                    .clamp(0.0, path.length());
+                let pose = path.pose(next, direction)?;
+                if self.crossing_body_blocked(bike, pose)
+                    || others.iter().any(|other| bike.overlaps_user(pose, other))
+                {
+                    break;
+                }
+                bike.pose = pose;
+                bike.s_along_path = next;
+            }
+            bike.direction = direction;
+            bike.speed = (bike.s_along_path - station).abs() / dt;
+        }
+        Ok(bikes)
+    }
+
     pub(super) fn cyclist_curve_speed(&self, index: usize, station: f64, offset: f64) -> f64 {
         curve_approach_speed_with_decel(
             &self.network.driving_lanes[index],
@@ -188,13 +318,11 @@ impl OpenWorldTraffic {
                         candidate.pose.position.z,
                         HEIGHT,
                         pedestrian.pose.position.z,
-                        NetworkPedestrian::HEIGHT,
+                        pedestrian.height(),
                     ) && footprints_overlap(
                         footprint,
                         candidate.pose,
-                        Footprint::Circle {
-                            radius: NetworkPedestrian::RADIUS,
-                        },
+                        pedestrian.footprint(),
                         pedestrian.pose,
                     )
                 })

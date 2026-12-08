@@ -5,9 +5,11 @@
 
 use std::io::{self, Read, Write};
 
+use movara_core::traffic_model::TrafficModelParams;
 use movara_core::{
     Command, CommandResult, EntityId, EnvironmentState, HazardKind, JunctionSignalOverride,
-    JunctionTiming, SignalControllerConfig, StandardIntersection, StepResult, Vec3, WorldSnapshot,
+    JunctionTiming, RoadNetwork, SignalControllerConfig, StandardIntersection, StepResult,
+    TrafficModelPreset, Vec3, WorldSnapshot,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
@@ -34,6 +36,11 @@ pub enum ClientMessage {
     },
     GetMap,
     GetSnapshot,
+    TriggerSuddenCross,
+    SetTrafficModel {
+        preset: TrafficModelPreset,
+        params: Option<TrafficModelParams>,
+    },
     SubmitCommand {
         command: Command,
     },
@@ -82,6 +89,9 @@ pub enum ServerMessage {
     Map {
         map: StandardIntersection,
     },
+    OpenDriveMap {
+        network: RoadNetwork,
+    },
     Snapshot {
         snapshot: WorldSnapshot,
     },
@@ -90,6 +100,9 @@ pub enum ServerMessage {
     },
     HazardSpawned {
         id: u64,
+    },
+    SuddenCrossTriggered {
+        triggered: bool,
     },
     StepAck {
         result: StepResult,

@@ -63,6 +63,10 @@ impl NativeSimulation {
 
 #[pymethods]
 impl NativeSimulation {
+    pub fn trigger_sudden_cross(&mut self) -> bool {
+        self.sim.trigger_sudden_cross()
+    }
+
     /// Construct the built-in Phase 0 standard 4-way intersection scenario.
     #[new]
     #[pyo3(signature = (dt=0.02, seed=42))]
@@ -374,13 +378,18 @@ impl NativeOpenWorldTraffic {
     }
 
     /// Set the OpenDRIVE car-following model by its PascalCase preset name
-    /// (Idm, IdmStandard, IdmCautious, IdmAggressive, Krauss, or Gipps).
+    /// (Idm, IdmStandard, IdmCautious, IdmAggressive, Krauss, Gipps, or CarlaTm).
     pub fn set_traffic_model(&mut self, preset: &str) -> PyResult<()> {
         self.traffic
             .set_traffic_model(preset.parse().map_err(core_error_to_py)?);
         Ok(())
     }
 
+    pub fn trigger_sudden_cross(&mut self) -> bool {
+        self.traffic.trigger_sudden_cross()
+    }
+
+    #[pyo3(signature = (model, time_headway_s, min_gap_m, max_accel, comfort_decel, keep_clear, ignore_lights_ratio=None))]
     pub fn set_traffic_model_params(
         &mut self,
         model: &str,
@@ -389,14 +398,17 @@ impl NativeOpenWorldTraffic {
         max_accel: f64,
         comfort_decel: f64,
         keep_clear: bool,
+        ignore_lights_ratio: Option<f64>,
     ) -> PyResult<bool> {
-        let preset = model.parse().map_err(core_error_to_py)?;
+        let preset: movara_core::TrafficModelPreset = model.parse().map_err(core_error_to_py)?;
         let params = TrafficModelParams {
             time_headway_s,
             min_gap_m,
             max_accel,
             comfort_decel,
             keep_clear,
+            ignore_lights_ratio: ignore_lights_ratio
+                .unwrap_or(preset.default_params().ignore_lights_ratio),
         };
         self.traffic
             .set_traffic_model_with_params(preset, params)

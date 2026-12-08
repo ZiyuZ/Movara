@@ -275,6 +275,86 @@ pub struct Simulation {
 }
 
 impl Simulation {
+    /// Start a road-normal crossing on an arm of the standard intersection.
+    pub fn trigger_sudden_cross(&mut self) -> bool {
+        let Some(ego) = self.ego_entity_id.and_then(|id| self.entities.get(&id)) else {
+            return false;
+        };
+        let half = self.map.roadway_half_width;
+        let selected = self
+            .entities
+            .values()
+            .filter_map(|entity| {
+                let EntityMotionModel::Pedestrian {
+                    params, behavior, ..
+                } = &entity.model
+                else {
+                    return None;
+                };
+                if entity.control_mode != ControlMode::CoreRuleCruise
+                    || entity.motion_status != MotionStatus::Active
+                    || !matches!(
+                        behavior,
+                        PedestrianBehaviorState::SidewalkWalk { .. }
+                            | PedestrianBehaviorState::WaitingAtCrosswalk { .. }
+                    )
+                    || params.speed_max < 2.8
+                {
+                    return None;
+                }
+                let p = entity.pose.position;
+                if !self
+                    .map
+                    .sidewalks
+                    .iter()
+                    .any(|zone| zone.bounds.contains(p.xy()))
+                {
+                    return None;
+                }
+                let target = if p.x.abs() > p.y.abs().max(half) {
+                    Vec2::new(p.x, -p.y)
+                } else if p.y.abs() > p.x.abs().max(half) {
+                    Vec2::new(-p.x, p.y)
+                } else {
+                    return None;
+                };
+                self.map
+                    .sidewalks
+                    .iter()
+                    .any(|zone| zone.bounds.contains(target))
+                    .then(|| {
+                        let (fallback, distance) =
+                            crate::road_network::sudden_cross_priority(ego.pose, p);
+                        (
+                            fallback,
+                            distance,
+                            entity.id,
+                            target,
+                            params.speed_max.min(3.15),
+                        )
+                    })
+            })
+            .min_by(|a, b| {
+                a.0.cmp(&b.0)
+                    .then_with(|| a.1.total_cmp(&b.1))
+                    .then(a.2.cmp(&b.2))
+            });
+        let Some((_, _, id, target, speed)) = selected else {
+            return false;
+        };
+        let EntityMotionModel::Pedestrian { behavior, .. } = &mut self
+            .entities
+            .get_mut(&id)
+            .expect("selected pedestrian exists")
+            .model
+        else {
+            unreachable!("selected entity is a pedestrian");
+        };
+        *behavior = PedestrianBehaviorState::SuddenCross { target, speed };
+        self.state_version += 1;
+        true
+    }
+
     /// Create an empty simulation on the built-in parametric 4-way intersection.
     pub fn new_empty(config: SimulationConfig) -> Result<Self, CoreError> {
         validate_dt(config.dt)?;

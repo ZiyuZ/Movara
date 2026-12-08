@@ -29,6 +29,30 @@ fn connect_client(addr: std::net::SocketAddr, name: &str, role: ClientRole) -> T
 }
 
 #[test]
+fn remote_sudden_cross_is_visible_in_the_shared_snapshot() {
+    let server = RunningServer::start(ServerConfig {
+        bind_addr: "127.0.0.1:0".to_owned(),
+        ..Default::default()
+    })
+    .unwrap();
+    let mut stream = connect_client(server.local_addr(), "controller", ClientRole::Controller);
+    write_frame(&mut stream, &ClientMessage::TriggerSuddenCross).unwrap();
+    assert_eq!(
+        read_frame::<_, ServerMessage>(&mut stream).unwrap(),
+        ServerMessage::SuddenCrossTriggered { triggered: true }
+    );
+    write_frame(&mut stream, &ClientMessage::GetSnapshot).unwrap();
+    let ServerMessage::Snapshot { snapshot } = read_frame(&mut stream).unwrap() else {
+        panic!("expected snapshot");
+    };
+    assert!(snapshot.entities.iter().any(|entity| matches!(
+        entity.pedestrian_behavior,
+        Some(PedestrianBehaviorState::SuddenCross { .. })
+    )));
+    server.shutdown();
+}
+
+#[test]
 fn multi_client_shared_world_and_hard_abort() {
     let server = RunningServer::start(ServerConfig {
         bind_addr: "127.0.0.1:0".to_owned(),

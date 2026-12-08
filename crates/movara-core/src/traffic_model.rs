@@ -77,6 +77,7 @@ pub enum TrafficModelPreset {
     IdmAggressive,
     Krauss,
     Gipps,
+    CarlaTm,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -94,6 +95,8 @@ pub struct TrafficModelParams {
     pub max_accel: f64,
     pub comfort_decel: f64,
     pub keep_clear: bool,
+    #[serde(default)]
+    pub ignore_lights_ratio: f64,
 }
 
 impl Default for TrafficModelParams {
@@ -109,6 +112,7 @@ impl TrafficModelParams {
             ("min_gap_m", self.min_gap_m, 0.8, 8.0),
             ("max_accel", self.max_accel, 0.5, 6.0),
             ("comfort_decel", self.comfort_decel, 1.0, 8.0),
+            ("ignore_lights_ratio", self.ignore_lights_ratio, 0.0, 1.0),
         ] {
             ensure_finite(field, value)?;
             if !(min..=max).contains(&value) {
@@ -130,6 +134,7 @@ impl TrafficModelPreset {
             Self::IdmAggressive => "IdmAggressive",
             Self::Krauss => "Krauss",
             Self::Gipps => "Gipps",
+            Self::CarlaTm => "CarlaTm",
         }
     }
 
@@ -151,6 +156,7 @@ impl TrafficModelPreset {
             Self::Krauss => (1.0, 2.5, 2.4, 4.5),
             // Use the original Gipps calibration relationship b = 2a.
             Self::Gipps => (1.0, 2.5, 1.6, 3.2),
+            Self::CarlaTm => (0.85, 1.8, 2.7, 3.8),
         };
         TrafficModelParams {
             time_headway_s,
@@ -158,6 +164,11 @@ impl TrafficModelPreset {
             max_accel,
             comfort_decel,
             keep_clear: true,
+            ignore_lights_ratio: if matches!(self, Self::CarlaTm) {
+                0.08
+            } else {
+                0.0
+            },
         }
     }
 
@@ -195,6 +206,16 @@ impl TrafficModelPreset {
         let braking = params.comfort_decel * friction_scale;
         let reaction = params.time_headway_s;
         match self {
+            Self::CarlaTm => {
+                let usable_gap = (gap - params.min_gap_m).max(0.0);
+                let closing = (speed - leader_speed).max(0.0);
+                let following_target =
+                    leader_speed + (usable_gap - speed * reaction) / reaction - 0.45 * closing;
+                let target = desired_speed.min(following_target.max(0.0));
+                let acceleration = (1.4 * (target - speed)).clamp(-braking, params.max_accel);
+                let emergency_envelope = (leader_speed.powi(2) + 2.0 * braking * usable_gap).sqrt();
+                (speed + acceleration * dt).max(0.0).min(emergency_envelope)
+            }
             Self::Krauss => {
                 let usable_gap = gap - params.min_gap_m;
                 let safe = leader_speed
@@ -288,6 +309,7 @@ impl FromStr for TrafficModelPreset {
             "IdmAggressive" => Ok(Self::IdmAggressive),
             "Krauss" => Ok(Self::Krauss),
             "Gipps" => Ok(Self::Gipps),
+            "CarlaTm" => Ok(Self::CarlaTm),
             _ => Err(CoreError::InvalidParameter {
                 field: "traffic_model".to_owned(),
                 reason: format!("unknown preset {name:?}"),

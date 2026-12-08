@@ -26,6 +26,62 @@ impl NetworkPedestrian {
     const WALK_SPEED: f64 = 1.45;
     const RUN_SPEED: f64 = 3.05;
     const GAIT_ACCEL: f64 = 3.5;
+
+    pub(super) fn is_sidewalk_cyclist(&self) -> bool {
+        self.cyclist
+    }
+
+    pub(super) fn footprint(&self) -> Footprint {
+        if self.cyclist {
+            Footprint::Rectangle {
+                length: crate::entity::CYCLIST_LENGTH,
+                width: crate::entity::CYCLIST_WIDTH,
+            }
+        } else {
+            Footprint::Circle {
+                radius: Self::RADIUS,
+            }
+        }
+    }
+
+    pub(super) fn height(&self) -> f64 {
+        if self.cyclist {
+            crate::entity::CYCLIST_HEIGHT
+        } else {
+            Self::HEIGHT
+        }
+    }
+
+    pub(super) fn overlaps_user(&self, pose: Pose3, other: &Self) -> bool {
+        !are_vertically_separated(
+            pose.position.z,
+            self.height(),
+            other.pose.position.z,
+            other.height(),
+        ) && footprints_overlap(self.footprint(), pose, other.footprint(), other.pose)
+    }
+}
+
+pub(crate) fn sudden_cross_priority(ego: Pose3, position: Vec3) -> (bool, f64) {
+    let (sin, cos) = ego.yaw.sin_cos();
+    let dx = position.x - ego.position.x;
+    let dy = position.y - ego.position.y;
+    let forward = dx * cos + dy * sin;
+    (
+        !(12.0..=48.0).contains(&forward) || (dy * cos - dx * sin).abs() > 12.0,
+        dx.hypot(dy),
+    )
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct SuddenCrossing {
+    start: Vec3,
+    start_yaw: f64,
+    end: Vec3,
+    sidewalk: usize,
+    station: f64,
+    length: f64,
+    progress: f64,
 }
 
 #[derive(Debug, Clone)]
@@ -61,11 +117,11 @@ impl WalkingPath {
         Ok(Self { points, stations })
     }
 
-    fn length(&self) -> f64 {
+    pub(super) fn length(&self) -> f64 {
         self.stations.last().copied().unwrap_or(0.0)
     }
 
-    fn pose(&self, s: f64, direction: f64) -> Result<Pose3, CoreError> {
+    pub(super) fn pose(&self, s: f64, direction: f64) -> Result<Pose3, CoreError> {
         let index = self
             .stations
             .partition_point(|&station| station <= s)
@@ -185,6 +241,229 @@ pub(super) fn connect_crosswalk(
 }
 
 impl OpenWorldTraffic {
+    /// Start one unsolicited crossing across a drivable lane.
+    pub fn trigger_sudden_cross(&mut self) -> bool {
+        let Some(ego) = self.vehicles.first() else {
+            return false;
+        };
+        if self
+            .pedestrians
+            .iter()
+            .chain(&self.sidewalk_cyclists)
+            .any(|user| user.sudden_cross.is_some())
+        {
+            return false;
+        }
+        let selected = self
+            .pedestrians
+            .iter()
+            .chain(&self.sidewalk_cyclists)
+            .filter(|user| {
+                matches!(
+                    user.behavior,
+                    PedestrianBehaviorState::SidewalkWalk { .. }
+                        | PedestrianBehaviorState::WaitingAtCrosswalk { .. }
+                        | PedestrianBehaviorState::SidewalkRide { .. }
+                )
+            })
+            .filter(|user| (user.pose.position.z - ego.pose.position.z).abs() <= 1.0)
+            .filter_map(|user| {
+                let route = self.sudden_cross_route(user)?;
+                let (preferred, distance) = sudden_cross_priority(ego.pose, user.pose.position);
+                Some((preferred, distance, user.id, route))
+            })
+            .min_by(|a, b| {
+                a.0.cmp(&b.0)
+                    .then_with(|| a.1.total_cmp(&b.1))
+                    .then(a.2.cmp(&b.2))
+            });
+        let Some((_, _, id, route)) = selected else {
+            return false;
+        };
+        let user = self
+            .pedestrians
+            .iter_mut()
+            .chain(&mut self.sidewalk_cyclists)
+            .find(|user| user.id == id)
+            .expect("selected sidewalk user exists");
+        let mut rng = DeterministicRng::from_seed_and_entity(0xc2055, id);
+        let speed = if user.cyclist {
+            rng.next_range_f64(4.0, 5.2)
+        } else {
+            rng.next_range_f64(2.8, 3.5)
+        };
+        user.behavior = PedestrianBehaviorState::SuddenCross {
+            target: route.end.xy(),
+            speed,
+        };
+        user.sudden_cross = Some(route);
+        user.running = !user.cyclist;
+        true
+    }
+
+    fn sudden_cross_route(&self, user: &NetworkPedestrian) -> Option<SuddenCrossing> {
+        let start = user.pose.position;
+        let (sin, cos) = user.pose.yaw.sin_cos();
+        // Intersect the road-normal line with sampled polylines.
+        let intersect = |a: Vec3, b: Vec3| {
+            let forward = |point: Vec3| (point.x - start.x) * cos + (point.y - start.y) * sin;
+            let (fa, fb) = (forward(a), forward(b));
+            let t = -fa / (fb - fa);
+            if !(0.0..=1.0).contains(&t) {
+                return None;
+            }
+            let point = blend_point(a, b, t);
+            let across = (point.y - start.y) * cos - (point.x - start.x) * sin;
+            ((point.z - start.z).abs() <= 1.0).then_some((t, point, across))
+        };
+        let mut road = [f64::INFINITY; 2];
+        for lane in self
+            .network
+            .driving_lanes
+            .iter()
+            .filter(|lane| !lane.bicycle_only && !lane.is_junction_lane)
+        {
+            for pair in lane.polyline.windows(2) {
+                if let Some((_, _, across)) = intersect(pair[0], pair[1])
+                    && across.abs() >= 0.7
+                {
+                    let side = usize::from(across > 0.0);
+                    road[side] = road[side].min(across.abs());
+                }
+            }
+        }
+        let mut best = None;
+        let mut best_width = 24.0;
+        for (sidewalk, path) in self
+            .sidewalks
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != user.sidewalk_index)
+        {
+            for (i, pair) in path.points.windows(2).enumerate() {
+                let Some((t, end, across)) = intersect(pair[0], pair[1]) else {
+                    continue;
+                };
+                let width = across.abs();
+                let dx = pair[1].x - pair[0].x;
+                let dy = pair[1].y - pair[0].y;
+                if width >= best_width
+                    || width <= road[usize::from(across > 0.0)] + 0.7
+                    || (dx * cos + dy * sin).abs() < 0.8 * dx.hypot(dy)
+                {
+                    continue;
+                }
+                let station = path.stations[i] + t * (path.stations[i + 1] - path.stations[i]);
+                if station < 1.0 || path.length() - station < 1.0 {
+                    continue;
+                }
+                best_width = width;
+                best = Some(SuddenCrossing {
+                    start,
+                    start_yaw: user.pose.yaw,
+                    end,
+                    sidewalk,
+                    station,
+                    length: width.hypot(end.z - start.z),
+                    progress: 0.0,
+                });
+            }
+        }
+        best
+    }
+
+    pub(super) fn advance_sudden_cross(
+        &self,
+        user: &mut NetworkPedestrian,
+        other_users: &[NetworkPedestrian],
+        dt: f64,
+    ) -> Result<(), CoreError> {
+        let PedestrianBehaviorState::SuddenCross { speed, .. } = user.behavior else {
+            unreachable!("crossing user has a crossing state");
+        };
+        let mut route = user.sudden_cross.expect("crossing user has a route");
+        let path = &self.sidewalks[route.sidewalk];
+        let direction = if route.station < path.length() * 0.5 {
+            1.0
+        } else {
+            -1.0
+        };
+        let landing = path.pose(route.station, direction)?;
+        let ease = |distance: f64| {
+            let t = (distance / (route.length * 0.25).min(1.0)).min(1.0);
+            t * t * (3.0 - 2.0 * t)
+        };
+        let travel = (speed * dt).min(route.length - route.progress);
+        let samples = (travel / 0.15).ceil().max(1.0) as usize;
+        let before = route.progress;
+        for step in 1..=samples {
+            let next = (before + travel * (step as f64 / samples as f64)).min(route.length);
+            let mut pose = sample_segment_pose(&[route.start, route.end], 0, next / route.length)
+                .expect("crossing has distinct endpoints");
+            let landed = next == route.length;
+            if landed {
+                pose = landing;
+            } else {
+                pose.yaw = normalize_angle(
+                    pose.yaw
+                        + (1.0 - ease(next)) * normalize_angle(route.start_yaw - pose.yaw)
+                        + (1.0 - ease(route.length - next))
+                            * normalize_angle(landing.yaw - pose.yaw),
+                );
+            }
+            if self.crossing_body_blocked(user, pose)
+                || other_users
+                    .iter()
+                    .any(|other| other.id != user.id && user.overlaps_user(pose, other))
+            {
+                break;
+            }
+            user.pose = pose;
+            route.progress = next;
+            if landed {
+                user.sidewalk_index = route.sidewalk;
+                user.s_along_path = route.station;
+                user.direction = direction;
+                user.running = false;
+                user.behavior = if user.cyclist {
+                    PedestrianBehaviorState::SidewalkRide {
+                        waypoint_index: route.sidewalk,
+                    }
+                } else {
+                    PedestrianBehaviorState::SidewalkWalk {
+                        waypoint_index: route.sidewalk,
+                    }
+                };
+                user.sudden_cross = None;
+                break;
+            }
+        }
+        user.speed = (route.progress - before) / dt;
+        if user.sudden_cross.is_some() {
+            user.sudden_cross = Some(route);
+        }
+        Ok(())
+    }
+
+    pub(super) fn crossing_body_blocked(&self, user: &NetworkPedestrian, pose: Pose3) -> bool {
+        self.road_users().any(|vehicle| {
+            let (length, width, height) = vehicle.dimensions(self.config);
+            !are_vertically_separated(
+                pose.position.z,
+                user.height(),
+                vehicle.pose.position.z,
+                height,
+            ) && footprints_overlap(
+                user.footprint(),
+                pose,
+                Footprint::Rectangle { length, width },
+                vehicle.pose,
+            )
+        }) || self.hazards.iter().any(|hazard| {
+            hazard.kind.is_blocking() && hazard.overlaps(pose, user.footprint(), user.height())
+        })
+    }
+
     pub(super) fn advance_pedestrians(
         &self,
         signals: &JunctionSignalController,
@@ -203,8 +482,18 @@ impl OpenWorldTraffic {
             })
             .collect();
         for pedestrian in &mut pedestrians {
+            let previous = pedestrian.clone();
             let sidewalk = &self.sidewalks[pedestrian.sidewalk_index];
             match pedestrian.behavior {
+                PedestrianBehaviorState::SuddenCross { .. } => {
+                    let others: Vec<_> = self
+                        .pedestrians
+                        .iter()
+                        .chain(&self.sidewalk_cyclists)
+                        .cloned()
+                        .collect();
+                    self.advance_sudden_cross(pedestrian, &others, dt)?;
+                }
                 PedestrianBehaviorState::SidewalkWalk { .. } => {
                     let pace = (pedestrian.speed - NetworkPedestrian::GAIT_ACCEL * dt)
                         .max(NetworkPedestrian::WALK_SPEED);
@@ -328,9 +617,18 @@ impl OpenWorldTraffic {
                         pedestrian.pose = pose_at(progress)?;
                     }
                 }
-                PedestrianBehaviorState::Jaywalking { .. } => {
-                    unreachable!("OpenDRIVE pedestrians follow marked routes")
+                PedestrianBehaviorState::Jaywalking { .. }
+                | PedestrianBehaviorState::SidewalkRide { .. } => {
+                    unreachable!("invalid OpenDRIVE pedestrian state")
                 }
+            }
+            if self
+                .sidewalk_cyclists
+                .iter()
+                .any(|bike| pedestrian.overlaps_user(pedestrian.pose, bike))
+            {
+                *pedestrian = previous;
+                pedestrian.speed = 0.0;
             }
         }
         Ok(pedestrians)
@@ -442,7 +740,7 @@ impl OpenWorldTraffic {
                 position.z,
                 height,
                 pedestrian.pose.position.z,
-                NetworkPedestrian::HEIGHT,
+                pedestrian.height(),
             ) {
                 continue;
             }
@@ -453,6 +751,28 @@ impl OpenWorldTraffic {
             let buffer = half_length + NetworkPedestrian::RADIUS + CROSS_LANE_MARGIN_M;
             if (0.0..range_m).contains(&forward) && lateral.abs() <= half_width + 0.6 {
                 distance = distance.min((forward - buffer).max(0.0));
+            }
+            if let Some(route) = pedestrian.sudden_cross {
+                let across =
+                    (route.end.y - route.start.y) * cos - (route.end.x - route.start.x) * sin;
+                if across.abs() > 0.35 * route.length {
+                    let fraction = -lateral / across;
+                    let station = forward
+                        + fraction
+                            * ((route.end.x - route.start.x) * cos
+                                + (route.end.y - route.start.y) * sin);
+                    let lookahead = if range_m == CROSS_LANE_RANGE_M {
+                        range_m.max((vehicle.speed.powi(2) / 6.0 + buffer).min(48.0))
+                    } else {
+                        range_m
+                    };
+                    if (0.0..=1.0 - route.progress / route.length).contains(&fraction)
+                        && (0.0..lookahead).contains(&station)
+                    {
+                        distance = distance.min((station - buffer - 0.6).max(0.0));
+                    }
+                }
+                continue;
             }
             let PedestrianBehaviorState::Crossing { crosswalk_id, .. } = pedestrian.behavior else {
                 continue;
@@ -574,6 +894,8 @@ pub(super) fn spawn_pedestrians(
                 sidewalk_index: index,
                 s_along_path: s,
                 direction,
+                sudden_cross: None,
+                cyclist: false,
             })
         })
         .collect()

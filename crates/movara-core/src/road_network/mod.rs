@@ -5,6 +5,7 @@ mod cyclists;
 mod geometry;
 mod lane_change;
 mod pedestrians;
+pub(crate) use pedestrians::sudden_cross_priority;
 mod traffic;
 
 use std::collections::HashSet;
@@ -299,6 +300,10 @@ pub struct NetworkPedestrian {
     pub sidewalk_index: usize,
     pub s_along_path: f64,
     pub direction: f64,
+    #[serde(skip)]
+    sudden_cross: Option<pedestrians::SuddenCrossing>,
+    #[serde(skip)]
+    cyclist: bool,
 }
 
 /// Step statistics reported by [`OpenWorldTraffic::step`].
@@ -338,6 +343,7 @@ pub struct OpenWorldTraffic {
     sidewalks: Vec<WalkingPath>,
     pedestrian_crossings: Vec<Option<PedestrianCrossing>>,
     pedestrians: Vec<NetworkPedestrian>,
+    sidewalk_cyclists: Vec<NetworkPedestrian>,
     ego_external_physics: bool,
     ego_contact: Option<ActiveContact>,
     cleared_contact_ids: HashSet<u64>,
@@ -526,6 +532,7 @@ impl OpenWorldTraffic {
             sidewalks,
             pedestrian_crossings,
             pedestrians,
+            sidewalk_cyclists: Vec::new(),
             ego_external_physics: false,
             ego_contact: None,
             cleared_contact_ids: HashSet::new(),
@@ -533,6 +540,14 @@ impl OpenWorldTraffic {
             total_despawned: 0,
         };
         let mut next_id = traffic.next_entity_id;
+        traffic.sidewalk_cyclists = traffic.spawn_sidewalk_cyclists(&mut next_id)?;
+        let road_cyclist_floor = if config.target_cyclist_count.is_none() {
+            traffic.cyclist_target.min(3)
+        } else {
+            0
+        };
+        traffic.cyclist_target =
+            (traffic.cyclist_target - traffic.sidewalk_cyclists.len()).max(road_cyclist_floor);
         traffic.cyclists = traffic.replenish_cyclists(
             &mut next_id,
             &traffic.vehicles,
@@ -561,6 +576,10 @@ impl OpenWorldTraffic {
 
     pub fn pedestrians(&self) -> &[NetworkPedestrian] {
         &self.pedestrians
+    }
+
+    pub fn sidewalk_cyclists(&self) -> &[NetworkPedestrian] {
+        &self.sidewalk_cyclists
     }
 
     /// Entity state shared by the OpenDRIVE Python and Godot frontends.
@@ -621,26 +640,33 @@ impl OpenWorldTraffic {
                 }
             })
             .collect();
-        entities.extend(self.pedestrians.iter().map(|pedestrian| EntitySnapshot {
-            id: EntityId(pedestrian.id),
-            kind: EntityKind::Pedestrian,
-            control_mode: ControlMode::CoreRuleCruise,
-            motion_status: MotionStatus::Active,
-            footprint: Footprint::Circle {
-                radius: NetworkPedestrian::RADIUS,
-            },
-            height: NetworkPedestrian::HEIGHT,
-            pose: pedestrian.pose,
-            linear_velocity: velocity(pedestrian.pose, pedestrian.speed),
-            angular_velocity: Vec3::ZERO,
-            acceleration: Vec3::ZERO,
-            speed: pedestrian.speed,
-            steering_angle: 0.0,
-            brake_light: false,
-            left_blinker: false,
-            right_blinker: false,
-            pedestrian_behavior: Some(pedestrian.behavior),
-        }));
+        entities.extend(
+            self.pedestrians
+                .iter()
+                .chain(&self.sidewalk_cyclists)
+                .map(|pedestrian| EntitySnapshot {
+                    id: EntityId(pedestrian.id),
+                    kind: if pedestrian.is_sidewalk_cyclist() {
+                        EntityKind::Cyclist
+                    } else {
+                        EntityKind::Pedestrian
+                    },
+                    control_mode: ControlMode::CoreRuleCruise,
+                    motion_status: MotionStatus::Active,
+                    footprint: pedestrian.footprint(),
+                    height: pedestrian.height(),
+                    pose: pedestrian.pose,
+                    linear_velocity: velocity(pedestrian.pose, pedestrian.speed),
+                    angular_velocity: Vec3::ZERO,
+                    acceleration: Vec3::ZERO,
+                    speed: pedestrian.speed,
+                    steering_angle: 0.0,
+                    brake_light: false,
+                    left_blinker: false,
+                    right_blinker: false,
+                    pedestrian_behavior: Some(pedestrian.behavior),
+                }),
+        );
         entities.sort_unstable_by_key(|entity| entity.id);
         entities
     }
