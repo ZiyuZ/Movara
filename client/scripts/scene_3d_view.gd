@@ -133,7 +133,7 @@ func _ready() -> void:
 
 	camera = Camera3D.new()
 	camera.fov = 64.0
-	camera.near = 0.08
+	camera.near = 0.25
 	camera.far = 1500.0
 	camera.position = Vector3(0.0, 22.0, 32.0)
 	add_child(camera)
@@ -212,7 +212,7 @@ func reset_map_orbit(focus: Vector3) -> void:
 	map_follow_id = -1
 
 
-func prepare_map_from_vehicle() -> void:
+func prepare_map_from_vehicle(from_scroll: bool = false) -> void:
 	if _map_north_tween != null:
 		_map_north_tween.kill()
 	if ego_vehicle == null:
@@ -220,8 +220,8 @@ func prepare_map_from_vehicle() -> void:
 	var offset := camera.global_position - ego_vehicle.global_position
 	_map_focus = ego_vehicle.global_position
 	_map_target_focus = ego_vehicle.global_position
-	map_altitude = clampf(offset.y, MAP_MIN_ALTITUDE + 1.0, MAP_MAX_ALTITUDE)
-	_map_target_altitude = clampf(maxf(map_altitude * 1.18, 22.0), MAP_MIN_ALTITUDE + 2.0, MAP_MAX_ALTITUDE)
+	map_altitude = clampf(offset.y, MAP_MIN_ALTITUDE, MAP_MAX_ALTITUDE)
+	_map_target_altitude = map_altitude if from_scroll else clampf(maxf(map_altitude * 1.18, 22.0), MAP_MIN_ALTITUDE, MAP_MAX_ALTITUDE)
 	var xz := Vector2(offset.x, offset.z)
 	_map_yaw = atan2(xz.x, xz.y) if xz.length_squared() > 0.001 else 0.0
 	_map_tilt = 0.0
@@ -248,9 +248,13 @@ func set_map_follow_id(id: int, animate: bool = true) -> void:
 		_begin_camera_transition(false, 0.32)
 
 
-func scroll_driving_camera(steps: float) -> void:
-	if not driver_cockpit_mode and front_view_id < 0:
-		_chase_target_distance = clampf(_chase_target_distance * pow(0.85, steps), CHASE_MIN_DISTANCE, CHASE_MAX_DISTANCE)
+func scroll_driving_camera(steps: float) -> float:
+	if driver_cockpit_mode or front_view_id >= 0:
+		return 0.0
+	var distance := _chase_target_distance * pow(0.85, steps)
+	_chase_target_distance = clampf(distance, CHASE_MIN_DISTANCE, CHASE_MAX_DISTANCE)
+	# Forward any portion of the wheel motion beyond the chase limit to the map.
+	return log(distance / CHASE_MAX_DISTANCE) / log(0.85) if distance > CHASE_MAX_DISTANCE else 0.0
 
 
 func zoom_map(steps: float) -> void:
@@ -419,7 +423,6 @@ func set_driver_cockpit_mode(enabled: bool, animate: bool = false, was_map_mode:
 		if ego_vehicle != null:
 			ego_vehicle.set_cockpit_view(enabled and not map_orbit_mode)
 		if camera != null:
-			camera.near = 0.04 if (enabled and not map_orbit_mode) else 0.05
 			camera.fov = driver_fov_deg if (enabled and not map_orbit_mode) else (MAP_FOV_DEG if map_orbit_mode else CHASE_FOV_DEG)
 			_update_camera(0.0)
 
@@ -438,10 +441,7 @@ func _setup_environment() -> void:
 	_env.ambient_light_sky_contribution = 0.75
 	_env.ambient_light_energy = 0.85
 	_env.tonemap_mode = Environment.TONE_MAPPER_AGX
-	_env.ssao_enabled = true
-	_env.ssao_radius = 0.75
-	_env.ssao_intensity = 1.15
-	_env.ssao_power = 1.35
+	_env.ssao_enabled = false
 	_env.glow_intensity = 0.24
 	_env.glow_strength = 0.75
 	_env.glow_hdr_threshold = 1.35
@@ -457,15 +457,15 @@ func _setup_environment() -> void:
 	_sun.light_cull_mask = 0xFFFFFFFF
 	_sun.shadow_opacity = 1.0
 	_sun.shadow_blur = 1.35
-	_sun.shadow_bias = 0.025
-	_sun.shadow_normal_bias = 0.22
+	_sun.shadow_bias = 0.04
+	_sun.shadow_normal_bias = 1.6
 	_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 	_sun.directional_shadow_split_1 = 0.06
 	_sun.directional_shadow_split_2 = 0.16
 	_sun.directional_shadow_split_3 = 0.40
 	_sun.directional_shadow_blend_splits = true
 	_sun.directional_shadow_fade_start = 0.85
-	_sun.directional_shadow_max_distance = 260.0
+	_sun.directional_shadow_max_distance = 220.0
 	add_child(_sun)
 
 
@@ -1850,17 +1850,17 @@ func _update_camera(delta: float, ego_id: int = -1) -> void:
 	var up := ego_vehicle.global_transform.basis.y.normalized()
 	var target_xf := Transform3D.IDENTITY
 	var target_fov := CHASE_FOV_DEG
-	var target_near := 0.05
+	var target_near := 0.25
 	var front_target: Node3D = _entity_nodes.get(front_view_id)
 	if front_view_id >= 0 and not is_instance_valid(front_target):
 		return
 	if map_orbit_mode:
 		target_xf = _compute_map_camera_pose(delta, ego_id)
 		target_fov = MAP_FOV_DEG
-		target_near = 0.05
+		target_near = clampf(map_altitude * 0.01, 0.3, 4.0)
 	elif is_instance_valid(front_target):
 		target_xf = _front_camera_pose(front_target)
-		target_near = 0.04
+		target_near = 0.06
 	elif driver_cockpit_mode and ego_vehicle.driver_eye_mount != null:
 		ego_vehicle.update_rearview_camera()
 		var eye_pos := ego_vehicle.driver_eye_mount.global_position
@@ -1868,7 +1868,7 @@ func _update_camera(delta: float, ego_id: int = -1) -> void:
 		direction = direction.rotated(direction.cross(up).normalized(), -_free_look.y)
 		target_xf = Transform3D(Basis.looking_at(direction, up), eye_pos)
 		target_fov = driver_fov_deg
-		target_near = 0.04
+		target_near = 0.06
 	else:
 		var chase_weight := 1.0 if delta <= 0.0 else (1.0 - exp(-12.0 * delta))
 		_chase_distance = lerpf(_chase_distance, _chase_target_distance, chase_weight)
@@ -1885,7 +1885,6 @@ func _update_camera(delta: float, ego_id: int = -1) -> void:
 		var look_target := pivot + fwd.rotated(Vector3.UP, -_free_look.x) * 4.0
 		target_xf = Transform3D(Basis.looking_at((look_target - cam_pos).normalized(), Vector3.UP), cam_pos)
 		target_fov = CHASE_FOV_DEG
-		target_near = 0.05
 
 	if _cam_transition_active:
 		_cam_transition_elapsed = minf(_cam_transition_elapsed + maxf(delta, 0.0), _cam_transition_duration)

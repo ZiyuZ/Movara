@@ -7,6 +7,8 @@ const CommandPalette := preload("res://scripts/command_palette.gd")
 const WINDOW_RESIZE_MARGIN := 6.0
 const TITLEBAR_REVEAL_MARGIN := 8.0
 
+enum UiInteractionMode { LOCKED_ALL, MENU_ONLY, MENU_AND_TOOLBAR, FULL_INTERACTIVE }
+
 signal window_changed
 signal toolbar_layout_changed
 
@@ -19,6 +21,10 @@ var _menu_items: Dictionary = {}
 var _debug_button: MenuButton
 var _file_menu: PopupMenu
 var _title_menus: Array[PopupMenu] = []
+var _menu_buttons: Array[MenuButton] = []
+var _window_buttons: Array[Button] = []
+var _ui_interaction_mode := UiInteractionMode.LOCKED_ALL
+var _toolbar_state := [false, false, false, false, false]
 var _titlebar_revealed := true
 var _titlebar_slide: Tween
 var _titlebar_height := 0.0
@@ -113,6 +119,7 @@ func build(palette: CommandPalette, strings: UiStrings, maps: Array[Dictionary],
 
 	if native_enabled:
 		_build_window_controls(hbox)
+	set_ui_interaction_mode(_ui_interaction_mode)
 
 
 func menu_open() -> bool:
@@ -187,19 +194,45 @@ func refresh_language() -> void:
 		_layout_window_chrome()
 
 
-func toolbar_ready() -> bool:
+func set_ui_interaction_mode(mode: UiInteractionMode) -> void:
+	_ui_interaction_mode = mode
+	var locked := mode == UiInteractionMode.LOCKED_ALL
+	for button in _menu_buttons:
+		button.disabled = locked
+		if locked:
+			button.get_popup().hide()
+	for button in _window_buttons:
+		button.disabled = locked
+	for handle in _resize_handles:
+		handle.mouse_filter = Control.MOUSE_FILTER_IGNORE if locked else Control.MOUSE_FILTER_STOP
+	_apply_toolbar_availability()
+
+
+func get_ui_interaction_mode() -> UiInteractionMode:
+	return _ui_interaction_mode
+
+
+func command_search_enabled() -> bool:
 	return not _command_search_button.disabled
 
 
 func refresh_toolbar(ready: bool, is_3d: bool, halted: bool, critical: bool, flat_2d_only: bool = false) -> void:
-	_btn_play.disabled = not ready or halted
-	_btn_mode.disabled = not ready or critical
-	_btn_view.disabled = not ready or flat_2d_only
+	_toolbar_state = [ready, is_3d, halted, critical, flat_2d_only]
+	_apply_toolbar_availability()
+
+
+func _apply_toolbar_availability() -> void:
+	if _btn_play == null:
+		return
+	var ready: bool = _toolbar_state[0] and _ui_interaction_mode >= UiInteractionMode.MENU_AND_TOOLBAR
+	_btn_play.disabled = not ready or _toolbar_state[2]
+	_btn_mode.disabled = not ready or _toolbar_state[3]
+	_btn_view.disabled = not ready or _toolbar_state[4]
 	_btn_env.set_available(ready)
-	_btn_cockpit.set_available(ready and is_3d)
+	_btn_cockpit.set_available(ready and _toolbar_state[1])
 	_btn_traffic.set_available(ready)
 	_btn_signals.set_available(ready)
-	_command_search_button.disabled = not ready
+	_command_search_button.disabled = _ui_interaction_mode == UiInteractionMode.LOCKED_ALL
 
 
 func refresh_modes(running: bool, is_3d: bool, orbit: bool, manual: bool) -> void:
@@ -323,6 +356,7 @@ func _make_title_menu(bar: HBoxContainer, title: String, title_zh: String) -> Po
 	bar.add_child(button)
 	var popup := button.get_popup()
 	_title_menus.append(popup)
+	_menu_buttons.append(button)
 	popup.theme = _window_root.theme
 	return popup
 
@@ -341,6 +375,8 @@ func _add_menu_command(menu: PopupMenu, command_id: String, checkable: bool = fa
 
 
 func _dispatch_menu_command(id: int, menu: PopupMenu) -> void:
+	if _ui_interaction_mode == UiInteractionMode.LOCKED_ALL:
+		return
 	_command_palette.execute_command(String(menu.get_item_metadata(menu.get_item_index(id))))
 
 
@@ -372,6 +408,7 @@ func _build_window_controls(bar: HBoxContainer) -> void:
 		button.add_theme_constant_override("icon_max_width", 16)
 		button.theme_type_variation = &"WindowCloseButton" if button == close else &"WindowButton"
 		controls.add_child(button)
+		_window_buttons.append(button)
 
 
 func install_resize_handles() -> void:
@@ -425,6 +462,8 @@ func _layout_window_chrome() -> void:
 
 
 func _on_titlebar_input(event: InputEvent) -> void:
+	if _ui_interaction_mode == UiInteractionMode.LOCKED_ALL:
+		return
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		if event.double_click:
 			toggle_window_maximized()
@@ -434,6 +473,8 @@ func _on_titlebar_input(event: InputEvent) -> void:
 
 
 func _on_resize_input(event: InputEvent, edge: int) -> void:
+	if _ui_interaction_mode == UiInteractionMode.LOCKED_ALL:
+		return
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		if DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_WINDOWED and not _window_is_maximized():
 			DisplayServer.window_start_resize(edge)

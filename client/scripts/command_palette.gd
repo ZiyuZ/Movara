@@ -82,7 +82,12 @@ func command_title(id: String) -> String:
 	return command.title_zh if display_language == "zh" else command.title_en
 
 
+var execution_enabled := true
+
+
 func execute_command(id: String) -> bool:
+	if not execution_enabled:
+		return false
 	var command: Command = _commands.get(id)
 	if command == null or not command.callback.is_valid():
 		return false

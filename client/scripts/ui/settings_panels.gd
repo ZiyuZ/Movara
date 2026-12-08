@@ -40,6 +40,7 @@ var _traffic_params_supported := false
 var _traffic_extended_supported := false
 var _traffic_heterogeneity_supported := false
 var _debug_available := false
+var _panel_access := true
 var _has_contact := false
 var _headlight_button: Button
 var _hide_wheel_toggle: CheckButton
@@ -133,7 +134,7 @@ func _on_panel_pin_changed(pinned: bool, panel: FloatingPanel) -> void:
 
 func toggle_panel(id: String) -> void:
 	var panel: FloatingPanel = _panels.get(id)
-	if panel == null or (id == "cockpit" and not _is_3d_view):
+	if not _panel_access or panel == null or (id == "cockpit" and not _is_3d_view):
 		return
 	if panel.is_open():
 		panel.dismiss_animated()
@@ -153,7 +154,15 @@ func hide_dropdowns(except: FloatingPanel = null) -> void:
 			panel.dismiss_animated()
 
 
+func set_panel_access(enabled: bool) -> void:
+	_panel_access = enabled
+	if not enabled:
+		for panel: FloatingPanel in _panels.values():
+			panel.hide()
+
+
 func set_interactive(enabled: bool) -> void:
+	focus_behavior_recursive = Control.FOCUS_BEHAVIOR_ENABLED if enabled else Control.FOCUS_BEHAVIOR_DISABLED
 	mouse_behavior_recursive = Control.MOUSE_BEHAVIOR_ENABLED if enabled else Control.MOUSE_BEHAVIOR_DISABLED
 
 
@@ -409,10 +418,8 @@ func _build_traffic_panel() -> void:
 	var model_row := HBoxContainer.new()
 	column.add_child(model_row)
 	for preset in ["IdmStandard", "Krauss", "Gipps", "CarlaTm"]:
-		var title: String = {"IdmStandard": "IDM", "CarlaTm": "CARLA TM"}.get(preset, preset)
-		var button := UiStrings.button(title, _command_palette.execute_command.bind(_traffic_command_id(preset)))
-		if preset == "CarlaTm":
-			_strings.label(button, "CARLA TM", "CARLA 交通流")
+		var command := _traffic_command_id(preset)
+		var button := UiStrings.button(_command_palette.command_title(command), _command_palette.execute_command.bind(command))
 		button.toggle_mode = true
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		model_row.add_child(button)

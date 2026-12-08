@@ -64,6 +64,7 @@ var _cluster_style := "wide_oled"
 var cluster_screen: MeshInstance3D
 var _cluster_viewport: SubViewport
 var _mirror_viewport: SubViewport
+var _cockpit_rendering_allowed := false
 var _mirror_camera: Camera3D
 var _mounted_rearview: MeshInstance3D
 var _rearview_mount: Node3D
@@ -752,6 +753,14 @@ func _mirror_basis(direction: Vector3, index: int) -> Basis:
 	return orientation.rotated(-orientation.z, angles.z)
 
 
+func set_cockpit_rendering_allowed(enabled: bool) -> void:
+	if _cockpit_rendering_allowed == enabled:
+		return
+	_cockpit_rendering_allowed = enabled
+	set_virtual_mirrors_enabled(_virtual_mirrors_enabled)
+	_update_cluster_rendering()
+
+
 func set_virtual_mirrors_enabled(enabled: bool) -> void:
 	_virtual_mirrors_enabled = enabled
 	if not enabled:
@@ -760,13 +769,13 @@ func set_virtual_mirrors_enabled(enabled: bool) -> void:
 	var cockpit_visible := _cockpit_interior.visible
 	if _mounted_rearview != null:
 		_mounted_rearview.visible = cockpit_visible and not enabled
-	var rearview_visible := cockpit_visible and enabled
-	_mirror_viewport.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE if rearview_visible else SubViewport.UPDATE_DISABLED
+	var render_virtual := _cockpit_rendering_allowed and cockpit_visible and enabled
+	_mirror_viewport.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE if render_virtual else SubViewport.UPDATE_DISABLED
 	var physical_sides := cockpit_visible and not enabled and not _mounted_side_mirrors.is_empty()
 	for glass in _mounted_side_mirrors:
 		glass.visible = physical_sides
 	for viewport in _side_viewports:
-		viewport.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE if cockpit_visible and enabled else SubViewport.UPDATE_DISABLED
+		viewport.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE if render_virtual else SubViewport.UPDATE_DISABLED
 	update_rearview_camera()
 
 
@@ -774,7 +783,7 @@ func set_physical_mirror_visible(index: int, visible_in_camera: bool) -> void:
 	if _virtual_mirrors_enabled:
 		return
 	var viewport := _side_viewports[index] if index < _side_viewports.size() else _mirror_viewport
-	var mode := SubViewport.UPDATE_ALWAYS if visible_in_camera else SubViewport.UPDATE_DISABLED
+	var mode := SubViewport.UPDATE_ALWAYS if visible_in_camera and _cockpit_rendering_allowed and _cockpit_interior.visible else SubViewport.UPDATE_DISABLED
 	if viewport.render_target_update_mode != mode:
 		viewport.render_target_update_mode = mode
 
@@ -787,7 +796,7 @@ func apply_cluster_settings(settings: Dictionary) -> void:
 
 
 func update_rearview_camera() -> void:
-	if not _cockpit_interior.visible:
+	if not _cockpit_rendering_allowed or not _cockpit_interior.visible:
 		return
 	if _virtual_mirrors_enabled or _mounted_rearview != null:
 		# The bumper-mounted eye clears the cabin while looking along the vehicle's -X axis.
@@ -883,7 +892,12 @@ func set_cockpit_view(enabled: bool) -> void:
 		needle.visible = not enabled and _stock_cluster_needles[needle]
 	set_steering_wheel_hidden(_steering_wheel_hidden)
 	set_virtual_mirrors_enabled(_virtual_mirrors_enabled)
-	_cluster_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS if enabled else SubViewport.UPDATE_DISABLED
+	_update_cluster_rendering()
+
+
+func _update_cluster_rendering() -> void:
+	var render := _cockpit_rendering_allowed and _cockpit_interior.visible
+	_cluster_viewport.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE if render else SubViewport.UPDATE_DISABLED
 
 
 func toggle_manual_left_blinker() -> void:

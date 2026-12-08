@@ -9,6 +9,7 @@ const DrivingAudio := preload("res://scripts/driving_audio.gd")
 const UiStrings := preload("res://scripts/ui/ui_strings.gd")
 const ClientTheme := preload("res://scripts/ui/ui_theme.gd")
 const WindowChrome := preload("res://scripts/ui/window_chrome.gd")
+const UiInteractionMode = WindowChrome.UiInteractionMode
 const SettingsPanels := preload("res://scripts/ui/settings_panels.gd")
 const ViewportHud := preload("res://scripts/ui/viewport_hud.gd")
 
@@ -23,13 +24,13 @@ const TRAFFIC_MODELS := {
 	"IdmAggressive": ["IDM Aggressive", "激进 IDM"],
 	"Krauss": ["Krauss (SUMO)", "Krauss (SUMO)"],
 	"Gipps": ["Gipps (1981)", "Gipps (1981)"],
-	"CarlaTm": ["CARLA TM", "CARLA 交通流"],
+	"CarlaTm": ["Traffic Manager (CARLA)", "Traffic Manager (CARLA)"],
 }
 const LAUNCHER_TRAFFIC_MODELS := {
 	"IdmStandard": ["IDM", "IDM"],
 	"Krauss": ["Krauss (SUMO)", "Krauss (SUMO)"],
 	"Gipps": ["Gipps (1981)", "Gipps (1981)"],
-	"CarlaTm": ["CARLA TM", "CARLA 交通流"],
+	"CarlaTm": ["Traffic Manager (CARLA)", "Traffic Manager (CARLA)"],
 }
 
 const SUN_PRESETS := SettingsPanels.SUN_PRESETS
@@ -76,6 +77,9 @@ var _viewport_display: TextureRect
 var _scene_3d: Scene3DView
 var _command_palette: CommandPalette
 var _launcher: LauncherOverlay
+var _ui_interaction_mode := UiInteractionMode.LOCKED_ALL
+var _mode_before_loading := UiInteractionMode.LOCKED_ALL
+var _loading_in_progress := false
 var _active_remote_address := ""
 var _quit_pending := false
 var _client_config := ClientConfig.new()
@@ -118,6 +122,7 @@ func _ready() -> void:
 	_build_ui()
 	add_child(_command_palette)
 	_command_palette.visibility_changed.connect(_refresh_toolbar_availability)
+	set_ui_interaction_mode(UiInteractionMode.LOCKED_ALL)
 	if _chrome.native_enabled:
 		_driving_audio = DrivingAudio.new()
 		add_child(_driving_audio)
@@ -139,10 +144,12 @@ func _ready() -> void:
 	var args := OS.get_cmdline_user_args()
 	if "--verify-slice3" in args:
 		is_running = false
+		set_ui_interaction_mode(UiInteractionMode.FULL_INTERACTIVE)
 		call_deferred("_run_headless_verification")
 		return
 	if "--verify-opendrive" in args:
 		is_running = false
+		set_ui_interaction_mode(UiInteractionMode.FULL_INTERACTIVE)
 		call_deferred("_run_opendrive_verification")
 		return
 
@@ -156,14 +163,20 @@ func _ready() -> void:
 		if error.is_empty():
 			await _ensure_ego_visual_loaded()
 			_apply_startup_options()
+			set_ui_interaction_mode(UiInteractionMode.FULL_INTERACTIVE)
 		else:
-			_show_remote_error(error)
+			_open_startup_launcher()
+			_launcher.show_failure("remote", error)
 	elif _chrome.native_enabled and _client_config.values["connection"]["show_launcher"]:
 		is_running = false
 		_open_startup_launcher()
 	else:
 		if await _start_saved_local():
 			_apply_startup_options()
+			set_ui_interaction_mode(UiInteractionMode.FULL_INTERACTIVE)
+		else:
+			_open_startup_launcher()
+			_launcher.show_failure("local", bridge.last_error())
 
 
 func _build_ui() -> void:
@@ -200,9 +213,9 @@ func _build_ui() -> void:
 
 	_viewport_3d = SubViewport.new()
 	_viewport_3d.handle_input_locally = false
-	_viewport_3d.msaa_3d = Viewport.MSAA_4X
-	_viewport_3d.use_taa = true
-	_viewport_3d.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+	_viewport_3d.msaa_3d = Viewport.MSAA_2X
+	_viewport_3d.use_taa = false
+	_viewport_3d.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
 	_viewport_3d.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	stage.add_child(_viewport_3d)
 
@@ -485,7 +498,7 @@ func _build_launcher(stage: Control) -> void:
 	_launcher.startup_changed.connect(func(enabled: bool) -> void: _set_launch_option("show_launcher", enabled))
 	_launcher.launch_option_changed.connect(_set_launch_option)
 	_launcher.language_requested.connect(_command_palette.execute_command.bind("preferences.language"))
-	_launcher.return_requested.connect(_launcher.complete)
+	_launcher.return_requested.connect(_dismiss_launcher)
 	_launcher.visibility_changed.connect(_refresh_toolbar_availability)
 
 
@@ -495,6 +508,7 @@ func _open_startup_launcher() -> void:
 	_set_hud_layout_editing(false)
 	_panels.hide_dropdowns()
 	_launcher.present(_client_config.values["connection"], not map_data.is_empty(), _flat_2d_only())
+	set_ui_interaction_mode(UiInteractionMode.MENU_ONLY)
 
 
 func _set_launch_option(key: String, value: Variant) -> void:
@@ -561,12 +575,14 @@ func _launch_local_from_overlay(map_id: String, preset: String) -> void:
 		return
 	_save_local_launcher_options(map_id, preset)
 	_launcher.set_pending("local")
+	set_ui_interaction_mode(UiInteractionMode.LOCKED_ALL)
 	await get_tree().create_timer(0.18).timeout
 	if await _start_local_map(map_id, preset):
 		_apply_startup_options()
 		await _complete_launch()
 	else:
 		_launcher.show_failure("local", bridge.last_error())
+		set_ui_interaction_mode(UiInteractionMode.MENU_ONLY)
 		if _quit_pending:
 			_quit_client.call_deferred()
 
@@ -577,10 +593,12 @@ func _launch_remote_from_overlay(address: String) -> void:
 	_client_config.values["connection"]["remote_address"] = address
 	_schedule_settings_save()
 	_launcher.set_pending("remote")
+	set_ui_interaction_mode(UiInteractionMode.LOCKED_ALL)
 	await get_tree().process_frame
 	var error := await _connect_remote(address)
 	if not error.is_empty():
 		_launcher.show_failure("remote", error)
+		set_ui_interaction_mode(UiInteractionMode.MENU_ONLY)
 		if _quit_pending:
 			_quit_client.call_deferred()
 		return
@@ -592,9 +610,14 @@ func _launch_remote_from_overlay(address: String) -> void:
 func _complete_launch() -> void:
 	_launcher.set_stage("Ready", "准备就绪", 100.0)
 	await get_tree().create_timer(0.3).timeout
-	_launcher.complete()
+	_dismiss_launcher()
 	if _quit_pending:
 		_quit_client.call_deferred()
+
+
+func _dismiss_launcher() -> void:
+	_launcher.complete()
+	set_ui_interaction_mode(UiInteractionMode.FULL_INTERACTIVE)
 
 
 func _launch_stage(english: String, chinese: String, progress: float) -> void:
@@ -604,7 +627,7 @@ func _launch_stage(english: String, chinese: String, progress: float) -> void:
 
 
 func _toggle_command_palette() -> void:
-	if not _chrome.toolbar_ready():
+	if not _chrome.command_search_enabled():
 		return
 	_set_hud_layout_editing(false)
 	_panels.hide_dropdowns()
@@ -1000,13 +1023,20 @@ func _on_map_selected(index: int) -> void:
 func _set_loading(active: bool, text: String = "", indeterminate: bool = true) -> void:
 	if _loading_overlay == null:
 		return
-	_loading_overlay.visible = active and not _launcher.is_pending()
 	if active:
-		_set_hud_layout_editing(false)
+		if not _loading_in_progress:
+			_mode_before_loading = _ui_interaction_mode
+			_loading_in_progress = true
+		set_ui_interaction_mode(UiInteractionMode.LOCKED_ALL)
 		_loading_label.text = text
 		_loading_bar.indeterminate = indeterminate
-	elif _quit_pending and not _launcher.is_pending():
-		_quit_client.call_deferred()
+		_loading_overlay.visible = not _launcher.is_pending()
+	elif _loading_in_progress:
+		_loading_in_progress = false
+		_loading_overlay.hide()
+		set_ui_interaction_mode(_mode_before_loading)
+		if _quit_pending and not _launcher.is_pending():
+			_quit_client.call_deferred()
 
 
 func _flat_2d_only() -> bool:
@@ -1077,7 +1107,7 @@ func _load_opendrive_package(map_name: String, xodr_path: String, glb_path: Stri
 
 	if not _flat_2d_only():
 		await _launch_stage("Preparing 3D scene and vehicles…", "正在准备 3D 场景与车辆…", 84.0)
-		await _mount_opendrive_glb(map_name, glb_path)
+		await _mount_opendrive_glb(map_name, glb_path, false)
 		_pending_opendrive_map["loaded"] = true
 
 	prev_snapshot_data = {}
@@ -1092,7 +1122,7 @@ func _load_opendrive_package(map_name: String, xodr_path: String, glb_path: Stri
 	return true
 
 
-func _mount_opendrive_glb(map_name: String, glb_path: String) -> void:
+func _mount_opendrive_glb(map_name: String, glb_path: String, finish_loading: bool = true) -> void:
 	var glb_mb := 0.0
 	if FileAccess.file_exists(glb_path):
 		var fa := FileAccess.open(glb_path, FileAccess.READ)
@@ -1120,7 +1150,8 @@ func _mount_opendrive_glb(map_name: String, glb_path: String) -> void:
 	if not bool(load_res.get("ok", false)):
 		_notice_label.text = "3D scene notice (%s): %s" % [map_name, String(load_res.get("error", ""))]
 		_notice_banner.visible = true
-	_set_loading(false)
+	if finish_loading:
+		_set_loading(false)
 
 
 func _init_local() -> bool:
@@ -1161,11 +1192,6 @@ func _exit_tree() -> void:
 		_remote_events.close()
 	if _remote_connect_worker != null:
 		_remote_connect_worker.wait_to_finish()
-
-
-func _show_remote_error(error: String) -> void:
-	_notice_label.text = _strings.text("Remote connect failed: ", "远端连接失败：") + error
-	_notice_banner.visible = true
 
 
 func _on_backend_ready() -> void:
@@ -1213,6 +1239,9 @@ func _on_backend_ready() -> void:
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
+	if not _viewport_input_enabled():
+		get_viewport().set_input_as_handled()
+		return
 	if _command_palette.visible or _launcher.visible or not event is InputEventKey or not event.pressed or event.echo:
 		return
 	if _hud.editing() and event.keycode != KEY_F2:
@@ -1230,7 +1259,7 @@ func _physics_process(delta: float) -> void:
 		_sync_error_banner()
 		return
 
-	var accepts_controls := _scene_3d.front_view_id < 0 and not (_command_palette.visible or _launcher.visible or _hud.editing() or _loading_overlay.visible)
+	var accepts_controls := _viewport_input_enabled() and _scene_3d.front_view_id < 0 and not (_command_palette.visible or _launcher.visible or _hud.editing() or _loading_overlay.visible)
 	var can_take_over := is_running and accepts_controls and not is_manual_ego and not _scene_3d.ego_vehicle.locked_by_contact
 	if can_take_over:
 		var left := Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT)
@@ -1497,7 +1526,7 @@ func _open_entity_view(id: int) -> void:
 
 
 func _can_return_to_ego() -> bool:
-	return not (snapshot_data.is_empty() or _launcher.visible or _loading_overlay.visible
+	return _viewport_input_enabled() and not (snapshot_data.is_empty() or _launcher.visible or _loading_overlay.visible
 		or _hud.editing() or _hud.contact_details_visible())
 
 
@@ -1528,7 +1557,8 @@ func _refresh_return_to_ego() -> void:
 					var position: Dictionary = entity["pose"]["position"]
 					away = follow or _tactical_2d.camera_center_core.distance_to(Vector2(position["x"], position["y"])) > 30.0
 					break
-	_map_overlay.set_return_visible(not snapshot_data.is_empty() and (front >= 0 or away))
+	_map_overlay.set_return_visible(_viewport_input_enabled() and not snapshot_data.is_empty()
+		and (front >= 0 or map_orbit_mode or away))
 
 
 func _change_view(use_3d: bool, driver: bool, orbit: bool = false, front_id: int = -1) -> void:
@@ -1588,7 +1618,7 @@ func _apply_view_mode(animate_camera: bool = true, front_id: int = -1) -> void:
 
 
 func _map_workspace_available() -> bool:
-	return (not is_3d_view or map_orbit_mode) and not (
+	return _viewport_input_enabled() and (not is_3d_view or map_orbit_mode) and not (
 		_loading_overlay.visible or _launcher.visible or _command_palette.visible or _hud.editing()
 		or _hud.contact_details_visible() or _chrome.menu_open())
 
@@ -2078,7 +2108,7 @@ func _update_titlebar_height() -> void:
 
 func _update_titlebar() -> void:
 	var ui: Dictionary = _client_config.values["ui"]
-	var auto_hide: bool = ui["auto_hide_titlebar"] or (is_3d_view and ui["auto_hide_titlebar_in_3d"])
+	var auto_hide: bool = _ui_interaction_mode != UiInteractionMode.MENU_ONLY and (ui["auto_hide_titlebar"] or (is_3d_view and ui["auto_hide_titlebar_in_3d"]))
 	_titlebar_space.visible = not auto_hide
 	_chrome.update_auto_hide(auto_hide, _panels.has_open_dropdown())
 
@@ -2097,7 +2127,7 @@ func _refresh_titlebar_preferences() -> void:
 
 
 func _can_free_look() -> bool:
-	return is_3d_view and not map_orbit_mode and not snapshot_data.is_empty() and not (
+	return _viewport_input_enabled() and is_3d_view and not map_orbit_mode and not snapshot_data.is_empty() and not (
 		_hud.editing() or _hud.contact_details_visible() or _command_palette.visible
 		or _launcher.visible or _loading_overlay.visible or _chrome.menu_open())
 
@@ -2110,14 +2140,21 @@ func _end_free_look() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if not _viewport_input_enabled():
+		get_viewport().set_input_as_handled()
+		return
 	if event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 		if is_3d_view and not map_orbit_mode and not snapshot_data.is_empty() and not (
 			_hud.editing() or _hud.contact_details_visible() or _command_palette.visible
 			or _launcher.visible or _loading_overlay.visible or _chrome.menu_open()):
 			var direction := 1.0 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -1.0
 			var steps: float = direction * (float(event.factor) if float(event.factor) > 0.0 else 1.0)
-			_scene_3d.scroll_driving_camera(steps)
+			var map_steps := _scene_3d.scroll_driving_camera(steps)
 			get_viewport().set_input_as_handled()
+			if map_steps < 0.0:
+				_scene_3d.prepare_map_from_vehicle(true)
+				_scene_3d.zoom_map(map_steps)
+				await _change_view(true, false, true)
 			return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and event.pressed and _can_free_look():
 		_free_look_dragging = true
@@ -2127,6 +2164,9 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if _ui_interaction_mode == UiInteractionMode.LOCKED_ALL:
+		get_viewport().set_input_as_handled()
+		return
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_HOME:
 		if _map_overlay != null and not _command_palette.visible and _can_return_to_ego() and not event.ctrl_pressed and not event.alt_pressed and not event.meta_pressed:
 			_command_palette.execute_shortcut(KEY_HOME)
@@ -2156,23 +2196,56 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 
+func get_ui_interaction_mode() -> UiInteractionMode:
+	return _ui_interaction_mode
+
+
+func set_ui_interaction_mode(mode: UiInteractionMode) -> void:
+	_ui_interaction_mode = mode
+	_chrome.set_ui_interaction_mode(mode)
+	var locked := mode == UiInteractionMode.LOCKED_ALL
+	_command_palette.execution_enabled = not locked
+	if locked:
+		_command_palette.close()
+	var viewport_enabled := _viewport_input_enabled()
+	if not viewport_enabled:
+		_set_hud_layout_editing(false)
+	_viewport_3d.gui_disable_input = not viewport_enabled
+	if not viewport_enabled:
+		_map_overlay.set_return_visible(false)
+	for control: Control in [_tactical_2d, _viewport_display, _map_overlay, _hud]:
+		control.mouse_behavior_recursive = Control.MOUSE_BEHAVIOR_ENABLED if viewport_enabled else Control.MOUSE_BEHAVIOR_DISABLED
+		control.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_ENABLED if viewport_enabled else Control.FOCUS_BEHAVIOR_DISABLED
+	_launcher.mouse_behavior_recursive = Control.MOUSE_BEHAVIOR_DISABLED if locked else Control.MOUSE_BEHAVIOR_ENABLED
+	_launcher.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED if locked else Control.FOCUS_BEHAVIOR_ENABLED
+	_panels.set_panel_access(mode >= UiInteractionMode.MENU_AND_TOOLBAR)
+	_refresh_toolbar_availability()
+	_update_titlebar()
+
+
+func _viewport_input_enabled() -> bool:
+	return _ui_interaction_mode == UiInteractionMode.FULL_INTERACTIVE
+
+
 func _refresh_toolbar_availability() -> void:
 	if _launcher == null or _loading_overlay == null or not _panels.is_inside_tree():
 		return
 	if _free_look_dragging and not _can_free_look():
 		_end_free_look()
-	var modal := _launcher.visible or _loading_overlay.visible
-	if modal or _command_palette.visible or _hud.editing():
+	var toolbar_enabled := _ui_interaction_mode >= UiInteractionMode.MENU_AND_TOOLBAR
+	var viewport_enabled := _viewport_input_enabled()
+	if not viewport_enabled or _command_palette.visible or _hud.editing():
 		_map_overlay.dismiss_cards()
 		_reset_map_gesture()
-	var ready := not map_data.is_empty() and not modal
+	var ready := not map_data.is_empty()
 	var halted := _simulation_halted()
 	var critical := not _critical_sync_fault.is_empty()
 	_chrome.refresh_toolbar(ready, is_3d_view, halted, critical, _flat_2d_only())
-	_panels.set_runtime_state(ready, halted, not snapshot_data.get("active_contacts", []).is_empty(),
+	_panels.set_runtime_state(ready and toolbar_enabled, halted, not snapshot_data.get("active_contacts", []).is_empty(),
 		bridge.is_opendrive_mode(), bridge.has_method("set_traffic_params") or bridge.has_method("set_traffic_model_params"),
 		bridge.has_method("set_traffic_heterogeneity"), bridge.has_method("set_traffic_params"))
-	_panels.set_interactive(not modal and not _hud.editing() and not _command_palette.visible)
+	_panels.set_interactive(toolbar_enabled and not _hud.editing() and not _command_palette.visible)
+	_scene_3d.ego_vehicle.set_cockpit_rendering_allowed(toolbar_enabled and _in_driver_view() and not _launcher.visible and not _loading_overlay.visible)
 
 
 func _refresh_labels() -> void:
