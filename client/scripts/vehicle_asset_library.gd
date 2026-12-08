@@ -161,6 +161,55 @@ static func pedestrian_height(entity_id: int) -> float:
 	return PEDESTRIAN_HEIGHTS[posmod(entity_id, PEDESTRIAN_HEIGHTS.size())]
 
 
+func pick_pedestrian_asset_id(entity_id: int) -> String:
+	_ensure_manifest()
+	var preferred := _available_assets(_carla_pedestrians)
+	var pool := preferred if not preferred.is_empty() else PEDESTRIAN_ASSETS
+	if pool.is_empty():
+		return ""
+	var index := posmod(entity_id, pool.size())
+	for offset in pool.size():
+		var candidate := pool[(index + offset) % pool.size()]
+		if has_asset(candidate):
+			return candidate
+	return ""
+
+
+func collect_snapshot_asset_ids(snapshot: Dictionary) -> Array[String]:
+	_ensure_manifest()
+	var seen := {}
+	var ids: Array[String] = []
+	for entity in snapshot.get("entities", []):
+		if not (entity is Dictionary):
+			continue
+		var kind := String(entity.get("kind", ""))
+		var id := int(entity.get("id", 0))
+		match kind:
+			"BackgroundVehicle":
+				var rect: Dictionary = entity.get("footprint", {}).get("Rectangle", {})
+				var length := float(rect.get("length", 0.0))
+				var asset_id := pick_npc_asset_id(id, length)
+				if not asset_id.is_empty() and not seen.has(asset_id):
+					seen[asset_id] = true
+					ids.append(asset_id)
+			"Cyclist":
+				var bike_id := pick_cyclist_asset_id(id)
+				if not bike_id.is_empty() and not seen.has(bike_id):
+					seen[bike_id] = true
+					ids.append(bike_id)
+				if _carla_cyclists.has(bike_id):
+					var rider_id := _pick_adult_carla_pedestrian_id(maxi(0, id))
+					if not rider_id.is_empty() and not seen.has(rider_id):
+						seen[rider_id] = true
+						ids.append(rider_id)
+			"Pedestrian":
+				var ped_id := pick_pedestrian_asset_id(id)
+				if not ped_id.is_empty() and not seen.has(ped_id):
+					seen[ped_id] = true
+					ids.append(ped_id)
+	return ids
+
+
 func instantiate_pedestrian(entity_id: int) -> Node3D:
 	_ensure_manifest()
 	var preferred := _available_assets(_carla_pedestrians)
@@ -710,8 +759,78 @@ func prepare_cockpit(asset_id: String, tree: SceneTree) -> bool:
 	return true
 
 
+func prepare_fleet_for_snapshot(snapshot: Dictionary, tree: SceneTree) -> void:
+	if snapshot.is_empty():
+		return
+	var asset_ids := collect_snapshot_asset_ids(snapshot)
+	await prepare_assets_async(asset_ids, tree)
+
+
+func prepare_assets_async(asset_ids: Array[String], tree: SceneTree) -> void:
+	_ensure_manifest()
+	var jobs: Array[Dictionary] = []
+	var seen := {}
+	for raw_id in asset_ids:
+		var asset_id := String(raw_id)
+		if asset_id.is_empty() or seen.has(asset_id) or _prototypes.has(asset_id):
+			continue
+		seen[asset_id] = true
+		if not has_asset(asset_id):
+			continue
+		var full_path := _asset_path(asset_id)
+		jobs.append({
+			"id": asset_id,
+			"path": full_path,
+			"cache": _prototype_cache_path(asset_id, full_path),
+			"profile": _source_profile(asset_id),
+		})
+	if jobs.is_empty():
+		return
+	if tree == null or DisplayServer.get_name() == "headless":
+		for job in jobs:
+			_get_or_load_prototype(String(job["id"]))
+		return
+	var loader := Thread.new()
+	if loader.start(_load_prototype_batch.bind(jobs)) != OK:
+		for job in jobs:
+			_get_or_load_prototype(String(job["id"]))
+		return
+	while loader.is_alive():
+		await tree.process_frame
+	var loaded: Variant = loader.wait_to_finish()
+	if loaded is Dictionary:
+		for asset_id: String in loaded:
+			var prototype := loaded[asset_id] as Node3D
+			if prototype == null:
+				continue
+			if not _prototypes.has(asset_id):
+				_prototypes[asset_id] = prototype
+			else:
+				prototype.free()
+
+
+func _load_prototype_batch(jobs: Array[Dictionary]) -> Dictionary:
+	var loaded := {}
+	for job in jobs:
+		var asset_id := String(job["id"])
+		var prototype := _load_prototype(asset_id, String(job["path"]), String(job["cache"]), job["profile"])
+		if prototype != null:
+			loaded[asset_id] = prototype
+	return loaded
+
+
 func _cockpit_cache_path(asset_id: String) -> String:
 	return ProjectSettings.globalize_path("res://../.cache/cockpit").simplify_path().path_join(asset_id + ".scn")
+
+
+func _prototype_cache_path(asset_id: String, full_path: String) -> String:
+	if full_path.get_extension().to_lower() != "glb":
+		return ""
+	if _cockpit_names.has(asset_id):
+		return _cockpit_cache_path(asset_id)
+	if _carla_vehicle_ids.has(asset_id) and FileAccess.get_size(full_path) > LARGE_GLB_BYTES:
+		return ProjectSettings.globalize_path("res://../.cache/carla").simplify_path().path_join(asset_id + ".scn")
+	return ""
 
 
 func _get_or_load_prototype(asset_id: String) -> Node3D:
@@ -720,12 +839,7 @@ func _get_or_load_prototype(asset_id: String) -> Node3D:
 	if not has_asset(asset_id):
 		return null
 	var full_path := _asset_path(asset_id)
-	var cache := ""
-	if full_path.get_extension().to_lower() == "glb":
-		if _cockpit_names.has(asset_id):
-			cache = _cockpit_cache_path(asset_id)
-		elif _carla_vehicle_ids.has(asset_id) and FileAccess.get_size(full_path) > LARGE_GLB_BYTES:
-			cache = ProjectSettings.globalize_path("res://../.cache/carla").simplify_path().path_join(asset_id + ".scn")
+	var cache := _prototype_cache_path(asset_id, full_path)
 	var prototype := _load_prototype(asset_id, full_path, cache, _source_profile(asset_id))
 	if prototype != null:
 		_prototypes[asset_id] = prototype

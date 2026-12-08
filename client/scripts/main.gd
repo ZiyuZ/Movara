@@ -13,7 +13,7 @@ const UiInteractionMode = WindowChrome.UiInteractionMode
 const SettingsPanels := preload("res://scripts/ui/settings_panels.gd")
 const ViewportHud := preload("res://scripts/ui/viewport_hud.gd")
 const PreferencesDialog := preload("res://scripts/preferences_dialog.gd")
-const LoadingShimmer := preload("res://scripts/ui/loading_shimmer.gd")
+const UiProgressBar := preload("res://scripts/ui/ui_progress_bar.gd")
 
 const FIXED_DT := 0.02
 const DRIVER_TAKEOVER_HOLD := 0.15
@@ -99,8 +99,7 @@ var _notice_label: Label
 var _theme_mode := ""
 var _loading_overlay: ColorRect
 var _loading_label: Label
-var _loading_bar: ProgressBar
-var _loading_shimmer: Control
+var _loading_bar: UiProgressBar
 var _preferences_dialog: PreferencesDialog
 var _strings := UiStrings.new()
 var _chrome: WindowChrome
@@ -370,15 +369,10 @@ func _build_overlays(stage: Control) -> void:
 	_loading_label.add_theme_font_size_override("font_size", 14)
 	card_vbox.add_child(_loading_label)
 
-	_loading_bar = ProgressBar.new()
-	_loading_bar.min_value = 0.0
-	_loading_bar.max_value = 100.0
-	_loading_bar.value = 0.0
-	_loading_bar.show_percentage = false
-	_loading_bar.indeterminate = true
-	_loading_bar.custom_minimum_size = Vector2(316, 10)
+	_loading_bar = UiProgressBar.new()
+	_loading_bar.set_mode(UiProgressBar.Mode.INDETERMINATE)
+	_loading_bar.set_active(false)
 	card_vbox.add_child(_loading_bar)
-	_loading_shimmer = LoadingShimmer.attach(_loading_bar, _loading_label)
 
 
 
@@ -1069,18 +1063,15 @@ func _set_loading(active: bool, text: String = "", indeterminate: bool = true) -
 		if not _loading_in_progress:
 			_mode_before_loading = _ui_interaction_mode
 			_loading_in_progress = true
-		set_ui_interaction_mode(UiInteractionMode.LOCKED_ALL)
+			set_ui_interaction_mode(UiInteractionMode.LOCKED_ALL)
 		_loading_label.text = text
-		_loading_bar.indeterminate = indeterminate
+		_loading_bar.set_mode(UiProgressBar.Mode.INDETERMINATE if indeterminate else UiProgressBar.Mode.DETERMINATE)
 		var show_overlay := not _launcher.is_pending()
 		_loading_overlay.visible = show_overlay
-		if _loading_shimmer != null:
-			_loading_shimmer.set_stage_text(text, not ("s)" in text))
-			_loading_shimmer.set_active(show_overlay)
+		_loading_bar.set_active(show_overlay)
 	elif _loading_in_progress:
 		_loading_in_progress = false
-		if _loading_shimmer != null:
-			_loading_shimmer.set_active(false)
+		_loading_bar.set_active(false)
 		_loading_overlay.hide()
 		set_ui_interaction_mode(_mode_before_loading)
 		if _quit_pending and not _launcher.is_pending():
@@ -1108,12 +1099,14 @@ func _toggle_flat_2d_mode() -> void:
 		_scene_3d.ego_vehicle.set_simulation_paused(true)
 		await _select_ego_model(String(_client_config.values["cockpit"]["ego_model"]), false)
 		if not _pending_opendrive_map.is_empty() and not bool(_pending_opendrive_map.get("loaded", false)):
-			await _mount_opendrive_glb(String(_pending_opendrive_map["name"]), String(_pending_opendrive_map["glb"]))
+			await _mount_opendrive_glb(String(_pending_opendrive_map["name"]), String(_pending_opendrive_map["glb"]), false)
 			_pending_opendrive_map["loaded"] = true
 		elif _pending_ring_3d:
 			_pending_ring_3d = false
 			_scene_3d.build_from_map(bridge, map_data)
 		_sync_environment_preset()
+		await _prepare_fleet_for_snapshot()
+		_set_loading(false)
 		await _change_view(true, false, true)
 		_render_views(0.0, 1.0)
 		is_running = was_running and not _simulation_halted()
@@ -1125,8 +1118,8 @@ func _load_opendrive_package(map_name: String, xodr_path: String, glb_path: Stri
 	_notice_banner.visible = false
 	var was_running := is_running
 	is_running = false
-	await _launch_stage("Loading road network…", "正在加载路网…", 52.0)
-	_set_loading(true, "1/3 · Parsing OpenDRIVE (%s)..." % map_name, true)
+	await _launch_stage("Loading road network…", "正在加载路网…", 35.0)
+	_set_loading(true, _strings.text("Loading road network (%s)…" % map_name, "正在加载路网 (%s)…" % map_name), true)
 	await get_tree().process_frame
 
 	if not bridge.load_opendrive_map(xodr_path, int(_client_config.values["traffic"]["target_vehicle_count"]), FIXED_DT, DEFAULT_SEED):
@@ -1154,12 +1147,12 @@ func _load_opendrive_package(map_name: String, xodr_path: String, glb_path: Stri
 	_reset_map_context()
 
 	if not _flat_2d_only():
-		await _launch_stage("Preparing 3D scene and vehicles…", "正在准备 3D 场景与车辆…", 84.0)
 		await _mount_opendrive_glb(map_name, glb_path, false)
 		_pending_opendrive_map["loaded"] = true
 
 	prev_snapshot_data = {}
 	_sync_environment_preset()
+	await _prepare_fleet_for_snapshot()
 	await _register_debug_presets(_debug_resolution)
 	_send_signal_controller(true)
 	_render_views(0.0, 1.0)
@@ -1168,6 +1161,15 @@ func _load_opendrive_package(map_name: String, xodr_path: String, glb_path: Stri
 	_sync_error_banner()
 	_refresh_labels()
 	return true
+
+
+func _prepare_fleet_for_snapshot() -> void:
+	if _flat_2d_only() or snapshot_data.is_empty():
+		return
+	await _launch_stage("Preparing vehicles and pedestrians…", "正在准备车辆与行人资产…", 90.0)
+	_set_loading(true, _strings.text("Preparing vehicles and pedestrians…", "正在准备车辆与行人资产…"), true)
+	await get_tree().process_frame
+	await _scene_3d.prepare_fleet_for_snapshot(snapshot_data, get_tree())
 
 
 func _mount_opendrive_glb(map_name: String, glb_path: String, finish_loading: bool = true) -> void:
@@ -1179,7 +1181,8 @@ func _mount_opendrive_glb(map_name: String, glb_path: String, finish_loading: bo
 			fa.close()
 
 	var size_tag := "%.1f MB" % glb_mb if glb_mb > 0.0 else "3D asset"
-	_set_loading(true, "2/3 · Loading %s (%s · 0.0s)..." % [map_name, size_tag], true)
+	await _launch_stage("Loading 3D map…", "正在解析 3D 地图…", 55.0)
+	_set_loading(true, _strings.text("Loading %s (%s · 0.0s)…" % [map_name, size_tag], "正在解析 %s (%s · 0.0s)…" % [map_name, size_tag]), true)
 	await get_tree().process_frame
 
 	var worker := Thread.new()
@@ -1187,14 +1190,15 @@ func _mount_opendrive_glb(map_name: String, glb_path: String, finish_loading: bo
 	worker.start(_scene_3d.parse_glb_to_state.bind(glb_path))
 	while worker.is_alive():
 		var elapsed_s := float(Time.get_ticks_msec() - start_ms) / 1000.0
-		_set_loading(true, "2/3 · Loading %s (%s · %.1fs)..." % [map_name, size_tag, elapsed_s], true)
+		_loading_label.text = _strings.text("Loading %s (%s · %.1fs)…" % [map_name, size_tag, elapsed_s], "正在解析 %s (%s · %.1fs)…" % [map_name, size_tag, elapsed_s])
 		await get_tree().process_frame
 	var parsed: Dictionary = worker.wait_to_finish()
 
-	_set_loading(true, "3/3 · Building road colliders (%s)..." % map_name, true)
+	await _launch_stage("Loading map scene…", "正在加载地图场景…", 75.0)
+	_set_loading(true, _strings.text("Loading map scene (%s)…" % map_name, "正在加载地图场景 (%s)…" % map_name), true)
 	await get_tree().process_frame
 
-	var load_res := _scene_3d.mount_parsed_glb(parsed)
+	var load_res := await _scene_3d.mount_parsed_glb_async(parsed, get_tree())
 	if not bool(load_res.get("ok", false)):
 		_notice_label.text = "3D scene notice (%s): %s" % [map_name, String(load_res.get("error", ""))]
 		_notice_banner.visible = true
@@ -1264,24 +1268,26 @@ func _on_backend_ready() -> void:
 			if entry["name"] == map_data.get("name") and not String(entry["glb"]).is_empty():
 				_pending_opendrive_map = {"name": entry["name"], "glb": entry["glb"], "loaded": false}
 				if not _flat_2d_only():
-					await _mount_opendrive_glb(entry["name"], entry["glb"])
+					await _mount_opendrive_glb(entry["name"], entry["glb"], false)
 					_pending_opendrive_map["loaded"] = true
 				break
 	elif _flat_2d_only():
 		_pending_ring_3d = true
 	else:
 		_pending_ring_3d = false
-		await _launch_stage("Preparing 3D scene and vehicles…", "正在准备 3D 场景与车辆…", 84.0)
+		await _launch_stage("Loading map scene…", "正在加载地图场景…", 65.0)
 		_scene_3d.build_from_map(bridge, map_data)
 	_hud.reset_contacts()
 	prev_snapshot_data = {}
 	_sync_environment_preset()
 	_pull_snapshot(true)
+	await _prepare_fleet_for_snapshot()
 	await _register_debug_presets(_debug_resolution)
 	# A remote session retains the server controller until an explicit user change.
 	if not bridge.is_remote():
 		_send_signal_controller()
 	_render_views(0.0, 1.0)
+	_set_loading(false)
 	_sync_error_banner()
 	_refresh_labels()
 
@@ -2366,6 +2372,7 @@ func _should_defer_ego_visual() -> bool:
 func _ensure_ego_visual_loaded() -> void:
 	if _flat_2d_only():
 		return
+	await _launch_stage("Preparing ego cockpit…", "正在准备主车座舱…", 95.0)
 	await _select_ego_model(String(_client_config.values["cockpit"]["ego_model"]), false)
 
 

@@ -1120,12 +1120,62 @@ func mount_parsed_glb(parsed: Dictionary) -> Dictionary:
 		return {"ok": false, "error": "GLTFDocument.generate_scene returned null", "collider_meshes": 0}
 
 	_world_root.add_child(scene_node)
-
 	var flipped_fixed := scene_node is Node3D and SpatialFrame.normalize_map_root(scene_node as Node3D)
 
 	_normalize_world_materials(scene_node)
 	_optimize_world_meshes(scene_node)
 	var collider_count := _attach_road_colliders(scene_node)
+	return _finalize_mounted_world(scene_node, flipped_fixed, collider_count)
+
+
+func mount_parsed_glb_async(parsed: Dictionary, tree: SceneTree) -> Dictionary:
+	if tree == null or DisplayServer.get_name() == "headless":
+		return mount_parsed_glb(parsed)
+	_clear_world()
+
+	if not bool(parsed.get("ok", false)):
+		return {"ok": false, "error": String(parsed.get("error", "parse failed")), "collider_meshes": 0}
+
+	var doc: GLTFDocument = parsed["doc"]
+	var state: GLTFState = parsed["state"]
+	var opt_images: Array = parsed.get("opt_images", [])
+	if not opt_images.is_empty():
+		var imgs := state.get_images()
+		var replaced := false
+		var uploaded := 0
+		for i in mini(imgs.size(), opt_images.size()):
+			var opt_img: Variant = opt_images[i]
+			if opt_img is Image:
+				imgs[i] = ImageTexture.create_from_image(opt_img)
+				replaced = true
+				uploaded += 1
+				if uploaded % 8 == 0:
+					await tree.process_frame
+		if replaced:
+			state.set_images(imgs)
+	await tree.process_frame
+
+	var scene_node := doc.generate_scene(state)
+	if scene_node == null:
+		return {"ok": false, "error": "GLTFDocument.generate_scene returned null", "collider_meshes": 0}
+
+	_world_root.add_child(scene_node)
+	var flipped_fixed := scene_node is Node3D and SpatialFrame.normalize_map_root(scene_node as Node3D)
+	await tree.process_frame
+
+	await _normalize_world_materials_async(scene_node, tree)
+	await tree.process_frame
+
+	_optimize_world_meshes(scene_node)
+	await tree.process_frame
+
+	var collider_count := await _attach_road_colliders_async(scene_node, tree)
+	await tree.process_frame
+
+	return _finalize_mounted_world(scene_node, flipped_fixed, collider_count)
+
+
+func _finalize_mounted_world(scene_node: Node, flipped_fixed: bool, collider_count: int) -> Dictionary:
 	_collect_glb_signal_bulbs(scene_node)
 	_collect_streetlights(scene_node)
 	_build_streetlight_lenses()
@@ -1141,48 +1191,75 @@ func mount_parsed_glb(parsed: Dictionary) -> Dictionary:
 	}
 
 
+func _collect_mesh_instances(root: Node) -> Array[MeshInstance3D]:
+	var meshes: Array[MeshInstance3D] = []
+	if root is MeshInstance3D:
+		meshes.append(root as MeshInstance3D)
+	for child in root.find_children("*", "MeshInstance3D", true, false):
+		if child is MeshInstance3D:
+			meshes.append(child as MeshInstance3D)
+	return meshes
+
+
+func _normalize_mesh_materials(mi: MeshInstance3D, seen: Dictionary) -> int:
+	if mi.mesh == null:
+		return 0
+	var uploads := 0
+	for s in mi.mesh.get_surface_count():
+		var mat := mi.get_active_material(s) as StandardMaterial3D
+		if mat == null or seen.has(mat.get_instance_id()):
+			continue
+		seen[mat.get_instance_id()] = true
+		var mn := mat.resource_name.to_lower()
+		if mat.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA_HASH:
+			mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+		# Ensure mipmaps on any texture not already optimized at GLTF image level.
+		for prop in ["albedo_texture", "normal_texture", "roughness_texture", "metallic_texture"]:
+			var tex = mat.get(prop)
+			if tex is ImageTexture:
+				var img := (tex as ImageTexture).get_image()
+				if img != null and not img.has_mipmaps():
+					var copy := img.duplicate() as Image
+					if VehicleAssetLibrary.optimize_image_in_place(copy, WORLD_MAX_TEX_DIM, true):
+						mat.set(prop, ImageTexture.create_from_image(copy))
+						uploads += 1
+		if "glass" in mn:
+			mat.normal_enabled = false
+			mat.metallic = 0.15
+			mat.metallic_texture = null
+			mat.roughness = 0.12
+			mat.roughness_texture = null
+		elif "metal" in mn or "iron" in mn or "steel" in mn or "chrome" in mn or "alu" in mn:
+			mat.metallic = minf(mat.metallic, 0.72)
+			if mat.roughness_texture == null:
+				mat.roughness = maxf(mat.roughness, 0.28)
+		else:
+			# RoadRunner glTF omits metallicFactor (defaults to 1.0 in glTF 2.0), which
+			# zeroes out diffuse on brick/concrete/wood/stone/asphalt and causes black noise.
+			mat.metallic = 0.0
+			mat.metallic_texture = null
+			if mat.normal_enabled:
+				mat.normal_scale = minf(mat.normal_scale, 0.75)
+			if mat.roughness_texture == null:
+				mat.roughness = maxf(mat.roughness, 0.35)
+	return uploads
+
+
 func _normalize_world_materials(root: Node) -> void:
 	var seen := {}
-	for n in root.find_children("*", "MeshInstance3D", true, false):
-		var mi := n as MeshInstance3D
-		if mi.mesh == null:
-			continue
-		for s in mi.mesh.get_surface_count():
-			var mat := mi.get_active_material(s) as StandardMaterial3D
-			if mat == null or seen.has(mat.get_instance_id()):
-				continue
-			seen[mat.get_instance_id()] = true
-			var mn := mat.resource_name.to_lower()
-			if mat.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA_HASH:
-				mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-			# Ensure mipmaps on any texture not already optimized at GLTF image level.
-			for prop in ["albedo_texture", "normal_texture", "roughness_texture", "metallic_texture"]:
-				var tex = mat.get(prop)
-				if tex is ImageTexture:
-					var img := (tex as ImageTexture).get_image()
-					if img != null and not img.has_mipmaps():
-						var copy := img.duplicate() as Image
-						if VehicleAssetLibrary.optimize_image_in_place(copy, WORLD_MAX_TEX_DIM, true):
-							mat.set(prop, ImageTexture.create_from_image(copy))
-			if "glass" in mn:
-				mat.normal_enabled = false
-				mat.metallic = 0.15
-				mat.metallic_texture = null
-				mat.roughness = 0.12
-				mat.roughness_texture = null
-			elif "metal" in mn or "iron" in mn or "steel" in mn or "chrome" in mn or "alu" in mn:
-				mat.metallic = minf(mat.metallic, 0.72)
-				if mat.roughness_texture == null:
-					mat.roughness = maxf(mat.roughness, 0.28)
-			else:
-				# RoadRunner glTF omits metallicFactor (defaults to 1.0 in glTF 2.0), which
-				# zeroes out diffuse on brick/concrete/wood/stone/asphalt and causes black noise.
-				mat.metallic = 0.0
-				mat.metallic_texture = null
-				if mat.normal_enabled:
-					mat.normal_scale = minf(mat.normal_scale, 0.75)
-				if mat.roughness_texture == null:
-					mat.roughness = maxf(mat.roughness, 0.35)
+	for mi in _collect_mesh_instances(root):
+		_normalize_mesh_materials(mi, seen)
+
+
+func _normalize_world_materials_async(root: Node, tree: SceneTree) -> void:
+	var seen := {}
+	var uploads := 0
+	var meshes := _collect_mesh_instances(root)
+	for idx in meshes.size():
+		uploads += _normalize_mesh_materials(meshes[idx], seen)
+		if uploads >= 8 or (idx > 0 and idx % 64 == 0):
+			uploads = 0
+			await tree.process_frame
 
 
 func _optimize_world_meshes(root: Node) -> void:
@@ -1375,38 +1452,51 @@ func load_roadrunner_glb(asset_path: String) -> Dictionary:
 	return mount_parsed_glb(parse_glb_to_state(asset_path))
 
 
+func _attach_road_collider_to_mesh(mesh_inst: MeshInstance3D) -> bool:
+	var lower := mesh_inst.name.to_lower()
+	var parent_lower := mesh_inst.get_parent().name.to_lower() if mesh_inst.get_parent() != null else ""
+	var combined := lower + " " + parent_lower
+	var is_drivable := (
+		("roads_road" in combined)
+		or ("roads_sidewalk" in combined)
+		or ("roads_curb" in combined)
+		or ("roads_gutter" in combined)
+		or ("terrain_ground" in combined)
+	) and not ("marking" in combined)
+	if not is_drivable or mesh_inst.mesh == null:
+		return false
+	mesh_inst.create_trimesh_collision()
+	if not "signal" in combined:
+		_cover_surfaces[mesh_inst] = mesh_inst.material_overlay
+	if "roads_road" in combined:
+		for surface in range(mesh_inst.mesh.get_surface_count()):
+			var original := mesh_inst.get_active_material(surface) as StandardMaterial3D
+			if original == null:
+				continue
+			var wet := original.duplicate() as StandardMaterial3D
+			wet.roughness_texture = null
+			_road_surfaces.append({
+				"mesh": mesh_inst, "surface": surface, "original": original, "wet": wet,
+				"override": mesh_inst.get_surface_override_material(surface),
+			})
+	return true
+
+
 func _attach_road_colliders(node: Node) -> int:
 	var count := 0
-	if node is MeshInstance3D:
-		var mesh_inst := node as MeshInstance3D
-		var lower := mesh_inst.name.to_lower()
-		var parent_lower := mesh_inst.get_parent().name.to_lower() if mesh_inst.get_parent() != null else ""
-		var combined := lower + " " + parent_lower
-		var is_drivable := (
-			("roads_road" in combined)
-			or ("roads_sidewalk" in combined)
-			or ("roads_curb" in combined)
-			or ("roads_gutter" in combined)
-			or ("terrain_ground" in combined)
-		) and not ("marking" in combined)
-		if is_drivable and mesh_inst.mesh != null:
-			mesh_inst.create_trimesh_collision()
-			if not "signal" in combined:
-				_cover_surfaces[mesh_inst] = mesh_inst.material_overlay
-			if "roads_road" in combined:
-				for surface in range(mesh_inst.mesh.get_surface_count()):
-					var original := mesh_inst.get_active_material(surface) as StandardMaterial3D
-					if original == null:
-						continue
-					var wet := original.duplicate() as StandardMaterial3D
-					wet.roughness_texture = null
-					_road_surfaces.append({
-						"mesh": mesh_inst, "surface": surface, "original": original, "wet": wet,
-						"override": mesh_inst.get_surface_override_material(surface),
-					})
+	for mesh_inst in _collect_mesh_instances(node):
+		if _attach_road_collider_to_mesh(mesh_inst):
 			count += 1
-	for child in node.get_children():
-		count += _attach_road_colliders(child)
+	return count
+
+
+func _attach_road_colliders_async(node: Node, tree: SceneTree) -> int:
+	var count := 0
+	for mesh_inst in _collect_mesh_instances(node):
+		if _attach_road_collider_to_mesh(mesh_inst):
+			count += 1
+			if count % 16 == 0:
+				await tree.process_frame
 	return count
 
 
@@ -1626,6 +1716,10 @@ func snap_to_road_y(pos: Vector3) -> float:
 		if absf(hit_pos.y - pos.y) <= 1.2:
 			return hit_pos.y
 	return pos.y
+
+
+func prepare_fleet_for_snapshot(snapshot: Dictionary, tree: SceneTree) -> void:
+	await _asset_library.prepare_fleet_for_snapshot(snapshot, tree)
 
 
 func sync_snapshot(

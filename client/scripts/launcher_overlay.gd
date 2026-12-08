@@ -8,7 +8,7 @@ signal language_requested
 signal return_requested
 
 const PALETTE := preload("res://scripts/command_palette.gd")
-const LoadingShimmer := preload("res://scripts/ui/loading_shimmer.gd")
+const UiProgressBar := preload("res://scripts/ui/ui_progress_bar.gd")
 var _background: ColorRect
 var _icons: Array[TextureRect] = []
 
@@ -31,8 +31,7 @@ var _model_note: Label
 var _form: PanelContainer
 var _loading_card: PanelContainer
 var _loading_stage: Label
-var _launch_progress: ProgressBar
-var _loading_shimmer: Control
+var _launch_progress: UiProgressBar
 var _transition: Tween
 var _busy := false
 var _flat_2d_only := false
@@ -155,11 +154,10 @@ func _build_loading_card(center: CenterContainer) -> void:
 	_label(content, "MOVARA", "MOVARA", 25).theme_type_variation = &"AccentLabel"
 	_loading_stage = Label.new()
 	content.add_child(_loading_stage)
-	_launch_progress = ProgressBar.new()
-	_launch_progress.custom_minimum_size.y = 9
-	_launch_progress.show_percentage = false
+	_launch_progress = UiProgressBar.new()
+	_launch_progress.set_mode(UiProgressBar.Mode.INDETERMINATE)
+	_launch_progress.set_active(false)
 	content.add_child(_launch_progress)
-	_loading_shimmer = LoadingShimmer.attach(_launch_progress, _loading_stage)
 	_loading_card.hide()
 
 
@@ -167,31 +165,17 @@ func is_pending() -> bool:
 	return _busy
 
 
-func set_stage(english: String, chinese: String, progress: float) -> void:
+func set_stage(english: String, chinese: String, _progress: float = 0.0) -> void:
 	if not _busy:
 		return
-	var stage_text := _text(english, chinese)
-	_loading_stage.text = stage_text
-	if _loading_shimmer != null:
-		_loading_shimmer.clear_creep()
-		_loading_shimmer.set_stage_text(stage_text, progress < 100.0)
-	if _transition != null:
-		_transition.kill()
-	_transition = create_tween().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	var duration := 0.25 if progress >= 100.0 else 1.2
-	_transition.tween_property(_launch_progress, "value", progress, duration)
-	if _loading_shimmer != null and progress < 100.0:
-		var ceiling := 48.0 if progress < 35.0 else (80.0 if progress < 70.0 else 97.0)
-		_transition.tween_callback(func() -> void:
-			if _busy and _loading_shimmer != null:
-				_loading_shimmer.set_creep(progress, ceiling))
+	_loading_stage.text = _text(english, chinese)
 
 
 func _restore_form(animate: bool) -> void:
 	if _transition != null:
 		_transition.kill()
-	if _loading_shimmer != null:
-		_loading_shimmer.set_active(false)
+	if _launch_progress != null:
+		_launch_progress.set_active(false)
 	_loading_card.hide()
 	_form.show()
 	_form.modulate.a = 1.0
@@ -295,13 +279,12 @@ func set_pending(action: String) -> void:
 	_pending_action = action
 	_form.hide()
 	_loading_card.show()
-	_launch_progress.value = 0.0
-	if _loading_shimmer != null:
-		_loading_shimmer.set_active(true)
+	_launch_progress.set_mode(UiProgressBar.Mode.INDETERMINATE)
+	_launch_progress.set_active(true)
 	if action == "local":
-		set_stage("Starting simulation core…", "正在启动仿真核心…", 22.0)
+		set_stage("Starting simulation core…", "正在启动仿真核心…")
 	else:
-		set_stage("Connecting to remote core…", "正在连接远端核心…", 22.0)
+		set_stage("Connecting to remote core…", "正在连接远端核心…")
 	_refresh_controls()
 	_update_status()
 
