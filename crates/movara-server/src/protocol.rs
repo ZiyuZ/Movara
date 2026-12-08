@@ -30,6 +30,21 @@ pub enum ClientRole {
 /// Request message sent from client to `movara-server`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ClientMessage {
+    #[serde(rename = "register_scenario_events", alias = "RegisterScenarioEvents")]
+    RegisterScenarioEvents {
+        events: Vec<movara_core::ScenarioEvent>,
+    },
+    #[serde(
+        rename = "trigger_scenario_event_now",
+        alias = "TriggerScenarioEventNow"
+    )]
+    TriggerScenarioEventNow {
+        event_id: String,
+    },
+    #[serde(rename = "cancel_scenario_event", alias = "CancelScenarioEvent")]
+    CancelScenarioEvent {
+        event_id: String,
+    },
     Hello {
         client_name: String,
         role: ClientRole,
@@ -76,6 +91,20 @@ pub enum ClientMessage {
         paused: bool,
     },
     Reset,
+}
+
+impl ClientMessage {
+    pub(crate) fn into_command_request(self) -> Self {
+        let command = match self {
+            Self::RegisterScenarioEvents { events } => Command::RegisterScenarioEvents { events },
+            Self::TriggerScenarioEventNow { event_id } => {
+                Command::TriggerScenarioEventNow { event_id }
+            }
+            Self::CancelScenarioEvent { event_id } => Command::CancelScenarioEvent { event_id },
+            request => return request,
+        };
+        Self::SubmitCommand { command }
+    }
 }
 
 /// Response message sent from `movara-server` to client.

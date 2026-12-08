@@ -17,6 +17,15 @@ use crate::signal_control::{
 /// Unified command submitted to `Simulation` at a tick boundary.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Command {
+    RegisterScenarioEvents {
+        events: Vec<crate::ScenarioEvent>,
+    },
+    TriggerScenarioEventNow {
+        event_id: String,
+    },
+    CancelScenarioEvent {
+        event_id: String,
+    },
     /// Switch ego vehicle between `CoreRuleCruise`, `ExternalPhysics`, and `ExternalControl`.
     SetEgoControlMode {
         entity_id: EntityId,
@@ -68,6 +77,17 @@ pub enum Command {
     },
 }
 
+impl Command {
+    pub fn is_scenario_event_command(&self) -> bool {
+        matches!(
+            self,
+            Self::RegisterScenarioEvents { .. }
+                | Self::TriggerScenarioEventNow { .. }
+                | Self::CancelScenarioEvent { .. }
+        )
+    }
+}
+
 /// Immediate outcome of submitting a command.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CommandResult {
@@ -78,6 +98,18 @@ pub struct CommandResult {
 /// Domain events emitted during a logic step or command application.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum DomainEvent {
+    ScenarioEventTriggered {
+        event_id: String,
+        target_id: Option<EntityId>,
+        spawned_ephemeral: bool,
+    },
+    ScenarioEventSkipped {
+        event_id: String,
+        reason: String,
+    },
+    ScenarioEventCompleted {
+        event_id: String,
+    },
     ContactStarted {
         contact_id: ContactId,
         tick: u64,
@@ -125,6 +157,8 @@ pub struct StepResult {
 /// Committed read-only snapshot of the entire simulation world.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WorldSnapshot {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub events: Vec<DomainEvent>,
     pub tick: u64,
     pub sim_time: f64,
     pub state_version: u64,

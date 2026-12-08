@@ -471,3 +471,50 @@ fn remote_signal_controls_update_the_shared_snapshot() {
     .unwrap();
     assert_eq!(legacy_ctrl, SignalControllerConfig::default());
 }
+
+#[test]
+fn scenario_file_and_tcp_event_commands_share_the_same_registry() {
+    let old: movara_server::ScenarioConfig =
+        serde_json::from_str(r#"{"name":"legacy","seed":42,"dt":0.02}"#).unwrap();
+    assert!(old.events.is_empty());
+    let event = |id: &str| {
+        serde_json::json!({
+            "id": id, "trigger": "Manual", "target": { "role": "WorldLocation" },
+            "action": { "WeatherTransition": { "target": EnvironmentState::default(), "transition_s":0.0 } }
+        })
+    };
+    let scenario =
+        serde_json::from_value(serde_json::json!({"events":[event("from_file")]})).unwrap();
+    let config = ServerConfig {
+        bind_addr: "127.0.0.1:0".to_owned(),
+        ..Default::default()
+    };
+    let server = RunningServer::start_with_scenario(config, scenario).unwrap();
+    let mut stream = connect_client(server.local_addr(), "events", ClientRole::Controller);
+    for message in [
+        serde_json::json!({"register_scenario_events":{"events":[event("cancelled")]}}),
+        serde_json::json!({"trigger_scenario_event_now":{"event_id":"cancelled"}}),
+        serde_json::json!({"cancel_scenario_event":{"event_id":"cancelled"}}),
+        serde_json::json!({"trigger_scenario_event_now":{"event_id":"from_file"}}),
+    ] {
+        write_frame(&mut stream, &message).unwrap();
+        assert!(matches!(
+            read_frame::<_, ServerMessage>(&mut stream).unwrap(),
+            ServerMessage::CommandAck { .. }
+        ));
+    }
+    write_frame(&mut stream, &ClientMessage::Step { dt: None }).unwrap();
+    let ServerMessage::StepAck { result } = read_frame(&mut stream).unwrap() else {
+        panic!("expected step")
+    };
+    assert!(matches!(&result.events[..], [
+        movara_core::DomainEvent::ScenarioEventTriggered { event_id:triggered,.. },
+        movara_core::DomainEvent::ScenarioEventCompleted { event_id:completed },
+    ] if triggered=="from_file" && completed=="from_file"));
+    write_frame(&mut stream, &ClientMessage::GetSnapshot).unwrap();
+    let ServerMessage::Snapshot { snapshot } = read_frame(&mut stream).unwrap() else {
+        panic!("expected snapshot")
+    };
+    assert_eq!(snapshot.events, result.events);
+    server.shutdown();
+}

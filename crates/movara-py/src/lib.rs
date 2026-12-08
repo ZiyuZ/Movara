@@ -63,6 +63,34 @@ impl NativeSimulation {
 
 #[pymethods]
 impl NativeSimulation {
+    pub fn register_scenario_events_json(&mut self, events_json: &str) -> PyResult<usize> {
+        let events: Vec<movara_core::ScenarioEvent> =
+            serde_json::from_str(events_json).map_err(json_error_to_py)?;
+        let count = events.len();
+        self.sim
+            .submit_command(Command::RegisterScenarioEvents { events })
+            .map_err(core_error_to_py)?;
+        Ok(count)
+    }
+
+    pub fn trigger_scenario_event_now(&mut self, event_id: &str) -> PyResult<()> {
+        self.sim
+            .submit_command(Command::TriggerScenarioEventNow {
+                event_id: event_id.to_owned(),
+            })
+            .map_err(core_error_to_py)?;
+        Ok(())
+    }
+
+    pub fn cancel_scenario_event(&mut self, event_id: &str) -> PyResult<()> {
+        self.sim
+            .submit_command(Command::CancelScenarioEvent {
+                event_id: event_id.to_owned(),
+            })
+            .map_err(core_error_to_py)?;
+        Ok(())
+    }
+
     pub fn trigger_sudden_cross(&mut self) -> bool {
         self.sim.trigger_sudden_cross()
     }
@@ -327,6 +355,32 @@ pub struct NativeOpenWorldTraffic {
 
 #[pymethods]
 impl NativeOpenWorldTraffic {
+    pub fn register_scenario_events_json(&mut self, events_json: &str) -> PyResult<usize> {
+        let events: Vec<movara_core::ScenarioEvent> =
+            serde_json::from_str(events_json).map_err(json_error_to_py)?;
+        let count = events.len();
+        self.traffic
+            .submit_scenario_command(Command::RegisterScenarioEvents { events })
+            .map_err(core_error_to_py)?;
+        Ok(count)
+    }
+
+    pub fn trigger_scenario_event_now(&mut self, event_id: &str) -> PyResult<()> {
+        self.traffic
+            .submit_scenario_command(Command::TriggerScenarioEventNow {
+                event_id: event_id.to_owned(),
+            })
+            .map_err(core_error_to_py)
+    }
+
+    pub fn cancel_scenario_event(&mut self, event_id: &str) -> PyResult<()> {
+        self.traffic
+            .submit_scenario_command(Command::CancelScenarioEvent {
+                event_id: event_id.to_owned(),
+            })
+            .map_err(core_error_to_py)
+    }
+
     #[new]
     #[pyo3(signature = (xodr_path, target_vehicle_count=24, seed=42))]
     pub fn new(xodr_path: &str, target_vehicle_count: usize, seed: u64) -> PyResult<Self> {
@@ -390,6 +444,7 @@ impl NativeOpenWorldTraffic {
     }
 
     #[pyo3(signature = (model, time_headway_s, min_gap_m, max_accel, comfort_decel, keep_clear, ignore_lights_ratio=None))]
+    #[allow(clippy::too_many_arguments)] // Keep the existing Python positional signature.
     pub fn set_traffic_model_params(
         &mut self,
         model: &str,
@@ -448,7 +503,13 @@ impl NativeOpenWorldTraffic {
         let stats = py
             .detach(|| self.traffic.step(dt))
             .map_err(core_error_to_py)?;
-        serde_json::to_string(&stats).map_err(json_error_to_py)
+        serde_json::to_string(&serde_json::json!({
+            "active_count": stats.active_count,
+            "spawned_count": stats.spawned_count,
+            "despawned_count": stats.despawned_count,
+            "events": self.traffic.scenario_events(),
+        }))
+        .map_err(json_error_to_py)
     }
 
     /// Return all OpenDRIVE road users in ascending entity-ID order.

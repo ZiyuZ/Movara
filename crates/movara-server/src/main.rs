@@ -3,13 +3,17 @@
 use std::env;
 use std::process::ExitCode;
 
-use movara_core::{OpenWorldTraffic, RoadNetwork, TrafficFlowConfig, parse_xodr_file};
-use movara_server::{RunningServer, ServerConfig};
+use movara_core::{Command, OpenWorldTraffic, RoadNetwork, TrafficFlowConfig, parse_xodr_file};
+use movara_server::{RunningServer, ScenarioConfig, ServerConfig};
 
 fn main() -> ExitCode {
     let mut config = ServerConfig::default();
     let mut opendrive = None;
+    let mut scenario_path = None;
     let mut flow_config = TrafficFlowConfig::default();
+    let mut explicit_dt = false;
+    let mut explicit_seed = false;
+    let mut explicit_model = false;
     let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -26,7 +30,10 @@ fn main() -> ExitCode {
                     return ExitCode::FAILURE;
                 };
                 match raw.parse::<f64>() {
-                    Ok(dt) => config.sim_config.dt = dt,
+                    Ok(dt) => {
+                        config.sim_config.dt = dt;
+                        explicit_dt = true;
+                    }
                     Err(err) => {
                         eprintln!("error: invalid --dt `{raw}`: {err}");
                         return ExitCode::FAILURE;
@@ -39,7 +46,10 @@ fn main() -> ExitCode {
                     return ExitCode::FAILURE;
                 };
                 match raw.parse::<u64>() {
-                    Ok(seed) => config.sim_config.seed = seed,
+                    Ok(seed) => {
+                        config.sim_config.seed = seed;
+                        explicit_seed = true;
+                    }
                     Err(err) => {
                         eprintln!("error: invalid --seed `{raw}`: {err}");
                         return ExitCode::FAILURE;
@@ -55,13 +65,23 @@ fn main() -> ExitCode {
                 };
                 opendrive = Some(std::path::PathBuf::from(path));
             }
+            "--scenario" => {
+                let Some(path) = args.next() else {
+                    eprintln!("error: --scenario requires a file path");
+                    return ExitCode::FAILURE;
+                };
+                scenario_path = Some(path);
+            }
             "--traffic-model" => {
                 let Some(model) = args.next() else {
                     eprintln!("error: --traffic-model requires a preset name");
                     return ExitCode::FAILURE;
                 };
                 match model.parse() {
-                    Ok(preset) => flow_config.traffic_model = preset,
+                    Ok(preset) => {
+                        flow_config.traffic_model = preset;
+                        explicit_model = true;
+                    }
                     Err(err) => {
                         eprintln!("error: {err}");
                         return ExitCode::FAILURE;
@@ -75,11 +95,37 @@ fn main() -> ExitCode {
         }
     }
 
+    let scenario = if let Some(path) = scenario_path {
+        match std::fs::File::open(path)
+            .and_then(|file| serde_json::from_reader(file).map_err(std::io::Error::from))
+        {
+            Ok(scenario) => scenario,
+            Err(err) => {
+                eprintln!("error: failed to load scenario: {err}");
+                return ExitCode::FAILURE;
+            }
+        }
+    } else {
+        ScenarioConfig::default()
+    };
+    if !explicit_dt && let Some(dt) = scenario.dt {
+        config.sim_config.dt = dt;
+    }
+    if !explicit_seed && let Some(seed) = scenario.seed {
+        config.sim_config.seed = seed;
+    }
+    if !explicit_model && let Some(model) = scenario.traffic_model {
+        flow_config.traffic_model = model;
+    }
     let server = if let Some(path) = opendrive {
         let traffic = parse_xodr_file(&path)
             .and_then(|map| RoadNetwork::from_opendrive(&map, 2.5))
-            .and_then(|network| {
-                OpenWorldTraffic::new(network, flow_config, config.sim_config.seed)
+            .and_then(|network| OpenWorldTraffic::new(network, flow_config, config.sim_config.seed))
+            .and_then(|mut traffic| {
+                traffic.submit_scenario_command(Command::RegisterScenarioEvents {
+                    events: scenario.events,
+                })?;
+                Ok(traffic)
             });
         match traffic {
             Ok(traffic) => RunningServer::start_opendrive(config, traffic),
@@ -89,7 +135,7 @@ fn main() -> ExitCode {
             }
         }
     } else {
-        RunningServer::start(config)
+        RunningServer::start_with_scenario(config, scenario)
     };
     match server {
         Ok(server) => {

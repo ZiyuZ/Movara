@@ -5,6 +5,7 @@ mod cyclists;
 mod geometry;
 mod lane_change;
 mod pedestrians;
+mod scenario;
 pub(crate) use pedestrians::sudden_cross_priority;
 mod traffic;
 
@@ -55,6 +56,11 @@ pub struct DirectedLane {
     #[serde(default)]
     pub bicycle_only: bool,
     pub length: f64,
+    /// Reference-line station at directed lane entry.
+    #[serde(default)]
+    pub road_s_start: f64,
+    #[serde(default = "default_road_s_direction")]
+    pub road_s_direction: f64,
     pub speed_limit: f64,
     /// Centerline 3D samples ordered in actual travel direction (start = entry, end = exit).
     pub polyline: Vec<Vec3>,
@@ -78,6 +84,10 @@ pub struct DirectedLane {
     pub left_turn_only: bool,
     #[serde(default)]
     pub right_turn_only: bool,
+}
+
+fn default_road_s_direction() -> f64 {
+    1.0
 }
 
 /// 3D crosswalk rectangle derived from OpenDRIVE `<object type="crosswalk">`.
@@ -145,6 +155,8 @@ pub struct RoadNetwork {
     pub signals: Vec<SignalMarker3D>,
     #[serde(default)]
     pub signalized_junctions: Vec<SignalizedJunction>,
+    #[serde(default)]
+    pub junction_centers: std::collections::BTreeMap<u64, Vec3>,
     #[serde(default)]
     conflict_graph: ConflictGraph,
 }
@@ -320,6 +332,9 @@ pub struct TrafficStepStats {
 /// - New vehicles are deterministically spawned on clear `entry_lanes` to maintain `target_vehicle_count`.
 #[derive(Debug, Clone)]
 pub struct OpenWorldTraffic {
+    event_engine: crate::EventEngine,
+    event_time: f64,
+    scenario_events: Vec<crate::DomainEvent>,
     network: RoadNetwork,
     curve_limits: Vec<Vec<f64>>,
     config: TrafficFlowConfig,
@@ -510,6 +525,9 @@ impl OpenWorldTraffic {
             .map(|lane| geometry::curve_speed_limits_with_acceleration(lane, 1.2))
             .collect();
         let mut traffic = Self {
+            event_engine: crate::EventEngine::new(seed),
+            event_time: 0.0,
+            scenario_events: Vec::new(),
             network,
             curve_limits,
             config,

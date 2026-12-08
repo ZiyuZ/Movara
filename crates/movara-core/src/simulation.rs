@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+mod scenario;
+
 use crate::behavior::{decide_pedestrian_behavior, decide_vehicle_rule_cruise};
 use crate::contact::{
     ActiveContact, ContactHit, SweptEntity, detect_earliest_contact, footprints_overlap,
@@ -15,6 +17,7 @@ use crate::entity::{
 };
 use crate::environment::{EnvironmentState, HazardKind, RoadHazard, SurfacePatch};
 use crate::error::{CoreError, ensure_finite};
+use crate::events::{EventEngine, VehicleIntent};
 use crate::map::{CardinalDirection, IntersectionConfig, StandardIntersection};
 use crate::math::{DeterministicRng, Pose3, Vec2, Vec3};
 use crate::motion::{
@@ -252,6 +255,10 @@ struct PendingExternalPose {
 /// independent instances concurrently in outer threads or processes.
 #[derive(Debug, Clone)]
 pub struct Simulation {
+    event_engine: EventEngine,
+    scenario_events: Vec<DomainEvent>,
+    event_cutins: BTreeMap<EntityId, scenario::CutIn>,
+    event_braking: std::collections::BTreeSet<EntityId>,
     config: SimulationConfig,
     map: StandardIntersection,
     signals: JunctionSignalController,
@@ -372,6 +379,10 @@ impl Simulation {
             });
         }
         Ok(Self {
+            event_engine: EventEngine::new(config.seed),
+            scenario_events: Vec::new(),
+            event_cutins: BTreeMap::new(),
+            event_braking: Default::default(),
             config,
             map: StandardIntersection::build(config.intersection)?,
             signals,
@@ -716,6 +727,13 @@ impl Simulation {
     /// for an entity not in `ExternalPhysics`) must return `Err(CoreError)` without mutating state.
     pub fn submit_command(&mut self, command: Command) -> Result<CommandResult, CoreError> {
         match command {
+            Command::RegisterScenarioEvents { events } => {
+                self.event_engine.register(events, self.sim_time, false)?
+            }
+            Command::TriggerScenarioEventNow { event_id } => {
+                self.event_engine.trigger_now(&event_id)?
+            }
+            Command::CancelScenarioEvent { event_id } => self.event_engine.cancel(&event_id)?,
             Command::SetSignalController { config } => {
                 return self.set_signal_controller(config);
             }
@@ -886,13 +904,39 @@ impl Simulation {
     ///    detection across `[0, dt]`, stopping colliding entities at earliest contact time.
     /// 5. Commit new tick, `sim_time`, `state_version`, and return `StepResult`.
     pub fn step_with_dt(&mut self, dt: f64) -> Result<StepResult, CoreError> {
+        if !self.event_engine.needs_step() {
+            return self.step_inner(dt);
+        }
+        // Commit scenario mutations together with the ordinary movement and contact update.
+        let mut staged = self.clone();
+        let result = staged.step_inner(dt)?;
+        *self = staged;
+        Ok(result)
+    }
+
+    fn step_inner(&mut self, dt: f64) -> Result<StepResult, CoreError> {
         validate_dt(dt)?;
         let sim_time = ensure_finite("sim_time", self.sim_time + dt)?;
+        let mut scenario_events = Vec::new();
+        let intents = if !self.event_engine.needs_step() {
+            self.event_engine.observe(
+                self.entities
+                    .values()
+                    .map(|entity| (entity.id, entity.pose.position)),
+            );
+            BTreeMap::new()
+        } else {
+            let mut engine = std::mem::take(&mut self.event_engine);
+            let intents = engine.update(self, self.sim_time, dt, &mut scenario_events);
+            self.event_engine = engine;
+            intents
+        };
         let mut signals = self.signals.clone();
         let previous = signals.snapshot();
         signals.advance(dt, &BTreeMap::from([(0, self.junction_demand())]))?;
         let current = signals.snapshot();
         let mut events = self.pending_events.clone();
+        events.extend(scenario_events.iter().cloned());
         append_signal_events(&mut events, previous, current);
 
         let snapshots: Vec<_> = self.entities.values().map(Entity::to_snapshot).collect();
@@ -901,7 +945,14 @@ impl Simulation {
         for entity in entities.values_mut() {
             let start = entity.pose;
             let samples = if entity.motion_status == MotionStatus::Active {
-                self.integrate_entity(entity, &snapshots, &current, dt, &mut events)?
+                self.integrate_entity(
+                    entity,
+                    &snapshots,
+                    &current,
+                    dt,
+                    intents.get(&entity.id),
+                    &mut events,
+                )?
             } else {
                 None
             };
@@ -1047,6 +1098,11 @@ impl Simulation {
         self.sim_time = sim_time;
         self.state_version += 1;
         self.entities = entities;
+        self.finish_event_cutins();
+        self.event_braking = intents
+            .into_iter()
+            .filter_map(|(id, intent)| intent.decel.is_some().then_some(id))
+            .collect();
         self.signals = signals;
         self.active_contacts = active_contacts;
         self.cleared_contact_pairs = cleared_contact_pairs;
@@ -1055,6 +1111,14 @@ impl Simulation {
         self.pending_vehicle_controls.clear();
         self.pending_pedestrian_controls.clear();
         self.pending_events.clear();
+        if self.event_engine.needs_step() {
+            let prior_count = scenario_events.len();
+            let mut engine = std::mem::take(&mut self.event_engine);
+            engine.finish_step(self, sim_time, &mut scenario_events);
+            self.event_engine = engine;
+            events.extend(scenario_events[prior_count..].iter().cloned());
+        }
+        self.scenario_events = scenario_events;
         Ok(StepResult {
             from_tick,
             to_tick: self.tick,
@@ -1174,6 +1238,7 @@ impl Simulation {
         snapshots: &[EntitySnapshot],
         signals: &SignalSnapshot,
         dt: f64,
+        intent: Option<&VehicleIntent>,
         events: &mut Vec<DomainEvent>,
     ) -> Result<Option<Vec<PoseSample>>, CoreError> {
         let id = entity.id;
@@ -1237,6 +1302,20 @@ impl Simulation {
                         acceleration =
                             acceleration.min(-speed * speed / (2.0 * distance.max(0.05)));
                     }
+                    control.acceleration = control
+                        .acceleration
+                        .min(acceleration)
+                        .max(params.acceleration_min);
+                }
+                if let Some(steering) =
+                    self.event_steering(id, entity.pose, state.longitudinal_speed)
+                {
+                    control.target_steering_angle =
+                        steering.clamp(-params.steering_angle_max, params.steering_angle_max);
+                }
+                if let Some(intent) = intent {
+                    let brake = intent.decel.unwrap_or(-params.acceleration_min);
+                    let acceleration = ((intent.speed - state.longitudinal_speed) / dt).max(-brake);
                     control.acceleration = control
                         .acceleration
                         .min(acceleration)
@@ -1307,13 +1386,18 @@ impl Simulation {
     /// Read a committed read-only snapshot of the current world state.
     pub fn snapshot(&self) -> WorldSnapshot {
         WorldSnapshot {
+            events: self.scenario_events.clone(),
             tick: self.tick,
             sim_time: self.sim_time,
             state_version: self.state_version,
             signals: self.signals.snapshot(),
             junction_signals: self.signals.snapshots(),
             signal_controller: self.signals.config(),
-            entities: self.entities.values().map(Entity::to_snapshot).collect(),
+            entities: self
+                .entities
+                .values()
+                .map(|entity| self.scenario_snapshot_entity(entity))
+                .collect(),
             active_contacts: self.active_contacts.clone(),
             environment: self.environment,
             hazards: self.hazards.clone(),

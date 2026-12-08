@@ -465,7 +465,11 @@ impl OpenWorldTraffic {
     /// 2. Compute deterministic car-following speeds (same-lane spacing).
     /// 3. Advance `s_along_lane`, transition across `successors`, and despawn vehicles exiting open boundaries.
     /// 4. Spawn replacements on clear `entry_lanes` up to `config.target_vehicle_count`.
-    pub fn step(&mut self, dt: f64) -> Result<TrafficStepStats, CoreError> {
+    pub(super) fn step_traffic(
+        &mut self,
+        dt: f64,
+        intents: &BTreeMap<EntityId, crate::events::VehicleIntent>,
+    ) -> Result<TrafficStepStats, CoreError> {
         crate::motion::validate_dt(dt)?;
         let mut signals = self.signals.clone();
         let mut demand = BTreeMap::<_, JunctionDemand>::new();
@@ -570,6 +574,7 @@ impl OpenWorldTraffic {
             let mut vehicle = original.clone();
             let lane = &self.network.driving_lanes[vehicle.lane_index];
             let is_cyclist = vehicle.is_cyclist();
+            let intent = intents.get(&EntityId(vehicle.id));
             let (length, width, height) = vehicle.dimensions(self.config);
             let rect = Footprint::Rectangle { length, width };
             let safety_clearance = Footprint::Rectangle {
@@ -607,6 +612,9 @@ impl OpenWorldTraffic {
                     cruise *= 1.08;
                 }
                 cruise *= 1.0 + motor_parameters.speed_diff_pct;
+            }
+            if let Some(intent) = intent.filter(|intent| intent.decel.is_none()) {
+                cruise = lane.speed_limit.min(intent.speed);
             }
             let parameters = if is_cyclist {
                 cyclists::parameters()
@@ -873,6 +881,11 @@ impl OpenWorldTraffic {
             if recovering {
                 vehicle.speed = vehicle.speed.min(YIELD_RECOVERY_SPEED);
             }
+            if let Some(intent) = intent {
+                let cap = (original.speed - intent.decel.unwrap_or(parameters.comfort_decel) * dt)
+                    .max(intent.speed);
+                vehicle.speed = vehicle.speed.min(cap);
+            }
             let requested_travel = (0.5 * original.speed + 0.5 * vehicle.speed) * dt;
             let travel = requested_travel.min(free_distance).min(stop_distance);
             let mut limited_by_traffic = nearest_gap.is_finite() || stop_distance.is_finite();
@@ -938,6 +951,7 @@ impl OpenWorldTraffic {
                     fraction < 1.0,
                     limited_by_traffic,
                 );
+                vehicle.brake_light |= intent.is_some_and(|intent| intent.decel.is_some());
                 occupy(&mut occupants, &vehicle);
                 occupied_poses.insert(vehicle.id, body(&vehicle, self.config));
                 vehicles.push(vehicle);
@@ -1070,6 +1084,7 @@ impl OpenWorldTraffic {
                     clipped.is_some(),
                     limited_by_traffic,
                 );
+                vehicle.brake_light |= intent.is_some_and(|intent| intent.decel.is_some());
                 vehicle.yielding_time = if can_recover && (recovering || vehicle.speed < 0.15) {
                     (original.yielding_time + dt).min(YIELD_RECOVERY_DELAY)
                 } else {

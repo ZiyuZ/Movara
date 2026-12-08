@@ -77,7 +77,7 @@ pub(crate) fn sudden_cross_priority(ego: Pose3, position: Vec3) -> (bool, f64) {
 pub(super) struct SuddenCrossing {
     start: Vec3,
     start_yaw: f64,
-    end: Vec3,
+    pub(super) end: Vec3,
     sidewalk: usize,
     station: f64,
     length: f64,
@@ -301,7 +301,7 @@ impl OpenWorldTraffic {
         true
     }
 
-    fn sudden_cross_route(&self, user: &NetworkPedestrian) -> Option<SuddenCrossing> {
+    pub(super) fn sudden_cross_route(&self, user: &NetworkPedestrian) -> Option<SuddenCrossing> {
         let start = user.pose.position;
         let (sin, cos) = user.pose.yaw.sin_cos();
         // Intersect the road-normal line with sampled polylines.

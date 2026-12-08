@@ -213,7 +213,7 @@ impl MovaraBridge {
                             dt,
                             sim_time: *sim_time,
                             state_version: *tick,
-                            events: Vec::new(),
+                            events: traffic.scenario_events().to_vec(),
                         }
                     })
                     .map_err(|err| err.to_string())
@@ -234,13 +234,21 @@ impl MovaraBridge {
         if self.halted {
             return false;
         }
+        let scenario = command.is_scenario_event_command();
         match &mut self.backend {
             Backend::Uninitialized => self.fail("MovaraBridge is not initialized"),
             Backend::Local { sim, .. } => match sim.submit_command(command) {
                 Ok(_) => true,
+                Err(err) if scenario => self.fail_non_fatal(err.to_string()),
                 Err(err) => self.fail(err.to_string()),
             },
             Backend::OpenDrive { traffic, .. } => {
+                if scenario {
+                    return match traffic.submit_scenario_command(command) {
+                        Ok(()) => true,
+                        Err(err) => self.fail_non_fatal(err.to_string()),
+                    };
+                }
                 let target = match &command {
                     Command::SetEgoControlMode { entity_id, .. }
                     | Command::SyncExternalPose { entity_id, .. }
@@ -315,6 +323,7 @@ impl MovaraBridge {
                 match self.remote_request(&ClientMessage::SubmitCommand { command }) {
                     Ok(ServerMessage::CommandAck { .. }) => true,
                     Ok(other) => self.fail(format!("unexpected remote reply: {other:?}")),
+                    Err(err) if scenario => self.fail_non_fatal(err),
                     Err(err) => self.fail(err),
                 }
             }
@@ -639,6 +648,40 @@ impl MovaraBridge {
     }
 
     #[func]
+    pub fn register_scenario_events_json(&mut self, events_json: GString) -> GString {
+        let events: Vec<movara_core::ScenarioEvent> =
+            match serde_json::from_str(&events_json.to_string()) {
+                Ok(events) => events,
+                Err(err) => {
+                    self.fail_non_fatal(err.to_string());
+                    return GString::from(
+                        &serde_json::json!({ "error": self.last_error }).to_string(),
+                    );
+                }
+            };
+        let count = events.len();
+        if self.submit_command_internal(Command::RegisterScenarioEvents { events }) {
+            GString::from(&serde_json::json!({ "registered": count }).to_string())
+        } else {
+            GString::from(&serde_json::json!({ "error": self.last_error }).to_string())
+        }
+    }
+
+    #[func]
+    pub fn trigger_scenario_event_now(&mut self, event_id: GString) -> bool {
+        self.submit_command_internal(Command::TriggerScenarioEventNow {
+            event_id: event_id.to_string(),
+        })
+    }
+
+    #[func]
+    pub fn cancel_scenario_event(&mut self, event_id: GString) -> bool {
+        self.submit_command_internal(Command::CancelScenarioEvent {
+            event_id: event_id.to_string(),
+        })
+    }
+
+    #[func]
     pub fn get_ego_entity_id(&self) -> i64 {
         match &self.backend {
             Backend::Uninitialized => -1,
@@ -693,6 +736,7 @@ impl MovaraBridge {
                 let ego_contact = traffic.ego_contact_record();
                 let entities = traffic.entity_snapshots();
                 let snapshot = WorldSnapshot {
+                    events: traffic.scenario_events().to_vec(),
                     tick: *tick,
                     sim_time: *sim_time,
                     state_version: *tick,

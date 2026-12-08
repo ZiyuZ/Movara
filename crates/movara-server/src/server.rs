@@ -8,9 +8,32 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use movara_core::{
-    CommandResult, CoreError, EntityId, OpenWorldTraffic, Simulation, SimulationConfig, StepResult,
-    WorldSnapshot,
+    Command, CommandResult, CoreError, EntityId, OpenWorldTraffic, ScenarioEvent, Simulation,
+    SimulationConfig, StepResult, WorldSnapshot,
 };
+
+/// Scenario declarations read from an optional scenario.json file.
+#[derive(Debug, Default, serde::Deserialize)]
+pub struct ScenarioConfig {
+    #[serde(default)]
+    pub events: Vec<ScenarioEvent>,
+    pub seed: Option<u64>,
+    pub dt: Option<f64>,
+    pub traffic_model: Option<movara_core::TrafficModelPreset>,
+}
+
+fn standard_world(
+    config: SimulationConfig,
+    events: &[ScenarioEvent],
+) -> Result<Simulation, CoreError> {
+    let mut sim = Simulation::new_standard_intersection(config)?;
+    if !events.is_empty() {
+        sim.submit_command(Command::RegisterScenarioEvents {
+            events: events.to_vec(),
+        })?;
+    }
+    Ok(sim)
+}
 
 use crate::protocol::{
     ClientMessage, ClientRole, PROTOCOL_VERSION, ServerMessage, read_frame, write_frame,
@@ -46,9 +69,17 @@ pub struct RunningServer {
 impl RunningServer {
     /// Bind TCP listener, initialize `Simulation::new_standard_intersection`, and start serving clients.
     pub fn start(config: ServerConfig) -> io::Result<Self> {
-        let sim = Simulation::new_standard_intersection(config.sim_config)
+        Self::start_with_scenario(config, ScenarioConfig::default())
+    }
+
+    pub fn start_with_scenario(config: ServerConfig, scenario: ScenarioConfig) -> io::Result<Self> {
+        let sim = standard_world(config.sim_config, &scenario.events)
             .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))?;
-        Self::start_world(config, ServerWorld::Standard(Box::new(sim)))
+        Self::start_world(
+            config,
+            ServerWorld::Standard(Box::new(sim)),
+            scenario.events,
+        )
     }
 
     pub fn start_opendrive(config: ServerConfig, traffic: OpenWorldTraffic) -> io::Result<Self> {
@@ -61,16 +92,22 @@ impl RunningServer {
         Self::start_world(
             config,
             ServerWorld::OpenDrive(Box::new(OpenDriveSession::new(traffic))),
+            Vec::new(),
         )
     }
 
-    fn start_world(config: ServerConfig, world: ServerWorld) -> io::Result<Self> {
+    fn start_world(
+        config: ServerConfig,
+        world: ServerWorld,
+        scenario_events: Vec<ScenarioEvent>,
+    ) -> io::Result<Self> {
         let listener = TcpListener::bind(&config.bind_addr)?;
         let addr = listener.local_addr()?;
         listener.set_nonblocking(true)?;
 
         let state = Arc::new(Mutex::new(ServerState {
             world,
+            scenario_events,
             sim_config: config.sim_config,
             realtime: config.realtime,
             mode: RunMode::initial(config.realtime),
@@ -135,6 +172,7 @@ struct ServerState {
     sim_config: SimulationConfig,
     realtime: bool,
     mode: RunMode,
+    scenario_events: Vec<ScenarioEvent>,
 }
 
 enum ServerWorld {
@@ -164,6 +202,7 @@ impl OpenDriveSession {
     fn snapshot(&self) -> WorldSnapshot {
         let traffic = &self.traffic;
         WorldSnapshot {
+            events: traffic.scenario_events().to_vec(),
             tick: self.tick,
             sim_time: self.time,
             state_version: self.version,
@@ -195,7 +234,7 @@ impl OpenDriveSession {
             dt,
             sim_time: self.time,
             state_version: self.version,
-            events: Vec::new(),
+            events: self.traffic.scenario_events().to_vec(),
         })
     }
 
@@ -317,6 +356,9 @@ impl OpenDriveSession {
             ClientMessage::GetMap | ClientMessage::GetSnapshot | ClientMessage::Reset => {
                 unreachable!()
             }
+            ClientMessage::RegisterScenarioEvents { .. }
+            | ClientMessage::TriggerScenarioEventNow { .. }
+            | ClientMessage::CancelScenarioEvent { .. } => unreachable!("request was normalized"),
         }
         Ok(self.command_ack())
     }
@@ -389,6 +431,28 @@ impl ServerState {
                 },
             };
         }
+        let request = match request.into_command_request() {
+            ClientMessage::SubmitCommand { command } if command.is_scenario_event_command() => {
+                if let RunMode::Faulted(reason) = &self.mode {
+                    return halted_error("ServerHalted", reason.clone());
+                }
+                let outcome = match &mut self.world {
+                    ServerWorld::Standard(sim) => sim
+                        .submit_command(command)
+                        .map(|result| ServerMessage::CommandAck { result }),
+                    ServerWorld::OpenDrive(session) => session
+                        .traffic
+                        .submit_scenario_command(command)
+                        .map(|()| session.command_ack()),
+                };
+                return outcome.unwrap_or_else(|err| ServerMessage::Error {
+                    code: "InvalidScenarioEvent".into(),
+                    message: err.to_string(),
+                    halted: false,
+                });
+            }
+            request => request,
+        };
         let sim = match &mut self.world {
             ServerWorld::Standard(sim) => sim.as_mut(),
             ServerWorld::OpenDrive(session) => {
@@ -414,7 +478,7 @@ impl ServerState {
                     snapshot: sim.snapshot(),
                 };
             }
-            (_, ClientMessage::Reset) => Simulation::new_standard_intersection(self.sim_config)
+            (_, ClientMessage::Reset) => standard_world(self.sim_config, &self.scenario_events)
                 .map(|fresh| {
                     *sim = fresh;
                     self.mode = RunMode::initial(self.realtime);
@@ -491,6 +555,12 @@ impl ServerState {
                     snapshot: sim.snapshot(),
                 };
             }
+            (
+                _,
+                ClientMessage::RegisterScenarioEvents { .. }
+                | ClientMessage::TriggerScenarioEventNow { .. }
+                | ClientMessage::CancelScenarioEvent { .. },
+            ) => unreachable!("request was normalized"),
         };
         result.unwrap_or_else(|err| self.halt("CoreError", err.to_string()))
     }

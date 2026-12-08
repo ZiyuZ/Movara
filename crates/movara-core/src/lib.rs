@@ -8,6 +8,11 @@ pub mod conflict_graph;
 pub mod contact;
 pub mod entity;
 pub mod environment;
+pub mod events;
+pub use events::{
+    EventAction, EventEngine, EventPhase, LaneSide, ScenarioEvent, TargetFilter, TargetResolution,
+    TargetRole, TargetSelector, Trigger, TriggerEdge, ZoneShape,
+};
 pub mod error;
 pub mod map;
 pub mod math;

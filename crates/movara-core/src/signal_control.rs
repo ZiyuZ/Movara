@@ -912,6 +912,27 @@ impl JunctionSignalController {
         Ok(())
     }
 
+    pub(crate) fn set_event_override(
+        &mut self,
+        id: u64,
+        mode: JunctionSignalOverride,
+    ) -> Result<(), CoreError> {
+        let green_wave = self.config.strategy == SignalControlStrategy::GreenWave;
+        let state = self.junction_mut(id)?;
+        let was_held = state.held();
+        let previous = state.override_mode;
+        state.override_mode = mode;
+        state.intervened |= mode != JunctionSignalOverride::Auto;
+        if mode == JunctionSignalOverride::Auto {
+            if was_held && state.phase.green_index().is_some() {
+                state.enter(state.phase);
+            }
+            state.align |= green_wave && previous != mode;
+        }
+        state.apply_hold();
+        Ok(())
+    }
+
     pub fn advance(
         &mut self,
         dt: f64,
