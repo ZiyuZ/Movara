@@ -477,6 +477,8 @@ pub struct JunctionSignalSnapshot {
     pub junction_id: u64,
     pub x: f64,
     pub y: f64,
+    #[serde(default)]
+    pub z: f64,
     pub phasing_scheme: PhasingScheme,
     pub north_south: SignalColor,
     pub east_west: SignalColor,
@@ -504,6 +506,7 @@ pub struct JunctionSignalSnapshot {
 struct JunctionState {
     x: f64,
     y: f64,
+    z: f64,
     timing: JunctionTiming,
     custom_timing: Option<JunctionTiming>,
     phase: JunctionPhase,
@@ -746,17 +749,22 @@ pub struct JunctionSignalController {
 
 impl JunctionSignalController {
     pub fn new(junctions: impl IntoIterator<Item = (u64, f64, f64)>) -> Self {
+        Self::new_with_elevation(junctions.into_iter().map(|(id, x, y)| (id, x, y, 0.0)))
+    }
+
+    pub fn new_with_elevation(junctions: impl IntoIterator<Item = (u64, f64, f64, f64)>) -> Self {
         Self {
             config: SignalControllerConfig::default(),
             defaults: JunctionTiming::default(),
             junctions: junctions
                 .into_iter()
-                .map(|(id, x, y)| {
+                .map(|(id, x, y, z)| {
                     (
                         id,
                         JunctionState {
                             x,
                             y,
+                            z,
                             timing: JunctionTiming::default(),
                             custom_timing: None,
                             phase: NorthSouthGreen,
@@ -1103,6 +1111,7 @@ impl JunctionSignalController {
                     junction_id,
                     x: state.x,
                     y: state.y,
+                    z: state.z,
                     phasing_scheme: state.timing.phasing_scheme,
                     north_south: colors.north_south,
                     east_west: colors.east_west,

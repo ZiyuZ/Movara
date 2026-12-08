@@ -482,11 +482,15 @@ impl OpenWorldTraffic {
         if network.conflict_graph.lane_count() != lane_count {
             network.conflict_graph = ConflictGraph::build(&network.driving_lanes);
         }
-        let signals = JunctionSignalController::new(
-            network
-                .signalized_junctions
-                .iter()
-                .map(|junction| (junction.junction_id, junction.center.x, junction.center.y)),
+        let signals = JunctionSignalController::new_with_elevation(
+            network.signalized_junctions.iter().map(|junction| {
+                (
+                    junction.junction_id,
+                    junction.center.x,
+                    junction.center.y,
+                    junction.center.z,
+                )
+            }),
         );
         let mut downstream_signals = vec![Vec::new(); lane_count];
         let mut through_downstream_signals = vec![Vec::new(); lane_count];

@@ -7,8 +7,8 @@ use crate::conflict_graph::ConflictGraph;
 use crate::error::CoreError;
 use crate::math::{Pose3, Vec2, Vec3, normalize_angle};
 use crate::opendrive::{
-    ContactPoint, LaneSpec, LinkElementType, OpenDriveMap, RoadSpec, checked_station, map_error,
-    parameter_error, travels_forward,
+    ContactPoint, LaneSpec, LinkElementType, OpenDriveMap, RoadSpec, SignalSpec, checked_station,
+    map_error, parameter_error, travels_forward,
 };
 use crate::signal::SignalGroup;
 use crate::signal_control::ApproachDirection;
@@ -526,7 +526,7 @@ impl RoadNetwork {
                 .flatten();
             let has_signal = at_road_exit
                 && road.signals.iter().any(|signal| {
-                    signal.dynamic
+                    is_vehicle_traffic_light(signal)
                         && (signal.orientation == "none"
                             || if forward {
                                 signal.orientation == "+"
@@ -1105,4 +1105,33 @@ pub(super) fn curve_approach_speed_with_decel(
         target = target.min((limit.powi(2) + 2.0 * decel * distance).sqrt());
     }
     target
+}
+
+/// Returns true only for dynamic vehicle intersection traffic lights, excluding
+/// flashing warning beacons (`1000008`), pedestrian/auxiliary signals (`1000002`,
+/// `1000007`, `1000011`, `1000013`), and single-light warning fixtures.
+fn is_vehicle_traffic_light(signal: &SignalSpec) -> bool {
+    if !signal.dynamic {
+        return false;
+    }
+    let kind = signal.signal_type.trim();
+    if matches!(
+        kind,
+        "1000002"
+            | "1000007"
+            | "1000008"
+            | "1000011"
+            | "1000013"
+            | "1000014"
+            | "1000015"
+            | "1000016"
+    ) {
+        return false;
+    }
+    let lower = signal.name.to_ascii_lowercase();
+    !(lower.contains("1light")
+        || lower.contains("beacon")
+        || lower.contains("flash")
+        || lower.contains("warning")
+        || lower.contains("pedestrian"))
 }
