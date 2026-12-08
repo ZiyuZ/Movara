@@ -1,0 +1,270 @@
+"""Verify serde, event execution, and the TCP event commands."""
+
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from movara import (
+    Action,
+    EnvironmentSpec,
+    EventPhase,
+    EventSpec,
+    LaneSide,
+    LocalSession,
+    RemoteSession,
+    ScenarioConfig,
+    Target,
+    TargetResolution,
+    Trigger,
+    TriggerEdge,
+)
+
+FOG = EnvironmentSpec(35.0, 45.0, 'Fog', 0.0, 28.0, 0.9, 0.4, 0.0)
+
+
+@pytest.fixture
+def xodr(tmp_path: Path) -> Path:
+    path = tmp_path / 'test.xodr'
+    path.write_text(
+        """<OpenDRIVE><header revMajor="1" revMinor="8"/>
+        <road id="12" length="180" junction="-1">
+        <planView><geometry s="0" x="0" y="0" hdg="0" length="180"><line/></geometry></planView>
+        <lanes><laneSection s="0">
+            <left><lane id="1" type="sidewalk"><width sOffset="0" a="2.5" b="0" c="0" d="0"/></lane></left>
+            <right>
+                <lane id="-1" type="driving"><width sOffset="0" a="3.5" b="0" c="0" d="0"/></lane>
+                <lane id="-2" type="driving"><width sOffset="0" a="3.5" b="0" c="0" d="0"/></lane>
+                <lane id="-3" type="sidewalk"><width sOffset="0" a="2.5" b="0" c="0" d="0"/></lane>
+            </right>
+        </laneSection></lanes></road></OpenDRIVE>""",
+        encoding='utf-8',
+    )
+    return path
+
+
+def event_payloads(result: dict, name: str) -> dict:
+    return {
+        event[name]['event_id']: event[name]
+        for event in result['events']
+        if isinstance(event, dict) and name in event
+    }
+
+
+def test_event_serde_and_scenario_compatibility(tmp_path: Path) -> None:
+    event = EventSpec(
+        'brake',
+        Trigger.all_of(
+            [Trigger.after_event('fog', EventPhase.TRIGGERED, 1.5), Trigger.not_(Trigger.manual())]
+        ),
+        Target.lead_vehicle(max_distance_m=60.0, resolution=TargetResolution.EXISTING_OR_SPAWN),
+        Action.hard_brake(7.5, 0.0, 4.0),
+        edge=TriggerEdge.LEVEL,
+        max_fires=None,
+    )
+    expected = {
+        'id': 'brake',
+        'trigger': {
+            'AllOf': [
+                {'AfterEvent': {'event_id': 'fog', 'phase': 'Triggered', 'delay_s': 1.5}},
+                {'Not': 'Manual'},
+            ]
+        },
+        'target': {
+            'role': 'LeadVehicle',
+            'filter': {'min_distance_m': None, 'max_distance_m': 60.0, 'ahead_only': False},
+            'resolution': 'ExistingOrSpawn',
+        },
+        'action': {'HardBrake': {'decel_mps2': 7.5, 'target_speed_mps': 0.0, 'hold_s': 4.0}},
+        'edge': 'Level',
+        'max_fires': None,
+        'cooldown_s': 0.0,
+    }
+    assert event.to_dict() == expected
+    assert EventSpec.from_dict(json.loads(json.dumps(expected))) == event
+    minimal = {
+        'id': 'manual',
+        'trigger': 'Manual',
+        'target': {'role': 'WorldLocation'},
+        'action': {'SignalOverride': {'junction_id': 1, 'override_mode': 'HoldAllRed'}},
+    }
+    assert EventSpec.from_dict(minimal).max_fires == 1
+    assert Target.entity_by_id(7)['role'] == {'EntityById': 7}
+
+    path = tmp_path / 'scenario.json'
+    legacy = ScenarioConfig('legacy', 42, 0.02, FOG, []).to_dict()
+    assert 'events' not in legacy
+    assert ScenarioConfig.from_dict(legacy).events == []
+    scenario = ScenarioConfig('experiment', 42, 0.02, FOG, [], events=[event, minimal])
+    scenario.to_json(path)
+    assert json.loads(path.read_text(encoding='utf-8'))['events'] == [expected, minimal]
+    assert ScenarioConfig.from_json(path).events == [event, EventSpec.from_dict(minimal)]
+
+
+def test_all_trigger_variants_register_on_opendrive(xodr: Path) -> None:
+    session = LocalSession.from_opendrive(xodr, target_vehicle_count=1)
+    zone = {'Circle': {'center': {'x': 1.0, 'y': 0.0}, 'radius_m': 10.0}}
+    lead = Target.lead_vehicle()
+    triggers = [
+        Trigger.manual(),
+        Trigger.at_time(1.0),
+        Trigger.after_delay(1.0),
+        Trigger.enter_zone(zone, z_range=(-1.0, 1.0)),
+        Trigger.leave_zone(zone),
+        Trigger.reach_road_station('12', 100.0, lane_id=-1),
+        Trigger.near_junction(1, 30.0),
+        Trigger.speed_range(min_mps=8.0),
+        Trigger.standstill_duration(1.0, 0.1),
+        Trigger.traveled_distance(20.0),
+        Trigger.relative_distance(lead, 8.0, longitudinal_only=True),
+        Trigger.time_to_collision(lead, 2.0),
+        Trigger.time_headway(lead, 2.0),
+        Trigger.signal_state_is(1, 'NorthSouth', 'Red'),
+        Trigger.weather_matches(min_precip=0.2),
+        Trigger.after_event('0', EventPhase.SKIPPED),
+        Trigger.all_of([Trigger.at_time(2.0)]),
+        Trigger.any_of([Trigger.not_(Trigger.at_time(2.0))]),
+    ]
+    events = [
+        EventSpec(str(i), trigger, Target.world(), Action.weather_transition(FOG, 0.1))
+        for i, trigger in enumerate(triggers)
+    ]
+    assert session.register_events(events) == len(triggers)
+
+
+def test_builtin_scenario_registers_weather_chain_signal_and_hazard(tmp_path: Path) -> None:
+    session = LocalSession()
+    junction_id = session.snapshot_dict()['junction_signals'][0]['junction_id']
+    events = [
+        EventSpec('fog', Trigger.manual(), Target.world(), Action.weather_transition(FOG, 0.04)),
+        EventSpec(
+            'hazard',
+            Trigger.after_event('fog'),
+            Target.world(),
+            Action.spawn_hazard(
+                'Cone',
+                pose={'position': {'x': 80.0, 'y': 7.0, 'z': 0.0}, 'yaw': 0.0, 'pitch': 0.0, 'roll': 0.0},
+            ),
+        ),
+        EventSpec(
+            'signal',
+            Trigger.after_event('hazard', EventPhase.TRIGGERED),
+            Target.world(),
+            Action.signal_override(junction_id, 'HoldAllRed', 1.0),
+        ),
+        EventSpec('cancelled', Trigger.at_time(0.0), Target.world(), Action.weather_transition(FOG, 0.0)),
+        EventSpec(
+            'missing', Trigger.at_time(0.0), Target.entity_by_id(999), Action.hard_brake(7.0, 0.0, 0.4)
+        ),
+    ]
+    initial = EnvironmentSpec(56.0, 35.0, 'Clear', 0.0, 2000.0, 0.15, 0.0, 0.0)
+    path = tmp_path / 'scenario.json'
+    ScenarioConfig('chain', 42, 0.02, initial, [], events=events).to_json(path)
+    ScenarioConfig.from_json(path).apply_to_session(session)
+    assert session.cancel_event('cancelled') is True
+    assert session.trigger_event('fog') is True
+    first = session.step()
+    assert event_payloads(first, 'ScenarioEventSkipped')['missing']['reason'] == 'NoQualifyingTarget'
+    assert set(event_payloads(first, 'ScenarioEventTriggered')) == {'fog'}
+    triggered = set()
+    completed = set()
+    for _ in range(10):
+        step = session.step()
+        triggered.update(event_payloads(step, 'ScenarioEventTriggered'))
+        completed.update(event_payloads(step, 'ScenarioEventCompleted'))
+    assert triggered == {'hazard', 'signal'}
+    assert 'fog' in completed
+    snap = session.snapshot_dict()
+    assert snap['environment']['fog_visibility_m'] == 28.0
+    assert [hazard['kind'] for hazard in snap['hazards']] == ['Cone']
+    assert snap['junction_signals'][0]['override_mode'] == 'HoldAllRed'
+
+
+@pytest.mark.parametrize(
+    ('target', 'action', 'kind'),
+    [
+        (
+            Target.lead_vehicle(resolution='ExistingOrSpawn'),
+            Action.hard_brake(7.0, 2.0, 0.4),
+            'BackgroundVehicle',
+        ),
+        (
+            Target.adjacent_vehicle(resolution='ExistingOrSpawn'),
+            Action.cut_in(LaneSide.EITHER, target_speed_mps=8.0, post_brake_mps2=4.0),
+            'BackgroundVehicle',
+        ),
+        (
+            Target.roadside_pedestrian(
+                min_distance_m=18.0, max_distance_m=45.0, resolution='ExistingOrSpawn'
+            ),
+            Action.sudden_cross(3.2),
+            'Pedestrian',
+        ),
+    ],
+)
+def test_opendrive_actor_events_spawn_safely(xodr: Path, target: dict, action: dict, kind: str) -> None:
+    session = LocalSession.from_opendrive(
+        xodr,
+        target_vehicle_count=1,
+        events=[
+            EventSpec('cancelled', Trigger.at_time(0.0), Target.world(), Action.weather_transition(FOG, 0.0)),
+        ],
+    )
+    assert session.cancel_event('cancelled') is True
+    assert session.register_events([EventSpec('actor', Trigger.manual(), target, action)]) == 1
+    assert session.trigger_event('actor') is True
+    result = session.step()
+    triggered = event_payloads(result, 'ScenarioEventTriggered')
+    assert set(triggered) == {'actor'}
+    snap = session.snapshot_dict()
+    entity = next(entity for entity in snap['entities'] if entity['id'] == triggered['actor']['target_id'])
+    assert entity['kind'] == kind
+    if kind == 'BackgroundVehicle':
+        assert triggered['actor']['spawned_ephemeral']
+    if 'HardBrake' in action:
+        assert entity['brake_light']
+    if 'CutIn' in action:
+        assert entity['left_blinker'] or entity['right_blinker']
+    if 'SuddenCross' in action:
+        assert entity['pedestrian_behavior']['SuddenCross']['speed'] == 3.2
+    ego = next(entity for entity in snap['entities'] if entity['kind'] == 'EgoVehicle')
+    assert abs(entity['pose']['position']['x'] - ego['pose']['position']['x']) > 5.0
+
+
+def test_remote_event_lifecycle(tmp_path: Path) -> None:
+    server = Path(__file__).resolve().parents[2] / '.cache' / 'target' / 'debug' / 'movara-server.exe'
+    path = tmp_path / 'scenario.json'
+    action = Action.weather_transition(FOG, 0.0)
+    startup = EventSpec('startup', Trigger.manual(), Target.world(), action)
+    ScenarioConfig('remote', 42, 0.02, FOG, [], events=[startup]).to_json(path)
+    with subprocess.Popen(
+        [str(server), '--bind', '127.0.0.1:0', '--lockstep', '--scenario', str(path)],
+        stdout=subprocess.PIPE,
+        text=True,
+    ) as proc:
+        try:
+            assert proc.stdout is not None
+            line = proc.stdout.readline().strip()
+            prefix = 'MOVARA_SERVER_LISTENING '
+            assert line.startswith(prefix), line
+            host, port = line.removeprefix(prefix).rsplit(':', 1)
+            with RemoteSession(host, int(port)) as session:
+                assert session.trigger_event('startup')
+                assert set(event_payloads(session.step(), 'ScenarioEventTriggered')) == {'startup'}
+                assert (
+                    session.register_events(
+                        [
+                            EventSpec('fog', Trigger.manual(), Target.world(), action),
+                            EventSpec('cancelled', Trigger.at_time(0.0), Target.world(), action).to_dict(),
+                        ]
+                    )
+                    == 2
+                )
+                assert session.cancel_event('cancelled')
+                assert session.trigger_event('fog')
+                assert set(event_payloads(session.step(), 'ScenarioEventTriggered')) == {'fog'}
+                assert session.snapshot_dict()['environment']['fog_visibility_m'] == 28.0
+        finally:
+            proc.terminate()
+            proc.wait(timeout=5)

@@ -5,9 +5,12 @@ from __future__ import annotations
 import json
 import math
 import sys
-from dataclasses import asdict, dataclass
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
+
+from movara.events import EventSpec, _event_dicts
 
 if TYPE_CHECKING:
     from movara.session import LocalSession
@@ -64,6 +67,24 @@ class EnvironmentSpec:
             if not 0.0 <= value <= 1.0:
                 raise ValueError(f'{name} must be in [0, 1]')
 
+    def to_state_dict(self) -> dict[str, Any]:
+        """Convert continuous parameters to Rust's EnvironmentState JSON."""
+        sand_cover = self.precip_intensity * 0.85 if self.weather == 'Sandstorm' else 0.0
+        friction = min(1.0 - 0.32 * self.road_wetness, 1.0 - 0.58 * self.snow_cover, 1.0 - 0.40 * sand_cover)
+        return self._state_dict(sand_cover, friction)
+
+    def _state_dict(self, sand_cover: float, friction: float) -> dict[str, Any]:
+        state = asdict(self)
+        del state['weather'], state['precip_intensity']
+        state['precipitation'] = (
+            {self.weather: {'intensity': self.precip_intensity}}
+            if self.weather in ('Rain', 'Snow', 'Sandstorm')
+            else 'None'
+        )
+        state['sand_cover'] = sand_cover
+        state['global_friction_scale'] = friction
+        return state
+
 
 @dataclass(frozen=True)
 class HazardSpec:
@@ -119,6 +140,7 @@ class ScenarioConfig:
     hazards: list[HazardSpec]
     traffic_model: str = 'IdmStandard'
     signal_controller: SignalControllerConfig | None = None
+    events: list[EventSpec | dict[str, Any]] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         if not isinstance(self.name, str):
@@ -143,35 +165,59 @@ class ScenarioConfig:
         ):
             raise ValueError('signal_controller must be a SignalControllerConfig')
         self._validate_hazards()
+        if not isinstance(self.events, list) or not all(
+            isinstance(event, (EventSpec, dict)) for event in self.events
+        ):
+            raise ValueError('events must be a list of EventSpec or dict objects')
 
     def _validate_hazards(self) -> None:
         if not isinstance(self.hazards, list) or not all(isinstance(h, HazardSpec) for h in self.hazards):
             raise ValueError('hazards must be a list of HazardSpec objects')
 
-    def to_json(self, path: str | Path) -> None:
-        """Write the scenario as UTF-8 JSON."""
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize the scenario, omitting absent optional settings."""
         self._validate_hazards()
         data = asdict(self)
         if self.signal_controller is None:
             del data['signal_controller']
-        payload = json.dumps(data, indent=2, ensure_ascii=False, allow_nan=False)
+        if self.events:
+            data['events'] = _event_dicts(self.events)
+        else:
+            del data['events']
+        return data
+
+    def to_json(self, path: str | Path) -> None:
+        """Write the scenario as UTF-8 JSON."""
+        payload = json.dumps(self.to_dict(), indent=2, ensure_ascii=False, allow_nan=False)
         Path(path).write_text(payload + '\n', encoding='utf-8')
 
     @classmethod
     def from_json(cls, path: str | Path) -> ScenarioConfig:
         """Load and validate a scenario JSON file."""
-        data = json.loads(Path(path).read_text(encoding='utf-8'))
-        if not isinstance(data, dict):
+        return cls.from_dict(json.loads(Path(path).read_text(encoding='utf-8')))
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> ScenarioConfig:
+        """Load a scenario dictionary, accepting legacy files without events."""
+        if not isinstance(data, Mapping):
             raise ValueError('Scenario JSON must be an object')
+        data = dict(data)
         if not isinstance(data.get('environment'), dict):
             raise ValueError('environment must be an object')
         if not isinstance(data.get('hazards'), list):
             raise ValueError('hazards must be an array')
+        if 'events' in data and (
+            not isinstance(data['events'], list)
+            or not all(isinstance(event, dict) for event in data['events'])
+        ):
+            raise ValueError('events must be an array of objects')
         try:
             data['environment'] = EnvironmentSpec(**data['environment'])
             data['hazards'] = [HazardSpec(**hazard) for hazard in data['hazards']]
             if data.get('signal_controller') is not None:
                 data['signal_controller'] = SignalControllerConfig(**data['signal_controller'])
+            if 'events' in data:
+                data['events'] = [EventSpec.from_dict(event) for event in data['events']]
             return cls(**data)
         except TypeError as exc:
             raise ValueError(f'Invalid scenario JSON: {exc}') from exc

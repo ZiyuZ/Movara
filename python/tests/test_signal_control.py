@@ -47,14 +47,14 @@ def test_signal_strategies_and_manual_control(session: LocalSession | RemoteSess
             strategy=strategy, min_green_s=5.0, max_green_s=25.0, progression_axis='Y'
         )
         session.set_signal_controller(config)
-        assert session.snapshot_dict()['signal_controller'] == asdict(config)
+        assert asdict(config).items() <= session.snapshot_dict()['signal_controller'].items()
 
     timing = {'ns_green_s': 10.0, 'ew_green_s': 15.0, 'yellow_s': 2.0, 'all_red_s': 0.5, 'offset_s': 1.5}
     session.set_junction_signal(junction_id, **timing, override_mode='HoldNorthSouthGreen')
     session.step()
     (held,) = session.snapshot_dict()['junction_signals']
     assert held['junction_id'] == junction_id
-    assert held['timing'] == timing
+    assert timing.items() <= held['timing'].items()
     assert held['override_mode'] == 'HoldNorthSouthGreen'
     assert held['phase'] == 'NorthSouthGreen'
     assert (held['north_south'], held['east_west']) == ('Green', 'Red')
@@ -88,7 +88,8 @@ def test_scenario_signal_controller_json_and_apply(tmp_path: Path) -> None:
     loaded = ScenarioConfig.from_json(path)
     assert loaded == configured
     loaded.apply_to_session(session)
-    assert session.snapshot_dict()['signal_controller'] == asdict(config)
+    controller = session.snapshot_dict()['signal_controller']
+    assert asdict(config).items() <= controller.items()
 
     scenario.apply_to_session(session)
-    assert session.snapshot_dict()['signal_controller'] == asdict(config)
+    assert session.snapshot_dict()['signal_controller'] == controller

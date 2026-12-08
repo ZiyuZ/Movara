@@ -5,13 +5,16 @@ from __future__ import annotations
 import json
 import socket
 import struct
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from copy import deepcopy
 from dataclasses import asdict
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 from movara import _native
+from movara.events import EventSpec, _event_dicts
 from movara.scenario import (
     EnvironmentSpec,
     HazardSpec,
@@ -132,20 +135,59 @@ def _junction_timing(
 class LocalSession:
     """In-process deterministic lockstep session backed directly by `movara-core` via PyO3."""
 
-    def __init__(self, dt: float = 0.02, seed: int = 42, *, empty: bool = False) -> None:
-        if empty:
+    def __init__(
+        self,
+        dt: float = 0.02,
+        seed: int = 42,
+        *,
+        empty: bool = False,
+        xodr_path: str | Path | None = None,
+        target_vehicle_count: int = 24,
+    ) -> None:
+        self._opendrive = xodr_path is not None
+        if xodr_path is not None:
+            if empty:
+                raise ValueError('Use target_vehicle_count to configure OpenDRIVE traffic')
+            _require_finite('dt', dt)
+            if dt <= 0:
+                raise ValueError('dt must be positive')
+            self._sim = _native.NativeOpenWorldTraffic(str(xodr_path), target_vehicle_count, seed)
+            self._open_tick = 0
+            self._open_time = 0.0
+            self._open_events: list[dict[str, Any]] = []
+        elif empty:
             self._sim = _native.NativeSimulation.new_empty(dt, seed)
         else:
             self._sim = _native.NativeSimulation(dt, seed)
         self._dt = dt
         self._seed = seed
 
+    @classmethod
+    def from_opendrive(
+        cls,
+        path: str | Path,
+        *,
+        dt: float = 0.02,
+        seed: int = 42,
+        target_vehicle_count: int = 24,
+        events: Sequence[EventSpec | dict[str, Any]] = (),
+    ) -> LocalSession:
+        """Open an OpenDRIVE map and optionally register its initial events."""
+        session = cls(dt, seed, xodr_path=path, target_vehicle_count=target_vehicle_count)
+        if events:
+            session.register_events(events)
+        return session
+
     @property
     def tick(self) -> int:
+        if self._opendrive:
+            return self._open_tick
         return int(self._sim.tick())
 
     @property
     def sim_time(self) -> float:
+        if self._opendrive:
+            return self._open_time
         return float(self._sim.sim_time())
 
     @property
@@ -157,9 +199,17 @@ class LocalSession:
         return self._sim.ego_entity_id()
 
     def step(self) -> dict[str, Any]:
+        if self._opendrive:
+            return self.step_with_dt(self._dt)
         return json.loads(self._sim.step())
 
     def step_with_dt(self, dt: float) -> dict[str, Any]:
+        if self._opendrive:
+            result = json.loads(self._sim.step(dt))
+            self._open_tick += 1
+            self._open_time += dt
+            self._open_events = deepcopy(result['events'])
+            return result
         return json.loads(self._sim.step_with_dt(dt))
 
     def step_n(self, steps: int) -> int:
@@ -184,6 +234,22 @@ class LocalSession:
         if method is None:
             raise RuntimeError('Native extension requires rebuild via maturin develop')
         return method
+
+    def register_events(self, events: Sequence[EventSpec | dict[str, Any]]) -> int:
+        """Register events and return the accepted count."""
+        return self._scenario_method('register_scenario_events_json')(
+            json.dumps(_event_dicts(events), allow_nan=False)
+        )
+
+    def trigger_event(self, event_id: str) -> bool:
+        """Request a trigger on the next step and return True on acceptance."""
+        self._scenario_method('trigger_scenario_event_now')(event_id)
+        return True
+
+    def cancel_event(self, event_id: str) -> bool:
+        """Cancel a registered event and return True on acceptance."""
+        self._scenario_method('cancel_scenario_event')(event_id)
+        return True
 
     def set_environment_preset(self, weather: str, sun: str) -> None:
         """Set the local world's weather and sun presets."""
@@ -253,6 +319,8 @@ class LocalSession:
         set_environment = self._scenario_method('set_environment_params')
         clear_hazards = self._scenario_method('clear_hazards')
         spawn_hazard = self._scenario_method('spawn_hazard')
+        if config.events:
+            self.register_events(config.events)
         if config.signal_controller is not None:
             self.set_signal_controller(config.signal_controller)
         set_environment(**asdict(config.environment))
@@ -264,6 +332,14 @@ class LocalSession:
         return json.loads(self._sim.map_json())
 
     def snapshot_dict(self) -> dict[str, Any]:
+        if self._opendrive:
+            return {
+                **json.loads(self._sim.signal_snapshot_json()),
+                'entities': json.loads(self._sim.entities_json()),
+                'events': deepcopy(self._open_events),
+                'tick': self.tick,
+                'sim_time': self.sim_time,
+            }
         return json.loads(self._sim.snapshot_json())
 
     def snapshot_array(self) -> np.ndarray:
@@ -338,6 +414,22 @@ class RemoteSession:
     def submit_command(self, command: dict[str, Any]) -> dict[str, Any]:
         return self._request({'SubmitCommand': {'command': command}})['CommandAck']['result']
 
+    def register_events(self, events: Sequence[EventSpec | dict[str, Any]]) -> int:
+        """Register events and return the accepted count."""
+        payload = _event_dicts(events)
+        self._request({'register_scenario_events': {'events': payload}})['CommandAck']
+        return len(payload)
+
+    def trigger_event(self, event_id: str) -> bool:
+        """Request a trigger on the next step and return True on acceptance."""
+        self._request({'trigger_scenario_event_now': {'event_id': event_id}})['CommandAck']
+        return True
+
+    def cancel_event(self, event_id: str) -> bool:
+        """Cancel a registered event and return True on acceptance."""
+        self._request({'cancel_scenario_event': {'event_id': event_id}})['CommandAck']
+        return True
+
     def set_signal_controller(self, config: SignalControllerConfig) -> None:
         """Replace the remote world's signal controller configuration."""
         self._request({'SetSignalController': {'config': asdict(config)}})['CommandAck']
@@ -408,15 +500,7 @@ class RemoteSession:
         self._set_environment(spec, sand_cover, friction)
 
     def _set_environment(self, spec: EnvironmentSpec, sand_cover: float, friction: float) -> None:
-        environment = asdict(spec)
-        del environment['weather'], environment['precip_intensity']
-        environment['precipitation'] = (
-            {spec.weather: {'intensity': spec.precip_intensity}}
-            if spec.weather in ('Rain', 'Snow', 'Sandstorm')
-            else 'None'
-        )
-        environment['sand_cover'] = sand_cover
-        environment['global_friction_scale'] = friction
+        environment = spec._state_dict(sand_cover, friction)
         self._request({'SetEnvironment': {'environment': environment}})['CommandAck']
 
     def spawn_hazard(self, kind: str, x: float, y: float, z: float, yaw: float) -> int:
