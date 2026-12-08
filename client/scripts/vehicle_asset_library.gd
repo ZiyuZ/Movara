@@ -91,7 +91,13 @@ func _register_carla(id: String, item: Dictionary) -> void:
 		"bus", "truck":
 			_carla_heavy.append(id)
 			_carla_vehicle_ids[id] = true
-		"sedan", "van":
+		"special":
+			if Profiles.CARLA_FLEET_LENGTHS.get(id, 8.0) >= 7.5:
+				_carla_heavy.append(id)
+			else:
+				_carla_passenger.append(id)
+			_carla_vehicle_ids[id] = true
+		"sedan", "suv", "van":
 			_carla_passenger.append(id)
 			_carla_vehicle_ids[id] = true
 
@@ -119,9 +125,9 @@ func _asset_path(asset_id: String) -> String:
 func pick_npc_asset_id(entity_id: int, footprint_length: float) -> String:
 	_ensure_manifest()
 	var heavy := footprint_length >= 7.5
-	var available := _available_assets(_carla_heavy if heavy else _carla_passenger)
+	var available := _available_assets(_carla_heavy if heavy else _carla_passenger, footprint_length)
 	if available.is_empty():
-		available = _available_assets(_carla_passenger)
+		available = _available_assets(_carla_passenger, footprint_length)
 	if available.is_empty():
 		available = _available_assets(HEAVY_POOL if heavy else PASSENGER_POOL)
 	return "" if available.is_empty() else available[posmod(entity_id, available.size())]
@@ -133,12 +139,20 @@ func pick_cyclist_asset_id(entity_id: int) -> String:
 	return "" if available.is_empty() else available[posmod(entity_id, available.size())]
 
 
-func _available_assets(pool: Array[String]) -> Array[String]:
+func _available_assets(pool: Array[String], footprint_length: float = 0.0) -> Array[String]:
 	var available: Array[String] = []
 	for aid in pool:
+		var length := float(Profiles.CARLA_FLEET_LENGTHS.get(aid, footprint_length))
+		if footprint_length > 0.0 and length * _minimum_fleet_scale(aid) > footprint_length + 0.2:
+			continue
 		if has_asset(aid):
 			available.append(aid)
 	return available
+
+
+static func _minimum_fleet_scale(id: String) -> float:
+	var length := float(Profiles.CARLA_FLEET_LENGTHS.get(id, 0.0))
+	return 0.72 if length >= 5.9 and length < 7.5 else 0.85
 
 
 static func pedestrian_height(entity_id: int) -> float:
@@ -173,7 +187,8 @@ func instantiate_vehicle(asset_id: String, target_length: float = 0.0, paint_see
 		var proto_len := float(proto.get_meta("model_length", target_length))
 		if proto_len > 0.5:
 			# Gently clamp scale so models stay natural while fitting lane footprint
-			var s := clampf(target_length / proto_len, 0.85, 1.12)
+			var min_scale := _minimum_fleet_scale(asset_id)
+			var s := clampf(target_length / proto_len, min_scale, 1.12)
 			instance.scale *= s
 	wrapper.add_child(instance)
 
@@ -604,8 +619,8 @@ func _load_prototype(asset_id: String, full_path: String, cache: String, profile
 		var doc := GLTFDocument.new()
 		var state := GLTFState.new()
 		var error: Error
-		if asset_id == "crossbike" and _carla_vehicle_ids.has(asset_id):
-			error = doc.append_from_buffer(_crossbike_glb(full_path), full_path.get_base_dir(), state)
+		if asset_id in ["crossbike", "cybertruck"] and _carla_vehicle_ids.has(asset_id):
+			error = doc.append_from_buffer(_trim_empty_glb_accessors(full_path), full_path.get_base_dir(), state)
 		else:
 			error = doc.append_from_file(full_path, state)
 		if error != OK:
@@ -652,7 +667,7 @@ func _load_prototype(asset_id: String, full_path: String, cache: String, profile
 
 # The crossbike export contains two unreferenced zero-count accessors at the end of
 # the JSON table. Remove them from the in-memory GLB before Godot validates it.
-static func _crossbike_glb(path: String) -> PackedByteArray:
+static func _trim_empty_glb_accessors(path: String) -> PackedByteArray:
 	var data := FileAccess.get_file_as_bytes(path)
 	if data.size() < 20 or data.decode_u32(0) != 0x46546c67 or data.decode_u32(16) != 0x4e4f534a:
 		return data

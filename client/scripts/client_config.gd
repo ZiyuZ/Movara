@@ -13,6 +13,7 @@ const TRAFFIC_DEFAULTS := {
 	"IdmAggressive": [0.9, 1.8, 2.8, 3.8],
 	"Krauss": [1.0, 2.5, 2.4, 4.5],
 	"Gipps": [1.0, 2.5, 1.6, 3.2],
+	"CarlaTm": [0.85, 1.8, 2.7, 3.8],
 }
 
 const COCKPIT_CALIBRATION_LIMITS := {
@@ -263,7 +264,7 @@ func load_settings() -> Error:
 			connection["startup_view"] = "map"
 	if connection["startup_view"] not in ["map", "driving"]:
 		connection["startup_view"] = "map"
-	if connection["last_traffic_model"] not in ["IdmStandard", "IdmCautious", "IdmAggressive", "Krauss", "Gipps"]:
+	if connection["last_traffic_model"] not in TRAFFIC_DEFAULTS:
 		connection["last_traffic_model"] = "IdmStandard"
 	var cockpit: Dictionary = merged["cockpit"]
 	if cockpit["headlight_mode"] not in HEADLIGHT_MODES:

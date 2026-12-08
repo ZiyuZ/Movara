@@ -397,9 +397,11 @@ func _build_traffic_panel() -> void:
 	_traffic_panel.custom_minimum_size.x = 365
 	var model_row := HBoxContainer.new()
 	column.add_child(model_row)
-	for preset in ["IdmStandard", "Krauss", "Gipps"]:
-		var title: String = "IDM" if preset == "IdmStandard" else preset
+	for preset in ["IdmStandard", "Krauss", "Gipps", "CarlaTm"]:
+		var title: String = {"IdmStandard": "IDM", "CarlaTm": "CARLA TM"}.get(preset, preset)
 		var button := UiStrings.button(title, _command_palette.execute_command.bind(_traffic_command_id(preset)))
+		if preset == "CarlaTm":
+			_strings.label(button, "CARLA TM", "CARLA 交通流")
 		button.toggle_mode = true
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		model_row.add_child(button)
@@ -709,7 +711,7 @@ func _build_debug_panel() -> void:
 	_debug_panel = _make_settings_panel("debug", "Debug Panel", "调试面板", true)
 	_debug_panel.position = Vector2(28, 56)
 	_debug_panel.custom_minimum_size.x = 245
-	for ids in [["sim.step", "contact.clear"], ["hazard.cone", "hazard.debris", "hazard.clear"]]:
+	for ids in [["sim.step", "contact.clear", "pedestrian.sudden_cross"], ["hazard.cone", "hazard.debris", "hazard.clear"]]:
 		var section := CollapsibleSection.new()
 		_debug_panel.content.add_child(section)
 		section.configure("", _debug_sections.is_empty())

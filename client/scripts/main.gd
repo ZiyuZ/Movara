@@ -21,16 +21,19 @@ const TRAFFIC_MODELS := {
 	"IdmAggressive": ["IDM Aggressive", "激进 IDM"],
 	"Krauss": ["Krauss (SUMO)", "Krauss (SUMO)"],
 	"Gipps": ["Gipps (1981)", "Gipps (1981)"],
+	"CarlaTm": ["CARLA TM", "CARLA 交通流"],
 }
 const LAUNCHER_TRAFFIC_MODELS := {
 	"IdmStandard": ["IDM", "IDM"],
 	"Krauss": ["Krauss (SUMO)", "Krauss (SUMO)"],
 	"Gipps": ["Gipps (1981)", "Gipps (1981)"],
+	"CarlaTm": ["CARLA TM", "CARLA 交通流"],
 }
 
 const SUN_PRESETS := SettingsPanels.SUN_PRESETS
 const WEATHER_PRESETS := SettingsPanels.WEATHER_PRESETS
 
+var _remote_connect_worker: Thread
 var bridge: MovaraBridge
 var map_data: Dictionary = {}
 var prev_snapshot_data: Dictionary = {}
@@ -133,7 +136,7 @@ func _ready() -> void:
 			remote_addr = arg.trim_prefix("--remote=")
 
 	if not remote_addr.is_empty():
-		var error := _connect_remote(remote_addr)
+		var error := await _connect_remote(remote_addr)
 		if error.is_empty():
 			await _ensure_ego_visual_loaded()
 			_apply_startup_options()
@@ -379,6 +382,8 @@ func _register_commands() -> void:
 		"打开客户端配置文件", ["配置", "配置文件", "设置", "settings", "json"], _open_client_settings)
 	_command_palette.register_command("preferences.reload", "Preferences", "偏好设置", "Reload Client Settings",
 		"重载客户端设置", ["reload", "重载", "刷新设置"], _reload_client_settings)
+	_command_palette.register_command("pedestrian.sudden_cross", "Debug", "调试", "Trigger Sudden Cross", "触发鬼探头",
+		["pedestrian", "行人", "鬼探头"], _trigger_sudden_cross)
 	_command_palette.register_command("hazard.cone", "Hazard", "抛洒物", "Spawn Cone Ahead (18m)", "在前方 18 米投放锥桶",
 		["cone", "锥桶", "路锥"], _spawn_hazard.bind("Cone", 18.0))
 	_command_palette.register_command("hazard.debris", "Hazard", "抛洒物", "Spawn Debris Ahead (22m)", "在前方 22 米投放碎片",
@@ -520,7 +525,7 @@ func _start_local_map(map_id: String, preset: String) -> bool:
 		_send_traffic_heterogeneity()
 		await _ensure_ego_visual_loaded()
 		return true
-	if not _init_local():
+	if not await _init_local():
 		return false
 	_save_local_launcher_options(BUILT_IN_MAP, preset)
 	_panels.refresh_controls()
@@ -532,31 +537,50 @@ func _start_local_map(map_id: String, preset: String) -> bool:
 
 
 func _launch_local_from_overlay(map_id: String, preset: String) -> void:
-	if _loading_overlay.visible:
+	if _loading_overlay.visible or _launcher.is_pending():
 		return
 	_save_local_launcher_options(map_id, preset)
 	_launcher.set_pending("local")
+	await get_tree().create_timer(0.18).timeout
 	if await _start_local_map(map_id, preset):
 		_apply_startup_options()
-		_launcher.complete()
+		await _complete_launch()
 	else:
 		_launcher.show_failure("local", bridge.last_error())
+		if _quit_pending:
+			_quit_client.call_deferred()
 
 
 func _launch_remote_from_overlay(address: String) -> void:
-	if _loading_overlay.visible:
+	if _loading_overlay.visible or _launcher.is_pending():
 		return
 	_client_config.values["connection"]["remote_address"] = address
 	_schedule_settings_save()
 	_launcher.set_pending("remote")
 	await get_tree().process_frame
-	var error := _connect_remote(address)
+	var error := await _connect_remote(address)
 	if not error.is_empty():
 		_launcher.show_failure("remote", error)
+		if _quit_pending:
+			_quit_client.call_deferred()
 		return
 	await _ensure_ego_visual_loaded()
 	_apply_startup_options()
+	await _complete_launch()
+
+
+func _complete_launch() -> void:
+	_launcher.set_stage("Ready", "准备就绪", 100.0)
+	await get_tree().create_timer(0.3).timeout
 	_launcher.complete()
+	if _quit_pending:
+		_quit_client.call_deferred()
+
+
+func _launch_stage(english: String, chinese: String, progress: float) -> void:
+	if _launcher.is_pending():
+		_launcher.set_stage(english, chinese, progress)
+		await get_tree().create_timer(0.15).timeout
 
 
 func _toggle_command_palette() -> void:
@@ -647,7 +671,7 @@ func _report_settings_error(message: String, error: Error) -> void:
 
 
 func _quit_client() -> void:
-	if _loading_overlay.visible:
+	if _loading_overlay.visible or _launcher.is_pending():
 		_quit_pending = true
 		return
 	_save_client_settings()
@@ -703,6 +727,19 @@ func _send_traffic_heterogeneity() -> void:
 	var value := float(_client_config.values["traffic"]["heterogeneity"])
 	if not bridge.call("set_traffic_heterogeneity", value):
 		_panels.traffic_status(_strings.text("Heterogeneity update failed: ", "车流多样性更新失败：") + bridge.last_error())
+
+
+func _trigger_sudden_cross() -> void:
+	if map_data.is_empty() or _launcher.visible or _loading_overlay.visible or _simulation_halted():
+		return
+	if bridge.has_method("trigger_sudden_cross"):
+		if bool(bridge.call("trigger_sudden_cross")):
+			_pull_snapshot(true)
+			_render_views(0.0, 1.0)
+		else:
+			_push_sim_event(_strings.text("No sudden crossing triggered.", "未能触发鬼探头。"), "warn")
+	else:
+		_push_sim_event(_strings.text("Sudden crossing requires an updated Core bridge.", "触发鬼探头需要更新核心桥接。"), "warn")
 
 
 func _spawn_hazard(kind: String, distance: float) -> void:
@@ -785,12 +822,12 @@ func _on_map_selected(index: int) -> void:
 func _set_loading(active: bool, text: String = "", indeterminate: bool = true) -> void:
 	if _loading_overlay == null:
 		return
-	_loading_overlay.visible = active
+	_loading_overlay.visible = active and not _launcher.is_pending()
 	if active:
 		_set_hud_layout_editing(false)
 		_loading_label.text = text
 		_loading_bar.indeterminate = indeterminate
-	elif _quit_pending:
+	elif _quit_pending and not _launcher.is_pending():
 		_quit_client.call_deferred()
 
 
@@ -832,6 +869,7 @@ func _load_opendrive_package(map_name: String, xodr_path: String, glb_path: Stri
 	_notice_banner.visible = false
 	var was_running := is_running
 	is_running = false
+	await _launch_stage("Loading road network…", "正在加载路网…", 52.0)
 	_set_loading(true, "1/3 · Parsing OpenDRIVE (%s)..." % map_name, true)
 	await get_tree().process_frame
 
@@ -859,6 +897,7 @@ func _load_opendrive_package(map_name: String, xodr_path: String, glb_path: Stri
 	_reset_map_context()
 
 	if not _flat_2d_only():
+		await _launch_stage("Preparing 3D scene and vehicles…", "正在准备 3D 场景与车辆…", 84.0)
 		await _mount_opendrive_glb(map_name, glb_path)
 		_pending_opendrive_map["loaded"] = true
 
@@ -910,7 +949,7 @@ func _init_local() -> bool:
 		_sync_error_banner()
 		return false
 	_active_remote_address = ""
-	_on_backend_ready()
+	await _on_backend_ready()
 	return true
 
 
@@ -919,13 +958,27 @@ func _connect_remote(addr: String) -> String:
 		return ""
 	# Preserve the active session if the new connection or its handshake fails.
 	var candidate := MovaraBridge.new()
-	if not candidate.connect_remote(addr, "godot-client", "Controller"):
+	_remote_connect_worker = Thread.new()
+	var start_error := _remote_connect_worker.start(candidate.connect_remote.bind(addr, "godot-client", "Controller"))
+	if start_error != OK:
+		_remote_connect_worker = null
+		return error_string(start_error)
+	while _remote_connect_worker.is_alive():
+		await get_tree().process_frame
+	var connected := bool(_remote_connect_worker.wait_to_finish())
+	_remote_connect_worker = null
+	if not connected:
 		return candidate.last_error()
 	bridge = candidate
 	_active_remote_address = addr
 	_notice_banner.visible = false
-	_on_backend_ready()
+	await _on_backend_ready()
 	return ""
+
+
+func _exit_tree() -> void:
+	if _remote_connect_worker != null:
+		_remote_connect_worker.wait_to_finish()
 
 
 func _show_remote_error(error: String) -> void:
@@ -938,6 +991,7 @@ func _on_backend_ready() -> void:
 	ego_entity_id = bridge.get_ego_entity_id()
 	is_manual_ego = false
 	_scene_3d.ego_vehicle.set_manual_enabled(false)
+	await _launch_stage("Loading road network…", "正在加载路网…", 52.0)
 	map_data = JSON.parse_string(bridge.get_map_json())
 	_tactical_2d.set_map_data(map_data)
 	_reset_map_context()
@@ -946,6 +1000,7 @@ func _on_backend_ready() -> void:
 		_pending_ring_3d = true
 	else:
 		_pending_ring_3d = false
+		await _launch_stage("Preparing 3D scene and vehicles…", "正在准备 3D 场景与车辆…", 84.0)
 		_scene_3d.build_from_map(bridge, map_data)
 	_hud.reset_contacts()
 	prev_snapshot_data = {}
@@ -971,7 +1026,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 func _physics_process(delta: float) -> void:
 	if _scene_3d != null and _scene_3d.ego_vehicle != null:
 		_scene_3d.ego_vehicle.set_simulation_paused(not is_running or _simulation_halted())
-	if bridge == null or map_data.is_empty() or _simulation_halted():
+	if bridge == null or map_data.is_empty() or _simulation_halted() or _launcher.is_pending():
 		_update_takeover_intent(0.0, false, false)
 		_sync_error_banner()
 		return
@@ -1022,7 +1077,7 @@ func _process(delta: float) -> void:
 		_driving_audio.update_driving(cluster.speed_kmh / 3.6,
 			is_running and not _launcher.visible and not _loading_overlay.visible and not map_data.is_empty(),
 			cluster.left_on or cluster.right_on, weather["weather_preset"], weather["precip_intensity"])
-	if bridge == null or not _critical_sync_fault.is_empty() or snapshot_data.is_empty() or (_loading_overlay != null and _loading_overlay.visible):
+	if bridge == null or not _critical_sync_fault.is_empty() or snapshot_data.is_empty() or _launcher.is_pending() or (_loading_overlay != null and _loading_overlay.visible):
 		return
 	var alpha := clampf(_step_accum / FIXED_DT, 0.0, 1.0) if is_running else 1.0
 	_render_views(delta, alpha)
@@ -1915,7 +1970,7 @@ func _run_headless_verification() -> void:
 		printerr("FAIL: init_local failed: ", bridge.last_error())
 		get_tree().quit(1)
 		return
-	_on_backend_ready()
+	await _on_backend_ready()
 
 	# 1. Verify 25 consecutive 2D <-> 3D switches in both running and paused states have diff == 0
 	for i in range(25):

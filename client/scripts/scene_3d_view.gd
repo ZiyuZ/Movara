@@ -4,6 +4,7 @@ class_name Scene3DView
 const VehicleProfiles := preload("res://scripts/vehicle_profiles.gd")
 const PedestrianGait := preload("res://scripts/pedestrian_gait.gd")
 const VehicleAssetLibrary := preload("res://scripts/vehicle_asset_library.gd")
+const LeftTurnSignals := preload("res://scripts/left_turn_signals.gd")
 const SpatialFrame := preload("res://scripts/spatial_frame.gd")
 
 const ROAD_MAT_COLOR := Color(0.145, 0.165, 0.195, 1.0)
@@ -76,6 +77,10 @@ var _world_root: Node3D
 var _entity_nodes: Dictionary = {} # entity_id -> Node3D
 var _signal_lamps: Array[Dictionary] = []
 var _glb_signal_nodes: Array[Dictionary] = []
+var _left_turn_states: Dictionary = {}
+var _left_arrow_texture: ImageTexture
+var _left_arrow_housing: BoxMesh
+var _left_arrow_lens: QuadMesh
 var _signal_centers: Dictionary = {}
 var _junction_light_states: Dictionary = {}
 var _north_south_signal := "Red"
@@ -447,6 +452,10 @@ func _setup_environment() -> void:
 	_env.ambient_light_sky_contribution = 0.75
 	_env.ambient_light_energy = 0.85
 	_env.tonemap_mode = Environment.TONE_MAPPER_AGX
+	_env.ssao_enabled = true
+	_env.ssao_radius = 0.75
+	_env.ssao_intensity = 1.15
+	_env.ssao_power = 1.35
 	_env.glow_intensity = 0.24
 	_env.glow_strength = 0.75
 	_env.glow_hdr_threshold = 1.35
@@ -461,8 +470,9 @@ func _setup_environment() -> void:
 	_sun.shadow_enabled = true
 	_sun.light_cull_mask = 0xFFFFFFFF
 	_sun.shadow_opacity = 1.0
-	_sun.shadow_bias = 0.015
-	_sun.shadow_normal_bias = 0.25
+	_sun.shadow_blur = 1.35
+	_sun.shadow_bias = 0.025
+	_sun.shadow_normal_bias = 0.22
 	_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 	_sun.directional_shadow_split_1 = 0.06
 	_sun.directional_shadow_split_2 = 0.16
@@ -915,6 +925,7 @@ func _clear_world() -> void:
 	_glb_signal_nodes.clear()
 	_signal_centers.clear()
 	_junction_light_states.clear()
+	_left_turn_states.clear()
 	_streetlight_positions.clear()
 	_streetlight_lens_sizes.clear()
 	_streetlight_lenses = null
@@ -980,7 +991,7 @@ func _collect_glb_signal_bulbs(node: Node) -> void:
 			continue
 		pair["group"] = SpatialFrame.signal_group_from_flat_mesh(powered)
 		var center := powered.global_transform * powered.mesh.get_aabb().get_center()
-		pair["position_xz"] = Vector2(center.x, center.z)
+		pair["position"] = center
 		pair["junction_id"] = -1
 		pair["mat"] = _signal_material(_signal_color(pair["color"]))
 		powered.material_override = pair["mat"]
@@ -997,6 +1008,58 @@ func _signal_material(color: Color) -> StandardMaterial3D:
 	return material
 
 
+func _make_left_arrow(position: Vector3, facing: Vector3) -> MeshInstance3D:
+	if _left_arrow_texture == null:
+		var image := Image.create_empty(64, 64, false, Image.FORMAT_RGB8)
+		for y in 64:
+			for x in 64:
+				var shaft := x >= 17 and x <= 53 and absi(y - 32) <= 4
+				var chevron := x >= 10 and x <= 29 and absi(absi(y - 32) - (x - 10)) <= 5
+				image.set_pixel(x, y, Color.WHITE if shaft or chevron else Color.BLACK)
+		_left_arrow_texture = ImageTexture.create_from_image(image)
+		_left_arrow_housing = BoxMesh.new()
+		_left_arrow_housing.size = Vector3(0.37, 0.35, 0.16)
+		var housing_mat := StandardMaterial3D.new()
+		housing_mat.albedo_color = Color(0.07, 0.08, 0.09)
+		_left_arrow_housing.material = housing_mat
+		_left_arrow_lens = QuadMesh.new()
+		_left_arrow_lens.size = Vector2(0.32, 0.30)
+	var housing := MeshInstance3D.new()
+	housing.name = "LeftTurnSignal"
+	housing.mesh = _left_arrow_housing
+	housing.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_world_root.add_child(housing)
+	housing.global_basis = Basis.looking_at(facing, Vector3.UP, true)
+	housing.global_position = position - housing.global_basis.x * 0.48
+	var lens := MeshInstance3D.new()
+	lens.mesh = _left_arrow_lens
+	lens.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	lens.position.z = 0.081
+	var material := _signal_material(Color.BLACK)
+	material.emission_texture = _left_arrow_texture
+	material.emission_operator = BaseMaterial3D.EMISSION_OP_MULTIPLY
+	lens.material_override = material
+	housing.add_child(lens)
+	return housing
+
+
+func _refresh_left_arrow(head: Dictionary, energy: float) -> void:
+	var turns: Dictionary = _left_turn_states.get(head.get("junction_id", -1), {})
+	var signal_color: String = turns.get(head["group"], turns.get(head.get("approach", ""), ""))
+	var arrow: MeshInstance3D = head.get("arrow")
+	if signal_color.is_empty():
+		if arrow != null:
+			arrow.hide()
+		return
+	if arrow == null:
+		arrow = _make_left_arrow(head["position"], head["facing"])
+		head["arrow"] = arrow
+	arrow.show()
+	var material := (arrow.get_child(0) as MeshInstance3D).material_override as StandardMaterial3D
+	material.emission = _signal_color(signal_color)
+	material.emission_energy_multiplier = energy
+
+
 func _refresh_signal_lamps() -> void:
 	var energy := 5.5 if night_lighting_available() else 2.6
 	for lamp in _signal_lamps:
@@ -1005,6 +1068,7 @@ func _refresh_signal_lamps() -> void:
 		material.albedo_color = color
 		material.emission = color
 		material.emission_energy_multiplier = energy
+		_refresh_left_arrow(lamp, energy)
 	for bulb in _glb_signal_nodes:
 		var powered: MeshInstance3D = bulb["on"]
 		var unpowered: MeshInstance3D = bulb.get("off")
@@ -1016,34 +1080,52 @@ func _refresh_signal_lamps() -> void:
 		if unpowered != null:
 			unpowered.visible = not powered.visible
 		(bulb["mat"] as StandardMaterial3D).emission_energy_multiplier = energy
+		if bulb["color"] == "Red":
+			_refresh_left_arrow(bulb, energy)
 
 
 func sync_signals(bridge: MovaraBridge, snapshot: Dictionary) -> void:
 	var centers := {}
 	var states := {}
+	var left_states := {}
 	for junction: Dictionary in snapshot.get("junction_signals", []):
 		var id := int(junction["junction_id"])
 		centers[id] = Vector2(junction["x"], junction["y"])
 		states[id] = [junction["north_south"], junction["east_west"]]
-	var changed := centers != _signal_centers or states != _junction_light_states
+		left_states[id] = LeftTurnSignals.colors(junction)
+	var changed := centers != _signal_centers or states != _junction_light_states or left_states != _left_turn_states
 	if centers != _signal_centers:
 		var world_centers := {}
 		for id in centers:
 			var point: Vector2 = centers[id]
 			var world := bridge.core_pos_to_godot(point.x, point.y, 0.0)
 			world_centers[id] = Vector2(world.x, world.z)
-		for bulb in _glb_signal_nodes:
+		for head: Dictionary in _glb_signal_nodes + _signal_lamps:
 			var closest := -1
 			var distance := INF
-			var position_xz: Vector2 = bulb["position_xz"]
+			var pos: Vector3 = head["position"]
+			var position_xz := Vector2(pos.x, pos.z)
 			for id in world_centers:
 				var d := position_xz.distance_squared_to(world_centers[id])
 				if d < distance:
 					distance = d
 					closest = id
-			bulb["junction_id"] = closest
+			head["junction_id"] = closest
+			if closest != -1:
+				var offset := (world_centers[closest] as Vector2) - position_xz
+				if head["group"] == "EastWest":
+					head["facing"] = Vector3.RIGHT if offset.x >= 0.0 else Vector3.LEFT
+					head["approach"] = "East" if offset.x >= 0.0 else "West"
+				else:
+					head["facing"] = Vector3.BACK if offset.y >= 0.0 else Vector3.FORWARD
+					head["approach"] = "South" if offset.y >= 0.0 else "North"
+				var arrow: MeshInstance3D = head.get("arrow")
+				if arrow != null:
+					arrow.queue_free()
+					head.erase("arrow")
 		_signal_centers = centers
 	_junction_light_states = states
+	_left_turn_states = left_states
 	var representative: Dictionary = snapshot.get("signals", {})
 	var ns := String(representative.get("north_south", "Red"))
 	var ew := String(representative.get("east_west", "Red"))
@@ -1209,7 +1291,7 @@ func build_from_map(bridge: MovaraBridge, map_data: Dictionary) -> void:
 		_world_root.add_child(lamp)
 		_signal_lamps.append({
 			"group": String(sig["group"]),
-			"mat": lamp_mat,
+			"mat": lamp_mat, "position": lamp.global_position,
 		})
 	_refresh_signal_lamps()
 

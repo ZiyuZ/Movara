@@ -27,6 +27,11 @@ var _startup: CheckButton
 var _local_status: Label
 var _remote_status: Label
 var _model_note: Label
+var _form: PanelContainer
+var _loading_card: PanelContainer
+var _loading_stage: Label
+var _launch_progress: ProgressBar
+var _transition: Tween
 var _busy := false
 var _flat_2d_only := false
 var _pending_action := ""
@@ -51,6 +56,8 @@ func _ready() -> void:
 	card.custom_minimum_size.x = 755
 	card.theme_type_variation = &"LauncherCard"
 	center.add_child(card)
+	_form = card
+	_build_loading_card(center)
 
 	var content := VBoxContainer.new()
 	content.add_theme_constant_override("separation", 16)
@@ -135,6 +142,51 @@ func _ready() -> void:
 	hide()
 
 
+func _build_loading_card(center: CenterContainer) -> void:
+	_loading_card = PanelContainer.new()
+	_loading_card.theme_type_variation = &"LauncherCard"
+	_loading_card.custom_minimum_size.x = 375
+	center.add_child(_loading_card)
+	var content := VBoxContainer.new()
+	content.add_theme_constant_override("separation", 16)
+	_loading_card.add_child(content)
+	_label(content, "MOVARA", "MOVARA", 25).theme_type_variation = &"AccentLabel"
+	_loading_stage = Label.new()
+	content.add_child(_loading_stage)
+	_launch_progress = ProgressBar.new()
+	_launch_progress.custom_minimum_size.y = 9
+	_launch_progress.show_percentage = false
+	content.add_child(_launch_progress)
+	_loading_card.hide()
+
+
+func is_pending() -> bool:
+	return _busy
+
+
+func set_stage(english: String, chinese: String, progress: float) -> void:
+	if not _busy:
+		return
+	_loading_stage.text = _text(english, chinese)
+	if _transition != null:
+		_transition.kill()
+	_transition = create_tween().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	var duration := 0.25 if progress >= 100.0 else 1.2
+	_transition.tween_property(_launch_progress, "value", progress, duration)
+
+
+func _restore_form(animate: bool) -> void:
+	if _transition != null:
+		_transition.kill()
+	_loading_card.hide()
+	_form.show()
+	_form.modulate.a = 1.0
+	if animate:
+		_form.modulate.a = 0.0
+		_transition = create_tween()
+		_transition.tween_property(_form, "modulate:a", 1.0, 0.22)
+
+
 func _add_launch_option(parent: HBoxContainer, title: String, chinese: String, key: String) -> OptionButton:
 	var column := VBoxContainer.new()
 	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -211,6 +263,7 @@ func present(options: Dictionary, can_return: bool, flat_2d_only: bool = false) 
 	_pending_action = ""
 	_error_message = ""
 	_busy = false
+	_restore_form(false)
 	apply_preferences(options, flat_2d_only)
 	_back.visible = can_return
 	_update_status()
@@ -226,11 +279,19 @@ func set_pending(action: String) -> void:
 	_busy = true
 	_error_message = ""
 	_pending_action = action
+	_form.hide()
+	_loading_card.show()
+	_launch_progress.value = 0.0
+	if action == "local":
+		set_stage("Starting simulation core…", "正在启动仿真核心…", 22.0)
+	else:
+		set_stage("Connecting to remote core…", "正在连接远端核心…", 22.0)
 	_refresh_controls()
 	_update_status()
 
 
 func show_failure(action: String, message: String) -> void:
+	_restore_form(_busy)
 	_busy = false
 	_pending_action = action
 	_error_message = message
@@ -239,6 +300,7 @@ func show_failure(action: String, message: String) -> void:
 
 
 func complete() -> void:
+	_restore_form(false)
 	_busy = false
 	_pending_action = ""
 	_error_message = ""
@@ -286,10 +348,6 @@ func _update_status() -> void:
 	if not _pending_action in ["local", "remote"]:
 		return
 	if _busy:
-		if _pending_action == "local":
-			_launch.text = _text("Starting local core…", "正在启动本地核心…")
-		else:
-			_connect.text = _text("Connecting…", "正在连接…")
 		return
 	var status := _local_status if _pending_action == "local" else _remote_status
 	var prefix := _text("Could not start: ", "启动失败：") if _pending_action == "local" else _text("Could not connect: ", "连接失败：")

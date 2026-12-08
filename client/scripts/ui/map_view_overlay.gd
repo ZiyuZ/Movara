@@ -8,6 +8,8 @@ signal reset_north_requested
 const UiStrings := preload("res://scripts/ui/ui_strings.gd")
 const JunctionSignalCard := preload("res://scripts/ui/junction_signal_card.gd")
 const EntityCard := preload("res://scripts/ui/map_entity_card.gd")
+const LeftTurnSignals := preload("res://scripts/left_turn_signals.gd")
+const TacticalView := preload("res://scripts/tactical_2d_view.gd")
 const BADGE_SIZES := [Vector2(24, 12), Vector2(56, 22), Vector2(142, 34)]
 const LAMP_COLORS := {"Red": Color("#ef4444"), "Yellow": Color("#f6b51e"), "Green": Color("#22c55e")}
 
@@ -199,8 +201,11 @@ func sync_projection(snapshot: Dictionary, tier: int, project_junction: Callable
 		if anchor.is_finite():
 			var center := anchor if tier == 0 else anchor + (Vector2(42, -26) if tier == 1 else Vector2(82, -34))
 			var dimensions: Vector2 = BADGE_SIZES[tier]
+			var turns := LeftTurnSignals.colors(junction)
+			if not turns.is_empty():
+				dimensions.x += (12.0 if tier == 0 else 18.0) * turns.size()
 			_junctions[int(junction["junction_id"])] = {
-				"state": junction, "anchor": anchor, "bounds": Rect2(center - dimensions * 0.5, dimensions),
+				"state": junction, "turns": turns, "anchor": anchor, "bounds": Rect2(center - dimensions * 0.5, dimensions),
 			}
 	var follow_seen := false
 	for entity: Dictionary in snapshot.get("entities", []):
@@ -346,16 +351,29 @@ func _draw() -> void:
 		var state: Dictionary = entry["state"]
 		var left: Color = LAMP_COLORS.get(String(state.get("north_south", "Red")), LAMP_COLORS["Red"])
 		var right: Color = LAMP_COLORS.get(String(state.get("east_west", "Red")), LAMP_COLORS["Red"])
-		var center := bounds.get_center()
+		var base_width: float = BADGE_SIZES[_tier].x
+		var center := Vector2(bounds.position.x + base_width * 0.5, bounds.get_center().y)
+		var turns: Dictionary = entry["turns"]
+		if _tier > 0:
+			var anchor: Vector2 = entry["anchor"]
+			draw_line(anchor, Vector2(bounds.position.x + 6.0, bounds.end.y - 3.0),
+				Color(_active_style.border_color if active else _badge_style.border_color, 0.8), 1.2, true)
+		draw_style_box(_active_style if active else _badge_style, bounds)
+		var spacing := 12.0 if _tier == 0 else 18.0
+		var x := bounds.position.x + base_width + spacing * 0.5
+		for turn: String in turns:
+			var position := Vector2(x, center.y - (5 if _tier == 2 else 0))
+			TacticalView.draw_left_arrow(self, position, 3.5 if _tier == 0 else 5.0,
+				LAMP_COLORS.get(turns[turn], LAMP_COLORS["Red"]))
+			if _tier == 2:
+				var label := {"NorthSouth": "NS", "EastWest": "EW"}.get(turn, turn.left(1)) as String
+				draw_string(font, Vector2(x - spacing * 0.5, center.y + 11), label,
+					HORIZONTAL_ALIGNMENT_CENTER, spacing, 9, ink)
+			x += spacing
 		if _tier == 0:
-			draw_style_box(_active_style if active else _badge_style, bounds)
 			draw_circle(center - Vector2(5, 0), 3.6, left, true, -1.0, true)
 			draw_circle(center + Vector2(5, 0), 3.6, right, true, -1.0, true)
 			continue
-		var anchor: Vector2 = entry["anchor"]
-		draw_line(anchor, Vector2(bounds.position.x + 6.0, bounds.end.y - 3.0),
-			Color(_active_style.border_color if active else _badge_style.border_color, 0.8), 1.2, true)
-		draw_style_box(_active_style if active else _badge_style, bounds)
 		if _tier == 1:
 			draw_circle(center - Vector2(11, 0), 5.5, left, true, -1.0, true)
 			draw_circle(center + Vector2(11, 0), 5.5, right, true, -1.0, true)

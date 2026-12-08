@@ -427,6 +427,16 @@ func _draw_map() -> void:
 			)
 
 
+static func draw_left_arrow(canvas: CanvasItem, center: Vector2, radius: float, color: Color) -> void:
+	var tip := center - Vector2(radius, 0)
+	var width := maxf(1.3, radius * 0.38)
+	canvas.draw_line(tip, center + Vector2(radius, 0), color, width, true)
+	canvas.draw_polyline(PackedVector2Array([
+		center + Vector2(-radius * 0.15, -radius * 0.72), tip,
+		center + Vector2(-radius * 0.15, radius * 0.72),
+	]), color, width, true)
+
+
 func _signal_color_value(color_name: String) -> Color:
 	match color_name:
 		"Green":

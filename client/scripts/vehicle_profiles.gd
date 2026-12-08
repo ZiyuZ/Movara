@@ -6,7 +6,23 @@ const CLUSTER_STYLES := ["wide_oled", "twin_dial"]
 
 # Lamp centers measured on the normalized nose and tail of the CARLA meshes.
 # The exported material slots are unnamed and some combine glass and bodywork.
+# Nominal body lengths and lamp mounts in normalized vehicle space (+X forward).
+const CARLA_FLEET_LENGTHS := {
+	"actrosfiretruck": 8.58, "ambulance": 6.36, "carlacola": 8.00, "europeanhgv": 7.92,
+	"mercedessprinter": 5.92, "volkswagent2": 4.44, "cybertruck": 6.27,
+	"dodgecharger": 5.01, "fordcrown01": 5.37, "teslamodel3ue58": 4.72,
+}
+
 const CARLA_LAMP_CENTERS := {
+	"actrosfiretruck": [Vector3(4.23, 0.96, 1.01), Vector3(-4.25, 0.77, 1.04)],
+	"ambulance": [Vector3(3.08, 0.93, 0.84), Vector3(-3.15, 0.86, 1.04)],
+	"carlacola": [Vector3(3.92, 0.92, 1.00), Vector3(-3.95, 0.83, 1.04)],
+	"europeanhgv": [Vector3(3.88, 0.93, 1.00), Vector3(-3.91, 0.82, 1.04)],
+	"mercedessprinter": [Vector3(2.86, 0.89, 0.77), Vector3(-2.90, 1.03, 0.84)],
+	"volkswagent2": [Vector3(2.14, 0.90, 0.69), Vector3(-2.17, 0.69, 0.74)],
+	"cybertruck": [Vector3(3.02, 0.97, 0.79), Vector3(-3.05, 0.96, 0.82)],
+	"dodgecharger": [Vector3(2.40, 0.68, 0.74), Vector3(-2.45, 0.73, 0.72)],
+	"fordcrown01": [Vector3(2.59, 0.71, 0.74), Vector3(-2.62, 0.72, 0.75)],
 	"audia2": [Vector3(1.727, 0.743, 0.61), Vector3(-1.789, 0.843, 0.68)],
 	"audietron": [Vector3(2.134, 0.884, 0.75), Vector3(-2.045, 0.954, 0.78)],
 	"bmwgrantourer": [Vector3(2.061, 0.779, 0.80), Vector3(-2.208, 0.949, 0.77)],
