@@ -292,6 +292,8 @@ func _build_titlebar_menus(bar: HBoxContainer, entries: Array[Dictionary], traff
 		_add_menu_command(environment, "sun." + preset.to_lower())
 
 	var preferences := _make_title_menu(bar, "Preferences", "偏好设置")
+	_add_menu_command(preferences, "preferences.graphics")
+	preferences.add_separator()
 	for id in ["preferences.open", "preferences.reload", "preferences.language", "preferences.theme"]:
 		_add_menu_command(preferences, id)
 	preferences.add_separator()

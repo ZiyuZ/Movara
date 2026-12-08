@@ -40,6 +40,12 @@ const CAMERA_TRANSITION_SECONDS := 0.34
 const CHASE_FOV_DEG := 62.0
 const MAP_FOV_DEG := 56.0
 const WORLD_MAX_TEX_DIM := 1024
+const PROP_CULL_DISTANCES := {
+	"low": [75.0, 110.0],
+	"medium": [135.0, 180.0],
+	"high": [220.0, 300.0],
+	"ultra": [280.0, 360.0],
+}
 
 enum CameraMode { FIRST_PERSON, CHASE, FREE_MAP }
 
@@ -125,6 +131,9 @@ var _streetlights: Array[SpotLight3D] = []
 var _streetlight_lens_sizes: Array[Vector2] = []
 var _streetlight_lenses: MultiMeshInstance3D
 var _light_refresh_timer := 0.0
+var _quality_preset: String = "medium"
+var _shadow_quality: String = "medium"
+var _cull_props: Array[Dictionary] = []
 
 
 func _ready() -> void:
@@ -150,6 +159,68 @@ func _ready() -> void:
 	_surface_cover_overlay = ShaderMaterial.new()
 	_surface_cover_overlay.shader = SnowRoadShader
 	_apply_atmosphere()
+	apply_graphics_settings(_quality_preset, _shadow_quality)
+
+
+func apply_graphics_settings(quality_preset: String, shadow_quality: String) -> void:
+	_quality_preset = quality_preset if quality_preset in ["low", "medium", "high", "ultra"] else "medium"
+	_shadow_quality = shadow_quality if shadow_quality in ["off", "low", "medium", "high"] else "medium"
+	if _sun != null:
+		_sun.shadow_bias = 0.05
+		_sun.shadow_normal_bias = 1.4
+		match _shadow_quality:
+			"off":
+				_sun.shadow_enabled = false
+			"low":
+				_sun.shadow_enabled = true
+				_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+				_sun.directional_shadow_max_distance = 85.0
+				_sun.shadow_blur = 0.8
+				RenderingServer.directional_shadow_atlas_set_size(1024, true)
+			"medium":
+				_sun.shadow_enabled = true
+				_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+				_sun.directional_shadow_max_distance = 135.0
+				_sun.shadow_blur = 1.25
+				RenderingServer.directional_shadow_atlas_set_size(2048, true)
+			"high":
+				_sun.shadow_enabled = true
+				_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+				_sun.directional_shadow_max_distance = 220.0
+				_sun.shadow_blur = 1.6
+				RenderingServer.directional_shadow_atlas_set_size(4096, true)
+	var vp := get_viewport()
+	if vp != null:
+		vp.use_taa = false
+		vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
+		match _quality_preset:
+			"low":
+				vp.msaa_3d = Viewport.MSAA_DISABLED
+			"medium":
+				vp.msaa_3d = Viewport.MSAA_2X
+			"high", "ultra":
+				vp.msaa_3d = Viewport.MSAA_4X
+	if _env != null:
+		_env.ssao_enabled = false
+		_env.glow_enabled = _quality_preset != "low"
+		_env.ambient_light_sky_contribution = 0.88 if _quality_preset == "ultra" else 0.75
+		var base_ambient := float(_atmosphere.get("ambient_energy", 0.85))
+		_env.ambient_light_energy = base_ambient * _ambient_energy_scale()
+	_apply_prop_culling_distances()
+
+
+func _ambient_energy_scale() -> float:
+	return 1.15 if _quality_preset == "ultra" else 1.0
+
+
+func _apply_prop_culling_distances() -> void:
+	var dists: Array = PROP_CULL_DISTANCES.get(_quality_preset, [135.0, 180.0])
+	var prop_dist := float(dists[0])
+	var foliage_dist := float(dists[1])
+	for entry in _cull_props:
+		var mi: MeshInstance3D = entry["mesh"]
+		if is_instance_valid(mi):
+			mi.visibility_range_end = foliage_dist if bool(entry["foliage"]) else prop_dist
 
 
 func set_environment_controls(settings: Dictionary, animate: bool = false) -> void:
@@ -534,7 +605,7 @@ func _setup_environment() -> void:
 	_sun.shadow_enabled = true
 	_sun.light_cull_mask = 0xFFFFFFFF
 	_sun.shadow_opacity = 1.0
-	_sun.shadow_blur = 1.1
+	_sun.shadow_blur = 1.25
 	_sun.shadow_bias = 0.05
 	_sun.shadow_normal_bias = 1.4
 	_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
@@ -770,7 +841,7 @@ func _apply_atmosphere(animate: bool = false) -> void:
 		ground_bottom = Color("#080d16")
 		sun_energy = 0.0
 		amb_energy = 0.23
-	_env.glow_enabled = night_lighting_available()
+	_env.glow_enabled = _quality_preset != "low"
 	_refresh_signal_lamps()
 	ego_vehicle.set_headlights_enabled(_night_active or night_lighting_available())
 	_update_streetlights()
@@ -814,7 +885,7 @@ func _set_atmosphere(state: Dictionary) -> void:
 	_sky_mat.ground_horizon_color = state["ground_horizon"]
 	_sky_mat.energy_multiplier = state["sky_energy"]
 	_sky_mat.sun_angle_max = state["sun_angle"]
-	_env.ambient_light_energy = state["ambient_energy"]
+	_env.ambient_light_energy = float(state["ambient_energy"]) * _ambient_energy_scale()
 	_env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
 	_env.fog_aerial_perspective = 0.55
 	_env.fog_density = state["fog_density"]
@@ -1021,6 +1092,7 @@ func _clear_world() -> void:
 	_road_surfaces.clear()
 	_ring_road_material = null
 	_cover_surfaces.clear()
+	_cull_props.clear()
 	_road_wetness = -1.0
 
 
@@ -1127,9 +1199,10 @@ func _optimize_world_meshes(root: Node) -> void:
 			or "bollard" in ln or "fencepost" in ln or "woodenfencesupport" in ln
 			or "table" in ln or "firehydrant" in ln):
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			mi.visibility_range_end = 135.0
+			_cull_props.append({"mesh": mi, "foliage": false})
 		elif "leaves" in ln or "foliage" in ln:
-			mi.visibility_range_end = 180.0
+			_cull_props.append({"mesh": mi, "foliage": true})
+	_apply_prop_culling_distances()
 
 
 func _collect_glb_signal_bulbs(node: Node) -> void:

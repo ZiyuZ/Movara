@@ -12,6 +12,8 @@ const WindowChrome := preload("res://scripts/ui/window_chrome.gd")
 const UiInteractionMode = WindowChrome.UiInteractionMode
 const SettingsPanels := preload("res://scripts/ui/settings_panels.gd")
 const ViewportHud := preload("res://scripts/ui/viewport_hud.gd")
+const PreferencesDialog := preload("res://scripts/preferences_dialog.gd")
+const LoadingShimmer := preload("res://scripts/ui/loading_shimmer.gd")
 
 const FIXED_DT := 0.02
 const DRIVER_TAKEOVER_HOLD := 0.15
@@ -98,6 +100,8 @@ var _theme_mode := ""
 var _loading_overlay: ColorRect
 var _loading_label: Label
 var _loading_bar: ProgressBar
+var _loading_shimmer: Control
+var _preferences_dialog: PreferencesDialog
 var _strings := UiStrings.new()
 var _chrome: WindowChrome
 var _titlebar_space: Control
@@ -283,6 +287,13 @@ func _build_ui() -> void:
 	_panels.debug_resolution_changed.connect(_set_debug_resolution)
 	_panels.debug_visibility_changed.connect(func(visible: bool) -> void: _chrome.set_command_checked("debug.panel", visible))
 	_loading_overlay.visibility_changed.connect(_refresh_toolbar_availability)
+	_preferences_dialog = PreferencesDialog.new()
+	add_child(_preferences_dialog)
+	_preferences_dialog.build(_client_config, _strings, _chrome.icon("close"))
+	_preferences_dialog.graphics_settings_changed.connect(_on_graphics_settings_changed)
+	_preferences_dialog.settings_changed.connect(_schedule_settings_save)
+	_preferences_dialog.closed.connect(_refresh_toolbar_availability)
+	_preferences_dialog.visibility_changed.connect(_refresh_toolbar_availability)
 	get_window().focus_exited.connect(_end_free_look)
 	get_window().focus_exited.connect(_reset_map_gesture)
 	_chrome.install_resize_handles()
@@ -367,11 +378,14 @@ func _build_overlays(stage: Control) -> void:
 	_loading_bar.indeterminate = true
 	_loading_bar.custom_minimum_size = Vector2(316, 10)
 	card_vbox.add_child(_loading_bar)
+	_loading_shimmer = LoadingShimmer.attach(_loading_bar, _loading_label)
 
 
 
 
 func _register_commands() -> void:
+	_command_palette.register_command("preferences.graphics", "Preferences", "偏好设置", "Display & Graphics Settings",
+		"显示与画质设置", ["graphics", "quality", "shadow", "msaa", "display", "preferences", "画质", "阴影", "显示", "图形", "抗锯齿"], _open_preferences_dialog)
 	_command_palette.register_command("preferences.theme", "Preferences", "偏好设置", "Toggle Light / Dark Theme",
 		"切换亮色 / 暗色主题", ["theme", "light", "dark", "主题", "亮色", "暗色"], _toggle_theme)
 	if OS.is_debug_build() or OS.has_feature("editor"):
@@ -509,6 +523,8 @@ func _open_startup_launcher() -> void:
 		return
 	_set_hud_layout_editing(false)
 	_panels.hide_dropdowns()
+	if _preferences_dialog != null:
+		_preferences_dialog.close_dialog()
 	_launcher.present(_client_config.values["connection"], not map_data.is_empty(), _flat_2d_only())
 	set_ui_interaction_mode(UiInteractionMode.MENU_ONLY)
 
@@ -633,7 +649,31 @@ func _toggle_command_palette() -> void:
 		return
 	_set_hud_layout_editing(false)
 	_panels.hide_dropdowns()
+	if _preferences_dialog != null:
+		_preferences_dialog.close_dialog()
 	_command_palette.toggle()
+
+
+func _open_preferences_dialog() -> void:
+	if _loading_overlay.visible or _launcher.visible:
+		return
+	_set_hud_layout_editing(false)
+	_panels.hide_dropdowns()
+	if _preferences_dialog != null:
+		_preferences_dialog.open_dialog()
+
+
+func _on_graphics_settings_changed(quality_preset: String, shadow_quality: String) -> void:
+	if _scene_3d != null:
+		_scene_3d.apply_graphics_settings(quality_preset, shadow_quality)
+
+
+func _apply_graphics_settings() -> void:
+	var graphics: Dictionary = _client_config.values["graphics"]
+	if _scene_3d != null:
+		_scene_3d.apply_graphics_settings(String(graphics["quality_preset"]), String(graphics["shadow_quality"]))
+	if _preferences_dialog != null:
+		_preferences_dialog.apply_preferences()
 
 
 func _toggle_command_language() -> void:
@@ -1032,9 +1072,15 @@ func _set_loading(active: bool, text: String = "", indeterminate: bool = true) -
 		set_ui_interaction_mode(UiInteractionMode.LOCKED_ALL)
 		_loading_label.text = text
 		_loading_bar.indeterminate = indeterminate
-		_loading_overlay.visible = not _launcher.is_pending()
+		var show_overlay := not _launcher.is_pending()
+		_loading_overlay.visible = show_overlay
+		if _loading_shimmer != null:
+			_loading_shimmer.set_stage_text(text, not ("s)" in text))
+			_loading_shimmer.set_active(show_overlay)
 	elif _loading_in_progress:
 		_loading_in_progress = false
+		if _loading_shimmer != null:
+			_loading_shimmer.set_active(false)
 		_loading_overlay.hide()
 		set_ui_interaction_mode(_mode_before_loading)
 		if _quit_pending and not _launcher.is_pending():
@@ -1244,7 +1290,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	if not _viewport_input_enabled():
 		get_viewport().set_input_as_handled()
 		return
-	if _command_palette.visible or _launcher.visible or not event is InputEventKey or not event.pressed or event.echo:
+	if _command_palette.visible or _launcher.visible or _preferences_dialog.visible or not event is InputEventKey or not event.pressed or event.echo:
 		return
 	if _hud.editing() and event.keycode != KEY_F2:
 		return
@@ -1261,7 +1307,7 @@ func _physics_process(delta: float) -> void:
 		_sync_error_banner()
 		return
 
-	var accepts_controls := _viewport_input_enabled() and _scene_3d.is_ego_target() and not (_command_palette.visible or _launcher.visible or _hud.editing() or _loading_overlay.visible)
+	var accepts_controls := _viewport_input_enabled() and _scene_3d.is_ego_target() and not (_command_palette.visible or _launcher.visible or _preferences_dialog.visible or _hud.editing() or _loading_overlay.visible)
 	var can_take_over := is_running and accepts_controls and not is_manual_ego and not _scene_3d.ego_vehicle.locked_by_contact
 	if can_take_over:
 		var left := Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT)
@@ -1545,7 +1591,7 @@ func _open_entity_view(id: int) -> void:
 
 
 func _can_return_to_ego() -> bool:
-	return _viewport_input_enabled() and not (snapshot_data.is_empty() or _launcher.visible or _loading_overlay.visible
+	return _viewport_input_enabled() and not (snapshot_data.is_empty() or _launcher.visible or _preferences_dialog.visible or _loading_overlay.visible
 		or _hud.editing() or _hud.contact_details_visible())
 
 
@@ -1638,7 +1684,7 @@ func _apply_view_mode(animate_camera: bool = true, target_id: int = -1) -> void:
 
 func _map_workspace_available() -> bool:
 	return _viewport_input_enabled() and (not is_3d_view or map_orbit_mode) and not (
-		_loading_overlay.visible or _launcher.visible or _command_palette.visible or _hud.editing()
+		_loading_overlay.visible or _launcher.visible or _preferences_dialog.visible or _command_palette.visible or _hud.editing()
 		or _hud.contact_details_visible() or _chrome.menu_open())
 
 
@@ -2006,6 +2052,8 @@ func _apply_theme() -> void:
 		_chrome.refresh_theme()
 	_launcher.theme = theme
 	_loading_overlay.color = Color(get_theme_color("surface", "Movara"), 0.76)
+	if _preferences_dialog != null:
+		_preferences_dialog.refresh_theme()
 
 
 func _apply_client_settings() -> void:
@@ -2029,6 +2077,7 @@ func _apply_client_settings() -> void:
 	_chrome.set_command_checked("preferences.flat_2d_mode", _flat_2d_only())
 	_refresh_titlebar_preferences()
 	_update_driver_projection()
+	_apply_graphics_settings()
 	_refresh_cockpit_interaction()
 	_apply_environment_controls(not map_data.is_empty())
 	_refresh_client_language()
@@ -2148,7 +2197,7 @@ func _refresh_titlebar_preferences() -> void:
 
 func _can_free_look() -> bool:
 	return _viewport_input_enabled() and is_3d_view and not map_orbit_mode and not snapshot_data.is_empty() and not (
-		_hud.editing() or _hud.contact_details_visible() or _command_palette.visible
+		_hud.editing() or _hud.contact_details_visible() or _command_palette.visible or _preferences_dialog.visible
 		or _launcher.visible or _loading_overlay.visible or _chrome.menu_open())
 
 
@@ -2164,7 +2213,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	var in_vehicle_3d := is_3d_view and not map_orbit_mode and not snapshot_data.is_empty() and not (
-		_hud.editing() or _hud.contact_details_visible() or _command_palette.visible
+		_hud.editing() or _hud.contact_details_visible() or _command_palette.visible or _preferences_dialog.visible
 		or _launcher.visible or _loading_overlay.visible or _chrome.menu_open())
 	if event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 		if in_vehicle_3d:
@@ -2229,6 +2278,10 @@ func _input(event: InputEvent) -> void:
 			_scene_3d.drag_free_look(event.screen_relative)
 			get_viewport().set_input_as_handled()
 			return
+	if _preferences_dialog != null and _preferences_dialog.visible and event.is_action_pressed("ui_cancel"):
+		_preferences_dialog.close_dialog()
+		get_viewport().set_input_as_handled()
+		return
 	if _hud != null and _hud.editing() and event.is_action_pressed("ui_cancel"):
 		_set_hud_layout_editing(false)
 		get_viewport().set_input_as_handled()
@@ -2253,6 +2306,8 @@ func set_ui_interaction_mode(mode: UiInteractionMode) -> void:
 	_command_palette.execution_enabled = not locked
 	if locked:
 		_command_palette.close()
+		if _preferences_dialog != null:
+			_preferences_dialog.close_dialog()
 	var viewport_enabled := _viewport_input_enabled()
 	if not viewport_enabled:
 		_set_hud_layout_editing(false)
@@ -2280,7 +2335,7 @@ func _refresh_toolbar_availability() -> void:
 		_end_free_look()
 	var toolbar_enabled := _ui_interaction_mode >= UiInteractionMode.MENU_AND_TOOLBAR
 	var viewport_enabled := _viewport_input_enabled()
-	if not viewport_enabled or _command_palette.visible or _hud.editing():
+	if not viewport_enabled or _command_palette.visible or _preferences_dialog.visible or _hud.editing():
 		_map_overlay.dismiss_cards()
 		_reset_map_gesture()
 	var ready := not map_data.is_empty()
@@ -2290,7 +2345,7 @@ func _refresh_toolbar_availability() -> void:
 	_panels.set_runtime_state(ready and toolbar_enabled, halted, not snapshot_data.get("active_contacts", []).is_empty(),
 		bridge.is_opendrive_mode(), bridge.has_method("set_traffic_params") or bridge.has_method("set_traffic_model_params"),
 		bridge.has_method("set_traffic_heterogeneity"), bridge.has_method("set_traffic_params"))
-	_panels.set_interactive(toolbar_enabled and not _hud.editing() and not _command_palette.visible)
+	_panels.set_interactive(toolbar_enabled and not _hud.editing() and not _command_palette.visible and not _preferences_dialog.visible)
 	_scene_3d.ego_vehicle.set_cockpit_rendering_allowed(toolbar_enabled and _in_driver_view() and not _launcher.visible and not _loading_overlay.visible)
 
 

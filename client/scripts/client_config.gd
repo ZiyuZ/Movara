@@ -5,6 +5,14 @@ const Profiles := preload("res://scripts/vehicle_profiles.gd")
 const WEATHER_PRESETS: Array[String] = ["Clear", "Fog", "Rain", "Snow", "Sandstorm"]
 const LIGHT_BRIGHTNESS_KEYS := ["streetlight_brightness", "npc_headlight_brightness"]
 const HEADLIGHT_MODES: Array[String] = ["Auto", "Off", "Low Beam", "High Beam"]
+const QUALITY_PRESETS: Array[String] = ["low", "medium", "high", "ultra"]
+const SHADOW_QUALITIES: Array[String] = ["off", "low", "medium", "high"]
+const QUALITY_DEFAULT_SHADOWS := {
+	"low": "low",
+	"medium": "medium",
+	"high": "high",
+	"ultra": "high",
+}
 const SANDSTORM_DEFAULTS := {"fog_visibility_m": 85.0, "precip_intensity": 0.85, "cloud_cover": 0.85}
 
 const TRAFFIC_DEFAULTS := {
@@ -131,6 +139,10 @@ const DEFAULTS := {
 		"streetlight_brightness": 1.0, "npc_headlight_brightness": 1.0,
 		"sun_elevation_deg": 56.0, "fog_visibility_m": 2000.0, "precip_intensity": 0.0,
 		"cloud_cover": 0.15, "sun_preset": "Noon", "weather_preset": "Clear",
+	},
+	"graphics": {
+		"quality_preset": "medium",
+		"shadow_quality": "medium",
 	},
 }
 
@@ -322,6 +334,11 @@ func load_settings() -> Error:
 	environment["fog_visibility_m"] = clampf(environment["fog_visibility_m"], 30.0, 2000.0)
 	environment["precip_intensity"] = clampf(environment["precip_intensity"], 0.0, 1.0)
 	environment["cloud_cover"] = clampf(environment["cloud_cover"], 0.0, 1.0)
+	var graphics: Dictionary = merged["graphics"]
+	if graphics["quality_preset"] not in QUALITY_PRESETS:
+		graphics["quality_preset"] = "medium"
+	if graphics["shadow_quality"] not in SHADOW_QUALITIES:
+		graphics["shadow_quality"] = "medium"
 	merged["layout"] = _read_layout(parsed)
 	values = merged
 	return OK
