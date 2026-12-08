@@ -466,8 +466,6 @@ func _layout_window_chrome() -> void:
 
 
 func _on_titlebar_input(event: InputEvent) -> void:
-	if _ui_interaction_mode == UiInteractionMode.LOCKED_ALL:
-		return
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		if event.double_click:
 			toggle_window_maximized()
@@ -477,8 +475,6 @@ func _on_titlebar_input(event: InputEvent) -> void:
 
 
 func _on_resize_input(event: InputEvent, edge: int) -> void:
-	if _ui_interaction_mode == UiInteractionMode.LOCKED_ALL:
-		return
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		if DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_WINDOWED and not _window_is_maximized():
 			DisplayServer.window_start_resize(edge)

@@ -2289,7 +2289,8 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _input(event: InputEvent) -> void:
 	if _ui_interaction_mode == UiInteractionMode.LOCKED_ALL:
-		get_viewport().set_input_as_handled()
+		if event is InputEventKey and not (_launcher.visible and not _launcher.is_pending()):
+			get_viewport().set_input_as_handled()
 		return
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_HOME:
 		if _map_overlay != null and not _command_palette.visible and _can_return_to_ego() and not event.ctrl_pressed and not event.alt_pressed and not event.meta_pressed:
