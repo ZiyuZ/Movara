@@ -46,6 +46,9 @@ var _debug_signal_ids: Dictionary = {}
 var _debug_event_keys: Dictionary = {}
 var _debug_event_active: Dictionary = {}
 var _debug_event_pending: Dictionary = {}
+var _launch_stage_timings: Dictionary = {}
+var _launch_active_stage := ""
+var _launch_stage_start_ms := 0
 var _debug_event_epoch := 0
 var _debug_remote_scope := ""
 var _debug_status_event_id := ""
@@ -413,12 +416,12 @@ func _register_commands() -> void:
 		"切换前挡抬头显示", ["hud", "抬头显示", "前挡"], _toggle_cockpit_option.bind("windshield_hud"))
 	_command_palette.register_command("preferences.language", "Preferences", "偏好设置", "Toggle Language (EN / 中文)",
 		"切换语言（英文 / 中文）", ["language", "语言", "中文", "英文"], _toggle_command_language)
-	_command_palette.register_command("preferences.flat_2d_mode", "Preferences", "偏好设置", "Flat 2D Mode",
-		"纯 2D 轻量模式", ["2d", "flat", "lightweight", "纯2d", "轻量"], _toggle_flat_2d_mode)
+	_command_palette.register_command("preferences.flat_2d_mode", "Preferences", "偏好设置", "Digital Map Mode",
+		"电子地图轻量模式", ["2d", "flat", "lightweight", "digital", "电子地图", "轻量"], _toggle_flat_2d_mode)
 	_command_palette.register_command("preferences.auto_hide_titlebar", "Preferences", "偏好设置", "Auto-hide Titlebar",
 		"自动隐藏标题栏", ["titlebar", "标题栏"], _toggle_titlebar_option.bind("auto_hide_titlebar"))
-	_command_palette.register_command("preferences.auto_hide_titlebar_in_3d", "Preferences", "偏好设置", "Auto-hide in 3D",
-		"3D 视角自动隐藏标题栏", ["titlebar", "标题栏"], _toggle_titlebar_option.bind("auto_hide_titlebar_in_3d"))
+	_command_palette.register_command("preferences.auto_hide_titlebar_in_3d", "Preferences", "偏好设置", "Auto-hide in Scene / Driving",
+		"实景与驾驶视角自动隐藏标题栏", ["titlebar", "标题栏"], _toggle_titlebar_option.bind("auto_hide_titlebar_in_3d"))
 	_command_palette.register_command("preferences.open", "Preferences", "偏好设置", "Open Client Settings (JSON)",
 		"打开客户端配置文件", ["配置", "配置文件", "设置", "settings", "json"], _open_client_settings)
 	_command_palette.register_command("preferences.reload", "Preferences", "偏好设置", "Reload Client Settings",
@@ -449,12 +452,12 @@ func _register_commands() -> void:
 		["audio", "volume", "音效", "音量"], _change_audio_volume.bind(0.1))
 	_command_palette.register_command("preferences.volume_down", "Preferences", "偏好设置", "Decrease Audio Volume", "降低音量",
 		["audio", "volume", "音效", "音量"], _change_audio_volume.bind(-0.1))
-	_command_palette.register_command("view.toggle", "View", "视图", "Toggle Map Overview / Driving View", "切换地图总览与驾驶视角",
+	_command_palette.register_command("view.toggle", "View", "视图", "Toggle Scene Overview / Driving View", "切换实景总览与驾驶视角",
 		["switch", "视角"], _toggle_view, [KEY_TAB])
-	_command_palette.register_command("view.map", "View", "视图", "Map Overview", "地图总览",
-		["map", "地图"], _change_view.bind(true, false, true))
-	_command_palette.register_command("view.flat", "View", "视图", "2D Only View", "仅 2D 视图",
-		["map", "二维", "2d"], _change_view.bind(false, false))
+	_command_palette.register_command("view.map", "View", "视图", "Scene Overview", "实景总览",
+		["map", "overview", "总览", "实景"], _change_view.bind(true, false, true))
+	_command_palette.register_command("view.flat", "View", "视图", "Digital Map", "电子地图",
+		["map", "vector", "digital", "电子地图"], _change_view.bind(false, false))
 	_command_palette.register_command("view.drive", "View", "视图", "Driving View", "驾驶视角",
 		["camera", "驾驶"], _change_view.bind(true, true))
 	_command_palette.register_command("camera.toggle", "Camera", "相机", "Toggle Chase / Driver Cockpit", "切换追尾与座舱视角",
@@ -588,19 +591,24 @@ func _launch_local_from_overlay(map_id: String, preset: String) -> void:
 	if _loading_overlay.visible or _launcher.is_pending():
 		return
 	_save_local_launcher_options(map_id, preset)
-	var duration_key := "%s|%s" % [map_id, "2d" if _flat_2d_only() else "3d"]
+	var duration_key := "%s|%s" % [map_id, "digital_map" if _flat_2d_only() else "scene"]
 	var durations: Dictionary = _client_config.values["connection"].get("launch_durations", {})
-	var estimated_s := float(durations.get(duration_key, 0.0))
-	var start_ms := Time.get_ticks_msec()
-	_launcher.set_pending("local", estimated_s)
+	var saved_stages: Variant = durations.get(duration_key, {})
+	var prev_stages: Dictionary = saved_stages if saved_stages is Dictionary else {}
+	_begin_launch_timing()
+	_launcher.set_pending("local", prev_stages)
 	set_ui_interaction_mode(UiInteractionMode.LOCKED_ALL)
 	if not _flat_2d_only():
-		await get_tree().create_timer(0.18).timeout
+		await get_tree().process_frame
 	if await _start_local_map(map_id, preset):
-		var elapsed_s := float(Time.get_ticks_msec() - start_ms) / 1000.0
-		if elapsed_s >= 0.3:
-			var updated := elapsed_s if estimated_s <= 0.0 else (0.6 * elapsed_s + 0.4 * estimated_s)
-			durations[duration_key] = snappedf(updated, 0.05)
+		var measured := _finish_launch_timing()
+		if not measured.is_empty():
+			var merged := prev_stages.duplicate()
+			for stage_name in measured:
+				var cur := float(measured[stage_name])
+				var old := float(merged.get(stage_name, 0.0))
+				merged[stage_name] = snappedf(cur if old <= 0.0 else (0.6 * cur + 0.4 * old), 0.02)
+			durations[duration_key] = merged
 			_client_config.values["connection"]["launch_durations"] = durations
 			_schedule_settings_save()
 		_apply_startup_options()
@@ -646,10 +654,33 @@ func _dismiss_launcher() -> void:
 	set_ui_interaction_mode(UiInteractionMode.FULL_INTERACTIVE)
 
 
-func _launch_stage(english: String, chinese: String, progress: float) -> void:
+func _begin_launch_timing() -> void:
+	_launch_stage_timings = {}
+	_launch_active_stage = "core"
+	_launch_stage_start_ms = Time.get_ticks_msec()
+
+
+func _record_launch_stage(next_stage: String) -> void:
+	var now := Time.get_ticks_msec()
+	if not _launch_active_stage.is_empty() and _launch_stage_start_ms > 0:
+		var dt := float(now - _launch_stage_start_ms) / 1000.0
+		if dt > 0.005:
+			_launch_stage_timings[_launch_active_stage] = float(_launch_stage_timings.get(_launch_active_stage, 0.0)) + dt
+	_launch_active_stage = next_stage
+	_launch_stage_start_ms = now
+
+
+func _finish_launch_timing() -> Dictionary:
+	_record_launch_stage("")
+	return _launch_stage_timings.duplicate()
+
+
+func _launch_stage(english: String, chinese: String, progress: float, stage_key: String = "") -> void:
+	if not stage_key.is_empty():
+		_record_launch_stage(stage_key)
 	if _launcher.is_pending():
-		_launcher.set_stage(english, chinese, progress)
-		await get_tree().create_timer(0.15).timeout
+		_launcher.set_stage(english, chinese, progress, stage_key)
+		await get_tree().process_frame
 
 
 func _toggle_command_palette() -> void:
@@ -1182,7 +1213,7 @@ func _load_opendrive_package(map_name: String, xodr_path: String, glb_path: Stri
 func _prepare_fleet_for_snapshot() -> void:
 	if _flat_2d_only() or snapshot_data.is_empty():
 		return
-	await _launch_stage("Preparing vehicles and pedestrians…", "正在准备车辆与行人资产…", 90.0)
+	await _launch_stage("Preparing vehicles and pedestrians…", "正在准备车辆与行人资产…", 90.0, "fleet")
 	_set_loading(true, _strings.text("Preparing vehicles and pedestrians…", "正在准备车辆与行人资产…"), true)
 	await get_tree().process_frame
 	await _scene_3d.prepare_fleet_for_snapshot(snapshot_data, get_tree())
@@ -1197,7 +1228,7 @@ func _mount_opendrive_glb(map_name: String, glb_path: String, finish_loading: bo
 			fa.close()
 
 	var size_tag := "%.1f MB" % glb_mb if glb_mb > 0.0 else "3D asset"
-	await _launch_stage("Loading 3D map…", "正在解析 3D 地图…", 55.0)
+	await _launch_stage("Loading 3D map…", "正在解析 3D 地图…", 55.0, "map_glb")
 	_set_loading(true, _strings.text("Loading %s (%s · 0.0s)…" % [map_name, size_tag], "正在解析 %s (%s · 0.0s)…" % [map_name, size_tag]), true)
 	await get_tree().process_frame
 
@@ -2407,7 +2438,7 @@ func _should_defer_ego_visual() -> bool:
 func _ensure_ego_visual_loaded() -> void:
 	if _flat_2d_only():
 		return
-	await _launch_stage("Preparing ego cockpit…", "正在准备主车座舱…", 95.0)
+	await _launch_stage("Preparing ego cockpit…", "正在准备主车座舱…", 95.0, "ego")
 	await _select_ego_model(String(_client_config.values["cockpit"]["ego_model"]), false)
 
 
