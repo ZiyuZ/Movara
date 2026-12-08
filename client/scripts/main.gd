@@ -1694,11 +1694,26 @@ func _map_workspace_available() -> bool:
 		or _hud.contact_details_visible() or _chrome.menu_open())
 
 
+func _preferred_initial_map_focus_core() -> Vector3:
+	for entity: Dictionary in snapshot_data.get("entities", []):
+		if String(entity.get("kind", "")) == "EgoVehicle":
+			var p: Dictionary = entity.get("pose", {}).get("position", {})
+			if p.has("x") and p.has("y"):
+				return Vector3(float(p["x"]), float(p["y"]), float(p.get("z", 0.0)))
+	for entity: Dictionary in snapshot_data.get("entities", []):
+		if String(entity.get("kind", "")) in ["BackgroundVehicle", "Cyclist", "Pedestrian"]:
+			var p: Dictionary = entity.get("pose", {}).get("position", {})
+			if p.has("x") and p.has("y"):
+				return Vector3(float(p["x"]), float(p["y"]), float(p.get("z", 0.0)))
+	var center := _tactical_2d.camera_center_core
+	return Vector3(center.x, center.y, 0.0)
+
+
 func _reset_map_context() -> void:
 	_map_overlay.dismiss_cards()
 	_map_overlay.set_follow(-1)
-	var center := _tactical_2d.camera_center_core
-	_scene_3d.reset_map_orbit(bridge.core_pos_to_godot(center.x, center.y, 0.0))
+	var focus := _preferred_initial_map_focus_core()
+	_scene_3d.reset_map_orbit(bridge.core_pos_to_godot(focus.x, focus.y, focus.z))
 
 
 func _refresh_map_overlay() -> void:
@@ -1729,7 +1744,8 @@ func _pick_map(pointer: Vector2, activate: bool = false) -> void:
 func _focus_map_junction(junction: Dictionary) -> void:
 	_map_overlay.set_follow(-1)
 	if map_orbit_mode:
-		_scene_3d.focus_map_junction(bridge.core_pos_to_godot(junction["x"], junction["y"], 0.8), int(junction["junction_id"]))
+		var z := float(junction.get("z", 0.0)) + 0.8
+		_scene_3d.focus_map_junction(bridge.core_pos_to_godot(junction["x"], junction["y"], z), int(junction["junction_id"]))
 	else:
 		_tactical_2d.focus_junction(junction)
 

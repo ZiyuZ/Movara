@@ -4,7 +4,7 @@ class_name UiProgressBar
 enum Mode { DETERMINATE, INDETERMINATE }
 
 const DEFAULT_HEIGHT := 9.0
-const PING_PONG_SPEED := 0.9
+const SWEEP_SPEED := 0.82
 
 var _mode: Mode = Mode.INDETERMINATE
 var _value: float = 0.0
@@ -67,12 +67,9 @@ func get_slider_rect() -> Rect2:
 	if _mode == Mode.DETERMINATE:
 		var fill_w := size.x * _value
 		return Rect2(0.0, 0.0, fill_w, size.y) if fill_w > 0.0 else Rect2()
-	var base_w := clampf(size.x * 0.28, 36.0, size.x * 0.5)
-	var stretch := absf(sin(_phase * PI))
-	var slider_w := clampf(base_w * (1.0 + 0.32 * stretch), 12.0, size.x * 0.85)
-	var travel := maxf(0.0, size.x - slider_w)
-	var t := 0.5 * (1.0 - cos(_phase * PI))
-	return Rect2(t * travel, 0.0, slider_w, size.y)
+	var band_w := clampf(size.x * 0.44, 68.0, size.x * 0.62)
+	var start_x := lerpf(-band_w, size.x, _phase)
+	return Rect2(start_x, 0.0, band_w, size.y)
 
 
 func _notification(what: int) -> void:
@@ -85,7 +82,7 @@ func _process(delta: float) -> void:
 	if not _active or _mode != Mode.INDETERMINATE:
 		set_process(false)
 		return
-	_phase = fposmod(_phase + maxf(delta, 0.0) * PING_PONG_SPEED, 2.0)
+	_phase = fposmod(_phase + maxf(delta, 0.0) * SWEEP_SPEED, 1.0)
 	queue_redraw()
 
 
@@ -108,5 +105,25 @@ func _draw() -> void:
 	var fill_rect := get_slider_rect()
 	if fill_rect.size.x <= 0.5:
 		return
-	_fill_style.set_corner_radius_all(mini(radius, maxi(1, roundi(fill_rect.size.x * 0.5))))
-	draw_style_box(_fill_style, fill_rect)
+	if _mode == Mode.DETERMINATE:
+		_fill_style.set_corner_radius_all(mini(radius, maxi(1, roundi(fill_rect.size.x * 0.5))))
+		draw_style_box(_fill_style, fill_rect)
+		return
+	var accent: Color = _fill_style.bg_color
+	var edge := Color(accent.r, accent.g, accent.b, 0.0)
+	var mid := Color(accent.r, accent.g, accent.b, 0.45)
+	var peak := Color(accent.r, accent.g, accent.b, 0.96)
+	var x0 := fill_rect.position.x
+	var w := fill_rect.size.x
+	var h := fill_rect.size.y
+	var stops := [0.0, 0.26, 0.5, 0.74, 1.0]
+	var colors := [edge, mid, peak, mid, edge]
+	for i in range(stops.size() - 1):
+		var ax: float = x0 + w * float(stops[i])
+		var bx: float = x0 + w * float(stops[i + 1])
+		var ca: Color = colors[i]
+		var cb: Color = colors[i + 1]
+		draw_polygon(
+			PackedVector2Array([Vector2(ax, 0.0), Vector2(bx, 0.0), Vector2(bx, h), Vector2(ax, h)]),
+			PackedColorArray([ca, cb, cb, ca])
+		)

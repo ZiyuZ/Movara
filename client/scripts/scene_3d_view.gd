@@ -6,6 +6,7 @@ const PedestrianGait := preload("res://scripts/pedestrian_gait.gd")
 const VehicleAssetLibrary := preload("res://scripts/vehicle_asset_library.gd")
 const LeftTurnSignals := preload("res://scripts/left_turn_signals.gd")
 const SpatialFrame := preload("res://scripts/spatial_frame.gd")
+const WheelSpin := preload("res://scripts/vehicle_wheel_spin.gd")
 
 const ROAD_MAT_COLOR := Color(0.145, 0.165, 0.195, 1.0)
 const SIDEWALK_MAT_COLOR := Color(0.24, 0.27, 0.31, 1.0)
@@ -493,7 +494,8 @@ func _compute_map_camera_pose(delta: float, ego_id: int) -> Transform3D:
 
 
 func project_map_junction(junction: Dictionary, bridge: MovaraBridge) -> Vector2:
-	var world := bridge.core_pos_to_godot(junction["x"], junction["y"], 0.20)
+	var z := float(junction.get("z", 0.0)) + 0.5
+	var world := bridge.core_pos_to_godot(junction["x"], junction["y"], z)
 	return Vector2.INF if camera.is_position_behind(world) else camera.unproject_position(world)
 
 
@@ -1403,29 +1405,29 @@ func sync_signals(bridge: MovaraBridge, snapshot: Dictionary) -> void:
 	var left_states := {}
 	for junction: Dictionary in snapshot.get("junction_signals", []):
 		var id := int(junction["junction_id"])
-		centers[id] = Vector2(junction["x"], junction["y"])
+		centers[id] = Vector3(float(junction["x"]), float(junction["y"]), float(junction.get("z", 0.0)))
 		states[id] = [junction["north_south"], junction["east_west"]]
 		left_states[id] = LeftTurnSignals.colors(junction)
 	var changed := centers != _signal_centers or states != _junction_light_states or left_states != _left_turn_states
 	if centers != _signal_centers:
 		var world_centers := {}
 		for id in centers:
-			var point: Vector2 = centers[id]
-			var world := bridge.core_pos_to_godot(point.x, point.y, 0.0)
-			world_centers[id] = Vector2(world.x, world.z)
+			var point: Vector3 = centers[id]
+			world_centers[id] = bridge.core_pos_to_godot(point.x, point.y, point.z)
 		for head: Dictionary in _glb_signal_nodes + _signal_lamps:
 			var closest := -1
 			var distance := INF
 			var pos: Vector3 = head["position"]
-			var position_xz := Vector2(pos.x, pos.z)
 			for id in world_centers:
-				var d := position_xz.distance_squared_to(world_centers[id])
+				var c3: Vector3 = world_centers[id]
+				var d := pos.distance_squared_to(c3)
 				if d < distance:
 					distance = d
 					closest = id
 			head["junction_id"] = closest
 			if closest != -1:
-				var offset := (world_centers[closest] as Vector2) - position_xz
+				var c3: Vector3 = world_centers[closest]
+				var offset := Vector2(c3.x - pos.x, c3.z - pos.z)
 				if head["group"] == "EastWest":
 					head["facing"] = Vector3.RIGHT if offset.x >= 0.0 else Vector3.LEFT
 					head["approach"] = "East" if offset.x >= 0.0 else "West"
@@ -1817,16 +1819,19 @@ func sync_snapshot(
 			_set_pedestrian_impact(node, impact_ids.has(id))
 
 		if kind in ["BackgroundVehicle", "Cyclist"]:
+			var veh_speed := float(e.get("speed", 0.0)) if not stopped else 0.0
 			_sync_npc_lights(node, [
 				bool(e.get("brake_light", false)),
 				bool(e.get("left_blinker", false)) and blink_on,
 				bool(e.get("right_blinker", false)) and blink_on,
 				bool(e.get("reverse_light", float(e.get("speed", 0.0)) < 0.0)),
 			])
+			if node.has_meta("wheel_spin"):
+				var spin: WheelSpin = node.get_meta("wheel_spin")
+				spin.update(veh_speed, travel, delta, float(e.get("steering_angle", 0.0)))
 			if kind == "Cyclist" and node.has_meta("cyclist_pedal"):
-				var speed := float(e.get("speed", 0.0)) if not stopped else 0.0
 				var pedal = node.get_meta("cyclist_pedal")
-				pedal.update(speed, minf(travel, speed * maxf(delta, 0.04) * 1.5), delta)
+				pedal.update(veh_speed, minf(travel, veh_speed * maxf(delta, 0.04) * 1.5), delta)
 		elif node.has_meta("pedestrian_visual"):
 			var gait: PedestrianGait = node.get_meta("gait") if node.has_meta("gait") else null
 			if gait == null:
@@ -2009,6 +2014,9 @@ func _create_npc_node(kind: String, entity: Dictionary) -> Node3D:
 				root.add_child(rig["node"])
 				root.set_meta("vehicle_lights", rig["lights"])
 				root.set_meta("front_view_bounds", rig["bounds"])
+				var wheel_spin := WheelSpin.new(root)
+				if wheel_spin.has_wheels():
+					root.set_meta("wheel_spin", wheel_spin)
 				return root
 
 		var body := MeshInstance3D.new()
