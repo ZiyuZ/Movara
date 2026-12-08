@@ -97,6 +97,27 @@ pub struct TrafficModelParams {
     pub keep_clear: bool,
     #[serde(default)]
     pub ignore_lights_ratio: f64,
+    /// A supplied value replaces the runtime density target. Omission preserves it.
+    #[serde(default)]
+    pub target_vehicle_count: Option<usize>,
+    #[serde(default = "default_dawdle")]
+    pub dawdle: f64,
+    #[serde(default = "default_leader_decel_est")]
+    pub leader_decel_est: f64,
+    #[serde(default)]
+    pub speed_diff_pct: f64,
+    #[serde(default = "default_lane_change_aggression")]
+    pub lane_change_aggression: f64,
+}
+
+const fn default_dawdle() -> f64 {
+    0.15
+}
+const fn default_leader_decel_est() -> f64 {
+    3.5
+}
+const fn default_lane_change_aggression() -> f64 {
+    1.0
 }
 
 impl Default for TrafficModelParams {
@@ -107,12 +128,29 @@ impl Default for TrafficModelParams {
 
 impl TrafficModelParams {
     pub(crate) fn validate(self) -> Result<(), CoreError> {
+        if let Some(count) = self.target_vehicle_count
+            && !(2..=80).contains(&count)
+        {
+            return Err(CoreError::InvalidParameter {
+                field: "target_vehicle_count".to_owned(),
+                reason: format!("{count} must be in [2, 80]"),
+            });
+        }
         for (field, value, min, max) in [
             ("time_headway_s", self.time_headway_s, 0.4, 4.0),
             ("min_gap_m", self.min_gap_m, 0.8, 8.0),
             ("max_accel", self.max_accel, 0.5, 6.0),
             ("comfort_decel", self.comfort_decel, 1.0, 8.0),
             ("ignore_lights_ratio", self.ignore_lights_ratio, 0.0, 1.0),
+            ("dawdle", self.dawdle, 0.0, 1.0),
+            ("leader_decel_est", self.leader_decel_est, 1.0, 8.0),
+            ("speed_diff_pct", self.speed_diff_pct, -0.30, 0.40),
+            (
+                "lane_change_aggression",
+                self.lane_change_aggression,
+                0.2,
+                2.5,
+            ),
         ] {
             ensure_finite(field, value)?;
             if !(min..=max).contains(&value) {
@@ -164,6 +202,15 @@ impl TrafficModelPreset {
             max_accel,
             comfort_decel,
             keep_clear: true,
+            target_vehicle_count: None,
+            dawdle: default_dawdle(),
+            leader_decel_est: default_leader_decel_est(),
+            speed_diff_pct: 0.0,
+            lane_change_aggression: if matches!(self, Self::CarlaTm) {
+                1.4
+            } else {
+                default_lane_change_aggression()
+            },
             ignore_lights_ratio: if matches!(self, Self::CarlaTm) {
                 0.08
             } else {
@@ -234,7 +281,7 @@ impl TrafficModelPreset {
                 // interval. Apply its acceleration over the actual tick.
                 let acceleration = 2.5 * params.max_accel * (1.0 - ratio) * (0.025 + ratio).sqrt();
                 let accelerated = speed + acceleration.min(params.max_accel) * dt;
-                let leader_braking = 3.5 * friction_scale;
+                let leader_braking = params.leader_decel_est * friction_scale;
                 let radicand = (braking * reaction).powi(2)
                     + braking
                         * (2.0 * (gap - params.min_gap_m).max(0.0) - speed * reaction
@@ -315,5 +362,65 @@ impl FromStr for TrafficModelPreset {
                 reason: format!("unknown preset {name:?}"),
             }),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_density_and_model_parameter_ranges() {
+        let defaults = TrafficModelParams::default();
+        for count in [2, 80] {
+            TrafficModelParams {
+                target_vehicle_count: Some(count),
+                ..defaults
+            }
+            .validate()
+            .unwrap();
+        }
+        for count in [1, 81] {
+            assert!(
+                TrafficModelParams {
+                    target_vehicle_count: Some(count),
+                    ..defaults
+                }
+                .validate()
+                .is_err()
+            );
+        }
+        type SetParameter = fn(&mut TrafficModelParams, f64);
+        let fields: [(SetParameter, f64, f64); 4] = [
+            (|p, v| p.dawdle = v, 0.0, 1.0),
+            (|p, v| p.leader_decel_est = v, 1.0, 8.0),
+            (|p, v| p.speed_diff_pct = v, -0.30, 0.40),
+            (|p, v| p.lane_change_aggression = v, 0.2, 2.5),
+        ];
+        for (set, min, max) in fields {
+            for value in [min, max, min - 0.01, max + 0.01, f64::NAN, f64::INFINITY] {
+                let mut params = defaults;
+                set(&mut params, value);
+                assert_eq!(
+                    params.validate().is_ok(),
+                    (min..=max).contains(&value),
+                    "{params:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn gipps_estimated_leader_braking_changes_safe_following_speed() {
+        let model = TrafficModelPreset::Gipps;
+        let speed = |estimate| {
+            let params = TrafficModelParams {
+                leader_decel_est: estimate,
+                ..model.default_params()
+            };
+            model.next_speed_with_params(params, 8.0, 13.0, (9.0, 4.0), 0.68, 0.2)
+        };
+        assert!(speed(1.0) > speed(3.5));
+        assert!(speed(3.5) > speed(8.0));
     }
 }

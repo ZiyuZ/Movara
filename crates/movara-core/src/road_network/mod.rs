@@ -334,6 +334,7 @@ pub struct OpenWorldTraffic {
     hazards: Vec<RoadHazard>,
     rng: DeterministicRng,
     cyclist_rng: DeterministicRng,
+    dawdle_rng: DeterministicRng,
     next_entity_id: u64,
     vehicles: Vec<NetworkVehicle>,
     cyclists: Vec<NetworkVehicle>,
@@ -523,6 +524,7 @@ impl OpenWorldTraffic {
             hazards: Vec::new(),
             rng,
             cyclist_rng: DeterministicRng::from_seed_and_entity(seed, u64::MAX - 2),
+            dawdle_rng: DeterministicRng::from_seed_and_entity(seed, u64::MAX - 3),
             next_entity_id,
             vehicles,
             cyclists: Vec::new(),
@@ -869,18 +871,37 @@ impl OpenWorldTraffic {
 
     pub fn set_traffic_model(&mut self, preset: TrafficModelPreset) {
         self.config.traffic_model = preset;
-        self.traffic_model_params = preset.default_params();
+        self.traffic_model_params = TrafficModelParams {
+            target_vehicle_count: self.traffic_model_params.target_vehicle_count,
+            ..preset.default_params()
+        };
     }
 
     pub fn set_traffic_model_with_params(
         &mut self,
         preset: TrafficModelPreset,
-        params: TrafficModelParams,
+        mut params: TrafficModelParams,
     ) -> Result<(), CoreError> {
         params.validate()?;
+        if let Some(target) = params.target_vehicle_count {
+            if target > self.config.target_vehicle_count {
+                self.fill_traffic_density(target)?;
+            }
+            self.config.target_vehicle_count = target;
+        } else {
+            params.target_vehicle_count = self.traffic_model_params.target_vehicle_count;
+        }
         self.config.traffic_model = preset;
         self.traffic_model_params = params;
         Ok(())
+    }
+
+    pub fn target_vehicle_count(&self) -> usize {
+        self.config.target_vehicle_count
+    }
+
+    pub fn set_traffic_params(&mut self, params: TrafficModelParams) -> Result<(), CoreError> {
+        self.set_traffic_model_with_params(self.traffic_model(), params)
     }
 
     pub fn traffic_model_params(&self) -> TrafficModelParams {

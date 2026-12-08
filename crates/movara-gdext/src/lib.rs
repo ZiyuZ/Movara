@@ -405,6 +405,15 @@ impl MovaraBridge {
         self.configure_traffic_model(&preset.to_string(), None)
     }
 
+    /// Apply the full OpenDRIVE parameter object locally or over TCP.
+    #[func]
+    pub fn set_traffic_params(&mut self, model: GString, params_json: GString) -> bool {
+        match serde_json::from_str(&params_json.to_string()) {
+            Ok(params) => self.configure_traffic_model(&model.to_string(), Some(params)),
+            Err(err) => self.fail_non_fatal(err.to_string()),
+        }
+    }
+
     #[func]
     pub fn set_traffic_model_params(
         &mut self,

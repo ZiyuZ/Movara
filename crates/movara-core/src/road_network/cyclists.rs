@@ -131,7 +131,7 @@ pub(super) fn parameters() -> TrafficModelParams {
         max_accel: 1.35,
         comfort_decel: COMFORT_DECEL,
         keep_clear: true,
-        ignore_lights_ratio: 0.0,
+        ..TrafficModelParams::default()
     }
 }
 

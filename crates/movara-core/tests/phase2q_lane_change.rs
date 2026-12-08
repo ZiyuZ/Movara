@@ -236,6 +236,35 @@ fn mobil_overtakes_slower_drivers_and_replays_exactly() {
 }
 
 #[test]
+fn mobil_aggression_changes_the_discretionary_incentive_threshold() {
+    let mut net = straight(true, false);
+    let source = net
+        .driving_lanes
+        .iter()
+        .find(|lane| lane.key.lane_id == -2)
+        .unwrap()
+        .index;
+    net.driving_lanes[source].speed_limit = 10.5;
+    net.entry_lanes = vec![source];
+    let config = TrafficFlowConfig {
+        target_vehicle_count: 1,
+        heterogeneity: 0.0,
+        ..Default::default()
+    };
+    let mut cautious = OpenWorldTraffic::new(net, config, 42).unwrap();
+    let mut eager = cautious.clone();
+    for (world, aggression) in [(&mut cautious, 0.2), (&mut eager, 2.5)] {
+        let mut params = world.traffic_model_params();
+        params.lane_change_aggression = aggression;
+        world.set_traffic_params(params).unwrap();
+        world.step(DT).unwrap();
+        assert_no_overlap(world, config);
+    }
+    assert!(cautious.vehicles()[0].lane_change.is_none());
+    assert!(eager.vehicles()[0].lane_change.is_some());
+}
+
+#[test]
 fn mandatory_change_reaches_the_planned_junction_connector() {
     let links = r#"<link><successor elementType="junction" elementId="10"/></link>"#;
     let approach = road(

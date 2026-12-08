@@ -282,6 +282,108 @@ impl SweptObbSafetyFilter<'_> {
 }
 
 impl OpenWorldTraffic {
+    pub(super) fn fill_traffic_density(&mut self, target: usize) -> Result<(), CoreError> {
+        if self.vehicles.len() >= target {
+            return Ok(());
+        }
+        let clearance = self
+            .config
+            .min_spawn_clearance_m
+            .max(self.config.vehicle_length + FOLLOW_MARGIN_M);
+        let margin = 0.5 * clearance;
+        let mut added = Vec::new();
+        let mut next_id = self.next_entity_id;
+        let ego_external = self.ego_external_physics.then(|| self.vehicles[0].id);
+        let eligible: Vec<_> = self
+            .network
+            .driving_lanes
+            .iter()
+            .filter(|lane| !lane.bicycle_only && !lane.is_junction_lane && lane.speed_limit > 0.0)
+            .collect();
+        for offset in [0.0, margin] {
+            let mut positions: Vec<_> = eligible
+                .iter()
+                .map(|lane| (*lane, margin + offset))
+                .collect();
+            while !positions.is_empty() && self.vehicles.len() + added.len() < target {
+                positions.retain_mut(|(lane, station)| {
+                    let s = *station;
+                    *station += clearance;
+                    s <= lane.length - margin && *station > s
+                });
+                for &(lane, next_station) in &positions {
+                    if self.vehicles.len() + added.len() == target {
+                        break;
+                    }
+                    let s = next_station - clearance;
+                    if self
+                        .network
+                        .lane_conflicts(lane.index)
+                        .iter()
+                        .any(|zone| s + margin >= zone.my_s_enter && s - margin <= zone.my_s_exit)
+                    {
+                        continue;
+                    }
+                    let road_users = || self.road_users().chain(&added);
+                    if road_users().any(|other| {
+                        Some(other.id) != ego_external
+                            && (other.lane_index == lane.index
+                                || other
+                                    .lane_change
+                                    .is_some_and(|change| change.target_lane == lane.index))
+                            && (s - other.s_along_lane).abs() < clearance
+                    }) {
+                        continue;
+                    }
+                    let mut candidate = spawn_vehicle(
+                        &self.network,
+                        &self.curve_limits,
+                        self.config,
+                        next_id,
+                        lane.index,
+                        s,
+                    )?;
+                    if !spawn_is_clear(self.config, &candidate, road_users())
+                        || self.spawn_obstructed(
+                            &candidate,
+                            self.pedestrians.iter().chain(&self.sidewalk_cyclists),
+                        )
+                    {
+                        continue;
+                    }
+                    // Merge newly inserted vehicles into the moving stream from rest.
+                    candidate.speed = 0.0;
+                    candidate.perceived_accel_timer = 0.0;
+                    added.push(candidate);
+                    next_id += 1;
+                }
+            }
+        }
+        self.total_spawned += added.len() as u64;
+        self.next_entity_id = next_id;
+        self.vehicles.extend(added);
+        Ok(())
+    }
+
+    fn spawn_obstructed<'a>(
+        &self,
+        vehicle: &NetworkVehicle,
+        mut sidewalk_users: impl Iterator<Item = &'a NetworkPedestrian>,
+    ) -> bool {
+        let (pose, shape, height) = body(vehicle, self.config);
+        self.hazards
+            .iter()
+            .any(|hazard| hazard.overlaps(pose, shape, height))
+            || sidewalk_users.any(|user| {
+                !are_vertically_separated(
+                    pose.position.z,
+                    height,
+                    user.pose.position.z,
+                    user.height(),
+                ) && footprints_overlap(shape, pose, user.footprint(), user.pose)
+            })
+    }
+
     pub(super) fn automatic_takeover_pose(&self) -> Result<(usize, f64, Pose3), CoreError> {
         let ego = self
             .vehicles
@@ -412,6 +514,7 @@ impl OpenWorldTraffic {
         pedestrians.extend(sidewalk_cyclists);
         let mut rng = self.rng;
         let mut cyclist_rng = self.cyclist_rng;
+        let mut dawdle_rng = self.dawdle_rng;
         let mut next_entity_id = self.next_entity_id;
         let clearance = self
             .config
@@ -503,6 +606,7 @@ impl OpenWorldTraffic {
                 if draw < preference {
                     cruise *= 1.08;
                 }
+                cruise *= 1.0 + motor_parameters.speed_diff_pct;
             }
             let parameters = if is_cyclist {
                 cyclists::parameters()
@@ -747,6 +851,12 @@ impl OpenWorldTraffic {
                 {
                     vehicle.speed = vehicle.speed.min(nominal_speed);
                 }
+            }
+            if model == TrafficModelPreset::Krauss {
+                // Scale the random speed reduction by the tick, independently of routing RNG.
+                vehicle.speed = (vehicle.speed
+                    - parameters.dawdle * parameters.max_accel * dt * dawdle_rng.next_f64())
+                .max(0.0);
             }
             // Follow the curve envelope with bounded service braking. Physical
             // conflicts can still demand stronger braking later in the step.
@@ -1001,10 +1111,7 @@ impl OpenWorldTraffic {
                         0.0,
                     )?;
                     if !spawn_is_clear(self.config, &candidate, vehicles.iter().chain(&cyclists))
-                        || self
-                            .hazards
-                            .iter()
-                            .any(|hazard| hazard.overlaps(candidate.pose, car_shape, car_height))
+                        || self.spawn_obstructed(&candidate, pedestrians.iter())
                     {
                         continue;
                     }
@@ -1073,6 +1180,7 @@ impl OpenWorldTraffic {
         self.signals = signals;
         self.rng = rng;
         self.cyclist_rng = cyclist_rng;
+        self.dawdle_rng = dawdle_rng;
         self.next_entity_id = next_entity_id;
         self.total_spawned += spawned_count as u64;
         self.total_despawned += despawned_count as u64;

@@ -409,11 +409,20 @@ impl NativeOpenWorldTraffic {
             keep_clear,
             ignore_lights_ratio: ignore_lights_ratio
                 .unwrap_or(preset.default_params().ignore_lights_ratio),
+            ..preset.default_params()
         };
         self.traffic
             .set_traffic_model_with_params(preset, params)
             .map_err(core_error_to_py)?;
         Ok(true)
+    }
+
+    pub fn set_traffic_params(&mut self, model: &str, params_json: &str) -> PyResult<()> {
+        let preset = model.parse().map_err(core_error_to_py)?;
+        let params = serde_json::from_str(params_json).map_err(json_error_to_py)?;
+        self.traffic
+            .set_traffic_model_with_params(preset, params)
+            .map_err(core_error_to_py)
     }
 
     pub fn set_traffic_heterogeneity(&mut self, heterogeneity: f64) -> PyResult<()> {

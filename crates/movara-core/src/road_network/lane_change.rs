@@ -116,13 +116,16 @@ impl OpenWorldTraffic {
             DriverStyle::Aggressive => (0.12, 0.16, 2.2),
             DriverStyle::SlowReaction => (0.4, 0.36, 2.9),
         };
-        let (politeness, threshold) = if self.traffic_model() == crate::TrafficModelPreset::CarlaTm
-        {
-            (politeness * 0.45, threshold * 0.5)
-        } else {
-            (politeness, threshold)
-        };
         let params = driver_parameters(self.traffic_model_params(), vehicle.driver_profile);
+        let carla_tm = self.traffic_model() == crate::TrafficModelPreset::CarlaTm;
+        let (politeness_scale, threshold_scale) = if carla_tm {
+            // Preserve the CarlaTm calibration at its default aggression of 1.4.
+            (0.63, 0.7)
+        } else {
+            (1.0, 1.0)
+        };
+        let politeness = politeness * (politeness_scale / params.lane_change_aggression);
+        let threshold = threshold * (threshold_scale / params.lane_change_aggression);
         let friction = self.effective_friction_at(vehicle.pose.position);
         let station = vehicle.s_along_lane;
         let speed = vehicle.speed;
@@ -133,9 +136,15 @@ impl OpenWorldTraffic {
         let here = Neighbors::at(&occupants[lane.index], vehicle);
         let dimensions = vehicle.dimensions(self.config);
         let length = dimensions.0;
+        let speed_scale = if carla_tm {
+            1.0 + params.speed_diff_pct
+        } else {
+            1.0
+        };
         let desired = |lane: &DirectedLane, profile: DriverProfile| {
             lane.speed_limit
                 .min(self.config.cruise_speed_mps * profile.speed_scale)
+                * speed_scale
         };
         let source_cruise = desired(lane, vehicle.driver_profile);
         let (source_gap, source_speed) = here.leader(station, source_cruise);

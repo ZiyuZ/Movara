@@ -3,9 +3,11 @@
 use std::net::TcpStream;
 use std::time::Duration;
 
+use movara_core::traffic_model::TrafficModelParams;
 use movara_core::{
-    Command, EntityId, EntityKind, EnvironmentState, HazardKind, PedestrianBehaviorState,
-    Precipitation, Vec2, Vec3,
+    Command, EntityId, EntityKind, EnvironmentState, HazardKind, OpenWorldTraffic,
+    PedestrianBehaviorState, Precipitation, RoadNetwork, TrafficFlowConfig, TrafficModelPreset,
+    Vec2, Vec3, parse_xodr,
 };
 use movara_server::protocol::{read_frame, write_frame};
 use movara_server::{ClientMessage, ClientRole, RunningServer, ServerConfig, ServerMessage};
@@ -26,6 +28,66 @@ fn connect_client(addr: std::net::SocketAddr, name: &str, role: ClientRole) -> T
     let welcome: ServerMessage = read_frame(&mut stream).expect("read welcome");
     assert!(matches!(welcome, ServerMessage::Welcome { .. }));
     stream
+}
+
+#[test]
+fn opendrive_accepts_legacy_model_params_and_applies_json_density_before_the_next_tick() {
+    let legacy = serde_json::json!({
+        "time_headway_s": 1.4, "min_gap_m": 2.5, "max_accel": 2.0,
+        "comfort_decel": 3.0, "keep_clear": true
+    });
+    assert_eq!(
+        serde_json::from_value::<TrafficModelParams>(legacy.clone()).unwrap(),
+        TrafficModelParams::default(),
+    );
+    assert_eq!(
+        TrafficModelPreset::CarlaTm
+            .default_params()
+            .lane_change_aggression,
+        1.4
+    );
+    let map = parse_xodr(
+        r#"<OpenDRIVE><header revMajor="1" revMinor="8"/>
+        <road id="1" length="180" junction="-1">
+        <planView><geometry s="0" x="0" y="0" hdg="0" length="180"><line/></geometry></planView>
+        <lanes><laneSection s="0"><right><lane id="-1" type="driving">
+        <width sOffset="0" a="3.5" b="0" c="0" d="0"/>
+        </lane></right></laneSection></lanes></road></OpenDRIVE>"#,
+    )
+    .unwrap();
+    let road = RoadNetwork::from_opendrive(&map, 2.5).unwrap();
+    let flow = TrafficFlowConfig {
+        target_vehicle_count: 2,
+        ..Default::default()
+    };
+    let world = OpenWorldTraffic::new(road, flow, 42).unwrap();
+    let config = ServerConfig {
+        bind_addr: "127.0.0.1:0".to_owned(),
+        ..Default::default()
+    };
+    let server = RunningServer::start_opendrive(config, world).unwrap();
+    let mut stream = connect_client(server.local_addr(), "density", ClientRole::Controller);
+    let mut params = legacy.clone();
+    params["target_vehicle_count"] = 8.into();
+    params["dawdle"] = 0.25.into();
+    params["leader_decel_est"] = 4.5.into();
+    params["speed_diff_pct"] = 0.15.into();
+    params["lane_change_aggression"] = 2.0.into();
+    for params in [params, legacy] {
+        let request = serde_json::json!({
+            "SetTrafficParams": { "preset": "CarlaTm", "params": params }
+        });
+        write_frame(&mut stream, &request).unwrap();
+        let reply: ServerMessage = read_frame(&mut stream).unwrap();
+        assert!(matches!(reply, ServerMessage::CommandAck { .. }));
+    }
+    write_frame(&mut stream, &ClientMessage::GetSnapshot).unwrap();
+    let ServerMessage::Snapshot { snapshot } = read_frame(&mut stream).unwrap() else {
+        panic!("expected snapshot");
+    };
+    assert_eq!(snapshot.tick, 0);
+    assert_eq!(snapshot.entities.len(), 8);
+    server.shutdown();
 }
 
 #[test]

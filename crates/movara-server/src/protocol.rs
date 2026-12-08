@@ -37,6 +37,7 @@ pub enum ClientMessage {
     GetMap,
     GetSnapshot,
     TriggerSuddenCross,
+    #[serde(alias = "SetTrafficParams")]
     SetTrafficModel {
         preset: TrafficModelPreset,
         params: Option<TrafficModelParams>,

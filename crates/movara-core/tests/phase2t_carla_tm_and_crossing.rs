@@ -56,6 +56,94 @@ fn place_ego(world: &mut OpenWorldTraffic, x: f64, speed: f64) {
 }
 
 #[test]
+fn changing_density_fills_clear_slots_immediately_and_lets_excess_traffic_exit() {
+    let config = TrafficFlowConfig {
+        target_vehicle_count: 2,
+        heterogeneity: 0.0,
+        ..Default::default()
+    };
+    let mut world = OpenWorldTraffic::new(network(true, false), config, 42).unwrap();
+    let mut params = world.traffic_model_params();
+    params.target_vehicle_count = Some(8);
+    world.set_traffic_params(params).unwrap();
+    assert_eq!(world.vehicles().len(), 8);
+    assert_eq!(world.total_spawned(), 8);
+    assert_separated(&world);
+    let mut stations: Vec<_> = world
+        .vehicles()
+        .iter()
+        .map(|car| car.s_along_lane)
+        .collect();
+    stations.sort_by(f64::total_cmp);
+    assert!(
+        stations
+            .windows(2)
+            .all(|pair| pair[1] - pair[0] >= config.min_spawn_clearance_m)
+    );
+    params.target_vehicle_count = Some(2);
+    world.set_traffic_params(params).unwrap();
+    assert_eq!(world.vehicles().len(), 8);
+    for _ in 0..1600 {
+        let stats = world.step(DT).unwrap();
+        assert_separated(&world);
+        if world.vehicles().len() == 2 {
+            assert_eq!(world.total_spawned(), 8);
+            return;
+        }
+        assert_eq!(stats.spawned_count, 0);
+    }
+    panic!("vehicles did not drain to the lower target");
+}
+
+#[test]
+fn krauss_dawdle_is_seeded_and_reduces_speed() {
+    let config = TrafficFlowConfig {
+        target_vehicle_count: 1,
+        traffic_model: TrafficModelPreset::Krauss,
+        ..Default::default()
+    };
+    let mut slowed = OpenWorldTraffic::new(network(false, false), config, 42).unwrap();
+    let mut unchanged = slowed.clone();
+    let mut params = slowed.traffic_model_params();
+    params.dawdle = 1.0;
+    slowed.set_traffic_params(params).unwrap();
+    let mut replay = slowed.clone();
+    params.dawdle = 0.0;
+    unchanged.set_traffic_params(params).unwrap();
+    for _ in 0..20 {
+        slowed.step(DT).unwrap();
+        replay.step(DT).unwrap();
+        unchanged.step(DT).unwrap();
+        assert_eq!(slowed.vehicles(), replay.vehicles());
+        assert!(slowed.vehicles()[0].speed < unchanged.vehicles()[0].speed);
+    }
+}
+
+#[test]
+fn carla_tm_speed_offset_changes_cruise_in_both_directions() {
+    let config = TrafficFlowConfig {
+        target_vehicle_count: 1,
+        heterogeneity: 0.0,
+        traffic_model: TrafficModelPreset::CarlaTm,
+        ..Default::default()
+    };
+    let world = OpenWorldTraffic::new(network(false, false), config, 42).unwrap();
+    let speed_at = |offset| {
+        let mut world = world.clone();
+        let mut params = world.traffic_model_params();
+        params.speed_diff_pct = offset;
+        world.set_traffic_params(params).unwrap();
+        for _ in 0..150 {
+            world.step(DT).unwrap();
+        }
+        world.vehicles()[0].speed
+    };
+    let baseline = speed_at(0.0);
+    assert!(speed_at(-0.30) < baseline * 0.75);
+    assert!(speed_at(0.40) > baseline * 1.2);
+}
+
+#[test]
 fn carla_tm_replays_and_replenishes_without_overlap() {
     let config = TrafficFlowConfig {
         target_vehicle_count: 8,
