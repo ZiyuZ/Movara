@@ -15,6 +15,7 @@ use crate::signal_control::{
 use crate::traffic_model::sumo::Leader;
 use crate::traffic_model::{DriverProfile, DriverStyle, TrafficModelPreset, sample_driver_profile};
 
+use super::StopReason;
 use super::cyclists;
 use super::geometry::{CURVE_LOOKAHEAD_M, blend_point, curve_approach_speed};
 use super::lane_change::{COOLDOWN_S, Neighbors, driver_parameters};
@@ -806,7 +807,10 @@ impl OpenWorldTraffic {
                         (distance, speed, apparent_decel(id), id);
                 }
             }
-            let nearest_gap = target_leader.map_or(gap, |(target_gap, ..)| gap.min(target_gap));
+            let nearest = target_leader
+                .filter(|(other, ..)| *other < gap)
+                .map_or((gap, leader_speed, lead_id), |(g, v, _, id)| (g, v, id));
+            let nearest_gap = nearest.0;
             let free_distance = (nearest_gap - 0.35).max(0.0);
             let rtor = rtor_thresholds(signals.config(), profile);
             let rtor_permitted = self.right_turn_on_red_permitted(
@@ -832,7 +836,9 @@ impl OpenWorldTraffic {
             } else {
                 red_or_yellow_stop(lane, &signals)
             };
+            let mut line_reason = StopReason::Signal;
             if let Some((_, false)) = vehicle.tm_junction() {
+                line_reason = StopReason::JunctionQueue;
                 stop_line = Some(signal_stop(lane));
             }
             if parameters.keep_clear
@@ -843,7 +849,10 @@ impl OpenWorldTraffic {
                     .all(|next| !self.junction_route_open(next, &occupants))
             {
                 let junction_stop = signal_stop(lane);
-                stop_line = Some(stop_line.map_or(junction_stop, |stop| stop.min(junction_stop)));
+                if stop_line.is_none_or(|stop| junction_stop < stop) {
+                    stop_line = Some(junction_stop);
+                    line_reason = StopReason::BlockedExit;
+                }
             }
             let signal_distance =
                 stop_line.map_or(f64::INFINITY, |stop| (stop - vehicle.s_along_lane).max(0.0));
@@ -884,21 +893,36 @@ impl OpenWorldTraffic {
             } else {
                 conflict_distance
             };
-            let yield_distance = self
-                .pedestrian_yield_distance(original, &pedestrians)
-                .min(conflict_stop)
-                .min(target_conflict.max(0.0))
-                .min(hazard_distance);
-            let mut stop_distance = signal_distance.min(yield_distance).min(sign_stop);
+            let mut stop_distance = f64::INFINITY;
+            let mut stop_reason = None;
+            let mut consider_stop = |distance: f64, reason| {
+                if distance < stop_distance {
+                    stop_distance = distance;
+                    stop_reason = Some(reason);
+                }
+            };
             if queued {
-                stop_distance = 0.0;
+                consider_stop(0.0, StopReason::DepartureDelay);
             }
+            consider_stop(signal_distance, line_reason);
+            consider_stop(
+                self.pedestrian_yield_distance(original, &pedestrians),
+                StopReason::Pedestrian,
+            );
+            consider_stop(
+                conflict_stop.min(target_conflict.max(0.0)),
+                StopReason::Conflict,
+            );
+            consider_stop(hazard_distance, StopReason::Hazard);
+            consider_stop(sign_stop, StopReason::Sign);
             if let Some(change) = vehicle.lane_change {
                 let target = &self.network.driving_lanes[change.target_lane];
                 let end =
                     red_or_yellow_stop(target, &signals).unwrap_or_else(|| signal_stop(target));
-                stop_distance =
-                    stop_distance.min((end.min(signal_stop(lane)) - vehicle.s_along_lane).max(0.0));
+                consider_stop(
+                    (end.min(signal_stop(lane)) - vehicle.s_along_lane).max(0.0),
+                    StopReason::LaneChange,
+                );
             }
             if self.ego_external_physics {
                 let ego = &self.vehicles[0];
@@ -923,7 +947,10 @@ impl OpenWorldTraffic {
                     original,
                     &[(lane.index, vehicle.s_along_lane, end)],
                 )? {
-                    stop_distance = stop_distance.min((distance - SAFETY_MARGIN_M).max(0.0));
+                    consider_stop(
+                        (distance - SAFETY_MARGIN_M).max(0.0),
+                        StopReason::ExternalEgo,
+                    );
                 }
             }
             let sumo = model.sumo_driver(parameters, friction);
@@ -988,9 +1015,6 @@ impl OpenWorldTraffic {
             }
             let decision = following.combine(stop_speed);
             let nominal_speed = if model == TrafficModelPreset::CarlaTm {
-                let nearest = target_leader
-                    .filter(|(other, ..)| *other < gap)
-                    .map_or((gap, leader_speed, lead_id), |(g, v, _, id)| (g, v, id));
                 let (unconstrained, actual) =
                     vehicle.tm_follow(cruise, nearest, stop_distance, parameters, friction, dt);
                 following.speed = unconstrained;
@@ -1063,6 +1087,15 @@ impl OpenWorldTraffic {
             }
             let travel = requested_travel.min(free_distance).min(stop_distance);
             vehicle.longitudinal_step = Some(super::LongitudinalStep {
+                start_speed: original.speed,
+                leader_id: nearest_gap.is_finite().then_some(nearest.2),
+                leader_gap_m: nearest_gap.is_finite().then_some(nearest_gap),
+                stop_reason,
+                stop_distance_m: stop_reason.map(|_| stop_distance),
+                requested_travel_m: requested_travel,
+                travel_limited_m: requested_travel - travel,
+                path_limited_m: 0.0,
+                swept_clipped_m: 0.0,
                 following_speed: following.speed,
                 nominal_speed,
                 requested_speed: vehicle.speed,
@@ -1103,6 +1136,9 @@ impl OpenWorldTraffic {
                 };
                 let (fraction, pose) =
                     safety.clip_lane_change(original, travel, progress, pose_at)?;
+                if let Some(step) = &mut vehicle.longitudinal_step {
+                    step.swept_clipped_m = travel * (1.0 - fraction);
+                }
                 let effective_dt = dt * fraction;
                 change.signal_lead_s = (lead - effective_dt).max(0.0);
                 change.progress = (change.progress
@@ -1258,6 +1294,19 @@ impl OpenWorldTraffic {
             }
             path.push((vehicle.lane_index, lane_start_s, s));
             let clipped = safety.clip(&self.network, original, &path)?;
+            if let Some(step) = &mut vehicle.longitudinal_step {
+                let path_length = path
+                    .iter()
+                    .map(|(_, start, end)| (end - start).max(0.0))
+                    .sum::<f64>();
+                let reduction = travel - path_length;
+                if reduction > 1e-9 {
+                    step.path_limited_m = reduction;
+                }
+                if let Some((_, _, safe_distance)) = clipped {
+                    step.swept_clipped_m = (path_length - safe_distance).max(0.0);
+                }
+            }
             if let Some((lane, station, distance)) = clipped {
                 exited = false;
                 if lane != vehicle.lane_index && model == TrafficModelPreset::CarlaTm {

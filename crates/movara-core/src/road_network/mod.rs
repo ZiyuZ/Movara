@@ -220,6 +220,14 @@ impl RoadNetwork {
         })
     }
 
+    /// Future lane indices accepted by manual motor routes, in network order.
+    pub fn motor_successors<'a>(
+        &'a self,
+        lane: &'a DirectedLane,
+    ) -> impl Iterator<Item = usize> + 'a {
+        self.usable_successors(lane, false)
+    }
+
     pub fn conflict_graph(&self) -> &ConflictGraph {
         &self.conflict_graph
     }
@@ -282,10 +290,32 @@ pub struct LaneChange {
     pub(super) signal_lead_s: f64,
 }
 
+/// Nearest virtual stopping point considered at the start of a tick.
+/// Its presence alone does not imply that the vehicle had to slow down.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StopReason {
+    Signal,
+    JunctionQueue,
+    BlockedExit,
+    DepartureDelay,
+    Pedestrian,
+    Conflict,
+    Hazard,
+    Sign,
+    LaneChange,
+    ExternalEgo,
+}
+
 /// Longitudinal decisions for the last automatic step. Speeds are in m/s.
 /// Compare with [`NetworkVehicle::speed`] for the executed result.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct LongitudinalStep {
+    pub start_speed: f64,
+    pub leader_id: Option<u64>,
+    pub leader_gap_m: Option<f64>,
+    pub stop_reason: Option<StopReason>,
+    pub stop_distance_m: Option<f64>,
     /// Model proposal for real leaders, before virtual stop constraints.
     pub following_speed: f64,
     /// Proposal including virtual stop constraints, before reaction delays.
@@ -296,6 +326,12 @@ pub struct LongitudinalStep {
     /// Travel shortened by a leader or stop line before path traversal.
     pub travel_limited: bool,
     pub swept_clipped: bool,
+    /// Longitudinal travel before geometric constraints, in metres.
+    pub requested_travel_m: f64,
+    /// Reductions at the stop or leader bound, lane transitions and final sweep.
+    pub travel_limited_m: f64,
+    pub path_limited_m: f64,
+    pub swept_clipped_m: f64,
 }
 
 /// Lightweight deterministic road-following vehicle managed by [`OpenWorldTraffic`].

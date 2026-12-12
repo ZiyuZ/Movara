@@ -308,11 +308,24 @@ fn safety_filter_checks_the_sweep_after_crossing_a_lane_boundary() {
     world.set_ego_external_physics(true).unwrap();
     let ego = Pose3::planar(20.0, 0.7, std::f64::consts::FRAC_PI_2);
     world.sync_ego_pose(ego, Vec3::ZERO).unwrap();
+    let start = world.vehicles()[1].s_along_lane;
     // Unconstrained travel would reach 35 m on the downstream lane, beyond the ego.
     world.step(8.0).unwrap();
     assert_no_overlap(&world, config);
     let npc = &world.vehicles()[1];
     assert_eq!(npc.lane_index, 2);
+    let step = npc.longitudinal_step.unwrap();
+    assert!(step.swept_clipped && step.swept_clipped_m > 10.0);
+    let distance = 60.0 - start + npc.s_along_lane;
+    assert!(
+        (step.requested_travel_m
+            - step.travel_limited_m
+            - step.path_limited_m
+            - step.swept_clipped_m
+            - distance)
+            .abs()
+            < 1e-7
+    );
     assert!(
         (15.0..17.0).contains(&npc.s_along_lane) && npc.brake_light,
         "{npc:?}"
@@ -601,6 +614,10 @@ fn verify_tm_crossing(net: RoadNetwork) {
         for car in world.vehicles().iter().filter(|c| c.id <= 2) {
             let start = &mut stopped_since[car.id as usize - 1];
             if car.speed < 0.001 && car.tm_junction() == Some((junction, false)) {
+                assert_eq!(
+                    car.longitudinal_step.unwrap().stop_reason,
+                    Some(movara_core::road_network::StopReason::JunctionQueue)
+                );
                 start.get_or_insert(tick);
             }
             if car.tm_junction() == Some((junction, true)) {
