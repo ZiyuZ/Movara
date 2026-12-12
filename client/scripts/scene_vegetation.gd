@@ -37,36 +37,44 @@ static func batch(root: Node3D, candidates: Array[MeshInstance3D], data: Diction
 		if leaves.size() == 1:
 			data.props.append({"path": root.get_path_to(leaves[0]), "foliage": false})
 			continue
-		var batch_node := MultiMeshInstance3D.new()
-		batch_node.name = "Vegetation_%d" % data.vegetation_batches
-		batch_node.layers = leaves[0].layers
-		batch_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		root.add_child(batch_node, true)
-		var instances := MultiMesh.new()
-		instances.transform_format = MultiMesh.TRANSFORM_3D
-		instances.mesh = leaves[0].mesh
-		instances.instance_count = leaves.size()
 		var transforms: Array[Transform3D] = []
 		var sources: Array[NodePath] = []
-		var bounds := AABB()
+		var mesh: Mesh = leaves[0].mesh
+		var layers: int = leaves[0].layers
 		for leaf: MeshInstance3D in leaves:
-			var xform := root.transform.affine_inverse() * SpatialFrame.map_transform(leaf)
-			var box := xform * leaf.mesh.get_aabb()
-			bounds = box if transforms.is_empty() else bounds.merge(box)
-			instances.set_instance_transform(transforms.size(), xform)
-			transforms.append(xform)
+			transforms.append(root.transform.affine_inverse() * SpatialFrame.map_transform(leaf))
 			sources.append(root.get_path_to(leaf))
 			_remove_leaf(leaf, root)
-		instances.custom_aabb = bounds
-		batch_node.multimesh = instances
-		batch_node.set_meta("vegetation", true)
-		batch_node.set_meta("source_paths", sources)
-		# The headless renderer discards MultiMesh buffers. Store the transforms
-		# alongside the mesh so a CLI-built package also works on a GPU.
-		batch_node.set_meta("transforms", transforms)
-		data.props.append({"path": root.get_path_to(batch_node), "foliage": false, "vegetation": true})
-		data.vegetation_instances += leaves.size()
-		data.vegetation_batches += 1
+		add_batch(root, mesh, layers, transforms, sources, data)
+
+
+static func add_batch(root: Node3D, mesh: Mesh, layers: int, transforms: Array[Transform3D],
+		sources: Array[NodePath], data: Dictionary) -> MultiMeshInstance3D:
+	var batch_node := MultiMeshInstance3D.new()
+	batch_node.name = "Vegetation_%d" % data.vegetation_batches
+	batch_node.layers = layers
+	batch_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(batch_node, true)
+	var instances := MultiMesh.new()
+	instances.transform_format = MultiMesh.TRANSFORM_3D
+	instances.mesh = mesh
+	instances.instance_count = transforms.size()
+	var bounds := AABB()
+	for i in transforms.size():
+		var box := transforms[i] * mesh.get_aabb()
+		bounds = box if i == 0 else bounds.merge(box)
+		instances.set_instance_transform(i, transforms[i])
+	instances.custom_aabb = bounds
+	batch_node.multimesh = instances
+	batch_node.set_meta("vegetation", true)
+	batch_node.set_meta("source_paths", sources)
+	# The headless renderer discards MultiMesh buffers. Store the transforms
+	# alongside the mesh so a CLI-built package also works on a GPU.
+	batch_node.set_meta("transforms", transforms)
+	data.props.append({"path": root.get_path_to(batch_node), "foliage": false, "vegetation": true})
+	data.vegetation_instances += transforms.size()
+	data.vegetation_batches += 1
+	return batch_node
 
 
 static func _remove_leaf(leaf: MeshInstance3D, root: Node3D) -> void:

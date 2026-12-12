@@ -1,7 +1,8 @@
 extends "res://scripts/road_map_layer.gd"
 ## Render an OpenDRIVE-only map using the same strips and paint as the digital map.
 
-const VERSION := 6
+const VERSION := 7
+const Details := preload("res://scripts/semantic_details.gd")
 const ASPHALT_3D := Color("#555961")
 const CONCRETE := Color("#b4afa3")
 const STEEL := Color("#505762")
@@ -9,8 +10,8 @@ var _triangles := {}
 var _materials := {}
 
 
-static func cache_key(network: String) -> String:
-	return ("semantic:%d:%s" % [VERSION, network]).sha256_text()
+static func cache_key(network: String, config: Dictionary) -> String:
+	return JSON.stringify([VERSION, Engine.get_version_info().hex, network, config], "", true, true).sha256_text()
 
 
 static func _world(p: Dictionary) -> Vector3:
@@ -47,9 +48,10 @@ func _triangle(kind: String, color: Color, a: Vector3, b: Vector3, c: Vector3) -
 	var mesh: SurfaceTool = _triangles[key]
 	# Lanes on opposite sides of the reference line have opposite winding.
 	mesh.set_normal(normal.normalized() if normal.y > 0 else -normal.normalized())
-	mesh.add_vertex(a)
-	mesh.add_vertex(b if normal.y > 0 else c)
-	mesh.add_vertex(c if normal.y > 0 else b)
+	for p: Vector3 in [a, b if normal.y > 0 else c, c if normal.y > 0 else b]:
+		if color == ASPHALT_3D:
+			mesh.set_uv(Vector2(p.x, -p.z) / 8.0)
+		mesh.add_vertex(p)
 
 
 func _quad(kind: String, color: Color, a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
@@ -154,9 +156,11 @@ func add_fixture(root: Node3D, marker: Dictionary) -> void:
 		_mesh(head, "Legend", text, Vector3.BACK * 0.05)
 
 
-func generate(network: Dictionary) -> Node3D:
+func generate(network: Dictionary, config: Dictionary) -> Node3D:
 	var root := Node3D.new()
 	root.name = "SemanticRoads"
+	if config.asphalt:
+		Details.texture_asphalt(_material(ASPHALT_3D), config.seed)
 	_road_geometry(network)
 	var low := _world(network.bounds_min)
 	var high := _world(network.bounds_max)
@@ -170,4 +174,5 @@ func generate(network: Dictionary) -> Node3D:
 		_mesh(root, key, mesh.commit())
 	for marker in network.get("signals", []):
 		add_fixture(root, marker)
+	Details.add_buildings(root, config.buildings)
 	return root

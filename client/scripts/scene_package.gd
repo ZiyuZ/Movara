@@ -105,10 +105,15 @@ static func prepare(entry: Dictionary) -> Dictionary:
 		# The visual reader checks the source and renderer version independently.
 		info.merge({"format": FORMAT, "version": VERSION, "network": digest,
 			"network_source": key, "network_revision": NETWORK_REVISION}, true)
-	if entry.model.is_empty() and info.get("visual_source") != SemanticScene.cache_key(info.network):
-		clear_visual(info)
+	var settings := {}
+	if entry.model.is_empty():
+		# A malformed sidecar affects 3D only. Digital maps can still use the network.
+		settings = SemanticScene.Details.read_config(entry.source.get_basename() + ".scene.json")
+		if settings.ok and info.get("visual_source") != SemanticScene.cache_key(info.network, settings.config):
+			clear_visual(info)
 	info.name = entry.name
-	return {"ok": true, "path": path, "info": info, "model": entry.model, "compiled": false, "network_hit": hit}
+	return {"ok": true, "path": path, "info": info, "model": entry.model, "compiled": false,
+		"network_hit": hit, "settings": settings}
 
 
 static func clear_visual(info: Dictionary) -> void:
@@ -180,7 +185,9 @@ static func _read_visual(package: Dictionary, batch: bool) -> Dictionary:
 	var key := ""
 	var generate: bool = package.model.is_empty() and not package.compiled
 	if generate:
-		key = SemanticScene.cache_key(info.network)
+		if not package.settings.ok:
+			return package.settings
+		key = SemanticScene.cache_key(info.network, package.settings.config)
 	elif not package.compiled:
 		key = _visual_key(package.model, batch)
 		if key.is_empty():
@@ -228,8 +235,11 @@ static func load_visual(package: Dictionary, tree: SceneTree, batch := true,
 		await converting.call()
 	var built: Dictionary
 	if parsed.has("network"):
-		var generated := SemanticScene.new().generate(parsed.network)
+		var config: Dictionary = package.settings.config
+		var generated := SemanticScene.new().generate(parsed.network, config)
 		built = await Importer.prepare_scene(generated, false, tree, progress, false)
+		SemanticScene.Details.add_trees(generated, config, built)
+		built.procedural = {"version": SemanticScene.VERSION, "network": package.info.network, "config": config}
 	else:
 		built = await Importer.build(parsed, tree, progress, batch)
 	if not built.ok:
