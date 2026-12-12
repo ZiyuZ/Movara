@@ -246,7 +246,7 @@ func set_language(language: String) -> void:
 		var titles: Array = _localized[control]
 		control.set("text", _text(titles[0], titles[1]))
 	for index in _maps.size():
-		_map.set_item_text(index, _text("Built-in Ring", "内置环路") if _maps[index]["xodr"] == "" else _maps[index]["name"])
+		_map.set_item_text(index, _text("Built-in Ring", "内置环路") if _maps[index]["source"] == "" else _maps[index]["name"])
 	var index := 0
 	for titles in _models.values():
 		_model.set_item_text(index, _text(titles[0], titles[1]))
@@ -428,10 +428,10 @@ func _request_remote() -> void:
 
 
 func _refresh_controls() -> void:
-	var has_xodr: bool = _map.selected >= 0 and _map.selected < _maps.size() and _maps[_map.selected]["xodr"] != ""
+	var has_network: bool = _map.selected >= 0 and _map.selected < _maps.size() and _maps[_map.selected]["source"] != ""
 	_map.disabled = _busy
-	_model.disabled = _busy or not has_xodr
-	_model_note.visible = not has_xodr
+	_model.disabled = _busy or not has_network
+	_model_note.visible = not has_network
 	_host.editable = not _busy
 	_port.editable = not _busy
 	_initial_view.disabled = _busy

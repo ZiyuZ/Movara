@@ -1,6 +1,6 @@
 extends Control
 
-const SceneImporter := preload("res://scripts/scene_importer.gd")
+const ScenePackage := preload("res://scripts/scene_package.gd")
 const DebugScenarioPresets := preload("res://scripts/debug_scenario_presets.gd")
 const RemoteMovaraClient := preload("res://scripts/remote_movara_client.gd")
 const LauncherOverlay := preload("res://scripts/launcher_overlay.gd")
@@ -112,7 +112,7 @@ var _titlebar_space: Control
 var _free_look_dragging := false
 var _panels: SettingsPanels
 var _hud: ViewportHud
-var _pending_opendrive_map: Dictionary = {}
+var _pending_scene: Dictionary = {}
 var _pending_ring_3d: bool = false
 
 
@@ -555,7 +555,7 @@ func _start_saved_local() -> bool:
 
 func _apply_startup_options() -> void:
 	var connection: Dictionary = _client_config.values["connection"]
-	if _flat_2d_only() or (bridge.is_remote() and map_data.has("driving_lanes") and _pending_opendrive_map.is_empty()):
+	if _flat_2d_only() or (bridge.is_remote() and map_data.has("driving_lanes") and _pending_scene.is_empty()):
 		is_3d_view = false
 		map_orbit_mode = false
 		is_driver_cam = false
@@ -572,9 +572,9 @@ func _apply_startup_options() -> void:
 
 func _start_local_map(map_id: String, preset: String) -> bool:
 	for entry in _available_maps:
-		if entry["id"] != map_id or entry["xodr"] == "":
+		if entry["id"] != map_id or entry["source"] == "":
 			continue
-		if not await _load_opendrive_package(entry["name"], entry["xodr"], entry["glb"]):
+		if not await _load_scene_package(entry):
 			return false
 		_save_local_launcher_options(map_id, preset)
 		_send_traffic_params(true)
@@ -1075,37 +1075,10 @@ func _clear_hazards() -> void:
 
 
 func _populate_maps() -> void:
-	_available_maps.clear()
-	_available_maps.append({"id": BUILT_IN_MAP, "name": "Built-in Ring", "xodr": "", "glb": ""})
-
-	var project_dir := ProjectSettings.globalize_path("res://")
-	var repo_root := project_dir.path_join("..").simplify_path()
-	for rel in [".local/maps", "assets/maps"]:
-		var maps_dir := repo_root.path_join(rel)
-		var dir := DirAccess.open(maps_dir)
-		if dir == null:
-			continue
-		dir.list_dir_begin()
-		var sub := dir.get_next()
-		while sub != "":
-			if dir.current_is_dir() and not sub.begins_with("."):
-				var sub_path := maps_dir.path_join(sub)
-				var xodr_path := sub_path.path_join(sub + ".xodr")
-				if FileAccess.file_exists(xodr_path):
-					var glb_path := sub_path.path_join(sub + ".glb")
-					if not FileAccess.file_exists(glb_path):
-						glb_path = sub_path.path_join(sub + ".gltf")
-					_available_maps.append({
-						"id": "map.%s.%s" % [rel.get_base_dir().trim_prefix("."), sub.to_snake_case()],
-						"name": sub,
-						"xodr": xodr_path,
-						"glb": glb_path,
-					})
-			sub = dir.get_next()
-		dir.list_dir_end()
+	_available_maps = ScenePackage.discover(BUILT_IN_MAP)
 	for index in _available_maps.size():
 		var name_text := String(_available_maps[index]["name"])
-		var title_zh := "内置环路" if String(_available_maps[index]["xodr"]).is_empty() else name_text
+		var title_zh := "内置环路" if String(_available_maps[index]["source"]).is_empty() else name_text
 		_command_palette.register_command(_map_command_id(index), "Map", "地图", name_text, title_zh,
 			["switch", "scenario", "切换", "场景"], _on_map_selected.bind(index))
 
@@ -1166,9 +1139,8 @@ func _toggle_flat_2d_mode() -> void:
 		is_running = false
 		_scene_3d.ego_vehicle.set_simulation_paused(true)
 		await _select_ego_model(String(_client_config.values["cockpit"]["ego_model"]), false)
-		if not _pending_opendrive_map.is_empty() and not bool(_pending_opendrive_map.get("loaded", false)):
-			await _mount_opendrive_glb(String(_pending_opendrive_map["name"]), String(_pending_opendrive_map["glb"]), false)
-			_pending_opendrive_map["loaded"] = true
+		if not _pending_scene.is_empty() and not bool(_pending_scene.get("loaded", false)):
+			await _mount_scene()
 		elif _pending_ring_3d:
 			_pending_ring_3d = false
 			_scene_3d.build_from_map(bridge, map_data)
@@ -1182,7 +1154,8 @@ func _toggle_flat_2d_mode() -> void:
 	_refresh_labels()
 
 
-func _load_opendrive_package(map_name: String, xodr_path: String, glb_path: String) -> bool:
+func _load_scene_package(entry: Dictionary) -> bool:
+	var map_name: String = entry.name
 	_notice_banner.visible = false
 	var was_running := is_running
 	is_running = false
@@ -1190,10 +1163,11 @@ func _load_opendrive_package(map_name: String, xodr_path: String, glb_path: Stri
 	_set_loading(true, _strings.text("Loading road network (%s)…" % map_name, "正在加载路网 (%s)…" % map_name), true)
 	await get_tree().process_frame
 
-	if not bridge.load_opendrive_map(xodr_path, int(_client_config.values["traffic"]["target_vehicle_count"]), FIXED_DT, DEFAULT_SEED):
+	var package := ScenePackage.open(entry)
+	if not package.ok or not bridge.load_opendrive_map(package.path, int(_client_config.values["traffic"]["target_vehicle_count"]), FIXED_DT, DEFAULT_SEED):
 		_set_loading(false)
 		is_running = was_running
-		_notice_label.text = "Failed to load OpenDRIVE `%s`: %s" % [map_name, bridge.last_error()]
+		_notice_label.text = "Failed to load map %s: %s" % [map_name, bridge.last_error() if package.ok else package.error]
 		_notice_banner.visible = true
 		return false
 
@@ -1209,14 +1183,13 @@ func _load_opendrive_package(map_name: String, xodr_path: String, glb_path: Stri
 	_scene_3d.ego_vehicle.set_manual_enabled(false)
 	map_data = {"opendrive": map_name}
 	_pending_ring_3d = false
-	_pending_opendrive_map = {"name": map_name, "xodr": xodr_path, "glb": glb_path, "loaded": false}
+	_pending_scene = package
 	var net: Dictionary = JSON.parse_string(bridge.get_opendrive_network_json())
 	_tactical_2d.set_opendrive_network(net)
 	_scene_3d.set_map_extent(_tactical_2d.get_map_span_m())
 
 	if not _flat_2d_only():
-		await _mount_opendrive_glb(map_name, glb_path, false)
-		_pending_opendrive_map["loaded"] = true
+		await _mount_scene()
 
 	prev_snapshot_data = {}
 	_sync_environment_preset()
@@ -1241,45 +1214,23 @@ func _prepare_fleet_for_snapshot() -> void:
 	await _scene_3d.prepare_fleet_for_snapshot(snapshot_data, get_tree(), _launcher.set_fleet_progress)
 
 
-func _mount_opendrive_glb(map_name: String, glb_path: String, finish_loading: bool = true) -> void:
-	var glb_mb := 0.0
-	if FileAccess.file_exists(glb_path):
-		var fa := FileAccess.open(glb_path, FileAccess.READ)
-		if fa != null:
-			glb_mb = float(fa.get_length()) / (1024.0 * 1024.0)
-			fa.close()
-
-	var size_tag := "%.1f MB" % glb_mb if glb_mb > 0.0 else "3D asset"
-	await _launch_stage("Loading 3D map…", "正在解析 3D 地图…", 55.0, "map_glb")
-	_set_loading(true, _strings.text("Loading %s (%s · 0.0s)…" % [map_name, size_tag], "正在解析 %s (%s · 0.0s)…" % [map_name, size_tag]), true)
-	await get_tree().process_frame
-
-	var worker := Thread.new()
-	var start_ms := Time.get_ticks_msec()
-	var start_error := worker.start(SceneImporter.parse.bind(glb_path))
-	if start_error != OK:
-		_notice_label.text = error_string(start_error)
-		_notice_banner.show()
-		_set_loading(false)
-		return
-	while worker.is_alive():
-		var elapsed_s := float(Time.get_ticks_msec() - start_ms) / 1000.0
-		_loading_label.text = _strings.text("Loading %s (%s · %.1fs)…" % [map_name, size_tag, elapsed_s], "正在解析 %s (%s · %.1fs)…" % [map_name, size_tag, elapsed_s])
-		await get_tree().process_frame
-	var parsed: Dictionary = worker.wait_to_finish()
-
+func _show_conversion_stage() -> void:
 	await _launch_stage("Preparing materials and collisions…", "正在处理材质与碰撞体…", 75.0, "convert")
-	_set_loading(true, _strings.text("Loading map scene (%s)…" % map_name, "正在加载地图场景 (%s)…" % map_name), true)
-	await get_tree().process_frame
 
-	var imported := await SceneImporter.build(parsed, get_tree(), _launcher.set_stage_progress)
+
+func _mount_scene() -> void:
+	var map_name: String = _pending_scene.info.name
+	await _launch_stage("Loading 3D map…", "正在加载三维场景…", 55.0, "map_glb")
+	_set_loading(true, _strings.text("Loading %s…" % map_name, "正在加载 %s…" % map_name), true)
+	await get_tree().process_frame
+	var imported := await ScenePackage.load_visual(_pending_scene, get_tree(), true,
+		_launcher.set_stage_progress, _show_conversion_stage)
 	await _launch_stage("Mounting scene…", "正在挂载场景…", 85.0, "mount")
-	var load_res := _scene_3d.mount_imported_scene(imported)
-	if not bool(load_res.get("ok", false)):
-		_notice_label.text = "3D scene notice (%s): %s" % [map_name, String(load_res.get("error", ""))]
+	var result := _scene_3d.mount_imported_scene(imported)
+	_pending_scene.loaded = result.ok
+	if not result.ok:
+		_notice_label.text = "3D scene notice (%s): %s" % [map_name, result.error]
 		_notice_banner.visible = true
-	if finish_loading:
-		_set_loading(false)
 
 
 func _init_local() -> bool:
@@ -1336,17 +1287,22 @@ func _on_backend_ready() -> void:
 	else:
 		_tactical_2d.set_map_data(map_data)
 	_scene_3d.set_map_extent(_tactical_2d.get_map_span_m())
-	_pending_opendrive_map = {}
+	_pending_scene = {}
 	if remote_opendrive:
 		_pending_ring_3d = false
 		_scene_3d.build_from_map(bridge, {})
 		for entry: Dictionary in _available_maps:
-			if entry["name"] == map_data.get("name") and not String(entry["glb"]).is_empty():
-				_pending_opendrive_map = {"name": entry["name"], "glb": entry["glb"], "loaded": false}
+			if entry.name != map_data.get("name") or entry.source.is_empty():
+				continue
+			var package := ScenePackage.open(entry)
+			if not package.ok:
+				_notice_label.text = package.error
+				_notice_banner.show()
+			elif ScenePackage.has_visual(package):
+				_pending_scene = package
 				if not _flat_2d_only():
-					await _mount_opendrive_glb(entry["name"], entry["glb"], false)
-					_pending_opendrive_map["loaded"] = true
-				break
+					await _mount_scene()
+			break
 	elif _flat_2d_only():
 		_pending_ring_3d = true
 	else:
@@ -2599,22 +2555,19 @@ func _run_headless_verification() -> void:
 
 func _run_opendrive_verification() -> void:
 	print("OPENDRIVE_VERIFY_START")
-	var project_dir := ProjectSettings.globalize_path("res://")
-	var repo_root := project_dir.path_join("..").simplify_path()
 	for name_str in ["ScenarioBasic", "TunnelAndBridge"]:
-		var base_dir := repo_root.path_join(".local/maps").path_join(name_str)
-		var xodr := base_dir.path_join(name_str + ".xodr")
-		var glb := base_dir.path_join(name_str + ".glb")
-		if not FileAccess.file_exists(xodr) or not FileAccess.file_exists(glb):
+		var entry := ScenePackage.source(ScenePackage.project_root().path_join(".local/maps").path_join(name_str))
+		if not FileAccess.file_exists(entry.source) or entry.model.is_empty():
 			print("SKIP: ", name_str)
 			continue
-		if not bridge.load_opendrive_map(xodr, 16, FIXED_DT, DEFAULT_SEED):
-			printerr("FAIL: load_opendrive_map failed for ", name_str, ": ", bridge.last_error())
+		var package := ScenePackage.open(entry)
+		if not package.ok or not bridge.load_opendrive_map(package.path, 16, FIXED_DT, DEFAULT_SEED):
+			printerr("FAIL: map import: ", name_str, ": ", bridge.last_error() if package.ok else package.error)
 			get_tree().quit(1)
 			return
 		var net: Dictionary = JSON.parse_string(bridge.get_opendrive_network_json())
 		_tactical_2d.set_opendrive_network(net)
-		var imported := await SceneImporter.build(SceneImporter.parse(glb))
+		var imported := await ScenePackage.load_visual(package, get_tree())
 		var res := _scene_3d.mount_imported_scene(imported)
 		if not bool(res.get("ok", false)):
 			printerr("FAIL: scene import failed for ", name_str, ": ", res)
@@ -2632,7 +2585,7 @@ func _run_opendrive_verification() -> void:
 				return
 		_pull_snapshot(true)
 		_render_views(0.0, 1.0)
-		print("PASS: %s (.xodr + .glb loaded, road_colliders=%d, flipped_fixed=%s, active_vehicles=%d)" % [
+		print("PASS: %s (Movara scene, road_colliders=%d, flipped_fixed=%s, active_vehicles=%d)" % [
 			name_str, colliders, str(res.get("flipped_fixed", false)), snapshot_data.get("entities", []).size()
 		])
 	print("OPENDRIVE_VERIFY_OK")
