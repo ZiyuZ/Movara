@@ -440,6 +440,32 @@ impl NativeOpenWorldTraffic {
             .map_err(core_error_to_py)
     }
 
+    pub fn set_tm_settings(&mut self, vehicle_id: u64, settings_json: &str) -> PyResult<()> {
+        let settings = serde_json::from_str(settings_json).map_err(json_error_to_py)?;
+        self.traffic
+            .set_tm_settings(vehicle_id, settings)
+            .map_err(core_error_to_py)
+    }
+
+    pub fn set_tm_route(&mut self, vehicle_id: u64, lane_indices: Vec<usize>) -> PyResult<()> {
+        self.traffic
+            .set_tm_route(vehicle_id, &lane_indices)
+            .map_err(core_error_to_py)
+    }
+
+    pub fn tm_state_json(&self, vehicle_id: u64) -> PyResult<String> {
+        let car = self
+            .traffic
+            .tm_vehicle(vehicle_id)
+            .map_err(core_error_to_py)?;
+        serde_json::to_string(&serde_json::json!({
+            "lane_index":car.lane_index,
+            "route":car.tm_route().collect::<Vec<_>>(),
+            "control":car.tm_control(),
+            "junction":car.tm_junction().map(|(id, released)| serde_json::json!({"id": id, "released":released})),
+        })).map_err(json_error_to_py)
+    }
+
     pub fn trigger_sudden_cross(&mut self) -> bool {
         self.traffic.trigger_sudden_cross()
     }

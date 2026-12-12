@@ -56,6 +56,37 @@ def test_scenario_applies_native_traffic_model(xodr: Path, preset: str) -> None:
     session.step()
 
 
+def test_per_vehicle_tm_settings_and_route(xodr: Path) -> None:
+    session = LocalSession.from_opendrive(xodr, target_vehicle_count=1)
+    with pytest.raises(ValueError, match='CarlaTm'):
+        session.tm_state(1)
+    session.set_traffic_model('CarlaTm')
+    session.configure_tm_vehicle(
+        1, desired_speed_kmh=18, distance_to_leading_vehicle=3, auto_lane_change=False
+    )
+    session.set_tm_route(1, [])
+    assert session.tm_state(1)['control'] is None
+    with pytest.raises(ValueError, match='either'):
+        session.configure_tm_vehicle(1, percentage_speed_difference=20, desired_speed_kmh=18)
+    with pytest.raises(ValueError):
+        session.configure_tm_vehicle(1, ignore_lights_percentage=101)
+    with pytest.raises(ValueError):
+        session.set_tm_route(1, [999])
+    with pytest.raises(ValueError):
+        session.tm_state(999)
+    session.step()
+    state = session.tm_state(1)
+    assert state['route'] == [] and state['junction'] is None
+    assert state['control']['target_mps'] == 5
+    assert state['control']['brake'] > 0
+    session.configure_tm_vehicle(1, percentage_speed_difference=20)
+    session.step()
+    slower = session.tm_state(1)['control']['target_mps']
+    session.configure_tm_vehicle(1)
+    session.step()
+    assert slower == pytest.approx(0.8 * session.tm_state(1)['control']['target_mps'])
+
+
 def test_model_changes_only_reseed_speeds_before_first_step(xodr: Path) -> None:
     session = LocalSession.from_opendrive(xodr, target_vehicle_count=16)
     initial = session.snapshot_dict()['entities']

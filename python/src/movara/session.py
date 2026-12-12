@@ -341,6 +341,46 @@ class LocalSession:
             raise ValueError('Traffic models require an OpenDRIVE map')
         self._sim.set_traffic_model(preset)
 
+    def configure_tm_vehicle(
+        self,
+        vehicle_id: int,
+        *,
+        percentage_speed_difference: float | None = None,
+        desired_speed_kmh: float | None = None,
+        distance_to_leading_vehicle: float | None = None,
+        ignore_lights_percentage: float | None = None,
+        auto_lane_change: bool | None = None,
+    ) -> None:
+        """Replace one CarlaTm vehicle's overrides. A positive percentage reduces speed."""
+        if not self._opendrive:
+            raise ValueError('Traffic Manager requires an OpenDRIVE map')
+        if percentage_speed_difference is not None and desired_speed_kmh is not None:
+            raise ValueError('Choose either percentage_speed_difference or desired_speed_kmh')
+        speed = None
+        if desired_speed_kmh is not None:
+            speed = {'KilometersPerHour': desired_speed_kmh}
+        elif percentage_speed_difference is not None:
+            speed = {'Percentage': percentage_speed_difference}
+        settings = {
+            'speed': speed,
+            'distance_to_leading_vehicle': distance_to_leading_vehicle,
+            'ignore_lights_percentage': ignore_lights_percentage,
+            'auto_lane_change': auto_lane_change,
+        }
+        self._sim.set_tm_settings(vehicle_id, json.dumps(settings, allow_nan=False))
+
+    def set_tm_route(self, vehicle_id: int, lane_indices: Sequence[int]) -> None:
+        """Set the connected future lane indices, excluding the current lane. Pass [] to reset."""
+        if not self._opendrive:
+            raise ValueError('Traffic Manager requires an OpenDRIVE map')
+        self._sim.set_tm_route(vehicle_id, list(lane_indices))
+
+    def tm_state(self, vehicle_id: int) -> dict[str, Any]:
+        """Read the lane, route, last control and unsignalized junction reservation."""
+        if not self._opendrive:
+            raise ValueError('Traffic Manager requires an OpenDRIVE map')
+        return json.loads(self._sim.tm_state_json(vehicle_id))
+
     def apply_scenario(self, config: ScenarioConfig) -> None:
         """Apply world state and the OpenDRIVE traffic preset to a matching session."""
         if config.dt != self._dt or config.seed != self._seed:
