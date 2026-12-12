@@ -1,7 +1,7 @@
 extends "res://scripts/road_map_layer.gd"
 ## Render an OpenDRIVE-only map using the same strips and paint as the digital map.
 
-const VERSION := 7
+const VERSION := 8
 const Details := preload("res://scripts/semantic_details.gd")
 const ASPHALT_3D := Color("#555961")
 const CONCRETE := Color("#b4afa3")

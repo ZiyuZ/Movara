@@ -114,25 +114,44 @@ static func texture_asphalt(material: StandardMaterial3D, seed_value: int) -> vo
 	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 
 
-static func _facade() -> StandardMaterial3D:
-	var tile := Image.create(128, 128, false, Image.FORMAT_RGB8)
-	tile.fill(Color("#d3c9b7"))
-	tile.fill_rect(Rect2i(0, 0, 128, 5), Color("#a99e8d"))
-	tile.fill_rect(Rect2i(18, 24, 92, 73), Color("#746f66"))
-	tile.fill_rect(Rect2i(22, 30, 84, 62), Color("#4d6473"))
-	tile.fill_rect(Rect2i(22, 30, 84, 15), Color("#78929f"))
-	tile.fill_rect(Rect2i(62, 30, 4, 62), Color("#d7d4c9"))
-	tile.fill_rect(Rect2i(15, 96, 98, 5), Color("#eee8dd"))
+static func _facade(tint: Color) -> StandardMaterial3D:
+	# Four bays by four storeys. The roughness mask separates reflective glazing
+	# from painted walls without adding a surface per window.
+	var tile := Image.create(512, 512, false, Image.FORMAT_RGB8)
+	var rough := Image.create(512, 512, false, Image.FORMAT_L8)
+	rough.fill(Color("#eeeeee"))
+	tile.fill(tint)
+	for row in 4:
+		for col in 4:
+			var x := col * 128
+			var y := row * 128
+			var shade := (row * 7 + col * 11) % 5
+			tile.fill_rect(Rect2i(x, y, 128, 2), tint.darkened(0.18))
+			tile.fill_rect(Rect2i(x, y + 2, 128, 3), tint.lightened(0.16))
+			tile.fill_rect(Rect2i(x + 15, y + 19, 98, 83), tint.darkened(0.38))
+			tile.fill_rect(Rect2i(x + 18, y + 24, 92, 76), Color("#26353e"))
+			for pane in 2:
+				var glass := Rect2i(x + 21 + pane * 45, y + 27, 41, 70)
+				tile.fill_rect(glass, Color("#557081").darkened(shade * 0.08))
+				rough.fill_rect(glass, Color("#303030"))
+				if shade > 2:
+					tile.fill_rect(Rect2i(glass.position, Vector2i(41, (shade - 2) * 14)), Color("#9b9d95"))
+			tile.fill_rect(Rect2i(x + 13, y + 102, 102, 4), tint.lightened(0.24))
+			tile.fill_rect(Rect2i(x + 13, y + 106, 102, 3), tint.darkened(0.28))
 	tile.generate_mipmaps()
+	rough.generate_mipmaps()
 	var material := StandardMaterial3D.new()
 	material.albedo_texture = ImageTexture.create_from_image(tile)
+	material.roughness_texture = ImageTexture.create_from_image(rough)
+	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	return material
 
 
 static func add_buildings(root: Node3D, buildings: Array) -> void:
 	if buildings.is_empty():
 		return
-	var facade := _facade()
+	var palette := [Color("#ded9ce"), Color("#b5896f"), Color("#919fa7"), Color("#cabba2")]
+	var facades := {}
 	var roof := StandardMaterial3D.new()
 	roof.albedo_color = Color("#736f69")
 	for item in buildings:
@@ -141,14 +160,17 @@ static func add_buildings(root: Node3D, buildings: Array) -> void:
 		var floors := maxi(1, roundi(item.height / 3.3))
 		var walls := SurfaceTool.new()
 		walls.begin(Mesh.PRIMITIVE_TRIANGLES)
-		walls.set_material(facade)
+		var style := int(hash(item.id)) % palette.size()
+		if not facades.has(style):
+			facades[style] = _facade(palette[style])
+		walls.set_material(facades[style])
 		for i in polygon.size():
 			var a := Vector3(polygon[i - 1].x, 0, -polygon[i - 1].y)
 			var b := Vector3(polygon[i].x, 0, -polygon[i].y)
 			var bays := maxi(1, roundi(a.distance_to(b) / 3.0))
 			walls.set_normal((b - a).cross(Vector3.UP).normalized())
 			for uv: Vector2 in [Vector2.ZERO, Vector2.ONE, Vector2.DOWN, Vector2.ZERO, Vector2.RIGHT, Vector2.ONE]:
-				walls.set_uv(uv * Vector2(bays, floors))
+				walls.set_uv(uv * Vector2(bays, floors) * 0.25)
 				walls.add_vertex(a.lerp(b, uv.x) + up * (1.0 - uv.y))
 		var mesh := walls.commit()
 		var top := SurfaceTool.new()
@@ -169,32 +191,76 @@ static func add_buildings(root: Node3D, buildings: Array) -> void:
 		root.add_child(node)
 
 
+static func _leaf_material() -> StandardMaterial3D:
+	# Cutout leaf sprays cast broken shadows without transparent draw ordering.
+	var mask := Image.create(128, 128, false, Image.FORMAT_RGBA8)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 296
+	for i in 160:
+		var angle := rng.randf_range(0, TAU)
+		var center := Vector2(64, 64) + Vector2.from_angle(angle) * sqrt(rng.randf()) * 54
+		var tint := Color("#87a354").darkened(rng.randf_range(0.0, 0.46))
+		var axis := Vector2.from_angle(angle + rng.randf_range(-0.8, 0.8))
+		for u in range(-7, 8):
+			var half := roundi(3.5 * (1.0 - absf(u) / 8.0))
+			for v in range(-half, half + 1):
+				mask.set_pixelv(Vector2i(center + axis * u + axis.orthogonal() * v), tint)
+	mask.fix_alpha_edges()
+	mask.generate_mipmaps()
+	var leaves := StandardMaterial3D.new()
+	leaves.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	leaves.alpha_scissor_threshold = 0.38
+	leaves.cull_mode = BaseMaterial3D.CULL_DISABLED
+	leaves.albedo_texture = ImageTexture.create_from_image(mask)
+	leaves.vertex_color_use_as_albedo = true
+	leaves.roughness = 0.94
+	return leaves
+
+
 static func _tree() -> Mesh:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 841
 	var trunk := CylinderMesh.new()
-	trunk.top_radius = 0.012
-	trunk.bottom_radius = 0.036
-	trunk.height = 0.65
-	trunk.radial_segments = 8
+	trunk.top_radius = 0.008
+	trunk.bottom_radius = 0.033
+	trunk.height = 0.79
+	trunk.radial_segments = 9
 	trunk.rings = 0
 	var bark := StandardMaterial3D.new()
-	bark.albedo_color = Color("#644d3b")
+	bark.albedo_color = Color("#645342")
 	var wood := SurfaceTool.new()
-	wood.append_from(trunk, 0, Transform3D(Basis.IDENTITY, Vector3.UP * 0.325))
+	wood.append_from(trunk, 0, Transform3D(Basis.IDENTITY, Vector3.UP * trunk.height * 0.5))
 	wood.set_material(bark)
-	var mesh := wood.commit()
-	var cluster := SphereMesh.new()
-	cluster.radius = 0.5
-	cluster.height = 1.0
-	cluster.radial_segments = 10
-	cluster.rings = 5
 	var crown := SurfaceTool.new()
-	crown.append_from(cluster, 0, Transform3D(Basis.from_scale(Vector3(0.68, 0.56, 0.68)), Vector3.UP * 0.72))
-	for i in 8:
-		var center := Vector3(0.22, 0.58 + 0.06 * sin(i * 2.4), 0).rotated(Vector3.UP, i * TAU / 8)
-		crown.append_from(cluster, 0, Transform3D(Basis.from_scale(Vector3(0.56, 0.42, 0.56)), center))
-	var leaves := StandardMaterial3D.new()
-	leaves.albedo_color = Color("#50723b")
-	crown.set_material(leaves)
+	crown.begin(Mesh.PRIMITIVE_TRIANGLES)
+	crown.set_material(_leaf_material())
+	var limb := CylinderMesh.new()
+	limb.radial_segments = 5
+	limb.rings = 0
+	limb.top_radius = 0.003
+	limb.bottom_radius = 0.016
+	for i in 26:
+		var t := i / 25.0
+		var base := Vector3.UP * (0.29 + 0.46 * t)
+		var radius := (0.22 + 0.08 * sin(t * PI)) * (1 - pow(t, 4.0))
+		var tip := Vector3(radius, 0.49 + 0.39 * t, 0).rotated(Vector3.UP, i * 2.4)
+		limb.height = base.distance_to(tip)
+		var rotation := Basis(Quaternion(Vector3.UP, (tip - base).normalized()))
+		wood.append_from(limb, 0, Transform3D(rotation, (base + tip) * 0.5))
+		for j in 32:
+			var n := Vector3(rng.randfn(), rng.randfn(), rng.randfn()).normalized()
+			var center := tip + n * Vector3(0.13, 0.069, 0.13) * rng.randf_range(0.3, 1.0)
+			var axis := Vector3.UP.cross(n).normalized()
+			var radius_m := rng.randf_range(0.05, 0.09)
+			crown.set_color(Color.WHITE.darkened(rng.randf_range(0.0, 0.35)))
+			crown.set_normal(n)
+			for uv: Vector2 in [Vector2.ZERO, Vector2.ONE, Vector2.RIGHT, Vector2.ZERO, Vector2.DOWN, Vector2.ONE]:
+				var spread := axis * (uv.x - 0.5) + n.cross(axis) * (uv.y - 0.5)
+				var p := center + spread * radius_m * 2.0
+				var horizontal := Vector2(p.x, p.z).limit_length(0.5)
+				crown.set_uv(uv)
+				crown.add_vertex(Vector3(horizontal.x, minf(1.0, p.y), horizontal.y))
+	var mesh := wood.commit()
 	crown.commit(mesh)
 	return mesh
 
