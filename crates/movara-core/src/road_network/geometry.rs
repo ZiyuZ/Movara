@@ -188,7 +188,29 @@ impl RoadNetwork {
                 if object.name == "StopLine" || object.name.starts_with("Stencil_") {
                     let (center, heading) =
                         road_marker(road, object.s, object.t, object.z_offset, object.hdg)?;
+                    let mut lane_index = None;
+                    if object.name.starts_with("Stencil_") {
+                        let section = road
+                            .lane_sections
+                            .partition_point(|section| section.s <= object.s)
+                            .saturating_sub(1);
+                        for lane in &network.driving_lanes[first_lane..] {
+                            if lane.key.section_index != section {
+                                continue;
+                            }
+                            let sample =
+                                road.eval_lane_center(section, lane.key.lane_id, object.s)?;
+                            if (center.x - sample.position.x).hypot(center.y - sample.position.y)
+                                < 0.5 * sample.width
+                            {
+                                lane_index = Some(lane.index);
+                                break;
+                            }
+                        }
+                    }
                     network.pavement_marks.push(super::PavementMark {
+                        lane_index,
+                        road_s: object.s,
                         id: object.id.clone(),
                         name: object.name.clone(),
                         center,

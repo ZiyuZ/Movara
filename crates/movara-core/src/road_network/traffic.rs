@@ -912,6 +912,29 @@ impl OpenWorldTraffic {
             let station = vehicle.s_along_lane;
             let signs = &self.lane_signs[lane.index];
             let mut sign_speed = signs.speed(station, braking);
+            if model == TrafficModelPreset::CarlaTm {
+                let target = cruise;
+                let mut preview = |index: usize, s: f64| {
+                    cruise = cruise.min(self.lane_signs[index].tm_target(
+                        &vehicle,
+                        s,
+                        target,
+                        parameters.speed_diff_pct,
+                    ));
+                };
+                preview(lane.index, station);
+                if let Some(change) = vehicle.lane_change {
+                    preview(change.target_lane, station);
+                }
+                let mut distance = remaining;
+                for next in vehicle.tm_route() {
+                    if distance >= 3.5 * target {
+                        break;
+                    }
+                    preview(next, -distance);
+                    distance += self.network.driving_lanes[next].length;
+                }
+            }
             let mut stop = signs.stop(station, length * 0.5, None);
             let mut consider = |index: usize, s: f64| {
                 let rules = &self.lane_signs[index];
@@ -1063,7 +1086,16 @@ impl OpenWorldTraffic {
             let mut line_reason = StopReason::Signal;
             if let Some(entry) = vehicle.tm_queue_entry() {
                 line_reason = StopReason::JunctionQueue;
-                stop_line = Some((entry - SIGNAL_STOP_MARGIN).max(0.0));
+                // A served STOP sign must not release a car into an occupied
+                // crossing before the two-second FIFO dwell expires.
+                stop_line = Some(if original.speed < 0.001 {
+                    station
+                } else if sign_stop.is_finite() && station + sign_stop <= entry + 0.5 * length {
+                    // Honour the posted position, bounded by the connection entrance.
+                    (station + sign_stop).min(entry)
+                } else {
+                    (entry - SIGNAL_STOP_MARGIN).max(0.0)
+                });
             }
             if parameters.keep_clear
                 && !lane.is_junction_lane

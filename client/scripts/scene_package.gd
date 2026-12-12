@@ -5,7 +5,7 @@ const SemanticScene := preload("res://scripts/semantic_scene.gd")
 const Importer := preload("res://scripts/scene_importer.gd")
 const FORMAT := "movara.scene"
 const VERSION := 1
-const NETWORK_REVISION := 8
+const NETWORK_REVISION := 9
 const MANIFEST := "scene.movara"
 
 

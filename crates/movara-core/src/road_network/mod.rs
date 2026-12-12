@@ -121,6 +121,10 @@ pub struct Crosswalk3D {
 /// Painted symbols exported as road objects, independent of right-of-way rules.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PavementMark {
+    #[serde(default)]
+    pub lane_index: Option<usize>,
+    #[serde(default)]
+    pub road_s: f64,
     pub id: String,
     pub name: String,
     pub center: Vec3,

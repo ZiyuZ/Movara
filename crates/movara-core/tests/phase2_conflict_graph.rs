@@ -555,7 +555,10 @@ fn tm_queue_against_town10_arrival_orders() {
         .lines()
         .skip(1)
         .collect();
-    assert_eq!(rows.len(), 4);
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/maps/Town10HD_Opt/Town10HD_Opt.xodr");
+    let town = RoadNetwork::from_opendrive(&parse_xodr_file(&source).unwrap(), 2.5).unwrap();
+    assert_eq!(rows.len(), 8);
     for (run, pair) in rows.as_chunks::<2>().0.iter().enumerate() {
         let mut roads = Vec::new();
         let mut links = String::new();
@@ -586,8 +589,32 @@ fn tm_queue_against_town10_arrival_orders() {
             );
             let crossing = road(connector, x, y, heading, span, None)
                 .replace(r#"junction="-1""#, r#"junction="134""#);
-            roads.push(approach);
-            roads.push(crossing);
+            // The posted sign and the nearest STOP stencil are distinct.
+            let reference = town
+                .signals
+                .iter()
+                .filter(|s| s.sign == Some(movara_core::TrafficSign::Stop))
+                .flat_map(|s| &s.references)
+                .find(|r| r.road_id == fields[1])
+                .unwrap();
+            let lane = &town.driving_lanes[reference.lane_indices[0]];
+            let sign_s = (reference.road_s - lane.road_s_start) * lane.road_s_direction;
+            let crossing=crossing.replace("</road>", &format!(
+                r#"<signals><signal id="stop{entry}" type="206" s="{sign_s}" t="0" zOffset="0" dynamic="no" orientation="+"/></signals></road>"#
+            ));
+            let offset = fields[7].parse::<f64>().unwrap();
+            let stencil = |xml: String, s: f64| {
+                xml.replace("</road>", &format!(
+                r#"<objects><object id="paint{entry}" name="Stencil_STOP" s="{s}" t="0" zOffset="0"/></objects></road>"#
+            ))
+            };
+            if offset < 0. {
+                roads.push(stencil(approach, length + offset));
+                roads.push(crossing);
+            } else {
+                roads.push(approach);
+                roads.push(stencil(crossing, offset));
+            }
             links.push_str(&format!(r#"<connection id="{entry}" incomingRoad="{entry}"
                 connectingRoad="{connector}" contactPoint="start"><laneLink from="-1" to="-1"/></connection>"#));
         }
@@ -625,6 +652,9 @@ fn tm_queue_against_town10_arrival_orders() {
             for (i, id) in ids.iter().enumerate() {
                 let row = &mut observed[i];
                 if let Some(car) = world.vehicles().iter().find(|v| v.id == *id) {
+                    if row[0] >= 0 && car.tm_junction() == Some((134, false)) {
+                        assert!(car.speed < 0.001, "crept before FIFO release");
+                    }
                     if car.tm_junction() == Some((134, false)) && car.speed < 0.001 && row[0] < 0 {
                         row[0] = tick;
                     }
@@ -658,7 +688,11 @@ fn tm_queue_against_town10_arrival_orders() {
             assert!((times[second][1] - times[first][2]).abs() <= 5);
         }
         let interval = |ts: [[i32; 3]; 2]| ts[second][1] - ts[first][1];
-        assert!((interval(observed) - interval(expected)).abs() <= 20);
+        let difference = (interval(observed) - interval(expected)).abs();
+        assert!(difference <= 20 && 20 * difference <= interval(expected));
+        for (actual, reference) in observed.iter().zip(expected) {
+            assert!(10 * (actual[1] - reference[1]).abs() <= reference[1]);
+        }
     }
 }
 

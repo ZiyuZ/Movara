@@ -366,8 +366,12 @@ pub(super) fn plan(
         }
         let arrival = tm.arrival.as_mut().unwrap();
         arrival.entry_s = entry_s;
-        if car.speed < 0.001 {
-            arrival.stopped.get_or_insert(time);
+        if !arrival.released {
+            if car.speed < 0.001 {
+                arrival.stopped.get_or_insert(time);
+            } else {
+                arrival.stopped = None;
+            }
         }
         let rank = (arrival.entered, car.id);
         let first = heads.entry(junction).or_insert(rank);

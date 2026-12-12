@@ -19,6 +19,8 @@ struct Marker {
 #[derive(Debug, Clone, Default)]
 pub(super) struct LaneSigns {
     markers: Vec<Marker>,
+    lights: Vec<f64>,
+    stop_stencils: Vec<f64>,
     inherited_limit: Option<f64>,
 }
 
@@ -26,7 +28,9 @@ impl LaneSigns {
     pub fn build(net: &RoadNetwork) -> Result<Vec<Self>, CoreError> {
         let mut lanes = vec![Self::default(); net.driving_lanes.len()];
         for (index, signal) in net.signals.iter().enumerate() {
-            let Some(sign) = signal.sign else { continue };
+            if signal.sign.is_none() && signal.signal_group.is_none() {
+                continue;
+            }
             for (id, road_s) in signal.placements() {
                 let lane = net.driving_lanes.get(id).ok_or_else(|| {
                     map_error(format!("signal {} references unknown lane {id}", signal.id))
@@ -35,11 +39,31 @@ impl LaneSigns {
                 if !station.is_finite() || station < -1e-6 || station > lane.length + 1e-6 {
                     return Err(map_error(format!("signal {} outside lane {id}", signal.id)));
                 }
-                lanes[id].markers.push(Marker {
-                    index,
-                    station: station.clamp(0.0, lane.length),
-                    sign,
-                });
+                let station = station.clamp(0., lane.length);
+                if let Some(sign) = signal.sign {
+                    lanes[id].markers.push(Marker {
+                        index,
+                        station,
+                        sign,
+                    });
+                } else {
+                    lanes[id].lights.push(station);
+                }
+            }
+        }
+        // CARLA also exposes STOP road paint as a 206 landmark for the
+        // approach speed. It is not another mandatory stop.
+        for mark in &net.pavement_marks {
+            if mark.name == "Stencil_STOP"
+                && let Some(i) = mark.lane_index
+            {
+                let lane = net
+                    .driving_lanes
+                    .get(i)
+                    .ok_or_else(|| map_error(format!("stencil {} outside network", mark.id)))?;
+                lanes[i]
+                    .stop_stencils
+                    .push((mark.road_s - lane.road_s_start) * lane.road_s_direction);
             }
         }
         for signs in &mut lanes {
@@ -102,6 +126,26 @@ impl LaneSigns {
             limit = limit.min((target * target + 2.0 * decel * ahead).sqrt());
         }
         limit
+    }
+
+    pub fn tm_target(&self, car: &NetworkVehicle, s: f64, target: f64, offset: f64) -> f64 {
+        use crate::carla_tm::landmark_speed;
+        let mut cap = target;
+        for &station in &self.stop_stencils {
+            cap = cap.min(landmark_speed(target, 10. / 3.6, station - s));
+        }
+        for &station in &self.lights {
+            cap = cap.min(landmark_speed(target, 15. / 3.6, station - s));
+        }
+        for marker in &self.markers {
+            let minimum = match marker.sign {
+                TrafficSign::Stop | TrafficSign::Yield => 10. / 3.6,
+                TrafficSign::SpeedLimit { mps } => car.tm_cruise(mps, offset),
+                TrafficSign::FlashingYellow => continue,
+            };
+            cap = cap.min(landmark_speed(target, minimum, marker.station - s));
+        }
+        cap
     }
 
     pub fn must_yield(&self, enter: f64, exit: f64) -> bool {

@@ -92,8 +92,10 @@ def record_queue(world, road, tm, port, bp, writer):
     if junction.id != 134 or world.get_traffic_lights_in_junction(junction.id):
         raise RuntimeError('Expected unsignalized junction 134')
     paths = {a.road_id: (a, b) for a, b in junction.get_waypoints(carla.LaneType.Driving)}
-    writer.writerow(['run', 'road', 'approach_m', 'connector_m', 'stop_tick', 'release_tick', 'exit_tick'])
-    for run, distances in enumerate(((12, 18), (18, 12))):
+    writer.writerow(
+        ['run', 'road', 'approach_m', 'connector_m', 'stop_tick', 'release_tick', 'exit_tick', 'stop_offset_m']
+    )
+    for run, distances in enumerate(((12, 18), (18, 12), (15, 21), (21, 15))):
         tm.set_random_device_seed(42)
         cars = []
         routes = (172, 151)
@@ -149,6 +151,15 @@ def record_queue(world, road, tm, port, bp, writer):
                         stopped[route],
                         released[route],
                         exited[route],
+                        round(
+                            min(
+                                mark.distance
+                                for mark in a.previous(distance)[0].get_landmarks(distance + 5, False)
+                                if mark.type == '206'
+                            )
+                            - distance,
+                            3,
+                        ),
                     ]
                 )
         finally:

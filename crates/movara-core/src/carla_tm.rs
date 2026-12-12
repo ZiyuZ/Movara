@@ -19,6 +19,16 @@ impl Speed {
     }
 }
 
+/// MotionPlanStage::GetLandmarkTargetVelocity, CARLA 1.0.
+/// Every landmark interpolates from the same unconstrained target.
+pub(crate) fn landmark_speed(target: f64, minimum: f64, distance: f64) -> f64 {
+    let horizon = 3.5 * target;
+    if target <= minimum || distance < 0. || distance >= horizon {
+        return target;
+    }
+    minimum + (target - minimum) * (distance / horizon)
+}
+
 /// The output of the collision stage, projected onto the controlled vehicle's heading.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Hazard {
@@ -197,6 +207,16 @@ impl Controller {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn landmark_envelope_is_continuous_and_never_accelerates() {
+        assert_eq!(landmark_speed(10., 4., 35.), 10.);
+        assert_eq!(landmark_speed(10., 4., 17.5), 7.);
+        assert_eq!(landmark_speed(10., 4., 0.), 4.);
+        assert_eq!(landmark_speed(10., 4., -1.), 10.);
+        assert_eq!(landmark_speed(2., 4., 0.), 2.);
+        assert_eq!(landmark_speed(0., 0., 0.), 0.);
+    }
 
     #[test]
     fn hazard_response_and_stop_precedence() {
