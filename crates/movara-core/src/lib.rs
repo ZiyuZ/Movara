@@ -52,8 +52,8 @@ pub use opendrive::{
 };
 pub use road_network::{
     Crosswalk3D, DirectedLane, LaneChange, LaneKey, LongitudinalStep, NetworkVehicle,
-    OpenWorldTraffic, RoadNetwork, SignalMarker3D, SignalizedJunction, TrafficFlowConfig,
-    TrafficSign, TrafficStepStats, are_vertically_separated,
+    OpenWorldTraffic, PedestrianModel, RoadNetwork, SignalMarker3D, SignalizedJunction,
+    TrafficFlowConfig, TrafficSign, TrafficStepStats, are_vertically_separated,
 };
 pub use schema::{Command, CommandResult, DomainEvent, StepResult, WorldSnapshot};
 pub use signal::{SignalColor, SignalController, SignalGroup, SignalSnapshot, SignalTimingConfig};

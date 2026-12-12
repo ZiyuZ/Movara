@@ -6,10 +6,13 @@ mod cyclists;
 mod geometry;
 mod lane_change;
 mod pedestrians;
+mod walking;
+pub use walking::PedestrianModel;
 mod scenario;
 mod signs;
 pub(crate) use pedestrians::sudden_cross_priority;
 mod traffic;
+mod visibility;
 
 use std::collections::HashSet;
 
@@ -172,6 +175,9 @@ pub struct RoadNetwork {
     pub exit_lanes: Vec<usize>,
     /// Sidewalk polylines for 2D visualization and pedestrian grounding.
     pub sidewalks: Vec<Vec<Vec3>>,
+    /// Minimum sampled widths along the sidewalk sections, in metres.
+    #[serde(default)]
+    pub sidewalk_widths: Vec<f64>,
     pub crosswalks: Vec<Crosswalk3D>,
     pub signals: Vec<SignalMarker3D>,
     #[serde(default)]
@@ -258,6 +264,10 @@ pub struct TrafficFlowConfig {
     /// Explicit cyclist population; the default derives it from suitable roads.
     #[serde(default)]
     pub target_cyclist_count: Option<usize>,
+    #[serde(default)]
+    pub pedestrian_model: PedestrianModel,
+    #[serde(default)]
+    pub target_pedestrian_count: Option<usize>,
 }
 
 const fn default_heterogeneity() -> f64 {
@@ -276,6 +286,8 @@ impl Default for TrafficFlowConfig {
             traffic_model: TrafficModelPreset::default(),
             heterogeneity: default_heterogeneity(),
             target_cyclist_count: None,
+            pedestrian_model: PedestrianModel::default(),
+            target_pedestrian_count: None,
         }
     }
 }
@@ -412,6 +424,8 @@ pub struct NetworkPedestrian {
     sudden_cross: Option<pedestrians::SuddenCrossing>,
     #[serde(skip)]
     cyclist: bool,
+    #[serde(skip)]
+    walk: walking::Walker,
 }
 
 /// Step statistics reported by [`OpenWorldTraffic::step`].
@@ -587,11 +601,7 @@ impl OpenWorldTraffic {
             positions = next_positions;
         }
         let total_spawned = vehicles.len() as u64;
-        let sidewalks = network
-            .sidewalks
-            .iter()
-            .map(|points| WalkingPath::new(points))
-            .collect::<Result<Vec<_>, _>>()?;
+        let sidewalks = walking::connect_sidewalks(&network)?;
         let pedestrian_crossings = network
             .crosswalks
             .iter()
@@ -600,8 +610,13 @@ impl OpenWorldTraffic {
             })
             .collect::<Result<Vec<_>, _>>()?;
         let mut next_entity_id = total_spawned + 1;
-        let pedestrians =
-            spawn_pedestrians(&sidewalks, &pedestrian_crossings, seed, &mut next_entity_id)?;
+        let pedestrians = spawn_pedestrians(
+            &sidewalks,
+            &pedestrian_crossings,
+            seed,
+            &mut next_entity_id,
+            config.target_pedestrian_count,
+        )?;
         if network.conflict_graph.lane_count() != lane_count {
             network.conflict_graph = ConflictGraph::build(&network.driving_lanes);
         }

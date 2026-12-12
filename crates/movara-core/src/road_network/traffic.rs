@@ -908,7 +908,7 @@ impl OpenWorldTraffic {
             }
             consider_stop(signal_distance, line_reason);
             consider_stop(
-                self.pedestrian_yield_distance(original, &pedestrians),
+                self.pedestrian_yield_distance(original, &pedestrians, &signals),
                 StopReason::Pedestrian,
             );
             consider_stop(
@@ -1528,7 +1528,7 @@ impl OpenWorldTraffic {
                 + super::pedestrians::CROSS_LANE_MARGIN_M
                 + 0.5,
         );
-        if self.pedestrian_yield_distance_within(vehicle, pedestrians, ped_range)
+        if self.pedestrian_yield_distance_within(vehicle, pedestrians, ped_range, signals)
             <= rtor.min_ped_gap_m
         {
             return false;

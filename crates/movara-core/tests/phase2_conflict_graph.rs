@@ -7,13 +7,14 @@ use movara_core::{
     parse_xodr_file,
 };
 
-const PRESETS: [TrafficModelPreset; 6] = [
+const PRESETS: [TrafficModelPreset; 7] = [
     TrafficModelPreset::IdmStandard,
     TrafficModelPreset::IdmCautious,
     TrafficModelPreset::IdmAggressive,
     TrafficModelPreset::Krauss,
     TrafficModelPreset::Gipps,
     TrafficModelPreset::CarlaTm,
+    TrafficModelPreset::MovaraNative,
 ];
 
 fn road(id: usize, x: f64, y: f64, heading: f64, length: f64, successor: Option<usize>) -> String {

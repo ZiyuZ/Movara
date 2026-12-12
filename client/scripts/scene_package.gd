@@ -87,7 +87,7 @@ static func prepare(entry: Dictionary) -> Dictionary:
 	var key := FileAccess.get_sha256(entry.source)
 	if key.is_empty():
 		return failed("Cannot read map source: " + entry.source)
-	var hit: bool = info.get("network_source") == key and info.get("network_revision") == 2
+	var hit: bool = info.get("network_source") == key and info.get("network_revision") == 3
 	if hit:
 		hit = FileAccess.get_sha256(entry.output.path_join(info.network + ".json")) == info.network
 	if not hit:
@@ -95,7 +95,7 @@ static func prepare(entry: Dictionary) -> Dictionary:
 		var digest := compiler.compile_network(entry.source, entry.output)
 		if digest.is_empty():
 			return failed(compiler.last_error())
-		info = {"format": FORMAT, "version": VERSION, "network": digest, "network_source": key, "network_revision": 2}
+		info = {"format": FORMAT, "version": VERSION, "network": digest, "network_source": key, "network_revision": 3}
 	if entry.model.is_empty():
 		clear_visual(info)
 	info.name = entry.name

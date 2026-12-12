@@ -276,6 +276,7 @@ impl OpenWorldTraffic {
                         s_along_path: s,
                         direction: 1.0,
                         sudden_cross: None,
+                        walk: Default::default(),
                         cyclist: false,
                     };
                     if let Some(route) = self.sudden_cross_route(&p)

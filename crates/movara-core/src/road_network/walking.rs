@@ -1,0 +1,171 @@
+//! Local walking laws projected onto a directed path. Route choice and
+//! non-penetration checks are shared so experiments can vary the law alone.
+use super::{NetworkPedestrian, OpenWorldTraffic, RoadNetwork, WalkingPath};
+use crate::entity::PedestrianBehaviorState;
+use crate::error::CoreError;
+use crate::math::{Pose3, normalize_angle};
+use crate::opendrive::map_error;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PedestrianModel {
+    CollisionFreeSpeed,
+    SocialForce,
+    #[default]
+    MovaraNative,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Walker {
+    pub pace: f64,
+    // Distance still to walk before considering the crossing just left.
+    pub last_crossing: Option<(u32, f64)>,
+    pub turn_s: f64,
+    pub enter_delay_s: f64,
+}
+impl Default for Walker {
+    fn default() -> Self {
+        Self {
+            last_crossing: None,
+            pace: 1.35,
+            turn_s: 0.0,
+            enter_delay_s: 0.0,
+        }
+    }
+}
+
+impl PedestrianModel {
+    pub(super) fn speed(self, v: f64, free: f64, gap: f64, leader: f64, dt: f64) -> f64 {
+        // Distances are edge to edge. Contact is enforced by a separate sweep.
+        let next = match self {
+            Self::CollisionFreeSpeed => free.min(gap / 0.9),
+            Self::SocialForce => {
+                let repulsion = 2.1 * (-gap / 0.35).exp();
+                let target = (free - 0.5 * repulsion).max(0.0);
+                v + (target - v) * (1.0 - (-dt / 0.5).exp())
+            }
+            Self::MovaraNative => {
+                let closing = (v - leader).max(0.0);
+                let headway = 0.38 + v * 0.38 + 0.4 * closing;
+                let target = free.min((leader + (gap - headway) / 0.8).max(0.0));
+                let accel = if free > 1.45 { 3.5 } else { 1.7 };
+                v + (target - v).clamp(-2.6 * dt, accel * dt)
+            }
+        };
+        next.max(0.0).min(gap / dt)
+    }
+}
+
+impl WalkingPath {
+    pub(super) fn walk_pose(&self, s: f64, direction: f64) -> Result<Pose3, CoreError> {
+        let mut pose = self.pose(s, direction)?;
+        let (sin, cos) = pose.yaw.sin_cos();
+        pose.position.x += sin * self.offset;
+        pose.position.y -= cos * self.offset;
+        Ok(pose)
+    }
+}
+
+/// Link nearly touching section ends on the same level. Account for reversed
+/// polylines. A spatial index avoids comparing every pair of sidewalks.
+pub(super) fn connect_sidewalks(network: &RoadNetwork) -> Result<Vec<WalkingPath>, CoreError> {
+    if !network.sidewalk_widths.is_empty()
+        && network.sidewalk_widths.len() != network.sidewalks.len()
+    {
+        return Err(map_error("expected one width per sidewalk"));
+    }
+    let mut paths = Vec::new();
+    let mut ends = BTreeMap::<(i64, i64), Vec<(usize, f64, Pose3)>>::new();
+    for (i, points) in network.sidewalks.iter().enumerate() {
+        let mut path = WalkingPath::new(points)?;
+        let width = network.sidewalk_widths.get(i).copied().unwrap_or(0.0);
+        if !width.is_finite() || width < 0.0 {
+            return Err(map_error("invalid sidewalk width"));
+        }
+        path.offset = ((width - 0.8) * 0.5).clamp(0.0, 0.43);
+        for (s, dir) in [(0.0, 1.0), (path.length(), -1.0)] {
+            let pose = path.pose(s, dir)?;
+            let p = pose.position;
+            ends.entry((p.x.floor() as i64, p.y.floor() as i64))
+                .or_default()
+                .push((i, dir, pose));
+        }
+        paths.push(path);
+    }
+    for (i, path) in paths.iter_mut().enumerate() {
+        for (side, (s, dir)) in [(0.0, -1.0), (path.length(), 1.0)].into_iter().enumerate() {
+            let pose = path.pose(s, dir)?;
+            let p = pose.position;
+            let mut best = f64::INFINITY;
+            for x in -1..=1 {
+                for y in -1..=1 {
+                    let cell = (
+                        (p.x.floor() as i64).saturating_add(x),
+                        (p.y.floor() as i64).saturating_add(y),
+                    );
+                    for &(j, out, q) in ends.get(&cell).into_iter().flatten() {
+                        if i == j || (p.z - q.position.z).abs() > 0.22 {
+                            continue;
+                        }
+                        let angle = normalize_angle(q.yaw - pose.yaw).abs();
+                        let distance = (p.x - q.position.x).hypot(p.y - q.position.y);
+                        let cost = distance + 0.4 * angle;
+                        if angle <= 1.65 && distance <= 0.6 && cost < best {
+                            path.exits[side] = Some((j, out));
+                            best = cost;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(paths)
+}
+
+impl OpenWorldTraffic {
+    pub fn pedestrian_model(&self) -> PedestrianModel {
+        self.config.pedestrian_model
+    }
+
+    pub fn set_pedestrian_model(&mut self, model: PedestrianModel) {
+        self.config.pedestrian_model = model;
+    }
+
+    pub(super) fn walk_speed(&self, p: &NetworkPedestrian, free: f64, dt: f64) -> f64 {
+        let mut gap = f64::INFINITY;
+        let mut leader = 0.0;
+        for other in &self.pedestrians {
+            if other.id == p.id {
+                continue;
+            }
+            let distance = match (p.behavior, other.behavior) {
+                (
+                    PedestrianBehaviorState::SidewalkWalk { .. },
+                    PedestrianBehaviorState::SidewalkWalk { .. }
+                    | PedestrianBehaviorState::WaitingAtCrosswalk { .. },
+                ) if p.sidewalk_index == other.sidewalk_index && p.direction == other.direction => {
+                    (other.s_along_path - p.s_along_path) * p.direction
+                }
+                (
+                    PedestrianBehaviorState::Crossing {
+                        crosswalk_id: a, ..
+                    },
+                    PedestrianBehaviorState::Crossing {
+                        crosswalk_id: b, ..
+                    },
+                ) if a == b && p.sidewalk_index == other.sidewalk_index => {
+                    other.s_along_path - p.s_along_path
+                }
+                _ => continue,
+            };
+            let space = (distance - 2.0 * NetworkPedestrian::RADIUS - 0.04).max(0.0);
+            if distance > 0.0 && space < gap {
+                gap = space;
+                leader = other.speed;
+            }
+        }
+        self.pedestrian_model()
+            .speed(p.speed, free, gap, leader, dt)
+    }
+}

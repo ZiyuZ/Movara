@@ -80,6 +80,7 @@ pub enum TrafficModelPreset {
     Krauss,
     Gipps,
     CarlaTm,
+    MovaraNative,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -175,6 +176,7 @@ impl TrafficModelPreset {
             Self::Krauss => "Krauss",
             Self::Gipps => "Gipps",
             Self::CarlaTm => "CarlaTm",
+            Self::MovaraNative => "MovaraNative",
         }
     }
 
@@ -197,6 +199,7 @@ impl TrafficModelPreset {
             // Use the original Gipps calibration relationship b = 2a.
             Self::Gipps => (1.0, 2.5, 1.6, 3.2),
             Self::CarlaTm => (0.85, 2.0, 2.7, 3.8),
+            Self::MovaraNative => (1.5, 2.0, 1.8, 2.8),
         };
         TrafficModelParams {
             time_headway_s,
@@ -393,7 +396,7 @@ impl TrafficModelPreset {
                 free.min(params.max_accel)
                     .min((safe.max(0.0) - speed) / reaction)
             }
-            Self::IdmStandard | Self::IdmCautious | Self::IdmAggressive => {
+            Self::IdmStandard | Self::IdmCautious | Self::IdmAggressive | Self::MovaraNative => {
                 let acceleration = params.compute_idm_acceleration(
                     speed,
                     desired_speed,
@@ -501,6 +504,7 @@ impl FromStr for TrafficModelPreset {
             "Krauss" => Ok(Self::Krauss),
             "Gipps" => Ok(Self::Gipps),
             "CarlaTm" => Ok(Self::CarlaTm),
+            "MovaraNative" => Ok(Self::MovaraNative),
             _ => Err(CoreError::InvalidParameter {
                 field: "traffic_model".to_owned(),
                 reason: format!("unknown preset {name:?}"),
@@ -513,11 +517,12 @@ impl FromStr for TrafficModelPreset {
 mod tests {
     use super::*;
 
-    const MODELS: [TrafficModelPreset; 4] = [
+    const MODELS: [TrafficModelPreset; 5] = [
         TrafficModelPreset::IdmStandard,
         TrafficModelPreset::Krauss,
         TrafficModelPreset::Gipps,
         TrafficModelPreset::CarlaTm,
+        TrafficModelPreset::MovaraNative,
     ];
 
     #[test]

@@ -53,6 +53,7 @@ impl RoadNetwork {
             entry_lanes: Vec::new(),
             exit_lanes: Vec::new(),
             sidewalks: Vec::new(),
+            sidewalk_widths: Vec::new(),
             crosswalks: Vec::new(),
             signals: Vec::new(),
             signalized_junctions: Vec::new(),
@@ -122,6 +123,7 @@ impl RoadNetwork {
                             .try_reserve_exact(steps + 1)
                             .map_err(|err| parameter_error("sample_step_m", err.to_string()))?;
                     }
+                    let mut min_width = f64::INFINITY;
                     for index in 0..=steps {
                         let step = if forward { index } else { steps - index };
                         let s = if step == steps {
@@ -132,6 +134,7 @@ impl RoadNetwork {
                         let sample = road.eval_lane_center(section_index, lane.id, s)?;
                         network.include_bound(sample.position);
                         polyline.push(sample.position);
+                        min_width = min_width.min(sample.width);
                         if driving {
                             widths.push(sample.width);
                         }
@@ -172,6 +175,7 @@ impl RoadNetwork {
                         });
                     } else {
                         network.sidewalks.push(polyline);
+                        network.sidewalk_widths.push(min_width);
                     }
                 }
             }

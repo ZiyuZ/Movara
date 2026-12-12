@@ -113,7 +113,7 @@ ScenarioEvent
 以下条件纳入结构演进规划，待对应子系统完善后按需开放，无需破坏既有事件格式：
 
 - `LaneChangeStarted`：监测指定主体开始换道并跨过车道中心偏移阈值。
-- `VisibilityOccluded`：监测目标主体与主车之间的视线被静态建筑或大型车辆遮挡，用于遮挡解除瞬间的鬼探头实验。
+- `VisibilityOccluded`：将静态建筑和车辆遮挡纳入声明式触发条件。当前 OpenDRIVE 内核提供独立的[车辆遮挡查询](#车辆遮挡下的行人突现)。
 - `DriverInputThreshold`：监测人类驾驶主车的方向盘转角、制动踏板或接管事件。
 - `OffRoadOrViolation`：监测压实线、闯红灯或驶出可通行区域等违规事件。
 
@@ -156,9 +156,24 @@ ScenarioEvent
 
 | 动作 | 适用目标 | 关键参数 | 执行机制 |
 | :--- | :--- | :--- | :--- |
-| `SuddenCross` | `RoadsidePedestrianOrCyclist` | `speed_mps`, `allow_cyclist` | 驱动目标路边行人或非机动车向主车前方车道突进横穿，期间主车与周边背景车照常执行紧急制动与碰撞判定，结束后安全回到对侧人行道 |
+| `SuddenCross` | `RoadsidePedestrianOrCyclist` 或 `EntityById` | `speed_mps`, `allow_cyclist` | 驱动符合条件的路边行人或非机动车横穿道路，期间保留制动与碰撞判定，结束后回到对侧人行道 |
 | `CutIn` | `AdjacentVehicle` | `side`, `target_speed_mps`, `post_brake_mps2` | 命令相邻车道目标车辆开启转向灯并向主车车道发起 S 曲线强行加塞，可选在并入后附加减速度制造二次急刹压力 |
 | `HardBrake` | `LeadVehicle` 或 `EntityById` | `decel_mps2`, `target_speed_mps`, `hold_s` | 强制前车以指定减速度紧急制动至目标车速并点亮刹车灯，维持 `hold_s` 秒后自动释放控制权恢复常规跟驰 |
+
+### 车辆遮挡下的行人突现
+
+OpenDRIVE 的 Rust 接口 `OpenWorldTraffic::pedestrian_occluder_by_id(vehicle_id, pedestrian_id)` 接收观察机动车和行人的 ID。视线畅通时返回 `Ok(None)`，有遮挡时返回 `Ok(Some(id))`，其中 `id` 为沿视线最先遇到的机动车。相同距离取较小 ID。任一 ID 无效或类型不符时返回错误。
+
+[视线判定](../../../crates/movara-core/src/road_network/visibility.rs) 取观察车高度的 80% 和行人身高的 60% 作为眼点与躯干采样点。两点连线与其他机动车的有向矩形及高度区间同时相交时判为遮挡。车身按当前朝向竖直放置，行驶和停驶车辆均参与。单条视线只代表躯干采样点，静态建筑、玻璃透光和人体可见面积不在计算范围内。
+
+实验先用 `EntityById` 和 `ExistingOnly` 指定现有行人，注册手动 `SuddenCross`。查询确认指定车辆遮挡该行人后，提交 `TriggerScenarioEventNow`。行人沿既有横穿路径连续移动。`MovaraNative` 在视线受阻时暂停根据突发横穿的剩余路线提前让行，仍检查行人当前位置和实际接触。普通人行横道沿用原有规则。
+
+[对照实验](../../../crates/movara-core/tests/occluded_crossing.rs) 使用种子 0、步长 0.02 秒。观察车以 4 米/秒行驶，行人以 3.2 米/秒从路肩停车前方横穿。第 39 步结束时视线恢复，第 40 步观察车开始制动。保持观察车和行人的初始位置不变，移除停放车辆或将其抬高 6 米，观察车均在第 1 步制动。以下命令同时检查重复轨迹和移动车辆驶离视线的情况。
+
+```powershell
+cargo.exe test -p movara-core --test occluded_crossing -- --nocapture
+cargo.exe test -p movara-core --lib visibility
+```
 
 ### 世界与设施动作
 

@@ -3,8 +3,9 @@ use std::{collections::BTreeMap, path::Path};
 use movara_core::contact::footprints_overlap;
 use movara_core::{
     EntityKind, Footprint, JunctionSignalOverride, JunctionTiming, OpenWorldTraffic,
-    PedestrianBehaviorState, Pose3, RoadNetwork, SignalColor, SignalGroup, TrafficFlowConfig, Vec3,
-    are_vertically_separated, parse_xodr, parse_xodr_file,
+    PedestrianBehaviorState, PedestrianModel, Pose3, RoadNetwork, SignalColor, SignalGroup,
+    TrafficFlowConfig, TrafficModelPreset, Vec3, are_vertically_separated, parse_xodr,
+    parse_xodr_file,
 };
 
 const DT: f64 = 0.02;
@@ -103,10 +104,6 @@ fn assert_separated(world: &OpenWorldTraffic) {
     let snapshots = world.entity_snapshots();
     for (index, a) in snapshots.iter().enumerate() {
         for b in &snapshots[index + 1..] {
-            // Two sidewalk walkers can pass on the same sidewalk centerline.
-            if a.kind == EntityKind::Pedestrian && b.kind == EntityKind::Pedestrian {
-                continue;
-            }
             assert!(
                 are_vertically_separated(a.pose.position.z, a.height, b.pose.position.z, b.height)
                     || !footprints_overlap(a.footprint, a.pose, b.footprint, b.pose),
@@ -320,4 +317,175 @@ fn real_maps_run_mixed_traffic_deterministically_without_overlap_or_deadlock() {
         }
         assert!(peak >= 4.2, "{name}: {peak}");
     }
+}
+
+#[test]
+fn crossing_width_controls_two_way_flow_without_overlaps_or_deadlock() {
+    let mut times = Vec::new();
+    for model in [
+        PedestrianModel::CollisionFreeSpeed,
+        PedestrianModel::SocialForce,
+        PedestrianModel::MovaraNative,
+    ] {
+        for width in [1.1, 3.0] {
+            let mut network = crossing_network(false);
+            network.crosswalks[0].width = width;
+            let mut world = OpenWorldTraffic::new(
+                network,
+                TrafficFlowConfig {
+                    target_vehicle_count: 0,
+                    target_cyclist_count: Some(0),
+                    target_pedestrian_count: Some(2),
+                    pedestrian_model: model,
+                    ..Default::default()
+                },
+                42,
+            )
+            .unwrap();
+            world.set_signal_override(SignalGroup::NorthSouth, Some(SignalColor::Red));
+            for _ in 0..300 {
+                world.step(DT).unwrap();
+            }
+            let start = world.pedestrians().to_vec();
+            assert!(start.iter().all(|p| matches!(
+                p.behavior,
+                PedestrianBehaviorState::WaitingAtCrosswalk { .. }
+            )));
+            world.set_signal_override(SignalGroup::NorthSouth, Some(SignalColor::Green));
+            let mut parallel = false;
+            let mut finish = None;
+            for tick in 0..800 {
+                let before = world.pedestrians().to_vec();
+                world.step(DT).unwrap();
+                assert_separated(&world);
+                for (a, b) in before.iter().zip(world.pedestrians()) {
+                    let (a, b) = (a.pose.position, b.pose.position);
+                    assert!((a.x - b.x).hypot(a.y - b.y) <= 1.45 * DT + 1e-8);
+                }
+                parallel |= world
+                    .pedestrians()
+                    .iter()
+                    .all(|p| matches!(p.behavior, PedestrianBehaviorState::Crossing { .. }));
+                if start
+                    .iter()
+                    .zip(world.pedestrians())
+                    .all(|(a, b)| a.sidewalk_index != b.sidewalk_index)
+                {
+                    finish = Some(tick);
+                    break;
+                }
+            }
+            assert_eq!(parallel, width > 2.0);
+            let end = finish
+                .unwrap_or_else(|| panic!("{model:?} width={width}: {:?}", world.pedestrians()));
+            if width > 2.0 {
+                times.push(end);
+            }
+        }
+    }
+    times.sort_unstable();
+    times.dedup();
+    assert_eq!(
+        times.len(),
+        3,
+        "each walking law has a different acceleration profile"
+    );
+}
+
+#[test]
+fn walking_population_is_explicit_seeded_and_collision_free() {
+    let mut net = crossing_network(false);
+    net.crosswalks.clear();
+    let create = |count| {
+        OpenWorldTraffic::new(
+            net.clone(),
+            TrafficFlowConfig {
+                target_vehicle_count: 0,
+                target_cyclist_count: Some(0),
+                target_pedestrian_count: Some(count),
+                ..Default::default()
+            },
+            105,
+        )
+    };
+    assert!(create(0).unwrap().pedestrians().is_empty());
+    assert!(create(500).is_err());
+    let mut a = create(14).unwrap();
+    let mut b = create(14).unwrap();
+    for _ in 0..600 {
+        a.step(DT).unwrap();
+        b.step(DT).unwrap();
+        assert_eq!(a.pedestrians().len(), 14);
+        assert_eq!(a.pedestrians(), b.pedestrians());
+        assert_separated(&a);
+    }
+}
+
+#[test]
+fn walker_continues_across_same_level_sections_only() {
+    for dz in [0.0, 6.0] {
+        let mut net = crossing_network(false);
+        net.crosswalks.clear();
+        let pt = |x, z| Vec3::new(x, 1.0, z);
+        net.sidewalks = vec![vec![pt(0., 0.), pt(7., 0.)], vec![pt(14., dz), pt(7., dz)]];
+        let mut world = OpenWorldTraffic::new(
+            net,
+            TrafficFlowConfig {
+                target_vehicle_count: 0,
+                target_cyclist_count: Some(0),
+                target_pedestrian_count: Some(1),
+                ..Default::default()
+            },
+            12,
+        )
+        .unwrap();
+        let initial = world.pedestrians()[0].sidewalk_index;
+        let mut changed = false;
+        for _ in 0..800 {
+            world.step(DT).unwrap();
+            changed |= world.pedestrians()[0].sidewalk_index != initial;
+        }
+        assert_eq!(changed, dz == 0.);
+    }
+}
+
+#[test]
+fn native_pedestrians_wait_for_a_fast_approach_then_cross_after_clearance() {
+    let mut world = OpenWorldTraffic::new(
+        crossing_network(false),
+        TrafficFlowConfig {
+            traffic_model: TrafficModelPreset::MovaraNative,
+            target_vehicle_count: 1,
+            target_cyclist_count: Some(0),
+            ..Default::default()
+        },
+        42,
+    )
+    .unwrap();
+    world.set_ego_external_physics(true).unwrap();
+    // Keep presenting the same short time gap at an uncontrolled crossing.
+    for _ in 0..300 {
+        world
+            .sync_ego_pose(Pose3::planar(43., -1.75, 0.), Vec3::new(9., 0., 0.))
+            .unwrap();
+        world.step(DT).unwrap();
+        assert!(
+            !world
+                .pedestrians()
+                .iter()
+                .any(|p| matches!(p.behavior, PedestrianBehaviorState::Crossing { .. }))
+        );
+    }
+    world
+        .sync_ego_pose(Pose3::planar(75., -1.75, 0.), Vec3::new(9., 0., 0.))
+        .unwrap();
+    for _ in 0..50 {
+        world.step(DT).unwrap();
+    }
+    assert!(
+        world
+            .pedestrians()
+            .iter()
+            .all(|p| matches!(p.behavior, PedestrianBehaviorState::Crossing { .. }))
+    );
 }

@@ -1971,6 +1971,7 @@ fn rtor_pedestrian_gap_config_governs_yielding() {
     // South approach (road 1, y: -70 -> -10) stops at y = -11.5.
     // Unsignalized North leg (road 2, y: 6 -> 36) has a crosswalk at s = 2 (y = 8),
     // giving ~15.1 m clearance from the stop line (> 10.0 m, <= 20.0 m).
+    // A single-file crossing keeps a second walker on the crossing during the turn.
     let xml = r#"<OpenDRIVE>
   <header revMajor="1" revMinor="8"/>
   <road id="1" length="60" junction="-1">
@@ -1992,7 +1993,7 @@ fn rtor_pedestrian_gap_config_governs_yielding() {
         <lane id="-2" type="sidewalk"><width sOffset="0" a="2" b="0" c="0" d="0"/></lane>
       </right>
     </laneSection></lanes>
-    <objects><object id="1" type="crosswalk" s="2" t="-1.75" zOffset="0" hdg="1.5707963267948966" length="5.0" width="3" height="0"/></objects>
+    <objects><object id="1" type="crosswalk" s="2" t="-1.75" zOffset="0" hdg="1.5707963267948966" length="5.0" width="1.3" height="0"/></objects>
   </road>
   <road id="3" length="60" junction="-1">
     <link><predecessor elementType="junction" elementId="10"/></link>

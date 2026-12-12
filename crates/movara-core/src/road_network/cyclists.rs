@@ -171,6 +171,7 @@ impl OpenWorldTraffic {
                     direction: 1.0,
                     cyclist: true,
                     sudden_cross: None,
+                    walk: Default::default(),
                 };
                 if self.crossing_body_blocked(&bike, pose)
                     || self.pedestrians.iter().chain(&bikes).any(|other| {
