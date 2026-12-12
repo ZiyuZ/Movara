@@ -1,59 +1,62 @@
 # OpenDRIVE 自动交通与 SUMO、CARLA 的实现对照
 
-Movara 的 `CarlaTm` 只覆盖 CARLA Traffic Manager（TM）的一部分驾驶行为。它能调节巡航速度、跟驰、换道倾向和信号响应。按完整 TM 的功能范围衡量，仍缺少逐车路线缓冲、连续路径碰撞协商、物理执行器控制和大部分逐车接口。将 `traffic_model` 切换到 `CarlaTm` 后，车辆仍在 Movara 的路网、信号与运动系统中运行。
+[OpenWorldTraffic](../../../crates/movara-core/src/road_network/mod.rs) 负责交通需求、车辆状态、路线选择、信号、冲突处理和位移执行。模型决定跟驰响应，并参与换道预测。相同的道路和步长下，跟驰速度、制动指令与最终轨迹仍需分开比较。
 
-与 SUMO 对照时，IDM 的常规跟驰加速度公式最接近。Krauss 的安全速度求解、两者的停车及速度执行、所有预设的换道决策均有差异。适合直接比较的对象是给定初态下的跟驰响应、停车误差、排队消散与换道行为。仅凭模型名称无法推断逐步轨迹或通行量一致。
+## 验收
 
-本次静态审查固定到 [SUMO 1.24.0](https://github.com/eclipse-sumo/sumo/tree/b72eb3fabc806681f8c9048999a33dd8d64092b1)、[CARLA 0.9.16](https://github.com/carla-simulator/carla/tree/294096eb1c38eabf246e4f3a9cdab704e33a7f4c) 与 Movara 核心 `a07631e`。上游源码链接均指向具体提交。范围限于 [OpenWorldTraffic](../../../crates/movara-core/src/road_network/mod.rs) 管理的自动交通。本文没有运行上游仿真器，也没有用实车轨迹标定参数。
+在仓库根目录运行 `just verify-traffic`。命令依次检查场景包与源地图的运行一致性、随仓库提供的原生轨迹、路口排队、换道和信号响应。全程无需启动上游仿真器。若本机有 `.local/maps/` 下的 ScenarioBasic、TunnelAndBridge 和 USCityBlockBidirectional，还会运行相应的真实地图回归。缺少地图时仅跳过对应的本地样图。
+
+### 检查任意导入地图
+
+在已构建 Python 扩展的环境中运行[逐车诊断脚本](../../../python/benchmarks/traffic_trace.py)。脚本接受 `.xodr` 或 `scene.movara`，按步输出 CSV。加入 `--compare-scene` 时，先核对两份路网的车道信息，再按相同初始条件同步推进两个独立会话。首次出现差异时命令失败并报告对应步和车辆。省略该选项即可单独采集一份轨迹。
+
+```powershell
+python python/benchmarks/traffic_trace.py data/town.xodr --model CarlaTm --seed 2026 --steps 500 --compare-scene data/town/scene.movara > trace.csv
+```
+
+默认步长为 0.02 秒，目标在网车辆数为 24。可用 `--dt` 和 `--vehicles` 覆盖。输入文件摘要用于区分采集来源。对照范围为[逐车诊断字段](../python-api/session.md#逐车诊断)，不包含三维外观。固定目标车辆数会触发补车，比较不同模型的通行量时还需统一出发清单与路线。
+
+## 已测边界
+
+| 参照实现 | 可复现的实验 | 还需独立验证 |
+| --- | --- | --- |
+| [SUMO 1.24.0](sumo.md) | Krauss 与 IDM 双车接近、计划停车，两种积分方式。另有固定红灯下的双车路网验证 | 多车道换道、信号相位、路口让行、随机慢化、入口需求与通行量 |
+| [CARLA 1.0 Traffic Manager](carla_tm.md) | 四种直路速度目标下的踏板回放和闭环行驶，两种跟车距离下接近静止前车 | 移动前车、弯道、强制换道、横向控制、不同车型与原生无灯路口队列 |
+| [Gipps 1981](conflict_resolution.md#跟驰模型) | Movara 内部的多步长、急刹和停车间距回归 | 独立参考实现与实测轨迹 |
+
+原生对照分别使用 SUMO 与 CARLA 发布程序生成数据，常规测试直接读取仓库内的轨迹。误差按测试场景和版本报告。实车拟合需要额外观测数据。
 
 ## SUMO 跟驰与执行
 
-SUMO 区分积分步长、决策间隔 `actionStepLength` 与期望时距 `tau`。非决策步可以沿用原加速度。Movara 每步重算跟驰，慢反应驾驶员另行保持加速度，紧急制动可覆盖保持值。Movara 的 `time_headway_s` 在 IDM 中表示期望时距，在 Krauss 和 Gipps 中还参与目标速度到加速度的换算。单独对齐时距不能保证驾驶员以相同频率决策。参见 [SUMO 反应时间说明](https://sumo.dlr.de/docs/Car-Following-Models/index.html)、[非决策步执行](https://github.com/eclipse-sumo/sumo/blob/b72eb3fabc806681f8c9048999a33dd8d64092b1/src/microsim/MSVehicle.cpp#L4533-L4552) 和 [Movara 路网步进](../../../crates/movara-core/src/road_network/traffic.rs)。
+[SUMO 反应时间说明](https://sumo.dlr.de/docs/Car-Following-Models/index.html) 区分仿真步长、决策间隔 `actionStepLength` 与期望时距 `tau`。Movara 每步重算跟驰，慢反应驾驶员可保持上一步的加速度，紧急制动可覆盖保持值。独立内核支持弹道和半隐式欧拉两种积分，路网使用弹道积分。详情见[参数与原生轨迹对照](sumo.md)。
 
-### Krauss
-
-[SUMO 跟驰分支](https://github.com/eclipse-sumo/sumo/blob/b72eb3fabc806681f8c9048999a33dd8d64092b1/src/microsim/cfmodels/MSCFModel_Krauss.cpp#L98-L129) 调用 [通用安全速度求解](https://github.com/eclipse-sumo/sumo/blob/b72eb3fabc806681f8c9048999a33dd8d64092b1/src/microsim/cfmodels/MSCFModel.cpp#L947-L1008)。它用本车减速度和前车声明的制动能力中较大的值估计前车停车距离，把这段距离与可用净距相加，再按本车制动与时距求安全速度。半隐式欧拉和弹道积分各有[停车距离处理](https://github.com/eclipse-sumo/sumo/blob/b72eb3fabc806681f8c9048999a33dd8d64092b1/src/microsim/cfmodels/MSCFModel.cpp#L796-L945)。弹道分支可以用负速度表达步内停车。
-
-[Movara 跟驰内核](../../../crates/movara-core/src/traffic_model.rs) 以 v、w 表示后车与前车速度，g 为车身净距减停车间距，b 为有效舒适减速度，T 为驾驶员时距。Krauss 先求 `w + (g - wT) / ((v + w) / (2b) + T)`，再把非负目标速度与 v 的差除以 T，与自由加速上限取较小值。此分支没有读取前车独立的制动能力。`leader_decel_est` 只影响 Gipps。两辆前车速度和距离相同时，单独改变前车声明制动能力，在两套系统中可能得到不同结果。
-
-[SUMO 随机慢化](https://github.com/eclipse-sumo/sumo/blob/b72eb3fabc806681f8c9048999a33dd8d64092b1/src/microsim/cfmodels/MSCFModel_Krauss.cpp#L42-L95) 支持独立的 `sigmaStep`，默认取仿真步长。[低速慢化](https://github.com/eclipse-sumo/sumo/blob/b72eb3fabc806681f8c9048999a33dd8d64092b1/src/microsim/cfmodels/MSCFModel_Krauss.cpp#L130-L152) 随速度减弱。Movara 按种子、车辆 ID 和步中点所在的时距区间确定随机数，速度扣减量按 `dawdle × max_accel × Δt × 随机数` 计算。车辆起步时也使用该幅度。比较排队启动时应先关闭两边的随机慢化，再单独测首车起步延迟和放行车头时距。
-
-### IDM
-
-两者的动态期望间距均包含停车间距、速度乘时距和相对速度修正。SUMO 的 [IDM 初始化](https://github.com/eclipse-sumo/sumo/blob/b72eb3fabc806681f8c9048999a33dd8d64092b1/src/microsim/cfmodels/MSCFModel_IDM.cpp#L37-L49) 允许调整自由流指数和内部积分间隔，默认指数为 4，默认内部间隔参数为 0.25 秒。[内部迭代](https://github.com/eclipse-sumo/sumo/blob/b72eb3fabc806681f8c9048999a33dd8d64092b1/src/microsim/cfmodels/MSCFModel_IDM.cpp#L200-L245) 假定前车速度不变，随本车速度更新接近时的净距。SUMO 传入的跟驰间距已扣除 `minGap`，常规 IDM 分支将它加回。Movara 直接传车身净距，指数固定为 4，每个外部步计算一次加速度。比较同一场景时应先统一车身净距，避免重复扣减停车间距。
-
-[SUMO 插入和停车](https://github.com/eclipse-sumo/sumo/blob/b72eb3fabc806681f8c9048999a33dd8d64092b1/src/microsim/cfmodels/MSCFModel_IDM.cpp#L112-L181) 分别处理初速、静止目标与防止越过停车点。[最终速度](https://github.com/eclipse-sumo/sumo/blob/b72eb3fabc806681f8c9048999a33dd8d64092b1/src/microsim/cfmodels/MSCFModel.cpp#L189-L233) 还受停车请求、道路、紧急制动、换道修正和起步延迟影响。Movara 默认从车队前端向后求无需立即制动的同车道初速，停车目标使用虚拟前车，常规 IDM 制动限制为有效舒适减速度的 2.5 倍。各预设共用独立的停车距离检查和轮廓裁剪，详见[跟驰决策与执行](conflict_resolution.md)。当可用距离已不足时，所需减速度可能超过物理能力。此时应同时报告请求减速度、实际减速度和位移干预。
+[SUMO 随机慢化](https://github.com/eclipse-sumo/sumo/blob/b72eb3fabc806681f8c9048999a33dd8d64092b1/src/microsim/cfmodels/MSCFModel_Krauss.cpp#L42-L95) 支持独立的 `sigmaStep`。Movara 按种子、车辆 ID 和步中点所在的时距区间采样，低速时减弱慢化幅度。比较排队启动时应先关闭两边的随机慢化，再单独测首车起步延迟和放行车头时距。
 
 ## SUMO 换道
 
 SUMO 的默认换道模型 [LC2013](https://sumo.dlr.de/docs/Definition_of_Vehicles,_Vehicle_Types,_and_Routes.html) 分别控制战略换道、协作、速度收益与靠右行驶。[换道模型](https://github.com/eclipse-sumo/sumo/blob/b72eb3fabc806681f8c9048999a33dd8d64092b1/src/microsim/lcmodels/MSLCM_LC2013.cpp#L100-L117) 可向[前车](https://github.com/eclipse-sumo/sumo/blob/b72eb3fabc806681f8c9048999a33dd8d64092b1/src/microsim/lcmodels/MSLCM_LC2013.cpp#L466-L521)和[后车](https://github.com/eclipse-sumo/sumo/blob/b72eb3fabc806681f8c9048999a33dd8d64092b1/src/microsim/lcmodels/MSLCM_LC2013.cpp#L656-L724)传递协调请求，随后参与纵向速度修正。[目标车道检查](https://github.com/eclipse-sumo/sumo/blob/b72eb3fabc806681f8c9048999a33dd8d64092b1/src/microsim/MSLaneChanger.cpp#L770-L924) 分别调用相关车辆的跟驰模型求安全间距。
 
-[Movara 换道](../../../crates/movara-core/src/road_network/lane_change.rs) 结合后继车道需求、绕障、换道收益、礼让权重和前后车制动约束。所有预设都用 IDM 评估假想换道前后的加速度。换道过程中预留目标车道占用并连续改变横向位置。`lane_change_aggression` 调节礼让与收益阈值，无法独立表达 LC2013 的四类动机。选择 Krauss 后，目标车道后车的假想制动仍按 IDM 估算。最值得核对的是高速后车接近、短匝道合流和路口前必须变道时，预测制动与实际制动的差值。
+[Movara 换道](../../../crates/movara-core/src/road_network/lane_change.rs) 结合后继车道需求、绕障、速度收益、礼让权重和前后车制动约束。Krauss 使用弹道跟驰预测及安全间距，IDM 使用动态期望间距，CarlaTm 使用逐车设置和控制器副本预测踏板响应。Gipps 的假想换道仍使用 IDM 加速度。换道时预留目标车道并连续改变横向位置。当前的礼让与收益阈值只覆盖 LC2013 的部分行为。
 
 ## CARLA Traffic Manager
 
-[CARLA 架构说明](https://carla.readthedocs.io/en/0.9.16/adv_traffic_manager/) 按职责介绍各阶段。0.9.16 的 [本地控制循环](https://github.com/carla-simulator/carla/blob/294096eb1c38eabf246e4f3a9cdab704e33a7f4c/LibCarla/source/carla/trafficmanager/TrafficManagerLocal.cpp#L180-L247) 先更新世界状态，再对全部受控车辆执行定位，然后对全部车辆检查碰撞。接着按车依次处理交通灯、运动规划和车灯，最后批量提交命令。阶段名称相同也不能据此假定每阶段独立线程或每阶段都有全车同步。
+本次以 [CARLA 1.0 源码](https://github.com/carla-simulator/carla/tree/3ea166118d2c3c094b13b15c5b7a66a9a279998d/LibCarla/source/carla/trafficmanager) 和相同版本的 Windows 发行包为参照。早期审查使用 [0.9.16](https://github.com/carla-simulator/carla/tree/294096eb1c38eabf246e4f3a9cdab704e33a7f4c)，两个版本的数值结果应分开记录。
 
-| 职责 | CARLA 0.9.16 | Movara 的对应范围 |
-| --- | --- | --- |
-| 世界状态与生命周期 | [ALSM](https://github.com/carla-simulator/carla/blob/294096eb1c38eabf246e4f3a9cdab704e33a7f4c/LibCarla/source/carla/trafficmanager/ALSM.cpp#L46-L106) 扫描世界，维护注册车辆与其他参与者，清理失效对象 | 路网维护自动车辆、骑行者和行人，按入口条件补车，可同步外部主车。缺少 TM 注册车辆与外部世界的生命周期协议。 |
-| 定位和路线 | [定位阶段](https://github.com/carla-simulator/carla/blob/294096eb1c38eabf246e4f3a9cdab704e33a7f4c/LibCarla/source/carla/trafficmanager/LocalizationStage.cpp#L114-L205) 维护逐车路径点缓冲，支持导入路径、转向序列、自动和指定换道 | 依赖当前车道、相邻车道和计划后继，路口可选择可通行分支。缺少等价的逐车路径缓冲与未来动作查询。 |
-| 碰撞预测 | [候选筛选](https://github.com/carla-simulator/carla/blob/294096eb1c38eabf246e4f3a9cdab704e33a7f4c/LibCarla/source/carla/trafficmanager/CollisionStage.cpp#L34-L108) 和[沿路径扩展轮廓](https://github.com/carla-simulator/carla/blob/294096eb1c38eabf246e4f3a9cdab704e33a7f4c/LibCarla/source/carla/trafficmanager/CollisionStage.cpp#L172-L244) 支持对象对检测与分类忽略选项 | 静态冲突区、动态占用、步初跟驰和本步扫掠轮廓共同约束运动。路口通行仍依赖执行中更新的占用。 |
-| 信号与无灯路口 | [信号阶段](https://github.com/carla-simulator/carla/blob/294096eb1c38eabf246e4f3a9cdab704e33a7f4c/LibCarla/source/carla/trafficmanager/TrafficLightStage.cpp#L31-L130) 对适用的无灯路口维护到达队列，检查队首与最低停车时间 | 采用信号相位、停车及让行标志、冲突区占用与优先权。车辆 ID 可用于平局裁决，到达次序未必对应通行次序。 |
-| 规划与执行 | [运动规划](https://github.com/carla-simulator/carla/blob/294096eb1c38eabf246e4f3a9cdab704e33a7f4c/LibCarla/source/carla/trafficmanager/MotionPlanStage.cpp#L133-L264) 结合限速、地标、弯道和碰撞风险，检查出口，启用物理时经 PID 输出油门、转向与制动，其他分支可直接设置位姿 | `CarlaTm` 用速度误差比例控制跟驰，虚拟停车目标采用 IDM，自动车沿道路积分并更新位姿。外部主车同步接口不提供自动车的执行器闭环。 |
-| 车灯 | [车灯阶段](https://github.com/carla-simulator/carla/blob/294096eb1c38eabf246e4f3a9cdab704e33a7f4c/LibCarla/source/carla/trafficmanager/VehicleLightStage.cpp#L24-L126) 可依据转向、制动、光照、雨雾更新灯光 | 路网车辆快照提供制动灯和左右转向灯。天气灯光与逐车灯光委托没有对应的 TM 接口。 |
-
-### 参数与接口迁移
-
-[CARLA 的 Python 绑定](https://github.com/carla-simulator/carla/blob/294096eb1c38eabf246e4f3a9cdab704e33a7f4c/PythonAPI/carla/source/libcarla/TrafficManager.cpp#L88-L118) 提供逐车与全局控制。Movara 的 `TrafficModelParams` 作用于自动交通预设，驾驶员画像进一步调整参数。场景事件可以指定部分行为，但持续时间、对象选择与控制权都需要单独核对。
-
-| 行为 | 迁移时需要核对的语义 |
+| 职责 | Movara 的处理与边界 |
 | --- | --- |
-| 巡航速度 | [CARLA 目标速度](https://github.com/carla-simulator/carla/blob/294096eb1c38eabf246e4f3a9cdab704e33a7f4c/LibCarla/source/carla/trafficmanager/Parameters.cpp#L254-L265) 使用限速乘 `1 - percentage / 100`。正值 20 表示减速 20%。Movara 的 `speed_diff_pct` 取值为 −0.30 至 0.40，正值 0.20 表示提速 20%。其基准还受巡航设置、画像和个体偏好影响。即使反转符号并换算单位，结果也可能不同。 |
-| 跟车距离 | CARLA 的 `distance_to_leading_vehicle` 参与碰撞检测范围计算，[速度修正](https://github.com/carla-simulator/carla/blob/294096eb1c38eabf246e4f3a9cdab704e33a7f4c/LibCarla/source/carla/trafficmanager/MotionPlanStage.cpp#L308-L358) 还参考可用距离和相对速度。Movara 的 `min_gap_m` 与 `time_headway_s` 分别表示停车间距和时距。单独映射一个距离值无法复原响应。 |
-| 信号响应 | CARLA 的 `ignore_lights_percentage` 以百分数参与信号阶段随机判断。Movara 的 `ignore_lights_ratio` 为 0 至 1，按车辆 ID 确定倾向，限接近停车线、车速至少 2 米/秒且处于黄灯末段或刚转红的情形。默认值 0.08 不能解释为所有红灯通行事件中有 8% 违规。 |
-| 换道与路线 | `force_lane_change`、`auto_lane_change`、左右随机换道概率、慢车道规则、横向偏移、`set_path` 和 `set_route` 各有独立语义。调整 Movara 的换道激进度只能改变部分决策倾向。 |
-| 运行控制 | CARLA 还提供对象对碰撞开关、按类别忽略参与者、混合物理半径、休眠车辆重生范围、同步模式与随机种子接口。Movara 的安全检查、目标车辆数、外部主车与确定性步进各有自己的约束，不能按字段直接互换。 |
+| 路线 | 维护有向车道前视队列，允许指定连续后继。CARLA 的坐标路径、转向动作序列与强制换道需要单独转换。 |
+| 碰撞预测 | 直路跟驰使用前车投影、速度相关距离与跟踪状态。交叉运动采用冲突图和扫掠检查，尚未复现沿整条路线的多边形碰撞协商。 |
+| 信号与路权 | 红黄灯按逐车概率采样。无灯交叉车流按到达顺序放行。排队判定由路网几何和连接关系决定。 |
+| 运动 | 根据目标速度与前车风险产生油门和制动，沿车道积分。车辆动力学采用简化响应，横向位置由车道和换道过程确定。 |
+| 运行控制 | 本地 Python 可调速度、跟车距离、信号响应、自动换道和逐车路线。混合物理、休眠车辆重生、按对象忽略碰撞等接口尚未提供。 |
+
+参数单位、数据采集及运行示例见 [TM 验证与接口](carla_tm.md)。
+
+## 跨地图处理
+
+场景导入时将道路转换为有向车道和连接关系，保留路口归属、信号控制与三维几何。运行时依据已编译的路网建立冲突关系。相同路口编号下可能同时有交叉口、旁通车道与不同标高的道路。只有通往同层机动车交叉冲突的无灯连接车道参加队列。车辆途经分段连接车道时，在入口处执行停车规则。缺少路口归属时，车辆继续遵守几何冲突让行规则。
+
+[跨地图测试](../../../crates/movara-core/tests/phase2_conflict_graph.rs) 从 OpenDRIVE 数据重新建网，改变道路编号、路口标识、原点与方向，检查到达顺序、停稳时长、独占放行和路线消耗。另用同编号的旁通车道和抬高 6 米的跨线桥检查误停车。真实地图用于回归测试，运行时规则无需识别地图名称。
 
 ## 按风险安排验证
 

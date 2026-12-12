@@ -12,7 +12,8 @@ Movara 由 Rust 核心、Godot 4 客户端和 Python 接口组成。本文定义
 | 独立服务端 | `crates/movara-server` | 无界面命令行入口与局域网多终端托管服务 |
 | Godot 绑定 | `crates/movara-gdext` | 通过 `godot-rust`（`gdext`）将核心暴露给 Godot 4 客户端 |
 | Python 绑定 | `crates/movara-py` | 通过 `PyO3` 将核心暴露为 Python 进程内扩展模块 |
-| 统一客户端 | `client/` | Godot 4 双视角客户端，提供 2D 态势控制台与 3D 视景 |
+| 场景数据 | `crates/movara-scene` | 编译和校验场景包中的路网数据，供服务端、Python 与 Godot 读取 |
+| 统一客户端 | `client/` | Godot 4 客户端，提供电子地图、实景总览和驾驶视角 |
 | Python 接口 | `python/` | Python 高层封装、类型存根与实验脚本 |
 
 `movara-core` 不依赖图形界面或特定绑定框架，可独立编译与测试。`movara-gdext` 与 `movara-py` 仅承担接口绑定，将过程宏和跨语言类型转换隔离在核心之外。
@@ -80,7 +81,7 @@ Godot 4 与 Jolt Physics 采用**右手 Y-up 坐标系**（`+X` 朝右，`+Y` �
 
 核心聚焦交通层交互与规则判定，不内置复杂车辆动力学：
 
-- **背景车辆与常规主体**：OpenDRIVE 路网支持四类纵向行为预设。它们共享换道、冲突判定与位移裁剪逻辑。模型来源与适用范围见[跟驰模型](conflict_resolution.md#跟驰模型)。
+- **背景车辆与常规主体**：OpenDRIVE 路网支持四类纵向行为预设。它们共享换道、冲突判定与位移裁剪逻辑。模型来源与适用范围见[跟驰模型](conflict_resolution.md#跟驰模型)和[原生轨迹对照](traffic_comparison.md)。
 - **人类驾驶主车**：在 Godot 4 客户端交由 Jolt Physics 以 60～120 Hz 解算四轮悬挂、轮胎抓地力与车身姿态，同时向 `movara-core` 的 DirectInput 模块提供回正力矩与路面震动参数以驱动方向盘力反馈。每个逻辑步边界，Godot 将主车位姿与速度同步回 `movara-core`，由核心统一参与感知、违规判定、接触检测与数据记录。
 - **按需切换轻量模式**：在强化学习展示、二维监控或无头实验中，主车可直接由 `movara-core` 运动学驱动，Godot 侧仅作为纯视觉替身渲染，不运行车辆物理计算。
 

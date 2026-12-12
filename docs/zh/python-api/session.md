@@ -24,6 +24,37 @@ session.step()
 
 可选值为 `IdmStandard`、`IdmCautious`、`IdmAggressive`、`Krauss`、`Gipps` 和 `CarlaTm`，具体差异见[跟驰模型](../core/conflict_resolution.md#跟驰模型)。首次推进前调用 `session.set_traffic_model("Gipps")` 会重新计算跟驰初速。首次推进后切换预设时保留当前车速，从下一步开始使用新模型。内置路口不支持切换模型，应用带非默认预设的场景会抛出 `ValueError`。
 
+### 逐车诊断
+
+`session.traffic_lanes()` 按有向车道索引返回路网目录。每项保留源道路编号、车道段、带符号的车道编号、长度、限速、路口归属和可通行的后继机动车道索引 `motor_successors`。同一份路网只需读取一次。
+
+`session.traffic_diagnostics()` 返回当前机动车列表，包含车辆 ID、步末车道索引、里程、实际速度与最近一次自动控制的 `step`。刚生成或未执行自动控制的车辆该字段为空。读取诊断不会推进仿真。速度用米/秒表示，距离用米表示。
+
+| 字段 | 解释 |
+| --- | --- |
+| `leader_id`、`leader_gap_m` | 步初最近前车及车身净距，换道时同时检查目标车道 |
+| `stop_reason`、`stop_distance_m` | 最近虚拟停车点的来源和距离。远处有停车目标时车辆仍可能加速 |
+| `start_speed`、`following_speed`、`nominal_speed`、`requested_speed` | 步初、跟驰提议、计入停车目标后的提议及其他约束后的请求速度 |
+| `requested_travel_m` | 进入几何约束前的纵向位移请求 |
+| `travel_limited_m`、`path_limited_m`、`swept_clipped_m` | 前车或停车点、跨车道路径检查和最终轮廓扫掠分别扣减的位移 |
+| `emergency_braking`、`swept_clipped` | 本步是否触发紧急制动、扫掠裁剪。纯横向裁剪可能不减少纵向位移 |
+
+停车点按信号灯、无灯路口排队、下游堵塞、排队起步延迟、行人、车道冲突、障碍物、标志、换道边界和外部主车分类。该字段只描述最近停车点。判断减速时应同时查看速度提议、车身净距和实际位移。批量导出和两份地图对照见[采集示例](../core/traffic_comparison.md#检查任意导入地图)。
+
+### 单车 Traffic Manager 设置
+
+本地路网会话选择 `CarlaTm` 后可为自动机动车指定速度、跟车距离、信号响应和换道行为。以下示例将 1 号车的目标车速设为车道限速的 80%，并读取下一步的油门、制动和前视路线。
+
+```python
+session.set_traffic_model("CarlaTm")
+session.configure_tm_vehicle(1, percentage_speed_difference=20, auto_lane_change=False)
+session.step()
+state = session.tm_state(1)
+print(state["control"], state["route"], state["junction"])
+```
+
+每次调用 `configure_tm_vehicle` 替换该车的所有覆盖项。使用 `session.configure_tm_vehicle(1)` 恢复全局默认，使用 `session.set_tm_route(1, [])` 恢复自动选路。切换为其他预设会清空这些逐车状态。参数单位与手动路线约束见[逐车接口](../core/carla_tm.md#本地-python-接口)。
+
 ## 关键入口
 
 ```python
