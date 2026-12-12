@@ -436,3 +436,33 @@ fn standard_intersection_1000_steps_determinism_and_pedestrians() {
         "pedestrians must actively move over 1000 steps"
     );
 }
+
+#[test]
+fn ring_cruise_stops_once_before_the_marked_line_then_restarts() {
+    let mut sim = Simulation::new_standard_intersection(SimulationConfig::default()).unwrap();
+    let stop = sim.map().ring_stop.unwrap();
+    let id = sim.ego_entity_id().unwrap();
+    let mut stopped = 0.;
+    for _ in 0..1200 {
+        sim.step().unwrap();
+        let ego = sim
+            .snapshot()
+            .entities
+            .into_iter()
+            .find(|e| e.id == id)
+            .unwrap();
+        let p = ego.pose.position.xy();
+        if p.x < 18. || p.y < 10. {
+            continue;
+        }
+        let remaining = stop.line.length() * (p.y.atan2(p.x) - stop.line.y.atan2(stop.line.x));
+        if ego.linear_velocity.xy().length() < 0.001 && (1.8..=3.5).contains(&remaining) {
+            stopped += 0.02;
+        }
+        if remaining < 0. {
+            assert!((1.0..1.2).contains(&stopped), "stopped {stopped} s");
+            return;
+        }
+    }
+    panic!("did not clear ring stop, stopped {stopped} s");
+}

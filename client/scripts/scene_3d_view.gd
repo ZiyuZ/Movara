@@ -1363,6 +1363,19 @@ func build_from_map(bridge: MovaraBridge, map_data: Dictionary) -> void:
 	_add_ring_mesh(ring_r + half, ring_r + half + sw_w, 0.12, 96, sw_mat)
 	_add_ring_mesh(ring_r - half - sw_w, ring_r - half, 0.12, 96, sw_mat)
 	_add_ring_dashes(ring_r, 0.16, 0.025, 64, mark_mat)
+	if map_data.get("ring_stop") is Dictionary:
+		var sign: Dictionary = map_data.ring_stop
+		var line := MeshInstance3D.new()
+		var stripe := BoxMesh.new()
+		stripe.size = Vector3(0.4, 0.008, float(cfg.lane_width) - 0.2)
+		line.mesh = stripe
+		line.material_override = mark_mat
+		line.position = bridge.core_pos_to_godot(sign.line.x, sign.line.y, 0.036)
+		line.rotation.y = sign.heading
+		_world_root.add_child(line)
+		var builder := preload("res://scripts/semantic_scene.gd").new()
+		builder.add_fixture(_world_root, {"id": "RingStop", "signal_group": null, "sign": {"kind": "stop"},
+			"position": {"x": sign.position.x, "y": sign.position.y, "z": 0.0}, "heading": sign.heading})
 
 	# Raised center sidewalks
 	for sw in map_data.get("sidewalks", []):

@@ -382,6 +382,9 @@ func _draw() -> void:
 			_draw_road_signals()
 	elif not snapshot_data.is_empty() and snapshot_data.get("junction_signals", []).is_empty():
 		_draw_signals()
+	if map_data.get("ring_stop") is Dictionary and tier > 0:
+		var post: Dictionary = map_data.ring_stop.position
+		_draw_traffic_sign(core_to_screen(Vector2(post.x, post.y)), {"kind": "stop"})
 	if not snapshot_data.is_empty():
 		_draw_hazards()
 		_draw_entities()

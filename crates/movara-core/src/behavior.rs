@@ -30,6 +30,7 @@ pub fn decide_vehicle_rule_cruise(
         state,
         lane_id,
         route_waypoints,
+        ..
     } = &entity.model
     else {
         unreachable!("vehicle policy requires a vehicle");
@@ -284,6 +285,62 @@ fn decide_vehicle_ring_loop(
     VehicleControl {
         acceleration: acceleration.clamp(params.acceleration_min, params.acceleration_max),
         target_steering_angle,
+    }
+}
+
+/// Distance follows the clockwise lane arc, with a separate dwell per vehicle.
+pub(crate) fn apply_ring_stop(
+    entity: &Entity,
+    map: &StandardIntersection,
+    control: &mut VehicleControl,
+    dt: f64,
+) -> f64 {
+    let EntityMotionModel::Vehicle {
+        route_waypoints,
+        ring_stop_wait,
+        state,
+        params,
+        ..
+    } = &entity.model
+    else {
+        return 0.;
+    };
+    let Some(stop) = map.ring_stop else { return 0. };
+    let Footprint::Rectangle { length, .. } = entity.footprint else {
+        return 0.;
+    };
+    if entity.control_mode != crate::entity::ControlMode::CoreRuleCruise
+        || route_waypoints.is_empty()
+    {
+        return 0.;
+    }
+    let pos = entity.pose.position.xy();
+    let radius = stop.line.length();
+    let angle = pos.y.atan2(pos.x);
+    let gap = normalize_angle(angle - stop.line.y.atan2(stop.line.x)) * radius - length * 0.5;
+    if (pos.length() - radius).abs() >= map.config.lane_width * 0.6
+        || !(-length..=28.).contains(&gap)
+    {
+        return 0.;
+    }
+    if *ring_stop_wait >= 1. {
+        return *ring_stop_wait;
+    }
+    let speed = state.longitudinal_speed;
+    let distance = gap - 0.3;
+    let safe = (5. * distance.max(0.)).sqrt();
+    let accel = if distance <= 0.05 {
+        params.acceleration_min
+    } else if speed >= safe {
+        -speed.powi(2) / (2. * distance)
+    } else {
+        safe - speed
+    };
+    control.acceleration = control.acceleration.min(accel.max(params.acceleration_min));
+    if gap <= 0.65 && speed.abs() < 0.001 {
+        ring_stop_wait + dt
+    } else {
+        0.
     }
 }
 

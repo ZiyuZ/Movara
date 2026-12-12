@@ -497,7 +497,8 @@ impl Simulation {
                     .collect();
                 // Alternate clockwise and counter-clockwise patrol directions for natural diversity
                 if (corner + index as usize) % 2 == 1 {
-                    waypoints.reverse();
+                    // Both directions first reach the same curb on the spawn sidewalk.
+                    waypoints[1..].reverse();
                 }
                 simulation.spawn_pedestrian(PedestrianSpawnSpec {
                     control_mode: ControlMode::CoreRuleCruise,
@@ -590,6 +591,7 @@ impl Simulation {
                 state,
                 lane_id: spec.lane_id,
                 route_waypoints: Vec::new(),
+                ring_stop_wait: 0.,
             },
             rng: DeterministicRng::from_seed_and_entity(self.config.seed, id.0),
         })
@@ -1267,6 +1269,7 @@ impl Simulation {
                 state,
                 lane_id,
                 route_waypoints,
+                ..
             } => {
                 let mut control = match entity.control_mode {
                     ControlMode::CoreRuleCruise => {
@@ -1282,6 +1285,7 @@ impl Simulation {
                         }),
                     ControlMode::ExternalPhysics => unreachable!("handled above"),
                 };
+                let waited = crate::behavior::apply_ring_stop(entity, &self.map, &mut control, dt);
                 if entity.control_mode == ControlMode::CoreRuleCruise
                     && let Footprint::Rectangle { length, width } = entity.footprint
                     && let Some(distance) = self
@@ -1340,6 +1344,7 @@ impl Simulation {
                     state: result.state,
                     lane_id: *lane_id,
                     route_waypoints,
+                    ring_stop_wait: waited,
                 };
                 Ok(Some(result.samples))
             }

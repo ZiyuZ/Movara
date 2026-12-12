@@ -139,6 +139,14 @@ pub struct TrafficSignalDef {
     pub facing_yaw: f64,
 }
 
+/// Stop line on the clockwise inner lane. Heading is the direction of travel.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct RingStop {
+    pub line: Vec2,
+    pub position: Vec2,
+    pub heading: f64,
+}
+
 /// Structured built-in 4-way intersection map.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StandardIntersection {
@@ -147,6 +155,8 @@ pub struct StandardIntersection {
     pub roadway_half_width: f64,
     /// Centerline radius of the outer circular ring road connecting all 4 arms (m).
     pub ring_radius: f64,
+    #[serde(default)]
+    pub ring_stop: Option<RingStop>,
     pub lanes: Vec<LaneSegment>,
     pub sidewalks: Vec<SidewalkZone>,
     pub crosswalks: Vec<CrosswalkZone>,
@@ -262,6 +272,16 @@ impl StandardIntersection {
             config,
             roadway_half_width: half,
             ring_radius: arm_length,
+            // Keep the sign outside both the centre intersection and the turn into the ring.
+            ring_stop: (arm_length > 4.0 * half).then(|| {
+                let angle = std::f64::consts::PI / 5.;
+                let radial = |radius: f64| Vec2::new(radius * angle.cos(), radius * angle.sin());
+                RingStop {
+                    line: radial(arm_length - config.lane_width * 0.5),
+                    position: radial(arm_length - half - 0.55),
+                    heading: angle - std::f64::consts::FRAC_PI_2,
+                }
+            }),
             lanes,
             sidewalks,
             crosswalks,

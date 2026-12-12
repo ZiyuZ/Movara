@@ -142,6 +142,13 @@ func build_ring(data: Dictionary) -> void:
 			points.append(_point(Vector2.from_angle(angle + opening + arc) * radius))
 			stations.append(arc * radius)
 		_marking({"polyline": points, "stations": stations, "kind": "broken", "color": "white", "width": 0.16})
+	if data.get("ring_stop") is Dictionary:
+		var sign: Dictionary = data.ring_stop
+		var center := _xy(sign.line)
+		var direction := Vector2.from_angle(sign.heading)
+		var across := direction.orthogonal() * (float(cfg.lane_width) * 0.5 - 0.1)
+		var offset := direction * 0.2
+		detail.quad(center - across - offset, center + across - offset, center + across + offset, center - across + offset, WHITE)
 	for cw in data.crosswalks:
 		var a := _xy(cw.end_a)
 		var b := _xy(cw.end_b)

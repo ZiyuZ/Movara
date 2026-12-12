@@ -87,6 +87,8 @@ pub enum EntityMotionModel {
         lane_id: Option<u32>,
         /// Optional closed loop of waypoints (center cross + outer ring) for continuous rule cruise.
         route_waypoints: Vec<Vec2>,
+        #[serde(default)]
+        ring_stop_wait: f64,
     },
     Pedestrian {
         params: PedestrianMotionParams,
