@@ -5,6 +5,7 @@ const VehicleProfiles := preload("res://scripts/vehicle_profiles.gd")
 const PedestrianGait := preload("res://scripts/pedestrian_gait.gd")
 const VehicleAssetLibrary := preload("res://scripts/vehicle_asset_library.gd")
 const LeftTurnSignals := preload("res://scripts/left_turn_signals.gd")
+const SignalLanes := preload("res://scripts/signal_lanes.gd")
 const SpatialFrame := preload("res://scripts/spatial_frame.gd")
 const WheelSpin := preload("res://scripts/vehicle_wheel_spin.gd")
 
@@ -96,6 +97,7 @@ var _straight_arrow_texture: ImageTexture
 var _signal_arrow_style: String = "auto"
 var _left_arrow_lens: QuadMesh
 var _signal_centers: Dictionary = {}
+var _signal_network := SignalLanes.new()
 var _junction_light_states: Dictionary = {}
 var _north_south_signal := "Red"
 var _east_west_signal := "Red"
@@ -1067,6 +1069,12 @@ func _clear_world() -> void:
 	_road_wetness = -1.0
 
 
+func set_signal_network(bridge: MovaraBridge, network: Dictionary) -> void:
+	_signal_network = SignalLanes.new()
+	_signal_network.load_network(bridge, network)
+	_signal_centers.clear()
+
+
 func mount_imported_scene(imported: Dictionary) -> Dictionary:
 	_clear_world()
 	if not imported["ok"]:
@@ -1167,12 +1175,12 @@ func _make_left_arrow(position: Vector3, facing: Vector3) -> MeshInstance3D:
 	return lens
 
 
-func _refresh_left_arrow(head: Dictionary, energy: float, through_color: String = "") -> bool:
+func _refresh_signal_arrow(head: Dictionary, energy: float, target: String) -> bool:
 	var turns: Dictionary = _left_turn_states.get(head.get("junction_id", -1), {})
-	var left_color: String = turns.get(head["group"], turns.get(head.get("approach", ""), ""))
-	var show_left := left_color in ["Green", "Yellow"]
-	var has_protected_scheme := not turns.is_empty()
-	var use_straight_arrow := has_protected_scheme and (through_color in ["Green", "Yellow"]) and (
+	var turn: String = head.get("turn", "")
+	var show_left := turn == "left" and target in ["Green", "Yellow"]
+	var through := turn == "through"
+	var use_straight_arrow := through and target in ["Green", "Yellow"] and (
 		_signal_arrow_style == "left_and_straight"
 		or (_signal_arrow_style == "auto" and turns.has(head["group"]))
 	)
@@ -1186,7 +1194,7 @@ func _refresh_left_arrow(head: Dictionary, energy: float, through_color: String 
 		head["arrow"] = arrow
 	arrow.show()
 	var tex := _left_arrow_texture if show_left else _straight_arrow_texture
-	var col := _signal_color(left_color if show_left else through_color)
+	var col := _signal_color(target)
 	var material := arrow.material_override as StandardMaterial3D
 	material.albedo_texture = tex
 	material.emission_texture = tex
@@ -1201,11 +1209,12 @@ func _refresh_signal_lamps() -> void:
 	for lamp in _signal_lamps:
 		var material: StandardMaterial3D = lamp["mat"]
 		var target := _north_south_signal if lamp["group"] == "NorthSouth" else _east_west_signal
-		var color := _signal_color(target)
+		# A single round lamp represents its group, with no dedicated turn lens.
+		var phases: Dictionary = _left_turn_states.get(lamp.get("junction_id", -1), {})
+		var color := _signal_color(phases.get(lamp.get("approach", ""), target))
 		material.albedo_color = color
 		material.emission = color
 		material.emission_energy_multiplier = energy
-		_refresh_left_arrow(lamp, energy, target)
 	for bulb in _glb_signal_nodes:
 		var powered: MeshInstance3D = bulb["on"]
 		var unpowered: MeshInstance3D = bulb.get("off")
@@ -1213,9 +1222,17 @@ func _refresh_signal_lamps() -> void:
 		var target := _east_west_signal if east_west else _north_south_signal
 		if _junction_light_states.has(bulb["junction_id"]):
 			target = _junction_light_states[bulb["junction_id"]][int(east_west)]
+		if bulb.has("turn"):
+			var turns: Dictionary = _left_turn_states.get(bulb.junction_id, {})
+			if bulb.turn == "left" and turns.has(bulb.group):
+				target = turns[bulb.group]
+			elif turns.has(bulb.approach):
+				target = turns[bulb.approach]
 		var arrow_override := false
-		if bulb["color"] == "Green":
-			arrow_override = _refresh_left_arrow(bulb, energy, target)
+		if bulb.has("turn") and bulb.color in ["Green", "Yellow"]:
+			arrow_override = _refresh_signal_arrow(bulb, energy, target if bulb.color == target else "")
+		elif bulb.has("arrow"):
+			bulb.arrow.hide()
 		powered.visible = (bulb["color"] == target) and not arrow_override
 		if unpowered != null:
 			unpowered.visible = not powered.visible and not arrow_override
@@ -1261,6 +1278,7 @@ func sync_signals(bridge: MovaraBridge, snapshot: Dictionary) -> void:
 				if arrow != null:
 					arrow.queue_free()
 					head.erase("arrow")
+		_signal_network.bind_heads(_glb_signal_nodes)
 		_signal_centers = centers
 	_junction_light_states = states
 	_left_turn_states = left_states
@@ -1291,6 +1309,7 @@ func _register_surface(mesh_inst: MeshInstance3D) -> void:
 
 func build_from_map(bridge: MovaraBridge, map_data: Dictionary) -> void:
 	_clear_world()
+	_signal_network = SignalLanes.new()
 
 	if map_data.is_empty():
 		return

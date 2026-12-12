@@ -1210,6 +1210,7 @@ func _load_scene_package(entry: Dictionary) -> bool:
 	_pending_scene = package
 	var net: Dictionary = JSON.parse_string(bridge.get_opendrive_network_json())
 	_tactical_2d.set_opendrive_network(net)
+	_scene_3d.set_signal_network(bridge, net)
 	_scene_3d.set_map_extent(_tactical_2d.get_map_span_m())
 
 	if not _flat_2d_only():
@@ -1315,6 +1316,7 @@ func _on_backend_ready() -> void:
 	if remote_opendrive:
 		_pending_ring_3d = false
 		_scene_3d.build_from_map(bridge, {})
+		_scene_3d.set_signal_network(bridge, map_data)
 		for entry: Dictionary in _available_maps:
 			if entry.name != map_data.get("name") or entry.source.is_empty():
 				continue
@@ -2593,6 +2595,7 @@ func _run_opendrive_verification() -> void:
 			return
 		var net: Dictionary = JSON.parse_string(bridge.get_opendrive_network_json())
 		_tactical_2d.set_opendrive_network(net)
+		_scene_3d.set_signal_network(bridge, net)
 		var imported := await ScenePackage.load_visual(package, get_tree())
 		var res := _scene_3d.mount_imported_scene(imported)
 		if not bool(res.get("ok", false)):
