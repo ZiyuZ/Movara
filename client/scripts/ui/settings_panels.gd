@@ -704,10 +704,10 @@ func refresh_headlight_button() -> void:
 	_headlight_button.tooltip_text = _strings.text("Cycle Headlights (L)", "切换车灯模式（L）")
 
 
-func assign_traffic_values(preset: String, reset_common: bool = true) -> void:
+func assign_traffic_values(preset: String) -> void:
 	var values: Array = TRAFFIC_DEFAULTS[preset]
 	var parameters: Dictionary = _client_config.values["traffic"]
-	for index in (TRAFFIC_FIELDS.size() if reset_common else 1):
+	for index in TRAFFIC_FIELDS.size():
 		parameters[TRAFFIC_FIELDS[index]] = values[index]
 
 

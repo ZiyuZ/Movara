@@ -835,7 +835,7 @@ func _set_traffic_model(preset: String) -> void:
 	if _loading_overlay.visible:
 		return
 	_client_config.values["connection"]["last_traffic_model"] = preset
-	_panels.assign_traffic_values(preset, false)
+	_panels.assign_traffic_values(preset)
 	_panels.refresh_controls()
 	if _send_traffic_params(true):
 		_push_sim_event(_strings.text("Traffic: ", "交通流：") + _command_palette.command_title(_traffic_command_id(preset)))
@@ -854,6 +854,8 @@ func _send_traffic_params(allow_preset_fallback: bool) -> bool:
 		payload.erase("heterogeneity")
 		if preset != "CarlaTm":
 			payload.erase("ignore_lights_ratio")
+			payload.erase("speed_diff_pct")
+			payload.erase("lane_change_aggression")
 		ok = bool(bridge.call("set_traffic_params", preset, JSON.stringify(payload)))
 	elif bridge.has_method("set_traffic_model_params"):
 		ok = bool(bridge.call("set_traffic_model_params", preset, float(params["time_headway_s"]),
