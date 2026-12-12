@@ -34,7 +34,7 @@ from movara import LocalSession
 world = LocalSession.from_opendrive("map.xodr", seed=2026, target_vehicle_count=24)
 world.set_traffic_model("MovaraNative")
 states = world.snapshot_array()
-cars = states[(states[:, 1] == 1) & (states[:, 2] == 0)][:8]
+cars = states[(states[:, 1] == 1) & (states[:, 2] == 0) & (states[:, 3] == 0)][:8]
 actions = [
     {"vehicle_id": int(row[0]), "acceleration_mps2": float(0.6 * (8.0 - row[14]))}
     for row in cars
@@ -42,11 +42,37 @@ actions = [
 world.step_with_actions(actions)
 ```
 
-`step_with_actions` 对整批动作校验后推进一个固定步长。仅 `MovaraNative` 接收非空动作。每辆自动机动车最多提交一条，非有限加速度、无效主体、外部物理主车及不可达车道都会使整批失败，仿真时间保持不变。`acceleration_mps2` 是单步自由行驶提议。跟驰、限速、信号、场景事件和碰撞检查仍可约束它。未提交的车辆沿用内置驾驶逻辑。
+`step_with_actions` 对整批动作校验后推进一个固定步长。仅 `MovaraNative` 接收非空动作。每辆自动机动车最多提交一条，非有限加速度、无效主体、事故停驶车辆、外部物理主车及不可达车道都会使整批失败，仿真时间保持不变。`acceleration_mps2` 是单步自由行驶提议。跟驰、限速、信号、场景事件和碰撞检查仍可约束它。未提交的车辆沿用内置驾驶逻辑。
 
 可选的 `next_lane_index` 取自当前车道的 `motor_successors`。换道过程中无法设置。选择持续到驶入该车道或切换模型。通过 `traffic_diagnostics()` 中的 `step.agent_action`、`step.requested_speed` 与实际 `speed_mps` 区分输入、约束后的请求和执行结果。
 
 [批量控制示例](../../../python/benchmarks/native_policy.py)使用 NumPy 调速函数，分别统计状态提取、策略计算、提交及仿真耗时。在已安装本地扩展的环境中运行 `python python/benchmarks/native_policy.py map.xodr --agents 0 1 8`。接入真实模型时替换 `policy(batch)`，每行返回一个加速度。示例未加载神经网络，也未生成相机图像。
+
+### MovaraNative 制动与感知
+
+本地路网与场景包会话支持在创建时设置 `cruise_speed_mps` 和 `heterogeneity`。前者是名义巡航速度，预设为 11 米/秒。后者控制驾驶员差异，取值为 0 到 1，预设为 0.35。固定初始条件时可将差异设为 0，再用 `traffic_diagnostics()` 核对实际初速。车道限速与前车净距仍会影响初速。
+
+`set_native_config(config)` 替换车队默认配置及所有现有自动机动车的配置。传入 `vehicle_id` 时仅替换该车配置。省略的字段使用内核默认值，空字典恢复出厂配置。可以先配置再切换到 `MovaraNative`。其他跟驰预设沿用各自的执行规则。读取 `native_config()` 可获得解析后的车队默认值，`native_config(vehicle_id)` 返回指定车辆的有效配置。只修改一个字段时先读取完整配置。
+
+```python
+world = LocalSession.from_opendrive("map.xodr", cruise_speed_mps=12, heterogeneity=0)
+world.set_native_config({"perception": {"reaction_delay_s": 0.25}})
+vehicle_id = world.traffic_diagnostics()[0]["vehicle_id"]
+config = world.native_config(vehicle_id)
+config["braking"]["mass_kg"] = 1800
+world.set_native_config(config, vehicle_id=vehicle_id)
+world.set_traffic_model("MovaraNative")
+result = world.step()
+print(world.native_observations(vehicle_id), result["impacts"])
+```
+
+`braking` 包含质量 `mass_kg`、机械制动力上限 `max_brake_force_n`、干地附着系数 `tire_mu_dry`、全幅建压及释放时间 `brake_response_time_s`、紧急减速度请求上限 `emergency_decel`。建压时间可设为 0。实际减速度受制动压力和路面附着限制，详见[制动模型](../core/agents/braking.md#制动能力)。
+
+`perception` 包含探测距离 `range_m`、水平视场全角 `fov_rad`、采样周期 `sample_period_s` 和反应延迟 `reaction_delay_s`。角度使用弧度，时间使用秒。采样周期为 0 时每步采样。`native_observations(vehicle_id)` 返回观察车对应的目标记录，包括目标编号 `id`、首次可见和首次检测时刻 `first_visible_s`、`first_detected_s`，以及 `visible` 和 `available`。该研究接口包含隐藏目标，直接传给驾驶策略会泄露世界真值。
+
+`traffic_diagnostics()` 的 `step.native` 提供本步物理上限、请求减速度、实际制动峰值、制动压力比例和行驶距离。可用 `first_brake_request_s` 与 `brake_start_s` 区分首次请求和制动开始。`step()`、`step_with_dt()` 和 `step_with_actions()` 返回的 `impacts` 仅包含该步新发生的接触，空列表表示该步没有新接触。用 `native_impacts()` 或 `snapshot_dict()["impacts"]` 可以再次读取。每条记录包括接触编号、双方编号、时间、位置、接触前速度、相对速度向量和大小 `relative_speed_mps`。接触前速度应从事件读取，事故停驶后的状态可从快照读取。
+
+在仓库根目录运行 `python python/benchmarks/native_braking.py`，可在临时单车道路网复现[直线制动算例](../../../python/benchmarks/native_braking.py)。初速与初始净距分别为 12 米/秒和 12 米。分别运行定时外部制动、内置驾驶员和缩短探测距离三种条件，对照 0.1、0.02、0.01 秒步长下的停车距离及接触速度。输出为逐行 JSON。车辆以 8 米/秒² 立即制动时，解析停车距离为 9 米。延迟 0.5 秒时，接触速度约为 6.93 米/秒。立即制动且机械上限为 5 米/秒² 时，接触速度约为 4.90 米/秒。脚本检查停车或接触类型、时间、位移和速度，误差超出容差时返回失败。输出包含策略来源、首次请求和实际建压时刻，便于区分感知延迟与车辆能力。
 
 ### 行人设置与可见性
 

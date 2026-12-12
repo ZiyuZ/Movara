@@ -166,9 +166,9 @@ OpenDRIVE 的 Rust 接口 `OpenWorldTraffic::pedestrian_occluder_by_id(vehicle_i
 
 [视线判定](../../../crates/movara-core/src/road_network/visibility.rs) 取观察车高度的 80% 和行人身高的 60% 作为眼点与躯干采样点。两点连线与其他机动车的有向矩形及高度区间同时相交时判为遮挡。车身按当前朝向竖直放置，行驶和停驶车辆均参与。单条视线只代表躯干采样点，静态建筑、玻璃透光和人体可见面积不在计算范围内。
 
-实验先用 `EntityById` 和 `ExistingOnly` 指定现有行人，注册手动 `SuddenCross`。查询确认指定车辆遮挡该行人后，提交 `TriggerScenarioEventNow`。行人沿既有横穿路径连续移动。`MovaraNative` 在视线受阻时暂停根据突发横穿的剩余路线提前让行，仍检查行人当前位置和实际接触。普通人行横道沿用原有规则。
+实验先用 `EntityById` 和 `ExistingOnly` 指定现有行人，注册手动 `SuddenCross`。查询确认指定车辆遮挡该行人后，提交 `TriggerScenarioEventNow`。行人沿既有横穿路径连续移动。`MovaraNative` 按[感知与反应](agents/braking.md#感知与反应)决定何时能使用行人的位置和横穿方向。接触检测始终采用实际运动。
 
-[对照实验](../../../crates/movara-core/tests/occluded_crossing.rs) 使用种子 0、步长 0.02 秒。观察车以 4 米/秒行驶，行人以 3.2 米/秒从路肩停车前方横穿。第 39 步结束时视线恢复，第 40 步观察车开始制动。保持观察车和行人的初始位置不变，移除停放车辆或将其抬高 6 米，观察车均在第 1 步制动。以下命令同时检查重复轨迹和移动车辆驶离视线的情况。
+[对照实验](../../../crates/movara-core/tests/occluded_crossing.rs) 使用种子 0、步长 0.02 秒。观察车以 4 米/秒行驶，行人以 3.2 米/秒从路肩停车前方横穿。第 39 步结束时视线恢复，第 40 步观察车开始制动。保持观察车和行人的初始位置不变，移除停放车辆或将其抬高 6 米，观察车均在第 1 步制动。将同一观察车的反应延迟单独增至 1.5 秒，车辆在 0.78 秒发现行人，2.28 秒请求制动，约 2.46 秒发生接触。接触前车速约 3.19 米/秒。以下命令同时检查重复轨迹和移动车辆驶离视线的情况。
 
 ```powershell
 cargo.exe test -p movara-core --test occluded_crossing -- --nocapture
