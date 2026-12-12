@@ -6,6 +6,7 @@ const MapOverlay := preload("res://scripts/ui/map_view_overlay.gd")
 const View := preload("res://scripts/tactical_2d_view.gd")
 const ThemeFactory := preload("res://scripts/ui/ui_theme.gd")
 const Layer := View.RoadMapLayer
+const LaneGeometry := Layer.LaneGeometry
 
 var view := View.new()
 var failed := false
@@ -24,6 +25,7 @@ func _run() -> void:
 	await process_frame
 	await _geometry()
 	_vehicle_hit()
+	_lane_runs()
 	var ring := MovaraBridge.new()
 	_check(ring.init_local(0.02, 2026), "Unable to create built-in map")
 	view.set_map_data(JSON.parse_string(ring.get_map_json()))
@@ -70,6 +72,49 @@ func _vehicle_hit() -> void:
 	view.camera_yaw = 0.0
 
 
+func _lane_runs() -> void:
+	# Reverse travel, changing lane number, sparse indices and unordered input.
+	var a := {"index": 12, "key": {"road_id": "test", "lane_id": 1, "section_index": 1},
+		"road_s_direction": -1, "polyline": [_point(6, 1), _point(3, 1)], "predecessors": [], "successors": [8]}
+	var b := {"index": 8, "key": {"road_id": "test", "lane_id": 2, "section_index": 0},
+		"road_s_direction": -1, "polyline": [_point(3, 1), _point(0, 1)], "predecessors": [12], "successors": []}
+	var runs := LaneGeometry.continuous_runs([b, a])
+	_check(runs.size() == 1 and LaneGeometry.polyline(runs[0]) == [_point(6, 1), _point(3, 1), _point(0, 1)],
+		"Disconnected guide across a renumbered reverse lane")
+	var surfaces := {
+		a.key: {"inner_boundary": [_point(3, 0), _point(6, 0)], "outer_boundary": [_point(3, 2), _point(6, 2)]},
+		b.key: {"inner_boundary": [_point(0, -1), _point(3, 0)], "outer_boundary": [_point(0, 3), _point(3, 2)]},
+	}
+	var mesh := LaneGeometry.highlight_mesh(runs[0], surfaces)
+	var arrays := mesh.surface_get_arrays(0)
+	var vertices: PackedVector2Array = arrays[Mesh.ARRAY_VERTEX]
+	var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+	var at_joint := 0
+	for i in vertices.size():
+		if vertices[i].is_equal_approx(Vector2(3, 1)):
+			at_joint += 1
+			_check(colors[i].a > 0.3, "Internal joint faded out")
+		if is_zero_approx(vertices[i].x) or is_equal_approx(vertices[i].x, 6.0):
+			_check(is_zero_approx(colors[i].a), "Hard highlight boundary at a true end")
+	_check(at_joint == 1, "Expected a single shared cross section")
+	_check(vertices.has(Vector2(0, -1)) and vertices.has(Vector2(0, 3)), "Lost variable road width")
+	var short_mesh := LaneGeometry.highlight_mesh([a], surfaces)
+	var short_colors: PackedColorArray = short_mesh.surface_get_arrays(0)[Mesh.ARRAY_COLOR]
+	var visible := false
+	for color in short_colors:
+		visible = visible or color.a > 0.3
+	_check(visible, "Short two-sample highlight vanished")
+	a.successors = [8, 42]
+	_check(LaneGeometry.continuous_runs([a, b]).size() == 2, "Crossed a fork")
+	a.successors = [8]
+	b.predecessors = [12, 7]
+	_check(LaneGeometry.continuous_runs([a, b]).size() == 2, "Crossed a merge")
+	b.predecessors = [12]
+	b.polyline[0].z = 6
+	_check(LaneGeometry.continuous_runs([a, b]).size() == 2, "Crossed elevations")
+	_check(LaneGeometry.continuous_runs([a]).size() == 1, "Missing neighbour removed the selected lane")
+
+
 func _geometry() -> void:
 	var line := [_point(-15, 0), _point(-10, 0), _point(13, 0)]
 	var mark := {"kind": "broken solid", "stations": [2, 7, 30], "polyline": line,
@@ -97,7 +142,7 @@ func _geometry() -> void:
 				"outer_boundary": [_point(4, -8, 5), _point(4, 8, 5)]},
 		],
 		"road_markings": [mark, explicit, {"kind": "none", "polyline": line}],
-		"driving_lanes": [{"polyline": line}],
+		"driving_lanes": [{"index": 0, "polyline": line, "successors": []}],
 	})
 	var ids := {7: {"id": 7}}
 	view.set_snapshot_data({}, {"entities": ids.values()}, 0.5, ids)

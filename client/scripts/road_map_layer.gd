@@ -1,6 +1,7 @@
 extends RefCounted
 ## Static world-space geometry. The camera only changes the draw transform.
 
+const LaneGeometry := preload("res://scripts/map_lane_geometry.gd")
 const ASPHALT := Color("#465568")
 const SHOULDER := Color("#5c6c7e")
 const CURB := Color("#96a7ba")
@@ -77,8 +78,8 @@ func build(network: Dictionary) -> void:
 	for signal_data in network.get("signals", []):
 		if signal_data.get("name") == "StopLine":
 			_stop_line(signal_data, lanes)
-	for lane in lanes:
-		_guide(lane.polyline)
+	for run in LaneGeometry.continuous_runs(lanes):
+		_guide(LaneGeometry.polyline(run))
 	_bake()
 
 
