@@ -174,7 +174,8 @@ impl NetworkVehicle {
             self.departure_delay_s = Some(reaction);
             return true;
         }
-        self.departure_delay_s = (delay > dt).then_some(delay - dt);
+        // A roundoff remainder after four 0.1 s steps must not add a fifth.
+        self.departure_delay_s = (delay - dt > 1e-9).then_some(delay - dt);
         true
     }
 }

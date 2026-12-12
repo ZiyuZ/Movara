@@ -193,3 +193,130 @@ fn zero_speed_successor_does_not_trap_through_traffic() {
     }
     assert!(traffic.total_despawned() > 0);
 }
+
+#[test]
+fn six_vehicle_green_discharge() {
+    let road = parse_xodr(r#"<OpenDRIVE><header revMajor="1" revMinor="8"/>
+        <road id="1" length="200.5" junction="-1">
+        <link><successor elementType="road" elementId="2" contactPoint="start"/></link>
+        <planView><geometry s="0" x="0" y="0" hdg="0" length="200.5"><line/></geometry></planView>
+        <lanes><laneSection s="0"><right><lane id="-1" type="driving">
+        <link><successor id="-1"/></link>
+        <width sOffset="0" a="3.5" b="0" c="0" d="0"/>
+        </lane></right></laneSection></lanes>
+        <signals><signal id="1" dynamic="yes" s="199" t="0" zOffset="0" orientation="+" type="1000001"/></signals>
+        </road>
+        <road id="2" length="1000" junction="-1">
+        <link><predecessor elementType="road" elementId="1" contactPoint="end"/></link>
+        <planView><geometry s="0" x="200.5" y="0" hdg="0" length="1000"><line/></geometry></planView>
+        <lanes><laneSection s="0"><right><lane id="-1" type="driving">
+        <link><predecessor id="-1"/></link>
+        <width sOffset="0" a="3.5" b="0" c="0" d="0"/>
+        </lane></right></laneSection></lanes>
+        </road></OpenDRIVE>"#).unwrap();
+    let data: Vec<_> = include_str!("sumo/queue.csv").lines().skip(1).collect();
+    assert_eq!(data.len(), 24);
+    let mut errors = [0.0_f64; 3];
+    for (rows, expected) in
+        data.chunks_exact(6)
+            .zip([("Krauss", 0.1), ("Krauss", 0.2), ("IDM", 0.1), ("IDM", 0.2)])
+    {
+        let mut cells = rows[0].split(',');
+        let name = cells.next().unwrap();
+        let dt: f64 = cells.next().unwrap().parse().unwrap();
+        assert_eq!((name, dt), expected);
+        let model = match name {
+            "Krauss" => TrafficModelPreset::Krauss,
+            "IDM" => TrafficModelPreset::IdmStandard,
+            _ => panic!(),
+        };
+        // The open-world seeder also puts six cars on the long downstream
+        // section. They clear the junction during red and cannot respawn.
+        let cfg = TrafficFlowConfig {
+            traffic_model: model,
+            cruise_speed_mps: 10.,
+            min_spawn_clearance_m: 30.,
+            target_vehicle_count: 12,
+            target_cyclist_count: Some(0),
+            heterogeneity: 0.,
+            ..Default::default()
+        };
+        let mut w = OpenWorldTraffic::new_at_cruise(
+            RoadNetwork::from_opendrive(&road, 2.5).unwrap(),
+            cfg,
+            42,
+        )
+        .unwrap();
+        let mut p = model.default_params();
+        p.dawdle = 0.;
+        w.set_traffic_params(p).unwrap();
+        w.set_signal_override(SignalGroup::EastWest, Some(SignalColor::Red));
+        for _ in 0..(45. / dt).round() as u32 {
+            w.step(dt).unwrap();
+        }
+        assert_eq!(w.total_despawned(), 0);
+        let mut starts = [None; 6];
+        let mut pass = [None; 6];
+        let mut queue: Vec<_> = w
+            .vehicles()
+            .iter()
+            .filter(|v| v.lane_index == 0)
+            .map(|v| {
+                assert!(v.speed < 0.05);
+                (v.id, v.s_along_lane)
+            })
+            .collect();
+        queue.sort_by(|a, b| b.1.total_cmp(&a.1));
+        assert_eq!(queue.len(), 6);
+        w.set_signal_override(SignalGroup::EastWest, Some(SignalColor::Green));
+        for tick in 1..=(21. / dt).round() as u32 {
+            w.step(dt).unwrap();
+            let time = dt * f64::from(tick);
+            for i in 0..6 {
+                if pass[i].is_some() {
+                    continue;
+                }
+                let car = w
+                    .vehicles()
+                    .iter()
+                    .find(|car| car.id == queue[i].0)
+                    .unwrap();
+                let step = car.longitudinal_step.unwrap();
+                assert!(!step.swept_clipped && !step.travel_limited);
+                if car.speed >= 0.1 {
+                    starts[i].get_or_insert(time);
+                }
+                if car.pose.position.x >= 200. {
+                    pass[i] = Some(time);
+                }
+            }
+            if pass[5].is_some() {
+                break;
+            }
+        }
+        let mut last = 0.;
+        let mut expected_last = 0.;
+        for (i, row) in rows.iter().enumerate() {
+            let fields: Vec<f64> = row.split(',').skip(1).map(|v| v.parse().unwrap()).collect();
+            let start = starts[i].unwrap();
+            let exit = pass[i].unwrap();
+            println!("{row} observed {:.3} {start:.2} {exit:.2}", queue[i].1);
+            assert_eq!((fields[0], fields[1]), (dt, i as f64));
+            assert!(exit > last);
+            assert!((fields[2] - queue[i].1).abs() < 0.5);
+            errors[0] = errors[0].max((start - fields[3]).abs());
+            errors[1] = errors[1].max((exit - fields[4]).abs());
+            if i > 0 {
+                assert!(start > starts[i - 1].unwrap());
+                errors[2] = errors[2].max(((exit - last) - (fields[4] - expected_last)).abs());
+            }
+            last = exit;
+            expected_last = fields[4];
+        }
+    }
+    println!("Queue maximum errors (start, pass, headway) {errors:?}");
+    assert!(
+        errors[0] <= 1. && errors[1] <= 1. && errors[2] <= 0.5,
+        "{errors:?}"
+    );
+}
