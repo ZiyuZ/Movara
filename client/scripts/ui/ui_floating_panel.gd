@@ -237,3 +237,14 @@ func _on_header_input(event: InputEvent) -> void:
 		position += event.relative
 		reflow()
 		accept_event()
+
+
+func place_card(anchor: Vector2, view_size: Vector2, clearance: float) -> void:
+	const MARGIN := 8.0
+	var dimensions := size.max(get_combined_minimum_size())
+	var p := anchor + Vector2(clearance, 18)
+	if p.x + dimensions.x > view_size.x - MARGIN:
+		p.x = anchor.x - dimensions.x - clearance
+	if p.y + dimensions.y > view_size.y - MARGIN:
+		p.y = anchor.y - dimensions.y - 18
+	position = p.clamp(Vector2.ONE * MARGIN, (view_size - dimensions - Vector2.ONE * MARGIN).max(Vector2.ONE * MARGIN)) + _anim_offset

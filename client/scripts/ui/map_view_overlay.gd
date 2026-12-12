@@ -229,9 +229,7 @@ func _draw_compass_dial() -> void:
 
 
 static func semantic_tier(pixels_per_meter: float) -> int:
-	if pixels_per_meter < 1.8:
-		return 0
-	return 1 if pixels_per_meter < 3.6 else 2
+	return TacticalView.RoadMapLayer.semantic_tier(pixels_per_meter)
 
 
 func sync_projection(snapshot: Dictionary, tier: int, project_junction: Callable, project_entity: Callable) -> void:
@@ -367,7 +365,7 @@ func _refresh_cards() -> void:
 		else:
 			entity_card.sync_state(entry["state"], follow_id == selected_entity)
 			var bounds: Rect2 = entry["bounds"]
-			JunctionSignalCard.place_card(entity_card, bounds.get_center(), size, bounds.size.x * 0.5 + 10.0)
+			entity_card.place_card(bounds.get_center(), size, bounds.size.x * 0.5 + 10.0)
 
 
 func _refresh_theme() -> void:
