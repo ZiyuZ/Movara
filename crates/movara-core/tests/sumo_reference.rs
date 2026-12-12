@@ -217,10 +217,12 @@ fn six_vehicle_green_discharge() {
     let data: Vec<_> = include_str!("sumo/queue.csv").lines().skip(1).collect();
     assert_eq!(data.len(), 24);
     let mut errors = [0.0_f64; 3];
-    for (rows, expected) in
-        data.chunks_exact(6)
-            .zip([("Krauss", 0.1), ("Krauss", 0.2), ("IDM", 0.1), ("IDM", 0.2)])
-    {
+    for (rows, expected) in data.as_chunks::<6>().0.iter().zip([
+        ("Krauss", 0.1),
+        ("Krauss", 0.2),
+        ("IDM", 0.1),
+        ("IDM", 0.2),
+    ]) {
         let mut cells = rows[0].split(',');
         let name = cells.next().unwrap();
         let dt: f64 = cells.next().unwrap().parse().unwrap();

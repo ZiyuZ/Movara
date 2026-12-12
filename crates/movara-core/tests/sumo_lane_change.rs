@@ -352,3 +352,110 @@ fn keep_right_waits_for_a_continuous_permitted_window() {
     }
     panic!("did not reconsider the right lane after the restriction");
 }
+
+#[test]
+fn response_to_an_adjacent_vehicle_cutting_in_and_braking() {
+    use movara_core::{
+        Command, EventAction, LaneSide, ScenarioEvent, TargetFilter, TargetResolution, TargetRole,
+        TargetSelector, Trigger, TriggerEdge,
+    };
+    let rows = include_str!("sumo/cut_in.csv");
+    let mut cases = std::collections::BTreeSet::new();
+    for row in rows.lines().skip(1) {
+        let fields: Vec<_> = row.split(',').collect();
+        let model = match fields[0] {
+            "Krauss" => TrafficModelPreset::Krauss,
+            "IDM" => TrafficModelPreset::IdmStandard,
+            _ => panic!(),
+        };
+        let value = |i: usize| fields[i].parse::<f64>().unwrap();
+        let spacing = value(1);
+        let brake = value(2);
+        let mark = r#"<roadMark sOffset="0" type="broken solid" laneChange="decrease"/>"#;
+        let (mut net, right, left) = lanes(500., false, mark, 0.);
+        net.entry_lanes = vec![left, right];
+        let cfg = TrafficFlowConfig {
+            traffic_model: model,
+            cruise_speed_mps: 10.,
+            target_vehicle_count: 2,
+            target_cyclist_count: Some(0),
+            heterogeneity: 0.,
+            min_spawn_clearance_m: 2. * (15. + spacing),
+            ..Default::default()
+        };
+        let mut traffic = OpenWorldTraffic::new_at_cruise(net, cfg, 1).unwrap();
+        let mut params = model.default_params();
+        params.dawdle = 0.;
+        traffic.set_traffic_params(params).unwrap();
+        place_ego(&mut traffic, right, 15.);
+        assert_eq!(traffic.vehicles()[1].lane_index, left);
+        let event = ScenarioEvent {
+            id: "merge".to_owned(),
+            trigger: Trigger::AtTime { time_s: 0. },
+            edge: TriggerEdge::Rising,
+            max_fires: Some(1),
+            cooldown_s: 0.,
+            target: TargetSelector {
+                role: TargetRole::AdjacentVehicle {
+                    side: LaneSide::Left,
+                },
+                filter: TargetFilter::default(),
+                resolution: TargetResolution::ExistingOnly,
+            },
+            action: EventAction::CutIn {
+                side: LaneSide::Left,
+                target_speed_mps: None,
+                post_brake_mps2: Some(brake),
+            },
+        };
+        traffic
+            .submit_scenario_command(Command::RegisterScenarioEvents {
+                events: vec![event],
+            })
+            .unwrap();
+        let mut first = None;
+        let mut before = 0.;
+        let mut peak = 0.0_f64;
+        let mut least = spacing - cfg.vehicle_length;
+        let mut v = 10.;
+        for tick in 1..=23 + (100. / brake).round() as i32 {
+            traffic.step(0.1).unwrap();
+            let lead = &traffic.vehicles()[1];
+            let follow = &traffic.vehicles()[0];
+            assert_eq!(lead.lane_change.is_some(), tick < 23);
+            assert_eq!(lead.lane_index, if tick < 23 { left } else { right });
+            let speed = 10. - f64::from((tick - 23).max(0)) * 0.1 * brake;
+            // IDM also reacts to the end of the lane during the lateral move.
+            assert!(
+                (speed - lead.speed).abs() < 0.1,
+                "{row} {tick}: {}",
+                lead.speed
+            );
+            let step = follow.longitudinal_step.unwrap();
+            assert_eq!(step.leader_id, Some(lead.id));
+            assert!(
+                !step.travel_limited && !step.swept_clipped,
+                "{row} {tick} {step:?}"
+            );
+            let decel = (v - follow.speed) / 0.1;
+            if decel >= 0.5 {
+                first.get_or_insert(tick);
+            }
+            peak = peak.max(decel);
+            least = least.min(lead.s_along_lane - follow.s_along_lane - cfg.vehicle_length);
+            v = follow.speed;
+            if tick == 23 {
+                before = v;
+            }
+        }
+        let response = f64::from(first.unwrap());
+        println!("{row} observed {response} {before:.3} {peak:.3} {least:.3} {v:.3}");
+        assert!(least > 0.);
+        assert!((response - value(3)).abs() <= 2.);
+        assert!((before - value(4)).abs() <= 1. && (v - value(7)).abs() <= 1.);
+        assert!((peak - value(5)).abs() <= 1. && (least - value(6)).abs() <= 1.);
+        assert_eq!(traffic.vehicles()[1].speed, 0.);
+        assert!(cases.insert((fields[0], fields[1], fields[2])));
+    }
+    assert_eq!(cases.len(), 8);
+}
