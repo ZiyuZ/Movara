@@ -92,17 +92,6 @@ func build(config: ClientConfig, strings: UiStrings, close_icon: Texture2D = nul
 	_lane_guides.toggled.connect(lane_guides_changed.emit)
 	column.add_child(_lane_guides)
 
-	var note := Label.new()
-	note.theme_type_variation = &"MutedLabel"
-	note.add_theme_font_size_override("font_size", 12)
-	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_strings.label(
-		note,
-		"Display settings take effect immediately.",
-		"显示设置即时生效。"
-	)
-	column.add_child(note)
-
 	column.add_child(HSeparator.new())
 
 	var footer := HBoxContainer.new()

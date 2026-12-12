@@ -287,6 +287,7 @@ func _build_titlebar_menus(bar: HBoxContainer, entries: Array[Dictionary], traff
 	_add_menu_command(view, "cockpit.side_mirrors", true)
 	_add_menu_command(view, "view.windshield_hud", true)
 	_add_menu_command(view, "view.telemetry", true)
+	_add_menu_command(view, "view.key_hints", true)
 	_add_menu_command(view, "view.edit_layout")
 
 	var simulation := _make_title_menu(bar, "Simulation", "仿真")

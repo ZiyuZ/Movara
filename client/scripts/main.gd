@@ -507,7 +507,9 @@ func _register_commands() -> void:
 	_command_palette.register_command("backend.toggle", "Backend", "后端", "Switch Local / Remote", "切换本地和远程",
 		["server", "本机", "服务器"], _toggle_source)
 	_command_palette.register_command("view.telemetry", "View", "视图", "Toggle Telemetry Overlay",
-		"显示/隐藏状态信息", ["telemetry", "status", "fps", "状态", "帧率"], _toggle_telemetry)
+		"显示/隐藏状态信息", ["telemetry", "status", "fps", "状态", "帧率"], _toggle_overlay.bind("show_telemetry"))
+	_command_palette.register_command("view.key_hints", "View", "视图", "Show Key Hints",
+		"显示操作提示", ["shortcuts", "keys", "help", "快捷键", "帮助"], _toggle_overlay.bind("show_key_hints"))
 	for preset in TRAFFIC_MODELS:
 		var titles: Array = TRAFFIC_MODELS[preset]
 		_command_palette.register_command(_traffic_command_id(preset), "Traffic", "交通流",
@@ -2221,12 +2223,12 @@ func _on_cockpit_option_changed(key: String) -> void:
 	_refresh_cockpit_interaction()
 
 
-func _toggle_telemetry() -> void:
+func _toggle_overlay(key: String) -> void:
 	if _in_driver_view() and _client_config.values["cockpit"]["immersive_driving"]:
-		_panels.toggle_cockpit_option("show_telemetry")
+		_panels.toggle_cockpit_option(key)
 	else:
 		var ui: Dictionary = _client_config.values["ui"]
-		ui["show_telemetry"] = not bool(ui["show_telemetry"])
+		ui[key] = not bool(ui[key])
 		_refresh_cockpit_interaction()
 		_schedule_settings_save()
 
@@ -2242,6 +2244,7 @@ func _refresh_cockpit_interaction() -> void:
 		_chrome.set_command_disabled(id, not driving)
 		_chrome.set_command_checked(id, cockpit[keys[id]])
 	_chrome.set_command_checked("view.telemetry", _hud.telemetry_visible())
+	_chrome.set_command_checked("view.key_hints", _hud.key_hints_visible())
 
 
 func _on_editor_camera_changed() -> void:

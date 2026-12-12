@@ -153,10 +153,15 @@ func refresh_view(driving: bool) -> void:
 	update_windshield_hud()
 	var cockpit: Dictionary = _client_config.values["cockpit"]
 	var immersive := driving and bool(cockpit["immersive_driving"])
-	_telemetry_panel.visible = cockpit["show_telemetry"] if immersive else bool(_client_config.values["ui"]["show_telemetry"])
-	_hint_panel.visible = not immersive or cockpit["show_key_hints"]
+	var overlays: Dictionary = cockpit if immersive else _client_config.values["ui"]
+	_telemetry_panel.visible = overlays.show_telemetry
+	_hint_panel.visible = overlays.show_key_hints
 	_event_feed.set_regular_events_visible(not immersive or cockpit["show_sim_bubbles"])
 	_refresh_telemetry()
+
+
+func key_hints_visible() -> bool:
+	return _hint_panel.visible
 
 
 func telemetry_visible() -> bool:
