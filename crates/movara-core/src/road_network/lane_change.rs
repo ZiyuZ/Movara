@@ -114,6 +114,15 @@ pub(super) struct LaneChangeMemory {
     cooperation: Option<f64>,
 }
 
+fn maneuver(style: DriverStyle) -> (f64, f64, f64) {
+    match style {
+        DriverStyle::Cautious => (0.55, 0.48, 3.0),
+        DriverStyle::Standard => (0.3, 0.28, 2.6),
+        DriverStyle::Aggressive => (0.12, 0.16, 2.2),
+        DriverStyle::SlowReaction => (0.4, 0.36, 2.9),
+    }
+}
+
 impl LaneChangeMemory {
     fn approach(&mut self, speed: f64, dt: f64) {
         self.cooperation = None;
@@ -294,7 +303,13 @@ impl OpenWorldTraffic {
             .into_iter()
             .flatten()
             .map(|index| &self.network.driving_lanes[index]);
-        let remaining = lane.length - vehicle.s_along_lane;
+        let (politeness, threshold, duration) = maneuver(vehicle.driver_profile.style);
+        let station = vehicle.s_along_lane;
+        let speed = vehicle.speed;
+        let horizon = duration + SIGNAL_LEAD_S;
+        let permitted =
+            |target: &DirectedLane| self.may_change_lane(vehicle, target.index, horizon);
+        let remaining = lane.length - station;
         let is_approach = |lane: &DirectedLane| {
             lane.successors
                 .iter()
@@ -303,10 +318,12 @@ impl OpenWorldTraffic {
 
         if vehicle.planned_successor.is_none()
             && (25.0..=60.0).contains(&remaining)
-            && adjacent.clone().any(is_approach)
+            && adjacent
+                .clone()
+                .any(|target| permitted(target) && is_approach(target))
         {
             let mut routes: Vec<_> = std::iter::once(lane)
-                .chain(adjacent.clone())
+                .chain(adjacent.clone().filter(|target| permitted(target)))
                 .flat_map(|lane| lane.successors.iter().copied())
                 .filter(|&index| {
                     self.network.driving_lanes[index].is_junction_lane
@@ -327,12 +344,6 @@ impl OpenWorldTraffic {
         {
             return Ok(());
         }
-        let (politeness, threshold, duration) = match vehicle.driver_profile.style {
-            DriverStyle::Cautious => (0.55, 0.48, 3.0),
-            DriverStyle::Standard => (0.3, 0.28, 2.6),
-            DriverStyle::Aggressive => (0.12, 0.16, 2.2),
-            DriverStyle::SlowReaction => (0.4, 0.36, 2.9),
-        };
         let carla_tm = self.traffic_model() == crate::TrafficModelPreset::CarlaTm;
         let (politeness_scale, threshold_scale) = if carla_tm {
             // Preserve the CarlaTm calibration at its default aggression of 1.4.
@@ -342,8 +353,6 @@ impl OpenWorldTraffic {
         };
         let politeness = politeness * (politeness_scale / params.lane_change_aggression);
         let threshold = threshold * (threshold_scale / params.lane_change_aggression);
-        let station = vehicle.s_along_lane;
-        let speed = vehicle.speed;
         // Finish on this road section, with distance left for the normal junction/merge logic.
         if remaining < speed * (duration + SIGNAL_LEAD_S) + 7.0 {
             return Ok(());
@@ -484,6 +493,7 @@ impl OpenWorldTraffic {
             {
                 // A follower can open the gap if a second of normal braking
                 // suffices. Recheck next tick before accepting the actual merge.
+                let join_horizon = maneuver(joining.driver_profile.style).2 + SIGNAL_LEAD_S;
                 let mut memory = joining.lc2013;
                 memory.approach(v, dt);
                 let room = target.length - s - v * dt;
@@ -493,7 +503,8 @@ impl OpenWorldTraffic {
                 let time = (speed / b).min(1.0);
                 let after = (speed - b).max(0.0);
                 let future_gap = gap + v - 0.5 * (speed + after) * time;
-                if room >= 7.0 + v * (duration + SIGNAL_LEAD_S)
+                if room >= 7.0 + v * join_horizon
+                    && self.may_change_lane(joining, lane.index, join_horizon)
                     && memory.urgent(
                         target.left_adjacent_lane == Some(lane.index),
                         room,
@@ -506,7 +517,8 @@ impl OpenWorldTraffic {
                     vehicle.lc2013.cooperation = Some((speed - b * dt.min(1.0)).max(0.0));
                 }
             }
-            if target.speed_limit <= 0.0
+            if !self.may_change_lane(vehicle, target.index, horizon)
+                || target.speed_limit <= 0.0
                 || target.length - station < 7.0
                 || (sumo.is_some() && through && !continues(target))
                 || (target.successors.is_empty() && !lane.successors.is_empty())

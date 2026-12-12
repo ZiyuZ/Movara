@@ -3,6 +3,10 @@ use movara_core::{
 };
 
 fn world(length: f64, merge: bool, head_start: f64) -> OpenWorldTraffic {
+    marked_world(length, merge, head_start, "")
+}
+
+fn marked_world(length: f64, merge: bool, head_start: f64, marking: &str) -> OpenWorldTraffic {
     let continuation = if merge {
         format!(
             r#"<laneSection s="{length}"><right><lane id="-1" type="driving">
@@ -23,7 +27,7 @@ fn world(length: f64, merge: bool, head_start: f64) -> OpenWorldTraffic {
         <road id="1" length="{total}" junction="-1">
         <planView><geometry s="0" x="0" y="0" hdg="0" length="{total}"><line/></geometry></planView>
         <lanes><laneSection s="0"><right>
-        <lane id="-1" type="driving">{link}
+        <lane id="-1" type="driving">{link}{marking}
         <width sOffset="0" a="3.5" b="0" c="0" d="0"/><speed sOffset="0" max="10" unit="m/s"/></lane>
         <lane id="-2" type="driving">
         <width sOffset="0" a="3.5" b="0" c="0" d="0"/><speed sOffset="0" max="10" unit="m/s"/></lane>
@@ -148,4 +152,42 @@ fn right_lane_too_short_to_return() {
         traffic.step(0.1).unwrap();
         assert!(traffic.vehicles()[0].lane_change.is_none());
     }
+}
+
+#[test]
+fn merge_cooperation_checks_the_joining_drivers_direction() {
+    for (permission, allowed) in [("increase", true), ("decrease", false), ("none", false)] {
+        let mark =
+            format!(r#"<roadMark sOffset="0" type="broken solid" laneChange="{permission}"/>"#);
+        let mut traffic = marked_world(120., true, 12., &mark);
+        let mut requested = false;
+        let mut yielded = false;
+        for _ in 0..20 {
+            traffic.step(0.1).unwrap();
+            requested |= traffic.vehicles()[0].lane_change.is_some();
+            yielded |= traffic.vehicles()[1].speed < 9.99;
+        }
+        assert_eq!(requested, allowed, "{permission}");
+        assert_eq!(yielded, allowed, "{permission}");
+    }
+}
+
+#[test]
+fn keep_right_waits_for_a_continuous_permitted_window() {
+    let marks = r#"<roadMark sOffset="0" type="broken" laneChange="both"/>
+        <roadMark sOffset="83" type="solid" laneChange="none"/>
+        <roadMark sOffset="90" type="broken" laneChange="both"/>"#;
+    let mut traffic = marked_world(1200., false, 0., marks);
+    for _ in 0..180 {
+        let before = traffic.vehicles()[0].s_along_lane;
+        traffic.step(0.1).unwrap();
+        if traffic.vehicles()[0].lane_change.is_some() {
+            assert!(
+                before >= 90.,
+                "initiated across a restricted segment at {before}"
+            );
+            return;
+        }
+    }
+    panic!("did not reconsider the right lane after the restriction");
 }

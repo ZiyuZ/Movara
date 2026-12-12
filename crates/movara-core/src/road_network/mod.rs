@@ -9,6 +9,7 @@ mod geometry;
 mod surfaces;
 pub use surfaces::{RoadMarking, RoadSurface};
 mod lane_change;
+mod lane_permissions;
 mod pedestrians;
 mod walking;
 pub use walking::PedestrianModel;
@@ -481,6 +482,7 @@ pub struct OpenWorldTraffic {
     event_time: f64,
     scenario_events: Vec<crate::DomainEvent>,
     network: RoadNetwork,
+    lane_permissions: lane_permissions::LanePermissions,
     tm_crossings: Vec<bool>,
     curve_limits: Vec<Vec<f64>>,
     lane_signs: Vec<signs::LaneSigns>,
@@ -713,6 +715,7 @@ impl OpenWorldTraffic {
             event_engine: crate::EventEngine::new(seed),
             event_time: 0.0,
             scenario_events: Vec::new(),
+            lane_permissions: lane_permissions::LanePermissions::build(&network)?,
             tm_crossings: carla::crossing_lanes(&network),
             signal_samples: visibility::signal_samples(&network)?,
             network,

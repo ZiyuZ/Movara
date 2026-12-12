@@ -42,6 +42,10 @@ fn done(events: &[DomainEvent], id: &str) -> bool {
 }
 
 fn open_world(signal: bool, seed: u64) -> OpenWorldTraffic {
+    marked_world(signal, seed, "")
+}
+
+fn marked_world(signal: bool, seed: u64, marking: &str) -> OpenWorldTraffic {
     let signal = if signal {
         r#"<signals><signal id="1" dynamic="yes" s="178" t="0" zOffset="0" orientation="+" type="1000001"/></signals>"#
     } else {
@@ -54,7 +58,7 @@ fn open_world(signal: bool, seed: u64) -> OpenWorldTraffic {
         <lanes><laneSection s="0">
             <left><lane id="1" type="sidewalk"><width sOffset="0" a="2.5" b="0" c="0" d="0"/></lane></left>
             <right>
-                <lane id="-1" type="driving"><width sOffset="0" a="3.5" b="0" c="0" d="0"/></lane>
+                <lane id="-1" type="driving"><width sOffset="0" a="3.5" b="0" c="0" d="0"/>{marking}</lane>
                 <lane id="-2" type="driving"><width sOffset="0" a="3.5" b="0" c="0" d="0"/></lane>
                 <lane id="-3" type="sidewalk"><width sOffset="0" a="2.5" b="0" c="0" d="0"/></lane>
             </right>
@@ -311,10 +315,7 @@ fn hard_brake_skips_or_spawns_by_resolution_and_replays_exactly() {
     );
 }
 
-#[test]
-fn cut_in_signals_merges_then_brakes() {
-    let mut world = open_world(false, 42);
-    let ego_lane = world.vehicles()[0].lane_index;
+fn cut_in_event() -> ScenarioEvent {
     let mut event = rule(
         "merge",
         Trigger::AtTime { time_s: 0.0 },
@@ -328,6 +329,29 @@ fn cut_in_signals_merges_then_brakes() {
         },
     );
     event.target.resolution = TargetResolution::ExistingOrSpawn;
+    event
+}
+
+#[test]
+fn cut_in_cannot_spawn_across_a_forbidden_boundary() {
+    let mut world = marked_world(
+        false,
+        42,
+        r#"<roadMark sOffset="0" type="broken solid" laneChange="increase"/>"#,
+    );
+    register(&mut world, vec![cut_in_event()]);
+    world.step(0.02).unwrap();
+    assert_eq!(world.vehicles().len(), 1);
+    assert!(world.scenario_events().iter().any(|event| matches!(
+        event, DomainEvent::ScenarioEventSkipped { event_id, .. } if event_id == "merge"
+    )));
+}
+
+#[test]
+fn cut_in_signals_merges_then_brakes() {
+    let mut world = open_world(false, 42);
+    let ego_lane = world.vehicles()[0].lane_index;
+    let event = cut_in_event();
     register(&mut world, vec![event]);
     world.step(0.02).unwrap();
     let id = match &world.scenario_events()[0] {

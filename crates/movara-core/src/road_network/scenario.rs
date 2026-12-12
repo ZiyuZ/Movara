@@ -150,7 +150,10 @@ impl OpenWorldTraffic {
             && lane.left_adjacent_lane == Some(car.lane_index))
             || (side.allows(LaneSide::Right) && lane.right_adjacent_lane == Some(car.lane_index));
         let gap = self.config.vehicle_length + 2.0;
+        let change = event_lane_change(source.index, ego_lane);
+        let horizon = change.duration_s + change.signal_lead_s;
         (correct_side
+            && self.may_change_lane(car, ego_lane, horizon)
             && self.road_users().all(|other| {
                 if other.id == ego.id {
                     return (ego_station - car.s_along_lane).abs() >= gap;

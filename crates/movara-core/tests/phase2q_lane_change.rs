@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, path::Path};
 use movara_core::contact::footprints_overlap;
 use movara_core::{
     Footprint, HazardKind, OpenWorldTraffic, RoadNetwork, SignalColor, SignalGroup,
-    TrafficFlowConfig, are_vertically_separated, parse_xodr, parse_xodr_file,
+    TrafficFlowConfig, TrafficModelPreset, are_vertically_separated, parse_xodr, parse_xodr_file,
 };
 
 const DT: f64 = 0.02;
@@ -151,6 +151,84 @@ fn debris_bypass_signals_then_uses_a_continuous_lateral_path() {
     assert_eq!(car.lane_index, target);
     assert!(car.pose.position.x > obstacle.position.x + 20.0);
     assert!(pre_signal >= 12 && lateral >= 100 && cooldown >= 170);
+}
+
+#[test]
+fn debris_bypass_obeys_the_shared_boundary_across_presets() {
+    for model in [
+        TrafficModelPreset::IdmStandard,
+        TrafficModelPreset::Krauss,
+        TrafficModelPreset::Gipps,
+        TrafficModelPreset::CarlaTm,
+        TrafficModelPreset::MovaraNative,
+    ] {
+        let mut baseline = None;
+        for (kind, permission, allowed) in [
+            ("broken", "both", true),
+            ("solid", "none", false),
+            ("broken solid", "decrease", false),
+            ("broken solid", "increase", true),
+            ("solid", "", true),
+        ] {
+            let attr = if permission.is_empty() {
+                String::new()
+            } else {
+                format!(r#"laneChange="{permission}""#)
+            };
+            let lanes = format!(
+                r#"<right>
+                <lane id="-1" type="driving">{WIDTH}<roadMark sOffset="0" type="{kind}" {attr}/></lane>
+                <lane id="-2" type="driving">{WIDTH}<roadMark sOffset="0" type="solid" laneChange="none"/></lane>
+                </right>"#
+            );
+            let mut net = network(&road(1, -1, 0., 0., 200., "", &lanes, ""));
+            let source = net
+                .driving_lanes
+                .iter()
+                .find(|l| l.key.lane_id == -2)
+                .unwrap()
+                .index;
+            let target = net.driving_lanes[source].left_adjacent_lane.unwrap();
+            net.entry_lanes = vec![source];
+            let cfg = TrafficFlowConfig {
+                traffic_model: model,
+                target_vehicle_count: 1,
+                heterogeneity: 0.0,
+                ..Default::default()
+            };
+            let obstacle = net.sample_lane_pose(source, 46.0).unwrap();
+            let mut world = OpenWorldTraffic::new(net, cfg, 42).unwrap();
+            world
+                .spawn_road_hazard(HazardKind::Debris, obstacle.position, obstacle.yaw)
+                .unwrap();
+            let mut trace = Vec::new();
+            for _ in 0..520 {
+                world.step(DT).unwrap();
+                assert_no_overlap(&world, cfg);
+                let car = &world.vehicles()[0];
+                if !allowed {
+                    assert_eq!(car.lane_index, source, "{model:?} {permission}");
+                    assert!(car.lane_change.is_none(), "{model:?} {permission}");
+                }
+                trace.push((car.pose, car.speed, car.lane_index));
+            }
+            let car = &world.vehicles()[0];
+            if allowed {
+                assert_eq!(car.lane_index, target);
+                assert!(car.pose.position.x > 66.);
+                if let Some(reference) = &baseline {
+                    assert_eq!(&trace, reference, "{model:?} {permission}");
+                } else {
+                    baseline = Some(trace);
+                }
+            } else {
+                assert!(
+                    car.pose.position.x < 46. && car.speed < 0.1,
+                    "{model:?} {car:?}"
+                );
+            }
+        }
+    }
 }
 
 #[test]
