@@ -1,7 +1,8 @@
 extends "res://scripts/road_map_layer.gd"
 ## Render an OpenDRIVE-only map using the same strips and paint as the digital map.
 
-const VERSION := 9
+const VERSION := 10
+const Streets := preload("res://scripts/semantic_streets.gd")
 const Asset := preload("res://scripts/scene_asset.gd")
 const Role := Asset.Role
 const Details := preload("res://scripts/semantic_details.gd")
@@ -114,7 +115,7 @@ func _disc(parent: Node3D, key: String, radius: float, sides: int, color: Color,
 	return node
 
 
-func add_fixture(root: Node3D, marker: Dictionary) -> void:
+func add_fixture(root: Node3D, marker: Dictionary, streetscape := false) -> void:
 	var light: bool = marker.signal_group != null
 	var kind: String = marker.sign.kind if marker.sign is Dictionary else ""
 	if not light and kind not in ["stop", "yield", "speed_limit"]:
@@ -136,13 +137,25 @@ func add_fixture(root: Node3D, marker: Dictionary) -> void:
 	var post := _mesh(head, "Post", pole, Vector3.DOWN * height * 0.5 + Vector3.FORWARD * 0.075)
 	Asset.set_role(post, Role.SIGNAL_POST)
 	if light:
+		if streetscape:
+			var rim := BoxMesh.new()
+			rim.size = Vector3(0.54, 1.30, 0.045)
+			rim.material = _material(Color("#e2b557"))
+			_mesh(head, "Backplate", rim, Vector3.FORWARD * 0.075)
 		var box := BoxMesh.new()
 		box.size = Vector3(0.44, 1.2, 0.24)
 		box.material = _material(Color("#252a30"))
 		_mesh(head, "Housing", box)
 		for i in 3:
 			var color: String = ["Red", "Yellow", "Green"][i]
-			var lens := _disc(head, color, 0.15, 16, Color.WHITE, Vector3(0, (1 - i) * 0.37, 0.135))
+			var center := Vector3(0, (1 - i) * 0.37, 0.135)
+			var tint := Color.WHITE
+			if streetscape:
+				_disc(head, color + "Socket", 0.17, 20, Color("#10151b"), center)
+				center.z += 0.028
+				# The live simulation overrides the lens material and visibility.
+				tint = [Color("#cb2029"), Color("#534325"), Color("#183d37")][i]
+			var lens := _disc(head, color, 0.15, 16, tint, center)
 			Asset.set_signal(lens, color, marker.signal_group)
 		return
 	var stop := kind == "stop"
@@ -168,6 +181,8 @@ func generate(network: Dictionary, config: Dictionary, ground_margin := 120.0) -
 		Details.texture_asphalt(_material(ASPHALT_3D), config.seed)
 	_road_geometry(network)
 	var low := _world(network.bounds_min)
+	if config.get("bridges", false):
+		low.y = minf(low.y, 0.0)
 	var high := _world(network.bounds_max)
 	var base := PlaneMesh.new()
 	base.size = Vector2(high.x - low.x, low.z - high.z) + Vector2.ONE * ground_margin
@@ -179,6 +194,7 @@ func generate(network: Dictionary, config: Dictionary, ground_margin := 120.0) -
 		var label := "%s_%s" % [Role.keys()[key[0]], key[1].to_html(false)]
 		Asset.set_role(_mesh(root, label, mesh.commit()), key[0])
 	for marker in network.get("signals", []):
-		add_fixture(root, marker)
+		add_fixture(root, marker, config.get("streetscape", false))
 	Details.add_buildings(root, config.buildings)
+	Streets.new().build(root, network, config, low.y - 0.12)
 	return root

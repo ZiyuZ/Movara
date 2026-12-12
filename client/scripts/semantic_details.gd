@@ -29,7 +29,8 @@ static func _point(value: Variant, dimensions: int) -> bool:
 
 
 static func _validate(config: Dictionary) -> String:
-	var defaults := {"seed": 0, "asphalt": true, "buildings": [], "trees": []}
+	var defaults := {"seed": 0, "asphalt": true, "streetscape": false, "bridges": false,
+		"buildings": [], "trees": [], "plazas": []}
 	for key in config:
 		if not defaults.has(key):
 			return "Unknown scene option " + key
@@ -37,8 +38,11 @@ static func _validate(config: Dictionary) -> String:
 	if not _number(config.seed) or config.seed != int(config.seed) or not config.asphalt is bool:
 		return "Expected an integer seed and a boolean asphalt flag"
 	config.seed = int(config.seed)
+	for option in ["streetscape", "bridges"]:
+		if not config[option] is bool:
+			return "Expected a boolean " + option + " flag"
 	var ids := {}
-	for kind in ["buildings", "trees"]:
+	for kind in ["buildings", "trees", "plazas"]:
 		if not config[kind] is Array:
 			return "Expected an array of " + kind
 		for item in config[kind]:
@@ -47,7 +51,7 @@ static func _validate(config: Dictionary) -> String:
 			if ids.has(item.id):
 				return "Duplicate object ID " + item.id
 			ids[item.id] = true
-			if not _number(item.get("height")) or item.height <= 0:
+			if kind != "plazas" and (not _number(item.get("height")) or item.height <= 0):
 				return "Invalid height for " + item.id
 			if kind == "trees":
 				if not _point(item.get("position"), 3) or not _number(item.get("crown_diameter")) or item.crown_diameter <= 0:
