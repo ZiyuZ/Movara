@@ -193,6 +193,10 @@ impl Neighbors {
                 horizon,
                 params.time_headway_s,
             );
+        // Gaps use the projected positions now. Visibility was measured at
+        // frame.time, so clip its required interval to each sampled bumper.
+        // Using a projected bumper would require seeing through the leader
+        // and would skip blind space in front of an approaching follower.
         let edge = 0.5 * length + PROBE_STEP_M;
         if let Some((id, position, v)) = self.ahead {
             let dv = (9.81 * age).min(v);
@@ -201,7 +205,8 @@ impl Neighbors {
             {
                 return false;
             }
-            front = front.min(position - v * age - edge);
+            let sampled_station = position - v * age;
+            front = front.min(sampled_station - edge);
         }
         if let Some((id, position, v)) = self.behind {
             let dv = params.max_accel * age;
@@ -210,7 +215,8 @@ impl Neighbors {
             {
                 return false;
             }
-            rear = rear.max(position - v * age + edge);
+            let sampled_station = position - v * age;
+            rear = rear.max(sampled_station + edge);
         }
         if target.predecessors.is_empty() {
             rear = rear.max(0.);
@@ -699,5 +705,74 @@ impl LaneChange {
             pitch: source.pitch + (target.pitch - source.pitch) * weight,
             roll: source.roll + (target.roll - source.roll) * weight,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{TrafficFlowConfig, parse_xodr};
+
+    #[test]
+    fn delayed_merge_checks_sight_at_sampling_and_separation_at_decision() {
+        let xml = r#"<OpenDRIVE><header revMajor="1" revMinor="8"/>
+        <road id="1" length="300" junction="-1">
+        <planView><geometry s="0" x="0" y="0" hdg="0" length="300"><line/></geometry></planView>
+        <lanes><laneSection s="0"><right>
+        <lane id="-1" type="driving"><width sOffset="0" a="3.5" b="0" c="0" d="0"/></lane>
+        <lane id="-2" type="driving"><width sOffset="0" a="3.5" b="0" c="0" d="0"/></lane>
+        </right></laneSection></lanes></road></OpenDRIVE>"#;
+        let mut network = RoadNetwork::from_opendrive(&parse_xodr(xml).unwrap(), 2.).unwrap();
+        for lane in &mut network.driving_lanes {
+            lane.speed_limit = 24.;
+        }
+        let mut world = OpenWorldTraffic::new_at_cruise(
+            network,
+            TrafficFlowConfig {
+                target_vehicle_count: 3,
+                target_cyclist_count: Some(0),
+                target_pedestrian_count: Some(0),
+                heterogeneity: 0.,
+                traffic_model: TrafficModelPreset::MovaraNative,
+                ..Default::default()
+            },
+            42,
+        )
+        .unwrap();
+        for (car, (lane, s, speed)) in
+            world
+                .vehicles
+                .iter_mut()
+                .zip([(0, 100., 12.), (1, 125., 16.), (1, 75., 14.)])
+        {
+            car.lane_index = lane;
+            car.s_along_lane = s;
+            car.speed = speed;
+            car.pose = world.network.sample_lane_pose(lane, s).unwrap();
+        }
+        let mut driver = super::super::native::Driver::default();
+        driver.observe(&world, &world.vehicles[0]).unwrap();
+        let mut frame = (*driver.frame).clone();
+        let target = &world.network.driving_lanes[1];
+        world.event_time = 0.5;
+        let mut ego = world.vehicles[0].clone();
+        ego.s_along_lane += ego.speed * world.event_time;
+        let lanes = frame.occupants(&world);
+        let cars = Neighbors::at(&lanes[1], &ego);
+        assert_eq!(cars.ahead.unwrap().1, 133.);
+        assert_eq!(cars.behind.unwrap().1, 82.);
+        let safe = |f: &super::super::native::Frame| {
+            cars.observed_gap_safe(target, &ego, f, &world, 2.95, world.traffic_model_params())
+        };
+        // Each neighbor ends the sightline at its sampled footprint. Neither
+        // vehicle needs to be visible through its own body to allow a merge.
+        let actual = frame.lane_views[0];
+        assert!(safe(&frame), "{actual:?}");
+        // An extra blind interval between ego and either sampled car blocks it.
+        frame.lane_views[0].rear = 84.;
+        assert!(!safe(&frame), "unseen space behind");
+        frame.lane_views[0] = actual;
+        frame.lane_views[0].front = 116.;
+        assert!(!safe(&frame), "unseen space ahead");
     }
 }
