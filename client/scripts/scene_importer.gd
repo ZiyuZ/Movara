@@ -1,6 +1,6 @@
 extends RefCounted
 
-const VehicleAssetLibrary := preload("res://scripts/vehicle_asset_library.gd")
+const TextureImport := preload("res://scripts/texture_import.gd")
 const SpatialFrame := preload("res://scripts/spatial_frame.gd")
 const Vegetation := preload("res://scripts/scene_vegetation.gd")
 const VISUAL_VERSION := 1
@@ -26,7 +26,7 @@ static func parse(asset_path: String) -> Dictionary:
 		if img == null or img.is_empty():
 			continue
 		var copy := img.duplicate() as Image
-		if VehicleAssetLibrary.optimize_image_in_place(copy, WORLD_MAX_TEX_DIM, true):
+		if TextureImport.optimize_image_in_place(copy, WORLD_MAX_TEX_DIM, true):
 			opt_images[i] = copy
 	return {"ok": true, "doc": doc, "state": state, "opt_images": opt_images}
 
@@ -235,7 +235,7 @@ static func _normalize_mesh_materials(mi: MeshInstance3D, seen: Dictionary) -> i
 				var img := (tex as ImageTexture).get_image()
 				if img != null and not img.has_mipmaps():
 					var copy := img.duplicate() as Image
-					if VehicleAssetLibrary.optimize_image_in_place(copy, WORLD_MAX_TEX_DIM, true):
+					if TextureImport.optimize_image_in_place(copy, WORLD_MAX_TEX_DIM, true):
 						mat.set(prop, ImageTexture.create_from_image(copy))
 						uploads += 1
 		if "glass" in mn:

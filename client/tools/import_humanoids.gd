@@ -1,6 +1,7 @@
 extends SceneTree
 
 const Clips := preload("res://tools/humanoid_clips.gd")
+const TextureImport := preload("res://scripts/texture_import.gd")
 const Assets := preload("res://scripts/vehicle_asset_library.gd")
 var clips := Clips.new()
 
@@ -39,7 +40,7 @@ func _initialize() -> void:
 
 func _convert(model: String, paths: Array[String], output: String) -> bool:
 	var stamp := str(Engine.get_version_info().hex)
-	for path in paths + [model, "res://tools/import_humanoids.gd", "res://tools/humanoid_clips.gd", "res://tools/humanoid_rig.gd"]:
+	for path in paths + [model, "res://scripts/texture_import.gd", "res://tools/import_humanoids.gd", "res://tools/humanoid_clips.gd", "res://tools/humanoid_rig.gd"]:
 		if not FileAccess.file_exists(path):
 			printerr("Missing dependency: ", path)
 			return false
@@ -57,7 +58,7 @@ func _convert(model: String, paths: Array[String], output: String) -> bool:
 	var ok := clips.rig.normalize(scene) != null
 	if ok and not paths.is_empty():
 		ok = clips.bind_clips(scene, paths)
-	Assets._optimize_subtree_textures(scene, Assets.NPC_MAX_TEX_DIM)
+	TextureImport.optimize_subtree(scene, Assets.NPC_MAX_TEX_DIM)
 	var packed := PackedScene.new()
 	for child in scene.find_children("*", "", true, false):
 		child.owner = scene
