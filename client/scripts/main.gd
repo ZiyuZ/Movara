@@ -1394,16 +1394,7 @@ func _activate_session(candidate: ClientSession, package: Dictionary = {}) -> vo
 		_scene_3d.build_from_map(bridge, {})
 		_scene_3d.set_signal_network(bridge, map_data)
 		if bridge.is_remote():
-			for entry: Dictionary in _available_maps:
-				if entry.name != map_data.get("name") or entry.source.is_empty():
-					continue
-				var local := ScenePackage.open(entry)
-				if not local.ok:
-					_notice_label.text = local.error
-					_notice_banner.show()
-				elif ScenePackage.has_visual(local):
-					_pending_scene = local
-				break
+			_pending_scene = ScenePackage.match_remote(_available_maps, candidate.network_digest)
 		if not _flat_2d_only() and not _pending_scene.is_empty():
 			await _mount_scene()
 	else:

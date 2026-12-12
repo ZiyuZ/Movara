@@ -5,6 +5,7 @@ extends RefCounted
 var bridge := MovaraBridge.new()
 var address := ""
 var map: Dictionary = {}
+var network_digest := ""
 var snapshot: Dictionary = {}
 var previous: Dictionary = {}
 var previous_by_id: Dictionary = {}
@@ -32,6 +33,7 @@ func prepare(remote_address := "") -> String:
 	for entity in first.entities:
 		if not entity is Dictionary or not entity.has_all(["id", "kind", "pose"]) or not entity.pose is Dictionary:
 			return "Invalid entity in initial snapshot"
+	network_digest = raw.sha256_text() if bridge.is_remote() and data.has("driving_lanes") else ""
 	map = data
 	snapshot = first
 	remember()

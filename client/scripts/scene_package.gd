@@ -64,6 +64,30 @@ static func discover(builtin: String) -> Array[Dictionary]:
 	return maps
 
 
+## A display label can be shared by different revisions of the same map.
+static func match_remote(entries: Array, digest: String) -> Dictionary:
+	if digest.is_empty():
+		return {}
+	var uncached := []
+	for entry: Dictionary in entries:
+		if entry.source.is_empty():
+			continue
+		var info := _manifest(entry.output.path_join(MANIFEST))
+		if info.get("network") == digest:
+			var local := open(entry)
+			if local.ok and local.info.network == digest and has_visual(local):
+				return local
+		elif entry.source != entry.output.path_join(MANIFEST) and (
+				info.get("network_revision") != NETWORK_REVISION or
+				info.get("network_source") != FileAccess.get_sha256(entry.source)):
+			uncached.append(entry)
+	for entry: Dictionary in uncached:
+		var local := open(entry)
+		if local.ok and local.info.network == digest and has_visual(local):
+			return local
+	return {}
+
+
 static func _digest(value: Variant) -> bool:
 	return value is String and value.length() == 64 and value.is_valid_hex_number(false) and not value.begins_with("-") and not value.begins_with("+")
 
