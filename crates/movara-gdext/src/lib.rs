@@ -65,6 +65,24 @@ pub struct MovaraBridge {
 }
 
 impl MovaraBridge {
+    fn install_traffic(
+        &mut self,
+        traffic: OpenWorldTraffic,
+        flow_config: TrafficFlowConfig,
+        dt: f64,
+        seed: u64,
+    ) {
+        self.backend = Backend::OpenDrive {
+            session: Box::new(OpenDriveSession::new(traffic)),
+            inspection: Default::default(),
+            flow_config,
+            dt,
+            seed,
+        };
+        self.halted = false;
+        self.last_error.clear();
+    }
+
     fn configure_traffic_model(&mut self, model: &str, params: Option<TrafficModelParams>) -> bool {
         let preset = match model.parse::<TrafficModelPreset>() {
             Ok(preset) => preset,
@@ -318,16 +336,32 @@ impl MovaraBridge {
             Ok(t) => t,
             Err(err) => return self.fail_non_fatal(err.to_string()),
         };
-        self.backend = Backend::OpenDrive {
-            session: Box::new(OpenDriveSession::new(traffic)),
-            inspection: Default::default(),
-            flow_config,
-            dt,
-            seed: seed as u64,
-        };
-        self.halted = false;
-        self.last_error.clear();
+        self.install_traffic(traffic, flow_config, dt, seed as u64);
         true
+    }
+
+    /// Open a trial on a dedicated bridge. Preserve the backend on compilation failure.
+    #[func]
+    pub fn open_road_project(&mut self, json: GString) -> GString {
+        const SEED: u64 = 2026;
+        let trial = movara_scene::compile_road_project(&json.to_string()).and_then(|network| {
+            let config = TrafficFlowConfig {
+                target_vehicle_count: network.driving_lanes.len(),
+                target_cyclist_count: Some(0),
+                ..Default::default()
+            };
+            OpenWorldTraffic::new(network, config, SEED).map(|traffic| (traffic, config))
+        });
+        match trial {
+            Ok((traffic, config)) => {
+                self.install_traffic(traffic, config, 0.02, SEED);
+                GString::new()
+            }
+            Err(err) => {
+                self.last_error = err.to_string();
+                GString::from(self.last_error.as_str())
+            }
+        }
     }
 
     #[func]
