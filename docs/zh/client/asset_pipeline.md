@@ -10,6 +10,8 @@ just import-map .cache/export/ScenarioBasic --verify
 just run-server --scene .cache/export/ScenarioBasic/scene.movara
 ```
 
+[道路工程](road_editor.md)可直接作为输入。例如运行 `just import-map .local/avenue.movara.json --out .local/maps/Avenue`，再运行 `just import-map .local/maps/Avenue --verify`。重新启动客户端后可选择新场景包。源工程和输出目录分别保存。
+
 也可指定路网文件和单独命名的外观文件，例如 `just import-map data/A.xodr --visual data/City.glb --out .cache/export/City`。相对路径以仓库根目录为基准。每张地图使用独立输出目录。省略 `--out` 时，工具按输入路径选择本地缓存目录并打印清单位置。
 
 | 选项 | 作用 |
@@ -27,7 +29,7 @@ just import-map assets/maps/Town10HD_Opt --out .cache/export/Town10
 just import-map .cache/export/Town10 --verify
 ```
 
-没有同名 GLB 或 glTF 时，导入器按道路横断面生成路面、人行道、分隔带及静态碰撞网格。标线、路口补面和过街条纹使用与电子地图相同的几何规则。停车牌、让行牌、限速牌和机动车信号灯按源数据生成简化模型。建筑、植被和原场景材质需要额外资产。电子地图模式跳过三维生成，切换到实景总览时再生成并缓存。程序化三维缓存按路网摘要和生成版本更新。
+没有同名 GLB 或 glTF 时，导入器按道路横断面生成路面、人行道、分隔带及静态碰撞网格。标线、路口补面和过街条纹使用与电子地图相同的几何规则。停车牌、让行牌、限速牌和机动车信号灯按源数据生成简化模型。可通过[外观配置](procedural_scene.md#外观配置)指定建筑轮廓与树木。电子地图模式跳过三维生成，切换到实景总览时再生成并缓存。程序化三维缓存键包含路网摘要、规范化外观配置、生成版本和引擎版本。
 
 内置环路东北侧的停车点用于观察规则巡航。车辆在停止线前停稳至少 1 秒后恢复行驶。手动驾驶时由驾驶员控制制动。
 
