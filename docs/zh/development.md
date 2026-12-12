@@ -71,6 +71,8 @@ Windows 原生环境为主开发与优先验收平台，保留跨平台目标。
 | `just build` | 构建 Cargo Workspace |
 | `just check` | 检查 Rust 格式、编译与 Clippy 诊断 |
 | `just test` | 执行 Rust 单元、集成与文档测试 |
+| `just verify-traffic` | 检查场景导入前后的决策一致性、参考模型对照、原生感知、换道与制动 |
+| `just verify-godot` | 构建 Godot 扩展，验证视图切换、步进、车道灯色和连环碰撞诊断 |
 | `just rumdl` | 格式化并检查全部 Markdown 文档 |
 
 Python 侧使用 `uv` 管理虚拟环境，使用 `ruff` 负责检查与格式化，`ty` 负责类型检查。相关命令在进入实现阶段后接入 `justfile`。
