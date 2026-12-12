@@ -56,6 +56,34 @@ def test_scenario_applies_native_traffic_model(xodr: Path, preset: str) -> None:
     session.step()
 
 
+@pytest.mark.parametrize('model', ['IdmStandard', 'Krauss', 'Gipps', 'CarlaTm'])
+def test_traffic_diagnostics_do_not_change_motion(xodr: Path, model: str) -> None:
+    session = LocalSession.from_opendrive(xodr, target_vehicle_count=6)
+    reference = LocalSession.from_opendrive(xodr, target_vehicle_count=6)
+    for world in (session, reference):
+        world.set_traffic_model(model)
+    lanes = session.traffic_lanes()
+    assert lanes[0]['key']['road_id'] == '12'
+    assert lanes[0]['motor_successors'] == []
+    start = {row['vehicle_id']: row for row in session.traffic_diagnostics()}
+    assert all(row['step'] is None for row in start.values())
+    for _ in range(5):
+        session.step()
+        reference.step()
+        rows = session.traffic_diagnostics()
+        assert any(row['step']['leader_id'] for row in rows)
+        for row in rows:
+            step = row['step']
+            before = start[row['vehicle_id']]
+            assert step['start_speed'] == before['speed_mps']
+            actual = row['station_m'] - before['station_m']
+            removed = step['travel_limited_m'] + step['path_limited_m'] + step['swept_clipped_m']
+            assert actual + removed == pytest.approx(step['requested_travel_m'])
+            assert (row['tm_control'] is not None) == (model == 'CarlaTm')
+        start = {row['vehicle_id']: row for row in rows}
+    assert session.snapshot_dict() == reference.snapshot_dict()
+
+
 def test_per_vehicle_tm_settings_and_route(xodr: Path) -> None:
     session = LocalSession.from_opendrive(xodr, target_vehicle_count=1)
     with pytest.raises(ValueError, match='CarlaTm'):

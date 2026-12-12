@@ -453,6 +453,39 @@ impl NativeOpenWorldTraffic {
             .map_err(core_error_to_py)
     }
 
+    pub fn traffic_lanes_json(&self) -> PyResult<String> {
+        let network = self.traffic.network();
+        let lanes = network
+            .driving_lanes
+            .iter()
+            .map(|lane| {
+                serde_json::json!({
+                    "index": lane.index,
+                    "key": lane.key,
+                    "junction_id": lane.junction_id,
+                    "bicycle_only": lane.bicycle_only,
+                    "length_m": lane.length,
+                    "speed_limit_mps":lane.speed_limit,
+                    "motor_successors":network.motor_successors(lane).collect::<Vec<_>>()
+                })
+            })
+            .collect::<Vec<_>>();
+        serde_json::to_string(&lanes).map_err(json_error_to_py)
+    }
+
+    pub fn traffic_diagnostics_json(&self) -> PyResult<String> {
+        let vehicles = self.traffic.vehicles().iter().map(|car| serde_json::json!({
+            "vehicle_id": car.id,
+            "lane_index": car.lane_index,
+            "station_m": car.s_along_lane,
+            "speed_mps":car.speed,
+            "step":car.longitudinal_step,
+            "tm_control":car.tm_control(),
+            "tm_junction":car.tm_junction().map(|(id,released)| serde_json::json!({"id":id,"released":released})),
+        })).collect::<Vec<_>>();
+        serde_json::to_string(&vehicles).map_err(json_error_to_py)
+    }
+
     pub fn tm_state_json(&self, vehicle_id: u64) -> PyResult<String> {
         let car = self
             .traffic

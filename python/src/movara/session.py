@@ -341,6 +341,18 @@ class LocalSession:
             raise ValueError('Traffic models require an OpenDRIVE map')
         self._sim.set_traffic_model(preset)
 
+    def traffic_lanes(self) -> list[dict[str, Any]]:
+        """Read indexed lane keys, limits and reachable motor successors for this map."""
+        if not self._opendrive:
+            raise ValueError('Traffic lanes require an OpenDRIVE map')
+        return json.loads(self._sim.traffic_lanes_json())
+
+    def traffic_diagnostics(self) -> list[dict[str, Any]]:
+        """Read each motor vehicle's last automatic decision and resulting motion."""
+        if not self._opendrive:
+            raise ValueError('Traffic diagnostics require an OpenDRIVE map')
+        return json.loads(self._sim.traffic_diagnostics_json())
+
     def configure_tm_vehicle(
         self,
         vehicle_id: int,
@@ -471,7 +483,7 @@ class RemoteSession:
         resp = json.loads(self._recv_exact(length).decode('utf-8'))
         if 'Error' in resp:
             err = resp['Error']
-            raise RuntimeError(f"[{err['code']}] {err['message']} (halted={err['halted']})")
+            raise RuntimeError(f'[{err["code"]}] {err["message"]} (halted={err["halted"]})')
         return resp
 
     def map_dict(self) -> dict[str, Any]:
