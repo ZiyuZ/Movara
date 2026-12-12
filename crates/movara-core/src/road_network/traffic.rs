@@ -70,6 +70,27 @@ pub(super) fn red_or_yellow_stop(
 pub(super) type Occupant = (u64, f64, f64);
 pub(super) type LaneOccupants = [Vec<Occupant>];
 
+/// Drivers sample the step-start world before longitudinal motion begins.
+struct LanePlan {
+    planned: Vec<NetworkVehicle>,
+    occupants: Vec<Vec<Occupant>>,
+    drivers: BTreeMap<u64, super::native::Driver>,
+}
+
+/// Candidate positions and route draws remain private to the step until contacts
+/// and open-boundary traffic have been resolved.
+struct ProposedMotion {
+    vehicles: Vec<NetworkVehicle>,
+    cyclists: Vec<NetworkVehicle>,
+    occupants: Vec<Vec<Occupant>>,
+    drivers: BTreeMap<u64, super::native::Driver>,
+    paths: BTreeMap<u64, DrivenPath>,
+    leaving: HashSet<u64>,
+    despawned_count: usize,
+    rng: DeterministicRng,
+    cyclist_rng: DeterministicRng,
+}
+
 fn occupy(occupants: &mut LaneOccupants, vehicle: &NetworkVehicle) {
     let occupant = (vehicle.id, vehicle.s_along_lane, vehicle.speed);
     occupants[vehicle.lane_index].push(occupant);
@@ -542,11 +563,7 @@ impl OpenWorldTraffic {
         best.ok_or_else(|| super::ego_transition_error("no clear lane near the ego vehicle"))
     }
 
-    /// Advance all traffic vehicles by `dt` seconds:
-    /// 1. Validate `dt > 0` (finite).
-    /// 2. Compute deterministic car-following speeds (same-lane spacing).
-    /// 3. Advance `s_along_lane`, transition across `successors`, and despawn vehicles exiting open boundaries.
-    /// 4. Spawn replacements on clear `entry_lanes` up to `config.target_vehicle_count`.
+    /// Plan from the current world and publish only after all fallible stages succeed.
     pub(super) fn step_traffic(
         &mut self,
         dt: f64,
@@ -554,6 +571,60 @@ impl OpenWorldTraffic {
         proposals: &BTreeMap<u64, super::AgentAction>,
     ) -> Result<TrafficStepStats, CoreError> {
         crate::motion::validate_dt(dt)?;
+        let signals = self.advance_traffic_signals(dt)?;
+        let mut pedestrians = self.advance_pedestrians(&signals, dt)?;
+        let sidewalk_cyclists = self.advance_sidewalk_cyclists(&pedestrians, dt)?;
+        let pedestrian_count = pedestrians.len();
+        pedestrians.extend(sidewalk_cyclists);
+
+        let plan = self.plan_lane_changes(dt, &signals, proposals)?;
+        let mut motion =
+            self.propose_road_motion(dt, plan, &signals, &pedestrians, intents, proposals)?;
+        let impacts = self.settle_native_motion(dt, &mut motion, &mut pedestrians)?;
+        let mut entry_rng = self.entry_rng;
+        let mut next_entity_id = self.next_entity_id;
+        let spawned_count = self.replenish_vehicles(
+            &mut motion,
+            &pedestrians,
+            &mut entry_rng,
+            &mut next_entity_id,
+        )?;
+        let ProposedMotion {
+            vehicles,
+            cyclists,
+            mut drivers,
+            rng,
+            cyclist_rng,
+            despawned_count,
+            ..
+        } = motion;
+        let cyclists =
+            self.replenish_cyclists(&mut next_entity_id, &vehicles, cyclists, &pedestrians)?;
+
+        self.update_ego_contact(&vehicles, &cyclists, &pedestrians, &impacts);
+        drivers.retain(|id, _| vehicles.binary_search_by_key(id, |v| v.id).is_ok());
+        self.native_drivers = drivers;
+        self.ego_sweep = None;
+        self.last_impacts = impacts;
+        self.entry_rng = entry_rng;
+        self.signals = signals;
+        self.rng = rng;
+        self.cyclist_rng = cyclist_rng;
+        self.next_entity_id = next_entity_id;
+        self.total_spawned += spawned_count as u64;
+        self.total_despawned += despawned_count as u64;
+        self.vehicles = vehicles;
+        self.cyclists = cyclists;
+        self.sidewalk_cyclists = pedestrians.split_off(pedestrian_count);
+        self.pedestrians = pedestrians;
+        Ok(TrafficStepStats {
+            active_count: self.vehicles.len(),
+            spawned_count,
+            despawned_count,
+        })
+    }
+
+    fn advance_traffic_signals(&self, dt: f64) -> Result<JunctionSignalController, CoreError> {
         let mut signals = self.signals.clone();
         let mut demand = BTreeMap::<_, JunctionDemand>::new();
         for vehicle in self.road_users() {
@@ -595,32 +666,19 @@ impl OpenWorldTraffic {
             }
         }
         signals.advance(dt, &demand)?;
-        let mut pedestrians = self.advance_pedestrians(&signals, dt)?;
-        let sidewalk_cyclists = self.advance_sidewalk_cyclists(&pedestrians, dt)?;
-        let pedestrian_count = pedestrians.len();
-        pedestrians.extend(sidewalk_cyclists);
-        let mut rng = self.rng;
-        let mut cyclist_rng = self.cyclist_rng;
-        let mut next_entity_id = self.next_entity_id;
-        let clearance = self
-            .config
-            .min_spawn_clearance_m
-            .max(self.config.vehicle_length + FOLLOW_MARGIN_M);
+        Ok(signals)
+    }
+
+    fn plan_lane_changes(
+        &self,
+        dt: f64,
+        signals: &JunctionSignalController,
+        proposals: &BTreeMap<u64, super::AgentAction>,
+    ) -> Result<LanePlan, CoreError> {
         let motor_model = self.traffic_model();
-        let motor_parameters = self.traffic_model_params();
         let mut occupants = vec![Vec::new(); self.network.driving_lanes.len()];
-        let mut occupied_poses: BTreeMap<_, _> = self
-            .road_users()
-            .map(|vehicle| (vehicle.id, body(vehicle, self.config)))
-            .collect();
-        let car_shape = Footprint::Rectangle {
-            length: self.config.vehicle_length,
-            width: self.config.vehicle_width,
-        };
-        let car_height = self.config.vehicle_height;
         // An externally controlled pose has no current lane station.
         let external_count = usize::from(self.ego_external_physics);
-        let external_ego = self.ego_external_physics.then(|| self.vehicles[0].id);
         let mut by_lane: Vec<_> = self.road_users().skip(external_count).collect();
         by_lane.sort_by(|a, b| {
             a.lane_index
@@ -633,9 +691,6 @@ impl OpenWorldTraffic {
         }
         let native = motor_model == TrafficModelPreset::MovaraNative;
         let mut drivers = self.native_drivers.clone();
-        let mut entry_rng = self.entry_rng;
-        let mut paths = BTreeMap::new();
-        let mut leaving = HashSet::new();
         let mut planned = Vec::with_capacity(by_lane.len());
         for original in by_lane {
             let mut vehicle = original.clone();
@@ -643,7 +698,7 @@ impl OpenWorldTraffic {
             if let Some(next) = proposals.get(&vehicle.id).and_then(|a| a.next_lane_index) {
                 vehicle.planned_successor = Some(next);
             }
-            let route_selected = motor_model == TrafficModelPreset::MovaraNative
+            let route_selected = native
                 && vehicle.planned_successor.is_some_and(|i| {
                     self.network.driving_lanes[vehicle.lane_index]
                         .successors
@@ -670,7 +725,7 @@ impl OpenWorldTraffic {
                 self.plan_lane_change(
                     &mut vehicle,
                     perceived.as_deref().unwrap_or(&occupants),
-                    &signals,
+                    signals,
                     view,
                     dt,
                 )?;
@@ -688,13 +743,6 @@ impl OpenWorldTraffic {
             }
             planned.push(vehicle);
         }
-
-        let mut vehicles = Vec::with_capacity(self.vehicles.len());
-        let mut cyclists = Vec::with_capacity(self.cyclists.len());
-        vehicles.extend(self.vehicles.iter().take(external_count).cloned());
-        let mut despawned_count = 0;
-        // Following uses the same time slice for every driver, including new lane
-        // reservations. Keep live occupancy for conflict and collision resolution.
         if motor_model == TrafficModelPreset::CarlaTm {
             super::carla::plan(
                 &self.network,
@@ -704,6 +752,46 @@ impl OpenWorldTraffic {
                 self.dawdle_seed,
             );
         }
+        Ok(LanePlan {
+            planned,
+            occupants,
+            drivers,
+        })
+    }
+
+    fn propose_road_motion(
+        &self,
+        dt: f64,
+        plan: LanePlan,
+        signals: &JunctionSignalController,
+        pedestrians: &[NetworkPedestrian],
+        intents: &BTreeMap<EntityId, crate::events::VehicleIntent>,
+        proposals: &BTreeMap<u64, super::AgentAction>,
+    ) -> Result<ProposedMotion, CoreError> {
+        let LanePlan {
+            planned,
+            mut occupants,
+            mut drivers,
+        } = plan;
+        let mut rng = self.rng;
+        let mut cyclist_rng = self.cyclist_rng;
+        let motor_model = self.traffic_model();
+        let motor_parameters = self.traffic_model_params();
+        let mut occupied_poses: BTreeMap<_, _> = self
+            .road_users()
+            .map(|vehicle| (vehicle.id, body(vehicle, self.config)))
+            .collect();
+        let external_count = usize::from(self.ego_external_physics);
+        let external_ego = self.ego_external_physics.then(|| self.vehicles[0].id);
+        let native = motor_model == TrafficModelPreset::MovaraNative;
+        let mut paths = BTreeMap::new();
+        let mut leaving = HashSet::new();
+        let mut vehicles = Vec::with_capacity(self.vehicles.len());
+        let mut cyclists = Vec::with_capacity(self.cyclists.len());
+        vehicles.extend(self.vehicles.iter().take(external_count).cloned());
+        let mut despawned_count = 0;
+        // Following uses the same time slice for every driver, including new lane
+        // reservations. Keep live occupancy for conflict and collision resolution.
         let leaders_at_start = occupants.clone();
         for original in &planned {
             let mut vehicle = original.clone();
@@ -819,7 +907,7 @@ impl OpenWorldTraffic {
             vacate(&mut occupants, &vehicle);
             let observed = perceived.as_deref().unwrap_or(&occupants);
             let light_stop = |lane: &DirectedLane| {
-                view.map_or_else(|| red_or_yellow_stop(lane, &signals), |v| v.stop(lane))
+                view.map_or_else(|| red_or_yellow_stop(lane, signals), |v| v.stop(lane))
             };
             let center_clearance = |id| {
                 self.vehicle_by_id(id).map_or(length, |leader| {
@@ -896,16 +984,16 @@ impl OpenWorldTraffic {
                 && self.right_turn_on_red_permitted(
                     original,
                     lane,
-                    &signals,
+                    signals,
                     &occupants,
-                    &pedestrians,
+                    pedestrians,
                     rtor,
                 );
-            if rtor_permitted || (view.is_none() && self.in_rtor_junction_turn(lane, &signals)) {
+            if rtor_permitted || (view.is_none() && self.in_rtor_junction_turn(lane, signals)) {
                 cruise = cruise.min(rtor.max_turn_speed_mps);
             }
             let rush_light = model == TrafficModelPreset::CarlaTm
-                && red_or_yellow_stop(lane, &signals).is_some()
+                && red_or_yellow_stop(lane, signals).is_some()
                 && vehicle.tm_ignore_light(self.dawdle_seed, parameters.ignore_lights_ratio);
             let past_line = model == TrafficModelPreset::CarlaTm
                 && original.s_along_lane > signal_stop(lane) + 1e-6;
@@ -988,7 +1076,7 @@ impl OpenWorldTraffic {
             consider_stop(signal_distance, line_reason);
             let (pedestrian_distance, pedestrian_id) = self.pedestrian_yield_distance_within(
                 original,
-                view.map_or(&pedestrians, |v| &v.pedestrians),
+                view.map_or(pedestrians, |v| &v.pedestrians),
                 CROSS_LANE_RANGE_M,
                 view,
             );
@@ -1266,7 +1354,7 @@ impl OpenWorldTraffic {
                 height,
                 vehicles: &occupied_poses,
                 external_ego,
-                pedestrians: &pedestrians,
+                pedestrians,
                 hazards: &self.hazards,
             };
             if let Some(mut change) = vehicle.lane_change {
@@ -1359,7 +1447,7 @@ impl OpenWorldTraffic {
                 }
                 if motion.is_none()
                     && !(path.is_empty() && pass_signal)
-                    && let Some(stop) = red_or_yellow_stop(lane, &signals)
+                    && let Some(stop) = red_or_yellow_stop(lane, signals)
                 {
                     // If the light changed after the vehicle passed the line, hold its position.
                     limited_by_traffic |= s > stop.max(lane_start_s);
@@ -1546,50 +1634,104 @@ impl OpenWorldTraffic {
         }
         vehicles.sort_unstable_by_key(|vehicle| vehicle.id);
         cyclists.sort_unstable_by_key(|vehicle| vehicle.id);
+        Ok(ProposedMotion {
+            vehicles,
+            cyclists,
+            occupants,
+            drivers,
+            paths,
+            leaving,
+            despawned_count,
+            rng,
+            cyclist_rng,
+        })
+    }
 
-        let impacts = if native {
-            let impacts =
-                self.resolve_impacts(&mut vehicles, &mut cyclists, &mut pedestrians, &paths, dt)?;
-            for vehicle in &mut vehicles {
-                if let Some(step) = vehicle
-                    .longitudinal_step
-                    .as_mut()
-                    .and_then(|step| step.native.as_mut())
-                    && let Some(path) = paths.get(&vehicle.id)
-                {
-                    drivers
-                        .get_mut(&vehicle.id)
-                        .expect("active native driver")
-                        .finish(step);
-                    let mut left = step.travel_m;
-                    for &(lane, start, end) in &path.segments {
-                        if let Some(line) =
-                            red_or_yellow_stop(&self.network.driving_lanes[lane], &self.signals)
-                            && start <= line
-                            && line < end.min(start + left)
-                        {
-                            step.crossed_stop_line = true;
-                        }
-                        left -= (end - start).max(0.0);
-                        if left <= 0.0 {
-                            break;
-                        }
+    /// A native vehicle that reaches an exit may have made contact earlier in this step.
+    fn settle_native_motion(
+        &self,
+        dt: f64,
+        motion: &mut ProposedMotion,
+        pedestrians: &mut [NetworkPedestrian],
+    ) -> Result<Vec<super::NativeImpact>, CoreError> {
+        if self.traffic_model() != TrafficModelPreset::MovaraNative {
+            return Ok(Vec::new());
+        }
+        let ProposedMotion {
+            vehicles,
+            cyclists,
+            paths,
+            drivers,
+            leaving,
+            occupants,
+            despawned_count,
+            ..
+        } = motion;
+        let impacts = self.resolve_impacts(vehicles, cyclists, pedestrians, paths, dt)?;
+        for vehicle in vehicles.iter_mut() {
+            if let Some(step) = vehicle
+                .longitudinal_step
+                .as_mut()
+                .and_then(|step| step.native.as_mut())
+                && let Some(path) = paths.get(&vehicle.id)
+            {
+                drivers
+                    .get_mut(&vehicle.id)
+                    .expect("active native driver")
+                    .finish(step);
+                let mut left = step.travel_m;
+                for &(lane, start, end) in &path.segments {
+                    if let Some(line) =
+                        red_or_yellow_stop(&self.network.driving_lanes[lane], &self.signals)
+                        && start <= line
+                        && line < end.min(start + left)
+                    {
+                        step.crossed_stop_line = true;
+                    }
+                    left -= (end - start).max(0.0);
+                    if left <= 0.0 {
+                        break;
                     }
                 }
             }
-            let before = vehicles.len();
-            vehicles.retain(|car| !leaving.contains(&car.id) || car.accident.is_some());
-            despawned_count += before - vehicles.len();
-            if !impacts.is_empty() || !leaving.is_empty() {
-                occupants.iter_mut().for_each(Vec::clear);
-                for v in vehicles.iter().skip(external_count).chain(&cyclists) {
-                    occupy(&mut occupants, v);
-                }
+        }
+        let before = vehicles.len();
+        vehicles.retain(|car| !leaving.contains(&car.id) || car.accident.is_some());
+        *despawned_count += before - vehicles.len();
+        if !impacts.is_empty() || !leaving.is_empty() {
+            occupants.iter_mut().for_each(Vec::clear);
+            for v in vehicles
+                .iter()
+                .skip(usize::from(self.ego_external_physics))
+                .chain(cyclists.iter())
+            {
+                occupy(occupants, v);
             }
-            impacts
-        } else {
-            Vec::new()
-        };
+        }
+        Ok(impacts)
+    }
+
+    fn replenish_vehicles(
+        &self,
+        motion: &mut ProposedMotion,
+        pedestrians: &[NetworkPedestrian],
+        entry_rng: &mut DeterministicRng,
+        next_entity_id: &mut u64,
+    ) -> Result<usize, CoreError> {
+        let ProposedMotion {
+            vehicles,
+            cyclists,
+            occupants,
+            rng,
+            ..
+        } = motion;
+        let clearance = self
+            .config
+            .min_spawn_clearance_m
+            .max(self.config.vehicle_length + FOLLOW_MARGIN_M);
+        let motor_model = self.traffic_model();
+        let motor_parameters = self.traffic_model_params();
+        let native = motor_model == TrafficModelPreset::MovaraNative;
         let mut spawned_count = 0;
         let entries = &self.network.entry_lanes;
         if !entries.is_empty() && vehicles.len() < self.config.target_vehicle_count {
@@ -1612,7 +1754,7 @@ impl OpenWorldTraffic {
                         &self.curve_limits,
                         &self.lane_signs,
                         self.config,
-                        next_entity_id,
+                        *next_entity_id,
                         lane_index,
                         0.0,
                     )?;
@@ -1627,7 +1769,7 @@ impl OpenWorldTraffic {
                     }) || !spawn_is_clear(
                         self.config,
                         &candidate,
-                        vehicles.iter().chain(&cyclists),
+                        vehicles.iter().chain(cyclists.iter()),
                     ) || self.spawn_obstructed(&candidate, pedestrians.iter())
                     {
                         continue;
@@ -1638,7 +1780,7 @@ impl OpenWorldTraffic {
                     {
                         let front = vehicles
                             .iter()
-                            .chain(&cyclists)
+                            .chain(cyclists.iter())
                             .find(|v| v.id == id)
                             .expect("occupied entry has a road user");
                         candidate.speed = motor_model.spawn_speed(
@@ -1657,17 +1799,30 @@ impl OpenWorldTraffic {
                     }
                     if native {
                         candidate.speed =
-                            self.native_entry_speed(&candidate, candidate.speed, &occupants);
+                            self.native_entry_speed(&candidate, candidate.speed, occupants);
                     }
-                    occupants[lane_index].push((next_entity_id, 0.0, candidate.speed));
+                    occupants[lane_index].push((*next_entity_id, 0.0, candidate.speed));
                     vehicles.push(candidate);
-                    next_entity_id += 1;
+                    *next_entity_id += 1;
                     spawned_count += 1;
                 }
             }
         }
-        let cyclists =
-            self.replenish_cyclists(&mut next_entity_id, &vehicles, cyclists, &pedestrians)?;
+        Ok(spawned_count)
+    }
+
+    fn update_ego_contact(
+        &mut self,
+        vehicles: &[NetworkVehicle],
+        cyclists: &[NetworkVehicle],
+        pedestrians: &[NetworkPedestrian],
+        impacts: &[super::NativeImpact],
+    ) {
+        let car_shape = Footprint::Rectangle {
+            length: self.config.vehicle_length,
+            width: self.config.vehicle_width,
+        };
+        let car_height = self.config.vehicle_height;
         self.next_impact_id += impacts.len() as u64;
         let mut still_overlapping = HashSet::new();
         if let Some((ego, others)) = vehicles.split_first() {
@@ -1709,7 +1864,7 @@ impl OpenWorldTraffic {
             };
             let cars = others
                 .iter()
-                .chain(&cyclists)
+                .chain(cyclists)
                 .filter(|other| {
                     let (pose, shape, height) = body(other, self.config);
                     overlapping(pose, shape, height)
@@ -1747,27 +1902,7 @@ impl OpenWorldTraffic {
                 }
             }
         }
-        drivers.retain(|id, _| vehicles.binary_search_by_key(id, |v| v.id).is_ok());
-        self.native_drivers = drivers;
-        self.ego_sweep = None;
-        self.last_impacts = impacts;
-        self.entry_rng = entry_rng;
         self.cleared_contact_ids = still_overlapping;
-        self.signals = signals;
-        self.rng = rng;
-        self.cyclist_rng = cyclist_rng;
-        self.next_entity_id = next_entity_id;
-        self.total_spawned += spawned_count as u64;
-        self.total_despawned += despawned_count as u64;
-        self.vehicles = vehicles;
-        self.cyclists = cyclists;
-        self.sidewalk_cyclists = pedestrians.split_off(pedestrian_count);
-        self.pedestrians = pedestrians;
-        Ok(TrafficStepStats {
-            active_count: self.vehicles.len(),
-            spawned_count,
-            despawned_count,
-        })
     }
 
     fn right_turn_on_red_permitted(
