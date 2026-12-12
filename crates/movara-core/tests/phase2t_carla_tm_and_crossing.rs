@@ -340,7 +340,7 @@ fn sidewalk_cyclist_can_suddenly_cross_and_resume_riding() {
 }
 
 #[test]
-fn identical_followers_use_the_same_start_of_step_leader_state() {
+fn seeded_followers_start_without_a_braking_wave() {
     for model in [
         TrafficModelPreset::IdmStandard,
         TrafficModelPreset::Krauss,
@@ -355,6 +355,35 @@ fn identical_followers_use_the_same_start_of_step_leader_state() {
             ..Default::default()
         };
         let mut world = OpenWorldTraffic::new(network(false, false), config, 42).unwrap();
+        let mut params = model.default_params();
+        params.dawdle = 0.0;
+        world.set_traffic_params(params).unwrap();
+        let before: Vec<_> = world.vehicles().iter().map(|v| v.speed).collect();
+        assert!(before[0] > 0.0 && before[0] < config.cruise_speed_mps);
+        assert_eq!(before[9], config.cruise_speed_mps);
+        world.step(DT).unwrap();
+        for (car, speed) in world.vehicles().iter().zip(before) {
+            assert!(car.speed >= speed - 1e-9, "{model:?} {car:?}");
+        }
+    }
+}
+
+#[test]
+fn identical_followers_use_the_same_start_of_step_leader_state() {
+    for model in [
+        TrafficModelPreset::IdmStandard,
+        TrafficModelPreset::Krauss,
+        TrafficModelPreset::Gipps,
+        TrafficModelPreset::CarlaTm,
+    ] {
+        let config = TrafficFlowConfig {
+            traffic_model: model,
+            target_vehicle_count: 10,
+            target_cyclist_count: Some(0),
+            heterogeneity: 0.0,
+            ..Default::default()
+        };
+        let mut world = OpenWorldTraffic::new_at_cruise(network(false, false), config, 42).unwrap();
         world
             .set_traffic_params(movara_core::traffic_model::TrafficModelParams {
                 dawdle: 0.0,
@@ -396,7 +425,7 @@ fn snapshot_reports_velocity_change_after_following_constraints() {
     for point in &mut net.driving_lanes[0].polyline {
         point.z = point.x * 0.1;
     }
-    let mut world = OpenWorldTraffic::new(net, config, 42).unwrap();
+    let mut world = OpenWorldTraffic::new_at_cruise(net, config, 42).unwrap();
     let before = world.entity_snapshots();
     assert_eq!(before[0].acceleration, Vec3::ZERO);
     assert!(before[0].linear_velocity.z > 0.0);

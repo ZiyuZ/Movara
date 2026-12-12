@@ -1165,7 +1165,7 @@ impl OpenWorldTraffic {
                     .iter()
                     .all(|&(_, s, _)| s >= clearance)
                 {
-                    let candidate = spawn_vehicle(
+                    let mut candidate = spawn_vehicle(
                         &self.network,
                         &self.curve_limits,
                         &self.lane_signs,
@@ -1178,6 +1178,18 @@ impl OpenWorldTraffic {
                         || self.spawn_obstructed(&candidate, pedestrians.iter())
                     {
                         continue;
+                    }
+                    if let Some(&(_, station, speed)) = occupants[lane_index]
+                        .iter()
+                        .min_by(|a, b| a.1.total_cmp(&b.1))
+                    {
+                        candidate.speed = motor_model.spawn_speed(
+                            driver_parameters(motor_parameters, candidate.driver_profile),
+                            candidate.speed,
+                            station - self.config.vehicle_length,
+                            speed,
+                            self.effective_friction_at(candidate.pose.position),
+                        );
                     }
                     occupants[lane_index].push((next_entity_id, 0.0, candidate.speed));
                     vehicles.push(candidate);

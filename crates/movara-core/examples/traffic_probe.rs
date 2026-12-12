@@ -37,7 +37,7 @@ fn main() {
                     target_cyclist_count: Some(0),
                     ..Default::default()
                 };
-                let mut world = OpenWorldTraffic::new(net.clone(), config, 42).unwrap();
+                let mut world = OpenWorldTraffic::new_at_cruise(net.clone(), config, 42).unwrap();
                 let start = world.vehicles()[0].s_along_lane;
                 let mut first = 0.0;
                 let mut tail_speed = 0.0;

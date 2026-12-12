@@ -271,8 +271,62 @@ impl TrafficModelPreset {
         dt: f64,
     ) -> FollowingDecision {
         let braking = params.comfort_decel * friction_scale;
+        let acceleration = self.acceleration(
+            params,
+            speed,
+            desired_speed,
+            gap,
+            leader_speed,
+            friction_scale,
+        );
+        let cruise_limit = desired_speed.max(speed - braking * dt);
+        FollowingDecision {
+            speed: (speed + acceleration * dt).max(0.0).min(cruise_limit),
+            emergency_limit: stopping_limit(
+                speed,
+                gap - params.min_gap_m,
+                leader_speed,
+                2.5 * braking,
+                dt,
+            ),
+        }
+    }
+
+    pub(crate) fn spawn_speed(
+        self,
+        params: TrafficModelParams,
+        cruise: f64,
+        gap: f64,
+        leader_speed: f64,
+        friction_scale: f64,
+    ) -> f64 {
+        // Solve for the highest speed that requires no initial braking.
+        // Use the same law as subsequent decisions.
+        let mut low = 0.0;
+        let mut high = cruise;
+        for _ in 0..36 {
+            let speed = (low + high) * 0.5;
+            if self.acceleration(params, speed, cruise, gap, leader_speed, friction_scale) >= 0.0 {
+                low = speed;
+            } else {
+                high = speed;
+            }
+        }
+        low
+    }
+
+    fn acceleration(
+        self,
+        params: TrafficModelParams,
+        speed: f64,
+        desired_speed: f64,
+        gap: f64,
+        leader_speed: f64,
+        friction_scale: f64,
+    ) -> f64 {
+        let braking = params.comfort_decel * friction_scale;
         let reaction = params.time_headway_s;
-        let acceleration = match self {
+        match self {
             Self::CarlaTm => {
                 let usable_gap = (gap - params.min_gap_m).max(0.0);
                 let closing = (speed - leader_speed).max(0.0);
@@ -314,19 +368,6 @@ impl TrafficModelPreset {
                 );
                 acceleration.max(-2.5 * braking)
             }
-        };
-        // Re-evaluate the reaction-horizon proposal on each tick. A reduced
-        // cruise target calls for service braking, not a speed discontinuity.
-        let cruise_limit = desired_speed.max(speed - braking * dt);
-        FollowingDecision {
-            speed: (speed + acceleration * dt).max(0.0).min(cruise_limit),
-            emergency_limit: stopping_limit(
-                speed,
-                gap - params.min_gap_m,
-                leader_speed,
-                2.5 * braking,
-                dt,
-            ),
         }
     }
 
