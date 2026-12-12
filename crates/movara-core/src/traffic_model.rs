@@ -530,7 +530,7 @@ mod tests {
                 // With no PID history, a moving vehicle starts at its observed
                 // speed and coasts for the first tick. Subsequent ticks ramp up.
                 assert!(if model == TrafficModelPreset::CarlaTm {
-                    (reference + 0.12 + 0.002 * speed * speed).abs() < 1e-9
+                    (reference + 0.12 + 0.002 * speed * speed + 0.05 * speed).abs() < 1e-9
                 } else if gap.is_finite() {
                     reference < 0.0
                 } else {
