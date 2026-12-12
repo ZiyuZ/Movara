@@ -1,6 +1,31 @@
 extends RefCounted
 
 
+## FBXDocument uses ResourceLoader for linked images. Files alongside an
+## external model have no Godot import metadata. Limit reads to that model.
+class ExternalTextures extends ResourceFormatLoader:
+	var _folder: String
+
+	func _init(folder: String) -> void:
+		_folder = folder.simplify_path() + "/"
+
+	func _get_recognized_extensions() -> PackedStringArray:
+		return PackedStringArray(["png", "jpg", "jpeg", "webp", "tga"])
+
+	func _handles_type(type: StringName) -> bool:
+		return type in [&"", &"Texture2D", &"ImageTexture"]
+
+	func _recognize_path(path: String, type: StringName) -> bool:
+		return _handles_type(type) and path.simplify_path().begins_with(_folder) and path.get_extension().to_lower() in _get_recognized_extensions()
+
+	func _load(path: String, _original_path: String, _use_sub_threads: bool, _cache_mode: int) -> Variant:
+		var image := Image.new()
+		var error := image.load(path)
+		if error != OK:
+			return error
+		return ImageTexture.create_from_image(image)
+
+
 static func optimize_image_in_place(img: Image, max_dim: int, use_s3tc: bool = true) -> bool:
 	if img == null or img.is_empty():
 		return false

@@ -828,7 +828,11 @@ func _load_prototype(asset_id: String, full_path: String, cache: String, profile
 	else:
 		var fbx := FBXDocument.new()
 		var state := FBXState.new()
-		if fbx.append_from_file(full_path, state) != OK:
+		var textures := TextureImport.ExternalTextures.new(full_path.get_base_dir())
+		ResourceLoader.add_resource_format_loader(textures)
+		var error := fbx.append_from_file(full_path, state)
+		ResourceLoader.remove_resource_format_loader(textures)
+		if error != OK:
 			return null
 		raw_scene = fbx.generate_scene(state)
 	if raw_scene == null or not (raw_scene is Node3D):
