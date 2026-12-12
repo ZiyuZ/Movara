@@ -48,6 +48,55 @@ fn json_error_to_py(err: serde_json::Error) -> PyErr {
     PyRuntimeError::new_err(err.to_string())
 }
 
+fn encode_entities<'py>(
+    py: Python<'py>,
+    entities: Vec<movara_core::EntitySnapshot>,
+) -> (usize, Bound<'py, PyBytes>) {
+    let count = entities.len();
+    let mut bytes = Vec::with_capacity(count * ENTITY_STATE_STRIDE * size_of::<f64>());
+    for entity in entities {
+        let kind = match entity.kind {
+            EntityKind::EgoVehicle => 0.0,
+            EntityKind::BackgroundVehicle => 1.0,
+            EntityKind::Pedestrian => 2.0,
+            EntityKind::Cyclist => 3.0,
+        };
+        let control_mode = match entity.control_mode {
+            ControlMode::CoreRuleCruise => 0.0,
+            ControlMode::ExternalPhysics => 1.0,
+            ControlMode::ExternalControl => 2.0,
+        };
+        let status = match entity.motion_status {
+            MotionStatus::Active => 0.0,
+            MotionStatus::AccidentStopped { .. } => 1.0,
+        };
+        let pos = entity.pose.position;
+        let vel = entity.linear_velocity;
+        let acc = entity.acceleration;
+        let row: [f64; ENTITY_STATE_STRIDE] = [
+            entity.id.0 as f64,
+            kind,
+            control_mode,
+            status,
+            pos.x,
+            pos.y,
+            pos.z,
+            entity.pose.yaw,
+            vel.x,
+            vel.y,
+            vel.z,
+            entity.angular_velocity.z,
+            acc.x,
+            acc.y,
+            entity.speed,
+        ];
+        for value in row {
+            bytes.extend_from_slice(&value.to_ne_bytes());
+        }
+    }
+    (count, PyBytes::new(py, &bytes))
+}
+
 /// In-process single-world Movara simulation exposed to Python.
 #[pyclass]
 pub struct NativeSimulation {
@@ -300,50 +349,7 @@ impl NativeSimulation {
     /// Pack all entities into a contiguous native-endian `f64` byte buffer of shape `(N, 15)`.
     /// Python converts this directly into a C-contiguous NumPy `float64` array.
     pub fn snapshot_bytes<'py>(&self, py: Python<'py>) -> (usize, Bound<'py, PyBytes>) {
-        let entities = self.sim.snapshot().entities;
-        let count = entities.len();
-        let mut bytes = Vec::with_capacity(count * ENTITY_STATE_STRIDE * size_of::<f64>());
-        for entity in entities {
-            let kind = match entity.kind {
-                EntityKind::EgoVehicle => 0.0,
-                EntityKind::BackgroundVehicle => 1.0,
-                EntityKind::Pedestrian => 2.0,
-                EntityKind::Cyclist => 3.0,
-            };
-            let control_mode = match entity.control_mode {
-                ControlMode::CoreRuleCruise => 0.0,
-                ControlMode::ExternalPhysics => 1.0,
-                ControlMode::ExternalControl => 2.0,
-            };
-            let status = match entity.motion_status {
-                MotionStatus::Active => 0.0,
-                MotionStatus::AccidentStopped { .. } => 1.0,
-            };
-            let pos = entity.pose.position;
-            let vel = entity.linear_velocity;
-            let acc = entity.acceleration;
-            let row: [f64; ENTITY_STATE_STRIDE] = [
-                entity.id.0 as f64,
-                kind,
-                control_mode,
-                status,
-                pos.x,
-                pos.y,
-                pos.z,
-                entity.pose.yaw,
-                vel.x,
-                vel.y,
-                vel.z,
-                entity.angular_velocity.z,
-                acc.x,
-                acc.y,
-                entity.speed,
-            ];
-            for value in row {
-                bytes.extend_from_slice(&value.to_ne_bytes());
-            }
-        }
-        (count, PyBytes::new(py, &bytes))
+        encode_entities(py, self.sim.snapshot().entities)
     }
 }
 
@@ -382,11 +388,19 @@ impl NativeOpenWorldTraffic {
     }
 
     #[new]
-    #[pyo3(signature = (xodr_path, target_vehicle_count=24, seed=42))]
-    pub fn new(xodr_path: &str, target_vehicle_count: usize, seed: u64) -> PyResult<Self> {
+    #[pyo3(signature = (xodr_path, target_vehicle_count=24, seed=42, target_pedestrian_count=None, pedestrian_model="MovaraNative"))]
+    pub fn new(
+        xodr_path: &str,
+        target_vehicle_count: usize,
+        seed: u64,
+        target_pedestrian_count: Option<usize>,
+        pedestrian_model: &str,
+    ) -> PyResult<Self> {
         let network = movara_scene::load_network(Path::new(xodr_path)).map_err(core_error_to_py)?;
         let config = TrafficFlowConfig {
             target_vehicle_count,
+            target_pedestrian_count,
+            pedestrian_model: pedestrian_model.parse().map_err(core_error_to_py)?,
             ..TrafficFlowConfig::default()
         };
         let traffic = OpenWorldTraffic::new(network, config, seed).map_err(core_error_to_py)?;
@@ -430,8 +444,29 @@ impl NativeOpenWorldTraffic {
         .map_err(json_error_to_py)
     }
 
+    pub fn set_pedestrian_model(&mut self, model: &str) -> PyResult<()> {
+        let value = model.parse().map_err(core_error_to_py)?;
+        self.traffic.set_pedestrian_model(value);
+        Ok(())
+    }
+
+    #[getter]
+    pub fn pedestrian_model(&self) -> &'static str {
+        self.traffic.pedestrian_model().as_str()
+    }
+
+    pub fn pedestrian_occluder(
+        &self,
+        vehicle_id: u64,
+        pedestrian_id: u64,
+    ) -> PyResult<Option<u64>> {
+        self.traffic
+            .pedestrian_occluder_by_id(vehicle_id, pedestrian_id)
+            .map_err(core_error_to_py)
+    }
+
     /// Set the OpenDRIVE car-following model by its PascalCase preset name
-    /// (Idm, IdmStandard, IdmCautious, IdmAggressive, Krauss, Gipps, or CarlaTm).
+    /// (Idm, IdmStandard, IdmCautious, IdmAggressive, Krauss, Gipps, CarlaTm, or MovaraNative).
     pub fn set_traffic_model(&mut self, preset: &str) -> PyResult<()> {
         self.traffic
             .set_traffic_model(preset.parse().map_err(core_error_to_py)?);
@@ -605,10 +640,20 @@ impl NativeOpenWorldTraffic {
         self.traffic.traffic_model().as_str()
     }
 
-    #[pyo3(signature = (dt=0.02))]
-    pub fn step(&mut self, py: Python<'_>, dt: f64) -> PyResult<String> {
+    #[pyo3(signature = (dt=0.02, actions_json=None))]
+    pub fn step(
+        &mut self,
+        py: Python<'_>,
+        dt: f64,
+        actions_json: Option<&str>,
+    ) -> PyResult<String> {
+        let actions: Vec<movara_core::AgentAction> = actions_json
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(|err| PyValueError::new_err(err.to_string()))?
+            .unwrap_or_default();
         let stats = py
-            .detach(|| self.traffic.step(dt))
+            .detach(|| self.traffic.step_with_actions(dt, &actions))
             .map_err(core_error_to_py)?;
         serde_json::to_string(&serde_json::json!({
             "active_count": stats.active_count,
@@ -622,6 +667,10 @@ impl NativeOpenWorldTraffic {
     /// Return all OpenDRIVE road users in ascending entity-ID order.
     pub fn entities_json(&self) -> PyResult<String> {
         serde_json::to_string(&self.traffic.entity_snapshots()).map_err(json_error_to_py)
+    }
+
+    pub fn snapshot_bytes<'py>(&self, py: Python<'py>) -> (usize, Bound<'py, PyBytes>) {
+        encode_entities(py, self.traffic.entity_snapshots())
     }
 
     pub fn cyclists_json(&self) -> PyResult<String> {

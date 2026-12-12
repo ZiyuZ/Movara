@@ -45,7 +45,7 @@ def xodr(tmp_path: Path) -> Path:
 
 
 @pytest.mark.parametrize(
-    'preset', ['IdmStandard', 'IdmCautious', 'IdmAggressive', 'Krauss', 'Gipps', 'CarlaTm']
+    'preset', ['IdmStandard', 'IdmCautious', 'IdmAggressive', 'Krauss', 'Gipps', 'CarlaTm', 'MovaraNative']
 )
 def test_scenario_applies_native_traffic_model(xodr: Path, preset: str) -> None:
     session = LocalSession.from_opendrive(xodr, target_vehicle_count=2)
@@ -56,7 +56,7 @@ def test_scenario_applies_native_traffic_model(xodr: Path, preset: str) -> None:
     session.step()
 
 
-@pytest.mark.parametrize('model', ['IdmStandard', 'Krauss', 'Gipps', 'CarlaTm'])
+@pytest.mark.parametrize('model', ['IdmStandard', 'Krauss', 'Gipps', 'CarlaTm', 'MovaraNative'])
 def test_traffic_diagnostics_do_not_change_motion(xodr: Path, model: str) -> None:
     session = LocalSession.from_opendrive(xodr, target_vehicle_count=6)
     reference = LocalSession.from_opendrive(xodr, target_vehicle_count=6)
@@ -82,6 +82,67 @@ def test_traffic_diagnostics_do_not_change_motion(xodr: Path, model: str) -> Non
             assert (row['tm_control'] is not None) == (model == 'CarlaTm')
         start = {row['vehicle_id']: row for row in rows}
     assert session.snapshot_dict() == reference.snapshot_dict()
+
+
+@pytest.mark.parametrize('model', ['MovaraNative', 'SocialForce', 'CollisionFreeSpeed'])
+def test_pedestrian_model_and_visibility(xodr: Path, model: str) -> None:
+    session = LocalSession.from_opendrive(
+        xodr, target_vehicle_count=1, target_pedestrian_count=8, pedestrian_model=model
+    )
+    assert session.pedestrian_model == model
+    snapshot = session.snapshot_dict()
+    walkers = [entity for entity in snapshot['entities'] if entity['kind'] == 'Pedestrian']
+    assert len(walkers) == 8
+    array = session.snapshot_array()
+    assert array.shape == (len(snapshot['entities']), 15)
+    assert list(array[:, 0]) == [item['id'] for item in snapshot['entities']]
+    assert list(array[:, -1]) == [item['speed'] for item in snapshot['entities']]
+    assert (array[:, 1] == 2).sum() == 8
+    car = session.traffic_diagnostics()[0]['vehicle_id']
+    assert session.pedestrian_occluder(car, walkers[0]['id']) is None
+    with pytest.raises(ValueError):
+        session.pedestrian_occluder(car, car)
+    session.set_pedestrian_model('SocialForce')
+    assert session.pedestrian_model == 'SocialForce'
+    assert session.snapshot_dict() == snapshot
+    with pytest.raises(ValueError):
+        session.set_pedestrian_model('Unknown')
+    with pytest.raises(ValueError):
+        LocalSession.from_opendrive(xodr, target_pedestrian_count=-1)
+    session.step()
+
+
+def test_native_actions_are_atomic_and_acceleration_expires(xodr: Path) -> None:
+    session = LocalSession.from_opendrive(xodr, target_vehicle_count=3, target_pedestrian_count=0)
+    car, other, _ = session.traffic_diagnostics()
+    action = {'vehicle_id': car['vehicle_id'], 'acceleration_mps2': -3.0}
+    with pytest.raises(ValueError, match='MovaraNative'):
+        session.step_with_actions([action])
+    session.set_traffic_model('MovaraNative')
+    initial = session.snapshot_dict()
+    for invalid in (
+        action,
+        {**action, 'vehicle_id': 9999},
+        {**action, 'vehicle_id': other['vehicle_id'], 'next_lane_index': 100},
+        {**action, 'acceleration_mps2': float('nan')},
+        {**action, 'unknown': 1},
+    ):
+        with pytest.raises(ValueError):
+            session.step_with_actions([action, invalid])
+        assert session.snapshot_dict() == initial
+    session.step_with_actions([action, {**action, 'vehicle_id': other['vehicle_id']}])
+    assert session.tick == 1
+    assert session.sim_time == pytest.approx(0.02)
+    first, second, last = session.traffic_diagnostics()
+    for row in (first, second):
+        step = row['step']
+        assert step['agent_action']['acceleration_mps2'] == -3.0
+        assert row['speed_mps'] <= step['start_speed'] - 0.059
+    assert last['step']['agent_action'] is None
+    session.step()
+    assert all(row['step']['agent_action'] is None for row in session.traffic_diagnostics())
+    with pytest.raises(ValueError):
+        LocalSession().step_with_actions([action])
 
 
 def test_per_vehicle_tm_settings_and_route(xodr: Path) -> None:

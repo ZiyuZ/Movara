@@ -46,6 +46,7 @@ _KIND_TO_FLOAT: dict[str, float] = {
     'EgoVehicle': 0.0,
     'BackgroundVehicle': 1.0,
     'Pedestrian': 2.0,
+    'Cyclist': 3.0,
 }
 
 _MODE_TO_FLOAT: dict[str, float] = {
@@ -143,15 +144,27 @@ class LocalSession:
         empty: bool = False,
         xodr_path: str | Path | None = None,
         target_vehicle_count: int = 24,
+        target_pedestrian_count: int | None = None,
+        pedestrian_model: str = 'MovaraNative',
     ) -> None:
         self._opendrive = xodr_path is not None
+        if not self._opendrive and (
+            target_pedestrian_count is not None or pedestrian_model != 'MovaraNative'
+        ):
+            raise ValueError('Pedestrian models require an OpenDRIVE map')
         if xodr_path is not None:
+            if target_pedestrian_count is not None and (
+                type(target_pedestrian_count) is not int or target_pedestrian_count < 0
+            ):
+                raise ValueError('target_pedestrian_count must be a non-negative integer')
             if empty:
                 raise ValueError('Use target_vehicle_count to configure OpenDRIVE traffic')
             _require_finite('dt', dt)
             if dt <= 0:
                 raise ValueError('dt must be positive')
-            self._sim = _native.NativeOpenWorldTraffic(str(xodr_path), target_vehicle_count, seed)
+            self._sim = _native.NativeOpenWorldTraffic(
+                str(xodr_path), target_vehicle_count, seed, target_pedestrian_count, pedestrian_model
+            )
             self._open_tick = 0
             self._open_time = 0.0
             self._open_events: list[dict[str, Any]] = []
@@ -170,13 +183,21 @@ class LocalSession:
         dt: float = 0.02,
         seed: int = 42,
         target_vehicle_count: int = 24,
+        target_pedestrian_count: int | None = None,
+        pedestrian_model: str = 'MovaraNative',
         events: Sequence[EventSpec | dict[str, Any]] = (),
     ) -> LocalSession:
         """Open scene.movara without loading visual assets or needing Godot."""
         if Path(path).suffix != '.movara':
             raise ValueError('Expected a .movara scene manifest')
         return cls.from_opendrive(
-            path, dt=dt, seed=seed, target_vehicle_count=target_vehicle_count, events=events
+            path,
+            dt=dt,
+            seed=seed,
+            target_vehicle_count=target_vehicle_count,
+            events=events,
+            target_pedestrian_count=target_pedestrian_count,
+            pedestrian_model=pedestrian_model,
         )
 
     @classmethod
@@ -187,10 +208,19 @@ class LocalSession:
         dt: float = 0.02,
         seed: int = 42,
         target_vehicle_count: int = 24,
+        target_pedestrian_count: int | None = None,
+        pedestrian_model: str = 'MovaraNative',
         events: Sequence[EventSpec | dict[str, Any]] = (),
     ) -> LocalSession:
         """Open an OpenDRIVE map and optionally register its initial events."""
-        session = cls(dt, seed, xodr_path=path, target_vehicle_count=target_vehicle_count)
+        session = cls(
+            dt,
+            seed,
+            xodr_path=path,
+            target_vehicle_count=target_vehicle_count,
+            target_pedestrian_count=target_pedestrian_count,
+            pedestrian_model=pedestrian_model,
+        )
         if events:
             session.register_events(events)
         return session
@@ -222,12 +252,21 @@ class LocalSession:
 
     def step_with_dt(self, dt: float) -> dict[str, Any]:
         if self._opendrive:
-            result = json.loads(self._sim.step(dt))
-            self._open_tick += 1
-            self._open_time += dt
-            self._open_events = deepcopy(result['events'])
-            return result
+            return self._step_open(dt, None)
         return json.loads(self._sim.step_with_dt(dt))
+
+    def _step_open(self, dt: float, actions_json: str | None) -> dict[str, Any]:
+        result = json.loads(self._sim.step(dt, actions_json))
+        self._open_tick += 1
+        self._open_time += dt
+        self._open_events = deepcopy(result['events'])
+        return result
+
+    def step_with_actions(self, actions: Sequence[dict[str, Any]]) -> dict[str, Any]:
+        """Submit one batch of MovaraNative policy proposals for the next fixed tick."""
+        if not self._opendrive:
+            raise ValueError('Vehicle actions require an OpenDRIVE map')
+        return self._step_open(self._dt, json.dumps(list(actions), allow_nan=False))
 
     def step_n(self, steps: int) -> int:
         return int(self._sim.step_n(steps))
@@ -340,6 +379,25 @@ class LocalSession:
         if not self._opendrive:
             raise ValueError('Traffic models require an OpenDRIVE map')
         self._sim.set_traffic_model(preset)
+
+    @property
+    def pedestrian_model(self) -> str:
+        """Return the current walking law for the local OpenDRIVE network."""
+        if not self._opendrive:
+            raise ValueError('Pedestrian models require an OpenDRIVE map')
+        return self._sim.pedestrian_model
+
+    def set_pedestrian_model(self, model: str) -> None:
+        """Change the walking law without respawning road users."""
+        if not self._opendrive:
+            raise ValueError('Pedestrian models require an OpenDRIVE map')
+        self._sim.set_pedestrian_model(model)
+
+    def pedestrian_occluder(self, vehicle_id: int, pedestrian_id: int) -> int | None:
+        """Return the first motor vehicle blocking a driver's sightline to a walker."""
+        if not self._opendrive:
+            raise ValueError('Pedestrian visibility requires an OpenDRIVE map')
+        return self._sim.pedestrian_occluder(vehicle_id, pedestrian_id)
 
     def traffic_lanes(self) -> list[dict[str, Any]]:
         """Read indexed lane keys, limits and reachable motor successors for this map."""
