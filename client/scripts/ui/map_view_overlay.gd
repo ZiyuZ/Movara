@@ -9,6 +9,7 @@ signal reset_north_requested
 
 const UiStrings := preload("res://scripts/ui/ui_strings.gd")
 const JunctionSignalCard := preload("res://scripts/ui/junction_signal_card.gd")
+const LaneCard := preload("res://scripts/ui/map_lane_card.gd")
 const EntityCard := preload("res://scripts/ui/map_entity_card.gd")
 const LeftTurnSignals := preload("res://scripts/left_turn_signals.gd")
 const TacticalView := preload("res://scripts/tactical_2d_view.gd")
@@ -17,6 +18,8 @@ const LAMP_COLORS := {"Red": Color("#ef4444"), "Yellow": Color("#f6b51e"), "Gree
 
 var junction_card: JunctionSignalCard
 var entity_card: EntityCard
+var lane_card: LaneCard
+var _view: TacticalView
 var selected_entity := -1
 var follow_id := -1
 var map_active := true
@@ -42,7 +45,7 @@ var _compass_active_style := StyleBoxFlat.new()
 var _compass_active_hover_style := StyleBoxFlat.new()
 
 
-func build(strings: UiStrings, close_icon: Texture2D) -> void:
+func build(strings: UiStrings, close_icon: Texture2D, view: TacticalView = null) -> void:
 	_strings = strings
 	z_index = 2
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -58,6 +61,12 @@ func build(strings: UiStrings, close_icon: Texture2D) -> void:
 		style.content_margin_bottom = 4
 	theme_changed.connect(_refresh_theme, CONNECT_DEFERRED)
 	_refresh_theme()
+	if view != null:
+		_view = view
+		lane_card = LaneCard.new()
+		add_child(lane_card)
+		lane_card.build(view, strings, close_icon)
+		view.network_changed.connect(dismiss_cards)
 	junction_card = JunctionSignalCard.new()
 	add_child(junction_card)
 	junction_card.build(strings, close_icon)
@@ -72,6 +81,8 @@ func build(strings: UiStrings, close_icon: Texture2D) -> void:
 			queue_redraw())
 	entity_card.close_requested.connect(func() -> void:
 		selected_entity = -1
+		if lane_card:
+			lane_card.release_vehicle()
 		queue_redraw())
 	entity_card.follow_requested.connect(func() -> void: _activate_entity_follow(selected_entity, false))
 	entity_card.drive_requested.connect(func() -> void: driver_view_requested.emit(selected_entity))
@@ -160,6 +171,8 @@ func _build_compass_button() -> void:
 
 
 func refresh_language() -> void:
+	if lane_card:
+		lane_card.refresh_language()
 	if junction_card != null:
 		junction_card.refresh_language()
 	if entity_card != null:
@@ -235,6 +248,8 @@ static func semantic_tier(pixels_per_meter: float) -> int:
 
 func sync_projection(snapshot: Dictionary, tier: int, project_junction: Callable, project_entity: Callable,
 		contains_entity: Callable = Callable()) -> void:
+	if lane_card and _contains_entity.is_valid() and not contains_entity.is_valid():
+		lane_card.clear()
 	_contains_entity = contains_entity
 	_snapshot = snapshot
 	_tier = tier
@@ -274,6 +289,9 @@ func set_pointer(pointer: Vector2) -> void:
 func pick(pointer: Vector2, activate: bool = false) -> void:
 	var hit := _hit_junction(pointer)
 	if hit >= 0:
+		if lane_card:
+			lane_card.clear()
+		selected_entity = -1
 		entity_card.dismiss_animated()
 		junction_card.junction_id = hit
 		junction_card.show()
@@ -284,12 +302,16 @@ func pick(pointer: Vector2, activate: bool = false) -> void:
 		junction_card.dismiss()
 		selected_entity = _hit_entity(pointer)
 		if selected_entity >= 0:
+			if not entity_card.is_open():
+				entity_card.hide()
 			entity_card.show()
 			entity_card.reset_size()
 			if activate:
 				_activate_entity_follow(selected_entity, true)
 		else:
 			entity_card.dismiss_animated()
+			if lane_card and _contains_entity.is_valid():
+				lane_card.pick(pointer)
 	_refresh_cards()
 	queue_redraw()
 
@@ -306,6 +328,8 @@ func _activate_entity_follow(id: int, is_double_click: bool) -> void:
 
 
 func dismiss_cards() -> void:
+	if lane_card:
+		lane_card.clear()
 	junction_card.dismiss()
 	entity_card.dismiss_animated()
 	selected_entity = -1
@@ -368,9 +392,15 @@ func _refresh_cards() -> void:
 			entity_card.dismiss_animated()
 			selected_entity = -1
 		else:
-			entity_card.sync_state(entry["state"], follow_id == selected_entity)
+			var lane := ""
+			if lane_card and _contains_entity.is_valid():
+				lane = lane_card.focus_vehicle(entry.state)
+			entity_card.sync_state(entry["state"], follow_id == selected_entity, lane)
 			var bounds: Rect2 = entry["bounds"]
 			entity_card.place_card(bounds.get_center(), size, bounds.size.x * 0.5 + 10.0)
+	if lane_card and selected_entity < 0:
+		lane_card.release_vehicle()
+		lane_card.place()
 
 
 func _refresh_theme() -> void:
@@ -451,6 +481,12 @@ func _draw() -> void:
 		var timer := "—" if remaining == null else "%ds" % ceili(float(remaining))
 		draw_string(font, p + Vector2(96, 22), timer, HORIZONTAL_ALIGNMENT_RIGHT, 38, 14, ink)
 	if _entities.has(selected_entity):
+		var state: Dictionary = _entities[selected_entity].state
+		if _view and _contains_entity.is_valid() and state.footprint.has("Rectangle"):
+			var corners := _view.entity_outline(state)
+			draw_polyline(corners, Color(0.0, 0.0, 0.0, 0.68), 4.0, true)
+			draw_polyline(corners, Color.WHITE, 2.0, true)
+			return
 		var bounds: Rect2 = _entities[selected_entity]["bounds"]
 		var outline := bounds.grow(3)
 		draw_rect(outline, Color(0.0, 0.0, 0.0, 0.68), false, 4.0)

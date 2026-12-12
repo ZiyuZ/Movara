@@ -258,7 +258,7 @@ func _build_ui() -> void:
 	_map_overlay = MapViewOverlay.new()
 	stage.add_child(_map_overlay)
 	_map_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_map_overlay.build(_strings, _chrome.icon("close"))
+	_map_overlay.build(_strings, _chrome.icon("close"), _tactical_2d)
 	_inspector = NativeInspector.new()
 	_map_overlay.add_child(_inspector)
 	_map_overlay.move_child(_inspector, 0)
@@ -2399,6 +2399,11 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo and event.ctrl_pressed and not event.alt_pressed:
 		if (event.keycode == KEY_K and not event.shift_pressed) or (event.keycode == KEY_P and event.shift_pressed):
 			_command_palette.execute_command("ui.commands")
+			get_viewport().set_input_as_handled()
+			return
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_ESCAPE, KEY_BRACKETLEFT, KEY_BRACKETRIGHT]:
+		if (_map_overlay != null and not event.is_command_or_control_pressed() and not event.alt_pressed
+				and _map_workspace_available() and _map_overlay.lane_card.handle_key(event.keycode)):
 			get_viewport().set_input_as_handled()
 			return
 	if _panels != null and _panels.is_inside_tree() and _panels.handle_panel_input(event):

@@ -14,6 +14,7 @@ const UiStrings := preload("res://scripts/ui/ui_strings.gd")
 
 var _strings: UiStrings
 var _id: Label
+var _lane: Label
 var _speed: Label
 var _state: Label
 var _follow: Button
@@ -36,6 +37,9 @@ func build(strings: UiStrings, close_icon: Texture2D) -> void:
 	var column := content
 	_id = Label.new()
 	column.add_child(_id)
+	_lane = Label.new()
+	_lane.hide()
+	column.add_child(_lane)
 	_speed = Label.new()
 	column.add_child(_speed)
 	_state = Label.new()
@@ -57,7 +61,9 @@ func refresh_language() -> void:
 		set_language(_strings.language)
 
 
-func sync_state(entity: Dictionary, following: bool) -> void:
+func sync_state(entity: Dictionary, following: bool, lane: String = "") -> void:
+	_lane.text = lane
+	_lane.visible = not lane.is_empty()
 	var kind: String = entity["kind"]
 	var speed := float(entity.get("speed", 0.0))
 	var id := int(entity["id"])
