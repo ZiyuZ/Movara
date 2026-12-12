@@ -154,6 +154,90 @@ impl Driver {
         self.params.min_gap_m + (speed * self.params.time_headway_s + dynamic).max(0.0)
     }
 
+    /// Plan a fall-behind manoeuvre before asking the target follower to help.
+    /// LC2013 informLeader, for normal roads without overtaking on the right.
+    pub(crate) fn merge_speed(
+        self,
+        speed: f64,
+        remaining: f64,
+        seconds: f64,
+        front: Option<Leader>,
+        dt: f64,
+    ) -> f64 {
+        let plan = self
+            .stop(Integration::Ballistic, speed, speed, remaining, dt)
+            .speed;
+        let Some(mut lead) = front else { return plan };
+        if lead.gap >= self.secure_gap(speed, lead.speed, lead.apparent_decel) {
+            return plan;
+        }
+        // Forecast a mild deceleration of the target leader.
+        let next = (lead.speed - dt).max(0.);
+        lead.gap += 0.5 * dt * (lead.speed + next - speed - plan);
+        lead.speed = next;
+        let target = self
+            .follow(Integration::Ballistic, speed, speed, Some(lead), dt)
+            .speed;
+        if target >= speed {
+            return plan;
+        }
+        let b = self.braking();
+        let loss = (speed - target).min(b * dt);
+        let decel = (loss / seconds).max(7. / 3.6).min(b);
+        plan.min((speed - decel * dt).max(0.))
+    }
+
+    /// LC2013 informFollower, ballistic update. A feasible gap in one
+    /// second permits cooperation, never a lane change on its own.
+    pub(crate) fn yield_speed(
+        self,
+        speed: f64,
+        joining: Leader,
+        plan: f64,
+        seconds: f64,
+        dt: f64,
+    ) -> Option<f64> {
+        let b = self.braking();
+        let motion = |v: f64, a: f64, t: f64| Integration::Ballistic.motion(v, v + a * t, t);
+        let accel = ((plan - joining.speed) / dt).max(-joining.apparent_decel);
+        let after = motion(speed, -b, 1.);
+        let gap = joining.gap + motion(joining.speed, accel, 1.).travel - after.travel;
+        let required = self.secure_gap(after.speed, plan, joining.apparent_decel);
+        let floor = (speed - b * dt).max(0.);
+        if gap < required {
+            let advantage = joining.speed - speed;
+            return (advantage > 0. && advantage * (seconds - 1.) > required - gap)
+                .then_some(floor);
+        }
+        let forecast = |end: f64| joining.gap + 0.5 * dt * (joining.speed + plan - speed - end);
+        let follow = |gap| {
+            self.follow(
+                Integration::Ballistic,
+                speed,
+                speed,
+                Some(Leader {
+                    gap,
+                    speed: plan,
+                    ..joining
+                }),
+                dt,
+            )
+            .speed
+            .max(floor)
+        };
+        // Correct the constant-speed estimate once with the follower's
+        // own response. If it cannot preserve the gap, use normal braking.
+        let next_gap = forecast(follow(forecast(speed)));
+        let advice = follow(next_gap);
+        Some(
+            if next_gap < self.secure_gap(advice, plan, joining.apparent_decel) {
+                floor
+            } else {
+                advice
+            },
+        )
+    }
+
     /// Advance one action step without random slowdowns. None means free flow.
     pub fn follow(
         self,

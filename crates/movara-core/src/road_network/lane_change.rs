@@ -9,6 +9,7 @@ use super::geometry::blend_point;
 use super::traffic::{LaneOccupants, Occupant, red_or_yellow_stop};
 use super::{DirectedLane, LaneChange, NetworkVehicle, OpenWorldTraffic, RoadNetwork};
 
+const MIN_CHANGE_ROOM_M: f64 = 12.0;
 const SIGNAL_LEAD_S: f64 = 0.35;
 pub(super) const COOLDOWN_S: f64 = 3.5;
 const STOPPED_S: f64 = 4.0;
@@ -112,6 +113,7 @@ pub(super) struct LaneChangeMemory {
     keep_right: f64,
     lookahead_speed: f64,
     cooperation: Option<f64>,
+    pub(super) merge_stop: Option<f64>,
 }
 
 fn maneuver(style: DriverStyle) -> (f64, f64, f64) {
@@ -179,8 +181,13 @@ impl RoadNetwork {
 impl LaneChangeMemory {
     fn approach(&mut self, speed: f64, dt: f64) {
         self.cooperation = None;
+        self.merge_stop = None;
         self.lookahead_speed =
             speed + (self.lookahead_speed - speed).max(0.0) * (1.0 - 0.1 * dt).max(0.0);
+    }
+
+    fn merge_seconds(self, remaining: f64, dt: f64) -> f64 {
+        (remaining / (2. * self.lookahead_speed.max(1e-6))).max(dt)
     }
 
     fn merge_range(self, left: bool, length_with_gap: f64) -> f64 {
@@ -391,9 +398,28 @@ impl OpenWorldTraffic {
                     Some(routes[(rng.next_u64() % routes.len() as u64) as usize]);
             }
         }
+        // An open boundary ends a trip. An ending lane with a legal
+        // parallel continuation instead needs space to wait for a gap.
+        let dropping = sumo.is_some()
+            && !lane.is_junction_lane
+            && remaining >= MIN_CHANGE_ROOM_M
+            && self.network.motor_successors(lane).next().is_none()
+            && adjacent.clone().any(|target| {
+                !target.bicycle_only
+                    && target.length - station >= 7.0
+                    && !target.is_junction_lane
+                    && target.speed_limit > 0.0
+                    && !is_approach(target)
+                    && self.network.motor_successors(target).next().is_some()
+                    && self.may_change_lane(vehicle, target.index, horizon)
+            });
+        if dropping {
+            let reserve = MIN_CHANGE_ROOM_M + 1.0;
+            vehicle.lc2013.merge_stop = Some((remaining - reserve).max(0.0));
+        }
         if vehicle.lane_change_cooldown_s > 0.0
             || vehicle.departure_delay_s.is_some()
-            || remaining < 12.0
+            || remaining < MIN_CHANGE_ROOM_M
         {
             return Ok(());
         }
@@ -406,8 +432,9 @@ impl OpenWorldTraffic {
         };
         let politeness = politeness * (politeness_scale / params.lane_change_aggression);
         let threshold = threshold * (threshold_scale / params.lane_change_aggression);
-        // Finish on this road section, with distance left for the normal junction/merge logic.
-        if remaining < speed * (duration + SIGNAL_LEAD_S) + 7.0 {
+        // During a mandatory merge the longitudinal planner already stops
+        // short of both lane ends while lateral motion completes.
+        if !dropping && remaining < speed * (duration + SIGNAL_LEAD_S) + 7.0 {
             return Ok(());
         }
         let here = Neighbors::at(&occupants[lane.index], vehicle);
@@ -544,33 +571,49 @@ impl OpenWorldTraffic {
                     .behind
                     .is_some_and(|other| other.0 == vehicle.id)
             {
-                // A follower can open the gap if a second of normal braking
-                // suffices. Recheck next tick before accepting the actual merge.
+                // Reconstruct the request from the same immutable snapshot as
+                // the joining driver. Do not depend on vehicle iteration order.
                 let join_horizon = maneuver(joining.driver_profile.style).2 + SIGNAL_LEAD_S;
                 let mut memory = joining.lc2013;
                 memory.approach(v, dt);
                 let room = target.length - s - v * dt;
                 let gap = s - station - 0.5 * (length + joining.dimensions(self.config).0);
-                let b = params.comfort_decel * grip;
                 let lead_b = self.apparent_decel(joining);
-                let time = (speed / b).min(1.0);
-                let after = (speed - b).max(0.0);
-                let future_gap = gap + v - 0.5 * (speed + after) * time;
-                if room >= 7.0 + v * join_horizon
+                let enough_room = room >= 7.0 + v * join_horizon
+                    || (end == lane.length && room >= MIN_CHANGE_ROOM_M);
+                if enough_room
                     && self.may_change_lane(joining, lane.index, join_horizon)
                     && end - s - v * dt
                         < memory.merge_range(
                             target.left_adjacent_lane == Some(lane.index),
                             length + params.min_gap_m,
                         )
-                    // Cooperation can start as soon as the bodies are clear.
-                    // The actual lane change still requires the full secure gap.
                     && gap >= 0.0
                     && gap < driver.secure_gap(speed, v, lead_b)
-                    && future_gap >= driver.secure_gap(after, v, lead_b)
                 {
-                    let decel = if gap < params.min_gap_m { 0.5 * b } else { b };
-                    vehicle.lc2013.cooperation = Some((speed - decel * dt.min(1.0)).max(0.0));
+                    let front = predict((id, s, v), lane, here.ahead).2;
+                    let seconds = memory.merge_seconds(end - s, dt);
+                    let model = self
+                        .traffic_model()
+                        .sumo_driver(
+                            driver_parameters(self.traffic_model_params(), joining.driver_profile),
+                            self.effective_friction_at(joining.pose.position),
+                        )
+                        .expect("SUMO vehicle");
+                    // Forecast a possible slowdown even when the two drivers
+                    // are still travelling side by side.
+                    let plan = model.merge_speed(v, end - s, seconds, front, dt);
+                    vehicle.lc2013.cooperation = driver.yield_speed(
+                        speed,
+                        Leader {
+                            gap,
+                            speed: v,
+                            apparent_decel: lead_b,
+                        },
+                        plan,
+                        seconds,
+                        dt,
+                    );
                 }
             }
             if !self.may_change_lane(vehicle, target.index, horizon)
@@ -622,23 +665,29 @@ impl OpenWorldTraffic {
             let cruise = desired(target, vehicle);
             let front_gap = neighbors.leader(station, cruise).0;
             let (target_accel, front_safe, lead) = predict(current, target, neighbors.ahead);
-            // A longitudinally overlapping neighbour is alongside us even
-            // when its centre is just behind ours. Let it clear before merging.
             if merge
                 && let Some(LaneDrop::Current(end)) = drop
-                && end - station
-                    <= vehicle.lc2013.lookahead_speed * (horizon + params.time_headway_s)
-                        + 2.0 * (length + params.min_gap_m)
+                && let Some(driver) = sumo
             {
-                let alongside = neighbors.behind.is_some_and(|(id, s, v)| {
+                let seconds = vehicle.lc2013.merge_seconds(end - station, dt);
+                let plan = driver.merge_speed(speed, end - station, seconds, lead, dt);
+                let urgent = end - station
+                    <= vehicle.lc2013.lookahead_speed * (horizon + params.time_headway_s)
+                        + 2.0 * (length + params.min_gap_m);
+                // In continuous lateral motion an equal-speed parallel car
+                // is not a leader yet. Wait for urgency before dropping back.
+                if !front_safe
+                    && (urgent || lead.is_some_and(|front| front.gap >= 0. || front.speed < speed))
+                {
+                    vehicle.lc2013.cooperation = Some(plan.min(vehicle.lc2013.speed_cap()));
+                }
+                if neighbors.behind.is_some_and(|(id, s, v)| {
                     let rear_length = self
                         .vehicle_by_id(id)
                         .map_or(length, |c| c.dimensions(self.config).0);
                     v >= speed && station - s < 0.5 * (length + rear_length)
-                });
-                if alongside || (!front_safe && lead.is_some_and(|front| front.speed >= speed)) {
-                    // Lose about half the approach speed over the time of one
-                    // manoeuvre. Never relax the normal front/rear gap checks.
+                }) && urgent
+                {
                     let decel = (params.comfort_decel * grip)
                         .min(vehicle.lc2013.lookahead_speed / (2.0 * horizon));
                     let limit = (speed - decel * dt).max(0.0);

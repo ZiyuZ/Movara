@@ -1130,6 +1130,9 @@ impl OpenWorldTraffic {
                 consider_stop(0.0, StopReason::DepartureDelay);
             }
             consider_stop(signal_distance, line_reason);
+            if let Some(distance) = vehicle.lc2013.merge_stop {
+                consider_stop(distance, StopReason::LaneChange);
+            }
             let (pedestrian_distance, pedestrian_id) = self.pedestrian_yield_distance_within(
                 original,
                 view.map_or(pedestrians, |v| &v.pedestrians),

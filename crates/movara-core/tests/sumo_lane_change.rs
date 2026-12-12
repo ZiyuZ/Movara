@@ -58,6 +58,16 @@ fn free_flow(net: RoadNetwork, target_vehicle_count: usize) -> OpenWorldTraffic 
 }
 
 fn lanes(length: f64, merge: bool, marking: &str, tail: f64) -> (RoadNetwork, usize, usize) {
+    lane_layout(length, merge, marking, tail, 600.)
+}
+
+fn lane_layout(
+    length: f64,
+    merge: bool,
+    marking: &str,
+    tail: f64,
+    downstream: f64,
+) -> (RoadNetwork, usize, usize) {
     let continuation = if merge {
         format!(
             r#"<laneSection s="{length}"><right><lane id="-1" type="driving">
@@ -73,7 +83,7 @@ fn lanes(length: f64, merge: bool, marking: &str, tail: f64) -> (RoadNetwork, us
     } else {
         ""
     };
-    let total = if merge { length + 600.0 } else { length };
+    let total = if merge { length + downstream } else { length };
     let split = if tail > 0. {
         format!(
             r#"<laneSection s="{}"><right>
@@ -458,4 +468,150 @@ fn response_to_an_adjacent_vehicle_cutting_in_and_braking() {
         assert!(cases.insert((fields[0], fields[1], fields[2])));
     }
     assert_eq!(cases.len(), 8);
+}
+
+#[test]
+fn open_boundaries_and_forbidden_merges_do_not_trap_vehicles() {
+    let solid = r#"<roadMark sOffset="0" type="solid" laneChange="none"/>"#;
+    for (merge, marking) in [(false, ""), (true, solid)] {
+        let (net, right, _) = lanes(80., merge, marking, 0.);
+        let mut w = free_flow(net, 0);
+        assert!(w.try_enter_vehicle(usize::MAX).is_err());
+        let id = w.try_enter_vehicle(right).unwrap().unwrap();
+        assert_eq!(w.try_enter_vehicle(right).unwrap(), None);
+        for _ in 0..100 {
+            w.step(0.1).unwrap();
+            assert!(w.vehicles().iter().all(|v| v.lane_index == right));
+        }
+        assert_eq!(w.total_despawned(), 1);
+        assert_eq!(w.try_enter_vehicle(right).unwrap(), Some(id + 1));
+    }
+}
+
+#[test]
+fn fixed_demand_lane_drop() {
+    use std::collections::{BTreeMap, BTreeSet, VecDeque};
+    let mut groups = BTreeMap::new();
+    for row in include_str!("sumo/merge_flow.csv").lines().skip(1) {
+        let cols: Vec<usize> = row.split(',').map(|v| v.parse().unwrap()).collect();
+        let [length, period, due, lane, entered, passed, finished]: [usize; 7] =
+            cols.try_into().unwrap();
+        assert!(due <= entered && entered < passed && passed < finished);
+        groups
+            .entry((length, period))
+            .or_insert_with(Vec::new)
+            .push([due, lane, entered, passed, finished]);
+    }
+    assert_eq!(groups.len(), 6);
+    for ((length, period), trips) in groups {
+        assert!([80, 120].contains(&length) && [20, 25, 35].contains(&period));
+        let (net, right, left) = lane_layout(length as f64, true, "", 0., 120.);
+        let exit = net.driving_lanes[left].successors[0];
+        let cfg = TrafficFlowConfig {
+            traffic_model: TrafficModelPreset::Krauss,
+            cruise_speed_mps: 10.,
+            min_spawn_clearance_m: 7.6,
+            target_vehicle_count: 0,
+            target_cyclist_count: Some(0),
+            heterogeneity: 0.,
+            ..Default::default()
+        };
+        let mut w = OpenWorldTraffic::new(net, cfg, 42).unwrap();
+        let mut p = cfg.traffic_model.default_params();
+        p.dawdle = 0.;
+        w.set_traffic_params(p).unwrap();
+        assert!(w.try_enter_vehicle(exit).is_err());
+
+        // Each approach retries its own head of queue. Never inject at
+        // SUMO's actual admission time, which would hide upstream delay.
+        let mut queues = [VecDeque::new(), VecDeque::new()];
+        let mut reference_wait = [0; 2];
+        for &[due, lane, entered, _, _] in &trips {
+            queues[lane].push_back(due);
+            reference_wait[lane] = reference_wait[lane].max(entered - due);
+        }
+        assert!(queues[1].iter().copied().eq((0..900).step_by(period)));
+        assert!(queues[0].iter().copied().eq((10..900).step_by(2 * period)));
+        let mut merging = BTreeSet::new();
+        let mut mainline = BTreeSet::new();
+        let mut passed = BTreeMap::new();
+        let mut finish = 0;
+        let mut wait = [0; 2];
+        for tick in 0..1800 {
+            for (i, lane) in [(1, left), (0, right)] {
+                if let Some(&due) = queues[i].front()
+                    && due <= tick
+                    && let Some(id) = w.try_enter_vehicle(lane).unwrap()
+                {
+                    if lane == right {
+                        merging.insert(id);
+                    }
+                    queues[i].pop_front();
+                    wait[i] = wait[i].max(tick - due);
+                }
+            }
+            w.step(0.1).unwrap();
+            for car in w.vehicles() {
+                if car.lane_index == left {
+                    mainline.insert(car.id);
+                } else if car.lane_index == exit {
+                    assert!(mainline.contains(&car.id));
+                    passed.entry(car.id).or_insert(tick + 1);
+                }
+                let step = car.longitudinal_step.unwrap();
+                assert!(!step.swept_clipped && !step.travel_limited);
+            }
+            assert!(w.total_despawned() <= passed.len() as u64);
+            if w.total_despawned() == trips.len() as u64 {
+                finish = tick + 1;
+                break;
+            }
+        }
+        assert!(queues.iter().all(VecDeque::is_empty));
+        assert_eq!(passed.len(), trips.len());
+        assert!(finish > 0 && w.vehicles().is_empty());
+        let count = passed.values().filter(|&&t| t <= 900).count();
+        let expected = trips.iter().filter(|t| t[3] <= 900).count();
+        let last = trips.iter().map(|t| t[4]).max().unwrap();
+        // A shift of one place in the downstream order means a different gap.
+        let positions = |mut crossings: Vec<(usize, bool)>| {
+            crossings.sort_unstable();
+            crossings
+                .into_iter()
+                .enumerate()
+                .filter_map(|(rank, (_, merged))| merged.then_some(rank))
+                .collect::<Vec<_>>()
+        };
+        let actual = positions(
+            passed
+                .iter()
+                .map(|(id, &t)| (t, merging.contains(id)))
+                .collect(),
+        );
+        let reference = positions(trips.iter().map(|t| (t[3], t[1] == 0)).collect());
+        assert_eq!(actual.len(), reference.len());
+        let shift = actual
+            .iter()
+            .zip(reference)
+            .map(|(a, b)| a.abs_diff(b))
+            .max()
+            .unwrap();
+        println!(
+            "FLOW {length}m headway={period}ds: max shift={shift}, Q90={count}/{expected}, last={finish}/{last}ds, max wait [right,left]={wait:?}/{reference_wait:?}ds"
+        );
+        if period == 20 {
+            // Saturation regression limits, not a calibrated capacity claim.
+            // Both simulations queue predominantly on the through approach.
+            assert!(wait[1] > wait[0] && reference_wait[1] > reference_wait[0]);
+            assert!(shift <= 5, "merge order drifted by {shift} places");
+            assert!(10 * count.abs_diff(expected) <= expected);
+            assert!(10 * finish.abs_diff(last) <= last);
+        } else {
+            assert!(shift <= 1);
+            assert_eq!(wait, [0; 2]);
+            assert_eq!(wait, reference_wait);
+            assert!(count.abs_diff(expected) <= 1);
+            assert!(finish.abs_diff(last) <= 10);
+        }
+    }
 }
