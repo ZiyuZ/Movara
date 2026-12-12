@@ -340,6 +340,31 @@ fn sidewalk_cyclist_can_suddenly_cross_and_resume_riding() {
 }
 
 #[test]
+fn initial_speed_refresh_can_raise_speed_but_runtime_edits_preserve_motion() {
+    let config = TrafficFlowConfig {
+        target_vehicle_count: 3,
+        target_cyclist_count: Some(0),
+        heterogeneity: 0.0,
+        ..Default::default()
+    };
+    let mut world = OpenWorldTraffic::new(network(false, false), config, 42).unwrap();
+    let initial = world.vehicles().to_vec();
+    let mut params = world.traffic_model_params();
+    params.time_headway_s = 4.0;
+    world.set_traffic_params(params).unwrap();
+    world.refresh_initial_traffic_speeds().unwrap();
+    assert!(world.vehicles()[0].speed < initial[0].speed);
+    world.set_traffic_model(config.traffic_model);
+    world.refresh_initial_traffic_speeds().unwrap();
+    assert_eq!(world.vehicles(), initial);
+    world.step(DT).unwrap();
+    let moving = world.vehicles().to_vec();
+    world.set_traffic_model(TrafficModelPreset::Gipps);
+    world.refresh_initial_traffic_speeds().unwrap();
+    assert_eq!(world.vehicles(), moving);
+}
+
+#[test]
 fn seeded_followers_start_without_a_braking_wave() {
     for model in [
         TrafficModelPreset::IdmStandard,

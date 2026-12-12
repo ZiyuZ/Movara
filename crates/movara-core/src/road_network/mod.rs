@@ -407,25 +407,7 @@ impl OpenWorldTraffic {
         seed: u64,
     ) -> Result<Self, CoreError> {
         let mut traffic = Self::new_at_cruise(network, config, seed)?;
-        // Construction visits stations in ascending order on each lane.
-        // Work backwards so followers see their leader's final initial speed.
-        let mut ahead = vec![None; traffic.network.driving_lanes.len()];
-        for car in traffic.vehicles.iter_mut().rev() {
-            let leader = &mut ahead[car.lane_index];
-            if let Some((station, speed)) = *leader {
-                car.speed = config.traffic_model.spawn_speed(
-                    lane_change::driver_parameters(
-                        traffic.traffic_model_params,
-                        car.driver_profile,
-                    ),
-                    car.speed,
-                    station - car.s_along_lane - config.vehicle_length,
-                    speed,
-                    1.0,
-                );
-            }
-            *leader = Some((car.s_along_lane, car.speed));
-        }
+        traffic.refresh_initial_traffic_speeds()?;
         Ok(traffic)
     }
 

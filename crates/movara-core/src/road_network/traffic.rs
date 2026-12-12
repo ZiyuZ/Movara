@@ -282,6 +282,71 @@ impl SweptObbSafetyFilter<'_> {
 }
 
 impl OpenWorldTraffic {
+    /// Re-evaluate speeds after initial configuration. Runtime edits never reset traffic.
+    pub fn refresh_initial_traffic_speeds(&mut self) -> Result<(), CoreError> {
+        if self.event_time > 0.0 {
+            return Ok(());
+        }
+        let mut order: Vec<_> =
+            (usize::from(self.ego_external_physics)..self.vehicles.len()).collect();
+        order.sort_by(|&i, &j| {
+            self.vehicles[j]
+                .s_along_lane
+                .total_cmp(&self.vehicles[i].s_along_lane)
+        });
+        let mut ahead = vec![None; self.network.driving_lanes.len()];
+        for index in order {
+            let car = &self.vehicles[index];
+            let lane = &self.network.driving_lanes[car.lane_index];
+            let params = driver_parameters(self.traffic_model_params, car.driver_profile);
+            let friction = self.effective_friction_at(car.pose.position);
+            let station = car.s_along_lane;
+            let mut speed = self
+                .motor_cruise(car)
+                .min(self.lane_signs[lane.index].speed(station, params.comfort_decel * friction))
+                .min(curve_approach_speed(
+                    lane,
+                    &self.curve_limits[lane.index],
+                    station,
+                    0.0,
+                ));
+            if let Some((position, leader_speed)) = ahead[lane.index] {
+                speed = self.traffic_model().spawn_speed(
+                    params,
+                    speed,
+                    position - station - self.config.vehicle_length,
+                    leader_speed,
+                    friction,
+                );
+            }
+            ensure_finite("initial_speed", speed)?;
+            ahead[lane.index] = Some((station, speed));
+            self.vehicles[index].speed = speed;
+        }
+        Ok(())
+    }
+
+    fn motor_cruise(&self, vehicle: &NetworkVehicle) -> f64 {
+        let lane = &self.network.driving_lanes[vehicle.lane_index];
+        let profile = vehicle.driver_profile;
+        let mut cruise = lane
+            .speed_limit
+            .min(self.config.cruise_speed_mps * profile.speed_scale);
+        if self.traffic_model() == TrafficModelPreset::CarlaTm {
+            let draw = DeterministicRng::from_seed_and_entity(0xca71a, vehicle.id).next_f64();
+            let preference = match profile.style {
+                DriverStyle::Aggressive => 0.65,
+                DriverStyle::Standard => 0.16,
+                _ => 0.0,
+            };
+            if draw < preference {
+                cruise *= 1.08;
+            }
+            cruise *= 1.0 + self.traffic_model_params.speed_diff_pct;
+        }
+        cruise
+    }
+
     pub(super) fn fill_traffic_density(&mut self, target: usize) -> Result<(), CoreError> {
         if self.vehicles.len() >= target {
             return Ok(());
@@ -599,23 +664,11 @@ impl OpenWorldTraffic {
                 &mut rng
             };
             let profile = vehicle.driver_profile;
-            let mut cruise = lane.speed_limit.min(if is_cyclist {
-                cyclists::desired_speed(&vehicle)
+            let mut cruise = if is_cyclist {
+                lane.speed_limit.min(cyclists::desired_speed(&vehicle))
             } else {
-                self.config.cruise_speed_mps * profile.speed_scale
-            });
-            if model == TrafficModelPreset::CarlaTm {
-                let draw = DeterministicRng::from_seed_and_entity(0xca71a, vehicle.id).next_f64();
-                let preference = match profile.style {
-                    DriverStyle::Aggressive => 0.65,
-                    DriverStyle::Standard => 0.16,
-                    _ => 0.0,
-                };
-                if draw < preference {
-                    cruise *= 1.08;
-                }
-                cruise *= 1.0 + motor_parameters.speed_diff_pct;
-            }
+                self.motor_cruise(&vehicle)
+            };
             if let Some(intent) = intent.filter(|intent| intent.decel.is_none()) {
                 cruise = lane.speed_limit.min(intent.speed);
             }
