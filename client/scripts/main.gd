@@ -4,6 +4,7 @@ const ScenePackage := preload("res://scripts/scene_package.gd")
 const DebugScenarioPresets := preload("res://scripts/debug_scenario_presets.gd")
 const RemoteMovaraClient := preload("res://scripts/remote_movara_client.gd")
 const LauncherOverlay := preload("res://scripts/launcher_overlay.gd")
+const RoadWorkspace := preload("res://scripts/editor/road_workspace.gd")
 const ClientConfig := preload("res://scripts/client_config.gd")
 const CommandPalette := preload("res://scripts/command_palette.gd")
 const DrivingAudio := preload("res://scripts/driving_audio.gd")
@@ -95,6 +96,7 @@ var _viewport_display: TextureRect
 var _scene_3d: Scene3DView
 var _command_palette: CommandPalette
 var _launcher: LauncherOverlay
+var _editor: RoadWorkspace
 var _ui_interaction_mode := UiInteractionMode.LOCKED_ALL
 var _mode_before_loading := UiInteractionMode.LOCKED_ALL
 var _loading_in_progress := false
@@ -418,6 +420,8 @@ func _register_commands() -> void:
 		["layout", "edit", "布局", "调整", "后视镜"], _toggle_hud_layout, [KEY_F2])
 	_command_palette.register_command("ui.commands", "View", "视图", "Open Command Palette", "打开命令面板",
 		["search", "搜索"], _toggle_command_palette)
+	_command_palette.register_command("file.editor", "File", "文件", "Road editor",
+		"道路编辑器", ["road", "project", "道路", "工程"], _open_road_editor.bind(true))
 	_command_palette.register_command("file.launcher", "File", "文件", "Open Startup Launcher",
 		"打开启动引导页", ["startup", "launcher", "connection", "启动", "本地", "连接"], _open_startup_launcher)
 	_command_palette.register_command("app.quit", "File", "文件", "Quit", "退出客户端", ["close"], _quit_client)
@@ -541,8 +545,34 @@ func _build_launcher(stage: Control) -> void:
 	_launcher.startup_changed.connect(func(enabled: bool) -> void: _set_launch_option("show_launcher", enabled))
 	_launcher.launch_option_changed.connect(_set_launch_option)
 	_launcher.language_requested.connect(_command_palette.execute_command.bind("preferences.language"))
+	_launcher.editor_requested.connect(_open_road_editor)
 	_launcher.return_requested.connect(_cancel_launcher)
 	_launcher.visibility_changed.connect(_refresh_toolbar_availability)
+
+
+func _open_road_editor(return_to_session := false) -> void:
+	if _editor != null or bridge.is_remote() or _loading_in_progress or _launcher.is_pending():
+		return
+	_set_hud_layout_editing(false)
+	_panels.hide_dropdowns()
+	_launcher.hide()
+	_editor = RoadWorkspace.new()
+	_editor.strings.language = _strings.language
+	_editor.z_index = 40
+	_launcher.get_parent().add_child(_editor)
+	set_ui_interaction_mode(UiInteractionMode.LOCKED_ALL)
+	_editor.closed.connect(func() -> void:
+		_editor.queue_free()
+		_editor = null
+		if return_to_session:
+			set_ui_interaction_mode(UiInteractionMode.FULL_INTERACTIVE)
+		else:
+			_launcher.show()
+			set_ui_interaction_mode(UiInteractionMode.LOCKED_ALL))
+
+
+func _session_suspended() -> bool:
+	return _editor != null or _launcher.visible or _loading_in_progress
 
 
 func _open_startup_launcher() -> void:
@@ -554,7 +584,7 @@ func _open_startup_launcher() -> void:
 		_preferences_dialog.close_dialog()
 	var connection: Dictionary = _client_config.values["connection"]
 	_launch_previous_options = {"startup_view": connection["startup_view"], "start_paused": connection["start_paused"], "flat_2d_only": _flat_2d_only()}
-	_launcher.present(connection, not map_data.is_empty(), _flat_2d_only())
+	_launcher.present(connection, not map_data.is_empty(), _flat_2d_only(), not bridge.is_remote())
 	set_ui_interaction_mode(UiInteractionMode.LOCKED_ALL)
 
 
@@ -843,6 +873,13 @@ func _quit_client() -> void:
 	if _loading_overlay.visible or _launcher.is_pending():
 		_quit_pending = true
 		return
+	if _editor != null:
+		_editor.confirm_discard(_finish_quit)
+		return
+	_finish_quit()
+
+
+func _finish_quit() -> void:
 	_save_client_settings()
 	get_tree().quit()
 
@@ -1395,7 +1432,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 
 
 func _physics_process(delta: float) -> void:
-	var blocked := map_data.is_empty() or _simulation_halted() or _launcher.visible or _loading_in_progress
+	var blocked := map_data.is_empty() or _simulation_halted() or _session_suspended()
 	_scene_3d.ego_vehicle.set_simulation_paused(not is_running or blocked)
 	if blocked:
 		_driver.update_intent(0.0, false, false)
@@ -1445,9 +1482,9 @@ func _process(delta: float) -> void:
 		var cluster := _scene_3d.ego_vehicle._cluster
 		var weather: Dictionary = _client_config.values["environment"]
 		_driving_audio.update_driving(cluster.speed_kmh / 3.6,
-			is_running and not _launcher.visible and not _loading_overlay.visible and not map_data.is_empty(),
+			is_running and not _session_suspended() and not map_data.is_empty(),
 			cluster.left_on or cluster.right_on, weather["weather_preset"], weather["precip_intensity"])
-	if bridge == null or not _critical_sync_fault.is_empty() or snapshot_data.is_empty() or _launcher.visible or (_loading_overlay != null and _loading_overlay.visible):
+	if bridge == null or not _critical_sync_fault.is_empty() or snapshot_data.is_empty() or _session_suspended():
 		return
 	var alpha := clampf(_step_accum / FIXED_DT, 0.0, 1.0) if is_running else 1.0
 	if _inspector.is_open():
@@ -1961,7 +1998,7 @@ func _push_sim_event(text: String, level: String = "info") -> void:
 
 
 func _can_switch_driver() -> bool:
-	return not _simulation_halted() and not _loading_in_progress and not _launcher.visible and _driver.can_switch(
+	return not _simulation_halted() and not _session_suspended() and _driver.can_switch(
 		_session, _scene_3d.ego_vehicle, ego_entity_id, not is_3d_view or _flat_2d_only())
 
 
@@ -2369,7 +2406,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _input(event: InputEvent) -> void:
 	if _ui_interaction_mode == UiInteractionMode.LOCKED_ALL:
-		if event is InputEventKey and not (_launcher.visible and not _launcher.is_pending()):
+		if _editor == null and event is InputEventKey and not (_launcher.visible and not _launcher.is_pending()):
 			get_viewport().set_input_as_handled()
 		return
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_HOME:
@@ -2455,6 +2492,8 @@ func _refresh_toolbar_availability() -> void:
 		_map_overlay.dismiss_cards()
 		_reset_map_gesture()
 	var ready := not map_data.is_empty()
+	_command_palette.set_command_disabled("file.editor", bridge.is_remote())
+	_chrome.set_command_disabled("file.editor", bridge.is_remote())
 	var halted := _simulation_halted()
 	_chrome.refresh_toolbar(ready, is_3d_view, halted, not _can_switch_driver(), not _scene_available())
 	var native := not bridge.is_remote() and bridge.has_method("get_native_inspection_json")

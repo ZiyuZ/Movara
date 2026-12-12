@@ -276,6 +276,7 @@ func _build_titlebar_menus(bar: HBoxContainer, entries: Array[Dictionary], traff
 		_add_menu_command(maps, entry["id"])
 	_add_menu_command(_file_menu, "backend.toggle")
 	_file_menu.add_separator()
+	_add_menu_command(_file_menu, "file.editor")
 	_add_menu_command(_file_menu, "file.launcher")
 	_add_menu_command(_file_menu, "app.quit")
 

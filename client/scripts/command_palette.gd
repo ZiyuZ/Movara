@@ -94,7 +94,7 @@ func set_command_disabled(id: String, disabled: bool) -> void:
 
 
 func execute_command(id: String) -> bool:
-	if not execution_enabled or _disabled.has(id):
+	if _disabled.has(id) or (not execution_enabled and id not in ["window.minimize", "window.maximize", "app.quit", "preferences.language"]):
 		return false
 	var command: Command = _commands.get(id)
 	if command == null or not command.callback.is_valid():

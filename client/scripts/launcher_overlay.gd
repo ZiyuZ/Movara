@@ -6,6 +6,7 @@ signal launch_option_changed(key: String, value: Variant)
 signal startup_changed(enabled: bool)
 signal language_requested
 signal return_requested
+signal editor_requested
 
 const PALETTE := preload("res://scripts/command_palette.gd")
 const UiProgressBar := preload("res://scripts/ui/ui_progress_bar.gd")
@@ -25,6 +26,7 @@ var _initial_view: OptionButton
 var _initial_state: OptionButton
 var _connect: Button
 var _back: Button
+var _editor: Button
 var _local_status: Label
 var _remote_status: Label
 var _model_note: Label
@@ -147,6 +149,10 @@ func _ready() -> void:
 	var footer := HBoxContainer.new()
 	footer.alignment = BoxContainer.ALIGNMENT_END
 	content.add_child(footer)
+	_editor = Button.new()
+	_localize(_editor, "Road editor", "道路编辑器")
+	_editor.pressed.connect(func() -> void: editor_requested.emit())
+	footer.add_child(_editor)
 	_back = Button.new()
 	_back.focus_mode = Control.FOCUS_NONE
 	_localize(_back, "Return to simulation", "返回仿真")
@@ -292,7 +298,8 @@ func apply_preferences(options: Dictionary, flat_2d_only: bool = false) -> void:
 	_refresh_controls()
 
 
-func present(options: Dictionary, can_return: bool, flat_2d_only: bool = false) -> void:
+func present(options: Dictionary, can_return: bool, flat_2d_only: bool = false, local := true) -> void:
+	_editor.visible = local
 	_pending_action = ""
 	_error_message = ""
 	_busy = false
