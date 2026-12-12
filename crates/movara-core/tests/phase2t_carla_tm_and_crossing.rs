@@ -414,7 +414,7 @@ fn seeded_followers_start_without_a_braking_wave() {
         for (car, speed) in world.vehicles().iter().zip(before) {
             let drag = if model == TrafficModelPreset::CarlaTm {
                 assert_eq!(car.tm_control().unwrap().brake, 0.0);
-                (0.12 + 0.002 * speed * speed) * DT
+                (0.12 + 0.002 * speed * speed + 0.05 * speed) * DT
             } else {
                 0.0
             };
