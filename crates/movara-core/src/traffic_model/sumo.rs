@@ -1,0 +1,222 @@
+//! Deterministic longitudinal laws for a single SUMO-style action step.
+//! Distances are bumper-to-bumper, before subtracting the standstill gap.
+//! The caller supplies finite nonnegative speeds, positive braking and dt.
+
+use super::{TrafficModelParams, TrafficModelPreset};
+
+// SUMO 1.24.0 subtracts one millimetre before solving for a stop.
+const EPS: f64 = 0.001;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Integration {
+    Ballistic,
+    SemiImplicitEuler,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Leader {
+    pub gap: f64,
+    pub speed: f64,
+    pub apparent_decel: f64,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Motion {
+    pub speed: f64,
+    pub travel: f64,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Driver {
+    params: TrafficModelParams,
+    friction: f64,
+    krauss: bool,
+}
+
+impl TrafficModelPreset {
+    /// Select the deterministic car-following law. Road rules, driver errors,
+    /// collision filters and actuator limits belong to the caller.
+    pub fn sumo_driver(self, params: TrafficModelParams, friction: f64) -> Option<Driver> {
+        match self {
+            Self::Krauss | Self::IdmStandard | Self::IdmCautious | Self::IdmAggressive => {
+                Some(Driver {
+                    params,
+                    friction,
+                    krauss: self == Self::Krauss,
+                })
+            }
+            _ => None,
+        }
+    }
+}
+
+impl Integration {
+    fn motion(self, speed: f64, end: f64, dt: f64) -> Motion {
+        let travel = match self {
+            Self::SemiImplicitEuler => end.max(0.0) * dt,
+            Self::Ballistic if end < 0.0 => 0.5 * speed * dt * (speed / (speed - end)),
+            Self::Ballistic => 0.5 * (speed + end) * dt,
+        };
+        Motion {
+            speed: end.max(0.0),
+            travel,
+        }
+    }
+
+    fn braking_distance(self, speed: f64, b: f64, dt: f64) -> f64 {
+        match self {
+            Self::Ballistic => 0.5 * speed * speed / b,
+            Self::SemiImplicitEuler => {
+                // Sum the decreasing post-step speeds while they are positive.
+                let n = (speed / (b * dt)).floor();
+                n * dt * (speed - 0.5 * (n + 1.0) * b * dt)
+            }
+        }
+    }
+
+    fn stop_bound(self, distance: f64, v: f64, b: f64, tau: f64, dt: f64) -> f64 {
+        let d = (distance - EPS).max(0.0);
+        match self {
+            Self::Ballistic if d == 0.0 => {
+                if v > 0.0 {
+                    f64::NEG_INFINITY
+                } else {
+                    0.0
+                }
+            }
+            Self::Ballistic if d <= 0.5 * v * tau => v - 0.5 * v * v * dt / d,
+            Self::Ballistic => {
+                // Solve d = tau*(v+w)/2 + w²/(2b), then integrate just dt.
+                let half = 0.5 * b * tau;
+                let w = (half * half + b * (2.0 * d - v * tau)).sqrt() - half;
+                v + (w - v) * dt / tau
+            }
+            Self::SemiImplicitEuler => {
+                // Invert the piecewise linear distance function. Find the
+                // interval of length b*dt, then solve for the fractional speed.
+                let offset = tau / dt - 0.5;
+                let n = ((offset * offset + 2.0 * d / (b * dt * dt)).sqrt() - offset).floor();
+                let base = n * b * dt;
+                let residual = d - base * (tau + (n - 1.0) * dt * 0.5);
+                base + residual / (tau + n * dt)
+            }
+        }
+    }
+}
+
+impl Driver {
+    fn braking(self) -> f64 {
+        self.params.comfort_decel * self.friction
+    }
+
+    /// Required bumper gap for a lane change, before tactical adjustments.
+    pub fn secure_gap(self, speed: f64, leader_speed: f64, leader_decel: f64) -> f64 {
+        let b = self.braking();
+        let dynamic = if self.krauss {
+            0.5 * (speed.powi(2) / b - leader_speed.powi(2) / b.max(leader_decel))
+        } else {
+            speed * (speed - leader_speed) / (2.0 * (self.params.max_accel * b).sqrt())
+        };
+        self.params.min_gap_m + (speed * self.params.time_headway_s + dynamic).max(0.0)
+    }
+
+    /// Advance one action step without random slowdowns. None means free flow.
+    pub fn follow(
+        self,
+        method: Integration,
+        speed: f64,
+        desired: f64,
+        leader: Option<Leader>,
+        dt: f64,
+    ) -> Motion {
+        self.step(method, speed, desired, leader, false, dt)
+    }
+
+    /// Stop at the specified travel distance. A stop line has no vehicle length
+    /// or standstill gap and uses the action interval as braking horizon.
+    pub fn stop(
+        self,
+        method: Integration,
+        speed: f64,
+        desired: f64,
+        distance: f64,
+        dt: f64,
+    ) -> Motion {
+        let stop = Leader {
+            gap: distance,
+            speed: 0.0,
+            apparent_decel: self.braking(),
+        };
+        self.step(method, speed, desired, Some(stop), true, dt)
+    }
+
+    fn step(
+        self,
+        method: Integration,
+        v: f64,
+        desired: f64,
+        leader: Option<Leader>,
+        stop: bool,
+        dt: f64,
+    ) -> Motion {
+        let b = self.braking();
+        let mut params = self.params;
+        if stop {
+            params.min_gap_m = 0.0;
+        }
+        let free = v + params.max_accel * dt;
+        let candidate = if self.krauss {
+            leader
+                .map_or(free, |lead| {
+                    let gap = lead.gap - params.min_gap_m;
+                    let tau = if stop { dt } else { params.time_headway_s };
+                    let available =
+                        gap + method.braking_distance(lead.speed, b.max(lead.apparent_decel), dt);
+                    let safe = if gap < 0.0 {
+                        v - 2.5 * b * dt
+                    } else {
+                        method.stop_bound(available, v, b, tau, dt)
+                    };
+                    if gap > 0.0 && (v - safe) / dt > b + EPS {
+                        // Two regimes: leader stops first, or both must be
+                        // evaluated with the same stronger braking capability.
+                        let required =
+                            0.5 * v * v / (gap + 0.5 * lead.speed.powi(2) / lead.apparent_decel);
+                        let required = if required > lead.apparent_decel {
+                            0.5 * (v * v - lead.speed.powi(2)) / gap
+                        } else {
+                            required
+                        };
+                        safe.max(v - (1.2 * required).max(b) * dt)
+                    } else {
+                        safe
+                    }
+                })
+                .min(free)
+        } else {
+            let mut gap = leader.map_or(f64::INFINITY, |l| l.gap);
+            let front = leader.map_or(v, |l| l.speed);
+            let mut speed = v;
+            let steps = (dt / 0.25).round().max(1.0) as usize;
+            let h = dt / steps as f64;
+            for _ in 0..steps {
+                let accel = params.compute_idm_acceleration(
+                    speed,
+                    desired,
+                    gap.max(EPS),
+                    speed - front,
+                    self.friction,
+                );
+                speed = (speed + h * accel).max(0.0);
+                gap -= (speed - front).max(0.0) * h;
+            }
+            if stop && leader.is_some_and(|l| l.gap < 0.01) {
+                0.0
+            } else {
+                speed
+            }
+        };
+        let end = candidate.min(desired.max(v - b * dt)).max(v - 2.5 * b * dt);
+        method.motion(v, end, dt)
+    }
+}

@@ -1,5 +1,7 @@
 //! Longitudinal car-following models for OpenDRIVE traffic.
 
+pub mod sumo;
+
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
