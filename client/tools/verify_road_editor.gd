@@ -38,6 +38,15 @@ func _mouse(point: Vector2, pressed: bool) -> void:
 	root.push_input(event, true)
 
 
+func _key(code: Key) -> void:
+	var event := InputEventKey.new()
+	event.keycode = code
+	event.pressed = true
+	root.push_input(event, true)
+	event.pressed = false
+	root.push_input(event, true)
+
+
 func _run() -> void:
 	create_timer(40).timeout.connect(func() -> void: quit(1))
 	if not graphical:
@@ -154,11 +163,26 @@ func _run() -> void:
 	editor._history(false)
 	editor._history(false)
 	_check(not project.dirty(), "Undo missed saved state")
+	editor._read(ProjectSettings.globalize_path("res://../assets/examples/avenue.movara.json"))
+	_key(KEY_F5)
+	while editor.trial.candidate:
+		await process_frame
+	_check(editor.trial.session != null, "Example could not start")
+	if editor.trial.session:
+		_key(KEY_TAB)
+		_check(editor._preview.find_children("Building_*", "MeshInstance3D", true, false).size() == 4, "Example buildings missing")
+		await _shot("avenue")
+		editor.request_close()
+		_check(editor.trial.session == null and app._editor == editor, "Back skipped draft")
 	_check(original == app._session and app.bridge.get_snapshot_json() == before, "Original world changed")
 	editor.request_close()
 	_check(app.is_running and app._viewport_input_enabled(), "Original session not restored")
 	app.is_running = false
 	await process_frame
+	if graphical:
+		# Let the audio mixer release its last playback before terminating the test.
+		app._driving_audio.configure(false, 0)
+		await create_timer(0.15).timeout
 	app.free()
 	for file in [path, prefix + ".json", prefix + ".scene.json"]:
 		if FileAccess.file_exists(file):

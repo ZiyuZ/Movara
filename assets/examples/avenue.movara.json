@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "roads": [
+    {"id": 1, "start": [-60, 0], "end": [60, 0], "forward": 2, "reverse": 2}
+  ]
+}

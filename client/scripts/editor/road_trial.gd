@@ -5,6 +5,7 @@ const Project := preload("res://scripts/editor/road_project.gd")
 
 signal started
 signal failed(message: String)
+signal discarded
 signal frame
 
 var session: Session
@@ -41,7 +42,10 @@ func _process(_delta: float) -> void:
 		return
 	var ready := candidate
 	candidate = null
-	if _source == null or _source.revision != _revision:
+	if _source == null:
+		discarded.emit()
+		return
+	if _source.revision != _revision:
 		_source = null
 		failed.emit("")
 		return

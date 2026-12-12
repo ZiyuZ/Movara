@@ -64,6 +64,7 @@ func _ready() -> void:
 	var stage := Control.new()
 	stage.size_flags_vertical = SIZE_EXPAND_FILL
 	add_child(stage)
+	canvas.chinese = strings.language == "zh"
 	stage.add_child(canvas)
 	canvas.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	canvas.road_drawn.connect(func(a: Vector2, b: Vector2) -> void:
@@ -82,6 +83,7 @@ func _ready() -> void:
 	add_child(trial)
 	trial.started.connect(_started)
 	trial.failed.connect(_stop)
+	trial.discarded.connect(func() -> void: _run.disabled = project.roads.is_empty())
 	trial.frame.connect(_present)
 
 	var footer := _bar()
@@ -102,6 +104,9 @@ func _ready() -> void:
 	_button(_properties, strings.text("Delete", "删除"), _delete, "Del")
 
 	_files.access = FileDialog.ACCESS_FILESYSTEM
+	var examples := Package.project_root().path_join("assets/examples")
+	if DirAccess.dir_exists_absolute(examples):
+		_files.current_dir = examples
 	_files.filters = PackedStringArray(["*.movara.json ; Movara"])
 	_files.file_selected.connect(_file_selected)
 	add_child(_files)
@@ -186,6 +191,9 @@ func confirm_discard(action: Callable) -> void:
 
 
 func request_close() -> void:
+	if _playback.visible:
+		_stop()
+		return
 	confirm_discard(func() -> void: closed.emit())
 
 

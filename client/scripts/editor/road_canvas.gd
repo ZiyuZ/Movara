@@ -16,6 +16,7 @@ const MARK := Color("e8eff9")
 
 var roads: Array = []
 var selected_id := 0
+var chinese := false
 var _center := Vector2.ZERO
 var _zoom := DEFAULT_ZOOM
 var _drag := Drag.NONE
@@ -190,7 +191,7 @@ func _finish(p: Vector2) -> void:
 		if creating:
 			road_selected.emit(0)
 	elif not _valid_length():
-		hint_changed.emit("Road length must be between 10 and 5,000 m.")
+		hint_changed.emit("道路长度需在 10 到 5,000 米之间。" if chinese else "Road length must be between 10 and 5,000 m.")
 	elif creating:
 		road_drawn.emit(_a, _b)
 	else:
@@ -223,7 +224,7 @@ func _draw() -> void:
 		var b := _b if moving else _point(selected.end)
 		_draw_road(a, b, selected.forward, selected.reverse, true)
 	elif roads.is_empty():
-		_label(size * 0.5, "Drag to draw a road", MARK)
+		_label(size * 0.5, "拖动画出道路" if chinese else "Drag to draw a road", MARK)
 	var left := Vector2(22, size.y - 22)
 	var right := left + Vector2.RIGHT * metres * _zoom
 	draw_polyline([left + Vector2.UP * 6, left, right, right + Vector2.UP * 6], MARK, 1.5)
