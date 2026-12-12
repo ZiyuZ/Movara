@@ -78,6 +78,25 @@ Krauss 和三种 IDM 预设在非路口路段采用 [LC2013 的战略前视](htt
 
 以上工况要求车辆完成汇入，不能提前离网或通过位移、扫掠裁剪避让。请求时间和里程差分别不超过 1 秒和 10 米。分段组的主路后车最低速度差不超过 1 米/秒。双车与三车组还要求下游顺序一致，减速车的最低速度差不超过 2 米/秒，保持巡航的车辆速度不低于 9.5 米/秒。连续车流、多种入口速度和无法找到空隙的场景需要另外验证。
 
+### 绿灯放行
+
+[四组队列](../../../crates/movara-core/tests/sumo/queue.csv)按 Krauss 和标准 IDM 分别使用 0.1 和 0.2 秒步长。六辆车初速 10 米/秒，中心间距 30 米，红灯持续 45 秒。前车停车目标在 199 米处。转绿后记录各车首次达到 0.1 米/秒的时刻和通过 200 米断面的时刻。SUMO 按车头里程、Movara 按车身中心里程对齐停车目标和断面。车头时距按相邻两车通过断面的时间差计算。
+
+| 模型 | 步长 | SUMO 末车通过 | Movara 末车通过 |
+| --- | ---: | ---: | ---: |
+| Krauss | 0.1 秒 | 10.9 秒 | 11.3 秒 |
+| Krauss | 0.2 秒 | 11.0 秒 | 11.4 秒 |
+| IDM | 0.1 秒 | 15.3 秒 | 15.6 秒 |
+| IDM | 0.2 秒 | 15.4 秒 | 15.6 秒 |
+
+24 辆次按原队列顺序起步和过线。起步、过线和车头时距的最大绝对差分别为 0.8、0.5 和 0.2 秒。Movara 保留起步反应时间和加速度变化率限制。测试要求起步与过线误差各不超过 1 秒，车头时距误差不超过 0.5 秒。
+
+### 切入急刹
+
+[八组双车响应](../../../crates/movara-core/tests/sumo/cut_in.csv)比较两个模型、12 和 20 米初始纵向间隔，以及 4 和 6.25 米/秒² 两档前车减速度。初速均为 10 米/秒，步长 0.1 秒。Movara 在打灯时预留目标车道，0.3 秒后开始横移，横移持续 2 秒。SUMO 通过 TraCI 在预留时刻把前车移到目标车道。两边都在 2.3 秒后让前车制动至停车。该对照只检查目标车道后车的纵向响应。
+
+从车道预留到前车首次停车，两边后车首次达到 0.5 米/秒² 减速度的步次一致，车身净距最小值相差不足 0.03 米。12 米间隔下的 IDM 后车在切入时即达到 7.5 米/秒² 的紧急制动上限，SUMO 会输出相应警告。前车停车时后车仍在减速，此处的最小净距仅覆盖上述观测窗口。
+
 ## 复现
 
 在仓库根目录执行以下命令即可使用已提交的参考数据，查看各组最大误差。
@@ -90,8 +109,9 @@ cargo.exe test -p movara-core --test sumo_reference --test sumo_lane_change -- -
 
 ```powershell
 uv.exe venv .cache/sumo-env --python 3.12
-uv.exe pip install --python .cache/sumo-env/Scripts/python.exe eclipse-sumo==1.24.0
+uv.exe pip install --python .cache/sumo-env/Scripts/python.exe eclipse-sumo==1.24.0 traci==1.24.0
 .cache/sumo-env/Scripts/python.exe crates/movara-core/tests/sumo/generate.py
 .cache/sumo-env/Scripts/python.exe crates/movara-core/tests/sumo/generate_lanes.py
+.cache/sumo-env/Scripts/python.exe crates/movara-core/tests/sumo/generate_interactions.py
 cargo.exe test -p movara-core --test sumo_reference --test sumo_lane_change -- --nocapture
 ```

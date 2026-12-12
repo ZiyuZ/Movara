@@ -4,7 +4,7 @@
 
 ## 原生对照
 
-采集使用空载 Town10HD_Opt，生成点 82，7 号道路，限速 30 千米/小时，车型为 Tesla Model 3。固定步长 0.05 秒，种子 42，关闭自动换道。车辆先制动 30 步，待车身落地后再交给 TM。
+直路采集使用空载 Town10HD_Opt，生成点 82，7 号道路，限速 30 千米/小时，车型为 Tesla Model 3。固定步长 0.05 秒，种子 42，关闭自动换道。车辆先制动 30 步，待车身落地后再交给 TM。
 
 [回归测试](../../../crates/movara-core/tests/carla_reference.rs) 分别检查控制器和车辆运动。回放控制器时，每步输入原生记录的上一步车速，保留 Rust 控制器的历史状态。[四组单车轨迹](../../../crates/movara-core/tests/carla/tm_1_0.csv) 各有 120 帧。去掉每组起始帧后，476 次油门和制动输出的最大绝对误差为 1.45 × 10⁻⁶。
 
@@ -39,7 +39,15 @@ Movara 对接近前车的运动预留 0.1 秒。两车同向行驶时，按较�
 
 参照 [CARLA 1.0 的路口队列](https://github.com/carla-simulator/carla/blob/3ea166118d2c3c094b13b15c5b7a66a9a279998d/LibCarla/source/carla/trafficmanager/TrafficLightStage.cpp)，无灯路口仅在同一路口内存在机动车交叉冲突时启用排队。沿车辆选定的路线向前检查 5 米，累加中间短段的长度。停车目标设在实际入口前 1.5 米。车辆进入检测范围后按到达时间排序，同时到达时按车辆 ID 排序。队首停稳满 2 秒后获得通行权，离开路口才释放。仅有匝道分流、合流的连接段沿用路网让行规则。该判定依赖车道的 `junction_id`。客户端首次转换缓存已更新路网修订号，缺少此字段的旧版独立场景包需重新导入。
 
-[路网回归](../../../crates/movara-core/tests/phase2_conflict_graph.rs)用两车从垂直方向先后到达的场景检查放行次序。在先到车辆的入口前 3 米和 1 米处各增加一道分段边界。步长 0.05 秒时，按步初决策时间计，两种路网中先到车辆均在 3.4 秒时放行，另一辆在 9.3 秒时放行。验收要求停稳至少 2 秒、同一时刻只放行一辆车、放行次序一致，分段导致的放行时间差不超过 0.25 秒。该项验证的是 Movara 对源码规则的实现，CARLA 服务器中的路口轨迹仍待采集。
+[路网回归](../../../crates/movara-core/tests/phase2_conflict_graph.rs)用两车从垂直方向先后到达的场景检查放行次序。在先到车辆的入口前 3 米和 1 米处各增加一道分段边界。步长 0.05 秒时，按步初决策时间计，两种路网中先到车辆均在 3.4 秒时放行，另一辆在 9.3 秒时放行。验收要求停稳至少 2 秒、同一时刻只放行一辆车、放行次序一致，分段导致的放行时间差不超过 0.25 秒。
+[原生路口记录](../../../crates/movara-core/tests/carla/queue_1_0.csv)来自 CARLA 1.0 的 Town10HD_Opt 134 号路口。两辆 Tesla Model 3 分别左转和直行，目标速度均为 18 千米/小时，距入口 12 米和 18 米。第二轮交换起点距离，保持生成顺序。采集时指定转向动作，并核对实际驶出的道路。车辆行驶后首次低于 0.001 米/秒记为停稳，停稳后第一次输出正油门记为放行。
+
+| 先到车辆 | CARLA 两车放行间隔 | Movara 两车放行间隔 |
+| --- | ---: | ---: |
+| 左转车 | 6.85 秒 | 6.70 秒 |
+| 直行车 | 8.40 秒 | 7.85 秒 |
+
+两组均由先到车先行，先到车停稳后等待 2.05 秒。以车身中心离开路口作为出口时刻，CARLA 后车在此时刻前 0.10 秒至后 0.05 秒之间起步。Movara 保留通行权直到连接段末端，后车在下一步起步。测试允许放行间隔相差 1 秒。对照路网保留入口距离、连接段长度和交叉关系，以直线表示两段路径。Movara 的首次放行比原生记录早 0.8 至 1.1 秒。这组实验适合检查先后次序和排队规则，弯道轨迹及绝对到达时间还需单独对照。
 
 ## 本地 Python 接口
 
@@ -71,7 +79,7 @@ print(session.tm_state(1))
 
 ```powershell
 cargo.exe test -p movara-core --test carla_reference -- --nocapture
-cargo.exe test -p movara-core --test phase2_conflict_graph tm_crossing
+cargo.exe test -p movara-core --test phase2_conflict_graph tm_
 ```
 
 [采集脚本](../../../python/benchmarks/carla_tm_reference.py) 使用独立空载服务器，默认本机 RPC 端口 26371、TM 端口 26375。服务器初始为异步模式。脚本切换为同步模式，结束时清理测试车辆并恢复初始设置。以下命令把新轨迹写入缓存以便核对。
@@ -80,4 +88,5 @@ cargo.exe test -p movara-core --test phase2_conflict_graph tm_crossing
 python python/benchmarks/carla_tm_reference.py > .cache/tm_1_0.csv
 python python/benchmarks/carla_tm_reference.py --parked > .cache/parked_1_0.csv
 python python/benchmarks/carla_tm_reference.py --moving > .cache/moving_1_0.csv
+python python/benchmarks/carla_tm_reference.py --queue > .cache/queue_1_0.csv
 ```
