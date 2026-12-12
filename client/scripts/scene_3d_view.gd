@@ -5,7 +5,7 @@ const Atmosphere := preload("res://scripts/atmosphere.gd")
 const VehicleProfiles := preload("res://scripts/vehicle_profiles.gd")
 const PedestrianGait := preload("res://scripts/pedestrian_gait.gd")
 const VehicleAssetLibrary := preload("res://scripts/vehicle_asset_library.gd")
-const LeftTurnSignals := preload("res://scripts/left_turn_signals.gd")
+const SignalState := preload("res://scripts/signal_state.gd")
 const SignalLanes := preload("res://scripts/signal_lanes.gd")
 const SpatialFrame := preload("res://scripts/spatial_frame.gd")
 const WheelSpin := preload("res://scripts/vehicle_wheel_spin.gd")
@@ -94,16 +94,14 @@ var _world_root: Node3D
 var _entity_nodes: Dictionary = {} # entity_id -> Node3D
 var _signal_lamps: Array[Dictionary] = []
 var _glb_signal_nodes: Array[Dictionary] = []
-var _left_turn_states: Dictionary = {}
+var _signals := SignalState.new()
 var _left_arrow_texture: ImageTexture
 var _straight_arrow_texture: ImageTexture
 var _signal_arrow_style: String = "auto"
 var _left_arrow_lens: QuadMesh
-var _signal_centers: Dictionary = {}
+
 var _signal_network := SignalLanes.new()
-var _junction_light_states: Dictionary = {}
-var _north_south_signal := "Red"
-var _east_west_signal := "Red"
+
 var _blinker_clock: float = 0.0
 var _prev_by_id: Dictionary = {}
 var _asset_library := VehicleAssetLibrary.new()
@@ -1001,9 +999,7 @@ func _clear_world() -> void:
 		child.queue_free()
 	_signal_lamps.clear()
 	_glb_signal_nodes.clear()
-	_signal_centers.clear()
-	_junction_light_states.clear()
-	_left_turn_states.clear()
+	_signals = SignalState.new()
 	_streetlight_positions.clear()
 	_streetlight_lens_sizes.clear()
 	_streetlight_lenses = null
@@ -1019,7 +1015,7 @@ func _clear_world() -> void:
 func set_signal_network(bridge: MovaraBridge, network: Dictionary) -> void:
 	_signal_network = SignalLanes.new()
 	_signal_network.load_network(bridge, network)
-	_signal_centers.clear()
+	_signals = SignalState.new()
 
 
 func mount_imported_scene(imported: Dictionary) -> Dictionary:
@@ -1039,7 +1035,7 @@ func mount_imported_scene(imported: Dictionary) -> Dictionary:
 		if anchor.has("off"):
 			pair["off"] = scene_node.get_node(anchor.off)
 		pair["junction_id"] = -1
-		pair["mat"] = _signal_material(_signal_color(pair["color"]))
+		pair["mat"] = SignalState.material_for(pair["color"])
 		pair["on"].material_override = pair["mat"]
 		_glb_signal_nodes.append(pair)
 	_refresh_signal_lamps()
@@ -1056,15 +1052,6 @@ func mount_imported_scene(imported: Dictionary) -> Dictionary:
 		"flipped_fixed": imported["flipped_fixed"],
 		"signal_bulbs": _glb_signal_nodes.size(),
 	}
-
-
-func _signal_material(color: Color) -> StandardMaterial3D:
-	var material := StandardMaterial3D.new()
-	material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	material.albedo_color = color
-	material.emission_enabled = true
-	material.emission = color
-	return material
 
 
 func set_signal_arrow_style(style: String) -> void:
@@ -1123,7 +1110,7 @@ func _make_left_arrow(position: Vector3, facing: Vector3) -> MeshInstance3D:
 
 
 func _refresh_signal_arrow(head: Dictionary, energy: float, target: String) -> bool:
-	var turns: Dictionary = _left_turn_states.get(head.get("junction_id", -1), {})
+	var turns: Dictionary = _signals.turns.get(head.get("junction_id", -1), {})
 	var turn: String = head.get("turn", "")
 	var show_left := turn == "left" and target in ["Green", "Yellow"]
 	var through := turn == "through"
@@ -1141,7 +1128,7 @@ func _refresh_signal_arrow(head: Dictionary, energy: float, target: String) -> b
 		head["arrow"] = arrow
 	arrow.show()
 	var tex := _left_arrow_texture if show_left else _straight_arrow_texture
-	var col := _signal_color(target)
+	var col := SignalState.color_for(target)
 	var material := arrow.material_override as StandardMaterial3D
 	material.albedo_texture = tex
 	material.emission_texture = tex
@@ -1155,26 +1142,17 @@ func _refresh_signal_lamps() -> void:
 	var energy := 5.5 if night_lighting_available() else 2.6
 	for lamp in _signal_lamps:
 		var material: StandardMaterial3D = lamp["mat"]
-		var target := _north_south_signal if lamp["group"] == "NorthSouth" else _east_west_signal
+		var target := _signals.north_south if lamp["group"] == "NorthSouth" else _signals.east_west
 		# A single round lamp represents its group, with no dedicated turn lens.
-		var phases: Dictionary = _left_turn_states.get(lamp.get("junction_id", -1), {})
-		var color := _signal_color(phases.get(lamp.get("approach", ""), target))
+		var phases: Dictionary = _signals.turns.get(lamp.get("junction_id", -1), {})
+		var color := SignalState.color_for(phases.get(lamp.get("approach", ""), target))
 		material.albedo_color = color
 		material.emission = color
 		material.emission_energy_multiplier = energy
 	for bulb in _glb_signal_nodes:
 		var powered: MeshInstance3D = bulb["on"]
 		var unpowered: MeshInstance3D = bulb.get("off")
-		var east_west: bool = bulb["group"] == "EastWest"
-		var target := _east_west_signal if east_west else _north_south_signal
-		if _junction_light_states.has(bulb["junction_id"]):
-			target = _junction_light_states[bulb["junction_id"]][int(east_west)]
-		if bulb.has("turn"):
-			var turns: Dictionary = _left_turn_states.get(bulb.junction_id, {})
-			if bulb.turn == "left" and turns.has(bulb.group):
-				target = turns[bulb.group]
-			elif turns.has(bulb.approach):
-				target = turns[bulb.approach]
+		var target := _signals.target(bulb)
 		var arrow_override := false
 		if bulb.has("turn") and bulb.color in ["Green", "Yellow"]:
 			arrow_override = _refresh_signal_arrow(bulb, energy, target if bulb.color == target else "")
@@ -1187,54 +1165,7 @@ func _refresh_signal_lamps() -> void:
 
 
 func sync_signals(bridge: MovaraBridge, snapshot: Dictionary) -> void:
-	var centers := {}
-	var states := {}
-	var left_states := {}
-	for junction: Dictionary in snapshot.get("junction_signals", []):
-		var id := int(junction["junction_id"])
-		centers[id] = Vector3(float(junction["x"]), float(junction["y"]), float(junction.get("z", 0.0)))
-		states[id] = [junction["north_south"], junction["east_west"]]
-		left_states[id] = LeftTurnSignals.colors(junction)
-	var changed := centers != _signal_centers or states != _junction_light_states or left_states != _left_turn_states
-	if centers != _signal_centers:
-		var world_centers := {}
-		for id in centers:
-			var point: Vector3 = centers[id]
-			world_centers[id] = bridge.core_pos_to_godot(point.x, point.y, point.z)
-		for head: Dictionary in _glb_signal_nodes + _signal_lamps:
-			var closest := -1
-			var distance := INF
-			var pos: Vector3 = head["position"]
-			for id in world_centers:
-				var c3: Vector3 = world_centers[id]
-				var d := pos.distance_squared_to(c3)
-				if d < distance:
-					distance = d
-					closest = id
-			head["junction_id"] = closest
-			if closest != -1:
-				var c3: Vector3 = world_centers[closest]
-				var offset := Vector2(c3.x - pos.x, c3.z - pos.z)
-				if head["group"] == "EastWest":
-					head["facing"] = Vector3.RIGHT if offset.x >= 0.0 else Vector3.LEFT
-					head["approach"] = "East" if offset.x >= 0.0 else "West"
-				else:
-					head["facing"] = Vector3.BACK if offset.y >= 0.0 else Vector3.FORWARD
-					head["approach"] = "South" if offset.y >= 0.0 else "North"
-				var arrow: MeshInstance3D = head.get("arrow")
-				if arrow != null:
-					arrow.queue_free()
-					head.erase("arrow")
-		_signal_network.bind_heads(_glb_signal_nodes)
-		_signal_centers = centers
-	_junction_light_states = states
-	_left_turn_states = left_states
-	var representative: Dictionary = snapshot.get("signals", {})
-	var ns := String(representative.get("north_south", "Red"))
-	var ew := String(representative.get("east_west", "Red"))
-	if changed or ns != _north_south_signal or ew != _east_west_signal:
-		_north_south_signal = ns
-		_east_west_signal = ew
+	if _signals.sync(bridge, snapshot, _glb_signal_nodes, _signal_network, _signal_lamps):
 		_refresh_signal_lamps()
 
 
@@ -1378,7 +1309,7 @@ func build_from_map(bridge: MovaraBridge, map_data: Dictionary) -> void:
 		var lamp := MeshInstance3D.new()
 		var sphere := SphereMesh.new()
 		sphere.radius = 0.38
-		var lamp_mat := _signal_material(_signal_color("Red"))
+		var lamp_mat := SignalState.material_for("Red")
 		lamp.mesh = sphere
 		lamp.material_override = lamp_mat
 		lamp.position = pos + Vector3(0.0, 4.75, 0.0)
@@ -1463,16 +1394,6 @@ func _add_core_box(
 	if mat == _ring_road_material or mat.albedo_color == SIDEWALK_MAT_COLOR:
 		_cover_surfaces[mesh_inst] = null
 	_world_root.add_child(mesh_inst)
-
-
-func _signal_color(name_str: String) -> Color:
-	match name_str:
-		"Green":
-			return Color(0.133, 0.773, 0.369, 1.0)
-		"Yellow":
-			return Color(0.980, 0.800, 0.082, 1.0)
-		_:
-			return Color(0.937, 0.267, 0.267, 1.0)
 
 
 func snap_to_road_y(pos: Vector3) -> float:

@@ -3,6 +3,8 @@ extends SubViewportContainer
 
 const Atmosphere := preload("res://scripts/atmosphere.gd")
 const Semantic := preload("res://scripts/semantic_scene.gd")
+const SignalState := preload("res://scripts/signal_state.gd")
+const SpatialFrame := preload("res://scripts/spatial_frame.gd")
 const Vehicles := preload("res://scripts/vehicle_asset_library.gd")
 const Gesture := preload("res://scripts/map_gesture.gd")
 
@@ -29,6 +31,10 @@ var _camera := Camera3D.new()
 var _world := SubViewport.new()
 var _gesture := Gesture.new()
 var _vehicles := {}
+var _signals := SignalState.new()
+var _bulbs: Array[Dictionary] = []
+var _network: Dictionary
+var _lanes: SignalState.SignalLanes
 var _center := Vector3.ZERO
 var _yaw := 0.0
 var _pitch := 0.65
@@ -45,6 +51,18 @@ func build(network: Dictionary, config: Dictionary, models: Node3D = null) -> vo
 	_world.gui_disable_input = true
 	add_child(_world)
 	var scene := Semantic.new().generate(network, config, 6120.0)
+	_network = network
+	for lens: MeshInstance3D in scene.find_children("*", "MeshInstance3D", true, false):
+		if Semantic.Asset.role(lens) != Semantic.Role.SIGNAL:
+			continue
+		var bulb := Semantic.Asset.signal_data(lens).duplicate()
+		bulb.position = SpatialFrame.map_transform(lens).origin
+		bulb.junction_id = -1
+		bulb.on = lens
+		var material := SignalState.material_for(bulb.color)
+		material.emission_energy_multiplier = 2.6
+		lens.material_override = material
+		_bulbs.append(bulb)
 	if models:
 		scene.add_child(models)
 	Semantic.Details.add_trees(scene, config, {"props": [], "vegetation_instances": 0, "vegetation_batches": 0})
@@ -73,6 +91,13 @@ func set_lighting(index: int) -> void:
 
 
 func present(snapshot: Dictionary, bridge: MovaraBridge) -> void:
+	if not _bulbs.is_empty():
+		if _lanes == null:
+			_lanes = SignalState.SignalLanes.new()
+			_lanes.load_network(bridge, _network)
+		if _signals.sync(bridge, snapshot, _bulbs, _lanes):
+			for bulb in _bulbs:
+				bulb.on.visible = bulb.color == _signals.target(bulb)
 	var current := {}
 	for entity in snapshot.entities:
 		if not entity.footprint.has("Rectangle"):

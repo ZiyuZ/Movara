@@ -3,6 +3,7 @@ extends SceneTree
 
 const View := preload("res://scripts/scene_3d_view.gd")
 const Lanes := preload("res://scripts/signal_lanes.gd")
+const TrialView := preload("res://scripts/editor/trial_view.gd")
 
 
 func _initialize() -> void:
@@ -77,12 +78,43 @@ func _run() -> void:
 	for bulb in view._glb_signal_nodes:
 		ok = ok and not bulb.has("turn")
 	view.free()
+	ok = _check_preview(bridge) and ok
 	if not ok:
 		printerr("Signal lane binding failed.")
 		quit(1)
 		return
 	print("Signal lane binding passed.")
 	quit()
+
+
+func _check_preview(bridge: MovaraBridge) -> bool:
+	var preview := TrialView.new()
+	root.add_child(preview)
+	var network := {"bounds_min": {"x": -30, "y": -20, "z": 0}, "bounds_max": {"x": 100, "y": 20, "z": 0},
+		"signals": [], "driving_lanes": []}
+	for x: int in [-10, 70]:
+		network.signals.append({"id": str(x), "signal_group": "EastWest", "dynamic": true, "sign": null,
+			"heading": 0, "lane_indices": [], "position": {"x": x, "y": -4, "z": 0}})
+	preview.build(network, {"streetscape": true, "asphalt": false, "buildings": [], "trees": []})
+	var a := {"junction_id": 7, "x": 0, "y": 0, "north_south": "Red", "east_west": "Green"}
+	var b := {"junction_id": 9, "x": 80, "y": 0, "north_south": "Green", "east_west": "Red"}
+	var snapshot := {"entities": [], "junction_signals": [b, a]}
+	var ok := preview._bulbs.size() == 6
+	for phase in ["Green", "Yellow", "Red"]:
+		a.east_west = phase
+		preview.present(snapshot, bridge)
+		for bulb in preview._bulbs:
+			var expected: String = phase if bulb.position.x < 0 else "Red"
+			ok = ok and bulb.on.visible == (bulb.color == expected)
+	snapshot.junction_signals = []
+	snapshot.signals = {"north_south": "Red", "east_west": "Green"}
+	preview.present(snapshot, bridge)
+	for bulb in preview._bulbs:
+		ok = ok and bulb.on.visible == (bulb.color == "Green")
+	preview.free()
+	if not ok:
+		printerr("Preview did not follow the independent junction signals")
+	return ok
 
 
 func _check(view: Scene3DView, left: String, through: String, circle := false) -> bool:
