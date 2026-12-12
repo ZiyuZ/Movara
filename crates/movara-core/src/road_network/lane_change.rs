@@ -1,6 +1,8 @@
+use crate::TrafficModelPreset;
 use crate::error::CoreError;
 use crate::math::{DeterministicRng, Pose3, normalize_angle};
 use crate::signal_control::JunctionSignalController;
+use crate::traffic_model::sumo::{Integration, Leader};
 use crate::traffic_model::{DriverProfile, DriverStyle, TrafficModelParams};
 
 use super::geometry::blend_point;
@@ -62,11 +64,21 @@ impl Neighbors {
 }
 
 impl OpenWorldTraffic {
+    pub(super) fn apparent_decel(&self, car: &NetworkVehicle) -> f64 {
+        let params = if car.is_cyclist() {
+            super::cyclists::parameters()
+        } else {
+            driver_parameters(self.traffic_model_params(), car.driver_profile)
+        };
+        params.comfort_decel * self.effective_friction_at(car.pose.position)
+    }
+
     pub(super) fn plan_lane_change(
         &self,
         vehicle: &mut NetworkVehicle,
         occupants: &LaneOccupants,
         signals: &JunctionSignalController,
+        dt: f64,
     ) -> Result<(), CoreError> {
         if vehicle.is_cyclist() || vehicle.lane_change.is_some() {
             return Ok(());
@@ -126,7 +138,6 @@ impl OpenWorldTraffic {
         };
         let politeness = politeness * (politeness_scale / params.lane_change_aggression);
         let threshold = threshold * (threshold_scale / params.lane_change_aggression);
-        let friction = self.effective_friction_at(vehicle.pose.position);
         let station = vehicle.s_along_lane;
         let speed = vehicle.speed;
         // Finish on this road section, with distance left for the normal junction/merge logic.
@@ -136,28 +147,82 @@ impl OpenWorldTraffic {
         let here = Neighbors::at(&occupants[lane.index], vehicle);
         let dimensions = vehicle.dimensions(self.config);
         let length = dimensions.0;
-        let speed_scale = if carla_tm {
-            1.0 + params.speed_diff_pct
-        } else {
-            1.0
+        let desired = |lane: &DirectedLane, car: &NetworkVehicle| {
+            if carla_tm && !car.is_cyclist() {
+                car.tm_cruise(lane.speed_limit, params.speed_diff_pct)
+            } else {
+                lane.speed_limit
+                    .min(self.config.cruise_speed_mps * car.driver_profile.speed_scale)
+            }
         };
-        let desired = |lane: &DirectedLane, profile: DriverProfile| {
-            lane.speed_limit
-                .min(self.config.cruise_speed_mps * profile.speed_scale)
-                * speed_scale
+        let source_cruise = desired(lane, vehicle);
+        let source_gap = here.leader(station, source_cruise).0;
+        // Test the candidate and both affected followers with their own
+        // headway, tire grip and view of the proposed leader's braking.
+        let predict = |car: &NetworkVehicle, lane: &DirectedLane, front: Option<Occupant>| {
+            let cruise = desired(lane, car);
+            let grip = self.effective_friction_at(car.pose.position);
+            let mut p = if car.is_cyclist() {
+                super::cyclists::parameters()
+            } else {
+                driver_parameters(self.traffic_model_params(), car.driver_profile)
+            };
+            let model = if car.is_cyclist() {
+                TrafficModelPreset::IdmStandard
+            } else {
+                self.traffic_model()
+            };
+            let lead = front.map(|(id, s, v)| {
+                let other = self.vehicle_by_id(id);
+                let clearance = 0.5
+                    * (car.dimensions(self.config).0
+                        + other.map_or(length, |o| o.dimensions(self.config).0));
+                Leader {
+                    gap: s - car.s_along_lane - clearance,
+                    speed: v,
+                    apparent_decel: other
+                        .map_or(p.comfort_decel * grip, |o| self.apparent_decel(o)),
+                }
+            });
+            let gap = lead.map_or(f64::INFINITY, |l| l.gap);
+            let relative = car.speed - lead.map_or(cruise, |l| l.speed);
+            let driver = model.sumo_driver(p, grip);
+            let accel = if model == TrafficModelPreset::CarlaTm {
+                p.min_gap_m = car.tm_margin(p.min_gap_m);
+                let effective = TrafficModelParams {
+                    comfort_decel: p.comfort_decel * grip,
+                    ..p
+                };
+                let (id, v) = front.map_or((0, cruise), |(id, _, v)| (id, v));
+                let (speed, _) = car.tm_controller().drive(
+                    car.speed,
+                    cruise,
+                    (gap, v, id),
+                    f64::INFINITY,
+                    effective,
+                    dt,
+                );
+                (speed - car.speed) / dt
+            } else if let Some(driver) = driver
+                && model == TrafficModelPreset::Krauss
+            {
+                (driver
+                    .follow(Integration::Ballistic, car.speed, cruise, lead, dt)
+                    .speed
+                    - car.speed)
+                    / dt
+            } else {
+                p.compute_idm_acceleration(car.speed, cruise, gap, relative, grip)
+            };
+            let mut required = p.min_gap_m.max(1.0) + relative.max(0.0) * 0.6;
+            if let (Some(driver), Some(lead)) = (driver, lead) {
+                required =
+                    required.max(driver.secure_gap(car.speed, lead.speed, lead.apparent_decel));
+            }
+            (accel, gap >= required && accel >= -p.comfort_decel * grip)
         };
-        let source_cruise = desired(lane, vehicle.driver_profile);
-        let (source_gap, source_speed) = here.leader(station, source_cruise);
-        let accel = |speed, cruise, gap, lead_speed| {
-            params.compute_idm_acceleration(
-                speed,
-                cruise,
-                gap - length,
-                speed - lead_speed,
-                friction,
-            )
-        };
-        let source_accel = accel(speed, source_cruise, source_gap, source_speed);
+        let current = Some((vehicle.id, station, speed));
+        let source_accel = predict(vehicle, lane, here.ahead).0;
         let stalled = here.ahead.is_some_and(|(id, s, _)| {
             s - station - length <= 30.0
                 && self
@@ -196,71 +261,28 @@ impl OpenWorldTraffic {
                 continue;
             }
             let neighbors = Neighbors::at(&occupants[target.index], vehicle);
-            let cruise = desired(target, vehicle.driver_profile);
-            let (front_gap, front_speed) = neighbors.leader(station, cruise);
-            let target_accel = accel(speed, cruise, front_gap, front_speed);
-            if front_gap - length < params.min_gap_m.max(1.0) + (speed - front_speed).max(0.0) * 0.6
-                || target_accel < -params.comfort_decel * friction
-            {
+            let cruise = desired(target, vehicle);
+            let front_gap = neighbors.leader(station, cruise).0;
+            let (target_accel, front_safe) = predict(vehicle, target, neighbors.ahead);
+            if !front_safe {
                 continue;
             }
             let mut new_follower_delta = 0.0;
-            if let Some((id, rear, rear_speed)) = neighbors.behind
+            if let Some((id, _, _)) = neighbors.behind
                 && let Some(follower) = self.vehicle_by_id(id)
             {
-                let profile = follower.driver_profile;
-                let follow = driver_parameters(self.traffic_model_params(), profile);
-                let friction = self.effective_friction_at(follower.pose.position);
-                let cruise = desired(target, profile);
-                let net_gap = station - rear - length;
-                let after = follow.compute_idm_acceleration(
-                    rear_speed,
-                    cruise,
-                    net_gap,
-                    rear_speed - speed,
-                    friction,
-                );
-                if net_gap < follow.min_gap_m.max(1.0) + (rear_speed - speed).max(0.0) * 0.6
-                    || after < -follow.comfort_decel * friction
-                {
+                let (after, rear_safe) = predict(follower, target, current);
+                if !rear_safe {
                     continue;
                 }
-                let (old_gap, old_speed) = neighbors.leader(rear, cruise);
-                let before = follow.compute_idm_acceleration(
-                    rear_speed,
-                    cruise,
-                    old_gap - length,
-                    rear_speed - old_speed,
-                    friction,
-                );
-                new_follower_delta = after - before;
+                new_follower_delta = after - predict(follower, target, neighbors.ahead).0;
             }
             let old_follower_delta = here
                 .behind
-                .and_then(|(id, rear, rear_speed)| {
-                    let follower = self.vehicle_by_id(id)?;
-                    let follow =
-                        driver_parameters(self.traffic_model_params(), follower.driver_profile);
-                    let cruise = desired(lane, follower.driver_profile);
-                    let friction = self.effective_friction_at(follower.pose.position);
-                    let before = follow.compute_idm_acceleration(
-                        rear_speed,
-                        cruise,
-                        station - rear - length,
-                        rear_speed - speed,
-                        friction,
-                    );
-                    let (gap, leader_speed) = here.leader(rear, cruise);
-                    let after = follow.compute_idm_acceleration(
-                        rear_speed,
-                        cruise,
-                        gap - length,
-                        rear_speed - leader_speed,
-                        friction,
-                    );
-                    Some(after - before)
-                })
-                .unwrap_or(0.0);
+                .and_then(|(id, _, _)| self.vehicle_by_id(id))
+                .map_or(0.0, |follower| {
+                    predict(follower, lane, here.ahead).0 - predict(follower, lane, current).0
+                });
             let incentive = target_accel - source_accel
                 + politeness * (new_follower_delta + old_follower_delta);
             let bypass = blocked

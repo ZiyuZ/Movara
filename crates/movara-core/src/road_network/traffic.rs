@@ -12,6 +12,7 @@ use crate::signal::SignalColor;
 use crate::signal_control::{
     JunctionDemand, JunctionSignalController, PhasingScheme, SignalControllerConfig,
 };
+use crate::traffic_model::sumo::Leader;
 use crate::traffic_model::{DriverProfile, DriverStyle, TrafficModelPreset, sample_driver_profile};
 
 use super::cyclists;
@@ -109,7 +110,7 @@ impl NetworkVehicle {
             DriverStyle::Aggressive => 0.25,
             DriverStyle::SlowReaction => 0.65,
         };
-        if red && remaining <= 36.5 && self.speed < 0.15 && gap <= length + 9.0 {
+        if red && remaining <= 36.5 && self.speed == 0.0 && gap <= length + 9.0 {
             self.departure_delay_s = Some(reaction);
         }
         let Some(delay) = self.departure_delay_s else {
@@ -306,7 +307,7 @@ impl OpenWorldTraffic {
         for (index, lane_index, station) in order {
             let car = &self.vehicles[index];
             if self.ego_external_physics && index == 0 {
-                ahead[lane_index] = Some((station, car.speed));
+                ahead[lane_index] = Some((station, car.speed, self.apparent_decel(car)));
                 continue;
             }
             let lane = &self.network.driving_lanes[lane_index];
@@ -321,17 +322,20 @@ impl OpenWorldTraffic {
                     station,
                     0.0,
                 ));
-            if let Some((position, leader_speed)) = ahead[lane.index] {
+            if let Some((position, leader_speed, apparent_decel)) = ahead[lane.index] {
                 speed = self.traffic_model().spawn_speed(
                     params,
                     speed,
-                    position - station - self.config.vehicle_length,
-                    leader_speed,
+                    Leader {
+                        gap: position - station - self.config.vehicle_length,
+                        speed: leader_speed,
+                        apparent_decel,
+                    },
                     friction,
                 );
             }
             ensure_finite("initial_speed", speed)?;
-            ahead[lane.index] = Some((station, speed));
+            ahead[lane.index] = Some((station, speed, params.comfort_decel * friction));
             self.vehicles[index].speed = speed;
         }
         Ok(())
@@ -339,23 +343,11 @@ impl OpenWorldTraffic {
 
     fn motor_cruise(&self, vehicle: &NetworkVehicle) -> f64 {
         let lane = &self.network.driving_lanes[vehicle.lane_index];
-        let profile = vehicle.driver_profile;
-        let mut cruise = lane
-            .speed_limit
-            .min(self.config.cruise_speed_mps * profile.speed_scale);
         if self.traffic_model() == TrafficModelPreset::CarlaTm {
-            let draw = DeterministicRng::from_seed_and_entity(0xca71a, vehicle.id).next_f64();
-            let preference = match profile.style {
-                DriverStyle::Aggressive => 0.65,
-                DriverStyle::Standard => 0.16,
-                _ => 0.0,
-            };
-            if draw < preference {
-                cruise *= 1.08;
-            }
-            cruise *= 1.0 + self.traffic_model_params.speed_diff_pct;
+            return vehicle.tm_cruise(lane.speed_limit, self.traffic_model_params.speed_diff_pct);
         }
-        cruise
+        lane.speed_limit
+            .min(self.config.cruise_speed_mps * vehicle.driver_profile.speed_scale)
     }
 
     pub(super) fn fill_traffic_density(&mut self, target: usize) -> Result<(), CoreError> {
@@ -629,7 +621,9 @@ impl OpenWorldTraffic {
         for original in by_lane {
             let mut vehicle = original.clone();
             vehicle.lane_change_cooldown_s = (vehicle.lane_change_cooldown_s - dt).max(0.0);
-            self.plan_lane_change(&mut vehicle, &occupants, &signals)?;
+            if vehicle.tm_lane_changes() {
+                self.plan_lane_change(&mut vehicle, &occupants, &signals, dt)?;
+            }
             if original.lane_change.is_none()
                 && let Some(change) = vehicle.lane_change
             {
@@ -648,6 +642,15 @@ impl OpenWorldTraffic {
         let mut despawned_count = 0;
         // Following uses the same time slice for every driver, including new lane
         // reservations. Keep live occupancy for conflict and collision resolution.
+        if motor_model == TrafficModelPreset::CarlaTm {
+            super::carla::plan(
+                &self.network,
+                &self.tm_crossings,
+                &mut planned,
+                self.event_time,
+                self.dawdle_seed,
+            );
+        }
         let leaders_at_start = occupants.clone();
         for original in &planned {
             let mut vehicle = original.clone();
@@ -683,11 +686,14 @@ impl OpenWorldTraffic {
             if let Some(intent) = intent.filter(|intent| intent.decel.is_none()) {
                 cruise = lane.speed_limit.min(intent.speed);
             }
-            let parameters = if is_cyclist {
+            let mut parameters = if is_cyclist {
                 cyclists::parameters()
             } else {
                 driver_parameters(motor_parameters, profile)
             };
+            if model == TrafficModelPreset::CarlaTm {
+                parameters.min_gap_m = vehicle.tm_margin(parameters.min_gap_m);
+            }
             let friction = self.effective_friction_at(original.pose.position);
             let remaining = lane.length - vehicle.s_along_lane;
             let curve_limit = |index, station, offset| {
@@ -744,14 +750,26 @@ impl OpenWorldTraffic {
                     (length + leader.dimensions(self.config).0) / 2.0
                 })
             };
+            let apparent_decel = |id| {
+                self.vehicle_by_id(id)
+                    .map_or(braking, |car| self.apparent_decel(car))
+            };
             let leader = |index: usize| {
                 Neighbors::at(&leaders_at_start[index], &vehicle)
                     .ahead
-                    .map_or((f64::INFINITY, cruise), |(id, station, speed)| {
-                        (station - vehicle.s_along_lane - center_clearance(id), speed)
-                    })
+                    .map_or(
+                        (f64::INFINITY, cruise, braking, 0),
+                        |(id, station, speed)| {
+                            (
+                                station - vehicle.s_along_lane - center_clearance(id),
+                                speed,
+                                apparent_decel(id),
+                                id,
+                            )
+                        },
+                    )
             };
-            let (mut gap, mut leader_speed) = leader(lane.index);
+            let (mut gap, mut leader_speed, mut leader_decel, mut lead_id) = leader(lane.index);
             let target_leader = vehicle.lane_change.map(|change| {
                 let target = &self.network.driving_lanes[change.target_lane];
                 curve_speed = curve_speed.min(curve_limit(
@@ -767,8 +785,16 @@ impl OpenWorldTraffic {
                     .min(curve_speed);
             }
             // A leader just beyond a section boundary is still ahead of us.
-            if successors.clone().count() == 1
-                && let Some(next) = successors.clone().next()
+            if let Some(next) = vehicle
+                .planned_successor
+                .filter(|next| {
+                    model == TrafficModelPreset::CarlaTm && lane.successors.contains(next)
+                })
+                .or_else(|| {
+                    (successors.clone().count() == 1)
+                        .then(|| successors.clone().next())
+                        .flatten()
+                })
                 && let Some(&(id, first, speed)) = leaders_at_start[next]
                     .iter()
                     .filter(|other| other.0 != vehicle.id)
@@ -776,10 +802,11 @@ impl OpenWorldTraffic {
             {
                 let distance = lane.length - original.s_along_lane + first - center_clearance(id);
                 if distance < gap {
-                    (gap, leader_speed) = (distance, speed);
+                    (gap, leader_speed, leader_decel, lead_id) =
+                        (distance, speed, apparent_decel(id), id);
                 }
             }
-            let nearest_gap = target_leader.map_or(gap, |(target_gap, _)| gap.min(target_gap));
+            let nearest_gap = target_leader.map_or(gap, |(target_gap, ..)| gap.min(target_gap));
             let free_distance = (nearest_gap - 0.35).max(0.0);
             let rtor = rtor_thresholds(signals.config(), profile);
             let rtor_permitted = self.right_turn_on_red_permitted(
@@ -794,29 +821,20 @@ impl OpenWorldTraffic {
                 cruise = cruise.min(rtor.max_turn_speed_mps);
             }
             let rush_light = model == TrafficModelPreset::CarlaTm
-                && original.speed >= 2.0
-                && (signal_stop(lane) - original.s_along_lane) <= original.speed * 1.5
-                && lane
-                    .signal_junction_id
-                    .zip(lane.signal_group)
-                    .is_some_and(|(id, group)| {
-                        signals.late_yellow_or_recent_red(
-                            id,
-                            group,
-                            lane.approach_direction,
-                            lane.left_turn_only,
-                        )
-                    })
-                && DeterministicRng::from_seed_and_entity(0x119475, vehicle.id).next_f64()
-                    < parameters.ignore_lights_ratio;
+                && red_or_yellow_stop(lane, &signals).is_some()
+                && vehicle.tm_ignore_light(self.dawdle_seed, parameters.ignore_lights_ratio);
             let past_line = model == TrafficModelPreset::CarlaTm
                 && original.s_along_lane > signal_stop(lane) + 1e-6;
-            let pass_signal = rtor_permitted || rush_light || past_line;
+            let pass_signal =
+                (rtor_permitted && model != TrafficModelPreset::CarlaTm) || rush_light || past_line;
             let mut stop_line = if pass_signal {
                 None
             } else {
                 red_or_yellow_stop(lane, &signals)
             };
+            if let Some((_, false)) = vehicle.tm_junction() {
+                stop_line = Some(signal_stop(lane));
+            }
             if parameters.keep_clear
                 && !lane.is_junction_lane
                 && successors.clone().next().is_some()
@@ -837,7 +855,8 @@ impl OpenWorldTraffic {
                 ..original.pose
             };
             let hazard_distance = self.hazard_distance(hazard_pose, (length, width, height));
-            let queued = lane.signal_junction_id.is_some()
+            let queued = model != TrafficModelPreset::CarlaTm
+                && lane.signal_junction_id.is_some()
                 && vehicle.queue_departure(
                     !pass_signal && red_or_yellow_stop(lane, &signals).is_some(),
                     remaining,
@@ -907,7 +926,36 @@ impl OpenWorldTraffic {
                     stop_distance = stop_distance.min((distance - SAFETY_MARGIN_M).max(0.0));
                 }
             }
-            let follow_speed = |gap, leader_speed| {
+            let sumo = model.sumo_driver(parameters, friction);
+            let follow_speed = |gap, leader_speed, apparent_decel| {
+                if model == TrafficModelPreset::CarlaTm {
+                    // TM uses the requested gap as the threshold for a brake
+                    // command. Physical clearance is enforced independently.
+                    return crate::traffic_model::FollowingDecision {
+                        speed: f64::INFINITY,
+                        emergency_limit: crate::traffic_model::stopping_limit(
+                            original.speed,
+                            gap - 0.35,
+                            leader_speed,
+                            2.5 * braking,
+                            dt,
+                        ),
+                        stop_travel_m: f64::INFINITY,
+                    };
+                }
+                if let Some(driver) = sumo {
+                    return driver.decision(
+                        original.speed,
+                        cruise,
+                        Leader {
+                            gap,
+                            speed: leader_speed,
+                            apparent_decel,
+                        },
+                        false,
+                        dt,
+                    );
+                }
                 model.following_decision(
                     parameters,
                     original.speed,
@@ -917,28 +965,41 @@ impl OpenWorldTraffic {
                     dt,
                 )
             };
-            // Use the shared IDM approach to stationary signal and conflict reservations.
-            // Virtual leaders sit one standstill gap beyond the intended stop line.
-            let stop_speed = if model == TrafficModelPreset::CarlaTm && stop_distance.is_finite() {
-                TrafficModelPreset::IdmStandard.following_decision(
-                    parameters,
+            let stop_speed = if let Some(driver) = sumo {
+                driver.decision(
                     original.speed,
                     cruise,
-                    (stop_distance + parameters.min_gap_m, 0.0),
-                    friction,
+                    Leader {
+                        gap: stop_distance,
+                        speed: 0.0,
+                        apparent_decel: braking,
+                    },
+                    true,
                     dt,
                 )
+            } else if model == TrafficModelPreset::CarlaTm {
+                follow_speed(stop_distance + 0.35, 0.0, braking)
             } else {
-                follow_speed(stop_distance + parameters.min_gap_m, 0.0)
+                follow_speed(stop_distance + parameters.min_gap_m, 0.0, braking)
             };
-            let mut following = follow_speed(gap, leader_speed);
-            if let Some((target_gap, target_speed)) = target_leader {
-                following = following.combine(follow_speed(target_gap, target_speed));
+            let mut following = follow_speed(gap, leader_speed, leader_decel);
+            if let Some((target_gap, target_speed, target_decel, _)) = target_leader {
+                following = following.combine(follow_speed(target_gap, target_speed, target_decel));
             }
             let decision = following.combine(stop_speed);
-            let nominal_speed = decision.speed;
+            let nominal_speed = if model == TrafficModelPreset::CarlaTm {
+                let nearest = target_leader
+                    .filter(|(other, ..)| *other < gap)
+                    .map_or((gap, leader_speed, lead_id), |(g, v, _, id)| (g, v, id));
+                let (unconstrained, actual) =
+                    vehicle.tm_follow(cruise, nearest, stop_distance, parameters, friction, dt);
+                following.speed = unconstrained;
+                actual
+            } else {
+                decision.speed
+            };
             vehicle.speed = nominal_speed;
-            if profile.reaction_delay_s > 0.0 {
+            if model != TrafficModelPreset::CarlaTm && profile.reaction_delay_s > 0.0 {
                 if vehicle.perceived_accel_timer == 0.0 {
                     vehicle.held_accel = ((nominal_speed - original.speed) / dt).clamp(
                         -2.5 * parameters.comfort_decel * friction,
@@ -959,7 +1020,8 @@ impl OpenWorldTraffic {
                 }
             }
             // Emergency braking always overrides held reactions.
-            let emergency_braking = vehicle.speed > decision.emergency_limit;
+            let emergency_braking = vehicle.speed > decision.emergency_limit
+                || vehicle.tm_control().is_some_and(|c| c.emergency);
             vehicle.speed = vehicle.speed.min(decision.emergency_limit);
             if model == TrafficModelPreset::Krauss {
                 // Sample per driver and reaction interval, not per integration
@@ -968,8 +1030,9 @@ impl OpenWorldTraffic {
                 let seed =
                     DeterministicRng::from_seed_and_entity(self.dawdle_seed, vehicle.id).next_u64();
                 let draw = DeterministicRng::from_seed_and_entity(seed, interval).next_f64();
-                vehicle.speed =
-                    (vehicle.speed - parameters.dawdle * parameters.max_accel * dt * draw).max(0.0);
+                vehicle.speed = (vehicle.speed
+                    - parameters.dawdle * parameters.max_accel.min(vehicle.speed) * dt * draw)
+                    .max(0.0);
             }
             // Follow the curve envelope with bounded service braking. Physical
             // conflicts can still demand stronger braking later in the step.
@@ -979,7 +1042,9 @@ impl OpenWorldTraffic {
                 .min(curve_speed.max(original.speed - curve_braking * dt));
             let jerk = if is_cyclist { 1.6 } else { MAX_ACCEL_JERK };
             let accel_limit = original.positive_accel + jerk * dt;
-            vehicle.speed = vehicle.speed.min(original.speed + accel_limit * dt);
+            if model != TrafficModelPreset::CarlaTm {
+                vehicle.speed = vehicle.speed.min(original.speed + accel_limit * dt);
+            }
             if is_cyclist {
                 vehicle.speed = vehicle.speed.min(crate::entity::CYCLIST_MAX_SPEED);
             }
@@ -992,7 +1057,10 @@ impl OpenWorldTraffic {
                 vehicle.speed = vehicle.speed.min(cap);
             }
             vehicle.speed = vehicle.speed.min(sign_speed);
-            let requested_travel = (0.5 * original.speed + 0.5 * vehicle.speed) * dt;
+            let mut requested_travel = (0.5 * original.speed + 0.5 * vehicle.speed) * dt;
+            if vehicle.speed == 0.0 {
+                requested_travel = requested_travel.min(decision.stop_travel_m);
+            }
             let travel = requested_travel.min(free_distance).min(stop_distance);
             vehicle.longitudinal_step = Some(super::LongitudinalStep {
                 following_speed: following.speed,
@@ -1065,7 +1133,8 @@ impl OpenWorldTraffic {
                     fraction < 1.0,
                     limited_by_traffic,
                 );
-                vehicle.brake_light |= intent.is_some_and(|intent| intent.decel.is_some());
+                vehicle.brake_light |= vehicle.tm_control().is_some_and(|c| c.brake > 0.0)
+                    || intent.is_some_and(|intent| intent.decel.is_some());
                 occupy(&mut occupants, &vehicle);
                 occupied_poses.insert(vehicle.id, body(&vehicle, self.config));
                 vehicles.push(vehicle);
@@ -1171,6 +1240,7 @@ impl OpenWorldTraffic {
                 path.push((vehicle.lane_index, lane_start_s, lane.length));
                 vehicle.lane_index = next;
                 vehicle.planned_successor = None;
+                vehicle.tm_advance_route(next);
                 vehicle.departure_delay_s = None;
                 lane_start_s = 0.0;
                 let next_limit = self.network.driving_lanes[next].speed_limit;
@@ -1190,6 +1260,10 @@ impl OpenWorldTraffic {
             let clipped = safety.clip(&self.network, original, &path)?;
             if let Some((lane, station, distance)) = clipped {
                 exited = false;
+                if lane != vehicle.lane_index && model == TrafficModelPreset::CarlaTm {
+                    // Commit only the transitions before the swept contact.
+                    vehicle.tm_restore_route(original, &path, lane);
+                }
                 vehicle.lane_index = lane;
                 s = station;
                 vehicle.speed = vehicle
@@ -1209,7 +1283,8 @@ impl OpenWorldTraffic {
                     clipped.is_some(),
                     limited_by_traffic,
                 );
-                vehicle.brake_light |= intent.is_some_and(|intent| intent.decel.is_some());
+                vehicle.brake_light |= vehicle.tm_control().is_some_and(|c| c.brake > 0.0)
+                    || intent.is_some_and(|intent| intent.decel.is_some());
                 vehicle.yielding_time = if can_recover && (recovering || vehicle.speed < 0.15) {
                     (original.yielding_time + dt).min(YIELD_RECOVERY_DELAY)
                 } else {
@@ -1267,15 +1342,26 @@ impl OpenWorldTraffic {
                     {
                         continue;
                     }
-                    if let Some(&(_, station, speed)) = occupants[lane_index]
+                    if let Some(&(id, station, speed)) = occupants[lane_index]
                         .iter()
                         .min_by(|a, b| a.1.total_cmp(&b.1))
                     {
+                        let front = vehicles
+                            .iter()
+                            .chain(&cyclists)
+                            .find(|v| v.id == id)
+                            .expect("occupied entry has a road user");
                         candidate.speed = motor_model.spawn_speed(
                             driver_parameters(motor_parameters, candidate.driver_profile),
                             candidate.speed,
-                            station - self.config.vehicle_length,
-                            speed,
+                            Leader {
+                                gap: station
+                                    - 0.5
+                                        * (self.config.vehicle_length
+                                            + front.dimensions(self.config).0),
+                                speed,
+                                apparent_decel: self.apparent_decel(front),
+                            },
                             self.effective_friction_at(candidate.pose.position),
                         );
                     }
@@ -1740,6 +1826,7 @@ pub(super) fn spawn_vehicle(
         positive_accel: 0.0,
         realized_acceleration: Vec3::ZERO,
         longitudinal_step: None,
+        tm: None,
         yielding_time: 0.0,
         brake_light: false,
         left_blinker: false,

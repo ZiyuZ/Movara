@@ -1,6 +1,7 @@
 //! Runtime directed road network built from OpenDRIVE, with open-boundary traffic flow management
 //! and 3D elevation separation checks.
 
+pub mod carla;
 mod cyclists;
 mod geometry;
 mod lane_change;
@@ -54,6 +55,9 @@ pub struct DirectedLane {
     pub index: usize,
     pub key: LaneKey,
     pub is_junction_lane: bool,
+    /// Junction containing this connector, independent of any signal controller.
+    #[serde(default)]
+    pub junction_id: Option<u64>,
     #[serde(default)]
     pub bicycle_only: bool,
     pub length: f64,
@@ -184,7 +188,9 @@ impl RoadNetwork {
         lane: &'a DirectedLane,
         cyclist: bool,
     ) -> impl Iterator<Item = usize> + Clone + 'a {
-        let permitted = move |next: usize| !cyclist || self.driving_lanes[next].speed_limit > 0.0;
+        // A zero-speed lane can host a parked actor but cannot carry through
+        // traffic. An approach without a drivable successor ends the trip.
+        let permitted = move |next: usize| self.driving_lanes[next].speed_limit > 0.0;
         let dedicated = cyclist
             && lane
                 .successors
@@ -327,6 +333,8 @@ pub struct NetworkVehicle {
     realized_acceleration: Vec3,
     #[serde(skip)]
     pub longitudinal_step: Option<LongitudinalStep>,
+    #[serde(skip)]
+    tm: Option<Box<carla::Driver>>,
     #[serde(default, skip_serializing)]
     yielding_time: f64,
     #[serde(default)]
@@ -386,6 +394,7 @@ pub struct OpenWorldTraffic {
     event_time: f64,
     scenario_events: Vec<crate::DomainEvent>,
     network: RoadNetwork,
+    tm_crossings: HashSet<u64>,
     curve_limits: Vec<Vec<f64>>,
     lane_signs: Vec<signs::LaneSigns>,
     config: TrafficFlowConfig,
@@ -604,6 +613,7 @@ impl OpenWorldTraffic {
             event_engine: crate::EventEngine::new(seed),
             event_time: 0.0,
             scenario_events: Vec::new(),
+            tm_crossings: carla::crossing_junctions(&network),
             network,
             curve_limits,
             lane_signs,
@@ -927,6 +937,7 @@ impl OpenWorldTraffic {
             ego.right_blinker = false;
         }
         if self.ego_external_physics != enabled {
+            ego.tm = None;
             ego.realized_acceleration = Vec3::ZERO;
             ego.longitudinal_step = None;
         }
@@ -961,8 +972,19 @@ impl OpenWorldTraffic {
         Ok(())
     }
 
+    fn switch_preset(&mut self, preset: TrafficModelPreset) {
+        if self.config.traffic_model != preset {
+            for vehicle in &mut self.vehicles {
+                vehicle.tm = None;
+                vehicle.planned_successor = None;
+                vehicle.perceived_accel_timer = 0.0;
+            }
+            self.config.traffic_model = preset;
+        }
+    }
+
     pub fn set_traffic_model(&mut self, preset: TrafficModelPreset) {
-        self.config.traffic_model = preset;
+        self.switch_preset(preset);
         self.traffic_model_params = TrafficModelParams {
             target_vehicle_count: self.traffic_model_params.target_vehicle_count,
             ..preset.default_params()
@@ -983,7 +1005,7 @@ impl OpenWorldTraffic {
         } else {
             params.target_vehicle_count = self.traffic_model_params.target_vehicle_count;
         }
-        self.config.traffic_model = preset;
+        self.switch_preset(preset);
         self.traffic_model_params = params;
         Ok(())
     }

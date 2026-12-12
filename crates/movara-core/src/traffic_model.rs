@@ -196,7 +196,7 @@ impl TrafficModelPreset {
             Self::Krauss => (1.0, 2.5, 2.4, 4.5),
             // Use the original Gipps calibration relationship b = 2a.
             Self::Gipps => (1.0, 2.5, 1.6, 3.2),
-            Self::CarlaTm => (0.85, 1.8, 2.7, 3.8),
+            Self::CarlaTm => (0.85, 2.0, 2.7, 3.8),
         };
         TrafficModelParams {
             time_headway_s,
@@ -213,15 +213,12 @@ impl TrafficModelPreset {
             } else {
                 default_lane_change_aggression()
             },
-            ignore_lights_ratio: if matches!(self, Self::CarlaTm) {
-                0.08
-            } else {
-                0.0
-            },
+            ignore_lights_ratio: 0.0,
         }
     }
 
     /// Speed at the end of a positive step for a bumper-to-bumper gap and a given leader speed.
+    /// CarlaTm starts with a fresh controller. Use OpenWorldTraffic for sustained PID history.
     /// An infinite gap represents free flow. Minimizing this speed across leaders also
     /// minimizes the implied acceleration, since the starting speed and step are shared.
     pub fn next_speed(
@@ -273,6 +270,43 @@ impl TrafficModelPreset {
         dt: f64,
     ) -> FollowingDecision {
         let braking = params.comfort_decel * friction_scale;
+        if let Some(driver) = self.sumo_driver(params, friction_scale) {
+            return driver.decision(
+                speed,
+                desired_speed,
+                sumo::Leader {
+                    gap,
+                    speed: leader_speed,
+                    apparent_decel: braking,
+                },
+                false,
+                dt,
+            );
+        }
+        if self == Self::CarlaTm {
+            let (_, next) = crate::carla_tm::Controller::default().drive(
+                speed,
+                desired_speed,
+                (gap, leader_speed, 0),
+                f64::INFINITY,
+                TrafficModelParams {
+                    comfort_decel: braking,
+                    ..params
+                },
+                dt,
+            );
+            return FollowingDecision {
+                speed: next,
+                stop_travel_m: f64::INFINITY,
+                emergency_limit: stopping_limit(
+                    speed,
+                    gap - params.min_gap_m,
+                    leader_speed,
+                    2.5 * braking,
+                    dt,
+                ),
+            };
+        }
         let acceleration = self.acceleration(
             params,
             speed,
@@ -284,6 +318,7 @@ impl TrafficModelPreset {
         let cruise_limit = desired_speed.max(speed - braking * dt);
         FollowingDecision {
             speed: (speed + acceleration * dt).max(0.0).min(cruise_limit),
+            stop_travel_m: f64::INFINITY,
             emergency_limit: stopping_limit(
                 speed,
                 gap - params.min_gap_m,
@@ -298,17 +333,28 @@ impl TrafficModelPreset {
         self,
         params: TrafficModelParams,
         cruise: f64,
-        gap: f64,
-        leader_speed: f64,
+        leader: sumo::Leader,
         friction_scale: f64,
     ) -> f64 {
+        // Use a braking-distance bound for spawn admission before the first PID tick.
+        if matches!(self, Self::Krauss | Self::CarlaTm) {
+            return cruise.min(sumo::insertion_speed(params, friction_scale, leader));
+        }
         // Solve for the highest speed that requires no initial braking.
         // Use the same law as subsequent decisions.
         let mut low = 0.0;
         let mut high = cruise;
         for _ in 0..36 {
             let speed = (low + high) * 0.5;
-            if self.acceleration(params, speed, cruise, gap, leader_speed, friction_scale) >= 0.0 {
+            if self.acceleration(
+                params,
+                speed,
+                cruise,
+                leader.gap,
+                leader.speed,
+                friction_scale,
+            ) >= 0.0
+            {
                 low = speed;
             } else {
                 high = speed;
@@ -329,21 +375,8 @@ impl TrafficModelPreset {
         let braking = params.comfort_decel * friction_scale;
         let reaction = params.time_headway_s;
         match self {
-            Self::CarlaTm => {
-                let usable_gap = (gap - params.min_gap_m).max(0.0);
-                let closing = (speed - leader_speed).max(0.0);
-                let following_target =
-                    leader_speed + (usable_gap - speed * reaction) / reaction - 0.45 * closing;
-                let target = desired_speed.min(following_target.max(0.0));
-                (1.4 * (target - speed)).clamp(-braking, params.max_accel)
-            }
-            Self::Krauss => {
-                let usable_gap = gap - params.min_gap_m;
-                let safe = leader_speed
-                    + (usable_gap - leader_speed * reaction)
-                        / ((speed + leader_speed) / (2.0 * braking) + reaction);
-                ((safe.max(0.0) - speed) / reaction).min(params.max_accel)
-            }
+            Self::CarlaTm => unreachable!("Traffic Manager integrates pedal commands"),
+            Self::Krauss => unreachable!("Krauss solves for speed and travel together"),
             Self::Gipps => {
                 let ratio = if desired_speed > 0.0 {
                     (speed / desired_speed).min(1.0)
@@ -411,7 +444,7 @@ impl TrafficModelParams {
         } else {
             let closing = speed * closing_speed / (2.0 * (self.max_accel * braking).sqrt());
             let desired_gap = self.min_gap_m + (speed * self.time_headway_s + closing).max(0.0);
-            (desired_gap / gap.max(0.1)).powi(2)
+            (desired_gap / gap.max(0.001)).powi(2)
         };
         self.max_accel * (1.0 - (speed / desired_speed).powi(4) - interaction)
     }
@@ -421,6 +454,7 @@ impl TrafficModelParams {
 pub(crate) struct FollowingDecision {
     pub speed: f64,
     pub emergency_limit: f64,
+    pub stop_travel_m: f64,
 }
 
 impl FollowingDecision {
@@ -428,6 +462,7 @@ impl FollowingDecision {
         Self {
             speed: self.speed.min(other.speed),
             emergency_limit: self.emergency_limit.min(other.emergency_limit),
+            stop_travel_m: self.stop_travel_m.min(other.stop_travel_m),
         }
     }
 }
@@ -436,7 +471,7 @@ impl FollowingDecision {
 // plus usable space for this tick's trapezoidal travel and subsequent braking:
 // (v + u) dt / 2 + u² / (2b) <= D. If the initial state is already outside
 // this envelope, request the deceleration needed to stop within D immediately.
-fn stopping_limit(v: f64, space: f64, leader: f64, b: f64, dt: f64) -> f64 {
+pub(crate) fn stopping_limit(v: f64, space: f64, leader: f64, b: f64, dt: f64) -> f64 {
     if space.is_infinite() {
         return f64::INFINITY;
     }
@@ -492,7 +527,11 @@ mod tests {
                 let acceleration =
                     |dt| (model.next_speed(speed, 11.0, gap, leader, 1.0, dt) - speed) / dt;
                 let reference = acceleration(0.2);
-                assert!(if gap.is_finite() {
+                // With no PID history, a moving vehicle starts at its observed
+                // speed and coasts for the first tick. Subsequent ticks ramp up.
+                assert!(if model == TrafficModelPreset::CarlaTm {
+                    (reference + 0.12 + 0.002 * speed * speed).abs() < 1e-9
+                } else if gap.is_finite() {
                     reference < 0.0
                 } else {
                     reference > 0.0

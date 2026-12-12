@@ -152,7 +152,7 @@ fn carla_tm_replays_and_replenishes_without_overlap() {
     };
     let mut world = OpenWorldTraffic::new(network(false, true), config, 42).unwrap();
     let mut replay = world.clone();
-    assert_eq!(world.traffic_model_params().ignore_lights_ratio, 0.08);
+    assert_eq!(world.traffic_model_params().ignore_lights_ratio, 0.0);
     assert_eq!("CarlaTm".parse(), Ok(TrafficModelPreset::CarlaTm));
     for _ in 0..3500 {
         world.step(DT).unwrap();
@@ -404,10 +404,21 @@ fn seeded_followers_start_without_a_braking_wave() {
         world.set_traffic_params(params).unwrap();
         let before: Vec<_> = world.vehicles().iter().map(|v| v.speed).collect();
         assert!(before[0] > 0.0 && before[0] < config.cruise_speed_mps);
-        assert_eq!(before[9], config.cruise_speed_mps);
+        let free_speed = if model == TrafficModelPreset::CarlaTm {
+            world.network().driving_lanes[0].speed_limit
+        } else {
+            config.cruise_speed_mps
+        };
+        assert_eq!(before[9], free_speed);
         world.step(DT).unwrap();
         for (car, speed) in world.vehicles().iter().zip(before) {
-            assert!(car.speed >= speed - 1e-9, "{model:?} {car:?}");
+            let drag = if model == TrafficModelPreset::CarlaTm {
+                assert_eq!(car.tm_control().unwrap().brake, 0.0);
+                (0.12 + 0.002 * speed * speed) * DT
+            } else {
+                0.0
+            };
+            assert!(car.speed >= speed - drag - 1e-9, "{model:?} {car:?}");
         }
     }
 }

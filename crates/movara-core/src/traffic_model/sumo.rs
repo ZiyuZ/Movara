@@ -2,10 +2,18 @@
 //! Distances are bumper-to-bumper, before subtracting the standstill gap.
 //! The caller supplies finite nonnegative speeds, positive braking and dt.
 
-use super::{TrafficModelParams, TrafficModelPreset};
+use super::{FollowingDecision, TrafficModelParams, TrafficModelPreset, stopping_limit};
 
 // SUMO 1.24.0 subtracts one millimetre before solving for a stop.
 const EPS: f64 = 0.001;
+
+pub(super) fn insertion_speed(params: TrafficModelParams, friction: f64, lead: Leader) -> f64 {
+    let b = params.comfort_decel * friction;
+    let distance =
+        lead.gap - params.min_gap_m - EPS + 0.5 * lead.speed.powi(2) / b.max(lead.apparent_decel);
+    let bt = b * params.time_headway_s;
+    (bt * bt + 2.0 * b * distance.max(0.0)).sqrt() - bt
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Integration {
@@ -75,7 +83,7 @@ impl Integration {
     }
 
     fn stop_bound(self, distance: f64, v: f64, b: f64, tau: f64, dt: f64) -> f64 {
-        let d = (distance - EPS).max(0.0);
+        let d = distance.max(0.0);
         match self {
             Self::Ballistic if d == 0.0 => {
                 if v > 0.0 {
@@ -105,6 +113,32 @@ impl Integration {
 }
 
 impl Driver {
+    pub(crate) fn decision(
+        self,
+        speed: f64,
+        desired: f64,
+        leader: Leader,
+        stop: bool,
+        dt: f64,
+    ) -> FollowingDecision {
+        let front = leader.gap.is_finite().then_some(leader);
+        let motion = self.step(Integration::Ballistic, speed, desired, front, stop, dt);
+        let space = if stop {
+            leader.gap
+        } else {
+            leader.gap - self.params.min_gap_m
+        };
+        FollowingDecision {
+            speed: motion.speed,
+            emergency_limit: stopping_limit(speed, space, leader.speed, 2.5 * self.braking(), dt),
+            stop_travel_m: if motion.speed == 0.0 {
+                motion.travel
+            } else {
+                f64::INFINITY
+            },
+        }
+    }
+
     fn braking(self) -> f64 {
         self.params.comfort_decel * self.friction
     }
@@ -163,6 +197,12 @@ impl Driver {
         let mut params = self.params;
         if stop {
             params.min_gap_m = 0.0;
+            // At near-zero speed the IDM dynamic gap vanishes. Finish braking
+            // inside the stopping zone rather than alternating between
+            // standstill and a fresh acceleration on consecutive ticks.
+            if !self.krauss && v <= 0.1 && leader.is_some_and(|l| l.gap <= 0.5) {
+                return method.motion(v, v - b * dt, dt);
+            }
         }
         let free = v + params.max_accel * dt;
         let candidate = if self.krauss {
@@ -175,7 +215,10 @@ impl Driver {
                     let safe = if gap < 0.0 {
                         v - 2.5 * b * dt
                     } else {
-                        method.stop_bound(available, v, b, tau, dt)
+                        // SUMO's scheduled endPos includes the stop solver's
+                        // 1 mm allowance. A real leader retains the allowance.
+                        let d = if stop { available } else { available - EPS };
+                        method.stop_bound(d, v, b, tau, dt)
                     };
                     if gap > 0.0 && (v - safe) / dt > b + EPS {
                         // Two regimes: leader stops first, or both must be
@@ -194,7 +237,7 @@ impl Driver {
                 })
                 .min(free)
         } else {
-            let mut gap = leader.map_or(f64::INFINITY, |l| l.gap);
+            let mut gap = leader.map_or(f64::INFINITY, |l| l.gap + if stop { EPS } else { 0.0 });
             let front = leader.map_or(v, |l| l.speed);
             let mut speed = v;
             let steps = (dt / 0.25).round().max(1.0) as usize;
@@ -217,6 +260,16 @@ impl Driver {
             }
         };
         let end = candidate.min(desired.max(v - b * dt)).max(v - 2.5 * b * dt);
-        method.motion(v, end, dt)
+        let mut result = method.motion(v, end, dt);
+        // A fractional stop reconstructs distance from acceleration. Preserve
+        // the exact line coordinate when only roundoff separates the two.
+        if stop
+            && result.speed == 0.0
+            && let Some(line) = leader
+            && (result.travel - line.gap).abs() <= 8.0 * f64::EPSILON * line.gap
+        {
+            result.travel = line.gap;
+        }
+        result
     }
 }

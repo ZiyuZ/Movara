@@ -1040,47 +1040,6 @@ impl JunctionSignalController {
         (!state.held()).then(|| (state.duration(self.config) - state.elapsed).max(0.0))
     }
 
-    pub(crate) fn late_yellow_or_recent_red(
-        &self,
-        id: u64,
-        group: SignalGroup,
-        approach: Option<ApproachDirection>,
-        left: bool,
-    ) -> bool {
-        let Some(state) = self.junctions.get(&id) else {
-            return false;
-        };
-        if self.legacy_override(group).is_some() {
-            return false;
-        }
-        let scheme = state.timing.phasing_scheme;
-        match self.lane_color(id, group, approach, left) {
-            SignalColor::Yellow => self.remaining_s(id).is_some_and(|s| s <= 1.2),
-            SignalColor::Red
-                if state.phase.is_all_red() && state.elapsed <= 0.8 && !state.held() =>
-            {
-                let yellow = match (scheme, approach, left, group) {
-                    (PhasingScheme::SplitApproach, Some(approach), _, _) => match approach {
-                        ApproachDirection::North => NorthApproachYellow,
-                        ApproachDirection::South => SouthApproachYellow,
-                        ApproachDirection::East => EastApproachYellow,
-                        ApproachDirection::West => WestApproachYellow,
-                    },
-                    (PhasingScheme::ProtectedLeft, _, true, SignalGroup::NorthSouth) => {
-                        NorthSouthLeftYellow
-                    }
-                    (PhasingScheme::ProtectedLeft, _, true, SignalGroup::EastWest) => {
-                        EastWestLeftYellow
-                    }
-                    (_, _, _, SignalGroup::NorthSouth) => NorthSouthYellow,
-                    (_, _, _, SignalGroup::EastWest) => EastWestYellow,
-                };
-                yellow.next(scheme) == state.phase
-            }
-            _ => false,
-        }
-    }
-
     pub fn snapshots(&self) -> Vec<JunctionSignalSnapshot> {
         self.junctions
             .iter()

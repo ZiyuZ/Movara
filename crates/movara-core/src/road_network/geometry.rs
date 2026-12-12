@@ -152,6 +152,7 @@ impl RoadNetwork {
                             index,
                             key,
                             is_junction_lane: road.junction_id.is_some(),
+                            junction_id: None,
                             bicycle_only: matches!(lane.lane_type.as_str(), "biking" | "bicycle"),
                             length,
                             road_s_start: if forward { section.s } else { end },
@@ -492,9 +493,10 @@ impl RoadNetwork {
             ids.entry(id).or_insert_with(&mut allocate);
         }
         let mut centers = BTreeMap::<u64, (Vec3, usize)>::new();
-        for lane in &self.driving_lanes {
+        for lane in &mut self.driving_lanes {
             let road = roads[lane.key.road_id.as_str()];
             if let Some(id) = road.junction_id.as_deref().and_then(|id| ids.get(id)) {
+                lane.junction_id = Some(*id);
                 let center = lane.polyline[lane.polyline.len() / 2];
                 let (sum, count) = centers.entry(*id).or_insert((Vec3::ZERO, 0));
                 *sum = Vec3::new(sum.x + center.x, sum.y + center.y, sum.z + center.z);

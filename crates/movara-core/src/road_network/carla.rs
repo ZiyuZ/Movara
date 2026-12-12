@@ -1,0 +1,335 @@
+//! Per-vehicle Traffic Manager state. Kept on the vehicle so cloning a world
+//! preserves control history and despawning an actor also removes its queue entry.
+use super::{NetworkVehicle, OpenWorldTraffic, RoadNetwork, TrafficModelPreset};
+use crate::carla_tm::{Control, Controller, Speed};
+use crate::error::CoreError;
+use crate::math::DeterministicRng;
+use crate::opendrive::parameter_error;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashSet, VecDeque};
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Settings {
+    pub speed: Option<Speed>,
+    pub distance_to_leading_vehicle: Option<f64>,
+    pub ignore_lights_percentage: Option<f64>,
+    pub auto_lane_change: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(super) struct Driver {
+    settings: Settings,
+    controller: Controller,
+    route: VecDeque<usize>,
+    manual: usize,
+    arrival: Option<Arrival>,
+    draws: u64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Arrival {
+    junction: u64,
+    entered: f64,
+    stopped: Option<f64>,
+    released: bool,
+}
+
+impl OpenWorldTraffic {
+    fn tm_actor_index(&self, id: u64) -> Result<usize, CoreError> {
+        if self.traffic_model() != TrafficModelPreset::CarlaTm {
+            return Err(parameter_error("traffic_model", "CarlaTm required"));
+        }
+        self.vehicles
+            .iter()
+            .position(|v| v.id == id)
+            .filter(|i| *i != 0 || !self.ego_external_physics)
+            .ok_or_else(|| parameter_error("vehicle_id", "expected an automatic motor vehicle"))
+    }
+
+    pub fn tm_vehicle(&self, id: u64) -> Result<&NetworkVehicle, CoreError> {
+        Ok(&self.vehicles[self.tm_actor_index(id)?])
+    }
+
+    /// Replace this actor's overrides. Omitted fields inherit the world defaults.
+    pub fn set_tm_settings(&mut self, id: u64, settings: Settings) -> Result<(), CoreError> {
+        let i = self.tm_actor_index(id)?;
+        if settings.speed.is_some_and(|s| match s {
+            Speed::Percentage(p) => !p.is_finite() || !(s.target(100.0) as f32).is_finite(),
+            Speed::KilometersPerHour(k) => !(k as f32).is_finite() || k < 0.0,
+        }) || settings
+            .distance_to_leading_vehicle
+            .is_some_and(|d| !d.is_finite() || d < 0.0)
+            || settings
+                .ignore_lights_percentage
+                .is_some_and(|p| !(0.0..=100.0).contains(&p))
+        {
+            return Err(parameter_error(
+                "tm_settings",
+                "invalid speed, distance or light probability",
+            ));
+        }
+        self.vehicles[i].tm.get_or_insert_default().settings = settings;
+        Ok(())
+    }
+
+    /// A route consists of connected *future* directed lane indices, excluding the current lane.
+    pub fn set_tm_route(&mut self, id: u64, route: &[usize]) -> Result<(), CoreError> {
+        let i = self.tm_actor_index(id)?;
+        let car = &mut self.vehicles[i];
+        let mut lane = car.lane_index;
+        if car.lane_change.is_some() {
+            return Err(parameter_error(
+                "route",
+                "cannot replace route during a lane change",
+            ));
+        }
+        for &next in route {
+            if !self
+                .network
+                .usable_successors(&self.network.driving_lanes[lane], false)
+                .any(|j| j == next)
+            {
+                return Err(parameter_error(
+                    "route",
+                    format!("lane {next} is not reachable from {lane}"),
+                ));
+            }
+            lane = next;
+        }
+        let driver = car.tm.get_or_insert_default();
+        driver.route = route.iter().copied().collect();
+        driver.manual = route.len();
+        car.planned_successor = route.first().copied();
+        Ok(())
+    }
+}
+
+impl NetworkVehicle {
+    pub(super) fn tm_controller(&self) -> Controller {
+        self.tm.as_ref().map(|tm| tm.controller).unwrap_or_default()
+    }
+
+    pub fn tm_control(&self) -> Option<Control> {
+        self.tm.as_ref()?.controller.last()
+    }
+
+    pub fn tm_route(&self) -> impl Iterator<Item = usize> + '_ {
+        self.tm.iter().flat_map(|tm| tm.route.iter().copied())
+    }
+
+    pub(super) fn tm_cruise(&self, limit: f64, offset: f64) -> f64 {
+        self.tm
+            .as_ref()
+            .and_then(|tm| tm.settings.speed)
+            .unwrap_or(Speed::Percentage(-100.0 * offset))
+            .target(limit)
+    }
+
+    pub(super) fn tm_lane_changes(&self) -> bool {
+        self.tm
+            .as_ref()
+            .is_none_or(|tm| tm.manual == 0 && tm.settings.auto_lane_change.unwrap_or(true))
+    }
+
+    pub(super) fn tm_restore_route(
+        &mut self,
+        original: &Self,
+        path: &[(usize, f64, f64)],
+        lane: usize,
+    ) {
+        let Some(original_tm) = &original.tm else {
+            return;
+        };
+        let tm = self.tm.get_or_insert_default();
+        tm.route.clone_from(&original_tm.route);
+        tm.manual = original_tm.manual;
+        self.planned_successor = original.planned_successor;
+        if original.lane_index == lane {
+            return;
+        }
+        for &(index, _, _) in path.iter().skip(1) {
+            self.tm_advance_route(index);
+            if index == lane {
+                break;
+            }
+        }
+    }
+
+    pub(super) fn tm_advance_route(&mut self, next: usize) {
+        if let Some(tm) = &mut self.tm {
+            if tm.route.pop_front() == Some(next) {
+                tm.manual = tm.manual.saturating_sub(1);
+            } else {
+                tm.route.clear();
+                tm.manual = 0;
+            }
+            self.planned_successor = tm.route.front().copied();
+        }
+    }
+
+    pub(super) fn tm_ignore_light(&mut self, seed: u64, default: f64) -> bool {
+        let tm = self.tm.get_or_insert_default();
+        let p = tm
+            .settings
+            .ignore_lights_percentage
+            .map_or(default, |pct| pct / 100.0);
+        let key = DeterministicRng::from_seed_and_entity(seed, self.id).next_u64();
+        tm.draws = tm.draws.wrapping_add(1);
+        DeterministicRng::from_seed_and_entity(key, tm.draws).next_f64() < p
+    }
+
+    /// Junction id and permission to proceed, while participating in the FIFO.
+    pub fn tm_junction(&self) -> Option<(u64, bool)> {
+        let arrival = self.tm.as_ref()?.arrival.as_ref()?;
+        Some((arrival.junction, arrival.released))
+    }
+
+    pub(super) fn tm_margin(&self, default: f64) -> f64 {
+        self.tm
+            .as_ref()
+            .and_then(|tm| tm.settings.distance_to_leading_vehicle)
+            .unwrap_or(default)
+            .max(0.5)
+    }
+
+    pub(super) fn tm_follow(
+        &mut self,
+        target: f64,
+        leader: (f64, f64, u64),
+        stop: f64,
+        mut params: crate::traffic_model::TrafficModelParams,
+        friction: f64,
+        dt: f64,
+    ) -> (f64, f64) {
+        params.comfort_decel *= friction;
+        self.tm
+            .get_or_insert_default()
+            .controller
+            .drive(self.speed, target, leader, stop, params, dt)
+    }
+}
+
+/// OpenDRIVE also describes long ramps and lane splits as junctions.
+/// Queue only at unsignalized junctions with crossing motor traffic.
+pub(super) fn crossing_junctions(network: &RoadNetwork) -> HashSet<u64> {
+    let mut ids = HashSet::new();
+    for lane in &network.driving_lanes {
+        let Some(id) = lane.junction_id else { continue };
+        if !lane.bicycle_only
+            && network.lane_conflicts(lane.index).iter().any(|zone| {
+                let other = &network.driving_lanes[zone.other_lane];
+                zone.kind == crate::ConflictKind::Crossing
+                    && other.junction_id == Some(id)
+                    && !other.bicycle_only
+            })
+        {
+            ids.insert(id);
+        }
+    }
+    for signal in &network.signalized_junctions {
+        ids.remove(&signal.junction_id);
+    }
+    ids
+}
+
+/// Update routes and choose one queue head per unsignalized intersection from
+/// the same snapshot. Position in the lane loop must not decide priority.
+pub(super) fn plan(
+    network: &RoadNetwork,
+    crossings: &HashSet<u64>,
+    cars: &mut [NetworkVehicle],
+    time: f64,
+    seed: u64,
+) {
+    let mut heads = BTreeMap::<u64, (f64, u64)>::new();
+    for car in cars.iter_mut().filter(|car| !car.is_cyclist()) {
+        let lane = &network.driving_lanes[car.lane_index];
+        let tm = car.tm.get_or_insert_default();
+        if tm
+            .route
+            .front()
+            .is_some_and(|next| !lane.successors.contains(next))
+        {
+            tm.route.clear();
+            tm.manual = 0;
+        }
+        let mut last = lane;
+        let mut distance = lane.length - car.s_along_lane;
+        let horizon = (car.speed * if car.speed > 60.0 / 3.6 { 4.0 } else { 2.0 }).max(15.0);
+        for &index in &tm.route {
+            last = &network.driving_lanes[index];
+            distance += last.length;
+            if distance >= horizon {
+                break;
+            }
+        }
+        while distance < horizon && tm.route.len() < 64 {
+            let options = network.usable_successors(last, false);
+            let count = options.clone().count();
+            if count == 0 {
+                break;
+            }
+            let index = if tm.route.is_empty()
+                && car
+                    .planned_successor
+                    .is_some_and(|n| options.clone().any(|i| i == n))
+            {
+                car.planned_successor.unwrap()
+            } else {
+                let mut rng =
+                    DeterministicRng::from_seed_and_entity(seed ^ last.index as u64, car.id);
+                options
+                    .into_iter()
+                    .nth((rng.next_u64() % count as u64) as usize)
+                    .unwrap()
+            };
+            tm.route.push_back(index);
+            last = &network.driving_lanes[index];
+            distance += last.length;
+        }
+        if let Some(next) = tm.route.front() {
+            car.planned_successor = Some(*next);
+        }
+
+        // Retain the reservation until the vehicle leaves this junction.
+        let next = tm
+            .route
+            .front()
+            .and_then(|&i| network.driving_lanes[i].junction_id);
+        let affected = if let Some(id) = lane.junction_id {
+            tm.arrival.as_ref().filter(|a| a.junction == id).map(|_| id)
+        } else if lane.signal_group.is_none() && lane.length - car.s_along_lane <= 5.0 {
+            next.filter(|id| crossings.contains(id))
+        } else {
+            None
+        };
+        let Some(junction) = affected else {
+            tm.arrival = None;
+            continue;
+        };
+        if tm.arrival.as_ref().is_none_or(|a| a.junction != junction) {
+            tm.arrival = Some(Arrival {
+                junction,
+                entered: time,
+                stopped: None,
+                released: false,
+            });
+        }
+        let arrival = tm.arrival.as_mut().unwrap();
+        if car.speed < 0.001 {
+            arrival.stopped.get_or_insert(time);
+        }
+        let rank = (arrival.entered, car.id);
+        let first = heads.entry(junction).or_insert(rank);
+        if rank < *first {
+            *first = rank;
+        }
+    }
+    for car in cars {
+        if let Some(a) = car.tm.as_mut().and_then(|tm| tm.arrival.as_mut()) {
+            a.released =
+                heads[&a.junction].1 == car.id && a.stopped.is_some_and(|t| time - t + 1e-9 >= 2.0);
+        }
+    }
+}

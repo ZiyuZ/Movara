@@ -218,9 +218,23 @@ fn real_maps_with_full_driver_diversity() {
                         SignalGroup::NorthSouth => signals.north_south != SignalColor::Green,
                         SignalGroup::EastWest => signals.east_west != SignalColor::Green,
                     });
-                    let (point, green_ticks) = anchors
-                        .entry(vehicle.id)
-                        .or_insert((vehicle.pose.position, 0));
+                    // A FIFO can hold a queued actor for several crossings. Reset the
+                    // stall timer only when a different actor actually wins the junction.
+                    let released = vehicle.tm_junction().and_then(|(junction, _)| {
+                        world
+                            .vehicles()
+                            .iter()
+                            .find(|c| c.tm_junction() == Some((junction, true)))
+                            .map(|c| c.id)
+                    });
+                    let (point, green_ticks, last_release) =
+                        anchors
+                            .entry(vehicle.id)
+                            .or_insert((vehicle.pose.position, 0, None));
+                    if released.is_some() && released != *last_release {
+                        *green_ticks = 0;
+                        *last_release = released;
+                    }
                     if (point.x - vehicle.pose.position.x).hypot(point.y - vehicle.pose.position.y)
                         > 0.1
                     {
@@ -472,4 +486,68 @@ fn stopped_cross_traffic_reservation_allows_a_safe_creep() {
         }
     }
     assert!(saw_yield && saw_creep && cleared);
+}
+
+#[test]
+fn tm_crossing_reserves_in_arrival_order_and_consumes_routes() {
+    // Car 2 arrives first. Car 1 must not preempt it via iteration order.
+    let mut net = network(&[
+        road(1, -39.0, 0.0, 0.0, 29.0, Some(3)),
+        road(2, 0.0, -34.0, std::f64::consts::FRAC_PI_2, 24.0, Some(4)),
+        road(3, -10.0, 0.0, 0.0, 30.0, None),
+        road(4, 0.0, -10.0, std::f64::consts::FRAC_PI_2, 30.0, None),
+    ]);
+    for lane in &mut net.driving_lanes[2..] {
+        lane.junction_id = Some(42);
+        lane.is_junction_lane = true;
+    }
+    let mut world = OpenWorldTraffic::new(
+        net,
+        TrafficFlowConfig {
+            traffic_model: TrafficModelPreset::CarlaTm,
+            target_vehicle_count: 2,
+            target_cyclist_count: Some(0),
+            heterogeneity: 0.0,
+            ..Default::default()
+        },
+        42,
+    )
+    .unwrap();
+    for id in [1, 2] {
+        let next = id as usize + 1;
+        world.set_tm_route(id, &[next]).unwrap();
+        assert!(world.set_tm_route(id, &[next, 999]).is_err());
+        assert_eq!(
+            world.tm_vehicle(id).unwrap().tm_route().collect::<Vec<_>>(),
+            [next]
+        );
+    }
+    let mut order = Vec::new();
+    let mut stopped_since = [None; 2];
+    for tick in 0..400 {
+        world.step(0.05).unwrap();
+        let mut released = None;
+        for car in world.vehicles().iter().filter(|c| c.id <= 2) {
+            let start = &mut stopped_since[car.id as usize - 1];
+            if car.speed < 0.001 && car.tm_junction() == Some((42, false)) {
+                start.get_or_insert(tick);
+            }
+            if car.tm_junction() == Some((42, true)) {
+                assert!(released.replace(car.id).is_none());
+                assert!(tick - start.unwrap() >= 40);
+                if !order.contains(&car.id) {
+                    order.push(car.id);
+                }
+            }
+            if car.lane_index >= 2 {
+                assert_eq!(car.tm_route().next(), None);
+                assert_eq!(car.tm_junction(), Some((42, true)));
+            }
+        }
+        if world.vehicles().iter().all(|car| car.id > 2) {
+            break;
+        }
+    }
+    assert_eq!(order, [2, 1]);
+    assert!(world.vehicles().iter().all(|car| car.id > 2));
 }

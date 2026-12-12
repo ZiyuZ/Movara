@@ -959,8 +959,13 @@ fn assert_traffic_runs_without_deadlock_or_overlap(
 fn krauss_and_gipps_use_their_speed_envelopes() {
     use TrafficModelPreset::{Gipps, Krauss};
 
+    // The leader continues braking, while the follower spends one second
+    // reaching the target speed and then brakes to rest (SUMO ballistic).
+    let b = 4.5_f64 * 0.68;
+    let available = 9.0 - 2.5 - 0.001 + 4.0_f64.powi(2) / (2.0 * b);
+    let krauss = ((b * 0.5).powi(2) + b * (2.0 * available - 8.0)).sqrt() - b * 0.5;
     for (model, expected_safe, expected_free) in [
-        (Krauss, 4.844_370_860_927_152, 8.48),
+        (Krauss, krauss, 8.48),
         (Gipps, 3.323_413_371_312_564, 8.246_227_799_541_77),
     ] {
         let safe = model.next_speed(8.0, 13.0, 9.0, 4.0, 0.68, 0.2);

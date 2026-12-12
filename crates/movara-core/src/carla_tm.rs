@@ -40,11 +40,75 @@ pub struct Control {
 pub struct Controller {
     last: Option<Control>,
     deviation: f32,
+    collision_lock: Option<CollisionLock>,
+    brake_pressure: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct CollisionLock {
+    id: u64,
+    first_gap: f64,
+    gap: f64,
 }
 
 impl Controller {
     pub fn last(&self) -> Option<Control> {
         self.last
+    }
+
+    /// Project a lead vehicle onto a straight lane and integrate the pedals
+    /// with Movara's kinematic response. Return free following and actual speed.
+    pub(crate) fn drive(
+        &mut self,
+        v: f64,
+        target: f64,
+        (gap, speed, id): (f64, f64, u64),
+        stop: f64,
+        params: crate::traffic_model::TrafficModelParams,
+        dt: f64,
+    ) -> (f64, f64) {
+        let margin = params.min_gap_m.max(0.5);
+        let tracked = self.collision_lock.filter(|lock| lock.id == id);
+        let reach = tracked
+            .filter(|lock| lock.gap + 4.0 - lock.first_gap < 10.0)
+            .map_or(2.5 + (0.36 * v).powi(2), |lock| lock.gap + 4.0)
+            .max(margin);
+        // Allow 100 ms for closing motion while the brake builds pressure.
+        let projected_gap = gap - 0.1 * (v - speed).max(0.0);
+        self.collision_lock = (projected_gap <= reach).then_some(CollisionLock {
+            id,
+            first_gap: tracked.map_or(gap, |lock| lock.first_gap),
+            gap,
+        });
+        let hazard = self.collision_lock.is_some().then_some(Hazard {
+            margin_m: (gap - margin).max(0.0),
+            relative_speed_mps: (speed - v).abs(),
+            projected_speed_mps: speed,
+        });
+        let previous_brake = self.brake_pressure;
+        let pressure = |control: Control| {
+            if control.emergency {
+                (previous_brake + dt / 0.15).min(1.0)
+            } else {
+                f64::from(control.brake)
+            }
+        };
+        let integrate = |control: Control| {
+            let drive = (4.0 * f64::from(control.throttle)).min(params.max_accel);
+            let drag = 0.12 + 0.002 * v * v;
+            let decel = 3.0 * params.comfort_decel * pressure(control);
+            (v + (drive - drag - decel) * dt).max(0.0)
+        };
+        let approach = (2.0 * params.comfort_decel * stop.max(0.0)).sqrt();
+        // Preserve PID history exactly once, even when collecting diagnostics.
+        let following = (approach < target || stop <= 0.05).then(|| {
+            let mut preview = *self;
+            integrate(preview.step(v, target, hazard, false, dt))
+        });
+        let command = self.step(v, target.min(approach), hazard, stop <= 0.05, dt);
+        self.brake_pressure = pressure(command);
+        let actual = integrate(command);
+        (following.unwrap_or(actual), actual)
     }
 
     /// Execute one synchronous TM decision. A stop request supersedes collision following.
