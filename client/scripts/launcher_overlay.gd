@@ -108,6 +108,9 @@ func _ready() -> void:
 	_label(local, "Traffic model", "交通流模型", 12, true)
 	_model = _picker(local)
 	_model_note = _label(local, "Traffic presets apply to OpenDRIVE maps.", "交通流预设适用于 OpenDRIVE 地图。", 11, true)
+	var local_spacer := Control.new()
+	local_spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	local.add_child(local_spacer)
 	_local_status = _status_label(local)
 	_launch = _primary(local, "Launch Local", "启动本地仿真")
 	_map.item_selected.connect(_local_option_changed)

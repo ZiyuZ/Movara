@@ -92,6 +92,7 @@ func build(palette: CommandPalette, strings: UiStrings, maps: Array[Dictionary],
 	_command_search_button.theme_type_variation = &"ToolbarButton"
 	_command_search_button.icon = _icons.get("search")
 	_search_slot.add_child(_command_search_button)
+	_search_slot.resized.connect(_position_search_button)
 
 	_btn_play = UiStrings.button("Pause", _command_palette.execute_command.bind("sim.run"), "Run / Pause (Space)")
 	_btn_view = UiStrings.button("Map", _command_palette.execute_command.bind("view.toggle"), "Toggle Map / Drive (Tab)")
@@ -239,11 +240,17 @@ func _apply_toolbar_availability() -> void:
 
 
 func refresh_modes(running: bool, is_3d: bool, orbit: bool, manual: bool) -> void:
+	if not _toolbar_state[0]:
+		_btn_play.text = _strings.text("Run", "运行")
+		_btn_play.icon = _icons.get("play")
+		_btn_view.text = _strings.text("View", "视图")
+		_btn_mode.text = _strings.text("Auto", "自动")
+		return
 	_btn_view.text = _strings.text("Overview", "总览") if orbit else (_strings.text("Drive", "驾驶") if is_3d else _strings.text("Digital Map", "电子地图"))
 	_btn_play.text = _strings.text("Pause", "暂停") if running else _strings.text("Run", "运行")
 	_btn_play.icon = _icons.get("pause" if running else "play")
 	_btn_play.theme_type_variation = &"PauseToolbarButton" if running else &"RunToolbarButton"
-	_btn_mode.text = _strings.text("Jolt", "手动") if manual else _strings.text("Auto", "自动")
+	_btn_mode.text = _strings.text("Manual", "手动") if manual else _strings.text("Auto", "自动")
 
 
 func save_window_geometry(window: Dictionary) -> void:
@@ -339,9 +346,16 @@ func _position_search_button() -> void:
 	if _search_slot == null or _command_search_button == null:
 		return
 	var available := _search_slot.size.x
-	var collapsed := available < 120.0
-	var width := 36.0 if collapsed else clampf(available - 8.0, 120.0, 220.0)
-	_command_search_button.text = "" if collapsed else _strings.text("Search commands…   Ctrl+K", "搜索命令… Ctrl+K")
+	_command_search_button.custom_minimum_size.x = 0
+	_command_search_button.text = _strings.text("Search commands…   Ctrl+K", "搜索命令… Ctrl+K")
+	var required := _command_search_button.get_minimum_size().x
+	if available < required + 8.0:
+		_command_search_button.text = "Ctrl+K"
+		required = _command_search_button.get_minimum_size().x
+	var collapsed := available < required + 8.0
+	if collapsed:
+		_command_search_button.text = ""
+	var width := 36.0 if collapsed else minf(available - 8.0, maxf(required, 220.0))
 	_command_search_button.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER if collapsed else HORIZONTAL_ALIGNMENT_LEFT
 	_command_search_button.custom_minimum_size.x = width
 	var h := _btn_play.size.y if _btn_play.size.y > 0.0 else _btn_play.get_combined_minimum_size().y

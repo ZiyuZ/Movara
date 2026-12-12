@@ -48,6 +48,7 @@ var _debug_event_active: Dictionary = {}
 var _debug_event_pending: Dictionary = {}
 var _launch_stage_timings: Dictionary = {}
 var _launch_active_stage := ""
+var _launch_previous_options := {}
 var _launch_stage_start_ms := 0
 var _debug_event_epoch := 0
 var _debug_remote_scope := ""
@@ -513,7 +514,7 @@ func _build_launcher(stage: Control) -> void:
 	_launcher.startup_changed.connect(func(enabled: bool) -> void: _set_launch_option("show_launcher", enabled))
 	_launcher.launch_option_changed.connect(_set_launch_option)
 	_launcher.language_requested.connect(_command_palette.execute_command.bind("preferences.language"))
-	_launcher.return_requested.connect(_dismiss_launcher)
+	_launcher.return_requested.connect(_cancel_launcher)
 	_launcher.visibility_changed.connect(_refresh_toolbar_availability)
 
 
@@ -524,7 +525,9 @@ func _open_startup_launcher() -> void:
 	_panels.hide_dropdowns()
 	if _preferences_dialog != null:
 		_preferences_dialog.close_dialog()
-	_launcher.present(_client_config.values["connection"], not map_data.is_empty(), _flat_2d_only())
+	var connection: Dictionary = _client_config.values["connection"]
+	_launch_previous_options = {"startup_view": connection["startup_view"], "start_paused": connection["start_paused"], "flat_2d_only": _flat_2d_only()}
+	_launcher.present(connection, not map_data.is_empty(), _flat_2d_only())
 	set_ui_interaction_mode(UiInteractionMode.LOCKED_ALL)
 
 
@@ -651,7 +654,17 @@ func _complete_launch() -> void:
 		_quit_client.call_deferred()
 
 
+func _cancel_launcher() -> void:
+	var connection: Dictionary = _client_config.values["connection"]
+	connection["startup_view"] = _launch_previous_options["startup_view"]
+	connection["start_paused"] = _launch_previous_options["start_paused"]
+	_client_config.values["ui"]["flat_2d_only"] = _launch_previous_options["flat_2d_only"]
+	_schedule_settings_save()
+	_dismiss_launcher()
+
+
 func _dismiss_launcher() -> void:
+	_chrome.set_command_checked("preferences.flat_2d_mode", _flat_2d_only())
 	_launcher.complete()
 	set_ui_interaction_mode(UiInteractionMode.FULL_INTERACTIVE)
 
@@ -1135,6 +1148,8 @@ func _toggle_flat_2d_mode() -> void:
 		return
 	var next := not _flat_2d_only()
 	_client_config.values["ui"]["flat_2d_only"] = next
+	if not next and _client_config.values["connection"]["startup_view"] == "flat_2d":
+		_client_config.values["connection"]["startup_view"] = "map"
 	_chrome.set_command_checked("preferences.flat_2d_mode", next)
 	_launcher.apply_preferences(_client_config.values["connection"], next)
 	_schedule_settings_save()
@@ -2428,9 +2443,9 @@ func _refresh_toolbar_availability() -> void:
 
 
 func _refresh_labels() -> void:
-	_chrome.refresh_modes(is_running, is_3d_view, map_orbit_mode, is_manual_ego)
 	var critical := not _critical_sync_fault.is_empty()
 	_refresh_toolbar_availability()
+	_chrome.refresh_modes(is_running, is_3d_view, map_orbit_mode, is_manual_ego)
 	_chrome.set_command_disabled("control.toggle", critical)
 	_chrome.set_command_disabled("backend.toggle", critical)
 	_chrome.set_command_disabled("contact.clear", critical or snapshot_data.get("active_contacts", []).is_empty())
