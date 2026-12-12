@@ -276,6 +276,22 @@ pub struct LaneChange {
     pub(super) signal_lead_s: f64,
 }
 
+/// Longitudinal decisions for the last automatic step. Speeds are in m/s.
+/// Compare with [`NetworkVehicle::speed`] for the executed result.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LongitudinalStep {
+    /// Model proposal for real leaders, before virtual stop constraints.
+    pub following_speed: f64,
+    /// Proposal including virtual stop constraints, before reaction delays.
+    pub nominal_speed: f64,
+    /// Speed used to request travel after driver and road constraints.
+    pub requested_speed: f64,
+    pub emergency_braking: bool,
+    /// Travel shortened by a leader or stop line before path traversal.
+    pub travel_limited: bool,
+    pub swept_clipped: bool,
+}
+
 /// Lightweight deterministic road-following vehicle managed by [`OpenWorldTraffic`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NetworkVehicle {
@@ -309,6 +325,8 @@ pub struct NetworkVehicle {
     /// World-frame velocity change after all movement limits, averaged over the last tick.
     #[serde(skip)]
     realized_acceleration: Vec3,
+    #[serde(skip)]
+    pub longitudinal_step: Option<LongitudinalStep>,
     #[serde(default, skip_serializing)]
     yielding_time: f64,
     #[serde(default)]
@@ -910,6 +928,7 @@ impl OpenWorldTraffic {
         }
         if self.ego_external_physics != enabled {
             ego.realized_acceleration = Vec3::ZERO;
+            ego.longitudinal_step = None;
         }
         self.ego_external_physics = enabled;
         Ok(())

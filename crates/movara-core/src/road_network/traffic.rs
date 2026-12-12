@@ -920,10 +920,11 @@ impl OpenWorldTraffic {
             } else {
                 follow_speed(stop_distance + parameters.min_gap_m, 0.0)
             };
-            let mut decision = follow_speed(gap, leader_speed).combine(stop_speed);
+            let mut following = follow_speed(gap, leader_speed);
             if let Some((target_gap, target_speed)) = target_leader {
-                decision = decision.combine(follow_speed(target_gap, target_speed));
+                following = following.combine(follow_speed(target_gap, target_speed));
             }
+            let decision = following.combine(stop_speed);
             let nominal_speed = decision.speed;
             vehicle.speed = nominal_speed;
             if profile.reaction_delay_s > 0.0 {
@@ -947,6 +948,7 @@ impl OpenWorldTraffic {
                 }
             }
             // Emergency braking always overrides held reactions.
+            let emergency_braking = vehicle.speed > decision.emergency_limit;
             vehicle.speed = vehicle.speed.min(decision.emergency_limit);
             if model == TrafficModelPreset::Krauss {
                 // Sample per driver and reaction interval, not per integration
@@ -981,6 +983,14 @@ impl OpenWorldTraffic {
             vehicle.speed = vehicle.speed.min(sign_speed);
             let requested_travel = (0.5 * original.speed + 0.5 * vehicle.speed) * dt;
             let travel = requested_travel.min(free_distance).min(stop_distance);
+            vehicle.longitudinal_step = Some(super::LongitudinalStep {
+                following_speed: following.speed,
+                nominal_speed,
+                requested_speed: vehicle.speed,
+                emergency_braking,
+                travel_limited: travel < requested_travel,
+                swept_clipped: false,
+            });
             let mut limited_by_traffic = nearest_gap.is_finite() || stop_distance.is_finite();
             if travel < requested_travel {
                 vehicle.speed = 0.0;
@@ -1549,6 +1559,9 @@ fn update_vehicle_motion(
     limited: bool,
 ) {
     let before = super::lane_velocity(original.pose, original.speed);
+    if let Some(step) = &mut vehicle.longitudinal_step {
+        step.swept_clipped = clipped;
+    }
     let after = super::lane_velocity(vehicle.pose, vehicle.speed);
     vehicle.realized_acceleration = Vec3::new(
         (after.x - before.x) / dt,
@@ -1715,6 +1728,7 @@ pub(super) fn spawn_vehicle(
         held_accel: 0.0,
         positive_accel: 0.0,
         realized_acceleration: Vec3::ZERO,
+        longitudinal_step: None,
         yielding_time: 0.0,
         brake_light: false,
         left_blinker: false,
