@@ -2,17 +2,19 @@ extends Control
 ## Straight road draft in metres. Only completed edits leave the canvas.
 
 signal road_drawn(a: Vector2, b: Vector2)
+signal branch_drawn(parent_id: int, a: Vector2, b: Vector2)
 signal road_moved(id: int, a: Vector2, b: Vector2)
 signal road_selected(id: int)
 signal hint_changed(message: String)
 
-enum Drag { NONE, PAN, DRAW, START, END }
+enum Drag { NONE, PAN, DRAW, START, END, BRANCH }
 const LANE := 3.5
 const DEFAULT_ZOOM := 7.0
 const FLIP_Y := Vector2(1, -1)
 const ACCENT := Color("79e0ce")
 const INK := Color("101823")
 const MARK := Color("e8eff9")
+const ERROR := Color("ff9eaa")
 
 var roads: Array = []
 var selected_id := 0
@@ -24,6 +26,11 @@ var _press := Vector2.ZERO
 var _a := Vector2.ZERO
 var _b := Vector2.ZERO
 var _offset := Vector2.ZERO
+var _by_id := {}
+var _branches := {}
+var _station := 0.5
+var _parent := {}
+var _normal := Vector2.ZERO
 
 
 func _ready() -> void:
@@ -37,7 +44,15 @@ func _ready() -> void:
 func set_model(items: Array, selection: int) -> void:
 	cancel_drag()
 	roads = items
+	if selection != selected_id:
+		_station = 0.5
 	selected_id = selection
+	_by_id.clear()
+	_branches.clear()
+	for road: Dictionary in roads:
+		_by_id[road.id] = road
+		if road.has("branch_of"):
+			_branches[road.branch_of] = road
 	queue_redraw()
 
 
@@ -67,6 +82,7 @@ func cancel_drag() -> bool:
 	if _drag == Drag.NONE:
 		return false
 	_drag = Drag.NONE
+	_parent = {}
 	mouse_default_cursor_shape = CURSOR_CROSS
 	queue_redraw()
 	return true
@@ -85,10 +101,34 @@ func _world(p: Vector2) -> Vector2:
 
 
 func _selected() -> Dictionary:
-	for road: Dictionary in roads:
-		if road.id == selected_id:
-			return road
-	return {}
+	return _by_id.get(selected_id, {})
+
+
+func _axis(road: Dictionary) -> Vector2:
+	return (_point(road.end) - _point(road.start)).normalized()
+
+
+func _available(road: Dictionary) -> bool:
+	return not road.is_empty() and not road.has("branch_of") and not _branches.has(road.id)
+
+
+func _junction_origin(road: Dictionary) -> Vector2:
+	var delta := _point(road.end) - _point(road.start)
+	return _point(road.start) + delta.normalized() * (_station * delta.length())
+
+
+func _plus(road: Dictionary, side: int) -> Vector2:
+	var lanes: int = road.forward if side > 0 else road.reverse
+	var out := _axis(road).orthogonal() * side * FLIP_Y
+	return _screen(_junction_origin(road)) + out * (lanes * LANE * _zoom + 21)
+
+
+func _plus_side(p: Vector2, road: Dictionary) -> int:
+	if _available(road):
+		for side: int in [-1, 1]:
+			if p.distance_to(_plus(road, side)) <= 14:
+				return side
+	return 0
 
 
 func _handle(p: Vector2, road: Dictionary) -> Drag:
@@ -121,7 +161,9 @@ func _gui_input(event: InputEvent) -> void:
 	elif event is InputEventMouseMotion:
 		match _drag:
 			Drag.NONE:
-				if _handle(event.position, _selected()) != Drag.NONE:
+				if _plus_side(event.position, _selected()):
+					mouse_default_cursor_shape = CURSOR_CROSS
+				elif _handle(event.position, _selected()) != Drag.NONE and not _branches.has(selected_id):
 					mouse_default_cursor_shape = CURSOR_MOVE
 				else:
 					mouse_default_cursor_shape = CURSOR_POINTING_HAND if _pick(event.position) else CURSOR_CROSS
@@ -141,7 +183,7 @@ func _gui_input(event: InputEvent) -> void:
 		elif event.button_index == MOUSE_BUTTON_LEFT:
 			if event.pressed and _drag == Drag.NONE:
 				_begin(p)
-			elif not event.pressed and _drag in [Drag.START, Drag.END, Drag.DRAW]:
+			elif not event.pressed and _drag in [Drag.START, Drag.END, Drag.DRAW, Drag.BRANCH]:
 				_finish(p)
 		elif event.pressed and _drag == Drag.NONE and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 			var anchor := _world(p)
@@ -156,13 +198,37 @@ func _begin(p: Vector2) -> void:
 	var road := _selected()
 	_drag = _handle(p, road)
 	if _drag != Drag.NONE:
+		if _branches.has(selected_id):
+			cancel_drag()
+			hint_changed.emit("请先删除支路，再调整主路端点。" if chinese else "Remove the branch before moving a main road endpoint.")
+			return
 		_a = _point(road.start)
 		_b = _point(road.end)
+		if road.has("branch_of"):
+			_parent = _by_id[road.branch_of]
+			_normal = _axis(_parent).orthogonal()
+			if (_b - _a).dot(_normal) < 0:
+				_normal = -_normal
 		_offset = (_a if _drag == Drag.START else _b) - _world(p)
+		return
+	var side := _plus_side(p, road)
+	if side:
+		_drag = Drag.BRANCH
+		_parent = road
+		_normal = _axis(road).orthogonal() * side
+		_a = _junction_origin(road)
+		_offset = Vector2.ZERO
+		_preview(p)
 		return
 	var hit := _pick(p)
 	if hit:
 		road_selected.emit(hit)
+		road = _by_id[hit]
+		if _available(road):
+			var a := _point(road.start)
+			var delta := _point(road.end) - a
+			_station = clampf((_world(p) - a).dot(delta) / delta.length_squared(), 0, 1)
+			queue_redraw()
 		return
 	_drag = Drag.DRAW
 	_offset = Vector2.ZERO
@@ -171,28 +237,67 @@ func _begin(p: Vector2) -> void:
 
 
 func _preview(p: Vector2) -> void:
-	if _drag == Drag.START:
-		_a = _world(p) + _offset
+	var target := _world(p) + _offset
+	if _drag == Drag.DRAW:
+		_parent = _by_id.get(_pick(p), {})
+		_a = _world(_press)
+		_b = target
+		if _available(_parent):
+			_b = _a
+			_a = _point(_parent.start) + (_b - _point(_parent.start)).project(_axis(_parent))
+		else:
+			_parent = {}
+	elif _drag == Drag.START:
+		if _parent.is_empty():
+			_a = target
+		else:
+			var road := _selected()
+			var shift := (target - _point(road.start)).project(_axis(_parent))
+			_a = _point(road.start) + shift
+			_b = _point(road.end) + shift
+	elif not _parent.is_empty():
+		_b = _a + _normal * maxf(0, (target - _a).dot(_normal))
 	else:
-		_b = _world(p) + _offset
+		_b = target
 	queue_redraw()
 
 
-func _valid_length() -> bool:
-	var length := _a.distance_to(_b)
-	return length >= 10.0 and length <= 5000.0
+func _clearance(road: Dictionary) -> float:
+	return 16 + LANE * maxi(road.forward, road.reverse)
+
+
+func _branch_spec() -> Dictionary:
+	return _selected() if _drag in [Drag.START, Drag.END] else {"forward": 1, "reverse": 1}
+
+
+func _problem(a: Vector2, b: Vector2, main: Dictionary, branch: Dictionary) -> String:
+	if not main.is_empty():
+		var along := (a - _point(main.start)).dot(_axis(main))
+		var remaining := (_point(main.end) - a).dot(_axis(main))
+		var minimum := _clearance(branch)
+		if minf(along, remaining) < minimum:
+			return ("交点距主路两端均需至少 %.1f 米。" if chinese else "Keep the junction at least %.1f m from both ends.") % minimum
+		if a.distance_to(b) < _clearance(main):
+			return ("支路长度需至少 %.1f 米。" if chinese else "Extend the branch to at least %.1f m.") % _clearance(main)
+	if a.distance_to(b) < 10 or a.distance_to(b) > 5000:
+		return "道路长度需在 10 到 5,000 米之间。" if chinese else "Road length must be between 10 and 5,000 m."
+	return ""
 
 
 func _finish(p: Vector2) -> void:
 	_preview(p)
-	var creating := _drag == Drag.DRAW
+	var gesture := _drag
+	var problem := _problem(_a, _b, _parent, _branch_spec())
+	var parent_id := int(_parent.get("id", 0))
 	cancel_drag()
 	if p.distance_to(_press) < 3.0:
-		if creating:
+		if gesture == Drag.DRAW:
 			road_selected.emit(0)
-	elif not _valid_length():
-		hint_changed.emit("道路长度需在 10 到 5,000 米之间。" if chinese else "Road length must be between 10 and 5,000 m.")
-	elif creating:
+	elif not problem.is_empty():
+		hint_changed.emit(problem)
+	elif gesture in [Drag.DRAW, Drag.BRANCH] and parent_id:
+		branch_drawn.emit(parent_id, _a, _b)
+	elif gesture == Drag.DRAW:
 		road_drawn.emit(_a, _b)
 	else:
 		road_moved.emit(selected_id, _a, _b)
@@ -212,19 +317,7 @@ func _draw() -> void:
 	var origin := _screen(Vector2.ZERO)
 	_grid(origin.x, step * _zoom, size.x, Vector2.RIGHT, Vector2.DOWN * size.y)
 	_grid(origin.y, step * _zoom, size.y, Vector2.DOWN, Vector2.RIGHT * size.x)
-	for road: Dictionary in roads:
-		if road.id != selected_id or _drag == Drag.DRAW:
-			_draw_road(_point(road.start), _point(road.end), road.forward, road.reverse, false)
-	var selected := _selected()
-	if _drag == Drag.DRAW:
-		_draw_road(_a, _b, 1, 1, true)
-	elif not selected.is_empty():
-		var moving := _drag in [Drag.START, Drag.END]
-		var a := _a if moving else _point(selected.start)
-		var b := _b if moving else _point(selected.end)
-		_draw_road(a, b, selected.forward, selected.reverse, true)
-	elif roads.is_empty():
-		_label(size * 0.5, "拖动画出道路" if chinese else "Drag to draw a road", MARK)
+	_draw_roads()
 	var left := Vector2(22, size.y - 22)
 	var right := left + Vector2.RIGHT * metres * _zoom
 	draw_polyline([left + Vector2.UP * 6, left, right, right + Vector2.UP * 6], MARK, 1.5)
@@ -238,7 +331,72 @@ func _grid(origin: float, spacing: float, span: float, axis: Vector2, extent: Ve
 		draw_line(p, p + extent, Color("314458") if i == 0 else color)
 
 
-func _draw_road(a: Vector2, b: Vector2, forward: int, reverse: int, active: bool) -> void:
+func _draw_roads() -> void:
+	var creating := _drag in [Drag.DRAW, Drag.BRANCH]
+	var moving := _drag in [Drag.START, Drag.END]
+	var active := _branch_spec() if creating else _selected()
+	var problem := _problem(_a, _b, _parent, active) if creating or moving else ""
+	var color := ACCENT if problem.is_empty() else ERROR
+	for road: Dictionary in roads:
+		if road.id != selected_id or creating:
+			_draw_road(_point(road.start), _point(road.end), road.forward, road.reverse, Color.TRANSPARENT)
+	var a := _a
+	var b := _b
+	if not active.is_empty():
+		if not creating and not moving:
+			a = _point(active.start)
+			b = _point(active.end)
+		_draw_road(a, b, active.forward, active.reverse, color)
+	elif roads.is_empty():
+		_label(size * 0.5, "拖动画出道路" if chinese else "Drag to draw a road", MARK)
+	for id: int in _branches:
+		var branch: Dictionary = _branches[id]
+		if moving and branch.id == selected_id:
+			continue
+		var error := _problem(_point(branch.start), _point(branch.end), _by_id[id], branch)
+		if not error.is_empty():
+			var center := _screen(_point(branch.start))
+			draw_circle(center, 15, ERROR, false, 3, true)
+			if not creating and not moving and selected_id in [id, branch.id]:
+				_label(Vector2(size.x * 0.5, 28), error, ERROR)
+			continue
+		_draw_junction(_by_id[id], branch, _point(branch.start), _point(branch.end))
+	if not _parent.is_empty():
+		if problem.is_empty():
+			_draw_junction(_parent, active, a, b)
+		var axis := _axis(_parent)
+		var sign_side := 1 if axis.cross(b - a) >= 0 else -1
+		var width: int = _parent.forward if sign_side > 0 else _parent.reverse
+		var offset := axis.orthogonal() * sign_side * FLIP_Y * (width * LANE * _zoom + 21)
+		for bound: Vector2 in [_point(_parent.start), _point(_parent.end)]:
+			var distance := bound.distance_to(a)
+			_label(_screen(a.lerp(bound, 0.5)) + offset, "%.1f m" % distance, ERROR if distance < _clearance(active) else MARK)
+		if not problem.is_empty():
+			_label(Vector2(size.x * 0.5, 28), problem, ERROR)
+	if active.is_empty():
+		return
+	for p: Vector2 in [_screen(a), _screen(b)]:
+		if not creating and _branches.has(selected_id):
+			draw_rect(Rect2(p - Vector2(4, 4), Vector2(8, 8)), MARK)
+		else:
+			draw_circle(p, 8, INK, true, -1, true)
+			draw_circle(p, 6, color, false, 3, true)
+	var right := (b - a).normalized().orthogonal() * FLIP_Y
+	var label_pos: Vector2 = _screen(a.lerp(b, 0.5)) - right * (LANE * _zoom * active.reverse + 24)
+	if not creating and not moving and _available(active):
+		if label_pos.distance_to(_plus(active, -1)) < 60:
+			label_pos -= right * 35
+		for side: int in [-1, 1]:
+			var center := _plus(active, side)
+			draw_line(center, center - right * side * 21, ACCENT, 2, true)
+			draw_circle(center, 13, INK, true, -1, true)
+			draw_circle(center, 11, ACCENT, true, -1, true)
+			draw_line(center - Vector2(6, 0), center + Vector2(6, 0), INK, 2)
+			draw_line(center - Vector2(0, 6), center + Vector2(0, 6), INK, 2)
+	_label(label_pos, "%.1f m" % a.distance_to(b), color)
+
+
+func _draw_road(a: Vector2, b: Vector2, forward: int, reverse: int, accent: Color) -> void:
 	var start := _screen(a)
 	var end := _screen(b)
 	var axis := (end - start).normalized()
@@ -246,7 +404,7 @@ func _draw_road(a: Vector2, b: Vector2, forward: int, reverse: int, active: bool
 	var right := Vector2(-axis.y, axis.x)
 	var shift := right * lane * (forward - reverse) * 0.5
 	var width := lane * (forward + reverse)
-	var accent := ACCENT if _drag in [Drag.NONE, Drag.PAN] or _valid_length() else Color("ff9eaa")
+	var active := accent.a > 0
 	if a != b:
 		draw_line(start + shift, end + shift, accent if active else Color("718298"), width + (5 if active else 2), true)
 		draw_line(start + shift, end + shift, Color("374b5d") if active else Color("334052"), maxf(width, 1), true)
@@ -254,12 +412,59 @@ func _draw_road(a: Vector2, b: Vector2, forward: int, reverse: int, active: bool
 			draw_line(start, end, Color("f6ce85"), clampf(0.16 * _zoom, 1, 5), true)
 			for side: int in [-1, 1]:
 				_draw_lanes(start, end, right * lane * side, axis * side, forward if side == 1 else reverse)
-	if active:
-		for p: Vector2 in [start, end]:
-			draw_circle(p, 8, INK, true, -1, true)
-			draw_circle(p, 6, accent, false, 3, true)
-		var offset := -right * (lane * reverse + 24)
-		_label((start + end) * 0.5 + offset, "%.1f m" % a.distance_to(b), accent)
+
+
+func _draw_junction(main: Dictionary, branch: Dictionary, a: Vector2, b: Vector2) -> void:
+	var along := _axis(main)
+	var out := (b - a).normalized()
+	var main_cut := _clearance(branch) - 10
+	var branch_cut := _clearance(main) - 10
+	# Clear markings inside the same three cut lines as the compiled junction.
+	for pair: Array in [[main, along, -main_cut, main_cut], [branch, out, 0, branch_cut]]:
+		var road: Dictionary = pair[0]
+		var direction: Vector2 = pair[1]
+		var center: Vector2 = a + direction.orthogonal() * LANE * (road.forward - road.reverse) * 0.5
+		var width: float = (road.forward + road.reverse) * LANE * _zoom
+		draw_line(_screen(center + direction * pair[2]), _screen(center + direction * pair[3]), Color("334052"), width + 4, true)
+	if LANE * _zoom < 4:
+		return
+	var stop := a + out * (branch_cut + 1)
+	draw_line(_screen(stop), _screen(stop - out.orthogonal() * LANE * branch.reverse), MARK, maxf(2, 0.4 * _zoom), true)
+	for i in range(-main.reverse + 1, main.forward):
+		var line := a + along.orthogonal() * LANE * i
+		draw_dashed_line(_screen(line - along * main_cut), _screen(line + along * main_cut), Color("b3c2d490"), 1, maxf(4, _zoom), true, true)
+	for side: int in [-1, 1]:
+		var main_dir := along * side
+		var lanes: int = main.forward if side == 1 else main.reverse
+		_turns(a, main_dir, out, main_cut, branch_cut, lanes, branch.forward, true)
+		_turns(a, -out, main_dir, branch_cut, main_cut, lanes, branch.reverse, false)
+
+
+func _turns(a: Vector2, entry: Vector2, exit: Vector2, entry_cut: float, exit_cut: float,
+		main_lanes: int, branch_lanes: int, from_main: bool) -> void:
+	var left := entry.cross(exit) > 0
+	var main_offset := LANE * (0.5 if left else main_lanes - 0.5)
+	var split := ceili(branch_lanes * 0.5)
+	for i in branch_lanes:
+		if branch_lanes > 1 and left != (i < split):
+			continue
+		var branch_offset := LANE * (i + 0.5)
+		var start := a - entry * entry_cut + entry.orthogonal() * (main_offset if from_main else branch_offset)
+		var end := a + exit * exit_cut + exit.orthogonal() * (branch_offset if from_main else main_offset)
+		var corner := start + (end - start).project(entry)
+		var radius := minf(start.distance_to(corner), end.distance_to(corner))
+		var center := corner + (exit - entry) * radius
+		var arc := PackedVector2Array([_screen(start)])
+		for step in 13:
+			var angle := PI * 0.5 * step / 12
+			arc.append(_screen(center + radius * (entry * sin(angle) - exit * cos(angle))))
+		arc.append(_screen(end))
+		var color := ACCENT if from_main else Color("f6ce85")
+		draw_polyline(arc, color, clampf(_zoom * 0.25, 1.3, 4), true)
+		var tip := _screen(end)
+		var wing := exit.orthogonal() * FLIP_Y * minf(5, _zoom)
+		var base := tip - exit * FLIP_Y * wing.length() * 2
+		draw_polyline([base - wing, tip, base + wing], color, 2, true)
 
 
 func _draw_lanes(a: Vector2, b: Vector2, stride: Vector2, direction: Vector2, count: int) -> void:

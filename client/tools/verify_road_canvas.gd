@@ -22,6 +22,7 @@ func _run() -> void:
 	root.add_child(canvas)
 	canvas.size = Vector2(800, 600)
 	canvas.road_drawn.connect(func(a, b): events.append([a, b]))
+	canvas.branch_drawn.connect(func(id, a, b): events.append(["branch", id, a, b]))
 	canvas.road_moved.connect(func(id, a, b): events.append([id, a, b]))
 	canvas.road_selected.connect(func(id): events.append(id))
 	canvas.hint_changed.connect(func(_message): events.append("hint"))
@@ -67,5 +68,54 @@ func _run() -> void:
 		push_error("Canvas events %s, input %s, zoom %s, pan %s" % [events, items, zoom_ok, pan_ok])
 		quit(1)
 		return
+	if not await _branches():
+		quit(1)
+		return
 	print("Road canvas checks passed.")
 	quit()
+
+
+func _drag(a: Vector2, b: Vector2) -> void:
+	_button(a, true)
+	var motion := InputEventMouseMotion.new()
+	motion.position = b
+	motion.relative = b - a
+	motion.button_mask = MOUSE_BUTTON_MASK_LEFT
+	root.push_input(motion, true)
+	await process_frame
+	_button(b, false)
+
+
+func _branches() -> bool:
+	events.clear()
+	canvas.set_model([], 0)
+	canvas.fit_roads()
+	var main := {"id": 7, "start": [-50, 0], "end": [50, 0], "forward": 2, "reverse": 1}
+	var branch := {"id": 8, "branch_of": 7, "start": [10, 0], "end": [10, 30], "forward": 2, "reverse": 3}
+	var original := [main, branch].duplicate(true)
+	canvas.set_model([main], 7)
+	var origin := canvas.size * 0.5
+	await _drag(origin + Vector2(0, 70), origin + Vector2(12, 161))
+	await _drag(origin + Vector2(0, 70), origin + Vector2(12, 160))
+	# Select a point ten metres from the middle, then drag its upper plus.
+	_button(origin + Vector2(70, 0), true)
+	_button(origin + Vector2(70, 0), false)
+	await _drag(origin + Vector2(70, -46), origin + Vector2(75, -210))
+	await _drag(origin + Vector2(-140, -210), origin + Vector2(-132, -10))
+	await _drag(origin + Vector2(-280, -210), origin + Vector2(-280, 0))
+	canvas.set_model([main, branch], 7)
+	await _drag(origin + Vector2(-350, 0), origin + Vector2(-300, 20))
+	canvas.set_model([main, branch], 8)
+	await _drag(origin + Vector2(70, -210), origin + Vector2(95, -245))
+	await _drag(origin + Vector2(70, 0), origin + Vector2(140, 34))
+	await _drag(origin + Vector2(70, 0), origin + Vector2(175, 0))
+	var expected := [
+		["branch", 7, Vector2.ZERO, Vector2(0, -23)], "hint",
+		7, ["branch", 7, Vector2(10, 0), Vector2(10, 30)],
+		["branch", 7, Vector2(-20, 0), Vector2(-20, 30)], "hint",
+		"hint", [8, Vector2(10, 0), Vector2(10, 35)], [8, Vector2(20, 0), Vector2(20, 30)], "hint",
+	]
+	if events != expected or original != [main, branch]:
+		push_error("Branch events %s, input %s" % [events, [main, branch]])
+		return false
+	return true
