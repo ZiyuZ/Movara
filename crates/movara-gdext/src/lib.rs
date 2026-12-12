@@ -410,14 +410,13 @@ impl MovaraBridge {
         matches!(self.backend, Backend::OpenDrive { .. })
     }
 
-    /// Set the OpenDRIVE car-following model by its PascalCase preset name
-    /// (Idm, IdmStandard, IdmCautious, IdmAggressive, Krauss, Gipps, or CarlaTm).
+    /// Change the walking law without respawning local pedestrians.
     #[func]
     pub fn set_pedestrian_model(&mut self, model: GString) -> bool {
         let Backend::OpenDrive { traffic, .. } = &mut self.backend else {
             return self.fail_non_fatal("Pedestrian models require a local OpenDRIVE map");
         };
-        match serde_json::from_value(serde_json::Value::String(model.to_string())) {
+        match model.to_string().parse::<movara_core::PedestrianModel>() {
             Ok(value) => traffic.set_pedestrian_model(value),
             Err(err) => return self.fail_non_fatal(err.to_string()),
         }

@@ -489,3 +489,47 @@ fn native_pedestrians_wait_for_a_fast_approach_then_cross_after_clearance() {
             .all(|p| matches!(p.behavior, PedestrianBehaviorState::Crossing { .. }))
     );
 }
+
+#[test]
+fn native_vehicle_negotiates_an_unsignalized_crossing_and_resumes() {
+    let mut world = OpenWorldTraffic::new(
+        crossing_network(false),
+        TrafficFlowConfig {
+            traffic_model: TrafficModelPreset::MovaraNative,
+            target_vehicle_count: 1,
+            target_cyclist_count: Some(0),
+            target_pedestrian_count: Some(2),
+            heterogeneity: 0.0,
+            ..Default::default()
+        },
+        42,
+    )
+    .unwrap();
+    let mut early = false;
+    let mut crossed = false;
+    for _ in 0..1000 {
+        world.step(DT).unwrap();
+        assert_separated(&world);
+        let car = &world.vehicles()[0];
+        let waiting = world.pedestrians().iter().any(|p| {
+            matches!(
+                p.behavior,
+                PedestrianBehaviorState::WaitingAtCrosswalk { .. }
+            )
+        });
+        let crossing = world
+            .pedestrians()
+            .iter()
+            .any(|p| matches!(p.behavior, PedestrianBehaviorState::Crossing { .. }));
+        early |= waiting
+            && !crossing
+            && car.longitudinal_step.unwrap().stop_reason
+                == Some(movara_core::road_network::StopReason::Pedestrian);
+        crossed |= crossing && car.pose.position.x < 60.;
+        if car.pose.position.x > 63. {
+            assert!(early && crossed, "early={early}, crossed={crossed}");
+            return;
+        }
+    }
+    panic!("traffic did not resume");
+}

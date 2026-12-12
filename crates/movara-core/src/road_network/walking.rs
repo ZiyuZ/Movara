@@ -35,7 +35,31 @@ impl Default for Walker {
     }
 }
 
+impl std::str::FromStr for PedestrianModel {
+    type Err = CoreError;
+
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        match name {
+            "MovaraNative" => Ok(Self::MovaraNative),
+            "SocialForce" => Ok(Self::SocialForce),
+            "CollisionFreeSpeed" => Ok(Self::CollisionFreeSpeed),
+            _ => Err(crate::opendrive::parameter_error(
+                "pedestrian_model",
+                format!("unknown walking law {name:?}"),
+            )),
+        }
+    }
+}
+
 impl PedestrianModel {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::MovaraNative => "MovaraNative",
+            Self::CollisionFreeSpeed => "CollisionFreeSpeed",
+            Self::SocialForce => "SocialForce",
+        }
+    }
+
     pub(super) fn speed(self, v: f64, free: f64, gap: f64, leader: f64, dt: f64) -> f64 {
         // Distances are edge to edge. Contact is enforced by a separate sweep.
         let next = match self {
