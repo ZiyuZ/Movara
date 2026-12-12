@@ -556,6 +556,30 @@ fn tm_crossing_reserves_in_arrival_order_and_consumes_routes() {
     }
 }
 
+#[test]
+fn tm_queue_looks_through_short_approach_sections() {
+    let mut roads = tm_roads(0, 0.0, 0.0, 0.0, "42", false, false);
+    let baseline = verify_tm_crossing(network(&roads));
+    // The first arrival has two extra lane sections in the last three metres.
+    for offset in [21, 23] {
+        roads[1] = roads[1].replace(
+            "</lanes>",
+            &format!(
+                r#"<laneSection s="{offset}"><right><lane id="-1" type="driving">
+            <width sOffset="0" a="3.5" b="0" c="0" d="0"/>
+            </lane></right></laneSection></lanes>"#
+            ),
+        );
+    }
+    let split = verify_tm_crossing(network(&roads));
+    for (a, b) in baseline.into_iter().zip(split) {
+        assert!(
+            a.abs_diff(b) <= 5,
+            "release shifted by more than 0.25 s: {a} vs {b}"
+        );
+    }
+}
+
 fn tm_intersection(
     base: usize,
     x: f64,
@@ -565,6 +589,18 @@ fn tm_intersection(
     bridge: bool,
     bypass: bool,
 ) -> RoadNetwork {
+    network(&tm_roads(base, x, y, heading, junction, bridge, bypass))
+}
+
+fn tm_roads(
+    base: usize,
+    x: f64,
+    y: f64,
+    heading: f64,
+    junction: &str,
+    bridge: bool,
+    bypass: bool,
+) -> Vec<String> {
     let (sin, cos) = heading.sin_cos();
     let mut roads = Vec::new();
     let mut links = String::new();
@@ -622,11 +658,15 @@ fn tm_intersection(
         roads.push(spec);
     }
     roads.push(format!(r#"<junction id="{junction}">{links}</junction>"#));
-    network(&roads)
+    roads
 }
 
-fn verify_tm_crossing(net: RoadNetwork) {
-    let junction = net.driving_lanes[2].junction_id.unwrap();
+fn verify_tm_crossing(net: RoadNetwork) -> [u32; 2] {
+    let junction = net
+        .driving_lanes
+        .iter()
+        .find_map(|lane| lane.junction_id)
+        .unwrap();
     let mut world = OpenWorldTraffic::new(
         net,
         TrafficFlowConfig {
@@ -651,10 +691,27 @@ fn verify_tm_crossing(net: RoadNetwork) {
     }
     let mut order = Vec::new();
     let mut stopped_since = [None; 2];
+    let mut approaches = BTreeMap::new();
+    let mut releases = [0; 2];
     for tick in 0..400 {
         world.step(0.05).unwrap();
         let mut released = None;
         for car in world.vehicles().iter().filter(|c| c.id <= 2) {
+            if car.tm_junction() == Some((junction, false)) {
+                let road = &world.network().driving_lanes[car.lane_index];
+                let remaining = road.length - car.s_along_lane
+                    + car
+                        .tm_route()
+                        .map(|i| &world.network().driving_lanes[i])
+                        .take_while(|lane| !lane.is_junction_lane)
+                        .map(|lane| lane.length)
+                        .sum::<f64>();
+                let arrival = *approaches.entry(car.id).or_insert(remaining);
+                assert!((3.5..=5.).contains(&arrival), "queued at {arrival} m");
+                if car.speed < 0.001 {
+                    assert!((1.4..=2.5).contains(&remaining), "stopped at {remaining} m");
+                }
+            }
             let start = &mut stopped_since[car.id as usize - 1];
             if car.speed < 0.001 && car.tm_junction() == Some((junction, false)) {
                 assert_eq!(
@@ -667,6 +724,7 @@ fn verify_tm_crossing(net: RoadNetwork) {
                 assert!(released.replace(car.id).is_none());
                 assert!(tick - start.unwrap() >= 40);
                 if !order.contains(&car.id) {
+                    releases[car.id as usize - 1] = tick;
                     order.push(car.id);
                 }
             }
@@ -682,6 +740,8 @@ fn verify_tm_crossing(net: RoadNetwork) {
     }
     assert_eq!(order, [2, 1]);
     assert!(world.vehicles().iter().all(|car| car.id > 2));
+    println!("TM queue: first distance {approaches:?}, release ticks {releases:?}");
+    releases
 }
 
 #[test]

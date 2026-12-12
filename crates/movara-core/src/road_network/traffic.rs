@@ -1059,9 +1059,9 @@ impl OpenWorldTraffic {
                 light_stop(lane).filter(|&stop| view.is_none() || station <= stop)
             };
             let mut line_reason = StopReason::Signal;
-            if let Some((_, false)) = vehicle.tm_junction() {
+            if let Some(entry) = vehicle.tm_queue_entry() {
                 line_reason = StopReason::JunctionQueue;
-                stop_line = Some(signal_stop(lane));
+                stop_line = Some((entry - SIGNAL_STOP_MARGIN).max(0.0));
             }
             if parameters.keep_clear
                 && !lane.is_junction_lane

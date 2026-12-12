@@ -31,6 +31,7 @@ pub(super) struct Driver {
 struct Arrival {
     junction: u64,
     entered: f64,
+    entry_s: f64,
     stopped: Option<f64>,
     released: bool,
 }
@@ -185,6 +186,11 @@ impl NetworkVehicle {
         Some((arrival.junction, arrival.released))
     }
 
+    pub(super) fn tm_queue_entry(&self) -> Option<f64> {
+        let arrival = self.tm.as_ref()?.arrival.as_ref()?;
+        (!arrival.released).then_some(arrival.entry_s)
+    }
+
     pub(super) fn tm_margin(&self, default: f64) -> f64 {
         self.tm
             .as_ref()
@@ -249,6 +255,42 @@ pub(super) fn crossing_lanes(network: &RoadNetwork) -> Vec<bool> {
     crosses
 }
 
+// Measure the five-metre lookahead along the selected route, including
+// short sections. A signal or a different junction terminates the approach.
+fn queue_entry(
+    network: &RoadNetwork,
+    crossings: &[bool],
+    lane: &super::DirectedLane,
+    station: f64,
+    tm: &Driver,
+) -> Option<(u64, f64)> {
+    if let Some(id) = lane.junction_id {
+        return tm
+            .arrival
+            .as_ref()
+            .filter(|a| a.junction == id)
+            .map(|_| (id, 0.0));
+    }
+    if lane.signal_group.is_some() {
+        return None;
+    }
+    let mut entry_s = lane.length;
+    for &i in &tm.route {
+        if entry_s - station > 5.0 {
+            break;
+        }
+        let next = &network.driving_lanes[i];
+        if let Some(id) = next.junction_id {
+            return crossings[i].then_some((id, entry_s));
+        }
+        if next.signal_group.is_some() {
+            break;
+        }
+        entry_s += next.length;
+    }
+    None
+}
+
 /// Update routes and choose one queue head per unsignalized intersection from
 /// the same snapshot. Position in the lane loop must not decide priority.
 pub(super) fn plan(
@@ -308,20 +350,8 @@ pub(super) fn plan(
             car.planned_successor = Some(*next);
         }
 
-        // Retain the reservation until the vehicle leaves this junction.
-        let next = tm
-            .route
-            .front()
-            .filter(|&&i| crossings[i])
-            .and_then(|&i| network.driving_lanes[i].junction_id);
-        let affected = if let Some(id) = lane.junction_id {
-            tm.arrival.as_ref().filter(|a| a.junction == id).map(|_| id)
-        } else if lane.signal_group.is_none() && lane.length - car.s_along_lane <= 5.0 {
-            next
-        } else {
-            None
-        };
-        let Some(junction) = affected else {
+        let Some((junction, entry_s)) = queue_entry(network, crossings, lane, car.s_along_lane, tm)
+        else {
             tm.arrival = None;
             continue;
         };
@@ -329,11 +359,13 @@ pub(super) fn plan(
             tm.arrival = Some(Arrival {
                 junction,
                 entered: time,
+                entry_s,
                 stopped: None,
                 released: false,
             });
         }
         let arrival = tm.arrival.as_mut().unwrap();
+        arrival.entry_s = entry_s;
         if car.speed < 0.001 {
             arrival.stopped.get_or_insert(time);
         }
