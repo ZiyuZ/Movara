@@ -1467,6 +1467,13 @@ fn update_vehicle_motion(
     clipped: bool,
     limited: bool,
 ) {
+    let before = super::lane_velocity(original.pose, original.speed);
+    let after = super::lane_velocity(vehicle.pose, vehicle.speed);
+    vehicle.realized_acceleration = Vec3::new(
+        (after.x - before.x) / dt,
+        (after.y - before.y) / dt,
+        (after.z - before.z) / dt,
+    );
     let acceleration = (vehicle.speed - original.speed) / dt;
     vehicle.positive_accel = acceleration.max(0.0);
     vehicle.stopped_s = if vehicle.speed < 0.15 {
@@ -1626,6 +1633,7 @@ pub(super) fn spawn_vehicle(
         perceived_accel_timer: driver_profile.reaction_delay_s,
         held_accel: 0.0,
         positive_accel: 0.0,
+        realized_acceleration: Vec3::ZERO,
         yielding_time: 0.0,
         brake_light: false,
         left_blinker: false,

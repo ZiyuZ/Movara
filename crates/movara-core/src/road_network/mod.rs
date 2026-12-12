@@ -306,6 +306,9 @@ pub struct NetworkVehicle {
     held_accel: f64,
     #[serde(default)]
     positive_accel: f64,
+    /// World-frame velocity change after all movement limits, averaged over the last tick.
+    #[serde(skip)]
+    realized_acceleration: Vec3,
     #[serde(default, skip_serializing)]
     yielding_time: f64,
     #[serde(default)]
@@ -314,6 +317,16 @@ pub struct NetworkVehicle {
     pub left_blinker: bool,
     #[serde(default)]
     pub right_blinker: bool,
+}
+
+fn lane_velocity(pose: Pose3, speed: f64) -> Vec3 {
+    let (sin, cos) = pose.yaw.sin_cos();
+    let (slope, horizontal) = pose.pitch.sin_cos();
+    Vec3::new(
+        speed * horizontal * cos,
+        speed * horizontal * sin,
+        -speed * slope,
+    )
 }
 
 fn background_vehicle_kind() -> EntityKind {
@@ -638,15 +651,6 @@ impl OpenWorldTraffic {
 
     /// Entity state shared by the OpenDRIVE Python and Godot frontends.
     pub fn entity_snapshots(&self) -> Vec<EntitySnapshot> {
-        let velocity = |pose: Pose3, speed: f64| {
-            let (sin, cos) = pose.yaw.sin_cos();
-            let (slope, horizontal) = pose.pitch.sin_cos();
-            Vec3::new(
-                speed * horizontal * cos,
-                speed * horizontal * sin,
-                -speed * slope,
-            )
-        };
         let ego = self.vehicles.first().map(|first| first.id);
         let mut entities: Vec<_> = self
             .road_users()
@@ -677,14 +681,15 @@ impl OpenWorldTraffic {
                     footprint: Footprint::Rectangle { length, width },
                     height,
                     pose: vehicle.pose,
-                    linear_velocity: if vehicle.is_cyclist() {
-                        velocity(vehicle.pose, vehicle.speed)
-                    } else {
+                    linear_velocity: if is_ego && self.ego_external_physics {
+                        // sync_ego_pose stores horizontal speed only.
                         let (sin, cos) = vehicle.pose.yaw.sin_cos();
                         Vec3::new(vehicle.speed * cos, vehicle.speed * sin, 0.0)
+                    } else {
+                        lane_velocity(vehicle.pose, vehicle.speed)
                     },
                     angular_velocity: Vec3::ZERO,
-                    acceleration: Vec3::ZERO,
+                    acceleration: vehicle.realized_acceleration,
                     speed: vehicle.speed,
                     steering_angle: 0.0,
                     brake_light: vehicle.brake_light,
@@ -710,7 +715,7 @@ impl OpenWorldTraffic {
                     footprint: pedestrian.footprint(),
                     height: pedestrian.height(),
                     pose: pedestrian.pose,
-                    linear_velocity: velocity(pedestrian.pose, pedestrian.speed),
+                    linear_velocity: lane_velocity(pedestrian.pose, pedestrian.speed),
                     angular_velocity: Vec3::ZERO,
                     acceleration: Vec3::ZERO,
                     speed: pedestrian.speed,
@@ -890,6 +895,9 @@ impl OpenWorldTraffic {
             ego.brake_light = false;
             ego.left_blinker = false;
             ego.right_blinker = false;
+        }
+        if self.ego_external_physics != enabled {
+            ego.realized_acceleration = Vec3::ZERO;
         }
         self.ego_external_physics = enabled;
         Ok(())

@@ -383,3 +383,36 @@ fn identical_followers_use_the_same_start_of_step_leader_state() {
         }
     }
 }
+
+#[test]
+fn snapshot_reports_velocity_change_after_following_constraints() {
+    let config = TrafficFlowConfig {
+        target_vehicle_count: 2,
+        target_cyclist_count: Some(0),
+        heterogeneity: 0.0,
+        ..Default::default()
+    };
+    let mut net = network(false, false);
+    for point in &mut net.driving_lanes[0].polyline {
+        point.z = point.x * 0.1;
+    }
+    let mut world = OpenWorldTraffic::new(net, config, 42).unwrap();
+    let before = world.entity_snapshots();
+    assert_eq!(before[0].acceleration, Vec3::ZERO);
+    assert!(before[0].linear_velocity.z > 0.0);
+    world.step(DT).unwrap();
+    let after = world.entity_snapshots();
+    assert!(after[0].acceleration.x < 0.0);
+    for (a, b) in before.iter().zip(&after) {
+        assert_eq!(a.id, b.id);
+        for (start, end, acceleration) in [
+            (a.linear_velocity.x, b.linear_velocity.x, b.acceleration.x),
+            (a.linear_velocity.y, b.linear_velocity.y, b.acceleration.y),
+            (a.linear_velocity.z, b.linear_velocity.z, b.acceleration.z),
+        ] {
+            assert!((end - start - acceleration * DT).abs() < 1e-9);
+        }
+    }
+    world.set_ego_external_physics(true).unwrap();
+    assert_eq!(world.entity_snapshots()[0].acceleration, Vec3::ZERO);
+}
