@@ -157,7 +157,7 @@ ScenarioEvent
 | 动作 | 适用目标 | 关键参数 | 执行机制 |
 | :--- | :--- | :--- | :--- |
 | `SuddenCross` | `RoadsidePedestrianOrCyclist` 或 `EntityById` | `speed_mps`, `allow_cyclist` | 驱动符合条件的路边行人或非机动车横穿道路，期间保留制动与碰撞判定，结束后回到对侧人行道 |
-| `CutIn` | `AdjacentVehicle` | `side`, `target_speed_mps`, `post_brake_mps2` | 命令相邻车道目标车辆开启转向灯并向主车车道发起 S 曲线强行加塞，可选在并入后附加减速度制造二次急刹压力 |
+| `CutIn` | `AdjacentVehicle` | `side`, `target_speed_mps`, `post_brake_mps2` | 现有车辆和临时生成车辆均需满足[换道许可](network.md#换道许可)与切入间距。目标车辆打灯后沿 S 曲线并入主车车道，可选并入后制动 |
 | `HardBrake` | `LeadVehicle` 或 `EntityById` | `decel_mps2`, `target_speed_mps`, `hold_s` | 强制前车以指定减速度紧急制动至目标车速并点亮刹车灯，维持 `hold_s` 秒后自动释放控制权恢复常规跟驰 |
 
 ### 车辆遮挡下的行人突现

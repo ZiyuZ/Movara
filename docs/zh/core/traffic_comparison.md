@@ -40,6 +40,12 @@ SUMO 的默认换道模型 [LC2013](https://sumo.dlr.de/docs/Definition_of_Vehic
 
 [Movara 换道](../../../crates/movara-core/src/road_network/lane_change.rs) 结合后继车道需求、绕障、速度收益、礼让权重和前后车制动约束。Krauss 使用弹道跟驰预测及安全间距，IDM 使用动态期望间距，CarlaTm 使用逐车设置和控制器副本预测踏板响应。Gipps 的假想换道仍使用 IDM 加速度。换道时预留目标车道并连续改变横向位置。当前的礼让与收益阈值只覆盖 LC2013 的部分行为。
 
+### 地图换道许可与模型对照
+
+五种车辆模型都先检查[地图换道许可](network.md#换道许可)。在 200 米双车道直路上，车辆从 `-2` 道出发，前方 46 米处有障碍物。[绕障回归](../../../crates/movara-core/tests/phase2q_lane_change.rs)固定种子 42，步长 0.02 秒，检查 520 步的位姿、速度和车道。许可为 `both`、`increase` 或省略时，向 `-1` 道并线的轨迹在同一预设内一致。许可为 `none` 或 `decrease` 时，车辆留在原车道并停车。
+
+[CARLA 的路网构建](https://github.com/carla-simulator/carla/blob/3ea166118d2c3c094b13b15c5b7a66a9a279998d/LibCarla/source/carla/trafficmanager/InMemoryMap.cpp)按航点的可换道方向建立相邻连接。SUMO 1.24.0 的 `netconvert` 默认导入双向各两车道直路时，单独切换 `laneChange` 的四种取值或省略该属性，生成的车道均未写出 `changeLeft` 和 `changeRight`。对照换道策略时应先核对两侧实际允许的方向和区间。以上绕障实验检验 Movara 的路网约束，LC2013 请求时机和后车响应另见[换道对照](sumo.md)。
+
 ## CARLA Traffic Manager
 
 本次以 [CARLA 1.0 源码](https://github.com/carla-simulator/carla/tree/3ea166118d2c3c094b13b15c5b7a66a9a279998d/LibCarla/source/carla/trafficmanager) 和相同版本的 Windows 发行包为参照。早期审查使用 [0.9.16](https://github.com/carla-simulator/carla/tree/294096eb1c38eabf246e4f3a9cdab704e33a7f4c)，两个版本的数值结果应分开记录。
