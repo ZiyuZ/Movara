@@ -21,3 +21,9 @@ mkdirSync(output, { recursive: true });
 const path = fileURLToPath(new URL('index.html', output));
 writeFileSync(path, page);
 console.log(`Generated ${path}`);
+
+const logo = read('../../../../client/assets/icons/movara.svg');
+const home = read('home.html').replace('/* theme */', theme(2)).replace('<!-- logo -->', logo);
+const homePath = fileURLToPath(new URL('home.html', output));
+writeFileSync(homePath, home);
+console.log(`Generated ${homePath}`);
