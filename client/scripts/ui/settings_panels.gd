@@ -64,7 +64,9 @@ var _hint_toggle: CheckButton
 var _bubble_toggle: CheckButton
 var _traffic_status: Label
 var _traffic_keep_clear: CheckButton
-var _traffic_family_buttons: Dictionary = {}
+const VEHICLE_MODELS := ["IdmStandard", "Krauss", "Gipps", "CarlaTm", "MovaraNative"]
+var _vehicle_picker: OptionButton
+var _pedestrian_picker: OptionButton
 var _traffic_style_buttons: Dictionary = {}
 var _traffic_style_row: HBoxContainer
 var _headway_label: Label
@@ -247,7 +249,8 @@ func refresh_language() -> void:
 	reflow.call_deferred()
 
 
-func set_runtime_state(ready: bool, halted: bool, has_contact: bool, opendrive: bool, params_supported: bool, heterogeneity_supported: bool, extended_supported: bool) -> void:
+func set_runtime_state(ready: bool, halted: bool, has_contact: bool, opendrive: bool, params_supported: bool, heterogeneity_supported: bool, extended_supported: bool, pedestrian_supported: bool) -> void:
+	_pedestrian_picker.disabled = not (ready and opendrive and pedestrian_supported) or halted
 	_debug_available = ready and not halted
 	_has_contact = has_contact
 	_traffic_params_supported = params_supported
@@ -411,19 +414,32 @@ func _set_calibration_expanded(expanded: bool) -> void:
 	reflow.call_deferred()
 
 
+func _add_model_picker(column: Container, english: String, chinese: String, models: Array) -> OptionButton:
+	var row := HBoxContainer.new()
+	column.add_child(row)
+	var label := _make_panel_label(row)
+	label.custom_minimum_size.x = 100
+	_strings.label(label, english, chinese)
+	var picker := OptionButton.new()
+	picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for model in models:
+		picker.add_item(model)
+	row.add_child(picker)
+	return picker
+
+
 func _build_traffic_panel() -> void:
 	_traffic_panel = _make_settings_panel("traffic", "Traffic", "交通流")
 	var column := _traffic_panel.content
 	_traffic_panel.custom_minimum_size.x = 365
-	var model_row := HBoxContainer.new()
-	column.add_child(model_row)
-	for preset in ["IdmStandard", "Krauss", "Gipps", "CarlaTm"]:
-		var command := _traffic_command_id(preset)
-		var button := UiStrings.button(_command_palette.command_title(command), _command_palette.execute_command.bind(command))
-		button.toggle_mode = true
-		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		model_row.add_child(button)
-		_traffic_family_buttons[preset] = button
+	_vehicle_picker = _add_model_picker(column, "Vehicles", "车辆模型", VEHICLE_MODELS)
+	_vehicle_picker.item_selected.connect(func(index: int) -> void:
+		_command_palette.execute_command(_traffic_command_id(VEHICLE_MODELS[index])))
+	_pedestrian_picker = _add_model_picker(column, "Pedestrians", "行人模型", ClientConfig.PEDESTRIAN_MODELS.keys())
+	_pedestrian_picker.item_selected.connect(func(index: int) -> void:
+		_client_config.values["connection"]["pedestrian_model"] = ClientConfig.PEDESTRIAN_MODELS.keys()[index]
+		traffic_params_changed.emit(false)
+		settings_changed.emit())
 
 	_traffic_style_row = HBoxContainer.new()
 	column.add_child(_traffic_style_row)
@@ -730,8 +746,14 @@ func refresh_traffic_controls() -> void:
 	var old_size := _traffic_panel.size
 	var model := String(_client_config.values["connection"]["last_traffic_model"])
 	var family := "IdmStandard" if model.begins_with("Idm") else model
-	for key in _traffic_family_buttons:
-		(_traffic_family_buttons[key] as Button).set_pressed_no_signal(key == family)
+	for index in VEHICLE_MODELS.size():
+		_vehicle_picker.set_item_text(index, _command_palette.command_title(_traffic_command_id(VEHICLE_MODELS[index])))
+	_vehicle_picker.select(VEHICLE_MODELS.find(family))
+	var walkers := ClientConfig.PEDESTRIAN_MODELS.keys()
+	for index in walkers.size():
+		var titles: Array = ClientConfig.PEDESTRIAN_MODELS[walkers[index]]
+		_pedestrian_picker.set_item_text(index, _strings.text(titles[0], titles[1]))
+	_pedestrian_picker.select(walkers.find(_client_config.values["connection"]["pedestrian_model"]))
 	var is_idm := family == "IdmStandard"
 	_traffic_style_row.visible = is_idm
 	for key in _traffic_style_buttons:

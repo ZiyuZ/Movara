@@ -413,6 +413,19 @@ impl MovaraBridge {
     /// Set the OpenDRIVE car-following model by its PascalCase preset name
     /// (Idm, IdmStandard, IdmCautious, IdmAggressive, Krauss, Gipps, or CarlaTm).
     #[func]
+    pub fn set_pedestrian_model(&mut self, model: GString) -> bool {
+        let Backend::OpenDrive { traffic, .. } = &mut self.backend else {
+            return self.fail_non_fatal("Pedestrian models require a local OpenDRIVE map");
+        };
+        match serde_json::from_value(serde_json::Value::String(model.to_string())) {
+            Ok(value) => traffic.set_pedestrian_model(value),
+            Err(err) => return self.fail_non_fatal(err.to_string()),
+        }
+        self.last_error.clear();
+        true
+    }
+
+    #[func]
     pub fn set_traffic_model(&mut self, preset: GString) -> bool {
         self.configure_traffic_model(&preset.to_string(), None)
     }
@@ -611,6 +624,7 @@ impl MovaraBridge {
                 let params = traffic.traffic_model_params();
                 let config = TrafficFlowConfig {
                     traffic_model: preset,
+                    pedestrian_model: traffic.pedestrian_model(),
                     heterogeneity: traffic.traffic_heterogeneity(),
                     ..*flow_config
                 };

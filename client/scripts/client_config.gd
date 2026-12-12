@@ -16,6 +16,12 @@ const QUALITY_DEFAULT_SHADOWS := {
 }
 const SANDSTORM_DEFAULTS := {"fog_visibility_m": 85.0, "precip_intensity": 0.85, "cloud_cover": 0.85}
 
+const PEDESTRIAN_MODELS := {
+	"MovaraNative": ["Movara Native", "Movara 原生"],
+	"CollisionFreeSpeed": ["Collision-free speed", "净距限速"],
+	"SocialForce": ["Social force", "社会力"],
+}
+
 const TRAFFIC_DEFAULTS := {
 	"IdmStandard": [1.4, 2.5, 2.0, 3.0],
 	"IdmCautious": [2.0, 3.2, 1.6, 2.6],
@@ -23,6 +29,7 @@ const TRAFFIC_DEFAULTS := {
 	"Krauss": [1.0, 2.5, 2.4, 4.5],
 	"Gipps": [1.0, 2.5, 1.6, 3.2],
 	"CarlaTm": [0.85, 2.0, 2.7, 3.8],
+	"MovaraNative": [1.5, 2.0, 1.8, 2.8],
 }
 
 const COCKPIT_CALIBRATION_LIMITS := {
@@ -124,7 +131,7 @@ const DEFAULTS := {
 	"connection": {
 		"show_launcher": true, "remote_address": DEFAULT_REMOTE_ADDRESS,
 		"startup_view": "map", "start_paused": false,
-		"last_map": "", "last_traffic_model": "IdmStandard",
+		"last_map": "", "last_traffic_model": "IdmStandard", "pedestrian_model": "MovaraNative",
 		"launch_durations": {},
 	},
 	"traffic": {
@@ -281,6 +288,8 @@ func load_settings() -> Error:
 			connection["startup_view"] = "map"
 	if connection["startup_view"] not in ["map", "driving", "flat_2d"]:
 		connection["startup_view"] = "map"
+	if connection["pedestrian_model"] not in PEDESTRIAN_MODELS:
+		connection["pedestrian_model"] = "MovaraNative"
 	if connection["last_traffic_model"] not in TRAFFIC_DEFAULTS:
 		connection["last_traffic_model"] = "IdmStandard"
 	var cockpit: Dictionary = merged["cockpit"]

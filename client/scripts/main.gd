@@ -28,12 +28,14 @@ const TRAFFIC_MODELS := {
 	"Krauss": ["Krauss (SUMO)", "Krauss (SUMO)"],
 	"Gipps": ["Gipps (1981)", "Gipps (1981)"],
 	"CarlaTm": ["Traffic Manager (CARLA)", "Traffic Manager (CARLA)"],
+	"MovaraNative": ["Movara Native", "Movara 原生"],
 }
 const LAUNCHER_TRAFFIC_MODELS := {
 	"IdmStandard": ["IDM", "IDM"],
 	"Krauss": ["Krauss (SUMO)", "Krauss (SUMO)"],
 	"Gipps": ["Gipps (1981)", "Gipps (1981)"],
 	"CarlaTm": ["Traffic Manager (CARLA)", "Traffic Manager (CARLA)"],
+	"MovaraNative": ["Movara Native", "Movara 原生"],
 }
 
 const SUN_PRESETS := SettingsPanels.SUN_PRESETS
@@ -865,6 +867,8 @@ func _send_traffic_params(allow_preset_fallback: bool) -> bool:
 		ok = bool(bridge.call("set_traffic_model", preset))
 	else:
 		return false
+	if ok and not bridge.is_remote() and bridge.has_method("set_pedestrian_model"):
+		ok = bool(bridge.call("set_pedestrian_model", _client_config.values["connection"]["pedestrian_model"]))
 	if ok:
 		_pull_snapshot(true)
 	else:
@@ -2405,7 +2409,8 @@ func _refresh_toolbar_availability() -> void:
 	_chrome.refresh_toolbar(ready, is_3d_view, halted, critical, _flat_2d_only())
 	_panels.set_runtime_state(ready and toolbar_enabled, halted, not snapshot_data.get("active_contacts", []).is_empty(),
 		bridge.is_opendrive_mode(), bridge.has_method("set_traffic_params") or bridge.has_method("set_traffic_model_params"),
-		bridge.has_method("set_traffic_heterogeneity"), bridge.has_method("set_traffic_params"))
+		bridge.has_method("set_traffic_heterogeneity"), bridge.has_method("set_traffic_params"),
+		not bridge.is_remote() and bridge.has_method("set_pedestrian_model"))
 	_panels.set_interactive(toolbar_enabled and not _hud.editing() and not _command_palette.visible and not _preferences_dialog.visible)
 	_scene_3d.ego_vehicle.set_cockpit_rendering_allowed(toolbar_enabled and _in_driver_view() and not _launcher.visible and not _loading_overlay.visible)
 
