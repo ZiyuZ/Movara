@@ -174,6 +174,7 @@ func _run() -> void:
 		await _shot("avenue")
 		editor.request_close()
 		_check(editor.trial.session == null and app._editor == editor, "Back skipped draft")
+	await _test_junction(prefix)
 	_check(original == app._session and app.bridge.get_snapshot_json() == before, "Original world changed")
 	editor.request_close()
 	_check(app.is_running and app._viewport_input_enabled(), "Original session not restored")
@@ -189,3 +190,80 @@ func _run() -> void:
 			DirAccess.remove_absolute(file)
 	print("Road editor verification ", "FAILED" if failed else "passed")
 	quit(1 if failed else 0)
+
+
+func _test_junction(prefix: String) -> void:
+	var editor := app._editor
+	editor._new_project()
+	editor._example.pressed.emit()
+	var doc := editor.project
+	if doc.roads.size() != 2:
+		_check(false, "T-junction example not loaded")
+		return
+	var source := doc.encode()
+	editor.canvas.road_selected.emit(1)
+	editor._delete()
+	_check(doc.roads.is_empty(), "Dangling branch after deletion")
+	editor._history(false)
+	_check(doc.encode() == source and not doc.dirty(), "Junction undo lost geometry")
+	editor.canvas.road_selected.emit(2)
+	editor._delete()
+	_check(doc.roads.size() == 1, "Branch removal lost main road")
+	editor._history(false)
+	await _shot("junction")
+	_key(KEY_F5)
+	while editor.trial.candidate:
+		await process_frame
+	var session := editor.trial.session
+	if not session:
+		_check(false, "T-junction compilation failed: " + editor._status.text)
+		return
+	var index := editor._map.lane_index()
+	var exits := {}
+	for entry in session.map.entry_lanes:
+		var paths := index.paths_from(int(entry))
+		_check(not paths.is_empty(), "Junction has a disconnected entrance")
+		for path in paths:
+			exits[path[-1]] = true
+	_check(exits.size() == session.map.exit_lanes.size(), "Unreachable exit")
+	var point := editor._map.core_to_screen(Vector2(1.75, -26))
+	await process_frame
+	var click := editor._map.get_global_rect().position + point
+	_mouse(click, true)
+	_mouse(click, false)
+	await process_frame
+	_check(editor._card.visible and not editor._card.selected.is_empty(), "Missing lane inspector")
+	if not editor._card.selected.is_empty():
+		var paths := index.paths_from(editor._card.selected.index)
+		_check(paths.size() == 2, "Branch should offer two turns")
+		if not paths.is_empty():
+			editor._card._toggle_path(paths[0])
+			_check(editor._map._route.size() > 2, "Turn path invisible")
+	await _shot("junction-map")
+	_key(KEY_V)
+	await process_frame
+	_check(editor._street_active and editor._preview.visible and not editor._card.visible, "Street view switch")
+	await _shot("junction-street")
+	_key(KEY_SPACE)
+	var state := session.bridge.get_snapshot_json()
+	for preset in [1, 2, 0]:
+		editor._lighting.select(preset)
+		editor._lighting.item_selected.emit(preset)
+		await process_frame
+	_check(state == session.bridge.get_snapshot_json(), "Lighting changed the simulation")
+	_key(KEY_V)
+	_check(not editor._street_active and editor._preview.visible, "Orbit view switch")
+	await _shot("junction-orbit")
+	_key(KEY_ESCAPE)
+	_check(editor.project.selection == 2 and editor.project.encode() == source, "Trial mutated junction")
+	var path := prefix + "-branch.movara.json"
+	editor._store(path)
+	editor._read(path)
+	_check(doc.encode() == source, "Junction round trip changed IDs or shape")
+	DirAccess.remove_absolute(path)
+	editor._new_project()
+	editor.canvas.road_drawn.emit(Vector2(-60, 0), Vector2(60, 0))
+	editor.canvas.branch_drawn.emit(1, Vector2.ZERO, Vector2(0, 45))
+	_check(editor.project.branch_of(1).get("id") == 2, "Canvas branch not recorded")
+	editor._history(false)
+	editor._history(false)

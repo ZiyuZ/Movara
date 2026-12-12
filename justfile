@@ -57,3 +57,4 @@ verify-godot:
     godot --headless --path client -s tools/verify_road_canvas.gd
     godot --headless --path client -s tools/verify_road_editor.gd
     godot --headless --path client -s tools/verify_procedural.gd
+    godot --headless --path client -s tools/verify_sky.gd

@@ -5,6 +5,7 @@ signal closed
 const ClientTheme := preload("res://scripts/ui/ui_theme.gd")
 
 const Package := preload("res://scripts/scene_package.gd")
+const LaneCard := preload("res://scripts/ui/map_lane_card.gd")
 const TrialView := preload("res://scripts/editor/trial_view.gd")
 const Project := preload("res://scripts/editor/road_project.gd")
 const Canvas := preload("res://scripts/editor/road_canvas.gd")
@@ -17,6 +18,12 @@ var project := Project.new()
 var canvas := Canvas.new()
 var trial := Trial.new()
 var _map := Tactical2DView.new()
+var _card := LaneCard.new()
+var _street: Button
+var _lighting := OptionButton.new()
+var _street_active := false
+var _example: Button
+var _remove: Button
 var _title := Label.new()
 var _status := Label.new()
 var _tools: HBoxContainer
@@ -45,6 +52,8 @@ func _ready() -> void:
 	_title.theme_type_variation = &"AccentLabel"
 	header.add_child(_title)
 	_tools = _row(header)
+	_example = _button(_tools, strings.text("T-junction example", "丁字路口示例"), _example_project)
+	_button(_tools, strings.text("New", "新建"), confirm_discard.bind(_new_project), "Ctrl+N")
 	_button(_tools, strings.text("Open", "打开"), _open, "Ctrl+O")
 	_button(_tools, strings.text("Save", "保存"), _save, "Ctrl+S")
 	_button(_tools, strings.text("Save as", "另存为"), _save_as, "Ctrl+Shift+S")
@@ -57,6 +66,14 @@ func _ready() -> void:
 	_run.icon = Palette.load_lucide_icon("play", Color.WHITE)
 	_playback = _row(header)
 	_switch = _button(_playback, "", _switch_view, "Tab")
+	_street = _button(_playback, "", _toggle_street, "V")
+	_lighting.add_item(strings.text("Daylight", "日间"))
+	_lighting.add_item(strings.text("Sunset", "黄昏"))
+	_lighting.add_item(strings.text("Overcast", "阴天"))
+	_lighting.tooltip_text = strings.text("Preview lighting only", "仅调整预览光照")
+	_lighting.item_selected.connect(func(index: int) -> void: _preview.set_lighting(index))
+	_playback.add_child(_lighting)
+	_lighting.hide()
 	_pause = _button(_playback, "", _toggle_pause, "Space")
 	_button(_playback, strings.text("Return to editing", "返回编辑"), _stop, "Esc").theme_type_variation = &"PrimaryButton"
 	_playback.hide()
@@ -70,6 +87,9 @@ func _ready() -> void:
 	canvas.road_drawn.connect(func(a: Vector2, b: Vector2) -> void:
 		project.add(a, b)
 		_refresh())
+	canvas.branch_drawn.connect(func(parent_id: int, a: Vector2, b: Vector2) -> void:
+		project.add(a, b, parent_id)
+		_refresh())
 	canvas.road_moved.connect(func(id: int, a: Vector2, b: Vector2) -> void:
 		project.change(id, {"start": [a.x, a.y], "end": [b.x, b.y]})
 		_refresh())
@@ -80,6 +100,12 @@ func _ready() -> void:
 	stage.add_child(_map)
 	_map.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	_map.hide()
+	_map.add_child(_card)
+	_card.build(_map, strings, Palette.load_lucide_icon("x", ClientTheme.DARK.text))
+	_card.z_as_relative = true
+	_map.map_clicked.connect(func(point: Vector2, _double: bool) -> void: _card.pick(point))
+	_map.map_projection_changed.connect(_card.place)
+	_map.resized.connect(_card.place)
 	add_child(trial)
 	trial.started.connect(_started)
 	trial.failed.connect(_stop)
@@ -101,7 +127,7 @@ func _ready() -> void:
 		picker.item_selected.connect(_set_lanes.bind(key))
 		_properties.add_child(picker)
 		_lanes[key] = picker
-	_button(_properties, strings.text("Delete", "删除"), _delete, "Del")
+	_remove = _button(_properties, strings.text("Delete", "删除"), _delete, "Del")
 
 	_files.access = FileDialog.ACCESS_FILESYSTEM
 	var examples := Package.project_root().path_join("assets/examples")
@@ -146,6 +172,7 @@ func _refresh() -> void:
 	var title := project.path.get_file() if not project.path.is_empty() else strings.text("Untitled", "未命名")
 	_title.text = strings.text("Road editor", "道路编辑器") + "   /   " + title + (" *" if project.dirty() else "")
 	_title.tooltip_text = project.path
+	_example.visible = project.roads.is_empty()
 	_undo.disabled = project._undo.is_empty()
 	_redo.disabled = project._redo.is_empty()
 	_run.disabled = project.roads.is_empty() or trial.candidate != null
@@ -154,11 +181,19 @@ func _refresh() -> void:
 	_status.remove_theme_color_override("font_color")
 	if road.is_empty():
 		_status.text = strings.text("Drag to draw   ·   Right-drag to pan   ·   Scroll to zoom", "左拖画路   ·   右拖平移   ·   滚轮缩放")
+		if project.roads.any(func(item: Dictionary) -> bool: return item.has("branch_of")):
+			_status.text = strings.text("Select the side road to move the junction    ·    F5 to test    ·    V for street view during the run", "选中支路可移动路口    ·    F5 试跑    ·    试跑中按 V 查看街景")
 	else:
+		var linked := not project.branch_of(road.id).is_empty()
+		_remove.text = strings.text("Delete both", "删除两条路") if linked else strings.text("Delete", "删除")
 		for key in _lanes:
 			_lanes[key].select(road[key] - 1)
 		var length_m := Vector2(road.start[0], road.start[1]).distance_to(Vector2(road.end[0], road.end[1]))
 		_status.text = strings.text("Road %d    ·    %.1f m long    ·    %.1f m wide", "道路 %d    ·    长 %.1f 米    ·    宽 %.1f 米") % [road.id, length_m, (road.forward + road.reverse) * 3.5]
+		if road.has("branch_of"):
+			_status.text += strings.text("    ·    Drag the junction along the main road", "    ·    拖动连接点可沿主路移动")
+		elif not linked and length_m >= 39:
+			_status.text += strings.text("    ·    Drag + to add a branch", "    ·    拖动 + 拉出支路")
 
 
 func _message(message: String) -> void:
@@ -195,6 +230,16 @@ func request_close() -> void:
 		_stop()
 		return
 	confirm_discard(func() -> void: closed.emit())
+
+
+func _new_project() -> void:
+	project = Project.new()
+	_refresh()
+	canvas.fit_roads()
+
+
+func _example_project() -> void:
+	confirm_discard(_read.bind(Package.project_root().path_join("assets/examples/junction.movara.json")))
 
 
 func _open() -> void:
@@ -248,6 +293,7 @@ func _start() -> void:
 	_properties.hide()
 	_playback.show()
 	_switch.hide()
+	_street.hide()
 	_pause.hide()
 	canvas.mouse_filter = MOUSE_FILTER_IGNORE
 	canvas.release_focus()
@@ -261,6 +307,8 @@ func _started() -> void:
 	_map.set_opendrive_network(trial.session.map)
 	_switch.text = strings.text("3D view", "三维视图")
 	_switch.show()
+	_street.show()
+	_street.text = strings.text("Street view", "街景")
 	_pause.show()
 	_pause.text = strings.text("Pause", "暂停")
 	_status.remove_theme_color_override("font_color")
@@ -277,9 +325,27 @@ func _switch_view() -> void:
 		_preview = TrialView.new()
 		_map.get_parent().add_child(_preview)
 		_preview.build(trial.session.map, settings.config)
+		_lighting.select(0)
+	_card.clear()
 	_map.visible = not _map.visible
+	_street.text = strings.text("Orbit", "环视") if _street_active and not _map.visible else strings.text("Street view", "街景")
 	_preview.visible = not _map.visible
+	_lighting.visible = _preview.visible
 	_switch.text = strings.text("3D view", "三维视图") if _map.visible else strings.text("Digital map", "电子地图")
+	_present()
+
+
+func _toggle_street() -> void:
+	if _map.visible:
+		_switch_view()
+		if _map.visible or _street_active:
+			return
+	_street_active = not _street_active
+	if _street_active:
+		_preview.street_view(trial.session.map)
+	else:
+		_preview.orbit_view()
+	_street.text = strings.text("Orbit", "环视") if _street_active else strings.text("Street view", "街景")
 	_present()
 
 
@@ -290,6 +356,12 @@ func _present() -> void:
 	else:
 		_preview.present(snapshot, trial.session.bridge)
 	_status.text = strings.text("%.2f s    ·    %d vehicles", "%.2f 秒    ·    %d 辆车") % [snapshot.sim_time, snapshot.entities.size()]
+	if _map.visible:
+		_status.text += strings.text("    ·    Click a lane to trace turns", "    ·    点选车道查看转向")
+	elif _street_active:
+		_status.text += strings.text("    ·    Right-drag to look around    ·    Scroll to move", "    ·    右拖环顾    ·    滚轮前后移动")
+	else:
+		_status.text += strings.text("    ·    Right-drag to look around    ·    Scroll to zoom", "    ·    右拖环顾    ·    滚轮缩放")
 
 
 func _toggle_pause() -> void:
@@ -299,6 +371,9 @@ func _toggle_pause() -> void:
 
 func _stop(error := "") -> void:
 	trial.cancel()
+	_card.clear()
+	_street_active = false
+	_lighting.hide()
 	if _preview != null:
 		_preview.queue_free()
 		_preview = null
@@ -320,6 +395,8 @@ func _input(event: InputEvent) -> void:
 	if _playback.visible:
 		if event.keycode == KEY_ESCAPE:
 			_stop()
+		elif event.keycode == KEY_V and trial.session:
+			_toggle_street()
 		elif event.keycode == KEY_TAB and trial.session:
 			_switch_view()
 		elif event.keycode == KEY_SPACE and trial.session:
@@ -330,6 +407,7 @@ func _input(event: InputEvent) -> void:
 		match event.keycode:
 			KEY_Z: _history(event.shift_pressed)
 			KEY_Y: _history(true)
+			KEY_N: confirm_discard(_new_project)
 			KEY_O: _open()
 			KEY_S:
 				if event.shift_pressed:

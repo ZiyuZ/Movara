@@ -176,6 +176,15 @@ func _ready() -> void:
 
 	var remote_addr := ""
 	for arg in args:
+		if arg.begins_with("--road-editor="):
+			is_running = false
+			_open_startup_launcher()
+			_open_road_editor()
+			var path: String = arg.trim_prefix("--road-editor=").replace("\\", "/")
+			if not path.is_absolute_path():
+				path = ScenePackage.project_root().path_join(path)
+			_editor._read(path)
+			return
 		if arg.begins_with("--remote="):
 			remote_addr = arg.trim_prefix("--remote=")
 
