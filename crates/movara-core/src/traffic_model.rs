@@ -250,44 +250,59 @@ impl TrafficModelPreset {
         friction_scale: f64,
         dt: f64,
     ) -> f64 {
+        let decision = self.following_decision(
+            params,
+            speed,
+            desired_speed,
+            (gap, leader_speed),
+            friction_scale,
+            dt,
+        );
+        decision.speed.min(decision.emergency_limit)
+    }
+
+    pub(crate) fn following_decision(
+        self,
+        params: TrafficModelParams,
+        speed: f64,
+        desired_speed: f64,
+        (gap, leader_speed): (f64, f64),
+        friction_scale: f64,
+        dt: f64,
+    ) -> FollowingDecision {
         let braking = params.comfort_decel * friction_scale;
         let reaction = params.time_headway_s;
-        match self {
+        let acceleration = match self {
             Self::CarlaTm => {
                 let usable_gap = (gap - params.min_gap_m).max(0.0);
                 let closing = (speed - leader_speed).max(0.0);
                 let following_target =
                     leader_speed + (usable_gap - speed * reaction) / reaction - 0.45 * closing;
                 let target = desired_speed.min(following_target.max(0.0));
-                let acceleration = (1.4 * (target - speed)).clamp(-braking, params.max_accel);
-                let emergency_envelope = (leader_speed.powi(2) + 2.0 * braking * usable_gap).sqrt();
-                (speed + acceleration * dt).max(0.0).min(emergency_envelope)
+                (1.4 * (target - speed)).clamp(-braking, params.max_accel)
             }
             Self::Krauss => {
                 let usable_gap = gap - params.min_gap_m;
                 let safe = leader_speed
                     + (usable_gap - leader_speed * reaction)
                         / ((speed + leader_speed) / (2.0 * braking) + reaction);
-                desired_speed
-                    .min(speed + params.max_accel * dt)
-                    .min(safe.max(0.0))
+                ((safe.max(0.0) - speed) / reaction).min(params.max_accel)
             }
             Self::Gipps => {
-                if desired_speed == 0.0 {
-                    return 0.0;
-                }
-                let ratio = speed / desired_speed;
-                // The free-flow envelope is a speed change over one reaction
-                // interval. Apply its acceleration over the actual tick.
-                let acceleration = 2.5 * params.max_accel * (1.0 - ratio) * (0.025 + ratio).sqrt();
-                let accelerated = speed + acceleration.min(params.max_accel) * dt;
+                let ratio = if desired_speed > 0.0 {
+                    (speed / desired_speed).min(1.0)
+                } else {
+                    1.0
+                };
+                let free = 2.5 * params.max_accel * (1.0 - ratio) * (0.025 + ratio).sqrt();
                 let leader_braking = params.leader_decel_est * friction_scale;
                 let radicand = (braking * reaction).powi(2)
                     + braking
                         * (2.0 * (gap - params.min_gap_m).max(0.0) - speed * reaction
                             + leader_speed.powi(2) / leader_braking);
                 let safe = -braking * reaction + radicand.max(0.0).sqrt();
-                desired_speed.min(accelerated).min(safe).max(0.0)
+                free.min(params.max_accel)
+                    .min((safe.max(0.0) - speed) / reaction)
             }
             Self::IdmStandard | Self::IdmCautious | Self::IdmAggressive => {
                 let acceleration = params.compute_idm_acceleration(
@@ -297,8 +312,21 @@ impl TrafficModelPreset {
                     speed - leader_speed,
                     friction_scale,
                 );
-                (speed + acceleration.max(-2.5 * braking) * dt).max(0.0)
+                acceleration.max(-2.5 * braking)
             }
+        };
+        // Re-evaluate the reaction-horizon proposal on each tick. A reduced
+        // cruise target calls for service braking, not a speed discontinuity.
+        let cruise_limit = desired_speed.max(speed - braking * dt);
+        FollowingDecision {
+            speed: (speed + acceleration * dt).max(0.0).min(cruise_limit),
+            emergency_limit: stopping_limit(
+                speed,
+                gap - params.min_gap_m,
+                leader_speed,
+                2.5 * braking,
+                dt,
+            ),
         }
     }
 
@@ -346,6 +374,44 @@ impl TrafficModelParams {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct FollowingDecision {
+    pub speed: f64,
+    pub emergency_limit: f64,
+}
+
+impl FollowingDecision {
+    pub fn combine(self, other: Self) -> Self {
+        Self {
+            speed: self.speed.min(other.speed),
+            emergency_limit: self.emergency_limit.min(other.emergency_limit),
+        }
+    }
+}
+
+// Assume both vehicles can brake at b. Reserve the leader's stopping distance
+// plus usable space for this tick's trapezoidal travel and subsequent braking:
+// (v + u) dt / 2 + u² / (2b) <= D. If the initial state is already outside
+// this envelope, request the deceleration needed to stop within D immediately.
+fn stopping_limit(v: f64, space: f64, leader: f64, b: f64, dt: f64) -> f64 {
+    if space.is_infinite() {
+        return f64::INFINITY;
+    }
+    let distance = space.max(0.0) + leader.powi(2) / (2.0 * b);
+    if distance <= 0.0 {
+        return 0.0;
+    }
+    if v * v > 2.0 * b * distance {
+        return (v - v * v / (2.0 * distance) * dt).max(0.0);
+    }
+    let half = 0.5 * b * dt;
+    ((half * half + b * (2.0 * distance - v * dt))
+        .max(0.0)
+        .sqrt()
+        - half)
+        .max(0.0)
+}
+
 impl FromStr for TrafficModelPreset {
     type Err = CoreError;
 
@@ -368,6 +434,65 @@ impl FromStr for TrafficModelPreset {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const MODELS: [TrafficModelPreset; 4] = [
+        TrafficModelPreset::IdmStandard,
+        TrafficModelPreset::Krauss,
+        TrafficModelPreset::Gipps,
+        TrafficModelPreset::CarlaTm,
+    ];
+
+    #[test]
+    fn dense_following_and_free_flow_acceleration_are_tick_independent() {
+        for model in MODELS {
+            for (speed, gap, leader) in [(11.0, 9.6, 11.0), (3.0, f64::INFINITY, 0.0)] {
+                let acceleration =
+                    |dt| (model.next_speed(speed, 11.0, gap, leader, 1.0, dt) - speed) / dt;
+                let reference = acceleration(0.2);
+                assert!(if gap.is_finite() {
+                    reference < 0.0
+                } else {
+                    reference > 0.0
+                });
+                for dt in [0.001, 0.01, 0.02, 0.05, 0.1] {
+                    assert!((acceleration(dt) - reference).abs() < 1e-9, "{model:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn braking_leader_preserves_net_clearance_without_geometry_clipping() {
+        for model in MODELS {
+            let margin = model.default_params().min_gap_m;
+            for dt in [0.01_f64, 0.02, 0.05, 0.1, 0.2] {
+                let (mut speed, mut leader, mut gap) = (13.0_f64, 13.0_f64, 18.0);
+                for _ in 0..(15.0 / dt).round() as usize {
+                    let next = model.next_speed(speed, 15.0, gap, leader, 0.68, dt);
+                    let next_leader = (leader - 6.0 * dt).max(0.0);
+                    gap += (leader + next_leader - speed - next) * dt * 0.5;
+                    // Last fractional stop tick uses a full trapezoid.
+                    assert!(gap >= margin - 0.05, "{model:?} dt={dt} gap={gap}");
+                    (speed, leader) = (next, next_leader);
+                }
+                assert!(
+                    speed < 0.05 && gap < margin + 0.1,
+                    "{model:?} {dt} {gap} {speed}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn infeasible_stationary_obstacle_requests_required_braking() {
+        for model in MODELS {
+            let gap = model.default_params().min_gap_m + 4.0;
+            for dt in [0.01, 0.02, 0.1, 0.2] {
+                let next = model.next_speed(12.0, 12.0, gap, 0.0, 1.0, dt);
+                assert!((next - (12.0 - 18.0 * dt)).abs() < 1e-9, "{model:?}");
+            }
+        }
+    }
 
     #[test]
     fn validates_density_and_model_parameter_ranges() {

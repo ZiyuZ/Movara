@@ -845,7 +845,7 @@ impl OpenWorldTraffic {
                 }
             }
             let follow_speed = |gap, leader_speed| {
-                model.next_speed_with_params(
+                model.following_decision(
                     parameters,
                     original.speed,
                     cruise,
@@ -857,7 +857,7 @@ impl OpenWorldTraffic {
             // Use the shared IDM approach to stationary signal and conflict reservations.
             // Virtual leaders sit one standstill gap beyond the intended stop line.
             let stop_speed = if model == TrafficModelPreset::CarlaTm && stop_distance.is_finite() {
-                TrafficModelPreset::IdmStandard.next_speed_with_params(
+                TrafficModelPreset::IdmStandard.following_decision(
                     parameters,
                     original.speed,
                     cruise,
@@ -868,10 +868,11 @@ impl OpenWorldTraffic {
             } else {
                 follow_speed(stop_distance + parameters.min_gap_m, 0.0)
             };
-            let mut nominal_speed = follow_speed(gap, leader_speed).min(stop_speed);
+            let mut decision = follow_speed(gap, leader_speed).combine(stop_speed);
             if let Some((target_gap, target_speed)) = target_leader {
-                nominal_speed = nominal_speed.min(follow_speed(target_gap, target_speed));
+                decision = decision.combine(follow_speed(target_gap, target_speed));
             }
+            let nominal_speed = decision.speed;
             vehicle.speed = nominal_speed;
             if profile.reaction_delay_s > 0.0 {
                 if vehicle.perceived_accel_timer == 0.0 {
@@ -893,6 +894,8 @@ impl OpenWorldTraffic {
                     vehicle.speed = vehicle.speed.min(nominal_speed);
                 }
             }
+            // Emergency braking always overrides held reactions.
+            vehicle.speed = vehicle.speed.min(decision.emergency_limit);
             if model == TrafficModelPreset::Krauss {
                 // Scale the random speed reduction by the tick, independently of routing RNG.
                 vehicle.speed = (vehicle.speed

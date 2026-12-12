@@ -965,11 +965,12 @@ fn krauss_and_gipps_use_their_speed_envelopes() {
     ] {
         let safe = model.next_speed(8.0, 13.0, 9.0, 4.0, 0.68, 0.2);
         let free = model.next_speed(8.0, 13.0, f64::INFINITY, 0.0, 0.68, 0.2);
-        assert!((safe - expected_safe).abs() < 1e-10, "{model:?}: {safe}");
+        let expected_tick = 8.0 + (expected_safe - 8.0) * 0.2;
+        assert!((safe - expected_tick).abs() < 1e-10, "{model:?}: {safe}");
         assert!((free - expected_free).abs() < 1e-10, "{model:?}: {free}");
         assert_eq!(
             model.next_speed(8.0, 0.0, f64::INFINITY, 0.0, 0.68, 0.2),
-            0.0
+            8.0 - model.default_params().comfort_decel * 0.68 * 0.2
         );
         assert_eq!(model.next_speed(8.0, 13.0, 2.5, 0.0, 0.68, 0.2), 0.0);
     }
