@@ -4,6 +4,7 @@ class_name Tactical2DView
 signal pedestrian_clicked(entity_id: int, target_core: Vector2)
 signal map_clicked(pointer: Vector2, activate: bool)
 signal map_pointer_moved(pointer: Vector2)
+signal network_changed
 signal map_panned
 signal map_projection_changed
 
@@ -28,13 +29,121 @@ var camera_yaw: float = 0.0
 const MapGesture := preload("res://scripts/map_gesture.gd")
 var _gesture := MapGesture.new()
 var _roads := RoadMapLayer.new()
+const LaneIndex := preload("res://scripts/map_lane_index.gd")
+const LevelShader := preload("res://scripts/map_level.gdshader")
+var _lane_index: LaneIndex
+var _level_material := ShaderMaterial.new()
+var _level_focus := {}
+var _highlight := {}
+var _focus_a := Vector4.ZERO
+var _focus_b := Vector4.ZERO
+var _fade: Tween
+var _route := PackedVector2Array()
 var _lane_guides_visible := false
 var _prev_by_id: Dictionary = {}
 var _focus_tween: Tween
 var _north_tween: Tween
 
 
+func lane_index() -> LaneIndex:
+	if _lane_index == null:
+		_lane_index = LaneIndex.new()
+		_lane_index.build(opendrive_network)
+	return _lane_index
+
+
+func _reset_lanes() -> void:
+	network_changed.emit()
+	if _fade:
+		_fade.kill()
+	material = null
+	_level_focus = {}
+	_focus_a = Vector4.ZERO
+	_focus_b = Vector4.ZERO
+	_highlight.clear()
+	_route.clear()
+	_lane_index = null
+
+
+func vehicle_lane(entity: Dictionary) -> Dictionary:
+	if opendrive_network.is_empty() or entity.kind == "Pedestrian" or not entity.pose.position.has("z"):
+		return {}
+	var pose := _interp_pose_2d(entity)
+	var z := float(entity.pose.position.z)
+	if _prev_by_id.has(int(entity.id)):
+		z = lerpf(_prev_by_id[int(entity.id)].pose.position.z, z, interp_alpha)
+	return lane_index().vehicle(pose[0], z, pose[1])
+
+
+func show_lane(hit: Dictionary, path: Array = []) -> void:
+	_route.clear()
+	for id in path:
+		for point in lane_index().lanes[id].polyline:
+			_route.append(Vector2(point.x, point.y))
+	var changed: bool = _level_focus.get("index", -1) != hit.get("index", -1)
+	_level_focus = hit
+	if not hit.is_empty():
+		if changed:
+			# On rapid reversal start from the current blend, including a half-faded layer.
+			if not is_zero_approx(_focus_b.w) and absf(_focus_b.z - hit.z) < absf(_focus_a.z - hit.z):
+				var swap := _focus_a
+				_focus_a = _focus_b
+				_focus_b = swap
+			elif absf(_focus_a.z - hit.z) > LaneIndex.SAME_LEVEL_M:
+				_focus_b = _focus_a
+				_focus_a.w = 0.0
+		_focus_a = Vector4(hit.p.x, hit.p.y, hit.z, _focus_a.w)
+		_level_material.set_shader_parameter("focus_a", _focus_a)
+	queue_redraw()
+	if not changed:
+		return
+	if _fade:
+		_fade.kill()
+	var selected: ArrayMesh
+	if not hit.is_empty():
+		selected = lane_index().mesh(hit.index)
+		if not _highlight.has(selected):
+			_highlight[selected] = 0.0
+		material = _level_material
+	var from := _highlight.duplicate()
+	var start_a := _focus_a.w
+	var start_b := _focus_b.w
+	_fade = create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	_fade.tween_method(func(t: float) -> void:
+		for mesh in from:
+			_highlight[mesh] = lerpf(from[mesh], 1.0 if mesh == selected else 0.0, t)
+		_focus_a.w = lerpf(start_a, 1.0 if selected else 0.0, t)
+		_focus_b.w = lerpf(start_b, 0.0, t)
+		_level_material.set_shader_parameter("focus_a", _focus_a)
+		_level_material.set_shader_parameter("focus_b", _focus_b)
+		queue_redraw(), 0.0, 1.0, 0.16)
+	_fade.tween_callback(func() -> void:
+		_highlight.clear()
+		if selected:
+			_highlight[selected] = 1.0
+		else:
+			material = null
+		queue_redraw())
+
+
+func _draw_selection(basis: Transform2D) -> void:
+	for mesh in _highlight:
+		if mesh.get_surface_count() > 0:
+			draw_mesh(mesh, null, basis, Color(1, 1, 1, _highlight[mesh]))
+	if _route.size() > 1:
+		draw_polyline(basis * _route, Color("#5df8ce"), 3.0, true)
+	if _level_focus.is_empty():
+		return
+	var p := core_to_screen(_level_focus.p)
+	var forward := basis.basis_xform(_level_focus.direction).normalized()
+	var side := forward.orthogonal()
+	var arrow := PackedVector2Array([p - 4 * forward - 6 * side, p + 4 * forward, p - 4 * forward + 6 * side])
+	draw_polyline(arrow, Color("#174859"), 5.0, true)
+	draw_polyline(arrow, Color.WHITE, 2.5, true)
+
+
 func _ready() -> void:
+	_level_material.shader = LevelShader
 	clip_contents = true
 	mouse_exited.connect(func() -> void: map_pointer_moved.emit(Vector2.INF))
 	visibility_changed.connect(func() -> void:
@@ -121,6 +230,7 @@ func contains_entity(entity: Dictionary, pointer: Vector2) -> bool:
 
 func set_map_data(data: Dictionary) -> void:
 	cancel_focus()
+	_reset_lanes()
 	map_data = data
 	opendrive_network = {}
 	_roads.build_ring(data)
@@ -132,6 +242,7 @@ func set_map_data(data: Dictionary) -> void:
 
 func set_opendrive_network(net: Dictionary) -> void:
 	cancel_focus()
+	_reset_lanes()
 	opendrive_network = net
 	_roads.build(net)
 	map_data = {}
@@ -265,6 +376,7 @@ func _draw() -> void:
 	var basis := Transform2D(x_axis, x_axis.orthogonal(), core_to_screen(Vector2.ZERO))
 	var tier := RoadMapLayer.semantic_tier(pixels_per_meter)
 	_roads.draw(self, basis, tier, _lane_guides_visible)
+	_draw_selection(basis)
 	if not opendrive_network.is_empty():
 		if tier > 0:
 			_draw_road_signals()
@@ -463,6 +575,23 @@ func _draw_cyclist(pos: Vector2, yaw: float, footprint: Dictionary, stopped: boo
 	draw_line(center + heading * 0.62 - handlebar, center + heading * 0.62 + handlebar, ink, 2.0, true)
 
 
+# Match the local deck fade, keeping vehicles on other levels visible and pickable.
+static func _deck_fade(focus: Vector4, pos: Vector2, z: float) -> float:
+	var distance := pos.distance_to(Vector2(focus.x, focus.y))
+	return (1.0 - smoothstep(24, 65, distance)) * smoothstep(1.5, 3.0, absf(z - focus.z)) * focus.w
+
+
+func entity_outline(entity: Dictionary) -> PackedVector2Array:
+	var rect: Dictionary = entity.footprint.Rectangle
+	var pose := _interp_pose_2d(entity)
+	var center := core_to_screen(pose[0])
+	var forward := Vector2.from_angle(camera_yaw - float(pose[1]))
+	var along := forward * (float(rect.length) * pixels_per_meter * 0.5 + 4.0)
+	var side := forward.orthogonal() * (float(rect.width) * pixels_per_meter * 0.5 + 4.0)
+	return PackedVector2Array([center + along + side, center + along - side, center - along - side,
+		center - along + side, center + along + side])
+
+
 func _draw_entities() -> void:
 	for e in snapshot_data.get("entities", []):
 		var kind: String = e["kind"]
@@ -487,13 +616,17 @@ func _draw_entities() -> void:
 				core_to_screen(pos - fwd * hl + lat * hw),
 			])
 			var fill := STOPPED_COLOR if stopped else (EGO_COLOR if kind == "EgoVehicle" else NPC_COLOR)
-			draw_colored_polygon(corners, fill)
+			var opacity := 1.0
+			if material and e.pose.position.has("z"):
+				var z := float(e.pose.position.z)
+				opacity -= 0.72 * (_deck_fade(_focus_a, pos, z) + _deck_fade(_focus_b, pos, z))
+			draw_colored_polygon(corners, Color(fill, opacity))
 			var outline := PackedVector2Array([corners[0], corners[1], corners[2], corners[3], corners[0]])
-			draw_polyline(outline, Color(0.95, 0.98, 1.0, 0.88), 1.4, true)
+			draw_polyline(outline, Color(0.95, 0.98, 1.0, 0.88 * opacity), 1.4, true)
 			draw_line(
 				core_to_screen(pos),
 				core_to_screen(pos + fwd * (hl + 0.8)),
-				Color(0.98, 0.99, 1.0, 0.95),
+				Color(0.98, 0.99, 1.0, 0.95 * opacity),
 				2.0,
 				true
 			)

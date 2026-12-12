@@ -21,6 +21,7 @@ class Batch:
 	var indices := PackedInt32Array()
 	var mesh := ArrayMesh.new()
 	var layer: int
+	var elevation: float
 
 	func quad(a: Vector2, b: Vector2, c: Vector2, d: Vector2, color: Color) -> void:
 		var i := vertices.size()
@@ -36,6 +37,10 @@ class Batch:
 		var arrays := []
 		arrays.resize(Mesh.ARRAY_MAX)
 		arrays[Mesh.ARRAY_VERTEX] = vertices
+		var heights := PackedVector2Array()
+		heights.resize(vertices.size())
+		heights.fill(Vector2(elevation, 2.0))
+		arrays[Mesh.ARRAY_TEX_UV] = heights
 		arrays[Mesh.ARRAY_COLOR] = colors
 		arrays[Mesh.ARRAY_INDEX] = indices
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
@@ -182,6 +187,7 @@ func _batch(z: float, layer: int) -> Batch:
 	if not _batches.has(key):
 		var batch := Batch.new()
 		batch.layer = layer
+		batch.elevation = roundf(z * 2.0) * 0.5
 		_batches[key] = batch
 	return _batches[key]
 
