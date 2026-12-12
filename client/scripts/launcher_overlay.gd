@@ -3,10 +3,34 @@ extends Control
 signal local_requested(map_id: String, preset: String)
 signal remote_requested(address: String)
 signal launch_option_changed(key: String, value: Variant)
-signal startup_changed(enabled: bool)
+signal import_finished
 signal language_requested
 signal return_requested
-signal editor_requested
+signal editor_requested(entry: Dictionary)
+
+const Library := preload("res://scripts/scene_library.gd")
+var library := Library.new()
+var _list := ItemList.new()
+var _selected := -1
+var _preview := preload("res://scripts/scene_preview.gd").new()
+var _details: VBoxContainer
+var _summary: Label
+var _empty: VBoxContainer
+var _local := HBoxContainer.new()
+var _remote: VBoxContainer
+var _tabs := HBoxContainer.new()
+var _edit: Button
+var _files := FileDialog.new()
+var _export := FileDialog.new()
+var _rename := ConfirmationDialog.new()
+var _name := LineEdit.new()
+var _convert := ConfirmationDialog.new()
+var _cancel: Button
+var _cancelled := false
+var _draft := []
+var _allow_editor := true
+var _existing := ConfirmationDialog.new()
+var _sources := ItemList.new()
 
 const PALETTE := preload("res://scripts/command_palette.gd")
 const UiProgressBar := preload("res://scripts/ui/ui_progress_bar.gd")
@@ -17,7 +41,6 @@ var _language := "en"
 var _localized: Dictionary = {}
 var _maps: Array[Dictionary] = []
 var _models: Dictionary = {}
-var _map: OptionButton
 var _model: OptionButton
 var _host: LineEdit
 var _port: LineEdit
@@ -61,11 +84,16 @@ func _ready() -> void:
 
 	var center := CenterContainer.new()
 	center.mouse_filter = Control.MOUSE_FILTER_PASS
-	add_child(center)
-	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var scroll := ScrollContainer.new()
+	add_child(scroll)
+	scroll.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	center.size_flags_horizontal = SIZE_EXPAND_FILL
+	center.size_flags_vertical = SIZE_EXPAND_FILL
+	scroll.add_child(center)
 
 	var card := PanelContainer.new()
-	card.custom_minimum_size.x = 755
+	card.custom_minimum_size.x = 820
+	resized.connect(func() -> void: card.custom_minimum_size.x = clampf(size.x - 64, 780, 1000))
 	card.theme_type_variation = &"LauncherCard"
 	center.add_child(card)
 	_form = card
@@ -93,35 +121,63 @@ func _ready() -> void:
 	header.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_theme_constant_override("separation", 3)
 	heading.add_child(header)
-	var brand := _label(header, "MOVARA", "MOVARA", 33)
-	brand.theme_type_variation = &"AccentLabel"
-	_label(header, "Multi-Agent Traffic & Driving Simulation", "多智能体交通与驾驶仿真平台", 14, true)
+	_label(header, "Scene library", "场景库", 24).theme_type_variation = &"AccentLabel"
+	heading.add_child(_tabs)
+	var group := ButtonGroup.new()
+	for i in 2:
+		var tab := _action(_tabs, "Local" if i == 0 else "Remote", "本地" if i == 0 else "远程", _switch_page.bind(i))
+		tab.toggle_mode = true
+		tab.button_group = group
 	var language := Button.new()
 	language.text = "EN / 中文"
-	language.focus_mode = Control.FOCUS_NONE
-	language.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	language.pressed.connect(func() -> void: language_requested.emit())
 	heading.add_child(language)
 
-	var choices := HBoxContainer.new()
-	choices.add_theme_constant_override("separation", 14)
-	content.add_child(choices)
-	var local := _mode(choices, "cpu", "Local Core", "本地核心")
-	_label(local, "Map", "地图", 12, true)
-	_map = _picker(local)
-	_label(local, "Traffic model", "交通流模型", 12, true)
-	_model = _picker(local)
-	_model_note = _label(local, "Traffic presets apply to OpenDRIVE maps.", "交通流预设适用于 OpenDRIVE 地图。", 11, true)
-	var local_spacer := Control.new()
-	local_spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	local.add_child(local_spacer)
-	_local_status = _status_label(local)
-	_launch = _primary(local, "Launch Local", "启动本地仿真")
-	_map.item_selected.connect(_local_option_changed)
-	_model.item_selected.connect(_local_option_changed)
-	_launch.pressed.connect(func() -> void: local_requested.emit(_map_id(), _model_id()))
-
-	var remote := _mode(choices, "server", "Remote Core", "远端核心")
+	_local.add_theme_constant_override("separation", 16)
+	content.add_child(_local)
+	var left := _mode(_local, "layers", "Scenes", "我的场景")
+	left.custom_minimum_size.x = 225
+	left.get_parent().custom_minimum_size.x = 260
+	left.get_parent().size_flags_stretch_ratio = 0.56
+	_list.size_flags_vertical = SIZE_EXPAND_FILL
+	_list.custom_minimum_size.y = 178
+	_list.item_selected.connect(_select)
+	left.add_child(_list)
+	_primary(left, "Import scene", "导入场景").pressed.connect(_browse)
+	_action(left, "Import existing maps…", "导入已有地图…", _choose_maps)
+	_editor = _action(left, "New blank scene", "新建空白场景", _blank)
+	_empty = _mode(_local, "globe", "Your library is empty", "场景库为空")
+	_label(_empty, "Import a scene to edit or run it here.", "导入后，在这里选择场景进行编辑或运行。", 15)
+	_label(_empty, "OpenDRIVE  ·  .xodr     /     Movara  ·  .movara.json", "OpenDRIVE  ·  .xodr     /     Movara  ·  .movara.json", 13, true)
+	_details = _mode(_local, "globe", "Scene preview", "场景预览")
+	_preview.custom_minimum_size.y = 168
+	_preview.clip_contents = true
+	_details.add_child(_preview)
+	_summary = Label.new()
+	_summary.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_details.add_child(_summary)
+	var manage := HBoxContainer.new()
+	_details.add_child(manage)
+	_action(manage, "Rename", "重命名", _ask_name)
+	_action(manage, "Duplicate", "复制", _duplicate_scene)
+	_action(manage, "Export", "导出场景", func() -> void: _export.popup_centered_ratio(0.7))
+	_label(_details, "Traffic model", "交通流模型", 12, true)
+	_model = _picker(_details)
+	_model_note = _label(_details, "Draw roads before running this scene.", "请先在编辑器中绘制道路。", 12, true)
+	var options := HBoxContainer.new()
+	_details.add_child(options)
+	_initial_view = _add_launch_option(options, "Initial View", "初始视角", "startup_view")
+	_initial_state = _add_launch_option(options, "Startup State", "启动状态", "start_paused")
+	var actions := HBoxContainer.new()
+	_details.add_child(actions)
+	_edit = _action(actions, "Edit", "编辑场景", _edit_scene)
+	_edit.size_flags_horizontal = SIZE_EXPAND_FILL
+	_launch = _primary(actions, "Run scene", "运行场景")
+	_launch.size_flags_horizontal = SIZE_EXPAND_FILL
+	_launch.pressed.connect(func() -> void: local_requested.emit(selected_id(), _model_id()))
+	_local_status = _status_label(content)
+	var remote := _mode(content, "server", "Remote Core", "远端核心")
+	_remote = remote
 	_label(remote, "Server IP", "服务器 IP", 12, true)
 	_host = LineEdit.new()
 	_host.placeholder_text = "127.0.0.1"
@@ -141,18 +197,11 @@ func _ready() -> void:
 	_host.text_submitted.connect(func(_text: String) -> void: _request_remote())
 	_port.text_submitted.connect(func(_text: String) -> void: _request_remote())
 
-	var options := HBoxContainer.new()
-	options.add_theme_constant_override("separation", 16)
-	content.add_child(options)
-	_initial_view = _add_launch_option(options, "Initial View", "初始视角", "startup_view")
-	_initial_state = _add_launch_option(options, "Startup State", "启动状态", "start_paused")
 	var footer := HBoxContainer.new()
 	footer.alignment = BoxContainer.ALIGNMENT_END
 	content.add_child(footer)
-	_editor = Button.new()
-	_localize(_editor, "Road editor", "道路编辑器")
-	_editor.pressed.connect(func() -> void: editor_requested.emit())
-	footer.add_child(_editor)
+	_setup_dialogs()
+	_switch_page(0)
 	_back = Button.new()
 	_back.focus_mode = Control.FOCUS_NONE
 	_localize(_back, "Return to simulation", "返回仿真")
@@ -187,6 +236,7 @@ func _build_loading_card(center: CenterContainer) -> void:
 	stage.add_child(_loading_stage)
 	_stage_progress.custom_minimum_size.y = 6
 	stage.add_child(_stage_progress)
+	_cancel = _action(content, "Cancel import", "取消导入", cancel_import)
 	_loading_card.hide()
 
 
@@ -236,14 +286,36 @@ func _add_launch_option(parent: HBoxContainer, title: String, chinese: String, k
 	return option
 
 
-func configure(maps: Array[Dictionary], models: Dictionary) -> void:
-	_maps = maps
+func configure(models: Dictionary) -> void:
 	_models = models
-	for entry in _maps:
-		_map.add_item(String(entry["name"]))
 	for model in _models:
 		_model.add_item(String(_models[model][0]))
+	reload()
 	set_language(_language)
+
+
+func reload(preferred := "") -> void:
+	_maps = library.entries()
+	_list.clear()
+	var current := -1 if _maps.is_empty() else 0
+	for i in _maps.size():
+		_list.add_item(_maps[i].name)
+		_list.set_item_tooltip(i, _maps[i].name)
+		if _maps[i].id == preferred:
+			current = i
+	_select(current)
+
+
+func _select(index: int) -> void:
+	_selected = index
+	_empty.get_parent().visible = index < 0
+	_details.get_parent().visible = index >= 0
+	_list.visible = index >= 0
+	if index >= 0:
+		_list.select(index)
+		_list.ensure_current_is_visible()
+	_preview.select(_maps[index] if index >= 0 else {})
+	_refresh_controls()
 
 
 func set_language(language: String) -> void:
@@ -251,8 +323,12 @@ func set_language(language: String) -> void:
 	for control: Control in _localized:
 		var titles: Array = _localized[control]
 		control.set("text", _text(titles[0], titles[1]))
-	for index in _maps.size():
-		_map.set_item_text(index, _text("Built-in Ring", "内置环路") if _maps[index]["source"] == "" else _maps[index]["name"])
+	_refresh_controls()
+	_files.title = _text("Import scenes", "导入场景")
+	_export.title = _text("Choose export folder", "选择导出位置")
+	_rename.title = _text("Rename scene", "重命名场景")
+	_existing.title = _text("Select maps to import", "选择要导入的地图")
+	_convert.title = _text("Create editable copy", "创建可编辑副本")
 	var index := 0
 	for titles in _models.values():
 		_model.set_item_text(index, _text(titles[0], titles[1]))
@@ -271,12 +347,6 @@ func _refresh_initial_view_items() -> void:
 
 func apply_preferences(options: Dictionary, flat_2d_only: bool = false) -> void:
 	_flat_2d_only = flat_2d_only
-	var map_index := 0
-	for index in _maps.size():
-		if _maps[index]["id"] == options["last_map"]:
-			map_index = index
-			break
-	_map.select(map_index)
 	_model.select(maxi(0, _models.keys().find(options["last_traffic_model"])))
 	var raw_addr := String(options.get("remote_address", "127.0.0.1:17890")).strip_edges()
 	var split_idx := raw_addr.rfind(":")
@@ -299,7 +369,10 @@ func apply_preferences(options: Dictionary, flat_2d_only: bool = false) -> void:
 
 
 func present(options: Dictionary, can_return: bool, flat_2d_only: bool = false, local := true) -> void:
+	_allow_editor = local
 	_editor.visible = local
+	reload(selected_id())
+	_switch_page(0 if local else 1)
 	_pending_action = ""
 	_error_message = ""
 	_busy = false
@@ -311,6 +384,7 @@ func present(options: Dictionary, can_return: bool, flat_2d_only: bool = false, 
 
 
 func focus_remote() -> void:
+	_switch_page(1)
 	_host.grab_focus()
 	_host.select_all()
 
@@ -320,6 +394,8 @@ func set_pending(action: String, stage_durations: Dictionary = {}) -> void:
 	_error_message = ""
 	_pending_action = action
 	_form.hide()
+	_cancel.visible = action == "import"
+	_cancel.disabled = false
 	_loading_card.show()
 	_stage_weights.clear()
 	_launch_est_s = 0.0
@@ -334,7 +410,9 @@ func set_pending(action: String, stage_durations: Dictionary = {}) -> void:
 	_launch_progress.set_active(true)
 	_stage_progress.set_active(true)
 	set_process(_launch_est_s > 0.0)
-	if action == "local":
+	if action == "import":
+		set_stage("Collecting scene inputs…", "正在收集场景资源…")
+	elif action == "local":
 		set_stage("Starting simulation core…", "正在启动仿真核心…", 0.0, "core")
 	else:
 		set_stage("Connecting to remote core…", "正在连接远端核心…", 0.0, "core")
@@ -396,6 +474,7 @@ func set_stage(english: String, chinese: String, progress: float = 0.0, stage_ke
 
 
 func show_failure(action: String, message: String) -> void:
+	_switch_page(1 if action == "remote" else 0)
 	_restore_form(_busy)
 	_busy = false
 	_pending_action = action
@@ -414,10 +493,6 @@ func complete() -> void:
 	hide()
 
 
-func _local_option_changed(_index: int) -> void:
-	_refresh_controls()
-
-
 func _request_remote() -> void:
 	if _busy:
 		return
@@ -427,23 +502,31 @@ func _request_remote() -> void:
 		show_failure("remote", _text("Enter a server IP address.", "请输入服务器 IP 地址。"))
 		_host.grab_focus()
 		return
-	if port.is_empty() or not port.is_valid_int():
-		show_failure("remote", _text("Enter a valid numeric port.", "请输入有效的数字端口。"))
+	if not port.is_valid_int() or port.to_int() < 1 or port.to_int() > 65535:
+		show_failure("remote", _text("Enter a port from 1 to 65535.", "端口应为 1 到 65535。"))
 		_port.grab_focus()
 		return
 	remote_requested.emit("%s:%s" % [host, port])
 
 
 func _refresh_controls() -> void:
-	var has_network: bool = _map.selected >= 0 and _map.selected < _maps.size() and _maps[_map.selected]["source"] != ""
-	_map.disabled = _busy
+	var has_network: bool = _selected >= 0 and _maps[_selected].can_run
 	_model.disabled = _busy or not has_network
 	_model_note.visible = not has_network
+	_edit.visible = _allow_editor
+	if _selected >= 0:
+		var entry := _maps[_selected]
+		var kind := _text("Editable", "可编辑") if entry.editable else "OpenDRIVE"
+		_model_note.text = _text("Resolve road conflicts in the editor.", "请在编辑器中修正路网问题。") if not entry.issue.is_empty() else _text("Draw roads before running this scene.", "请先在编辑器中绘制道路。")
+		_model_note.tooltip_text = entry.issue
+		_model_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_summary.text = "%s    ·    %s    ·    r%d" % [entry.name, kind, entry.revision]
+		_edit.text = _text("Edit scene", "编辑场景") if entry.editable else _text("Extract editable copy…", "提取编辑副本…")
 	_host.editable = not _busy
 	_port.editable = not _busy
 	_initial_view.disabled = _busy
 	_initial_state.disabled = _busy
-	_launch.disabled = _busy or _maps.is_empty()
+	_launch.disabled = _busy or not has_network
 	_connect.disabled = _busy
 	_back.disabled = _busy
 
@@ -455,26 +538,32 @@ func _update_status() -> void:
 	var connect_titles: Array = _localized[_connect]
 	_launch.text = _text(launch_titles[0], launch_titles[1])
 	_connect.text = _text(connect_titles[0], connect_titles[1])
-	if not _pending_action in ["local", "remote"]:
+	if not _pending_action in ["local", "remote", "import"]:
 		return
 	if _busy:
 		return
-	var status := _local_status if _pending_action == "local" else _remote_status
+	var status := _local_status if _pending_action != "remote" else _remote_status
 	var prefix := _text("Could not start: ", "启动失败：") if _pending_action == "local" else _text("Could not connect: ", "连接失败：")
+	if _pending_action == "import":
+		prefix = ""
 	status.text = prefix + _error_message
 	status.theme_type_variation = &"DangerLabel"
 	status.show()
 
 
-func _map_id() -> String:
-	return _maps[_map.selected]["id"] if _map.selected >= 0 else ""
+func scenes() -> Array[Dictionary]:
+	return _maps
+
+
+func selected_id() -> String:
+	return _maps[_selected]["id"] if _selected >= 0 else ""
 
 
 func _model_id() -> String:
 	return _models.keys()[_model.selected] if _model.selected >= 0 else ""
 
 
-func _mode(parent: HBoxContainer, icon_name: String, title: String, title_zh: String) -> VBoxContainer:
+func _mode(parent: Container, icon_name: String, title: String, title_zh: String) -> VBoxContainer:
 	var panel := PanelContainer.new()
 	panel.custom_minimum_size.x = 340
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -496,7 +585,7 @@ func _mode(parent: HBoxContainer, icon_name: String, title: String, title_zh: St
 	return column
 
 
-func _primary(parent: VBoxContainer, english: String, chinese: String) -> Button:
+func _primary(parent: Container, english: String, chinese: String) -> Button:
 	var button := Button.new()
 	button.custom_minimum_size.y = 36
 	_localize(button, english, chinese)
@@ -549,3 +638,170 @@ func _localize(control: Control, english: String, chinese: String) -> void:
 
 func _text(english: String, chinese: String) -> String:
 	return chinese if _language == "zh" else english
+
+
+func _action(parent: Control, en: String, zh: String, callback: Callable) -> Button:
+	var button := Button.new()
+	_localize(button, en, zh)
+	button.pressed.connect(callback)
+	parent.add_child(button)
+	return button
+
+
+func _switch_page(index: int) -> void:
+	_tabs.get_child(index).button_pressed = true
+	_local.visible = index == 0
+	_remote.get_parent().visible = index == 1
+	_local_status.visible = index == 0 and not _error_message.is_empty() and _pending_action != "remote"
+
+
+func _setup_dialogs() -> void:
+	_sources.select_mode = ItemList.SELECT_MULTI
+	_sources.custom_minimum_size = Vector2(420, 240)
+	_existing.add_child(_sources)
+	add_child(_existing)
+	_existing.confirmed.connect(func() -> void:
+		var paths := PackedStringArray()
+		for index in _sources.get_selected_items():
+			paths.append(_sources.get_item_metadata(index))
+		if not paths.is_empty():
+			_import_sources(paths))
+	_files.access = FileDialog.ACCESS_FILESYSTEM
+	_files.file_mode = FileDialog.FILE_MODE_OPEN_FILES
+	_files.filters = PackedStringArray(["*.movara.json,*.xodr ; Movara / OpenDRIVE"])
+	_files.files_selected.connect(_import_sources)
+	add_child(_files)
+	_export.access = FileDialog.ACCESS_FILESYSTEM
+	_export.file_mode = FileDialog.FILE_MODE_OPEN_DIR
+	_export.dir_selected.connect(_export_scene)
+	add_child(_export)
+	_rename.add_child(_name)
+	_name.custom_minimum_size.x = 300
+	_rename.confirmed.connect(_rename_scene)
+	add_child(_rename)
+	_convert.confirmed.connect(_make_copy)
+	add_child(_convert)
+
+
+func _choose_maps() -> void:
+	_sources.clear()
+	for item in Library.Package.discover(""):
+		if item.source.ends_with(".xodr"):
+			var index := _sources.add_item(item.name)
+			_sources.set_item_metadata(index, item.source)
+			_sources.set_item_tooltip(index, item.source)
+	if _sources.item_count == 0:
+		show_failure("import", _text("No existing OpenDRIVE maps found.", "没有找到已有的 OpenDRIVE 地图。"))
+		return
+	_existing.popup_centered()
+
+
+func cancel_import() -> void:
+	if _pending_action == "import" and _busy:
+		_cancelled = true
+		_cancel.disabled = true
+
+
+func _browse() -> void:
+	_files.current_file = ""
+	_files.popup_centered_ratio(0.74)
+
+
+func _blank() -> void:
+	editor_requested.emit({})
+
+
+func _import_sources(paths: PackedStringArray, title := "") -> void:
+	if _busy:
+		return
+	_cancelled = false
+	set_pending("import")
+	var selected := selected_id()
+	var issues := []
+	for path in paths:
+		set_stage("Copying " + path.get_file(), "正在收集资源  " + path.get_file())
+		var worker := Thread.new()
+		var error := worker.start(library.stage_source.bind(path))
+		if error != OK:
+			issues.append(error_string(error))
+			break
+		while worker.is_alive():
+			await get_tree().process_frame
+		var stage: Dictionary = worker.wait_to_finish()
+		set_stage("Checking road network…", "正在校验路网…")
+		await get_tree().process_frame
+		if _cancelled:
+			library.cancel(stage)
+			break
+		var result := library.publish(stage, title)
+		if result.ok:
+			selected = result.entry.id
+		else:
+			issues.append(path.get_file() + "  ·  " + result.error)
+	_restore_form(false)
+	_busy = false
+	_pending_action = ""
+	reload(selected)
+	if not issues.is_empty():
+		show_failure("import", "\n".join(issues))
+	import_finished.emit()
+
+
+func _ask_name() -> void:
+	_name.text = _maps[_selected].name
+	_rename.popup_centered()
+	_name.grab_focus()
+	_name.select_all()
+
+
+func _rename_scene() -> void:
+	var error := library.rename_scene(_maps[_selected], _name.text)
+	if error != OK:
+		show_failure("import", error_string(error))
+	else:
+		reload(selected_id())
+
+
+func _duplicate_scene() -> void:
+	var entry := _maps[_selected]
+	_import_sources(PackedStringArray([entry.source]), entry.name + _text(" copy", " 副本"))
+
+
+func _export_scene(parent: String) -> void:
+	var result := library.export_scene(_maps[_selected], parent)
+	if not result.ok:
+		show_failure("import", result.error)
+	else:
+		_local_status.theme_type_variation = &"AccentLabel"
+		_local_status.text = _text("Exported to ", "已导出到 ") + result.path
+		_local_status.show()
+
+
+func _edit_scene() -> void:
+	var entry := _maps[_selected]
+	if entry.editable:
+		editor_requested.emit(entry)
+		return
+	var compiler := MovaraSceneCompiler.new()
+	var raw := compiler.import_draft(entry.source)
+	if raw.is_empty():
+		show_failure("import", compiler.last_error())
+		return
+	var report: Dictionary = JSON.parse_string(raw)
+	_draft = report.roads
+	_convert.dialog_text = _text(
+		"Extract %d straight roads, skipping %d. Flat 3.5 m lanes only.\nConnections, signals, signs and models are omitted.\nThe original scene stays in the library.",
+		"可提取 %d 条独立直路，跳过 %d 条。仅保留平坦的 3.5 米车道。\n省略连接、信号、标志和模型。完整场景仍保留在库中。") % [_draft.size(), report.skipped.size()]
+	_convert.get_ok_button().disabled = _draft.is_empty()
+	_convert.popup_centered()
+
+
+func _make_copy() -> void:
+	var project := Library.Project.new()
+	project.import_roads(_draft)
+	var result := library.save(project, _maps[_selected].name + _text(" draft", " 编辑副本"))
+	if result.ok:
+		reload(result.entry.id)
+		editor_requested.emit(result.entry)
+	else:
+		show_failure("import", result.error)

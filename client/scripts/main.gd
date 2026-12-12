@@ -226,7 +226,7 @@ func _build_ui() -> void:
 	add_child(_chrome)
 	_chrome.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	_chrome.minimum_size_changed.connect(_update_titlebar_height)
-	_chrome.build(_command_palette, _strings, _available_maps, LAUNCHER_TRAFFIC_MODELS, WEATHER_PRESETS, SUN_PRESETS)
+	_chrome.build(_command_palette, _strings, BUILT_IN_MAP, LAUNCHER_TRAFFIC_MODELS, WEATHER_PRESETS, SUN_PRESETS)
 	_update_titlebar_height()
 	# Main view area hosting both 2D tactical view and 3D SubViewport (clipped below top bar)
 	var stage := Control.new()
@@ -431,8 +431,8 @@ func _register_commands() -> void:
 		["search", "搜索"], _toggle_command_palette)
 	_command_palette.register_command("file.editor", "File", "文件", "Road editor",
 		"道路编辑器", ["road", "project", "道路", "工程"], _open_road_editor.bind(true))
-	_command_palette.register_command("file.launcher", "File", "文件", "Open Startup Launcher",
-		"打开启动引导页", ["startup", "launcher", "connection", "启动", "本地", "连接"], _open_startup_launcher)
+	_command_palette.register_command("file.launcher", "File", "文件", "Scene library",
+		"场景库", ["startup", "launcher", "connection", "启动", "本地", "连接"], _open_startup_launcher)
 	_command_palette.register_command("app.quit", "File", "文件", "Quit", "退出客户端", ["close"], _quit_client)
 	if _chrome.native_enabled:
 		_command_palette.register_command("window.minimize", "Window", "窗口", "Minimize", "最小化", [], _chrome.minimize_window)
@@ -455,6 +455,11 @@ func _register_commands() -> void:
 		"切换前挡抬头显示", ["hud", "抬头显示", "前挡"], _toggle_cockpit_option.bind("windshield_hud"))
 	_command_palette.register_command("preferences.language", "Preferences", "偏好设置", "Toggle Language (EN / 中文)",
 		"切换语言（英文 / 中文）", ["language", "语言", "中文", "英文"], _toggle_command_language)
+	_command_palette.register_command("preferences.scene_details", "Preferences", "偏好设置", "Digital Map Trees and Buildings",
+		"电子地图树木与建筑", ["trees", "building", "树木", "建筑"], func() -> void:
+			_client_config.values.ui.scene_details = not _client_config.values.ui.scene_details
+			_apply_map_layers()
+			_schedule_settings_save())
 	_command_palette.register_command("preferences.lane_guides", "Preferences", "偏好设置", "Digital Map Lane Centerlines",
 		"电子地图车道中心线", ["guides", "trajectory", "轨迹"], func() -> void: _set_lane_guides(not _client_config.values.ui.lane_guides))
 	_command_palette.register_command("preferences.flat_2d_mode", "Preferences", "偏好设置", "Digital Map Mode",
@@ -548,29 +553,38 @@ func _build_launcher(stage: Control) -> void:
 	_launcher = LauncherOverlay.new()
 	_launcher.theme = theme
 	stage.add_child(_launcher)
-	_launcher.configure(_available_maps, LAUNCHER_TRAFFIC_MODELS)
+	_launcher.configure(LAUNCHER_TRAFFIC_MODELS)
+	_launcher.import_finished.connect(func() -> void:
+		if _quit_pending:
+			_quit_client.call_deferred())
 	_launcher.local_requested.connect(_launch_local_from_overlay)
 	_launcher.remote_requested.connect(_launch_remote_from_overlay)
-	_launcher.startup_changed.connect(func(enabled: bool) -> void: _set_launch_option("show_launcher", enabled))
 	_launcher.launch_option_changed.connect(_set_launch_option)
 	_launcher.language_requested.connect(_command_palette.execute_command.bind("preferences.language"))
-	_launcher.editor_requested.connect(_open_road_editor)
+	_launcher.editor_requested.connect(func(entry: Dictionary) -> void: _open_road_editor(false, entry))
 	_launcher.return_requested.connect(_cancel_launcher)
 	_launcher.visibility_changed.connect(_refresh_toolbar_availability)
 
 
-func _open_road_editor(return_to_session := false) -> void:
+func _open_road_editor(return_to_session := false, entry := {}) -> void:
 	if _editor != null or bridge.is_remote() or _loading_in_progress or _launcher.is_pending():
 		return
 	_set_hud_layout_editing(false)
 	_panels.hide_dropdowns()
 	_launcher.hide()
 	_editor = RoadWorkspace.new()
+	_editor.library = _launcher.library
 	_editor.strings.language = _strings.language
 	_editor.z_index = 40
 	_launcher.get_parent().add_child(_editor)
 	set_ui_interaction_mode(UiInteractionMode.LOCKED_ALL)
+	if not entry.is_empty():
+		_editor._read(entry.source, entry)
+		if not _editor.entry.is_empty():
+			_editor.library.remember(entry.id)
 	_editor.closed.connect(func() -> void:
+		var selected: String = _editor.entry.get("id", _launcher.selected_id())
+		_launcher.reload(selected)
 		_editor.queue_free()
 		_editor = null
 		if return_to_session:
@@ -630,11 +644,13 @@ func _apply_startup_options() -> void:
 
 
 func _start_local_map(map_id: String, preset: String) -> bool:
-	for entry in _available_maps:
+	for entry in _launcher.scenes() + _available_maps:
 		if entry["id"] != map_id or entry["source"] == "":
 			continue
 		if not await _load_scene_package(entry):
 			return false
+		if entry.has("revision"):
+			_launcher.library.remember(entry.id)
 		_save_local_launcher_options(map_id, preset)
 		_send_traffic_params(true)
 		_panels.refresh_controls()
@@ -881,6 +897,7 @@ func _report_settings_error(message: String, error: Error) -> void:
 func _quit_client() -> void:
 	if _loading_overlay.visible or _launcher.is_pending():
 		_quit_pending = true
+		_launcher.cancel_import()
 		return
 	if _editor != null:
 		_editor.confirm_discard(_finish_quit)
@@ -1171,23 +1188,14 @@ func _clear_hazards() -> void:
 
 func _populate_maps() -> void:
 	_available_maps = ScenePackage.discover(BUILT_IN_MAP)
-	for index in _available_maps.size():
-		var name_text := String(_available_maps[index]["name"])
-		var title_zh := "内置环路" if String(_available_maps[index]["source"]).is_empty() else name_text
-		_command_palette.register_command(_map_command_id(index), "Map", "地图", name_text, title_zh,
-			["switch", "scenario", "切换", "场景"], _on_map_selected.bind(index))
+	_command_palette.register_command(BUILT_IN_MAP, "Map", "地图", "Built-in Ring", "内置环路",
+		["switch", "scenario", "切换", "场景"], _start_ring)
 
 
-func _map_command_id(index: int) -> String:
-	return _available_maps[index]["id"]
-
-
-func _on_map_selected(index: int) -> void:
-	if index < 0 or index >= _available_maps.size():
-		return
+func _start_ring() -> void:
 	if not _critical_sync_fault.is_empty() or _loading_overlay.visible:
 		return
-	if await _start_local_map(_map_command_id(index), _client_config.values["connection"]["last_traffic_model"]):
+	if await _start_local_map(BUILT_IN_MAP, _client_config.values["connection"]["last_traffic_model"]):
 		_apply_view_mode(_view if _scene_available() else View.DIGITAL_MAP, false, ego_entity_id)
 
 
@@ -1215,13 +1223,16 @@ func _set_loading(active: bool, text: String = "", indeterminate: bool = true) -
 
 func _set_lane_guides(enabled: bool) -> void:
 	_client_config.values.ui.lane_guides = enabled
-	_apply_lane_guides()
+	_apply_map_layers()
 	_preferences_dialog.apply_preferences()
 	_schedule_settings_save()
 
 
-func _apply_lane_guides() -> void:
+func _apply_map_layers() -> void:
 	var enabled := bool(_client_config.values.ui.lane_guides)
+	_tactical_2d.show_details = _client_config.values.ui.scene_details
+	_tactical_2d.queue_redraw()
+	_chrome.set_command_checked("preferences.scene_details", _tactical_2d.show_details)
 	_tactical_2d.set_lane_guides_visible(enabled)
 	_chrome.set_command_checked("preferences.lane_guides", enabled)
 
@@ -1394,10 +1405,12 @@ func _activate_session(candidate: ClientSession, package: Dictionary = {}) -> vo
 		_scene_3d.build_from_map(bridge, {})
 		_scene_3d.set_signal_network(bridge, map_data)
 		if bridge.is_remote():
-			_pending_scene = ScenePackage.match_remote(_available_maps, candidate.network_digest)
+			_pending_scene = ScenePackage.match_remote(_launcher.library.entries() + _available_maps, candidate.network_digest)
+		_tactical_2d.details = _pending_scene.get("settings", {}).get("config", {})
 		if not _flat_2d_only() and not _pending_scene.is_empty():
 			await _mount_scene()
 	else:
+		_tactical_2d.details = {}
 		_tactical_2d.set_map_data(map_data)
 		_pending_ring_3d = _flat_2d_only()
 		if not _pending_ring_3d:
@@ -2219,7 +2232,7 @@ func _apply_client_settings() -> void:
 	_refresh_titlebar_preferences()
 	_update_driver_projection()
 	_apply_graphics_settings()
-	_apply_lane_guides()
+	_apply_map_layers()
 	_refresh_cockpit_interaction()
 	_apply_environment_controls(not map_data.is_empty())
 	_refresh_client_language()
@@ -2324,7 +2337,7 @@ func _update_titlebar_height() -> void:
 
 func _update_titlebar() -> void:
 	var ui: Dictionary = _client_config.values["ui"]
-	var auto_hide: bool = _ui_interaction_mode != UiInteractionMode.MENU_ONLY and (ui["auto_hide_titlebar"] or (is_3d_view and ui["auto_hide_titlebar_in_3d"]))
+	var auto_hide: bool = _ui_interaction_mode >= UiInteractionMode.MENU_AND_TOOLBAR and (ui["auto_hide_titlebar"] or (is_3d_view and ui["auto_hide_titlebar_in_3d"]))
 	_titlebar_space.visible = not auto_hide
 	_chrome.update_auto_hide(auto_hide, _panels.has_open_dropdown())
 

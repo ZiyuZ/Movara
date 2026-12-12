@@ -36,7 +36,10 @@ var _pause: Button
 var _switch: Button
 var _preview: TrialView
 var _lanes := {}
-var _files := FileDialog.new()
+var library := preload("res://scripts/scene_library.gd").new()
+var entry := {}
+var _naming := ConfirmationDialog.new()
+var _name := LineEdit.new()
 var _import := FileDialog.new()
 var _report := ConfirmationDialog.new()
 var _draft := []
@@ -58,11 +61,13 @@ func _ready() -> void:
 	_tools = _row(header)
 	_example = _button(_tools, strings.text("T-junction example", "丁字路口示例"), _example_project)
 	_button(_tools, strings.text("New", "新建"), confirm_discard.bind(_new_project), "Ctrl+N")
-	_button(_tools, strings.text("Open", "打开"), _open, "Ctrl+O")
+	var details := _button(_tools, strings.text("Backdrop", "背景"), _toggle_details)
+	details.toggle_mode = true
+	details.button_pressed = true
 	_button(_tools, strings.text("Import", "导入"), _choose_import)
 	_button(_tools, strings.text("Models", "模型"), _edit_models)
 	_button(_tools, strings.text("Save", "保存"), _save, "Ctrl+S")
-	_button(_tools, strings.text("Save as", "另存为"), _save_as, "Ctrl+Shift+S")
+	_button(_tools, strings.text("Save copy", "另存副本"), _save_as, "Ctrl+Shift+S")
 	_tools.add_child(VSeparator.new())
 	_undo = _button(_tools, strings.text("Undo", "撤销"), _history.bind(false), "Ctrl+Z")
 	_redo = _button(_tools, strings.text("Redo", "重做"), _history.bind(true), "Ctrl+Y")
@@ -139,13 +144,11 @@ func _ready() -> void:
 		_lanes[key] = picker
 	_remove = _button(_properties, strings.text("Delete", "删除"), _delete, "Del")
 
-	_files.access = FileDialog.ACCESS_FILESYSTEM
-	var examples := Package.project_root().path_join("assets/examples")
-	if DirAccess.dir_exists_absolute(examples):
-		_files.current_dir = examples
-	_files.filters = PackedStringArray(["*.movara.json ; Movara"])
-	_files.file_selected.connect(_file_selected)
-	add_child(_files)
+	_naming.title = strings.text("Save to scene library", "保存到场景库")
+	_name.custom_minimum_size.x = 320
+	_naming.add_child(_name)
+	_naming.confirmed.connect(func() -> void: _save_library(_name.text.strip_edges(), {}))
+	add_child(_naming)
 	_import.access = FileDialog.ACCESS_FILESYSTEM
 	_import.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 	_import.filters = PackedStringArray(["*.xodr,*.glb ; OpenDRIVE / Static model"])
@@ -192,8 +195,9 @@ func _refresh() -> void:
 	canvas.models = project.models
 	canvas.set_model(project.roads, project.selection)
 	var title := project.path.get_file() if not project.path.is_empty() else strings.text("Untitled", "未命名")
+	title = entry.get("name", title)
 	_title.text = strings.text("Road editor", "道路编辑器") + "   /   " + title + (" *" if project.dirty() else "")
-	_title.tooltip_text = project.path
+	_title.tooltip_text = title
 	_example.visible = project.roads.is_empty() and project.models.is_empty()
 	_undo.disabled = project._undo.is_empty()
 	_redo.disabled = project._redo.is_empty()
@@ -256,6 +260,8 @@ func request_close() -> void:
 
 func _new_project() -> void:
 	project = Project.new()
+	entry = {}
+	canvas.details = {}
 	_refresh()
 	canvas.fit_roads()
 
@@ -308,45 +314,45 @@ func _accept_import() -> void:
 	canvas.fit_roads()
 
 
-func _open() -> void:
-	_files.file_mode = FileDialog.FILE_MODE_OPEN_FILE
-	_files.current_file = ""
-	_files.popup_centered_ratio(0.7)
+func _toggle_details() -> void:
+	canvas.show_details = not canvas.show_details
+	canvas.queue_redraw()
 
 
 func _save() -> void:
-	if project.path.is_empty():
+	if entry.is_empty():
 		_save_as()
 	else:
-		_store(project.path)
+		_save_library(entry.name, entry)
 
 
 func _save_as() -> void:
-	_files.file_mode = FileDialog.FILE_MODE_SAVE_FILE
-	_files.current_file = project.path.get_file() if project.path else "roads.movara.json"
-	_files.popup_centered_ratio(0.7)
+	_name.text = entry.name + strings.text(" copy", " 副本") if not entry.is_empty() else strings.text("Untitled", "未命名")
+	_naming.popup_centered()
+	_name.grab_focus()
+	_name.select_all()
 
 
-func _file_selected(path: String) -> void:
-	if _files.file_mode == FileDialog.FILE_MODE_SAVE_FILE:
-		_store(path)
-	else:
-		confirm_discard(_read.bind(path))
+func _save_library(title: String, previous: Dictionary) -> void:
+	if title.is_empty():
+		_message(strings.text("Enter a scene name.", "请输入场景名。"))
+		return
+	var result := library.save(project, title, previous)
+	if not result.ok:
+		_message(result.error)
+		return
+	entry = result.entry
+	_refresh()
+	_status.text = strings.text("Saved to library", "已保存到场景库") + "   ·   r%d" % entry.revision
 
 
-func _store(path: String) -> void:
-	var error := project.save(path)
-	if error.is_empty():
-		_refresh()
-	else:
-		_message(error)
-
-
-func _read(path: String) -> void:
+func _read(path: String, scene := {}) -> void:
 	var error := project.read(path)
 	if not error.is_empty():
 		_message(error)
 		return
+	entry = scene
+	canvas.details = preload("res://scripts/scene_preview.gd").read_details(path)
 	_refresh()
 	canvas.fit_roads()
 
@@ -370,6 +376,7 @@ func _start() -> void:
 func _started() -> void:
 	canvas.hide()
 	_map.show()
+	_map.details = canvas.details if canvas.show_details else {}
 	_map.set_opendrive_network(trial.session.map)
 	_switch.text = strings.text("3D view", "三维视图")
 	_switch.show()
@@ -462,7 +469,7 @@ func _stop(error := "") -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if not event is InputEventKey or not event.pressed or event.echo or _files.visible or _discard.visible or _import.visible or _report.visible or _models.visible:
+	if not event is InputEventKey or not event.pressed or event.echo or _naming.visible or _discard.visible or _import.visible or _report.visible or _models.visible:
 		return
 	if _playback.visible:
 		if event.keycode == KEY_ESCAPE:
@@ -480,7 +487,6 @@ func _input(event: InputEvent) -> void:
 			KEY_Z: _history(event.shift_pressed)
 			KEY_Y: _history(true)
 			KEY_N: confirm_discard(_new_project)
-			KEY_O: _open()
 			KEY_S:
 				if event.shift_pressed:
 					_save_as()

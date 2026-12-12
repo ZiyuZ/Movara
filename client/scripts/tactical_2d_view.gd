@@ -142,6 +142,10 @@ func _draw_selection(basis: Transform2D) -> void:
 	draw_polyline(arrow, Color.WHITE, 2.5, true)
 
 
+var details := {}
+var show_details := true
+
+
 func _ready() -> void:
 	_level_material.shader = LevelShader
 	clip_contents = true
@@ -375,6 +379,8 @@ func _draw() -> void:
 	var x_axis := Vector2.from_angle(camera_yaw) * pixels_per_meter
 	var basis := Transform2D(x_axis, x_axis.orthogonal(), core_to_screen(Vector2.ZERO))
 	var tier := RoadMapLayer.semantic_tier(pixels_per_meter)
+	if show_details:
+		preload("res://scripts/scene_preview.gd").draw_details(self, details, core_to_screen, pixels_per_meter)
 	_roads.draw(self, basis, tier, _lane_guides_visible)
 	_draw_selection(basis)
 	if not opendrive_network.is_empty():

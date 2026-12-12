@@ -58,7 +58,7 @@ func configure_native(root: Control, settings: Dictionary, on_close: Callable) -
 	root.get_window().close_requested.connect(on_close)
 
 
-func build(palette: CommandPalette, strings: UiStrings, maps: Array[Dictionary], traffic: Dictionary, weather: Array[String], sun: Array[String]) -> void:
+func build(palette: CommandPalette, strings: UiStrings, baseline: String, traffic: Dictionary, weather: Array[String], sun: Array[String]) -> void:
 	_command_palette = palette
 	_strings = strings
 	_icons = ClientIcons.load_controls()
@@ -80,7 +80,7 @@ func build(palette: CommandPalette, strings: UiStrings, maps: Array[Dictionary],
 	brand.add_theme_font_size_override("font_size", 15)
 	hbox.add_child(brand)
 
-	_build_titlebar_menus(hbox, maps, traffic, weather, sun)
+	_build_titlebar_menus(hbox, baseline, traffic, weather, sun)
 	_search_slot = Control.new()
 	_search_slot.mouse_filter = Control.MOUSE_FILTER_PASS
 	_search_slot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -184,12 +184,9 @@ func set_command_checked(id: String, checked: bool) -> void:
 func refresh_theme() -> void:
 	for item: Array in _menu_items.values():
 		(item[0] as PopupMenu).theme = _window_root.theme
-	var maps := _file_menu.get_node("Maps") as PopupMenu
-	maps.theme = _window_root.theme
 
 
 func refresh_language() -> void:
-	_file_menu.set_item_text(0, _strings.text("Map", "地图"))
 	for id in _menu_items:
 		var item: Array = _menu_items[id]
 		(item[0] as PopupMenu).set_item_text(item[1], _command_palette.command_title(id))
@@ -201,7 +198,12 @@ func refresh_language() -> void:
 func set_ui_interaction_mode(mode: UiInteractionMode) -> void:
 	_ui_interaction_mode = mode
 	var locked := mode == UiInteractionMode.LOCKED_ALL
+	_brand_label.visible = locked or _window_root.size.x >= 1400
+	_command_search_button.visible = not locked
+	for button in [_btn_play, _btn_view, _btn_mode, _btn_env, _btn_cockpit, _btn_traffic, _btn_signals]:
+		button.visible = not locked
 	for button in _menu_buttons:
+		button.visible = not locked
 		button.disabled = locked
 		if locked:
 			button.get_popup().hide()
@@ -265,19 +267,14 @@ func save_window_geometry(window: Dictionary) -> void:
 		window["height"] = dimensions.y
 
 
-func _build_titlebar_menus(bar: HBoxContainer, entries: Array[Dictionary], traffic: Dictionary, weather: Array[String], sun: Array[String]) -> void:
+func _build_titlebar_menus(bar: HBoxContainer, baseline: String, traffic: Dictionary, weather: Array[String], sun: Array[String]) -> void:
 	_file_menu = _make_title_menu(bar, "File", "文件")
-	var maps := PopupMenu.new()
-	maps.name = "Maps"
-	maps.theme = _window_root.theme
-	_file_menu.add_child(maps)
-	_file_menu.add_submenu_node_item(_strings.text("Map", "地图"), maps)
-	for entry in entries:
-		_add_menu_command(maps, entry["id"])
+	_add_menu_command(_file_menu, "file.launcher")
+	_add_menu_command(_file_menu, "file.editor")
+	_file_menu.add_separator()
+	_add_menu_command(_file_menu, baseline)
 	_add_menu_command(_file_menu, "backend.toggle")
 	_file_menu.add_separator()
-	_add_menu_command(_file_menu, "file.editor")
-	_add_menu_command(_file_menu, "file.launcher")
 	_add_menu_command(_file_menu, "app.quit")
 
 	var view := _make_title_menu(bar, "View", "视图")
@@ -313,6 +310,7 @@ func _build_titlebar_menus(bar: HBoxContainer, entries: Array[Dictionary], traff
 	preferences.add_separator()
 	_add_menu_command(preferences, "preferences.flat_2d_mode", true)
 	_add_menu_command(preferences, "preferences.lane_guides", true)
+	_add_menu_command(preferences, "preferences.scene_details", true)
 	_add_menu_command(preferences, "preferences.auto_hide_titlebar", true)
 	_add_menu_command(preferences, "preferences.auto_hide_titlebar_in_3d", true)
 	preferences.add_separator()
@@ -335,7 +333,7 @@ func _build_titlebar_menus(bar: HBoxContainer, entries: Array[Dictionary], traff
 func _layout_titlebar_width() -> void:
 	var compact := _window_root.size.x < 1400.0
 	(_btn_env.get_parent() as HBoxContainer).add_theme_constant_override("separation", 2 if compact else 6)
-	_brand_label.visible = not compact
+	_brand_label.visible = not compact or _ui_interaction_mode == UiInteractionMode.LOCKED_ALL
 	_btn_play.custom_minimum_size.x = 60.0 if compact else 80.0
 	_btn_view.custom_minimum_size.x = 44.0 if compact else 56.0
 	_btn_mode.custom_minimum_size.x = 58.0 if compact else 72.0

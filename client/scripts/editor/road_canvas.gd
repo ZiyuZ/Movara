@@ -37,6 +37,10 @@ var _parent := {}
 var _normal := Vector2.ZERO
 
 
+var details := {}
+var show_details := true
+
+
 func _ready() -> void:
 	clip_contents = true
 	focus_mode = FOCUS_CLICK
@@ -347,6 +351,8 @@ func _draw() -> void:
 	var origin := _screen(Vector2.ZERO)
 	_grid(origin.x, step * _zoom, size.x, Vector2.RIGHT, Vector2.DOWN * size.y)
 	_grid(origin.y, step * _zoom, size.y, Vector2.DOWN, Vector2.RIGHT * size.x)
+	if show_details:
+		preload("res://scripts/scene_preview.gd").draw_details(self, details, _screen, _zoom)
 	_draw_roads()
 	for i in models.size():
 		var model: Dictionary = models[i]
