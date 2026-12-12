@@ -149,12 +149,16 @@ func save(file_path: String) -> String:
 	if error != OK:
 		DirAccess.remove_absolute(temporary)
 		return error_string(error)
+	mark_saved(file_path)
+	return ""
+
+
+func mark_saved(file_path: String) -> void:
 	path = file_path
 	for item: Dictionary in models:
 		files[item.asset] = Models.asset_path(path, item.asset)
 	_saved_models = models
 	_saved = roads
-	return ""
 
 
 func read(file_path: String) -> String:

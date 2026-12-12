@@ -194,34 +194,47 @@ static func publish(package: Dictionary) -> Error:
 	return DirAccess.rename_absolute(temp, path)
 
 
-static func _visual_key(path: String, batch: bool) -> String:
-	var hash := FileAccess.get_sha256(path)
+static func visual_dependencies(path: String) -> Dictionary:
 	var file := FileAccess.open(path, FileAccess.READ)
-	if file == null or hash.is_empty():
-		return ""
+	if not file:
+		return failed("Cannot open " + path)
 	var json_text: String
 	if path.get_extension() == "glb":
 		if file.get_length() < 20 or file.get_32() != 0x46546c67:
-			return ""
+			return failed("Invalid glTF: " + path)
 		file.seek(12)
 		var size := file.get_32()
 		if size > file.get_length() - 20 or file.get_32() != 0x4e4f534a:
-			return ""
+			return failed("Invalid glTF: " + path)
 		json_text = file.get_buffer(size).get_string_from_utf8()
 	else:
 		json_text = file.get_as_text()
 	var gltf: Variant = JSON.parse_string(json_text)
 	if not gltf is Dictionary:
-		return ""
+		return failed("Invalid glTF: " + path)
+	var files := []
 	for field in ["buffers", "images"]:
+		if not gltf.get(field, []) is Array:
+			return failed("Invalid glTF resources")
 		for item in gltf.get(field, []):
+			if not item is Dictionary or not item.get("uri", "") is String:
+				return failed("Invalid glTF resource")
 			var uri: String = item.get("uri", "")
-			if uri.is_empty() or uri.begins_with("data:"):
-				continue
-			var dep := FileAccess.get_sha256(path.get_base_dir().path_join(uri.uri_decode()))
-			if dep.is_empty():
-				return ""
-			hash += dep
+			if not uri.is_empty() and not uri.begins_with("data:"):
+				files.append(uri.uri_decode())
+	return {"ok": true, "files": files}
+
+
+static func _visual_key(path: String, batch: bool) -> String:
+	var hash := FileAccess.get_sha256(path)
+	var deps := visual_dependencies(path)
+	if hash.is_empty() or not deps.ok:
+		return ""
+	for relative in deps.files:
+		var dep := FileAccess.get_sha256(path.get_base_dir().path_join(relative))
+		if dep.is_empty():
+			return ""
+		hash += dep
 	return ("%s:%s:%s:%s" % [hash, Importer.VISUAL_VERSION, Engine.get_version_info().hex, batch]).sha256_text()
 
 

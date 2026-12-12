@@ -58,6 +58,7 @@ verify-godot:
     godot --headless --path client -s tools/verify_road_editor.gd
     godot --headless --path client -s tools/verify_vehicle_slots.gd
     godot --headless --path client -s tools/verify_scene_assets.gd
+    godot --headless --path client -s tools/verify_scene_library.gd
     godot --headless --path client -s tools/verify_editable_import.gd
     godot --headless --path client -s tools/verify_procedural.gd
     godot --headless --path client -s tools/verify_sky.gd

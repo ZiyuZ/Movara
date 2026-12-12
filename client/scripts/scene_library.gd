@@ -1,0 +1,222 @@
+extends RefCounted
+## A committed revision owns all inputs. Only the derived network and visuals live in cache.
+const Package := preload("res://scripts/scene_package.gd")
+const Project := preload("res://scripts/editor/road_project.gd")
+
+var root := ProjectSettings.globalize_path("user://scenes")
+
+
+func entries() -> Array[Dictionary]:
+	var latest := {}
+	if DirAccess.dir_exists_absolute(root):
+		for folder in DirAccess.get_directories_at(root):
+			var path := root.path_join(folder)
+			if folder.length() != 41 or folder[32] != "-":
+				continue
+			var info: Variant = JSON.parse_string(FileAccess.get_file_as_string(path.path_join("entry.json")))
+			if not info is Dictionary or not info.has_all(["name", "file", "can_run"]) or not _safe(info.file) or "/" in info.file:
+				push_error("Invalid scene record: " + path)
+				continue
+			var id := folder.left(32)
+			var revision := folder.right(8).to_int()
+			if not latest.has(id) or revision > latest[id].revision:
+				latest[id] = _entry(path, id, revision, info)
+	var result: Array[Dictionary] = []
+	result.assign(latest.values())
+	result.sort_custom(func(a, b): return a.updated > b.updated)
+	return result
+
+
+func _entry(folder: String, id: String, revision: int, info: Dictionary) -> Dictionary:
+	var entry := Package.source(folder.path_join("input").path_join(info.file))
+	entry.name = info.name
+	entry.file = info.file
+	entry.can_run = info.can_run
+	entry.id = id
+	entry.revision = revision
+	entry.editable = entry.source.ends_with(".movara.json")
+	entry.updated = FileAccess.get_modified_time(folder.path_join("entry.json"))
+	return entry
+
+
+func _safe(relative: String) -> bool:
+	for part in relative.replace("\\", "/").split("/"):
+		if part in ["", ".", ".."] or not part.is_valid_filename() or part.ends_with(".") or part != part.strip_edges():
+			return false
+	return not relative.is_absolute_path() and "\\" not in relative
+
+
+func _write(path: String, data: String) -> Error:
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	if not file:
+		return FileAccess.get_open_error()
+	var ok := file.store_string(data)
+	file.flush()
+	return file.get_error() if ok else ERR_FILE_CANT_WRITE
+
+
+func _copy(source: String, target: String) -> Error:
+	var error := DirAccess.make_dir_recursive_absolute(target.get_base_dir())
+	if error == OK:
+		error = DirAccess.copy_absolute(source, target)
+	return error
+
+
+func _collect(path: String, target: String, project: Project = null) -> String:
+	var error := DirAccess.make_dir_recursive_absolute(target)
+	if error != OK:
+		return error_string(error)
+	var draft := project != null or path.ends_with(".movara.json")
+	var file := "roads.movara.json" if project else path.get_file()
+	var dest := target.path_join(file)
+	if project:
+		error = _write(dest, project.encode() + "\n")
+	else:
+		if not draft and not path.ends_with(".xodr"):
+			return "Choose an OpenDRIVE or Movara project file."
+		error = _copy(path, dest)
+	if error != OK:
+		return "Cannot copy source: " + error_string(error)
+	if not path.is_empty():
+		var sidecar := (path.trim_suffix(".movara.json") if draft else path.get_basename()) + ".scene.json"
+		if FileAccess.file_exists(sidecar):
+			var out := (dest.trim_suffix(".movara.json") if draft else dest.get_basename()) + ".scene.json"
+			error = _copy(sidecar, out)
+			if error != OK:
+				return error_string(error)
+	if draft:
+		if not project:
+			project = Project.new()
+			var issue := project.read(path)
+			if not issue.is_empty():
+				return issue
+		return Package.Models.store(project.models, project.files, dest)
+	var model: String = Package.source(path).model
+	if not model.is_empty():
+		var deps := Package.visual_dependencies(model)
+		if not deps.ok:
+			return deps.error
+		for relative: String in [model.get_file()] + deps.files:
+			if not _safe(relative):
+				return "Keep model dependencies inside the scene folder: " + relative
+			error = _copy(path.get_base_dir().path_join(relative), target.path_join(relative))
+			if error != OK:
+				return "Cannot copy %s: %s" % [relative, error_string(error)]
+	return ""
+
+
+func _cleanup(folder: String) -> void:
+	if not DirAccess.dir_exists_absolute(folder):
+		return
+	for file in DirAccess.get_files_at(folder):
+		DirAccess.remove_absolute(folder.path_join(file))
+	for sub in DirAccess.get_directories_at(folder):
+		_cleanup(folder.path_join(sub))
+	DirAccess.remove_absolute(folder)
+
+
+func _token() -> String:
+	return Crypto.new().generate_random_bytes(16).hex_encode()
+
+
+func export_scene(entry: Dictionary, parent: String) -> Dictionary:
+	var destination := parent.path_join(entry.name.validate_filename() + "-" + entry.id.left(6) + "-r" + str(entry.revision))
+	if DirAccess.dir_exists_absolute(destination):
+		return Package.failed("Destination already exists: " + destination)
+	var stage := parent.path_join(".export-" + _token())
+	var issue := _collect(entry.source, stage)
+	if issue.is_empty():
+		var error := DirAccess.rename_absolute(stage, destination)
+		if error == OK:
+			return {"ok": true, "path": destination}
+		issue = error_string(error)
+	_cleanup(stage)
+	return Package.failed(issue)
+
+
+func rename_scene(entry: Dictionary, title: String) -> Error:
+	if title.strip_edges().is_empty():
+		return ERR_INVALID_PARAMETER
+	var record: String = entry.source.get_base_dir().get_base_dir().path_join("entry.json")
+	var info: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(record))
+	info.name = title.strip_edges()
+	var error := _write(record + ".tmp", JSON.stringify(info))
+	if error == OK:
+		error = DirAccess.rename_absolute(record + ".tmp", record)
+	return error
+
+
+func stage_source(path: String, project: Project = null) -> Dictionary:
+	var folder := root.path_join(".pending-" + _token())
+	var issue := _collect(path, folder.path_join("input"), project)
+	if not issue.is_empty():
+		_cleanup(folder)
+		return Package.failed(issue)
+	var file := "roads.movara.json" if project else path.get_file()
+	return {"ok": true, "folder": folder, "source": folder.path_join("input").path_join(file)}
+
+
+func cancel(stage: Dictionary) -> void:
+	if stage.ok and stage.folder.get_base_dir() == root and stage.folder.get_file().begins_with(".pending-"):
+		_cleanup(stage.folder)
+
+
+func publish(stage: Dictionary, title := "", previous := {}) -> Dictionary:
+	if not stage.ok:
+		return stage
+	var result := _commit(stage, title, previous)
+	if not result.ok:
+		cancel(stage)
+	return result
+
+
+func _commit(stage: Dictionary, title: String, previous: Dictionary) -> Dictionary:
+	var id: String = previous.get("id", _token())
+	var revision := int(previous.get("revision", 0)) + 1
+	var final_path := root.path_join("%s-%08d" % [id, revision])
+	if DirAccess.dir_exists_absolute(final_path):
+		return Package.failed("Scene has changed. Save a copy.")
+	var source := Package.source(stage.source)
+	var info := {"name": title.strip_edges() if not title.strip_edges().is_empty() else source.name,
+		"file": stage.source.get_file(), "can_run": true}
+	var entry := _entry(final_path, id, revision, info)
+	var settings := Package.scene_settings(source.source)
+	if not settings.ok:
+		return settings
+	if entry.editable:
+		var draft := Project.new()
+		var issue := draft.read(source.source)
+		if not issue.is_empty():
+			return Package.failed(issue)
+		info.can_run = not draft.roads.is_empty()
+	var error := OK
+	if info.can_run:
+		source.output = entry.output
+		var package := Package.open(source)
+		if not package.ok:
+			return package
+		var network: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(source.output.path_join(package.info.network + ".json")))
+		var lines := []
+		for lane in network.driving_lanes:
+			var points := []
+			for i in lane.polyline.size():
+				if i % 4 == 0 or i == lane.polyline.size() - 1:
+					var point: Dictionary = lane.polyline[i]
+					points.append([point.x, point.y])
+			if points.size() > 1:
+				lines.append(points)
+		error = _write(stage.folder.path_join("preview.json"), JSON.stringify(lines))
+	if error == OK:
+		error = _write(stage.folder.path_join("entry.json"), JSON.stringify(info))
+	if error == OK:
+		error = DirAccess.rename_absolute(stage.folder, final_path)
+	if error != OK:
+		return Package.failed(error_string(error))
+	return {"ok": true, "entry": _entry(final_path, id, revision, info)}
+
+
+func save(project: Project, title: String, previous := {}) -> Dictionary:
+	var result := publish(stage_source(project.path, project), title, previous)
+	if result.ok:
+		project.mark_saved(result.entry.source)
+	return result
