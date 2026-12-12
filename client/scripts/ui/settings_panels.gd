@@ -21,6 +21,7 @@ signal calibration_changed
 signal calibration_reset_requested
 signal environment_changed(preset: bool)
 signal traffic_params_changed(allow_preset_fallback: bool)
+signal native_config_changed
 signal traffic_heterogeneity_changed
 signal signal_controller_changed
 signal debug_resolution_changed(resolution: String)
@@ -39,6 +40,9 @@ var _traffic_available := false
 var _traffic_params_supported := false
 var _traffic_extended_supported := false
 var _traffic_heterogeneity_supported := false
+var _native_supported := false
+var _native_section: CollapsibleSection
+var _native_scroll: ScrollContainer
 var _debug_available := false
 var _panel_access := true
 var _has_contact := false
@@ -203,15 +207,21 @@ func handle_panel_input(event: InputEvent) -> bool:
 	return false
 
 
+func _fit_scroll(panel: FloatingPanel, scroll: ScrollContainer) -> void:
+	if not scroll.is_visible_in_tree():
+		return
+	var fixed_height := panel.get_combined_minimum_size().y - scroll.get_combined_minimum_size().y
+	var content_height := (scroll.get_child(0) as Control).get_combined_minimum_size().y
+	var y := panel.position.y if not panel.pinned else 0.0
+	var scroll_height := clampf(size.y - y - fixed_height - 8.0, 48.0, content_height)
+	if not is_equal_approx(scroll.custom_minimum_size.y, scroll_height):
+		scroll.custom_minimum_size.y = scroll_height
+		panel.reset_size()
+
+
 func reflow() -> void:
-	if _cockpit_panel.visible and _calibration_scroll.visible:
-		var fixed_height := _cockpit_panel.get_combined_minimum_size().y - _calibration_scroll.get_combined_minimum_size().y
-		var content_height := (_calibration_scroll.get_child(0) as Control).get_combined_minimum_size().y
-		var y := _cockpit_panel.position.y if not _cockpit_panel.pinned else 0.0
-		var scroll_height := clampf(size.y - y - fixed_height - 8.0, 48.0, content_height)
-		if not is_equal_approx(_calibration_scroll.custom_minimum_size.y, scroll_height):
-			_calibration_scroll.custom_minimum_size.y = scroll_height
-			_cockpit_panel.reset_size()
+	_fit_scroll(_cockpit_panel, _calibration_scroll)
+	_fit_scroll(_traffic_panel, _native_scroll)
 	for panel in _panels.values():
 		panel.reflow()
 
@@ -249,13 +259,14 @@ func refresh_language() -> void:
 	reflow.call_deferred()
 
 
-func set_runtime_state(ready: bool, halted: bool, has_contact: bool, opendrive: bool, params_supported: bool, heterogeneity_supported: bool, extended_supported: bool, pedestrian_supported: bool) -> void:
+func set_runtime_state(ready: bool, halted: bool, has_contact: bool, opendrive: bool, params_supported: bool, heterogeneity_supported: bool, extended_supported: bool, pedestrian_supported: bool, native_supported: bool) -> void:
 	_pedestrian_picker.disabled = not (ready and opendrive and pedestrian_supported) or halted
 	_debug_available = ready and not halted
 	_has_contact = has_contact
 	_traffic_params_supported = params_supported
 	_traffic_heterogeneity_supported = heterogeneity_supported
-	if _traffic_available != opendrive or _traffic_extended_supported != extended_supported:
+	if _traffic_available != opendrive or _traffic_extended_supported != extended_supported or _native_supported != native_supported:
+		_native_supported = native_supported
 		_traffic_extended_supported = extended_supported
 		_traffic_available = opendrive
 		refresh_traffic_controls()
@@ -304,7 +315,11 @@ func weather_index() -> int:
 
 
 func traffic_status(text: String) -> void:
+	if _traffic_status.text == text:
+		return
 	_traffic_status.text = text
+	_traffic_panel.reset_size.call_deferred()
+	reflow.call_deferred()
 
 
 func toggle_cockpit_option(key: String) -> void:
@@ -467,6 +482,28 @@ func _build_traffic_panel() -> void:
 	_add_settings_slider(column, "Speed Difference", "超速倾向", "speed_diff_pct", -0.30, 0.40, 0.01, "traffic")
 	_add_settings_slider(column, "Ignore Signals", "忽略信号概率", "ignore_lights_ratio", 0.0, 1.0, 0.01, "traffic")
 	_add_settings_slider(column, "Lane Change Aggression", "换道积极度", "lane_change_aggression", 0.2, 2.5, 0.05, "traffic")
+	_native_section = CollapsibleSection.new()
+	column.add_child(_native_section)
+	_native_section.configure("", false)
+	_native_section.hide()
+	_native_scroll = ScrollContainer.new()
+	_native_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_native_section.content.add_child(_native_scroll)
+	var native_controls := VBoxContainer.new()
+	native_controls.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_native_scroll.add_child(native_controls)
+	for section in ClientConfig.NATIVE_PARAMETERS:
+		if section == "braking":
+			native_controls.add_child(HSeparator.new())
+		for key in ClientConfig.NATIVE_PARAMETERS[section]:
+			var spec: Array = ClientConfig.NATIVE_PARAMETERS[section][key]
+			var title := _add_settings_slider(native_controls, spec[0], spec[1], key, spec[2], spec[3], spec[4], section)
+			if key == "emergency_decel":
+				_strings.tooltip(title, "Maximum deceleration requested by the driver.", "驾驶员紧急制动时请求的最大减速度。")
+			(_sliders[key] as HSlider).scrollable = false
+	_native_section.content.visibility_changed.connect(func() -> void:
+		_traffic_panel.reset_size.call_deferred()
+		reflow.call_deferred())
 	_traffic_status = _make_panel_label(column)
 	_traffic_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
@@ -580,6 +617,8 @@ func _on_settings_slider_changed(value: float, key: String, section: String) -> 
 			projection_changed.emit()
 		"cockpit_calibration":
 			calibration_changed.emit()
+		"perception", "braking":
+			native_config_changed.emit()
 		"traffic":
 			if key == "heterogeneity":
 				refresh_traffic_controls()
@@ -610,7 +649,7 @@ func update_slider_label(key: String, value: float) -> void:
 	match key:
 		"streetlight_brightness", "npc_headlight_brightness":
 			label.text = "%d%%" % roundi(value * 100.0)
-		"sun_elevation_deg":
+		"sun_elevation_deg", "fov_deg":
 			label.text = "%d°" % roundi(value)
 		"vertical_fov_deg":
 			var aspect := float(_viewport_3d.size.x) / float(_viewport_3d.size.y)
@@ -622,9 +661,11 @@ func update_slider_label(key: String, value: float) -> void:
 			label.text = "%d%%" % roundi(value * 100.0)
 		"speed_diff_pct":
 			label.text = "%+d%%" % roundi(value * 100.0)
-		"target_vehicle_count":
+		"target_vehicle_count", "range_m", "mass_kg", "max_brake_force_n":
 			label.text = str(roundi(value))
-		"dawdle", "lane_change_aggression", "progression_speed_mps":
+		"sample_period_s":
+			label.text = _strings.text("Step", "每步") if value == 0.0 else "%.2f" % value
+		"dawdle", "lane_change_aggression", "progression_speed_mps", "reaction_delay_s", "brake_response_time_s", "tire_mu_dry":
 			label.text = "%.2f" % value
 		"center_mirror_scale":
 			label.text = "%.2f×" % value
@@ -755,6 +796,9 @@ func refresh_traffic_controls() -> void:
 		_pedestrian_picker.set_item_text(index, _strings.text(titles[0], titles[1]))
 	_pedestrian_picker.select(walkers.find(_client_config.values["connection"]["pedestrian_model"]))
 	var is_idm := family == "IdmStandard"
+	_native_section.visible = _traffic_available and _native_supported and family == "MovaraNative"
+	_native_section.set_title(_strings.text("Perception & Braking", "感知与制动"))
+	update_slider_label("sample_period_s", _sliders["sample_period_s"].value)
 	_traffic_style_row.visible = is_idm
 	for key in _traffic_style_buttons:
 		(_traffic_style_buttons[key] as Button).set_pressed_no_signal(key == model)

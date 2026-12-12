@@ -438,6 +438,26 @@ impl MovaraBridge {
         }
     }
 
+    /// Set the fleet defaults for locally simulated automatic vehicles.
+    #[func]
+    pub fn set_native_config(&mut self, config_json: GString) -> bool {
+        let Backend::OpenDrive { traffic, .. } = &mut self.backend else {
+            return self.fail_non_fatal("Native settings require a local OpenDRIVE map");
+        };
+        if traffic.traffic_model() != TrafficModelPreset::MovaraNative {
+            return self.fail_non_fatal("Select MovaraNative before applying native settings");
+        }
+        let config = match serde_json::from_str(&config_json.to_string()) {
+            Ok(config) => config,
+            Err(err) => return self.fail_non_fatal(err.to_string()),
+        };
+        if let Err(err) = traffic.set_native_config(None, config) {
+            return self.fail_non_fatal(err.to_string());
+        }
+        self.last_error.clear();
+        true
+    }
+
     #[func]
     pub fn set_traffic_model_params(
         &mut self,
@@ -629,6 +649,9 @@ impl MovaraBridge {
                 };
                 match OpenWorldTraffic::new(net, config, *seed).and_then(|mut fresh| {
                     fresh.set_traffic_model_with_params(preset, params)?;
+                    if preset == TrafficModelPreset::MovaraNative {
+                        fresh.set_native_config(None, traffic.native_config(None)?)?;
+                    }
                     fresh.refresh_initial_traffic_speeds()?;
                     Ok(fresh)
                 }) {

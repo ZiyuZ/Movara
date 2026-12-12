@@ -32,6 +32,22 @@ const TRAFFIC_DEFAULTS := {
 	"MovaraNative": [1.5, 2.0, 1.8, 2.8],
 }
 
+const NATIVE_PARAMETERS := {
+	"perception": {
+		"range_m": ["Detection Range (m)", "探测距离（米）", 1.0, 500.0, 1.0],
+		"fov_deg": ["Horizontal FOV", "水平视场角", 1.0, 360.0, 1.0],
+		"sample_period_s": ["Sample Period (s)", "观测周期（秒）", 0.0, 2.0, 0.01],
+		"reaction_delay_s": ["Reaction Delay (s)", "反应延迟（秒）", 0.0, 5.0, 0.01],
+	},
+	"braking": {
+		"mass_kg": ["Total Mass (kg)", "总质量（千克）", 500.0, 10000.0, 10.0],
+		"max_brake_force_n": ["Max Brake Force (N)", "最大制动力（牛）", 1000.0, 100000.0, 100.0],
+		"tire_mu_dry": ["Dry Friction μ", "干地附着系数 μ", 0.05, 2.0, 0.01],
+		"brake_response_time_s": ["Brake Response (s)", "制动响应（秒）", 0.0, 2.0, 0.01],
+		"emergency_decel": ["Emergency Limit (m/s²)", "急刹请求上限 (m/s²)", 0.1, 20.0, 0.1],
+	},
+}
+
 const COCKPIT_CALIBRATION_LIMITS := {
 	"seat_offset_x": Vector2(-0.25, 0.25),
 	"seat_offset_y": Vector2(-0.18, 0.18),
@@ -140,6 +156,13 @@ const DEFAULTS := {
 		"dawdle": 0.15, "leader_decel_est": 3.5, "speed_diff_pct": 0.0,
 		"ignore_lights_ratio": 0.0, "lane_change_aggression": 1.4,
 	},
+	"perception": {
+		"range_m": 120.0, "fov_deg": 360.0, "sample_period_s": 0.0, "reaction_delay_s": 0.0,
+	},
+	"braking": {
+		"mass_kg": 1450.0, "max_brake_force_n": 12000.0, "tire_mu_dry": 1.0,
+		"brake_response_time_s": 0.16, "emergency_decel": 9.0,
+	},
 	"signal_controller": {
 		"strategy": "FixedTime", "min_green_s": 4.0, "max_green_s": 30.0,
 		"yellow_s": 3.0, "all_red_s": 1.0, "gap_out_s": 2.0, "progression_speed_mps": 13.89,
@@ -228,6 +251,13 @@ func _read_layout(parsed: Dictionary) -> Dictionary:
 			values_for_id["dock_direction"] = "above"
 		result[id] = values_for_id
 	return result
+
+
+func native_config() -> Dictionary:
+	var perception: Dictionary = values["perception"].duplicate()
+	perception["fov_rad"] = deg_to_rad(float(perception["fov_deg"]))
+	perception.erase("fov_deg")
+	return {"perception": perception, "braking": values["braking"]}
 
 
 func load_settings() -> Error:
@@ -329,6 +359,10 @@ func load_settings() -> Error:
 	traffic["speed_diff_pct"] = clampf(traffic["speed_diff_pct"], -0.30, 0.40)
 	traffic["ignore_lights_ratio"] = clampf(traffic["ignore_lights_ratio"], 0.0, 1.0)
 	traffic["lane_change_aggression"] = clampf(traffic["lane_change_aggression"], 0.2, 2.5)
+	for section in NATIVE_PARAMETERS:
+		for key in NATIVE_PARAMETERS[section]:
+			var spec: Array = NATIVE_PARAMETERS[section][key]
+			merged[section][key] = clampf(merged[section][key], spec[2], spec[3])
 	var controller: Dictionary = merged["signal_controller"]
 	if not SIGNAL_STRATEGIES.has(controller["strategy"]):
 		controller["strategy"] = "FixedTime"

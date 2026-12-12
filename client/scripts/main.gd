@@ -290,6 +290,7 @@ func _build_ui() -> void:
 	_panels.calibration_reset_requested.connect(_reset_cockpit_calibration)
 	_panels.environment_changed.connect(_on_environment_changed)
 	_panels.traffic_params_changed.connect(_send_traffic_params)
+	_panels.native_config_changed.connect(_send_native_config)
 	_panels.traffic_heterogeneity_changed.connect(_send_traffic_heterogeneity)
 	_panels.signal_controller_changed.connect(_send_signal_controller)
 	_panels.debug_resolution_changed.connect(_set_debug_resolution)
@@ -869,11 +870,30 @@ func _send_traffic_params(allow_preset_fallback: bool) -> bool:
 		return false
 	if ok and not bridge.is_remote() and bridge.has_method("set_pedestrian_model"):
 		ok = bool(bridge.call("set_pedestrian_model", _client_config.values["connection"]["pedestrian_model"]))
+	if ok and not bridge.is_remote() and preset == "MovaraNative":
+		if not _send_native_config():
+			return false
 	if ok:
 		_pull_snapshot(true)
 	else:
 		_panels.traffic_status(_strings.text("Traffic update failed: ", "交通流参数更新失败：") + bridge.last_error())
 	return ok
+
+
+func _send_native_config() -> bool:
+	if bridge.is_remote() or not bridge.is_opendrive_mode() or _simulation_halted() or _loading_overlay.visible:
+		return false
+	if _client_config.values["connection"]["last_traffic_model"] != "MovaraNative":
+		return false
+	if not bridge.has_method("set_native_config"):
+		_panels.traffic_status(_strings.text("Update the Core bridge to configure perception and braking.", "请更新核心桥接以配置感知与制动。"))
+		return false
+	var payload := JSON.stringify(_client_config.native_config(), "", true, true)
+	if not bridge.call("set_native_config", payload):
+		_panels.traffic_status(_strings.text("Native settings failed: ", "原生参数更新失败：") + bridge.last_error())
+		return false
+	_panels.traffic_status("")
+	return true
 
 
 func _send_traffic_heterogeneity() -> void:
@@ -2410,7 +2430,8 @@ func _refresh_toolbar_availability() -> void:
 	_panels.set_runtime_state(ready and toolbar_enabled, halted, not snapshot_data.get("active_contacts", []).is_empty(),
 		bridge.is_opendrive_mode(), bridge.has_method("set_traffic_params") or bridge.has_method("set_traffic_model_params"),
 		bridge.has_method("set_traffic_heterogeneity"), bridge.has_method("set_traffic_params"),
-		not bridge.is_remote() and bridge.has_method("set_pedestrian_model"))
+		not bridge.is_remote() and bridge.has_method("set_pedestrian_model"),
+		not bridge.is_remote() and bridge.has_method("set_native_config"))
 	_panels.set_interactive(toolbar_enabled and not _hud.editing() and not _command_palette.visible and not _preferences_dialog.visible)
 	_scene_3d.ego_vehicle.set_cockpit_rendering_allowed(toolbar_enabled and _in_driver_view() and not _launcher.visible and not _loading_overlay.visible)
 
