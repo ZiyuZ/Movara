@@ -1,5 +1,6 @@
 import { defineConfig } from 'vitepress';
-import { resolve } from 'node:path';
+import { statSync } from 'node:fs';
+import { posix, resolve } from 'node:path';
 
 if (!process.env.MOVARA_REPOSITORY) {
     throw new Error('MOVARA_REPOSITORY must point to the repository root');
@@ -100,6 +101,26 @@ export default defineConfig({
     cleanUrls: false,
     markdown: {
         config(md) {
+            // 仓库内的相对源码链接在文档站上指向同一版本的 GitHub 文件。
+            const renderLink = md.renderer.rules.link_open;
+            md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
+                const token = tokens[idx];
+                const href = token.attrGet('href');
+                if (href?.startsWith('../') && env.relativePath) {
+                    const dir = posix.dirname(env.relativePath.replaceAll('\\', '/'));
+                    const [path] = href.split(/[?#]/, 1);
+                    const file = posix.join(dir, path);
+                    if (/^(client|crates|python)\//.test(file)) {
+                        const source = resolve(process.env.MOVARA_REPOSITORY, file);
+                        if (!statSync(source, { throwIfNoEntry: false })?.isFile()) {
+                            throw new Error(`Missing source file ${file} in ${env.relativePath}`);
+                        }
+                        const ref = process.env.GITHUB_SHA || 'main';
+                        token.attrSet('href', `https://github.com/ZiyuZ/Movara/blob/${ref}/${file}${href.slice(path.length)}`);
+                    }
+                }
+                return renderLink(tokens, idx, options, env, self);
+            };
             const defaultImage = md.renderer.rules.image
                 || ((tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options));
             md.renderer.rules.image = (tokens, idx, options, env, self) => {
