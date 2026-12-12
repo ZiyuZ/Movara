@@ -1,6 +1,9 @@
-//! Closed-loop replay. Only the leader is read from SUMO after initialization.
-use movara_core::TrafficModelPreset;
+//! Closed-loop replay. Only initial positions and speeds are taken from SUMO.
 use movara_core::traffic_model::sumo::{Integration, Leader};
+use movara_core::{
+    OpenWorldTraffic, RoadNetwork, SignalColor, SignalGroup, TrafficFlowConfig, TrafficModelPreset,
+    parse_xodr,
+};
 
 #[test]
 fn follows_sumo_1_24_0_leader_through_braking_and_stop() {
@@ -8,6 +11,10 @@ fn follows_sumo_1_24_0_leader_through_braking_and_stop() {
     let (mut x, mut v, mut ahead, mut w) = (0., 0., 0., 0.);
     let mut maxima = [0.0_f64; 2];
     let mut samples = 0;
+    let mut p = TrafficModelPreset::Krauss.default_params();
+    p.comfort_decel = 6.0;
+    p.max_accel = 2.0;
+    let front = TrafficModelPreset::Krauss.sumo_driver(p, 1.0).unwrap();
     for row in include_str!("sumo/longitudinal.csv").lines().skip(1) {
         let mut cells = row.split(',');
         let model = match cells.next().unwrap() {
@@ -25,9 +32,11 @@ fn follows_sumo_1_24_0_leader_through_braking_and_stop() {
             (value(), value(), value(), value(), value(), value());
         if t == 0.0 {
             (x, v) = (expected_x, expected_v);
+            (ahead, w) = (front_x, front_v);
             runs += 1;
             maxima = [0.0; 2];
         } else {
+            let stop = front.stop(method, w, 10.0, 105.0 - ahead, dt);
             let leader = Leader {
                 gap: ahead - x - 4.4,
                 speed: w,
@@ -35,19 +44,152 @@ fn follows_sumo_1_24_0_leader_through_braking_and_stop() {
             };
             let driver = model.sumo_driver(model.default_params(), 1.0).unwrap();
             let next = driver.follow(method, v, 13.0, Some(leader), dt);
+            ahead += stop.travel;
+            w = stop.speed;
             v = next.speed;
             x += next.travel;
-            maxima[0] = maxima[0].max((x - expected_x).abs());
-            maxima[1] = maxima[1].max((v - expected_v).abs());
+            maxima[0] = maxima[0]
+                .max((x - expected_x).abs())
+                .max((ahead - front_x).abs());
+            maxima[1] = maxima[1]
+                .max((v - expected_v).abs())
+                .max((w - front_v).abs());
             samples += 1;
             assert!(maxima[0] < 1e-8 && maxima[1] < 1e-8, "{row}: {x} {v}");
-            assert!(front_x - x >= 4.4, "{row}: overlap");
+            assert!(ahead - x >= 4.4, "{row}: overlap");
             if t == 12.0 {
                 println!("{model:?} {method:?} {dt} {maxima:?}");
             }
         }
-        (ahead, w) = (front_x, front_v);
     }
     assert_eq!(runs, 8);
     assert_eq!(samples, 576);
+}
+
+#[test]
+fn red_light_approach_against_native_scheduled_stop() {
+    let road = parse_xodr(r#"<OpenDRIVE><header revMajor="1" revMinor="8"/>
+        <road id="1" length="81.5" junction="-1">
+        <planView><geometry s="0" x="0" y="0" hdg="0" length="81.5"><line/></geometry></planView>
+        <lanes><laneSection s="0"><right><lane id="-1" type="driving">
+        <width sOffset="0" a="3.5" b="0" c="0" d="0"/>
+        </lane></right></laneSection></lanes>
+        <signals><signal id="1" dynamic="yes" s="80" t="0" zOffset="0" orientation="+" type="1000001"/></signals>
+        </road></OpenDRIVE>"#).unwrap();
+    for (name, model) in [
+        ("Krauss", TrafficModelPreset::Krauss),
+        ("IDM", TrafficModelPreset::IdmStandard),
+    ] {
+        let cfg = TrafficFlowConfig {
+            traffic_model: model,
+            cruise_speed_mps: 10.0,
+            min_spawn_clearance_m: 30.0,
+            target_vehicle_count: 2,
+            target_cyclist_count: Some(0),
+            heterogeneity: 0.0,
+            ..Default::default()
+        };
+        let mut world = OpenWorldTraffic::new_at_cruise(
+            RoadNetwork::from_opendrive(&road, 2.5).unwrap(),
+            cfg,
+            42,
+        )
+        .unwrap();
+        world.set_signal_override(SignalGroup::EastWest, Some(SignalColor::Red));
+        let mut p = model.default_params();
+        p.dawdle = 0.0;
+        world.set_traffic_params(p).unwrap();
+        let mut dx = 0.0_f64;
+        let mut dv = 0.0_f64;
+        let mut count = 0;
+        for row in include_str!("sumo/road.csv")
+            .lines()
+            .filter(|r| r.starts_with(name))
+        {
+            let mut cells = row.split(',').skip(2).map(|v| v.parse::<f64>().unwrap());
+            let dt = cells.next().unwrap();
+            let time = cells.next().unwrap();
+            if time > 0.0 {
+                world.step(dt).unwrap();
+            }
+            assert_eq!(world.vehicles().len(), 2);
+            assert!(
+                world.vehicles()[1].s_along_lane - world.vehicles()[0].s_along_lane
+                    >= cfg.vehicle_length + p.min_gap_m - 0.001
+            );
+            for car in world.vehicles().iter().rev() {
+                let error_x = (car.s_along_lane + 25.0 - cells.next().unwrap()).abs();
+                let error_v = (car.speed - cells.next().unwrap()).abs();
+                if time > 0.0 {
+                    let detail = car.longitudinal_step.unwrap();
+                    assert!(
+                        !detail.swept_clipped && !detail.travel_limited,
+                        "{name} {time} {detail:?}"
+                    );
+                }
+                dx = dx.max(error_x);
+                dv = dv.max(error_v);
+            }
+            count += 1;
+        }
+        assert_eq!(count, 121);
+        assert!(dx < 1e-8 && dv < 1e-8, "{name} {dx} {dv}");
+        println!("{name} road {dx} {dv}");
+    }
+}
+
+#[test]
+fn stronger_leader_brakes_raise_lane_change_gap_and_reduce_krauss_speed() {
+    let model = TrafficModelPreset::Krauss;
+    let driver = model.sumo_driver(model.default_params(), 1.0).unwrap();
+    let next = |apparent_decel| {
+        driver
+            .follow(
+                Integration::Ballistic,
+                11.0,
+                13.0,
+                Some(Leader {
+                    gap: 15.0,
+                    speed: 11.0,
+                    apparent_decel,
+                }),
+                0.1,
+            )
+            .speed
+    };
+    assert_eq!(driver.secure_gap(11.0, 11.0, 4.5), 13.5);
+    assert!(driver.secure_gap(11.0, 11.0, 7.0) > 15.0);
+    assert!(next(7.0) < 11.0 && next(4.5) > 11.0);
+    assert_eq!(next(3.0), next(4.5));
+}
+
+#[test]
+fn zero_speed_successor_does_not_trap_through_traffic() {
+    let road = parse_xodr(r#"<OpenDRIVE><header revMajor="1" revMinor="8"/>
+      <road id="1" length="30" junction="-1">
+        <link><successor elementType="road" elementId="2" contactPoint="start"/></link>
+        <planView><geometry s="0" x="0" y="0" hdg="0" length="30"><line/></geometry></planView>
+        <lanes><laneSection s="0"><right><lane id="-1" type="driving"><link><successor id="-1"/></link>
+        <width sOffset="0" a="3.5" b="0" c="0" d="0"/></lane></right></laneSection></lanes>
+      </road>
+      <road id="2" length="30" junction="-1">
+        <link><predecessor elementType="road" elementId="1" contactPoint="end"/></link>
+        <planView><geometry s="0" x="30" y="0" hdg="0" length="30"><line/></geometry></planView>
+        <lanes><laneSection s="0"><right><lane id="-1" type="driving"><link><predecessor id="-1"/></link>
+        <width sOffset="0" a="3.5" b="0" c="0" d="0"/><speed sOffset="0" max="0" unit="m/s"/></lane></right></laneSection></lanes>
+      </road></OpenDRIVE>"#).unwrap();
+    let net = RoadNetwork::from_opendrive(&road, 2.5).unwrap();
+    assert_eq!(net.driving_lanes[0].successors, vec![1]);
+    let config = TrafficFlowConfig {
+        target_vehicle_count: 1,
+        target_cyclist_count: Some(0),
+        heterogeneity: 0.0,
+        ..Default::default()
+    };
+    let mut traffic = OpenWorldTraffic::new(net, config, 42).unwrap();
+    for _ in 0..100 {
+        traffic.step(0.1).unwrap();
+        assert!(traffic.vehicles().iter().all(|car| car.lane_index == 0));
+    }
+    assert!(traffic.total_despawned() > 0);
 }

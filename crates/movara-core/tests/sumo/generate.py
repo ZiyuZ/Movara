@@ -12,7 +12,7 @@ HERE = Path(__file__).resolve().parent
 BIN = Path(sumo.__file__).parent / "bin"
 
 
-def generate(work):
+def generate(work, road):
     def run(tool, *args):
         return subprocess.check_output(
             [BIN / (tool + ".exe"), *args], cwd=work, text=True
@@ -28,10 +28,14 @@ def generate(work):
     )
     run("netconvert", "-n", "nodes.xml", "-e", "edges.xml", "-o", "road.net.xml")
     for model, a, b, tau in [("Krauss", 2.4, 4.5, 1.0), ("IDM", 2, 3, 1.4)]:
+        lead_b = b if road else 6
+        lead_model = model if road else "Krauss"
+        cruise = 10 if road else 13
         (work / "cars.rou.xml").write_text(f"""<routes>
 <vType id="front" length="4.4" sigma="0" speedFactor="1" speedDev="0" maxSpeed="10"
- decel="6" apparentDecel="6" accel="2" minGap="2.5"/>
-<vType id="rear" length="4.4" sigma="0" speedFactor="1" speedDev="0" maxSpeed="13"
+ carFollowModel="{lead_model}" tau="{tau}" decel="{lead_b}" apparentDecel="{lead_b}"
+ accel="{a}" emergencyDecel="{2.5 * lead_b}" minGap="2.5"/>
+<vType id="rear" length="4.4" sigma="0" speedFactor="1" speedDev="0" maxSpeed="{cruise}"
  carFollowModel="{model}" accel="{a}" decel="{b}" emergencyDecel="{2.5 * b}" tau="{tau}" minGap="2.5"/>
 <route id="r" edges="e"/>
 <vehicle id="lead" route="r" type="front" depart="0" departPos="70" departSpeed="10">
@@ -39,8 +43,8 @@ def generate(work):
 </vehicle>
 <vehicle id="follow" route="r" type="rear" depart="0" departPos="40" departSpeed="10"/>
 </routes>""")
-        for ballistic in (True, False):
-            for dt in (0.1, 0.5):
+        for ballistic in (True,) if road else (True, False):
+            for dt in (0.1,) if road else (0.1, 0.5):
                 run(
                     "sumo",
                     "-n",
@@ -58,6 +62,7 @@ def generate(work):
                     "--precision",
                     "12",
                     "--no-step-log",
+                    *(["--insertion-checks", "none"] if road else []),
                 )
                 for step in ET.parse(work / "trace.xml").iter("timestep"):
                     cars = {car.get("id"): car for car in step}
@@ -74,12 +79,12 @@ def generate(work):
                     )
 
 
-if __name__ == "__main__":
+def write_reference(filename, road):
     cache = HERE.parents[3] / ".cache"
     cache.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=cache) as folder:
-        rows = list(generate(Path(folder)))
-    with (HERE / "longitudinal.csv").open("w", newline="") as output:
+        rows = list(generate(Path(folder), road))
+    with (HERE / filename).open("w", newline="") as output:
         writer = csv.writer(output, lineterminator="\n")
         writer.writerow(
             [
@@ -94,3 +99,8 @@ if __name__ == "__main__":
             ]
         )
         writer.writerows(rows)
+
+
+if __name__ == "__main__":
+    write_reference("longitudinal.csv", False)
+    write_reference("road.csv", True)
