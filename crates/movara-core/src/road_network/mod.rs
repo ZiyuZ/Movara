@@ -394,7 +394,7 @@ pub struct OpenWorldTraffic {
     event_time: f64,
     scenario_events: Vec<crate::DomainEvent>,
     network: RoadNetwork,
-    tm_crossings: HashSet<u64>,
+    tm_crossings: Vec<bool>,
     curve_limits: Vec<Vec<f64>>,
     lane_signs: Vec<signs::LaneSigns>,
     config: TrafficFlowConfig,
@@ -469,7 +469,11 @@ impl OpenWorldTraffic {
             validate_speed_limit(lane.speed_limit)?;
             if lane.index != index
                 || lane.polyline.len() < 2
-                || lane.successors.iter().any(|&next| next >= lane_count)
+                || lane
+                    .predecessors
+                    .iter()
+                    .chain(&lane.successors)
+                    .any(|&next| next >= lane_count)
                 || [lane.left_adjacent_lane, lane.right_adjacent_lane]
                     .into_iter()
                     .flatten()
@@ -613,7 +617,7 @@ impl OpenWorldTraffic {
             event_engine: crate::EventEngine::new(seed),
             event_time: 0.0,
             scenario_events: Vec::new(),
-            tm_crossings: carla::crossing_junctions(&network),
+            tm_crossings: carla::crossing_lanes(&network),
             network,
             curve_limits,
             lane_signs,

@@ -491,16 +491,86 @@ fn stopped_cross_traffic_reservation_allows_a_safe_creep() {
 #[test]
 fn tm_crossing_reserves_in_arrival_order_and_consumes_routes() {
     // Car 2 arrives first. Car 1 must not preempt it via iteration order.
-    let mut net = network(&[
-        road(1, -39.0, 0.0, 0.0, 29.0, Some(3)),
-        road(2, 0.0, -34.0, std::f64::consts::FRAC_PI_2, 24.0, Some(4)),
-        road(3, -10.0, 0.0, 0.0, 30.0, None),
-        road(4, 0.0, -10.0, std::f64::consts::FRAC_PI_2, 30.0, None),
-    ]);
-    for lane in &mut net.driving_lanes[2..] {
-        lane.junction_id = Some(42);
-        lane.is_junction_lane = true;
+    for (base, x, y, heading, junction) in [
+        (0, 0.0, 0.0, 0.0, "42"),
+        (900, 2300.0, -680.0, 0.79, "north-west"),
+    ] {
+        let net = tm_intersection(base, x, y, heading, junction, false, false);
+        verify_tm_crossing(net);
     }
+}
+
+fn tm_intersection(
+    base: usize,
+    x: f64,
+    y: f64,
+    heading: f64,
+    junction: &str,
+    bridge: bool,
+    bypass: bool,
+) -> RoadNetwork {
+    let (sin, cos) = heading.sin_cos();
+    let mut roads = Vec::new();
+    let mut links = String::new();
+    for (id, u, v, angle, length) in [
+        (1, -39.0, 0.0, 0.0, 29.0),
+        (2, 0.0, -34.0, std::f64::consts::FRAC_PI_2, 24.0),
+        (3, -10.0, 0.0, 0.0, 30.0),
+        (4, 0.0, -10.0, std::f64::consts::FRAC_PI_2, 30.0),
+        (5, -39.0, 35.0, 0.0, 29.0),
+        (6, -10.0, 35.0, 0.0, 30.0),
+    ] {
+        if id > 4 && !bypass {
+            break;
+        }
+        let entry = matches!(id, 1 | 2 | 5);
+        let mut spec = road(
+            base + id,
+            x + cos * u - sin * v,
+            y + sin * u + cos * v,
+            heading + angle,
+            length,
+            None,
+        );
+        if entry {
+            let source = base + id;
+            let target = source + if id == 5 { 1 } else { 2 };
+            links.push_str(&format!(
+                r#"<connection id="{id}" incomingRoad="{source}" connectingRoad="{target}"
+                 contactPoint="start"><laneLink from="-1" to="-1"/></connection>"#
+            ));
+            spec = spec.replace("<planView>", &format!(
+                r#"<link><successor elementType="junction" elementId="{junction}"/></link><planView>"#
+            ));
+        } else {
+            spec = spec.replace(r#"junction="-1""#, &format!(r#"junction="{junction}""#));
+            if id == 3 && !bypass {
+                // Split the through movement before its first conflict. Queue
+                // eligibility must propagate to the entrance, across sections.
+                spec = spec.replace(
+                    "</lanes>",
+                    r#"<laneSection s="4"><right>
+                    <lane id="-1" type="driving">
+                    <width sOffset="0" a="3.5" b="0" c="0" d="0"/>
+                    </lane></right></laneSection></lanes>"#,
+                );
+            }
+        }
+        if bridge && matches!(id, 2 | 4) {
+            spec = spec.replace(
+                "<lanes>",
+                r#"<elevationProfile>
+               <elevation s="0" a="6" b="0" c="0" d="0"/></elevationProfile><lanes>"#,
+            );
+        }
+        roads.push(spec);
+    }
+    roads.push(format!(r#"<junction id="{junction}">{links}</junction>"#));
+    network(&roads)
+}
+
+fn verify_tm_crossing(net: RoadNetwork) {
+    let junction = net.driving_lanes[2].junction_id.unwrap();
     let mut world = OpenWorldTraffic::new(
         net,
         TrafficFlowConfig {
@@ -514,7 +584,8 @@ fn tm_crossing_reserves_in_arrival_order_and_consumes_routes() {
     )
     .unwrap();
     for id in [1, 2] {
-        let next = id as usize + 1;
+        let lane = world.tm_vehicle(id).unwrap().lane_index;
+        let next = world.network().driving_lanes[lane].successors[0];
         world.set_tm_route(id, &[next]).unwrap();
         assert!(world.set_tm_route(id, &[next, 999]).is_err());
         assert_eq!(
@@ -529,19 +600,20 @@ fn tm_crossing_reserves_in_arrival_order_and_consumes_routes() {
         let mut released = None;
         for car in world.vehicles().iter().filter(|c| c.id <= 2) {
             let start = &mut stopped_since[car.id as usize - 1];
-            if car.speed < 0.001 && car.tm_junction() == Some((42, false)) {
+            if car.speed < 0.001 && car.tm_junction() == Some((junction, false)) {
                 start.get_or_insert(tick);
             }
-            if car.tm_junction() == Some((42, true)) {
+            if car.tm_junction() == Some((junction, true)) {
                 assert!(released.replace(car.id).is_none());
                 assert!(tick - start.unwrap() >= 40);
                 if !order.contains(&car.id) {
                     order.push(car.id);
                 }
             }
-            if car.lane_index >= 2 {
-                assert_eq!(car.tm_route().next(), None);
-                assert_eq!(car.tm_junction(), Some((42, true)));
+            let lane = &world.network().driving_lanes[car.lane_index];
+            if lane.is_junction_lane {
+                assert_eq!(car.tm_route().next(), lane.successors.first().copied());
+                assert_eq!(car.tm_junction(), Some((junction, true)));
             }
         }
         if world.vehicles().iter().all(|car| car.id > 2) {
@@ -550,4 +622,44 @@ fn tm_crossing_reserves_in_arrival_order_and_consumes_routes() {
     }
     assert_eq!(order, [2, 1]);
     assert!(world.vehicles().iter().all(|car| car.id > 2));
+}
+
+#[test]
+fn tm_bypass_and_bridge_do_not_wait_for_unrelated_movements() {
+    for bridge in [false, true] {
+        let net = tm_intersection(20, 120.0, -37.0, 0.45, "mixed", bridge, true);
+        let mut world = OpenWorldTraffic::new(
+            net,
+            TrafficFlowConfig {
+                traffic_model: TrafficModelPreset::CarlaTm,
+                target_vehicle_count: 3,
+                target_cyclist_count: Some(0),
+                heterogeneity: 0.0,
+                ..Default::default()
+            },
+            42,
+        )
+        .unwrap();
+        let bypass_id = world
+            .vehicles()
+            .iter()
+            .find(|car| car.lane_index == 4)
+            .unwrap()
+            .id;
+        let mut queued = false;
+        let mut traversed = false;
+        for _ in 0..140 {
+            world.step(0.05).unwrap();
+            for car in world.vehicles() {
+                if car.id == bypass_id {
+                    assert_eq!(car.tm_junction(), None);
+                    assert!(car.speed > 1.0);
+                    traversed |= car.lane_index == 5;
+                }
+                queued |= car.tm_junction().is_some();
+            }
+        }
+        assert!(traversed);
+        assert_eq!(queued, !bridge);
+    }
 }

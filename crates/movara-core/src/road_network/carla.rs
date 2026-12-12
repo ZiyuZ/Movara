@@ -210,34 +210,50 @@ impl NetworkVehicle {
     }
 }
 
-/// OpenDRIVE also describes long ramps and lane splits as junctions.
-/// Queue only at unsignalized junctions with crossing motor traffic.
-pub(super) fn crossing_junctions(network: &RoadNetwork) -> HashSet<u64> {
-    let mut ids = HashSet::new();
-    for lane in &network.driving_lanes {
+/// A junction may include a crossing, a bypass and a grade-separated ramp.
+/// Mark only motor paths leading into an unsignalized, same-level crossing.
+/// Walk back over contiguous lane sections so a split connector still queues
+/// at its entrance. The visited bit also terminates loops.
+pub(super) fn crossing_lanes(network: &RoadNetwork) -> Vec<bool> {
+    let signals: HashSet<_> = network
+        .signalized_junctions
+        .iter()
+        .map(|j| j.junction_id)
+        .collect();
+    let lanes = &network.driving_lanes;
+    let mut crosses = vec![false; lanes.len()];
+    let mut pending = Vec::new();
+    let motor = |i: usize| !lanes[i].bicycle_only && lanes[i].speed_limit > 0.0;
+    for lane in lanes {
         let Some(id) = lane.junction_id else { continue };
-        if !lane.bicycle_only
+        if !signals.contains(&id)
+            && motor(lane.index)
             && network.lane_conflicts(lane.index).iter().any(|zone| {
-                let other = &network.driving_lanes[zone.other_lane];
                 zone.kind == crate::ConflictKind::Crossing
-                    && other.junction_id == Some(id)
-                    && !other.bicycle_only
+                    && lanes[zone.other_lane].junction_id == Some(id)
+                    && motor(zone.other_lane)
             })
         {
-            ids.insert(id);
+            crosses[lane.index] = true;
+            pending.push(lane.index);
         }
     }
-    for signal in &network.signalized_junctions {
-        ids.remove(&signal.junction_id);
+    while let Some(i) = pending.pop() {
+        for &prev in &lanes[i].predecessors {
+            if !crosses[prev] && motor(prev) && lanes[prev].junction_id == lanes[i].junction_id {
+                crosses[prev] = true;
+                pending.push(prev);
+            }
+        }
     }
-    ids
+    crosses
 }
 
 /// Update routes and choose one queue head per unsignalized intersection from
 /// the same snapshot. Position in the lane loop must not decide priority.
 pub(super) fn plan(
     network: &RoadNetwork,
-    crossings: &HashSet<u64>,
+    crossings: &[bool],
     cars: &mut [NetworkVehicle],
     time: f64,
     seed: u64,
@@ -296,11 +312,12 @@ pub(super) fn plan(
         let next = tm
             .route
             .front()
+            .filter(|&&i| crossings[i])
             .and_then(|&i| network.driving_lanes[i].junction_id);
         let affected = if let Some(id) = lane.junction_id {
             tm.arrival.as_ref().filter(|a| a.junction == id).map(|_| id)
         } else if lane.signal_group.is_none() && lane.length - car.s_along_lane <= 5.0 {
-            next.filter(|id| crossings.contains(id))
+            next
         } else {
             None
         };
