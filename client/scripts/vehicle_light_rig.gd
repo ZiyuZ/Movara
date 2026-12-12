@@ -15,6 +15,9 @@ var _energy: Dictionary = {}
 
 func mount(visual: Node3D, profile: Dictionary, model_scale: float = 1.0) -> void:
 	name = "VehicleLights"
+	# The rig and the meshes are siblings. Their parent owns the per-instance
+	# materials until all child meshes have released their surface overrides.
+	visual.set_meta(&"lamp_materials", _materials)
 	var rules: Dictionary = profile["lights"]
 	var head_bands: Array[AABB] = [AABB(), AABB()]
 	for group in Profiles.LIGHT_GROUPS:
@@ -34,44 +37,42 @@ func mount(visual: Node3D, profile: Dictionary, model_scale: float = 1.0) -> voi
 			for group in Profiles.LIGHT_GROUPS:
 				var rule: Dictionary = rules[group]
 				var lift: float = rule.get("lift", profile.get("lamp_lift", 0.0)) * model_scale
-				for selector: String in rule.get("surfaces", []):
-					var split := selector.begins_with("<") or selector.begins_with(">")
-					if not Profiles.matches(selector.substr(1) if split else selector, mesh.name, material.resource_name):
-						continue
-					var arrays := mesh.mesh.surface_get_arrays(surface)
-					var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-					if vertices.is_empty():
-						continue
-					var box := AABB(xf * vertices[0], Vector3.ZERO)
+				var slot: Dictionary = mesh.get_meta(&"vehicle_slots", {}).get(surface, {})
+				if not slot.has(group):
+					continue
+				var side: int = slot[group]
+				var arrays := mesh.mesh.surface_get_arrays(surface)
+				var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+				if vertices.is_empty():
+					continue
+				var box := AABB(xf * vertices[0], Vector3.ZERO)
+				for vertex in vertices:
+					box = box.expand(xf * vertex)
+				var x_sign := int(rule.get("x_sign", 0))
+				if (x_sign > 0 and box.get_center().x <= 0.3) or (x_sign < 0 and box.get_center().x >= -0.3):
+					continue
+				if group == "headlights":
 					for vertex in vertices:
-						box = box.expand(xf * vertex)
-					var x_sign := int(rule.get("x_sign", 0))
-					if (x_sign > 0 and box.get_center().x <= 0.3) or (x_sign < 0 and box.get_center().x >= -0.3):
-						continue
-					if group == "headlights":
-						for vertex in vertices:
-							var point := xf * vertex
-							var band := 0 if point.z < 0.0 else 1
-							point.x += lift
-							head_bands[band] = head_bands[band].expand(point) if head_bands[band].size != Vector3.ZERO else AABB(point, Vector3.ONE * 0.000001)
-					if split or lift > 0.0:
-						shared = true
-						var side := (-1 if selector.begins_with("<") else 1) if split else 0
-						var overlay := _mount_surface_overlay(arrays, xf, side, lift, group)
-						if overlay != null:
-							lens_bounds[group].append(overlay.mesh.get_aabb())
-					else:
-						var instance := material.duplicate() as StandardMaterial3D
-						instance.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
-						instance.cull_mode = BaseMaterial3D.CULL_DISABLED
-						instance.emission_enabled = false
-						instance.emission_operator = BaseMaterial3D.EMISSION_OP_ADD
-						instance.emission_texture = null
-						mesh.set_surface_override_material(surface, instance)
-						_materials[group].append(instance)
-						lens_bounds[group].append(box)
-						matched = true
-					break
+						var point := xf * vertex
+						var band := 0 if point.z < 0.0 else 1
+						point.x += lift
+						head_bands[band] = head_bands[band].expand(point) if head_bands[band].size != Vector3.ZERO else AABB(point, Vector3.ONE * 0.000001)
+				if side != 0 or lift > 0.0:
+					shared = true
+					var overlay := _mount_surface_overlay(arrays, xf, side, lift, group)
+					if overlay != null:
+						lens_bounds[group].append(overlay.mesh.get_aabb())
+				else:
+					var instance := material.duplicate() as StandardMaterial3D
+					instance.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
+					instance.cull_mode = BaseMaterial3D.CULL_DISABLED
+					instance.emission_enabled = false
+					instance.emission_operator = BaseMaterial3D.EMISSION_OP_ADD
+					instance.emission_texture = null
+					mesh.set_surface_override_material(surface, instance)
+					_materials[group].append(instance)
+					lens_bounds[group].append(box)
+					matched = true
 				if matched:
 					break
 			if shared and material.emission_enabled:

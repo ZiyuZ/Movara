@@ -254,3 +254,54 @@ static func _merge(base: Dictionary, overrides: Dictionary) -> Dictionary:
 		else:
 			merged[key] = value
 	return merged
+
+
+## Resolve source-specific selectors once, before packing the prototype.
+## Instances use typed flags, surface slots and signed lamp sides.
+static func bind_prototype(root: Node3D, resolved: Dictionary) -> void:
+	var cockpit: Dictionary = resolved.cockpit
+	for pattern: String in cockpit.wheel_parts:
+		for part in root.find_children(pattern, "Node3D", true, false):
+			if not cockpit.get("wheel_exclude", []).any(func(excluded: String) -> bool: return String(part.name).matchn(excluded)):
+				part.set_meta(&"steering_part", true)
+	for pattern: String in cockpit.cluster.get("stock_needles", []):
+		for needle in root.find_children(pattern, "MeshInstance3D", true, false):
+			needle.set_meta(&"cluster_needle", true)
+	for pattern: String in cockpit.mirrors.center.get("housing_parts", []):
+		for part in root.find_children(pattern, "MeshInstance3D", true, false):
+			part.set_meta(&"mirror_housing", true)
+	for node: MeshInstance3D in root.find_children("*", "MeshInstance3D", true, false):
+		if node.mesh == null:
+			continue
+		if cockpit.mirrors.center.has("housing") and node.name == "BodyCar":
+			node.set_meta(&"mirror_body", true)
+		var lower := node.name.to_lower()
+		for token in ["seat", "dash", "doorpanel", "console", "caliper", "disc", "carpet"]:
+			if token in lower:
+				node.set_meta(&"near_detail", true)
+				break
+		var slots := {}
+		for i in node.mesh.get_surface_count():
+			var mat := node.get_active_material(i)
+			var label := mat.resource_name if mat else ""
+			var key := label.to_lower()
+			var slot := {}
+			if key == "body" or "whitemetal" in key or key == "mhatchback" or "body_white" in key:
+				slot.paint = true
+			for selector: String in cockpit.glass:
+				if matches(selector, node.name, label):
+					slot.glass = true
+			for side: String in cockpit.mirrors:
+				var mirror: Dictionary = cockpit.mirrors[side]
+				if mirror.has("surface") and matches(mirror.surface, node.name, label):
+					slot[side] = true
+			for group: String in LIGHT_GROUPS:
+				for selector: String in resolved.lights[group].get("surfaces", []):
+					var side := -1 if selector.begins_with("<") else (1 if selector.begins_with(">") else 0)
+					if matches(selector.substr(1) if side else selector, node.name, label):
+						slot[group] = side
+						break
+			if not slot.is_empty():
+				slots[i] = slot
+		if not slots.is_empty():
+			node.set_meta(&"vehicle_slots", slots)

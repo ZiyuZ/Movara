@@ -436,10 +436,9 @@ func _build_profile_cockpit() -> void:
 	var model_scale: float = _vehicle_rig["model_scale"]
 	driver_eye_mount.position = Profiles.vec3(config["eye"]) * model_scale
 	var parts: Array[Node] = []
-	for pattern: String in config["wheel_parts"]:
-		for part in _exterior_root.find_children(pattern, "Node3D", true, false):
-			if not parts.has(part) and not config.get("wheel_exclude", []).any(func(excluded: String) -> bool: return String(part.name).matchn(excluded)):
-				parts.append(part)
+	for part in _exterior_root.find_children("*", "Node3D", true, false):
+		if part.has_meta(&"steering_part"):
+			parts.append(part)
 	if not parts.is_empty():
 		_steering_wheel = Node3D.new()
 		_steering_wheel.position = Profiles.vec3(config["wheel"]) * model_scale
@@ -461,16 +460,14 @@ func _build_profile_cockpit() -> void:
 	var face := Profiles.vec3(cluster["position"]) * model_scale
 	var normal := Vector3.LEFT.rotated(Vector3.BACK, tilt)
 	_build_cluster_screen(face + normal * 0.003, Profiles.vec2(cluster["size"]) * model_scale, tilt, cluster["style"])
-	for pattern: String in cluster.get("stock_needles", []):
-		for needle: MeshInstance3D in _exterior_root.find_children(pattern, "MeshInstance3D", true, false):
-			_stock_cluster_needles[needle] = needle.visible
 	_ensure_driver_glass_material()
 	for mesh: MeshInstance3D in _exterior_root.find_children("*", "MeshInstance3D", true, false):
+		if mesh.has_meta(&"cluster_needle"):
+			_stock_cluster_needles[mesh] = mesh.visible
 		if mesh.mesh == null:
 			continue
 		for surface in mesh.mesh.get_surface_count():
-			var material := mesh.get_active_material(surface)
-			if config["glass"].any(func(selector: String) -> bool: return Profiles.matches(selector, mesh.name, material.resource_name if material else "")):
+			if mesh.get_meta(&"vehicle_slots", {}).get(surface, {}).has("glass"):
 				if not _driver_glass.has(mesh):
 					_driver_glass[mesh] = {}
 				_driver_glass[mesh][surface] = mesh.get_surface_override_material(surface)
@@ -518,15 +515,16 @@ func _build_physical_mirrors() -> void:
 	var center: Dictionary = mirrors["center"]
 	_build_rearview_surface(center, model_scale)
 	if center.has("housing"):
-		var body := _exterior_root.find_child("BodyCar", true, false) as MeshInstance3D
-		if body != null:
-			var area: AABB = center["housing"]
-			_move_mirror_housing(body, AABB(area.position * model_scale, area.size * model_scale))
+		for body: MeshInstance3D in _exterior_root.find_children("*", "MeshInstance3D", true, false):
+			if body.has_meta(&"mirror_body"):
+				var area: AABB = center["housing"]
+				_move_mirror_housing(body, AABB(area.position * model_scale, area.size * model_scale))
+				break
 	for index in 2:
 		var side: Dictionary = mirrors["left" if index == 0 else "right"]
 		var glass: MeshInstance3D
 		if side.has("surface"):
-			glass = _authored_mirror_glass(index, side["surface"])
+			glass = _authored_mirror_glass(index)
 		if glass == null:
 			var panel := QuadMesh.new()
 			panel.size = Profiles.vec2(side["size"]) * model_scale
@@ -579,7 +577,7 @@ func _build_rearview_surface(profile: Dictionary, model_scale: float) -> void:
 	_exterior_root.add_child(_rearview_mount)
 	var glass: MeshInstance3D
 	if profile.has("surface"):
-		glass = _authored_mirror_glass(-1, profile["surface"])
+		glass = _authored_mirror_glass(-1)
 	if glass != null:
 		glass.position = -_rearview_rest
 	else:
@@ -589,8 +587,8 @@ func _build_rearview_surface(profile: Dictionary, model_scale: float) -> void:
 		glass.mesh = quad
 		glass.basis = Basis(Vector3.BACK, deg_to_rad(profile.get("pitch_deg", 0.0))) * Basis(Vector3.UP, -PI * 0.5 + deg_to_rad(profile.get("yaw_deg", 0.0)))
 	glass.name = "WindshieldRearviewMirror"
-	for pattern: String in profile.get("housing_parts", []):
-		for part: MeshInstance3D in _exterior_root.find_children(pattern, "MeshInstance3D", true, false):
+	for part: MeshInstance3D in _exterior_root.find_children("*", "MeshInstance3D", true, false):
+		if part.has_meta(&"mirror_housing"):
 			part.reparent(_rearview_mount, true)
 	glass.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	glass.layers = MIRROR_SURFACE_LAYER
@@ -658,7 +656,7 @@ func _build_side_mirrors() -> void:
 		_side_cameras.append(mirror_camera)
 
 
-func _authored_mirror_glass(side: int, selector: String) -> MeshInstance3D:
+func _authored_mirror_glass(side: int) -> MeshInstance3D:
 	var vertices := PackedVector3Array()
 	var bounds := AABB()
 	for source: MeshInstance3D in _exterior_root.find_children("*", "MeshInstance3D", true, false):
@@ -666,8 +664,8 @@ func _authored_mirror_glass(side: int, selector: String) -> MeshInstance3D:
 			continue
 		var in_ego := global_transform.affine_inverse() * source.global_transform
 		for surface in source.mesh.get_surface_count():
-			var material := source.get_active_material(surface)
-			if not Profiles.matches(selector, source.name, material.resource_name if material else ""):
+			var key: String = ["left", "right", "center"][side]
+			if not source.get_meta(&"vehicle_slots", {}).get(surface, {}).has(key):
 				continue
 			var arrays := source.mesh.surface_get_arrays(surface)
 			var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
@@ -855,6 +853,7 @@ func _build_cluster_screen(
 	var screen := MeshInstance3D.new()
 	cluster_screen = screen
 	screen.name = "DigitalClusterScreen"
+	screen.set_meta(&"cluster_display", true)
 	var panel := QuadMesh.new()
 	panel.size = dimensions
 	screen.mesh = panel
@@ -873,6 +872,7 @@ func _build_cluster_screen(
 	screen.material_override = material
 	var backing := MeshInstance3D.new()
 	backing.name = "ClusterBacking"
+	backing.set_meta(&"cluster_display", true)
 	backing.mesh = panel
 	backing.position.z = -0.001
 	backing.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

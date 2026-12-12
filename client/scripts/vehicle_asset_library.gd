@@ -13,7 +13,7 @@ const HEAVY_POOL: Array[String] = ["bus", "truck_2t"]
 const PEDESTRIAN_ASSETS: Array[String] = ["human_casual", "human_elegant"]
 const PEDESTRIAN_HEIGHTS: Array[float] = [1.38, 1.52, 1.62, 1.68, 1.74, 1.79, 1.84]
 const BICYCLE_ASSETS: Array[String] = ["crossbike", "leisurebike", "roadbike"]
-const COCKPIT_CACHE_VERSION := 4
+const COCKPIT_CACHE_VERSION := 5
 const LARGE_GLB_BYTES := 8 * 1024 * 1024
 const COCKPIT_MAX_TEX_DIM := 1024
 const NPC_MAX_TEX_DIM := 512
@@ -586,7 +586,7 @@ static func configure_npc_shadows(visual: Node3D) -> void:
 		var mesh := child as MeshInstance3D
 		if mesh == null or mesh.mesh == null or mesh.get_parent() is LightRig:
 			continue
-		if (mesh.layers & 1) == 0 or mesh.name in ["DigitalClusterScreen", "ClusterBacking"]:
+		if (mesh.layers & 1) == 0 or mesh.has_meta(&"cluster_display"):
 			continue
 		var opaque := false
 		for surface in mesh.mesh.get_surface_count():
@@ -608,7 +608,7 @@ static func _disable_visual_shadows(visual: Node3D, visibility_end: float = 0.0)
 		var mesh := child as MeshInstance3D
 		if mesh == null or mesh.mesh == null or mesh.get_parent() is LightRig:
 			continue
-		if (mesh.layers & 1) == 0 or mesh.name in ["DigitalClusterScreen", "ClusterBacking"]:
+		if (mesh.layers & 1) == 0 or mesh.has_meta(&"cluster_display"):
 			continue
 		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		if visibility_end > 0.0:
@@ -661,8 +661,7 @@ static func configure_ego_shadows(visual: Node3D, bounds: AABB) -> void:
 		var mesh := child as MeshInstance3D
 		if mesh == null or mesh.mesh == null or (mesh.layers & 1) == 0:
 			continue
-		var lower := mesh.name.to_lower()
-		if "seat" in lower or "dash" in lower or "doorpanel" in lower or "console" in lower or "caliper" in lower or "disc" in lower or "carpet" in lower:
+		if mesh.has_meta(&"near_detail"):
 			mesh.visibility_range_end = 14.0
 
 
@@ -796,6 +795,7 @@ func _load_prototype(asset_id: String, full_path: String, cache: String, profile
 	if not cache.is_empty():
 		stamp = {
 			"version": COCKPIT_CACHE_VERSION,
+			"profile": JSON.stringify(profile, "", true, true).sha256_text(),
 			"source": full_path,
 			"size": FileAccess.get_size(full_path),
 			"mtime": FileAccess.get_modified_time(full_path),
@@ -859,6 +859,7 @@ func _load_prototype(asset_id: String, full_path: String, cache: String, profile
 	var proto: Node3D = norm["node"]
 	proto.name = "Proto_" + asset_id
 	var bounds: AABB = norm["bounds"]
+	Profiles.bind_prototype(proto, Profiles.resolve(profile, bounds))
 	proto.set_meta("model_bounds", bounds)
 	proto.set_meta("model_length", bounds.size.x if bounds.size.x > 0.5 else 4.5)
 	TextureImport.optimize_subtree(proto, COCKPIT_MAX_TEX_DIM if _cockpit_names.has(asset_id) else NPC_MAX_TEX_DIM)
@@ -1056,8 +1057,7 @@ func _bind_instance_paint(node: Node, materials: Array[StandardMaterial3D]) -> v
 			var source := node.get_active_material(surface) as StandardMaterial3D
 			if source == null:
 				continue
-			var key := source.resource_name.to_lower()
-			if key == "body" or "whitemetal" in key or key == "mhatchback" or "body_white" in key:
+			if node.get_meta(&"vehicle_slots", {}).get(surface, {}).has("paint"):
 				var paint := source.duplicate() as StandardMaterial3D
 				node.set_surface_override_material(surface, paint)
 				materials.append(paint)
