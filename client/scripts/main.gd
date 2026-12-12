@@ -144,9 +144,11 @@ func _ready() -> void:
 			_save_client_settings()
 		elif _settings_load_error != OK:
 			_report_settings_error("Could not read client settings", _settings_load_error)
-		if _client_config.values["window"]["maximized"]:
-			_chrome.toggle_window_maximized.call_deferred()
-		_chrome.window_changed.connect(_schedule_settings_save)
+		else:
+			var boot_error := _client_config.sync_boot_window_override()
+			if boot_error != OK:
+				_report_settings_error("Could not save startup window settings", boot_error)
+		_chrome.window_changed.connect(_on_window_changed)
 
 	var args := OS.get_cmdline_user_args()
 	if "--verify-slice3" in args:
@@ -2164,10 +2166,14 @@ func _apply_audio_settings() -> void:
 	_chrome.set_command_checked("preferences.mute_audio", not bool(audio["enabled"]))
 
 
+func _on_window_changed() -> void:
+	_chrome.save_window_geometry(_client_config.values["window"])
+	_schedule_settings_save()
+
+
 func _save_client_settings() -> void:
 	if not _chrome.native_enabled or not _settings_ready:
 		return
-	_chrome.save_window_geometry(_client_config.values["window"])
 	var error := _client_config.save_settings()
 	if error != OK:
 		_report_settings_error("Could not save client settings", error)

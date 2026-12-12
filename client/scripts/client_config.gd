@@ -418,20 +418,24 @@ func save_settings() -> Error:
 	if not written:
 		return ERR_FILE_CANT_WRITE
 	var err := DirAccess.rename_absolute(temporary_path, path)
-	if err == OK:
-		_sync_boot_window_override()
-	return err
+	return sync_boot_window_override() if err == OK else err
 
 
-func _sync_boot_window_override() -> void:
+func sync_boot_window_override() -> Error:
 	if DisplayServer.get_name() == "headless":
-		return
-	var win: Dictionary = values.get("window", {})
-	var width := clampi(int(win.get("width", 1600)), 1120, 7680)
-	var height := clampi(int(win.get("height", 900)), 680, 4320)
-	var mode := 2 if bool(win.get("maximized", false)) else 0
-	var f := FileAccess.open("user://override.cfg", FileAccess.WRITE)
-	if f == null:
-		return
-	f.store_string("[display]\n\nwindow/size/viewport_width=%d\nwindow/size/viewport_height=%d\nwindow/size/mode=%d\n" % [width, height, mode])
-	f.close()
+		return OK
+	var win: Dictionary = values["window"]
+	var mode := DisplayServer.WINDOW_MODE_MAXIMIZED if win["maximized"] else DisplayServer.WINDOW_MODE_WINDOWED
+	var content := "[display]\n\nwindow/size/viewport_width=%d\nwindow/size/viewport_height=%d\nwindow/size/mode=%d\n" % [win["width"], win["height"], mode]
+	var target := ProjectSettings.globalize_path("user://override.cfg")
+	if FileAccess.file_exists(target) and FileAccess.get_file_as_string(target) == content:
+		return OK
+	var temporary := target + ".tmp"
+	var file := FileAccess.open(temporary, FileAccess.WRITE)
+	if file == null:
+		return FileAccess.get_open_error()
+	var written := file.store_string(content)
+	file.close()
+	if not written:
+		return ERR_FILE_CANT_WRITE
+	return DirAccess.rename_absolute(temporary, target)

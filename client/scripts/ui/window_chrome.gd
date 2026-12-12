@@ -51,8 +51,9 @@ func configure_native(root: Control, settings: Dictionary, on_close: Callable) -
 	DisplayServer.window_set_min_size(Vector2i(1120, 680))
 	DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_BORDERLESS, true)
 	var target_size := Vector2i(int(settings["width"]), int(settings["height"]))
-	if DisplayServer.window_get_size() != target_size:
-		DisplayServer.window_set_size(target_size)
+	# Godot already created the window using the boot override. Keep its first-frame geometry.
+	var screen := DisplayServer.screen_get_usable_rect(DisplayServer.window_get_current_screen())
+	_windowed_rect = Rect2i(screen.get_center() - target_size / 2, target_size)
 	root.get_tree().auto_accept_quit = false
 	root.get_window().close_requested.connect(on_close)
 
