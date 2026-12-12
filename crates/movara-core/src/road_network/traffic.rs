@@ -1174,8 +1174,19 @@ impl OpenWorldTraffic {
                         lane_index,
                         0.0,
                     )?;
-                    if !spawn_is_clear(self.config, &candidate, vehicles.iter().chain(&cyclists))
-                        || self.spawn_obstructed(&candidate, pedestrians.iter())
+                    // An entry may begin inside a crossing. Two non-overlapping
+                    // cars inserted there can still block each other's exits.
+                    if self.network.lane_conflicts(lane_index).iter().any(|zone| {
+                        zone.my_s_enter <= CONFLICT_STOP_MARGIN
+                            && occupants[zone.other_lane].iter().any(|&(_, station, _)| {
+                                station >= zone.other_s_enter - CONFLICT_STOP_MARGIN
+                                    && station <= zone.other_s_exit
+                            })
+                    }) || !spawn_is_clear(
+                        self.config,
+                        &candidate,
+                        vehicles.iter().chain(&cyclists),
+                    ) || self.spawn_obstructed(&candidate, pedestrians.iter())
                     {
                         continue;
                     }
