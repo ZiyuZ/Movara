@@ -164,11 +164,11 @@ impl OpenWorldTraffic {
                     .vehicle_by_id(id)
                     .is_some_and(|car| car.stopped_s >= STOPPED_S)
         });
-        let blocked = stalled
-            || self.hazard_distance(
-                self.network.sample_lane_pose(lane.index, station)?,
-                dimensions,
-            ) <= 30.0;
+        let hazard_gap = self.hazard_distance(
+            self.network.sample_lane_pose(lane.index, station)?,
+            dimensions,
+        );
+        let blocked = stalled || hazard_gap <= 30.0;
         let current_red = red_or_yellow_stop(lane, signals).is_some();
         let mut best = None;
         for target in adjacent {
@@ -264,7 +264,7 @@ impl OpenWorldTraffic {
             let incentive = target_accel - source_accel
                 + politeness * (new_follower_delta + old_follower_delta);
             let bypass = blocked
-                && front_gap > source_gap.min(30.0)
+                && front_gap > source_gap.min(hazard_gap + length).min(30.0)
                 && neighbors
                     .ahead
                     .is_none_or(|(_, s, v)| v >= 1.5 || s - station - length > 30.0);
