@@ -39,6 +39,11 @@ static func draw_details(canvas: Control, config: Dictionary, project: Callable,
 	if zoom < 0.25:
 		return
 	var visible_area := Rect2(Vector2.ZERO, canvas.size)
+	for plaza in config.get("plazas", []):
+		var paving := PackedVector2Array()
+		for p in plaza.footprint:
+			paving.append(project.call(Vector2(p[0], p[1])))
+		canvas.draw_colored_polygon(paving, Color("#c3b59670"))
 	for building in config.get("buildings", []):
 		var polygon := PackedVector2Array()
 		for p in building.footprint:

@@ -40,6 +40,10 @@ var _switch: Button
 var _preview: TrialView
 var _lanes := {}
 var _grid := CheckButton.new()
+var _layer := OptionButton.new()
+var _detail_tools: HBoxContainer
+var _fill: Button
+var _backdrop: Button
 var _height := OptionButton.new()
 var _straight: Button
 var library := preload("res://scripts/scene_library.gd").new()
@@ -67,9 +71,9 @@ func _ready() -> void:
 	_tools = _row(header)
 	_example = _button(_tools, strings.text("T-junction example", "丁字路口示例"), _example_project)
 	_button(_tools, strings.text("New", "新建"), confirm_discard.bind(_new_project), "Ctrl+N")
-	var details := _button(_tools, strings.text("Backdrop", "背景"), _toggle_details)
-	details.toggle_mode = true
-	details.button_pressed = true
+	_backdrop = _button(_tools, strings.text("Backdrop", "背景"), _toggle_details)
+	_backdrop.toggle_mode = true
+	_backdrop.button_pressed = true
 	_button(_tools, strings.text("Import", "导入"), _choose_import)
 	_button(_tools, strings.text("Models", "模型"), _edit_models)
 	_button(_tools, strings.text("Save", "保存"), _save, "Ctrl+S")
@@ -110,6 +114,7 @@ func _ready() -> void:
 	canvas.road_moved.connect(func(id: int, a: Vector2, b: Vector2) -> void:
 		project.change(id, {"start": [a.x, a.y], "end": [b.x, b.y]})
 		_refresh())
+	canvas.detail_edited.connect(_edit_detail)
 	canvas.bend_changed.connect(func(id: int, bend: float) -> void:
 		project.change(id, {"bend": bend})
 		_refresh())
@@ -144,7 +149,18 @@ func _ready() -> void:
 	_grid.toggled.connect(func(enabled: bool) -> void:
 		project.set_grid(enabled)
 		_refresh())
+	_layer.add_item(strings.text("Roads", "道路"))
+	_layer.add_item(strings.text("Trees", "树木"))
+	_layer.add_item(strings.text("Buildings", "建筑"))
+	_layer.item_selected.connect(_set_layer)
+	footer.add_child(_layer)
 	footer.add_child(_grid)
+	_fill = _button(footer, strings.text("Fill streets", "沿街填充"), _populate)
+	_fill.tooltip_text = strings.text("Add trees and buildings in available spaces", "在空位补充树木和建筑，保留已有对象")
+	_detail_tools = _row(footer)
+	_button(_detail_tools, "−", _resize_detail.bind(-1))
+	_button(_detail_tools, "+", _resize_detail.bind(1))
+	_button(_detail_tools, strings.text("Delete", "删除"), _delete, "Del")
 	footer.add_child(_status)
 	_properties = _row(footer)
 	for key: String in ["forward", "reverse"]:
@@ -220,6 +236,7 @@ func _refresh() -> void:
 	canvas.grid = project.grid
 	_grid.set_pressed_no_signal(project.grid)
 	_grid.disabled = project.roads.any(func(item: Dictionary) -> bool: return item.has("branch_of"))
+	canvas.details = project.details
 	canvas.models = project.models
 	canvas.set_model(project.roads, project.selection)
 	var title := project.path.get_file() if not project.path.is_empty() else strings.text("Untitled", "未命名")
@@ -231,8 +248,21 @@ func _refresh() -> void:
 	_redo.disabled = project._redo.is_empty()
 	_run.disabled = project.roads.is_empty() or trial.candidate != null
 	var road := project.selected()
-	_properties.visible = not road.is_empty()
+	var drawing := canvas.detail_tool.is_empty()
+	_properties.visible = drawing and not road.is_empty()
+	_grid.visible = drawing
+	_fill.visible = not _properties.visible and canvas.detail_index < 0
+	_fill.disabled = project.roads.is_empty()
+	_detail_tools.visible = not drawing and canvas.detail_index >= 0
+	_backdrop.disabled = not drawing
 	_status.remove_theme_color_override("font_color")
+	if not drawing:
+		if canvas.detail_index >= 0:
+			var item: Dictionary = project.details[canvas.detail_tool][canvas.detail_index]
+			_status.text = strings.text("Height %.1f m   ·   Drag to move   ·   + / − to resize", "高 %.1f 米   ·   拖动移位   ·   + / − 调整高度") % item.height
+		else:
+			_status.text = strings.text("Click empty space to place   ·   Drag to move   ·   Esc for roads", "点击空位放置   ·   拖动移位   ·   Esc 返回道路")
+		return
 	if road.is_empty():
 		_status.text = strings.text("Drag to draw   ·   Right-drag to pan   ·   Scroll to zoom", "左拖画路   ·   右拖平移   ·   滚轮缩放")
 		if project.grid:
@@ -271,12 +301,59 @@ func _set_lanes(index: int, key: String) -> void:
 	_refresh()
 
 
+func _set_layer(index: int) -> void:
+	_layer.select(index)
+	canvas.detail_tool = ["", "trees", "buildings"][index]
+	canvas.detail_index = -1
+	if index != 0:
+		_backdrop.set_pressed_no_signal(true)
+		canvas.show_details = true
+		project.selection = 0
+	_refresh()
+
+
+func _edit_detail(kind: String, index: int, patch: Dictionary) -> void:
+	if not patch.is_empty():
+		project.edit_detail(kind, index, patch)
+	canvas.detail_index = index if index >= 0 else project.details[kind].size() - 1
+	_refresh()
+
+
+func _resize_detail(step: int) -> void:
+	var kind := canvas.detail_tool
+	var index := canvas.detail_index
+	var item: Dictionary = project.details[kind][index]
+	var height := clampf(item.height + step * (1 if kind == "trees" else 3), 1.0, 200.0)
+	var patch := {"height": height}
+	if kind == "trees":
+		patch.crown_diameter = clampf(item.crown_diameter * height / item.height, 0.5, 20.0)
+	_edit_detail(kind, index, patch)
+
+
+func _populate() -> void:
+	var old: Dictionary = project.details
+	var config := preload("res://scripts/editor/frontage.gd").fill(project.roads, old)
+	project.set_details(config)
+	canvas.show_details = true
+	_backdrop.set_pressed_no_signal(true)
+	_refresh()
+	_status.text = strings.text("Added %d trees and %d buildings", "新增 %d 棵树、%d 栋建筑") % [
+		config.trees.size() - old.trees.size(), config.buildings.size() - old.buildings.size()]
+
+
 func _history(redo: bool) -> void:
+	canvas.detail_index = -1
 	project.history(redo)
 	_refresh()
 
 
 func _delete() -> void:
+	if not canvas.detail_tool.is_empty():
+		if canvas.detail_index >= 0:
+			project.edit_detail(canvas.detail_tool, canvas.detail_index, {})
+			canvas.detail_index = -1
+			_refresh()
+		return
 	project.change(project.selection, {})
 	_refresh()
 
@@ -300,8 +377,7 @@ func request_close() -> void:
 func _new_project() -> void:
 	project = Project.new()
 	entry = {}
-	canvas.details = {}
-	_refresh()
+	_set_layer(0)
 	canvas.fit_roads()
 
 
@@ -391,8 +467,7 @@ func _read(path: String, scene := {}) -> void:
 		_message(error)
 		return
 	entry = scene
-	canvas.details = preload("res://scripts/scene_preview.gd").read_details(path)
-	_refresh()
+	_set_layer(0)
 	canvas.fit_roads()
 
 
@@ -404,6 +479,9 @@ func _start() -> void:
 	_properties.hide()
 	_playback.show()
 	_grid.hide()
+	_layer.hide()
+	_fill.hide()
+	_detail_tools.hide()
 	_switch.hide()
 	_street.hide()
 	_pause.hide()
@@ -415,12 +493,8 @@ func _start() -> void:
 
 func _started() -> void:
 	if run_ready.has_connections():
-		var settings := Package.scene_settings(project.path, false)
-		if not settings.ok:
-			_stop(settings.error)
-			return
+		var settings := {"config": project.details.duplicate(), "files": project.files}
 		settings.config.models = project.models
-		settings.files = project.files
 		Package.apply_road_settings(settings.config, project.roads)
 		var ready := trial.session
 		trial.session = null
@@ -441,12 +515,8 @@ func _started() -> void:
 
 func _switch_view() -> void:
 	if _preview == null:
-		var settings := Package.scene_settings(project.path, false)
-		if not settings.ok:
-			if not trial.paused:
-				_toggle_pause()
-			_message(settings.error)
-			return
+		var config := project.details.duplicate()
+		Package.apply_road_settings(config, project.roads)
 		var extras := Package.Models.instantiate(project.models, project.files)
 		if extras.has("error"):
 			if not trial.paused:
@@ -455,7 +525,7 @@ func _switch_view() -> void:
 			return
 		_preview = TrialView.new()
 		_map.get_parent().add_child(_preview)
-		_preview.build(trial.session.map, settings.config, extras.root)
+		_preview.build(trial.session.map, config, extras.root)
 		_lighting.select(0)
 	_card.clear()
 	_map.visible = not _map.visible
@@ -517,7 +587,7 @@ func _stop(error := "") -> void:
 	canvas.mouse_filter = MOUSE_FILTER_STOP
 	canvas.show()
 	_tools.show()
-	_grid.show()
+	_layer.show()
 	_refresh()
 	if not error.is_empty():
 		_message(error)
@@ -553,6 +623,8 @@ func _input(event: InputEvent) -> void:
 			KEY_DELETE: _delete()
 			KEY_HOME: canvas.fit_roads()
 			KEY_F5: _start()
-			KEY_ESCAPE: canvas.cancel_drag()
+			KEY_ESCAPE:
+				if not canvas.cancel_drag() and not canvas.detail_tool.is_empty():
+					_set_layer(0)
 			_: return
 	get_viewport().set_input_as_handled()

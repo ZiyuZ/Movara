@@ -3,6 +3,9 @@ extends RefCounted
 
 const Models := preload("res://scripts/scene_models.gd")
 
+const Details := preload("res://scripts/semantic_details.gd")
+var details: Dictionary = Details.read_config("").config
+var _saved_details := details
 var grid := false
 var _saved_grid := false
 var models: Array = []
@@ -19,7 +22,7 @@ var _redo: Array[Dictionary] = []
 
 
 func dirty() -> bool:
-	return grid != _saved_grid or roads != _saved or models != _saved_models
+	return details != _saved_details or grid != _saved_grid or roads != _saved or models != _saved_models
 
 
 func selected() -> Dictionary:
@@ -107,11 +110,27 @@ func set_grid(enabled: bool) -> void:
 	_commit(roads, selection, models, enabled)
 
 
-func _commit(next: Array, id: int, instances := models, next_grid := grid) -> void:
-	if roads == next and instances == models and grid == next_grid:
+func set_details(next: Dictionary) -> void:
+	_commit(roads, selection, models, grid, next)
+
+
+func edit_detail(kind: String, index: int, patch: Dictionary) -> void:
+	var items: Array = details[kind].duplicate()
+	if index < 0:
+		items.append(patch)
+	elif patch.is_empty():
+		items.remove_at(index)
+	else:
+		items[index] = items[index].merged(patch, true)
+	set_details(details.merged({kind: items}, true))
+
+
+func _commit(next: Array, id: int, instances := models, next_grid := grid, appearance := details) -> void:
+	if appearance == details and roads == next and instances == models and grid == next_grid:
 		return
-	_undo.append({"roads": roads, "selection": selection, "models": models, "grid": grid})
+	_undo.append({"roads": roads, "selection": selection, "models": models, "grid": grid, "details": details})
 	_redo.clear()
+	details = appearance
 	grid = next_grid
 	roads = next
 	models = instances
@@ -124,8 +143,9 @@ func history(redo: bool) -> void:
 	var target := _undo if redo else _redo
 	if source.is_empty():
 		return
-	target.append({"roads": roads, "selection": selection, "models": models, "grid": grid})
+	target.append({"roads": roads, "selection": selection, "models": models, "grid": grid, "details": details})
 	var state: Dictionary = source.pop_back()
+	details = state.details
 	grid = state.grid
 	roads = state.roads
 	models = state.models
@@ -167,6 +187,7 @@ func mark_saved(file_path: String) -> void:
 	path = file_path
 	for item: Dictionary in models:
 		files[item.asset] = Models.asset_path(path, item.asset)
+	_saved_details = details
 	_saved_grid = grid
 	_saved_models = models
 	_saved = roads
@@ -228,9 +249,14 @@ func read(file_path: String) -> String:
 	var issue := Models.validate(data.get("models", []), file_path, sources)
 	if not issue.is_empty():
 		return issue
+	var appearance := Details.read_config(file_path.trim_suffix(".movara.json") + ".scene.json")
+	if not appearance.ok:
+		return appearance.error
+	details = appearance.config
 	grid = data.get("grid", false)
 	files = sources
 	models = data.get("models", [])
+	_saved_details = details
 	_saved_grid = grid
 	_saved_models = models
 	roads = data.roads

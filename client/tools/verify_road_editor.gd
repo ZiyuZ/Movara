@@ -100,6 +100,11 @@ func _run() -> void:
 	_check(editor.project.save(path).is_empty(), "Fixture write failed")
 	_check(not project.dirty(), "Save failed")
 	editor._delete()
+	var settings := FileAccess.open(prefix + ".scene.json", FileAccess.WRITE)
+	settings.store_string(JSON.stringify({"buildings": [{"id": "office", "elevation": 0, "height": 12,
+		"footprint": [[-30, 12], [-8, 12], [-8, 26], [-30, 26]]}],
+		"trees": [{"id": "a", "position": [6, 16, 0], "height": 8, "crown_diameter": 5}]}))
+	settings.close()
 	editor._read(path)
 	_check(project.roads.size() == 1 and project.selected().is_empty(), "Reopen failed")
 	editor._read(prefix + ".json")
@@ -134,11 +139,6 @@ func _run() -> void:
 		await physics_frame
 		_check(tick == trial.snapshot.tick, "Pause advanced")
 		await _shot("trial")
-		var settings := FileAccess.open(prefix + ".scene.json", FileAccess.WRITE)
-		settings.store_string(JSON.stringify({"buildings": [{"id": "office", "elevation": 0, "height": 12,
-			"footprint": [[-30, 12], [-8, 12], [-8, 26], [-30, 26]]}],
-			"trees": [{"id": "a", "position": [6, 16, 0], "height": 8, "crown_diameter": 5}]}))
-		settings.close()
 		editor._switch_view()
 		await process_frame
 		_check(editor._preview._vehicles.size() == trial.snapshot.entities.size(), "3D vehicle count")

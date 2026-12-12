@@ -1,6 +1,7 @@
 extends Control
 ## Straight road draft in metres. Only completed edits leave the canvas.
 
+signal detail_edited(kind: String, index: int, patch: Dictionary)
 signal model_moved(index: int, target: Vector2)
 signal model_selected(index: int)
 signal road_drawn(a: Vector2, b: Vector2)
@@ -10,7 +11,7 @@ signal bend_changed(id: int, amount: float)
 signal road_selected(id: int)
 signal hint_changed(message: String)
 
-enum Drag { NONE, PAN, DRAW, START, END, BRANCH, MODEL, BEND, MOVE }
+enum Drag { NONE, PAN, DRAW, START, END, BRANCH, MODEL, BEND, MOVE, DETAIL }
 const LANE := 3.5
 const DEFAULT_ZOOM := 7.0
 const FLIP_Y := Vector2(1, -1)
@@ -40,6 +41,8 @@ var _parent := {}
 var _normal := Vector2.ZERO
 
 
+var detail_tool := ""
+var detail_index := -1
 var details := {}
 var show_details := true
 
@@ -206,7 +209,9 @@ func _gui_input(event: InputEvent) -> void:
 	elif event is InputEventMouseMotion:
 		match _drag:
 			Drag.NONE:
-				if _model_hit(event.position) >= 0:
+				if not detail_tool.is_empty():
+					mouse_default_cursor_shape = CURSOR_MOVE if _detail_hit(event.position) >= 0 else CURSOR_CROSS
+				elif _model_hit(event.position) >= 0:
 					mouse_default_cursor_shape = CURSOR_MOVE
 				elif _plus_side(event.position, _selected()):
 					mouse_default_cursor_shape = CURSOR_CROSS
@@ -230,6 +235,15 @@ func _gui_input(event: InputEvent) -> void:
 		elif event.button_index == MOUSE_BUTTON_LEFT:
 			if event.pressed and _drag == Drag.NONE:
 				_begin(p, event.shift_pressed)
+			elif not event.pressed and _drag == Drag.DETAIL:
+				cancel_drag()
+				if detail_index < 0:
+					if p.distance_to(_press) < 4.0:
+						_add_detail(_world(p))
+				elif p.distance_to(_press) >= 4.0:
+					detail_edited.emit(detail_tool, detail_index, _translated(_world(p) - _world(_press)))
+				else:
+					detail_edited.emit(detail_tool, detail_index, {})
 			elif not event.pressed and _drag == Drag.MODEL:
 				var index := _moving_model
 				cancel_drag()
@@ -256,6 +270,12 @@ func _model_hit(p: Vector2) -> int:
 func _begin(p: Vector2, move := false) -> void:
 	grab_focus()
 	_press = p
+	if not detail_tool.is_empty():
+		detail_index = _detail_hit(p)
+		_drag = Drag.DETAIL
+		_b = Vector2.ZERO
+		queue_redraw()
+		return
 	_moving_model = _model_hit(p)
 	if _moving_model >= 0:
 		_drag = Drag.MODEL
@@ -314,7 +334,9 @@ func _begin(p: Vector2, move := false) -> void:
 
 func _preview(p: Vector2) -> void:
 	var target := _world(p) + _offset
-	if _drag == Drag.MOVE:
+	if _drag == Drag.DETAIL:
+		_b = _world(p) - _world(_press)
+	elif _drag == Drag.MOVE:
 		var delta := _world(p) - _world(_press)
 		_a = _point(_selected().start) + delta
 		_b = _point(_selected().end) + delta
@@ -418,6 +440,7 @@ func _draw() -> void:
 	if show_details:
 		preload("res://scripts/scene_preview.gd").draw_details(self, details, _screen, _zoom)
 	_draw_roads()
+	_draw_detail_selection()
 	for i in models.size():
 		var model: Dictionary = models[i]
 		var point := _screen(_b if i == _moving_model else _point(model.position))
@@ -692,3 +715,57 @@ func _label(p: Vector2, text: String, color: Color) -> void:
 	var corner := (p - extent * 0.5).round()
 	draw_rect(Rect2(corner, extent).grow_individual(10, 4, 10, 4), INK)
 	draw_string(font, corner + Vector2.DOWN * font.get_ascent(15), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, color)
+
+
+func _detail_hit(p: Vector2) -> int:
+	var items: Array = details[detail_tool]
+	for i in range(items.size() - 1, -1, -1):
+		var item: Dictionary = items[i]
+		if detail_tool == "trees":
+			if _screen(_point(item.position)).distance_to(p) <= maxf(5, item.crown_diameter * _zoom * 0.5):
+				return i
+		elif Geometry2D.is_point_in_polygon(_world(p), _footprint(item)):
+			return i
+	return -1
+
+
+func _footprint(item: Dictionary) -> PackedVector2Array:
+	var polygon := PackedVector2Array()
+	for pair in item.footprint:
+		polygon.append(_point(pair))
+	return polygon
+
+
+func _add_detail(at: Vector2) -> void:
+	var id := Crypto.new().generate_random_bytes(8).hex_encode()
+	if detail_tool == "trees":
+		detail_edited.emit(detail_tool, -1, {"id": id, "height": 8.0, "crown_diameter": 4.0, "position": [at.x, at.y, 0.0]})
+	else:
+		detail_edited.emit(detail_tool, -1, {"id": id, "height": 12.0, "elevation": 0.0,
+			"footprint": [[at.x-8, at.y-6], [at.x+8, at.y-6], [at.x+8, at.y+6], [at.x-8, at.y+6]]})
+
+
+func _translated(delta: Vector2) -> Dictionary:
+	var item: Dictionary = details[detail_tool][detail_index]
+	if detail_tool == "trees":
+		var p := _point(item.position) + delta
+		return {"position": [p.x, p.y, item.position[2]]}
+	var points := []
+	for p in _footprint(item):
+		points.append([p.x + delta.x, p.y + delta.y])
+	return {"footprint": points}
+
+
+func _draw_detail_selection() -> void:
+	if detail_tool.is_empty() or detail_index < 0:
+		return
+	var item: Dictionary = details[detail_tool][detail_index]
+	var delta := _b if _drag == Drag.DETAIL else Vector2.ZERO
+	if detail_tool == "trees":
+		draw_circle(_screen(_point(item.position) + delta), maxf(5, item.crown_diameter * _zoom * 0.5), ACCENT, false, 2, true)
+	else:
+		var polygon := PackedVector2Array()
+		for p in _footprint(item):
+			polygon.append(_screen(p + delta))
+		polygon.append(polygon[0])
+		draw_polyline(polygon, ACCENT, 2, true)
