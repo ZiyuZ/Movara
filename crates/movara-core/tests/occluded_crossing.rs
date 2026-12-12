@@ -54,39 +54,7 @@ fn run_crossing(layer: Option<f64>) -> Vec<Frame> {
     let observer = world.vehicles().last().unwrap().id;
     let id = world.pedestrians()[0].id;
     let mut previous = world.pedestrians()[0].pose.position;
-    let event = ScenarioEvent {
-        id: "hidden".into(),
-        trigger: Trigger::Manual,
-        edge: TriggerEdge::Rising,
-        max_fires: Some(1),
-        cooldown_s: 0.0,
-        target: TargetSelector {
-            role: TargetRole::EntityById(EntityId(id)),
-            filter: TargetFilter::default(),
-            resolution: TargetResolution::ExistingOnly,
-        },
-        action: EventAction::SuddenCross {
-            speed_mps: Some(3.2),
-            allow_cyclist: false,
-        },
-    };
-    world
-        .submit_scenario_command(Command::RegisterScenarioEvents {
-            events: vec![event],
-        })
-        .unwrap();
-    let blocker = world.pedestrian_occluder_by_id(observer, id).unwrap();
-    // Check the experimental condition immediately before firing the same
-    // manual action. The controls must start with a clear line of sight.
-    assert_eq!(
-        blocker,
-        layer.filter(|z| *z == 0.0).map(|_| world.vehicles()[0].id)
-    );
-    world
-        .submit_scenario_command(Command::TriggerScenarioEventNow {
-            event_id: "hidden".into(),
-        })
-        .unwrap();
+    trigger(&mut world, layer);
     let mut trace = Vec::new();
     for tick in 0..200 {
         world.step(DT).unwrap();
@@ -181,4 +149,87 @@ fn moving_vehicle_leaves_the_sightline() {
             assert_eq!(blocker, None);
         }
     }
+}
+
+fn trigger(world: &mut OpenWorldTraffic, layer: Option<f64>) {
+    let observer = world.vehicles().last().unwrap().id;
+    let id = world.pedestrians()[0].id;
+    let event = ScenarioEvent {
+        id: "hidden".into(),
+        trigger: Trigger::Manual,
+        edge: TriggerEdge::Rising,
+        max_fires: Some(1),
+        cooldown_s: 0.0,
+        target: TargetSelector {
+            role: TargetRole::EntityById(EntityId(id)),
+            filter: TargetFilter::default(),
+            resolution: TargetResolution::ExistingOnly,
+        },
+        action: EventAction::SuddenCross {
+            speed_mps: Some(3.2),
+            allow_cyclist: false,
+        },
+    };
+    world
+        .submit_scenario_command(Command::RegisterScenarioEvents {
+            events: vec![event],
+        })
+        .unwrap();
+    let blocker = world.pedestrian_occluder_by_id(observer, id).unwrap();
+    // Check the experimental condition immediately before firing the same
+    // manual action. The controls must start with a clear line of sight.
+    assert_eq!(
+        blocker,
+        layer.filter(|z| *z == 0.0).map(|_| world.vehicles()[0].id)
+    );
+    world
+        .submit_scenario_command(Command::TriggerScenarioEventNow {
+            event_id: "hidden".into(),
+        })
+        .unwrap();
+}
+
+#[test]
+fn late_response_to_the_same_crossing_causes_contact() {
+    let mut world = street(Some(0.0));
+    let driver = world.vehicles()[1].id;
+    let person = world.pedestrians()[0].id;
+    let mut config = world.native_config(Some(driver)).unwrap();
+    config.perception.reaction_delay_s = 1.5;
+    world.set_native_config(Some(driver), config).unwrap();
+    trigger(&mut world, Some(0.0));
+    for _ in 0..150 {
+        world.step(DT).unwrap();
+        if let Some(hit) = world.native_impacts().first() {
+            assert_eq!((hit.first, hit.second), (driver, person));
+            let row = world
+                .native_observations(driver)
+                .unwrap()
+                .into_iter()
+                .find(|r| r.id == person)
+                .unwrap();
+            assert!(row.first_visible_s.unwrap() > 0.);
+            let step = world.vehicles()[1]
+                .longitudinal_step
+                .unwrap()
+                .native
+                .unwrap();
+            let reaction = row.first_detected_s.unwrap() + config.perception.reaction_delay_s;
+            assert!((step.first_brake_request_s.unwrap() - reaction).abs() < 1e-9);
+            assert!(row.available && hit.time_s > reaction);
+            let expected = 4.0
+                - step.physical_limit_mps2
+                    * (hit.time_s - reaction - config.braking.brake_response_time_s * 0.5);
+            assert!((hit.first_velocity.x - expected).abs() < 1e-5);
+            assert!((hit.second_velocity.y - 3.2).abs() < 1e-6);
+            assert_eq!(world.vehicles()[1].speed, 0.);
+            assert_eq!(world.pedestrians()[0].speed, 0.);
+            let pose = world.pedestrians()[0].pose;
+            world.step(DT).unwrap();
+            assert!(world.native_impacts().is_empty());
+            assert_eq!(pose, world.pedestrians()[0].pose);
+            return;
+        }
+    }
+    panic!("unobserved crossing did not produce a contact");
 }

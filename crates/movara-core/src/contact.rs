@@ -186,7 +186,7 @@ fn sweep_rectangle_circle(
     earliest
 }
 
-fn pair_contact(a: &SweptEntity, b: &SweptEntity, start: f64, end: f64) -> Option<f64> {
+pub(crate) fn pair_contact(a: &SweptEntity, b: &SweptEntity, start: f64, end: f64) -> Option<f64> {
     let overlap = |t| {
         footprints_overlap(
             a.footprint,

@@ -51,8 +51,9 @@ pub use opendrive::{
     RoadLinkTarget, RoadObjectSpec, RoadSpec, SignalSpec, parse_xodr, parse_xodr_file,
 };
 pub use road_network::{
-    AgentAction, Crosswalk3D, DirectedLane, LaneChange, LaneKey, LongitudinalStep, NetworkVehicle,
-    OpenWorldTraffic, PedestrianModel, RoadNetwork, SignalMarker3D, SignalizedJunction,
+    AgentAction, BrakeConfig, Crosswalk3D, DirectedLane, LaneChange, LaneKey, LongitudinalStep,
+    NativeConfig, NativeImpact, NativeObservation, NativeStep, NetworkVehicle, OpenWorldTraffic,
+    PedestrianModel, PerceptionConfig, RoadNetwork, SignalMarker3D, SignalizedJunction,
     TrafficFlowConfig, TrafficSign, TrafficStepStats, are_vertically_separated,
 };
 pub use schema::{Command, CommandResult, DomainEvent, StepResult, WorldSnapshot};

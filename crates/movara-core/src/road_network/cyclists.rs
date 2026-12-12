@@ -159,6 +159,7 @@ impl OpenWorldTraffic {
                 let station = path.length() * fraction;
                 let pose = path.pose(station, 1.0)?;
                 let bike = NetworkPedestrian {
+                    accident: None,
                     id: *next_id,
                     pose,
                     speed: 2.8,
@@ -199,6 +200,9 @@ impl OpenWorldTraffic {
         for index in 0..bikes.len() {
             let (earlier, rest) = bikes.split_at_mut(index);
             let (bike, later) = rest.split_first_mut().expect("valid bike index");
+            if bike.accident.is_some() {
+                continue;
+            }
             let others: Vec<_> = pedestrians
                 .iter()
                 .chain(earlier.iter())

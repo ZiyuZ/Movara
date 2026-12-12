@@ -167,7 +167,7 @@ impl PedestrianCrossing {
         point
     }
 
-    fn color(&self, signals: &JunctionSignalController) -> SignalColor {
+    pub(super) fn color(&self, signals: &JunctionSignalController) -> SignalColor {
         self.junction_id.map_or_else(
             || {
                 signals
@@ -517,6 +517,9 @@ impl OpenWorldTraffic {
         for i in 0..pedestrians.len() {
             let (moved, rest) = pedestrians.split_at_mut(i);
             let (pedestrian, pending) = rest.split_first_mut().unwrap();
+            if pedestrian.accident.is_some() {
+                continue;
+            }
             let previous = pedestrian.clone();
             let sidewalk = &self.sidewalks[pedestrian.sidewalk_index];
             match pedestrian.behavior {
@@ -935,21 +938,12 @@ impl OpenWorldTraffic {
         })
     }
 
-    pub(super) fn pedestrian_yield_distance(
-        &self,
-        vehicle: &NetworkVehicle,
-        pedestrians: &[NetworkPedestrian],
-        signals: &JunctionSignalController,
-    ) -> f64 {
-        self.pedestrian_yield_distance_within(vehicle, pedestrians, CROSS_LANE_RANGE_M, signals)
-    }
-
     pub(super) fn pedestrian_yield_distance_within(
         &self,
         vehicle: &NetworkVehicle,
         pedestrians: &[NetworkPedestrian],
         range_m: f64,
-        signals: &JunctionSignalController,
+        view: Option<&super::native::Frame>,
     ) -> f64 {
         let position = vehicle.pose.position;
         let (sin, cos) = vehicle.pose.yaw.sin_cos();
@@ -957,8 +951,7 @@ impl OpenWorldTraffic {
         let half_length = length * 0.5;
         let half_width = width * 0.5;
         let mut distance = f64::INFINITY;
-        let native = !vehicle.is_cyclist()
-            && self.traffic_model() == crate::TrafficModelPreset::MovaraNative;
+        let native = view.is_some();
         for pedestrian in pedestrians {
             if are_vertically_separated(
                 position.z,
@@ -977,11 +970,6 @@ impl OpenWorldTraffic {
                 distance = distance.min((forward - buffer).max(0.0));
             }
             if let Some(route) = pedestrian.sudden_cross {
-                // Never remove a physical obstacle. Only suppress foresight
-                // about the remaining scripted path while it is occluded.
-                if native && self.pedestrian_occluder(vehicle, pedestrian).is_some() {
-                    continue;
-                }
                 let across =
                     (route.end.y - route.start.y) * cos - (route.end.x - route.start.x) * sin;
                 if across.abs() > 0.35 * route.length {
@@ -995,9 +983,14 @@ impl OpenWorldTraffic {
                     } else {
                         range_m
                     };
-                    if (0.0..=1.0 - route.progress / route.length).contains(&fraction)
-                        && (0.0..lookahead).contains(&station)
-                    {
+                    // Native projects the sampled walking direction, without
+                    // using the scripted landing point as a future observation.
+                    let approaches = if native {
+                        fraction >= 0.0 && -lateral / across.signum() <= lookahead
+                    } else {
+                        (0.0..=1.0 - route.progress / route.length).contains(&fraction)
+                    };
+                    if approaches && (0.0..lookahead).contains(&station) {
                         distance = distance.min((station - buffer - 0.6).max(0.0));
                     }
                 }
@@ -1014,7 +1007,7 @@ impl OpenWorldTraffic {
                 .as_ref()
                 .expect("pedestrian crosses only connected routes");
             let from_start = crossing.sidewalks[0].0 == pedestrian.sidewalk_index;
-            if waiting && crossing.color(signals) != SignalColor::Green {
+            if waiting && view.is_none_or(|v| !v.crossing_permitted.contains(&crosswalk_id)) {
                 continue;
             }
             let progress = if waiting {
@@ -1153,6 +1146,7 @@ pub(super) fn spawn_pedestrians(
             };
             let pose = path.walk_pose(station, direction)?;
             let mut person = NetworkPedestrian {
+                accident: None,
                 id: *next_id,
                 pose,
                 speed: 0.0,

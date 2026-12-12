@@ -59,6 +59,7 @@ impl OpenWorldTraffic {
             }
             let car = self
                 .scenario_vehicle(EntityId(action.vehicle_id))
+                .filter(|v| v.accident.is_none())
                 .ok_or_else(|| {
                     parameter_error(
                         "vehicle_id",
@@ -319,6 +320,7 @@ impl OpenWorldTraffic {
                     && event.target.filter.accepts(ego.pose, pose.position)
                 {
                     let mut p = NetworkPedestrian {
+                        accident: None,
                         id: self.next_entity_id,
                         pose,
                         speed: 0.0,

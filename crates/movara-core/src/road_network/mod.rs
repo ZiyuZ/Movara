@@ -1,6 +1,8 @@
 //! Runtime directed road network built from OpenDRIVE, with open-boundary traffic flow management
 //! and 3D elevation separation checks.
 
+mod braking;
+pub use braking::BrakeConfig;
 pub mod carla;
 mod cyclists;
 mod geometry;
@@ -11,8 +13,13 @@ pub use walking::PedestrianModel;
 mod scenario;
 mod signs;
 pub(crate) use pedestrians::sudden_cross_priority;
+mod impacts;
+mod native;
 mod traffic;
 mod visibility;
+pub use impacts::NativeImpact;
+pub use native::{NativeConfig, NativeObservation, NativeStep};
+pub use visibility::PerceptionConfig;
 
 use std::collections::HashSet;
 
@@ -268,6 +275,8 @@ pub struct TrafficFlowConfig {
     pub pedestrian_model: PedestrianModel,
     #[serde(default)]
     pub target_pedestrian_count: Option<usize>,
+    #[serde(default)]
+    pub native: NativeConfig,
 }
 
 const fn default_heterogeneity() -> f64 {
@@ -288,6 +297,7 @@ impl Default for TrafficFlowConfig {
             target_cyclist_count: None,
             pedestrian_model: PedestrianModel::default(),
             target_pedestrian_count: None,
+            native: NativeConfig::default(),
         }
     }
 }
@@ -333,6 +343,7 @@ pub struct AgentAction {
 /// Compare with [`NetworkVehicle::speed`] for the executed result.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct LongitudinalStep {
+    pub native: Option<NativeStep>,
     /// Unconstrained proposal, before road, driver and safety limits.
     pub agent_action: Option<AgentAction>,
     pub start_speed: f64,
@@ -390,6 +401,10 @@ pub struct NetworkVehicle {
     positive_accel: f64,
     #[serde(skip)]
     lc2013: lane_change::LaneChangeMemory,
+    #[serde(skip)]
+    brake_fraction: f64,
+    #[serde(skip)]
+    accident: Option<(crate::entity::ContactId, u64)>,
     /// World-frame velocity change after all movement limits, averaged over the last tick.
     #[serde(skip)]
     realized_acceleration: Vec3,
@@ -424,6 +439,8 @@ fn background_vehicle_kind() -> EntityKind {
 /// A pedestrian walking a sidewalk or traversing a marked crosswalk.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct NetworkPedestrian {
+    #[serde(skip)]
+    accident: Option<crate::entity::ContactId>,
     pub id: u64,
     pub pose: Pose3,
     pub speed: f64,
@@ -485,6 +502,12 @@ pub struct OpenWorldTraffic {
     pedestrians: Vec<NetworkPedestrian>,
     sidewalk_cyclists: Vec<NetworkPedestrian>,
     ego_external_physics: bool,
+    ego_sweep: Option<(Pose3, Vec3)>,
+    ego_synced: bool,
+    next_impact_id: u64,
+    last_impacts: Vec<NativeImpact>,
+    native_drivers: std::collections::BTreeMap<u64, native::Driver>,
+    entry_rng: DeterministicRng,
     ego_contact: Option<ActiveContact>,
     cleared_contact_ids: HashSet<u64>,
     total_spawned: u64,
@@ -518,6 +541,7 @@ impl OpenWorldTraffic {
         ] {
             positive_parameter(field, value)?;
         }
+        config.native.validate()?;
         validate_heterogeneity(config.heterogeneity)?;
         let lane_count = network.driving_lanes.len();
         let mut preferred = vec![false; lane_count];
@@ -710,6 +734,12 @@ impl OpenWorldTraffic {
             pedestrians,
             sidewalk_cyclists: Vec::new(),
             ego_external_physics: false,
+            ego_sweep: None,
+            ego_synced: false,
+            next_impact_id: 1,
+            last_impacts: Vec::new(),
+            native_drivers: Default::default(),
+            entry_rng: DeterministicRng::from_seed_and_entity(seed, u64::MAX - 4),
             ego_contact: None,
             cleared_contact_ids: HashSet::new(),
             total_spawned,
@@ -778,7 +808,9 @@ impl OpenWorldTraffic {
                     } else {
                         ControlMode::CoreRuleCruise
                     },
-                    motion_status: if let Some(contact) = &self.ego_contact
+                    motion_status: if let Some((contact_id, _)) = vehicle.accident {
+                        MotionStatus::AccidentStopped { contact_id }
+                    } else if let Some(contact) = &self.ego_contact
                         && contact.first == EntityId(vehicle.id)
                     {
                         MotionStatus::AccidentStopped {
@@ -820,7 +852,11 @@ impl OpenWorldTraffic {
                         EntityKind::Pedestrian
                     },
                     control_mode: ControlMode::CoreRuleCruise,
-                    motion_status: MotionStatus::Active,
+                    motion_status: pedestrian
+                        .accident
+                        .map_or(MotionStatus::Active, |contact_id| {
+                            MotionStatus::AccidentStopped { contact_id }
+                        }),
                     footprint: pedestrian.footprint(),
                     height: pedestrian.height(),
                     pose: pedestrian.pose,
@@ -973,6 +1009,14 @@ impl OpenWorldTraffic {
         }) {
             self.ego_contact = None;
         }
+        for car in &mut self.vehicles {
+            if car
+                .accident
+                .is_some_and(|(_, other)| self.hazards.iter().any(|h| h.id == other))
+            {
+                car.accident = None;
+            }
+        }
         self.hazards.clear();
     }
 
@@ -1006,6 +1050,10 @@ impl OpenWorldTraffic {
             ego.right_blinker = false;
         }
         if self.ego_external_physics != enabled {
+            self.ego_synced = false;
+            self.ego_sweep = None;
+            ego.brake_fraction = 0.0;
+            self.native_drivers.remove(&ego.id);
             ego.tm = None;
             ego.lc2013 = Default::default();
             ego.realized_acceleration = Vec3::ZERO;
@@ -1028,6 +1076,11 @@ impl OpenWorldTraffic {
         pose.validate_finite("pose")?;
         linear_velocity.validate_finite("linear_velocity")?;
         let speed = ensure_finite("speed", linear_velocity.x.hypot(linear_velocity.y))?;
+        let previous = self
+            .ego_sweep
+            .map_or(if self.ego_synced { ego.pose } else { pose }, |v| v.0);
+        self.ego_sweep = Some((previous, linear_velocity));
+        self.ego_synced = true;
         ego.pose = pose;
         ego.speed = speed;
         Ok(())
@@ -1039,12 +1092,30 @@ impl OpenWorldTraffic {
             return Err(ego_transition_error("no active ego contact"));
         };
         self.cleared_contact_ids.insert(contact.second.0);
+        for car in self.vehicles.iter_mut().chain(&mut self.cyclists) {
+            if car.accident.is_some_and(|(id, _)| id == contact.id) {
+                car.accident = None;
+            }
+        }
+        for p in self
+            .pedestrians
+            .iter_mut()
+            .chain(&mut self.sidewalk_cyclists)
+        {
+            if p.accident == Some(contact.id) {
+                p.accident = None;
+            }
+        }
         Ok(())
     }
 
     fn switch_preset(&mut self, preset: TrafficModelPreset) {
         if self.config.traffic_model != preset {
+            for driver in self.native_drivers.values_mut() {
+                driver.reset();
+            }
             for vehicle in &mut self.vehicles {
+                vehicle.brake_fraction = 0.0;
                 vehicle.tm = None;
                 vehicle.lc2013 = Default::default();
                 vehicle.planned_successor = None;

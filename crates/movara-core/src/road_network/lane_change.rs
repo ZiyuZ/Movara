@@ -110,6 +110,7 @@ impl OpenWorldTraffic {
         vehicle: &mut NetworkVehicle,
         occupants: &LaneOccupants,
         signals: &JunctionSignalController,
+        view: Option<&super::native::Frame>,
         dt: f64,
     ) -> Result<(), CoreError> {
         let params = driver_parameters(self.traffic_model_params(), vehicle.driver_profile);
@@ -276,12 +277,16 @@ impl OpenWorldTraffic {
                     .vehicle_by_id(id)
                     .is_some_and(|car| car.stopped_s >= STOPPED_S)
         });
+        let color_stop = |target: &DirectedLane| {
+            view.map_or_else(|| red_or_yellow_stop(target, signals), |v| v.stop(target))
+        };
         let hazard_gap = self.hazard_distance(
+            view,
             self.network.sample_lane_pose(lane.index, station)?,
             dimensions,
         );
         let blocked = stalled || hazard_gap <= 30.0;
-        let current_red = red_or_yellow_stop(lane, signals).is_some();
+        let current_red = color_stop(lane).is_some();
         let continues =
             |lane: &DirectedLane| self.network.usable_successors(lane, false).next().is_some();
         let through = continues(lane);
@@ -299,7 +304,7 @@ impl OpenWorldTraffic {
                 && joining.lane_change.is_none()
                 && joining.planned_successor.is_none()
                 && joining.departure_delay_s.is_none()
-                && red_or_yellow_stop(target, signals).is_none()
+                && color_stop(target).is_none()
                 && !joining.is_cyclist()
                 && joining.lane_index == target.index
                 && joining.lane_change_cooldown_s <= dt
@@ -341,7 +346,7 @@ impl OpenWorldTraffic {
             {
                 continue;
             }
-            let target_red = red_or_yellow_stop(target, signals).is_some();
+            let target_red = color_stop(target).is_some();
             let merge = sumo.is_some()
                 && !through
                 && !is_approach(target)
@@ -367,7 +372,7 @@ impl OpenWorldTraffic {
                 continue;
             }
             let target_pose = self.network.sample_lane_pose(target.index, station)?;
-            if self.hazard_distance(target_pose, dimensions) <= 30.0 {
+            if self.hazard_distance(view, target_pose, dimensions) <= 30.0 {
                 continue;
             }
             let neighbors = Neighbors::at(&occupants[target.index], vehicle);
@@ -472,10 +477,11 @@ impl OpenWorldTraffic {
 
     pub(super) fn hazard_distance(
         &self,
+        view: Option<&super::native::Frame>,
         pose: Pose3,
         (length, width, height): (f64, f64, f64),
     ) -> f64 {
-        self.hazards
+        view.map_or(&self.hazards, |v| &v.hazards)
             .iter()
             .filter_map(|hazard| hazard.stop_distance(pose, length, width, height))
             .min_by(f64::total_cmp)
