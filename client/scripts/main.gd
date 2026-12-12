@@ -609,17 +609,19 @@ func _launch_local_from_overlay(map_id: String, preset: String) -> void:
 	if await _start_local_map(map_id, preset):
 		var measured := _finish_launch_timing()
 		if not measured.is_empty():
-			var merged := prev_stages.duplicate()
+			var merged := {}
 			for stage_name in measured:
 				var cur := float(measured[stage_name])
-				var old := float(merged.get(stage_name, 0.0))
-				merged[stage_name] = snappedf(cur if old <= 0.0 else (0.6 * cur + 0.4 * old), 0.02)
+				var previous = prev_stages.get(stage_name)
+				var old := float(previous) if previous is float or previous is int else 0.0
+				merged[stage_name] = snappedf(cur if old <= 0.0 else (0.6 * cur + 0.4 * old), 0.001)
 			durations[duration_key] = merged
 			_client_config.values["connection"]["launch_durations"] = durations
 			_schedule_settings_save()
 		_apply_startup_options()
 		await _complete_launch()
 	else:
+		_launch_active_stage = ""
 		_launcher.show_failure("local", bridge.last_error())
 		set_ui_interaction_mode(UiInteractionMode.LOCKED_ALL)
 		if _quit_pending:
@@ -680,7 +682,7 @@ func _record_launch_stage(next_stage: String) -> void:
 	var now := Time.get_ticks_msec()
 	if not _launch_active_stage.is_empty() and _launch_stage_start_ms > 0:
 		var dt := float(now - _launch_stage_start_ms) / 1000.0
-		if dt > 0.005:
+		if dt > 0.0:
 			_launch_stage_timings[_launch_active_stage] = float(_launch_stage_timings.get(_launch_active_stage, 0.0)) + dt
 	_launch_active_stage = next_stage
 	_launch_stage_start_ms = now
@@ -692,7 +694,7 @@ func _finish_launch_timing() -> Dictionary:
 
 
 func _launch_stage(english: String, chinese: String, progress: float, stage_key: String = "") -> void:
-	if not stage_key.is_empty():
+	if not _launch_active_stage.is_empty() and not stage_key.is_empty():
 		_record_launch_stage(stage_key)
 	if _launcher.is_pending():
 		_launcher.set_stage(english, chinese, progress, stage_key)
@@ -1182,7 +1184,7 @@ func _load_opendrive_package(map_name: String, xodr_path: String, glb_path: Stri
 	_notice_banner.visible = false
 	var was_running := is_running
 	is_running = false
-	await _launch_stage("Loading road network…", "正在加载路网…", 35.0)
+	await _launch_stage("Loading road network…", "正在加载路网…", 35.0, "network")
 	_set_loading(true, _strings.text("Loading road network (%s)…" % map_name, "正在加载路网 (%s)…" % map_name), true)
 	await get_tree().process_frame
 
@@ -1234,7 +1236,7 @@ func _prepare_fleet_for_snapshot() -> void:
 	await _launch_stage("Preparing vehicles and pedestrians…", "正在准备车辆与行人资产…", 90.0, "fleet")
 	_set_loading(true, _strings.text("Preparing vehicles and pedestrians…", "正在准备车辆与行人资产…"), true)
 	await get_tree().process_frame
-	await _scene_3d.prepare_fleet_for_snapshot(snapshot_data, get_tree())
+	await _scene_3d.prepare_fleet_for_snapshot(snapshot_data, get_tree(), _launcher.set_fleet_progress)
 
 
 func _mount_opendrive_glb(map_name: String, glb_path: String, finish_loading: bool = true) -> void:
@@ -1264,11 +1266,12 @@ func _mount_opendrive_glb(map_name: String, glb_path: String, finish_loading: bo
 		await get_tree().process_frame
 	var parsed: Dictionary = worker.wait_to_finish()
 
-	await _launch_stage("Loading map scene…", "正在加载地图场景…", 75.0)
+	await _launch_stage("Preparing materials and collisions…", "正在处理材质与碰撞体…", 75.0, "convert")
 	_set_loading(true, _strings.text("Loading map scene (%s)…" % map_name, "正在加载地图场景 (%s)…" % map_name), true)
 	await get_tree().process_frame
 
-	var imported := await SceneImporter.build(parsed, get_tree())
+	var imported := await SceneImporter.build(parsed, get_tree(), _launcher.set_stage_progress)
+	await _launch_stage("Mounting scene…", "正在挂载场景…", 85.0, "mount")
 	var load_res := _scene_3d.mount_imported_scene(imported)
 	if not bool(load_res.get("ok", false)):
 		_notice_label.text = "3D scene notice (%s): %s" % [map_name, String(load_res.get("error", ""))]
@@ -1323,7 +1326,7 @@ func _on_backend_ready() -> void:
 	ego_entity_id = bridge.get_ego_entity_id()
 	is_manual_ego = false
 	_scene_3d.ego_vehicle.set_manual_enabled(false)
-	await _launch_stage("Loading road network…", "正在加载路网…", 52.0)
+	await _launch_stage("Loading road network…", "正在加载路网…", 52.0, "network")
 	map_data = JSON.parse_string(bridge.get_map_json())
 	var remote_opendrive := bridge.is_remote() and map_data.has("driving_lanes")
 	if remote_opendrive:
@@ -1346,7 +1349,7 @@ func _on_backend_ready() -> void:
 		_pending_ring_3d = true
 	else:
 		_pending_ring_3d = false
-		await _launch_stage("Loading map scene…", "正在加载地图场景…", 65.0)
+		await _launch_stage("Loading map scene…", "正在加载地图场景…", 65.0, "mount")
 		_scene_3d.build_from_map(bridge, map_data)
 	_hud.reset_contacts()
 	prev_snapshot_data = {}

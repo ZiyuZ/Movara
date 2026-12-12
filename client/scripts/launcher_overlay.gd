@@ -37,7 +37,9 @@ var _busy := false
 var _flat_2d_only := false
 var _pending_action := ""
 var _error_message := ""
-var _launch_start_ms := 0
+var _stage_progress := UiProgressBar.new()
+var _reported_progress := false
+var _active_stage := ""
 var _launch_est_s := 0.0
 var _stage_weights: Dictionary = {}
 var _stage_start_ratio := 0.0
@@ -163,12 +165,22 @@ func _build_loading_card(center: CenterContainer) -> void:
 	content.add_theme_constant_override("separation", 16)
 	_loading_card.add_child(content)
 	_label(content, "MOVARA", "MOVARA", 25).theme_type_variation = &"AccentLabel"
-	_loading_stage = Label.new()
-	content.add_child(_loading_stage)
+	var overall := VBoxContainer.new()
+	overall.add_theme_constant_override("separation", 6)
+	content.add_child(overall)
+	_label(overall, "Overall progress", "启动总进度", 16)
 	_launch_progress = UiProgressBar.new()
-	_launch_progress.set_mode(UiProgressBar.Mode.INDETERMINATE)
-	_launch_progress.set_active(false)
-	content.add_child(_launch_progress)
+	overall.add_child(_launch_progress)
+
+	var stage := VBoxContainer.new()
+	stage.add_theme_constant_override("separation", 6)
+	content.add_child(stage)
+	_loading_stage = Label.new()
+	_loading_stage.add_theme_font_size_override("font_size", 14)
+	_loading_stage.theme_type_variation = &"MutedLabel"
+	stage.add_child(_loading_stage)
+	_stage_progress.custom_minimum_size.y = 6
+	stage.add_child(_stage_progress)
 	_loading_card.hide()
 
 
@@ -180,6 +192,7 @@ func _restore_form(animate: bool) -> void:
 	if _transition != null:
 		_transition.kill()
 	set_process(false)
+	_stage_progress.set_active(false)
 	_launch_est_s = 0.0
 	_stage_weights = {}
 	_stage_start_ratio = 0.0
@@ -301,30 +314,19 @@ func set_pending(action: String, stage_durations: Dictionary = {}) -> void:
 	_pending_action = action
 	_form.hide()
 	_loading_card.show()
-	_launch_start_ms = Time.get_ticks_msec()
-	_stage_weights = {}
-	var total := 0.0
-	for k in stage_durations:
-		var d := maxf(0.0, float(stage_durations[k]))
-		total += d
-	_launch_est_s = total if total >= 0.4 else 0.0
-	if _launch_est_s > 0.0:
-		var acc := 0.0
-		for k in ["core", "map_glb", "fleet", "ego"]:
-			if stage_durations.has(k):
-				var d := maxf(0.02, float(stage_durations[k]))
-				var start_r := acc / _launch_est_s
-				acc += d
-				var end_r := minf(0.98, acc / _launch_est_s)
-				_stage_weights[k] = {"start": start_r, "end": end_r, "est": d}
-		_launch_progress.set_mode(UiProgressBar.Mode.DETERMINATE)
-		_launch_progress.set_value(0.01)
-		_launch_progress.set_active(true)
-		set_process(true)
-	else:
-		_launch_progress.set_mode(UiProgressBar.Mode.INDETERMINATE)
-		_launch_progress.set_active(true)
-		set_process(false)
+	_stage_weights.clear()
+	_launch_est_s = 0.0
+	for key in ["core", "network", "map_glb", "convert", "mount", "fleet", "ego"]:
+		var duration = stage_durations.get(key)
+		if not (duration is float or duration is int) or not is_finite(duration) or duration <= 0:
+			continue
+		_stage_weights[key] = {"start": _launch_est_s, "est": duration}
+		_launch_est_s += duration
+	_launch_progress.set_mode(UiProgressBar.Mode.DETERMINATE if _launch_est_s > 0.0 else UiProgressBar.Mode.INDETERMINATE)
+	_launch_progress.set_value(0.0)
+	_launch_progress.set_active(true)
+	_stage_progress.set_active(true)
+	set_process(_launch_est_s > 0.0)
 	if action == "local":
 		set_stage("Starting simulation core…", "正在启动仿真核心…", 0.0, "core")
 	else:
@@ -334,37 +336,56 @@ func set_pending(action: String, stage_durations: Dictionary = {}) -> void:
 
 
 func _process(_delta: float) -> void:
-	if not _busy or _launch_est_s <= 0.0 or _launch_progress == null:
-		set_process(false)
+	if not _busy or _stage_est_s <= 0.0 or _reported_progress:
 		return
-	var now := Time.get_ticks_msec()
+	var elapsed := float(Time.get_ticks_msec() - _stage_start_ms) / 1000.0
+	_update_progress(minf(elapsed / _stage_est_s, 0.94))
+
+
+func set_fleet_progress(done: int, total: int) -> void:
+	if not _busy or _active_stage != "fleet":
+		return
+	_loading_stage.text = _text("Vehicles and pedestrians", "车辆与行人资产") + "  %d / %d" % [done, total]
+	set_stage_progress(float(done) / total)
+
+
+func set_stage_progress(ratio: float) -> void:
+	if not _busy:
+		return
+	_reported_progress = true
+	_stage_progress.set_mode(UiProgressBar.Mode.DETERMINATE)
+	_update_progress(clampf(ratio, 0.0, 1.0))
+
+
+func _update_progress(ratio: float) -> void:
+	_stage_progress.set_value(ratio)
 	if _stage_est_s > 0.0:
-		var stage_elapsed := float(now - _stage_start_ms) / 1000.0
-		var local_t := clampf(stage_elapsed / _stage_est_s, 0.0, 0.94)
-		var target := lerpf(_stage_start_ratio, _stage_end_ratio, local_t)
+		var target := lerpf(_stage_start_ratio, _stage_end_ratio, ratio)
 		_launch_progress.set_value(maxf(_launch_progress.get_value(), target))
-	else:
-		var elapsed_s := float(now - _launch_start_ms) / 1000.0
-		_launch_progress.set_value(clampf(elapsed_s / _launch_est_s, 0.02, 0.96))
 
 
 func set_stage(english: String, chinese: String, progress: float = 0.0, stage_key: String = "") -> void:
 	if not _busy:
 		return
+	_active_stage = stage_key
 	_loading_stage.text = _text(english, chinese)
-	if _launch_est_s <= 0.0 or _launch_progress == null:
-		return
 	if progress >= 99.5:
-		_launch_progress.set_value(1.0)
+		for bar in [_launch_progress, _stage_progress]:
+			bar.set_mode(UiProgressBar.Mode.DETERMINATE)
+			bar.set_value(1.0)
 		set_process(false)
 		return
-	if not stage_key.is_empty() and _stage_weights.has(stage_key):
+	_reported_progress = stage_key in ["convert", "fleet"]
+	_stage_est_s = 0.0
+	_stage_progress.set_value(0.0)
+	if _stage_weights.has(stage_key):
 		var span: Dictionary = _stage_weights[stage_key]
-		_stage_start_ratio = float(span["start"])
-		_stage_end_ratio = float(span["end"])
 		_stage_est_s = float(span["est"])
+		_stage_start_ratio = float(span["start"]) / _launch_est_s
+		_stage_end_ratio = minf(0.99, (float(span["start"]) + _stage_est_s) / _launch_est_s)
 		_stage_start_ms = Time.get_ticks_msec()
-		_launch_progress.set_value(maxf(_launch_progress.get_value(), _stage_start_ratio))
+		_update_progress(0.0)
+	_stage_progress.set_mode(UiProgressBar.Mode.DETERMINATE if _stage_est_s > 0.0 and not _reported_progress else UiProgressBar.Mode.INDETERMINATE)
 
 
 func show_failure(action: String, message: String) -> void:

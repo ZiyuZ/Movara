@@ -759,14 +759,14 @@ func prepare_cockpit(asset_id: String, tree: SceneTree) -> bool:
 	return true
 
 
-func prepare_fleet_for_snapshot(snapshot: Dictionary, tree: SceneTree) -> void:
+func prepare_fleet_for_snapshot(snapshot: Dictionary, tree: SceneTree, progress: Callable = Callable()) -> void:
 	if snapshot.is_empty():
 		return
 	var asset_ids := collect_snapshot_asset_ids(snapshot)
-	await prepare_assets_async(asset_ids, tree)
+	await prepare_assets_async(asset_ids, tree, progress)
 
 
-func prepare_assets_async(asset_ids: Array[String], tree: SceneTree) -> void:
+func prepare_assets_async(asset_ids: Array[String], tree: SceneTree, progress: Callable = Callable()) -> void:
 	_ensure_manifest()
 	var jobs: Array[Dictionary] = []
 	var seen := {}
@@ -791,7 +791,7 @@ func prepare_assets_async(asset_ids: Array[String], tree: SceneTree) -> void:
 			_get_or_load_prototype(String(job["id"]))
 		return
 	var loader := Thread.new()
-	if loader.start(_load_prototype_batch.bind(jobs)) != OK:
+	if loader.start(_load_prototype_batch.bind(jobs, progress)) != OK:
 		for job in jobs:
 			_get_or_load_prototype(String(job["id"]))
 		return
@@ -809,13 +809,16 @@ func prepare_assets_async(asset_ids: Array[String], tree: SceneTree) -> void:
 				prototype.free()
 
 
-func _load_prototype_batch(jobs: Array[Dictionary]) -> Dictionary:
+func _load_prototype_batch(jobs: Array[Dictionary], progress: Callable) -> Dictionary:
 	var loaded := {}
-	for job in jobs:
+	for i in jobs.size():
+		var job := jobs[i]
 		var asset_id := String(job["id"])
 		var prototype := _load_prototype(asset_id, String(job["path"]), String(job["cache"]), job["profile"])
 		if prototype != null:
 			loaded[asset_id] = prototype
+		if progress.is_valid():
+			progress.call_deferred(i + 1, jobs.size())
 	return loaded
 
 

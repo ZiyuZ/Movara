@@ -1563,8 +1563,8 @@ func snap_to_road_y(pos: Vector3) -> float:
 	return pos.y
 
 
-func prepare_fleet_for_snapshot(snapshot: Dictionary, tree: SceneTree) -> void:
-	await _asset_library.prepare_fleet_for_snapshot(snapshot, tree)
+func prepare_fleet_for_snapshot(snapshot: Dictionary, tree: SceneTree, progress: Callable = Callable()) -> void:
+	await _asset_library.prepare_fleet_for_snapshot(snapshot, tree, progress)
 
 
 func sync_snapshot(
