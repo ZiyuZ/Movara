@@ -314,6 +314,7 @@ func _build_ui() -> void:
 	add_child(_preferences_dialog)
 	_preferences_dialog.build(_client_config, _strings, _chrome.icon("close"))
 	_preferences_dialog.graphics_settings_changed.connect(_on_graphics_settings_changed)
+	_preferences_dialog.lane_guides_changed.connect(_set_lane_guides)
 	_preferences_dialog.settings_changed.connect(_schedule_settings_save)
 	_preferences_dialog.closed.connect(_refresh_toolbar_availability)
 	_preferences_dialog.visibility_changed.connect(_refresh_toolbar_availability)
@@ -437,6 +438,8 @@ func _register_commands() -> void:
 		"切换前挡抬头显示", ["hud", "抬头显示", "前挡"], _toggle_cockpit_option.bind("windshield_hud"))
 	_command_palette.register_command("preferences.language", "Preferences", "偏好设置", "Toggle Language (EN / 中文)",
 		"切换语言（英文 / 中文）", ["language", "语言", "中文", "英文"], _toggle_command_language)
+	_command_palette.register_command("preferences.lane_guides", "Preferences", "偏好设置", "Digital Map Lane Centerlines",
+		"电子地图车道中心线", ["guides", "trajectory", "轨迹"], func() -> void: _set_lane_guides(not _client_config.values.ui.lane_guides))
 	_command_palette.register_command("preferences.flat_2d_mode", "Preferences", "偏好设置", "Digital Map Mode",
 		"电子地图轻量模式", ["2d", "flat", "lightweight", "digital", "电子地图", "轻量"], _toggle_flat_2d_mode)
 	_command_palette.register_command("preferences.auto_hide_titlebar", "Preferences", "偏好设置", "Auto-hide Titlebar",
@@ -1155,6 +1158,19 @@ func _set_loading(active: bool, text: String = "", indeterminate: bool = true) -
 		set_ui_interaction_mode(_mode_before_loading)
 		if _quit_pending and not _launcher.is_pending():
 			_quit_client.call_deferred()
+
+
+func _set_lane_guides(enabled: bool) -> void:
+	_client_config.values.ui.lane_guides = enabled
+	_apply_lane_guides()
+	_preferences_dialog.apply_preferences()
+	_schedule_settings_save()
+
+
+func _apply_lane_guides() -> void:
+	var enabled := bool(_client_config.values.ui.lane_guides)
+	_tactical_2d.set_lane_guides_visible(enabled)
+	_chrome.set_command_checked("preferences.lane_guides", enabled)
 
 
 func _flat_2d_only() -> bool:
@@ -2196,6 +2212,7 @@ func _apply_client_settings() -> void:
 	_refresh_titlebar_preferences()
 	_update_driver_projection()
 	_apply_graphics_settings()
+	_apply_lane_guides()
 	_refresh_cockpit_interaction()
 	_apply_environment_controls(not map_data.is_empty())
 	_refresh_client_language()

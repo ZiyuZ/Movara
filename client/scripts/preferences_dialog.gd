@@ -4,6 +4,7 @@ const ClientConfig := preload("res://scripts/client_config.gd")
 const UiStrings := preload("res://scripts/ui/ui_strings.gd")
 
 signal graphics_settings_changed(quality_preset: String, shadow_quality: String)
+signal lane_guides_changed(enabled: bool)
 signal settings_changed
 signal closed
 
@@ -14,6 +15,7 @@ var _card: PanelContainer
 var _quality_picker: OptionButton
 var _shadow_picker: OptionButton
 var _signal_arrow_picker: OptionButton
+var _lane_guides: CheckButton
 
 
 func build(config: ClientConfig, strings: UiStrings, close_icon: Texture2D = null) -> void:
@@ -84,14 +86,20 @@ func build(config: ClientConfig, strings: UiStrings, close_icon: Texture2D = nul
 	_strings.options(_signal_arrow_picker, ClientConfig.SIGNAL_ARROW_STYLES, UiStrings.SIGNAL_ARROW_STYLE_LABELS)
 	_signal_arrow_picker.item_selected.connect(_on_signal_arrow_selected)
 
+	_lane_guides = CheckButton.new()
+	_lane_guides.focus_mode = Control.FOCUS_NONE
+	_strings.label(_lane_guides, "Digital Map Lane Centerlines", "电子地图车道中心线")
+	_lane_guides.toggled.connect(lane_guides_changed.emit)
+	column.add_child(_lane_guides)
+
 	var note := Label.new()
 	note.theme_type_variation = &"MutedLabel"
 	note.add_theme_font_size_override("font_size", 12)
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_strings.label(
 		note,
-		"Changes apply immediately to the 3D scene without restarting.",
-		"画质与阴影设置实时应用于 3D 场景，无需重启。"
+		"Display settings take effect immediately.",
+		"显示设置即时生效。"
 	)
 	column.add_child(note)
 
@@ -135,6 +143,7 @@ func apply_preferences() -> void:
 	if _client_config == null:
 		return
 	var graphics: Dictionary = _client_config.values["graphics"]
+	_lane_guides.set_pressed_no_signal(_client_config.values.ui.lane_guides)
 	_sync_pickers(
 		String(graphics.get("quality_preset", "medium")),
 		String(graphics.get("shadow_quality", "medium")),
@@ -224,6 +233,7 @@ func _on_signal_arrow_selected(index: int) -> void:
 
 
 func _reset_graphics_defaults() -> void:
+	_lane_guides.button_pressed = false
 	select_signal_arrow_style("auto", false)
 	select_quality_preset("medium", true)
 

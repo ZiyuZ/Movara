@@ -308,6 +308,7 @@ func _build_titlebar_menus(bar: HBoxContainer, entries: Array[Dictionary], traff
 		_add_menu_command(preferences, id)
 	preferences.add_separator()
 	_add_menu_command(preferences, "preferences.flat_2d_mode", true)
+	_add_menu_command(preferences, "preferences.lane_guides", true)
 	_add_menu_command(preferences, "preferences.auto_hide_titlebar", true)
 	_add_menu_command(preferences, "preferences.auto_hide_titlebar_in_3d", true)
 	preferences.add_separator()

@@ -133,7 +133,7 @@ const DEFAULT_REMOTE_ADDRESS := "127.0.0.1:17890"
 const DEFAULTS := {
 	"window": {"width": 1600, "height": 900, "maximized": false},
 	"ui": {"language": "en", "theme": "light", "show_telemetry": true,
-		"auto_hide_titlebar": false, "auto_hide_titlebar_in_3d": false, "flat_2d_only": false},
+		"auto_hide_titlebar": false, "auto_hide_titlebar_in_3d": false, "flat_2d_only": false, "lane_guides": false},
 	"audio": {"enabled": true, "master_volume": 0.6},
 	"cockpit": {
 		"ego_model": "lexus_rx450h",
