@@ -1,4 +1,5 @@
-//! Version 1 stores straight reference lines in core XY metres.
+//! Version 1 stores reference lines in core XY metres.
+mod alignment;
 mod junction;
 use super::invalid;
 use movara_core::contact::footprints_overlap;
@@ -33,6 +34,10 @@ struct Road {
     forward: i32,
     reverse: i32,
     branch_of: Option<i64>,
+    #[serde(default)]
+    bend: f64,
+    #[serde(default)]
+    elevation: f64,
 }
 
 /// Extract editable straight reference lines without inventing junctions or
@@ -101,7 +106,7 @@ pub fn compile_road_project(json: &str) -> Result<RoadNetwork, CoreError> {
     let mut sources = BTreeMap::new();
     let mut branches = BTreeMap::new();
     let mut crossings = Vec::new();
-    let mut occupied = Vec::new();
+    let mut occupied: Vec<alignment::Corridor> = Vec::new();
     for road in project.roads {
         let id = road.id;
         if id <= 0 {
@@ -112,25 +117,7 @@ pub fn compile_road_project(json: &str) -> Result<RoadNetwork, CoreError> {
                 "Road {id} needs 1 to 4 lanes per direction"
             )));
         }
-        let [x, y] = road.start;
-        let dx = road.end[0] - x;
-        let dy = road.end[1] - y;
-        let length = dx.hypot(dy);
-        if !(10.0..=5000.0).contains(&length) {
-            return Err(invalid(format!("Road {id} must be 10 to 5000 m long")));
-        }
-        let hdg = dy.atan2(dx);
-        // Right-hand traffic places forward lanes to the right of the reference line.
-        let offset = f64::from(road.reverse - road.forward) * WIDTH / 2.0;
-        let pose = Pose3::planar(
-            x + dx / 2.0 - offset * dy / length,
-            y + dy / 2.0 + offset * dx / length,
-            hdg,
-        );
-        let shape = Footprint::Rectangle {
-            length,
-            width: f64::from(road.forward + road.reverse) * WIDTH,
-        };
+        let (geometry, corridor) = alignment::build(&road)?;
         if project.grid && road.branch_of.is_some() {
             return Err(invalid(format!(
                 "Road {id} cannot use branch_of in grid mode"
@@ -141,15 +128,19 @@ pub fn compile_road_project(json: &str) -> Result<RoadNetwork, CoreError> {
         {
             return Err(invalid(format!("Road {parent} supports only one branch")));
         }
-        for &(other, parent, other_shape, other_pose) in &occupied {
+        for prior in &occupied {
+            let other = prior.id;
             if id == other {
                 return Err(invalid(format!("Duplicate road ID {id}")));
             }
-            if road.branch_of != Some(other)
-                && parent != Some(id)
-                && footprints_overlap(shape, pose, other_shape, other_pose)
-            {
-                if project.grid {
+            if road.branch_of == Some(other) || prior.parent == Some(id) {
+                if !corridor.at_grade() || !prior.at_grade() {
+                    return Err(invalid(format!(
+                        "Junction roads {id} and {other} must be straight and at grade"
+                    )));
+                }
+            } else if corridor.intersects(prior) {
+                if project.grid && corridor.at_grade() && prior.at_grade() {
                     crossings.push((other.min(id), other.max(id)));
                     continue;
                 }
@@ -158,7 +149,7 @@ pub fn compile_road_project(json: &str) -> Result<RoadNetwork, CoreError> {
                 )));
             }
         }
-        occupied.push((id, road.branch_of, shape, pose));
+        occupied.push(corridor);
         sources.insert(
             id,
             (
@@ -166,20 +157,23 @@ pub fn compile_road_project(json: &str) -> Result<RoadNetwork, CoreError> {
                 RoadSpec {
                     id: id.to_string(),
                     name: format!("Road {id}"),
-                    length,
+                    length: geometry.length,
                     junction_id: None,
                     right_hand_traffic: true,
                     predecessor: None,
                     successor: None,
-                    geometries: vec![PlanGeometry {
-                        s: 0.0,
-                        x,
-                        y,
-                        hdg,
-                        length,
-                        kind: PlanGeometryKind::Line,
-                    }],
-                    elevations: vec![],
+                    geometries: vec![geometry],
+                    elevations: if road.elevation > 0.0 {
+                        vec![CubicPoly {
+                            s0: 0.0,
+                            a: road.elevation,
+                            b: 0.0,
+                            c: 0.0,
+                            d: 0.0,
+                        }]
+                    } else {
+                        vec![]
+                    },
                     lane_offsets: vec![],
                     lane_sections: vec![LaneSection {
                         s: 0.0,
@@ -277,6 +271,25 @@ mod tests {
 
     fn compile(roads: Vec<Value>) -> Result<RoadNetwork, CoreError> {
         compile_road_project(&json!({"version":1,"roads":roads}).to_string())
+    }
+
+    #[test]
+    fn elevated_arc_crosses_without_creating_a_junction() {
+        let mut arc = json!({"id":1,"start":[-100,0],"end":[100,0],"forward":1,"reverse":1,"bend":30,"elevation":7});
+        let ground = json!({"id":2,"start":[0,20],"end":[0,60],"forward":1,"reverse":1});
+        let net = compile(vec![arc.clone(), ground.clone()]).unwrap();
+        assert!(net.signals.is_empty());
+        assert_eq!(net.entry_lanes.len(), 4);
+        for lane in net.driving_lanes.iter().filter(|l| l.key.road_id == "1") {
+            let points = &lane.polyline;
+            assert!(points.iter().all(|p| (p.z - 7.0).abs() < 1e-6));
+            assert!((points[points.len() / 2].y - 30.0).abs() < 2.0);
+            assert!(lane.length > 200.0);
+        }
+        arc["elevation"] = json!(0);
+        assert!(compile(vec![arc.clone(), ground]).is_err());
+        arc["bend"] = json!(-71);
+        assert!(compile(vec![arc]).is_err());
     }
 
     fn tee(main: i32, branch: i32, side: i32) -> Vec<Value> {
