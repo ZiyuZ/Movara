@@ -129,3 +129,149 @@ pub(in crate::road_project) fn grid(
     roads.extend(connectors);
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::road_project::compile_road_project;
+    use movara_core::{OpenDriveSession, OpenWorldTraffic, RoadNetwork, TrafficFlowConfig};
+    use serde_json::{Value, json};
+    use std::collections::{BTreeMap, BTreeSet};
+
+    fn district() -> Vec<Value> {
+        vec![
+            json!({"id":4,"start":[72,155],"end":[72,-155],"forward":1,"reverse":1}),
+            json!({"id":1,"start":[-180,-56],"end":[180,-56],"forward":2,"reverse":1}),
+            json!({"id":2,"start":[180,56],"end":[-180,56],"forward":1,"reverse":2}),
+            json!({"id":3,"start":[-72,-155],"end":[-72,155],"forward":1,"reverse":1}),
+        ]
+    }
+
+    fn build(roads: &[Value]) -> Result<RoadNetwork, movara_core::CoreError> {
+        compile_road_project(&json!({"version":1,"grid":true,"roads":roads}).to_string())
+    }
+
+    #[test]
+    fn four_crossings_bind_inbound_lanes_and_preserve_an_isolated_road() {
+        let mut roads = district();
+        roads.push(json!({"id":5,"start":[300,0],"end":[330,40],"forward":1,"reverse":1}));
+        let net = build(&roads).unwrap();
+        roads.reverse();
+        assert_eq!(net, build(&roads).unwrap());
+        assert_eq!(net.entry_lanes.len(), 12);
+        assert_eq!(net.exit_lanes.len(), 12);
+        assert_eq!(net.signalized_junctions.len(), 4);
+        assert_eq!(net.signals.len(), 16);
+        assert_eq!(net.pavement_marks.len(), 16);
+        assert!(
+            net.signalized_junctions
+                .iter()
+                .all(|j| j.ew_entrances.len() == 3 && j.ns_entrances.len() == 2)
+        );
+        let mut controlled = BTreeSet::new();
+        for light in &net.signals {
+            assert!(light.dynamic && light.signal_group.is_some());
+            for &i in &light.lane_indices {
+                let lane = &net.driving_lanes[i];
+                assert!(controlled.insert(i));
+                assert_eq!(light.signal_group, lane.signal_group);
+                assert!(lane.signal_junction_id.is_some());
+            }
+        }
+        assert_eq!(controlled.len(), 20);
+        assert_eq!(
+            net.driving_lanes
+                .iter()
+                .filter(|lane| lane.is_junction_lane)
+                .count(),
+            4 * (5 + 8)
+        );
+        for lane in &net.driving_lanes {
+            if lane.is_junction_lane {
+                assert_eq!((lane.predecessors.len(), lane.successors.len()), (1, 1));
+            }
+            for &i in &lane.successors {
+                let a = lane.polyline.last().unwrap();
+                let b = net.driving_lanes[i].polyline[0];
+                assert!((a.x - b.x).hypot(a.y - b.y) < 1e-6);
+            }
+        }
+    }
+
+    #[test]
+    fn rotated_crossing_sends_turns_to_matching_edges() {
+        let roads = [
+            json!({"id":1,"start":[-80,-60],"end":[80,60],"forward":4,"reverse":3}),
+            json!({"id":2,"start":[60,-80],"end":[-60,80],"forward":2,"reverse":1}),
+        ];
+        let net = build(&roads).unwrap();
+        let lanes = &net.driving_lanes;
+        let junction = &net.signalized_junctions[0];
+        assert_eq!(junction.ns_entrances.len(), 3);
+        assert_eq!(junction.ew_entrances.len(), 7);
+        for (src, expected) in [
+            (-1, vec![("1:1", -1), ("2:1", -1)]),
+            (-2, vec![("1:1", -2)]),
+            (-4, vec![("1:1", -4), ("2", 1)]),
+            (1, vec![("1", 1), ("2", 1)]),
+            (3, vec![("1", 3), ("2:1", -2)]),
+        ] {
+            let lane = lanes
+                .iter()
+                .find(|l| {
+                    l.key.road_id == if src < 0 { "1" } else { "1:1" } && l.key.lane_id == src
+                })
+                .unwrap();
+            let actual: BTreeSet<_> = lane
+                .successors
+                .iter()
+                .map(|&i| {
+                    let key = &lanes[lanes[i].successors[0]].key;
+                    (key.road_id.as_str(), key.lane_id)
+                })
+                .collect();
+            assert_eq!(actual, expected.into_iter().collect());
+        }
+    }
+
+    #[test]
+    fn vehicles_reach_a_second_junction() {
+        let config = TrafficFlowConfig {
+            target_vehicle_count: 10,
+            target_cyclist_count: Some(0),
+            ..Default::default()
+        };
+        let mut session = OpenDriveSession::new(
+            OpenWorldTraffic::new(build(&district()).unwrap(), config, 2026).unwrap(),
+        );
+        let mut first = BTreeMap::new();
+        for _ in 0..4000 {
+            session.step(0.02).unwrap();
+            let traffic = session.traffic();
+            for car in traffic.vehicles() {
+                if let Some(j) = traffic.network().driving_lanes[car.lane_index].junction_id
+                    && *first.entry(car.id).or_insert(j) != j
+                {
+                    return;
+                }
+            }
+        }
+        panic!("No vehicle reached a second junction");
+    }
+
+    #[test]
+    fn rejects_ambiguous_or_cramped_grid_intersections() {
+        for (field, value) in [
+            ("branch_of", json!(1)),
+            ("end", json!([71, -155])),
+            ("end", json!([72, -60])),
+        ] {
+            let mut roads = district();
+            roads[0][field] = value;
+            assert!(build(&roads).is_err());
+        }
+        let mut roads = district();
+        roads[0]["start"] = json!([-55, 155]);
+        roads[0]["end"] = json!([-55, -155]);
+        assert!(build(&roads).is_err());
+    }
+}
