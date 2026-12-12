@@ -1,10 +1,30 @@
 extends SubViewportContainer
 ## Isolated visual projection. No Jolt vehicle, input authority or simulation clock.
 
+const Atmosphere := preload("res://scripts/atmosphere.gd")
 const Semantic := preload("res://scripts/semantic_scene.gd")
 const Vehicles := preload("res://scripts/vehicle_asset_library.gd")
 const Gesture := preload("res://scripts/map_gesture.gd")
 
+const LIGHTING := [
+	{
+		"sky_top": Color("#1264b8"), "sky_horizon": Color("#c8deef"),
+		"sun_color": Color("#fff0dc"), "sun_energy": 1.65,
+		"cloud_cover": 0.2, "elevation": 32.0, "azimuth": 131.0,
+	},
+	{
+		"sky_top": Color("#405886"), "sky_horizon": Color("#ffb27a"),
+		"sun_color": Color("#ffb56f"), "sun_energy": 1.25,
+		"cloud_cover": 0.22, "elevation": 12.0, "azimuth": 118.0,
+	},
+	{
+		"sky_top": Color("#8095aa"), "sky_horizon": Color("#cbdae5"),
+		"sun_color": Color("#d4e2f5"), "sun_energy": 0.35,
+		"cloud_cover": 0.87, "elevation": 40.0, "azimuth": 131.0,
+	},
+]
+
+var _sun := DirectionalLight3D.new()
 var _camera := Camera3D.new()
 var _world := SubViewport.new()
 var _gesture := Gesture.new()
@@ -13,13 +33,15 @@ var _center := Vector3.ZERO
 var _yaw := 0.0
 var _pitch := 0.65
 var _distance := 50.0
+var _street := false
 
 
 func build(network: Dictionary, config: Dictionary) -> void:
 	stretch = true
 	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	_world.own_world_3d = true
-	_world.msaa_3d = Viewport.MSAA_2X
+	_world.msaa_3d = Viewport.MSAA_4X
+	_world.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
 	_world.gui_disable_input = true
 	add_child(_world)
 	var scene := Semantic.new().generate(network, config)
@@ -28,18 +50,11 @@ func build(network: Dictionary, config: Dictionary) -> void:
 	var ground: PlaneMesh = scene.get_node("Landscape").mesh
 	ground.size += Vector2(6000, 6000)
 	_world.add_child(scene)
-	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-48, -35, 0)
-	sun.shadow_enabled = true
-	scene.add_child(sun)
-	var env := Environment.new()
-	env.background_mode = Environment.BG_SKY
-	env.sky = Sky.new()
-	var sky := ProceduralSkyMaterial.new()
-	sky.ground_bottom_color = Color("#81906a")
-	sky.ground_horizon_color = Color("#b9c5c7")
-	env.sky.sky_material = sky
-	_camera.environment = env
+	Atmosphere.shadows(_sun, "high")
+	scene.add_child(_sun)
+	_camera.environment = Atmosphere.create_environment()
+	_camera.environment.ssao_enabled = true
+	set_lighting(0)
 	_camera.far = 30000
 	scene.add_child(_camera)
 	var low := Semantic._world(network.bounds_min)
@@ -48,6 +63,14 @@ func build(network: Dictionary, config: Dictionary) -> void:
 	_distance = clampf(low.distance_to(high) * 0.55, 16, 15000)
 	_update_camera()
 	visibility_changed.connect(_gesture.reset)
+
+
+func set_lighting(index: int) -> void:
+	var state: Dictionary = LIGHTING[index].merged({
+		"ground_bottom": Color("#81906a"), "ground_horizon": Color("#b9c5c7"), "sky_energy": 1.0,
+	})
+	_sun.shadow_opacity = 0.35 if index == 2 else 1.0
+	Atmosphere.update(_camera.environment, _sun, state)
 
 
 func present(snapshot: Dictionary, bridge: MovaraBridge) -> void:
@@ -74,13 +97,52 @@ func present(snapshot: Dictionary, bridge: MovaraBridge) -> void:
 	_vehicles = current
 
 
+func street_view(network: Dictionary) -> void:
+	# The polyline is already ordered in the travel direction.
+	var lane: Dictionary = network.driving_lanes[network.entry_lanes[0]]
+	for index in network.entry_lanes:
+		var candidate: Dictionary = network.driving_lanes[index]
+		if candidate.key.road_id == lane.key.road_id and candidate.road_s_direction > 0:
+			lane = candidate
+			break
+	var start := Semantic._world(lane.polyline[0])
+	var direction := (Semantic._world(lane.polyline[1]) - start).normalized()
+	var eye := start + direction + Vector3.UP * 1.7
+	_camera.look_at_from_position(eye, eye + direction + Vector3.UP * 0.08)
+	_street = true
+	_gesture.reset()
+
+
+func orbit_view() -> void:
+	_street = false
+	_gesture.reset()
+	_update_camera()
+
+
+func _street_input(action: int) -> void:
+	match action:
+		Gesture.Action.ZOOM:
+			var forward := -_camera.basis.z
+			_camera.position += Vector3(forward.x, 0, forward.z).normalized() * _gesture.zoom_steps * 2.0
+		Gesture.Action.ROTATE:
+			_camera.rotation.y -= _gesture.motion.x * 0.005
+			_camera.rotation.x = clampf(_camera.rotation.x - _gesture.motion.y * 0.005, -1.5, 1.5)
+		_:
+			return
+	accept_event()
+
+
 func _update_camera() -> void:
 	var offset := Vector3(0, sin(_pitch), cos(_pitch)).rotated(Vector3.UP, _yaw)
 	_camera.look_at_from_position(_center + offset * _distance, _center)
 
 
 func _gui_input(event: InputEvent) -> void:
-	match _gesture.feed(event):
+	var action := _gesture.feed(event)
+	if _street:
+		_street_input(action)
+		return
+	match action:
 		Gesture.Action.ZOOM:
 			_distance = clampf(_distance * pow(0.85, _gesture.zoom_steps), 3, 15000)
 		Gesture.Action.ROTATE:

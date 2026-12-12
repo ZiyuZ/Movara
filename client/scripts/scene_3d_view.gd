@@ -1,6 +1,7 @@
 extends Node3D
 class_name Scene3DView
 
+const Atmosphere := preload("res://scripts/atmosphere.gd")
 const VehicleProfiles := preload("res://scripts/vehicle_profiles.gd")
 const PedestrianGait := preload("res://scripts/pedestrian_gait.gd")
 const VehicleAssetLibrary := preload("res://scripts/vehicle_asset_library.gd")
@@ -106,7 +107,6 @@ var _east_west_signal := "Red"
 var _blinker_clock: float = 0.0
 var _prev_by_id: Dictionary = {}
 var _asset_library := VehicleAssetLibrary.new()
-var _sky_mat: ProceduralSkyMaterial
 var _env: Environment
 var _sun: DirectionalLight3D
 var _rain_particles: GPUParticles3D
@@ -172,29 +172,9 @@ func apply_graphics_settings(quality_preset: String, shadow_quality: String) -> 
 	_quality_preset = quality_preset if quality_preset in ["low", "medium", "high", "ultra"] else "medium"
 	_shadow_quality = shadow_quality if shadow_quality in ["off", "low", "medium", "high"] else "medium"
 	if _sun != null:
-		_sun.shadow_bias = 0.05
-		_sun.shadow_normal_bias = 1.4
-		match _shadow_quality:
-			"off":
-				_sun.shadow_enabled = false
-			"low":
-				_sun.shadow_enabled = true
-				_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-				_sun.directional_shadow_max_distance = 85.0
-				_sun.shadow_blur = 0.8
-				RenderingServer.directional_shadow_atlas_set_size(1024, true)
-			"medium":
-				_sun.shadow_enabled = true
-				_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-				_sun.directional_shadow_max_distance = 135.0
-				_sun.shadow_blur = 1.25
-				RenderingServer.directional_shadow_atlas_set_size(2048, true)
-			"high":
-				_sun.shadow_enabled = true
-				_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-				_sun.directional_shadow_max_distance = 220.0
-				_sun.shadow_blur = 1.6
-				RenderingServer.directional_shadow_atlas_set_size(4096, true)
+		Atmosphere.shadows(_sun, _shadow_quality)
+		if _shadow_quality != "off":
+			RenderingServer.directional_shadow_atlas_set_size({"low": 1024, "medium": 2048, "high": 4096}[_shadow_quality], true)
 	var vp := get_viewport()
 	if vp != null:
 		vp.use_taa = false
@@ -207,7 +187,8 @@ func apply_graphics_settings(quality_preset: String, shadow_quality: String) -> 
 			"high", "ultra":
 				vp.msaa_3d = Viewport.MSAA_4X
 	if _env != null:
-		_env.ssao_enabled = false
+		_env.ssao_enabled = _quality_preset in ["high", "ultra"]
+		_env.sky.radiance_size = Sky.RADIANCE_SIZE_256 if _quality_preset == "low" else Sky.RADIANCE_SIZE_512
 		_env.glow_enabled = _quality_preset != "low"
 		_env.ambient_light_sky_contribution = 0.88 if _quality_preset == "ultra" else 0.75
 		var base_ambient := float(_atmosphere.get("ambient_energy", 0.85))
@@ -588,42 +569,13 @@ func set_driver_cockpit_mode(enabled: bool, animate: bool = false, _was_map_mode
 
 
 func _setup_environment() -> void:
-	_sky_mat = ProceduralSkyMaterial.new()
-	_sky_mat.sun_angle_max = 30.0
-
-	var sky := Sky.new()
-	sky.sky_material = _sky_mat
-
-	_env = Environment.new()
-	_env.background_mode = Environment.BG_SKY
-	_env.sky = sky
-	_env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	_env.ambient_light_sky_contribution = 0.75
-	_env.ambient_light_energy = 0.85
-	_env.tonemap_mode = Environment.TONE_MAPPER_AGX
-	_env.ssao_enabled = false
-	_env.glow_intensity = 0.24
-	_env.glow_strength = 0.75
-	_env.glow_hdr_threshold = 1.35
-	_env.glow_hdr_scale = 1.0
-	_env.glow_bloom = 0.0
-
+	_env = Atmosphere.create_environment()
 	var world_env := WorldEnvironment.new()
 	world_env.environment = _env
 	add_child(world_env)
 
 	_sun = DirectionalLight3D.new()
-	_sun.shadow_enabled = true
 	_sun.light_cull_mask = 0xFFFFFFFF
-	_sun.shadow_opacity = 1.0
-	_sun.shadow_blur = 1.25
-	_sun.shadow_bias = 0.05
-	_sun.shadow_normal_bias = 1.4
-	_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	_sun.directional_shadow_split_1 = 0.16
-	_sun.directional_shadow_blend_splits = false
-	_sun.directional_shadow_fade_start = 0.85
-	_sun.directional_shadow_max_distance = 135.0
 	add_child(_sun)
 
 
@@ -770,7 +722,7 @@ func _apply_surface_blend() -> void:
 
 
 func _apply_atmosphere(animate: bool = false) -> void:
-	if _sky_mat == null or _env == null or _sun == null:
+	if _env == null or _sun == null:
 		return
 
 	var sky_top := Color(0.24, 0.48, 0.82, 1.0)
@@ -860,7 +812,7 @@ func _apply_atmosphere(animate: bool = false) -> void:
 	lighting_availability_changed.emit()
 	var target := {
 		"sky_top": sky_top, "sky_horizon": sky_hor, "ground_bottom": ground_bottom, "ground_horizon": gnd_hor,
-		"sky_energy": 0.22 if _night_active else 1.0, "sun_angle": lerpf(30.0, 65.0, _cloud_cover),
+		"sky_energy": 0.22 if _night_active else 1.0, "cloud_cover": _cloud_cover,
 		"ambient_energy": amb_energy, "sun_color": sun_col, "sun_energy": sun_energy,
 		"elevation": _sun_elevation, "azimuth": azimuth,
 		"fog_color": Color(0.75, 0.58, 0.36) if sandstorm else sky_hor,
@@ -871,6 +823,8 @@ func _apply_atmosphere(animate: bool = false) -> void:
 		"sand": _precip_intensity if sandstorm else 0.0,
 	}
 	if animate:
+		# Filter a smaller cubemap while the sun and cloud cover are moving.
+		_env.sky.radiance_size = Sky.RADIANCE_SIZE_256
 		_atmosphere_tween = create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 		_atmosphere_tween.tween_method(_blend_atmosphere.bind(_atmosphere, target),
 			0.0, 1.0, ENVIRONMENT_TRANSITION_SECONDS)
@@ -883,19 +837,16 @@ func _blend_atmosphere(weight: float, from: Dictionary, target: Dictionary) -> v
 	for key in target:
 		state[key] = lerp(from[key], target[key], weight)
 	state["azimuth"] = rad_to_deg(lerp_angle(deg_to_rad(from["azimuth"]), deg_to_rad(target["azimuth"]), weight))
-	_set_atmosphere(state)
+	_set_atmosphere(state, weight < 1.0)
 	_environment_blend = weight
 	_apply_surface_blend()
 
 
-func _set_atmosphere(state: Dictionary) -> void:
+func _set_atmosphere(state: Dictionary, transitioning := false) -> void:
+	if not transitioning and _quality_preset != "low":
+		_env.sky.radiance_size = Sky.RADIANCE_SIZE_512
 	_atmosphere = state
-	_sky_mat.sky_top_color = state["sky_top"]
-	_sky_mat.sky_horizon_color = state["sky_horizon"]
-	_sky_mat.ground_bottom_color = state["ground_bottom"]
-	_sky_mat.ground_horizon_color = state["ground_horizon"]
-	_sky_mat.energy_multiplier = state["sky_energy"]
-	_sky_mat.sun_angle_max = state["sun_angle"]
+	Atmosphere.update(_env, _sun, state)
 	_env.ambient_light_energy = float(state["ambient_energy"]) * _ambient_energy_scale()
 	_env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
 	_env.fog_aerial_perspective = 0.55
@@ -904,10 +855,6 @@ func _set_atmosphere(state: Dictionary) -> void:
 	_env.fog_light_color = state["fog_color"]
 	_env.fog_light_energy = state["fog_energy"]
 	_env.fog_sky_affect = state["fog_sky"]
-	_sun.light_color = state["sun_color"]
-	_sun.light_energy = state["sun_energy"]
-	_sun.visible = state["sun_energy"] > 0.0
-	_sun.rotation_degrees = Vector3(-state["elevation"], state["azimuth"], 0.0)
 	_update_precipitation(_rain_particles, state["rain"], 16.0, 22.0)
 	_update_precipitation(_snow_particles, state["snow"], 1.5, 3.0)
 	_update_precipitation(_sand_particles, state["sand"], 22.0, 34.0)
