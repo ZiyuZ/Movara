@@ -388,20 +388,25 @@ impl NativeOpenWorldTraffic {
     }
 
     #[new]
-    #[pyo3(signature = (xodr_path, target_vehicle_count=24, seed=42, target_pedestrian_count=None, pedestrian_model="MovaraNative"))]
+    #[pyo3(signature = (xodr_path, target_vehicle_count=24, seed=42, target_pedestrian_count=None, pedestrian_model="MovaraNative", cruise_speed_mps=None, heterogeneity=None))]
     pub fn new(
         xodr_path: &str,
         target_vehicle_count: usize,
         seed: u64,
         target_pedestrian_count: Option<usize>,
         pedestrian_model: &str,
+        cruise_speed_mps: Option<f64>,
+        heterogeneity: Option<f64>,
     ) -> PyResult<Self> {
         let network = movara_scene::load_network(Path::new(xodr_path)).map_err(core_error_to_py)?;
+        let defaults = TrafficFlowConfig::default();
         let config = TrafficFlowConfig {
+            cruise_speed_mps: cruise_speed_mps.unwrap_or(defaults.cruise_speed_mps),
+            heterogeneity: heterogeneity.unwrap_or(defaults.heterogeneity),
             target_vehicle_count,
             target_pedestrian_count,
             pedestrian_model: pedestrian_model.parse().map_err(core_error_to_py)?,
-            ..TrafficFlowConfig::default()
+            ..defaults
         };
         let traffic = OpenWorldTraffic::new(network, config, seed).map_err(core_error_to_py)?;
         Ok(Self { traffic })
@@ -473,6 +478,40 @@ impl NativeOpenWorldTraffic {
         self.traffic
             .refresh_initial_traffic_speeds()
             .map_err(core_error_to_py)
+    }
+
+    #[pyo3(signature = (config_json, vehicle_id=None))]
+    pub fn set_native_config(
+        &mut self,
+        config_json: &str,
+        vehicle_id: Option<u64>,
+    ) -> PyResult<()> {
+        let config: movara_core::NativeConfig = serde_json::from_str(config_json)
+            .map_err(|err| PyValueError::new_err(err.to_string()))?;
+        self.traffic
+            .set_native_config(vehicle_id, config)
+            .map_err(core_error_to_py)
+    }
+
+    #[pyo3(signature = (vehicle_id=None))]
+    pub fn native_config_json(&self, vehicle_id: Option<u64>) -> PyResult<String> {
+        let config = self
+            .traffic
+            .native_config(vehicle_id)
+            .map_err(core_error_to_py)?;
+        serde_json::to_string(&config).map_err(json_error_to_py)
+    }
+
+    pub fn native_observations_json(&self, vehicle_id: u64) -> PyResult<String> {
+        let observations = self
+            .traffic
+            .native_observations(vehicle_id)
+            .map_err(core_error_to_py)?;
+        serde_json::to_string(&observations).map_err(json_error_to_py)
+    }
+
+    pub fn native_impacts_json(&self) -> PyResult<String> {
+        serde_json::to_string(self.traffic.native_impacts()).map_err(json_error_to_py)
     }
 
     pub fn set_tm_settings(&mut self, vehicle_id: u64, settings_json: &str) -> PyResult<()> {
@@ -660,6 +699,7 @@ impl NativeOpenWorldTraffic {
             "spawned_count": stats.spawned_count,
             "despawned_count": stats.despawned_count,
             "events": self.traffic.scenario_events(),
+            "impacts": self.traffic.native_impacts(),
         }))
         .map_err(json_error_to_py)
     }

@@ -146,8 +146,12 @@ class LocalSession:
         target_vehicle_count: int = 24,
         target_pedestrian_count: int | None = None,
         pedestrian_model: str = 'MovaraNative',
+        cruise_speed_mps: float | None = None,
+        heterogeneity: float | None = None,
     ) -> None:
         self._opendrive = xodr_path is not None
+        if not self._opendrive and (cruise_speed_mps is not None or heterogeneity is not None):
+            raise ValueError('Traffic speed and heterogeneity require an OpenDRIVE map')
         if not self._opendrive and (
             target_pedestrian_count is not None or pedestrian_model != 'MovaraNative'
         ):
@@ -163,7 +167,13 @@ class LocalSession:
             if dt <= 0:
                 raise ValueError('dt must be positive')
             self._sim = _native.NativeOpenWorldTraffic(
-                str(xodr_path), target_vehicle_count, seed, target_pedestrian_count, pedestrian_model
+                str(xodr_path),
+                target_vehicle_count,
+                seed,
+                target_pedestrian_count,
+                pedestrian_model,
+                cruise_speed_mps,
+                heterogeneity,
             )
             self._open_tick = 0
             self._open_time = 0.0
@@ -185,6 +195,8 @@ class LocalSession:
         target_vehicle_count: int = 24,
         target_pedestrian_count: int | None = None,
         pedestrian_model: str = 'MovaraNative',
+        cruise_speed_mps: float | None = None,
+        heterogeneity: float | None = None,
         events: Sequence[EventSpec | dict[str, Any]] = (),
     ) -> LocalSession:
         """Open scene.movara without loading visual assets or needing Godot."""
@@ -198,6 +210,8 @@ class LocalSession:
             events=events,
             target_pedestrian_count=target_pedestrian_count,
             pedestrian_model=pedestrian_model,
+            cruise_speed_mps=cruise_speed_mps,
+            heterogeneity=heterogeneity,
         )
 
     @classmethod
@@ -210,6 +224,8 @@ class LocalSession:
         target_vehicle_count: int = 24,
         target_pedestrian_count: int | None = None,
         pedestrian_model: str = 'MovaraNative',
+        cruise_speed_mps: float | None = None,
+        heterogeneity: float | None = None,
         events: Sequence[EventSpec | dict[str, Any]] = (),
     ) -> LocalSession:
         """Open an OpenDRIVE map and optionally register its initial events."""
@@ -220,6 +236,8 @@ class LocalSession:
             target_vehicle_count=target_vehicle_count,
             target_pedestrian_count=target_pedestrian_count,
             pedestrian_model=pedestrian_model,
+            cruise_speed_mps=cruise_speed_mps,
+            heterogeneity=heterogeneity,
         )
         if events:
             session.register_events(events)
@@ -411,6 +429,34 @@ class LocalSession:
             raise ValueError('Traffic diagnostics require an OpenDRIVE map')
         return json.loads(self._sim.traffic_diagnostics_json())
 
+    def _require_native_vehicle(self, vehicle_id: int | None) -> None:
+        if not self._opendrive:
+            raise ValueError('MovaraNative settings and diagnostics require an OpenDRIVE map')
+        if vehicle_id is not None and (type(vehicle_id) is not int or not 0 <= vehicle_id < 2**64):
+            raise ValueError('vehicle_id must be an unsigned 64-bit integer')
+
+    def set_native_config(self, config: dict[str, Any], *, vehicle_id: int | None = None) -> None:
+        """Replace MovaraNative settings for one car or the fleet and its spawn defaults."""
+        self._require_native_vehicle(vehicle_id)
+        if not isinstance(config, dict) or any(not isinstance(group, dict) for group in config.values()):
+            raise ValueError('Expected a dictionary of MovaraNative configuration sections')
+        self._sim.set_native_config(json.dumps(config, allow_nan=False), vehicle_id)
+
+    def native_config(self, vehicle_id: int | None = None) -> dict[str, Any]:
+        """Read the fully resolved settings of one vehicle or the fleet defaults."""
+        self._require_native_vehicle(vehicle_id)
+        return json.loads(self._sim.native_config_json(vehicle_id))
+
+    def native_observations(self, vehicle_id: int) -> list[dict[str, Any]]:
+        """Read target visibility, detection and availability for research, including hidden targets."""
+        self._require_native_vehicle(vehicle_id)
+        return json.loads(self._sim.native_observations_json(vehicle_id))
+
+    def native_impacts(self) -> list[dict[str, Any]]:
+        """Read this step's first contacts, including velocities just before impact."""
+        self._require_native_vehicle(None)
+        return json.loads(self._sim.native_impacts_json())
+
     def configure_tm_vehicle(
         self,
         vehicle_id: int,
@@ -479,6 +525,7 @@ class LocalSession:
                 **json.loads(self._sim.signal_snapshot_json()),
                 'entities': json.loads(self._sim.entities_json()),
                 'events': deepcopy(self._open_events),
+                'impacts': self.native_impacts(),
                 'tick': self.tick,
                 'sim_time': self.sim_time,
             }

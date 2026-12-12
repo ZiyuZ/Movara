@@ -27,7 +27,7 @@ def benchmark(path: Path, vehicles: int, agents: int, steps: int, warmup: int) -
         if agents:
             states = session.snapshot_array()
             # In OpenDRIVE, automatic background motor vehicles have kind 1 and mode 0.
-            batch = states[(states[:, 1] == 1) & (states[:, 2] == 0)][:agents]
+            batch = states[(states[:, 1] == 1) & (states[:, 2] == 0) & (states[:, 3] == 0)][:agents]
             observed = perf_counter_ns()
             accelerations = policy(batch)
             inferred = perf_counter_ns()

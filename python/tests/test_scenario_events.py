@@ -11,6 +11,7 @@ from movara import (
     EnvironmentSpec,
     EventPhase,
     EventSpec,
+    HazardSpec,
     LaneSide,
     LocalSession,
     RemoteSession,
@@ -119,6 +120,8 @@ def test_native_actions_are_atomic_and_acceleration_expires(xodr: Path) -> None:
     with pytest.raises(ValueError, match='MovaraNative'):
         session.step_with_actions([action])
     session.set_traffic_model('MovaraNative')
+    # Isolate action expiry from pressure build-up.
+    session.set_native_config({'braking': {'brake_response_time_s': 0.0}})
     initial = session.snapshot_dict()
     for invalid in (
         action,
@@ -288,7 +291,7 @@ def test_all_trigger_variants_register_on_opendrive(xodr: Path) -> None:
 def test_builtin_scenario_registers_weather_chain_signal_and_hazard(tmp_path: Path) -> None:
     session = LocalSession()
     junction_id = session.snapshot_dict()['junction_signals'][0]['junction_id']
-    events = [
+    events: list[EventSpec | dict] = [
         EventSpec('fog', Trigger.manual(), Target.world(), Action.weather_transition(FOG, 0.04)),
         EventSpec(
             'hazard',
@@ -420,3 +423,139 @@ def test_remote_event_lifecycle(tmp_path: Path) -> None:
         finally:
             proc.terminate()
             proc.wait(timeout=5)
+
+
+def test_native_config_selection_and_validation(xodr: Path) -> None:
+    session = LocalSession.from_opendrive(xodr, target_vehicle_count=2)
+    first, second = [car['vehicle_id'] for car in session.traffic_diagnostics()]
+    default = session.native_config()
+    assert default['braking']['mass_kg'] == 1450
+    assert default['braking']['brake_response_time_s'] == 0.16
+    assert session.native_config(second) == default
+    session.set_native_config(
+        {'braking': {'mass_kg': 2400}, 'perception': {'range_m': 7.5}}, vehicle_id=first
+    )
+    session.set_traffic_model('MovaraNative')
+    custom = session.native_config(first)
+    assert custom['braking']['mass_kg'] == 2400
+    assert custom['perception']['range_m'] == 7.5
+    assert session.native_config() == session.native_config(second) == default
+    custom['braking']['mass_kg'] = 1
+    assert session.native_config(first)['braking']['mass_kg'] == 2400
+    before = session.snapshot_dict()
+    for invalid in (
+        {'braking': {'mass_kg': 0}},
+        {'braking': {'emergency_decel': float('nan')}},
+        {'braking': {'brake_response_time_s': -0.01}},
+        {'braking': {'unrecognized': 1}},
+        {'braking': []},
+        {'perception': {'range_m': -1}},
+        {'perception': {'fov_rad': 7}},
+        {'perception': {'sample_period_s': -1}},
+        {'perception': {'reaction_delay_s': -1}},
+        {'unknown': {}},
+    ):
+        with pytest.raises(ValueError):
+            session.set_native_config(invalid)
+        assert session.native_config() == default
+        assert session.native_config(first)['braking']['mass_kg'] == 2400
+    for invalid_id in (-1, 2**64, True, 99999):
+        with pytest.raises(ValueError):
+            session.native_config(invalid_id)
+        with pytest.raises(ValueError):
+            session.set_native_config({}, vehicle_id=invalid_id)
+        with pytest.raises(ValueError):
+            session.native_observations(invalid_id)
+    with pytest.raises(ValueError):
+        LocalSession().native_config()
+    with pytest.raises(ValueError):
+        LocalSession.from_opendrive(xodr, heterogeneity=1.1)
+    with pytest.raises(ValueError):
+        LocalSession.from_opendrive(xodr, cruise_speed_mps=0.0)
+    assert session.snapshot_dict() == before
+    session.set_native_config({'perception': {'reaction_delay_s': 0.25}})
+    assert session.native_config() == session.native_config(first) == session.native_config(second)
+    assert session.native_config()['braking'] == default['braking']
+    assert session.native_config()['perception']['reaction_delay_s'] == 0.25
+
+
+@pytest.mark.parametrize('preset', ['Krauss', 'IdmStandard', 'Gipps', 'CarlaTm'])
+def test_reference_models_ignore_native_settings(xodr: Path, preset: str) -> None:
+    reference = LocalSession.from_opendrive(xodr, target_vehicle_count=6)
+    session = LocalSession.from_opendrive(xodr, target_vehicle_count=6)
+    session.set_native_config({'braking': {'mass_kg': 3600}, 'perception': {'range_m': 0.1}})
+    for world in (session, reference):
+        world.set_traffic_model(preset)
+    for _ in range(6):
+        assert session.step() == reference.step()
+        assert session.traffic_diagnostics() == reference.traffic_diagnostics()
+    assert session.snapshot_dict() == reference.snapshot_dict()
+    assert session.native_impacts() == []
+    assert all(car['step']['native'] is None for car in session.traffic_diagnostics())
+
+
+def test_native_pressure_and_observations(xodr: Path) -> None:
+    session = LocalSession.from_opendrive(
+        xodr, target_vehicle_count=2, target_pedestrian_count=0, cruise_speed_mps=12, heterogeneity=0
+    )
+    session.set_traffic_model('MovaraNative')
+    first, second = session.traffic_diagnostics()
+    session.set_native_config({'braking': {'mass_kg': 1500, 'brake_response_time_s': 0.16}})
+    result = session.step_with_actions([{'vehicle_id': first['vehicle_id'], 'acceleration_mps2': -8.0}])
+    assert result['impacts'] == session.snapshot_dict()['impacts'] == []
+    after = session.traffic_diagnostics()[0]
+    physics = after['step']['native']
+    assert physics['physical_limit_mps2'] == pytest.approx(8.0)
+    assert physics['brake_fraction'] == pytest.approx(0.125)
+    assert physics['peak_decel_mps2'] == pytest.approx(1.0)
+    assert after['speed_mps'] == pytest.approx(first['speed_mps'] - 0.01)
+    observations = session.native_observations(first['vehicle_id'])
+    assert second['vehicle_id'] in [row['id'] for row in observations]
+    assert session.tick == 1
+    observations.clear()
+    assert session.native_observations(first['vehicle_id'])
+
+
+def test_native_impact_is_a_detached_one_step_record(xodr: Path) -> None:
+    session = LocalSession.from_opendrive(
+        xodr, target_vehicle_count=1, target_pedestrian_count=0, cruise_speed_mps=12, heterogeneity=0
+    )
+    car = session.snapshot_array()[0].tolist()
+    obstacle = HazardSpec('Debris', car[4] + 2.2 + 0.55 + 1.0, car[5], car[6], 0.0)
+    session.apply_scenario(ScenarioConfig('impact', 42, 0.02, FOG, [obstacle], traffic_model='MovaraNative'))
+    session.set_native_config({'perception': {'range_m': 0.1}})
+    assert session.snapshot_dict()['impacts'] == []
+    for _ in range(10):
+        result = session.step()
+        if result['impacts']:
+            break
+    (impact,) = result['impacts']
+    assert impact['relative_speed_mps'] > 0
+    assert session.sim_time - 0.02 <= impact['time_s'] <= session.sim_time
+    assert int(car[0]) in (impact['first'], impact['second'])
+    snapshot = session.snapshot_dict()
+    assert snapshot['impacts'] == session.native_impacts() == result['impacts']
+    result['impacts'].clear()
+    assert session.snapshot_dict() == snapshot
+    assert session.snapshot_array()[0, 3] == 1.0
+    assert session.step()['impacts'] == []
+    assert session.snapshot_dict()['impacts'] == []
+    assert len(snapshot['impacts']) == 1
+
+
+def test_native_sampling_is_distinct_from_availability(xodr: Path) -> None:
+    session = LocalSession.from_opendrive(xodr, target_vehicle_count=2, target_pedestrian_count=0)
+    session.set_native_config({'perception': {'sample_period_s': 0.10, 'reaction_delay_s': 0.04}})
+    session.set_traffic_model('MovaraNative')
+    observer, neighbor = [row['vehicle_id'] for row in session.traffic_diagnostics()]
+    assert session.native_observations(observer) == []
+    for tick in (1, 2, 3):
+        session.step()
+        records = session.native_observations(observer)
+        target = next(row for row in records if row['id'] == neighbor)
+        assert target['visible']
+        assert target['first_visible_s'] == pytest.approx(0.0)
+        assert target['first_detected_s'] == pytest.approx(0.0)
+        assert target['available'] == (tick == 3)
+        physics = session.traffic_diagnostics()[0]['step']['native']
+        assert physics['observation_time_s'] == (0.0 if tick == 3 else None)
