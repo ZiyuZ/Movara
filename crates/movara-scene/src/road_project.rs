@@ -1,4 +1,5 @@
-//! Version 1 stores independent, straight reference lines in core XY metres.
+//! Version 1 stores straight reference lines in core XY metres.
+mod junction;
 use super::invalid;
 use movara_core::contact::footprints_overlap;
 use movara_core::opendrive::{
@@ -7,6 +8,7 @@ use movara_core::opendrive::{
 };
 use movara_core::{CoreError, Footprint, Pose3, RoadNetwork};
 use serde::Deserialize;
+use std::collections::BTreeMap;
 
 const WIDTH: f64 = 3.5;
 
@@ -25,6 +27,7 @@ struct Road {
     end: [f64; 2],
     forward: i32,
     reverse: i32,
+    branch_of: Option<i64>,
 }
 
 /// Compile a local editor draft through the same network builder as XODR.
@@ -39,7 +42,8 @@ pub fn compile_road_project(json: &str) -> Result<RoadNetwork, CoreError> {
     if project.roads.is_empty() {
         return Err(invalid("Draw at least one road before starting a trial"));
     }
-    let mut roads = Vec::new();
+    let mut sources = BTreeMap::new();
+    let mut branches = BTreeMap::new();
     let mut occupied = Vec::new();
     for road in project.roads {
         let id = road.id;
@@ -70,57 +74,87 @@ pub fn compile_road_project(json: &str) -> Result<RoadNetwork, CoreError> {
             length,
             width: f64::from(road.forward + road.reverse) * WIDTH,
         };
-        for &(other, other_shape, other_pose) in &occupied {
+        if let Some(parent) = road.branch_of
+            && branches.insert(parent, id).is_some()
+        {
+            return Err(invalid(format!("Road {parent} supports only one branch")));
+        }
+        for &(other, parent, other_shape, other_pose) in &occupied {
             if id == other {
                 return Err(invalid(format!("Duplicate road ID {id}")));
             }
-            if footprints_overlap(shape, pose, other_shape, other_pose) {
+            if road.branch_of != Some(other)
+                && parent != Some(id)
+                && footprints_overlap(shape, pose, other_shape, other_pose)
+            {
                 return Err(invalid(format!(
                     "Roads {other} and {id} touch or overlap. Leave a gap between roads."
                 )));
             }
         }
-        occupied.push((id, shape, pose));
-        roads.push(RoadSpec {
-            id: id.to_string(),
-            name: format!("Road {id}"),
-            length,
-            junction_id: None,
-            right_hand_traffic: true,
-            predecessor: None,
-            successor: None,
-            geometries: vec![PlanGeometry {
-                s: 0.0,
-                x,
-                y,
-                hdg,
-                length,
-                kind: PlanGeometryKind::Line,
-            }],
-            elevations: vec![],
-            lane_offsets: vec![],
-            lane_sections: vec![LaneSection {
-                s: 0.0,
-                center: Some(lane(0, true)),
-                left: (1..=road.reverse)
-                    .map(|i| lane(i, i == road.reverse))
-                    .collect(),
-                right: (1..=road.forward)
-                    .map(|i| lane(-i, i == road.forward))
-                    .collect(),
-            }],
-            signals: vec![],
-            signal_references: vec![],
-            objects: vec![],
-        });
+        occupied.push((id, road.branch_of, shape, pose));
+        sources.insert(
+            id,
+            (
+                road.branch_of,
+                RoadSpec {
+                    id: id.to_string(),
+                    name: format!("Road {id}"),
+                    length,
+                    junction_id: None,
+                    right_hand_traffic: true,
+                    predecessor: None,
+                    successor: None,
+                    geometries: vec![PlanGeometry {
+                        s: 0.0,
+                        x,
+                        y,
+                        hdg,
+                        length,
+                        kind: PlanGeometryKind::Line,
+                    }],
+                    elevations: vec![],
+                    lane_offsets: vec![],
+                    lane_sections: vec![LaneSection {
+                        s: 0.0,
+                        center: Some(lane(0, true)),
+                        left: (1..=road.reverse)
+                            .map(|i| lane(i, i == road.reverse))
+                            .collect(),
+                        right: (1..=road.forward)
+                            .map(|i| lane(-i, i == road.forward))
+                            .collect(),
+                    }],
+                    signals: vec![],
+                    signal_references: vec![],
+                    objects: vec![],
+                },
+            ),
+        );
     }
+    let mut roads = Vec::new();
+    let mut junctions = Vec::new();
+    for (parent, branch) in branches {
+        let Some((None, main)) = sources.remove(&parent) else {
+            return Err(invalid(format!(
+                "Branch {branch} needs a straight main road {parent}"
+            )));
+        };
+        let Some((_, side)) = sources.remove(&branch) else {
+            return Err(invalid(format!(
+                "Branch {branch} cannot be another junction"
+            )));
+        };
+        junctions.push(junction::build(main, side, &mut roads)?);
+    }
+    roads.extend(sources.into_values().map(|(_, road)| road));
     RoadNetwork::from_opendrive(
         &OpenDriveMap {
             rev_major: 1,
             rev_minor: 8,
             name: "Road project".into(),
             roads,
-            junctions: vec![],
+            junctions,
         },
         2.5,
     )
@@ -173,6 +207,125 @@ mod tests {
 
     fn compile(roads: Vec<Value>) -> Result<RoadNetwork, CoreError> {
         compile_road_project(&json!({"version":1,"roads":roads}).to_string())
+    }
+
+    fn tee(main: i32, branch: i32, side: i32) -> Vec<Value> {
+        vec![
+            json!({"id":7,"start":[-48,-64],"end":[48,64],"forward":main,"reverse":main}),
+            json!({"id":9,"start":[0,0],"end":[-48*side,36*side],"forward":branch,"reverse":branch,"branch_of":7}),
+        ]
+    }
+
+    #[test]
+    fn rotated_tees_connect_all_lanes_and_bind_the_stop_only_to_inbound_traffic() {
+        for (main, branch, side) in [(1, 1, 1), (2, 1, -1), (4, 3, 1), (1, 4, -1)] {
+            let mut draft = tee(main, branch, side);
+            draft.reverse();
+            let net = compile(draft).unwrap();
+            assert_eq!(net.entry_lanes.len(), (main * 2 + branch) as usize);
+            assert_eq!(net.exit_lanes.len(), net.entry_lanes.len());
+            let sign = &net.signals[0];
+            assert_eq!(sign.sign, Some(movara_core::TrafficSign::Stop));
+            assert_eq!(sign.lane_indices.len(), branch as usize);
+            assert!(sign.lane_indices.iter().all(|&i| {
+                let key = &net.driving_lanes[i].key;
+                key.road_id == "9" && key.lane_id > 0
+            }));
+            assert_eq!(net.pavement_marks[0].name, "StopLine");
+            assert_eq!(net.pavement_marks[0].length, WIDTH * f64::from(branch));
+            for lane in &net.driving_lanes {
+                if lane.is_junction_lane {
+                    assert_eq!(lane.predecessors.len(), 1);
+                    assert_eq!(lane.successors.len(), 1);
+                    assert!(lane.length > 10.);
+                }
+                for &i in &lane.successors {
+                    let next = &net.driving_lanes[i];
+                    let a = lane.polyline.last().unwrap();
+                    let b = next.polyline[0];
+                    assert!(
+                        (a.x - b.x).hypot(a.y - b.y) < 1e-6,
+                        "{:?} to {:?}",
+                        lane.key,
+                        next.key
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn traffic_stops_then_drives_through_the_tee() {
+        use std::collections::BTreeSet;
+        for count in [1, 2] {
+            let net = compile(tee(count, 1, 1)).unwrap();
+            let config = TrafficFlowConfig {
+                target_vehicle_count: net.entry_lanes.len(),
+                target_cyclist_count: Some(0),
+                ..Default::default()
+            };
+            let branch = net.signals[0].lane_indices[0];
+            let mut session =
+                OpenDriveSession::new(OpenWorldTraffic::new(net, config, 2026).unwrap());
+            let car = session
+                .traffic()
+                .vehicles()
+                .iter()
+                .find(|v| v.lane_index == branch)
+                .unwrap()
+                .id;
+            let mut stopped = 0;
+            let mut exited = false;
+            let mut paths = BTreeSet::new();
+            for _ in 0..6000 {
+                session.step(0.02).unwrap();
+                let traffic = session.traffic();
+                for v in traffic.vehicles() {
+                    let lane = &traffic.network().driving_lanes[v.lane_index];
+                    if v.id == car {
+                        if lane.index == branch && v.speed < 0.01 {
+                            stopped += 1;
+                        }
+                        if lane.successors.is_empty() {
+                            exited = true;
+                        }
+                    }
+                    if lane.is_junction_lane {
+                        let lanes = &traffic.network().driving_lanes;
+                        let from = &lanes[lane.predecessors[0]].key;
+                        let to = &lanes[lane.successors[0]].key;
+                        paths.insert((from.road_id.clone(), to.road_id.clone()));
+                    }
+                }
+            }
+            assert!(stopped >= 50, "stopped {stopped} ticks");
+            assert!(exited, "{count} lanes, used {paths:?}");
+            assert!(paths.contains(&("9".into(), "7:end".into())));
+            assert!(paths.contains(&("9".into(), "7".into())));
+            assert!(paths.iter().any(|(_, to)| to == "9"));
+            assert!(paths.iter().any(|(from, to)| from != "9" && to != "9"));
+            assert!(session.traffic().total_despawned() > 10);
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_branch_geometry_and_parentage() {
+        for (key, val) in [
+            ("branch_of", json!(9)),
+            ("branch_of", json!(42)),
+            ("end", json!([-36, 42])),
+            ("start", json!([10, 10])),
+            ("end", json!([-12, 9])),
+        ] {
+            let mut roads = tee(1, 1, 1);
+            roads[1][key] = val;
+            assert!(compile(roads).is_err());
+        }
+        let mut roads = tee(1, 1, 1);
+        roads.push(
+            json!({"id":10,"branch_of":7,"start":[0,0],"end":[48,-36],"forward":1,"reverse":1}),
+        );
+        assert!(compile(roads).unwrap_err().to_string().contains("only one"));
     }
 
     #[test]

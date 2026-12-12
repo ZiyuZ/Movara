@@ -34,7 +34,7 @@ type RoadBuild = JoinHandle<Result<(OpenWorldTraffic, TrafficFlowConfig), CoreEr
 fn build_trial(json: &str) -> Result<(OpenWorldTraffic, TrafficFlowConfig), CoreError> {
     let network = movara_scene::compile_road_project(json)?;
     let config = TrafficFlowConfig {
-        target_vehicle_count: network.driving_lanes.len(),
+        target_vehicle_count: network.entry_lanes.len(),
         target_cyclist_count: Some(0),
         ..Default::default()
     };
