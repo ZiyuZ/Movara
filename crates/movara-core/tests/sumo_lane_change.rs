@@ -517,7 +517,7 @@ fn fixed_demand_lane_drop() {
         let cfg = TrafficFlowConfig {
             traffic_model: TrafficModelPreset::Krauss,
             cruise_speed_mps: 10.,
-            min_spawn_clearance_m: 7.6,
+            min_spawn_clearance_m: 4.4 + 2.5, // SUMO length + minGap
             target_vehicle_count: 0,
             target_cyclist_count: Some(0),
             heterogeneity: 0.,
@@ -621,8 +621,8 @@ fn fixed_demand_lane_drop() {
                 shift <= shift_limit,
                 "merge order drifted by {shift} places"
             );
-            assert!(count.abs_diff(expected) <= 2);
-            assert!(finish.abs_diff(last) <= 50);
+            assert!(count.abs_diff(expected) <= 2 && 20 * count.abs_diff(expected) <= expected);
+            assert!(finish.abs_diff(last) <= 50 && 20 * finish.abs_diff(last) <= last);
             assert!(wait[1].abs_diff(reference_wait[1]) <= 100);
             high_load += 1;
             count_error += count.abs_diff(expected);

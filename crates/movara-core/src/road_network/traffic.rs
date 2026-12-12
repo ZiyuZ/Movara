@@ -1846,10 +1846,17 @@ impl OpenWorldTraffic {
         cyclists: &[NetworkVehicle],
         pedestrians: impl Iterator<Item = &'a NetworkPedestrian>,
     ) -> Result<Option<NetworkVehicle>, CoreError> {
+        // Krauss insertion uses the same jam gap as following. Respect
+        // additional clearance requested by the map or demand generator.
+        let gap = if self.traffic_model() == TrafficModelPreset::Krauss {
+            self.traffic_model_params().min_gap_m
+        } else {
+            FOLLOW_MARGIN_M
+        };
         let clearance = self
             .config
             .min_spawn_clearance_m
-            .max(self.config.vehicle_length + FOLLOW_MARGIN_M);
+            .max(self.config.vehicle_length + gap);
         if occupants[lane_index].iter().any(|&(_, s, _)| s < clearance) {
             return Ok(None);
         }
