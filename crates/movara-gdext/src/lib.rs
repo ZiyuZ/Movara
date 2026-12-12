@@ -12,6 +12,7 @@ mod scene;
 
 use std::net::TcpStream;
 use std::path::Path;
+use std::thread::{Builder, JoinHandle};
 use std::time::Duration;
 
 use godot::prelude::*;
@@ -26,6 +27,35 @@ use movara_server::protocol::{read_frame, write_frame};
 use movara_server::{ClientMessage, ClientRole, ServerMessage};
 
 struct MovaraExtension;
+
+const TRIAL_SEED: u64 = 2026;
+type RoadBuild = JoinHandle<Result<(OpenWorldTraffic, TrafficFlowConfig), CoreError>>;
+
+fn build_trial(json: &str) -> Result<(OpenWorldTraffic, TrafficFlowConfig), CoreError> {
+    let network = movara_scene::compile_road_project(json)?;
+    let config = TrafficFlowConfig {
+        target_vehicle_count: network.driving_lanes.len(),
+        target_cyclist_count: Some(0),
+        ..Default::default()
+    };
+    let traffic = OpenWorldTraffic::new(network, config, TRIAL_SEED)?;
+    Ok((traffic, config))
+}
+
+#[test]
+fn road_worker_builds_traffic_without_a_godot_runtime() {
+    let json =
+        r#"{"version":1,"roads":[{"id":1,"start":[0,0],"end":[80,0],"forward":2,"reverse":1}]}"#;
+    let (traffic, config) = std::thread::spawn(move || build_trial(json))
+        .join()
+        .unwrap()
+        .unwrap();
+    assert_eq!(config.target_vehicle_count, 3);
+    assert_eq!(traffic.vehicles().len(), 3);
+    let mut session = OpenDriveSession::new(traffic);
+    session.step(0.02).unwrap();
+    assert_eq!(session.sim_time(), 0.02);
+}
 
 #[gdextension]
 unsafe impl ExtensionLibrary for MovaraExtension {}
@@ -62,6 +92,17 @@ pub struct MovaraBridge {
     halted: bool,
     #[init(val = String::new())]
     last_error: String,
+    #[init(val = None)]
+    road_build: Option<RoadBuild>,
+}
+
+impl Drop for MovaraBridge {
+    fn drop(&mut self) {
+        // A closing application must not unload the extension under a running worker.
+        if let Some(worker) = self.road_build.take() {
+            let _ = worker.join();
+        }
+    }
 }
 
 impl MovaraBridge {
@@ -340,21 +381,20 @@ impl MovaraBridge {
         true
     }
 
-    /// Open a trial on a dedicated bridge. Preserve the backend on compilation failure.
+    /// Convert the Godot string before dispatch. Only Rust data crosses the thread boundary.
     #[func]
-    pub fn open_road_project(&mut self, json: GString) -> GString {
-        const SEED: u64 = 2026;
-        let trial = movara_scene::compile_road_project(&json.to_string()).and_then(|network| {
-            let config = TrafficFlowConfig {
-                target_vehicle_count: network.driving_lanes.len(),
-                target_cyclist_count: Some(0),
-                ..Default::default()
-            };
-            OpenWorldTraffic::new(network, config, SEED).map(|traffic| (traffic, config))
-        });
-        match trial {
-            Ok((traffic, config)) => {
-                self.install_traffic(traffic, config, 0.02, SEED);
+    pub fn begin_road_project(&mut self, json: GString) -> GString {
+        if self.road_build.is_some() {
+            return GString::from("A road build is already pending");
+        }
+        let source = json.to_string();
+        match Builder::new()
+            .name("road-project".into())
+            .spawn(move || build_trial(&source))
+        {
+            Ok(worker) => {
+                self.road_build = Some(worker);
+                self.last_error.clear();
                 GString::new()
             }
             Err(err) => {
@@ -362,6 +402,27 @@ impl MovaraBridge {
                 GString::from(self.last_error.as_str())
             }
         }
+    }
+
+    /// Return "pending", an empty string on installation, or a diagnostic.
+    #[func]
+    pub fn poll_road_project(&mut self) -> GString {
+        let Some(worker) = self.road_build.as_ref() else {
+            return GString::from("No pending road build");
+        };
+        if !worker.is_finished() {
+            return GString::from("pending");
+        }
+        let worker = self.road_build.take().unwrap();
+        self.last_error = match worker.join() {
+            Ok(Ok((traffic, config))) => {
+                self.install_traffic(traffic, config, 0.02, TRIAL_SEED);
+                return GString::new();
+            }
+            Ok(Err(error)) => error.to_string(),
+            Err(_) => "Road build worker panicked".into(),
+        };
+        GString::from(self.last_error.as_str())
     }
 
     #[func]
