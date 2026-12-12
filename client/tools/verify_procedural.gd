@@ -86,8 +86,12 @@ func _verify() -> bool:
 	valid = valid and _instances(reused.scene) == signature and reused.procedural == built.procedural
 	var structure: MeshInstance3D = reused.scene.find_child("Building_*", true, false)
 	valid = valid and structure != null and structure.get_aabb().size.is_equal_approx(Vector3(15, 18, 23))
-	var road: MeshInstance3D = reused.scene.find_child("Roads_Road_555961", true, false)
-	var texture: Texture2D = road.get_active_material(0).albedo_texture
+	var texture: Texture2D
+	for surface: Dictionary in reused.surfaces:
+		if surface.road:
+			texture = reused.scene.get_node(surface.path).get_active_material(0).albedo_texture
+			if texture:
+				break
 	valid = valid and texture != null and texture.get_image().has_mipmaps()
 	var asphalt_saved := await _capture(reused.scene, "asphalt")
 	valid = valid and asphalt_saved

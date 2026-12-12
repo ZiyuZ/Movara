@@ -1028,8 +1028,8 @@ func mount_imported_scene(imported: Dictionary) -> Dictionary:
 		return imported
 	var scene_node: Node = imported["scene"]
 	_world_root.add_child(scene_node)
-	for path: NodePath in imported["surfaces"]:
-		_register_surface(scene_node.get_node(path))
+	for surface: Dictionary in imported["surfaces"]:
+		_register_surface(scene_node.get_node(surface.path), surface.road, surface.cover)
 	for prop: Dictionary in imported["props"]:
 		_cull_props.append({"mesh": scene_node.get_node(prop.path), "foliage": prop.foliage})
 	_apply_prop_culling_distances()
@@ -1238,10 +1238,10 @@ func sync_signals(bridge: MovaraBridge, snapshot: Dictionary) -> void:
 		_refresh_signal_lamps()
 
 
-func _register_surface(mesh_inst: MeshInstance3D) -> void:
-	if mesh_inst.get_meta("movara_cover", false):
+func _register_surface(mesh_inst: MeshInstance3D, road: bool, cover: bool) -> void:
+	if cover:
 		_cover_surfaces[mesh_inst] = mesh_inst.material_overlay
-	if mesh_inst.get_meta("movara_road", false):
+	if road:
 		for surface in range(mesh_inst.mesh.get_surface_count()):
 			var original := mesh_inst.get_active_material(surface) as StandardMaterial3D
 			if original == null:

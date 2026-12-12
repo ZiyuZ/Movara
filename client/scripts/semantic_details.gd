@@ -1,6 +1,7 @@
 extends RefCounted
 ## Appearance only. The author supplies surveyed footprints and tree roots in map coordinates.
 
+const Asset := preload("res://scripts/scene_asset.gd")
 const Vegetation := preload("res://scripts/scene_vegetation.gd")
 
 
@@ -185,6 +186,7 @@ static func add_buildings(root: Node3D, buildings: Array) -> void:
 		top.commit(mesh)
 		var node := MeshInstance3D.new()
 		node.name = "Building_%d" % root.get_child_count()
+		Asset.set_role(node, Asset.Role.BUILDING)
 		node.set_meta("building_id", item.id)
 		node.position.y = item.elevation
 		node.mesh = mesh

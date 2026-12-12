@@ -1,7 +1,9 @@
 extends "res://scripts/road_map_layer.gd"
 ## Render an OpenDRIVE-only map using the same strips and paint as the digital map.
 
-const VERSION := 8
+const VERSION := 9
+const Asset := preload("res://scripts/scene_asset.gd")
+const Role := Asset.Role
 const Details := preload("res://scripts/semantic_details.gd")
 const ASPHALT_3D := Color("#555961")
 const CONCRETE := Color("#b4afa3")
@@ -35,11 +37,11 @@ func _material(color: Color) -> StandardMaterial3D:
 	return _materials[color]
 
 
-func _triangle(kind: String, color: Color, a: Vector3, b: Vector3, c: Vector3) -> void:
+func _triangle(kind: int, color: Color, a: Vector3, b: Vector3, c: Vector3) -> void:
 	var normal := (c - a).cross(b - a)
 	if absf(normal.y) < 0.000001:
 		return
-	var key := kind + "_" + color.to_html(false)
+	var key := [kind, color]
 	if not _triangles.has(key):
 		var builder := SurfaceTool.new()
 		builder.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -49,27 +51,27 @@ func _triangle(kind: String, color: Color, a: Vector3, b: Vector3, c: Vector3) -
 	# Lanes on opposite sides of the reference line have opposite winding.
 	mesh.set_normal(normal.normalized() if normal.y > 0 else -normal.normalized())
 	for p: Vector3 in [a, b if normal.y > 0 else c, c if normal.y > 0 else b]:
-		if color == ASPHALT_3D:
+		if kind == Role.ROAD:
 			mesh.set_uv(Vector2(p.x, -p.z) / 8.0)
 		mesh.add_vertex(p)
 
 
-func _quad(kind: String, color: Color, a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
+func _quad(kind: int, color: Color, a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
 	_triangle(kind, color, a, b, c)
 	_triangle(kind, color, a, c, d)
 
 
 func _surface(surface: Dictionary) -> void:
-	var kind := "Roads_Road"
+	var kind := Role.ROAD
 	var color := ASPHALT_3D
 	match surface.kind:
 		"none":
 			return
 		"sidewalk", "curb", "border", "island":
-			kind = "Roads_Sidewalk"
+			kind = Role.CURB if surface.kind == "curb" else Role.SIDEWALK
 			color = CONCRETE
 		"median", "grass":
-			kind = "Terrain_Ground"
+			kind = Role.GROUND
 			color = Color("#86986b")
 		"shoulder", "parking", "stop":
 			color = ASPHALT_3D if surface.is_junction_lane else Color("#67696b")
@@ -80,12 +82,12 @@ func _surface(surface: Dictionary) -> void:
 
 
 func _seam(a: Vector2, b: Vector2, c: Vector2, za: float, zb: float, zc: float) -> void:
-	_triangle("Roads_Road", ASPHALT_3D, _at(a, za), _at(b, zb), _at(c, zc))
+	_triangle(Role.ROAD, ASPHALT_3D, _at(a, za), _at(b, zb), _at(c, zc))
 
 
 func _paint(layer: int, z0: float, z1: float, a: Vector2, b: Vector2, c: Vector2, d: Vector2, color: Color) -> void:
 	if layer == Pass.DETAIL:
-		_quad("Roads_Marking", color, _at(a, z0 + 0.02), _at(b, z1 + 0.02),
+		_quad(Role.MARKING, color, _at(a, z0 + 0.02), _at(b, z1 + 0.02),
 			_at(c, z1 + 0.02), _at(d, z0 + 0.02))
 
 
@@ -98,7 +100,7 @@ func _mesh(parent: Node3D, key: String, mesh: Mesh, pos := Vector3.ZERO) -> Mesh
 	return node
 
 
-func _disc(parent: Node3D, key: String, radius: float, sides: int, color: Color, pos: Vector3) -> void:
+func _disc(parent: Node3D, key: String, radius: float, sides: int, color: Color, pos: Vector3) -> MeshInstance3D:
 	var disc := CylinderMesh.new()
 	disc.radial_segments = sides
 	disc.top_radius = radius
@@ -109,6 +111,7 @@ func _disc(parent: Node3D, key: String, radius: float, sides: int, color: Color,
 	node.rotation.x = PI * 0.5
 	if sides == 8:
 		node.rotate_object_local(Vector3.UP, PI / sides)
+	return node
 
 
 func add_fixture(root: Node3D, marker: Dictionary) -> void:
@@ -130,7 +133,8 @@ func add_fixture(root: Node3D, marker: Dictionary) -> void:
 	pole.bottom_radius = 0.065
 	pole.height = height
 	pole.material = _material(STEEL)
-	_mesh(head, "Post", pole, Vector3.DOWN * height * 0.5 + Vector3.FORWARD * 0.075)
+	var post := _mesh(head, "Post", pole, Vector3.DOWN * height * 0.5 + Vector3.FORWARD * 0.075)
+	Asset.set_role(post, Role.SIGNAL_POST)
 	if light:
 		var box := BoxMesh.new()
 		box.size = Vector3(0.44, 1.2, 0.24)
@@ -138,7 +142,8 @@ func add_fixture(root: Node3D, marker: Dictionary) -> void:
 		_mesh(head, "Housing", box)
 		for i in 3:
 			var color: String = ["Red", "Yellow", "Green"][i]
-			_disc(head, "Light_" + color + "_On_Lens", 0.15, 16, Color.WHITE, Vector3(0, (1 - i) * 0.37, 0.135))
+			var lens := _disc(head, color, 0.15, 16, Color.WHITE, Vector3(0, (1 - i) * 0.37, 0.135))
+			Asset.set_signal(lens, color, marker.signal_group)
 		return
 	var stop := kind == "stop"
 	var speed := kind == "speed_limit"
@@ -156,7 +161,7 @@ func add_fixture(root: Node3D, marker: Dictionary) -> void:
 		_mesh(head, "Legend", text, Vector3.BACK * 0.05)
 
 
-func generate(network: Dictionary, config: Dictionary) -> Node3D:
+func generate(network: Dictionary, config: Dictionary, ground_margin := 120.0) -> Node3D:
 	var root := Node3D.new()
 	root.name = "SemanticRoads"
 	if config.asphalt:
@@ -165,13 +170,14 @@ func generate(network: Dictionary, config: Dictionary) -> Node3D:
 	var low := _world(network.bounds_min)
 	var high := _world(network.bounds_max)
 	var base := PlaneMesh.new()
-	base.size = Vector2(high.x - low.x, low.z - high.z) + Vector2(120, 120)
+	base.size = Vector2(high.x - low.x, low.z - high.z) + Vector2.ONE * ground_margin
 	base.material = _material(Color("#81906a"))
 	_mesh(root, "Landscape", base, Vector3((low.x + high.x) * 0.5, low.y - 0.12, (low.z + high.z) * 0.5))
-	for key: String in _triangles:
+	for key: Array in _triangles:
 		var mesh: SurfaceTool = _triangles[key]
 		mesh.index()
-		_mesh(root, key, mesh.commit())
+		var label := "%s_%s" % [Role.keys()[key[0]], key[1].to_html(false)]
+		Asset.set_role(_mesh(root, label, mesh.commit()), key[0])
 	for marker in network.get("signals", []):
 		add_fixture(root, marker)
 	Details.add_buildings(root, config.buildings)

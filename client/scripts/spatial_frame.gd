@@ -1,5 +1,7 @@
 extends RefCounted
 
+const Asset := preload("res://scripts/scene_asset.gd")
+
 ## Single-boundary spatial frame normalizer for the Movara Godot client.
 ##
 ## Canonical frames inside Movara (never convert ad-hoc outside this module):
@@ -132,8 +134,7 @@ static func compute_world_aabb(node: Node, parent_xf: Transform3D) -> AABB:
 static func _has_inverted_road_basis(node: Node) -> bool:
 	if node is MeshInstance3D:
 		var m := node as MeshInstance3D
-		var lower := m.name.to_lower()
-		if "roads_road" in lower or "signal_post" in lower:
+		if Asset.role(m) in [Asset.Role.ROAD, Asset.Role.SIGNAL_POST]:
 			if map_transform(m).basis.z.y < -0.9:
 				return true
 	for child in node.get_children():

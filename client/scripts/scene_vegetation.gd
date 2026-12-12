@@ -1,18 +1,19 @@
 extends RefCounted
 
 const SpatialFrame := preload("res://scripts/spatial_frame.gd")
+const Asset := preload("res://scripts/scene_asset.gd")
 const CELL_SIZE := 32.0
 
 
 static func eligible(leaf: MeshInstance3D) -> bool:
-	var name := leaf.name.to_lower()
-	if not (name.begins_with("bush_") or name.begins_with("azalea") or name.begins_with("hydrangea")):
+	if Asset.role(leaf) != Asset.Role.VEGETATION:
 		return false
-	if "lod0" not in name or not ("foliage" in name or "leaves" in name or "flowers" in name):
+	if leaf.get_child_count() or leaf.skin != null or leaf.get_blend_shape_count() != 0:
 		return false
-	if leaf.get_child_count() or leaf.skin != null or leaf.mesh.get_blend_shape_count() != 0:
-		return false
-	if not leaf.get_meta_list().is_empty() or not leaf.get_groups().is_empty():
+	for key in leaf.get_meta_list():
+		if key != &"movara_role":
+			return false
+	if not leaf.get_groups().is_empty():
 		return false
 	if leaf.material_override != null or leaf.material_overlay != null:
 		return false

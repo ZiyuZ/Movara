@@ -3,7 +3,10 @@ extends RefCounted
 const TextureImport := preload("res://scripts/texture_import.gd")
 const SpatialFrame := preload("res://scripts/spatial_frame.gd")
 const Vegetation := preload("res://scripts/scene_vegetation.gd")
-const VISUAL_VERSION := 1
+const Asset := preload("res://scripts/scene_asset.gd")
+const Adapter := preload("res://scripts/scene_model_adapter.gd")
+const Role := Asset.Role
+const VISUAL_VERSION := 2
 const WORLD_MAX_TEX_DIM := 1024
 
 
@@ -32,6 +35,13 @@ static func parse(asset_path: String) -> Dictionary:
 
 
 static func build(parsed: Dictionary, tree: SceneTree = null, progress: Callable = Callable(), batch_vegetation: bool = true) -> Dictionary:
+	var model := await decode_model(parsed, tree)
+	if not model.ok:
+		return model
+	return await prepare_scene(model.scene, model.flipped_fixed, tree, progress, batch_vegetation)
+
+
+static func decode_model(parsed: Dictionary, tree: SceneTree = null) -> Dictionary:
 	if not bool(parsed.get("ok", false)):
 		return {"ok": false, "error": String(parsed.get("error", "parse failed")), "collider_meshes": 0}
 
@@ -59,7 +69,31 @@ static func build(parsed: Dictionary, tree: SceneTree = null, progress: Callable
 	if scene_node == null:
 		return {"ok": false, "error": "GLTFDocument.generate_scene returned null", "collider_meshes": 0}
 
-	return await prepare_scene(scene_node, SpatialFrame.normalize_map_root(scene_node), tree, progress, batch_vegetation)
+	var road_runner: bool = state.json.get("asset", {}).get("generator") == "RoadRunner"
+	var error := Adapter.tag_materials(state, road_runner)
+	if not error.is_empty():
+		return _reject(scene_node, error)
+	var meshes := _collect_mesh_instances(scene_node)
+	for i in meshes.size():
+		var mi := meshes[i]
+		if mi.mesh != null:
+			error = Adapter.tag_mesh(mi, road_runner)
+			if not error.is_empty():
+				return _reject(scene_node, error + " at " + str(scene_node.get_path_to(mi)))
+		if tree != null and (i + 1) % 1024 == 0:
+			await tree.process_frame
+	var flipped := SpatialFrame.normalize_map_root(scene_node)
+	for mi in meshes:
+		if Asset.role(mi) == Role.SIGNAL:
+			var lens := Asset.signal_data(mi)
+			if lens.group.is_empty():
+				lens.group = SpatialFrame.signal_group_from_flat_mesh(mi)
+	return {"ok": true, "scene": scene_node, "flipped_fixed": flipped}
+
+
+static func _reject(scene: Node3D, error: String) -> Dictionary:
+	scene.free()
+	return {"ok": false, "error": error, "collider_meshes": 0}
 
 
 static func prepare_scene(scene_node: Node3D, flipped: bool, tree: SceneTree, progress: Callable, batch_vegetation: bool) -> Dictionary:
@@ -87,10 +121,22 @@ static func prepare_scene(scene_node: Node3D, flipped: bool, tree: SceneTree, pr
 		var mi := meshes[i]
 		if mi.mesh == null:
 			continue
-		if _build_collider(mi):
-			data.collider_meshes += 1
-			data.surfaces.append(scene_node.get_path_to(mi))
-		_prepare_mesh(scene_node, mi, data, pairs, candidates, can_batch)
+		if Asset.role(mi) == Role.SIGNAL:
+			var lens: Variant = mi.get_meta(&"movara_signal", {})
+			if not Asset.valid_signal(lens):
+				return _reject(scene_node, "Invalid signal at " + str(scene_node.get_path_to(mi)))
+			var key := [mi.get_parent(), lens.color, lens.pair_id]
+			var pair: Dictionary = pairs.get_or_add(key, {"color": lens.color})
+			var state := "on" if lens.powered else "off"
+			if pair.has(state):
+				return _reject(scene_node, "Duplicate signal lens at " + str(scene_node.get_path_to(mi)))
+			pair[state] = scene_node.get_path_to(mi)
+			if lens.powered:
+				pair["group"] = lens.group
+				pair["position"] = SpatialFrame.map_transform(mi) * mi.mesh.get_aabb().get_center()
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		else:
+			_prepare_mesh(scene_node, mi, data, candidates, can_batch)
 		if tree != null and (i + 1) % 512 == 0:
 			if progress.is_valid():
 				progress.call(0.7 + float(i + 1) / meshes.size() * 0.25)
@@ -104,43 +150,32 @@ static func prepare_scene(scene_node: Node3D, flipped: bool, tree: SceneTree, pr
 	return data
 
 
-static func _prepare_mesh(root: Node, mi: MeshInstance3D, data: Dictionary, pairs: Dictionary,
+static func _prepare_mesh(root: Node, mi: MeshInstance3D, data: Dictionary,
 		candidates: Array[MeshInstance3D], can_batch: bool) -> void:
-	var key := mi.name.to_lower()
-	var is_head := "luminaire_head" in key or "streetlamp" in key or "streetlight" in key or "lamp_head" in key
-	if is_head and not ("signal" in key or "mast_arm" in key or "post" in key):
+	var role := Asset.role(mi)
+	if role == Role.UNKNOWN:
+		return
+	if Asset.is_surface(role):
+		mi.create_trimesh_collision()
+		data.collider_meshes += 1
+		data.surfaces.append({"path": root.get_path_to(mi), "road": role == Role.ROAD,
+			"cover": mi.get_meta(&"movara_cover", true)})
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	elif role == Role.STREETLIGHT:
 		var bounds := SpatialFrame.map_transform(mi) * mi.mesh.get_aabb()
 		var point := bounds.get_center()
 		point.y = bounds.position.y - 0.01
 		data.streetlight_positions.append(point)
 		data.streetlight_lens_sizes.append(Vector2(clampf(bounds.size.x * 0.68, 0.12, 0.58), clampf(bounds.size.z * 0.68, 0.12, 0.58)))
-	if "light_red" in key or "light_yellow" in key or "light_green" in key:
+	elif role == Role.MARKING:
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		for color in ["Red", "Yellow", "Green"]:
-			var prefix := "light_%s_" % String(color).to_lower()
-			var powered := prefix + "on" in key
-			if not powered and not prefix + "off" in key:
-				continue
-			var suffix := key.replace(prefix + ("on" if powered else "off"), prefix)
-			var pair_key := "%d/%s" % [mi.get_parent().get_instance_id(), suffix]
-			var pair: Dictionary = pairs.get_or_add(pair_key, {"color": color})
-			pair["on" if powered else "off"] = root.get_path_to(mi)
-			if powered:
-				pair["group"] = SpatialFrame.signal_group_from_flat_mesh(mi)
-				pair["position"] = SpatialFrame.map_transform(mi) * mi.mesh.get_aabb().get_center()
-			break
-	elif ("roads_road" in key or "roads_sidewalk" in key or "roads_curb" in key
-			or "roads_gutter" in key or "roads_marking" in key or "terrain_ground" in key):
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	elif ("bush" in key or "azalea" in key or "hydrangea" in key or "planter" in key
-			or "bollard" in key or "fencepost" in key or "woodenfencesupport" in key
-			or "table" in key or "firehydrant" in key):
+	elif role in [Role.PROP, Role.VEGETATION]:
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		if can_batch and Vegetation.eligible(mi):
 			candidates.append(mi)
 		else:
 			data.props.append({"path": root.get_path_to(mi), "foliage": false})
-	elif "leaves" in key or "foliage" in key:
+	elif role == Role.FOLIAGE:
 		data.props.append({"path": root.get_path_to(mi), "foliage": true})
 
 
@@ -186,8 +221,10 @@ static func load_visual(path: String) -> Dictionary:
 
 
 static func _restore_bindings(scene: Node3D, data: Dictionary) -> bool:
-	for path_to_mesh: NodePath in data.surfaces:
-		if not scene.get_node_or_null(path_to_mesh) is MeshInstance3D:
+	for surface in data.surfaces:
+		if not surface is Dictionary or not surface.get("road") is bool or not surface.get("cover") is bool:
+			return false
+		if not surface.get("path") is NodePath or not scene.get_node_or_null(surface.path) is MeshInstance3D:
 			return false
 	for signal_anchor: Dictionary in data.signals:
 		if not scene.get_node_or_null(signal_anchor.on) is MeshInstance3D or (
@@ -229,7 +266,9 @@ static func _normalize_mesh_materials(mi: MeshInstance3D, seen: Dictionary) -> i
 		if mat == null or seen.has(mat.get_instance_id()):
 			continue
 		seen[mat.get_instance_id()] = true
-		var mn := mat.resource_name.to_lower()
+		var kind := Asset.material_kind(mat)
+		if kind == Asset.MaterialKind.UNKNOWN:
+			continue
 		if mat.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA_HASH:
 			mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
 		# Ensure mipmaps on any texture not already optimized at GLTF image level.
@@ -242,17 +281,17 @@ static func _normalize_mesh_materials(mi: MeshInstance3D, seen: Dictionary) -> i
 					if TextureImport.optimize_image_in_place(copy, WORLD_MAX_TEX_DIM, true):
 						mat.set(prop, ImageTexture.create_from_image(copy))
 						uploads += 1
-		if "glass" in mn:
+		if kind == Asset.MaterialKind.GLASS:
 			mat.normal_enabled = false
 			mat.metallic = 0.15
 			mat.metallic_texture = null
 			mat.roughness = 0.12
 			mat.roughness_texture = null
-		elif "metal" in mn or "iron" in mn or "steel" in mn or "chrome" in mn or "alu" in mn:
+		elif kind == Asset.MaterialKind.METAL:
 			mat.metallic = minf(mat.metallic, 0.72)
 			if mat.roughness_texture == null:
 				mat.roughness = maxf(mat.roughness, 0.28)
-		else:
+		elif kind == Asset.MaterialKind.DIELECTRIC:
 			# RoadRunner glTF omits metallicFactor (defaults to 1.0 in glTF 2.0), which
 			# zeroes out diffuse on brick/concrete/wood/stone/asphalt and causes black noise.
 			mat.metallic = 0.0
@@ -262,22 +301,3 @@ static func _normalize_mesh_materials(mi: MeshInstance3D, seen: Dictionary) -> i
 			if mat.roughness_texture == null:
 				mat.roughness = maxf(mat.roughness, 0.35)
 	return uploads
-
-
-static func _build_collider(mesh_inst: MeshInstance3D) -> bool:
-	var lower := mesh_inst.name.to_lower()
-	var parent_lower := mesh_inst.get_parent().name.to_lower() if mesh_inst.get_parent() != null else ""
-	var combined := lower + " " + parent_lower
-	var is_drivable := (
-		("roads_road" in combined)
-		or ("roads_sidewalk" in combined)
-		or ("roads_curb" in combined)
-		or ("roads_gutter" in combined)
-		or ("terrain_ground" in combined)
-	) and not ("marking" in combined)
-	if not is_drivable or mesh_inst.mesh == null:
-		return false
-	mesh_inst.create_trimesh_collision()
-	mesh_inst.set_meta("movara_cover", "signal" not in combined)
-	mesh_inst.set_meta("movara_road", "roads_road" in combined)
-	return true
