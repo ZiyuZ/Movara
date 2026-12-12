@@ -9,10 +9,7 @@ signal map_panned
 signal map_projection_changed
 
 
-const BG_COLOR := Color(0.945, 0.961, 0.976, 1.0)
-const GRID_COLOR := Color(0.84, 0.88, 0.92, 0.85)
 const ROAD_COLOR := Color(0.28, 0.33, 0.40, 1.0)
-const SIDEWALK_COLOR := Color(0.79, 0.83, 0.88, 1.0)
 const LANE_MARK_COLOR := Color(0.88, 0.91, 0.95, 0.78)
 const CROSSWALK_COLOR := Color(0.97, 0.98, 0.99, 0.94)
 const EGO_COLOR := Color(0.051, 0.580, 0.533, 1.0)
@@ -255,7 +252,7 @@ func _try_pick_pedestrian(screen_pos: Vector2) -> void:
 
 
 func _draw() -> void:
-	draw_rect(Rect2(Vector2.ZERO, size), BG_COLOR, true)
+	draw_rect(Rect2(Vector2.ZERO, size), get_theme_color("map_bg", "Movara"), true)
 	_draw_grid()
 	if not opendrive_network.is_empty():
 		_draw_opendrive_network()
@@ -277,7 +274,7 @@ func _draw_opendrive_network() -> void:
 		for p in sw:
 			pts.append(core_to_screen(Vector2(float(p["x"]), float(p["y"]))))
 		if pts.size() >= 2:
-			draw_polyline(pts, SIDEWALK_COLOR, maxf(2.0 * pixels_per_meter, 2.0), true)
+			draw_polyline(pts, get_theme_color("map_sidewalk", "Movara"), maxf(2.0 * pixels_per_meter, 2.0), true)
 
 	# Driving lanes (asphalt ribbon + centerline)
 	for lane in opendrive_network.get("driving_lanes", []):
@@ -360,6 +357,7 @@ func _draw_traffic_sign(p: Vector2, sign_data: Dictionary) -> bool:
 
 
 func _draw_grid() -> void:
+	var grid_color := get_theme_color("map_grid", "Movara")
 	var step_m := 10.0
 	var corners: Array[Vector2] = [
 		screen_to_core(Vector2.ZERO),
@@ -378,11 +376,11 @@ func _draw_grid() -> void:
 	var y1 := ceilf(max_c.y / step_m) * step_m
 	var x := x0
 	while x <= x1:
-		draw_line(core_to_screen(Vector2(x, y0)), core_to_screen(Vector2(x, y1)), GRID_COLOR, 1.0, true)
+		draw_line(core_to_screen(Vector2(x, y0)), core_to_screen(Vector2(x, y1)), grid_color, 1.0, true)
 		x += step_m
 	var y := y0
 	while y <= y1:
-		draw_line(core_to_screen(Vector2(x0, y)), core_to_screen(Vector2(x1, y)), GRID_COLOR, 1.0, true)
+		draw_line(core_to_screen(Vector2(x0, y)), core_to_screen(Vector2(x1, y)), grid_color, 1.0, true)
 		y += step_m
 
 
@@ -413,14 +411,14 @@ func _draw_map() -> void:
 	var sw_w := float(cfg["sidewalk_width"])
 
 	# Outer ring sidewalks (outer and inner curb bands)
-	_draw_ring_band(ring_r - half - sw_w, ring_r + half + sw_w, SIDEWALK_COLOR, 128)
+	_draw_ring_band(ring_r - half - sw_w, ring_r + half + sw_w, get_theme_color("map_sidewalk", "Movara"), 128)
 	# Center cross sidewalks
 	for sw in map_data.get("sidewalks", []):
 		var b: Dictionary = sw["bounds"]
 		_draw_core_rect(
 			Vector2(float(b["min"]["x"]), float(b["min"]["y"])),
 			Vector2(float(b["max"]["x"]), float(b["max"]["y"])),
-			SIDEWALK_COLOR
+			get_theme_color("map_sidewalk", "Movara")
 		)
 
 	# Outer ring roadway + center cross roadway (forms 1 cross + 4 T-junctions)

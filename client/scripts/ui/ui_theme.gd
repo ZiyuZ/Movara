@@ -2,6 +2,7 @@ extends RefCounted
 class_name UiTheme
 
 const LIGHT := {
+	"map_bg": Color("#f1f5f9"), "map_grid": Color("#d6e0ebd9"), "map_sidewalk": Color("#c9d4e0"),
 	"surface": Color("#f5f8fc"), "card": Color("#f8fbff"), "panel": Color("#ffffff"),
 	"border": Color("#ccd6e2"), "text": Color("#1e293b"), "muted": Color("#596e81"),
 	"accent": Color("#08786f"), "accent_fill": Color("#d7eeeb"), "hover": Color("#eaf2f8"),
@@ -10,6 +11,7 @@ const LIGHT := {
 	"warning": Color("#884410"), "warning_fill": Color("#fff5dc"),
 }
 const DARK := {
+	"map_bg": Color("#101823"), "map_grid": Color("#233142"), "map_sidewalk": Color("#34475e"),
 	"surface": Color("#151c27"), "card": Color("#202a39"), "panel": Color("#283446"),
 	"border": Color("#45566c"), "text": Color("#e8eff9"), "muted": Color("#aebed0"),
 	"accent": Color("#79e0ce"), "accent_fill": Color("#254840"), "hover": Color("#35455d"),

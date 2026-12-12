@@ -55,7 +55,7 @@ func build(strings: UiStrings, close_icon: Texture2D) -> void:
 		style.content_margin_right = 8
 		style.content_margin_top = 4
 		style.content_margin_bottom = 4
-	theme_changed.connect(_refresh_theme)
+	theme_changed.connect(_refresh_theme, CONNECT_DEFERRED)
 	_refresh_theme()
 	junction_card = JunctionSignalCard.new()
 	add_child(junction_card)
@@ -90,6 +90,8 @@ func _build_return_button() -> void:
 	for state in ["normal", "hover", "pressed"]:
 		var style := StyleBoxFlat.new()
 		style.set_corner_radius_all(16)
+		style.content_margin_left = 14
+		style.content_margin_right = 14
 		style.set_border_width_all(1)
 		_return_to_ego.add_theme_stylebox_override(state, style)
 	center.add_child(_return_to_ego)
