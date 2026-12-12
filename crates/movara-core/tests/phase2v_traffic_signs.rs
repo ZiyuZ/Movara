@@ -259,3 +259,58 @@ fn scenario_basic_stops_on_the_approach_before_the_connector() {
     }
     panic!("car did not enter the signed connector");
 }
+
+#[test]
+fn referenced_stop_applies_on_approach_without_duplicating_the_post() {
+    let approach = road(
+        1,
+        0.,
+        0.,
+        0.,
+        r#"<signalReference id="post" s="55" t="0" orientation="-">
+        <validity fromLane="-1" toLane="-1"/></signalReference>"#,
+    );
+    let post = road(
+        2,
+        0.,
+        20.,
+        0.,
+        r#"<signal id="post" country="OpenDRIVE" type="206" s="7" t="1" zOffset="2" dynamic="no" orientation="+">
+        <validity fromLane="0" toLane="0"/></signal>"#,
+    );
+    let mut sim = flow(approach + &post, 1, TrafficModelPreset::CarlaTm);
+    let markers = &sim.network().signals;
+    assert_eq!(markers.len(), 1);
+    assert_eq!(markers[0].road_s, 7.);
+    assert!(markers[0].lane_indices.is_empty());
+    assert_eq!(markers[0].references[0].lane_indices, vec![0]);
+    assert_eq!(markers[0].references[0].road_s, 55.);
+    let mut stopped = 0;
+    for _ in 0..600 {
+        sim.step(0.05).unwrap();
+        let car = &sim.vehicles()[0];
+        assert_eq!(car.lane_index, 0);
+        if car.speed == 0. && (52.15..=52.81).contains(&car.s_along_lane) {
+            stopped += 1;
+        }
+        if car.s_along_lane > 65. {
+            assert!((20..=50).contains(&stopped));
+            return;
+        }
+    }
+    panic!("vehicle failed to resume");
+}
+
+#[test]
+fn unresolved_signal_reference_is_an_import_error() {
+    let road = road(
+        1,
+        0.,
+        0.,
+        0.,
+        r#"<signalReference id="missing" s="3" t="0" orientation="+"/>"#,
+    );
+    let xml = format!(r#"<OpenDRIVE><header revMajor="1" revMinor="8"/>{road}</OpenDRIVE>"#);
+    let error = RoadNetwork::from_opendrive(&parse_xodr(&xml).unwrap(), 1.).unwrap_err();
+    assert!(error.to_string().contains("unknown signal missing"));
+}

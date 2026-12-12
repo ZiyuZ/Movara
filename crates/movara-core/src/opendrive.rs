@@ -156,6 +156,15 @@ pub struct SignalSpec {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SignalReferenceSpec {
+    pub id: String,
+    pub s: f64,
+    pub t: f64,
+    pub orientation: String,
+    pub validity: Vec<(i32, i32)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RoadObjectSpec {
     pub id: String,
     pub name: String,
@@ -185,6 +194,8 @@ pub struct RoadSpec {
     pub lane_offsets: Vec<CubicPoly>,
     pub lane_sections: Vec<LaneSection>,
     pub signals: Vec<SignalSpec>,
+    #[serde(default)]
+    pub signal_references: Vec<SignalReferenceSpec>,
     pub objects: Vec<RoadObjectSpec>,
 }
 
@@ -570,11 +581,28 @@ fn parse_section(node: Node<'_, '_>) -> Result<LaneSection, CoreError> {
     })
 }
 
-fn parse_signal(node: Node<'_, '_>) -> Result<SignalSpec, CoreError> {
+fn signal_validity(node: Node<'_, '_>) -> Result<Vec<(i32, i32)>, CoreError> {
+    children(node, "validity")
+        .map(|range| {
+            let from = scalar(range, "fromLane")?;
+            let to = scalar(range, "toLane")?;
+            if from > to {
+                return Err(xml_error(range, "fromLane must not exceed toLane"));
+            }
+            Ok((from, to))
+        })
+        .collect::<Result<_, _>>()
+}
+
+fn signal_orientation(node: Node<'_, '_>) -> Result<String, CoreError> {
     let orientation = attr(node, "orientation")?;
     if !matches!(orientation, "+" | "-" | "none") {
         return Err(xml_error(node, "invalid signal orientation"));
     }
+    Ok(orientation.to_owned())
+}
+
+fn parse_signal(node: Node<'_, '_>) -> Result<SignalSpec, CoreError> {
     let dynamic = match attr(node, "dynamic")? {
         "yes" => true,
         "no" => false,
@@ -587,7 +615,7 @@ fn parse_signal(node: Node<'_, '_>) -> Result<SignalSpec, CoreError> {
         t: number(node, "t")?,
         z_offset: number(node, "zOffset")?,
         h_offset: optional_number(node, "hOffset")?,
-        orientation: orientation.to_owned(),
+        orientation: signal_orientation(node)?,
         dynamic,
         signal_type: identifier(node, "type")?,
         country: node.attribute("country").unwrap_or_default().to_owned(),
@@ -597,16 +625,7 @@ fn parse_signal(node: Node<'_, '_>) -> Result<SignalSpec, CoreError> {
             .map(|_| number(node, "value"))
             .transpose()?,
         unit: node.attribute("unit").map(str::to_owned),
-        validity: children(node, "validity")
-            .map(|range| {
-                let from = scalar(range, "fromLane")?;
-                let to = scalar(range, "toLane")?;
-                if from > to {
-                    return Err(xml_error(range, "fromLane must not exceed toLane"));
-                }
-                Ok((from, to))
-            })
-            .collect::<Result<_, _>>()?,
+        validity: signal_validity(node)?,
     })
 }
 
@@ -701,6 +720,19 @@ fn parse_road(node: Node<'_, '_>) -> Result<RoadSpec, CoreError> {
         .flat_map(|group| children(group, "signal"))
         .map(parse_signal)
         .collect::<Result<_, _>>()?;
+    let signal_references = optional_child(node, "signals")?
+        .into_iter()
+        .flat_map(|group| children(group, "signalReference"))
+        .map(|reference| {
+            Ok(SignalReferenceSpec {
+                id: identifier(reference, "id")?,
+                s: number(reference, "s")?,
+                t: number(reference, "t")?,
+                orientation: signal_orientation(reference)?,
+                validity: signal_validity(reference)?,
+            })
+        })
+        .collect::<Result<_, CoreError>>()?;
     let objects = optional_child(node, "objects")?
         .into_iter()
         .flat_map(|group| children(group, "object"))
@@ -719,6 +751,7 @@ fn parse_road(node: Node<'_, '_>) -> Result<RoadSpec, CoreError> {
         lane_offsets,
         lane_sections,
         signals,
+        signal_references,
         objects,
     })
 }
@@ -754,7 +787,13 @@ pub fn parse_xodr_file(path: &Path) -> Result<OpenDriveMap, CoreError> {
     let xml = std::fs::read_to_string(path).map_err(|err| CoreError::MapValidation {
         reason: format!("failed to read `{}`: {err}", path.display()),
     })?;
-    parse_xodr(&xml)
+    let mut map = parse_xodr(&xml)?;
+    if map.name.trim().is_empty()
+        && let Some(name) = path.file_stem().and_then(|s| s.to_str())
+    {
+        map.name = name.to_owned();
+    }
+    Ok(map)
 }
 
 impl RoadSpec {

@@ -27,11 +27,11 @@ impl LaneSigns {
         let mut lanes = vec![Self::default(); net.driving_lanes.len()];
         for (index, signal) in net.signals.iter().enumerate() {
             let Some(sign) = signal.sign else { continue };
-            for &id in &signal.lane_indices {
+            for (id, road_s) in signal.placements() {
                 let lane = net.driving_lanes.get(id).ok_or_else(|| {
                     map_error(format!("signal {} references unknown lane {id}", signal.id))
                 })?;
-                let station = (signal.road_s - lane.road_s_start) * lane.road_s_direction;
+                let station = (road_s - lane.road_s_start) * lane.road_s_direction;
                 if !station.is_finite() || station < -1e-6 || station > lane.length + 1e-6 {
                     return Err(map_error(format!("signal {} outside lane {id}", signal.id)));
                 }
@@ -45,7 +45,8 @@ impl LaneSigns {
         for signs in &mut lanes {
             signs
                 .markers
-                .sort_by(|a, b| a.station.total_cmp(&b.station));
+                .sort_by(|a, b| a.station.total_cmp(&b.station).then(a.index.cmp(&b.index)));
+            signs.markers.dedup_by_key(|m| (m.index, m.station));
         }
         // Propagate in travel order. A merge or road boundary ends inheritance.
         let mut order: Vec<_> = net.driving_lanes.iter().collect();

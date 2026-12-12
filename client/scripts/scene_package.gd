@@ -4,7 +4,7 @@ extends RefCounted
 const Importer := preload("res://scripts/scene_importer.gd")
 const FORMAT := "movara.scene"
 const VERSION := 1
-const NETWORK_REVISION := 5
+const NETWORK_REVISION := 6
 const MANIFEST := "scene.movara"
 
 

@@ -63,6 +63,7 @@ impl RoadNetwork {
             conflict_graph: ConflictGraph::default(),
         };
         let mut indices = BTreeMap::new();
+        let mut references = BTreeMap::<&str, Vec<super::SignalReference>>::new();
         for road in &map.roads {
             if road.lane_sections.is_empty() {
                 return Err(map_error(format!("road {} has no lane sections", road.id)));
@@ -216,34 +217,61 @@ impl RoadNetwork {
                     width: object.width,
                 });
             }
-            for signal in &road.signals {
-                let offset = signal.h_offset + if signal.orientation == "-" { PI } else { 0.0 };
-                let (position, heading) =
-                    road_marker(road, signal.s, signal.t, signal.z_offset, offset)?;
-                network.include_bound(position);
-                let signal_group = is_vehicle_traffic_light(signal).then(|| {
-                    let (sin, cos) = heading.sin_cos();
-                    signal_group_for_direction(cos, sin)
-                });
+            let signal_lanes = |s: f64, orientation: &str, validity: &[(i32, i32)]| {
                 let section = road
                     .lane_sections
-                    .partition_point(|section| section.s <= signal.s)
+                    .partition_point(|section| section.s <= s)
                     .saturating_sub(1);
-                let lane_indices = network.driving_lanes[first_lane..]
+                network.driving_lanes[first_lane..]
                     .iter()
                     .filter(|lane| lane.key.section_index == section)
                     .filter(|lane| {
                         let id = lane.key.lane_id;
-                        let direction = if travels_forward(road, id) { "+" } else { "-" };
-                        (signal.orientation == "none" || signal.orientation == direction)
-                            && (signal.validity.is_empty()
-                                || signal.validity.iter().any(|&(a, b)| (a..=b).contains(&id)))
+                        // Some exporters use the sign facing direction for references.
+                        // Explicit validity identifies the intended lanes unambiguously.
+                        if !validity.is_empty()
+                            && !validity.iter().any(|&(a, b)| (a..=b).contains(&id))
+                        {
+                            return false;
+                        }
+                        orientation == "none"
+                            || orientation == if travels_forward(road, id) { "+" } else { "-" }
                     })
                     .map(|lane| lane.index)
-                    .collect();
+                    .collect::<Vec<_>>()
+            };
+            for reference in &road.signal_references {
+                let s = checked_station(reference.s, 0., road.length)?;
+                references
+                    .entry(&reference.id)
+                    .or_default()
+                    .push(super::SignalReference {
+                        road_id: road.id.clone(),
+                        road_s: s,
+                        lane_indices: signal_lanes(
+                            s,
+                            if reference.validity.is_empty() {
+                                &reference.orientation
+                            } else {
+                                "none"
+                            },
+                            &reference.validity,
+                        ),
+                    });
+            }
+            for signal in &road.signals {
+                let offset = signal.h_offset + if signal.orientation == "-" { PI } else { 0.0 };
+                let (position, heading) =
+                    road_marker(road, signal.s, signal.t, signal.z_offset, offset)?;
+                let signal_group = is_vehicle_traffic_light(signal).then(|| {
+                    let (sin, cos) = heading.sin_cos();
+                    signal_group_for_direction(cos, sin)
+                });
+                let lane_indices = signal_lanes(signal.s, &signal.orientation, &signal.validity);
                 network.signals.push(SignalMarker3D {
                     sign: traffic_sign(signal)?,
                     lane_indices,
+                    references: Vec::new(),
                     road_s: signal.s,
                     id: signal.id.clone(),
                     name: signal.name.clone(),
@@ -253,6 +281,20 @@ impl RoadNetwork {
                     signal_group,
                 });
             }
+        }
+        for index in 0..network.signals.len() {
+            let signal = &mut network.signals[index];
+            if let Some(list) = references.remove(signal.id.as_str()) {
+                signal.references = list;
+            }
+            let position = signal.position;
+            network.include_bound(position);
+        }
+        if let Some((id, refs)) = references.first_key_value() {
+            return Err(map_error(format!(
+                "road {} references unknown signal {id}",
+                refs[0].road_id
+            )));
         }
         if !network.bounds_min.x.is_finite() {
             for road in &map.roads {
@@ -1181,7 +1223,7 @@ fn is_vehicle_traffic_light(signal: &SignalSpec) -> bool {
 fn traffic_sign(signal: &SignalSpec) -> Result<Option<TrafficSign>, CoreError> {
     if !matches!(
         signal.country.to_ascii_uppercase().as_str(),
-        "" | "DE" | "DEU"
+        "" | "DE" | "DEU" | "OPENDRIVE"
     ) {
         return Ok(None);
     }

@@ -118,6 +118,14 @@ pub struct Crosswalk3D {
     pub width: f64,
 }
 
+/// Lane applicability of a signal placed on another road or section.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SignalReference {
+    pub road_id: String,
+    pub road_s: f64,
+    pub lane_indices: Vec<usize>,
+}
+
 /// 3D traffic signal marker derived from OpenDRIVE `<signal>`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SignalMarker3D {
@@ -133,8 +141,20 @@ pub struct SignalMarker3D {
     pub lane_indices: Vec<usize>,
     #[serde(default)]
     pub road_s: f64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub references: Vec<SignalReference>,
     /// Assigned phase group for dynamic traffic lights (`None` for static signs).
     pub signal_group: Option<SignalGroup>,
+}
+
+impl SignalMarker3D {
+    pub(super) fn placements(&self) -> impl Iterator<Item = (usize, f64)> + '_ {
+        self.lane_indices.iter().map(|&id| (id, self.road_s)).chain(
+            self.references
+                .iter()
+                .flat_map(|r| r.lane_indices.iter().map(|&id| (id, r.road_s))),
+        )
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

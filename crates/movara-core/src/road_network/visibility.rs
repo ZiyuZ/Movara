@@ -87,12 +87,12 @@ pub(super) fn signal_samples(network: &super::RoadNetwork) -> Result<Vec<Vec<Vec
         .iter()
         .filter(|l| l.dynamic && l.signal_group.is_some())
     {
-        for &index in &light.lane_indices {
+        for (index, road_s) in light.placements() {
             let lane = network
                 .driving_lanes
                 .get(index)
                 .ok_or_else(|| parameter_error("signal.lane_indices", "unknown signal lane"))?;
-            let station = (light.road_s - lane.road_s_start) * lane.road_s_direction;
+            let station = (road_s - lane.road_s_start) * lane.road_s_direction;
             if lane.signal_junction_id.is_none()
                 || !(0.5 * lane.length..=lane.length + 1e-6).contains(&station)
             {
