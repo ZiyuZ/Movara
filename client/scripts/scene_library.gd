@@ -6,13 +6,15 @@ const Project := preload("res://scripts/editor/road_project.gd")
 var root := ProjectSettings.globalize_path("user://scenes")
 
 
-func entries() -> Array[Dictionary]:
+func entries(removed := false) -> Array[Dictionary]:
 	var latest := {}
 	var recent := _recent()
 	if DirAccess.dir_exists_absolute(root):
 		for folder in DirAccess.get_directories_at(root):
 			var path := root.path_join(folder)
 			if folder.length() != 41 or folder[32] != "-" or not FileAccess.file_exists(path.path_join("entry.json")):
+				continue
+			if removed != FileAccess.file_exists(_trash_path(folder.left(32))):
 				continue
 			var info: Variant = JSON.parse_string(FileAccess.get_file_as_string(path.path_join("entry.json")))
 			if not info is Dictionary or not info.get("name") is String or not info.get("can_run") is bool or not info.get("file") is String or not _safe(info.file) or "/" in info.file:
@@ -31,6 +33,20 @@ func entries() -> Array[Dictionary]:
 			return a.updated > b.updated
 		return left >= 0 and (right < 0 or left < right))
 	return result
+
+
+func _trash_path(id: String) -> String:
+	return root.path_join(id + ".removed")
+
+
+func set_removed(entry: Dictionary, removed: bool) -> Error:
+	var id: String = entry.id
+	if id.length() != 32 or not id.is_valid_hex_number(false):
+		return ERR_INVALID_PARAMETER
+	var marker := _trash_path(id)
+	if removed:
+		return _write(marker, str(Time.get_unix_time_from_system()))
+	return DirAccess.remove_absolute(marker)
 
 
 func _recent() -> Array:
@@ -202,6 +218,7 @@ func stage_source(path: String, project: Project = null, previous := {}) -> Dict
 func cancel(stage: Dictionary) -> void:
 	if stage.ok and stage.folder.get_base_dir() == root and stage.folder.get_file() == "%s-%08d" % [stage.id, stage.revision] and not FileAccess.file_exists(stage.folder.path_join("entry.json")):
 		_cleanup(stage.folder)
+		_cleanup(Package.cache_path(stage.source))
 
 
 func publish(stage: Dictionary, title := "") -> Dictionary:

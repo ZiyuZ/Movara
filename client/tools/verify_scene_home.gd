@@ -50,6 +50,9 @@ func _run() -> void:
 	home.cancel_import.call_deferred()
 	await home._import_sources(PackedStringArray([example]))
 	check(home._maps.is_empty() and not home.is_pending(), "Cancelled import")
+	var cancelled := home.library.stage_source(example)
+	var stopped := await home.library.import_async(cancelled, "cancel", self, func() -> bool: return true)
+	check(not stopped.ok and home.library.entries().is_empty() and not DirAccess.dir_exists_absolute(cancelled.folder), "Cancel during compile")
 	await home._import_sources(PackedStringArray([example]))
 	check(home._maps.size() == 1 and not home._preview.lines.is_empty() and not home._preview.details.trees.is_empty(), "Preview")
 	for lang in ["zh", "en"]:
@@ -85,6 +88,14 @@ func _run() -> void:
 	app._editor.request_close()
 	await process_frame
 	check(home.visible and home.selected_id() == id and home._maps.size() == 1, "Lost selection")
+	home._ask_remove()
+	home._confirm_remove.hide()
+	home._confirm_remove.confirmed.emit()
+	check(home.scenes().is_empty() and home._trash_button.visible, "Remove failed")
+	home._browse_trash()
+	home._trash.hide()
+	home._trash.confirmed.emit()
+	check(home.selected_id() == id and home.scenes()[0].revision == 2, "Restore lost latest revision")
 	await app._launch_local_from_overlay(id, "IdmStandard")
 	check(not home.visible and app._chrome._btn_play.visible and not app.snapshot_data.is_empty(), "Run " + app._launch_error)
 	check(not app._tactical_2d.details.get("trees", []).is_empty(), "2D backdrop")
@@ -92,8 +103,10 @@ func _run() -> void:
 	app._open_startup_launcher()
 	home._back.pressed.emit()
 	check(app._session == session and not home.visible and app._viewport_input_enabled(), "Return")
+	app._open_startup_launcher()
+	home.end_requested.emit()
+	check(home.visible and app.map_data.is_empty() and not home._back.visible, "End session")
 	if "--existing" in OS.get_cmdline_user_args():
-		app._open_startup_launcher()
 		home._choose_maps()
 		home._existing.hide()
 		for i in home._sources.item_count:

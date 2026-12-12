@@ -4,6 +4,7 @@ signal local_requested(map_id: String, preset: String)
 signal remote_requested(address: String)
 signal launch_option_changed(key: String, value: Variant)
 signal import_finished
+signal end_requested
 signal language_requested
 signal return_requested
 signal editor_requested(entry: Dictionary)
@@ -29,6 +30,12 @@ var _cancel: Button
 var _cancelled := false
 var _draft := []
 var _allow_editor := true
+var _end: Button
+var _confirm_end := ConfirmationDialog.new()
+var _confirm_remove := ConfirmationDialog.new()
+var _trash := ConfirmationDialog.new()
+var _removed := ItemList.new()
+var _trash_button: Button
 var _existing := ConfirmationDialog.new()
 var _sources := ItemList.new()
 
@@ -146,6 +153,7 @@ func _ready() -> void:
 	_primary(left, "Import scene", "导入场景").pressed.connect(_browse)
 	_action(left, "Import existing maps…", "导入已有地图…", _choose_maps)
 	_action(left, "Import sample district", "导入示例街区", _import_district)
+	_trash_button = _action(left, "Recently deleted…", "最近删除…", _browse_trash)
 	_editor = _action(left, "New blank scene", "新建空白场景", _blank)
 	_empty = _mode(_local, "globe", "Your library is empty", "场景库为空")
 	_label(_empty, "Import a scene to edit or run it here.", "导入后，在这里选择场景进行编辑或运行。", 15)
@@ -162,6 +170,7 @@ func _ready() -> void:
 	_action(manage, "Rename", "重命名", _ask_name)
 	_action(manage, "Duplicate", "复制", _duplicate_scene)
 	_action(manage, "Export", "导出场景", func() -> void: _export.popup_centered_ratio(0.7))
+	_action(manage, "Delete…", "删除…", _ask_remove)
 	_label(_details, "Traffic model", "交通流模型", 12, true)
 	_model = _picker(_details)
 	_model_note = _label(_details, "Draw roads before running this scene.", "请先在编辑器中绘制道路。", 12, true)
@@ -203,6 +212,7 @@ func _ready() -> void:
 	content.add_child(footer)
 	_setup_dialogs()
 	_switch_page(0)
+	_end = _action(footer, "End simulation…", "结束仿真…", func() -> void: _confirm_end.popup_centered())
 	_back = Button.new()
 	_back.focus_mode = Control.FOCUS_NONE
 	_localize(_back, "Return to simulation", "返回仿真")
@@ -297,6 +307,7 @@ func configure(models: Dictionary) -> void:
 
 func reload(preferred := "") -> void:
 	_maps = library.entries()
+	_trash_button.visible = not library.entries(true).is_empty()
 	_list.clear()
 	var current := -1 if _maps.is_empty() else 0
 	for i in _maps.size():
@@ -329,6 +340,11 @@ func set_language(language: String) -> void:
 	_export.title = _text("Choose export folder", "选择导出位置")
 	_rename.title = _text("Rename scene", "重命名场景")
 	_existing.title = _text("Select maps to import", "选择要导入的地图")
+	_confirm_end.title = _text("End simulation", "结束仿真")
+	_confirm_end.dialog_text = _text("End this local session and release its vehicles? Saved scenes stay in your library.", "结束本地仿真并释放当前车辆？已保存的场景仍保留在库中。")
+	_confirm_remove.title = _text("Delete scene", "删除场景")
+	_trash.title = _text("Recently deleted scenes", "最近删除的场景")
+	_trash.ok_button_text = _text("Restore", "恢复")
 	_convert.title = _text("Create editable copy", "创建可编辑副本")
 	var index := 0
 	for titles in _models.values():
@@ -380,6 +396,7 @@ func present(options: Dictionary, can_return: bool, flat_2d_only: bool = false, 
 	_restore_form(false)
 	apply_preferences(options, flat_2d_only)
 	_back.visible = can_return
+	_end.visible = can_return and local
 	_update_status()
 	show()
 
@@ -657,6 +674,16 @@ func _switch_page(index: int) -> void:
 
 
 func _setup_dialogs() -> void:
+	_confirm_end.confirmed.connect(func() -> void: end_requested.emit())
+	add_child(_confirm_end)
+	_confirm_remove.confirmed.connect(func() -> void: _set_removed(_maps[_selected], true))
+	add_child(_confirm_remove)
+	_removed.custom_minimum_size = Vector2(380, 250)
+	_trash.add_child(_removed)
+	_trash.confirmed.connect(func() -> void:
+		if _removed.is_anything_selected():
+			_set_removed(_removed.get_item_metadata(_removed.get_selected_items()[0]), false))
+	add_child(_trash)
 	_sources.select_mode = ItemList.SELECT_MULTI
 	_sources.custom_minimum_size = Vector2(420, 240)
 	_existing.add_child(_sources)
@@ -813,3 +840,26 @@ func _make_copy() -> void:
 		editor_requested.emit(result.entry)
 	else:
 		show_failure("import", result.error)
+
+
+func _ask_remove() -> void:
+	_confirm_remove.dialog_text = _text("Move “%s” and its revisions to Recently deleted?", "将“%s”及其所有修订移到最近删除？") % _maps[_selected].name
+	_confirm_remove.popup_centered()
+
+
+func _set_removed(entry: Dictionary, removed: bool) -> void:
+	var error := library.set_removed(entry, removed)
+	if error != OK:
+		show_failure("import", error_string(error))
+	else:
+		reload("" if removed else entry.id)
+
+
+func _browse_trash() -> void:
+	_removed.clear()
+	for entry in library.entries(true):
+		var index := _removed.add_item("%s    ·    r%d" % [entry.name, entry.revision])
+		_removed.set_item_metadata(index, entry)
+	if _removed.item_count > 0:
+		_removed.select(0)
+		_trash.popup_centered()

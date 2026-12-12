@@ -564,6 +564,7 @@ func _build_launcher(stage: Control) -> void:
 	_launcher.language_requested.connect(_command_palette.execute_command.bind("preferences.language"))
 	_launcher.editor_requested.connect(func(entry: Dictionary) -> void: _open_road_editor(false, entry))
 	_launcher.return_requested.connect(_cancel_launcher)
+	_launcher.end_requested.connect(_end_local_session)
 	_launcher.visibility_changed.connect(_refresh_toolbar_availability)
 
 
@@ -620,6 +621,22 @@ func _run_draft(candidate: ClientSession, package: Dictionary) -> void:
 func _return_to_draft() -> void:
 	if not _running_draft() or _loading_in_progress or _debug_events_busy:
 		return
+	_clear_local_session()
+	_editor.show()
+	_editor._stop()
+	set_ui_interaction_mode(UiInteractionMode.LOCKED_ALL)
+	_editor.canvas.grab_focus()
+
+
+func _end_local_session() -> void:
+	if bridge.is_remote() or not _launcher.visible or _launcher.is_pending() or _debug_events_busy:
+		return
+	_clear_local_session()
+	_launcher.present(_client_config.values.connection, false, _flat_2d_only())
+	set_ui_interaction_mode(UiInteractionMode.LOCKED_ALL)
+
+
+func _clear_local_session() -> void:
 	is_running = false
 	_panels.hide_dropdowns()
 	_set_hud_layout_editing(false)
@@ -636,10 +653,11 @@ func _return_to_draft() -> void:
 	_critical_sync_fault = ""
 	_reset_debug_events()
 	_notice_banner.hide()
-	_editor.show()
-	_editor._stop()
-	set_ui_interaction_mode(UiInteractionMode.LOCKED_ALL)
-	_editor.canvas.grab_focus()
+	ego_entity_id = -1
+	_pending_ring_3d = false
+	_error_banner.hide()
+	_inspector.hide()
+	_hud.reset_contacts()
 
 
 func _session_suspended() -> bool:
