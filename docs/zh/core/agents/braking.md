@@ -76,7 +76,7 @@ b_actual = min(brake_fraction × b_mechanical, b_grip)
 
 `longitudinal_step.native` 中的 `available_distance_m` 为扣除预留距离后的剩余空间。该值非正时 `required_decel_mps2` 为空。跟车时用相对接近速度估算该量。实际请求、当前物理上限、步末实际减速度和步内制动峰值分别记录。红黄灯下越过车道停止位置记为 `crossed_stop_line`，车辆仍按积分轨迹运动。
 
-用车辆编号和 `brake_episode_id` 标识一次制动。本次制动的首次请求、实际起效和停车的仿真时刻分别为 `first_brake_request_s`、`brake_start_s`、`stop_time_s`。保持停车时 `holding_stop` 为真，保留原停车时刻。外部控制器也可以在停车后继续发送负加速度请求来保持制动。可归属到具体主体的请求记录 `brake_target_id`。信号灯、外部直接制动等请求可以没有目标编号。
+用车辆编号和 `brake_episode_id` 标识一次制动。中途切换交通模型或主车控制方式会结束当前制动段并清空驾驶员观测，保留车辆的单车配置与编号序列。本次制动的首次请求、实际起效和停车的仿真时刻分别为 `first_brake_request_s`、`brake_start_s`、`stop_time_s`。保持停车时 `holding_stop` 为真，保留原停车时刻。外部控制器也可以在停车后继续发送负加速度请求来保持制动。可归属到具体主体的请求记录 `brake_target_id`。信号灯、外部直接制动等请求可以没有目标编号。
 
 `estimated_stop_distance_m` 表示从步初速度与制动压力开始，立即请求紧急制动、路面附着保持不变时的预计行驶距离。它包含剩余建压过程，未计入感知和反应时间。移动前车仍会继续前进，不能单凭这一距离与当前净距判断是否会接触。
 

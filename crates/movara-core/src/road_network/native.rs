@@ -347,6 +347,8 @@ impl Driver {
     pub fn reset(&mut self) {
         *self = Self {
             custom: self.custom,
+            // A policy switch ends the maneuver but not the vehicle's lifetime.
+            sequence: self.sequence,
             ..Default::default()
         };
     }

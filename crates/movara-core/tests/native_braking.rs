@@ -556,3 +556,38 @@ fn an_external_controller_can_hold_and_release_a_stopped_vehicle() {
     assert!(!step.holding_stop);
     assert_eq!(step.brake_episode_id, None);
 }
+
+#[test]
+fn brake_ids_and_single_car_tuning_survive_policy_changes_without_old_decisions() {
+    let mut world = experiment(100., ideal());
+    world.clear_road_hazards();
+    let id = world.vehicles()[0].id;
+    let mut vehicle = ideal();
+    vehicle.braking.mass_kg = 1830.;
+    world.set_native_config(Some(id), vehicle).unwrap();
+    let brake = AgentAction {
+        vehicle_id: id,
+        acceleration_mps2: -3.,
+        next_lane_index: None,
+    };
+    for i in 1..=3 {
+        assert_eq!(world.native_config(Some(id)).unwrap(), vehicle);
+        world.step_with_actions(0.1, &[brake]).unwrap();
+        let step = world.vehicles()[0]
+            .longitudinal_step
+            .unwrap()
+            .native
+            .unwrap();
+        assert_eq!(step.brake_episode_id, Some(i));
+        near(step.first_brake_request_s.unwrap(), (i - 1) as f64 * 0.1);
+        if i == 1 {
+            world.set_traffic_model(TrafficModelPreset::Krauss);
+            world.set_traffic_model(TrafficModelPreset::MovaraNative);
+        } else if i == 2 {
+            let pose = world.vehicles()[0].pose;
+            world.set_ego_external_physics(true).unwrap();
+            world.sync_ego_pose(pose, Vec3::new(10., 0., 0.)).unwrap();
+            world.set_ego_external_physics(false).unwrap();
+        }
+    }
+}

@@ -1055,7 +1055,9 @@ impl OpenWorldTraffic {
             self.ego_synced = false;
             self.ego_sweep = None;
             ego.brake_fraction = 0.0;
-            self.native_drivers.remove(&ego.id);
+            if let Some(driver) = self.native_drivers.get_mut(&ego.id) {
+                driver.reset();
+            }
             ego.tm = None;
             ego.lc2013 = Default::default();
             ego.realized_acceleration = Vec3::ZERO;
