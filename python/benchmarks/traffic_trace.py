@@ -41,6 +41,8 @@ def trace(args: argparse.Namespace) -> None:
                             f'Source {actual.get(key)!r}, package {expected.get(key)!r}'
                         )
                 raise RuntimeError(f'Tick {session.tick} vehicle order differs')
+            if session.snapshot_array().tobytes() != comparison.snapshot_array().tobytes():
+                raise RuntimeError(f'Tick {session.tick} road user states differ between source and package')
         for car in vehicles:
             step = car['step']
             control = car['tm_control'] or {}

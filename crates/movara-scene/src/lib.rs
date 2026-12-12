@@ -33,6 +33,15 @@ fn decode(bytes: &[u8]) -> Result<RoadNetwork, CoreError> {
     {
         return Err(invalid("invalid network boundaries"));
     }
+    if !network.sidewalk_widths.is_empty()
+        && (network.sidewalk_widths.len() != network.sidewalks.len()
+            || network
+                .sidewalk_widths
+                .iter()
+                .any(|w| !w.is_finite() || *w < 0.0))
+    {
+        return Err(invalid("invalid sidewalk widths"));
+    }
     for (i, lane) in network.driving_lanes.iter().enumerate() {
         if lane.index != i
             || lane.polyline.len() < 2
@@ -127,7 +136,9 @@ mod tests {
         <road id="17" length="120" junction="-1">
         <planView><geometry s="0" x="11.25" y="-10" hdg="0.47" length="120"><line/></geometry></planView>
         <lanes><laneSection s="0"><right><lane id="-1" type="driving">
-        <width sOffset="0" a="3.5" b="0" c="0" d="0"/></lane></right></laneSection></lanes>
+        <width sOffset="0" a="3.5" b="0" c="0" d="0"/></lane>
+        <lane id="-2" type="sidewalk"><width sOffset="0" a="2" b="0" c="0" d="0"/></lane>
+        </right></laneSection></lanes>
         </road></OpenDRIVE>"#).unwrap();
         let key = compile_network(&source, &dir).unwrap();
         let manifest = dir.join("scene.movara");
@@ -147,6 +158,7 @@ mod tests {
             TrafficModelPreset::Krauss,
             TrafficModelPreset::Gipps,
             TrafficModelPreset::CarlaTm,
+            TrafficModelPreset::MovaraNative,
         ] {
             let config = TrafficFlowConfig {
                 traffic_model,
@@ -155,9 +167,12 @@ mod tests {
             };
             let mut baseline = OpenWorldTraffic::new(original.clone(), config, 2026).unwrap();
             let mut package = OpenWorldTraffic::new(loaded.clone(), config, 2026).unwrap();
+            assert!(!baseline.pedestrians().is_empty());
+            assert_eq!(package.network().sidewalk_widths, vec![2.0]);
             for tick in 1..=500 {
                 baseline.step(0.02).unwrap();
                 package.step(0.02).unwrap();
+                assert_eq!(baseline.pedestrians(), package.pedestrians());
                 assert_eq!(
                     baseline.vehicles(),
                     package.vehicles(),
