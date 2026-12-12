@@ -83,10 +83,18 @@ func command_title(id: String) -> String:
 
 
 var execution_enabled := true
+var _disabled := {}
+
+
+func set_command_disabled(id: String, disabled: bool) -> void:
+	if disabled:
+		_disabled[id] = true
+	else:
+		_disabled.erase(id)
 
 
 func execute_command(id: String) -> bool:
-	if not execution_enabled:
+	if not execution_enabled or _disabled.has(id):
 		return false
 	var command: Command = _commands.get(id)
 	if command == null or not command.callback.is_valid():
@@ -207,6 +215,7 @@ func _rebuild_results(query: String) -> void:
 	for command in _matches:
 		var row := Button.new()
 		row.text = command.display_title(display_language)
+		row.disabled = _disabled.has(command.id)
 		row.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		row.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		row.focus_mode = Control.FOCUS_NONE

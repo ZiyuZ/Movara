@@ -17,7 +17,7 @@ const PreferencesDialog := preload("res://scripts/preferences_dialog.gd")
 const UiProgressBar := preload("res://scripts/ui/ui_progress_bar.gd")
 
 const FIXED_DT := 0.02
-const DRIVER_TAKEOVER_HOLD := 0.15
+const DriverControl := preload("res://scripts/driver_control.gd")
 const DEFAULT_SEED := 2026
 const EGO_SYNC_DRIFT_LIMIT_M := 1.5
 const BUILT_IN_MAP := "map.built_in_ring"
@@ -59,27 +59,33 @@ var _debug_status_event_id := ""
 var _debug_event_serial := 0
 var _debug_events_busy := false
 var _debug_fog := false
-var bridge: MovaraBridge
-var map_data: Dictionary = {}
-var prev_snapshot_data: Dictionary = {}
-var snapshot_data: Dictionary = {}
+const ClientSession := preload("res://scripts/client_session.gd")
+var _session := ClientSession.new()
+var _launch_error := ""
+var bridge: MovaraBridge:
+	get: return _session.bridge
+var map_data: Dictionary:
+	get: return _session.map
+var snapshot_data: Dictionary:
+	get: return _session.snapshot
 var ego_entity_id: int = -1
 var is_running: bool = true
 const MapViewOverlay := preload("res://scripts/ui/map_view_overlay.gd")
-var is_3d_view: bool = false
-var map_orbit_mode := false
+enum View { DIGITAL_MAP, SCENE_OVERVIEW, CHASE, FIRST_PERSON }
+var _view := View.DIGITAL_MAP
+var is_3d_view: bool:
+	get: return _view != View.DIGITAL_MAP
+var map_orbit_mode: bool:
+	get: return _view == View.SCENE_OVERVIEW
 var _map_overlay: MapViewOverlay
 const NativeInspector := preload("res://scripts/ui/native_inspector.gd")
 var _inspector: NativeInspector
-var _map_press := Vector2.INF
+const MapGesture := preload("res://scripts/map_gesture.gd")
+var _map_gesture := MapGesture.new()
 var _chase_lmb_press := Vector2.INF
-var _map_left_drag := false
-var _map_double_click := false
-var _map_right_drag := false
-var is_driver_cam: bool = false
-var is_manual_ego: bool = false
-var _brake_hold := 0.0
-var _steering_hold := 0.0
+var _driver := DriverControl.new()
+var is_manual_ego: bool:
+	get: return _scene_3d != null and _scene_3d.ego_vehicle != null and _scene_3d.ego_vehicle.manual_enabled
 var _driving_audio: DrivingAudio
 var _step_accum: float = 0.0
 var _critical_sync_fault: String = ""
@@ -92,7 +98,6 @@ var _launcher: LauncherOverlay
 var _ui_interaction_mode := UiInteractionMode.LOCKED_ALL
 var _mode_before_loading := UiInteractionMode.LOCKED_ALL
 var _loading_in_progress := false
-var _active_remote_address := ""
 var _quit_pending := false
 var _client_config := ClientConfig.new()
 var _settings_timer: Timer
@@ -129,7 +134,6 @@ func _ready() -> void:
 	_chrome = WindowChrome.new()
 	_chrome.configure_native(self, _client_config.values["window"], _quit_client)
 	_panels = SettingsPanels.new()
-	bridge = MovaraBridge.new()
 	_command_palette = CommandPalette.new()
 	_register_commands()
 	_build_ui()
@@ -191,7 +195,7 @@ func _ready() -> void:
 			set_ui_interaction_mode(UiInteractionMode.FULL_INTERACTIVE)
 		else:
 			_open_startup_launcher()
-			_launcher.show_failure("local", bridge.last_error())
+			_launcher.show_failure("local", _launch_error)
 
 
 func _build_ui() -> void:
@@ -479,11 +483,11 @@ func _register_commands() -> void:
 	_command_palette.register_command("view.toggle", "View", "视图", "Toggle Scene Overview / Driving View", "切换实景总览与驾驶视角",
 		["switch", "视角"], _toggle_view, [KEY_TAB])
 	_command_palette.register_command("view.map", "View", "视图", "Scene Overview", "实景总览",
-		["map", "overview", "总览", "实景"], _change_view.bind(true, false, true))
+		["map", "overview", "总览", "实景"], _change_view.bind(View.SCENE_OVERVIEW))
 	_command_palette.register_command("view.flat", "View", "视图", "Digital Map", "电子地图",
-		["map", "vector", "digital", "电子地图"], _change_view.bind(false, false))
+		["map", "vector", "digital", "电子地图"], _change_view.bind(View.DIGITAL_MAP))
 	_command_palette.register_command("view.drive", "View", "视图", "Driving View", "驾驶视角",
-		["camera", "驾驶"], _change_view.bind(true, true))
+		["camera", "驾驶"], _change_view.bind(View.FIRST_PERSON))
 	_command_palette.register_command("camera.toggle", "Camera", "相机", "Toggle Chase / Driver Cockpit", "切换追尾与座舱视角",
 		["camera", "first person", "第一人称", "驾驶舱"], _toggle_camera_mode, [KEY_V, KEY_F])
 	_command_palette.register_command("camera.return_to_ego", "Camera", "相机", "Return to Ego", "回到主车",
@@ -575,19 +579,13 @@ func _start_saved_local() -> bool:
 
 func _apply_startup_options() -> void:
 	var connection: Dictionary = _client_config.values["connection"]
-	if _flat_2d_only() or (bridge.is_remote() and map_data.has("driving_lanes") and _pending_scene.is_empty()):
-		is_3d_view = false
-		map_orbit_mode = false
-		is_driver_cam = false
-	else:
-		var startup_view := String(connection.get("startup_view", "map"))
-		is_3d_view = true
-		map_orbit_mode = startup_view != "driving"
-		is_driver_cam = false
+	var initial := View.CHASE if connection.get("startup_view") == "driving" else View.SCENE_OVERVIEW
+	if not _scene_available():
+		initial = View.DIGITAL_MAP
 	is_running = not connection["start_paused"] and not _simulation_halted()
 	_step_accum = 0.0
 	_scene_3d.ego_vehicle.set_simulation_paused(not is_running)
-	_apply_view_mode(false)
+	_apply_view_mode(initial, false, ego_entity_id)
 
 
 func _start_local_map(map_id: String, preset: String) -> bool:
@@ -602,6 +600,9 @@ func _start_local_map(map_id: String, preset: String) -> bool:
 		_send_traffic_heterogeneity()
 		await _ensure_ego_visual_loaded()
 		return true
+	if map_id != BUILT_IN_MAP:
+		_launch_error = "Unknown map: " + map_id
+		return false
 	if not await _init_local():
 		return false
 	_save_local_launcher_options(BUILT_IN_MAP, preset)
@@ -616,7 +617,6 @@ func _start_local_map(map_id: String, preset: String) -> bool:
 func _launch_local_from_overlay(map_id: String, preset: String) -> void:
 	if _loading_overlay.visible or _launcher.is_pending():
 		return
-	_save_local_launcher_options(map_id, preset)
 	var duration_key := "%s|%s" % [map_id, "digital_map" if _flat_2d_only() else "scene"]
 	var durations: Dictionary = _client_config.values["connection"].get("launch_durations", {})
 	var saved_stages: Variant = durations.get(duration_key, {})
@@ -642,7 +642,7 @@ func _launch_local_from_overlay(map_id: String, preset: String) -> void:
 		await _complete_launch()
 	else:
 		_launch_active_stage = ""
-		_launcher.show_failure("local", bridge.last_error())
+		_launcher.show_failure("local", _launch_error)
 		set_ui_interaction_mode(UiInteractionMode.LOCKED_ALL)
 		if _quit_pending:
 			_quit_client.call_deferred()
@@ -813,6 +813,7 @@ func _open_client_settings() -> void:
 
 
 func _reload_client_settings() -> void:
+	var was_flat := _flat_2d_only()
 	_settings_timer.stop()
 	var error := _client_config.load_settings()
 	if error != OK:
@@ -820,6 +821,9 @@ func _reload_client_settings() -> void:
 		_report_settings_error("Could not reload client settings", error)
 		return
 	_settings_ready = true
+	if _flat_2d_only() != was_flat and not map_data.is_empty():
+		_client_config.values.ui.flat_2d_only = was_flat
+		await _toggle_flat_2d_mode()
 	await _apply_client_settings()
 	_push_sim_event("Client settings reloaded")
 
@@ -958,7 +962,7 @@ func _set_debug_events_busy(busy: bool) -> void:
 
 func _debug_register(events: Array, remote: RemoteMovaraClient) -> String:
 	if remote != null:
-		if not await remote.connect_server(_active_remote_address, get_tree()):
+		if not await remote.connect_server(_session.address, get_tree()):
 			return remote.last_error
 		if not await remote.register_scenario_events(events, get_tree()):
 			return remote.last_error
@@ -1064,7 +1068,7 @@ func _trigger_debug_event(key: String) -> void:
 		_debug_event_pending[id] = int(snapshot_data.get("tick", 0))
 		_panels.set_debug_event_status("Queued · runs on the next simulation step", "已排队 · 下个仿真步执行")
 		if remote != null:
-			ok = await remote.connect_server(_active_remote_address, get_tree()) and await remote.trigger_scenario_event_now(id, get_tree())
+			ok = await remote.connect_server(_session.address, get_tree()) and await remote.trigger_scenario_event_now(id, get_tree())
 			error = remote.last_error
 		else:
 			ok = bool(bridge.call("trigger_scenario_event_now", id))
@@ -1135,7 +1139,8 @@ func _on_map_selected(index: int) -> void:
 		return
 	if not _critical_sync_fault.is_empty() or _loading_overlay.visible:
 		return
-	await _start_local_map(_map_command_id(index), _client_config.values["connection"]["last_traffic_model"])
+	if await _start_local_map(_map_command_id(index), _client_config.values["connection"]["last_traffic_model"]):
+		_apply_view_mode(_view if _scene_available() else View.DIGITAL_MAP, false, ego_entity_id)
 
 
 func _set_loading(active: bool, text: String = "", indeterminate: bool = true) -> void:
@@ -1181,6 +1186,8 @@ func _toggle_flat_2d_mode() -> void:
 	if _loading_overlay.visible or _launcher.visible:
 		return
 	var next := not _flat_2d_only()
+	if next and is_manual_ego and not _toggle_ego_mode():
+		return
 	_client_config.values["ui"]["flat_2d_only"] = next
 	if not next and _client_config.values["connection"]["startup_view"] == "flat_2d":
 		_client_config.values["connection"]["startup_view"] = "map"
@@ -1188,26 +1195,31 @@ func _toggle_flat_2d_mode() -> void:
 	_launcher.apply_preferences(_client_config.values["connection"], next)
 	_schedule_settings_save()
 	if next:
-		await _change_view(false, false, false)
+		await _change_view(View.DIGITAL_MAP)
 		return
 	if not map_data.is_empty():
 		var was_running := is_running
 		is_running = false
 		_scene_3d.ego_vehicle.set_simulation_paused(true)
 		await _select_ego_model(String(_client_config.values["cockpit"]["ego_model"]), false)
-		if not _pending_scene.is_empty() and not bool(_pending_scene.get("loaded", false)):
-			await _mount_scene()
-		elif _pending_ring_3d:
-			_pending_ring_3d = false
-			_scene_3d.build_from_map(bridge, map_data)
-		_sync_environment_preset()
-		await _prepare_fleet_for_snapshot()
-		_set_loading(false)
-		await _change_view(true, false, true)
+		await _prepare_deferred_scene()
+		await _change_view(View.SCENE_OVERVIEW)
 		_render_views(0.0, 1.0)
 		is_running = was_running and not _simulation_halted()
 		_scene_3d.ego_vehicle.set_simulation_paused(not is_running)
 	_refresh_labels()
+
+
+func _prepare_deferred_scene() -> void:
+	if not _pending_scene.is_empty() and not bool(_pending_scene.get("loaded", false)):
+		await _mount_scene()
+	elif _pending_ring_3d:
+		_pending_ring_3d = false
+		_scene_3d.build_from_map(bridge, map_data)
+		_session.physics_ready = true
+	_sync_environment_preset()
+	await _prepare_fleet_for_snapshot()
+	_set_loading(false)
 
 
 func _load_scene_package(entry: Dictionary) -> bool:
@@ -1220,44 +1232,21 @@ func _load_scene_package(entry: Dictionary) -> bool:
 	await get_tree().process_frame
 
 	var package := ScenePackage.open(entry)
-	if not package.ok or not bridge.load_opendrive_map(package.path, int(_client_config.values["traffic"]["target_vehicle_count"]), FIXED_DT, DEFAULT_SEED):
+	var candidate := ClientSession.new()
+	if not package.ok:
+		_launch_error = package.error
+	elif not candidate.bridge.load_opendrive_map(package.path, int(_client_config.values["traffic"]["target_vehicle_count"]), FIXED_DT, DEFAULT_SEED):
+		_launch_error = candidate.bridge.last_error()
+	else:
+		_launch_error = candidate.prepare()
+	if not _launch_error.is_empty():
 		_set_loading(false)
 		is_running = was_running
-		_notice_label.text = "Failed to load map %s: %s" % [map_name, bridge.last_error() if package.ok else package.error]
+		_notice_label.text = "Failed to load map %s: %s" % [map_name, _launch_error]
 		_notice_banner.visible = true
 		return false
-
-	_critical_sync_fault = ""
-	snapshot_data = {}
-	prev_snapshot_data = {}
-	_hud.reset_contacts()
-	_scene_3d.clear_entities()
-	_active_remote_address = ""
-	_reset_debug_events()
-	ego_entity_id = bridge.get_ego_entity_id()
-	is_manual_ego = false
-	_scene_3d.ego_vehicle.set_manual_enabled(false)
-	map_data = {"opendrive": map_name}
-	_pending_ring_3d = false
-	_pending_scene = package
-	var net: Dictionary = JSON.parse_string(bridge.get_opendrive_network_json())
-	_tactical_2d.set_opendrive_network(net)
-	_scene_3d.set_signal_network(bridge, net)
-	_scene_3d.set_map_extent(_tactical_2d.get_map_span_m())
-
-	if not _flat_2d_only():
-		await _mount_scene()
-
-	prev_snapshot_data = {}
-	_sync_environment_preset()
-	await _prepare_fleet_for_snapshot()
-	await _register_debug_presets(_debug_resolution)
-	_send_signal_controller(true)
-	_reset_map_context()
-	_render_views(0.0, 1.0)
-	_set_loading(false)
+	await _activate_session(candidate, package)
 	is_running = true
-	_sync_error_banner()
 	_refresh_labels()
 	return true
 
@@ -1285,41 +1274,49 @@ func _mount_scene() -> void:
 	await _launch_stage("Mounting scene…", "正在挂载场景…", 85.0, "mount")
 	var result := _scene_3d.mount_imported_scene(imported)
 	_pending_scene.loaded = result.ok
+	_session.physics_ready = result.ok and result.get("collider_meshes", 0) > 0
 	if not result.ok:
 		_notice_label.text = "3D scene notice (%s): %s" % [map_name, result.error]
 		_notice_banner.visible = true
 
 
 func _init_local() -> bool:
-	_notice_banner.visible = false
-	if not bridge.init_local(FIXED_DT, DEFAULT_SEED):
-		_sync_error_banner()
+	var candidate := ClientSession.new()
+	if not candidate.bridge.init_local(FIXED_DT, DEFAULT_SEED):
+		_launch_error = candidate.bridge.last_error()
 		return false
-	_active_remote_address = ""
-	await _on_backend_ready()
+	_launch_error = candidate.prepare()
+	if not _launch_error.is_empty():
+		return false
+	await _activate_session(candidate)
 	return true
 
 
 func _connect_remote(addr: String) -> String:
-	if bridge.is_remote() and addr == _active_remote_address:
+	if bridge.is_remote() and addr == _session.address and not bridge.is_halted():
+		# Keep the existing controller lease when changing launch options.
+		if is_manual_ego and _flat_2d_only():
+			var release := _driver.toggle(_session, _scene_3d, ego_entity_id, true)
+			if not release.is_empty():
+				return release
+		if not _pull_snapshot(true):
+			return _session.reason("Unable to refresh remote snapshot")
+		if not _flat_2d_only() and (_pending_ring_3d or not _scene_available()):
+			await _prepare_deferred_scene()
 		return ""
-	# Preserve the active session if the new connection or its handshake fails.
-	var candidate := MovaraBridge.new()
+	var candidate := ClientSession.new()
 	_remote_connect_worker = Thread.new()
-	var start_error := _remote_connect_worker.start(candidate.connect_remote.bind(addr, "godot-client", "Controller"))
+	var start_error := _remote_connect_worker.start(candidate.open_remote.bind(addr))
 	if start_error != OK:
 		_remote_connect_worker = null
 		return error_string(start_error)
 	while _remote_connect_worker.is_alive():
 		await get_tree().process_frame
-	var connected := bool(_remote_connect_worker.wait_to_finish())
+	var error := String(_remote_connect_worker.wait_to_finish())
 	_remote_connect_worker = null
-	if not connected:
-		return candidate.last_error()
-	bridge = candidate
-	_active_remote_address = addr
-	_notice_banner.visible = false
-	await _on_backend_ready()
+	if not error.is_empty():
+		return error
+	await _activate_session(candidate)
 	return ""
 
 
@@ -1330,52 +1327,51 @@ func _exit_tree() -> void:
 		_remote_connect_worker.wait_to_finish()
 
 
-func _on_backend_ready() -> void:
+func _activate_session(candidate: ClientSession, package: Dictionary = {}) -> void:
+	# Never dismantle the active world during connection or map validation.
+	_session = candidate
+	_step_accum = 0.0
+	_notice_banner.hide()
 	_reset_debug_events()
 	_critical_sync_fault = ""
+	_hud.reset_contacts()
+	_inspector.hide()
+	_scene_3d.clear_entities()
 	ego_entity_id = bridge.get_ego_entity_id()
-	is_manual_ego = false
-	_scene_3d.ego_vehicle.set_manual_enabled(false)
-	await _launch_stage("Loading road network…", "正在加载路网…", 52.0, "network")
-	map_data = JSON.parse_string(bridge.get_map_json())
-	var remote_opendrive := bridge.is_remote() and map_data.has("driving_lanes")
-	if remote_opendrive:
+	_driver.reset(_scene_3d.ego_vehicle)
+	_pending_scene = package
+	_pending_ring_3d = false
+	if map_data.has("driving_lanes"):
 		_tactical_2d.set_opendrive_network(map_data)
-	else:
-		_tactical_2d.set_map_data(map_data)
-	_scene_3d.set_map_extent(_tactical_2d.get_map_span_m())
-	_pending_scene = {}
-	if remote_opendrive:
-		_pending_ring_3d = false
 		_scene_3d.build_from_map(bridge, {})
 		_scene_3d.set_signal_network(bridge, map_data)
-		for entry: Dictionary in _available_maps:
-			if entry.name != map_data.get("name") or entry.source.is_empty():
-				continue
-			var package := ScenePackage.open(entry)
-			if not package.ok:
-				_notice_label.text = package.error
-				_notice_banner.show()
-			elif ScenePackage.has_visual(package):
-				_pending_scene = package
-				if not _flat_2d_only():
-					await _mount_scene()
-			break
-	elif _flat_2d_only():
-		_pending_ring_3d = true
+		if bridge.is_remote():
+			for entry: Dictionary in _available_maps:
+				if entry.name != map_data.get("name") or entry.source.is_empty():
+					continue
+				var local := ScenePackage.open(entry)
+				if not local.ok:
+					_notice_label.text = local.error
+					_notice_banner.show()
+				elif ScenePackage.has_visual(local):
+					_pending_scene = local
+				break
+		if not _flat_2d_only() and not _pending_scene.is_empty():
+			await _mount_scene()
 	else:
-		_pending_ring_3d = false
-		await _launch_stage("Loading map scene…", "正在加载地图场景…", 65.0, "mount")
-		_scene_3d.build_from_map(bridge, map_data)
-	_hud.reset_contacts()
-	prev_snapshot_data = {}
+		_tactical_2d.set_map_data(map_data)
+		_pending_ring_3d = _flat_2d_only()
+		if not _pending_ring_3d:
+			await _launch_stage("Loading map scene…", "正在加载地图场景…", 65.0, "mount")
+			_scene_3d.build_from_map(bridge, map_data)
+			_session.physics_ready = true
+	_scene_3d.set_map_extent(_tactical_2d.get_map_span_m())
+	_accept_snapshot(snapshot_data, true)
 	_sync_environment_preset()
-	_pull_snapshot(true)
 	await _prepare_fleet_for_snapshot()
 	await _register_debug_presets(_debug_resolution)
-	# A remote session retains the server controller until an explicit user change.
 	if not bridge.is_remote():
-		_send_signal_controller()
+		_send_signal_controller(bridge.is_opendrive_mode())
 	_reset_map_context()
 	_render_views(0.0, 1.0)
 	_set_loading(false)
@@ -1397,21 +1393,20 @@ func _unhandled_key_input(event: InputEvent) -> void:
 
 
 func _physics_process(delta: float) -> void:
-	if _scene_3d != null and _scene_3d.ego_vehicle != null:
-		_scene_3d.ego_vehicle.set_simulation_paused(not is_running or _simulation_halted())
-	if bridge == null or map_data.is_empty() or _simulation_halted() or _launcher.is_pending():
-		_update_takeover_intent(0.0, false, false)
+	var blocked := map_data.is_empty() or _simulation_halted() or _launcher.visible or _loading_in_progress
+	_scene_3d.ego_vehicle.set_simulation_paused(not is_running or blocked)
+	if blocked:
+		_driver.update_intent(0.0, false, false)
 		_sync_error_banner()
 		return
 
-	var accepts_controls := _viewport_input_enabled() and _scene_3d.is_ego_target() and not (_command_palette.visible or _launcher.visible or _preferences_dialog.visible or _hud.editing() or _loading_overlay.visible)
-	var can_take_over := is_running and accepts_controls and not is_manual_ego and not _scene_3d.ego_vehicle.locked_by_contact
-	if can_take_over:
-		var left := Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT)
-		var right := Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)
-		_update_takeover_intent(delta, Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN), left != right)
-	else:
-		_update_takeover_intent(0.0, false, false)
+	var accepts_controls := _viewport_input_enabled() and _scene_3d.is_ego_target() and not (_command_palette.visible or _preferences_dialog.visible or _hud.editing())
+	var takeover := is_running and accepts_controls and not is_manual_ego and _can_switch_driver()
+	var brake := Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)
+	var left := Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT)
+	var right := Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)
+	if _driver.update_intent(delta, takeover and brake, takeover and (left != right)):
+		_toggle_ego_mode(true)
 
 	if is_running and is_manual_ego:
 		var vehicle := _scene_3d.ego_vehicle
@@ -1429,7 +1424,7 @@ func _physics_process(delta: float) -> void:
 	var stepped := false
 	while _step_accum >= FIXED_DT:
 		_step_accum -= FIXED_DT
-		prev_snapshot_data = snapshot_data
+		_session.remember()
 		if not _advance_core_step():
 			break
 		stepped = true
@@ -1441,8 +1436,8 @@ func _process(delta: float) -> void:
 	_update_titlebar()
 	if _free_look_dragging and not _can_free_look():
 		_end_free_look()
-	if _map_press.is_finite() or _map_right_drag:
-		if not _map_workspace_available():
+	if _map_gesture.active() or _tactical_2d.has_active_gesture() or _chase_lmb_press.is_finite():
+		if not _map_input_available():
 			_reset_map_gesture()
 	if _driving_audio != null and _driving_audio.playing:
 		var cluster := _scene_3d.ego_vehicle._cluster
@@ -1450,7 +1445,7 @@ func _process(delta: float) -> void:
 		_driving_audio.update_driving(cluster.speed_kmh / 3.6,
 			is_running and not _launcher.visible and not _loading_overlay.visible and not map_data.is_empty(),
 			cluster.left_on or cluster.right_on, weather["weather_preset"], weather["precip_intensity"])
-	if bridge == null or not _critical_sync_fault.is_empty() or snapshot_data.is_empty() or _launcher.is_pending() or (_loading_overlay != null and _loading_overlay.visible):
+	if bridge == null or not _critical_sync_fault.is_empty() or snapshot_data.is_empty() or _launcher.visible or (_loading_overlay != null and _loading_overlay.visible):
 		return
 	var alpha := clampf(_step_accum / FIXED_DT, 0.0, 1.0) if is_running else 1.0
 	if _inspector.is_open():
@@ -1522,13 +1517,17 @@ func _pull_snapshot(reset_prev: bool, verify_manual_pose: bool = false, step_eve
 		else:
 			_sync_error_banner()
 		return false
+	return _accept_snapshot(parsed, reset_prev, verify_manual_pose, step_events)
+
+
+func _accept_snapshot(parsed: Dictionary, reset_prev: bool, verify_manual_pose := false, step_events: Array = []) -> bool:
 	for entity in parsed.get("entities", []):
 		if entity.get("kind") == "EgoVehicle":
 			ego_entity_id = int(entity["id"])
 	if verify_manual_pose and is_manual_ego and not _check_ego_sync(parsed):
 		return false
 	var previous_tick := int(snapshot_data.get("tick", -1))
-	snapshot_data = parsed
+	_session.snapshot = parsed
 	var snapshot_events: Array = parsed.get("events", [])
 	if int(parsed.get("tick", -1)) != previous_tick and snapshot_events != step_events:
 		_consume_debug_events(snapshot_events)
@@ -1538,9 +1537,9 @@ func _pull_snapshot(reset_prev: bool, verify_manual_pose: bool = false, step_eve
 		_scene_3d.sync_scenario_fog(float(environment["fog_visibility_m"]))
 	if _panels.environment_visible():
 		_panels.refresh_environment_summary()
-	if reset_prev or prev_snapshot_data.is_empty():
+	if reset_prev or _session.previous.is_empty():
 		_inspector.invalidate()
-		prev_snapshot_data = snapshot_data
+		_session.remember()
 	return true
 
 
@@ -1605,9 +1604,9 @@ func _simulation_halted() -> bool:
 
 
 func _render_views(delta: float, alpha: float, sim_moving: bool = false) -> void:
-	_tactical_2d.set_snapshot_data(snapshot_data, prev_snapshot_data, alpha)
-	if not _flat_2d_only():
-		_scene_3d.sync_snapshot(bridge, snapshot_data, delta, prev_snapshot_data, alpha, is_running or sim_moving)
+	_tactical_2d.set_snapshot_data(snapshot_data, _session.previous, alpha, _session.previous_by_id)
+	if _scene_available():
+		_scene_3d.sync_snapshot(bridge, snapshot_data, delta, _session.previous, alpha, is_running or sim_moving, _session.previous_by_id)
 	_sync_2d_3d_blend()
 	_follow_flat_entity(delta)
 	_refresh_map_overlay()
@@ -1646,7 +1645,7 @@ func _sync_2d_3d_blend() -> void:
 
 
 func _in_driver_view() -> bool:
-	return is_3d_view and not map_orbit_mode and is_driver_cam and _scene_3d != null and _scene_3d.is_ego_target()
+	return is_3d_view and _view == View.FIRST_PERSON and _scene_3d != null and _scene_3d.is_ego_target()
 
 
 func _update_driver_projection() -> void:
@@ -1661,47 +1660,49 @@ func _update_driver_projection() -> void:
 		_panels.update_slider_label("vertical_fov_deg", vertical_fov)
 
 
+func _scene_available() -> bool:
+	return not _flat_2d_only() and (not map_data.has("driving_lanes") or bool(_pending_scene.get("loaded", false)))
+
+
 func _toggle_view() -> void:
-	if _flat_2d_only():
-		if is_3d_view:
-			await _change_view(false, false, false)
+	if not _scene_available():
 		return
 	if not is_3d_view or not map_orbit_mode:
 		if is_3d_view:
 			_scene_3d.prepare_map_from_target(_scene_3d.target_entity_id, false)
-		await _change_view(true, false, true)
+		await _change_view(View.SCENE_OVERVIEW)
 	else:
 		var want_first := _scene_3d.last_vehicle_mode() == Scene3DView.CameraMode.FIRST_PERSON
 		if not want_first:
 			_scene_3d.prepare_vehicle_chase()
-		await _change_view(true, want_first, false, _scene_3d.target_entity_id)
+		await _change_view(View.FIRST_PERSON if want_first else View.CHASE, _scene_3d.target_entity_id)
 
 
 func _toggle_camera_mode() -> void:
-	if _flat_2d_only():
+	if not _scene_available():
 		return
 	if not is_3d_view or map_orbit_mode:
-		await _change_view(true, true, false, ego_entity_id)
+		await _change_view(View.FIRST_PERSON, ego_entity_id)
 	else:
 		var want_first := _scene_3d.camera_mode != Scene3DView.CameraMode.FIRST_PERSON
 		if not want_first:
 			_scene_3d.prepare_vehicle_chase(Scene3DView.CHASE_MIN_DISTANCE)
-		await _change_view(true, want_first, false, _scene_3d.target_entity_id)
+		await _change_view(View.FIRST_PERSON if want_first else View.CHASE, _scene_3d.target_entity_id)
 
 
 func _focus_vehicle_chase(id: int) -> void:
-	if _flat_2d_only():
+	if not _scene_available():
 		_map_overlay.set_follow(id)
 		return
 	if id != ego_entity_id and not _scene_3d.has_entity(id):
 		return
 	_scene_3d.prepare_vehicle_chase()
-	await _change_view(true, false, false, id)
+	await _change_view(View.CHASE, id)
 
 
 func _open_entity_view(id: int) -> void:
 	if id == ego_entity_id or (id >= 0 and _scene_3d.has_entity(id)):
-		await _change_view(true, true, false, id)
+		await _change_view(View.FIRST_PERSON, id)
 
 
 func _can_return_to_ego() -> bool:
@@ -1712,11 +1713,11 @@ func _can_return_to_ego() -> bool:
 func _return_to_ego() -> void:
 	if not _can_return_to_ego():
 		return
-	if _flat_2d_only():
+	if not _scene_available():
 		_map_overlay.set_follow(ego_entity_id)
 		return
 	_scene_3d.prepare_vehicle_chase()
-	await _change_view(true, false, false, ego_entity_id)
+	await _change_view(View.CHASE, ego_entity_id)
 
 
 func _refresh_return_to_ego() -> void:
@@ -1739,12 +1740,14 @@ func _refresh_return_to_ego() -> void:
 		and (viewing_other or map_orbit_mode or away))
 
 
-func _change_view(use_3d: bool, driver: bool, orbit: bool = false, target_id: int = -1) -> void:
-	if _loading_overlay.visible or _launcher.visible:
+func _change_view(next: View, target_id: int = -1) -> void:
+	if _loading_overlay.visible or _launcher.visible or map_data.is_empty():
 		return
-	if _flat_2d_only() and use_3d:
+	if next != View.DIGITAL_MAP and not _scene_available():
 		return
-	var warm_up := use_3d and not is_3d_view and not snapshot_data.is_empty()
+	if next == View.DIGITAL_MAP and is_manual_ego and not _toggle_ego_mode():
+		return
+	var warm_up := next != View.DIGITAL_MAP and not is_3d_view and not snapshot_data.is_empty()
 	var was_running := is_running
 	if warm_up:
 		is_running = false
@@ -1753,11 +1756,7 @@ func _change_view(use_3d: bool, driver: bool, orbit: bool = false, target_id: in
 		await get_tree().process_frame
 		if _chrome.native_enabled and RenderingServer.is_render_loop_enabled() and get_window().mode != Window.MODE_MINIMIZED:
 			await RenderingServer.frame_post_draw
-	var was_3d := is_3d_view
-	is_3d_view = use_3d
-	map_orbit_mode = use_3d and orbit
-	is_driver_cam = driver and not map_orbit_mode
-	_apply_view_mode(was_3d and use_3d, target_id)
+	_apply_view_mode(next, is_3d_view and next != View.DIGITAL_MAP, target_id)
 	if warm_up:
 		_render_views(FIXED_DT, 1.0)
 		await get_tree().process_frame
@@ -1770,14 +1769,11 @@ func _change_view(use_3d: bool, driver: bool, orbit: bool = false, target_id: in
 
 
 func _set_driver_view(enabled: bool) -> void:
-	var was_3d := is_3d_view
-	is_3d_view = true
-	map_orbit_mode = false
-	is_driver_cam = enabled
-	_apply_view_mode(was_3d, ego_entity_id)
+	await _change_view(View.FIRST_PERSON if enabled else View.CHASE, ego_entity_id)
 
 
-func _apply_view_mode(animate_camera: bool = true, target_id: int = -1) -> void:
+func _apply_view_mode(next: View, animate_camera: bool, target_id: int) -> void:
+	_view = next
 	_end_free_look()
 	_scene_3d.reset_free_look()
 	_update_titlebar()
@@ -1787,7 +1783,11 @@ func _apply_view_mode(animate_camera: bool = true, target_id: int = -1) -> void:
 	_viewport_display.mouse_filter = Control.MOUSE_FILTER_STOP if map_orbit_mode else Control.MOUSE_FILTER_IGNORE
 	if not _map_overlay.map_active:
 		_map_overlay.set_follow(-1)
-	var next_mode := Scene3DView.CameraMode.FREE_MAP if map_orbit_mode else (Scene3DView.CameraMode.FIRST_PERSON if is_driver_cam else Scene3DView.CameraMode.CHASE)
+	var next_mode := Scene3DView.CameraMode.FREE_MAP
+	if next == View.FIRST_PERSON:
+		next_mode = Scene3DView.CameraMode.FIRST_PERSON
+	elif next == View.CHASE:
+		next_mode = Scene3DView.CameraMode.CHASE
 	var resolved_id := target_id if target_id >= 0 else (_scene_3d.target_entity_id if _scene_3d.target_entity_id >= 0 else ego_entity_id)
 	_scene_3d.set_camera_mode(next_mode, resolved_id, animate_camera)
 	_update_driver_projection()
@@ -1797,7 +1797,11 @@ func _apply_view_mode(animate_camera: bool = true, target_id: int = -1) -> void:
 
 
 func _map_workspace_available() -> bool:
-	return _viewport_input_enabled() and (not is_3d_view or map_orbit_mode) and not (
+	return (not is_3d_view or map_orbit_mode) and _map_input_available()
+
+
+func _map_input_available() -> bool:
+	return _viewport_input_enabled() and not (
 		_loading_overlay.visible or _launcher.visible or _preferences_dialog.visible or _command_palette.visible or _hud.editing()
 		or _hud.contact_details_visible() or _chrome.menu_open())
 
@@ -1877,46 +1881,31 @@ func _follow_flat_entity(delta: float) -> void:
 
 
 func _reset_map_gesture() -> void:
-	_map_press = Vector2.INF
+	_map_gesture.reset()
 	_chase_lmb_press = Vector2.INF
-	_map_left_drag = false
-	_map_right_drag = false
+	if _tactical_2d != null:
+		_tactical_2d.reset_gestures()
 
 
 func _on_map_gui_input(event: InputEvent) -> void:
 	if not map_orbit_mode or not _map_workspace_available():
 		_reset_map_gesture()
 		return
-	if event is InputEventMouseButton:
-		if event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
-			var direction := 1.0 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -1.0
-			var steps: float = direction * (float(event.factor) if float(event.factor) > 0.0 else 1.0)
-			_scene_3d.zoom_map(steps)
-		elif event.button_index == MOUSE_BUTTON_LEFT:
-			if event.pressed:
-				_map_double_click = event.double_click
-				_map_press = event.position
-				_map_left_drag = false
-			else:
-				if _map_press.is_finite() and not _map_left_drag:
-					_pick_map(event.position, _map_double_click)
-				_map_press = Vector2.INF
-				_map_left_drag = false
-		elif event.button_index == MOUSE_BUTTON_RIGHT:
-			_map_right_drag = event.pressed
-	elif event is InputEventMouseMotion:
+	if event is InputEventMouseMotion:
 		_map_overlay.set_pointer(event.position)
-		if _map_right_drag:
-			_scene_3d.rotate_map(event.relative)
-		elif _map_press.is_finite():
-			var displacement: Vector2 = event.position - _map_press
-			if _map_left_drag:
-				_scene_3d.pan_map(event.relative)
-			elif displacement.length_squared() >= 25.0:
-				_map_left_drag = true
+	var action := _map_gesture.feed(event)
+	match action:
+		MapGesture.Action.ZOOM:
+			_scene_3d.zoom_map(_map_gesture.zoom_steps)
+		MapGesture.Action.PICK:
+			_pick_map(event.position, _map_gesture.double_click)
+		MapGesture.Action.ROTATE:
+			_scene_3d.rotate_map(_map_gesture.motion)
+		MapGesture.Action.BEGIN_PAN, MapGesture.Action.PAN:
+			if action == MapGesture.Action.BEGIN_PAN:
 				_map_overlay.set_follow(-1)
 				_scene_3d.begin_map_pan()
-				_scene_3d.pan_map(displacement)
+			_scene_3d.pan_map(_map_gesture.motion)
 	_viewport_display.accept_event()
 
 
@@ -1933,9 +1922,9 @@ func _do_single_step() -> void:
 	if map_data.is_empty() or _simulation_halted() or _loading_overlay.visible:
 		return
 	is_running = false
-	prev_snapshot_data = snapshot_data
+	_session.remember()
 	if _advance_core_step():
-		prev_snapshot_data = snapshot_data
+		_session.remember()
 		_render_views(FIXED_DT, 1.0, true)
 	_refresh_labels()
 
@@ -1945,10 +1934,9 @@ func _do_reset() -> void:
 		return
 	if bridge.reset():
 		_critical_sync_fault = ""
-		is_manual_ego = false
 		_hud.reset_contacts()
 		_scene_3d.clear_entities()
-		_scene_3d.ego_vehicle.set_manual_enabled(false)
+		_driver.reset(_scene_3d.ego_vehicle)
 		is_running = true
 		_step_accum = 0.0
 		_reset_debug_events()
@@ -1969,23 +1957,9 @@ func _push_sim_event(text: String, level: String = "info") -> void:
 		_hud.push_event(text, level)
 
 
-func _get_ego_godot_velocity() -> Vector3:
-	for e in snapshot_data.get("entities", []):
-		if String(e.get("kind", "")) == "EgoVehicle":
-			var velocity: Variant = e.get("linear_velocity")
-			if velocity is Dictionary:
-				return bridge.core_pos_to_godot(float(velocity["x"]), float(velocity["y"]), float(velocity["z"]))
-			var spd := float(e.get("speed", 0.0))
-			return _scene_3d.ego_vehicle.global_transform.basis.x.normalized() * spd
-	return Vector3.ZERO
-
-
-func _update_takeover_intent(delta: float, brake_pressed: bool, steering_pressed: bool) -> void:
-	var previous := maxf(_brake_hold, _steering_hold)
-	_brake_hold = _brake_hold + delta if brake_pressed else 0.0
-	_steering_hold = _steering_hold + delta if steering_pressed else 0.0
-	if previous < DRIVER_TAKEOVER_HOLD and maxf(_brake_hold, _steering_hold) >= DRIVER_TAKEOVER_HOLD:
-		_toggle_ego_mode(true)
+func _can_switch_driver() -> bool:
+	return not _simulation_halted() and not _loading_in_progress and not _launcher.visible and _driver.can_switch(
+		_session, _scene_3d.ego_vehicle, ego_entity_id, not is_3d_view or _flat_2d_only())
 
 
 func _shift_ego_gear(direction: int) -> void:
@@ -2002,32 +1976,25 @@ func _shift_ego_gear(direction: int) -> void:
 	_hud.update_windshield_hud()
 
 
-func _toggle_ego_mode(driver_takeover: bool = false) -> void:
-	if ego_entity_id < 0 or _simulation_halted() or _loading_overlay.visible:
-		return
-	var next_manual := not is_manual_ego
-	var mode_str := "ExternalPhysics" if next_manual else "CoreRuleCruise"
-	if bridge.set_ego_control_mode(ego_entity_id, mode_str):
-		is_manual_ego = next_manual
-		var vehicle := _scene_3d.ego_vehicle
-		if next_manual and bridge.is_opendrive_mode():
-			var pos := vehicle.global_position
-			pos.y = maxf(pos.y, _scene_3d.snap_to_road_y(pos) + 0.04)
-			vehicle.global_position = pos
-		var init_vel := _get_ego_godot_velocity() if is_manual_ego else Vector3.ZERO
-		vehicle.set_simulation_paused(not is_running or _simulation_halted())
-		vehicle.set_manual_enabled(is_manual_ego, init_vel)
-		if _driving_audio != null and is_manual_ego:
-			_driving_audio.play_cue(false)
-		if driver_takeover:
-			_push_sim_event(_strings.text("Driver takeover (Jolt Manual)", "驾驶员已接管（Jolt 手动）"), "alert")
-		else:
-			_push_sim_event(_strings.text("Control: Jolt Manual", "驾驶控制：Jolt 手动") if is_manual_ego else _strings.text("Control: Auto Cruise", "驾驶控制：自动巡航"))
-		_refresh_labels()
-	else:
-		_notice_label.text = bridge.last_error()
-		_notice_banner.visible = true
+func _toggle_ego_mode(driver_takeover := false) -> bool:
+	if not _can_switch_driver():
+		return false
+	var error := _driver.toggle(_session, _scene_3d, ego_entity_id, not is_running)
+	if not error.is_empty():
+		_notice_label.text = error
+		_notice_banner.show()
 		_sync_error_banner()
+		return false
+	if not is_manual_ego:
+		_pull_snapshot(true)
+	if _driving_audio != null and is_manual_ego:
+		_driving_audio.play_cue(false)
+	if driver_takeover:
+		_push_sim_event(_strings.text("Driver takeover (Jolt Manual)", "驾驶员已接管（Jolt 手动）"), "alert")
+	else:
+		_push_sim_event(_strings.text("Control: Jolt Manual", "驾驶控制：Jolt 手动") if is_manual_ego else _strings.text("Control: Auto Cruise", "驾驶控制：自动巡航"))
+	_refresh_labels()
+	return true
 
 
 func _do_clear_contact() -> void:
@@ -2132,7 +2099,7 @@ func _finish_signal_command(success: bool) -> void:
 		_notice_banner.show()
 	if _pull_snapshot(true):
 		# Update signal widgets immediately, including while the simulation is paused.
-		_tactical_2d.set_snapshot_data(snapshot_data, prev_snapshot_data)
+		_tactical_2d.set_snapshot_data(snapshot_data, _session.previous, 1.0, _session.previous_by_id)
 		_scene_3d.sync_signals(bridge, snapshot_data)
 		_refresh_map_overlay()
 
@@ -2362,13 +2329,13 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			match String(res.get("action", "none")):
 				"enter_first_person":
-					await _change_view(true, true, false, _scene_3d.target_entity_id)
+					await _change_view(View.FIRST_PERSON, _scene_3d.target_entity_id)
 				"exit_chase":
-					await _change_view(true, false, false, _scene_3d.target_entity_id)
+					await _change_view(View.CHASE, _scene_3d.target_entity_id)
 				"enter_free_map":
 					_scene_3d.prepare_map_from_target(_scene_3d.target_entity_id, true)
 					_scene_3d.zoom_map(float(res.get("map_steps", 0.0)))
-					await _change_view(true, false, true)
+					await _change_view(View.SCENE_OVERVIEW)
 			return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		if event.pressed and in_vehicle_3d and _scene_3d.is_chase():
@@ -2380,12 +2347,11 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and _chase_lmb_press.is_finite():
 		if not in_vehicle_3d or not _scene_3d.is_chase():
 			_chase_lmb_press = Vector2.INF
-		elif event.position.distance_squared_to(_chase_lmb_press) >= 25.0:
+		elif event.position.distance_squared_to(_chase_lmb_press) >= MapGesture.DRAG_DISTANCE_SQUARED:
 			_chase_lmb_press = Vector2.INF
 			_scene_3d.prepare_map_from_target(_scene_3d.target_entity_id, false)
-			_change_view(true, false, true)
-			_map_left_drag = true
-			_map_press = event.position
+			_change_view(View.SCENE_OVERVIEW)
+			_map_gesture.begin_pan(event.position)
 			_scene_3d.begin_map_pan()
 			_scene_3d.pan_map(event.relative)
 			get_viewport().set_input_as_handled()
@@ -2481,10 +2447,9 @@ func _refresh_toolbar_availability() -> void:
 		_reset_map_gesture()
 	var ready := not map_data.is_empty()
 	var halted := _simulation_halted()
-	var critical := not _critical_sync_fault.is_empty()
-	_chrome.refresh_toolbar(ready, is_3d_view, halted, critical, _flat_2d_only())
+	_chrome.refresh_toolbar(ready, is_3d_view, halted, not _can_switch_driver(), not _scene_available())
 	var native := not bridge.is_remote() and bridge.has_method("get_native_inspection_json")
-	_map_overlay.entity_card.driver_view_enabled = not _flat_2d_only()
+	_map_overlay.entity_card.driver_view_enabled = _scene_available()
 	_map_overlay.entity_card.inspection_enabled = native and bridge.is_opendrive_mode() and _client_config.values.connection.last_traffic_model == "MovaraNative"
 	if not _map_overlay.entity_card.inspection_enabled or not viewport_enabled:
 		_inspector.hide()
@@ -2501,7 +2466,6 @@ func _refresh_labels() -> void:
 	var critical := not _critical_sync_fault.is_empty()
 	_refresh_toolbar_availability()
 	_chrome.refresh_modes(is_running, is_3d_view, map_orbit_mode, is_manual_ego)
-	_chrome.set_command_disabled("control.toggle", critical)
 	_chrome.set_command_disabled("backend.toggle", critical)
 	_chrome.set_command_disabled("contact.clear", critical or snapshot_data.get("active_contacts", []).is_empty())
 	_hud.update_status(snapshot_data, bridge, ego_entity_id, _simulation_halted(), is_3d_view, map_orbit_mode)
@@ -2548,11 +2512,10 @@ func _select_ego_model(id: String, save: bool) -> void:
 
 func _run_headless_verification() -> void:
 	print("SLICE3_VERIFY_START")
-	if not bridge.init_local(FIXED_DT, DEFAULT_SEED):
-		printerr("FAIL: init_local failed: ", bridge.last_error())
+	if not await _init_local():
+		printerr("FAIL: init_local failed: ", _launch_error)
 		get_tree().quit(1)
 		return
-	await _on_backend_ready()
 
 	# 1. Verify 25 consecutive 2D <-> 3D switches in both running and paused states have diff == 0
 	for i in range(25):
@@ -2564,7 +2527,7 @@ func _run_headless_verification() -> void:
 				return
 		var before_json := bridge.get_snapshot_json()
 		var expected_3d := not is_3d_view
-		await _change_view(expected_3d, false, expected_3d)
+		await _change_view(View.SCENE_OVERVIEW if expected_3d else View.DIGITAL_MAP)
 		if is_3d_view != expected_3d:
 			printerr("FAIL: view did not switch at iteration ", i)
 			get_tree().quit(1)
@@ -2642,7 +2605,7 @@ func _run_headless_verification() -> void:
 
 func _run_opendrive_verification() -> void:
 	print("OPENDRIVE_VERIFY_START")
-	for name_str in ["ScenarioBasic", "TunnelAndBridge"]:
+	for name_str in ["ScenarioBasic", "TunnelAndBridge", "USCityBlockBidirectional"]:
 		var entry := ScenePackage.source(ScenePackage.project_root().path_join(".local/maps").path_join(name_str))
 		if not FileAccess.file_exists(entry.source) or entry.model.is_empty():
 			print("SKIP: ", name_str)

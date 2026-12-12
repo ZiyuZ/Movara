@@ -57,7 +57,8 @@ var camera_mode: CameraMode = CameraMode.FREE_MAP
 var target_entity_id: int = -1
 var _ego_entity_id: int = -1
 var _last_vehicle_mode: CameraMode = CameraMode.CHASE
-var map_orbit_mode := false
+var map_orbit_mode: bool:
+	get: return camera_mode == CameraMode.FREE_MAP
 var map_altitude := MAP_DEFAULT_ALTITUDE
 var map_pitch_deg := -88.0
 var map_follow_id := -1
@@ -77,7 +78,8 @@ var _atmosphere_tween: Tween
 var _surface_from := Vector4.ZERO
 var _surface_target := Vector4.ZERO
 var _environment_blend := 1.0
-var driver_cockpit_mode: bool = false
+var driver_cockpit_mode: bool:
+	get: return is_ego_cockpit()
 var _cam_transition_active := false
 var _cam_transition_elapsed := 0.0
 var _cam_transition_duration := CAMERA_TRANSITION_SECONDS
@@ -557,8 +559,6 @@ func set_camera_mode(next_mode: CameraMode, next_target_id: int = -1, animate: b
 	if next_mode != CameraMode.FREE_MAP and not is_ego_target() and not has_entity(target_entity_id):
 		target_entity_id = _ego_entity_id
 	camera_mode = next_mode
-	map_orbit_mode = next_mode == CameraMode.FREE_MAP
-	driver_cockpit_mode = is_ego_cockpit()
 	if next_mode != CameraMode.FREE_MAP:
 		_last_vehicle_mode = next_mode
 	if camera != null:
@@ -1042,7 +1042,7 @@ func clear_entities() -> void:
 			node.queue_free()
 	_entity_nodes.clear()
 	_update_npc_headlight_pool()
-	_prev_by_id.clear()
+	_prev_by_id = {}
 	for id in _hazard_nodes.keys():
 		_remove_hazard(id)
 
@@ -1536,7 +1536,8 @@ func sync_snapshot(
 	delta: float,
 	prev_snapshot: Dictionary = {},
 	alpha: float = 1.0,
-	simulation_running: bool = true
+	simulation_running: bool = true,
+	previous_by_id: Dictionary = {}
 ) -> void:
 	if snapshot.is_empty():
 		return
@@ -1552,9 +1553,11 @@ func sync_snapshot(
 			_light_refresh_timer = 0.35
 	_blinker_clock += delta
 	var blink_on := fmod(_blinker_clock, 0.9) < 0.45
-	_prev_by_id.clear()
-	for pe in prev_snapshot.get("entities", []):
-		_prev_by_id[int(pe["id"])] = pe
+	_prev_by_id = previous_by_id
+	if previous_by_id.is_empty() and not prev_snapshot.is_empty():
+		_prev_by_id = {}
+		for pe in prev_snapshot.get("entities", []):
+			_prev_by_id[int(pe["id"])] = pe
 
 	sync_signals(bridge, snapshot)
 

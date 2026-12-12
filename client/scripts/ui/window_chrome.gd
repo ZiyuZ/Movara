@@ -24,7 +24,7 @@ var _title_menus: Array[PopupMenu] = []
 var _menu_buttons: Array[MenuButton] = []
 var _window_buttons: Array[Button] = []
 var _ui_interaction_mode := UiInteractionMode.LOCKED_ALL
-var _toolbar_state := [false, false, false, false, false]
+var _toolbar_state := [false, false, false, true, true]
 var _titlebar_revealed := true
 var _titlebar_slide: Tween
 var _titlebar_height := 0.0
@@ -220,8 +220,10 @@ func command_search_enabled() -> bool:
 	return not _command_search_button.disabled
 
 
-func refresh_toolbar(ready: bool, is_3d: bool, halted: bool, critical: bool, flat_2d_only: bool = false) -> void:
-	_toolbar_state = [ready, is_3d, halted, critical, flat_2d_only]
+func refresh_toolbar(ready: bool, is_3d: bool, halted: bool, control_unavailable: bool, view_unavailable: bool) -> void:
+	_toolbar_state = [ready, is_3d, halted, control_unavailable, view_unavailable]
+	set_command_disabled("control.toggle", control_unavailable)
+	_command_palette.set_command_disabled("control.toggle", control_unavailable)
 	_apply_toolbar_availability()
 
 
