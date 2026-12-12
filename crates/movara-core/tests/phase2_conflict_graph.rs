@@ -545,6 +545,124 @@ fn stopped_cross_traffic_reservation_allows_a_safe_creep() {
 }
 
 #[test]
+fn tm_queue_against_town10_arrival_orders() {
+    use movara_core::carla_tm::Speed;
+    use movara_core::road_network::carla::Settings;
+
+    // Reproduce the conflict and travel distances, not Town10's curved mesh.
+    // Vehicles start 7 m along each approach.
+    let rows: Vec<_> = include_str!("carla/queue_1_0.csv")
+        .lines()
+        .skip(1)
+        .collect();
+    assert_eq!(rows.len(), 4);
+    for (run, pair) in rows.as_chunks::<2>().0.iter().enumerate() {
+        let mut roads = Vec::new();
+        let mut links = String::new();
+        let mut expected = [[0_i32; 3]; 2];
+        for (i, row) in pair.iter().enumerate() {
+            let fields: Vec<_> = row.split(',').collect();
+            assert_eq!(fields[0].parse::<usize>().unwrap(), run);
+            let entry = i + 1;
+            let connector = i + 3;
+            let length = fields[2].parse::<f64>().unwrap() + 7.;
+            let span = fields[3].parse::<f64>().unwrap();
+            expected[i] = std::array::from_fn(|k| fields[k + 4].parse().unwrap());
+            let heading = i as f64 * std::f64::consts::FRAC_PI_2;
+            let (dy, dx) = heading.sin_cos();
+            let x = -0.5 * span * dx;
+            let y = -0.5 * span * dy;
+            let approach = road(
+                entry,
+                x - length * dx,
+                y - length * dy,
+                heading,
+                length,
+                None,
+            )
+            .replace(
+                "<planView>",
+                r#"<link><successor elementType="junction" elementId="134"/></link><planView>"#,
+            );
+            let crossing = road(connector, x, y, heading, span, None)
+                .replace(r#"junction="-1""#, r#"junction="134""#);
+            roads.push(approach);
+            roads.push(crossing);
+            links.push_str(&format!(r#"<connection id="{entry}" incomingRoad="{entry}"
+                connectingRoad="{connector}" contactPoint="start"><laneLink from="-1" to="-1"/></connection>"#));
+        }
+        roads.push(format!(r#"<junction id="134">{links}</junction>"#));
+        let cfg = TrafficFlowConfig {
+            traffic_model: TrafficModelPreset::CarlaTm,
+            target_vehicle_count: 2,
+            target_cyclist_count: Some(0),
+            heterogeneity: 0.,
+            cruise_speed_mps: f64::EPSILON,
+            min_spawn_clearance_m: 14.,
+            ..Default::default()
+        };
+        let mut world = OpenWorldTraffic::new_at_cruise(network(&roads), cfg, 42).unwrap();
+        let mut ids = [0; 2];
+        for car in world.vehicles() {
+            let lane = &world.network().driving_lanes[car.lane_index];
+            ids[lane.key.road_id.parse::<usize>().unwrap() - 1] = car.id;
+        }
+        for id in ids {
+            world
+                .set_tm_settings(
+                    id,
+                    Settings {
+                        speed: Some(Speed::KilometersPerHour(18.)),
+                        auto_lane_change: Some(false),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        }
+        let mut observed = [[-1_i32; 3]; 2];
+        for tick in 0..550 {
+            world.step(0.05).unwrap();
+            for (i, id) in ids.iter().enumerate() {
+                let row = &mut observed[i];
+                if let Some(car) = world.vehicles().iter().find(|v| v.id == *id) {
+                    if car.tm_junction() == Some((134, false)) && car.speed < 0.001 && row[0] < 0 {
+                        row[0] = tick;
+                    }
+                    if car.tm_junction() == Some((134, true))
+                        && car.tm_control().unwrap().throttle > 0.
+                        && row[1] < 0
+                    {
+                        row[1] = tick;
+                    }
+                } else if row[2] < 0 {
+                    row[2] = tick;
+                }
+            }
+            if observed.iter().all(|row| row[2] >= 0) {
+                break;
+            }
+        }
+        println!("Town10 queue {run} expected {expected:?}, observed {observed:?}");
+        let first = usize::from(expected[0][1] > expected[1][1]);
+        let second = 1 - first;
+        // The TM uses a waypoint buffer. Its release may precede the
+        // geometric exit of the actor centre by a few frames. Movara keeps
+        // its reservation through the actual end of the connector.
+        assert!(observed[second][1] >= observed[first][2]);
+        for times in [expected, observed] {
+            for [stop, release, exit] in times {
+                assert!(stop >= 0 && release - stop >= 40 && exit > release);
+            }
+            assert!(times[first][0] < times[second][0]);
+            assert!((40..=45).contains(&(times[first][1] - times[first][0])));
+            assert!((times[second][1] - times[first][2]).abs() <= 5);
+        }
+        let interval = |ts: [[i32; 3]; 2]| ts[second][1] - ts[first][1];
+        assert!((interval(observed) - interval(expected)).abs() <= 20);
+    }
+}
+
+#[test]
 fn tm_crossing_reserves_in_arrival_order_and_consumes_routes() {
     // Car 2 arrives first. Car 1 must not preempt it via iteration order.
     for (base, x, y, heading, junction) in [

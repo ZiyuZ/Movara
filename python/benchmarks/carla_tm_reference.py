@@ -7,7 +7,9 @@ import sys
 import carla
 
 
-def record(client, port, output, parked=False, moving=False):
+def record(client, port, output, parked=False, moving=False, queue=False):
+    if queue and client.get_server_version() != '1.0':
+        raise RuntimeError('Expected CARLA 1.0')
     world = client.get_world()
     road = world.get_map()
     if not road.name.endswith('/Town10HD_Opt') or world.get_actors().filter('vehicle.*'):
@@ -22,13 +24,11 @@ def record(client, port, output, parked=False, moving=False):
     tm = client.get_trafficmanager(port)
     writer = csv.writer(output, lineterminator='\n')
     if parked or moving:
-        columns = [
-            'margin_m', 'tick', 'speed_mps', 'throttle', 'brake', 'travel_m', 'gap_m', 'length_m'
-        ]
+        columns = ['margin_m', 'tick', 'speed_mps', 'throttle', 'brake', 'travel_m', 'gap_m', 'length_m']
         if moving:
             columns.extend(['lead_cruise_kmh', 'lead_speed_mps', 'lead_brake'])
         writer.writerow(columns)
-    else:
+    elif not queue:
         writer.writerow(['case', 'tick', 'limit_kmh', 'speed_mps', 'throttle', 'brake', 'travel_m'])
     try:
         world.apply_settings(settings)
@@ -37,6 +37,9 @@ def record(client, port, output, parked=False, moving=False):
         if road.get_waypoint(start.location).road_id != 7:
             raise RuntimeError('Spawn points changed')
         bp = world.get_blueprint_library().find('vehicle.tesla.model3')
+        if queue:
+            record_queue(world, road, tm, port, bp, writer)
+            return
         if moving:
             for spacing, target in [(11.0, 18), (10.0, 20)]:
                 record_approach(world, road, start, tm, port, bp, writer, spacing, target)
@@ -83,6 +86,77 @@ def record(client, port, output, parked=False, moving=False):
         world.apply_settings(original)
 
 
+def record_queue(world, road, tm, port, bp, writer):
+    """Exchange arrival order at the unsignalized crossing in Town10HD_Opt."""
+    junction = road.get_waypoint_xodr(150, 1, 5.0).get_junction()
+    if junction.id != 134 or world.get_traffic_lights_in_junction(junction.id):
+        raise RuntimeError('Expected unsignalized junction 134')
+    paths = {a.road_id: (a, b) for a, b in junction.get_waypoints(carla.LaneType.Driving)}
+    writer.writerow(['run', 'road', 'approach_m', 'connector_m', 'stop_tick', 'release_tick', 'exit_tick'])
+    for run, distances in enumerate(((12, 18), (18, 12))):
+        tm.set_random_device_seed(42)
+        cars = []
+        routes = (172, 151)
+        try:
+            for route, distance in zip(routes, distances):
+                start = paths[route][0].previous(distance)[0].transform
+                start.location.z += 0.45
+                car = world.spawn_actor(bp, start)
+                cars.append(car)
+                car.apply_control(carla.VehicleControl(brake=1.0))
+            for _ in range(30):
+                world.tick()
+            for car, route in zip(cars, routes):
+                car.set_autopilot(True, port)
+                tm.auto_lane_change(car, False)
+                tm.set_desired_speed(car, 18.0)
+                tm.set_route(car, ['Left' if route == 172 else 'Straight'])
+            moving, stopped, released, entered, exited = set(), {}, {}, set(), {}
+            for tick in range(550):
+                world.tick()
+                for car, route in zip(cars, routes):
+                    if route in exited:
+                        continue
+                    speed = car.get_velocity().length()
+                    if speed > 1.0:
+                        moving.add(route)
+                    if route in moving and speed < 0.001:
+                        stopped.setdefault(route, tick)
+                    if route in stopped and car.get_control().throttle > 0:
+                        released.setdefault(route, tick)
+                    wp = road.get_waypoint(car.get_location())
+                    if wp.junction_id == junction.id:
+                        entered.add(route)
+                    elif route in entered:
+                        # The nearest lane may change at the crossing itself.
+                        # Confirm the actual movement by its downstream road.
+                        expected = paths[route][1].next(6.0)[0].road_id
+                        if wp.road_id != expected:
+                            raise RuntimeError(
+                                f'Route {route} reached road {wp.road_id}, expected {expected}'
+                            )
+                        exited[route] = tick
+                if len(exited) == 2:
+                    break
+            for route, distance in zip(routes, distances):
+                a, b = paths[route]
+                writer.writerow(
+                    [
+                        run,
+                        route,
+                        distance,
+                        round(abs(b.s - a.s), 3),
+                        stopped[route],
+                        released[route],
+                        exited[route],
+                    ]
+                )
+        finally:
+            for car in cars:
+                car.destroy()
+            world.tick()
+
+
 def record_approach(world, road, start, tm, port, bp, writer, spacing, target):
     """Follow a slower TM vehicle to a stop, or approach a parked vehicle."""
     moving = target > 0
@@ -93,7 +167,7 @@ def record_approach(world, road, start, tm, port, bp, writer, spacing, target):
         lead.apply_control(carla.VehicleControl(hand_brake=True))
         for _ in range(20):
             world.tick()
-        for margin in ((2.0,) if moving else (2.0, 4.0)):
+        for margin in (2.0,) if moving else (2.0, 4.0):
             tm.set_random_device_seed(42)
             car = world.spawn_actor(bp, start)
             try:
@@ -141,7 +215,8 @@ if __name__ == '__main__':
     pair = parser.add_mutually_exclusive_group()
     pair.add_argument('--parked', action='store_true')
     pair.add_argument('--moving', action='store_true')
+    pair.add_argument('--queue', action='store_true')
     args = parser.parse_args()
     connection = carla.Client('127.0.0.1', args.port)
     connection.set_timeout(10)
-    record(connection, args.tm_port, sys.stdout, args.parked, args.moving)
+    record(connection, args.tm_port, sys.stdout, args.parked, args.moving, args.queue)
