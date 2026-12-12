@@ -1,0 +1,5 @@
+length,dt,time,station,minimum_ego_speed,minimum_rear_speed,minimum_front_speed,order
+120,0.1,8.100,88.684220800163,5.524490773093,10.0,10.0,front>rear>ego
+120,0.5,9.000,96.231839949785,4.968737997257,10.0,10.0,front>rear>ego
+150,0.1,11.100,118.684220800163,5.524490773093,10.0,10.0,front>rear>ego
+150,0.5,12.000,126.231839949785,4.968737997257,10.0,10.0,front>rear>ego

@@ -563,11 +563,14 @@ impl OpenWorldTraffic {
                             target.left_adjacent_lane == Some(lane.index),
                             length + params.min_gap_m,
                         )
-                    && gap >= params.min_gap_m
+                    // Cooperation can start as soon as the bodies are clear.
+                    // The actual lane change still requires the full secure gap.
+                    && gap >= 0.0
                     && gap < driver.secure_gap(speed, v, lead_b)
                     && future_gap >= driver.secure_gap(after, v, lead_b)
                 {
-                    vehicle.lc2013.cooperation = Some((speed - b * dt.min(1.0)).max(0.0));
+                    let decel = if gap < params.min_gap_m { 0.5 * b } else { b };
+                    vehicle.lc2013.cooperation = Some((speed - decel * dt.min(1.0)).max(0.0));
                 }
             }
             if !self.may_change_lane(vehicle, target.index, horizon)
@@ -619,13 +622,45 @@ impl OpenWorldTraffic {
             let cruise = desired(target, vehicle);
             let front_gap = neighbors.leader(station, cruise).0;
             let (target_accel, front_safe, lead) = predict(current, target, neighbors.ahead);
+            // A longitudinally overlapping neighbour is alongside us even
+            // when its centre is just behind ours. Let it clear before merging.
+            if merge
+                && let Some(LaneDrop::Current(end)) = drop
+                && end - station
+                    <= vehicle.lc2013.lookahead_speed * (horizon + params.time_headway_s)
+                        + 2.0 * (length + params.min_gap_m)
+            {
+                let alongside = neighbors.behind.is_some_and(|(id, s, v)| {
+                    let rear_length = self
+                        .vehicle_by_id(id)
+                        .map_or(length, |c| c.dimensions(self.config).0);
+                    v >= speed && station - s < 0.5 * (length + rear_length)
+                });
+                if alongside || (!front_safe && lead.is_some_and(|front| front.speed >= speed)) {
+                    // Lose about half the approach speed over the time of one
+                    // manoeuvre. Never relax the normal front/rear gap checks.
+                    let decel = (params.comfort_decel * grip)
+                        .min(vehicle.lc2013.lookahead_speed / (2.0 * horizon));
+                    let limit = (speed - decel * dt).max(0.0);
+                    vehicle.lc2013.cooperation = Some(limit.min(vehicle.lc2013.speed_cap()));
+                    continue;
+                }
+            }
             if !front_safe {
                 continue;
             }
             let mut new_follower_delta = 0.0;
             if let Some(follower) = neighbors.behind {
-                let (after, rear_safe, _) = predict(follower, target, Some(current));
-                if !rear_safe {
+                let (after, rear_safe, rear_lead) = predict(follower, target, Some(current));
+                // Reserving this lane immediately makes us the follower's
+                // leader. Leave room for its next ballistic step as well.
+                let rear_step = (follower.2 + 0.5 * after * dt).max(0.) * dt;
+                if !rear_safe
+                    || (merge
+                        && rear_lead.is_some_and(|lead| {
+                            lead.gap < rear_step + super::traffic::FOLLOW_CLEARANCE_M
+                        }))
+                {
                     continue;
                 }
                 new_follower_delta = after - predict(follower, target, neighbors.ahead).0;

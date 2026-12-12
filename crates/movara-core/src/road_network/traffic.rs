@@ -57,6 +57,7 @@ fn merged_headway(
 
 const SIGNAL_STOP_MARGIN: f64 = 1.5;
 pub(super) const FOLLOW_MARGIN_M: f64 = 3.2;
+pub(super) const FOLLOW_CLEARANCE_M: f64 = 0.35;
 const CONFLICT_STOP_MARGIN: f64 = 0.35;
 const SAFETY_MARGIN_M: f64 = 0.15;
 const MAX_ACCEL_JERK: f64 = 2.4;
@@ -1032,7 +1033,7 @@ impl OpenWorldTraffic {
                 .filter(|(other, ..)| *other < gap)
                 .map_or((gap, leader_speed, lead_id), |(g, v, _, id)| (g, v, id));
             let nearest_gap = nearest.0;
-            let free_distance = (nearest_gap - 0.35).max(0.0);
+            let free_distance = (nearest_gap - FOLLOW_CLEARANCE_M).max(0.0);
             let rtor = rtor_thresholds(signals.config(), profile);
             let rtor_permitted = view.is_none()
                 && self.right_turn_on_red_permitted(
@@ -1192,7 +1193,7 @@ impl OpenWorldTraffic {
                         speed: f64::INFINITY,
                         emergency_limit: crate::traffic_model::stopping_limit(
                             original.speed,
-                            gap - 0.35,
+                            gap - FOLLOW_CLEARANCE_M,
                             leader_speed,
                             2.5 * braking,
                             dt,
@@ -1235,7 +1236,7 @@ impl OpenWorldTraffic {
                     dt,
                 )
             } else if model == TrafficModelPreset::CarlaTm {
-                follow_speed(stop_distance + 0.35, 0.0, braking)
+                follow_speed(stop_distance + FOLLOW_CLEARANCE_M, 0.0, braking)
             } else {
                 follow_speed(stop_distance + parameters.min_gap_m, 0.0, braking)
             };
@@ -1568,7 +1569,7 @@ impl OpenWorldTraffic {
                 }
                 let first = observed[next]
                     .iter()
-                    .map(|&(id, s, _)| s - center_clearance(id) - 0.35)
+                    .map(|&(id, s, _)| s - center_clearance(id) - FOLLOW_CLEARANCE_M)
                     .min_by(f64::total_cmp)
                     .filter(|_| motion.is_none());
                 if let Some(first) = first

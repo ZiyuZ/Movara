@@ -17,6 +17,47 @@ fn sectioned_world(
     marking: &str,
     tail: f64,
 ) -> OpenWorldTraffic {
+    let (mut net, right, left) = lanes(length, merge, marking, tail);
+    net.entry_lanes = vec![if merge { right } else { left }];
+    let pair = head_start > 0.0;
+    if pair {
+        net.entry_lanes.insert(0, left);
+    }
+    let mut traffic = free_flow(net, if pair { 2 } else { 1 });
+    if pair {
+        assert_eq!(traffic.vehicles()[0].lane_index, right);
+        place_ego(&mut traffic, right, 15. + head_start);
+    }
+    traffic
+}
+
+fn place_ego(traffic: &mut OpenWorldTraffic, lane: usize, station: f64) {
+    let pose = traffic.network().sample_lane_pose(lane, station).unwrap();
+    traffic.set_ego_external_physics(true).unwrap();
+    traffic
+        .sync_ego_pose(pose, Vec3::new(10.0, 0.0, 0.0))
+        .unwrap();
+    traffic.set_ego_external_physics(false).unwrap();
+}
+
+fn free_flow(net: RoadNetwork, target_vehicle_count: usize) -> OpenWorldTraffic {
+    let cfg = TrafficFlowConfig {
+        traffic_model: TrafficModelPreset::Krauss,
+        cruise_speed_mps: 10.0,
+        min_spawn_clearance_m: 30.0,
+        target_vehicle_count,
+        target_cyclist_count: Some(0),
+        heterogeneity: 0.0,
+        ..Default::default()
+    };
+    let mut traffic = OpenWorldTraffic::new_at_cruise(net, cfg, 1).unwrap();
+    let mut p = cfg.traffic_model.default_params();
+    p.dawdle = 0.0;
+    traffic.set_traffic_params(p).unwrap();
+    traffic
+}
+
+fn lanes(length: f64, merge: bool, marking: &str, tail: f64) -> (RoadNetwork, usize, usize) {
     let continuation = if merge {
         format!(
             r#"<laneSection s="{length}"><right><lane id="-1" type="driving">
@@ -60,7 +101,7 @@ fn sectioned_world(
         <lane id="-2" type="driving">{outer}
         <width sOffset="0" a="3.5" b="0" c="0" d="0"/><speed sOffset="0" max="10" unit="m/s"/></lane>
         </right></laneSection>{split}{continuation}</lanes></road></OpenDRIVE>"#)).unwrap();
-    let mut net = RoadNetwork::from_opendrive(&road, 2.5).unwrap();
+    let net = RoadNetwork::from_opendrive(&road, 2.5).unwrap();
     let right = net
         .driving_lanes
         .iter()
@@ -70,37 +111,89 @@ fn sectioned_world(
     let left = net.driving_lanes[right].left_adjacent_lane.unwrap();
     assert_eq!(net.driving_lanes[right].successors.is_empty(), tail == 0.);
     assert_eq!(!net.driving_lanes[left].successors.is_empty(), merge);
-    net.entry_lanes = vec![if merge { right } else { left }];
-    let pair = head_start > 0.0;
-    if pair {
-        net.entry_lanes.insert(0, left);
+    (net, right, left)
+}
+
+fn parallel_world(length: f64) -> (OpenWorldTraffic, usize, usize) {
+    let (mut net, right, left) = lanes(length, true, "", 0.);
+    // Seed the two approaches at 15 m and place the third car 30 m ahead.
+    net.entry_lanes = net.driving_lanes[left].successors.clone();
+    let mut world = free_flow(net, 3);
+    place_ego(&mut world, left, 45.);
+    let ego = world
+        .vehicles()
+        .iter()
+        .position(|v| v.lane_index == right)
+        .unwrap();
+    (world, ego, 3 - ego)
+}
+
+#[test]
+fn merge_order_depends_on_body_overlap_and_mainline_cooperation() {
+    for (data, parallel, count) in [
+        (include_str!("sumo/parallel_merges.csv"), true, 4),
+        (include_str!("sumo/offset_merges.csv"), false, 10),
+    ] {
+        assert_eq!(data.lines().skip(1).count(), count);
+        for row in data.lines().skip(1) {
+            let cols: Vec<_> = row.split(',').collect();
+            let num = |i: usize| cols[i].parse::<f64>().unwrap();
+            let dt = num(1);
+            let (mut traffic, ego, rear) = if parallel {
+                parallel_world(num(0))
+            } else {
+                (world(120., true, num(0)), 0, 1)
+            };
+            let source = traffic.vehicles()[ego].lane_index;
+            let target = traffic.network().driving_lanes[source]
+                .left_adjacent_lane
+                .unwrap();
+            let exit = traffic.network().driving_lanes[target].successors[0];
+            let mut minimum = [10.0_f64; 3];
+            let mut request = None;
+            for tick in 1..=(20. / dt).round() as u32 {
+                traffic.step(dt).unwrap();
+                assert_eq!(
+                    traffic.total_despawned(),
+                    0,
+                    "missed merge on {row} at tick {tick}"
+                );
+                let cars = traffic.vehicles();
+                if let Some(change) = cars[ego].lane_change {
+                    assert_eq!(change.target_lane, target);
+                    assert!((cars[rear].pose.position.x - cars[ego].pose.position.x).abs() > 4.4);
+                    request.get_or_insert((f64::from(tick) * dt, cars[ego].s_along_lane));
+                }
+                for (i, car) in cars.iter().enumerate() {
+                    minimum[i] = minimum[i].min(car.speed);
+                    let step = car.longitudinal_step.unwrap();
+                    assert!(
+                        !step.travel_limited && !step.swept_clipped,
+                        "{row} {tick} {step:?}"
+                    );
+                }
+            }
+            let (time, station) = request.unwrap();
+            let cars = traffic.vehicles();
+            assert!(cars.iter().all(|car| car.lane_index == exit));
+            let mut order = vec![(ego, "ego"), (rear, "rear")];
+            if parallel {
+                order.push((0, "front"));
+                assert!((minimum[0] - num(6)).abs() <= 0.5);
+            }
+            order.sort_by(|a, b| cars[b.0].s_along_lane.total_cmp(&cars[a.0].s_along_lane));
+            let actual = order.iter().map(|v| v.1).collect::<Vec<_>>().join(">");
+            println!(
+                "{row} observed {time} {station} min {} {} {actual}",
+                minimum[ego], minimum[rear]
+            );
+            assert_eq!(&actual, cols.last().unwrap());
+            assert!((time - num(2)).abs() <= 1. && (station - num(3)).abs() <= 10.);
+            let keeps_speed = if actual.ends_with("ego") { rear } else { ego };
+            assert!(minimum[keeps_speed] >= 9.5);
+            assert!((minimum[ego] - num(4)).abs() <= 2. && (minimum[rear] - num(5)).abs() <= 2.);
+        }
     }
-    let cfg = TrafficFlowConfig {
-        traffic_model: TrafficModelPreset::Krauss,
-        cruise_speed_mps: 10.0,
-        min_spawn_clearance_m: 30.0,
-        target_vehicle_count: if pair { 2 } else { 1 },
-        target_cyclist_count: Some(0),
-        heterogeneity: 0.0,
-        ..Default::default()
-    };
-    let mut traffic = OpenWorldTraffic::new_at_cruise(net, cfg, 1).unwrap();
-    let mut p = cfg.traffic_model.default_params();
-    p.dawdle = 0.0;
-    traffic.set_traffic_params(p).unwrap();
-    if pair {
-        assert_eq!(traffic.vehicles()[0].lane_index, right);
-        let pose = traffic
-            .network()
-            .sample_lane_pose(right, 15.0 + head_start)
-            .unwrap();
-        traffic.set_ego_external_physics(true).unwrap();
-        traffic
-            .sync_ego_pose(pose, Vec3::new(10.0, 0.0, 0.0))
-            .unwrap();
-        traffic.set_ego_external_physics(false).unwrap();
-    }
-    traffic
 }
 
 #[test]
