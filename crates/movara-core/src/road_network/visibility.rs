@@ -71,6 +71,53 @@ fn closest_xy(pose: Pose3, length: f64, width: f64, point: Vec3) -> Vec3 {
     )
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct Sight {
+    pub visible: bool,
+    pub occluder_id: Option<u64>,
+}
+
+/// Index the actual OpenDRIVE light locations on each controlled approach.
+/// A ground-level marker denotes a pole base. Only a missing binding warrants
+/// a virtual light at the lane end; an occluded real light stays occluded.
+pub(super) fn signal_samples(network: &super::RoadNetwork) -> Result<Vec<Vec<Vec3>>, CoreError> {
+    let mut points = vec![Vec::new(); network.driving_lanes.len()];
+    for light in network
+        .signals
+        .iter()
+        .filter(|l| l.dynamic && l.signal_group.is_some())
+    {
+        for &index in &light.lane_indices {
+            let lane = network
+                .driving_lanes
+                .get(index)
+                .ok_or_else(|| parameter_error("signal.lane_indices", "unknown signal lane"))?;
+            let station = (light.road_s - lane.road_s_start) * lane.road_s_direction;
+            if lane.signal_junction_id.is_none()
+                || !(0.5 * lane.length..=lane.length + 1e-6).contains(&station)
+            {
+                continue;
+            }
+            let surface = network
+                .sample_lane_pose(index, station.min(lane.length))?
+                .position;
+            let mut point = light.position;
+            if point.z - surface.z < 1.5 {
+                point.z = surface.z + 3.0;
+            }
+            points[index].push(point);
+        }
+    }
+    for lane in &network.driving_lanes {
+        if lane.signal_junction_id.is_some() && points[lane.index].is_empty() {
+            let mut point = network.sample_lane_pose(lane.index, lane.length)?.position;
+            point.z += 3.0;
+            points[lane.index].push(point);
+        }
+    }
+    Ok(points)
+}
+
 impl OpenWorldTraffic {
     fn eye(&self, driver: &NetworkVehicle) -> Vec3 {
         let mut point = driver.pose.position;
@@ -86,6 +133,7 @@ impl OpenWorldTraffic {
         config: PerceptionConfig,
     ) -> bool {
         self.visible_sample(driver, target, target_id, self.eye(driver), config)
+            .visible
     }
 
     pub(super) fn observes_pedestrian(
@@ -93,8 +141,14 @@ impl OpenWorldTraffic {
         driver: &NetworkVehicle,
         target: &NetworkPedestrian,
         config: PerceptionConfig,
-    ) -> bool {
-        self.can_observe(driver, torso(target), Some(target.id), config)
+    ) -> Sight {
+        self.visible_sample(
+            driver,
+            torso(target),
+            Some(target.id),
+            self.eye(driver),
+            config,
+        )
     }
 
     pub(super) fn observes_vehicle(
@@ -102,15 +156,17 @@ impl OpenWorldTraffic {
         driver: &NetworkVehicle,
         target: &NetworkVehicle,
         config: PerceptionConfig,
-    ) -> bool {
-        driver.id != target.id
-            && self.observes_body(
-                driver,
-                target.pose,
-                target.dimensions(self.config),
-                target.id,
-                config,
-            )
+    ) -> Sight {
+        if driver.id == target.id {
+            return Sight::default();
+        }
+        self.observes_body(
+            driver,
+            target.pose,
+            target.dimensions(self.config),
+            target.id,
+            config,
+        )
     }
 
     pub(super) fn observes_hazard(
@@ -118,7 +174,7 @@ impl OpenWorldTraffic {
         driver: &NetworkVehicle,
         target: &RoadHazard,
         config: PerceptionConfig,
-    ) -> bool {
+    ) -> Sight {
         self.observes_body(
             driver,
             target.pose,
@@ -135,7 +191,7 @@ impl OpenWorldTraffic {
         (length, width, height): (f64, f64, f64),
         id: u64,
         config: PerceptionConfig,
-    ) -> bool {
+    ) -> Sight {
         // Range is bumper-to-bumper on a straight lane. Keep the eye inside
         // the car for occlusion and bearing, including targets at its flank.
         let mut sample = closest_xy(pose, length, width, driver.pose.position);
@@ -153,13 +209,13 @@ impl OpenWorldTraffic {
         target_id: Option<u64>,
         origin: Vec3,
         config: PerceptionConfig,
-    ) -> bool {
+    ) -> Sight {
         let range = config.range_m.min(self.environment.fog_visibility_m);
         let distance = (target.x - origin.x)
             .hypot(target.y - origin.y)
             .hypot(target.z - origin.z);
         if !distance.is_finite() || distance > range + 1e-9 {
-            return false;
+            return Sight::default();
         }
         let eye = self.eye(driver);
         if config.fov_rad < TAU {
@@ -168,12 +224,22 @@ impl OpenWorldTraffic {
             let dy = target.y - eye.y;
             let angle = (dy * cos - dx * sin).atan2(dx * cos + dy * sin);
             if (dx != 0.0 || dy != 0.0) && angle.abs() > config.fov_rad * 0.5 + 1e-12 {
-                return false;
+                return Sight::default();
             }
         }
-        self.occluders(driver.id, eye, target, target_id)
-            .next()
-            .is_none()
+        let mut hits = self.occluders(driver.id, eye, target, target_id);
+        // Coverage probes only need a yes/no answer. Actor diagnostics also
+        // identify the nearest blocker, with a stable tie-break for equal depth.
+        let occluder_id = if target_id.is_some() {
+            hits.min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
+        } else {
+            hits.next()
+        }
+        .map(|(_, id)| id);
+        Sight {
+            visible: occluder_id.is_none(),
+            occluder_id,
+        }
     }
 
     /// Return the first motor vehicle blocking the sightline to a pedestrian.
@@ -353,23 +419,47 @@ mod tests {
         let driver = world.vehicles[0].clone();
         world.vehicles[1].pose.position.x =
             driver.pose.position.x + world.config.vehicle_length + 6.0;
-        assert!(world.observes_vehicle(&driver, &world.vehicles[1], config));
+        assert!(
+            world
+                .observes_vehicle(&driver, &world.vehicles[1], config)
+                .visible
+        );
         world.vehicles[1].pose.position.x += 0.001;
-        assert!(!world.observes_vehicle(&driver, &world.vehicles[1], config));
+        assert!(
+            !world
+                .observes_vehicle(&driver, &world.vehicles[1], config)
+                .visible
+        );
         world.vehicles[1].pose.position.x -= 0.002;
         world.environment.fog_visibility_m = 5.99;
-        assert!(!world.observes_vehicle(&driver, &world.vehicles[1], config));
+        assert!(
+            !world
+                .observes_vehicle(&driver, &world.vehicles[1], config)
+                .visible
+        );
         world.vehicles.truncate(1);
         let length = HazardKind::FallenCargo.dimensions().0;
         let offset = (world.config.vehicle_length + length) * 0.5;
         world
             .spawn_hazard_ahead_of_ego(HazardKind::FallenCargo, offset + 6.0)
             .unwrap();
-        assert!(!world.observes_hazard(&driver, &world.hazards[0], config));
+        assert!(
+            !world
+                .observes_hazard(&driver, &world.hazards[0], config)
+                .visible
+        );
         world.environment.fog_visibility_m = 6.0;
-        assert!(world.observes_hazard(&driver, &world.hazards[0], config));
+        assert!(
+            world
+                .observes_hazard(&driver, &world.hazards[0], config)
+                .visible
+        );
         world.hazards[0].pose.position.z = 6.0;
-        assert!(!world.observes_hazard(&driver, &world.hazards[0], config));
+        assert!(
+            !world
+                .observes_hazard(&driver, &world.hazards[0], config)
+                .visible
+        );
     }
 
     #[test]
@@ -404,7 +494,7 @@ mod tests {
         let near = driver.pose.position.x + world.config.vehicle_length + 0.01;
         world.vehicles[1].pose.position.x = near;
         let target = &world.vehicles[1];
-        assert!(world.observes_vehicle(&driver, target, config));
+        assert!(world.observes_vehicle(&driver, target, config).visible);
         let point = world.eye(target);
         let wide = PerceptionConfig::default();
         assert!(!world.can_observe(&driver, point, None, wide));
@@ -420,15 +510,43 @@ mod tests {
         world
             .spawn_hazard_ahead_of_ego(HazardKind::Cone, 22.0)
             .unwrap();
-        assert!(!world.observes_vehicle(&driver, &driver, config));
-        assert!(world.observes_vehicle(&driver, &world.vehicles[1], config));
-        assert!(!world.observes_vehicle(&driver, &world.vehicles[2], config));
-        assert!(!world.observes_hazard(&driver, &world.hazards[0], config));
-        assert!(!world.observes_pedestrian(&driver, &world.pedestrians[0], config));
+        assert!(!world.observes_vehicle(&driver, &driver, config).visible);
+        assert!(
+            world
+                .observes_vehicle(&driver, &world.vehicles[1], config)
+                .visible
+        );
+        assert!(
+            !world
+                .observes_vehicle(&driver, &world.vehicles[2], config)
+                .visible
+        );
+        assert!(
+            !world
+                .observes_hazard(&driver, &world.hazards[0], config)
+                .visible
+        );
+        assert!(
+            !world
+                .observes_pedestrian(&driver, &world.pedestrians[0], config)
+                .visible
+        );
         world.vehicles[1].pose.position.z = 5.0;
-        assert!(world.observes_vehicle(&driver, &world.vehicles[2], config));
-        assert!(world.observes_hazard(&driver, &world.hazards[0], config));
-        assert!(world.observes_pedestrian(&driver, &world.pedestrians[0], config));
+        assert!(
+            world
+                .observes_vehicle(&driver, &world.vehicles[2], config)
+                .visible
+        );
+        assert!(
+            world
+                .observes_hazard(&driver, &world.hazards[0], config)
+                .visible
+        );
+        assert!(
+            world
+                .observes_pedestrian(&driver, &world.pedestrians[0], config)
+                .visible
+        );
     }
 
     #[test]
@@ -450,5 +568,46 @@ mod tests {
         let entry = |x| segment_entry(from, to, Pose3::planar(x, 0.0, 0.0), (4.0, 2.0, 1.5));
         assert_eq!(entry(4.0), None);
         assert_eq!(entry(7.0), Some(0.75));
+    }
+
+    #[test]
+    fn sampled_track_expires_and_never_reads_hidden_motion() {
+        let mut world = street();
+        world.set_traffic_model(crate::TrafficModelPreset::MovaraNative);
+        let driver = &world.vehicles[0].clone();
+        let mut sensor = super::super::native::Driver::default();
+        let id = world.vehicles[2].id;
+        let lane = world.vehicles[2].lane_index;
+        let old = world.vehicles[2].s_along_lane;
+        world.vehicles[2].speed = 4.;
+        world.vehicles[1].pose.position.z = 5.;
+        sensor.observe(&world, driver).unwrap();
+        world.vehicles[1].pose.position.z = 0.;
+        world.vehicles[2].pose.position.x += 10.;
+        world.vehicles[2].s_along_lane += 10.;
+        world.vehicles[2].speed = 0.;
+        for time in [0.02, 0.2, 0.4, 0.5, 0.52] {
+            world.event_time = time;
+            sensor.observe(&world, driver).unwrap();
+            let lanes = sensor.frame.occupants(&world);
+            let record = lanes[lane].iter().find(|t| t.0 == id);
+            if time <= 0.5 {
+                let (_, station, speed) = record.unwrap();
+                assert!((*station - old - 4. * time).abs() < 1e-8);
+                assert_eq!(*speed, 4.);
+            } else {
+                assert!(record.is_none());
+            }
+        }
+        let blocker = world.vehicles[1].id;
+        world.native_drivers.insert(driver.id, sensor);
+        let row = world
+            .native_observations(driver.id)
+            .unwrap()
+            .into_iter()
+            .find(|r| r.id == id)
+            .unwrap();
+        assert_eq!(row.occluder_id, Some(blocker));
+        assert!(!row.visible && !row.remembered && !row.available);
     }
 }

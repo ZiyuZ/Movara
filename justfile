@@ -25,7 +25,7 @@ test:
 verify-traffic:
     cargo.exe test --locked -p movara-scene compiled_network_preserves_traffic_decisions
     cargo.exe test --locked -p movara-core --test carla_reference --test sumo_reference --test sumo_lane_change -- --nocapture --test-threads=1
-    cargo.exe test --locked -p movara-core --test phase2_conflict_graph --test phase2q_lane_change --test phase2t_carla_tm_and_crossing --test phase2r_multimodal --test occluded_crossing --test native_braking
+    cargo.exe test --locked -p movara-core --test phase2_conflict_graph --test phase2q_lane_change --test phase2t_carla_tm_and_crossing --test phase2r_multimodal --test occluded_crossing --test native_braking --test native_lane_change
 
 run-server *args="":
     cargo.exe run -p movara-server -- {{ args }}

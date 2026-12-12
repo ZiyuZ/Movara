@@ -660,16 +660,11 @@ impl OpenWorldTraffic {
             } else {
                 None
             };
-            // A narrow or stale frame cannot rule out an unseen rear vehicle.
-            let fresh = driver.as_ref().is_none_or(|d| {
-                d.frame.time == Some(self.event_time)
-                    && d.config(self).perception.fov_rad == std::f64::consts::TAU
-            });
             let lane = &self.network.driving_lanes[vehicle.lane_index];
             let can_change = driver.is_none()
                 || (vehicle.lane_change.is_none()
                     && (lane.left_adjacent_lane.is_some() || lane.right_adjacent_lane.is_some()));
-            if vehicle.tm_lane_changes() && !route_selected && fresh && can_change {
+            if vehicle.tm_lane_changes() && !route_selected && can_change {
                 let view = driver.as_ref().map(|d| d.frame.as_ref());
                 let perceived = view.map(|f| f.occupants(self));
                 self.plan_lane_change(
@@ -948,7 +943,8 @@ impl OpenWorldTraffic {
                     .yaw,
                 ..original.pose
             };
-            let hazard_distance = self.hazard_distance(view, hazard_pose, (length, width, height));
+            let (hazard_distance, hazard_id) =
+                self.nearest_hazard(view, hazard_pose, (length, width, height));
             let queued = model != TrafficModelPreset::CarlaTm
                 && lane.signal_junction_id.is_some()
                 && vehicle.queue_departure(
@@ -990,15 +986,13 @@ impl OpenWorldTraffic {
                 consider_stop(0.0, StopReason::DepartureDelay);
             }
             consider_stop(signal_distance, line_reason);
-            consider_stop(
-                self.pedestrian_yield_distance_within(
-                    original,
-                    view.map_or(&pedestrians, |v| &v.pedestrians),
-                    CROSS_LANE_RANGE_M,
-                    view,
-                ),
-                StopReason::Pedestrian,
+            let (pedestrian_distance, pedestrian_id) = self.pedestrian_yield_distance_within(
+                original,
+                view.map_or(&pedestrians, |v| &v.pedestrians),
+                CROSS_LANE_RANGE_M,
+                view,
             );
+            consider_stop(pedestrian_distance, StopReason::Pedestrian);
             consider_stop(
                 conflict_stop.min(target_conflict.max(0.0)),
                 StopReason::Conflict,
@@ -1013,15 +1007,19 @@ impl OpenWorldTraffic {
                     StopReason::LaneChange,
                 );
             }
-            if self.ego_external_physics
-                && let Some(ego) = view.map_or_else(|| Some(&self.vehicles[0]), |f| f.ego.as_ref())
-            {
+            // The handoff to or from physics control also has to reach the
+            // observer through a sample. A pending frame keeps its own ego.
+            let observed_ego = view.map_or_else(
+                || self.ego_external_physics.then(|| &self.vehicles[0]),
+                |f| f.ego.as_ref(),
+            );
+            if let Some(ego) = observed_ego {
                 let preview = SweptObbSafetyFilter {
                     footprint: rect,
                     clearance: safety_clearance,
                     height,
                     vehicles: &BTreeMap::from([(ego.id, body(ego, self.config))]),
-                    external_ego,
+                    external_ego: Some(ego.id),
                     pedestrians: &[],
                     hazards: &[],
                 };
@@ -1223,6 +1221,12 @@ impl OpenWorldTraffic {
                     self,
                     &mut step,
                     super::native::DrivingConditions {
+                        stop_id: match stop_reason {
+                            Some(StopReason::Pedestrian) => pedestrian_id,
+                            Some(StopReason::Hazard) => hazard_id,
+                            Some(StopReason::ExternalEgo) => observed_ego.map(|car| car.id),
+                            _ => None,
+                        },
                         friction,
                         dt,
                         pressure: original.brake_fraction,
@@ -1798,7 +1802,9 @@ impl OpenWorldTraffic {
                 + super::pedestrians::CROSS_LANE_MARGIN_M
                 + 0.5,
         );
-        if self.pedestrian_yield_distance_within(vehicle, pedestrians, ped_range, None)
+        if self
+            .pedestrian_yield_distance_within(vehicle, pedestrians, ped_range, None)
+            .0
             <= rtor.min_ped_gap_m
         {
             return false;

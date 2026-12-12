@@ -12,6 +12,100 @@ use super::{DirectedLane, LaneChange, NetworkVehicle, OpenWorldTraffic, RoadNetw
 const SIGNAL_LEAD_S: f64 = 0.35;
 pub(super) const COOLDOWN_S: f64 = 3.5;
 const STOPPED_S: f64 = 4.0;
+const MAX_VIEW_AGE_S: f64 = 1.0;
+const PROBE_STEP_M: f64 = 2.0;
+const LONGEST_CHANGE_S: f64 = 3.0 + SIGNAL_LEAD_S;
+
+fn rear_lookback(limit: f64, speed: f64, age: f64, horizon: f64, headway: f64) -> f64 {
+    limit * age + (limit * headway).max((limit - speed).max(0.) * horizon)
+}
+
+/// Contiguous sight distance on a neighboring lane, measured at sample time.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct LaneView {
+    lane: usize,
+    rear: f64,
+    front: f64,
+}
+
+impl OpenWorldTraffic {
+    pub(super) fn sample_lane_views(
+        &self,
+        car: &NetworkVehicle,
+        config: super::PerceptionConfig,
+    ) -> Result<Vec<LaneView>, CoreError> {
+        let lane = &self.network.driving_lanes[car.lane_index];
+        let mut views = Vec::new();
+        if car.lane_change.is_some() || car.lane_change_cooldown_s > MAX_VIEW_AGE_S {
+            return Ok(views);
+        }
+        for index in [lane.left_adjacent_lane, lane.right_adjacent_lane]
+            .into_iter()
+            .flatten()
+        {
+            let target = &self.network.driving_lanes[index];
+            let station = car.s_along_lane;
+            if station > target.length {
+                continue;
+            }
+            // Test the near side of a car, as in observes_vehicle. Stop at the
+            // first blind interval even if the road becomes visible again.
+            let visible = |s| -> Result<bool, CoreError> {
+                let pose = self.network.sample_lane_pose(index, s)?;
+                let (sin, cos) = pose.yaw.sin_cos();
+                let mut point = pose.position;
+                let offset =
+                    (car.pose.position.y - point.y) * cos - (car.pose.position.x - point.x) * sin;
+                let side = 0.5 * self.config.vehicle_width * offset.signum();
+                point.x -= side * sin;
+                point.y += side * cos;
+                point.z += 0.8 * self.config.vehicle_height;
+                Ok(self.can_observe(car, point, None, config))
+            };
+            if !visible(station)? {
+                continue;
+            }
+            // Bound the scan by the maneuver envelope. A reused frame must
+            // also cover travel between sensing and the decision.
+            let params = driver_parameters(self.traffic_model_params(), car.driver_profile);
+            let margin = self.config.vehicle_length + params.min_gap_m;
+            let age = if config.sample_period_s == 0. && config.reaction_delay_s == 0. {
+                0.
+            } else {
+                MAX_VIEW_AGE_S
+            };
+            let top = car.speed + params.max_accel * age;
+            let rear = margin
+                + rear_lookback(
+                    target.speed_limit,
+                    car.speed,
+                    age,
+                    LONGEST_CHANGE_S,
+                    params.time_headway_s,
+                );
+            let front = margin + top * (age + LONGEST_CHANGE_S);
+            let scan = |direction: f64, distance: f64| -> Result<f64, CoreError> {
+                let mut end = station;
+                let steps = (distance / PROBE_STEP_M).ceil().min(60.) as u32;
+                for step in 1..=steps {
+                    let s = (station + direction * PROBE_STEP_M * f64::from(step))
+                        .clamp(0., target.length);
+                    if s == end || !visible(s)? {
+                        break;
+                    }
+                    end = s;
+                }
+                Ok(end)
+            };
+            views.push(LaneView {
+                lane: index,
+                rear: scan(-1., rear)?,
+                front: scan(1., front)?,
+            });
+        }
+        Ok(views)
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct LaneChangeMemory {
@@ -64,6 +158,66 @@ pub(super) struct Neighbors {
 }
 
 impl Neighbors {
+    fn observed_gap_safe(
+        &self,
+        target: &DirectedLane,
+        vehicle: &NetworkVehicle,
+        frame: &super::native::Frame,
+        world: &OpenWorldTraffic,
+        horizon: f64,
+        params: TrafficModelParams,
+    ) -> bool {
+        let Some(time) = frame.time else {
+            return false;
+        };
+        let age = world.event_time - time;
+        if age > MAX_VIEW_AGE_S + 1e-9 {
+            return false;
+        }
+        let length = vehicle.dimensions(world.config).0;
+        let Some(view) = frame.lane_views.iter().find(|v| v.lane == target.index) else {
+            return false;
+        };
+        let s = vehicle.s_along_lane;
+        let speed = vehicle.speed;
+        // Outside the observed interval assume a stopped leader and a follower
+        // at the lane limit. A detected neighbor can itself end the sightline.
+        let margin = length + params.min_gap_m;
+        let mut front = s + margin + speed * horizon;
+        let mut rear = s
+            - margin
+            - rear_lookback(
+                target.speed_limit,
+                speed,
+                age,
+                horizon,
+                params.time_headway_s,
+            );
+        let edge = 0.5 * length + PROBE_STEP_M;
+        if let Some((id, position, v)) = self.ahead {
+            let dv = (9.81 * age).min(v);
+            if frame.remembered.contains_key(&id)
+                || position - s < margin + dv * age + (speed - v + dv).max(0.) * horizon
+            {
+                return false;
+            }
+            front = front.min(position - v * age - edge);
+        }
+        if let Some((id, position, v)) = self.behind {
+            let dv = params.max_accel * age;
+            if frame.remembered.contains_key(&id)
+                || s - position < margin + 0.5 * dv * age + (v + dv - speed).max(0.) * horizon
+            {
+                return false;
+            }
+            rear = rear.max(position - v * age + edge);
+        }
+        if target.predecessors.is_empty() {
+            rear = rear.max(0.);
+        }
+        view.rear <= rear && view.front >= front
+    }
+
     pub(super) fn at(lane: &[Occupant], vehicle: &NetworkVehicle) -> Self {
         let mut neighbors = Self::default();
         for &(id, station, speed) in lane {
@@ -201,9 +355,12 @@ impl OpenWorldTraffic {
         };
         let source_cruise = desired(lane, vehicle);
         let source_gap = here.leader(station, source_cruise).0;
-        // Test the candidate and both affected followers with their own
-        // headway, tire grip and view of the proposed leader's braking.
-        let predict = |car: &NetworkVehicle, lane: &DirectedLane, front: Option<Occupant>| {
+        // Native drivers estimate follower behavior using their own profile
+        // and sampled kinematics. Other presets know each driver's profile.
+        let predict = |state: Occupant, lane: &DirectedLane, front: Option<Occupant>| {
+            let (id, position, velocity) = state;
+            let profile_id = if view.is_some() { vehicle.id } else { id };
+            let car = self.vehicle_by_id(profile_id).expect("known lane occupant");
             let cruise = desired(lane, car);
             let grip = self.effective_friction_at(car.pose.position);
             let mut p = if car.is_cyclist() {
@@ -217,19 +374,23 @@ impl OpenWorldTraffic {
                 self.traffic_model()
             };
             let lead = front.map(|(id, s, v)| {
-                let other = self.vehicle_by_id(id);
+                let other = if view.is_some() {
+                    None
+                } else {
+                    self.vehicle_by_id(id)
+                };
                 let clearance = 0.5
                     * (car.dimensions(self.config).0
                         + other.map_or(length, |o| o.dimensions(self.config).0));
                 Leader {
-                    gap: s - car.s_along_lane - clearance,
+                    gap: s - position - clearance,
                     speed: v,
                     apparent_decel: other
                         .map_or(p.comfort_decel * grip, |o| self.apparent_decel(o)),
                 }
             });
             let gap = lead.map_or(f64::INFINITY, |l| l.gap);
-            let relative = car.speed - lead.map_or(cruise, |l| l.speed);
+            let relative = velocity - lead.map_or(cruise, |l| l.speed);
             let driver = model.sumo_driver(p, grip);
             let accel = if model == TrafficModelPreset::CarlaTm {
                 p.min_gap_m = car.tm_margin(p.min_gap_m);
@@ -239,29 +400,29 @@ impl OpenWorldTraffic {
                 };
                 let (id, v) = front.map_or((0, cruise), |(id, _, v)| (id, v));
                 let (speed, _) = car.tm_controller().drive(
-                    car.speed,
+                    velocity,
                     cruise,
                     (gap, v, id),
                     f64::INFINITY,
                     effective,
                     dt,
                 );
-                (speed - car.speed) / dt
+                (speed - velocity) / dt
             } else if let Some(driver) = driver
                 && model == TrafficModelPreset::Krauss
             {
                 (driver
-                    .follow(Integration::Ballistic, car.speed, cruise, lead, dt)
+                    .follow(Integration::Ballistic, velocity, cruise, lead, dt)
                     .speed
-                    - car.speed)
+                    - velocity)
                     / dt
             } else {
-                p.compute_idm_acceleration(car.speed, cruise, gap, relative, grip)
+                p.compute_idm_acceleration(velocity, cruise, gap, relative, grip)
             };
             let mut required = p.min_gap_m.max(1.0) + relative.max(0.0) * 0.6;
             if let (Some(driver), Some(lead)) = (driver, lead) {
                 required =
-                    required.max(driver.secure_gap(car.speed, lead.speed, lead.apparent_decel));
+                    required.max(driver.secure_gap(velocity, lead.speed, lead.apparent_decel));
             }
             (
                 accel,
@@ -269,14 +430,15 @@ impl OpenWorldTraffic {
                 lead,
             )
         };
-        let current = Some((vehicle.id, station, speed));
-        let source_accel = predict(vehicle, lane, here.ahead).0;
-        let stalled = here.ahead.is_some_and(|(id, s, _)| {
-            s - station - length <= 30.0
-                && self
-                    .vehicle_by_id(id)
-                    .is_some_and(|car| car.stopped_s >= STOPPED_S)
-        });
+        let current = (vehicle.id, station, speed);
+        let source_accel = predict(current, lane, here.ahead).0;
+        let stalled = view.is_none()
+            && here.ahead.is_some_and(|(id, s, _)| {
+                s - station - length <= 30.0
+                    && self
+                        .vehicle_by_id(id)
+                        .is_some_and(|car| car.stopped_s >= STOPPED_S)
+            });
         let color_stop = |target: &DirectedLane| {
             view.map_or_else(|| red_or_yellow_stop(target, signals), |v| v.stop(target))
         };
@@ -376,28 +538,35 @@ impl OpenWorldTraffic {
                 continue;
             }
             let neighbors = Neighbors::at(&occupants[target.index], vehicle);
+            if let Some(frame) = view
+                && !neighbors.observed_gap_safe(
+                    target,
+                    vehicle,
+                    frame,
+                    self,
+                    duration + SIGNAL_LEAD_S,
+                    params,
+                )
+            {
+                continue;
+            }
             let cruise = desired(target, vehicle);
             let front_gap = neighbors.leader(station, cruise).0;
-            let (target_accel, front_safe, lead) = predict(vehicle, target, neighbors.ahead);
+            let (target_accel, front_safe, lead) = predict(current, target, neighbors.ahead);
             if !front_safe {
                 continue;
             }
             let mut new_follower_delta = 0.0;
-            if let Some((id, _, _)) = neighbors.behind
-                && let Some(follower) = self.vehicle_by_id(id)
-            {
-                let (after, rear_safe, _) = predict(follower, target, current);
+            if let Some(follower) = neighbors.behind {
+                let (after, rear_safe, _) = predict(follower, target, Some(current));
                 if !rear_safe {
                     continue;
                 }
                 new_follower_delta = after - predict(follower, target, neighbors.ahead).0;
             }
-            let old_follower_delta = here
-                .behind
-                .and_then(|(id, _, _)| self.vehicle_by_id(id))
-                .map_or(0.0, |follower| {
-                    predict(follower, lane, here.ahead).0 - predict(follower, lane, current).0
-                });
+            let old_follower_delta = here.behind.map_or(0.0, |follower| {
+                predict(follower, lane, here.ahead).0 - predict(follower, lane, Some(current)).0
+            });
             let incentive = target_accel - source_accel
                 + politeness * (new_follower_delta + old_follower_delta);
             let bypass = blocked
@@ -479,13 +648,26 @@ impl OpenWorldTraffic {
         &self,
         view: Option<&super::native::Frame>,
         pose: Pose3,
-        (length, width, height): (f64, f64, f64),
+        dimensions: (f64, f64, f64),
     ) -> f64 {
+        self.nearest_hazard(view, pose, dimensions).0
+    }
+
+    pub(super) fn nearest_hazard(
+        &self,
+        view: Option<&super::native::Frame>,
+        pose: Pose3,
+        (length, width, height): (f64, f64, f64),
+    ) -> (f64, Option<u64>) {
         view.map_or(&self.hazards, |v| &v.hazards)
             .iter()
-            .filter_map(|hazard| hazard.stop_distance(pose, length, width, height))
-            .min_by(f64::total_cmp)
-            .unwrap_or(f64::INFINITY)
+            .filter_map(|hazard| {
+                hazard
+                    .stop_distance(pose, length, width, height)
+                    .map(|d| (d, Some(hazard.id)))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
+            .unwrap_or((f64::INFINITY, None))
     }
 }
 

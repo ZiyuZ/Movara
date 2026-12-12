@@ -32,6 +32,8 @@ pub struct NativeObservation {
     pub first_detected_s: Option<f64>,
     pub visible: bool,
     pub available: bool,
+    pub occluder_id: Option<u64>,
+    pub remembered: bool,
 }
 
 /// Absolute simulation times, positive magnitudes for deceleration.
@@ -47,6 +49,12 @@ pub struct NativeStep {
     pub brake_fraction: f64,
     pub stop_time_s: Option<f64>,
     pub observation_time_s: Option<f64>,
+    /// Current braking maneuver, local to this driver. None when idle.
+    pub brake_episode_id: Option<u64>,
+    pub brake_target_id: Option<u64>,
+    pub holding_stop: bool,
+    /// Starting now, at this step's surface grip. No perception delay.
+    pub estimated_stop_distance_m: Option<f64>,
     pub first_brake_request_s: Option<f64>,
     pub brake_start_s: Option<f64>,
     pub crossed_stop_line: bool,
@@ -54,6 +62,11 @@ pub struct NativeStep {
 }
 
 impl NetworkVehicle {
+    /// Contact that first immobilized this vehicle, even after later impacts.
+    pub fn accident_contact_id(&self) -> Option<crate::ContactId> {
+        self.accident.map(|(id, _)| id)
+    }
+
     pub(super) fn apply_brake_sample(&mut self, sample: braking::Sample, start: f64) {
         self.brake_fraction = sample.brake_fraction;
         if let Some(step) = self
@@ -64,7 +77,9 @@ impl NetworkVehicle {
             step.brake_fraction = sample.brake_fraction;
             step.peak_decel_mps2 = sample.peak_decel;
             step.applied_decel_mps2 = sample.decel_mps2;
-            step.stop_time_s = sample.stop_time_s.map(|s| start + s);
+            if !step.holding_stop || step.stop_time_s.is_none() {
+                step.stop_time_s = sample.stop_time_s.filter(|t| *t > 0.0).map(|s| start + s);
+            }
             step.travel_m = sample.travel_m;
             if sample.peak_decel > 0.0 {
                 step.brake_start_s.get_or_insert(start);
@@ -84,12 +99,92 @@ pub(super) struct Frame {
     pub hazards: Vec<RoadHazard>,
     pub ego: Option<NetworkVehicle>,
     red: BTreeSet<usize>,
+    pub lane_views: Vec<super::lane_change::LaneView>,
+    /// Last real sample for temporarily obscured actors, in sensor time.
+    pub(super) remembered: BTreeMap<u64, f64>,
     pub crossing_permitted: BTreeSet<u32>,
 }
 
 impl Frame {
     pub fn stop(&self, lane: &DirectedLane) -> Option<f64> {
         self.red.contains(&lane.index).then(|| signal_stop(lane))
+    }
+
+    // Continue a previously observed track briefly if its estimated location
+    // cannot be checked. The estimate never consults the hidden actor's pose.
+    fn remember(
+        &mut self,
+        previous: &Frame,
+        world: &OpenWorldTraffic,
+        car: &NetworkVehicle,
+        config: PerceptionConfig,
+    ) -> Result<(), CoreError> {
+        const MEMORY_S: f64 = 0.5;
+        let Some(time) = previous.time else {
+            return Ok(());
+        };
+        let age = world.event_time - time;
+        if age > MEMORY_S + 1e-9 {
+            return Ok(());
+        }
+        let mut retain = |id: u64| {
+            let last = *previous.remembered.get(&id).unwrap_or(&time);
+            if world.event_time - last > MEMORY_S + 1e-9 {
+                return false;
+            }
+            self.remembered.insert(id, last);
+            true
+        };
+        let fresh_count = self.cars.len();
+        for &(lane, (id, station, speed)) in &previous.cars {
+            if self.ego.as_ref().is_some_and(|ego| ego.id == id)
+                || self.cars[..fresh_count]
+                    .iter()
+                    .any(|(_, other)| other.0 == id)
+            {
+                continue;
+            }
+            let predicted = station + speed * age;
+            if predicted > world.network.driving_lanes[lane].length {
+                continue;
+            }
+            let mut point = world.network.sample_lane_pose(lane, predicted)?.position;
+            point.z += 0.8 * world.config.vehicle_height;
+            if !world.can_observe(car, point, Some(id), config) && retain(id) {
+                self.cars.push((lane, (id, predicted, speed)));
+            }
+        }
+        for old in &previous.pedestrians {
+            if !self.pedestrians.iter().any(|p| p.id == old.id)
+                && !world.observes_pedestrian(car, old, config).visible
+                && retain(old.id)
+            {
+                if let crate::PedestrianBehaviorState::WaitingAtCrosswalk { crosswalk_id } =
+                    old.behavior
+                    && previous.crossing_permitted.contains(&crosswalk_id)
+                {
+                    self.crossing_permitted.insert(crosswalk_id);
+                }
+                self.pedestrians.push(old.clone());
+            }
+        }
+        for old in &previous.hazards {
+            if !self.hazards.iter().any(|h| h.id == old.id)
+                && !world.observes_hazard(car, old, config).visible
+                && retain(old.id)
+            {
+                self.hazards.push(old.clone());
+            }
+        }
+        if let Some(old) = &previous.ego
+            && self.ego.is_none()
+            && !self.cars.iter().any(|(_, other)| other.0 == old.id)
+            && !world.observes_vehicle(car, old, config).visible
+            && retain(old.id)
+        {
+            self.ego = Some(old.clone());
+        }
+        Ok(())
     }
 
     // Constant-speed prediction stays on the observed lane. A hidden driver's
@@ -111,12 +206,22 @@ pub(super) struct Driver {
     pending: VecDeque<Arc<Frame>>,
     pub frame: Arc<Frame>,
     records: BTreeMap<u64, NativeObservation>,
-    first_request: Option<f64>,
-    first_brake: Option<f64>,
-    emergency: Option<StopReason>,
+    sequence: u64,
+    episode: Option<BrakeEpisode>,
+    emergency: Option<(StopReason, u64)>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct BrakeEpisode {
+    id: u64,
+    target: Option<u64>,
+    request_s: f64,
+    brake_s: Option<f64>,
+    stop_s: Option<f64>,
 }
 
 pub(super) struct DrivingConditions {
+    pub stop_id: Option<u64>,
     pub friction: f64,
     pub dt: f64,
     pub pressure: f64,
@@ -132,6 +237,7 @@ impl Driver {
         conditions: DrivingConditions,
     ) -> braking::Motion {
         let DrivingConditions {
+            stop_id,
             friction,
             dt,
             pressure,
@@ -157,28 +263,71 @@ impl Driver {
         // Commit to a stop for an imminent obstacle. The request and the
         // actuator limit remain independent even in an infeasible situation.
         let urgent = parameters.comfort_decel * 1.5;
-        self.emergency = step.stop_reason.filter(|&reason| {
-            step.agent_action.is_none()
-                && matches!(
-                    reason,
-                    StopReason::Hazard | StopReason::Pedestrian | StopReason::ExternalEgo
-                )
-                && speed > 0.0
-                && (self.emergency == Some(reason) || speed.powi(2) >= 2. * urgent * stop)
+        let obstacle = step.stop_reason.zip(stop_id).filter(|(reason, _)| {
+            matches!(
+                reason,
+                StopReason::Hazard | StopReason::Pedestrian | StopReason::ExternalEgo
+            )
         });
+        // Hold only for the original obstacle. A new object of the same kind
+        // must be assessed afresh, even when it arrives on the very next tick.
+        self.emergency = obstacle.filter(|&threat| {
+            self.emergency == Some(threat)
+                || (step.agent_action.is_none()
+                    && speed > 0.0
+                    && speed.powi(2) >= 2. * urgent * stop)
+        });
+        // A controller may keep requesting pressure after reaching zero.
+        // Retain the original stop time until that command is released.
+        let holding = speed == 0.0 && (self.emergency.is_some() || command < 0.0);
         if self.emergency.is_some() {
-            command = -config.emergency_decel;
+            command = if holding {
+                0.0
+            } else {
+                -config.emergency_decel
+            };
         }
         let requested = (-command).clamp(0.0, config.emergency_decel);
+        let target_id = if self.emergency.is_some() {
+            stop_id
+        } else if step.agent_action.is_some_and(|a| {
+            // Compare effective requests. Once the driver limit is reached,
+            // a stronger virtual-stop demand has no extra authority.
+            a.acceleration_mps2 < 0.0 && requested <= -a.acceleration_mps2 + 1e-9
+        }) {
+            None
+        } else if stop <= gap {
+            stop_id
+        } else {
+            step.leader_id
+        };
         if requested > 0.0 {
-            self.first_request.get_or_insert(world.event_time);
+            if self.episode.is_none_or(|e| e.target != target_id) {
+                self.sequence += 1;
+                self.episode = Some(BrakeEpisode {
+                    id: self.sequence,
+                    target: target_id,
+                    request_s: world.event_time,
+                    brake_s: None,
+                    stop_s: None,
+                });
+            }
+        } else if !holding
+            && (pressure == 0.0 || config.brake_response_time_s == 0.0 || speed == 0.0)
+        {
+            self.episode = None;
         }
-        step.emergency_braking |= requested > urgent;
+        step.emergency_braking |= !holding && requested > urgent;
         step.requested_speed = (speed + command.max(-config.emergency_decel) * dt).max(0.);
         step.native = Some(NativeStep {
             observation_time_s: self.frame.time,
-            first_brake_request_s: self.first_request,
-            brake_start_s: self.first_brake,
+            brake_episode_id: self.episode.map(|e| e.id),
+            brake_target_id: self.episode.and_then(|e| e.target),
+            first_brake_request_s: self.episode.map(|e| e.request_s),
+            brake_start_s: self.episode.and_then(|e| e.brake_s),
+            stop_time_s: self.episode.and_then(|e| e.stop_s),
+            holding_stop: holding,
+            estimated_stop_distance_m: config.stopping_distance(friction, speed, pressure),
             physical_limit_mps2: config.physical_limit(friction),
             required_decel_mps2: required,
             requested_decel_mps2: requested,
@@ -189,7 +338,10 @@ impl Driver {
     }
 
     pub fn finish(&mut self, step: &NativeStep) {
-        self.first_brake = step.brake_start_s;
+        if let Some(e) = &mut self.episode {
+            e.brake_s = step.brake_start_s;
+            e.stop_s = step.stop_time_s;
+        }
     }
 
     pub fn reset(&mut self) {
@@ -215,12 +367,15 @@ impl Driver {
             ..Frame::default()
         };
         let mut previous = std::mem::take(&mut self.records);
-        let mut track = |id, visible| {
+        let mut track = |id, sight: super::visibility::Sight| {
+            let visible = sight.visible;
             let mut row = previous.remove(&id).unwrap_or(NativeObservation {
                 id,
                 ..Default::default()
             });
             row.visible = visible;
+            row.occluder_id = sight.occluder_id;
+            row.remembered = false;
             row.available = false;
             if visible {
                 row.first_visible_s.get_or_insert(now);
@@ -265,6 +420,7 @@ impl Driver {
             }
         }
         if sampling {
+            frame.lane_views = world.sample_lane_views(car, config)?;
             let lane = &world.network.driving_lanes[car.lane_index];
             let lanes = [
                 Some(lane.index),
@@ -280,14 +436,16 @@ impl Driver {
                 if target.signal_junction_id.is_none() {
                     continue;
                 }
-                let mut point = world.network.sample_lane_pose(i, target.length)?.position;
-                point.z += 3.0;
-                if world.can_observe(car, point, None, config)
+                if world.signal_samples[i]
+                    .iter()
+                    .any(|&point| world.can_observe(car, point, None, config))
                     && red_or_yellow_stop(target, &world.signals).is_some()
                 {
                     frame.red.insert(i);
                 }
             }
+            let previous = self.pending.back().unwrap_or(&self.frame);
+            frame.remember(previous, world, car, config)?;
             self.pending.push_back(Arc::new(frame));
             let period = config.sample_period_s;
             self.next_sample = if period > 1e-10 {
@@ -316,6 +474,7 @@ impl Driver {
         {
             if let Some(row) = self.records.get_mut(&id) {
                 row.available = true;
+                row.remembered = f.remembered.contains_key(&id);
             }
         }
         Ok(())
@@ -353,22 +512,23 @@ impl OpenWorldTraffic {
         config: NativeConfig,
     ) -> Result<(), CoreError> {
         config.validate()?;
-        if let Some(id) = vehicle_id {
-            let current = self.native_config(Some(id))?;
-            if current != config {
-                self.native_drivers.insert(
-                    id,
-                    Driver {
-                        custom: Some(config),
-                        ..Driver::default()
-                    },
-                );
+        let update = |d: &mut Driver, custom| {
+            let old = d.custom.unwrap_or(self.config.native);
+            if config.perception != old.perception {
+                // Apply new sensor settings to the next sample. The last
+                // usable frame, pressure and active maneuver remain valid.
+                d.next_sample = self.event_time;
             }
-        } else if self.config.native != config
-            || self.native_drivers.values().any(|d| d.custom.is_some())
-        {
+            d.custom = custom;
+        };
+        if let Some(id) = vehicle_id {
+            self.native_driver(id)?;
+            update(self.native_drivers.entry(id).or_default(), Some(config));
+        } else {
+            for driver in self.native_drivers.values_mut() {
+                update(driver, None);
+            }
             self.config.native = config;
-            self.native_drivers.clear();
         }
         Ok(())
     }

@@ -47,6 +47,32 @@ impl BrakeConfig {
         positive_parameter("dry_grip_decel", self.tire_mu_dry * GRAVITY)
     }
 
+    /// Emergency stopping distance at constant grip, including the pressure
+    /// ramp. Query the same continuous integrator used by the actual vehicle.
+    pub(super) fn stopping_distance(self, friction: f64, speed: f64, pressure: f64) -> Option<f64> {
+        if speed == 0.0 {
+            return Some(0.0);
+        }
+        let limit = self.emergency_decel.min(self.physical_limit(friction));
+        if limit <= 0.0 {
+            return None;
+        }
+        let horizon = self.brake_response_time_s + speed / limit;
+        if !horizon.is_finite() {
+            return None;
+        }
+        let sample = integrate(
+            self,
+            friction,
+            speed,
+            pressure,
+            -self.emergency_decel,
+            horizon,
+        )
+        .at(horizon);
+        sample.travel_m.is_finite().then_some(sample.travel_m)
+    }
+
     fn mechanical(self) -> f64 {
         self.max_brake_force_n / self.mass_kg
     }

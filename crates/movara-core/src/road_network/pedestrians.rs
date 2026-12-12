@@ -944,13 +944,18 @@ impl OpenWorldTraffic {
         pedestrians: &[NetworkPedestrian],
         range_m: f64,
         view: Option<&super::native::Frame>,
-    ) -> f64 {
+    ) -> (f64, Option<u64>) {
         let position = vehicle.pose.position;
         let (sin, cos) = vehicle.pose.yaw.sin_cos();
         let (length, width, height) = vehicle.dimensions(self.config);
         let half_length = length * 0.5;
         let half_width = width * 0.5;
-        let mut distance = f64::INFINITY;
+        let mut nearest = (f64::INFINITY, None);
+        let mut consider = |d: f64, id: u64| {
+            if d < nearest.0 {
+                nearest = (d, Some(id));
+            }
+        };
         let native = view.is_some();
         for pedestrian in pedestrians {
             if are_vertically_separated(
@@ -967,7 +972,7 @@ impl OpenWorldTraffic {
             let lateral = dy * cos - dx * sin;
             let buffer = half_length + NetworkPedestrian::RADIUS + CROSS_LANE_MARGIN_M;
             if (0.0..range_m).contains(&forward) && lateral.abs() <= half_width + 0.6 {
-                distance = distance.min((forward - buffer).max(0.0));
+                consider((forward - buffer).max(0.0), pedestrian.id);
             }
             if let Some(route) = pedestrian.sudden_cross {
                 let across =
@@ -991,7 +996,7 @@ impl OpenWorldTraffic {
                         (0.0..=1.0 - route.progress / route.length).contains(&fraction)
                     };
                     if approaches && (0.0..lookahead).contains(&station) {
-                        distance = distance.min((station - buffer - 0.6).max(0.0));
+                        consider((station - buffer - 0.6).max(0.0), pedestrian.id);
                     }
                 }
                 continue;
@@ -1065,12 +1070,12 @@ impl OpenWorldTraffic {
                     // Never demand a last-instant stop from a vehicle too close
                     // to yield comfortably to someone still on the pavement.
                     if !waiting || station - buffer >= vehicle.speed.powi(2) / (2.0 * 3.5) {
-                        distance = distance.min((station - buffer).max(0.0));
+                        consider((station - buffer).max(0.0), pedestrian.id);
                     }
                 }
             }
         }
-        distance
+        nearest
     }
 }
 

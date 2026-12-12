@@ -270,3 +270,289 @@ fn clearance_can_be_lost_without_contact() {
     near(world.vehicles()[0].pose.position.x - x, 9.);
     assert!(world.native_impacts().is_empty());
 }
+
+// Exercise the period *after* the first stop and changes during active braking.
+#[test]
+fn live_brake_tuning_preserves_observations_and_ongoing_braking() {
+    let dt = 0.02;
+    let mut config = ideal();
+    config.perception.reaction_delay_s = 0.2;
+    config.perception.sample_period_s = 0.04;
+    let mut baseline = experiment(12., config);
+    let mut fleet = baseline.clone();
+    let mut single = baseline.clone();
+    let id = baseline.vehicles()[0].id;
+    for tick in 0..120 {
+        if tick == 13 {
+            let mut tuned = config;
+            tuned.braking.tire_mu_dry = 1.01; // mechanical limit unchanged
+            fleet.set_native_config(None, tuned).unwrap();
+            single.set_native_config(Some(id), tuned).unwrap();
+        }
+        if tick == 22 {
+            single.set_native_config(None, config).unwrap();
+        }
+        baseline.step(dt).unwrap();
+        for world in [&mut fleet, &mut single] {
+            world.step(dt).unwrap();
+            assert_eq!(
+                world.native_observations(id).unwrap(),
+                baseline.native_observations(id).unwrap(),
+                "tick {tick}"
+            );
+            assert_eq!(
+                world.vehicles()[0].longitudinal_step,
+                baseline.vehicles()[0].longitudinal_step,
+                "tick {tick}"
+            );
+            assert_eq!(world.vehicles()[0].pose, baseline.vehicles()[0].pose);
+            assert!(world.native_impacts().is_empty());
+        }
+    }
+}
+
+#[test]
+fn stopped_driver_waits_for_the_same_obstruction_then_restarts() {
+    for response in [0.0, 0.16] {
+        let mut config = ideal();
+        config.braking.brake_response_time_s = response;
+        let mut world = experiment(12., config);
+        run(&mut world, 0.02);
+        let position = world.vehicles()[0].pose;
+        for _ in 0..500 {
+            world.step(0.02).unwrap();
+            let car = &world.vehicles()[0];
+            assert_eq!(car.pose, position);
+            assert_eq!(car.speed, 0.);
+            assert!(car.brake_light);
+        }
+        world.clear_road_hazards();
+        for _ in 0..30 {
+            world.step(0.02).unwrap();
+        }
+        assert!(world.vehicles()[0].pose.position.x > position.position.x);
+        assert!(!world.vehicles()[0].brake_light);
+    }
+}
+
+#[test]
+fn new_obstacle_after_an_unrelated_brake_has_its_own_reaction_time() {
+    let mut world = experiment(100., ideal());
+    world.clear_road_hazards();
+    let car = world.vehicles()[0].id;
+    world
+        .step_with_actions(
+            0.02,
+            &[AgentAction {
+                vehicle_id: car,
+                acceleration_mps2: -0.5,
+                next_lane_index: None,
+            }],
+        )
+        .unwrap();
+    for _ in 1..100 {
+        world.step(0.02).unwrap();
+    }
+    world
+        .spawn_hazard_ahead_of_ego(HazardKind::Debris, 14.75)
+        .unwrap();
+    world.step(0.02).unwrap();
+    let step = world.vehicles()[0]
+        .longitudinal_step
+        .unwrap()
+        .native
+        .unwrap();
+    near(step.first_brake_request_s.unwrap(), 2.);
+    near(step.brake_start_s.unwrap(), 2.);
+}
+
+#[test]
+fn episode_ids_follow_targets_and_do_not_survive_a_new_hazard() {
+    let mut w = experiment(12., ideal());
+    let id = w.hazards()[0].id;
+    let stop = run(&mut w, 0.02);
+    assert_eq!(stop.brake_target_id, Some(id));
+    assert_eq!(stop.brake_episode_id, Some(1));
+    w.step(0.02).unwrap();
+    let held = w.vehicles()[0].longitudinal_step.unwrap().native.unwrap();
+    assert!(held.holding_stop);
+    assert_eq!(held.stop_time_s, stop.stop_time_s);
+    w.clear_road_hazards();
+    w.spawn_hazard_ahead_of_ego(HazardKind::Debris, 35.)
+        .unwrap();
+    w.step(0.02).unwrap();
+    let departing = w.vehicles()[0].longitudinal_step.unwrap().native.unwrap();
+    assert!(!departing.holding_stop);
+    assert_eq!(departing.brake_episode_id, None);
+    assert!(w.vehicles()[0].speed > 0.);
+}
+
+#[test]
+fn same_maximum_brake_prediction_and_execution_across_response_times() {
+    for response in [0.0, 0.04, 0.16] {
+        let mut cfg = ideal();
+        cfg.braking.brake_response_time_s = response;
+        let mut w = experiment(12., cfg);
+        let start = w.vehicles()[0].pose.position.x;
+        w.step(0.02).unwrap();
+        let first = w.vehicles()[0].longitudinal_step.unwrap().native.unwrap();
+        run(&mut w, 0.02);
+        near(
+            first.estimated_stop_distance_m.unwrap(),
+            w.vehicles()[0].pose.position.x - start,
+        );
+    }
+}
+
+#[test]
+fn real_signal_marker_controls_perception_without_an_invisible_fallback() {
+    // An elevated off-axis marker on this approach. The historical virtual
+    // point is straight ahead and must not leak a colour into a narrow FOV.
+    let mut network = road();
+    let lane = &mut network.driving_lanes[0];
+    lane.signal_group = Some(SignalGroup::EastWest);
+    lane.signal_junction_id = Some(1);
+    let length = lane.length;
+    network.signals.push(SignalMarker3D {
+        id: "light".into(),
+        name: "".into(),
+        position: Vec3::new(length - 6., 8., 4.),
+        heading: 0.,
+        dynamic: true,
+        sign: None,
+        lane_indices: vec![0],
+        road_s: length - 6.,
+        signal_group: Some(SignalGroup::EastWest),
+    });
+    for (fov, expected) in [(0.05, false), (1., true)] {
+        let mut native = ideal();
+        native.perception.fov_rad = fov;
+        native.perception.range_m = 250.;
+        let mut world = OpenWorldTraffic::new_at_cruise(
+            network.clone(),
+            TrafficFlowConfig {
+                native,
+                traffic_model: TrafficModelPreset::MovaraNative,
+                target_vehicle_count: 1,
+                target_pedestrian_count: Some(0),
+                target_cyclist_count: Some(0),
+                ..Default::default()
+            },
+            42,
+        )
+        .unwrap();
+        world.set_signal_override(SignalGroup::EastWest, Some(SignalColor::Red));
+        world.step(0.02).unwrap();
+        assert_eq!(
+            world.vehicles()[0]
+                .longitudinal_step
+                .unwrap()
+                .stop_reason
+                .is_some(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn sustained_external_braking_is_one_episode_even_when_a_stop_becomes_infeasible() {
+    let mut cfg = ideal();
+    cfg.braking.max_brake_force_n = 7500.;
+    let mut w = experiment(12., cfg);
+    let applied = AgentAction {
+        vehicle_id: w.vehicles()[0].id,
+        acceleration_mps2: -9.,
+        next_lane_index: None,
+    };
+    for _ in 0..30 {
+        w.step_with_actions(0.1, &[applied]).unwrap();
+        let step = w.vehicles()[0].longitudinal_step.unwrap().native.unwrap();
+        assert_eq!(step.brake_episode_id, Some(1));
+        assert_eq!(step.first_brake_request_s, Some(0.));
+        assert_eq!(step.brake_start_s, Some(0.));
+        if !w.native_impacts().is_empty() {
+            return;
+        }
+    }
+    panic!("expected a collision with the original hazard");
+}
+
+#[test]
+fn delayed_driver_keeps_the_sampled_ego_across_a_control_handoff() {
+    let mut world = OpenWorldTraffic::new_at_cruise(
+        road(),
+        TrafficFlowConfig {
+            target_vehicle_count: 2,
+            target_cyclist_count: Some(0),
+            target_pedestrian_count: Some(0),
+            traffic_model: TrafficModelPreset::MovaraNative,
+            cruise_speed_mps: 12.,
+            heterogeneity: 0.,
+            ..Default::default()
+        },
+        42,
+    )
+    .unwrap();
+    let follower = &world.vehicles()[1];
+    let id = follower.id;
+    let mut pose = follower.pose;
+    pose.position.x += 19.;
+    let mut config = ideal();
+    config.perception.reaction_delay_s = 0.2;
+    world.set_native_config(Some(id), config).unwrap();
+    world.set_ego_external_physics(true).unwrap();
+    world.sync_ego_pose(pose, Vec3::ZERO).unwrap();
+    world.step(0.1).unwrap();
+    world.set_ego_external_physics(false).unwrap();
+    world.step(0.1).unwrap();
+    world.step(0.1).unwrap();
+    let step = world.vehicles()[1].longitudinal_step.unwrap();
+    assert_eq!(step.native.unwrap().observation_time_s, Some(0.));
+    assert_eq!(
+        step.stop_reason,
+        Some(road_network::StopReason::ExternalEgo)
+    );
+    assert_eq!(
+        step.native.unwrap().brake_target_id,
+        Some(world.vehicles()[0].id)
+    );
+    world.step(0.1).unwrap();
+    let next = world.vehicles()[1].longitudinal_step.unwrap();
+    assert_eq!(next.leader_id, Some(world.vehicles()[0].id));
+    assert_ne!(
+        next.stop_reason,
+        Some(road_network::StopReason::ExternalEgo)
+    );
+}
+
+#[test]
+fn an_external_controller_can_hold_and_release_a_stopped_vehicle() {
+    let mut world = experiment(100., ideal());
+    world.clear_road_hazards();
+    let action = AgentAction {
+        vehicle_id: world.vehicles()[0].id,
+        acceleration_mps2: -8.,
+        next_lane_index: None,
+    };
+    for i in 0..40 {
+        world.step_with_actions(0.1, &[action]).unwrap();
+        let step = world.vehicles()[0]
+            .longitudinal_step
+            .unwrap()
+            .native
+            .unwrap();
+        assert_eq!(step.brake_episode_id, Some(1));
+        assert_eq!(step.brake_start_s, Some(0.0));
+        if i >= 16 {
+            assert!(step.holding_stop);
+            near(step.stop_time_s.unwrap(), 1.5);
+            assert_eq!(step.applied_decel_mps2, 0.);
+        }
+    }
+    world.step(0.1).unwrap();
+    let car = &world.vehicles()[0];
+    assert!(car.speed > 0.);
+    let step = car.longitudinal_step.unwrap().native.unwrap();
+    assert!(!step.holding_stop);
+    assert_eq!(step.brake_episode_id, None);
+}
