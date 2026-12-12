@@ -415,8 +415,8 @@ func _import_asset(path: String) -> void:
 	_draft = report.roads
 	_report.get_ok_button().disabled = _draft.is_empty()
 	_report.dialog_text = strings.text(
-		"Append %d independent straight roads. Skipped %d.\n3.5 m lanes, flat ground. Connections, signs and signals are omitted.",
-		"追加 %d 条独立直路，跳过 %d 条。\n车道宽 3.5 米，地面平坦。省略连接、标志和信号灯。") % [_draft.size(), report.skipped.size()]
+		"Append %d independent roads (lines or arcs). Skipped %d.\n3.5 m lanes, flat ground. Connections, signs and signals are omitted.",
+		"追加 %d 条独立道路（直线或圆弧），跳过 %d 条。\n车道宽 3.5 米，地面平坦。省略连接、标志和信号灯。") % [_draft.size(), report.skipped.size()]
 	if not report.skipped.is_empty():
 		_report.dialog_text += "\n" + "\n".join(report.skipped.slice(0, 8))
 	_report.reset_size()

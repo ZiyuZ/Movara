@@ -40,8 +40,8 @@ struct Road {
     elevation: f64,
 }
 
-/// Extract editable straight reference lines without inventing junctions or
-/// approximating a curved road by a chord. The caller displays the loss report.
+/// Preserve collinear references and single circular arcs in the editable copy.
+/// The caller reports losses before creating the independent roads.
 pub fn import_draft(path: &std::path::Path) -> Result<String, CoreError> {
     use serde_json::json;
     let map = movara_core::parse_xodr_file(path)?;
@@ -67,22 +67,44 @@ pub fn import_draft(path: &std::path::Path) -> Result<String, CoreError> {
             "unsupported lane layout"
         } else if !(10.0..=5000.0).contains(&road.length) {
             "length outside 10–5000 m"
-        } else if road
-            .geometries
-            .iter()
-            .any(|g| !matches!(g.kind, PlanGeometryKind::Line))
-        {
-            "curved reference line"
         } else {
             let a = road.eval_reference_line(0.0)?.position;
             let b = road.eval_reference_line(road.length)?.position;
-            if ((b.x - a.x).hypot(b.y - a.y) - road.length).abs() > 1e-5 {
+            let chord = (b.x - a.x).hypot(b.y - a.y);
+            let mut output = json!({"id": roads.len()+1, "start":[a.x,a.y], "end":[b.x,b.y],
+                                   "forward":forward, "reverse":reverse});
+            if !(10.0..=5000.0).contains(&chord) {
+                "chord outside 10–5000 m"
+            } else if let [
+                PlanGeometry {
+                    kind: PlanGeometryKind::Arc { curvature },
+                    ..
+                },
+            ] = road.geometries.as_slice()
+            {
+                let turn = curvature * road.length;
+                // Positive curvature turns left, placing the midpoint right of its chord.
+                let sagitta = -0.5 * chord * (turn * 0.25).tan();
+                let inside = if *curvature > 0.0 { reverse } else { forward };
+                if turn.abs() >= std::f64::consts::PI || sagitta.abs() > 0.35 * chord {
+                    "arc exceeds bend limit"
+                } else if curvature.abs().recip() < inside as f64 * WIDTH + 6.0 {
+                    "arc radius too small for inside lanes"
+                } else {
+                    output["bend"] = json!(sagitta);
+                    roads.push(output);
+                    continue;
+                }
+            } else if road
+                .geometries
+                .iter()
+                .any(|g| !matches!(g.kind, PlanGeometryKind::Line))
+            {
+                "compound curve or spiral"
+            } else if (chord - road.length).abs() > 1e-5 {
                 "non-collinear segments"
             } else {
-                roads.push(
-                    json!({"id": roads.len()+1, "start":[a.x,a.y], "end":[b.x,b.y],
-                                  "forward":forward, "reverse":reverse}),
-                );
+                roads.push(output);
                 continue;
             }
         };

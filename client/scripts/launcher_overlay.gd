@@ -825,8 +825,8 @@ func _edit_scene() -> void:
 	var report: Dictionary = JSON.parse_string(raw)
 	_draft = report.roads
 	_convert.dialog_text = _text(
-		"Extract %d straight roads, skipping %d. Flat 3.5 m lanes only.\nConnections, signals, signs and models are omitted.\nThe original scene stays in the library.",
-		"可提取 %d 条独立直路，跳过 %d 条。仅保留平坦的 3.5 米车道。\n省略连接、信号、标志和模型。完整场景仍保留在库中。") % [_draft.size(), report.skipped.size()]
+		"Extract %d roads (lines or arcs), skipping %d. Flat 3.5 m lanes only.\nConnections, signals, signs and models are omitted.\nThe original scene stays in the library.",
+		"可提取 %d 条独立道路（直线或圆弧），跳过 %d 条。仅保留平坦的 3.5 米车道。\n省略连接、信号、标志和模型。完整场景仍保留在库中。") % [_draft.size(), report.skipped.size()]
 	_convert.get_ok_button().disabled = _draft.is_empty()
 	_convert.popup_centered()
 

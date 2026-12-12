@@ -39,15 +39,17 @@ func _verify(editor: Workspace) -> void:
 		<right><lane id="-1" type="driving"><width sOffset="0" a="3" b="0" c="0" d="0"/></lane></right>
 		</laneSection></lanes></road>'
 	file.store_string('<OpenDRIVE><header revMajor="1" revMinor="8"/>' + section +
-		section.replace('id="8"', 'id="9"').replace('<line/>', '<arc curvature="0.01"/>') + '</OpenDRIVE>')
+		section.replace('id="8"', 'id="9"').replace('y="12"', 'y="52"').replace('<line/>', '<arc curvature="0.01"/>') +
+		section.replace('id="8"', 'id="10"').replace('<line/>', '<arc curvature="0.035"/>') + '</OpenDRIVE>')
 	file.close()
 	editor._import_asset(source)
-	_check(editor._draft.size() == 1 and editor._report.dialog_text.contains("9: curved"), "Unexpected conversion: " + editor._status.text)
+	_check(editor._draft.size() == 2 and editor._report.dialog_text.contains("10: arc"), "Unexpected conversion: " + editor._status.text)
 	if failed:
 		return
 	editor._report.hide()
 	editor._accept_import()
 	var project := editor.project
+	_check(absf(project.roads[1].bend + 100 * (1.0 - cos(0.4))) < 0.0001, "Arc direction or sagitta lost")
 	_check(project.roads[0].end == [90.0, 12.0], "Bad reference line")
 	editor._history(false)
 	_check(project.roads.is_empty(), "Cannot undo import")
