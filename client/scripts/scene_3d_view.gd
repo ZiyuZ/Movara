@@ -220,7 +220,7 @@ func _apply_prop_culling_distances() -> void:
 	var prop_dist := float(dists[0])
 	var foliage_dist := float(dists[1])
 	for entry in _cull_props:
-		var mi: MeshInstance3D = entry["mesh"]
+		var mi: GeometryInstance3D = entry["mesh"]
 		if is_instance_valid(mi):
 			mi.visibility_range_end = foliage_dist if bool(entry["foliage"]) else prop_dist
 
@@ -924,20 +924,6 @@ func _update_precipitation(particles: GPUParticles3D, intensity: float, slow: fl
 	particles.emitting = particles.visible
 
 
-func _collect_streetlights(node: Node) -> void:
-	if node is MeshInstance3D and node.mesh != null:
-		var key := String(node.name).to_lower()
-		var is_head := "luminaire_head" in key or "streetlamp" in key or "streetlight" in key or "lamp_head" in key
-		if is_head and not ("signal" in key or "mast_arm" in key or "post" in key):
-			var bounds: AABB = node.global_transform * node.mesh.get_aabb()
-			var point := bounds.get_center()
-			point.y = bounds.position.y - 0.01
-			_streetlight_positions.append(point)
-			_streetlight_lens_sizes.append(Vector2(clampf(bounds.size.x * 0.68, 0.12, 0.58), clampf(bounds.size.z * 0.68, 0.12, 0.58)))
-	for child in node.get_children():
-		_collect_streetlights(child)
-
-
 func _build_streetlight_lenses() -> void:
 	if _streetlight_positions.is_empty():
 		return
@@ -1087,14 +1073,23 @@ func mount_imported_scene(imported: Dictionary) -> Dictionary:
 		return imported
 	var scene_node: Node = imported["scene"]
 	_world_root.add_child(scene_node)
-	var flipped := scene_node is Node3D and SpatialFrame.normalize_map_root(scene_node as Node3D)
-	_optimize_world_meshes(scene_node)
-	return _finalize_mounted_world(scene_node, flipped, imported["collider_meshes"])
-
-
-func _finalize_mounted_world(scene_node: Node, flipped_fixed: bool, collider_count: int) -> Dictionary:
-	_collect_glb_signal_bulbs(scene_node)
-	_collect_streetlights(scene_node)
+	for path: NodePath in imported["surfaces"]:
+		_register_surface(scene_node.get_node(path))
+	for prop: Dictionary in imported["props"]:
+		_cull_props.append({"mesh": scene_node.get_node(prop.path), "foliage": prop.foliage})
+	_apply_prop_culling_distances()
+	for anchor: Dictionary in imported["signals"]:
+		var pair := anchor.duplicate()
+		pair["on"] = scene_node.get_node(anchor.on)
+		if anchor.has("off"):
+			pair["off"] = scene_node.get_node(anchor.off)
+		pair["junction_id"] = -1
+		pair["mat"] = _signal_material(_signal_color(pair["color"]))
+		pair["on"].material_override = pair["mat"]
+		_glb_signal_nodes.append(pair)
+	_refresh_signal_lamps()
+	_streetlight_positions.assign(imported["streetlight_positions"])
+	_streetlight_lens_sizes.assign(imported["streetlight_lens_sizes"])
 	_build_streetlight_lenses()
 	_update_streetlights()
 	lighting_availability_changed.emit()
@@ -1102,61 +1097,10 @@ func _finalize_mounted_world(scene_node: Node, flipped_fixed: bool, collider_cou
 	return {
 		"ok": true,
 		"error": "",
-		"collider_meshes": collider_count,
-		"flipped_fixed": flipped_fixed,
+		"collider_meshes": imported["collider_meshes"],
+		"flipped_fixed": imported["flipped_fixed"],
 		"signal_bulbs": _glb_signal_nodes.size(),
 	}
-
-
-func _optimize_world_meshes(root: Node) -> void:
-	for n in root.find_children("*", "MeshInstance3D", true, false):
-		var mi := n as MeshInstance3D
-		if mi.mesh == null:
-			continue
-		_register_surface(mi)
-		var ln := mi.name.to_lower()
-		if ("roads_road" in ln or "roads_sidewalk" in ln or "roads_curb" in ln
-			or "roads_gutter" in ln or "roads_marking" in ln or "terrain_ground" in ln
-			or "light_red" in ln or "light_yellow" in ln or "light_green" in ln):
-			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		elif ("bush" in ln or "azalea" in ln or "hydrangea" in ln or "planter" in ln
-			or "bollard" in ln or "fencepost" in ln or "woodenfencesupport" in ln
-			or "table" in ln or "firehydrant" in ln):
-			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			_cull_props.append({"mesh": mi, "foliage": false})
-		elif "leaves" in ln or "foliage" in ln:
-			_cull_props.append({"mesh": mi, "foliage": true})
-	_apply_prop_culling_distances()
-
-
-func _collect_glb_signal_bulbs(node: Node) -> void:
-	var pairs := {}
-	for lens: MeshInstance3D in node.find_children("*", "MeshInstance3D", true, false):
-		if lens.mesh == null:
-			continue
-		var key := lens.name.to_lower()
-		for color in ["Red", "Yellow", "Green"]:
-			var prefix := "light_%s_" % String(color).to_lower()
-			var powered := prefix + "on" in key
-			if not powered and not prefix + "off" in key:
-				continue
-			var suffix := key.replace(prefix + ("on" if powered else "off"), prefix)
-			var pair_key := "%d/%s" % [lens.get_parent().get_instance_id(), suffix]
-			var pair: Dictionary = pairs.get_or_add(pair_key, {"color": color})
-			pair["on" if powered else "off"] = lens
-			break
-	for pair: Dictionary in pairs.values():
-		var powered: MeshInstance3D = pair.get("on")
-		if powered == null:
-			continue
-		pair["group"] = SpatialFrame.signal_group_from_flat_mesh(powered)
-		var center := powered.global_transform * powered.mesh.get_aabb().get_center()
-		pair["position"] = center
-		pair["junction_id"] = -1
-		pair["mat"] = _signal_material(_signal_color(pair["color"]))
-		powered.material_override = pair["mat"]
-		_glb_signal_nodes.append(pair)
-	_refresh_signal_lamps()
 
 
 func _signal_material(color: Color) -> StandardMaterial3D:

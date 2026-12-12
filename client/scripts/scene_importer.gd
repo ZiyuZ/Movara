@@ -1,6 +1,9 @@
 extends RefCounted
 
 const VehicleAssetLibrary := preload("res://scripts/vehicle_asset_library.gd")
+const SpatialFrame := preload("res://scripts/spatial_frame.gd")
+const Vegetation := preload("res://scripts/scene_vegetation.gd")
+const VISUAL_VERSION := 1
 const WORLD_MAX_TEX_DIM := 1024
 
 
@@ -28,7 +31,7 @@ static func parse(asset_path: String) -> Dictionary:
 	return {"ok": true, "doc": doc, "state": state, "opt_images": opt_images}
 
 
-static func build(parsed: Dictionary, tree: SceneTree = null, progress: Callable = Callable()) -> Dictionary:
+static func build(parsed: Dictionary, tree: SceneTree = null, progress: Callable = Callable(), batch_vegetation: bool = true) -> Dictionary:
 	if not bool(parsed.get("ok", false)):
 		return {"ok": false, "error": String(parsed.get("error", "parse failed")), "collider_meshes": 0}
 
@@ -56,6 +59,13 @@ static func build(parsed: Dictionary, tree: SceneTree = null, progress: Callable
 	if scene_node == null:
 		return {"ok": false, "error": "GLTFDocument.generate_scene returned null", "collider_meshes": 0}
 
+	var data := {
+		"ok": true, "scene": scene_node, "collider_meshes": 0,
+		"flipped_fixed": SpatialFrame.normalize_map_root(scene_node),
+		"vegetation_instances": 0, "vegetation_batches": 0,
+		"surfaces": [], "props": [], "signals": [],
+		"streetlight_positions": [], "streetlight_lens_sizes": [],
+	}
 	var meshes := _collect_mesh_instances(scene_node)
 	var seen := {}
 	var uploads := 0
@@ -66,17 +76,134 @@ static func build(parsed: Dictionary, tree: SceneTree = null, progress: Callable
 				progress.call(float(i + 1) / meshes.size() * 0.7)
 			uploads = 0
 			await tree.process_frame
-	var count := 0
+	var pairs := {}
+	var candidates: Array[MeshInstance3D] = []
+	var can_batch := batch_vegetation and scene_node.find_children("*", "AnimationPlayer", true, false).is_empty()
 	for i in meshes.size():
-		if _build_collider(meshes[i]):
-			count += 1
-			if tree != null and count % 16 == 0:
-				if progress.is_valid():
-					progress.call(0.7 + float(i + 1) / meshes.size() * 0.3)
-				await tree.process_frame
+		var mi := meshes[i]
+		if mi.mesh == null:
+			continue
+		if _build_collider(mi):
+			data.collider_meshes += 1
+			data.surfaces.append(scene_node.get_path_to(mi))
+		_prepare_mesh(scene_node, mi, data, pairs, candidates, can_batch)
+		if tree != null and (i + 1) % 512 == 0:
+			if progress.is_valid():
+				progress.call(0.7 + float(i + 1) / meshes.size() * 0.25)
+			await tree.process_frame
+	for pair: Dictionary in pairs.values():
+		if pair.has("on"):
+			data.signals.append(pair)
+	Vegetation.batch(scene_node, candidates, data)
 	if progress.is_valid():
 		progress.call(1.0)
-	return {"ok": true, "scene": scene_node, "collider_meshes": count}
+	return data
+
+
+static func _prepare_mesh(root: Node, mi: MeshInstance3D, data: Dictionary, pairs: Dictionary,
+		candidates: Array[MeshInstance3D], can_batch: bool) -> void:
+	var key := mi.name.to_lower()
+	var is_head := "luminaire_head" in key or "streetlamp" in key or "streetlight" in key or "lamp_head" in key
+	if is_head and not ("signal" in key or "mast_arm" in key or "post" in key):
+		var bounds := SpatialFrame.map_transform(mi) * mi.mesh.get_aabb()
+		var point := bounds.get_center()
+		point.y = bounds.position.y - 0.01
+		data.streetlight_positions.append(point)
+		data.streetlight_lens_sizes.append(Vector2(clampf(bounds.size.x * 0.68, 0.12, 0.58), clampf(bounds.size.z * 0.68, 0.12, 0.58)))
+	if "light_red" in key or "light_yellow" in key or "light_green" in key:
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		for color in ["Red", "Yellow", "Green"]:
+			var prefix := "light_%s_" % String(color).to_lower()
+			var powered := prefix + "on" in key
+			if not powered and not prefix + "off" in key:
+				continue
+			var suffix := key.replace(prefix + ("on" if powered else "off"), prefix)
+			var pair_key := "%d/%s" % [mi.get_parent().get_instance_id(), suffix]
+			var pair: Dictionary = pairs.get_or_add(pair_key, {"color": color})
+			pair["on" if powered else "off"] = root.get_path_to(mi)
+			if powered:
+				pair["group"] = SpatialFrame.signal_group_from_flat_mesh(mi)
+				pair["position"] = SpatialFrame.map_transform(mi) * mi.mesh.get_aabb().get_center()
+			break
+	elif ("roads_road" in key or "roads_sidewalk" in key or "roads_curb" in key
+			or "roads_gutter" in key or "roads_marking" in key or "terrain_ground" in key):
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	elif ("bush" in key or "azalea" in key or "hydrangea" in key or "planter" in key
+			or "bollard" in key or "fencepost" in key or "woodenfencesupport" in key
+			or "table" in key or "firehydrant" in key):
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if can_batch and Vegetation.eligible(mi):
+			candidates.append(mi)
+		else:
+			data.props.append({"path": root.get_path_to(mi), "foliage": false})
+	elif "leaves" in key or "foliage" in key:
+		data.props.append({"path": root.get_path_to(mi), "foliage": true})
+
+
+static func save_visual(imported: Dictionary, path: String) -> Error:
+	if not imported.get("ok", false) or not imported.get("scene") is Node3D or path.get_extension() != "scn":
+		return ERR_INVALID_PARAMETER
+	var scene: Node3D = imported.scene
+	for node in scene.find_children("*", "", true, false):
+		node.owner = scene
+	var packed := PackedScene.new()
+	var error := packed.pack(scene)
+	if error != OK:
+		return error
+	var data := imported.duplicate()
+	data.erase("scene")
+	packed.set_meta("visual_version", VISUAL_VERSION)
+	packed.set_meta("visual_data", data)
+	return ResourceSaver.save(packed, path, ResourceSaver.FLAG_BUNDLE_RESOURCES)
+
+
+static func load_visual(path: String) -> Dictionary:
+	var failure := {"ok": false, "error": "Invalid visual scene: " + path, "collider_meshes": 0}
+	if not FileAccess.file_exists(path):
+		return failure
+	var packed := ResourceLoader.load(path, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE) as PackedScene
+	if packed == null or packed.get_meta("visual_version", 0) != VISUAL_VERSION:
+		return failure
+	var data: Dictionary = packed.get_meta("visual_data", {})
+	if not data.get("ok", false) or not data.has_all([
+			"props", "surfaces", "signals", "streetlight_positions", "streetlight_lens_sizes",
+			"flipped_fixed", "collider_meshes", "vegetation_instances", "vegetation_batches"]):
+		return failure
+	if data.streetlight_positions.size() != data.streetlight_lens_sizes.size():
+		return failure
+	var scene := packed.instantiate() as Node3D
+	if scene == null:
+		return failure
+	if not _restore_bindings(scene, data):
+		scene.free()
+		return failure
+	data.scene = scene
+	return data
+
+
+static func _restore_bindings(scene: Node3D, data: Dictionary) -> bool:
+	for path_to_mesh: NodePath in data.surfaces:
+		if not scene.get_node_or_null(path_to_mesh) is MeshInstance3D:
+			return false
+	for signal_anchor: Dictionary in data.signals:
+		if not scene.get_node_or_null(signal_anchor.on) is MeshInstance3D or (
+				signal_anchor.has("off") and not scene.get_node_or_null(signal_anchor.off) is MeshInstance3D):
+			return false
+	for prop: Dictionary in data.props:
+		var node := scene.get_node_or_null(prop.path)
+		if not node is GeometryInstance3D:
+			return false
+		if not prop.get("vegetation", false):
+			continue
+		var batch := node as MultiMeshInstance3D
+		if batch == null or batch.multimesh == null or not batch.has_meta("transforms"):
+			return false
+		var transforms: Array = batch.get_meta("transforms")
+		if transforms.size() != batch.multimesh.instance_count:
+			return false
+		for i in transforms.size():
+			batch.multimesh.set_instance_transform(i, transforms[i])
+	return true
 
 
 static func _collect_mesh_instances(root: Node) -> Array[MeshInstance3D]:

@@ -90,7 +90,8 @@ static func signal_group_from_flat_mesh(mesh_inst: MeshInstance3D) -> String:
 		return "EastWest"
 	# Opposite lens faces reinforce the same road axis. Transform normals with
 	# the inverse transpose so scaled instances retain the right orientation.
-	var basis := mesh_inst.global_basis.inverse().transposed()
+	var world_transform := map_transform(mesh_inst)
+	var basis := world_transform.basis.inverse().transposed()
 	var facing := Vector2.ZERO
 	for surface in mesh_inst.mesh.get_surface_count():
 		var normals: Variant = mesh_inst.mesh.surface_get_arrays(surface)[Mesh.ARRAY_NORMAL]
@@ -101,7 +102,7 @@ static func signal_group_from_flat_mesh(mesh_inst: MeshInstance3D) -> String:
 			facing += Vector2(world.x * world.x, world.z * world.z)
 	if facing.length_squared() > 0.0001 and not is_equal_approx(facing.x, facing.y):
 		return "EastWest" if facing.x > facing.y else "NorthSouth"
-	var world_bb := mesh_inst.global_transform * mesh_inst.mesh.get_aabb()
+	var world_bb := world_transform * mesh_inst.mesh.get_aabb()
 	# Flat circular lens is thin (~0.06m) along its facing normal.
 	return "EastWest" if world_bb.size.x <= world_bb.size.z else "NorthSouth"
 
@@ -133,9 +134,18 @@ static func _has_inverted_road_basis(node: Node) -> bool:
 		var m := node as MeshInstance3D
 		var lower := m.name.to_lower()
 		if "roads_road" in lower or "signal_post" in lower:
-			if m.global_transform.basis.z.y < -0.9:
+			if map_transform(m).basis.z.y < -0.9:
 				return true
 	for child in node.get_children():
 		if _has_inverted_road_basis(child):
 			return true
 	return false
+
+
+## Import runs before the map is attached to the SceneTree.
+static func map_transform(node: Node3D) -> Transform3D:
+	var result := node.transform
+	while not node.top_level and node.get_parent_node_3d() != null:
+		node = node.get_parent_node_3d()
+		result = node.transform * result
+	return result
