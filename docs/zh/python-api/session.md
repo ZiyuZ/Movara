@@ -4,6 +4,10 @@
 
 统一推进、消息驱动与事件处理见[API 运行模型](runtime.md)。本文定义连接入口、实例生命周期与运行操作。
 
+## 加载 Movara 场景包
+
+使用 `LocalSession.from_scene("maps/Example/scene.movara", seed=42, target_vehicle_count=24)` 直接加载[预处理的路网](../client/asset_pipeline.md#独立地图导入工具)。Python 仅读取清单与路网数据，无需安装 Godot 或提供原始地图。模型参数和场景事件与本地 OpenDRIVE 会话共用同一套接口。
+
 ## 本地 OpenDRIVE 交通流
 
 使用 `LocalSession.from_opendrive` 创建路网会话。场景与会话的 `dt` 和 `seed` 需要一致。选择预设会恢复该模型的默认参数，车辆数量单独配置。

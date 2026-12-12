@@ -163,6 +163,23 @@ class LocalSession:
         self._seed = seed
 
     @classmethod
+    def from_scene(
+        cls,
+        path: str | Path,
+        *,
+        dt: float = 0.02,
+        seed: int = 42,
+        target_vehicle_count: int = 24,
+        events: Sequence[EventSpec | dict[str, Any]] = (),
+    ) -> LocalSession:
+        """Open scene.movara without loading visual assets or needing Godot."""
+        if Path(path).suffix != '.movara':
+            raise ValueError('Expected a .movara scene manifest')
+        return cls.from_opendrive(
+            path, dt=dt, seed=seed, target_vehicle_count=target_vehicle_count, events=events
+        )
+
+    @classmethod
     def from_opendrive(
         cls,
         path: str | Path,
