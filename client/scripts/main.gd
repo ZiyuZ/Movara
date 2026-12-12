@@ -1,5 +1,6 @@
 extends Control
 
+const SceneImporter := preload("res://scripts/scene_importer.gd")
 const DebugScenarioPresets := preload("res://scripts/debug_scenario_presets.gd")
 const RemoteMovaraClient := preload("res://scripts/remote_movara_client.gd")
 const LauncherOverlay := preload("res://scripts/launcher_overlay.gd")
@@ -1251,7 +1252,12 @@ func _mount_opendrive_glb(map_name: String, glb_path: String, finish_loading: bo
 
 	var worker := Thread.new()
 	var start_ms := Time.get_ticks_msec()
-	worker.start(_scene_3d.parse_glb_to_state.bind(glb_path))
+	var start_error := worker.start(SceneImporter.parse.bind(glb_path))
+	if start_error != OK:
+		_notice_label.text = error_string(start_error)
+		_notice_banner.show()
+		_set_loading(false)
+		return
 	while worker.is_alive():
 		var elapsed_s := float(Time.get_ticks_msec() - start_ms) / 1000.0
 		_loading_label.text = _strings.text("Loading %s (%s · %.1fs)…" % [map_name, size_tag, elapsed_s], "正在解析 %s (%s · %.1fs)…" % [map_name, size_tag, elapsed_s])
@@ -1262,7 +1268,8 @@ func _mount_opendrive_glb(map_name: String, glb_path: String, finish_loading: bo
 	_set_loading(true, _strings.text("Loading map scene (%s)…" % map_name, "正在加载地图场景 (%s)…" % map_name), true)
 	await get_tree().process_frame
 
-	var load_res := await _scene_3d.mount_parsed_glb_async(parsed, get_tree())
+	var imported := await SceneImporter.build(parsed, get_tree())
+	var load_res := _scene_3d.mount_imported_scene(imported)
 	if not bool(load_res.get("ok", false)):
 		_notice_label.text = "3D scene notice (%s): %s" % [map_name, String(load_res.get("error", ""))]
 		_notice_banner.visible = true
@@ -2602,9 +2609,10 @@ func _run_opendrive_verification() -> void:
 			return
 		var net: Dictionary = JSON.parse_string(bridge.get_opendrive_network_json())
 		_tactical_2d.set_opendrive_network(net)
-		var res := _scene_3d.load_roadrunner_glb(glb)
+		var imported := await SceneImporter.build(SceneImporter.parse(glb))
+		var res := _scene_3d.mount_imported_scene(imported)
 		if not bool(res.get("ok", false)):
-			printerr("FAIL: load_roadrunner_glb failed for ", name_str, ": ", res)
+			printerr("FAIL: scene import failed for ", name_str, ": ", res)
 			get_tree().quit(1)
 			return
 		var colliders := int(res.get("collider_meshes", 0))
