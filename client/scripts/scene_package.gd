@@ -1,6 +1,7 @@
 extends RefCounted
 ## Shared by the offline importer and lazy client import. No UI or world state.
 
+const Models := preload("res://scripts/scene_models.gd")
 const SemanticScene := preload("res://scripts/semantic_scene.gd")
 const Importer := preload("res://scripts/scene_importer.gd")
 const FORMAT := "movara.scene"
@@ -108,9 +109,19 @@ static func _manifest(path: String) -> Dictionary:
 	return data
 
 
-static func scene_settings(source_path: String) -> Dictionary:
+static func scene_settings(source_path: String, read_models := true) -> Dictionary:
 	var stem := source_path.trim_suffix(".movara.json") if source_path.ends_with(".movara.json") else source_path.get_basename()
-	return SemanticScene.Details.read_config(stem + ".scene.json" if not stem.is_empty() else "")
+	var settings := SemanticScene.Details.read_config(stem + ".scene.json" if not stem.is_empty() else "")
+	if read_models and settings.ok and source_path.ends_with(".movara.json"):
+		var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(source_path))
+		if not data is Dictionary:
+			return failed("Invalid project: " + source_path)
+		settings.files = {}
+		var issue := Models.validate(data.get("models", []), source_path, settings.files)
+		if not issue.is_empty():
+			return failed(issue)
+		settings.config.models = data.get("models", [])
+	return settings
 
 
 static func prepare(entry: Dictionary) -> Dictionary:
@@ -270,8 +281,14 @@ static func load_visual(package: Dictionary, tree: SceneTree, batch := true,
 	var built: Dictionary
 	if parsed.has("network"):
 		var config: Dictionary = package.settings.config
+		var extras := Models.instantiate(config.get("models", []), package.settings.get("files", {}))
+		if extras.has("error"):
+			return failed(extras.error)
 		var generated := SemanticScene.new().generate(parsed.network, config)
+		generated.add_child(extras.root)
 		built = await Importer.prepare_scene(generated, false, tree, progress, false)
+		if not built.ok:
+			return built
 		SemanticScene.Details.add_trees(generated, config, built)
 		built.procedural = {"version": SemanticScene.VERSION, "network": package.info.network, "config": config}
 	else:

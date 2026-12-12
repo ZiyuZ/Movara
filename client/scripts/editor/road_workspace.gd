@@ -37,6 +37,10 @@ var _switch: Button
 var _preview: TrialView
 var _lanes := {}
 var _files := FileDialog.new()
+var _import := FileDialog.new()
+var _report := ConfirmationDialog.new()
+var _draft := []
+var _models := preload("res://scripts/editor/model_dialog.gd").new()
 var _discard := ConfirmationDialog.new()
 var _after_discard: Callable
 
@@ -55,6 +59,8 @@ func _ready() -> void:
 	_example = _button(_tools, strings.text("T-junction example", "丁字路口示例"), _example_project)
 	_button(_tools, strings.text("New", "新建"), confirm_discard.bind(_new_project), "Ctrl+N")
 	_button(_tools, strings.text("Open", "打开"), _open, "Ctrl+O")
+	_button(_tools, strings.text("Import", "导入"), _choose_import)
+	_button(_tools, strings.text("Models", "模型"), _edit_models)
 	_button(_tools, strings.text("Save", "保存"), _save, "Ctrl+S")
 	_button(_tools, strings.text("Save as", "另存为"), _save_as, "Ctrl+Shift+S")
 	_tools.add_child(VSeparator.new())
@@ -92,6 +98,10 @@ func _ready() -> void:
 		_refresh())
 	canvas.road_moved.connect(func(id: int, a: Vector2, b: Vector2) -> void:
 		project.change(id, {"start": [a.x, a.y], "end": [b.x, b.y]})
+		_refresh())
+	canvas.model_selected.connect(func(index: int) -> void: _models.open_project(project, index))
+	canvas.model_moved.connect(func(index: int, target: Vector2) -> void:
+		project.edit_model(index, {"position": [target.x, target.y, project.models[index].position[2]]})
 		_refresh())
 	canvas.road_selected.connect(func(id: int) -> void:
 		project.selection = id
@@ -136,7 +146,18 @@ func _ready() -> void:
 	_files.filters = PackedStringArray(["*.movara.json ; Movara"])
 	_files.file_selected.connect(_file_selected)
 	add_child(_files)
-	_discard.dialog_text = strings.text("Discard unsaved road changes?", "放弃未保存的道路更改？")
+	_import.access = FileDialog.ACCESS_FILESYSTEM
+	_import.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	_import.filters = PackedStringArray(["*.xodr,*.glb ; OpenDRIVE / Static model"])
+	_import.file_selected.connect(_import_asset)
+	add_child(_import)
+	_report.title = strings.text("Import editable copy", "导入可编辑副本")
+	_report.confirmed.connect(_accept_import)
+	add_child(_report)
+	add_child(_models)
+	_models.setup(strings)
+	_models.changed.connect(_refresh)
+	_discard.dialog_text = strings.text("Discard unsaved changes?", "放弃未保存的更改？")
 	_discard.ok_button_text = strings.text("Discard", "放弃")
 	_discard.confirmed.connect(func() -> void: _after_discard.call())
 	add_child(_discard)
@@ -168,11 +189,12 @@ func _button(parent: Control, title: String, action: Callable, shortcut := "") -
 
 
 func _refresh() -> void:
+	canvas.models = project.models
 	canvas.set_model(project.roads, project.selection)
 	var title := project.path.get_file() if not project.path.is_empty() else strings.text("Untitled", "未命名")
 	_title.text = strings.text("Road editor", "道路编辑器") + "   /   " + title + (" *" if project.dirty() else "")
 	_title.tooltip_text = project.path
-	_example.visible = project.roads.is_empty()
+	_example.visible = project.roads.is_empty() and project.models.is_empty()
 	_undo.disabled = project._undo.is_empty()
 	_redo.disabled = project._redo.is_empty()
 	_run.disabled = project.roads.is_empty() or trial.candidate != null
@@ -240,6 +262,50 @@ func _new_project() -> void:
 
 func _example_project() -> void:
 	confirm_discard(_read.bind(Package.project_root().path_join("assets/examples/junction.movara.json")))
+
+
+func _edit_models() -> void:
+	if project.models.is_empty():
+		_choose_import()
+	else:
+		_models.open_project(project)
+
+
+func _choose_import() -> void:
+	_import.current_file = ""
+	_import.popup_centered_ratio(0.7)
+
+
+func _import_asset(path: String) -> void:
+	if path.get_extension().to_lower() == "glb":
+		var error := project.import_model(path, canvas._center)
+		if not error.is_empty():
+			_message(error)
+			return
+		_refresh()
+		_models.open_project(project)
+		return
+	var compiler := MovaraSceneCompiler.new()
+	var raw := compiler.import_draft(path)
+	if raw.is_empty():
+		_message(compiler.last_error())
+		return
+	var report: Dictionary = JSON.parse_string(raw)
+	_draft = report.roads
+	_report.get_ok_button().disabled = _draft.is_empty()
+	_report.dialog_text = strings.text(
+		"Append %d independent straight roads. Skipped %d.\n3.5 m lanes, flat ground. Connections, signs and signals are omitted.",
+		"追加 %d 条独立直路，跳过 %d 条。\n车道宽 3.5 米，地面平坦。省略连接、标志和信号灯。") % [_draft.size(), report.skipped.size()]
+	if not report.skipped.is_empty():
+		_report.dialog_text += "\n" + "\n".join(report.skipped.slice(0, 8))
+	_report.reset_size()
+	_report.popup_centered()
+
+
+func _accept_import() -> void:
+	project.import_roads(_draft)
+	_refresh()
+	canvas.fit_roads()
 
 
 func _open() -> void:
@@ -316,15 +382,21 @@ func _started() -> void:
 
 func _switch_view() -> void:
 	if _preview == null:
-		var settings := Package.scene_settings(project.path)
+		var settings := Package.scene_settings(project.path, false)
 		if not settings.ok:
 			if not trial.paused:
 				_toggle_pause()
 			_message(settings.error)
 			return
+		var extras := Package.Models.instantiate(project.models, project.files)
+		if extras.has("error"):
+			if not trial.paused:
+				_toggle_pause()
+			_message(extras.error)
+			return
 		_preview = TrialView.new()
 		_map.get_parent().add_child(_preview)
-		_preview.build(trial.session.map, settings.config)
+		_preview.build(trial.session.map, settings.config, extras.root)
 		_lighting.select(0)
 	_card.clear()
 	_map.visible = not _map.visible
@@ -390,7 +462,7 @@ func _stop(error := "") -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if not event is InputEventKey or not event.pressed or event.echo or _files.visible or _discard.visible:
+	if not event is InputEventKey or not event.pressed or event.echo or _files.visible or _discard.visible or _import.visible or _report.visible or _models.visible:
 		return
 	if _playback.visible:
 		if event.keycode == KEY_ESCAPE:

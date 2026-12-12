@@ -17,6 +17,9 @@ const WIDTH: f64 = 3.5;
 struct Project {
     version: i64,
     roads: Vec<Road>,
+    // Visual instances belong to the client. Never include them in the runtime network.
+    #[serde(default, rename = "models")]
+    _models: Vec<serde::de::IgnoredAny>,
 }
 
 #[derive(Deserialize)]
@@ -28,6 +31,57 @@ struct Road {
     forward: i32,
     reverse: i32,
     branch_of: Option<i64>,
+}
+
+/// Extract editable straight reference lines without inventing junctions or
+/// approximating a curved road by a chord. The caller displays the loss report.
+pub fn import_draft(path: &std::path::Path) -> Result<String, CoreError> {
+    use serde_json::json;
+    let map = movara_core::parse_xodr_file(path)?;
+    let mut roads = Vec::new();
+    let mut skipped = Vec::new();
+    for road in &map.roads {
+        let counts = |section: &LaneSection| {
+            let count =
+                |lanes: &[LaneSpec]| lanes.iter().filter(|l| l.lane_type == "driving").count();
+            (count(&section.right), count(&section.left))
+        };
+        let (forward, reverse) = road.lane_sections.first().map(counts).unwrap_or_default();
+        let reason = if road.junction_id.is_some() {
+            "junction connector"
+        } else if !road.right_hand_traffic
+            || !(1..=4).contains(&forward)
+            || !(1..=4).contains(&reverse)
+            || road
+                .lane_sections
+                .iter()
+                .any(|s| counts(s) != (forward, reverse))
+        {
+            "unsupported lane layout"
+        } else if !(10.0..=5000.0).contains(&road.length) {
+            "length outside 10–5000 m"
+        } else if road
+            .geometries
+            .iter()
+            .any(|g| !matches!(g.kind, PlanGeometryKind::Line))
+        {
+            "curved reference line"
+        } else {
+            let a = road.eval_reference_line(0.0)?.position;
+            let b = road.eval_reference_line(road.length)?.position;
+            if ((b.x - a.x).hypot(b.y - a.y) - road.length).abs() > 1e-5 {
+                "non-collinear segments"
+            } else {
+                roads.push(
+                    json!({"id": roads.len()+1, "start":[a.x,a.y], "end":[b.x,b.y],
+                                  "forward":forward, "reverse":reverse}),
+                );
+                continue;
+            }
+        };
+        skipped.push(format!("{}: {reason}", road.id));
+    }
+    Ok(json!({"roads": roads, "skipped": skipped}).to_string())
 }
 
 /// Compile a local editor draft through the same network builder as XODR.

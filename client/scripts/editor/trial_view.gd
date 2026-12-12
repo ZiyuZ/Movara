@@ -36,7 +36,7 @@ var _distance := 50.0
 var _street := false
 
 
-func build(network: Dictionary, config: Dictionary) -> void:
+func build(network: Dictionary, config: Dictionary, models: Node3D = null) -> void:
 	stretch = true
 	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	_world.own_world_3d = true
@@ -44,11 +44,10 @@ func build(network: Dictionary, config: Dictionary) -> void:
 	_world.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
 	_world.gui_disable_input = true
 	add_child(_world)
-	var scene := Semantic.new().generate(network, config)
+	var scene := Semantic.new().generate(network, config, 6120.0)
+	if models:
+		scene.add_child(models)
 	Semantic.Details.add_trees(scene, config, {"props": [], "vegetation_instances": 0, "vegetation_batches": 0})
-	# Extend the visual background beyond the horizon of the orbit camera.
-	var ground: PlaneMesh = scene.get_node("Landscape").mesh
-	ground.size += Vector2(6000, 6000)
 	_world.add_child(scene)
 	Atmosphere.shadows(_sun, "high")
 	scene.add_child(_sun)

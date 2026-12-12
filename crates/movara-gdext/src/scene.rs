@@ -13,6 +13,20 @@ struct MovaraSceneCompiler {
 #[godot_api]
 impl MovaraSceneCompiler {
     #[func]
+    fn import_draft(&mut self, source: GString) -> GString {
+        match movara_scene::import_draft(Path::new(&source.to_string())) {
+            Ok(json) => {
+                self.last_error = GString::new();
+                GString::from(json.as_str())
+            }
+            Err(err) => {
+                self.last_error = GString::from(&err.to_string());
+                GString::new()
+            }
+        }
+    }
+
+    #[func]
     fn compile_network(&mut self, source: GString, output: GString) -> GString {
         match movara_scene::compile_network(
             Path::new(&source.to_string()),

@@ -1,13 +1,15 @@
 extends Control
 ## Straight road draft in metres. Only completed edits leave the canvas.
 
+signal model_moved(index: int, target: Vector2)
+signal model_selected(index: int)
 signal road_drawn(a: Vector2, b: Vector2)
 signal branch_drawn(parent_id: int, a: Vector2, b: Vector2)
 signal road_moved(id: int, a: Vector2, b: Vector2)
 signal road_selected(id: int)
 signal hint_changed(message: String)
 
-enum Drag { NONE, PAN, DRAW, START, END, BRANCH }
+enum Drag { NONE, PAN, DRAW, START, END, BRANCH, MODEL }
 const LANE := 3.5
 const DEFAULT_ZOOM := 7.0
 const FLIP_Y := Vector2(1, -1)
@@ -16,6 +18,8 @@ const INK := Color("101823")
 const MARK := Color("e8eff9")
 const ERROR := Color("ff9eaa")
 
+var models: Array = []
+var _moving_model := -1
 var roads: Array = []
 var selected_id := 0
 var chinese := false
@@ -64,8 +68,11 @@ func fit_roads() -> void:
 		return
 	_center = Vector2.ZERO
 	_zoom = DEFAULT_ZOOM
-	if not roads.is_empty():
-		var bounds := Rect2(_point(roads[0].start), Vector2.ZERO)
+	if not roads.is_empty() or not models.is_empty():
+		var first := _point(roads[0].start) if not roads.is_empty() else _point(models[0].position)
+		var bounds := Rect2(first, Vector2.ZERO)
+		for item: Dictionary in models:
+			bounds = bounds.expand(_point(item.position) - Vector2.ONE * 4).expand(_point(item.position) + Vector2.ONE * 4)
 		for road: Dictionary in roads:
 			var a := _point(road.start)
 			var b := _point(road.end)
@@ -82,6 +89,7 @@ func cancel_drag() -> bool:
 	if _drag == Drag.NONE:
 		return false
 	_drag = Drag.NONE
+	_moving_model = -1
 	_parent = {}
 	mouse_default_cursor_shape = CURSOR_CROSS
 	queue_redraw()
@@ -161,7 +169,9 @@ func _gui_input(event: InputEvent) -> void:
 	elif event is InputEventMouseMotion:
 		match _drag:
 			Drag.NONE:
-				if _plus_side(event.position, _selected()):
+				if _model_hit(event.position) >= 0:
+					mouse_default_cursor_shape = CURSOR_MOVE
+				elif _plus_side(event.position, _selected()):
 					mouse_default_cursor_shape = CURSOR_CROSS
 				elif _handle(event.position, _selected()) != Drag.NONE and not _branches.has(selected_id):
 					mouse_default_cursor_shape = CURSOR_MOVE
@@ -183,6 +193,13 @@ func _gui_input(event: InputEvent) -> void:
 		elif event.button_index == MOUSE_BUTTON_LEFT:
 			if event.pressed and _drag == Drag.NONE:
 				_begin(p)
+			elif not event.pressed and _drag == Drag.MODEL:
+				var index := _moving_model
+				cancel_drag()
+				if p.distance_to(_press) < 3.0:
+					model_selected.emit(index)
+				else:
+					model_moved.emit(index, _world(p) + _offset)
 			elif not event.pressed and _drag in [Drag.START, Drag.END, Drag.DRAW, Drag.BRANCH]:
 				_finish(p)
 		elif event.pressed and _drag == Drag.NONE and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
@@ -192,9 +209,22 @@ func _gui_input(event: InputEvent) -> void:
 			queue_redraw()
 
 
+func _model_hit(p: Vector2) -> int:
+	for i in range(models.size() - 1, -1, -1):
+		if p.distance_squared_to(_screen(_point(models[i].position))) <= 81.0:
+			return i
+	return -1
+
+
 func _begin(p: Vector2) -> void:
 	grab_focus()
 	_press = p
+	_moving_model = _model_hit(p)
+	if _moving_model >= 0:
+		_drag = Drag.MODEL
+		_b = _point(models[_moving_model].position)
+		_offset = _b - _world(p)
+		return
 	var road := _selected()
 	_drag = _handle(p, road)
 	if _drag != Drag.NONE:
@@ -318,6 +348,12 @@ func _draw() -> void:
 	_grid(origin.x, step * _zoom, size.x, Vector2.RIGHT, Vector2.DOWN * size.y)
 	_grid(origin.y, step * _zoom, size.y, Vector2.DOWN, Vector2.RIGHT * size.x)
 	_draw_roads()
+	for i in models.size():
+		var model: Dictionary = models[i]
+		var point := _screen(_b if i == _moving_model else _point(model.position))
+		draw_circle(point, 6, Color("#f3bf6f"))
+		draw_line(point, point + Vector2.RIGHT.rotated(-deg_to_rad(model.yaw)) * 15, INK, 2)
+		draw_string(get_theme_default_font(), point + Vector2(8, -8), "M%d" % model.id, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, MARK)
 	var left := Vector2(22, size.y - 22)
 	var right := left + Vector2.RIGHT * metres * _zoom
 	draw_polyline([left + Vector2.UP * 6, left, right, right + Vector2.UP * 6], MARK, 1.5)
