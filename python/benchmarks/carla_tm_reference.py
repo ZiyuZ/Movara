@@ -7,7 +7,7 @@ import sys
 import carla
 
 
-def record(client, port, output, parked=False):
+def record(client, port, output, parked=False, moving=False):
     world = client.get_world()
     road = world.get_map()
     if not road.name.endswith('/Town10HD_Opt') or world.get_actors().filter('vehicle.*'):
@@ -21,10 +21,13 @@ def record(client, port, output, parked=False):
     settings.no_rendering_mode = True
     tm = client.get_trafficmanager(port)
     writer = csv.writer(output, lineterminator='\n')
-    if parked:
-        writer.writerow(
-            ['margin_m', 'tick', 'speed_mps', 'throttle', 'brake', 'travel_m', 'gap_m', 'length_m']
-        )
+    if parked or moving:
+        columns = [
+            'margin_m', 'tick', 'speed_mps', 'throttle', 'brake', 'travel_m', 'gap_m', 'length_m'
+        ]
+        if moving:
+            columns.extend(['lead_cruise_kmh', 'lead_speed_mps', 'lead_brake'])
+        writer.writerow(columns)
     else:
         writer.writerow(['case', 'tick', 'limit_kmh', 'speed_mps', 'throttle', 'brake', 'travel_m'])
     try:
@@ -34,8 +37,12 @@ def record(client, port, output, parked=False):
         if road.get_waypoint(start.location).road_id != 7:
             raise RuntimeError('Spawn points changed')
         bp = world.get_blueprint_library().find('vehicle.tesla.model3')
+        if moving:
+            for spacing, target in [(11.0, 18), (10.0, 20)]:
+                record_approach(world, road, start, tm, port, bp, writer, spacing, target)
+            return
         if parked:
-            record_approach(world, road, start, tm, port, bp, writer)
+            record_approach(world, road, start, tm, port, bp, writer, 30.0, 0)
             return
         for name, percent, target in [
             ('limit', 0, None),
@@ -76,16 +83,17 @@ def record(client, port, output, parked=False):
         world.apply_settings(original)
 
 
-def record_approach(world, road, start, tm, port, bp, writer):
-    """Place an identical parked vehicle 30 m ahead and record the approach to rest."""
-    front = road.get_waypoint(start.location).next(30.0)[0].transform
+def record_approach(world, road, start, tm, port, bp, writer, spacing, target):
+    """Follow a slower TM vehicle to a stop, or approach a parked vehicle."""
+    moving = target > 0
+    front = road.get_waypoint(start.location).next(spacing)[0].transform
     front.location.z = start.location.z
     lead = world.spawn_actor(bp, front)
     try:
         lead.apply_control(carla.VehicleControl(hand_brake=True))
         for _ in range(20):
             world.tick()
-        for margin in (2.0, 4.0):
+        for margin in ((2.0,) if moving else (2.0, 4.0)):
             tm.set_random_device_seed(42)
             car = world.spawn_actor(bp, start)
             try:
@@ -98,7 +106,13 @@ def record_approach(world, road, start, tm, port, bp, writer):
                 tm.auto_lane_change(car, False)
                 tm.vehicle_percentage_speed_difference(car, 0)
                 tm.distance_to_leading_vehicle(car, margin)
-                for tick in range(200):
+                if moving:
+                    lead.set_autopilot(True, port)
+                    tm.auto_lane_change(lead, False)
+                    tm.set_desired_speed(lead, target)
+                for tick in range(240 if moving else 200):
+                    if moving and tick == 125:
+                        tm.set_desired_speed(lead, 0)
                     world.tick()
                     cmd = car.get_control()
                     values = [
@@ -109,6 +123,8 @@ def record_approach(world, road, start, tm, port, bp, writer):
                         lead.get_location().distance_2d(car.get_location()) - length,
                         length,
                     ]
+                    if moving:
+                        values.extend([target, lead.get_velocity().length(), lead.get_control().brake])
                     writer.writerow([margin, tick, *(f'{n:.7f}' for n in values)])
             finally:
                 car.destroy()
@@ -122,8 +138,10 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--port', type=int, default=26371)
     parser.add_argument('--tm-port', type=int, default=26375)
-    parser.add_argument('--parked', action='store_true')
+    pair = parser.add_mutually_exclusive_group()
+    pair.add_argument('--parked', action='store_true')
+    pair.add_argument('--moving', action='store_true')
     args = parser.parse_args()
     connection = carla.Client('127.0.0.1', args.port)
     connection.set_timeout(10)
-    record(connection, args.tm_port, sys.stdout, args.parked)
+    record(connection, args.tm_port, sys.stdout, args.parked, args.moving)

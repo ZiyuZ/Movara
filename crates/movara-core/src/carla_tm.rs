@@ -73,9 +73,13 @@ impl Controller {
             .filter(|lock| lock.gap + 4.0 - lock.first_gap < 10.0)
             .map_or(2.5 + (0.36 * v).powi(2), |lock| lock.gap + 4.0)
             .max(margin);
-        // Allow 100 ms for closing motion while the brake builds pressure.
+        // Approximate the overlap of two moving path envelopes on a lane.
+        // Bound the extra reach by CARLA's diagonal detection padding for
+        // its 4.9 m reference vehicle. A parked lead contributes no sweep.
+        let padding = 4.9 * (std::f64::consts::SQRT_2 - 1.0);
+        let sweep = (0.36 * speed.min(v).max(0.0)).powi(2).min(padding);
         let projected_gap = gap - 0.1 * (v - speed).max(0.0);
-        self.collision_lock = (projected_gap <= reach).then_some(CollisionLock {
+        self.collision_lock = (projected_gap <= reach + sweep).then_some(CollisionLock {
             id,
             first_gap: tracked.map_or(gap, |lock| lock.first_gap),
             gap,
@@ -85,19 +89,27 @@ impl Controller {
             relative_speed_mps: (speed - v).abs(),
             projected_speed_mps: speed,
         });
+        // Model both pressure buildup and release when switching pedals.
         let previous_brake = self.brake_pressure;
+        let change = dt / 0.16;
         let pressure = |control: Control| {
-            if control.emergency {
-                (previous_brake + dt / 0.15).min(1.0)
-            } else {
-                f64::from(control.brake)
-            }
+            f64::from(control.brake).clamp(previous_brake - change, previous_brake + change)
         };
         let integrate = |control: Control| {
-            let drive = (4.0 * f64::from(control.throttle)).min(params.max_accel);
+            // Ignore the derivative kick when the vehicle has come to rest.
+            if v == 0.0 && control.target_mps == 0.0 {
+                return 0.0;
+            }
+            let throttle = f64::from(control.throttle);
+            let drive = (4.0 * throttle).min(params.max_accel);
             let drag = 0.12 + 0.002 * v * v;
-            let decel = 3.0 * params.comfort_decel * pressure(control);
-            (v + (drive - drag - decel) * dt).max(0.0)
+            let coast = if control.brake == 0.0 {
+                0.05 * v * (1.0 - 2.0 * throttle).max(0.0)
+            } else {
+                0.0
+            };
+            let decel = 3.05 * params.comfort_decel * pressure(control).min(0.85);
+            (v + (drive - drag - coast - decel) * dt).max(0.0)
         };
         let approach = (2.0 * params.comfort_decel * stop.max(0.0)).sqrt();
         // Preserve PID history exactly once, even when collecting diagnostics.

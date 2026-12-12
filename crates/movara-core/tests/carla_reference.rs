@@ -126,17 +126,45 @@ fn closed_loop_carla_1_0_straight() {
 
 #[test]
 fn approach_parked_model_3() {
+    approach_model_3(
+        include_str!("carla/parked_1_0.csv"),
+        &[(2.0, 0.0), (4.0, 0.0)],
+        200,
+    );
+}
+
+#[test]
+fn follow_braking_model_3() {
+    approach_model_3(
+        include_str!("carla/moving_1_0.csv"),
+        &[(2.0, 18.0), (2.0, 20.0)],
+        240,
+    );
+}
+
+fn approach_model_3(trace: &str, cases: &[(f64, f64)], ticks: i32) {
     let net = straight(1).network().clone();
-    let mut cases = 0;
-    let mut rows = include_str!("carla/parked_1_0.csv").lines().skip(1);
-    for margin in [2.0, 4.0] {
+    let mut rows = trace.lines().skip(1);
+    for &(margin, cruise) in cases {
         let mut world = None;
         let mut peak_v = 0.0_f64;
         let mut peak_gap = 0.0_f64;
-        for tick in 0..200 {
+        let mut peak_lead = 0.0_f64;
+        for tick in 0..ticks {
             let row = rows.next().unwrap();
             let fields: Vec<f64> = row.split(',').map(|v| v.parse().unwrap()).collect();
-            let [setting, index, speed, _, _, _, gap, length] = fields[..] else {
+            let [
+                setting,
+                index,
+                speed,
+                _,
+                brake,
+                _,
+                gap,
+                length,
+                ref lead @ ..,
+            ] = fields[..]
+            else {
                 panic!()
             };
             assert_eq!((setting, index), (margin, f64::from(tick)));
@@ -164,17 +192,25 @@ fn approach_parked_model_3() {
                     },
                 )
                 .unwrap();
+                world = Some(w);
+            }
+            let w = world.as_mut().unwrap();
+            // TM applies the stop requested at tick 125 on the next frame.
+            if tick == 0 || (cruise > 0.0 && tick == 126) {
                 w.set_tm_settings(
                     2,
                     Settings {
-                        speed: Some(Speed::KilometersPerHour(0.0)),
+                        speed: Some(Speed::KilometersPerHour(if tick == 0 {
+                            cruise
+                        } else {
+                            0.0
+                        })),
+                        auto_lane_change: Some(false),
                         ..Default::default()
                     },
                 )
                 .unwrap();
-                world = Some(w);
             }
-            let w = world.as_mut().unwrap();
             if tick > 0 {
                 w.step(0.05).unwrap();
             }
@@ -183,17 +219,33 @@ fn approach_parked_model_3() {
             assert!(headway > 0.35);
             peak_v = peak_v.max((speed - follower.speed).abs());
             peak_gap = peak_gap.max((headway - gap).abs());
-            if tick == 199 {
+            if cruise > 0.0 {
+                let &[target, observed, lead_brake] = lead else {
+                    panic!()
+                };
+                assert_eq!(target, cruise);
+                let leader = &w.vehicles()[1];
+                peak_lead = peak_lead.max((leader.speed - observed).abs());
+                if tick == 126 {
+                    assert!(lead_brake > 0.0 && leader.tm_control().unwrap().brake > 0.0);
+                }
+                if tick == 127 {
+                    assert!(brake > 0.0 && follower.tm_control().unwrap().brake > 0.0);
+                }
+                if tick > 125 {
+                    assert_eq!(follower.tm_control().unwrap().emergency, brake == 1.0);
+                }
+            }
+            if tick == ticks - 1 {
                 eprintln!(
-                    "margin {margin}, final {headway}, carla {gap}, max dv {peak_v} max dx {peak_gap}"
+                    "lead {cruise} km/h, margin {margin}, final {headway}, carla {gap}, max dv {peak_v} max dx {peak_gap} lead dv {peak_lead}"
                 );
                 assert_eq!(follower.speed, 0.0);
-                assert!(peak_v < 0.45 && peak_gap < 0.2);
+                assert_eq!(w.vehicles()[1].speed, 0.0);
+                assert!(peak_v < 0.3 && peak_gap < 0.05 && peak_lead < 0.11);
                 assert!(follower.tm_control().unwrap().emergency);
-                cases += 1;
             }
         }
     }
-    assert_eq!(cases, 2);
     assert!(rows.next().is_none());
 }
