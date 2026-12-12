@@ -25,10 +25,18 @@ test:
 run-server *args="":
     cargo.exe run -p movara-server -- {{ args }}
 
+import-humanoids *args="":
+    godot --headless --path client -s tools/import_humanoids.gd -- {{ args }}
+
+verify-humanoids: import-humanoids
+    godot --headless --path client -s tools/verify_humanoids.gd
+
 run-client *args="":
     cargo.exe build -p movara-gdext
+    just import-humanoids
     godot --path client {{ args }}
 
 verify-godot:
     cargo.exe build -p movara-gdext
+    just import-humanoids
     godot --headless --path client -- --verify-slice3

@@ -9,9 +9,9 @@ const RUN_EXIT_SPEED := 1.65
 const BLEND_SECONDS := 0.25
 
 const LIMBS := [
-	["thigh_l", "crl_thigh__L", 0.34], ["thigh_r", "crl_thigh__R", -0.34],
-	["calf_l", "crl_leg__L", -0.28], ["calf_r", "crl_leg__R", -0.28],
-	["upperarm_l", "crl_arm__L", -0.24], ["upperarm_r", "crl_arm__R", 0.24],
+	["LeftUpperLeg", 0.34], ["RightUpperLeg", -0.34],
+	["LeftLowerLeg", -0.28], ["RightLowerLeg", -0.28],
+	["LeftUpperArm", -0.24], ["RightUpperArm", 0.24],
 ]
 
 var state: StringName = &""
@@ -48,20 +48,13 @@ func _init(visual: Node3D, entity_id: int) -> void:
 		var spec: Array = LIMBS[index]
 		var bone := _skeleton.find_bone(spec[0])
 		if bone < 0:
-			bone = _skeleton.find_bone(spec[1])
-		if bone < 0:
 			continue
 		var frame := _skeleton.get_bone_global_pose(bone).basis
 		_limbs.append({
 			"bone": bone, "idle": _skeleton.get_bone_pose_rotation(bone),
 			"axis": (frame.inverse() * side_axis).normalized(),
-			"amplitude": spec[2], "knee": index == 2 or index == 3, "right": index % 2 == 1,
+			"amplitude": spec[1], "knee": index == 2 or index == 3, "right": index % 2 == 1,
 		})
-		# CARLA holds the unanimated figure in a T-pose. Lower the procedural arms.
-		if index >= 4 and String(_skeleton.get_bone_name(bone)).begins_with("crl_"):
-			var down_axis := _skeleton.global_basis.inverse() * visual.global_basis.x
-			var local_axis := (frame.inverse() * down_axis).normalized()
-			_limbs.back()["idle"] = _limbs.back()["idle"] * Quaternion(local_axis, -1.2 if index == 4 else 1.2)
 
 
 func update(speed: float, distance: float, delta: float) -> void:

@@ -7,24 +7,27 @@ const CLIPS := {
 	"gen3_child": ["gen3/AS_idleAXz03_G3", "gen3/AS_childWalking_G3", "gen3/AS_jogging02G3"],
 }
 const STATES := [&"idle", &"walk", &"run"]
-const HIP := &"crl_hips__C"
-const ROOT := &"crl_root"
+const HIP := &"Hips"
+const ROOT := &"Root"
 
+var rig := preload("res://tools/humanoid_rig.gd").new()
 var _sources: Dictionary = {}
 
 
-func bind_clips(visual: Node3D, directory: String, motion_set: String) -> void:
+func bind_clips(visual: Node3D, paths: Array[String]) -> bool:
 	var skeleton := visual.find_child("Skeleton3D", true, false) as Skeleton3D
-	if skeleton == null or not CLIPS.has(motion_set):
-		return
+	if skeleton == null or paths.size() != STATES.size():
+		return false
 	var library := AnimationLibrary.new()
 	for index in STATES.size():
-		var source := _load_clip(directory.path_join(CLIPS[motion_set][index] + ".glb"))
+		var source := _load_clip(paths[index])
 		if source.is_empty():
-			return
+			printerr("Invalid humanoid clip: ", paths[index])
+			return false
 		var clip := _bind_clip(source, skeleton, visual)
 		if clip == null:
-			return
+			printerr("Cannot retarget clip: ", paths[index])
+			return false
 		library.add_animation(STATES[index], clip)
 	var player := AnimationPlayer.new()
 	player.name = "Locomotion"
@@ -32,6 +35,7 @@ func bind_clips(visual: Node3D, directory: String, motion_set: String) -> void:
 	player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
 	player.add_animation_library(&"", library)
 	visual.add_child(player)
+	return true
 
 
 func _load_clip(path: String) -> Dictionary:
@@ -42,6 +46,7 @@ func _load_clip(path: String) -> Dictionary:
 		return {}
 	var doc := GLTFDocument.new()
 	var state := GLTFState.new()
+	state.handle_binary_image = GLTFState.HANDLE_BINARY_IMAGE_MODE_DISCARD_TEXTURES
 	if doc.append_from_file(path, state) != OK:
 		return {}
 	var scene := doc.generate_scene(state)
@@ -52,8 +57,12 @@ func _load_clip(path: String) -> Dictionary:
 	if skeleton != null and not players.is_empty():
 		var player: AnimationPlayer = players[0]
 		var animations := player.get_animation_list()
-		var hip := skeleton.find_bone(HIP)
-		if not animations.is_empty() and hip >= 0:
+		if animations.size() == 1:
+			skeleton = rig.normalize(scene, player.get_animation(animations[0]))
+			if skeleton == null:
+				scene.free()
+				return {}
+			var hip := skeleton.find_bone(HIP)
 			var rotations := {}
 			for bone in skeleton.get_bone_count():
 				rotations[skeleton.get_bone_name(bone)] = skeleton.get_bone_rest(bone).basis.get_rotation_quaternion()
@@ -82,7 +91,7 @@ func _bind_clip(source: Dictionary, skeleton: Skeleton3D, visual: Node3D) -> Ani
 			hip_translation = index
 
 	var hip := skeleton.find_bone(HIP)
-	if hip < 0 or not rotations.has(HIP) or not rotations.has(&"crl_thigh__L") or not rotations.has(&"crl_thigh__R"):
+	if hip < 0 or not rotations.has(HIP) or not rotations.has(&"LeftUpperLeg") or not rotations.has(&"RightUpperLeg"):
 		return null
 	var clip := Animation.new()
 	clip.length = original.length

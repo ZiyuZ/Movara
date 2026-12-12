@@ -3,7 +3,6 @@ extends RefCounted
 const Profiles := preload("res://scripts/vehicle_profiles.gd")
 const LightRig := preload("res://scripts/vehicle_light_rig.gd")
 const SpatialFrame := preload("res://scripts/spatial_frame.gd")
-const CarlaAnimations := preload("res://scripts/carla_pedestrian_animations.gd")
 
 ## Runtime loader and prototype cache for local CARLA and AWSIM assets.
 ## Falls back cleanly when `.local/assets/manifest.json` is absent.
@@ -43,7 +42,6 @@ var _carla_cyclists: Array[String] = []
 var _carla_pedestrians: Array[String] = []
 var _carla_vehicle_ids: Dictionary = {}
 var _motion_sets: Dictionary = {}
-var _carla_animations := CarlaAnimations.new()
 
 
 func _notification(what: int) -> void:
@@ -104,11 +102,18 @@ func _register_carla(id: String, item: Dictionary) -> void:
 			_carla_vehicle_ids[id] = true
 
 
+static func humanoid_path(model: String) -> String:
+	return ProjectSettings.globalize_path("res://../.cache/humanoids").simplify_path().path_join(model.sha256_text() + ".scn")
+
+
 func has_asset(asset_id: String) -> bool:
 	_ensure_manifest()
 	if not _manifest_by_id.has(asset_id):
 		return false
-	return FileAccess.file_exists(_asset_path(asset_id))
+	var path := _asset_path(asset_id)
+	if _motion_sets.has(asset_id) or asset_id in PEDESTRIAN_ASSETS:
+		return FileAccess.file_exists(path) and FileAccess.file_exists(humanoid_path(path))
+	return FileAccess.file_exists(path)
 
 
 func cockpit_models() -> Dictionary:
@@ -328,7 +333,7 @@ class CyclistPedal extends RefCounted:
 		_pedal_z_r = pedal_r.z
 		_initial_phase = fposmod(atan2(-(pedal_l.y - crank_center.y), pedal_l.x - crank_center.x), TAU)
 		phase = _initial_phase
-		for bname in [&"crl_thigh__L", &"crl_leg__L", &"crl_foot__L", &"crl_thigh__R", &"crl_leg__R", &"crl_foot__R"]:
+		for bname in [&"LeftUpperLeg", &"LeftLowerLeg", &"LeftFoot", &"RightUpperLeg", &"RightLowerLeg", &"RightFoot"]:
 			var idx := ped_sk.find_bone(bname)
 			_leg_bones.append(idx)
 			_leg_rests.append(ped_sk.get_bone_rest(idx).basis.get_rotation_quaternion() if idx >= 0 else Quaternion.IDENTITY)
@@ -360,10 +365,10 @@ class CyclistPedal extends RefCounted:
 			_crank_center.y - sin(phase + PI) * _crank_radius,
 			_pedal_z_r
 		)
-		solve_two_bone_ik(_ped_sk, _sk_to_wrapper, &"crl_thigh__L", &"crl_leg__L", &"crl_foot__L", pedal_l, Vector3(1.0, 0.2, -0.25))
-		solve_two_bone_ik(_ped_sk, _sk_to_wrapper, &"crl_thigh__R", &"crl_leg__R", &"crl_foot__R", pedal_r, Vector3(1.0, 0.2, 0.25))
-		align_rider_foot(_ped_sk, _sk_to_wrapper, &"crl_foot__L", &"crl_toe__L")
-		align_rider_foot(_ped_sk, _sk_to_wrapper, &"crl_foot__R", &"crl_toe__R")
+		solve_two_bone_ik(_ped_sk, _sk_to_wrapper, &"LeftUpperLeg", &"LeftLowerLeg", &"LeftFoot", pedal_l, Vector3(1.0, 0.2, -0.25))
+		solve_two_bone_ik(_ped_sk, _sk_to_wrapper, &"RightUpperLeg", &"RightLowerLeg", &"RightFoot", pedal_r, Vector3(1.0, 0.2, 0.25))
+		align_rider_foot(_ped_sk, _sk_to_wrapper, &"LeftFoot", &"LeftToes")
+		align_rider_foot(_ped_sk, _sk_to_wrapper, &"RightFoot", &"RightToes")
 		if is_instance_valid(_bike_sk) and _pedals_bone >= 0:
 			_bike_sk.set_bone_pose_rotation(_pedals_bone, (_pedals_rest_rot * Quaternion(_pedals_axis, -(phase - _initial_phase))).normalized())
 
@@ -485,9 +490,9 @@ func _attach_cyclist_rider(wrapper: Node3D, bike_instance: Node3D, bike_scale: f
 
 	var rider := ped_proto.duplicate() as Node3D
 	rider.name = "CyclistRider"
-	var locomotion := rider.find_child("Locomotion", false, false)
+	var locomotion := rider.find_child("Locomotion", true, false)
 	if locomotion != null:
-		rider.remove_child(locomotion)
+		locomotion.get_parent().remove_child(locomotion)
 		locomotion.free()
 	var ped_sk := rider.find_child("Skeleton3D", true, false) as Skeleton3D
 	if ped_sk == null:
@@ -500,7 +505,7 @@ func _attach_cyclist_rider(wrapper: Node3D, bike_instance: Node3D, bike_scale: f
 	wrapper.add_child(rider)
 
 	var sk_to_wrapper := _transform_relative_to(ped_sk, wrapper)
-	var hips_idx := ped_sk.find_bone(&"crl_hips__C")
+	var hips_idx := ped_sk.find_bone(&"Hips")
 	var handle_mid := 0.5 * (hand_l + hand_r)
 	var seat_anchor := seat_pos + Vector3(clampf((handle_mid.x - seat_pos.x - 0.50) * 0.48, 0.0, 0.18), 0.065, 0.0)
 	if hips_idx >= 0:
@@ -511,17 +516,17 @@ func _attach_cyclist_rider(wrapper: Node3D, bike_instance: Node3D, bike_scale: f
 	var reach := handle_mid - seat_anchor
 	var lean_rad := clampf(atan2(maxf(reach.x - 0.06, 0.08), 0.32 + maxf(reach.y, -0.15)), deg_to_rad(14.0), deg_to_rad(62.0))
 	var sk_right := (sk_to_wrapper.basis.inverse() * Vector3.BACK).normalized()
-	_rotate_bone_around_sk_axis(ped_sk, &"crl_hips__C", sk_right, -lean_rad * 0.22)
-	_rotate_bone_around_sk_axis(ped_sk, &"crl_spine__C", sk_right, -lean_rad * 0.39)
-	_rotate_bone_around_sk_axis(ped_sk, &"crl_spine01__C", sk_right, -lean_rad * 0.39)
-	_rotate_bone_around_sk_axis(ped_sk, &"crl_neck__C", sk_right, lean_rad * 0.72)
+	_rotate_bone_around_sk_axis(ped_sk, &"Hips", sk_right, -lean_rad * 0.22)
+	_rotate_bone_around_sk_axis(ped_sk, &"Spine", sk_right, -lean_rad * 0.39)
+	_rotate_bone_around_sk_axis(ped_sk, &"Chest", sk_right, -lean_rad * 0.39)
+	_rotate_bone_around_sk_axis(ped_sk, &"Neck", sk_right, lean_rad * 0.72)
 
-	_solve_two_bone_ik(ped_sk, sk_to_wrapper, &"crl_thigh__L", &"crl_leg__L", &"crl_foot__L", pedal_l, Vector3(1.0, 0.2, -0.25))
-	_solve_two_bone_ik(ped_sk, sk_to_wrapper, &"crl_thigh__R", &"crl_leg__R", &"crl_foot__R", pedal_r, Vector3(1.0, 0.2, 0.25))
-	_align_rider_foot(ped_sk, sk_to_wrapper, &"crl_foot__L", &"crl_toe__L")
-	_align_rider_foot(ped_sk, sk_to_wrapper, &"crl_foot__R", &"crl_toe__R")
-	_solve_two_bone_ik(ped_sk, sk_to_wrapper, &"crl_arm__L", &"crl_foreArm__L", &"crl_hand__L", hand_l, Vector3(-0.35, -0.85, -0.45))
-	_solve_two_bone_ik(ped_sk, sk_to_wrapper, &"crl_arm__R", &"crl_foreArm__R", &"crl_hand__R", hand_r, Vector3(-0.35, -0.85, 0.45))
+	_solve_two_bone_ik(ped_sk, sk_to_wrapper, &"LeftUpperLeg", &"LeftLowerLeg", &"LeftFoot", pedal_l, Vector3(1.0, 0.2, -0.25))
+	_solve_two_bone_ik(ped_sk, sk_to_wrapper, &"RightUpperLeg", &"RightLowerLeg", &"RightFoot", pedal_r, Vector3(1.0, 0.2, 0.25))
+	_align_rider_foot(ped_sk, sk_to_wrapper, &"LeftFoot", &"LeftToes")
+	_align_rider_foot(ped_sk, sk_to_wrapper, &"RightFoot", &"RightToes")
+	_solve_two_bone_ik(ped_sk, sk_to_wrapper, &"LeftUpperArm", &"LeftLowerArm", &"LeftHand", hand_l, Vector3(-0.35, -0.85, -0.45))
+	_solve_two_bone_ik(ped_sk, sk_to_wrapper, &"RightUpperArm", &"RightLowerArm", &"RightHand", hand_r, Vector3(-0.35, -0.85, 0.45))
 
 	var pedal_state := CyclistPedal.new()
 	pedal_state.setup(is_bicycle, ped_sk, bike_sk, sk_to_wrapper, bike_to_wrapper, crank_center, crank_radius, pedal_l, pedal_r)
@@ -867,7 +872,12 @@ func _load_prototype(asset_id: String, full_path: String, cache: String, profile
 
 	var gltf := full_path.get_extension().to_lower() in ["glb", "gltf"]
 	var raw_scene: Node
-	if gltf:
+	if _motion_sets.has(asset_id) or asset_id in PEDESTRIAN_ASSETS:
+		var packed := ResourceLoader.load(humanoid_path(full_path), "PackedScene") as PackedScene
+		if packed == null:
+			return null
+		raw_scene = packed.instantiate()
+	elif gltf:
 		var doc := GLTFDocument.new()
 		var state := GLTFState.new()
 		var error: Error
@@ -911,8 +921,6 @@ func _load_prototype(asset_id: String, full_path: String, cache: String, profile
 	proto.set_meta("model_bounds", bounds)
 	proto.set_meta("model_length", bounds.size.x if bounds.size.x > 0.5 else 4.5)
 	_optimize_subtree_textures(proto, COCKPIT_MAX_TEX_DIM if _cockpit_names.has(asset_id) else NPC_MAX_TEX_DIM)
-	if _motion_sets.has(asset_id):
-		_carla_animations.bind_clips(proto, _base_dir.path_join("carla/animations"), _motion_sets[asset_id])
 	if not cache.is_empty():
 		_save_prototype_cache(proto, cache, stamp)
 	return proto

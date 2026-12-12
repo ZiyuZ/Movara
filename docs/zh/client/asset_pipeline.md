@@ -57,7 +57,19 @@ Movara 在运行时动态解析外部 glTF 2.0（`.glb`）资产，无需将外�
 2. **引擎导出时的 GPU 材质烘焙**：
    - 若从 Unreal Engine 5（如 CARLA UE5 资产库）通过命令行脚本批量导出 `.glb`，必须启用正常 GPU 渲染管线烘焙材质输入，禁止传入 `-NullRHI` 参数。禁用 GPU RHI 会导致材质烘焙跳过并产出无贴图白模。
 3. **骨骼动画资产**：
-   - 行人与骑行者模型若带骨骼动画，导出时保持标准绑定姿势与独立动作片段（待机、行走、奔跑或骑行踩踏），客户端会在入树后自动进行动画混合与速度滞回过渡。
+   - CARLA 行人使用独立的待机、行走和奔跑剪辑。骑行者共用导入后的行人骨架，客户端按车座、手柄和脚踏位置求解四肢姿态。
+
+## 人形资产导入与验证
+
+在仓库根目录执行 `just import-humanoids`。`just run-client` 和 `just verify-godot` 会在启动前自动执行这一步。直接从 Godot 启动时，首次使用或更换素材后需先执行导入命令。客户端从 `.cache/humanoids/` 加载已转换的场景，源文件保持原样。
+
+导入器优先读取 `.local/assets/manifest.json`，其次读取 `assets/manifest.json`。CARLA 行人条目使用 `source: "CARLA UE5"` 和 `category: "pedestrian"`。`model` 为相对清单目录的 GLB 路径。`motion_set` 取 `gen2`、`gen2_child`、`gen3` 或 `gen3_child`。各组剪辑文件名见 [humanoid_clips.gd](../../../client/tools/humanoid_clips.gd)，目录为清单旁的 `carla/animations/`。缺少动作文件或骨架不符合要求时导入失败。模型、动作、转换脚本的修改时间或大小变化，以及引擎版本变化，都会触发重新转换。
+
+转换器按 `SkeletonProfileHumanoid` 统一骨名和参考姿态的旋转轴，保留角色的关节位置、骨长和辅助骨。转换时同步更新蒙皮逆绑定矩阵、动画轨道路径与局部旋转。髋部只保留相对平均高度的起伏，水平位移由仿真控制。客户端直接混合 `idle`、`walk` 和 `run` 三个动作。
+
+没有可用的 CARLA 行人源模型时，导入器处理 AWSIM 的 `human_casual` 和 `human_elegant`，由客户端生成程序化步态。执行 `just import-humanoids --include-fbx` 可同时处理两类素材。旧版 `humanCasual.fbx` 引用的独立贴图缺失时，Godot 会报告对应文件的读取错误。客户端使用模型旁 `textures/` 内的 BaseMap 和 Normal 图集。
+
+执行 `just verify-humanoids` 重新加载本地已转换的场景，检查蒙皮绑定、CARLA 参考姿态和轨道目标，播放三种步态，并验证可用自行车上的骑行者脚部跟随踏板移动。此检查至少需要一个本地行人模型。
 
 ## 客户端画质与阴影档位
 
