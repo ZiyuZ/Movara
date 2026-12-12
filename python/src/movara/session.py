@@ -311,11 +311,26 @@ class LocalSession:
         _validate_junction_id(junction_id)
         self._scenario_method('advance_junction_signal_phase')(junction_id)
 
+    @property
+    def traffic_model(self) -> str:
+        """Return the effective preset in an OpenDRIVE session."""
+        if not self._opendrive:
+            raise ValueError('Traffic models require an OpenDRIVE map')
+        return self._sim.traffic_model
+
+    def set_traffic_model(self, preset: str) -> None:
+        """Switch the OpenDRIVE following model and restore its default parameters."""
+        if not self._opendrive:
+            raise ValueError('Traffic models require an OpenDRIVE map')
+        self._sim.set_traffic_model(preset)
+
     def apply_scenario(self, config: ScenarioConfig) -> None:
-        """Set the environment, hazards, and optional signal controller in a matching session."""
+        """Apply world state and the OpenDRIVE traffic preset to a matching session."""
         if config.dt != self._dt or config.seed != self._seed:
             raise ValueError('Scenario dt and seed must match the local session')
         config._validate_hazards()
+        if self._opendrive or config.traffic_model != 'IdmStandard':
+            self.set_traffic_model(config.traffic_model)
         set_environment = self._scenario_method('set_environment_params')
         clear_hazards = self._scenario_method('clear_hazards')
         spawn_hazard = self._scenario_method('spawn_hazard')

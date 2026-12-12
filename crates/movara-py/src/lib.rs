@@ -486,6 +486,48 @@ impl NativeOpenWorldTraffic {
             .map_err(core_error_to_py)
     }
 
+    /// Sandstorm derives ground sand coverage from the supplied precipitation intensity.
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_environment_params(
+        &mut self,
+        sun_elevation_deg: f64,
+        sun_azimuth_deg: f64,
+        weather: &str,
+        precip_intensity: f64,
+        fog_visibility_m: f64,
+        cloud_cover: f64,
+        road_wetness: f64,
+        snow_cover: f64,
+    ) -> PyResult<()> {
+        let precipitation =
+            Precipitation::from_weather(weather, precip_intensity).map_err(core_error_to_py)?;
+        let state = EnvironmentState::from_params(
+            sun_elevation_deg,
+            sun_azimuth_deg,
+            precipitation,
+            fog_visibility_m,
+            cloud_cover,
+            road_wetness,
+            snow_cover,
+        )
+        .map_err(core_error_to_py)?;
+        self.traffic
+            .set_environment(state)
+            .map_err(core_error_to_py)
+    }
+
+    pub fn spawn_hazard(&mut self, kind: &str, x: f64, y: f64, z: f64, yaw: f64) -> PyResult<u64> {
+        let kind = kind.parse::<HazardKind>().map_err(core_error_to_py)?;
+        self.traffic
+            .spawn_road_hazard(kind, Vec3::new(x, y, z), yaw)
+            .map_err(core_error_to_py)
+    }
+
+    pub fn clear_hazards(&mut self) -> PyResult<()> {
+        self.traffic.clear_road_hazards();
+        Ok(())
+    }
+
     pub fn set_environment_preset(&mut self, weather: &str, sun: &str) -> PyResult<()> {
         let state = EnvironmentState::from_presets(weather, sun).map_err(core_error_to_py)?;
         self.traffic

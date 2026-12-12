@@ -27,7 +27,9 @@ def scenario() -> ScenarioConfig:
     )
 
 
-@pytest.mark.parametrize('traffic_model', ['IdmStandard', 'IdmCautious', 'IdmAggressive', 'Krauss', 'Gipps'])
+@pytest.mark.parametrize(
+    'traffic_model', ['IdmStandard', 'IdmCautious', 'IdmAggressive', 'Krauss', 'Gipps', 'CarlaTm']
+)
 def test_scenario_json_round_trip(tmp_path: Path, scenario: ScenarioConfig, traffic_model: str) -> None:
     scenario = replace(scenario, traffic_model=traffic_model)
     path = tmp_path / 'scenario.json'

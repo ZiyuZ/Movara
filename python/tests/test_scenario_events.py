@@ -44,6 +44,25 @@ def xodr(tmp_path: Path) -> Path:
     return path
 
 
+@pytest.mark.parametrize(
+    'preset', ['IdmStandard', 'IdmCautious', 'IdmAggressive', 'Krauss', 'Gipps', 'CarlaTm']
+)
+def test_scenario_applies_native_traffic_model(xodr: Path, preset: str) -> None:
+    session = LocalSession.from_opendrive(xodr, target_vehicle_count=2)
+    session.set_traffic_model('Gipps')
+    config = ScenarioConfig('traffic', 42, 0.02, FOG, [], traffic_model=preset)
+    config.apply_to_session(session)
+    assert session.traffic_model == preset
+    session.step()
+
+
+def test_non_default_traffic_requires_network() -> None:
+    session = LocalSession()
+    config = ScenarioConfig('traffic', 42, 0.02, FOG, [], traffic_model='Krauss')
+    with pytest.raises(ValueError, match='OpenDRIVE'):
+        config.apply_to_session(session)
+
+
 def event_payloads(result: dict, name: str) -> dict:
     return {
         event[name]['event_id']: event[name]

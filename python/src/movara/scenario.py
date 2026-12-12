@@ -158,6 +158,7 @@ class ScenarioConfig:
             'IdmAggressive',
             'Krauss',
             'Gipps',
+            'CarlaTm',
         ):
             raise ValueError(f'Invalid traffic_model: {self.traffic_model!r}')
         if self.signal_controller is not None and not isinstance(
