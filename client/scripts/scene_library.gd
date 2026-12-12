@@ -105,7 +105,11 @@ func _collect(path: String, target: String, project: Project = null) -> String:
 		error = _copy(path, dest)
 	if error != OK:
 		return "Cannot copy source: " + error_string(error)
-	if not path.is_empty():
+	if project:
+		error = _write(dest.trim_suffix(".movara.json") + ".scene.json", JSON.stringify(project.details, "", true, true))
+		if error != OK:
+			return error_string(error)
+	elif not path.is_empty():
 		var sidecar := (path.trim_suffix(".movara.json") if draft else path.get_basename()) + ".scene.json"
 		if FileAccess.file_exists(sidecar):
 			var out := (dest.trim_suffix(".movara.json") if draft else dest.get_basename()) + ".scene.json"
@@ -203,13 +207,51 @@ func cancel(stage: Dictionary) -> void:
 func publish(stage: Dictionary, title := "") -> Dictionary:
 	if not stage.ok:
 		return stage
-	var result := _commit(stage, title)
-	if not result.ok:
+	return _publish_record(stage, _prepare_record(stage, title))
+
+
+func import_async(stage: Dictionary, title: String, tree: SceneTree, cancelled: Callable) -> Dictionary:
+	if not stage.ok:
+		return stage
+	var compiler := MovaraSceneCompiler.new()
+	var issue := compiler.begin_compile(stage.source, Package.cache_path(stage.source))
+	if not issue.is_empty():
 		cancel(stage)
+		return Package.failed(issue)
+	var digest := "pending"
+	while digest == "pending":
+		await tree.process_frame
+		digest = compiler.poll_compile()
+	if cancelled.call():
+		cancel(stage)
+		return Package.failed("Cancelled")
+	# JSON decoding and thumbnail sampling can dominate the cost on large networks.
+	var compiled := Package.failed(compiler.last_error()) if digest.is_empty() else {"ok": true, "digest": digest}
+	var worker := Thread.new()
+	var error := worker.start(_prepare_record.bind(stage, title, compiled))
+	if error != OK:
+		cancel(stage)
+		return Package.failed(error_string(error))
+	while worker.is_alive():
+		await tree.process_frame
+	var record: Dictionary = worker.wait_to_finish()
+	if cancelled.call():
+		cancel(stage)
+		return Package.failed("Cancelled")
+	return _publish_record(stage, record)
+
+
+func _publish_record(stage: Dictionary, result: Dictionary) -> Dictionary:
+	if result.ok:
+		var error := DirAccess.rename_absolute(stage.folder.path_join("entry.tmp"), stage.folder.path_join("entry.json"))
+		if error == OK:
+			return {"ok": true, "entry": _entry(stage.folder, stage.id, stage.revision, result.info)}
+		result = Package.failed("Cannot publish scene revision: " + error_string(error))
+	cancel(stage)
 	return result
 
 
-func _commit(stage: Dictionary, title: String) -> Dictionary:
+func _prepare_record(stage: Dictionary, title: String, compiled := {}) -> Dictionary:
 	var id: String = stage.id
 	var revision: int = stage.revision
 	var final_path: String = stage.folder
@@ -229,7 +271,7 @@ func _commit(stage: Dictionary, title: String) -> Dictionary:
 	var error := OK
 	if info.can_run:
 		source.output = entry.output
-		var package := Package.open(source)
+		var package := Package.open(source, compiled)
 		if not package.ok:
 			if not entry.editable:
 				return package
@@ -249,11 +291,9 @@ func _commit(stage: Dictionary, title: String) -> Dictionary:
 			error = _write(stage.folder.path_join("preview.json"), JSON.stringify(lines))
 	if error == OK:
 		error = _write(stage.folder.path_join("entry.tmp"), JSON.stringify(info))
-	if error == OK:
-		error = DirAccess.rename_absolute(stage.folder.path_join("entry.tmp"), stage.folder.path_join("entry.json"))
 	if error != OK:
-		return Package.failed("Cannot publish scene revision: " + error_string(error))
-	return {"ok": true, "entry": _entry(final_path, id, revision, info)}
+		return Package.failed("Cannot prepare scene revision: " + error_string(error))
+	return {"ok": true, "info": info}
 
 
 func save(project: Project, title: String, previous := {}) -> Dictionary:

@@ -136,7 +136,7 @@ static func apply_road_settings(config: Dictionary, roads: Array) -> void:
 			return
 
 
-static func prepare(entry: Dictionary) -> Dictionary:
+static func prepare(entry: Dictionary, compiled := {}) -> Dictionary:
 	var path: String = entry.output.path_join(MANIFEST)
 	var info := _manifest(path)
 	if entry.source == path:
@@ -152,10 +152,16 @@ static func prepare(entry: Dictionary) -> Dictionary:
 	if hit:
 		hit = FileAccess.get_sha256(entry.output.path_join(info.network + ".json")) == info.network
 	if not hit:
-		var compiler := MovaraSceneCompiler.new()
-		var digest := compiler.compile_network(entry.source, entry.output)
-		if digest.is_empty():
-			return failed(compiler.last_error())
+		var digest: String
+		if compiled.is_empty():
+			var compiler := MovaraSceneCompiler.new()
+			digest = compiler.compile_network(entry.source, entry.output)
+			if digest.is_empty():
+				return failed(compiler.last_error())
+		else:
+			if not compiled.ok:
+				return compiled
+			digest = compiled.digest
 		if info.get("network_source") != key:
 			clear_visual(info)
 		# A semantic rebuild does not invalidate a verified, unchanged GLB.
@@ -178,9 +184,8 @@ static func clear_visual(info: Dictionary) -> void:
 		info.erase(key)
 
 
-static func open(entry: Dictionary) -> Dictionary:
-	# The Rust binding is main-thread only. The heavy visual read runs separately.
-	var package := prepare(entry)
+static func open(entry: Dictionary, compiled := {}) -> Dictionary:
+	var package := prepare(entry, compiled)
 	if package.ok:
 		var err := publish(package)
 		if err != OK:

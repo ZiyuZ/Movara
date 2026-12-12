@@ -739,7 +739,9 @@ func _import_sources(paths: PackedStringArray, title := "") -> void:
 		if _cancelled:
 			library.cancel(stage)
 			break
-		var result := library.publish(stage, title)
+		var result := await library.import_async(stage, title, get_tree(), func() -> bool: return _cancelled)
+		if _cancelled:
+			break
 		if result.ok:
 			selected = result.entry.id
 		else:
