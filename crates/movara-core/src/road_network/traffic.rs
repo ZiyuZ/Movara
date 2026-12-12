@@ -287,20 +287,31 @@ impl OpenWorldTraffic {
         if self.event_time > 0.0 {
             return Ok(());
         }
-        let mut order: Vec<_> =
-            (usize::from(self.ego_external_physics)..self.vehicles.len()).collect();
-        order.sort_by(|&i, &j| {
-            self.vehicles[j]
-                .s_along_lane
-                .total_cmp(&self.vehicles[i].s_along_lane)
-        });
+        let mut order: Vec<_> = self
+            .vehicles
+            .iter()
+            .enumerate()
+            .skip(usize::from(self.ego_external_physics))
+            .map(|(index, car)| (index, car.lane_index, car.s_along_lane))
+            .collect();
+        // External physics updates the pose but not its stored lane station.
+        // An off-road pose may have no usable lane projection.
+        if self.ego_external_physics
+            && let Ok((lane, station, _)) = self.automatic_takeover_pose()
+        {
+            order.push((0, lane, station));
+        }
+        order.sort_by(|a, b| b.2.total_cmp(&a.2));
         let mut ahead = vec![None; self.network.driving_lanes.len()];
-        for index in order {
+        for (index, lane_index, station) in order {
             let car = &self.vehicles[index];
-            let lane = &self.network.driving_lanes[car.lane_index];
+            if self.ego_external_physics && index == 0 {
+                ahead[lane_index] = Some((station, car.speed));
+                continue;
+            }
+            let lane = &self.network.driving_lanes[lane_index];
             let params = driver_parameters(self.traffic_model_params, car.driver_profile);
             let friction = self.effective_friction_at(car.pose.position);
-            let station = car.s_along_lane;
             let mut speed = self
                 .motor_cruise(car)
                 .min(self.lane_signs[lane.index].speed(station, params.comfort_decel * friction))

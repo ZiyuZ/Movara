@@ -340,6 +340,25 @@ fn sidewalk_cyclist_can_suddenly_cross_and_resume_riding() {
 }
 
 #[test]
+fn initial_speed_refresh_respects_external_ego_pose_without_moving_it() {
+    let config = TrafficFlowConfig {
+        target_vehicle_count: 2,
+        target_cyclist_count: Some(0),
+        heterogeneity: 0.0,
+        ..Default::default()
+    };
+    let mut world = OpenWorldTraffic::new(network(false, false), config, 42).unwrap();
+    world.set_ego_external_physics(true).unwrap();
+    world
+        .sync_ego_pose(Pose3::planar(31.0, -1.75, 0.0), Vec3::ZERO)
+        .unwrap();
+    let ego = world.vehicles()[0].clone();
+    world.refresh_initial_traffic_speeds().unwrap();
+    assert_eq!(world.vehicles()[0], ego);
+    assert!(world.vehicles()[1].speed < 4.0);
+}
+
+#[test]
 fn initial_speed_refresh_can_raise_speed_but_runtime_edits_preserve_motion() {
     let config = TrafficFlowConfig {
         target_vehicle_count: 3,
