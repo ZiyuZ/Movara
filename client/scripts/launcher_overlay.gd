@@ -145,6 +145,7 @@ func _ready() -> void:
 	left.add_child(_list)
 	_primary(left, "Import scene", "导入场景").pressed.connect(_browse)
 	_action(left, "Import existing maps…", "导入已有地图…", _choose_maps)
+	_action(left, "Import sample district", "导入示例街区", _import_district)
 	_editor = _action(left, "New blank scene", "新建空白场景", _blank)
 	_empty = _mode(_local, "globe", "Your library is empty", "场景库为空")
 	_label(_empty, "Import a scene to edit or run it here.", "导入后，在这里选择场景进行编辑或运行。", 15)
@@ -700,6 +701,11 @@ func cancel_import() -> void:
 	if _pending_action == "import" and _busy:
 		_cancelled = true
 		_cancel.disabled = true
+
+
+func _import_district() -> void:
+	var sample := Library.Package.project_root().path_join("assets/examples/district.movara.json")
+	_import_sources(PackedStringArray([sample]), _text("Garden district", "花园街区"))
 
 
 func _browse() -> void:

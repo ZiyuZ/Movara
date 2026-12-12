@@ -1,0 +1,118 @@
+extends SceneTree
+## Exercise the user-facing sample and the full draft handoff, including unsaved edits.
+
+const Main := preload("res://scripts/main.gd")
+const Library := preload("res://scripts/scene_library.gd")
+const Canvas := preload("res://scripts/editor/road_canvas.gd")
+
+class Config extends "res://scripts/client_config.gd":
+	func sync_boot_window_override() -> Error:
+		return OK
+
+var app: Main
+var failed := false
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func check(condition: bool, message: String) -> void:
+	if not condition:
+		failed = true
+		printerr("FAIL: ", message)
+
+
+func key(code: Key) -> void:
+	var event := InputEventKey.new()
+	event.keycode = code
+	event.pressed = true
+	root.push_input(event, true)
+	event.pressed = false
+	root.push_input(event, true)
+
+
+func _run() -> void:
+	create_timer(90).timeout.connect(func() -> void: quit(1))
+	root.size = Vector2i(1120, 680)
+	var test := Library.Package.project_root().path_join(".cache/district-" + Library.new()._token())
+	DirAccess.make_dir_recursive_absolute(test)
+	app = load("res://scenes/main.tscn").instantiate()
+	app._client_config = Config.new(test.path_join("test.json"))
+	root.add_child(app)
+	for i in 120:
+		await process_frame
+		if app._launcher.visible:
+			break
+	var home := app._launcher
+	var library := home.library
+	library.root = test.path_join("scenes")
+	home.present(app._client_config.values.connection, false)
+	home._import_district()
+	await home.import_finished
+	if home.scenes().size() != 1 or home._launch.disabled:
+		printerr("District import failed: ", home._error_message, home.scenes())
+		quit(1)
+		return
+	var entry := home.scenes()[0]
+	home._edit.pressed.emit()
+	for i in 4:
+		await process_frame
+	var editor := app._editor
+	var project := editor.project
+	var canvas := editor.canvas
+	check(project.grid and canvas.grid and project.roads.size() == 6, "Missing grid")
+	check(canvas.details.trees.size() > 100, "Missing background")
+	check(editor.get_combined_minimum_size().x <= root.size.x, "Editor overflow")
+	canvas.road_selected.emit(6)
+	var road := project.selected()
+	var a := canvas._point(road.start)
+	var b := canvas._point(road.end)
+	var mid := Canvas._midpoint(a, b, road.bend)
+	check(canvas._pick(canvas._screen(mid)) == 6, "Cannot select curved road")
+	canvas._begin(canvas._screen(mid))
+	canvas._finish(canvas._screen(mid + Vector2.UP * 4))
+	check(is_equal_approx(project.selected().bend, 20.0), "Bend handle")
+	editor._history(false)
+	check(not project.dirty(), "Undo failed")
+	editor._history(true)
+	check(project.dirty(), "Redo failed")
+	var encoded := project.encode()
+	var zoom := canvas._zoom
+	key(KEY_F5)
+	for i in 2800:
+		await process_frame
+		if app._viewport_input_enabled() or (editor.visible and not editor.trial.candidate):
+			break
+	if not app._viewport_input_enabled():
+		printerr("Trial unavailable: ", editor._status.text)
+		quit(1)
+		return
+	app.is_running = false
+	check(app._running_draft() and app.is_3d_view and app._session.physics_ready, "No 3D trial physics")
+	check(app._scene_3d._glb_signal_nodes.size() == 48, "Signal lens count")
+	check(app._scene_3d._streetlight_positions.size() > 10, "No streetlights")
+	check(app.snapshot_data.junction_signals.size() == 4, "Missing junction signals")
+	check(app._chrome.get_combined_minimum_size().x <= root.size.x, "Trial toolbar overflow")
+	for i in 100:
+		if not app._advance_core_step():
+			check(false, "Core step failed")
+			break
+	check(app._can_switch_driver() and app._toggle_ego_mode(), "Handoff failed")
+	check(app.is_manual_ego and app._toggle_ego_mode(), "Could not release ego")
+	await app._change_view(Main.View.DIGITAL_MAP)
+	check(not app._tactical_2d.details.is_empty(), "2D details lost")
+	key(KEY_ESCAPE)
+	await process_frame
+	check(app._editor == editor and editor.visible and app.map_data.is_empty(), "Esc did not restore editor")
+	check(project.encode() == encoded and project.selection == 6 and canvas._zoom == zoom and project.dirty(), "Draft changed")
+	editor._history(false)
+	check(not project.dirty(), "Lost history")
+	editor.request_close()
+	await process_frame
+	check(home.visible and home.selected_id() == entry.id, "Library return")
+	app.free()
+	library._cleanup(entry.output)
+	library._cleanup(test)
+	print("District workspace: ", "FAIL" if failed else "PASS")
+	quit(int(failed))

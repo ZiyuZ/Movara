@@ -3,6 +3,8 @@ extends RefCounted
 
 const Models := preload("res://scripts/scene_models.gd")
 
+var grid := false
+var _saved_grid := false
 var models: Array = []
 var files := {}
 var _saved_models: Array = []
@@ -17,7 +19,7 @@ var _redo: Array[Dictionary] = []
 
 
 func dirty() -> bool:
-	return roads != _saved or models != _saved_models
+	return grid != _saved_grid or roads != _saved or models != _saved_models
 
 
 func selected() -> Dictionary:
@@ -101,11 +103,16 @@ func edit_model(index: int, patch: Dictionary) -> void:
 	_commit(roads, 0, next)
 
 
-func _commit(next: Array, id: int, instances := models) -> void:
-	if roads == next and instances == models:
+func set_grid(enabled: bool) -> void:
+	_commit(roads, selection, models, enabled)
+
+
+func _commit(next: Array, id: int, instances := models, next_grid := grid) -> void:
+	if roads == next and instances == models and grid == next_grid:
 		return
-	_undo.append({"roads": roads, "selection": selection, "models": models})
+	_undo.append({"roads": roads, "selection": selection, "models": models, "grid": grid})
 	_redo.clear()
+	grid = next_grid
 	roads = next
 	models = instances
 	selection = id
@@ -117,8 +124,9 @@ func history(redo: bool) -> void:
 	var target := _undo if redo else _redo
 	if source.is_empty():
 		return
-	target.append({"roads": roads, "selection": selection, "models": models})
+	target.append({"roads": roads, "selection": selection, "models": models, "grid": grid})
 	var state: Dictionary = source.pop_back()
+	grid = state.grid
 	roads = state.roads
 	models = state.models
 	selection = state.selection
@@ -127,6 +135,8 @@ func history(redo: bool) -> void:
 
 func encode() -> String:
 	var data := {"version": 1, "roads": roads}
+	if grid:
+		data.grid = true
 	if not models.is_empty():
 		data.models = models
 	return JSON.stringify(data, "\t", true, true)
@@ -157,6 +167,7 @@ func mark_saved(file_path: String) -> void:
 	path = file_path
 	for item: Dictionary in models:
 		files[item.asset] = Models.asset_path(path, item.asset)
+	_saved_grid = grid
 	_saved_models = models
 	_saved = roads
 
@@ -169,7 +180,7 @@ func read(file_path: String) -> String:
 	if json.parse(file.get_as_text()) != OK:
 		return json.get_error_message()
 	var data: Variant = json.data
-	if not data is Dictionary or data.size() != (3 if data.has("models") else 2) or not _integer(data.get("version"), 1) or not data.get("roads") is Array:
+	if not data is Dictionary or data.size() != 2 + int(data.has("models")) + int(data.has("grid")) or not data.get("grid", false) is bool or not _integer(data.get("version"), 1) or not data.get("roads") is Array:
 		return "Expected a Movara road project (v1)."
 	var ids := {}
 	var branches := {}
@@ -187,7 +198,9 @@ func read(file_path: String) -> String:
 			if branches.has(road.branch_of):
 				return "Road %d can have only one branch." % road.branch_of
 			branches[road.branch_of] = road.id
-		if road.size() != (6 if road.has("branch_of") else 5):
+		if road.has("branch_of") and data.get("grid", false):
+			return "Grid mode requires independent reference lines."
+		if road.size() != 5 + int(road.has("branch_of")) + int(road.has("bend")) + int(road.has("elevation")):
 			return "Invalid fields on road %d." % road.id
 		ids[road.id] = road
 		next_id = maxi(next_id, road.id + 1)
@@ -203,6 +216,9 @@ func read(file_path: String) -> String:
 				if not value is float or not is_finite(value) or absf(value) > 10000000.0:
 					return "Invalid coordinate on road %d." % road.id
 		var distance := Vector2(road.start[0], road.start[1]).distance_to(Vector2(road.end[0], road.end[1]))
+		for key in ["bend", "elevation"]:
+			if road.has(key) and (not road[key] is float or not is_finite(road[key])):
+				return "Invalid %s on road %d." % [key, road.id]
 		if distance < 10.0 or distance > 5000.0:
 			return "Road %d must be 10 to 5000 m long." % road.id
 	for parent_id in branches:
@@ -212,8 +228,10 @@ func read(file_path: String) -> String:
 	var issue := Models.validate(data.get("models", []), file_path, sources)
 	if not issue.is_empty():
 		return issue
+	grid = data.get("grid", false)
 	files = sources
 	models = data.get("models", [])
+	_saved_grid = grid
 	_saved_models = models
 	roads = data.roads
 	_saved = roads

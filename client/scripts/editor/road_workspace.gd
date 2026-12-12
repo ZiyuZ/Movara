@@ -39,6 +39,9 @@ var _pause: Button
 var _switch: Button
 var _preview: TrialView
 var _lanes := {}
+var _grid := CheckButton.new()
+var _height := OptionButton.new()
+var _straight: Button
 var library := preload("res://scripts/scene_library.gd").new()
 var entry := {}
 var _naming := ConfirmationDialog.new()
@@ -107,6 +110,9 @@ func _ready() -> void:
 	canvas.road_moved.connect(func(id: int, a: Vector2, b: Vector2) -> void:
 		project.change(id, {"start": [a.x, a.y], "end": [b.x, b.y]})
 		_refresh())
+	canvas.bend_changed.connect(func(id: int, bend: float) -> void:
+		project.change(id, {"bend": bend})
+		_refresh())
 	canvas.model_selected.connect(func(index: int) -> void: _models.open_project(project, index))
 	canvas.model_moved.connect(func(index: int, target: Vector2) -> void:
 		project.edit_model(index, {"position": [target.x, target.y, project.models[index].position[2]]})
@@ -133,6 +139,12 @@ func _ready() -> void:
 	var footer := _bar()
 	_status.size_flags_horizontal = SIZE_EXPAND_FILL
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_grid.text = strings.text("Auto junctions", "自动路口")
+	_grid.tooltip_text = strings.text("Snap roads to axes and connect signalized crossings", "沿坐标轴吸附，为十字交叉生成信号路口")
+	_grid.toggled.connect(func(enabled: bool) -> void:
+		project.set_grid(enabled)
+		_refresh())
+	footer.add_child(_grid)
 	footer.add_child(_status)
 	_properties = _row(footer)
 	for key: String in ["forward", "reverse"]:
@@ -145,6 +157,16 @@ func _ready() -> void:
 		picker.item_selected.connect(_set_lanes.bind(key))
 		_properties.add_child(picker)
 		_lanes[key] = picker
+	_height.add_item(strings.text("Ground", "地面"), 0)
+	for level in range(5, 51):
+		_height.add_item(strings.text("Bridge", "高架") + "  %d m" % level, level)
+	_height.item_selected.connect(func(index: int) -> void:
+		project.change(project.selection, {"elevation": _height.get_item_id(index)})
+		_refresh())
+	_properties.add_child(_height)
+	_straight = _button(_properties, strings.text("Straighten", "拉直"), func() -> void:
+		project.change(project.selection, {"bend": 0})
+		_refresh())
 	_remove = _button(_properties, strings.text("Delete", "删除"), _delete, "Del")
 
 	_naming.title = strings.text("Save to scene library", "保存到场景库")
@@ -195,6 +217,9 @@ func _button(parent: Control, title: String, action: Callable, shortcut := "") -
 
 
 func _refresh() -> void:
+	canvas.grid = project.grid
+	_grid.set_pressed_no_signal(project.grid)
+	_grid.disabled = project.roads.any(func(item: Dictionary) -> bool: return item.has("branch_of"))
 	canvas.models = project.models
 	canvas.set_model(project.roads, project.selection)
 	var title := project.path.get_file() if not project.path.is_empty() else strings.text("Untitled", "未命名")
@@ -210,10 +235,19 @@ func _refresh() -> void:
 	_status.remove_theme_color_override("font_color")
 	if road.is_empty():
 		_status.text = strings.text("Drag to draw   ·   Right-drag to pan   ·   Scroll to zoom", "左拖画路   ·   右拖平移   ·   滚轮缩放")
-		if project.roads.any(func(item: Dictionary) -> bool: return item.has("branch_of")):
+		if project.grid:
+			_status.text = strings.text("Drag across roads to connect    ·    Select a road, then Shift-drag to move    ·    F5 to run", "拖过道路自动连接    ·    选中后按 Shift 拖移整条路    ·    F5 试跑")
+		elif project.roads.any(func(item: Dictionary) -> bool: return item.has("branch_of")):
 			_status.text = strings.text("Select the side road to move the junction    ·    F5 to test", "选中支路可移动路口    ·    F5 试跑")
 	else:
 		var linked := not project.branch_of(road.id).is_empty()
+		_height.visible = not linked and not road.has("branch_of")
+		var level: float = road.get("elevation", 0)
+		var level_index := _height.get_item_index(int(level))
+		_height.select(level_index)
+		if level != floorf(level) or level_index < 0:
+			_height.text = "%.2f m" % level
+		_straight.visible = road.get("bend", 0) != 0
 		_remove.text = strings.text("Delete both", "删除两条路") if linked else strings.text("Delete", "删除")
 		for key in _lanes:
 			_lanes[key].select(road[key] - 1)
@@ -221,6 +255,8 @@ func _refresh() -> void:
 		_status.text = strings.text("Road %d    ·    %.1f m long    ·    %.1f m wide", "道路 %d    ·    长 %.1f 米    ·    宽 %.1f 米") % [road.id, length_m, (road.forward + road.reverse) * 3.5]
 		if road.has("branch_of"):
 			_status.text += strings.text("    ·    Drag the junction along the main road", "    ·    拖动连接点可沿主路移动")
+		elif not linked and (project.grid or level > 0 or _straight.visible):
+			_status.text += strings.text("    ·    Drag the square to bend", "    ·    拖动方块弯曲道路")
 		elif not linked and length_m >= 39:
 			_status.text += strings.text("    ·    Drag + to add a branch", "    ·    拖动 + 拉出支路")
 
@@ -367,6 +403,7 @@ func _start() -> void:
 	_tools.hide()
 	_properties.hide()
 	_playback.show()
+	_grid.hide()
 	_switch.hide()
 	_street.hide()
 	_pause.hide()
@@ -480,6 +517,7 @@ func _stop(error := "") -> void:
 	canvas.mouse_filter = MOUSE_FILTER_STOP
 	canvas.show()
 	_tools.show()
+	_grid.show()
 	_refresh()
 	if not error.is_empty():
 		_message(error)
