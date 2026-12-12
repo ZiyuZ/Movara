@@ -1,0 +1,143 @@
+extends SceneTree
+## Pass an OpenDRIVE lockstep server address and optionally a local map name.
+## The default run uses only the built-in ring.
+const Gesture := preload("res://scripts/map_gesture.gd")
+const Main := preload("res://scripts/main.gd")
+
+class TestConfig extends "res://scripts/client_config.gd":
+	func sync_boot_window_override() -> Error:
+		return OK
+
+
+var failed := false
+var app: Main
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _check(condition: bool, message: String) -> void:
+	if not condition:
+		failed = true
+		printerr("FAIL: ", message)
+
+
+func _gestures() -> void:
+	var gesture := Gesture.new()
+	var button := InputEventMouseButton.new()
+	button.button_index = MOUSE_BUTTON_LEFT
+	button.pressed = true
+	button.double_click = true
+	gesture.feed(button)
+	var move := InputEventMouseMotion.new()
+	move.position = Vector2(3, 3)
+	_check(gesture.feed(move) == Gesture.Action.NONE, "Small movement started a pan")
+	button.pressed = false
+	_check(gesture.feed(button) == Gesture.Action.PICK and gesture.double_click, "Double click lost")
+	button.pressed = true
+	gesture.feed(button)
+	gesture.feed(move)
+	move.position = Vector2(4, 3)
+	_check(gesture.feed(move) == Gesture.Action.BEGIN_PAN and gesture.motion == move.position, "Pan dropped initial displacement")
+	button.pressed = false
+	_check(gesture.feed(button) == Gesture.Action.NONE, "Pan ended with a click")
+	button.pressed = true
+	gesture.feed(button)
+	gesture.reset()
+	button.pressed = false
+	_check(gesture.feed(button) == Gesture.Action.NONE, "Cancelled gesture clicked")
+	button.button_index = MOUSE_BUTTON_WHEEL_DOWN
+	button.pressed = true
+	button.factor = 0.5
+	_check(gesture.feed(button) == Gesture.Action.ZOOM and gesture.zoom_steps == -0.5, "Lost fractional wheel input")
+
+
+func _ego_position() -> Vector3:
+	for entity in app.snapshot_data.entities:
+		if int(entity.id) == app.ego_entity_id:
+			var p: Dictionary = entity.pose.position
+			return app.bridge.core_pos_to_godot(p.x, p.y, p.z)
+	return Vector3.INF
+
+
+func _map_controls() -> void:
+	for i in 45:
+		_check(app._advance_core_step(), "Automatic step failed")
+	app._render_views(0.0, 1.0)
+	var before := _ego_position()
+	_check(not app.is_3d_view and not app._can_switch_driver(), "Digital map allowed driver handoff")
+	_check(not app._command_palette.execute_shortcut(KEY_M) and not app._toggle_ego_mode(), "Manual entry bypassed guard")
+	_check(not app.is_manual_ego and app._advance_core_step(), "Lost automatic control")
+	_check(before.distance_to(_ego_position()) < 1.0, "Ego jumped on digital map")
+	app._command_palette.execute_command("preferences.lane_guides")
+	_check(app._tactical_2d._lane_guides_visible and app._preferences_dialog._lane_guides.button_pressed, "Map settings out of sync")
+	app._preferences_dialog._reset_graphics_defaults()
+	_check(not app._tactical_2d._lane_guides_visible, "Map defaults were not restored")
+	var session := app._session
+	_check(not await app._start_local_map("missing.map", "MovaraNative") and session == app._session, "Invalid map replaced active session")
+	await app._toggle_flat_2d_mode()
+	_check(app.is_3d_view and app._can_switch_driver(), "No handoff after mounting physics")
+	var expected := _ego_position()
+	var vehicle := app._scene_3d.ego_vehicle
+	vehicle.global_position = expected + Vector3(20, 0, 20)
+	_check(app._toggle_ego_mode() and app.is_manual_ego, "Manual takeover failed")
+	var offset := vehicle.global_position - expected
+	_check(Vector2(offset.x, offset.z).length() < 0.001, "Handoff reused stale physical pose")
+	await app._toggle_flat_2d_mode()
+	_check(not app.is_manual_ego and not app.is_3d_view and app._advance_core_step(), "Digital map did not return control")
+
+
+func _remote(address: String) -> void:
+	var error := await app._connect_remote(address)
+	_check(error.is_empty(), "Connect failed: " + error)
+	if not error.is_empty():
+		return
+	_check(app.bridge.is_remote() and not app._session.supports_external_physics(), "Unexpected server capability")
+	_check(app._advance_core_step(), "Initial remote step failed")
+	var tick := int(app.snapshot_data.tick)
+	var version := int(app.snapshot_data.state_version)
+	_check(app.bridge.set_environment_params(35, 30, "Clear", 0.0, 75.0, 0.2, 0.0, 0.0), "Environment rejected")
+	_check(app._pull_snapshot(true) and int(app.snapshot_data.tick) == tick and int(app.snapshot_data.state_version) == version + 1,
+		"Expected a same-step environment revision")
+	_check(is_same(app.snapshot_data, app._session.previous), "Paused edit retained an outdated frame")
+	_check(not app.bridge.set_ego_control_mode(app.ego_entity_id, "ExternalPhysics"), "Server accepted unsupported handoff")
+	_check(not app.bridge.is_halted() and app._advance_core_step(), "Rejected command halted simulation")
+	_check((await app._connect_remote(address)).is_empty(), "Reusing controller failed")
+
+
+func _run() -> void:
+	create_timer(45.0).timeout.connect(func() -> void: quit(1))
+	_gestures()
+	app = load("res://scenes/main.tscn").instantiate()
+	var path := ProjectSettings.globalize_path("res://../.cache/session-test-%d.json" % OS.get_process_id())
+	app._client_config = TestConfig.new(path)
+	var config := app._client_config.values
+	config.connection.last_map = Main.BUILT_IN_MAP
+	config.connection.start_paused = true
+	config.connection.startup_view = "flat_2d"
+	config.ui.flat_2d_only = true
+	root.add_child(app)
+	for i in 180:
+		await process_frame
+		if not app.snapshot_data.is_empty() and app._viewport_input_enabled():
+			break
+	_check(not app.snapshot_data.is_empty(), "Failed to start built-in map")
+	if not failed:
+		await _map_controls()
+	var args := OS.get_cmdline_user_args()
+	if not failed and args.size() >= 2:
+		var entry := app._available_maps.filter(func(item: Dictionary) -> bool: return item.name == args[1])
+		_check(not entry.is_empty(), "Local map not found")
+		if not entry.is_empty():
+			_check(await app._start_local_map(entry[0].id, "MovaraNative"), "Local map could not start")
+			app._apply_startup_options()
+			if not failed:
+				await _map_controls()
+	if not failed and not args.is_empty():
+		await _remote(args[0])
+	app.free()
+	if FileAccess.file_exists(path):
+		DirAccess.remove_absolute(path)
+	print("Client session verification ", "FAILED" if failed else "passed")
+	quit(1 if failed else 0)

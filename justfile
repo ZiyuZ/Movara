@@ -52,3 +52,5 @@ verify-godot:
     godot --headless --path client -- --verify-slice3
     godot --headless --path client -s tools/verify_signal_lanes.gd
     godot --headless --path client -s tools/verify_native_inspection.gd
+    godot --headless --path client -s tools/verify_road_map.gd
+    godot --headless --path client -s tools/verify_client_session.gd
