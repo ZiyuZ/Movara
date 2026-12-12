@@ -168,6 +168,7 @@ impl OpenWorldTraffic {
                 let mut car = spawn_vehicle(
                     &self.network,
                     &self.curve_limits,
+                    &self.lane_signs,
                     self.config,
                     self.next_entity_id,
                     lane,

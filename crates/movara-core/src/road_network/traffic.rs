@@ -338,6 +338,7 @@ impl OpenWorldTraffic {
                     let mut candidate = spawn_vehicle(
                         &self.network,
                         &self.curve_limits,
+                        &self.lane_signs,
                         self.config,
                         next_id,
                         lane.index,
@@ -642,7 +643,35 @@ impl OpenWorldTraffic {
                     curve_speed = curve_speed.min(curve_limit(next, 0.0, remaining));
                 }
             }
-            cruise = cruise.min(curve_speed);
+            let braking = parameters.comfort_decel * friction;
+            let station = vehicle.s_along_lane;
+            let signs = &self.lane_signs[lane.index];
+            let mut sign_speed = signs.speed(station, braking);
+            let mut stop = signs.stop(station, length * 0.5, None);
+            let mut consider = |index: usize, s: f64| {
+                let rules = &self.lane_signs[index];
+                sign_speed = sign_speed.min(rules.speed(s, braking));
+                if let Some(candidate) = rules.stop(s, length * 0.5, None)
+                    && stop.is_none_or(|(_, distance)| candidate.1 < distance)
+                {
+                    stop = Some(candidate);
+                }
+            };
+            if let Some(change) = vehicle.lane_change {
+                consider(change.target_lane, station);
+            }
+            if remaining < CURVE_LOOKAHEAD_M {
+                let mut options = successors.clone();
+                let next = vehicle
+                    .planned_successor
+                    .filter(|i| lane.successors.contains(i))
+                    .or_else(|| options.next().filter(|_| options.next().is_none()));
+                if let Some(next) = next {
+                    consider(next, -remaining);
+                }
+            }
+            let sign_stop = vehicle.stop_distance(stop, dt);
+            cruise = cruise.min(curve_speed).min(sign_speed);
             vacate(&mut occupants, &vehicle);
             let center_clearance = |id| {
                 self.vehicle_by_id(id).map_or(length, |leader| {
@@ -774,7 +803,7 @@ impl OpenWorldTraffic {
                 .min(conflict_stop)
                 .min(target_conflict.max(0.0))
                 .min(hazard_distance);
-            let mut stop_distance = signal_distance.min(yield_distance);
+            let mut stop_distance = signal_distance.min(yield_distance).min(sign_stop);
             if queued {
                 stop_distance = 0.0;
             }
@@ -886,6 +915,7 @@ impl OpenWorldTraffic {
                     .max(intent.speed);
                 vehicle.speed = vehicle.speed.min(cap);
             }
+            vehicle.speed = vehicle.speed.min(sign_speed);
             let requested_travel = (0.5 * original.speed + 0.5 * vehicle.speed) * dt;
             let travel = requested_travel.min(free_distance).min(stop_distance);
             let mut limited_by_traffic = nearest_gap.is_finite() || stop_distance.is_finite();
@@ -962,6 +992,17 @@ impl OpenWorldTraffic {
             let mut path = Vec::new();
             loop {
                 let lane = &self.network.driving_lanes[vehicle.lane_index];
+                let rules = &self.lane_signs[lane.index];
+                if !path.is_empty()
+                    && let Some((_, distance)) =
+                        rules.stop(0.0, length * 0.5, vehicle.served_stop())
+                    && s >= distance
+                {
+                    s = distance;
+                    vehicle.speed = 0.0;
+                    limited_by_traffic = true;
+                }
+                vehicle.speed = vehicle.speed.min(rules.speed(s.min(lane.length), braking));
                 if !(path.is_empty() && pass_signal)
                     && let Some(stop) = red_or_yellow_stop(lane, &signals)
                 {
@@ -1120,6 +1161,7 @@ impl OpenWorldTraffic {
                     let candidate = spawn_vehicle(
                         &self.network,
                         &self.curve_limits,
+                        &self.lane_signs,
                         self.config,
                         next_entity_id,
                         lane_index,
@@ -1384,10 +1426,13 @@ impl OpenWorldTraffic {
             let inside = vehicle.lane_index == lane_index && station > stop;
             let priority = (
                 !inside,
+                self.lane_signs[lane_index].must_yield(zone.my_s_enter, zone.my_s_exit),
                 !self.network.driving_lanes[vehicle.lane_index].is_junction_lane,
                 vehicle.id,
             );
             let other_lane = &self.network.driving_lanes[zone.other_lane];
+            let other_yields =
+                self.lane_signs[zone.other_lane].must_yield(zone.other_s_enter, zone.other_s_exit);
             if occupants[zone.other_lane].iter().any(|&(id, s, speed)| {
                 let other_stop = zone.other_s_enter - CONFLICT_STOP_MARGIN;
                 id != vehicle.id
@@ -1402,7 +1447,7 @@ impl OpenWorldTraffic {
                             dx.hypot(dy) <= CROSS_LANE_RANGE_M + 0.5 * speed
                         }))
                     && !(recovering && speed < 0.15)
-                    && (s <= other_stop, !other_lane.is_junction_lane, id) < priority
+                    && (s <= other_stop, other_yields, !other_lane.is_junction_lane, id) < priority
             }) {
                 distance = distance.min(stop - station);
             }
@@ -1541,6 +1586,7 @@ pub(super) fn validate_heterogeneity(heterogeneity: f64) -> Result<(), CoreError
 pub(super) fn spawn_vehicle(
     network: &RoadNetwork,
     curve_limits: &[Vec<f64>],
+    lane_signs: &[super::signs::LaneSigns],
     config: TrafficFlowConfig,
     id: u64,
     lane_index: usize,
@@ -1552,6 +1598,7 @@ pub(super) fn spawn_vehicle(
     let speed = lane
         .speed_limit
         .min(config.cruise_speed_mps * driver_profile.speed_scale)
+        .min(lane_signs[lane_index].speed(s, config.traffic_model.default_params().comfort_decel))
         .min(curve_approach_speed(
             lane,
             &curve_limits[lane_index],
@@ -1569,6 +1616,7 @@ pub(super) fn spawn_vehicle(
         lane_change: None,
         lane_change_cooldown_s: 0.0,
         stopped_s: 0.0,
+        stop_hold: None,
         departure_delay_s: None,
         planned_successor: None,
         perceived_accel_timer: driver_profile.reaction_delay_s,

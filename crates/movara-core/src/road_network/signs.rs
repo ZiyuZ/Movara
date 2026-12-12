@@ -1,0 +1,152 @@
+//! Lane-local traffic rules. Stations increase in the direction of travel.
+
+use super::{CROSS_LANE_RANGE_M, NetworkVehicle, RoadNetwork, TrafficSign};
+use crate::error::CoreError;
+use crate::opendrive::map_error;
+
+const WARNING_SPEED: f64 = 8.0;
+const WARNING_RANGE: f64 = 12.0;
+const STOP_DWELL: f64 = 1.0;
+const STOP_TOLERANCE: f64 = 0.6;
+
+#[derive(Debug, Clone, Copy)]
+struct Marker {
+    index: usize,
+    station: f64,
+    sign: TrafficSign,
+}
+
+#[derive(Debug, Clone, Default)]
+pub(super) struct LaneSigns {
+    markers: Vec<Marker>,
+    inherited_limit: Option<f64>,
+}
+
+impl LaneSigns {
+    pub fn build(net: &RoadNetwork) -> Result<Vec<Self>, CoreError> {
+        let mut lanes = vec![Self::default(); net.driving_lanes.len()];
+        for (index, signal) in net.signals.iter().enumerate() {
+            let Some(sign) = signal.sign else { continue };
+            for &id in &signal.lane_indices {
+                let lane = net.driving_lanes.get(id).ok_or_else(|| {
+                    map_error(format!("signal {} references unknown lane {id}", signal.id))
+                })?;
+                let station = (signal.road_s - lane.road_s_start) * lane.road_s_direction;
+                if !station.is_finite() || station < -1e-6 || station > lane.length + 1e-6 {
+                    return Err(map_error(format!("signal {} outside lane {id}", signal.id)));
+                }
+                lanes[id].markers.push(Marker {
+                    index,
+                    station: station.clamp(0.0, lane.length),
+                    sign,
+                });
+            }
+        }
+        for signs in &mut lanes {
+            signs
+                .markers
+                .sort_by(|a, b| a.station.total_cmp(&b.station));
+        }
+        // Propagate in travel order. A merge or road boundary ends inheritance.
+        let mut order: Vec<_> = net.driving_lanes.iter().collect();
+        order.sort_by_key(|lane| {
+            if lane.road_s_direction > 0.0 {
+                lane.key.section_index
+            } else {
+                usize::MAX - lane.key.section_index
+            }
+        });
+        for lane in order {
+            let [prev] = lane.predecessors.as_slice() else {
+                continue;
+            };
+            let Some(upstream) = net.driving_lanes.get(*prev) else {
+                continue;
+            };
+            let end = upstream.road_s_start + upstream.length * upstream.road_s_direction;
+            if upstream.key.road_id == lane.key.road_id
+                && upstream.road_s_direction == lane.road_s_direction
+                && (end - lane.road_s_start).abs() <= 1e-6
+            {
+                lanes[lane.index].inherited_limit = lanes[*prev].posted_limit(upstream.length);
+            }
+        }
+        Ok(lanes)
+    }
+
+    fn posted_limit(&self, s: f64) -> Option<f64> {
+        self.markers
+            .iter()
+            .rev()
+            .find_map(|marker| match marker.sign {
+                TrafficSign::SpeedLimit { mps } if marker.station <= s => Some(mps),
+                _ => None,
+            })
+            .or(self.inherited_limit)
+    }
+
+    pub fn speed(&self, s: f64, decel: f64) -> f64 {
+        let mut limit = self.posted_limit(s.max(0.0)).map_or(f64::INFINITY, |v| {
+            (v * v + 2.0 * decel * (-s).max(0.0)).sqrt()
+        });
+        for marker in &self.markers {
+            let distance = marker.station - s;
+            let (target, ahead) = match marker.sign {
+                TrafficSign::SpeedLimit { mps } if distance > 0.0 => (mps, distance),
+                TrafficSign::FlashingYellow if distance >= -WARNING_RANGE => {
+                    (WARNING_SPEED, (distance - WARNING_RANGE).max(0.0))
+                }
+                _ => continue,
+            };
+            limit = limit.min((target * target + 2.0 * decel * ahead).sqrt());
+        }
+        limit
+    }
+
+    pub fn must_yield(&self, enter: f64, exit: f64) -> bool {
+        self.markers.iter().any(|marker| {
+            matches!(marker.sign, TrafficSign::Yield | TrafficSign::Stop)
+                && marker.station >= enter - CROSS_LANE_RANGE_M
+                && marker.station <= exit
+        })
+    }
+
+    // Negative stations represent an approach from the preceding lane.
+    pub fn stop(&self, s: f64, half_length: f64, served: Option<usize>) -> Option<(usize, f64)> {
+        self.markers.iter().find_map(|marker| {
+            (marker.sign == TrafficSign::Stop
+                && Some(marker.index) != served
+                && marker.station >= s)
+                .then_some((marker.index, (marker.station - s - half_length).max(0.0)))
+        })
+    }
+}
+
+impl NetworkVehicle {
+    pub(super) fn served_stop(&self) -> Option<usize> {
+        self.stop_hold
+            .filter(|(_, wait)| *wait >= STOP_DWELL)
+            .map(|(id, _)| id)
+    }
+
+    pub(super) fn stop_distance(&mut self, stop: Option<(usize, f64)>, dt: f64) -> f64 {
+        let Some((index, distance)) = stop else {
+            self.stop_hold = None;
+            return f64::INFINITY;
+        };
+        if self.served_stop() == Some(index) {
+            return f64::INFINITY;
+        }
+        if distance > STOP_TOLERANCE || self.speed >= 0.15 {
+            self.stop_hold = None;
+            return distance;
+        }
+        // Count only complete stationary ticks at this marker, never time in an upstream queue.
+        let elapsed = self
+            .stop_hold
+            .filter(|(id, _)| *id == index)
+            .map_or(0.0, |(_, t)| t);
+        self.stop_hold = Some((index, if self.speed == 0.0 { elapsed + dt } else { 0.0 }));
+        0.0
+    }
+}

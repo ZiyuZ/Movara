@@ -6,6 +6,7 @@ mod geometry;
 mod lane_change;
 mod pedestrians;
 mod scenario;
+mod signs;
 pub(crate) use pedestrians::sudden_cross_priority;
 mod traffic;
 
@@ -294,6 +295,8 @@ pub struct NetworkVehicle {
     #[serde(default, skip_serializing)]
     stopped_s: f64,
     #[serde(default, skip_serializing)]
+    stop_hold: Option<(usize, f64)>,
+    #[serde(default, skip_serializing)]
     departure_delay_s: Option<f64>,
     #[serde(default, skip_serializing)]
     planned_successor: Option<usize>,
@@ -353,6 +356,7 @@ pub struct OpenWorldTraffic {
     scenario_events: Vec<crate::DomainEvent>,
     network: RoadNetwork,
     curve_limits: Vec<Vec<f64>>,
+    lane_signs: Vec<signs::LaneSigns>,
     config: TrafficFlowConfig,
     traffic_model_params: TrafficModelParams,
     signals: JunctionSignalController,
@@ -434,6 +438,7 @@ impl OpenWorldTraffic {
                 candidates.push((priority, index));
             }
         }
+        let lane_signs = signs::LaneSigns::build(&network)?;
         let curve_limits: Vec<_> = network
             .driving_lanes
             .iter()
@@ -468,7 +473,15 @@ impl OpenWorldTraffic {
                     break;
                 }
                 let id = vehicles.len() as u64 + 1;
-                let candidate = spawn_vehicle(&network, &curve_limits, config, id, lane_index, s)?;
+                let candidate = spawn_vehicle(
+                    &network,
+                    &curve_limits,
+                    &lane_signs,
+                    config,
+                    id,
+                    lane_index,
+                    s,
+                )?;
                 if spawn_is_clear(config, &candidate, vehicles.iter()) {
                     vehicles.push(candidate);
                 }
@@ -550,6 +563,7 @@ impl OpenWorldTraffic {
             scenario_events: Vec::new(),
             network,
             curve_limits,
+            lane_signs,
             config,
             traffic_model_params: config.traffic_model.default_params(),
             signals,
@@ -867,6 +881,7 @@ impl OpenWorldTraffic {
             ego.positive_accel = 0.0;
             ego.yielding_time = 0.0;
             ego.stopped_s = 0.0;
+            ego.stop_hold = None;
             ego.departure_delay_s = None;
             ego.planned_successor = None;
         }
