@@ -2,6 +2,7 @@ extends SceneTree
 ## godot --path client -s tools/verify_road_map.gd -- ScenarioBasic TunnelAndBridge USCityBlockBidirectional
 ## Omitting the names runs only the portable geometry checks.
 
+const MapOverlay := preload("res://scripts/ui/map_view_overlay.gd")
 const View := preload("res://scripts/tactical_2d_view.gd")
 const ThemeFactory := preload("res://scripts/ui/ui_theme.gd")
 const Layer := View.RoadMapLayer
@@ -22,6 +23,7 @@ func _run() -> void:
 	view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	await process_frame
 	await _geometry()
+	_vehicle_hit()
 	var ring := MovaraBridge.new()
 	_check(ring.init_local(0.02, 2026), "Unable to create built-in map")
 	view.set_map_data(JSON.parse_string(ring.get_map_json()))
@@ -45,6 +47,27 @@ func _check(ok: bool, message: String) -> void:
 
 func _point(x: float, y: float, z := 0.0) -> Dictionary:
 	return {"x": x, "y": y, "z": z}
+
+
+func _vehicle_hit() -> void:
+	var vehicle := {"id": 9, "kind": "BackgroundVehicle", "pose": {"position": _point(1, 4), "yaw": PI * 0.25},
+		"footprint": {"Rectangle": {"length": 4.5, "width": 1.86}}}
+	view.camera_yaw = 0.2
+	view.pixels_per_meter = 16.0
+	var center := view.core_to_screen(Vector2(1, 4))
+	var road := center + Vector2(20, 20)
+	_check(view.contains_entity(vehicle, center), "Missed vehicle body")
+	_check(view.project_entity(vehicle).has_point(road) and not view.contains_entity(vehicle, road),
+		"Rotated vehicle stole a road click")
+	var overlay := MapOverlay.new()
+	var snapshot := {"entities": [vehicle]}
+	overlay.build(preload("res://scripts/ui/ui_strings.gd").new(), null)
+	overlay.sync_projection(snapshot, 2, view.project_junction, view.project_entity, view.contains_entity)
+	_check(overlay._hit_entity(center) == 9 and overlay._hit_entity(road) == -1, "Incorrect map click target")
+	overlay.sync_projection(snapshot, 2, view.project_junction, view.project_entity)
+	_check(overlay._hit_entity(road) == 9, "Map hit test leaked across projections")
+	overlay.free()
+	view.camera_yaw = 0.0
 
 
 func _geometry() -> void:

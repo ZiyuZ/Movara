@@ -24,6 +24,7 @@ var _return_to_ego: Button
 var _strings: UiStrings
 var _junctions: Dictionary = {}
 var _entities: Dictionary = {}
+var _contains_entity: Callable
 var _snapshot: Dictionary = {}
 var _tier := 0
 var _pointer := Vector2.INF
@@ -232,7 +233,9 @@ static func semantic_tier(pixels_per_meter: float) -> int:
 	return TacticalView.RoadMapLayer.semantic_tier(pixels_per_meter)
 
 
-func sync_projection(snapshot: Dictionary, tier: int, project_junction: Callable, project_entity: Callable) -> void:
+func sync_projection(snapshot: Dictionary, tier: int, project_junction: Callable, project_entity: Callable,
+		contains_entity: Callable = Callable()) -> void:
+	_contains_entity = contains_entity
 	_snapshot = snapshot
 	_tier = tier
 	_junctions.clear()
@@ -334,6 +337,8 @@ func _hit_entity(pointer: Vector2) -> int:
 		var bounds: Rect2 = _entities[id]["bounds"]
 		var d := bounds.get_center().distance_squared_to(pointer)
 		if bounds.has_point(pointer) and d < distance:
+			if _contains_entity.is_valid() and not _contains_entity.call(_entities[id].state, pointer):
+				continue
 			hit = id
 			distance = d
 	return hit

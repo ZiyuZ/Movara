@@ -105,6 +105,20 @@ func project_entity(entity: Dictionary) -> Rect2:
 	return Rect2(center - Vector2.ONE * radius, Vector2.ONE * radius * 2)
 
 
+# The projected AABB is only a broad-phase hit. Test the same interpolated
+# orientation as the body so the road beside a diagonal vehicle stays clickable.
+func contains_entity(entity: Dictionary, pointer: Vector2) -> bool:
+	var footprint: Dictionary = entity.footprint
+	var pose := _interp_pose_2d(entity)
+	var offset := screen_to_core(pointer) - Vector2(pose[0])
+	var min_radius := 6.0 / pixels_per_meter
+	if footprint.has("Rectangle"):
+		var rect: Dictionary = footprint.Rectangle
+		var local := offset.rotated(-float(pose[1])).abs()
+		return local.x <= maxf(min_radius, rect.length * 0.5) and local.y <= maxf(min_radius, rect.width * 0.5)
+	return offset.length() <= maxf(7.0 / pixels_per_meter, footprint.get("Circle", {}).get("radius", 0.35))
+
+
 func set_map_data(data: Dictionary) -> void:
 	cancel_focus()
 	map_data = data

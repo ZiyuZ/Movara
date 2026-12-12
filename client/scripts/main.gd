@@ -1839,7 +1839,8 @@ func _refresh_map_overlay() -> void:
 			_scene_3d.project_map_junction.bind(bridge), _scene_3d.project_map_entity)
 	else:
 		var tier := MapViewOverlay.semantic_tier(_tactical_2d.pixels_per_meter)
-		_map_overlay.sync_projection(snapshot_data, tier, _tactical_2d.project_junction, _tactical_2d.project_entity)
+		_map_overlay.sync_projection(snapshot_data, tier, _tactical_2d.project_junction, _tactical_2d.project_entity,
+			_tactical_2d.contains_entity)
 
 
 func _reset_map_north() -> void:
