@@ -293,6 +293,7 @@ impl OpenDriveSession {
                     preset,
                     params.unwrap_or_else(|| preset.default_params()),
                 )?;
+                traffic.refresh_initial_traffic_speeds()?;
             }
             ClientMessage::SetSignalController { config } => {
                 traffic.set_signal_controller(config)?;
@@ -308,7 +309,8 @@ impl OpenDriveSession {
                 traffic.advance_junction_signal_phase(junction_id)?
             }
             ClientMessage::SetEnvironment { environment } => {
-                traffic.set_environment(environment)?
+                traffic.set_environment(environment)?;
+                traffic.refresh_initial_traffic_speeds()?;
             }
             ClientMessage::SpawnHazard {
                 kind,

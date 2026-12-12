@@ -4,6 +4,22 @@
 
 统一推进、消息驱动与事件处理见[API 运行模型](runtime.md)。本文定义连接入口、实例生命周期与运行操作。
 
+## 本地 OpenDRIVE 交通流
+
+使用 `LocalSession.from_opendrive` 创建路网会话。场景与会话的 `dt` 和 `seed` 需要一致。选择预设会恢复该模型的默认参数，车辆数量单独配置。
+
+```python
+from movara import LocalSession, ScenarioConfig
+
+config = ScenarioConfig.from_json("scenario.json")
+session = LocalSession.from_opendrive("map.xodr", dt=config.dt, seed=config.seed)
+session.apply_scenario(config)
+assert session.traffic_model == config.traffic_model
+session.step()
+```
+
+可选值为 `IdmStandard`、`IdmCautious`、`IdmAggressive`、`Krauss`、`Gipps` 和 `CarlaTm`，具体差异见[跟驰模型](../core/conflict_resolution.md#跟驰模型)。首次推进前调用 `session.set_traffic_model("Gipps")` 会重新计算跟驰初速。首次推进后切换预设时保留当前车速，从下一步开始使用新模型。内置路口不支持切换模型，应用带非默认预设的场景会抛出 `ValueError`。
+
 ## 关键入口
 
 ```python

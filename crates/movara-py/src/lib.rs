@@ -436,7 +436,9 @@ impl NativeOpenWorldTraffic {
     pub fn set_traffic_model(&mut self, preset: &str) -> PyResult<()> {
         self.traffic
             .set_traffic_model(preset.parse().map_err(core_error_to_py)?);
-        Ok(())
+        self.traffic
+            .refresh_initial_traffic_speeds()
+            .map_err(core_error_to_py)
     }
 
     pub fn trigger_sudden_cross(&mut self) -> bool {
@@ -468,6 +470,7 @@ impl NativeOpenWorldTraffic {
         };
         self.traffic
             .set_traffic_model_with_params(preset, params)
+            .and_then(|()| self.traffic.refresh_initial_traffic_speeds())
             .map_err(core_error_to_py)?;
         Ok(true)
     }
@@ -477,12 +480,14 @@ impl NativeOpenWorldTraffic {
         let params = serde_json::from_str(params_json).map_err(json_error_to_py)?;
         self.traffic
             .set_traffic_model_with_params(preset, params)
+            .and_then(|()| self.traffic.refresh_initial_traffic_speeds())
             .map_err(core_error_to_py)
     }
 
     pub fn set_traffic_heterogeneity(&mut self, heterogeneity: f64) -> PyResult<()> {
         self.traffic
             .set_traffic_heterogeneity(heterogeneity)
+            .and_then(|()| self.traffic.refresh_initial_traffic_speeds())
             .map_err(core_error_to_py)
     }
 
@@ -513,6 +518,7 @@ impl NativeOpenWorldTraffic {
         .map_err(core_error_to_py)?;
         self.traffic
             .set_environment(state)
+            .and_then(|()| self.traffic.refresh_initial_traffic_speeds())
             .map_err(core_error_to_py)
     }
 
@@ -532,6 +538,7 @@ impl NativeOpenWorldTraffic {
         let state = EnvironmentState::from_presets(weather, sun).map_err(core_error_to_py)?;
         self.traffic
             .set_environment(state)
+            .and_then(|()| self.traffic.refresh_initial_traffic_speeds())
             .map_err(core_error_to_py)
     }
 

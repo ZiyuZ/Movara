@@ -56,6 +56,19 @@ def test_scenario_applies_native_traffic_model(xodr: Path, preset: str) -> None:
     session.step()
 
 
+def test_model_changes_only_reseed_speeds_before_first_step(xodr: Path) -> None:
+    session = LocalSession.from_opendrive(xodr, target_vehicle_count=16)
+    initial = session.snapshot_dict()['entities']
+    session.set_traffic_model('IdmCautious')
+    assert session.snapshot_dict()['entities'] != initial
+    session.set_traffic_model('IdmStandard')
+    assert session.snapshot_dict()['entities'] == initial
+    session.step()
+    moving = session.snapshot_dict()['entities']
+    session.set_traffic_model('Gipps')
+    assert session.snapshot_dict()['entities'] == moving
+
+
 def test_non_default_traffic_requires_network() -> None:
     session = LocalSession()
     config = ScenarioConfig('traffic', 42, 0.02, FOG, [], traffic_model='Krauss')

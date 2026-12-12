@@ -75,7 +75,10 @@ impl MovaraBridge {
             return self.fail_non_fatal("Traffic model requires an OpenDRIVE map");
         };
         let params = params.unwrap_or_else(|| preset.default_params());
-        if let Err(err) = traffic.set_traffic_model_with_params(preset, params) {
+        if let Err(err) = traffic
+            .set_traffic_model_with_params(preset, params)
+            .and_then(|()| traffic.refresh_initial_traffic_speeds())
+        {
             return self.fail_non_fatal(err.to_string());
         }
         self.last_error.clear();
@@ -89,7 +92,9 @@ impl MovaraBridge {
         };
         let result = match &mut self.backend {
             Backend::Local { sim, .. } => sim.set_environment(environment),
-            Backend::OpenDrive { traffic, .. } => traffic.set_environment(environment),
+            Backend::OpenDrive { traffic, .. } => traffic
+                .set_environment(environment)
+                .and_then(|()| traffic.refresh_initial_traffic_speeds()),
             Backend::Remote { .. } => {
                 return self.remote_mutation(&ClientMessage::SetEnvironment { environment });
             }
@@ -473,7 +478,10 @@ impl MovaraBridge {
         let Backend::OpenDrive { traffic, .. } = &mut self.backend else {
             return self.fail_non_fatal("Traffic heterogeneity requires an OpenDRIVE map");
         };
-        if let Err(err) = traffic.set_traffic_heterogeneity(heterogeneity) {
+        if let Err(err) = traffic
+            .set_traffic_heterogeneity(heterogeneity)
+            .and_then(|()| traffic.refresh_initial_traffic_speeds())
+        {
             return self.fail_non_fatal(err.to_string());
         }
         self.last_error.clear();
@@ -610,6 +618,7 @@ impl MovaraBridge {
                 };
                 match OpenWorldTraffic::new(net, config, *seed).and_then(|mut fresh| {
                     fresh.set_traffic_model_with_params(preset, params)?;
+                    fresh.refresh_initial_traffic_speeds()?;
                     Ok(fresh)
                 }) {
                     Ok(fresh) => {
