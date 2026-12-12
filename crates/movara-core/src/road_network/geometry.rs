@@ -870,7 +870,15 @@ fn vertex_direction(incoming: Vec3, outgoing: Vec3) -> Vec3 {
 }
 
 pub(super) fn signal_group_for_direction(x: f64, y: f64) -> SignalGroup {
-    if x.abs() >= y.abs() {
+    // At a diagonal, rounding of sampled lane endpoints can flip the dominant
+    // axis. Split the two diagonals by slope, keeping opposite headings together.
+    let delta = x.abs() - y.abs();
+    let east_west = if delta.abs() <= 1e-9 * x.abs().max(y.abs()) {
+        x.is_sign_positive() == y.is_sign_positive()
+    } else {
+        delta > 0.0
+    };
+    if east_west {
         SignalGroup::EastWest
     } else {
         SignalGroup::NorthSouth
@@ -878,7 +886,7 @@ pub(super) fn signal_group_for_direction(x: f64, y: f64) -> SignalGroup {
 }
 
 fn approach_for_direction(dx: f64, dy: f64) -> ApproachDirection {
-    if dx.abs() >= dy.abs() {
+    if signal_group_for_direction(dx, dy) == SignalGroup::EastWest {
         if dx < 0.0 {
             ApproachDirection::East
         } else {

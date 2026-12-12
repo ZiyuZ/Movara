@@ -199,15 +199,30 @@ mod tests {
 
     #[test]
     fn rotated_crossing_sends_turns_to_matching_edges() {
+        use movara_core::ApproachDirection::{East, North, South, West};
         let roads = [
-            json!({"id":1,"start":[-80,-60],"end":[80,60],"forward":4,"reverse":3}),
-            json!({"id":2,"start":[60,-80],"end":[-60,80],"forward":2,"reverse":1}),
+            json!({"id":1,"start":[-80,-80],"end":[80,80],"forward":4,"reverse":3}),
+            json!({"id":2,"start":[80,-80],"end":[-80,80],"forward":2,"reverse":1}),
         ];
         let net = build(&roads).unwrap();
         let lanes = &net.driving_lanes;
         let junction = &net.signalized_junctions[0];
         assert_eq!(junction.ns_entrances.len(), 3);
         assert_eq!(junction.ew_entrances.len(), 7);
+        for light in &net.signals {
+            for &i in &light.lane_indices {
+                let lane = &lanes[i];
+                assert_eq!(light.signal_group, lane.signal_group);
+                let expected = match lane.key.road_id.as_str() {
+                    "1" => West,
+                    "1:1" => East,
+                    "2" => South,
+                    "2:1" => North,
+                    other => panic!("Unexpected approach {other}"),
+                };
+                assert_eq!(lane.approach_direction, Some(expected));
+            }
+        }
         for (src, expected) in [
             (-1, vec![("1:1", -1), ("2:1", -1)]),
             (-2, vec![("1:1", -2)]),
