@@ -338,3 +338,48 @@ fn sidewalk_cyclist_can_suddenly_cross_and_resume_riding() {
     }
     panic!("cyclist did not return to the sidewalk");
 }
+
+#[test]
+fn identical_followers_use_the_same_start_of_step_leader_state() {
+    for model in [
+        TrafficModelPreset::IdmStandard,
+        TrafficModelPreset::Krauss,
+        TrafficModelPreset::Gipps,
+        TrafficModelPreset::CarlaTm,
+    ] {
+        let config = TrafficFlowConfig {
+            traffic_model: model,
+            target_vehicle_count: 10,
+            target_cyclist_count: Some(0),
+            heterogeneity: 0.0,
+            ..Default::default()
+        };
+        let mut world = OpenWorldTraffic::new(network(false, false), config, 42).unwrap();
+        world
+            .set_traffic_params(movara_core::traffic_model::TrafficModelParams {
+                dawdle: 0.0,
+                ..model.default_params()
+            })
+            .unwrap();
+        let cars = world.vehicles();
+        assert_eq!(cars.len(), 10);
+        let gap = cars[1].s_along_lane - cars[0].s_along_lane - config.vehicle_length;
+        let expected = model.next_speed(
+            cars[0].speed,
+            config.cruise_speed_mps,
+            gap,
+            cars[1].speed,
+            1.0,
+            DT,
+        );
+        world.step(DT).unwrap();
+        for car in &world.vehicles()[..9] {
+            assert!(
+                (car.speed - expected).abs() < 1e-9,
+                "{model:?} car {} got {} expected {expected}",
+                car.id,
+                car.speed
+            );
+        }
+    }
+}

@@ -571,6 +571,9 @@ impl OpenWorldTraffic {
         let mut cyclists = Vec::with_capacity(self.cyclists.len());
         vehicles.extend(self.vehicles.iter().take(external_count).cloned());
         let mut despawned_count = 0;
+        // Following uses the same time slice for every driver, including new lane
+        // reservations. Keep live occupancy for conflict and collision resolution.
+        let leaders_at_start = occupants.clone();
         for original in &planned {
             let mut vehicle = original.clone();
             let lane = &self.network.driving_lanes[vehicle.lane_index];
@@ -679,12 +682,11 @@ impl OpenWorldTraffic {
                 })
             };
             let leader = |index: usize| {
-                Neighbors::at(&occupants[index], &vehicle).ahead.map_or(
-                    (f64::INFINITY, cruise),
-                    |(id, station, speed)| {
+                Neighbors::at(&leaders_at_start[index], &vehicle)
+                    .ahead
+                    .map_or((f64::INFINITY, cruise), |(id, station, speed)| {
                         (station - vehicle.s_along_lane - center_clearance(id), speed)
-                    },
-                )
+                    })
             };
             let (mut gap, mut leader_speed) = leader(lane.index);
             let target_leader = vehicle.lane_change.map(|change| {
@@ -704,8 +706,10 @@ impl OpenWorldTraffic {
             // A leader just beyond a section boundary is still ahead of us.
             if successors.clone().count() == 1
                 && let Some(next) = successors.clone().next()
-                && let Some(&(id, first, speed)) =
-                    occupants[next].iter().min_by(|a, b| a.1.total_cmp(&b.1))
+                && let Some(&(id, first, speed)) = leaders_at_start[next]
+                    .iter()
+                    .filter(|other| other.0 != vehicle.id)
+                    .min_by(|a, b| a.1.total_cmp(&b.1))
             {
                 let distance = lane.length - original.s_along_lane + first - center_clearance(id);
                 if distance < gap {
