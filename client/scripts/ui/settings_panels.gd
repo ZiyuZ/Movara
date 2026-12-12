@@ -449,7 +449,7 @@ func _build_traffic_panel() -> void:
 	_add_settings_slider(column, "Dawdle", "随机慢化系数", "dawdle", 0.0, 1.0, 0.01, "traffic")
 	_add_settings_slider(column, "Leader Decel Estimate", "前车制动估计", "leader_decel_est", 1.0, 8.0, 0.1, "traffic")
 	_add_settings_slider(column, "Speed Difference", "超速倾向", "speed_diff_pct", -0.30, 0.40, 0.01, "traffic")
-	_add_settings_slider(column, "Ignore Signals", "抢灯／违规比例", "ignore_lights_ratio", 0.0, 0.5, 0.01, "traffic")
+	_add_settings_slider(column, "Ignore Signals", "忽略信号概率", "ignore_lights_ratio", 0.0, 1.0, 0.01, "traffic")
 	_add_settings_slider(column, "Lane Change Aggression", "换道积极度", "lane_change_aggression", 0.2, 2.5, 0.05, "traffic")
 	_traffic_status = _make_panel_label(column)
 	_traffic_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
