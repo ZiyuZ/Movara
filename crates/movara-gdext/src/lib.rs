@@ -18,9 +18,9 @@ use godot::prelude::*;
 use movara_core::traffic_model::TrafficModelParams;
 use movara_core::{
     Command, ControlMode, CoordTransform, CoreError, EntityId, EnvironmentState, GodotQuat,
-    GodotVec3, HazardKind, JunctionSignalOverride, OpenWorldTraffic, Pose3, Precipitation, Quat,
-    SignalColor, SignalGroup, Simulation, SimulationConfig, StepResult, TrafficFlowConfig,
-    TrafficModelPreset, Vec2, Vec3, WorldSnapshot,
+    GodotVec3, HazardKind, JunctionSignalOverride, OpenDriveSession, OpenWorldTraffic, Pose3,
+    Precipitation, Quat, SignalColor, SignalGroup, Simulation, SimulationConfig, TrafficFlowConfig,
+    TrafficModelPreset, Vec2, Vec3,
 };
 use movara_server::protocol::{read_frame, write_frame};
 use movara_server::{ClientMessage, ClientRole, ServerMessage};
@@ -37,13 +37,11 @@ enum Backend {
         config: SimulationConfig,
     },
     OpenDrive {
-        traffic: Box<OpenWorldTraffic>,
+        session: Box<OpenDriveSession>,
         inspection: inspection::History,
         flow_config: TrafficFlowConfig,
         dt: f64,
         seed: u64,
-        tick: u64,
-        sim_time: f64,
     },
     Remote {
         stream: TcpStream,
@@ -75,14 +73,10 @@ impl MovaraBridge {
         if matches!(self.backend, Backend::Remote { .. }) {
             return self.remote_mutation(&ClientMessage::SetTrafficModel { preset, params });
         }
-        let Backend::OpenDrive { traffic, .. } = &mut self.backend else {
+        let Backend::OpenDrive { session, .. } = &mut self.backend else {
             return self.fail_non_fatal("Traffic model requires an OpenDRIVE map");
         };
-        let params = params.unwrap_or_else(|| preset.default_params());
-        if let Err(err) = traffic
-            .set_traffic_model_with_params(preset, params)
-            .and_then(|()| traffic.refresh_initial_traffic_speeds())
-        {
+        if let Err(err) = session.set_traffic_model(preset, params) {
             return self.fail_non_fatal(err.to_string());
         }
         self.last_error.clear();
@@ -96,9 +90,7 @@ impl MovaraBridge {
         };
         let result = match &mut self.backend {
             Backend::Local { sim, .. } => sim.set_environment(environment),
-            Backend::OpenDrive { traffic, .. } => traffic
-                .set_environment(environment)
-                .and_then(|()| traffic.refresh_initial_traffic_speeds()),
+            Backend::OpenDrive { session, .. } => session.set_environment(environment).map(|_| ()),
             Backend::Remote { .. } => {
                 return self.remote_mutation(&ClientMessage::SetEnvironment { environment });
             }
@@ -142,52 +134,53 @@ impl MovaraBridge {
         GString::new()
     }
 
-    fn remote_request(&mut self, request: &ClientMessage) -> Result<ServerMessage, String> {
+    fn remote_request(&mut self, request: &ClientMessage) -> Option<ServerMessage> {
         let Backend::Remote { stream, .. } = &mut self.backend else {
-            return Err("not connected to a remote movara-server".to_owned());
+            self.fail("not connected to a remote movara-server");
+            return None;
         };
         if let Err(err) = write_frame(stream, request) {
-            self.halted = true;
-            return Err(format!("remote write failed: {err}"));
+            self.fail(format!("remote write failed: {err}"));
+            return None;
         }
-        let reply: ServerMessage = match read_frame(stream) {
-            Ok(reply) => reply,
-            Err(err) => {
-                self.halted = true;
-                return Err(format!("remote read failed: {err}"));
+        match read_frame(stream) {
+            Ok(ServerMessage::Error {
+                code,
+                message,
+                halted,
+            }) => {
+                let error = format!("[{code}] {message} (halted={halted})");
+                if halted {
+                    self.fail(error);
+                } else {
+                    self.fail_non_fatal(error);
+                }
+                None
             }
-        };
-        if let ServerMessage::Error {
-            code,
-            message,
-            halted,
-        } = &reply
-        {
-            self.halted |= *halted;
-            return Err(format!("[{code}] {message} (halted={halted})"));
+            Ok(reply) => Some(reply),
+            Err(err) => {
+                self.fail(format!("remote read failed: {err}"));
+                None
+            }
         }
-        Ok(reply)
     }
 
     fn remote_mutation(&mut self, request: &ClientMessage) -> bool {
         match self.remote_request(request) {
-            Ok(ServerMessage::CommandAck { .. }) => true,
-            Ok(other) => self.fail(format!("unexpected remote command response: {other:?}")),
-            Err(err) => self.fail_non_fatal(err),
+            Some(ServerMessage::CommandAck { .. }) => true,
+            Some(other) => self.fail(format!("unexpected remote command response: {other:?}")),
+            None => false,
         }
     }
 
     fn remote_hazard_id(&mut self, request: &ClientMessage) -> i64 {
         match self.remote_request(request) {
-            Ok(ServerMessage::HazardSpawned { id }) => id as i64,
-            Ok(other) => {
+            Some(ServerMessage::HazardSpawned { id }) => id as i64,
+            Some(other) => {
                 self.fail(format!("unexpected remote hazard response: {other:?}"));
                 -1
             }
-            Err(err) => {
-                self.fail_non_fatal(err);
-                -1
-            }
+            None => -1,
         }
     }
 
@@ -203,36 +196,21 @@ impl MovaraBridge {
             }
             .map_err(|err| err.to_string()),
             Backend::OpenDrive {
-                traffic,
+                session,
                 inspection,
                 dt: fixed_dt,
-                tick,
-                sim_time,
                 ..
             } => {
-                let dt = dt.unwrap_or(*fixed_dt);
-                traffic
-                    .step(dt)
-                    .map(|_| {
-                        inspection.record(traffic, *sim_time);
-                        let from_tick = *tick;
-                        *tick += 1;
-                        *sim_time += dt;
-                        StepResult {
-                            from_tick,
-                            to_tick: *tick,
-                            dt,
-                            sim_time: *sim_time,
-                            state_version: *tick,
-                            events: traffic.scenario_events().to_vec(),
-                        }
-                    })
+                let start = session.sim_time();
+                session
+                    .step(dt.unwrap_or(*fixed_dt))
+                    .inspect(|_| inspection.record(session.traffic(), start))
                     .map_err(|err| err.to_string())
             }
             Backend::Remote { .. } => match self.remote_request(&ClientMessage::Step { dt }) {
-                Ok(ServerMessage::StepAck { result }) => Ok(result),
-                Ok(other) => Err(format!("unexpected step response: {other:?}")),
-                Err(err) => Err(err),
+                Some(ServerMessage::StepAck { result }) => Ok(result),
+                Some(other) => Err(format!("unexpected step response: {other:?}")),
+                None => return GString::new(),
             },
         };
         match result.and_then(|step| serde_json::to_string(&step).map_err(|err| err.to_string())) {
@@ -253,90 +231,34 @@ impl MovaraBridge {
                 Err(err) if scenario => self.fail_non_fatal(err.to_string()),
                 Err(err) => self.fail(err.to_string()),
             },
-            Backend::OpenDrive { traffic, .. } => {
-                if scenario {
-                    return match traffic.submit_scenario_command(command) {
-                        Ok(()) => true,
-                        Err(err) => self.fail_non_fatal(err.to_string()),
-                    };
+            Backend::OpenDrive { session, .. } => {
+                let sync = matches!(command, Command::SyncExternalPose { .. });
+                match session.submit_command(command) {
+                    Ok(_) => true,
+                    Err(err) if sync => self.fail(err.to_string()),
+                    Err(err) => self.fail_non_fatal(err.to_string()),
                 }
-                let target = match &command {
-                    Command::SetEgoControlMode { entity_id, .. }
-                    | Command::SyncExternalPose { entity_id, .. }
-                    | Command::ClearContact { entity_id } => Some(*entity_id),
-                    _ => None,
-                };
-                if let Some(target) = target
-                    && traffic
-                        .vehicles()
-                        .first()
-                        .is_none_or(|ego| ego.id != target.0)
-                {
-                    return self.fail_non_fatal(format!(
-                        "entity {} is not the OpenDRIVE ego vehicle",
-                        target.0
-                    ));
-                }
-                match command {
-                    Command::SetEgoControlMode {
-                        mode: ControlMode::ExternalControl,
-                        ..
-                    } => self.fail_non_fatal(
-                        "ExternalControl is not supported in OpenDRIVE traffic mode",
-                    ),
-                    Command::SetEgoControlMode { mode, .. } => {
-                        let enable = mode == ControlMode::ExternalPhysics;
-                        match traffic.set_ego_external_physics(enable) {
-                            Ok(()) => true,
-                            Err(err) => self.fail_non_fatal(err.to_string()),
-                        }
-                    }
-                    Command::SyncExternalPose {
-                        pose,
-                        linear_velocity,
-                        ..
-                    } => match traffic.sync_ego_pose(pose, linear_velocity) {
-                        Ok(()) => true,
-                        Err(err) => self.fail(err.to_string()),
-                    },
-                    Command::ClearContact { .. } => match traffic.clear_ego_contact() {
-                        Ok(()) => true,
-                        Err(err) => self.fail_non_fatal(err.to_string()),
-                    },
-                    Command::SetSignalOverride { group, color } => {
-                        traffic.set_signal_override(group, color);
-                        true
-                    }
+            }
+            Backend::Remote { .. } => {
+                let request = match command {
                     Command::SetSignalController { config } => {
-                        match traffic.set_signal_controller(config) {
-                            Ok(()) => true,
-                            Err(err) => self.fail_non_fatal(err.to_string()),
-                        }
+                        ClientMessage::SetSignalController { config }
                     }
                     Command::SetJunctionSignal {
                         junction_id,
                         timing,
                         override_mode,
-                    } => match traffic.set_junction_signal(junction_id, timing, override_mode) {
-                        Ok(()) => true,
-                        Err(err) => self.fail_non_fatal(err.to_string()),
+                    } => ClientMessage::SetJunctionSignal {
+                        junction_id,
+                        timing,
+                        override_mode,
                     },
                     Command::AdvanceJunctionSignalPhase { junction_id } => {
-                        match traffic.advance_junction_signal_phase(junction_id) {
-                            Ok(()) => true,
-                            Err(err) => self.fail_non_fatal(err.to_string()),
-                        }
+                        ClientMessage::AdvanceJunctionSignalPhase { junction_id }
                     }
-                    _ => self.fail_non_fatal("command not applicable in OpenDRIVE traffic mode"),
-                }
-            }
-            Backend::Remote { .. } => {
-                match self.remote_request(&ClientMessage::SubmitCommand { command }) {
-                    Ok(ServerMessage::CommandAck { .. }) => true,
-                    Ok(other) => self.fail(format!("unexpected remote reply: {other:?}")),
-                    Err(err) if scenario => self.fail_non_fatal(err),
-                    Err(err) => self.fail(err),
-                }
+                    command => ClientMessage::SubmitCommand { command },
+                };
+                self.remote_mutation(&request)
             }
         }
     }
@@ -397,13 +319,11 @@ impl MovaraBridge {
             Err(err) => return self.fail_non_fatal(err.to_string()),
         };
         self.backend = Backend::OpenDrive {
-            traffic: Box::new(traffic),
+            session: Box::new(OpenDriveSession::new(traffic)),
             inspection: Default::default(),
             flow_config,
             dt,
             seed: seed as u64,
-            tick: 0,
-            sim_time: 0.0,
         };
         self.halted = false;
         self.last_error.clear();
@@ -418,11 +338,13 @@ impl MovaraBridge {
     /// Change the walking law without respawning local pedestrians.
     #[func]
     pub fn set_pedestrian_model(&mut self, model: GString) -> bool {
-        let Backend::OpenDrive { traffic, .. } = &mut self.backend else {
+        let Backend::OpenDrive { session, .. } = &mut self.backend else {
             return self.fail_non_fatal("Pedestrian models require a local OpenDRIVE map");
         };
         match model.to_string().parse::<movara_core::PedestrianModel>() {
-            Ok(value) => traffic.set_pedestrian_model(value),
+            Ok(value) => {
+                session.set_pedestrian_model(value);
+            }
             Err(err) => return self.fail_non_fatal(err.to_string()),
         }
         self.last_error.clear();
@@ -447,14 +369,14 @@ impl MovaraBridge {
     #[func]
     pub fn get_native_inspection_json(&mut self, id: i64, at_impact: bool) -> GString {
         if let Backend::OpenDrive {
-            traffic,
+            session,
             inspection,
             ..
         } = &self.backend
-            && traffic.traffic_model() == TrafficModelPreset::MovaraNative
+            && session.traffic().traffic_model() == TrafficModelPreset::MovaraNative
             && let Ok(id) = u64::try_from(id)
         {
-            match inspection.read(traffic, id, at_impact) {
+            match inspection.read(session.traffic(), id, at_impact) {
                 Ok(report) => return GString::from(report.to_string().as_str()),
                 Err(err) => self.fail_non_fatal(err.to_string()),
             };
@@ -467,17 +389,17 @@ impl MovaraBridge {
     /// Set the fleet defaults for locally simulated automatic vehicles.
     #[func]
     pub fn set_native_config(&mut self, config_json: GString) -> bool {
-        let Backend::OpenDrive { traffic, .. } = &mut self.backend else {
+        let Backend::OpenDrive { session, .. } = &mut self.backend else {
             return self.fail_non_fatal("Native settings require a local OpenDRIVE map");
         };
-        if traffic.traffic_model() != TrafficModelPreset::MovaraNative {
+        if session.traffic().traffic_model() != TrafficModelPreset::MovaraNative {
             return self.fail_non_fatal("Select MovaraNative before applying native settings");
         }
         let config = match serde_json::from_str(&config_json.to_string()) {
             Ok(config) => config,
             Err(err) => return self.fail_non_fatal(err.to_string()),
         };
-        if let Err(err) = traffic.set_native_config(None, config) {
+        if let Err(err) = session.set_native_config(config) {
             return self.fail_non_fatal(err.to_string());
         }
         self.last_error.clear();
@@ -517,13 +439,13 @@ impl MovaraBridge {
             return false;
         }
         match &mut self.backend {
-            Backend::OpenDrive { traffic, .. } => traffic.trigger_sudden_cross(),
+            Backend::OpenDrive { session, .. } => session.trigger_sudden_cross(),
             Backend::Local { sim, .. } => sim.trigger_sudden_cross(),
             Backend::Remote { .. } => match self.remote_request(&ClientMessage::TriggerSuddenCross)
             {
-                Ok(ServerMessage::SuddenCrossTriggered { triggered }) => triggered,
-                Ok(other) => self.fail(format!("unexpected sudden crossing response: {other:?}")),
-                Err(err) => self.fail_non_fatal(err),
+                Some(ServerMessage::SuddenCrossTriggered { triggered }) => triggered,
+                Some(other) => self.fail(format!("unexpected sudden crossing response: {other:?}")),
+                None => false,
             },
             Backend::Uninitialized => false,
         }
@@ -531,13 +453,10 @@ impl MovaraBridge {
 
     #[func]
     pub fn set_traffic_heterogeneity(&mut self, heterogeneity: f64) -> bool {
-        let Backend::OpenDrive { traffic, .. } = &mut self.backend else {
+        let Backend::OpenDrive { session, .. } = &mut self.backend else {
             return self.fail_non_fatal("Traffic heterogeneity requires an OpenDRIVE map");
         };
-        if let Err(err) = traffic
-            .set_traffic_heterogeneity(heterogeneity)
-            .and_then(|()| traffic.refresh_initial_traffic_speeds())
-        {
+        if let Err(err) = session.set_traffic_heterogeneity(heterogeneity) {
             return self.fail_non_fatal(err.to_string());
         }
         self.last_error.clear();
@@ -547,10 +466,12 @@ impl MovaraBridge {
     #[func]
     pub fn get_opendrive_network_json(&mut self) -> GString {
         match &self.backend {
-            Backend::OpenDrive { traffic, .. } => match serde_json::to_string(traffic.network()) {
-                Ok(json) => GString::from(&json),
-                Err(err) => self.fail_string(err.to_string()),
-            },
+            Backend::OpenDrive { session, .. } => {
+                match serde_json::to_string(session.traffic().network()) {
+                    Ok(json) => GString::from(&json),
+                    Err(err) => self.fail_string(err.to_string()),
+                }
+            }
             _ => GString::new(),
         }
     }
@@ -657,14 +578,13 @@ impl MovaraBridge {
                 }
             }
             Backend::OpenDrive {
-                traffic,
+                session,
                 inspection,
                 flow_config,
                 seed,
-                tick,
-                sim_time,
                 ..
             } => {
+                let traffic = session.traffic();
                 let net = traffic.network().clone();
                 let preset = traffic.traffic_model();
                 let params = traffic.traffic_model_params();
@@ -683,10 +603,8 @@ impl MovaraBridge {
                     Ok(fresh)
                 }) {
                     Ok(fresh) => {
-                        **traffic = fresh;
+                        **session = OpenDriveSession::new(fresh);
                         *inspection = Default::default();
-                        *tick = 0;
-                        *sim_time = 0.0;
                         self.halted = false;
                         self.last_error.clear();
                         true
@@ -695,13 +613,13 @@ impl MovaraBridge {
                 }
             }
             Backend::Remote { .. } => match self.remote_request(&ClientMessage::Reset) {
-                Ok(ServerMessage::Snapshot { .. }) => {
+                Some(ServerMessage::Snapshot { .. }) => {
                     self.halted = false;
                     self.last_error.clear();
                     true
                 }
-                Ok(other) => self.fail(format!("unexpected reset response: {other:?}")),
-                Err(err) => self.fail(err),
+                Some(other) => self.fail(format!("unexpected reset response: {other:?}")),
+                None => false,
             },
         }
     }
@@ -757,8 +675,8 @@ impl MovaraBridge {
         match &self.backend {
             Backend::Uninitialized => -1,
             Backend::Local { sim, .. } => sim.ego_entity_id().map_or(-1, |id| id.0 as i64),
-            Backend::OpenDrive { traffic, .. } => {
-                traffic.vehicles().first().map_or(-1, |v| v.id as i64)
+            Backend::OpenDrive { session, .. } => {
+                session.ego_entity_id().map_or(-1, |id| id.0 as i64)
             }
             Backend::Remote { ego_entity_id, .. } => ego_entity_id.map_or(-1, |id| id.0 as i64),
         }
@@ -774,66 +692,39 @@ impl MovaraBridge {
             },
             Backend::OpenDrive { .. } => GString::from("{}"),
             Backend::Remote { .. } => match self.remote_request(&ClientMessage::GetMap) {
-                Ok(ServerMessage::Map { map }) => match serde_json::to_string(&map) {
+                Some(ServerMessage::Map { map }) => match serde_json::to_string(&map) {
                     Ok(json) => GString::from(&json),
                     Err(err) => self.fail_string(err.to_string()),
                 },
-                Ok(ServerMessage::OpenDriveMap { network }) => {
+                Some(ServerMessage::OpenDriveMap { network }) => {
                     match serde_json::to_string(&network) {
                         Ok(json) => GString::from(&json),
                         Err(err) => self.fail_string(err.to_string()),
                     }
                 }
-                Ok(other) => self.fail_string(format!("unexpected map response: {other:?}")),
-                Err(err) => self.fail_string(err),
+                Some(other) => self.fail_string(format!("unexpected map response: {other:?}")),
+                None => GString::new(),
             },
         }
     }
 
     #[func]
     pub fn get_snapshot_json(&mut self) -> GString {
-        match &mut self.backend {
-            Backend::Uninitialized => self.fail_string("MovaraBridge is not initialized"),
-            Backend::Local { sim, .. } => match serde_json::to_string(&sim.snapshot()) {
-                Ok(json) => GString::from(&json),
-                Err(err) => self.fail_string(err.to_string()),
-            },
-            Backend::OpenDrive {
-                traffic,
-                tick,
-                sim_time,
-                ..
-            } => {
-                let ego_contact = traffic.ego_contact_record();
-                let entities = traffic.entity_snapshots();
-                let snapshot = WorldSnapshot {
-                    events: traffic.scenario_events().to_vec(),
-                    tick: *tick,
-                    sim_time: *sim_time,
-                    state_version: *tick,
-                    signals: traffic.signal_snapshot(),
-                    junction_signals: traffic.junction_signals(),
-                    signal_controller: traffic.signal_controller_config(),
-                    entities,
-                    active_contacts: ego_contact.into_iter().collect(),
-                    environment: *traffic.environment(),
-                    hazards: traffic.hazards().to_vec(),
-                };
-                match serde_json::to_string(&snapshot) {
-                    Ok(json) => GString::from(&json),
-                    Err(err) => self.fail_string(err.to_string()),
-                }
-            }
+        let snapshot = match &mut self.backend {
+            Backend::Uninitialized => return self.fail_string("MovaraBridge is not initialized"),
+            Backend::Local { sim, .. } => sim.snapshot(),
+            Backend::OpenDrive { session, .. } => session.snapshot(),
             Backend::Remote { .. } => match self.remote_request(&ClientMessage::GetSnapshot) {
-                Ok(ServerMessage::Snapshot { snapshot }) => {
-                    match serde_json::to_string(&snapshot) {
-                        Ok(json) => GString::from(&json),
-                        Err(err) => self.fail_string(err.to_string()),
-                    }
+                Some(ServerMessage::Snapshot { snapshot }) => snapshot,
+                Some(other) => {
+                    return self.fail_string(format!("unexpected snapshot response: {other:?}"));
                 }
-                Ok(other) => self.fail_string(format!("unexpected snapshot response: {other:?}")),
-                Err(err) => self.fail_string(err),
+                None => return GString::new(),
             },
+        };
+        match serde_json::to_string(&snapshot) {
+            Ok(json) => GString::from(&json),
+            Err(err) => self.fail_string(err.to_string()),
         }
     }
 
@@ -997,8 +888,8 @@ impl MovaraBridge {
         }
         let result = match &mut self.backend {
             Backend::Local { sim, .. } => sim.spawn_hazard_ahead_of_ego(kind, distance_m),
-            Backend::OpenDrive { traffic, .. } => {
-                traffic.spawn_hazard_ahead_of_ego(kind, distance_m)
+            Backend::OpenDrive { session, .. } => {
+                session.spawn_hazard_ahead_of_ego(kind, distance_m)
             }
             Backend::Remote { .. } => {
                 return self
@@ -1030,7 +921,7 @@ impl MovaraBridge {
         }
         let result = match &mut self.backend {
             Backend::Local { sim, .. } => sim.spawn_road_hazard(kind, position, yaw),
-            Backend::OpenDrive { traffic, .. } => traffic.spawn_road_hazard(kind, position, yaw),
+            Backend::OpenDrive { session, .. } => session.spawn_road_hazard(kind, position, yaw),
             Backend::Remote { .. } => {
                 return self.remote_hazard_id(&ClientMessage::SpawnHazard {
                     kind,
@@ -1050,7 +941,9 @@ impl MovaraBridge {
     pub fn clear_hazards(&mut self) -> bool {
         match &mut self.backend {
             Backend::Local { sim, .. } => sim.clear_road_hazards(),
-            Backend::OpenDrive { traffic, .. } => traffic.clear_road_hazards(),
+            Backend::OpenDrive { session, .. } => {
+                session.clear_road_hazards();
+            }
             Backend::Remote { .. } => return self.remote_mutation(&ClientMessage::ClearHazards),
             Backend::Uninitialized => {
                 return self.fail_non_fatal("MovaraBridge is not initialized");
@@ -1069,7 +962,7 @@ impl MovaraBridge {
         };
         match &self.backend {
             Backend::Local { sim, .. } => sim.effective_friction_at(position),
-            Backend::OpenDrive { traffic, .. } => traffic.effective_friction_at(position),
+            Backend::OpenDrive { session, .. } => session.traffic().effective_friction_at(position),
             _ => 1.0,
         }
     }

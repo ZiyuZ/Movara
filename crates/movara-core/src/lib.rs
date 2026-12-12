@@ -19,6 +19,7 @@ pub mod map;
 pub mod math;
 pub mod motion;
 pub mod opendrive;
+mod opendrive_session;
 pub mod road_network;
 pub mod schema;
 pub mod signal;
@@ -50,6 +51,7 @@ pub use opendrive::{
     LaneSection, LaneSpec, LinkElementType, OpenDriveMap, PlanGeometry, PlanGeometryKind,
     RoadLinkTarget, RoadObjectSpec, RoadSpec, SignalSpec, parse_xodr, parse_xodr_file,
 };
+pub use opendrive_session::OpenDriveSession;
 pub use road_network::{
     AgentAction, BrakeConfig, Crosswalk3D, DirectedLane, LaneChange, LaneKey, LongitudinalStep,
     NativeConfig, NativeImpact, NativeObservation, NativeStep, NetworkVehicle, OpenWorldTraffic,

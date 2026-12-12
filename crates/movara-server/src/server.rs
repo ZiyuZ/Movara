@@ -8,8 +8,8 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use movara_core::{
-    Command, CommandResult, CoreError, EntityId, OpenWorldTraffic, ScenarioEvent, Simulation,
-    SimulationConfig, StepResult, WorldSnapshot,
+    Command, CommandResult, CoreError, EntityId, OpenDriveSession, OpenWorldTraffic, ScenarioEvent,
+    Simulation, SimulationConfig, StepResult,
 };
 
 /// Scenario declarations read from an optional scenario.json file.
@@ -91,7 +91,10 @@ impl RunningServer {
         }
         Self::start_world(
             config,
-            ServerWorld::OpenDrive(Box::new(OpenDriveSession::new(traffic))),
+            ServerWorld::OpenDrive(Box::new(OpenDriveWorld {
+                initial: traffic.clone(),
+                session: OpenDriveSession::new(traffic),
+            })),
             Vec::new(),
         )
     }
@@ -177,77 +180,15 @@ struct ServerState {
 
 enum ServerWorld {
     Standard(Box<Simulation>),
-    OpenDrive(Box<OpenDriveSession>),
+    OpenDrive(Box<OpenDriveWorld>),
 }
 
-struct OpenDriveSession {
+struct OpenDriveWorld {
     initial: OpenWorldTraffic,
-    traffic: OpenWorldTraffic,
-    tick: u64,
-    time: f64,
-    version: u64,
+    session: OpenDriveSession,
 }
 
-impl OpenDriveSession {
-    fn new(traffic: OpenWorldTraffic) -> Self {
-        Self {
-            initial: traffic.clone(),
-            traffic,
-            tick: 0,
-            time: 0.0,
-            version: 0,
-        }
-    }
-
-    fn snapshot(&self) -> WorldSnapshot {
-        let traffic = &self.traffic;
-        WorldSnapshot {
-            events: traffic.scenario_events().to_vec(),
-            tick: self.tick,
-            sim_time: self.time,
-            state_version: self.version,
-            signals: traffic.signal_snapshot(),
-            junction_signals: traffic.junction_signals(),
-            signal_controller: traffic.signal_controller_config(),
-            entities: traffic.entity_snapshots(),
-            active_contacts: traffic.ego_contact_record().into_iter().collect(),
-            environment: *traffic.environment(),
-            hazards: traffic.hazards().to_vec(),
-        }
-    }
-
-    fn step(&mut self, dt: f64) -> Result<StepResult, CoreError> {
-        let time = self.time + dt;
-        if !time.is_finite() {
-            return Err(CoreError::InvalidParameter {
-                field: "sim_time".to_owned(),
-                reason: "must be finite".to_owned(),
-            });
-        }
-        self.traffic.step(dt)?;
-        self.tick += 1;
-        self.version += 1;
-        self.time = time;
-        Ok(StepResult {
-            from_tick: self.tick - 1,
-            to_tick: self.tick,
-            dt,
-            sim_time: self.time,
-            state_version: self.version,
-            events: self.traffic.scenario_events().to_vec(),
-        })
-    }
-
-    fn command_ack(&mut self) -> ServerMessage {
-        self.version += 1;
-        ServerMessage::CommandAck {
-            result: CommandResult {
-                effective_tick: self.tick,
-                state_version: self.version,
-            },
-        }
-    }
-
+impl OpenDriveWorld {
     fn respond(
         &mut self,
         mode: &mut RunMode,
@@ -255,26 +196,23 @@ impl OpenDriveSession {
         realtime: bool,
         request: ClientMessage,
     ) -> Result<ServerMessage, CoreError> {
-        let traffic = &mut self.traffic;
+        let session = &mut self.session;
         match request {
             ClientMessage::GetMap => {
                 return Ok(ServerMessage::OpenDriveMap {
-                    network: traffic.network().clone(),
+                    network: session.traffic().network().clone(),
                 });
             }
             ClientMessage::GetSnapshot => {
                 return Ok(ServerMessage::Snapshot {
-                    snapshot: self.snapshot(),
+                    snapshot: session.snapshot(),
                 });
             }
             ClientMessage::Reset => {
-                traffic.clone_from(&self.initial);
-                self.tick = 0;
-                self.time = 0.0;
-                self.version = 0;
+                *session = OpenDriveSession::new(self.initial.clone());
                 *mode = RunMode::initial(realtime);
                 return Ok(ServerMessage::Snapshot {
-                    snapshot: self.snapshot(),
+                    snapshot: session.snapshot(),
                 });
             }
             _ => {}
@@ -282,53 +220,48 @@ impl OpenDriveSession {
         if let RunMode::Faulted(reason) = mode {
             return Ok(halted_error("ServerHalted", reason.clone()));
         }
-        match request {
+        let result = match request {
             ClientMessage::TriggerSuddenCross => {
-                let triggered = traffic.trigger_sudden_cross();
-                self.version += u64::from(triggered);
-                return Ok(ServerMessage::SuddenCrossTriggered { triggered });
+                return Ok(ServerMessage::SuddenCrossTriggered {
+                    triggered: session.trigger_sudden_cross(),
+                });
             }
             ClientMessage::SetTrafficModel { preset, params } => {
-                traffic.set_traffic_model_with_params(
-                    preset,
-                    params.unwrap_or_else(|| preset.default_params()),
-                )?;
-                traffic.refresh_initial_traffic_speeds()?;
+                session.set_traffic_model(preset, params)?
             }
             ClientMessage::SetSignalController { config } => {
-                traffic.set_signal_controller(config)?;
+                session.submit_command(Command::SetSignalController { config })?
             }
             ClientMessage::SetJunctionSignal {
                 junction_id,
                 timing,
                 override_mode,
-            } => {
-                traffic.set_junction_signal(junction_id, timing, override_mode)?;
-            }
+            } => session.submit_command(Command::SetJunctionSignal {
+                junction_id,
+                timing,
+                override_mode,
+            })?,
             ClientMessage::AdvanceJunctionSignalPhase { junction_id } => {
-                traffic.advance_junction_signal_phase(junction_id)?
+                session.submit_command(Command::AdvanceJunctionSignalPhase { junction_id })?
             }
             ClientMessage::SetEnvironment { environment } => {
-                traffic.set_environment(environment)?;
-                traffic.refresh_initial_traffic_speeds()?;
+                session.set_environment(environment)?
             }
             ClientMessage::SpawnHazard {
                 kind,
                 position,
                 yaw,
             } => {
-                let id = traffic.spawn_road_hazard(kind, position, yaw)?;
-                self.version += 1;
+                let id = session.spawn_road_hazard(kind, position, yaw)?;
                 return Ok(ServerMessage::HazardSpawned { id });
             }
             ClientMessage::SpawnHazardAheadOfEgo { kind, distance_m } => {
-                let id = traffic.spawn_hazard_ahead_of_ego(kind, distance_m)?;
-                self.version += 1;
+                let id = session.spawn_hazard_ahead_of_ego(kind, distance_m)?;
                 return Ok(ServerMessage::HazardSpawned { id });
             }
-            ClientMessage::ClearHazards => traffic.clear_road_hazards(),
+            ClientMessage::ClearHazards => session.clear_road_hazards(),
             ClientMessage::Step { dt } => {
-                return self
+                return session
                     .step(dt.unwrap_or(config.dt))
                     .map(|result| ServerMessage::StepAck { result });
             }
@@ -339,7 +272,7 @@ impl OpenDriveSession {
                     RunMode::Running
                 };
                 return Ok(ServerMessage::Snapshot {
-                    snapshot: self.snapshot(),
+                    snapshot: session.snapshot(),
                 });
             }
             ClientMessage::Hello { .. } => {
@@ -361,8 +294,8 @@ impl OpenDriveSession {
             ClientMessage::RegisterScenarioEvents { .. }
             | ClientMessage::TriggerScenarioEventNow { .. }
             | ClientMessage::CancelScenarioEvent { .. } => unreachable!("request was normalized"),
-        }
-        Ok(self.command_ack())
+        };
+        Ok(ServerMessage::CommandAck { result })
     }
 }
 
@@ -385,18 +318,14 @@ impl RunMode {
 impl ServerState {
     fn ego_entity_id(&self) -> Option<EntityId> {
         match &self.world {
-            ServerWorld::OpenDrive(session) => session
-                .traffic
-                .vehicles()
-                .first()
-                .map(|ego| EntityId(ego.id)),
+            ServerWorld::OpenDrive(world) => world.session.ego_entity_id(),
             ServerWorld::Standard(sim) => sim.ego_entity_id(),
         }
     }
 
     fn step(&mut self) -> Result<StepResult, CoreError> {
         match &mut self.world {
-            ServerWorld::OpenDrive(session) => session.step(self.sim_config.dt),
+            ServerWorld::OpenDrive(world) => world.session.step(self.sim_config.dt),
             ServerWorld::Standard(sim) => sim.step(),
         }
     }
@@ -442,10 +371,10 @@ impl ServerState {
                     ServerWorld::Standard(sim) => sim
                         .submit_command(command)
                         .map(|result| ServerMessage::CommandAck { result }),
-                    ServerWorld::OpenDrive(session) => session
-                        .traffic
-                        .submit_scenario_command(command)
-                        .map(|()| session.command_ack()),
+                    ServerWorld::OpenDrive(world) => world
+                        .session
+                        .submit_command(command)
+                        .map(|result| ServerMessage::CommandAck { result }),
                 };
                 return outcome.unwrap_or_else(|err| ServerMessage::Error {
                     code: "InvalidScenarioEvent".into(),
@@ -457,8 +386,8 @@ impl ServerState {
         };
         let sim = match &mut self.world {
             ServerWorld::Standard(sim) => sim.as_mut(),
-            ServerWorld::OpenDrive(session) => {
-                return session
+            ServerWorld::OpenDrive(world) => {
+                return world
                     .respond(&mut self.mode, self.sim_config, self.realtime, request)
                     .unwrap_or_else(|err| self.halt("CoreError", err.to_string()));
             }

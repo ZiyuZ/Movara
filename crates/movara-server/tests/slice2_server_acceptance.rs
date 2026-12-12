@@ -5,9 +5,9 @@ use std::time::Duration;
 
 use movara_core::traffic_model::TrafficModelParams;
 use movara_core::{
-    Command, EntityId, EntityKind, EnvironmentState, HazardKind, OpenWorldTraffic,
-    PedestrianBehaviorState, Precipitation, RoadNetwork, TrafficFlowConfig, TrafficModelPreset,
-    Vec2, Vec3, parse_xodr,
+    Command, ControlMode, EntityId, EntityKind, EnvironmentState, HazardKind, OpenDriveSession,
+    OpenWorldTraffic, PedestrianBehaviorState, Precipitation, RoadNetwork, SignalControllerConfig,
+    TrafficFlowConfig, TrafficModelPreset, Vec2, Vec3, parse_xodr,
 };
 use movara_server::protocol::{read_frame, write_frame};
 use movara_server::{ClientMessage, ClientRole, RunningServer, ServerConfig, ServerMessage};
@@ -30,6 +30,143 @@ fn connect_client(addr: std::net::SocketAddr, name: &str, role: ClientRole) -> T
     stream
 }
 
+fn open_drive_world() -> OpenWorldTraffic {
+    let map = parse_xodr(
+        r#"<OpenDRIVE><header revMajor="1" revMinor="8"/>
+        <road id="1" length="180" junction="-1">
+        <planView><geometry s="0" x="0" y="0" hdg="0" length="180"><line/></geometry></planView>
+        <lanes><laneSection s="0"><right><lane id="-1" type="driving">
+        <width sOffset="0" a="3.5" b="0" c="0" d="0"/>
+        </lane></right></laneSection></lanes></road></OpenDRIVE>"#,
+    )
+    .unwrap();
+    let road = RoadNetwork::from_opendrive(&map, 2.5).unwrap();
+    let flow = TrafficFlowConfig {
+        target_vehicle_count: 2,
+        ..Default::default()
+    };
+    OpenWorldTraffic::new(road, flow, 42).unwrap()
+}
+
+#[test]
+fn opendrive_revisions_match_across_local_tcp_reconnect_and_reset() {
+    fn request(stream: &mut TcpStream, message: ClientMessage) -> ServerMessage {
+        write_frame(stream, &message).unwrap();
+        read_frame(stream).unwrap()
+    }
+    fn check_snapshot(stream: &mut TcpStream, session: &OpenDriveSession) {
+        // Compare both snapshots at the protocol's JSON precision.
+        let expected = ServerMessage::Snapshot {
+            snapshot: session.snapshot(),
+        };
+        let wire = serde_json::to_vec(&expected).unwrap();
+        assert_eq!(
+            request(stream, ClientMessage::GetSnapshot),
+            serde_json::from_slice::<ServerMessage>(&wire).unwrap()
+        );
+    }
+    let world = open_drive_world();
+    let mut local = OpenDriveSession::new(world.clone());
+    let config = ServerConfig {
+        bind_addr: "127.0.0.1:0".to_owned(),
+        ..Default::default()
+    };
+    let server = RunningServer::start_opendrive(config, world).unwrap();
+    let addr = server.local_addr();
+    let mut stream = connect_client(addr, "controller", ClientRole::Controller);
+    check_snapshot(&mut stream, &local);
+    let step = ClientMessage::Step { dt: Some(0.05) };
+    assert_eq!(
+        request(&mut stream, step.clone()),
+        ServerMessage::StepAck {
+            result: local.step(0.05).unwrap()
+        }
+    );
+    let environment = EnvironmentState {
+        fog_visibility_m: 75.0,
+        ..Default::default()
+    };
+    let config = SignalControllerConfig {
+        min_green_s: 5.0,
+        ..Default::default()
+    };
+    let preset = TrafficModelPreset::MovaraNative;
+    for (message, result) in [
+        (
+            ClientMessage::SetEnvironment { environment },
+            local.set_environment(environment).unwrap(),
+        ),
+        (
+            ClientMessage::SetSignalController { config },
+            local
+                .submit_command(Command::SetSignalController { config })
+                .unwrap(),
+        ),
+        (
+            ClientMessage::SetTrafficModel {
+                preset,
+                params: None,
+            },
+            local.set_traffic_model(preset, None).unwrap(),
+        ),
+    ] {
+        assert_eq!(
+            request(&mut stream, message),
+            ServerMessage::CommandAck { result }
+        );
+    }
+    let snapshot = local.snapshot();
+    assert_eq!((snapshot.tick, snapshot.state_version), (1, 4));
+    assert_eq!(snapshot.environment.fog_visibility_m, 75.0);
+    assert_eq!(snapshot.signal_controller, config);
+    check_snapshot(&mut stream, &local);
+    let command = Command::SetEgoControlMode {
+        entity_id: local.ego_entity_id().unwrap(),
+        mode: ControlMode::ExternalPhysics,
+    };
+    assert!(
+        matches!(request(&mut stream, ClientMessage::SubmitCommand { command }), ServerMessage::Error { code, halted: false, .. } if code == "UnsupportedCommand")
+    );
+    let invalid = Command::CancelScenarioEvent {
+        event_id: "missing".into(),
+    };
+    assert!(local.submit_command(invalid.clone()).is_err());
+    assert!(
+        matches!(request(&mut stream, ClientMessage::SubmitCommand { command: invalid }), ServerMessage::Error { code, halted: false, .. } if code == "InvalidScenarioEvent")
+    );
+    assert!(local.step(0.0).is_err());
+    assert_eq!(local.snapshot(), snapshot);
+    check_snapshot(&mut stream, &local);
+    let result = local.step(0.05).unwrap();
+    assert_eq!((result.to_tick, result.state_version), (2, 5));
+    assert_eq!(
+        request(&mut stream, step.clone()),
+        ServerMessage::StepAck { result }
+    );
+    drop(stream);
+    let mut observer = connect_client(addr, "observer", ClientRole::Observer);
+    assert!(
+        matches!(request(&mut observer, step), ServerMessage::Error { code, halted: false, .. } if code == "ReadOnlyRole")
+    );
+    check_snapshot(&mut observer, &local);
+    let mut stream = connect_client(addr, "reconnected", ClientRole::Controller);
+    check_snapshot(&mut stream, &local);
+    assert!(matches!(
+        request(&mut stream, ClientMessage::Step { dt: Some(0.0) }),
+        ServerMessage::Error { halted: true, .. }
+    ));
+    check_snapshot(&mut observer, &local);
+    let ServerMessage::Snapshot { snapshot } = request(&mut stream, ClientMessage::Reset) else {
+        panic!("expected reset snapshot")
+    };
+    assert_eq!(
+        (snapshot.tick, snapshot.sim_time, snapshot.state_version),
+        (0, 0.0, 0)
+    );
+    check_snapshot(&mut observer, &OpenDriveSession::new(open_drive_world()));
+    server.shutdown();
+}
+
 #[test]
 fn opendrive_accepts_legacy_model_params_and_applies_json_density_before_the_next_tick() {
     let legacy = serde_json::json!({
@@ -46,21 +183,7 @@ fn opendrive_accepts_legacy_model_params_and_applies_json_density_before_the_nex
             .lane_change_aggression,
         1.4
     );
-    let map = parse_xodr(
-        r#"<OpenDRIVE><header revMajor="1" revMinor="8"/>
-        <road id="1" length="180" junction="-1">
-        <planView><geometry s="0" x="0" y="0" hdg="0" length="180"><line/></geometry></planView>
-        <lanes><laneSection s="0"><right><lane id="-1" type="driving">
-        <width sOffset="0" a="3.5" b="0" c="0" d="0"/>
-        </lane></right></laneSection></lanes></road></OpenDRIVE>"#,
-    )
-    .unwrap();
-    let road = RoadNetwork::from_opendrive(&map, 2.5).unwrap();
-    let flow = TrafficFlowConfig {
-        target_vehicle_count: 2,
-        ..Default::default()
-    };
-    let world = OpenWorldTraffic::new(road, flow, 42).unwrap();
+    let world = open_drive_world();
     let config = ServerConfig {
         bind_addr: "127.0.0.1:0".to_owned(),
         ..Default::default()
