@@ -60,10 +60,6 @@ func _run() -> void:
 		return
 	if not verify and (network_only or not Package.has_visual(package)):
 		Package.clear_visual(package.info)
-		var err := Package.publish(package)
-		if err != OK:
-			_error(error_string(err))
-			return
 	elif Package.has_visual(package):
 		var result := await Package.load_visual(package, self, batch)
 		if not result.ok:
@@ -73,6 +69,13 @@ func _run() -> void:
 			" | signals ", result.signals.size(), " | vegetation ", result.vegetation_instances,
 			" instances / ", result.vegetation_batches, " batches")
 		result.scene.free()
+	# The visual and road network have independent cache lifetimes. A reused
+	# scene can still need a newly compiled network in its manifest.
+	if not verify:
+		var err := Package.publish(package)
+		if err != OK:
+			_error(error_string(err))
+			return
 	var error := MovaraSceneCompiler.validate_network(package.path)
 	if not error.is_empty():
 		_error(error)

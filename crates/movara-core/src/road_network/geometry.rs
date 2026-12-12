@@ -50,6 +50,8 @@ impl RoadNetwork {
             bounds_min: Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY),
             bounds_max: Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY),
             driving_lanes: Vec::new(),
+            road_surfaces: Vec::new(),
+            road_markings: Vec::new(),
             entry_lanes: Vec::new(),
             exit_lanes: Vec::new(),
             sidewalks: Vec::new(),
@@ -99,20 +101,21 @@ impl RoadNetwork {
                         road.id
                     )));
                 }
+                let intervals = (length / sample_step_m).ceil().max(1.0);
+                if intervals >= usize::MAX as f64 {
+                    return Err(parameter_error(
+                        "sample_step_m",
+                        "requested too many lane samples",
+                    ));
+                }
+                let steps = intervals as usize;
+                network.sample_surfaces(road, section_index, length, steps)?;
                 for lane in section.left.iter().chain(&section.right) {
                     let driving = is_travel_lane(lane);
                     if !driving && lane.lane_type != "sidewalk" {
                         continue;
                     }
                     let forward = travels_forward(road, lane.id);
-                    let intervals = (length / sample_step_m).ceil().max(1.0);
-                    if intervals >= usize::MAX as f64 {
-                        return Err(parameter_error(
-                            "sample_step_m",
-                            "requested too many lane samples",
-                        ));
-                    }
-                    let steps = intervals as usize;
                     let mut polyline = Vec::new();
                     let mut widths = Vec::new();
                     polyline
@@ -496,13 +499,22 @@ impl RoadNetwork {
         for id in source_ids {
             ids.entry(id).or_insert_with(&mut allocate);
         }
+        let junction_for = |key: &LaneKey| {
+            roads[key.road_id.as_str()]
+                .junction_id
+                .as_deref()
+                .and_then(|id| ids.get(id))
+                .copied()
+        };
+        for surface in &mut self.road_surfaces {
+            surface.junction_id = junction_for(&surface.key);
+        }
         let mut centers = BTreeMap::<u64, (Vec3, usize)>::new();
         for lane in &mut self.driving_lanes {
-            let road = roads[lane.key.road_id.as_str()];
-            if let Some(id) = road.junction_id.as_deref().and_then(|id| ids.get(id)) {
-                lane.junction_id = Some(*id);
+            if let Some(id) = junction_for(&lane.key) {
+                lane.junction_id = Some(id);
                 let center = lane.polyline[lane.polyline.len() / 2];
-                let (sum, count) = centers.entry(*id).or_insert((Vec3::ZERO, 0));
+                let (sum, count) = centers.entry(id).or_insert((Vec3::ZERO, 0));
                 *sum = Vec3::new(sum.x + center.x, sum.y + center.y, sum.z + center.z);
                 *count += 1;
             }
@@ -703,7 +715,7 @@ impl RoadNetwork {
             .collect();
     }
 
-    fn include_bound(&mut self, point: Vec3) {
+    pub(super) fn include_bound(&mut self, point: Vec3) {
         let min = self.bounds_min;
         let max = self.bounds_max;
         self.bounds_min = Vec3::new(min.x.min(point.x), min.y.min(point.y), min.z.min(point.z));

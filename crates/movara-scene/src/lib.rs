@@ -42,6 +42,32 @@ fn decode(bytes: &[u8]) -> Result<RoadNetwork, CoreError> {
     {
         return Err(invalid("invalid sidewalk widths"));
     }
+    for surface in &network.road_surfaces {
+        if surface.key.lane_id == 0
+            || surface.inner_boundary.len() < 2
+            || surface.inner_boundary.len() != surface.outer_boundary.len()
+        {
+            return Err(invalid(format!("invalid road surface {:?}", surface.key)));
+        }
+    }
+    for mark in &network.road_markings {
+        if mark.length <= 0.0
+            || mark.spec.s_offset < 0.0
+            || mark.spec.width < 0.0
+            || mark.stations.len() < 2
+            || mark.stations.len() != mark.polyline.len()
+            || mark.stations.windows(2).any(|p| p[0] > p[1])
+            || (mark.stations[mark.stations.len() - 1] - mark.stations[0] - mark.length).abs()
+                > 1e-6
+            || mark
+                .spec
+                .lines
+                .iter()
+                .any(|line| line.width < 0.0 || line.length < 0.0 || line.space < 0.0)
+        {
+            return Err(invalid(format!("invalid road marking {:?}", mark.key)));
+        }
+    }
     for (i, lane) in network.driving_lanes.iter().enumerate() {
         if lane.index != i
             || lane.polyline.len() < 2
@@ -117,8 +143,9 @@ mod tests {
 
     fn package_directory() -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "movara-scene-{}-{}",
+            "movara-scene-{}-{:?}-{}",
             std::process::id(),
+            std::thread::current().id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
@@ -136,7 +163,8 @@ mod tests {
         <road id="17" length="120" junction="-1">
         <planView><geometry s="0" x="11.25" y="-10" hdg="0.47" length="120"><line/></geometry></planView>
         <lanes><laneSection s="0"><right><lane id="-1" type="driving">
-        <width sOffset="0" a="3.5" b="0" c="0" d="0"/></lane>
+        <width sOffset="0" a="3.5" b="0" c="0" d="0"/>
+        <roadMark sOffset="3.2" type="broken solid" color="yellow" width="0.125" laneChange="increase"/></lane>
         <lane id="-2" type="sidewalk"><width sOffset="0" a="2" b="0" c="0" d="0"/></lane>
         </right></laneSection></lanes>
         </road></OpenDRIVE>"#).unwrap();
@@ -147,9 +175,23 @@ mod tests {
             serde_json::json!({"format":"movara.scene","version":1,"network":key}).to_string(),
         )
         .unwrap();
-        let original = load_network(&source).unwrap();
+        let mut original = load_network(&source).unwrap();
         fs::remove_file(source).unwrap();
         let loaded = load_network(&manifest).unwrap();
+        assert_eq!(loaded, original);
+        assert_eq!(loaded.road_markings[0].spec.lane_change, "increase");
+        let mut json = serde_json::to_value(&loaded).unwrap();
+        assert_eq!(json["road_markings"][0]["kind"], "broken solid");
+        json["road_markings"][0]["stations"] = serde_json::json!([]);
+        assert!(decode(&serde_json::to_vec(&json).unwrap()).is_err());
+        json.as_object_mut().unwrap().remove("road_markings");
+        json.as_object_mut().unwrap().remove("road_surfaces");
+        original.road_markings.clear();
+        original.road_surfaces.clear();
+        assert_eq!(
+            decode(&serde_json::to_vec(&json).unwrap()).unwrap(),
+            original
+        );
         fs::remove_file(manifest).unwrap();
         fs::remove_file(dir.join(format!("{key}.json"))).unwrap();
         fs::remove_dir(dir).unwrap();

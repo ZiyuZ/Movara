@@ -6,6 +6,8 @@ pub use braking::BrakeConfig;
 pub mod carla;
 mod cyclists;
 mod geometry;
+mod surfaces;
+pub use surfaces::{RoadMarking, RoadSurface};
 mod lane_change;
 mod pedestrians;
 mod walking;
@@ -176,6 +178,10 @@ pub struct RoadNetwork {
     pub bounds_min: Vec3,
     pub bounds_max: Vec3,
     pub driving_lanes: Vec<DirectedLane>,
+    #[serde(default)]
+    pub road_surfaces: Vec<RoadSurface>,
+    #[serde(default)]
+    pub road_markings: Vec<RoadMarking>,
     /// Open-boundary entry lane indices (`predecessors.is_empty()` and non-junction).
     pub entry_lanes: Vec<usize>,
     /// Open-boundary exit lane indices (`successors.is_empty()`).

@@ -164,6 +164,24 @@ fn real_roadrunner_local_maps_parse_and_simulate() {
 
         let net = RoadNetwork::from_opendrive(&xodr, 2.5)
             .unwrap_or_else(|e| panic!("build network {name}: {e}"));
+        let xml = std::fs::read_to_string(&path).unwrap();
+        let source_count = roxmltree::Document::parse(&xml)
+            .unwrap()
+            .descendants()
+            .filter(|n| n.has_tag_name("roadMark"))
+            .count();
+        assert_eq!(net.road_markings.len(), source_count, "{name}");
+        for surface in &net.road_surfaces {
+            assert_eq!(surface.junction_id.is_some(), surface.is_junction_lane);
+            if let Some(lane) = net
+                .driving_lanes
+                .iter()
+                .find(|lane| lane.key == surface.key)
+            {
+                assert_eq!(surface.junction_id, lane.junction_id);
+            }
+        }
+        assert!(net.road_markings.iter().any(|m| m.key.lane_id == 0));
         assert!(
             !net.driving_lanes.is_empty(),
             "{name}: driving_lanes must not be empty"
@@ -218,6 +236,55 @@ fn real_roadrunner_local_maps_parse_and_simulate() {
         assert_eq!(flow_a.vehicles(), flow_b.vehicles());
         assert!(!flow_a.vehicles().is_empty());
     }
+}
+
+#[test]
+fn road_marks_follow_shared_variable_width_boundaries_in_reference_order() {
+    let xml = r#"<OpenDRIVE><header revMajor="1" revMinor="8"/>
+    <road id="7" length="20" junction="-1">
+    <planView><geometry s="0" x="0" y="0" hdg="0" length="20"><line/></geometry></planView>
+    <elevationProfile><elevation s="0" a="4" b="0.5" c="0" d="0"/></elevationProfile>
+    <lanes><laneOffset s="0" a="1" b="0.5" c="0" d="0"/>
+    <laneSection s="0"><center><lane id="0" type="none"/></center></laneSection>
+    <laneSection s="5">
+    <left><lane id="1" type="driving"><width sOffset="0" a="3" b="0.25" c="0" d="0"/>
+    <roadMark sOffset="0" type="solid broken" color="yellow" laneChange="decrease" weight="bold" material="paint" height="0.02">
+      <type name="pair" width="0.35"><line length="3" space="6" tOffset="-0.12" sOffset="1" rule="caution" width="0.1"/></type>
+      <explicit><line length="2" tOffset="0.12" sOffset="8" color="white"/></explicit>
+    </roadMark></lane></left>
+    <center><lane id="0" type="none"><roadMark sOffset="2" type="none"/><roadMark sOffset="0" type="solid"/></lane></center>
+    <right><lane id="-1" type="driving"><width sOffset="0" a="3" b="0" c="0" d="0"/></lane>
+    <lane id="-2" type="shoulder"><width sOffset="0" a="2" b="0" c="0" d="0"/><roadMark sOffset="2" type="curb"/></lane>
+    </right></laneSection></lanes></road></OpenDRIVE>"#;
+    let net = RoadNetwork::from_opendrive(&parse_xodr(xml).unwrap(), 5.0).unwrap();
+    assert_eq!(net.road_markings.len(), 4);
+    let marks = &net.road_markings;
+    assert_eq!(marks[0].stations, [5.0, 7.0]);
+    assert_eq!(marks[0].length, 2.0);
+    assert_eq!(marks[0].polyline[1].y, 4.5);
+    assert_eq!(marks[0].polyline[1].z, 7.5);
+    assert_eq!(marks[1].spec.kind, "none");
+    assert_eq!(marks[1].polyline[0], marks[0].polyline[1]);
+    assert_eq!(marks[1].length, 13.0);
+    let left = &marks[2];
+    assert_eq!(left.key.section_index, 1);
+    assert_eq!(left.key.lane_id, 1);
+    assert_eq!(left.polyline[1].y, 8.0);
+    assert_eq!(left.spec.kind, "solid broken");
+    assert_eq!(left.spec.lane_change, "decrease");
+    assert_eq!(left.spec.type_width, Some(0.35));
+    assert_eq!(left.spec.lines[0].rule, "caution");
+    assert_eq!(left.spec.lines[0].color, "yellow");
+    assert!(left.spec.lines[1].explicit);
+    assert_eq!(left.spec.lines[1].color, "white");
+    assert_eq!(marks[3].spec.kind, "curb");
+    assert_eq!(marks[3].polyline[0].y, -0.5);
+    let strips = &net.road_surfaces;
+    assert_eq!(strips[0].outer_boundary, left.polyline);
+    assert_eq!(strips[0].inner_boundary, strips[1].inner_boundary);
+    assert_eq!(strips[1].outer_boundary, strips[2].inner_boundary);
+    assert_eq!(strips[2].outer_boundary[1..], marks[3].polyline);
+    assert!(parse_xodr(&xml.replace("sOffset=\"2\"", "sOffset=\"0\"")).is_err());
 }
 
 #[test]

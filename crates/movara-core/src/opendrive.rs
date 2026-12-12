@@ -12,6 +12,9 @@ use serde::{Deserialize, Serialize};
 use crate::error::CoreError;
 use crate::math::{Vec3, normalize_angle};
 
+mod markings;
+pub use markings::{RoadMarkLine, RoadMarkSpec};
+
 const STATION_TOLERANCE: f64 = 1e-4;
 
 /// Cubic polynomial `a + b*ds + c*ds^2 + d*ds^3` valid for `s >= s0`.
@@ -96,14 +99,32 @@ pub struct LaneSpec {
     pub id: i32,
     pub lane_type: String,
     pub widths: Vec<CubicPoly>,
+    #[serde(default)]
+    pub road_marks: Vec<RoadMarkSpec>,
     pub predecessor_id: Option<i32>,
     pub successor_id: Option<i32>,
     pub speed_limit: Option<f64>,
 }
 
+impl LaneSpec {
+    pub(crate) fn width_at(&self, road_id: &str, local_s: f64) -> Result<f64, CoreError> {
+        let width = active_poly(&self.widths, local_s).map_or(0.0, |p| p.eval(local_s));
+        if !width.is_finite() || width < -1e-9 {
+            return Err(map_error(format!(
+                "road {road_id} lane {} has invalid width {width} at sOffset={local_s}",
+                self.id
+            )));
+        }
+        // Tapering widths can be a few ulps below zero at section boundaries.
+        Ok(width.max(0.0))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LaneSection {
     pub s: f64,
+    #[serde(default)]
+    pub center: Option<LaneSpec>,
     /// Left lanes (`id > 0`), sorted ascending by `id` (innermost `1` first).
     pub left: Vec<LaneSpec>,
     /// Right lanes (`id < 0`), sorted descending by `id` (innermost `-1` first).
@@ -503,6 +524,7 @@ fn parse_lane(node: Node<'_, '_>) -> Result<LaneSpec, CoreError> {
         id,
         lane_type,
         widths,
+        road_marks: markings::parse_marks(node)?,
         predecessor_id: lane_link("predecessor")?,
         successor_id: lane_link("successor")?,
         speed_limit,
@@ -530,14 +552,19 @@ fn parse_section(node: Node<'_, '_>) -> Result<LaneSection, CoreError> {
         }
         Ok(lanes)
     };
-    if let Some(center) = optional_child(node, "center")? {
+    let center = if let Some(center) = optional_child(node, "center")? {
         let lane = required_child(center, "lane")?;
-        if parse_lane(lane)?.id != 0 {
+        let spec = parse_lane(lane)?;
+        if spec.id != 0 {
             return Err(xml_error(lane, "center lane ID must be 0"));
         }
-    }
+        Some(spec)
+    } else {
+        None
+    };
     Ok(LaneSection {
         s: number(node, "s")?,
+        center,
         left: side("left", true)?,
         right: side("right", false)?,
     })
@@ -890,15 +917,7 @@ impl RoadSpec {
         let mut offset = active_poly(&self.lane_offsets, s).map_or(0.0, |poly| poly.eval(s));
         let local_s = s - section.s;
         for lane in lanes {
-            let width = active_poly(&lane.widths, local_s).map_or(0.0, |poly| poly.eval(local_s));
-            if !width.is_finite() || width < -1e-9 {
-                return Err(map_error(format!(
-                    "road {} lane {} has invalid width {width} at s={s}",
-                    self.id, lane.id
-                )));
-            }
-            // Tapering widths can be a few ulps below zero at section boundaries.
-            let width = width.max(0.0);
+            let width = lane.width_at(&self.id, local_s)?;
             if lane.id == lane_id {
                 offset += sign * 0.5 * width;
                 let (sin, cos) = sample.heading.sin_cos();
@@ -946,7 +965,7 @@ pub(crate) fn checked_station(s: f64, start: f64, end: f64) -> Result<f64, CoreE
     Ok(s.clamp(start, end))
 }
 
-fn active_poly(polys: &[CubicPoly], s: f64) -> Option<&CubicPoly> {
+pub(crate) fn active_poly(polys: &[CubicPoly], s: f64) -> Option<&CubicPoly> {
     let count = polys.partition_point(|poly| poly.s0 <= s);
     count.checked_sub(1).map(|index| &polys[index])
 }

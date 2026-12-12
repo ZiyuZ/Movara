@@ -4,6 +4,7 @@ extends RefCounted
 const Importer := preload("res://scripts/scene_importer.gd")
 const FORMAT := "movara.scene"
 const VERSION := 1
+const NETWORK_REVISION := 5
 const MANIFEST := "scene.movara"
 
 
@@ -74,6 +75,8 @@ static func _manifest(path: String) -> Dictionary:
 	if data.has("visual") and not _digest(data.visual):
 		return {}
 	data.version = VERSION
+	if data.has("network_revision"):
+		data.network_revision = int(data.network_revision)
 	return data
 
 
@@ -87,7 +90,7 @@ static func prepare(entry: Dictionary) -> Dictionary:
 	var key := FileAccess.get_sha256(entry.source)
 	if key.is_empty():
 		return failed("Cannot read map source: " + entry.source)
-	var hit: bool = info.get("network_source") == key and info.get("network_revision") == 3
+	var hit: bool = info.get("network_source") == key and info.get("network_revision") == NETWORK_REVISION
 	if hit:
 		hit = FileAccess.get_sha256(entry.output.path_join(info.network + ".json")) == info.network
 	if not hit:
@@ -95,7 +98,12 @@ static func prepare(entry: Dictionary) -> Dictionary:
 		var digest := compiler.compile_network(entry.source, entry.output)
 		if digest.is_empty():
 			return failed(compiler.last_error())
-		info = {"format": FORMAT, "version": VERSION, "network": digest, "network_source": key, "network_revision": 3}
+		if info.get("network_source") != key:
+			clear_visual(info)
+		# A semantic rebuild does not invalidate a verified, unchanged GLB.
+		# The visual reader checks the source and renderer version independently.
+		info.merge({"format": FORMAT, "version": VERSION, "network": digest,
+			"network_source": key, "network_revision": NETWORK_REVISION}, true)
 	if entry.model.is_empty():
 		clear_visual(info)
 	info.name = entry.name
