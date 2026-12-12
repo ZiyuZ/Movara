@@ -13,6 +13,38 @@ const SIGNAL_LEAD_S: f64 = 0.35;
 pub(super) const COOLDOWN_S: f64 = 3.5;
 const STOPPED_S: f64 = 4.0;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct LaneChangeMemory {
+    keep_right: f64,
+    lookahead_speed: f64,
+    cooperation: Option<f64>,
+}
+
+impl LaneChangeMemory {
+    fn approach(&mut self, speed: f64, dt: f64) {
+        self.cooperation = None;
+        self.lookahead_speed =
+            speed + (self.lookahead_speed - speed).max(0.0) * (1.0 - 0.1 * dt).max(0.0);
+    }
+
+    fn urgent(self, left: bool, space: f64, length_with_gap: f64) -> bool {
+        let horizon = if left { 20.0 } else { 10.0 };
+        space < horizon * self.lookahead_speed + 2.0 * length_with_gap
+    }
+
+    fn prefer_right(&mut self, dt: f64, seconds: f64, acceptance: f64) -> bool {
+        // LC2013 quantizes its running score towards zero before each decision.
+        // At default settings 5 s of unrestricted driving exhausts the threshold.
+        self.keep_right = (self.keep_right * 100_000.0).floor() * 0.00001
+            + dt * (2.0 * (seconds / acceptance).clamp(0.0, 1.0) / 5.0);
+        self.keep_right > 2.0
+    }
+
+    pub(super) fn speed_cap(self) -> f64 {
+        self.cooperation.unwrap_or(f64::INFINITY)
+    }
+}
+
 pub(super) fn driver_parameters(
     params: TrafficModelParams,
     profile: DriverProfile,
@@ -80,6 +112,14 @@ impl OpenWorldTraffic {
         signals: &JunctionSignalController,
         dt: f64,
     ) -> Result<(), CoreError> {
+        let params = driver_parameters(self.traffic_model_params(), vehicle.driver_profile);
+        let grip = self.effective_friction_at(vehicle.pose.position);
+        let sumo = self.traffic_model().sumo_driver(params, grip);
+        if sumo.is_none() || vehicle.is_cyclist() || vehicle.lane_change.is_some() {
+            vehicle.lc2013 = LaneChangeMemory::default();
+        } else {
+            vehicle.lc2013.approach(vehicle.speed, dt);
+        }
         if vehicle.is_cyclist() || vehicle.lane_change.is_some() {
             return Ok(());
         }
@@ -128,7 +168,6 @@ impl OpenWorldTraffic {
             DriverStyle::Aggressive => (0.12, 0.16, 2.2),
             DriverStyle::SlowReaction => (0.4, 0.36, 2.9),
         };
-        let params = driver_parameters(self.traffic_model_params(), vehicle.driver_profile);
         let carla_tm = self.traffic_model() == crate::TrafficModelPreset::CarlaTm;
         let (politeness_scale, threshold_scale) = if carla_tm {
             // Preserve the CarlaTm calibration at its default aggression of 1.4.
@@ -219,7 +258,11 @@ impl OpenWorldTraffic {
                 required =
                     required.max(driver.secure_gap(car.speed, lead.speed, lead.apparent_decel));
             }
-            (accel, gap >= required && accel >= -p.comfort_decel * grip)
+            (
+                accel,
+                gap >= required && accel >= -p.comfort_decel * grip,
+                lead,
+            )
         };
         let current = Some((vehicle.id, station, speed));
         let source_accel = predict(vehicle, lane, here.ahead).0;
@@ -235,19 +278,82 @@ impl OpenWorldTraffic {
         );
         let blocked = stalled || hazard_gap <= 30.0;
         let current_red = red_or_yellow_stop(lane, signals).is_some();
+        let continues =
+            |lane: &DirectedLane| self.network.usable_successors(lane, false).next().is_some();
+        let through = continues(lane);
         let mut best = None;
         for target in adjacent {
+            if let Some(driver) = sumo
+                && through
+                && !is_approach(lane)
+                && !continues(target)
+                && !target.bicycle_only
+                && target.speed_limit > 0.0
+                && !current_red
+                && let Some((id, s, v)) = Neighbors::at(&occupants[target.index], vehicle).ahead
+                && let Some(joining) = self.vehicle_by_id(id)
+                && joining.lane_change.is_none()
+                && joining.planned_successor.is_none()
+                && joining.departure_delay_s.is_none()
+                && red_or_yellow_stop(target, signals).is_none()
+                && !joining.is_cyclist()
+                && joining.lane_index == target.index
+                && joining.lane_change_cooldown_s <= dt
+                && (target.left_adjacent_lane == Some(lane.index)
+                    || target.right_adjacent_lane == Some(lane.index))
+                && Neighbors::at(&occupants[lane.index], joining)
+                    .behind
+                    .is_some_and(|other| other.0 == vehicle.id)
+            {
+                // A follower can open the gap if a second of normal braking
+                // suffices. Recheck next tick before accepting the actual merge.
+                let mut memory = joining.lc2013;
+                memory.approach(v, dt);
+                let room = target.length - s - v * dt;
+                let gap = s - station - 0.5 * (length + joining.dimensions(self.config).0);
+                let b = params.comfort_decel * grip;
+                let lead_b = self.apparent_decel(joining);
+                let time = (speed / b).min(1.0);
+                let after = (speed - b).max(0.0);
+                let future_gap = gap + v - 0.5 * (speed + after) * time;
+                if room >= 7.0 + v * (duration + SIGNAL_LEAD_S)
+                    && memory.urgent(
+                        target.left_adjacent_lane == Some(lane.index),
+                        room,
+                        length + params.min_gap_m,
+                    )
+                    && gap >= params.min_gap_m
+                    && gap < driver.secure_gap(speed, v, lead_b)
+                    && future_gap >= driver.secure_gap(after, v, lead_b)
+                {
+                    vehicle.lc2013.cooperation = Some((speed - b * dt.min(1.0)).max(0.0));
+                }
+            }
             if target.speed_limit <= 0.0
                 || target.length - station < 7.0
+                || (sumo.is_some() && through && !continues(target))
                 || (target.successors.is_empty() && !lane.successors.is_empty())
                 || (is_approach(lane) && !is_approach(target))
             {
                 continue;
             }
             let target_red = red_or_yellow_stop(target, signals).is_some();
-            let required = vehicle.planned_successor.is_some_and(|index| {
-                !lane.successors.contains(&index) && target.successors.contains(&index)
-            }) && (25.0..=60.0).contains(&remaining);
+            let merge = sumo.is_some()
+                && !through
+                && !is_approach(target)
+                && continues(target)
+                && vehicle.planned_successor.is_none()
+                && !target_red
+                && !current_red
+                && vehicle.lc2013.urgent(
+                    lane.left_adjacent_lane == Some(target.index),
+                    remaining - speed * dt,
+                    length + params.min_gap_m,
+                );
+            let required = merge
+                || vehicle.planned_successor.is_some_and(|index| {
+                    !lane.successors.contains(&index) && target.successors.contains(&index)
+                }) && (25.0..=60.0).contains(&remaining);
             if !required
                 && (vehicle
                     .planned_successor
@@ -263,7 +369,7 @@ impl OpenWorldTraffic {
             let neighbors = Neighbors::at(&occupants[target.index], vehicle);
             let cruise = desired(target, vehicle);
             let front_gap = neighbors.leader(station, cruise).0;
-            let (target_accel, front_safe) = predict(vehicle, target, neighbors.ahead);
+            let (target_accel, front_safe, lead) = predict(vehicle, target, neighbors.ahead);
             if !front_safe {
                 continue;
             }
@@ -271,7 +377,7 @@ impl OpenWorldTraffic {
             if let Some((id, _, _)) = neighbors.behind
                 && let Some(follower) = self.vehicle_by_id(id)
             {
-                let (after, rear_safe) = predict(follower, target, current);
+                let (after, rear_safe, _) = predict(follower, target, current);
                 if !rear_safe {
                     continue;
                 }
@@ -290,6 +396,37 @@ impl OpenWorldTraffic {
                 && neighbors
                     .ahead
                     .is_none_or(|(_, s, v)| v >= 1.5 || s - station - length > 30.0);
+            let mut keep_right = false;
+            if let Some(driver) = sumo
+                && lane.right_adjacent_lane == Some(target.index)
+                && lane.road_s_direction * f64::from(lane.key.lane_id) < 0.0
+                && !lane.is_junction_lane
+                && !target.is_junction_lane
+                && !current_red
+                && !target_red
+                && speed > 0.0
+                && source_cruise > 0.0
+                && cruise >= source_cruise - 5.0 / 3.6
+                && target.length - station
+                    > 2.0
+                        * (10.0 * vehicle.lc2013.lookahead_speed
+                            + 2.0 * (length + params.min_gap_m))
+            {
+                let acceptance = 7.0 * (source_cruise / lane.speed_limit) * speed.max(1.0);
+                let brake = source_cruise
+                    * (params.time_headway_s + source_cruise / (2.0 * params.comfort_decel * grip));
+                let free = (target.length - brake).max(0.0);
+                let mut seconds = free / source_cruise;
+                if let Some(front) = lead
+                    && front.speed < source_cruise
+                {
+                    let secure =
+                        driver.secure_gap(source_cruise, front.speed, front.apparent_decel);
+                    seconds =
+                        seconds.min((front.gap - secure).min(free) / (source_cruise - front.speed));
+                }
+                keep_right = vehicle.lc2013.prefer_right(dt, seconds, acceptance);
+            }
             let priority = if required {
                 2
             } else if bypass {
@@ -297,7 +434,7 @@ impl OpenWorldTraffic {
             } else {
                 0
             };
-            if (priority > 0 || incentive > threshold)
+            if (priority > 0 || keep_right || incentive > threshold)
                 && best.is_none_or(|(old_priority, old_score, _)| {
                     priority > old_priority || (priority == old_priority && incentive > old_score)
                 })
@@ -306,6 +443,7 @@ impl OpenWorldTraffic {
             }
         }
         if let Some((_, _, target_lane)) = best {
+            vehicle.lc2013 = LaneChangeMemory::default();
             vehicle.lane_change = Some(LaneChange {
                 source_lane: lane.index,
                 target_lane,

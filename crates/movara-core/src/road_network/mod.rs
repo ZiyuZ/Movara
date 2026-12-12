@@ -364,6 +364,8 @@ pub struct NetworkVehicle {
     held_accel: f64,
     #[serde(default)]
     positive_accel: f64,
+    #[serde(skip)]
+    lc2013: lane_change::LaneChangeMemory,
     /// World-frame velocity change after all movement limits, averaged over the last tick.
     #[serde(skip)]
     realized_acceleration: Vec3,
@@ -978,6 +980,7 @@ impl OpenWorldTraffic {
         }
         if self.ego_external_physics != enabled {
             ego.tm = None;
+            ego.lc2013 = Default::default();
             ego.realized_acceleration = Vec3::ZERO;
             ego.longitudinal_step = None;
         }
@@ -1016,6 +1019,7 @@ impl OpenWorldTraffic {
         if self.config.traffic_model != preset {
             for vehicle in &mut self.vehicles {
                 vehicle.tm = None;
+                vehicle.lc2013 = Default::default();
                 vehicle.planned_successor = None;
                 vehicle.perceived_accel_timer = 0.0;
             }

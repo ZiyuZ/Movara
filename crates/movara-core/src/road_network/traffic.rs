@@ -624,6 +624,8 @@ impl OpenWorldTraffic {
             vehicle.lane_change_cooldown_s = (vehicle.lane_change_cooldown_s - dt).max(0.0);
             if vehicle.tm_lane_changes() {
                 self.plan_lane_change(&mut vehicle, &occupants, &signals, dt)?;
+            } else {
+                vehicle.lc2013 = Default::default();
             }
             if original.lane_change.is_none()
                 && let Some(change) = vehicle.lane_change
@@ -1043,6 +1045,7 @@ impl OpenWorldTraffic {
                     vehicle.speed = vehicle.speed.min(nominal_speed);
                 }
             }
+            vehicle.speed = vehicle.speed.min(vehicle.lc2013.speed_cap());
             // Emergency braking always overrides held reactions.
             let emergency_braking = vehicle.speed > decision.emergency_limit
                 || vehicle.tm_control().is_some_and(|c| c.emergency);
@@ -1873,6 +1876,7 @@ pub(super) fn spawn_vehicle(
         perceived_accel_timer: driver_profile.reaction_delay_s,
         held_accel: 0.0,
         positive_accel: 0.0,
+        lc2013: Default::default(),
         realized_acceleration: Vec3::ZERO,
         longitudinal_step: None,
         tm: None,

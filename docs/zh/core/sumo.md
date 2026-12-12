@@ -45,21 +45,41 @@ Movara 在 Rust 中实现了 SUMO 1.24.0 的 Krauss 与 IDM 确定性跟驰计�
 
 [换道规划](../../../crates/movara-core/src/road_network/lane_change.rs) 参照 [SUMO 目标车道安全检查](https://github.com/eclipse-sumo/sumo/blob/b72eb3fabc806681f8c9048999a33dd8d64092b1/src/microsim/MSLaneChanger.cpp#L770-L925)，分别计算本车与目标车道后车的安全间距。Krauss 采用时距距离加前后车停车距离差，并用自身跟驰模型评估候选加速度。IDM 采用动态期望间距。两者都保留对受影响后车制动强度的约束。
 
-Movara 使用本地的路线需求、绕障和礼让收益选择换道，保留驶入车道的占用预留。上游 [LC2013](https://github.com/eclipse-sumo/sumo/blob/b72eb3fabc806681f8c9048999a33dd8d64092b1/src/microsim/lcmodels/MSLCM_LC2013.cpp#L100-L117) 的协作消息、靠右规则和速度收益累积没有完整移植。可行驶后继排除零限速车道，所有后继均不可行驶时车辆在当前路段末端离网。已生成在零限速车道上的静止车辆继续占用道路。
+Krauss 和三种 IDM 预设在非路口路段采用 [LC2013 的战略前视](https://github.com/eclipse-sumo/sumo/blob/b72eb3fabc806681f8c9048999a33dd8d64092b1/src/microsim/lcmodels/MSLCM_LC2013.cpp#L1230-L1328)。本车道没有可行驶后继而相邻车道有后继时，根据前视速度和剩余距离申请汇入。速度上升时立即提高前视速度，减速时逐步降低。向左、向右的前视时间分别为 20 和 10 秒，并预留两倍车长与停车净距之和。目标车道最近后车若预计能在一秒内以舒适制动腾出安全间距，就逐步减速，双方每步重新检查净距。该规则覆盖[后车协作](https://github.com/eclipse-sumo/sumo/blob/b72eb3fabc806681f8c9048999a33dd8d64092b1/src/microsim/lcmodels/MSLCM_LC2013.cpp#L705-L862)中的一种情形。
+
+右侧通行道路采用 [LC2013 靠右意愿累积](https://github.com/eclipse-sumo/sumo/blob/b72eb3fabc806681f8c9048999a33dd8d64092b1/src/microsim/lcmodels/MSLCM_LC2013.cpp#L1713-L1808)。目标车道有足够空间且限速合适时，以预计可巡航时间和接受时间的比值累积意愿。前方慢车、制动距离和车道长度都会影响累积速率。换道开始后重置意愿。
+
+路口路线、绕障、速度收益与礼让评分沿用本地规划。Movara 仍保留转向灯提前量、连续横移和双车道占用预留。当前实现仅查看相邻车道和直接后继，尚未覆盖多车协作消息、跨路段最优车道搜索、环岛及速度收益累积。零限速车道不作为可行驶后继。未能汇入且无可行驶后继时，车辆在路段末端离网。
+
+### 原生换道事件对照
+
+[12 组原生事件](../../../crates/movara-core/tests/sumo/lane_changes.csv)使用无噪声 Krauss，限速与初速均为 10 米/秒，步长为 0.1 和 0.5 秒。SUMO 采用瞬时换道。[路网测试](../../../crates/movara-core/tests/sumo_lane_change.rs)比较 Movara 首次发出换道请求的步末时间、纵向里程和 14 秒内主路后车的最低速度。两端以相同初始里程比较纵向位移，横向轨迹和完成时间单独处理。
+
+| 场景 | 0.1 秒步长的首次请求 | 0.5 秒步长的首次请求 |
+| --- | ---: | ---: |
+| 1200 米路段靠右 | 5.1 秒 | 5.5 秒 |
+| 450 米路段靠右 | 8.2 秒 | 8.5 秒 |
+| 120 米车道汇入空车道 | 0.1 秒 | 0.5 秒 |
+| 300 米车道汇入空车道 | 7.2 秒 | 7.5 秒 |
+| 120 米车道汇入，领先后车 16 米 | 0.2 秒 | 1 秒 |
+| 120 米车道汇入，领先后车 12 米 | SUMO 0.2 秒，Movara 0.5 秒 | 1 秒 |
+
+其中 11 组的三项绝对误差均小于 10⁻⁸。最后一行的 0.1 秒组中，SUMO 接受协作后的较小间距。Movara 等待实际净距满足原跟驰安全间距，晚 0.3 秒发出请求，对应多行驶 3 米。后车最低速度分别为 SUMO 8.8054 米/秒、Movara 8.20 米/秒。全部场景均未触发位移或扫掠裁剪。
 
 ## 复现
 
 在仓库根目录执行以下命令即可使用已提交的参考数据，查看各组最大误差。
 
 ```powershell
-cargo.exe test -p movara-core --test sumo_reference -- --nocapture
+cargo.exe test -p movara-core --test sumo_reference --test sumo_lane_change -- --nocapture
 ```
 
-以下命令在 Windows 隔离环境中重新生成[内核轨迹](../../../crates/movara-core/tests/sumo/longitudinal.csv)和[路网轨迹](../../../crates/movara-core/tests/sumo/road.csv)。[生成脚本](../../../crates/movara-core/tests/sumo/generate.py) 核对二进制版本并将临时路网写入仓库缓存。
+以下命令在 Windows 隔离环境中重新生成[内核轨迹](../../../crates/movara-core/tests/sumo/longitudinal.csv)、[路网轨迹](../../../crates/movara-core/tests/sumo/road.csv)和[换道事件](../../../crates/movara-core/tests/sumo/generate_lanes.py)。[生成脚本](../../../crates/movara-core/tests/sumo/generate.py) 核对二进制版本并将临时路网写入仓库缓存。
 
 ```powershell
 uv.exe venv .cache/sumo-env --python 3.12
 uv.exe pip install --python .cache/sumo-env/Scripts/python.exe eclipse-sumo==1.24.0
 .cache/sumo-env/Scripts/python.exe crates/movara-core/tests/sumo/generate.py
-cargo.exe test -p movara-core --test sumo_reference -- --nocapture
+.cache/sumo-env/Scripts/python.exe crates/movara-core/tests/sumo/generate_lanes.py
+cargo.exe test -p movara-core --test sumo_reference --test sumo_lane_change -- --nocapture
 ```
