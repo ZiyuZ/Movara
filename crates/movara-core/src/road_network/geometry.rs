@@ -57,6 +57,7 @@ impl RoadNetwork {
             sidewalks: Vec::new(),
             sidewalk_widths: Vec::new(),
             crosswalks: Vec::new(),
+            pavement_marks: Vec::new(),
             signals: Vec::new(),
             signalized_junctions: Vec::new(),
             junction_centers: BTreeMap::new(),
@@ -181,6 +182,20 @@ impl RoadNetwork {
                         network.sidewalks.push(polyline);
                         network.sidewalk_widths.push(min_width);
                     }
+                }
+            }
+            for object in &road.objects {
+                if object.name == "StopLine" || object.name.starts_with("Stencil_") {
+                    let (center, heading) =
+                        road_marker(road, object.s, object.t, object.z_offset, object.hdg)?;
+                    network.pavement_marks.push(super::PavementMark {
+                        id: object.id.clone(),
+                        name: object.name.clone(),
+                        center,
+                        heading,
+                        length: object.length,
+                        width: object.width,
+                    });
                 }
             }
             for object in road

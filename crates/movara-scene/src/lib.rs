@@ -274,6 +274,9 @@ fn town10_has_one_object_per_sign_and_seven_lane_bindings() {
     let net = load_network(&source).unwrap();
     assert_eq!(net.name, "Town10HD_Opt");
     assert!(!net.road_surfaces.is_empty() && !net.road_markings.is_empty());
+    for (name,count) in [("StopLine",21),("Stencil_STOP",3),("Stencil_ArrowType4L",4),("Stencil_ArrowType4R",8)] {
+        assert_eq!(net.pavement_marks.iter().filter(|m| m.name==name).count(),count);
+    }
     let mut counts = [0; 2];
     let mut bindings = [0; 2];
     for signal in &net.signals {

@@ -1,7 +1,7 @@
 extends "res://scripts/road_map_layer.gd"
 ## Render an OpenDRIVE-only map using the same strips and paint as the digital map.
 
-const VERSION := 2
+const VERSION := 6
 const ASPHALT_3D := Color("#555961")
 const CONCRETE := Color("#b4afa3")
 const STEEL := Color("#505762")
@@ -26,6 +26,10 @@ func _material(color: Color) -> StandardMaterial3D:
 		var mat := StandardMaterial3D.new()
 		mat.albedo_color = color
 		mat.roughness = 0.88
+		if color in [Color.WHITE, Color("#cb2029")]:
+			mat.emission_enabled = true
+			mat.emission = color
+			mat.emission_energy_multiplier = 0.65
 		_materials[color] = mat
 	return _materials[color]
 
@@ -101,7 +105,8 @@ func _disc(parent: Node3D, key: String, radius: float, sides: int, color: Color,
 	disc.material = _material(color)
 	var node := _mesh(parent, key, disc, pos)
 	node.rotation.x = PI * 0.5
-	node.rotation.z = PI / sides if sides == 8 else 0.0
+	if sides == 8:
+		node.rotate_object_local(Vector3.UP, PI / sides)
 
 
 func add_fixture(root: Node3D, marker: Dictionary) -> void:
@@ -123,7 +128,7 @@ func add_fixture(root: Node3D, marker: Dictionary) -> void:
 	pole.bottom_radius = 0.065
 	pole.height = height
 	pole.material = _material(STEEL)
-	_mesh(head, "Post", pole, Vector3.DOWN * height * 0.5)
+	_mesh(head, "Post", pole, Vector3.DOWN * height * 0.5 + Vector3.FORWARD * 0.075)
 	if light:
 		var box := BoxMesh.new()
 		box.size = Vector3(0.44, 1.2, 0.24)
@@ -142,10 +147,11 @@ func add_fixture(root: Node3D, marker: Dictionary) -> void:
 	if stop or speed:
 		var text := TextMesh.new()
 		text.text = "STOP" if stop else str(roundi(marker.sign.mps * 3.6))
-		text.pixel_size = 0.009
+		text.font_size = 48
+		text.pixel_size = 0.005
 		text.depth = 0.002
 		text.material = _material(Color.WHITE if stop else Color.BLACK)
-		_mesh(head, "Legend", text, Vector3.BACK * 0.045)
+		_mesh(head, "Legend", text, Vector3.BACK * 0.05)
 
 
 func generate(network: Dictionary) -> Node3D:

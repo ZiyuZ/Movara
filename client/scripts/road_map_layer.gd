@@ -85,6 +85,8 @@ func _road_geometry(network: Dictionary) -> void:
 		_fill_seams(samples)
 	for mark in network.get("road_markings", []):
 		_marking(mark)
+	for symbol in network.get("pavement_marks", []):
+		_symbol(symbol)
 	for crossing in network.get("crosswalks", []):
 		_crosswalk(crossing)
 	var lanes: Array = network.get("driving_lanes", [])
@@ -236,7 +238,7 @@ func _surface(surface: Dictionary) -> void:
 			color = CURB
 			layer = Pass.EDGE
 		"shoulder", "parking", "stop":
-			color = SHOULDER
+			color = ASPHALT if surface.get("is_junction_lane", false) else SHOULDER
 			layer = Pass.EDGE
 		"none", "grass":
 			return
@@ -323,6 +325,57 @@ func _stroke(mark: Dictionary, color: Color, width: float, offset: float, start:
 					a.lerp(b, u) + n0.lerp(n1, u) * left, a.lerp(b, v) + n0.lerp(n1, v) * left,
 					a.lerp(b, v) + n0.lerp(n1, v) * right, a.lerp(b, u) + n0.lerp(n1, u) * right, color)
 		n0 = n1
+
+
+# Stencil coordinates run from the driver's left to right and away from the driver.
+# A zero-width StopLine object describes its centre segment, not a filled rectangle.
+func _symbol(mark: Dictionary) -> void:
+	var forward := Vector2.from_angle(mark.heading)
+	var right := forward.orthogonal()
+	var center := _xy(mark.center)
+	var z := float(mark.center.z)
+	if mark.name == "StopLine":
+		var across := forward * float(mark.length) * 0.5
+		var along := right * (float(mark.width) * 0.5 if mark.width > 0.01 else 0.2)
+		if across.length_squared() > 0:
+			for layer in [Pass.DETAIL, Pass.MID]:
+				_paint(layer, z, z, center - across - along, center + across - along,
+					center + across + along, center - across + along, WHITE)
+		return
+	var span := maxf(mark.length, mark.width)
+	var short := minf(mark.length, mark.width)
+	if short < 0.1:
+		return
+	if mark.name in ["Stencil_ArrowType4L", "Stencil_ArrowType4R"]:
+		var turn := right if mark.name.ends_with("R") else -right
+		var origin := center - turn * short * 0.32
+		var bend := origin + forward * span * 0.21
+		var w := 0.07 * short
+		_segment(origin - forward * span * 0.5, bend + forward * w, w, z)
+		_segment(bend, bend + turn * short * 0.48, w, z)
+		var base := bend + turn * short * 0.47
+		var tip := bend + turn * short * 0.82
+		_paint(Pass.DETAIL, z, z, base - forward * span * 0.2, tip, tip, base + forward * span * 0.2, WHITE)
+	elif mark.name == "Stencil_STOP":
+		span *= 0.84
+		var letters := [
+			[Vector2(1,1), Vector2(0,1), Vector2(0,0.5), Vector2(1,0.5), Vector2(1,0), Vector2(0,0)],
+			[Vector2(0,1), Vector2(1,1), Vector2(0.5,1), Vector2(0.5,0)],
+			[Vector2(0,0), Vector2(0,1), Vector2(1,1), Vector2(1,0), Vector2(0,0)],
+			[Vector2(0,0), Vector2(0,1), Vector2(1,1), Vector2(1,0.5), Vector2(0,0.5)]]
+		for i in letters.size():
+			var prev := Vector2.INF
+			for p: Vector2 in letters[i]:
+				var point := center + right * span * ((i + 0.5) * 0.25 - 0.5 + (p.x - 0.5) * 0.16) + forward * short * (p.y - 0.5) * 0.9
+				if prev.is_finite():
+					_segment(prev, point, span * 0.03, z)
+				prev = point
+
+
+func _segment(a: Vector2, b: Vector2, half: float, z: float) -> void:
+	var dir := (b - a).normalized() * half
+	var side := dir.orthogonal()
+	_paint(Pass.DETAIL, z, z, a - dir - side, b + dir - side, b + dir + side, a - dir + side, WHITE)
 
 
 func _crosswalk(crossing: Dictionary) -> void:
