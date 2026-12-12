@@ -519,7 +519,6 @@ impl OpenWorldTraffic {
         pedestrians.extend(sidewalk_cyclists);
         let mut rng = self.rng;
         let mut cyclist_rng = self.cyclist_rng;
-        let mut dawdle_rng = self.dawdle_rng;
         let mut next_entity_id = self.next_entity_id;
         let clearance = self
             .config
@@ -897,10 +896,14 @@ impl OpenWorldTraffic {
             // Emergency braking always overrides held reactions.
             vehicle.speed = vehicle.speed.min(decision.emergency_limit);
             if model == TrafficModelPreset::Krauss {
-                // Scale the random speed reduction by the tick, independently of routing RNG.
-                vehicle.speed = (vehicle.speed
-                    - parameters.dawdle * parameters.max_accel * dt * dawdle_rng.next_f64())
-                .max(0.0);
+                // Sample per driver and reaction interval, not per integration
+                // tick or position in the update order. Use the tick midpoint.
+                let interval = ((self.event_time + 0.5 * dt) / parameters.time_headway_s) as u64;
+                let seed =
+                    DeterministicRng::from_seed_and_entity(self.dawdle_seed, vehicle.id).next_u64();
+                let draw = DeterministicRng::from_seed_and_entity(seed, interval).next_f64();
+                vehicle.speed =
+                    (vehicle.speed - parameters.dawdle * parameters.max_accel * dt * draw).max(0.0);
             }
             // Follow the curve envelope with bounded service braking. Physical
             // conflicts can still demand stronger braking later in the step.
@@ -1267,7 +1270,6 @@ impl OpenWorldTraffic {
         self.signals = signals;
         self.rng = rng;
         self.cyclist_rng = cyclist_rng;
-        self.dawdle_rng = dawdle_rng;
         self.next_entity_id = next_entity_id;
         self.total_spawned += spawned_count as u64;
         self.total_despawned += despawned_count as u64;
