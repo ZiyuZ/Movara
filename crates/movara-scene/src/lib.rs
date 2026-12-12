@@ -104,8 +104,9 @@ pub fn compile_network(source: &Path, directory: &Path) -> Result<String, CoreEr
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn portable_network_is_lossless_and_rejects_damaged_packages() {
+    use movara_core::{OpenWorldTraffic, TrafficFlowConfig, TrafficModelPreset};
+
+    fn package_directory() -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!(
             "movara-scene-{}-{}",
             std::process::id(),
@@ -115,6 +116,60 @@ mod tests {
                 .as_nanos()
         ));
         fs::create_dir(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn compiled_network_preserves_traffic_decisions() {
+        let dir = package_directory();
+        let source = dir.join("test.xodr");
+        fs::write(&source, r#"<OpenDRIVE><header revMajor="1" revMinor="8"/>
+        <road id="17" length="120" junction="-1">
+        <planView><geometry s="0" x="11.25" y="-10" hdg="0.47" length="120"><line/></geometry></planView>
+        <lanes><laneSection s="0"><right><lane id="-1" type="driving">
+        <width sOffset="0" a="3.5" b="0" c="0" d="0"/></lane></right></laneSection></lanes>
+        </road></OpenDRIVE>"#).unwrap();
+        let key = compile_network(&source, &dir).unwrap();
+        let manifest = dir.join("scene.movara");
+        fs::write(
+            &manifest,
+            serde_json::json!({"format":"movara.scene","version":1,"network":key}).to_string(),
+        )
+        .unwrap();
+        let original = load_network(&source).unwrap();
+        fs::remove_file(source).unwrap();
+        let loaded = load_network(&manifest).unwrap();
+        fs::remove_file(manifest).unwrap();
+        fs::remove_file(dir.join(format!("{key}.json"))).unwrap();
+        fs::remove_dir(dir).unwrap();
+        for traffic_model in [
+            TrafficModelPreset::IdmStandard,
+            TrafficModelPreset::Krauss,
+            TrafficModelPreset::Gipps,
+            TrafficModelPreset::CarlaTm,
+        ] {
+            let config = TrafficFlowConfig {
+                traffic_model,
+                target_vehicle_count: 6,
+                ..Default::default()
+            };
+            let mut baseline = OpenWorldTraffic::new(original.clone(), config, 2026).unwrap();
+            let mut package = OpenWorldTraffic::new(loaded.clone(), config, 2026).unwrap();
+            for tick in 1..=500 {
+                baseline.step(0.02).unwrap();
+                package.step(0.02).unwrap();
+                assert_eq!(
+                    baseline.vehicles(),
+                    package.vehicles(),
+                    "{traffic_model:?} tick {tick}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn portable_network_is_lossless_and_rejects_damaged_packages() {
+        let dir = package_directory();
         let source = dir.join("test.xodr");
         fs::write(&source,r#"<OpenDRIVE><header revMajor="1" revMinor="8" name="test"/>
 <road id="1" length="80" junction="-1">
