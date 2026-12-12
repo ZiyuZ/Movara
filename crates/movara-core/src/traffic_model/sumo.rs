@@ -187,6 +187,33 @@ impl Driver {
         plan.min((speed - decel * dt).max(0.))
     }
 
+    /// LC2013 getSpeedPreservingSecureGap: the rear gap is sufficient
+    /// now, but the joining car is still blocked by its target leader.
+    pub(crate) fn preserve_gap_speed(
+        self,
+        speed: f64,
+        cruise: f64,
+        joining: Leader,
+        plan: f64,
+        dt: f64,
+    ) -> f64 {
+        let next_gap = joining.gap + (plan - speed) * dt;
+        let (gap, lower) = if next_gap >= self.secure_gap(speed, plan, joining.apparent_decel) {
+            // Leave room for acceleration without requesting a slowdown.
+            (next_gap - self.params.max_accel * dt * dt, speed)
+        } else {
+            (next_gap, (speed - self.braking() * dt).max(0.))
+        };
+        let lead = Leader {
+            gap,
+            speed: plan,
+            ..joining
+        };
+        self.follow(Integration::Ballistic, speed, cruise, Some(lead), dt)
+            .speed
+            .max(lower)
+    }
+
     /// LC2013 informFollower, ballistic update. A feasible gap in one
     /// second permits cooperation, never a lane change on its own.
     pub(crate) fn yield_speed(
@@ -198,6 +225,15 @@ impl Driver {
         dt: f64,
     ) -> Option<f64> {
         let b = self.braking();
+        // A faster joining car can clear the follower without braking
+        // assistance. Keep LC2013's 10 km/h passing speed advantage.
+        const PASS_ADVANTAGE: f64 = 10.0 / 3.6;
+        let gain = plan - speed;
+        if gain >= PASS_ADVANTAGE
+            && gain * seconds > self.secure_gap(speed, plan, joining.apparent_decel) - joining.gap
+        {
+            return Some(plan - PASS_ADVANTAGE);
+        }
         let motion = |v: f64, a: f64, t: f64| Integration::Ballistic.motion(v, v + a * t, t);
         let accel = ((plan - joining.speed) / dt).max(-joining.apparent_decel);
         let after = motion(speed, -b, 1.);
@@ -355,5 +391,40 @@ impl Driver {
             result.travel = line.gap;
         }
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn passing_car_can_open_a_gap_without_making_its_follower_brake() {
+        let model = TrafficModelPreset::Krauss;
+        let driver = model.sumo_driver(model.default_params(), 1.).unwrap();
+        // The vehicles still overlap longitudinally on distinct lanes.
+        let joining = Leader {
+            gap: -1.,
+            speed: 10.,
+            apparent_decel: 4.5,
+        };
+        let cap = driver.yield_speed(6., joining, 10., 2., 0.1).unwrap();
+        assert!((6.0..10.0).contains(&cap));
+        assert!(driver.yield_speed(10., joining, 10., 2., 0.1).is_none());
+    }
+
+    #[test]
+    fn preserving_an_open_gap_accounts_for_the_joining_cars_planned_slowdown() {
+        let model = TrafficModelPreset::Krauss;
+        let driver = model.sumo_driver(model.default_params(), 1.).unwrap();
+        let joining = Leader {
+            gap: driver.secure_gap(8., 8., 4.5),
+            speed: 8.,
+            apparent_decel: 4.5,
+        };
+        let coast = driver.preserve_gap_speed(8., 10., joining, 8., 0.1);
+        let slow = driver.preserve_gap_speed(8., 10., joining, 7.55, 0.1);
+        assert!(coast >= 8.);
+        assert!((7.55..8.).contains(&slow));
     }
 }

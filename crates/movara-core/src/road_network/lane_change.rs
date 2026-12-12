@@ -557,6 +557,9 @@ impl OpenWorldTraffic {
                 && target.speed_limit > 0.0
                 && !current_red
                 && let Some((id, s, v)) = Neighbors::at(&occupants[target.index], vehicle).ahead
+                // A car processed earlier may already have reserved our lane.
+                // Normal following will handle it in the longitudinal pass.
+                && here.ahead.is_none_or(|front| front.0 != id)
                 && let Some(joining) = self.vehicle_by_id(id)
                 && joining.lane_change.is_none()
                 && joining.planned_successor.is_none()
@@ -588,10 +591,8 @@ impl OpenWorldTraffic {
                             target.left_adjacent_lane == Some(lane.index),
                             length + params.min_gap_m,
                         )
-                    && gap >= 0.0
-                    && gap < driver.secure_gap(speed, v, lead_b)
                 {
-                    let front = predict((id, s, v), lane, here.ahead).2;
+                    let (_, front_safe, front) = predict((id, s, v), lane, here.ahead);
                     let seconds = memory.merge_seconds(end - s, dt);
                     let model = self
                         .traffic_model()
@@ -603,17 +604,23 @@ impl OpenWorldTraffic {
                     // Forecast a possible slowdown even when the two drivers
                     // are still travelling side by side.
                     let plan = model.merge_speed(v, end - s, seconds, front, dt);
-                    vehicle.lc2013.cooperation = driver.yield_speed(
-                        speed,
-                        Leader {
-                            gap,
-                            speed: v,
-                            apparent_decel: lead_b,
-                        },
-                        plan,
-                        seconds,
-                        dt,
-                    );
+                    // Even side-by-side vehicles can start opening a gap.
+                    // The actual lane change still requires both secure gaps.
+                    let joining = Leader {
+                        gap,
+                        speed: v,
+                        apparent_decel: lead_b,
+                    };
+                    let advice = if gap < driver.secure_gap(speed, v, lead_b) {
+                        driver.yield_speed(speed, joining, plan, seconds, dt)
+                    } else if !front_safe {
+                        Some(driver.preserve_gap_speed(speed, source_cruise, joining, plan, dt))
+                    } else {
+                        None
+                    };
+                    if let Some(cap) = advice {
+                        vehicle.lc2013.cooperation = Some(cap.min(vehicle.lc2013.speed_cap()));
+                    }
                 }
             }
             if !self.may_change_lane(vehicle, target.index, horizon)
