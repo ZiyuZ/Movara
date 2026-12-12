@@ -264,3 +264,33 @@ mod tests {
         fs::remove_dir(dir).unwrap();
     }
 }
+
+#[cfg(test)]
+#[test]
+fn town10_has_one_object_per_sign_and_seven_lane_bindings() {
+    use movara_core::TrafficSign;
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/maps/Town10HD_Opt/Town10HD_Opt.xodr");
+    let net = load_network(&source).unwrap();
+    assert_eq!(net.name, "Town10HD_Opt");
+    assert!(!net.road_surfaces.is_empty() && !net.road_markings.is_empty());
+    let mut counts = [0; 2];
+    let mut bindings = [0; 2];
+    for signal in &net.signals {
+        let kind = match signal.sign {
+            Some(TrafficSign::Stop) => 0,
+            Some(TrafficSign::Yield) => 1,
+            _ => continue,
+        };
+        counts[kind] += 1;
+        for reference in &signal.references {
+            for &index in &reference.lane_indices {
+                assert_eq!(net.driving_lanes[index].key.road_id, reference.road_id);
+                bindings[kind] += 1;
+            }
+        }
+    }
+    assert_eq!(counts, [3, 1]);
+    assert_eq!(bindings, [6, 1]);
+    assert_eq!(decode(&serde_json::to_vec(&net).unwrap()).unwrap(), net);
+}
