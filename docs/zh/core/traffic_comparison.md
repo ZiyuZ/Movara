@@ -2,13 +2,15 @@
 
 [OpenWorldTraffic](../../../crates/movara-core/src/road_network/mod.rs) 负责交通需求、车辆状态、路线选择、信号、冲突处理和位移执行。模型决定跟驰响应，并参与换道预测。相同的道路和步长下，跟驰速度、制动指令与最终轨迹仍需分开比较。
 
+`MovaraNative` 使用独立的[过街让行和遮挡响应](pedestrians.md)，并允许本地 Python [批量提交策略动作](../python-api/session.md#批量车辆控制)。与参考模型对照时应固定行人模型、人数与外部动作来源。
+
 ## 验收
 
 在仓库根目录运行 `just verify-traffic`。命令依次检查场景包与源地图的运行一致性、随仓库提供的原生轨迹、路口排队、换道和信号响应。全程无需启动上游仿真器。若本机有 `.local/maps/` 下的 ScenarioBasic、TunnelAndBridge 和 USCityBlockBidirectional，还会运行相应的真实地图回归。缺少地图时仅跳过对应的本地样图。
 
 ### 检查任意导入地图
 
-在已构建 Python 扩展的环境中运行[逐车诊断脚本](../../../python/benchmarks/traffic_trace.py)。脚本接受 `.xodr` 或 `scene.movara`，按步输出 CSV。加入 `--compare-scene` 时，先核对两份路网的车道信息，再按相同初始条件同步推进两个独立会话。首次出现差异时命令失败并报告对应步和车辆。省略该选项即可单独采集一份轨迹。
+在已构建 Python 扩展的环境中运行[逐车诊断脚本](../../../python/benchmarks/traffic_trace.py)。脚本接受 `.xodr` 或 `scene.movara`，按步输出 CSV。加入 `--compare-scene` 时，先核对两份路网的车道信息，再按相同初始条件同步推进两个独立会话，逐步比较机动车决策及包括行人和非机动车的状态数组。首次出现差异时命令失败并报告对应步和车辆。省略该选项即可单独采集一份轨迹。
 
 ```powershell
 python python/benchmarks/traffic_trace.py data/town.xodr --model CarlaTm --seed 2026 --steps 500 --compare-scene data/town/scene.movara > trace.csv
@@ -20,8 +22,8 @@ python python/benchmarks/traffic_trace.py data/town.xodr --model CarlaTm --seed 
 
 | 参照实现 | 可复现的实验 | 还需独立验证 |
 | --- | --- | --- |
-| [SUMO 1.24.0](sumo.md) | Krauss 与 IDM 双车接近、计划停车，两种积分方式。另有固定红灯下的双车路网验证 | 多车道换道、信号相位、路口让行、随机慢化、入口需求与通行量 |
-| [CARLA 1.0 Traffic Manager](carla_tm.md) | 四种直路速度目标下的踏板回放和闭环行驶，两种跟车距离下接近静止前车 | 移动前车、弯道、强制换道、横向控制、不同车型与原生无灯路口队列 |
+| [SUMO 1.24.0](sumo.md) | Krauss 与 IDM 双车接近、计划停车，两种积分方式。另有固定红灯下的双车路网验证，以及 LC2013 靠右、收窄汇入和单后车协作 | 多车协作、跨段选道、信号相位、路口让行、随机慢化、入口需求与通行量 |
+| [CARLA 1.0 Traffic Manager](carla_tm.md) | 四种直路速度目标下的踏板回放和闭环行驶，两种跟车距离下接近静止前车，两组移动前车急刹 | 切入、弯道、强制换道、横向控制、不同车型与原生无灯路口队列 |
 | [Gipps 1981](conflict_resolution.md#跟驰模型) | Movara 内部的多步长、急刹和停车间距回归 | 独立参考实现与实测轨迹 |
 
 原生对照分别使用 SUMO 与 CARLA 发布程序生成数据，常规测试直接读取仓库内的轨迹。误差按测试场景和版本报告。实车拟合需要额外观测数据。

@@ -22,7 +22,37 @@ assert session.traffic_model == config.traffic_model
 session.step()
 ```
 
-可选值为 `IdmStandard`、`IdmCautious`、`IdmAggressive`、`Krauss`、`Gipps` 和 `CarlaTm`，具体差异见[跟驰模型](../core/conflict_resolution.md#跟驰模型)。首次推进前调用 `session.set_traffic_model("Gipps")` 会重新计算跟驰初速。首次推进后切换预设时保留当前车速，从下一步开始使用新模型。内置路口不支持切换模型，应用带非默认预设的场景会抛出 `ValueError`。
+可选值为 `IdmStandard`、`IdmCautious`、`IdmAggressive`、`Krauss`、`Gipps`、`CarlaTm` 和 `MovaraNative`，具体差异见[跟驰模型](../core/conflict_resolution.md#跟驰模型)。首次推进前调用 `session.set_traffic_model("Gipps")` 会重新计算跟驰初速。首次推进后切换预设时保留当前车速，从下一步开始使用新模型。内置路口不支持切换模型，应用带非默认预设的场景会抛出 `ValueError`。
+
+### 批量车辆控制
+
+本地 OpenDRIVE 与场景包会话支持混合控制。用 `snapshot_array()` 一次读取全部主体，每行包含 15 个双精度值。列名见 `movara.session.ENTITY_STATE_COLUMNS`。类型码 0、1、2、3 依次表示主车、背景机动车、行人和非机动车。快照包含全局真值，观察车的视野需单独处理。
+
+```python
+from movara import LocalSession
+
+world = LocalSession.from_opendrive("map.xodr", seed=2026, target_vehicle_count=24)
+world.set_traffic_model("MovaraNative")
+states = world.snapshot_array()
+cars = states[(states[:, 1] == 1) & (states[:, 2] == 0)][:8]
+actions = [
+    {"vehicle_id": int(row[0]), "acceleration_mps2": float(0.6 * (8.0 - row[14]))}
+    for row in cars
+]
+world.step_with_actions(actions)
+```
+
+`step_with_actions` 对整批动作校验后推进一个固定步长。仅 `MovaraNative` 接收非空动作。每辆自动机动车最多提交一条，非有限加速度、无效主体、外部物理主车及不可达车道都会使整批失败，仿真时间保持不变。`acceleration_mps2` 是单步自由行驶提议。跟驰、限速、信号、场景事件和碰撞检查仍可约束它。未提交的车辆沿用内置驾驶逻辑。
+
+可选的 `next_lane_index` 取自当前车道的 `motor_successors`。换道过程中无法设置。选择持续到驶入该车道或切换模型。通过 `traffic_diagnostics()` 中的 `step.agent_action`、`step.requested_speed` 与实际 `speed_mps` 区分输入、约束后的请求和执行结果。
+
+[批量控制示例](../../../python/benchmarks/native_policy.py)使用 NumPy 调速函数，分别统计状态提取、策略计算、提交及仿真耗时。在已安装本地扩展的环境中运行 `python python/benchmarks/native_policy.py map.xodr --agents 0 1 8`。接入真实模型时替换 `policy(batch)`，每行返回一个加速度。示例未加载神经网络，也未生成相机图像。
+
+### 行人设置与可见性
+
+`LocalSession.from_opendrive` 和 `from_scene` 可传入 `pedestrian_model` 与 `target_pedestrian_count`。人数默认为按路网估算，传入 0 可关闭初始行人。运行中可调用 `set_pedestrian_model("SocialForce")`，并通过 `pedestrian_model` 读取当前选择。三种模型及限制见[行人运动](../core/pedestrians.md)。
+
+`world.pedestrian_occluder(vehicle_id, pedestrian_id)` 返回视线上的首辆遮挡车 ID，视线畅通时返回 `None`。无效编号或主体类型会抛出 `ValueError`。该查询可以配合[行人突现事件](../core/scenario_events.md#车辆遮挡下的行人突现)记录首次可见时刻。
 
 ### 逐车诊断
 

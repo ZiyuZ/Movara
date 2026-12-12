@@ -39,7 +39,8 @@
 | `IdmStandard`、`IdmCautious`、`IdmAggressive` | [IDM](https://traffic-simulation.de/info/info_IDM.html) 自由流和动态期望间距，按步长分成内部子步 | 常规跟驰与固定停车点分别求解，参见 [SUMO 对照](sumo.md#idm)。 |
 | `Krauss` | 按前车表观制动、停车距离和时距求安全速度，路网使用弹道积分 | [原生对照](sumo.md#krauss)关闭随机慢化。随机采样频率与上游有差异。 |
 | `Gipps` | [Gipps 1981](https://doi.org/10.1016/0191-2615(81)90037-0) 的自由加速和安全速度两支 | 前车制动估计参与安全速度计算。每步重新计算反应间隔内的目标速度，再按步长积分。 |
-| `CarlaTm` | 基于限速和逐车目标速度计算参考速度、油门及制动，用简化动力学积分 | [CARLA 1.0 原生对照](carla_tm.md)涵盖直路和静止前车。横向控制与车轮物理采用 Movara 的近似。 |
+| `CarlaTm` | 基于限速和逐车目标速度计算参考速度、油门及制动，用简化动力学积分 | [CARLA 1.0 原生对照](carla_tm.md)涵盖直路、静止前车及移动前车急刹。横向控制与车轮物理采用 Movara 的近似。 |
+| `MovaraNative` | IDM 形式的跟驰、[人车交互](pedestrians.md)和可选的逐车外部策略 | 采用独立参数，车辆可对等候过街者提前减速，突现事件考虑车辆遮挡。 |
 
 ### 初始化与步进
 

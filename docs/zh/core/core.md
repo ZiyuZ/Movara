@@ -81,7 +81,7 @@ Godot 4 与 Jolt Physics 采用**右手 Y-up 坐标系**（`+X` 朝右，`+Y` �
 
 核心聚焦交通层交互与规则判定，不内置复杂车辆动力学：
 
-- **背景车辆与常规主体**：OpenDRIVE 路网支持四类纵向行为预设。它们共享换道、冲突判定与位移裁剪逻辑。模型来源与适用范围见[跟驰模型](conflict_resolution.md#跟驰模型)和[原生轨迹对照](traffic_comparison.md)。
+- **背景车辆与常规主体**：OpenDRIVE 路网提供四类参考车辆模型和 Movara Native，行人可独立选择[步行模型](pedestrians.md)。它们共享换道、冲突判定与位移裁剪逻辑。模型来源与适用范围见[跟驰模型](conflict_resolution.md#跟驰模型)和[原生轨迹对照](traffic_comparison.md)。
 - **人类驾驶主车**：在 Godot 4 客户端交由 Jolt Physics 以 60～120 Hz 解算四轮悬挂、轮胎抓地力与车身姿态，同时向 `movara-core` 的 DirectInput 模块提供回正力矩与路面震动参数以驱动方向盘力反馈。每个逻辑步边界，Godot 将主车位姿与速度同步回 `movara-core`，由核心统一参与感知、违规判定、接触检测与数据记录。
 - **按需切换轻量模式**：在强化学习展示、二维监控或无头实验中，主车可直接由 `movara-core` 运动学驱动，Godot 侧仅作为纯视觉替身渲染，不运行车辆物理计算。
 

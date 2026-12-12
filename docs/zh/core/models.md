@@ -4,7 +4,7 @@ Movara 的行为建模关注车辆、非机动车与行人的闭环交互。真�
 
 ## 自动交通参考模型
 
-路网支持 IDM 的三组预设、Krauss、Gipps 与 CarlaTm。模型计算、执行约束和车队实验见[跟驰模型](conflict_resolution.md#跟驰模型)。[参考实现对照](traffic_comparison.md)列出了可复现实验及适用边界，包含 [SUMO 双车跟驰](sumo.md) 与 [CARLA Traffic Manager 纵向控制](carla_tm.md)。单个模型的数值一致性与真实交通流的拟合程度需要分别评价。
+路网支持 IDM 的三组预设、Krauss、Gipps、CarlaTm 与 MovaraNative。行人模型和人车交互见[行人运动](pedestrians.md)。模型计算、执行约束和车队实验见[跟驰模型](conflict_resolution.md#跟驰模型)。[参考实现对照](traffic_comparison.md)列出了可复现实验及适用边界，包含 [SUMO 双车跟驰](sumo.md) 与 [CARLA Traffic Manager 纵向控制](carla_tm.md)。单个模型的数值一致性与真实交通流的拟合程度需要分别评价。
 
 ## 行为建模
 
