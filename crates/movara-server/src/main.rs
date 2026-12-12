@@ -3,7 +3,7 @@
 use std::env;
 use std::process::ExitCode;
 
-use movara_core::{Command, OpenWorldTraffic, RoadNetwork, TrafficFlowConfig, parse_xodr_file};
+use movara_core::{Command, OpenWorldTraffic, TrafficFlowConfig};
 use movara_server::{RunningServer, ScenarioConfig, ServerConfig};
 
 fn main() -> ExitCode {
@@ -58,9 +58,9 @@ fn main() -> ExitCode {
             }
             "--realtime" => config.realtime = true,
             "--lockstep" => config.realtime = false,
-            "--opendrive" => {
+            "--scene" | "--opendrive" => {
                 let Some(path) = args.next() else {
-                    eprintln!("error: --opendrive requires a file path");
+                    eprintln!("error: expected a scene or OpenDRIVE file path");
                     return ExitCode::FAILURE;
                 };
                 opendrive = Some(std::path::PathBuf::from(path));
@@ -118,8 +118,7 @@ fn main() -> ExitCode {
         flow_config.traffic_model = model;
     }
     let server = if let Some(path) = opendrive {
-        let traffic = parse_xodr_file(&path)
-            .and_then(|map| RoadNetwork::from_opendrive(&map, 2.5))
+        let traffic = movara_scene::load_network(&path)
             .and_then(|network| OpenWorldTraffic::new(network, flow_config, config.sim_config.seed))
             .and_then(|mut traffic| {
                 traffic.submit_scenario_command(Command::RegisterScenarioEvents {

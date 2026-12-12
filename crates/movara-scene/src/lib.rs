@@ -1,0 +1,154 @@
+//! Source adapters and portable Movara road data. No rendering or simulation loop.
+use movara_core::{CoreError, RoadNetwork, parse_xodr_file};
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use std::{fs, path::Path};
+
+#[derive(Deserialize)]
+struct Manifest {
+    format: String,
+    version: u32,
+    network: String,
+}
+
+fn invalid(reason: impl ToString) -> CoreError {
+    CoreError::MapValidation {
+        reason: reason.to_string(),
+    }
+}
+
+fn read(path: &Path) -> Result<Vec<u8>, CoreError> {
+    fs::read(path).map_err(|e| invalid(format!("{}: {e}", path.display())))
+}
+
+fn decode(bytes: &[u8]) -> Result<RoadNetwork, CoreError> {
+    let network: RoadNetwork = serde_json::from_slice(bytes).map_err(invalid)?;
+    let n = network.driving_lanes.len();
+    if n == 0
+        || network
+            .entry_lanes
+            .iter()
+            .chain(&network.exit_lanes)
+            .any(|&i| i >= n)
+    {
+        return Err(invalid("invalid network boundaries"));
+    }
+    for (i, lane) in network.driving_lanes.iter().enumerate() {
+        if lane.index != i
+            || lane.polyline.len() < 2
+            || lane.widths.len() != lane.polyline.len()
+            || lane
+                .predecessors
+                .iter()
+                .chain(&lane.successors)
+                .chain(&lane.left_adjacent_lane)
+                .chain(&lane.right_adjacent_lane)
+                .any(|&j| j >= n)
+            || network
+                .lane_conflicts(i)
+                .iter()
+                .any(|zone| zone.other_lane >= n)
+        {
+            return Err(invalid(format!(
+                "invalid geometry or references for lane {i}"
+            )));
+        }
+    }
+    Ok(network)
+}
+
+/// Read a source map or the semantic portion of a compiled package.
+pub fn load_network(path: &Path) -> Result<RoadNetwork, CoreError> {
+    match path.extension().and_then(|s| s.to_str()) {
+        Some("xodr") => RoadNetwork::from_opendrive(&parse_xodr_file(path)?, 2.5),
+        Some("movara") => {
+            let manifest: Manifest = serde_json::from_slice(&read(path)?).map_err(invalid)?;
+            if manifest.format != "movara.scene" || manifest.version != 1 {
+                return Err(invalid("unsupported Movara scene version"));
+            }
+            let key = manifest.network;
+            if key.len() != 64 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(invalid("invalid network digest"));
+            }
+            let bytes = read(&path.with_file_name(format!("{key}.json")))?;
+            if format!("{:x}", Sha256::digest(&bytes)) != key {
+                return Err(invalid("network checksum mismatch"));
+            }
+            decode(&bytes)
+        }
+        _ => Err(invalid(format!(
+            "unsupported map source: {}",
+            path.display()
+        ))),
+    }
+}
+
+/// Compile one source into an immutable network blob. Publish the manifest last.
+pub fn compile_network(source: &Path, directory: &Path) -> Result<String, CoreError> {
+    let net = load_network(source)?;
+    let bytes = serde_json::to_vec(&net).map_err(invalid)?;
+    if decode(&bytes)? != net {
+        return Err(invalid("network round-trip mismatch"));
+    }
+    let key = format!("{:x}", Sha256::digest(&bytes));
+    fs::create_dir_all(directory).map_err(invalid)?;
+    let path = directory.join(format!("{key}.json"));
+    if !path.exists() || read(&path)? != bytes {
+        let temp = directory.join(format!(".{key}.{}.tmp", std::process::id()));
+        fs::write(&temp, &bytes).map_err(invalid)?;
+        fs::rename(temp, path).map_err(invalid)?;
+    }
+    Ok(key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn portable_network_is_lossless_and_rejects_damaged_packages() {
+        let dir = std::env::temp_dir().join(format!(
+            "movara-scene-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let source = dir.join("test.xodr");
+        fs::write(&source,r#"<OpenDRIVE><header revMajor="1" revMinor="8" name="test"/>
+<road id="1" length="80" junction="-1">
+<planView><geometry s="0" x="1.123456789" y="3" hdg="0.1234" length="80"><line/></geometry></planView>
+<lanes><laneSection s="0"><right><lane id="-1" type="driving"><width sOffset="0" a="3.5" b="0" c="0" d="0"/></lane></right></laneSection></lanes></road></OpenDRIVE>"#).unwrap();
+        let original = load_network(&source).unwrap();
+        let key = compile_network(&source, &dir).unwrap();
+        let manifest = dir.join("scene.movara");
+        let write = |version, hash: &str| {
+            fs::write(
+                &manifest,
+                serde_json::json!({"format":"movara.scene","version":version,"network":hash})
+                    .to_string(),
+            )
+            .unwrap()
+        };
+        fs::remove_file(source).unwrap();
+        write(1, &key);
+        assert_eq!(load_network(&manifest).unwrap(), original);
+        write(2, &key);
+        assert!(load_network(&manifest).is_err());
+        write(1, "../other");
+        assert!(load_network(&manifest).is_err());
+        write(1, &key);
+        let blob = dir.join(format!("{key}.json"));
+        fs::write(&blob, b"{}").unwrap();
+        assert!(
+            load_network(&manifest)
+                .unwrap_err()
+                .to_string()
+                .contains("checksum")
+        );
+        fs::remove_file(blob).unwrap();
+        fs::remove_file(manifest).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
+}

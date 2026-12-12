@@ -9,6 +9,7 @@ publish.workspace = true
 crate-type = ["cdylib"]
 
 [dependencies]
+movara-scene = { path = "../movara-scene" }
 godot = { version = "0.5", features = ["api-4-7"] }
 movara-core = { path = "../movara-core" }
 movara-server = { path = "../movara-server" }

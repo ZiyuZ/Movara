@@ -11,8 +11,8 @@ use std::path::Path;
 use movara_core::traffic_model::TrafficModelParams;
 use movara_core::{
     Command, ControlMode, CoreError, EntityId, EntityKind, EnvironmentState, HazardKind,
-    MotionStatus, OpenWorldTraffic, Precipitation, RoadNetwork, Simulation, SimulationConfig,
-    TrafficFlowConfig, Vec2, Vec3, parse_xodr_file,
+    MotionStatus, OpenWorldTraffic, Precipitation, Simulation, SimulationConfig, TrafficFlowConfig,
+    Vec2, Vec3,
 };
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
@@ -384,8 +384,7 @@ impl NativeOpenWorldTraffic {
     #[new]
     #[pyo3(signature = (xodr_path, target_vehicle_count=24, seed=42))]
     pub fn new(xodr_path: &str, target_vehicle_count: usize, seed: u64) -> PyResult<Self> {
-        let map = parse_xodr_file(Path::new(xodr_path)).map_err(core_error_to_py)?;
-        let network = RoadNetwork::from_opendrive(&map, 2.5).map_err(core_error_to_py)?;
+        let network = movara_scene::load_network(Path::new(xodr_path)).map_err(core_error_to_py)?;
         let config = TrafficFlowConfig {
             target_vehicle_count,
             ..TrafficFlowConfig::default()

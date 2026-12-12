@@ -16,8 +16,8 @@ use movara_core::traffic_model::TrafficModelParams;
 use movara_core::{
     Command, ControlMode, CoordTransform, CoreError, EntityId, EnvironmentState, GodotQuat,
     GodotVec3, HazardKind, JunctionSignalOverride, OpenWorldTraffic, Pose3, Precipitation, Quat,
-    RoadNetwork, SignalColor, SignalGroup, Simulation, SimulationConfig, StepResult,
-    TrafficFlowConfig, TrafficModelPreset, Vec2, Vec3, WorldSnapshot, parse_xodr_file,
+    SignalColor, SignalGroup, Simulation, SimulationConfig, StepResult, TrafficFlowConfig,
+    TrafficModelPreset, Vec2, Vec3, WorldSnapshot,
 };
 use movara_server::protocol::{read_frame, write_frame};
 use movara_server::{ClientMessage, ClientRole, ServerMessage};
@@ -363,7 +363,25 @@ impl MovaraBridge {
         }
     }
 
-    /// Load an external RoadRunner OpenDRIVE (`.xodr`) map with open-boundary traffic flow.
+    /// Convert road data without constructing a simulation or mutating the active world.
+    #[func]
+    pub fn compile_scene_network(&mut self, source: GString, output: GString) -> GString {
+        match movara_scene::compile_network(
+            Path::new(&source.to_string()),
+            Path::new(&output.to_string()),
+        ) {
+            Ok(key) => {
+                self.last_error.clear();
+                GString::from(key.as_str())
+            }
+            Err(err) => {
+                self.fail_non_fatal(err.to_string());
+                GString::new()
+            }
+        }
+    }
+
+    /// Load road data from a Movara scene or an OpenDRIVE source.
     #[func]
     pub fn load_opendrive_map(
         &mut self,
@@ -378,11 +396,7 @@ impl MovaraBridge {
             ));
         }
         let path_str = xodr_path.to_string();
-        let xodr = match parse_xodr_file(Path::new(&path_str)) {
-            Ok(m) => m,
-            Err(err) => return self.fail_non_fatal(err.to_string()),
-        };
-        let network = match RoadNetwork::from_opendrive(&xodr, 2.5) {
+        let network = match movara_scene::load_network(Path::new(&path_str)) {
             Ok(n) => n,
             Err(err) => return self.fail_non_fatal(err.to_string()),
         };
