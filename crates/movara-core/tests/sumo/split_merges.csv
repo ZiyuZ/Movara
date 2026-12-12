@@ -1,0 +1,9 @@
+length,tail,dt,head_start,reason,time,station,minimum_rear_speed
+120,20,0.1,0,strategic|urgent,0.100,16.000000000000,10
+120,20,0.5,0,strategic|urgent,0.500,20.000000000000,10
+300,30,0.1,0,strategic|urgent,7.200,87.000000000000,10
+300,30,0.5,0,strategic|urgent,7.500,90.000000000000,10
+120,20,0.1,12,strategic|urgent,0.200,29.000000000000,8.805409926038
+120,20,0.5,12,strategic|urgent,1.000,37.000000000000,7.75
+120,20,0.1,16,strategic|urgent,0.200,33.000000000000,9.55
+120,20,0.5,16,strategic|urgent,1.000,41.000000000000,7.75

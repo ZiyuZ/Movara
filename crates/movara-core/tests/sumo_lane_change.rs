@@ -7,6 +7,16 @@ fn world(length: f64, merge: bool, head_start: f64) -> OpenWorldTraffic {
 }
 
 fn marked_world(length: f64, merge: bool, head_start: f64, marking: &str) -> OpenWorldTraffic {
+    sectioned_world(length, merge, head_start, marking, 0.)
+}
+
+fn sectioned_world(
+    length: f64,
+    merge: bool,
+    head_start: f64,
+    marking: &str,
+    tail: f64,
+) -> OpenWorldTraffic {
     let continuation = if merge {
         format!(
             r#"<laneSection s="{length}"><right><lane id="-1" type="driving">
@@ -23,15 +33,33 @@ fn marked_world(length: f64, merge: bool, head_start: f64, marking: &str) -> Ope
         ""
     };
     let total = if merge { length + 600.0 } else { length };
+    let split = if tail > 0. {
+        format!(
+            r#"<laneSection s="{}"><right>
+            <lane id="-1" type="driving"><link><predecessor id="-1"/><successor id="-1"/></link>
+            <width sOffset="0" a="3.5" b="0" c="0" d="0"/><speed sOffset="0" max="10" unit="m/s"/></lane>
+            <lane id="-2" type="driving"><link><predecessor id="-2"/></link>
+            <width sOffset="0" a="3.5" b="0" c="0" d="0"/><speed sOffset="0" max="10" unit="m/s"/></lane>
+            </right></laneSection>"#,
+            length - tail
+        )
+    } else {
+        String::new()
+    };
+    let outer = if tail > 0. {
+        r#"<link><successor id="-2"/></link>"#
+    } else {
+        ""
+    };
     let road = parse_xodr(&format!(r#"<OpenDRIVE><header revMajor="1" revMinor="8"/>
         <road id="1" length="{total}" junction="-1">
         <planView><geometry s="0" x="0" y="0" hdg="0" length="{total}"><line/></geometry></planView>
         <lanes><laneSection s="0"><right>
         <lane id="-1" type="driving">{link}{marking}
         <width sOffset="0" a="3.5" b="0" c="0" d="0"/><speed sOffset="0" max="10" unit="m/s"/></lane>
-        <lane id="-2" type="driving">
+        <lane id="-2" type="driving">{outer}
         <width sOffset="0" a="3.5" b="0" c="0" d="0"/><speed sOffset="0" max="10" unit="m/s"/></lane>
-        </right></laneSection>{continuation}</lanes></road></OpenDRIVE>"#)).unwrap();
+        </right></laneSection>{split}{continuation}</lanes></road></OpenDRIVE>"#)).unwrap();
     let mut net = RoadNetwork::from_opendrive(&road, 2.5).unwrap();
     let right = net
         .driving_lanes
@@ -40,7 +68,7 @@ fn marked_world(length: f64, merge: bool, head_start: f64, marking: &str) -> Ope
         .unwrap()
         .index;
     let left = net.driving_lanes[right].left_adjacent_lane.unwrap();
-    assert!(net.driving_lanes[right].successors.is_empty());
+    assert_eq!(net.driving_lanes[right].successors.is_empty(), tail == 0.);
     assert_eq!(!net.driving_lanes[left].successors.is_empty(), merge);
     net.entry_lanes = vec![if merge { right } else { left }];
     let pair = head_start > 0.0;
@@ -77,14 +105,24 @@ fn marked_world(length: f64, merge: bool, head_start: f64, marking: &str) -> Ope
 
 #[test]
 fn lc2013_requests_and_merge_cooperation() {
+    check_requests(include_str!("sumo/lane_changes.csv"), false);
+}
+
+#[test]
+fn strategic_merge_before_a_short_final_section() {
+    check_requests(include_str!("sumo/split_merges.csv"), true);
+}
+
+fn check_requests(data: &str, split: bool) {
     let mut count = 0;
     let mut exact = 0;
-    for row in include_str!("sumo/lane_changes.csv").lines().skip(1) {
+    for row in data.lines().skip(1) {
         let cols: Vec<_> = row.split(',').collect();
         let num = |i: usize| cols[i].parse::<f64>().unwrap();
-        let merge = cols[1] == "merge";
+        let merge = split || cols[1] == "merge";
         let dt = num(2);
-        let mut traffic = world(num(0), merge, num(3));
+        let tail = if split { num(1) } else { 0. };
+        let mut traffic = sectioned_world(num(0), merge, num(3), "", tail);
         let mut request = None;
         let mut minimum = 10.0_f64;
         let mut previous = 10.0;
@@ -107,6 +145,11 @@ fn lc2013_requests_and_merge_cooperation() {
                 true
             };
             traffic.step(dt).unwrap();
+            assert_eq!(
+                traffic.total_despawned(),
+                0,
+                "lost a vehicle in {row} at step {step}"
+            );
             let car = &traffic.vehicles()[0];
             if let Some(change) = car.lane_change {
                 assert!(request.is_some() || ready);
@@ -132,7 +175,17 @@ fn lc2013_requests_and_merge_cooperation() {
         let delay = time - num(5);
         let ds = (station - num(6)).abs();
         let dv = (minimum - num(7)).abs();
-        if delay.abs() < 1e-8 && ds < 1e-8 && dv < 1e-8 {
+        if split {
+            assert_eq!(cols[4], "strategic|urgent");
+            assert!(delay.abs() <= 1.0 && ds <= 10. && dv <= 1., "{row}");
+            assert!(traffic.vehicles()[0].lane_change.is_none());
+            assert_eq!(
+                traffic.network().driving_lanes[traffic.vehicles()[0].lane_index]
+                    .key
+                    .lane_id,
+                -1
+            );
+        } else if delay.abs() < 1e-8 && ds < 1e-8 && dv < 1e-8 {
             exact += 1;
         } else {
             // A blocked merge can wait for the unmodified secure gap.
@@ -141,8 +194,12 @@ fn lc2013_requests_and_merge_cooperation() {
         }
         count += 1;
     }
-    assert_eq!(count, 12);
-    assert!(exact >= 11);
+    if split {
+        assert_eq!(count, 8);
+    } else {
+        assert_eq!(count, 12);
+        assert!(exact >= 11);
+    }
 }
 
 #[test]
@@ -169,6 +226,17 @@ fn merge_cooperation_checks_the_joining_drivers_direction() {
         }
         assert_eq!(requested, allowed, "{permission}");
         assert_eq!(yielded, allowed, "{permission}");
+    }
+}
+
+#[test]
+fn a_downstream_lane_drop_does_not_override_local_permissions() {
+    let mark = r#"<roadMark sOffset="0" type="solid" laneChange="none"/>"#;
+    let mut traffic = sectioned_world(120., true, 12., mark, 20.);
+    for _ in 0..50 {
+        traffic.step(0.1).unwrap();
+        assert!(traffic.vehicles()[0].lane_change.is_none());
+        assert!(traffic.vehicles()[1].speed > 9.99);
     }
 }
 

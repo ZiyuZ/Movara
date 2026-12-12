@@ -123,6 +123,59 @@ fn maneuver(style: DriverStyle) -> (f64, f64, f64) {
     }
 }
 
+// A lane section boundary need not be the end of a merging lane. Trace
+// parallel continuations only while the route and lateral relation are clear.
+#[derive(Clone, Copy)]
+enum LaneDrop {
+    Current(f64),
+    Adjacent(f64),
+}
+
+impl RoadNetwork {
+    fn lane_drop(&self, current: usize, adjacent: usize, lookahead: f64) -> Option<LaneDrop> {
+        let mut a = &self.driving_lanes[current];
+        let mut b = &self.driving_lanes[adjacent];
+        let left = a.left_adjacent_lane == Some(adjacent);
+        let mut end = a.length;
+        // Bound traversal even on cyclic roads with very short sections.
+        for _ in 0..16 {
+            if a.is_junction_lane || b.is_junction_lane {
+                break;
+            }
+            let mut here = self.motor_successors(a);
+            let mut there = self.motor_successors(b);
+            let (i, j) = match (here.next(), there.next()) {
+                (None, Some(_)) => return Some(LaneDrop::Current(end)),
+                (Some(_), None) => return Some(LaneDrop::Adjacent(end)),
+                (Some(i), Some(j)) if i != j && end < lookahead => (i, j),
+                _ => break,
+            };
+            if here.next().is_some()
+                || there.next().is_some()
+                || a.signal_group.is_some()
+                || b.signal_group.is_some()
+            {
+                break;
+            }
+            a = &self.driving_lanes[i];
+            b = &self.driving_lanes[j];
+            let neighbor = if left {
+                a.left_adjacent_lane
+            } else {
+                a.right_adjacent_lane
+            };
+            if neighbor != Some(j) {
+                break;
+            }
+            end += a.length;
+            if end > lookahead {
+                break;
+            }
+        }
+        None
+    }
+}
+
 impl LaneChangeMemory {
     fn approach(&mut self, speed: f64, dt: f64) {
         self.cooperation = None;
@@ -130,9 +183,9 @@ impl LaneChangeMemory {
             speed + (self.lookahead_speed - speed).max(0.0) * (1.0 - 0.1 * dt).max(0.0);
     }
 
-    fn urgent(self, left: bool, space: f64, length_with_gap: f64) -> bool {
+    fn merge_range(self, left: bool, length_with_gap: f64) -> f64 {
         let horizon = if left { 20.0 } else { 10.0 };
-        space < horizon * self.lookahead_speed + 2.0 * length_with_gap
+        horizon * self.lookahead_speed + 2.0 * length_with_gap
     }
 
     fn prefer_right(&mut self, dt: f64, seconds: f64, acceptance: f64) -> bool {
@@ -464,15 +517,15 @@ impl OpenWorldTraffic {
         );
         let blocked = stalled || hazard_gap <= 30.0;
         let current_red = color_stop(lane).is_some();
-        let continues =
-            |lane: &DirectedLane| self.network.usable_successors(lane, false).next().is_some();
-        let through = continues(lane);
+        let lookahead =
+            station + vehicle.lc2013.merge_range(true, length + params.min_gap_m) + speed * dt;
         let mut best = None;
         for target in adjacent {
+            let drop =
+                sumo.and_then(|_| self.network.lane_drop(lane.index, target.index, lookahead));
             if let Some(driver) = sumo
-                && through
+                && let Some(LaneDrop::Adjacent(end)) = drop
                 && !is_approach(lane)
-                && !continues(target)
                 && !target.bicycle_only
                 && target.speed_limit > 0.0
                 && !current_red
@@ -505,11 +558,11 @@ impl OpenWorldTraffic {
                 let future_gap = gap + v - 0.5 * (speed + after) * time;
                 if room >= 7.0 + v * join_horizon
                     && self.may_change_lane(joining, lane.index, join_horizon)
-                    && memory.urgent(
-                        target.left_adjacent_lane == Some(lane.index),
-                        room,
-                        length + params.min_gap_m,
-                    )
+                    && end - s - v * dt
+                        < memory.merge_range(
+                            target.left_adjacent_lane == Some(lane.index),
+                            length + params.min_gap_m,
+                        )
                     && gap >= params.min_gap_m
                     && gap < driver.secure_gap(speed, v, lead_b)
                     && future_gap >= driver.secure_gap(after, v, lead_b)
@@ -520,25 +573,20 @@ impl OpenWorldTraffic {
             if !self.may_change_lane(vehicle, target.index, horizon)
                 || target.speed_limit <= 0.0
                 || target.length - station < 7.0
-                || (sumo.is_some() && through && !continues(target))
+                || matches!(drop, Some(LaneDrop::Adjacent(_)))
                 || (target.successors.is_empty() && !lane.successors.is_empty())
                 || (is_approach(lane) && !is_approach(target))
             {
                 continue;
             }
             let target_red = color_stop(target).is_some();
-            let merge = sumo.is_some()
-                && !through
-                && !is_approach(target)
-                && continues(target)
+            let merge = !is_approach(target)
                 && vehicle.planned_successor.is_none()
                 && !target_red
                 && !current_red
-                && vehicle.lc2013.urgent(
-                    lane.left_adjacent_lane == Some(target.index),
-                    remaining - speed * dt,
-                    length + params.min_gap_m,
-                );
+                && matches!(drop, Some(LaneDrop::Current(end))
+                    if end - station - speed * dt < vehicle.lc2013.merge_range(
+                        lane.left_adjacent_lane == Some(target.index), length + params.min_gap_m));
             let required = merge
                 || vehicle.planned_successor.is_some_and(|index| {
                     !lane.successors.contains(&index) && target.successors.contains(&index)
