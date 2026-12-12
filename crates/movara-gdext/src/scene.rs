@@ -1,11 +1,57 @@
 //! Import and validate map data without creating a traffic backend.
 use godot::prelude::*;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::thread::{Builder, JoinHandle};
+
+const BUSY: &str = "A scene compilation is already pending";
+
+#[derive(Default)]
+struct Compilation {
+    worker: Option<JoinHandle<Result<String, movara_core::CoreError>>>,
+}
+
+impl Drop for Compilation {
+    fn drop(&mut self) {
+        // A detached worker could outlive the extension when Godot shuts down.
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+impl Compilation {
+    fn begin(&mut self, source: PathBuf, output: PathBuf) -> Result<(), String> {
+        if self.worker.is_some() {
+            return Err(BUSY.into());
+        }
+        let worker = Builder::new()
+            .name("scene-compiler".into())
+            .spawn(move || movara_scene::compile_network(&source, &output))
+            .map_err(|err| err.to_string())?;
+        self.worker = Some(worker);
+        Ok(())
+    }
+
+    fn poll(&mut self) -> Result<Option<String>, String> {
+        let Some(worker) = self.worker.as_ref() else {
+            return Err("No pending scene compilation".into());
+        };
+        if !worker.is_finished() {
+            return Ok(None);
+        }
+        match self.worker.take().unwrap().join() {
+            Ok(Ok(key)) => Ok(Some(key)),
+            Ok(Err(err)) => Err(err.to_string()),
+            Err(_) => Err("Scene compiler worker panicked".into()),
+        }
+    }
+}
 
 #[derive(GodotClass)]
 #[class(base=RefCounted, init)]
 struct MovaraSceneCompiler {
     base: Base<RefCounted>,
+    compilation: Compilation,
     #[init(val = GString::new())]
     last_error: GString,
 }
@@ -28,6 +74,10 @@ impl MovaraSceneCompiler {
 
     #[func]
     fn compile_network(&mut self, source: GString, output: GString) -> GString {
+        if self.compilation.worker.is_some() {
+            self.last_error = GString::from(BUSY);
+            return GString::new();
+        }
         match movara_scene::compile_network(
             Path::new(&source.to_string()),
             Path::new(&output.to_string()),
@@ -38,6 +88,35 @@ impl MovaraSceneCompiler {
             }
             Err(err) => {
                 self.last_error = GString::from(&err.to_string());
+                GString::new()
+            }
+        }
+    }
+
+    /// Convert both paths on the calling thread. Only Rust values enter the worker.
+    #[func]
+    fn begin_compile(&mut self, source: GString, output: GString) -> GString {
+        self.last_error = match self
+            .compilation
+            .begin(source.to_string().into(), output.to_string().into())
+        {
+            Ok(()) => GString::new(),
+            Err(err) => GString::from(&err),
+        };
+        self.last_error.clone()
+    }
+
+    /// Return "pending", the content digest, or an empty string with last_error set.
+    #[func]
+    fn poll_compile(&mut self) -> GString {
+        match self.compilation.poll() {
+            Ok(None) => GString::from("pending"),
+            Ok(Some(key)) => {
+                self.last_error = GString::new();
+                GString::from(&key)
+            }
+            Err(err) => {
+                self.last_error = GString::from(&err);
                 GString::new()
             }
         }
@@ -55,4 +134,48 @@ impl MovaraSceneCompiler {
             Err(err) => GString::from(&err.to_string()),
         }
     }
+}
+
+#[test]
+fn compilation_delivers_each_result_once_and_can_restart_after_failure() {
+    use std::fs;
+    use std::time::{Duration, Instant};
+
+    fn finish(job: &mut Compilation) -> Result<String, String> {
+        let start = Instant::now();
+        loop {
+            if let Some(key) = job.poll()? {
+                return Ok(key);
+            }
+            assert!(start.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    let dir = std::env::temp_dir().join(format!("movara-compiler-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let source = dir.join("test.movara.json");
+    let mut job = Compilation::default();
+    assert!(job.poll().is_err());
+    job.begin(source.clone(), dir.clone()).unwrap();
+    assert_eq!(job.begin(source.clone(), dir.clone()).unwrap_err(), BUSY);
+    assert!(finish(&mut job).is_err());
+
+    fs::write(
+        &source,
+        r#"{"version":1,"roads":[{"id":1,"start":[0,0],"end":[80,0],"forward":2,"reverse":1}]}"#,
+    )
+    .unwrap();
+    job.begin(source.clone(), dir.clone()).unwrap();
+    let key = finish(&mut job).unwrap();
+    assert!(job.poll().is_err());
+    let package = dir.join(format!("{key}.json"));
+    assert_eq!(
+        fs::read(&package).unwrap(),
+        serde_json::to_vec(&movara_scene::load_network(&source).unwrap()).unwrap()
+    );
+    assert_eq!(key, movara_scene::compile_network(&source, &dir).unwrap());
+    fs::remove_file(source).unwrap();
+    fs::remove_file(package).unwrap();
+    fs::remove_dir(dir).unwrap();
 }
