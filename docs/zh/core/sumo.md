@@ -45,11 +45,11 @@ Movara 在 Rust 中实现了 SUMO 1.24.0 的 Krauss 与 IDM 确定性跟驰计�
 
 [换道规划](../../../crates/movara-core/src/road_network/lane_change.rs) 参照 [SUMO 目标车道安全检查](https://github.com/eclipse-sumo/sumo/blob/b72eb3fabc806681f8c9048999a33dd8d64092b1/src/microsim/MSLaneChanger.cpp#L770-L925)，分别计算本车与目标车道后车的安全间距。Krauss 采用时距距离加前后车停车距离差，并用自身跟驰模型评估候选加速度。IDM 采用动态期望间距。两者都保留对受影响后车制动强度的约束。
 
-Krauss 和三种 IDM 预设在非路口路段采用 [LC2013 的战略前视](https://github.com/eclipse-sumo/sumo/blob/b72eb3fabc806681f8c9048999a33dd8d64092b1/src/microsim/lcmodels/MSLCM_LC2013.cpp#L1230-L1328)。本车道没有可行驶后继而相邻车道有后继时，根据前视速度和剩余距离申请汇入。速度上升时立即提高前视速度，减速时逐步降低。向左、向右的前视时间分别为 20 和 10 秒，并预留两倍车长与停车净距之和。目标车道最近后车若预计能在一秒内以舒适制动腾出安全间距，就逐步减速，双方每步重新检查净距。该规则覆盖[后车协作](https://github.com/eclipse-sumo/sumo/blob/b72eb3fabc806681f8c9048999a33dd8d64092b1/src/microsim/lcmodels/MSLCM_LC2013.cpp#L705-L862)中的一种情形。
+Krauss 和三种 IDM 预设在非路口路段采用 [LC2013 的战略前视](https://github.com/eclipse-sumo/sumo/blob/b72eb3fabc806681f8c9048999a33dd8d64092b1/src/microsim/lcmodels/MSLCM_LC2013.cpp#L1230-L1328)。沿两条并行车道的唯一可通行后继向前检查，最多检查 16 对车道段。遇到路口、信号控制、路径分叉或相邻关系改变时结束跨段搜索。若本车道先结束而相邻车道继续通行，车辆根据前视速度和距收窄点的里程申请汇入。速度上升时立即提高前视速度，减速时逐步降低。向左、向右的前视时间分别为 20 和 10 秒，并预留两倍车长与停车净距之和。目标车道最近后车若预计能在一秒内以舒适制动腾出安全间距，就逐步减速，双方每步重新检查净距。该规则覆盖[后车协作](https://github.com/eclipse-sumo/sumo/blob/b72eb3fabc806681f8c9048999a33dd8d64092b1/src/microsim/lcmodels/MSLCM_LC2013.cpp#L705-L862)中的一种情形。
 
 右侧通行道路采用 [LC2013 靠右意愿累积](https://github.com/eclipse-sumo/sumo/blob/b72eb3fabc806681f8c9048999a33dd8d64092b1/src/microsim/lcmodels/MSLCM_LC2013.cpp#L1713-L1808)。目标车道有足够空间且限速合适时，以预计可巡航时间和接受时间的比值累积意愿。前方慢车、制动距离和车道长度都会影响累积速率。换道开始后重置意愿。
 
-路口路线、绕障、速度收益与礼让评分沿用本地规划。Movara 仍保留转向灯提前量、连续横移和双车道占用预留。当前实现仅查看相邻车道和直接后继，尚未覆盖多车协作消息、跨路段最优车道搜索、环岛及速度收益累积。零限速车道不作为可行驶后继。未能汇入且无可行驶后继时，车辆在路段末端离网。
+路口路线、绕障、速度收益与礼让评分沿用本地规划。Movara 仍保留转向灯提前量、连续横移和双车道占用预留。当前实现尚未覆盖多车协作消息链、多分支最优车道搜索、环岛及速度收益累积。零限速车道不作为可行驶后继。未能汇入且无可行驶后继时，车辆在路段末端离网。
 
 ### 原生换道事件对照
 
@@ -66,6 +66,18 @@ Krauss 和三种 IDM 预设在非路口路段采用 [LC2013 的战略前视](htt
 
 其中 11 组的三项绝对误差均小于 10⁻⁸。最后一行的 0.1 秒组中，SUMO 接受协作后的较小间距。Movara 等待实际净距满足原跟驰安全间距，晚 0.3 秒发出请求，对应多行驶 3 米。后车最低速度分别为 SUMO 8.8054 米/秒、Movara 8.20 米/秒。全部场景均未触发位移或扫掠裁剪。
 
+### 分段与并排行驶
+
+初速 10 米/秒，车长 4.4 米，步长 0.1 和 0.5 秒。两车纵向投影仍有重叠且主路车没有落后趋势时，收窄车道上的车在临近汇入点时减速，等主路车先行。车身已经错开时，主路后车可提前减速腾出空间。两种情况下，实际并线都需要满足前后车安全净距，并为后车下一步行驶留出空间。
+
+| SUMO 1.24.0 参考组 | 主要检查 | Movara 对照结果 |
+| --- | --- | --- |
+| [8 组分段收窄](../../../crates/movara-core/tests/sumo/split_merges.csv) | 在 120、300 米的双车道路段末端分别单独划出 20、30 米 | 均在短段前发出请求并完成汇入。请求时间最多相差 0.3 秒 |
+| [4 组三车汇入](../../../crates/movara-core/tests/sumo/parallel_merges.csv) | 两车并排，主路另有一辆领先 30 米的车 | 主路两车维持车速，汇入车减速后排在最后。请求时间最多相差 0.1 秒 |
+| [10 组双车汇入](../../../crates/movara-core/tests/sumo/offset_merges.csv) | 汇入车初始领先 1、3、5、7、10 米 | 领先 1、3 米时主路车先行，领先 5、7、10 米时汇入车先行。请求时间最多相差 0.6 秒 |
+
+以上工况要求车辆完成汇入，不能提前离网或通过位移、扫掠裁剪避让。请求时间和里程差分别不超过 1 秒和 10 米。分段组的主路后车最低速度差不超过 1 米/秒。双车与三车组还要求下游顺序一致，减速车的最低速度差不超过 2 米/秒，保持巡航的车辆速度不低于 9.5 米/秒。连续车流、多种入口速度和无法找到空隙的场景需要另外验证。
+
 ## 复现
 
 在仓库根目录执行以下命令即可使用已提交的参考数据，查看各组最大误差。
@@ -74,7 +86,7 @@ Krauss 和三种 IDM 预设在非路口路段采用 [LC2013 的战略前视](htt
 cargo.exe test -p movara-core --test sumo_reference --test sumo_lane_change -- --nocapture
 ```
 
-以下命令在 Windows 隔离环境中重新生成[内核轨迹](../../../crates/movara-core/tests/sumo/longitudinal.csv)、[路网轨迹](../../../crates/movara-core/tests/sumo/road.csv)和[换道事件](../../../crates/movara-core/tests/sumo/generate_lanes.py)。[生成脚本](../../../crates/movara-core/tests/sumo/generate.py) 核对二进制版本并将临时路网写入仓库缓存。
+以下命令在 Windows 隔离环境中重新生成[内核轨迹](../../../crates/movara-core/tests/sumo/longitudinal.csv)、[路网轨迹](../../../crates/movara-core/tests/sumo/road.csv)和[四组换道事件文件](../../../crates/movara-core/tests/sumo/generate_lanes.py)。[生成脚本](../../../crates/movara-core/tests/sumo/generate.py) 核对二进制版本并将临时路网写入仓库缓存。
 
 ```powershell
 uv.exe venv .cache/sumo-env --python 3.12
