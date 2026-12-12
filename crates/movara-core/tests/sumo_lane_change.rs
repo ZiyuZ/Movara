@@ -494,17 +494,24 @@ fn fixed_demand_lane_drop() {
     let mut groups = BTreeMap::new();
     for row in include_str!("sumo/merge_flow.csv").lines().skip(1) {
         let cols: Vec<usize> = row.split(',').map(|v| v.parse().unwrap()).collect();
-        let [length, period, due, lane, entered, passed, finished]: [usize; 7] =
+        let [length, period, offset, due, lane, entered, passed, finished]: [usize; 8] =
             cols.try_into().unwrap();
         assert!(due <= entered && entered < passed && passed < finished);
         groups
-            .entry((length, period))
+            .entry((length, period, offset))
             .or_insert_with(Vec::new)
             .push([due, lane, entered, passed, finished]);
     }
-    assert_eq!(groups.len(), 6);
-    for ((length, period), trips) in groups {
-        assert!([80, 120].contains(&length) && [20, 25, 35].contains(&period));
+    assert_eq!(groups.len(), 28);
+    for length in [80, 120] {
+        for period in [20, 25, 35] {
+            assert!(groups.contains_key(&(length, period, 10)));
+        }
+    }
+    let mut high_load = 0;
+    let (mut count_error, mut finish_error, mut wait_error) = (0, 0, 0);
+    for ((length, period, offset), trips) in groups {
+        assert!(period > 0 && offset < period);
         let (net, right, left) = lane_layout(length as f64, true, "", 0., 120.);
         let exit = net.driving_lanes[left].successors[0];
         let cfg = TrafficFlowConfig {
@@ -531,7 +538,12 @@ fn fixed_demand_lane_drop() {
             reference_wait[lane] = reference_wait[lane].max(entered - due);
         }
         assert!(queues[1].iter().copied().eq((0..900).step_by(period)));
-        assert!(queues[0].iter().copied().eq((10..900).step_by(2 * period)));
+        assert!(
+            queues[0]
+                .iter()
+                .copied()
+                .eq((offset..900).step_by(2 * period))
+        );
         let mut merging = BTreeSet::new();
         let mut mainline = BTreeSet::new();
         let mut passed = BTreeMap::new();
@@ -597,15 +609,25 @@ fn fixed_demand_lane_drop() {
             .max()
             .unwrap();
         println!(
-            "FLOW {length}m headway={period}ds: max shift={shift}, Q90={count}/{expected}, last={finish}/{last}ds, max wait [right,left]={wait:?}/{reference_wait:?}ds"
+            "FLOW {length}m headway={period}ds offset={offset}ds: max shift={shift}, Q90={count}/{expected}, last={finish}/{last}ds, max wait [right,left]={wait:?}/{reference_wait:?}ds"
         );
-        if period == 20 {
-            // Saturation regression limits, not a calibrated capacity claim.
-            // Both simulations queue predominantly on the through approach.
+        if period < 25 {
+            // Report upstream queueing separately from downstream throughput.
             assert!(wait[1] > wait[0] && reference_wait[1] > reference_wait[0]);
-            assert!(shift <= 5, "merge order drifted by {shift} places");
-            assert!(10 * count.abs_diff(expected) <= expected);
-            assert!(10 * finish.abs_diff(last) <= last);
+            assert_eq!((wait[0], reference_wait[0]), (0, 0));
+            let base_case = matches!((length, period, offset), (80 | 120, 20, 10));
+            let shift_limit = if base_case { 5 } else { 6 };
+            assert!(
+                shift <= shift_limit,
+                "merge order drifted by {shift} places"
+            );
+            assert!(count.abs_diff(expected) <= 2);
+            assert!(finish.abs_diff(last) <= 50);
+            assert!(wait[1].abs_diff(reference_wait[1]) <= 100);
+            high_load += 1;
+            count_error += count.abs_diff(expected);
+            finish_error += finish.abs_diff(last);
+            wait_error += wait[1].abs_diff(reference_wait[1]);
         } else {
             assert!(shift <= 1);
             assert_eq!(wait, [0; 2]);
@@ -614,4 +636,15 @@ fn fixed_demand_lane_drop() {
             assert!(finish.abs_diff(last) <= 10);
         }
     }
+    assert_eq!(high_load, 24);
+    // Equal weight per demand scenario. Times are in deciseconds.
+    println!(
+        "High load MAE: Q90={:.2}, finish={:.2}s, max wait={:.2}s",
+        count_error as f64 / high_load as f64,
+        finish_error as f64 / (10 * high_load) as f64,
+        wait_error as f64 / (10 * high_load) as f64
+    );
+    assert!(count_error <= high_load);
+    assert!(finish_error <= 15 * high_load);
+    assert!(wait_error <= 60 * high_load);
 }
