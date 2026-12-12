@@ -16,15 +16,13 @@
 - `precipitation`：降水类型与强度，支持 `None`、`Rain(f64)` 与 `Snow(f64)`（强度范围 `0.0..=1.0`）。
 - `fog_visibility_m`：气象能见度（米），同时驱动 3D 距离雾效与后续背景交通/传感器视距约束。
 - `road_wetness`（`0.0..=1.0`）与 `snow_cover`（`0.0..=1.0`）：全局路面湿滑度与积雪覆盖率。
-- `global_friction_scale`：由路面状态派生的基础附着系数缩放（干燥 `1.0`、湿滑 `0.68`、积雪 `0.42`、结冰 `0.25`）。
+- `global_friction_scale` 表示相对干燥路面的附着缩放。按[环境状态实现](../../../crates/movara-core/src/environment.rs)计算时，湿滑、积雪和积沙各自产生一个缩放值，取其中最小值。三者单独达到满量时分别为 `0.68`、`0.42` 和 `0.60`。这些数值用于仿真配置，不能直接当作轮胎与路面的实测摩擦系数。
 
 ### 2. 局部路面微区（`SurfacePatch`）
 
-支持在指定道路或三维区域叠加局部路面状态，用于构建局部积水、暗冰、油污或积雪带：
+局部微区用于表达积水、暗冰、油污或积雪带。
 
-- 空间范围：2D 多边形或沿车道区间 `(lane_index, s_start, s_end)`，附带高程区间以区分立交上下层。
-- 物理属性：附着系数 `friction_scale`、滚动阻力增量 `rolling_resistance` 与路面类型标签（`Wet`、`Puddle`、`Snow`、`Ice`、`Oil`）。
-- 查询接口：`effective_surface_at(position: Vec3) -> SurfaceProperties`，优先取局部微区与全局环境中的最保守附着系数。
+局部微区使用圆形或轴对齐矩形，并附带高程区间以区分立交上下层。`OpenWorldTraffic::effective_friction_at` 取当前位置所有命中微区的 `friction_scale` 和全局值中的最小值。[车辆制动设计](agents/braking.md#制动能力)将这一结果与参考干地附着系数组合一次，用于计算轮胎的可用纵向力。
 
 ### 3. 道路抛洒物与静态异常（`RoadHazard`）
 
@@ -39,12 +37,12 @@
 ### `movara-core`（确定性内核）
 
 - 每步将 `EnvironmentState` 与活跃 `RoadHazard` 列表写入快照。
-- 背景自动巡航车辆根据当前位置的有效附着系数缩放最大安全减速度与过弯限速，雨雪天自动拉大跟车时距并提前制动。
+- 背景自动巡航车辆按当前位置的附着缩放调整跟驰制动计算。当前[紧急制动与位移限制](conflict_resolution.md)仍可能要求超过实际能力的减速度。
 - 背景车辆前方探测到阻挡型 `RoadHazard` 时执行减速停等或换道绕行，并触发刹车灯与转向灯。
 
 ### Godot 4 客户端（Jolt 物理与 3D 渲染）
 
-- **Jolt 主车动力学**：`JoltEgoVehicle` 按四个车轮所在位置的有效附着系数缩放 `LATERAL_GRIP`、`BRAKE_FORCE` 与 `ENGINE_FORCE`，体现雨雪路面的制动变长、大油门打滑与弯道侧滑。
+- **Jolt 主车动力学**。当前[客户端](../../../client/scripts/main.gd)按主车位置查询附着缩放。[JoltEgoVehicle](../../../client/scripts/jolt_ego_vehicle.gd)将同一缩放值用于横向抓地力、制动力与驱动力。四轮射线用于悬挂，附着尚未按轮独立采样。
 - **路面与天气渲染**：
   - 依据 `road_wetness` 降低路面材质粗糙度并增强镜面反射，呈现雨天湿滑反光。
   - 依据 `snow_cover` 在路面与路缘叠加积雪混合表现，并驱动降雨/降雪 `GPUParticles3D` 与指数雾效。

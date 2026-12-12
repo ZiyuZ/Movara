@@ -43,6 +43,7 @@ const core = [
                     link('行为与控制', 'docs/zh/core/agents/behavior'),
                     link('模型接入与任务', 'docs/zh/core/agents/policies'),
                     link('运动与接触', 'docs/zh/core/agents/motion'),
+                    link('感知、制动与首次接触', 'docs/zh/core/agents/braking'),
                     link('轨迹编制与执行', 'docs/zh/core/agents/trajectory'),
                 ],
             },
