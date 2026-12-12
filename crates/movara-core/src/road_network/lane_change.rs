@@ -115,7 +115,12 @@ impl OpenWorldTraffic {
         let params = driver_parameters(self.traffic_model_params(), vehicle.driver_profile);
         let grip = self.effective_friction_at(vehicle.pose.position);
         let sumo = self.traffic_model().sumo_driver(params, grip);
-        if sumo.is_none() || vehicle.is_cyclist() || vehicle.lane_change.is_some() {
+        let lane = &self.network.driving_lanes[vehicle.lane_index];
+        if sumo.is_none()
+            || vehicle.is_cyclist()
+            || vehicle.lane_change.is_some()
+            || (lane.left_adjacent_lane.is_none() && lane.right_adjacent_lane.is_none())
+        {
             vehicle.lc2013 = LaneChangeMemory::default();
         } else {
             vehicle.lc2013.approach(vehicle.speed, dt);
@@ -123,7 +128,6 @@ impl OpenWorldTraffic {
         if vehicle.is_cyclist() || vehicle.lane_change.is_some() {
             return Ok(());
         }
-        let lane = &self.network.driving_lanes[vehicle.lane_index];
         let adjacent = [lane.left_adjacent_lane, lane.right_adjacent_lane];
         let adjacent = adjacent
             .into_iter()
