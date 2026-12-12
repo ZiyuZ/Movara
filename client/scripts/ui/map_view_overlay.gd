@@ -296,12 +296,12 @@ func pick(pointer: Vector2, activate: bool = false) -> void:
 func _activate_entity_follow(id: int, is_double_click: bool) -> void:
 	var entry: Dictionary = _entities.get(id, {})
 	var kind := String(entry.get("state", {}).get("kind", ""))
-	if kind in ["EgoVehicle", "BackgroundVehicle", "Cyclist"]:
+	if not is_double_click and follow_id == id:
+		set_follow(-1)
+	elif kind in ["EgoVehicle", "BackgroundVehicle", "Cyclist"]:
 		vehicle_chase_requested.emit(id)
-	elif is_double_click:
-		set_follow(id)
 	else:
-		set_follow(-1 if follow_id == id else id)
+		set_follow(id)
 
 
 func dismiss_cards() -> void:

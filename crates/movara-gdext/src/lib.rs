@@ -7,6 +7,7 @@
 //! - Catch all `Result` errors safely, log via `godot_error!`, and halt simulation without
 //!   ever panicking across the FFI boundary.
 
+mod inspection;
 mod scene;
 
 use std::net::TcpStream;
@@ -37,6 +38,7 @@ enum Backend {
     },
     OpenDrive {
         traffic: Box<OpenWorldTraffic>,
+        inspection: inspection::History,
         flow_config: TrafficFlowConfig,
         dt: f64,
         seed: u64,
@@ -202,6 +204,7 @@ impl MovaraBridge {
             .map_err(|err| err.to_string()),
             Backend::OpenDrive {
                 traffic,
+                inspection,
                 dt: fixed_dt,
                 tick,
                 sim_time,
@@ -211,6 +214,7 @@ impl MovaraBridge {
                 traffic
                     .step(dt)
                     .map(|_| {
+                        inspection.record(traffic, *sim_time);
                         let from_tick = *tick;
                         *tick += 1;
                         *sim_time += dt;
@@ -394,6 +398,7 @@ impl MovaraBridge {
         };
         self.backend = Backend::OpenDrive {
             traffic: Box::new(traffic),
+            inspection: Default::default(),
             flow_config,
             dt,
             seed: seed as u64,
@@ -436,6 +441,27 @@ impl MovaraBridge {
             Ok(params) => self.configure_traffic_model(&model.to_string(), Some(params)),
             Err(err) => self.fail_non_fatal(err.to_string()),
         }
+    }
+
+    /// Query only one local automatic vehicle. Diagnostics never halt a simulation.
+    #[func]
+    pub fn get_native_inspection_json(&mut self, id: i64, at_impact: bool) -> GString {
+        if let Backend::OpenDrive {
+            traffic,
+            inspection,
+            ..
+        } = &self.backend
+            && traffic.traffic_model() == TrafficModelPreset::MovaraNative
+            && let Ok(id) = u64::try_from(id)
+        {
+            match inspection.read(traffic, id, at_impact) {
+                Ok(report) => return GString::from(report.to_string().as_str()),
+                Err(err) => self.fail_non_fatal(err.to_string()),
+            };
+        } else {
+            self.fail_non_fatal("Inspection requires a local Movara Native vehicle");
+        }
+        GString::new()
     }
 
     /// Set the fleet defaults for locally simulated automatic vehicles.
@@ -632,6 +658,7 @@ impl MovaraBridge {
             }
             Backend::OpenDrive {
                 traffic,
+                inspection,
                 flow_config,
                 seed,
                 tick,
@@ -657,6 +684,7 @@ impl MovaraBridge {
                 }) {
                     Ok(fresh) => {
                         **traffic = fresh;
+                        *inspection = Default::default();
                         *tick = 0;
                         *sim_time = 0.0;
                         self.halted = false;

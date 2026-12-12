@@ -22,6 +22,7 @@ signal calibration_reset_requested
 signal environment_changed(preset: bool)
 signal traffic_params_changed(allow_preset_fallback: bool)
 signal native_config_changed
+signal inspection_requested
 signal traffic_heterogeneity_changed
 signal signal_controller_changed
 signal debug_resolution_changed(resolution: String)
@@ -41,6 +42,7 @@ var _traffic_params_supported := false
 var _traffic_extended_supported := false
 var _traffic_heterogeneity_supported := false
 var _native_supported := false
+var _inspect: Button
 var _native_section: CollapsibleSection
 var _native_scroll: ScrollContainer
 var _debug_available := false
@@ -450,6 +452,11 @@ func _build_traffic_panel() -> void:
 	_vehicle_picker = _add_model_picker(column, "Vehicles", "车辆模型", VEHICLE_MODELS)
 	_vehicle_picker.item_selected.connect(func(index: int) -> void:
 		_command_palette.execute_command(_traffic_command_id(VEHICLE_MODELS[index])))
+	_inspect = UiStrings.button("", func() -> void:
+		hide_dropdowns()
+		inspection_requested.emit())
+	_strings.label(_inspect, "Inspect", "车辆诊断")
+	_vehicle_picker.get_parent().add_child(_inspect)
 	_pedestrian_picker = _add_model_picker(column, "Pedestrians", "行人模型", ClientConfig.PEDESTRIAN_MODELS.keys())
 	_pedestrian_picker.item_selected.connect(func(index: int) -> void:
 		_client_config.values["connection"]["pedestrian_model"] = ClientConfig.PEDESTRIAN_MODELS.keys()[index]
@@ -797,6 +804,7 @@ func refresh_traffic_controls() -> void:
 	_pedestrian_picker.select(walkers.find(_client_config.values["connection"]["pedestrian_model"]))
 	var is_idm := family == "IdmStandard"
 	_native_section.visible = _traffic_available and _native_supported and family == "MovaraNative"
+	_inspect.visible = _native_section.visible
 	_native_section.set_title(_strings.text("Perception & Braking", "感知与制动"))
 	update_slider_label("sample_period_s", _sliders["sample_period_s"].value)
 	_traffic_style_row.visible = is_idm

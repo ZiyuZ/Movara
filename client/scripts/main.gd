@@ -69,6 +69,8 @@ const MapViewOverlay := preload("res://scripts/ui/map_view_overlay.gd")
 var is_3d_view: bool = false
 var map_orbit_mode := false
 var _map_overlay: MapViewOverlay
+const NativeInspector := preload("res://scripts/ui/native_inspector.gd")
+var _inspector: NativeInspector
 var _map_press := Vector2.INF
 var _chase_lmb_press := Vector2.INF
 var _map_left_drag := false
@@ -253,6 +255,18 @@ func _build_ui() -> void:
 	stage.add_child(_map_overlay)
 	_map_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_map_overlay.build(_strings, _chrome.icon("close"))
+	_inspector = NativeInspector.new()
+	_map_overlay.add_child(_inspector)
+	_map_overlay.move_child(_inspector, 0)
+	_inspector.build(_strings, _chrome.icon("close"))
+	_map_overlay.draw.connect(_inspector.draw_map.bind(_map_overlay, _tactical_2d))
+	_inspector.focus_requested.connect(func(id: int) -> void:
+		if _map_overlay.map_active:
+			_map_overlay.set_follow(id)
+		else:
+			_focus_vehicle_chase(id))
+	_map_overlay.entity_card.inspect_requested.connect(_inspect_vehicle)
+	_panels.inspection_requested.connect(_inspect_vehicle)
 	_map_overlay.junction_card.timing_requested.connect(_set_junction_signal)
 	_map_overlay.junction_card.advance_requested.connect(_advance_junction_signal)
 	_map_overlay.junction_focus_requested.connect(_focus_map_junction)
@@ -841,6 +855,7 @@ func _set_traffic_model(preset: String) -> void:
 	_panels.assign_traffic_values(preset)
 	_panels.refresh_controls()
 	if _send_traffic_params(true):
+		_refresh_toolbar_availability()
 		_push_sim_event(_strings.text("Traffic: ", "交通流：") + _command_palette.command_title(_traffic_command_id(preset)))
 	_schedule_settings_save()
 
@@ -892,6 +907,7 @@ func _send_native_config() -> bool:
 	if not bridge.call("set_native_config", payload):
 		_panels.traffic_status(_strings.text("Native settings failed: ", "原生参数更新失败：") + bridge.last_error())
 		return false
+	_inspector.configuration_changed(int(snapshot_data.get("tick", -1)))
 	_panels.traffic_status("")
 	return true
 
@@ -1421,7 +1437,23 @@ func _process(delta: float) -> void:
 	if bridge == null or not _critical_sync_fault.is_empty() or snapshot_data.is_empty() or _launcher.is_pending() or (_loading_overlay != null and _loading_overlay.visible):
 		return
 	var alpha := clampf(_step_accum / FIXED_DT, 0.0, 1.0) if is_running else 1.0
+	if _inspector.is_open():
+		_inspector.update_data(bridge, snapshot_data, is_running)
 	_render_views(delta, alpha)
+
+
+func _inspect_vehicle(id: int = -1) -> void:
+	if id < 0:
+		id = _map_overlay.selected_entity
+	if id < 0:
+		id = _map_overlay.follow_id if _map_overlay.map_active else _scene_3d.target_entity_id
+	for entity: Dictionary in snapshot_data.entities:
+		if int(entity.id) == id and not NativeInspector.eligible(entity):
+			id = -1
+			break
+	_map_overlay.dismiss_cards()
+	_inspector.inspect(id)
+	_inspector.update_data(bridge, snapshot_data, is_running)
 
 
 func _advance_core_step() -> bool:
@@ -1491,6 +1523,7 @@ func _pull_snapshot(reset_prev: bool, verify_manual_pose: bool = false, step_eve
 	if _panels.environment_visible():
 		_panels.refresh_environment_summary()
 	if reset_prev or prev_snapshot_data.is_empty():
+		_inspector.invalidate()
 		prev_snapshot_data = snapshot_data
 	return true
 
@@ -1769,6 +1802,7 @@ func _preferred_initial_map_focus_core() -> Vector3:
 
 
 func _reset_map_context() -> void:
+	_inspector.hide()
 	_map_overlay.dismiss_cards()
 	_map_overlay.set_follow(-1)
 	var focus := _preferred_initial_map_focus_core()
@@ -2024,7 +2058,9 @@ func _apply_environment_controls(send_to_core: bool, animate: bool = false) -> v
 		client_dust = true
 		applied = _send_environment_params(environment, "Fog")
 	_using_core_environment_params = applied and not client_dust
-	if not applied:
+	if applied:
+		_inspector.configuration_changed(int(snapshot_data.get("tick", -1)))
+	else:
 		_notice_label.text = "Environment update failed: " + bridge.last_error()
 		_notice_banner.show()
 
@@ -2122,6 +2158,7 @@ func _refresh_client_language() -> void:
 	_hud.refresh_language()
 	_panels.refresh_language()
 	_map_overlay.refresh_language()
+	_inspector.refresh_language()
 	_refresh_labels()
 
 
@@ -2429,11 +2466,16 @@ func _refresh_toolbar_availability() -> void:
 	var halted := _simulation_halted()
 	var critical := not _critical_sync_fault.is_empty()
 	_chrome.refresh_toolbar(ready, is_3d_view, halted, critical, _flat_2d_only())
+	var native := not bridge.is_remote() and bridge.has_method("get_native_inspection_json")
+	_map_overlay.entity_card.driver_view_enabled = not _flat_2d_only()
+	_map_overlay.entity_card.inspection_enabled = native and bridge.is_opendrive_mode() and _client_config.values.connection.last_traffic_model == "MovaraNative"
+	if not _map_overlay.entity_card.inspection_enabled or not viewport_enabled:
+		_inspector.hide()
 	_panels.set_runtime_state(ready and toolbar_enabled, halted, not snapshot_data.get("active_contacts", []).is_empty(),
 		bridge.is_opendrive_mode(), bridge.has_method("set_traffic_params") or bridge.has_method("set_traffic_model_params"),
 		bridge.has_method("set_traffic_heterogeneity"), bridge.has_method("set_traffic_params"),
 		not bridge.is_remote() and bridge.has_method("set_pedestrian_model"),
-		not bridge.is_remote() and bridge.has_method("set_native_config"))
+		native and bridge.has_method("set_native_config"))
 	_panels.set_interactive(toolbar_enabled and not _hud.editing() and not _command_palette.visible and not _preferences_dialog.visible)
 	_scene_3d.ego_vehicle.set_cockpit_rendering_allowed(toolbar_enabled and _in_driver_view() and not _launcher.visible and not _loading_overlay.visible)
 

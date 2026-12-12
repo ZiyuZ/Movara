@@ -50,3 +50,5 @@ verify-godot:
     cargo.exe build -p movara-gdext
     just import-humanoids
     godot --headless --path client -- --verify-slice3
+    godot --headless --path client -s tools/verify_signal_lanes.gd
+    godot --headless --path client -s tools/verify_native_inspection.gd
