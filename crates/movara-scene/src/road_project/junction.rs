@@ -1,5 +1,7 @@
-//! One orthogonal side road per main road. All three legs end at tangent points.
+//! Orthogonal junctions with straight approaches and tangent turns.
+mod grid;
 use super::{WIDTH, invalid, lane};
+pub(super) use grid::grid;
 use movara_core::CoreError;
 use movara_core::opendrive::{
     ContactPoint, CubicPoly, JunctionConnection, JunctionLaneLink, JunctionSpec, LaneSection,
@@ -60,7 +62,7 @@ pub(super) fn build(
     g.y = axis.y + station * sin;
     g.hdg = axis.hdg + if turn_left { FRAC_PI_2 } else { -FRAC_PI_2 };
     trim(&mut branch, side_cut, arm.length);
-    stop_control(&mut branch);
+    control(&mut branch, Control::Stop);
 
     let mut junction = JunctionSpec {
         id: main.id.clone(),
@@ -75,19 +77,9 @@ pub(super) fn build(
     main.successor = Some(link.clone());
     far.predecessor = Some(link.clone());
     branch.predecessor = Some(link);
-    let mut connect =
-        |from: &RoadSpec, src: i32, to: &RoadSpec, dst: i32| -> Result<(), CoreError> {
-            let connector = connector(&junction.id, from, src, to, dst)?;
-            junction.connections.push(JunctionConnection {
-                id: connector.id.clone(),
-                incoming_road: from.id.clone(),
-                connecting_road: connector.id.clone(),
-                contact_point: ContactPoint::Start,
-                lane_links: vec![JunctionLaneLink { from: src, to: -1 }],
-            });
-            roads.push(connector);
-            Ok(())
-        };
+    let mut connect = |from: &RoadSpec, src, to: &RoadSpec, dst| {
+        add_connection(&mut junction, roads, from, src, to, dst)
+    };
     // The near leg meets the junction at its end, the far leg at its start.
     for (from, to, sign, left) in [(&main, &far, -1, turn_left), (&far, &main, 1, !turn_left)] {
         let section = &from.lane_sections[0];
@@ -121,6 +113,26 @@ pub(super) fn build(
     Ok(junction)
 }
 
+fn add_connection(
+    junction: &mut JunctionSpec,
+    roads: &mut Vec<RoadSpec>,
+    from: &RoadSpec,
+    src: i32,
+    to: &RoadSpec,
+    dst: i32,
+) -> Result<(), CoreError> {
+    let connector = connector(&junction.id, from, src, to, dst)?;
+    junction.connections.push(JunctionConnection {
+        id: connector.id.clone(),
+        incoming_road: from.id.clone(),
+        connecting_road: connector.id.clone(),
+        contact_point: ContactPoint::Start,
+        lane_links: vec![JunctionLaneLink { from: src, to: -1 }],
+    });
+    roads.push(connector);
+    Ok(())
+}
+
 fn branch_lanes(count: usize, left: bool) -> std::ops::RangeInclusive<i32> {
     let middle = count.div_ceil(2) as i32;
     if left || count == 1 {
@@ -130,33 +142,46 @@ fn branch_lanes(count: usize, left: bool) -> std::ops::RangeInclusive<i32> {
     }
 }
 
-fn stop_control(road: &mut RoadSpec) {
-    let count = road.lane_sections[0].left.len() as i32;
+enum Control {
+    Stop,
+    LightAtStart,
+    LightAtEnd,
+}
+
+fn control(road: &mut RoadSpec, control: Control) {
+    let section = &road.lane_sections[0];
+    let (s, side, count, suffix, orientation) = match control {
+        Control::Stop => (1., 1., section.left.len(), "", "-"),
+        Control::LightAtStart => (1., 1., section.left.len(), ":start", "-"),
+        Control::LightAtEnd => (road.length - 1., -1., section.right.len(), ":end", "+"),
+    };
+    let dynamic = !matches!(control, Control::Stop);
+    let count = count as i32;
     let width = WIDTH * f64::from(count);
     road.signals.push(SignalSpec {
         stop_line: false,
-        id: format!("{}:stop", road.id),
-        name: "Stop".into(),
-        s: 1.,
-        t: width + 0.75,
+        id: format!("{}{}:stop", road.id, suffix),
+        name: if dynamic { "Traffic light" } else { "Stop" }.into(),
+        s,
+        t: side * (width + 0.75),
         z_offset: 0.,
         h_offset: 0.,
-        orientation: "-".into(),
-        dynamic: false,
-        signal_type: "206".into(),
+        orientation: orientation.into(),
+        dynamic,
+        signal_type: if dynamic { "1000001" } else { "206" }.into(),
         country: "DE".into(),
         subtype: String::new(),
         value: None,
         unit: None,
-        validity: vec![(1, count)],
+        validity: vec![if side > 0. { (1, count) } else { (-count, -1) }],
     });
     road.objects.push(RoadObjectSpec {
-        id: format!("{}:line", road.id),
+        id: format!("{}{}:line", road.id, suffix),
         name: "Stop line".into(),
         pavement: Some(movara_core::opendrive::PavementKind::StopLine),
         object_type: "roadMark".into(),
-        s: 1.,
-        t: width / 2.,
+        s,
+        t: side * width / 2.,
         z_offset: 0.,
         hdg: FRAC_PI_2,
         length: width,

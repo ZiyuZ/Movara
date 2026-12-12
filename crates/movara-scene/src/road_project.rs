@@ -17,6 +17,8 @@ const WIDTH: f64 = 3.5;
 struct Project {
     version: i64,
     roads: Vec<Road>,
+    #[serde(default)]
+    grid: bool,
     // Visual instances belong to the client. Never include them in the runtime network.
     #[serde(default, rename = "models")]
     _models: Vec<serde::de::IgnoredAny>,
@@ -98,6 +100,7 @@ pub fn compile_road_project(json: &str) -> Result<RoadNetwork, CoreError> {
     }
     let mut sources = BTreeMap::new();
     let mut branches = BTreeMap::new();
+    let mut crossings = Vec::new();
     let mut occupied = Vec::new();
     for road in project.roads {
         let id = road.id;
@@ -128,6 +131,11 @@ pub fn compile_road_project(json: &str) -> Result<RoadNetwork, CoreError> {
             length,
             width: f64::from(road.forward + road.reverse) * WIDTH,
         };
+        if project.grid && road.branch_of.is_some() {
+            return Err(invalid(format!(
+                "Road {id} cannot use branch_of in grid mode"
+            )));
+        }
         if let Some(parent) = road.branch_of
             && branches.insert(parent, id).is_some()
         {
@@ -141,6 +149,10 @@ pub fn compile_road_project(json: &str) -> Result<RoadNetwork, CoreError> {
                 && parent != Some(id)
                 && footprints_overlap(shape, pose, other_shape, other_pose)
             {
+                if project.grid {
+                    crossings.push((other.min(id), other.max(id)));
+                    continue;
+                }
                 return Err(invalid(format!(
                     "Roads {other} and {id} touch or overlap. Leave a gap between roads."
                 )));
@@ -201,7 +213,11 @@ pub fn compile_road_project(json: &str) -> Result<RoadNetwork, CoreError> {
         };
         junctions.push(junction::build(main, side, &mut roads)?);
     }
-    roads.extend(sources.into_values().map(|(_, road)| road));
+    if crossings.is_empty() {
+        roads.extend(sources.into_values().map(|(_, road)| road));
+    } else {
+        junction::grid(sources, crossings, &mut roads, &mut junctions)?;
+    }
     RoadNetwork::from_opendrive(
         &OpenDriveMap {
             rev_major: 1,
