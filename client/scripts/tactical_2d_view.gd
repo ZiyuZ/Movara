@@ -3,15 +3,12 @@ class_name Tactical2DView
 
 signal pedestrian_clicked(entity_id: int, target_core: Vector2)
 signal map_clicked(pointer: Vector2, activate: bool)
-var _map_double_click := false
 signal map_pointer_moved(pointer: Vector2)
 signal map_panned
 signal map_projection_changed
 
 
-const ROAD_COLOR := Color(0.28, 0.33, 0.40, 1.0)
-const LANE_MARK_COLOR := Color(0.88, 0.91, 0.95, 0.78)
-const CROSSWALK_COLOR := Color(0.97, 0.98, 0.99, 0.94)
+const RoadMapLayer := preload("res://scripts/road_map_layer.gd")
 const EGO_COLOR := Color(0.051, 0.580, 0.533, 1.0)
 const CYCLIST_COLOR := Color("#7c3aed")
 const NPC_COLOR := Color(0.145, 0.388, 0.922, 1.0)
@@ -28,10 +25,10 @@ var interp_alpha: float = 1.0
 var pixels_per_meter: float = 5.6
 var camera_center_core: Vector2 = Vector2.ZERO
 var camera_yaw: float = 0.0
-var _left_press: Vector2 = Vector2.INF
-var _left_dragging: bool = false
-var _right_dragging: bool = false
-var _last_mouse: Vector2 = Vector2.ZERO
+const MapGesture := preload("res://scripts/map_gesture.gd")
+var _gesture := MapGesture.new()
+var _roads := RoadMapLayer.new()
+var _lane_guides_visible := false
 var _prev_by_id: Dictionary = {}
 var _focus_tween: Tween
 var _north_tween: Tween
@@ -51,9 +48,11 @@ func _notification(what: int) -> void:
 
 
 func reset_gestures() -> void:
-	_left_press = Vector2.INF
-	_left_dragging = false
-	_right_dragging = false
+	_gesture.reset()
+
+
+func has_active_gesture() -> bool:
+	return _gesture.active()
 
 
 func focus_junction(junction: Dictionary) -> void:
@@ -110,6 +109,7 @@ func set_map_data(data: Dictionary) -> void:
 	cancel_focus()
 	map_data = data
 	opendrive_network = {}
+	_roads.build_ring(data)
 	camera_center_core = Vector2.ZERO
 	camera_yaw = 0.0
 	pixels_per_meter = 5.6
@@ -119,6 +119,7 @@ func set_map_data(data: Dictionary) -> void:
 func set_opendrive_network(net: Dictionary) -> void:
 	cancel_focus()
 	opendrive_network = net
+	_roads.build(net)
 	map_data = {}
 	camera_yaw = 0.0
 	if not net.is_empty() and net.has("bounds_min") and net.has("bounds_max"):
@@ -146,13 +147,21 @@ func get_map_span_m() -> float:
 	return 240.0
 
 
-func set_snapshot_data(data: Dictionary, prev_data: Dictionary = {}, alpha: float = 1.0) -> void:
+func set_lane_guides_visible(value: bool) -> void:
+	_lane_guides_visible = value
+	queue_redraw()
+
+
+func set_snapshot_data(data: Dictionary, prev_data: Dictionary = {}, alpha: float = 1.0,
+		previous_by_id: Dictionary = {}) -> void:
 	snapshot_data = data
 	prev_snapshot_data = prev_data
 	interp_alpha = clampf(alpha, 0.0, 1.0)
-	_prev_by_id.clear()
-	for e in prev_snapshot_data.get("entities", []):
-		_prev_by_id[int(e["id"])] = e
+	_prev_by_id = previous_by_id
+	if _prev_by_id.is_empty() and not prev_data.is_empty():
+		_prev_by_id = {}
+		for entity in prev_data.get("entities", []):
+			_prev_by_id[int(entity["id"])] = entity
 	queue_redraw()
 
 
@@ -184,53 +193,35 @@ func screen_to_core(screen_pos: Vector2) -> Vector2:
 
 
 func _gui_input(event: InputEvent) -> void:
-	if event is InputEventMouseButton:
-		if event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN] and event.pressed:
+	if event is InputEventMouseMotion:
+		map_pointer_moved.emit(event.position)
+	match _gesture.feed(event):
+		MapGesture.Action.ZOOM:
 			cancel_focus()
 			var before_core := screen_to_core(event.position)
-			var factor := 1.15 if event.button_index == MOUSE_BUTTON_WHEEL_UP else (1.0 / 1.15)
-			pixels_per_meter = clampf(pixels_per_meter * factor, 0.08, 42.0)
+			pixels_per_meter = clampf(pixels_per_meter * pow(1.15, _gesture.zoom_steps), 0.08, 42.0)
 			camera_center_core += before_core - screen_to_core(event.position)
-			map_projection_changed.emit()
-			queue_redraw()
-		elif event.button_index == MOUSE_BUTTON_RIGHT:
-			_right_dragging = event.pressed
-			_last_mouse = event.position
-		elif event.button_index == MOUSE_BUTTON_LEFT:
-			if event.pressed:
-				_map_double_click = event.double_click
-				_left_press = event.position
-				_left_dragging = false
-				_last_mouse = event.position
-			else:
-				if _left_press.is_finite() and not _left_dragging:
-					if event.shift_pressed:
-						_try_pick_pedestrian(event.position)
-					else:
-						map_clicked.emit(event.position, _map_double_click)
-				_left_press = Vector2.INF
-				_left_dragging = false
-			accept_event()
-	elif event is InputEventMouseMotion:
-		map_pointer_moved.emit(event.position)
-		if _right_dragging:
+		MapGesture.Action.ROTATE:
 			cancel_focus()
-			var delta: Vector2 = event.position - _last_mouse
-			_last_mouse = event.position
-			camera_yaw = wrapf(camera_yaw - delta.x * 0.005, -PI, PI)
-			map_projection_changed.emit()
-			queue_redraw()
-		elif _left_press.is_finite():
-			if _left_dragging or _left_press.distance_squared_to(event.position) >= 25.0:
-				_left_dragging = true
-				cancel_focus()
-				camera_center_core += screen_to_core(_last_mouse) - screen_to_core(event.position)
-				_last_mouse = event.position
-				map_panned.emit()
-				map_projection_changed.emit()
-				queue_redraw()
+			camera_yaw = wrapf(camera_yaw - _gesture.motion.x * 0.005, -PI, PI)
+		MapGesture.Action.BEGIN_PAN, MapGesture.Action.PAN:
+			cancel_focus()
+			camera_center_core += screen_to_core(event.position - _gesture.motion) - screen_to_core(event.position)
+			map_panned.emit()
+		MapGesture.Action.PICK:
+			if event.shift_pressed:
+				_try_pick_pedestrian(event.position)
 			else:
-				_last_mouse = event.position
+				map_clicked.emit(event.position, _gesture.double_click)
+			accept_event()
+			return
+		_:
+			if event is InputEventMouseButton:
+				accept_event()
+			return
+	map_projection_changed.emit()
+	queue_redraw()
+	accept_event()
 
 
 func _try_pick_pedestrian(screen_pos: Vector2) -> void:
@@ -254,63 +245,31 @@ func _try_pick_pedestrian(screen_pos: Vector2) -> void:
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), get_theme_color("map_bg", "Movara"), true)
 	_draw_grid()
-	if not opendrive_network.is_empty():
-		_draw_opendrive_network()
-	elif not map_data.is_empty():
-		_draw_map()
-		if not snapshot_data.is_empty() and snapshot_data.get("junction_signals", []).is_empty():
-			_draw_signals()
-	else:
+	if opendrive_network.is_empty() and map_data.is_empty():
 		return
+	var x_axis := Vector2.from_angle(camera_yaw) * pixels_per_meter
+	var basis := Transform2D(x_axis, x_axis.orthogonal(), core_to_screen(Vector2.ZERO))
+	var tier := RoadMapLayer.semantic_tier(pixels_per_meter)
+	_roads.draw(self, basis, tier, _lane_guides_visible)
+	if not opendrive_network.is_empty():
+		if tier > 0:
+			_draw_road_signals()
+	elif not snapshot_data.is_empty() and snapshot_data.get("junction_signals", []).is_empty():
+		_draw_signals()
 	if not snapshot_data.is_empty():
 		_draw_hazards()
 		_draw_entities()
 
 
-func _draw_opendrive_network() -> void:
-	# Sidewalks
-	for sw in opendrive_network.get("sidewalks", []):
-		var pts := PackedVector2Array()
-		for p in sw:
-			pts.append(core_to_screen(Vector2(float(p["x"]), float(p["y"]))))
-		if pts.size() >= 2:
-			draw_polyline(pts, get_theme_color("map_sidewalk", "Movara"), maxf(2.0 * pixels_per_meter, 2.0), true)
-
-	# Driving lanes (asphalt ribbon + centerline)
-	for lane in opendrive_network.get("driving_lanes", []):
-		var poly: Array = lane["polyline"]
-		if poly.size() < 2:
-			continue
-		var pts := PackedVector2Array()
-		for p in poly:
-			pts.append(core_to_screen(Vector2(float(p["x"]), float(p["y"]))))
-		var widths: Array = lane.get("widths", [])
-		var avg_w := float(widths[0]) if not widths.is_empty() else 3.5
-		draw_polyline(pts, ROAD_COLOR, maxf(avg_w * pixels_per_meter, 2.5), true)
-		draw_polyline(pts, LANE_MARK_COLOR, 1.0, true)
-
-	# Crosswalks
-	for cw in opendrive_network.get("crosswalks", []):
-		var c := Vector2(float(cw["center"]["x"]), float(cw["center"]["y"]))
-		var hdg := float(cw["heading"])
-		var hl := float(cw["length"]) * 0.5
-		var hw := float(cw["width"]) * 0.5
-		var fwd := Vector2(cos(hdg), sin(hdg))
-		var lat := Vector2(-sin(hdg), cos(hdg))
-		var corners := PackedVector2Array([
-			core_to_screen(c + fwd * hl + lat * hw),
-			core_to_screen(c + fwd * hl - lat * hw),
-			core_to_screen(c - fwd * hl - lat * hw),
-			core_to_screen(c - fwd * hl + lat * hw),
-		])
-		draw_colored_polygon(corners, CROSSWALK_COLOR)
-
+func _draw_road_signals() -> void:
 	# Signals (live color synced to SignalSnapshot for dynamic signals)
 	var sigs: Dictionary = snapshot_data.get("signals", {})
 	var ns_col := _signal_color_value(String(sigs.get("north_south", "Red")))
 	var ew_col := _signal_color_value(String(sigs.get("east_west", "Red")))
 	for sig in opendrive_network.get("signals", []):
 		var p := core_to_screen(Vector2(float(sig["position"]["x"]), float(sig["position"]["y"])))
+		if sig.get("name") == "StopLine" or not Rect2(Vector2.ZERO, size).grow(16).has_point(p):
+			continue
 		if sig.get("sign") is Dictionary and _draw_traffic_sign(p, sig["sign"]):
 			continue
 		var is_dyn := bool(sig.get("dynamic", false))
@@ -359,6 +318,8 @@ func _draw_traffic_sign(p: Vector2, sign_data: Dictionary) -> bool:
 func _draw_grid() -> void:
 	var grid_color := get_theme_color("map_grid", "Movara")
 	var step_m := 10.0
+	while step_m * pixels_per_meter < 26.0:
+		step_m *= 5.0
 	var corners: Array[Vector2] = [
 		screen_to_core(Vector2.ZERO),
 		screen_to_core(Vector2(size.x, 0.0)),
@@ -382,93 +343,6 @@ func _draw_grid() -> void:
 	while y <= y1:
 		draw_line(core_to_screen(Vector2(x0, y)), core_to_screen(Vector2(x1, y)), grid_color, 1.0, true)
 		y += step_m
-
-
-func _draw_core_rect(min_pt: Vector2, max_pt: Vector2, color: Color) -> void:
-	var poly := PackedVector2Array([
-		core_to_screen(Vector2(min_pt.x, max_pt.y)),
-		core_to_screen(Vector2(max_pt.x, max_pt.y)),
-		core_to_screen(Vector2(max_pt.x, min_pt.y)),
-		core_to_screen(Vector2(min_pt.x, min_pt.y)),
-	])
-	draw_colored_polygon(poly, color)
-
-
-func _draw_ring_band(radius_inner: float, radius_outer: float, color: Color, segments: int = 96) -> void:
-	var center := core_to_screen(Vector2.ZERO)
-	var r_in := radius_inner * pixels_per_meter
-	var r_out := radius_outer * pixels_per_meter
-	var mid_r := 0.5 * (r_in + r_out)
-	var width := maxf(r_out - r_in, 1.0)
-	draw_arc(center, mid_r, 0.0, TAU, segments, color, width, true)
-
-
-func _draw_map() -> void:
-	var cfg: Dictionary = map_data["config"]
-	var arm_len := float(cfg["arm_length"])
-	var half := float(map_data["roadway_half_width"])
-	var ring_r := float(map_data.get("ring_radius", arm_len))
-	var sw_w := float(cfg["sidewalk_width"])
-
-	# Outer ring sidewalks (outer and inner curb bands)
-	_draw_ring_band(ring_r - half - sw_w, ring_r + half + sw_w, get_theme_color("map_sidewalk", "Movara"), 128)
-	# Center cross sidewalks
-	for sw in map_data.get("sidewalks", []):
-		var b: Dictionary = sw["bounds"]
-		_draw_core_rect(
-			Vector2(float(b["min"]["x"]), float(b["min"]["y"])),
-			Vector2(float(b["max"]["x"]), float(b["max"]["y"])),
-			get_theme_color("map_sidewalk", "Movara")
-		)
-
-	# Outer ring roadway + center cross roadway (forms 1 cross + 4 T-junctions)
-	_draw_ring_band(ring_r - half, ring_r + half, ROAD_COLOR, 128)
-	_draw_core_rect(Vector2(-half, -arm_len), Vector2(half, arm_len), ROAD_COLOR)
-	_draw_core_rect(Vector2(-arm_len, -half), Vector2(arm_len, half), ROAD_COLOR)
-
-	# Ring road dashed centerline
-	var center_px := core_to_screen(Vector2.ZERO)
-	var dash_count := 64
-	var step_ang := TAU / float(dash_count)
-	for i in range(dash_count):
-		var a0 := float(i) * step_ang + camera_yaw
-		var a1 := a0 + step_ang * 0.52
-		draw_arc(center_px, ring_r * pixels_per_meter, a0, a1, 4, LANE_MARK_COLOR, 1.4, true)
-
-	# Crosswalks with zebra stripes
-	for cw in map_data.get("crosswalks", []):
-		var b: Dictionary = cw["bounds"]
-		var mn := Vector2(float(b["min"]["x"]), float(b["min"]["y"]))
-		var mx := Vector2(float(b["max"]["x"]), float(b["max"]["y"]))
-		var arm: String = cw["arm"]
-		var stripes := 6
-		if arm == "North" or arm == "South":
-			var w := (mx.x - mn.x) / float(stripes * 2 - 1)
-			for i in range(stripes):
-				var sx := mn.x + float(i * 2) * w
-				_draw_core_rect(Vector2(sx, mn.y + 0.35), Vector2(sx + w, mx.y - 0.35), CROSSWALK_COLOR)
-		else:
-			var h := (mx.y - mn.y) / float(stripes * 2 - 1)
-			for i in range(stripes):
-				var sy := mn.y + float(i * 2) * h
-				_draw_core_rect(Vector2(mn.x + 0.35, sy), Vector2(mx.x - 0.35, sy + h), CROSSWALK_COLOR)
-
-	# Lane centerlines & stop lines
-	for lane in map_data.get("lanes", []):
-		var s := Vector2(float(lane["start"]["x"]), float(lane["start"]["y"]))
-		var e := Vector2(float(lane["end"]["x"]), float(lane["end"]["y"]))
-		draw_line(core_to_screen(s), core_to_screen(e), LANE_MARK_COLOR, 1.2, true)
-		if lane.get("stop_line") != null:
-			var sl := Vector2(float(lane["stop_line"]["x"]), float(lane["stop_line"]["y"]))
-			var heading := float(lane["heading"])
-			var lat := Vector2(-sin(heading), cos(heading)) * (float(lane["width"]) * 0.45)
-			draw_line(
-				core_to_screen(sl - lat),
-				core_to_screen(sl + lat),
-				Color(0.95, 0.95, 0.98, 0.9),
-				2.4,
-				true
-			)
 
 
 static func draw_left_arrow(canvas: CanvasItem, center: Vector2, radius: float, color: Color) -> void:
