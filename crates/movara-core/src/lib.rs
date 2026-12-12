@@ -3,6 +3,7 @@
 //! Pure-Rust, single-world, deterministic traffic & pedestrian simulation core.
 //! Zero GUI, physics engine, or language-binding dependencies.
 
+pub mod carla_tm;
 pub mod behavior;
 pub mod conflict_graph;
 pub mod contact;

@@ -1,0 +1,154 @@
+//! CARLA 1.0 longitudinal motion planner and pedal controller, in SI units.
+//! The lane simulator supplies hazard geometry and integrates the resulting pedals.
+use serde::{Deserialize, Serialize};
+
+/// A per-actor speed override, using the units of the Traffic Manager Python API.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Speed {
+    /// A positive percentage reduces speed. 100 or higher requests a stop.
+    Percentage(f64),
+    KilometersPerHour(f64),
+}
+
+impl Speed {
+    pub fn target(self, limit_mps: f64) -> f64 {
+        match self {
+            Self::Percentage(percent) => limit_mps * (1.0 - percent / 100.0).max(0.0),
+            Self::KilometersPerHour(speed) => speed.max(0.0) / 3.6,
+        }
+    }
+}
+
+/// The output of the collision stage, projected onto the controlled vehicle's heading.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hazard {
+    pub margin_m: f64,
+    pub relative_speed_mps: f64,
+    pub projected_speed_mps: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Default, Serialize)]
+pub struct Control {
+    pub target_mps: f64,
+    pub reference_mps: f32,
+    pub throttle: f32,
+    pub brake: f32,
+    pub emergency: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Controller {
+    last: Option<Control>,
+    deviation: f32,
+}
+
+impl Controller {
+    pub fn last(&self) -> Option<Control> {
+        self.last
+    }
+
+    /// Execute one synchronous TM decision. A stop request supersedes collision following.
+    pub fn step(
+        &mut self,
+        speed: f64,
+        limit: f64,
+        obstacle: Option<Hazard>,
+        stop: bool,
+        dt: f64,
+    ) -> Control {
+        let mut emergency = stop;
+        let mut target = limit;
+        if let Some(h) = obstacle.filter(|_| !stop) {
+            let moving = h.relative_speed_mps > 0.001;
+            emergency = h.margin_m < 0.2 || (moving && h.margin_m <= 0.2);
+            if moving && !emergency {
+                let follow = if h.margin_m > 2.0 * speed + 2.0 {
+                    h.projected_speed_mps
+                } else {
+                    h.projected_speed_mps.max(12.0 / 3.6)
+                };
+                target = limit.min(follow.max(0.92 * speed));
+            }
+        }
+        let previous = self.last.unwrap_or_default();
+        let period = if self.last.is_none() {
+            0.05
+        } else {
+            (dt as f32).clamp(0.01, 0.2)
+        };
+        let v = speed as f32;
+        let goal = target as f32;
+        let start = if emergency { v } else { previous.reference_mps };
+        let reference = (start + 2.0 * period).max(v).min(goal).min(v + 0.15 * goal);
+        let error = (reference - v) / goal.max(0.001);
+        let (kp, kd) = if speed > 60.0 / 3.6 {
+            (20.0, 0.01)
+        } else {
+            (12.0, 0.02)
+        };
+        let effort = kp * error
+            + 0.05 * (error + self.deviation) * period
+            + kd * (error - self.deviation) / period;
+        self.deviation = error;
+        let mut throttle = effort.clamp(0.0, 0.85);
+        let mut brake = (-effort).clamp(0.0, 0.7);
+        if emergency {
+            throttle = 0.0;
+            brake = 1.0;
+        } else {
+            if v < 2.0 {
+                throttle = throttle.min(previous.throttle + 1.7 * period);
+            }
+            if throttle > 0.0 && (throttle - previous.throttle).abs() < 0.01 {
+                throttle = previous.throttle;
+            }
+            if brake > 0.0 && (brake - previous.brake).abs() < 0.01 {
+                brake = previous.brake;
+            }
+        }
+        let control = Control {
+            target_mps: target,
+            reference_mps: reference,
+            throttle,
+            brake,
+            emergency,
+        };
+        self.last = Some(control);
+        control
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hazard_response_and_stop_precedence() {
+        let hazard = Hazard {
+            margin_m: 5.0,
+            relative_speed_mps: 10.0,
+            projected_speed_mps: 0.0,
+        };
+        let mut planner = Controller::default();
+        let c = planner.step(10.0, 13.0, Some(hazard), false, 0.05);
+        assert!((c.target_mps - 9.2).abs() < 1e-6);
+        assert!(!c.emergency);
+        let c = planner.step(3.0, 13.0, Some(hazard), false, 0.05);
+        assert_eq!(c.target_mps, 12.0 / 3.6);
+        let c = planner.step(
+            3.0,
+            13.0,
+            Some(Hazard {
+                margin_m: 0.1,
+                ..hazard
+            }),
+            false,
+            0.05,
+        );
+        assert!(c.emergency);
+        assert_eq!((c.throttle, c.brake), (0.0, 1.0));
+        let c = planner.step(3.0, 13.0, Some(hazard), true, 0.05);
+        assert_eq!(c.target_mps, 13.0);
+        assert!(c.emergency);
+    }
+}
