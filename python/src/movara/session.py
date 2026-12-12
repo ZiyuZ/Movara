@@ -417,6 +417,14 @@ class LocalSession:
             raise ValueError('Pedestrian visibility requires an OpenDRIVE map')
         return self._sim.pedestrian_occluder(vehicle_id, pedestrian_id)
 
+    def try_enter_vehicle(self, lane_index: int) -> int | None:
+        """Return the admitted vehicle ID, or None if the entry is temporarily blocked."""
+        if not self._opendrive:
+            raise ValueError('Scheduled entry requires an OpenDRIVE map')
+        if type(lane_index) is not int or lane_index < 0:
+            raise ValueError('lane_index must be a non-negative integer')
+        return self._sim.try_enter_vehicle(lane_index)
+
     def traffic_lanes(self) -> list[dict[str, Any]]:
         """Read indexed lane keys, limits and reachable motor successors for this map."""
         if not self._opendrive:

@@ -240,6 +240,13 @@ impl RoadNetwork {
         })
     }
 
+    /// Whether a scheduled motor vehicle may use this entry.
+    pub fn is_motor_entry(&self, index: usize) -> bool {
+        self.driving_lanes.get(index).is_some_and(|lane| {
+            !lane.bicycle_only && lane.speed_limit > 0.0 && self.entry_lanes.contains(&index)
+        })
+    }
+
     /// Future lane indices accepted by manual motor routes, in network order.
     pub fn motor_successors<'a>(
         &'a self,

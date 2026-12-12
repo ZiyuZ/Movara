@@ -527,6 +527,12 @@ impl NativeOpenWorldTraffic {
             .map_err(core_error_to_py)
     }
 
+    pub fn try_enter_vehicle(&mut self, lane_index: usize) -> PyResult<Option<u64>> {
+        self.traffic
+            .try_enter_vehicle(lane_index)
+            .map_err(core_error_to_py)
+    }
+
     pub fn traffic_lanes_json(&self) -> PyResult<String> {
         let network = self.traffic.network();
         let lanes = network
@@ -538,6 +544,7 @@ impl NativeOpenWorldTraffic {
                     "key": lane.key,
                     "junction_id": lane.junction_id,
                     "bicycle_only": lane.bicycle_only,
+                    "motor_entry": network.is_motor_entry(lane.index),
                     "length_m": lane.length,
                     "speed_limit_mps":lane.speed_limit,
                     "motor_successors":network.motor_successors(lane).collect::<Vec<_>>()

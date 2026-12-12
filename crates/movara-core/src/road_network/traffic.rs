@@ -1767,6 +1767,109 @@ impl OpenWorldTraffic {
         Ok(impacts)
     }
 
+    /// Admit one car on a selected entry. For fixed demand start with
+    /// target_vehicle_count = 0 and retry the same departure if blocked.
+    /// Failed attempts consume neither an entity ID nor a random draw.
+    pub fn try_enter_vehicle(&mut self, lane_index: usize) -> Result<Option<u64>, CoreError> {
+        if !self.network.is_motor_entry(lane_index) {
+            return Err(parameter_error(
+                "lane_index",
+                "expected a motor vehicle entry",
+            ));
+        }
+        let mut occupants = vec![Vec::new(); self.network.driving_lanes.len()];
+        for car in self
+            .road_users()
+            .skip(usize::from(self.ego_external_physics))
+        {
+            occupy(&mut occupants, car);
+        }
+        let id = self.next_entity_id;
+        let Some(car) = self.entry_candidate(
+            lane_index,
+            id,
+            &occupants,
+            &self.vehicles,
+            &self.cyclists,
+            self.pedestrians.iter().chain(&self.sidewalk_cyclists),
+        )?
+        else {
+            return Ok(None);
+        };
+        self.vehicles.push(car);
+        self.next_entity_id += 1;
+        self.total_spawned += 1;
+        Ok(Some(id))
+    }
+
+    fn entry_candidate<'a>(
+        &self,
+        lane_index: usize,
+        id: u64,
+        occupants: &LaneOccupants,
+        vehicles: &[NetworkVehicle],
+        cyclists: &[NetworkVehicle],
+        pedestrians: impl Iterator<Item = &'a NetworkPedestrian>,
+    ) -> Result<Option<NetworkVehicle>, CoreError> {
+        let clearance = self
+            .config
+            .min_spawn_clearance_m
+            .max(self.config.vehicle_length + FOLLOW_MARGIN_M);
+        if occupants[lane_index].iter().any(|&(_, s, _)| s < clearance) {
+            return Ok(None);
+        }
+        let mut candidate = spawn_vehicle(
+            &self.network,
+            &self.curve_limits,
+            &self.lane_signs,
+            self.config,
+            id,
+            lane_index,
+            0.0,
+        )?;
+        // An entry may begin inside a crossing. Two non-overlapping
+        // cars inserted there can still block each other's exits.
+        if self.network.lane_conflicts(lane_index).iter().any(|zone| {
+            zone.my_s_enter <= CONFLICT_STOP_MARGIN
+                && occupants[zone.other_lane].iter().any(|&(_, station, _)| {
+                    station >= zone.other_s_enter - CONFLICT_STOP_MARGIN
+                        && station <= zone.other_s_exit
+                })
+        }) || !spawn_is_clear(
+            self.config,
+            &candidate,
+            vehicles.iter().chain(cyclists.iter()),
+        ) || self.spawn_obstructed(&candidate, pedestrians)
+        {
+            return Ok(None);
+        }
+        if let Some(&(id, station, speed)) = occupants[lane_index]
+            .iter()
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+        {
+            let front = vehicles
+                .iter()
+                .chain(cyclists.iter())
+                .find(|v| v.id == id)
+                .expect("occupied entry has a road user");
+            candidate.speed = self.traffic_model().spawn_speed(
+                driver_parameters(self.traffic_model_params(), candidate.driver_profile),
+                candidate.speed,
+                Leader {
+                    gap: station
+                        - 0.5 * (self.config.vehicle_length + front.dimensions(self.config).0),
+                    speed,
+                    apparent_decel: self.apparent_decel(front),
+                },
+                self.effective_friction_at(candidate.pose.position),
+            );
+        }
+        if self.traffic_model() == TrafficModelPreset::MovaraNative {
+            candidate.speed = self.native_entry_speed(&candidate, candidate.speed, occupants);
+        }
+        Ok(Some(candidate))
+    }
+
     fn replenish_vehicles(
         &self,
         motion: &mut ProposedMotion,
@@ -1781,13 +1884,7 @@ impl OpenWorldTraffic {
             rng,
             ..
         } = motion;
-        let clearance = self
-            .config
-            .min_spawn_clearance_m
-            .max(self.config.vehicle_length + FOLLOW_MARGIN_M);
-        let motor_model = self.traffic_model();
-        let motor_parameters = self.traffic_model_params();
-        let native = motor_model == TrafficModelPreset::MovaraNative;
+        let native = self.traffic_model() == TrafficModelPreset::MovaraNative;
         let mut spawned_count = 0;
         let entries = &self.network.entry_lanes;
         if !entries.is_empty() && vehicles.len() < self.config.target_vehicle_count {
@@ -1801,62 +1898,14 @@ impl OpenWorldTraffic {
                 if vehicles.len() == self.config.target_vehicle_count {
                     break;
                 }
-                if occupants[lane_index]
-                    .iter()
-                    .all(|&(_, s, _)| s >= clearance)
-                {
-                    let mut candidate = spawn_vehicle(
-                        &self.network,
-                        &self.curve_limits,
-                        &self.lane_signs,
-                        self.config,
-                        *next_entity_id,
-                        lane_index,
-                        0.0,
-                    )?;
-                    // An entry may begin inside a crossing. Two non-overlapping
-                    // cars inserted there can still block each other's exits.
-                    if self.network.lane_conflicts(lane_index).iter().any(|zone| {
-                        zone.my_s_enter <= CONFLICT_STOP_MARGIN
-                            && occupants[zone.other_lane].iter().any(|&(_, station, _)| {
-                                station >= zone.other_s_enter - CONFLICT_STOP_MARGIN
-                                    && station <= zone.other_s_exit
-                            })
-                    }) || !spawn_is_clear(
-                        self.config,
-                        &candidate,
-                        vehicles.iter().chain(cyclists.iter()),
-                    ) || self.spawn_obstructed(&candidate, pedestrians.iter())
-                    {
-                        continue;
-                    }
-                    if let Some(&(id, station, speed)) = occupants[lane_index]
-                        .iter()
-                        .min_by(|a, b| a.1.total_cmp(&b.1))
-                    {
-                        let front = vehicles
-                            .iter()
-                            .chain(cyclists.iter())
-                            .find(|v| v.id == id)
-                            .expect("occupied entry has a road user");
-                        candidate.speed = motor_model.spawn_speed(
-                            driver_parameters(motor_parameters, candidate.driver_profile),
-                            candidate.speed,
-                            Leader {
-                                gap: station
-                                    - 0.5
-                                        * (self.config.vehicle_length
-                                            + front.dimensions(self.config).0),
-                                speed,
-                                apparent_decel: self.apparent_decel(front),
-                            },
-                            self.effective_friction_at(candidate.pose.position),
-                        );
-                    }
-                    if native {
-                        candidate.speed =
-                            self.native_entry_speed(&candidate, candidate.speed, occupants);
-                    }
+                if let Some(candidate) = self.entry_candidate(
+                    lane_index,
+                    *next_entity_id,
+                    occupants,
+                    vehicles,
+                    cyclists,
+                    pedestrians.iter(),
+                )? {
                     occupants[lane_index].push((*next_entity_id, 0.0, candidate.speed));
                     vehicles.push(candidate);
                     *next_entity_id += 1;

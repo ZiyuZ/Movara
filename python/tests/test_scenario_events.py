@@ -45,6 +45,26 @@ def xodr(tmp_path: Path) -> Path:
     return path
 
 
+def test_scheduled_vehicle_entry(xodr: Path) -> None:
+    world = LocalSession.from_opendrive(xodr, target_vehicle_count=0, dt=0.1)
+    lane = next(row['index'] for row in world.traffic_lanes() if row['motor_entry'])
+    assert not world.traffic_diagnostics()
+    with pytest.raises(ValueError, match='lane_index'):
+        world.try_enter_vehicle(999)
+    first = world.try_enter_vehicle(lane)
+    assert first is not None
+    assert world.try_enter_vehicle(lane) is None
+    assert [row['vehicle_id'] for row in world.traffic_diagnostics()] == [first]
+    for _ in range(100):
+        world.step()
+        second = world.try_enter_vehicle(lane)
+        if second is not None:
+            assert second == first + 1
+            break
+    else:
+        pytest.fail('entry remained blocked')
+
+
 @pytest.mark.parametrize(
     'preset', ['IdmStandard', 'IdmCautious', 'IdmAggressive', 'Krauss', 'Gipps', 'CarlaTm', 'MovaraNative']
 )
