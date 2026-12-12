@@ -66,6 +66,20 @@ func _run() -> void:
 	app._editor.request_close()
 	check(app._editor._discard.visible, "Discard protection")
 	app._editor._discard.hide()
+	var draft := app._editor.project
+	var before := draft.encode()
+	var zoom := app._editor.canvas._zoom
+	app._editor._start()
+	for i in 600:
+		await process_frame
+		if app._viewport_input_enabled() or (not app._editor.trial.candidate and app._editor.visible):
+			break
+	check(app._running_draft() and app._chrome._return.visible and app._viewport_input_enabled(), "Missing runtime")
+	check(app._editor.trial.session == null and not app.snapshot_data.is_empty(), "Trial session ownership")
+	check(not app._command_palette.execute_command("file.launcher"), "Trial left workspace")
+	app._chrome._return.pressed.emit()
+	await process_frame
+	check(app.map_data.is_empty() and app._editor.visible and draft.dirty() and draft.encode() == before and app._editor.canvas._zoom == zoom, "Trial lost draft")
 	app._editor._save()
 	check(not app._editor.project.dirty() and app._editor.entry.revision == 2, "Save in place")
 	app._editor.request_close()

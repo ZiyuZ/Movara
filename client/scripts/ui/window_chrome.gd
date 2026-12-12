@@ -9,6 +9,7 @@ const TITLEBAR_REVEAL_MARGIN := 8.0
 
 enum UiInteractionMode { LOCKED_ALL, MENU_ONLY, MENU_AND_TOOLBAR, FULL_INTERACTIVE }
 
+signal return_to_editor
 signal window_changed
 signal toolbar_layout_changed
 
@@ -32,6 +33,7 @@ var _btn_maximize: Button
 var _windowed_rect: Rect2i
 var _resize_handles: Array[Control] = []
 var _btn_view: Button
+var _return := Button.new()
 var _btn_play: Button
 var _btn_mode: Button
 var _btn_env: DropdownButton
@@ -81,6 +83,11 @@ func build(palette: CommandPalette, strings: UiStrings, baseline: String, traffi
 	hbox.add_child(brand)
 
 	_build_titlebar_menus(hbox, baseline, traffic, weather, sun)
+	_strings.label(_return, "Edit  Esc", "返回编辑  Esc")
+	_return.theme_type_variation = &"PrimaryButton"
+	_return.pressed.connect(func() -> void: return_to_editor.emit())
+	hbox.add_child(_return)
+	_return.hide()
 	_search_slot = Control.new()
 	_search_slot.mouse_filter = Control.MOUSE_FILTER_PASS
 	_search_slot.size_flags_horizontal = Control.SIZE_EXPAND_FILL

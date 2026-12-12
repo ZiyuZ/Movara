@@ -225,6 +225,7 @@ func _build_ui() -> void:
 	root_vbox.add_child(_titlebar_space)
 	add_child(_chrome)
 	_chrome.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	_chrome.return_to_editor.connect(_return_to_draft)
 	_chrome.minimum_size_changed.connect(_update_titlebar_height)
 	_chrome.build(_command_palette, _strings, BUILT_IN_MAP, LAUNCHER_TRAFFIC_MODELS, WEATHER_PRESETS, SUN_PRESETS)
 	_update_titlebar_height()
@@ -575,6 +576,10 @@ func _open_road_editor(return_to_session := false, entry := {}) -> void:
 	_editor = RoadWorkspace.new()
 	_editor.library = _launcher.library
 	_editor.strings.language = _strings.language
+	# Keep an already-running experiment and its Jolt world intact. An editor
+	# opened over that world uses the isolated observation preview.
+	if map_data.is_empty():
+		_editor.run_ready.connect(_run_draft)
 	_editor.z_index = 40
 	_launcher.get_parent().add_child(_editor)
 	set_ui_interaction_mode(UiInteractionMode.LOCKED_ALL)
@@ -594,12 +599,55 @@ func _open_road_editor(return_to_session := false, entry := {}) -> void:
 			set_ui_interaction_mode(UiInteractionMode.LOCKED_ALL))
 
 
+func _running_draft() -> bool:
+	return _editor != null and not _editor.visible
+
+
+func _run_draft(candidate: ClientSession, package: Dictionary) -> void:
+	_editor.hide()
+	is_running = false
+	_set_loading(true, _strings.text("Preparing test run…", "正在准备试跑…"))
+	await _activate_session(candidate, package)
+	_send_traffic_params(true)
+	_send_traffic_heterogeneity()
+	await _ensure_ego_visual_loaded()
+	_apply_startup_options()
+	is_running = not _simulation_halted()
+	set_ui_interaction_mode(UiInteractionMode.FULL_INTERACTIVE)
+	_refresh_labels()
+
+
+func _return_to_draft() -> void:
+	if not _running_draft() or _loading_in_progress or _debug_events_busy:
+		return
+	is_running = false
+	_panels.hide_dropdowns()
+	_set_hud_layout_editing(false)
+	_driver.reset(_scene_3d.ego_vehicle)
+	_scene_3d.ego_vehicle.set_simulation_paused(true)
+	_apply_view_mode(View.DIGITAL_MAP, false, -1)
+	_scene_3d.build_from_map(bridge, {})
+	_tactical_2d.set_snapshot_data({})
+	_tactical_2d.set_opendrive_network({})
+	_tactical_2d.details = {}
+	_session = ClientSession.new()
+	_step_accum = 0.0
+	_pending_scene = {}
+	_critical_sync_fault = ""
+	_reset_debug_events()
+	_notice_banner.hide()
+	_editor.show()
+	_editor._stop()
+	set_ui_interaction_mode(UiInteractionMode.LOCKED_ALL)
+	_editor.canvas.grab_focus()
+
+
 func _session_suspended() -> bool:
-	return _editor != null or _launcher.visible or _loading_in_progress
+	return (_editor != null and _editor.visible) or _launcher.visible or _loading_in_progress
 
 
 func _open_startup_launcher() -> void:
-	if _loading_overlay.visible or _launcher.visible:
+	if _editor != null or _loading_overlay.visible or _launcher.visible:
 		return
 	_set_hud_layout_editing(false)
 	_panels.hide_dropdowns()
@@ -2458,6 +2506,10 @@ func _input(event: InputEvent) -> void:
 			return
 	if _panels != null and _panels.is_inside_tree() and _panels.handle_panel_input(event):
 		get_viewport().set_input_as_handled()
+		return
+	if _running_draft() and event.is_action_pressed("ui_cancel") and not _command_palette.visible and not _chrome.menu_open():
+		_return_to_draft()
+		get_viewport().set_input_as_handled()
 
 
 func get_ui_interaction_mode() -> UiInteractionMode:
@@ -2505,8 +2557,12 @@ func _refresh_toolbar_availability() -> void:
 		_map_overlay.dismiss_cards()
 		_reset_map_gesture()
 	var ready := not map_data.is_empty()
-	_command_palette.set_command_disabled("file.editor", bridge.is_remote())
-	_chrome.set_command_disabled("file.editor", bridge.is_remote())
+	var trial := _running_draft()
+	_chrome._return.visible = trial and viewport_enabled
+	for id in ["file.editor", "file.launcher", BUILT_IN_MAP, "backend.toggle"]:
+		var disabled: bool = trial or (id == "file.editor" and bridge.is_remote()) or (id == "backend.toggle" and not _critical_sync_fault.is_empty())
+		_command_palette.set_command_disabled(id, disabled)
+		_chrome.set_command_disabled(id, disabled)
 	var halted := _simulation_halted()
 	_chrome.refresh_toolbar(ready, is_3d_view, halted, not _can_switch_driver(), not _scene_available())
 	var native := not bridge.is_remote() and bridge.has_method("get_native_inspection_json")
@@ -2527,7 +2583,6 @@ func _refresh_labels() -> void:
 	var critical := not _critical_sync_fault.is_empty()
 	_refresh_toolbar_availability()
 	_chrome.refresh_modes(is_running, is_3d_view, map_orbit_mode, is_manual_ego)
-	_chrome.set_command_disabled("backend.toggle", critical)
 	_chrome.set_command_disabled("contact.clear", critical or snapshot_data.get("active_contacts", []).is_empty())
 	_hud.update_status(snapshot_data, bridge, ego_entity_id, _simulation_halted(), is_3d_view, map_orbit_mode)
 

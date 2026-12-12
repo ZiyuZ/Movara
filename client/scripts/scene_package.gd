@@ -121,7 +121,19 @@ static func scene_settings(source_path: String, read_models := true) -> Dictiona
 		if not issue.is_empty():
 			return failed(issue)
 		settings.config.models = data.get("models", [])
+		if data.get("roads") is Array:
+			apply_road_settings(settings.config, data.roads)
 	return settings
+
+
+static func apply_road_settings(config: Dictionary, roads: Array) -> void:
+	for road in roads:
+		if not road is Dictionary:
+			continue
+		var height: Variant = road.get("elevation", 0)
+		if (height is float or height is int) and height > 0:
+			config.bridges = true
+			return
 
 
 static func prepare(entry: Dictionary) -> Dictionary:
@@ -276,8 +288,24 @@ static func has_visual(package: Dictionary) -> bool:
 	return not package.compiled or package.info.has("visual")
 
 
+static func generate_visual(network: Dictionary, settings: Dictionary, tree: SceneTree, progress := Callable()) -> Dictionary:
+	var config: Dictionary = settings.config
+	var extras := Models.instantiate(config.get("models", []), settings.get("files", {}))
+	if extras.has("error"):
+		return failed(extras.error)
+	var generated := SemanticScene.new().generate(network, config)
+	generated.add_child(extras.root)
+	var built := await Importer.prepare_scene(generated, false, tree, progress, false)
+	if not built.ok:
+		return built
+	SemanticScene.Details.add_trees(generated, config, built)
+	return built
+
+
 static func load_visual(package: Dictionary, tree: SceneTree, batch := true,
 		progress := Callable(), converting := Callable()) -> Dictionary:
+	if package.has("draft_network"):
+		return await generate_visual(package.draft_network, package.settings, tree, progress)
 	if not has_visual(package):
 		return failed("This map contains only road data.")
 	var worker := Thread.new()
@@ -293,17 +321,10 @@ static func load_visual(package: Dictionary, tree: SceneTree, batch := true,
 		await converting.call()
 	var built: Dictionary
 	if parsed.has("network"):
-		var config: Dictionary = package.settings.config
-		var extras := Models.instantiate(config.get("models", []), package.settings.get("files", {}))
-		if extras.has("error"):
-			return failed(extras.error)
-		var generated := SemanticScene.new().generate(parsed.network, config)
-		generated.add_child(extras.root)
-		built = await Importer.prepare_scene(generated, false, tree, progress, false)
+		built = await generate_visual(parsed.network, package.settings, tree, progress)
 		if not built.ok:
 			return built
-		SemanticScene.Details.add_trees(generated, config, built)
-		built.procedural = {"version": SemanticScene.VERSION, "network": package.info.network, "config": config}
+		built.procedural = {"version": SemanticScene.VERSION, "network": package.info.network, "config": package.settings.config}
 	else:
 		built = await Importer.build(parsed, tree, progress, batch)
 	if not built.ok:

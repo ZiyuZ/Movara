@@ -1,6 +1,9 @@
 extends VBoxContainer
 
 signal closed
+signal run_ready(session: Session, package: Dictionary)
+
+const Session := preload("res://scripts/client_session.gd")
 
 const ClientTheme := preload("res://scripts/ui/ui_theme.gd")
 
@@ -208,7 +211,7 @@ func _refresh() -> void:
 	if road.is_empty():
 		_status.text = strings.text("Drag to draw   ·   Right-drag to pan   ·   Scroll to zoom", "左拖画路   ·   右拖平移   ·   滚轮缩放")
 		if project.roads.any(func(item: Dictionary) -> bool: return item.has("branch_of")):
-			_status.text = strings.text("Select the side road to move the junction    ·    F5 to test    ·    V for street view during the run", "选中支路可移动路口    ·    F5 试跑    ·    试跑中按 V 查看街景")
+			_status.text = strings.text("Select the side road to move the junction    ·    F5 to test", "选中支路可移动路口    ·    F5 试跑")
 	else:
 		var linked := not project.branch_of(road.id).is_empty()
 		_remove.text = strings.text("Delete both", "删除两条路") if linked else strings.text("Delete", "删除")
@@ -374,6 +377,18 @@ func _start() -> void:
 
 
 func _started() -> void:
+	if run_ready.has_connections():
+		var settings := Package.scene_settings(project.path, false)
+		if not settings.ok:
+			_stop(settings.error)
+			return
+		settings.config.models = project.models
+		settings.files = project.files
+		Package.apply_road_settings(settings.config, project.roads)
+		var ready := trial.session
+		trial.session = null
+		run_ready.emit(ready, {"draft_network": ready.map, "settings": settings, "info": {"name": _title.text}})
+		return
 	canvas.hide()
 	_map.show()
 	_map.details = canvas.details if canvas.show_details else {}
@@ -429,6 +444,8 @@ func _toggle_street() -> void:
 
 
 func _present() -> void:
+	if not trial.session:
+		return
 	var snapshot := trial.session.snapshot
 	if _map.visible:
 		_map.set_snapshot_data(snapshot)
@@ -469,7 +486,7 @@ func _stop(error := "") -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if not event is InputEventKey or not event.pressed or event.echo or _naming.visible or _discard.visible or _import.visible or _report.visible or _models.visible:
+	if not visible or not event is InputEventKey or not event.pressed or event.echo or _naming.visible or _discard.visible or _import.visible or _report.visible or _models.visible:
 		return
 	if _playback.visible:
 		if event.keycode == KEY_ESCAPE:
