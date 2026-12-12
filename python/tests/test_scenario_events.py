@@ -559,3 +559,41 @@ def test_native_sampling_is_distinct_from_availability(xodr: Path) -> None:
         assert target['available'] == (tick == 3)
         physics = session.traffic_diagnostics()[0]['step']['native']
         assert physics['observation_time_s'] == (0.0 if tick == 3 else None)
+
+
+def test_live_tuning_keeps_driver_history_and_brake_episode(xodr: Path) -> None:
+    session = LocalSession.from_opendrive(
+        xodr, target_vehicle_count=1, target_pedestrian_count=0, cruise_speed_mps=12, heterogeneity=0
+    )
+    session.set_traffic_model('MovaraNative')
+    config = session.native_config()
+    config['perception'].update(reaction_delay_s=0.2, fov_rad=1.57)
+    config['braking'].update(brake_response_time_s=0.0, mass_kg=1500)
+    session.set_native_config(config)
+    vehicle_id = session.traffic_diagnostics()[0]['vehicle_id']
+    session.step_with_actions([{'vehicle_id': vehicle_id, 'acceleration_mps2': -0.5}])
+    assert session.traffic_diagnostics()[0]['step']['native']['brake_episode_id'] == 1
+    for _ in range(49):
+        session.step()
+
+    x, y, z = session.snapshot_array()[0, 4:7]
+    obstacle = session.spawn_hazard('Debris', x + 14.75, y, z, 0.0)
+    for tick in range(120):
+        if tick == 13:
+            config['braking']['tire_mu_dry'] = 1.01
+            session.set_native_config(config, vehicle_id=vehicle_id)
+        assert session.step()['impacts'] == []
+        info = session.traffic_diagnostics()[0]['step']['native']
+        if tick >= 10:
+            assert info['brake_episode_id'] == 2
+            assert info['brake_target_id'] == obstacle
+            assert info['first_brake_request_s'] == pytest.approx(1.2)
+            assert info['brake_start_s'] == pytest.approx(1.2)
+            assert info['physical_limit_mps2'] == pytest.approx(8)
+            assert info['observation_time_s'] == pytest.approx(1 + (tick - 10) * 0.02)
+            assert session.native_observations(vehicle_id)[0]['first_detected_s'] == pytest.approx(1)
+    assert info['holding_stop']
+    session.clear_hazards()
+    for _ in range(25):
+        session.step()
+    assert session.traffic_diagnostics()[0]['speed_mps'] > 0

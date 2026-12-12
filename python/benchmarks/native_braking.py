@@ -69,8 +69,33 @@ def run(path: Path, dt: float, delay: float, limit: float, driver: str) -> dict:
     measured_time = impact['time_s'] if impact else physics['stop_time_s']
     measured_speed = impact['relative_speed_mps'] if impact else 0.0
     travel = session.snapshot_array()[0, 4] - initial[4]
+    # A first zero-speed sample alone does not guarantee a stable stop.
+    hold_s = 0.0
+    if impact is None:
+        stopped_x = session.snapshot_array()[0, 4]
+        for _ in range(round(10 / dt)):
+            if driver == 'external':
+                session.step_with_actions([{'vehicle_id': vehicle, 'acceleration_mps2': -9.0}])
+            else:
+                session.step()
+            current = session.traffic_diagnostics()[0]
+            stopped = current['step']['native']
+            if (
+                current['speed_mps'] != 0
+                or session.snapshot_array()[0, 4] != stopped_x
+                or not stopped['holding_stop']
+                or stopped['brake_episode_id'] != physics['brake_episode_id']
+                or stopped['brake_start_s'] != physics['brake_start_s']
+                or stopped['first_brake_request_s'] != physics['first_brake_request_s']
+                or stopped['stop_time_s'] != measured_time
+            ):
+                raise RuntimeError('The vehicle did not hold its stopping position')
+        hold_s = round(10 / dt) * dt
     return {
         'dt': dt,
+        'brake_episode_id': physics['brake_episode_id'],
+        'brake_target_id': physics['brake_target_id'],
+        'verified_hold_s': hold_s,
         'driver': driver,
         'seed': 42,
         'sdk_version': version('movara'),
