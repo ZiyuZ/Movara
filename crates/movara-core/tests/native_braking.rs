@@ -422,6 +422,8 @@ fn real_signal_marker_controls_perception_without_an_invisible_fallback() {
         sign: None,
         lane_indices: vec![0],
         road_s: length - 6.,
+        references: vec![],
+        z_offset: 4.,
         signal_group: Some(SignalGroup::EastWest),
     });
     for (fov, expected) in [(0.05, false), (1., true)] {
