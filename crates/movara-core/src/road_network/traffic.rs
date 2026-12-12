@@ -539,6 +539,7 @@ impl OpenWorldTraffic {
         &mut self,
         dt: f64,
         intents: &BTreeMap<EntityId, crate::events::VehicleIntent>,
+        proposals: &BTreeMap<u64, super::AgentAction>,
     ) -> Result<TrafficStepStats, CoreError> {
         crate::motion::validate_dt(dt)?;
         let mut signals = self.signals.clone();
@@ -622,7 +623,16 @@ impl OpenWorldTraffic {
         for original in by_lane {
             let mut vehicle = original.clone();
             vehicle.lane_change_cooldown_s = (vehicle.lane_change_cooldown_s - dt).max(0.0);
-            if vehicle.tm_lane_changes() {
+            if let Some(next) = proposals.get(&vehicle.id).and_then(|a| a.next_lane_index) {
+                vehicle.planned_successor = Some(next);
+            }
+            let route_selected = motor_model == TrafficModelPreset::MovaraNative
+                && vehicle.planned_successor.is_some_and(|i| {
+                    self.network.driving_lanes[vehicle.lane_index]
+                        .successors
+                        .contains(&i)
+                });
+            if vehicle.tm_lane_changes() && !route_selected {
                 self.plan_lane_change(&mut vehicle, &occupants, &signals, dt)?;
             } else {
                 vehicle.lc2013 = Default::default();
@@ -1016,7 +1026,25 @@ impl OpenWorldTraffic {
                 following = following.combine(follow_speed(target_gap, target_speed, target_decel));
             }
             let decision = following.combine(stop_speed);
-            let nominal_speed = if model == TrafficModelPreset::CarlaTm {
+            let agent_action = proposals.get(&vehicle.id).copied();
+            let nominal_speed = if let Some(action) = agent_action {
+                // A policy replaces free driving only. Keep the same leader,
+                // stop, speed, event and swept-body constraints as other cars.
+                let accel = action
+                    .acceleration_mps2
+                    .clamp(-2.5 * braking, parameters.max_accel);
+                let mut proposed =
+                    (original.speed + accel * dt).clamp(0.0, cruise.max(original.speed));
+                if nearest_gap.is_finite() {
+                    proposed = proposed.min(following.speed);
+                }
+                if stop_distance.is_finite() {
+                    proposed = proposed.min(stop_speed.speed);
+                }
+                vehicle.perceived_accel_timer = 0.0;
+                vehicle.held_accel = 0.0;
+                proposed
+            } else if model == TrafficModelPreset::CarlaTm {
                 let (unconstrained, actual) =
                     vehicle.tm_follow(cruise, nearest, stop_distance, parameters, friction, dt);
                 following.speed = unconstrained;
@@ -1025,7 +1053,10 @@ impl OpenWorldTraffic {
                 decision.speed
             };
             vehicle.speed = nominal_speed;
-            if model != TrafficModelPreset::CarlaTm && profile.reaction_delay_s > 0.0 {
+            if agent_action.is_none()
+                && model != TrafficModelPreset::CarlaTm
+                && profile.reaction_delay_s > 0.0
+            {
                 if vehicle.perceived_accel_timer == 0.0 {
                     vehicle.held_accel = ((nominal_speed - original.speed) / dt).clamp(
                         -2.5 * parameters.comfort_decel * friction,
@@ -1090,6 +1121,7 @@ impl OpenWorldTraffic {
             }
             let travel = requested_travel.min(free_distance).min(stop_distance);
             vehicle.longitudinal_step = Some(super::LongitudinalStep {
+                agent_action,
                 start_speed: original.speed,
                 leader_id: nearest_gap.is_finite().then_some(nearest.2),
                 leader_gap_m: nearest_gap.is_finite().then_some(nearest_gap),

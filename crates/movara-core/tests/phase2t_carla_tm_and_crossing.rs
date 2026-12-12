@@ -500,3 +500,45 @@ fn snapshot_reports_velocity_change_after_following_constraints() {
     world.set_ego_external_physics(true).unwrap();
     assert_eq!(world.entity_snapshots()[0].acceleration, Vec3::ZERO);
 }
+
+#[test]
+fn external_policy_cannot_override_a_signal_stop() {
+    let mut world = OpenWorldTraffic::new(
+        network(false, true),
+        TrafficFlowConfig {
+            traffic_model: TrafficModelPreset::MovaraNative,
+            target_vehicle_count: 1,
+            target_cyclist_count: Some(0),
+            heterogeneity: 0.0,
+            ..Default::default()
+        },
+        4,
+    )
+    .unwrap();
+    let lane = &world.network().driving_lanes[0];
+    let junction = lane.signal_junction_id.unwrap();
+    world
+        .set_junction_signal(
+            junction,
+            JunctionTiming::default(),
+            JunctionSignalOverride::HoldAllRed,
+        )
+        .unwrap();
+    let mut reference = world.clone();
+    let action = movara_core::AgentAction {
+        vehicle_id: world.vehicles()[0].id,
+        acceleration_mps2: 100.0,
+        next_lane_index: None,
+    };
+    for _ in 0..1300 {
+        world.step_with_actions(DT, &[action]).unwrap();
+        let car = &world.vehicles()[0];
+        assert_eq!(car.id, action.vehicle_id);
+        reference.step(DT).unwrap();
+        // This network locates the stop line 1.5 m before the lane end.
+        assert!(car.s_along_lane <= 178.5);
+        assert!(car.s_along_lane <= reference.vehicles()[0].s_along_lane + 1e-8);
+    }
+    assert!(world.vehicles()[0].s_along_lane > 150.);
+    assert!(world.vehicles()[0].speed < 0.2);
+}

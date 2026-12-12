@@ -681,3 +681,57 @@ fn tm_bypass_and_bridge_do_not_wait_for_unrelated_movements() {
         assert_eq!(queued, !bridge);
     }
 }
+
+#[test]
+fn native_policy_selects_a_successor_and_rejects_external_ego() {
+    let mut net = tm_intersection(0, 0.0, 0.0, 0.0, "42", false, false);
+    let entry = net.entry_lanes[0];
+    net.entry_lanes = vec![entry];
+    let next = net.driving_lanes[entry].successors[0];
+    let mut world = OpenWorldTraffic::new(
+        net,
+        TrafficFlowConfig {
+            target_vehicle_count: 1,
+            target_cyclist_count: Some(0),
+            traffic_model: TrafficModelPreset::MovaraNative,
+            ..Default::default()
+        },
+        42,
+    )
+    .unwrap();
+    let car = world.vehicles()[0].id;
+    let action = movara_core::AgentAction {
+        vehicle_id: car,
+        acceleration_mps2: -2.0,
+        next_lane_index: Some(next),
+    };
+    world.step_with_actions(0.02, &[action]).unwrap();
+    assert_eq!(
+        world.vehicles()[0].longitudinal_step.unwrap().agent_action,
+        Some(action)
+    );
+    for _ in 0..600 {
+        world.step(0.02).unwrap();
+        let v = &world.vehicles()[0];
+        assert_eq!(v.id, car);
+        assert!(v.longitudinal_step.unwrap().agent_action.is_none());
+        if v.lane_index != entry {
+            break;
+        }
+    }
+    assert_eq!(world.vehicles()[0].lane_index, next);
+    world.set_ego_external_physics(true).unwrap();
+    let before = world.entity_snapshots();
+    assert!(
+        world
+            .step_with_actions(
+                0.02,
+                &[movara_core::AgentAction {
+                    next_lane_index: None,
+                    ..action
+                }]
+            )
+            .is_err()
+    );
+    assert_eq!(world.entity_snapshots(), before);
+}

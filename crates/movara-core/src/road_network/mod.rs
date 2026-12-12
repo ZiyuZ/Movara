@@ -319,10 +319,22 @@ pub enum StopReason {
     ExternalEgo,
 }
 
+/// One local policy proposal. Acceleration expires after one tick. A supplied
+/// outgoing lane stays selected until the vehicle enters it or the model changes.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentAction {
+    pub vehicle_id: u64,
+    pub acceleration_mps2: f64,
+    pub next_lane_index: Option<usize>,
+}
+
 /// Longitudinal decisions for the last automatic step. Speeds are in m/s.
 /// Compare with [`NetworkVehicle::speed`] for the executed result.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct LongitudinalStep {
+    /// Unconstrained proposal, before road, driver and safety limits.
+    pub agent_action: Option<AgentAction>,
     pub start_speed: f64,
     pub leader_id: Option<u64>,
     pub leader_gap_m: Option<f64>,

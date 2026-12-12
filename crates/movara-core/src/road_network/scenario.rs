@@ -31,7 +31,61 @@ impl OpenWorldTraffic {
     }
 
     pub fn step(&mut self, dt: f64) -> Result<TrafficStepStats, CoreError> {
+        self.step_with_actions(dt, &[])
+    }
+
+    /// Validate the complete batch before consuming events or advancing time.
+    /// Vehicles omitted from this tick continue under the native driver.
+    pub fn step_with_actions(
+        &mut self,
+        dt: f64,
+        actions: &[super::AgentAction],
+    ) -> Result<TrafficStepStats, CoreError> {
+        use crate::opendrive::parameter_error;
         crate::motion::validate_dt(dt)?;
+        if !actions.is_empty() && self.traffic_model() != crate::TrafficModelPreset::MovaraNative {
+            return Err(parameter_error(
+                "actions",
+                "vehicle actions require MovaraNative",
+            ));
+        }
+        let mut proposals = BTreeMap::new();
+        for &action in actions {
+            if !action.acceleration_mps2.is_finite() {
+                return Err(parameter_error(
+                    "acceleration_mps2",
+                    "expected finite acceleration",
+                ));
+            }
+            let car = self
+                .scenario_vehicle(EntityId(action.vehicle_id))
+                .ok_or_else(|| {
+                    parameter_error(
+                        "vehicle_id",
+                        format!(
+                            "expected automatic motor vehicle, got {}",
+                            action.vehicle_id
+                        ),
+                    )
+                })?;
+            if let Some(next) = action.next_lane_index {
+                let lane = &self.network.driving_lanes[car.lane_index];
+                if car.lane_change.is_some()
+                    || !self.network.motor_successors(lane).any(|i| i == next)
+                {
+                    return Err(parameter_error(
+                        "next_lane_index",
+                        "expected a motor successor outside an active lane change",
+                    ));
+                }
+            }
+            if proposals.insert(car.id, action).is_some() {
+                return Err(parameter_error(
+                    "vehicle_id",
+                    format!("duplicate vehicle {}", car.id),
+                ));
+            }
+        }
         let next = crate::error::ensure_finite("sim_time", self.event_time + dt)?;
         let mut events = Vec::new();
         let mut engine = std::mem::take(&mut self.event_engine);
@@ -50,7 +104,7 @@ impl OpenWorldTraffic {
         } else {
             engine.update(self, self.event_time, dt, &mut events)
         };
-        let stats = self.step_traffic(dt, &intents);
+        let stats = self.step_traffic(dt, &intents, &proposals);
         if stats.is_ok() {
             engine.finish_step(self, next, &mut events);
         }
