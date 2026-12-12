@@ -42,18 +42,32 @@ func _initialize() -> void:
 	check(project.read(entry.source).is_empty(), "Open")
 	project.change(1, {"forward": 3})
 	var saved := library.save(project, "Changed", entry)
-	check(saved.ok and not project.dirty() and saved.entry.revision == 2, "Save")
+	check(saved.ok and not project.dirty() and saved.entry.revision == 2, "Save " + str(saved))
+	if not saved.ok:
+		quit(1)
+		return
 	check(library.entries().size() == 1 and library.entries()[0].id == entry.id, "Stable ID")
 	check(not library.save(project, "Stale", entry).ok, "Conflicting save")
 	check(not Package.scene_settings(project.path).config.trees.is_empty(), "Sidecar lost")
 	check(library.rename_scene(saved.entry, "Renamed") == OK and library.entries()[0].name == "Renamed", "Rename")
 	var exported := library.export_scene(saved.entry, test)
-	check(exported.ok and not library.export_scene(saved.entry, test).ok, "Export collision")
+	if not exported.ok:
+		printerr(exported)
+		quit(1)
+		return
+	check(not library.export_scene(saved.entry, test).ok, "Export collision")
 	var copy := library.publish(library.stage_source(exported.path.path_join(saved.entry.file)))
 	check(copy.ok and copy.entry.id != entry.id and library.entries().size() == 2, "Round trip")
 	check(project.read(entry.source).is_empty() and project.roads[0].forward == 2, "Original changed")
 	check(not library.save(Project.new(), "Empty").entry.can_run, "Blank draft")
-	for item in [entry, saved.entry, copy.entry]:
+	library.remember(copy.entry.id)
+	check(library.entries()[0].id == copy.entry.id, "Recent scene selection")
+	var conflict := Project.new()
+	conflict.add(Vector2.ZERO, Vector2(90, 0))
+	conflict.add(Vector2(20, -30), Vector2(20, 30))
+	var draft := library.save(conflict, "Conflicting roads")
+	check(draft.ok and not draft.entry.can_run and not draft.entry.issue.is_empty(), "Keep editable conflict " + str(draft))
+	for item in [entry, saved.entry, copy.entry, draft.get("entry", entry)]:
 		library._cleanup(item.output)
 	library._cleanup(test)
 	if not failed:
