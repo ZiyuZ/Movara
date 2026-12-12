@@ -7,6 +7,8 @@
 //! - Catch all `Result` errors safely, log via `godot_error!`, and halt simulation without
 //!   ever panicking across the FFI boundary.
 
+mod scene;
+
 use std::net::TcpStream;
 use std::path::Path;
 use std::time::Duration;
@@ -363,29 +365,11 @@ impl MovaraBridge {
         }
     }
 
-    /// Convert road data without constructing a simulation or mutating the active world.
-    #[func]
-    pub fn compile_scene_network(&mut self, source: GString, output: GString) -> GString {
-        match movara_scene::compile_network(
-            Path::new(&source.to_string()),
-            Path::new(&output.to_string()),
-        ) {
-            Ok(key) => {
-                self.last_error.clear();
-                GString::from(key.as_str())
-            }
-            Err(err) => {
-                self.fail_non_fatal(err.to_string());
-                GString::new()
-            }
-        }
-    }
-
     /// Load road data from a Movara scene or an OpenDRIVE source.
     #[func]
     pub fn load_opendrive_map(
         &mut self,
-        xodr_path: GString,
+        map_path: GString,
         target_vehicles: i64,
         dt: f64,
         seed: i64,
@@ -395,7 +379,7 @@ impl MovaraBridge {
                 "invalid OpenDRIVE parameters: target_vehicles={target_vehicles}, dt={dt}, seed={seed}"
             ));
         }
-        let path_str = xodr_path.to_string();
+        let path_str = map_path.to_string();
         let network = match movara_scene::load_network(Path::new(&path_str)) {
             Ok(n) => n,
             Err(err) => return self.fail_non_fatal(err.to_string()),

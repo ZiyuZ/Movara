@@ -1,0 +1,232 @@
+extends RefCounted
+## Shared by the offline importer and lazy client import. No UI or world state.
+
+const Importer := preload("res://scripts/scene_importer.gd")
+const FORMAT := "movara.scene"
+const VERSION := 1
+const MANIFEST := "scene.movara"
+
+
+static func failed(reason: String) -> Dictionary:
+	return {"ok": false, "error": reason}
+
+
+static func project_root() -> String:
+	if OS.has_feature("editor"):
+		return ProjectSettings.globalize_path("res://").path_join("..").simplify_path()
+	return OS.get_executable_path().get_base_dir()
+
+
+static func cache_path(folder: String) -> String:
+	var base := project_root().path_join(".cache/maps") if OS.has_feature("editor") else ProjectSettings.globalize_path("user://cache/maps")
+	return base.path_join(folder.get_file() + "-" + folder.sha256_text().left(12))
+
+
+static func source(folder: String) -> Dictionary:
+	var stem := folder.get_basename() if folder.get_extension() == "xodr" else folder.path_join(folder.get_file())
+	var name := stem.get_file()
+	var model := ""
+	for ext in [".glb", ".gltf"]:
+		if FileAccess.file_exists(stem + ext):
+			model = stem + ext
+			break
+	return {"name": name, "source": stem + ".xodr", "model": model, "output": cache_path(folder)}
+
+
+static func discover(builtin: String) -> Array[Dictionary]:
+	var maps: Array[Dictionary] = [{"id": builtin, "name": "Built-in Ring", "source": ""}]
+	var root := project_root()
+	var roots := {"local": root.path_join(".local/maps"), "assets": root.path_join("assets/maps"),
+		"user": ProjectSettings.globalize_path("user://maps")}
+	for scope: String in roots:
+		var dir := DirAccess.open(roots[scope])
+		if dir == null:
+			continue
+		for sub in dir.get_directories():
+			var folder := dir.get_current_dir().path_join(sub)
+			var path := folder.path_join(MANIFEST)
+			var entry := source(folder)
+			if FileAccess.file_exists(path):
+				var info := _manifest(path)
+				if info.is_empty():
+					push_warning("Unsupported scene package: " + path)
+					continue
+				entry = {"name": info.name, "source": path, "model": "", "output": folder}
+			elif not FileAccess.file_exists(entry.source):
+				continue
+			entry.id = "map.%s.%s" % [scope, sub.to_snake_case()]
+			maps.append(entry)
+	return maps
+
+
+static func _digest(value: Variant) -> bool:
+	return value is String and value.length() == 64 and value.is_valid_hex_number(false) and not value.begins_with("-") and not value.begins_with("+")
+
+
+static func _manifest(path: String) -> Dictionary:
+	if not FileAccess.file_exists(path):
+		return {}
+	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not data is Dictionary or data.get("format") != FORMAT or data.get("version") != VERSION:
+		return {}
+	if not _digest(data.get("network")) or not data.get("name") is String:
+		return {}
+	if data.has("visual") and not _digest(data.visual):
+		return {}
+	data.version = VERSION
+	return data
+
+
+static func prepare(entry: Dictionary) -> Dictionary:
+	var path: String = entry.output.path_join(MANIFEST)
+	var info := _manifest(path)
+	if entry.source == path:
+		if info.is_empty():
+			return failed("Invalid or incompatible package: " + path)
+		return {"ok": true, "path": path, "info": info, "model": "", "compiled": true, "network_hit": true}
+	var key := FileAccess.get_sha256(entry.source)
+	if key.is_empty():
+		return failed("Cannot read map source: " + entry.source)
+	var hit: bool = info.get("network_source") == key
+	if hit:
+		hit = FileAccess.get_sha256(entry.output.path_join(info.network + ".json")) == info.network
+	if not hit:
+		var compiler := MovaraSceneCompiler.new()
+		var digest := compiler.compile_network(entry.source, entry.output)
+		if digest.is_empty():
+			return failed(compiler.last_error())
+		info = {"format": FORMAT, "version": VERSION, "network": digest, "network_source": key}
+	if entry.model.is_empty():
+		clear_visual(info)
+	info.name = entry.name
+	return {"ok": true, "path": path, "info": info, "model": entry.model, "compiled": false, "network_hit": hit}
+
+
+static func clear_visual(info: Dictionary) -> void:
+	for key in ["visual", "visual_source", "visual_version", "engine", "batch_vegetation"]:
+		info.erase(key)
+
+
+static func open(entry: Dictionary) -> Dictionary:
+	# The Rust binding is main-thread only. The heavy visual read runs separately.
+	var package := prepare(entry)
+	if package.ok:
+		var err := publish(package)
+		if err != OK:
+			return failed("Cannot publish network: " + error_string(err))
+	return package
+
+
+static func publish(package: Dictionary) -> Error:
+	if package.compiled:
+		return OK
+	var path: String = package.path
+	var content := JSON.stringify(package.info, "\t") + "\n"
+	if FileAccess.file_exists(path) and FileAccess.get_file_as_string(path) == content:
+		return OK
+	var temp := path + ".%d.tmp" % OS.get_process_id()
+	var file := FileAccess.open(temp, FileAccess.WRITE)
+	if file == null:
+		return FileAccess.get_open_error()
+	var written := file.store_string(content)
+	file.close()
+	if not written:
+		return ERR_FILE_CANT_WRITE
+	return DirAccess.rename_absolute(temp, path)
+
+
+static func _visual_key(path: String, batch: bool) -> String:
+	var hash := FileAccess.get_sha256(path)
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null or hash.is_empty():
+		return ""
+	var json_text: String
+	if path.get_extension() == "glb":
+		if file.get_length() < 20 or file.get_32() != 0x46546c67:
+			return ""
+		file.seek(12)
+		var size := file.get_32()
+		if size > file.get_length() - 20 or file.get_32() != 0x4e4f534a:
+			return ""
+		json_text = file.get_buffer(size).get_string_from_utf8()
+	else:
+		json_text = file.get_as_text()
+	var gltf: Variant = JSON.parse_string(json_text)
+	if not gltf is Dictionary:
+		return ""
+	for field in ["buffers", "images"]:
+		for item in gltf.get(field, []):
+			var uri: String = item.get("uri", "")
+			if uri.is_empty() or uri.begins_with("data:"):
+				continue
+			var dep := FileAccess.get_sha256(path.get_base_dir().path_join(uri.uri_decode()))
+			if dep.is_empty():
+				return ""
+			hash += dep
+	return ("%s:%s:%s:%s" % [hash, Importer.VISUAL_VERSION, Engine.get_version_info().hex, batch]).sha256_text()
+
+
+static func _read_visual(package: Dictionary, batch: bool) -> Dictionary:
+	var info: Dictionary = package.info
+	var key := ""
+	if not package.compiled:
+		key = _visual_key(package.model, batch)
+		if key.is_empty():
+			return failed("Cannot read model or dependencies: " + package.model)
+	if package.compiled or (info.has("visual") and key == info.get("visual_source")):
+		var path: String = package.path.get_base_dir().path_join(info.visual + ".scn")
+		if info.get("engine") != Engine.get_version_info().hex or info.get("visual_version") != Importer.VISUAL_VERSION:
+			return failed("Incompatible visual version, reimport the scene.")
+		if FileAccess.get_sha256(path) == info.visual:
+			var result := Importer.load_visual(path)
+			result.cache_hit = true
+			return result
+		if package.compiled:
+			return failed("Missing or damaged visual: " + path)
+		push_warning("Rebuilding damaged visual cache: " + path)
+	var parsed := Importer.parse(package.model)
+	parsed.key = key
+	return parsed
+
+
+static func has_visual(package: Dictionary) -> bool:
+	return package.info.has("visual") if package.compiled else not package.model.is_empty()
+
+
+static func load_visual(package: Dictionary, tree: SceneTree, batch := true,
+		progress := Callable(), converting := Callable()) -> Dictionary:
+	if not has_visual(package):
+		return failed("This map contains only road data.")
+	var worker := Thread.new()
+	var err := worker.start(_read_visual.bind(package, batch))
+	if err != OK:
+		return failed(error_string(err))
+	while worker.is_alive():
+		await tree.process_frame
+	var parsed: Dictionary = worker.wait_to_finish()
+	if not parsed.ok or parsed.get("cache_hit", false):
+		return parsed
+	if converting.is_valid():
+		await converting.call()
+	var built := await Importer.build(parsed, tree, progress, batch)
+	if not built.ok:
+		return built
+	var folder: String = package.path.get_base_dir()
+	var temp := folder.path_join(".visual-%d.scn" % OS.get_process_id())
+	err = Importer.save_visual(built, temp)
+	if err == OK:
+		var digest := FileAccess.get_sha256(temp)
+		if digest.is_empty():
+			err = ERR_FILE_CANT_READ
+		else:
+			err = DirAccess.rename_absolute(temp, folder.path_join(digest + ".scn"))
+			if err == OK:
+				package.info.merge({"visual": digest, "visual_source": parsed.key,
+					"visual_version": Importer.VISUAL_VERSION, "engine": Engine.get_version_info().hex,
+					"batch_vegetation": batch}, true)
+				err = publish(package)
+	if err != OK:
+		built.scene.free()
+		return failed("Cannot save scene package: " + error_string(err))
+	built.cache_hit = false
+	return built

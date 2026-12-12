@@ -25,6 +25,11 @@ test:
 run-server *args="":
     cargo.exe run -p movara-server -- {{ args }}
 
+[positional-arguments]
+import-map *args="":
+    cargo.exe build -p movara-gdext --locked
+    godot --headless --path client -s tools/import_map.gd -- "$@"
+
 import-humanoids *args="":
     godot --headless --path client -s tools/import_humanoids.gd -- {{ args }}
 
