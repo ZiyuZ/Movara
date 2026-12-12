@@ -60,10 +60,18 @@ static func semantic_tier(pixels_per_meter: float) -> int:
 
 func build(network: Dictionary) -> void:
 	_batches.clear()
+	_road_geometry(network)
+	for run in LaneGeometry.continuous_runs(network.get("driving_lanes", [])):
+		_guide(LaneGeometry.polyline(run))
+	_bake()
+
+
+# Shared road geometry. The semantic scene keeps elevation for each vertex.
+func _road_geometry(network: Dictionary) -> void:
 	var junctions := {}
 	for surface in network.get("road_surfaces", []):
 		_surface(surface)
-		if surface.get("junction_id") == null or surface.kind not in ["driving", "curb", "bidirectional"]:
+		if surface.get("junction_id") == null or surface.kind not in ["driving", "curb", "bidirectional", "shoulder"]:
 			continue
 		if not junctions.has(surface.junction_id):
 			junctions[surface.junction_id] = {}
@@ -83,9 +91,6 @@ func build(network: Dictionary) -> void:
 	for signal_data in network.get("signals", []):
 		if signal_data.get("name") == "StopLine":
 			_stop_line(signal_data, lanes)
-	for run in LaneGeometry.continuous_runs(lanes):
-		_guide(LaneGeometry.polyline(run))
-	_bake()
 
 
 # The built-in intersection has analytic dimensions, no source roadMark records.
@@ -213,7 +218,11 @@ func _fill_seams(samples: Dictionary) -> void:
 		var low := minf(samples[a][0], minf(samples[b][0], samples[c][0]))
 		var high := maxf(samples[a][0], maxf(samples[b][0], samples[c][0]))
 		if high - low < 0.6:
-			_batch(low, Pass.INFILL).quad(a, b, c, a, ASPHALT)
+			_seam(a, b, c, samples[a][0], samples[b][0], samples[c][0])
+
+
+func _seam(a: Vector2, b: Vector2, c: Vector2, za: float, zb: float, zc: float) -> void:
+	_batch(minf(za, minf(zb, zc)), Pass.INFILL).quad(a, b, c, a, ASPHALT)
 
 
 func _surface(surface: Dictionary) -> void:
@@ -308,8 +317,10 @@ func _stroke(mark: Dictionary, color: Color, width: float, offset: float, start:
 				var v := (finish - s0) / (s1 - s0)
 				var left := offset + width * 0.5
 				var right := offset - width * 0.5
-				var batch := _batch((points[i - 1].z + points[i].z) * 0.5, layer)
-				batch.quad(a.lerp(b, u) + n0.lerp(n1, u) * left, a.lerp(b, v) + n0.lerp(n1, v) * left,
+				var z0 := float(points[i - 1].z)
+				var z1 := float(points[i].z)
+				_paint(layer, lerpf(z0, z1, u), lerpf(z0, z1, v),
+					a.lerp(b, u) + n0.lerp(n1, u) * left, a.lerp(b, v) + n0.lerp(n1, v) * left,
 					a.lerp(b, v) + n0.lerp(n1, v) * right, a.lerp(b, u) + n0.lerp(n1, u) * right, color)
 		n0 = n1
 
@@ -327,11 +338,10 @@ func _crosswalk(crossing: Dictionary) -> void:
 	var pitch := span / count
 	var side := axis.orthogonal() * width * 0.47
 	for layer in [Pass.MID, Pass.DETAIL]:
-		var batch := _batch(crossing.center.z, layer)
 		for i in count:
 			var p := center + axis * ((i + 0.5) * pitch - span * 0.5)
 			var half := axis * (pitch * 0.25)
-			batch.quad(p - half - side, p + half - side, p + half + side, p - half + side, WHITE)
+			_paint(layer, crossing.center.z, crossing.center.z, p - half - side, p + half - side, p + half + side, p - half + side, WHITE)
 
 
 func _stop_line(marker: Dictionary, lanes: Array) -> void:
@@ -378,7 +388,11 @@ func _stop_line(marker: Dictionary, lanes: Array) -> void:
 	var side := axis.orthogonal() * 0.18
 	var a := center + axis * anchor.x
 	var b := center + axis * anchor.y
-	_batch(marker.position.z, Pass.DETAIL).quad(a - side, b - side, b + side, a + side, WHITE)
+	_paint(Pass.DETAIL, marker.position.z, marker.position.z, a - side, b - side, b + side, a + side, WHITE)
+
+
+func _paint(layer: int, z0: float, z1: float, a: Vector2, b: Vector2, c: Vector2, d: Vector2, color: Color) -> void:
+	_batch((z0 + z1) * 0.5, layer).quad(a, b, c, d, color)
 
 
 # Lateral offset, half-width and travel direction at the painted cross-section.

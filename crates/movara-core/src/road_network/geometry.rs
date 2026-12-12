@@ -278,6 +278,7 @@ impl RoadNetwork {
                     position,
                     heading,
                     dynamic: signal.dynamic,
+                    z_offset: signal.z_offset,
                     signal_group,
                 });
             }

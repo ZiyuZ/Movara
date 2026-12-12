@@ -59,9 +59,13 @@ static func build(parsed: Dictionary, tree: SceneTree = null, progress: Callable
 	if scene_node == null:
 		return {"ok": false, "error": "GLTFDocument.generate_scene returned null", "collider_meshes": 0}
 
+	return await prepare_scene(scene_node, SpatialFrame.normalize_map_root(scene_node), tree, progress, batch_vegetation)
+
+
+static func prepare_scene(scene_node: Node3D, flipped: bool, tree: SceneTree, progress: Callable, batch_vegetation: bool) -> Dictionary:
 	var data := {
 		"ok": true, "scene": scene_node, "collider_meshes": 0,
-		"flipped_fixed": SpatialFrame.normalize_map_root(scene_node),
+		"flipped_fixed": flipped,
 		"vegetation_instances": 0, "vegetation_batches": 0,
 		"surfaces": [], "props": [], "signals": [],
 		"streetlight_positions": [], "streetlight_lens_sizes": [],

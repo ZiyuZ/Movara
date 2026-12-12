@@ -134,6 +134,9 @@ pub struct SignalMarker3D {
     pub position: Vec3,
     pub heading: f64,
     pub dynamic: bool,
+    /// Height of the signal's reference point above the road surface.
+    #[serde(default)]
+    pub z_offset: f64,
     #[serde(default)]
     pub sign: Option<TrafficSign>,
     /// Indices into RoadNetwork::driving_lanes at the signal station.

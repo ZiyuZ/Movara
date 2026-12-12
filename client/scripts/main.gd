@@ -2614,9 +2614,10 @@ func _run_headless_verification() -> void:
 
 func _run_opendrive_verification() -> void:
 	print("OPENDRIVE_VERIFY_START")
-	for name_str in ["ScenarioBasic", "TunnelAndBridge", "USCityBlockBidirectional"]:
-		var entry := ScenePackage.source(ScenePackage.project_root().path_join(".local/maps").path_join(name_str))
-		if not FileAccess.file_exists(entry.source) or entry.model.is_empty():
+	for name_str in ["Town10HD_Opt", "ScenarioBasic", "TunnelAndBridge", "USCityBlockBidirectional"]:
+		var folder := "assets/maps" if name_str == "Town10HD_Opt" else ".local/maps"
+		var entry := ScenePackage.source(ScenePackage.project_root().path_join(folder).path_join(name_str))
+		if not FileAccess.file_exists(entry.source) and folder == ".local/maps":
 			print("SKIP: ", name_str)
 			continue
 		var package := ScenePackage.open(entry)
@@ -2634,6 +2635,10 @@ func _run_opendrive_verification() -> void:
 			get_tree().quit(1)
 			return
 		var colliders := int(res.get("collider_meshes", 0))
+		if name_str == "Town10HD_Opt" and (res.signal_bulbs != 51 or net.name != name_str):
+			printerr("FAIL: semantic scene lost its signal heads or network name")
+			get_tree().quit(1)
+			return
 		if colliders <= 0:
 			printerr("FAIL: no road colliders generated for ", name_str)
 			get_tree().quit(1)

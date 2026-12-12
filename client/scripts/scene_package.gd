@@ -1,10 +1,11 @@
 extends RefCounted
 ## Shared by the offline importer and lazy client import. No UI or world state.
 
+const SemanticScene := preload("res://scripts/semantic_scene.gd")
 const Importer := preload("res://scripts/scene_importer.gd")
 const FORMAT := "movara.scene"
 const VERSION := 1
-const NETWORK_REVISION := 6
+const NETWORK_REVISION := 7
 const MANIFEST := "scene.movara"
 
 
@@ -104,7 +105,7 @@ static func prepare(entry: Dictionary) -> Dictionary:
 		# The visual reader checks the source and renderer version independently.
 		info.merge({"format": FORMAT, "version": VERSION, "network": digest,
 			"network_source": key, "network_revision": NETWORK_REVISION}, true)
-	if entry.model.is_empty():
+	if entry.model.is_empty() and info.get("visual_source") != SemanticScene.cache_key(info.network):
 		clear_visual(info)
 	info.name = entry.name
 	return {"ok": true, "path": path, "info": info, "model": entry.model, "compiled": false, "network_hit": hit}
@@ -177,7 +178,10 @@ static func _visual_key(path: String, batch: bool) -> String:
 static func _read_visual(package: Dictionary, batch: bool) -> Dictionary:
 	var info: Dictionary = package.info
 	var key := ""
-	if not package.compiled:
+	var generate: bool = package.model.is_empty() and not package.compiled
+	if generate:
+		key = SemanticScene.cache_key(info.network)
+	elif not package.compiled:
 		key = _visual_key(package.model, batch)
 		if key.is_empty():
 			return failed("Cannot read model or dependencies: " + package.model)
@@ -192,13 +196,19 @@ static func _read_visual(package: Dictionary, batch: bool) -> Dictionary:
 		if package.compiled:
 			return failed("Missing or damaged visual: " + path)
 		push_warning("Rebuilding damaged visual cache: " + path)
+	if generate:
+		var source: String = package.path.get_base_dir().path_join(info.network + ".json")
+		var network: Variant = JSON.parse_string(FileAccess.get_file_as_string(source))
+		if not network is Dictionary or network.get("road_surfaces", []).is_empty():
+			return failed("No road surfaces in " + source)
+		return {"ok": true, "key": key, "network": network}
 	var parsed := Importer.parse(package.model)
 	parsed.key = key
 	return parsed
 
 
 static func has_visual(package: Dictionary) -> bool:
-	return package.info.has("visual") if package.compiled else not package.model.is_empty()
+	return not package.compiled or package.info.has("visual")
 
 
 static func load_visual(package: Dictionary, tree: SceneTree, batch := true,
@@ -216,7 +226,12 @@ static func load_visual(package: Dictionary, tree: SceneTree, batch := true,
 		return parsed
 	if converting.is_valid():
 		await converting.call()
-	var built := await Importer.build(parsed, tree, progress, batch)
+	var built: Dictionary
+	if parsed.has("network"):
+		var generated := SemanticScene.new().generate(parsed.network)
+		built = await Importer.prepare_scene(generated, false, tree, progress, false)
+	else:
+		built = await Importer.build(parsed, tree, progress, batch)
 	if not built.ok:
 		return built
 	var folder: String = package.path.get_base_dir()
