@@ -82,6 +82,28 @@ print(world.native_observations(vehicle_id), result["impacts"])
 
 `world.pedestrian_occluder(vehicle_id, pedestrian_id)` 返回视线上的首辆遮挡车 ID，视线畅通时返回 `None`。无效编号或主体类型会抛出 `ValueError`。该查询可以配合[行人突现事件](../core/scenario_events.md#车辆遮挡下的行人突现)记录首次可见时刻。
 
+### 固定入口需求
+
+本地 OpenDRIVE 和场景包会话可设 `target_vehicle_count=0`，关闭自动补车。通过 `traffic_lanes()` 中的 `motor_entry` 获取可投放机动车的入口。调用 `try_enter_vehicle(lane_index)` 时，成功返回车辆 ID，入口暂时受阻返回 `None`，传入非入口索引会抛出 `ValueError`。调用本身不推进仿真，失败的尝试不消耗车辆编号或随机数。
+
+```python
+from collections import deque
+from movara import LocalSession
+
+world = LocalSession.from_opendrive("map.xodr", dt=0.1, target_vehicle_count=0)
+lane = next(row["index"] for row in world.traffic_lanes() if row["motor_entry"])
+planned = deque([0, 20, 40])
+entries = []
+for tick in range(300):
+    if planned and planned[0] <= tick:
+        vehicle_id = world.try_enter_vehicle(lane)
+        if vehicle_id is not None:
+            entries.append((vehicle_id, planned.popleft(), tick))
+    world.step()
+```
+
+示例用仿真步编号记录计划与实际入网时间。多入口实验应分别维护队列，并报告观测结束时仍在入口外的车辆数。参见[连续车流汇入](../core/sumo.md#连续车流汇入)。
+
 ### 逐车诊断
 
 `session.traffic_lanes()` 按有向车道索引返回路网目录。每项保留源道路编号、车道段、带符号的车道编号、长度、限速、路口归属和可通行的后继机动车道索引 `motor_successors`。同一份路网只需读取一次。

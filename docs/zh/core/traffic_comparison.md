@@ -26,7 +26,7 @@ python python/benchmarks/traffic_trace.py data/town.xodr --model CarlaTm --seed 
 
 | 参照实现 | 可复现的实验 | 还需独立验证 |
 | --- | --- | --- |
-| [SUMO 1.24.0](sumo.md) | Krauss 与 IDM 双车接近、计划停车，两种积分方式。另有固定红灯下的双车路网验证、六车绿灯放行、切入后急刹的纵向响应，以及 LC2013 靠右、分段收窄、双车让行和三车并排汇入 | 持续车流协作、多分支选道、感应信号相位、路口让行、随机慢化、入口需求与通行量 |
+| [SUMO 1.24.0](sumo.md) | Krauss 与 IDM 双车接近、计划停车，两种积分方式。另有固定红灯下的双车路网验证、六车绿灯放行、切入后急刹的纵向响应，以及 LC2013 靠右、分段收窄、双车让行、三车并排汇入和六组固定需求收窄 | 高负荷入口等待、真实匝道、多分支选道、感应信号相位、路口让行、随机慢化 |
 | [CARLA 1.0 Traffic Manager](carla_tm.md) | 四种直路速度目标下的踏板回放和闭环行驶，两种跟车距离下接近静止前车，两组移动前车急刹。另有 Town10HD_Opt 无灯路口两种到达次序的实跑记录和分段路网回归 | 切入、弯道、强制换道、横向控制、不同车型与持续排队 |
 | [Gipps 1981](conflict_resolution.md#跟驰模型) | Movara 内部的多步长、急刹和停车间距回归 | 独立参考实现与实测轨迹 |
 
@@ -34,7 +34,7 @@ python python/benchmarks/traffic_trace.py data/town.xodr --model CarlaTm --seed 
 
 ## SUMO 跟驰与执行
 
-[SUMO 反应时间说明](https://sumo.dlr.de/docs/Car-Following-Models/index.html) 区分仿真步长、决策间隔 `actionStepLength` 与期望时距 `tau`。Movara 每步重算跟驰，慢反应驾驶员可保持上一步的加速度，紧急制动可覆盖保持值。独立内核支持弹道和半隐式欧拉两种积分，路网使用弹道积分。详情见[参数与原生轨迹对照](sumo.md)。
+[SUMO 反应时间说明](https://sumo.dlr.de/docs/Car-Following-Models/index.html) 区分仿真步长、决策间隔 `actionStepLength` 与期望时距 `tau`。Movara 每步重算跟驰，慢反应驾驶员可保持上一步的加速度，紧急制动可覆盖保持值。独立内核支持弹道和半隐式欧拉两种积分，路网使用弹道积分。详情见[核心行为差异](sumo_behavior.md)和[参数与原生轨迹对照](sumo.md)。
 
 [SUMO 随机慢化](https://github.com/eclipse-sumo/sumo/blob/b72eb3fabc806681f8c9048999a33dd8d64092b1/src/microsim/cfmodels/MSCFModel_Krauss.cpp#L42-L95) 支持独立的 `sigmaStep`。Movara 按种子、车辆 ID 和步中点所在的时距区间采样，低速时减弱慢化幅度。比较排队启动时应先关闭两边的随机慢化，再单独测首车起步延迟和放行车头时距。
 
