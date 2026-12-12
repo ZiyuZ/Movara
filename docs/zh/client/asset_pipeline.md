@@ -1,10 +1,45 @@
 # 三维场景与模型资产制作与导入指南
 
-本文说明 Movara 客户端加载外部三维地图包与交通主体模型时的运行时自动优化管线，以及制作、导出新场景或新模型时的推荐规范与注意事项。
+## 独立地图导入工具
 
-## 运行时自动优化管线
+在仓库根目录运行下列命令。第一条从同名目录读取 `ScenarioBasic.xodr` 和可选的 `ScenarioBasic.glb` 或 `ScenarioBasic.gltf`，第二条仅从输出目录验证包。工具使用 Godot 无界面模式和 Rust 扩展，保留原始文件。
 
-Movara 在运行时动态解析外部 glTF 2.0（`.glb`）资产，无需将外部地图或车辆重新打包进客户端工程。所有新导入的地图场景与车辆模型都会自动经过以下标准化处理，无需手工修改模型文件：
+```powershell
+just import-map .local/maps/ScenarioBasic --out .cache/export/ScenarioBasic
+just import-map .cache/export/ScenarioBasic --verify
+just run-server --scene .cache/export/ScenarioBasic/scene.movara
+```
+
+也可指定路网文件和单独命名的外观文件，例如 `just import-map data/A.xodr --visual data/City.glb --out .cache/export/City`。相对路径以仓库根目录为基准。每张地图使用独立输出目录。省略 `--out` 时，工具按输入路径选择本地缓存目录并打印清单位置。
+
+| 选项 | 作用 |
+| --- | --- |
+| `--network-only` | 只编译路网。缺少三维源文件时也可生成纯路网包。 |
+| `--no-batch` | 保留独立灌木节点，便于与默认分块实例化结果对照。 |
+| `--verify` | 使用场景包目录校验版本、摘要和资源加载。无需原始地图。 |
+
+### 场景包 v1
+
+`scene.movara` 是 UTF-8 JSON 清单。格式标识为 `movara.scene`，版本为 `1`。清单不保存机器上的源文件路径。文件名由内容的 SHA-256 十六进制摘要构成。
+
+| 清单字段 | 产物 | 使用方 |
+| --- | --- | --- |
+| `network` | `<摘要>.json`，包含米制 Z 向上的有向车道、多段线、拓扑、信号、行人区域与冲突图 | Rust 服务端、Python 和 Godot |
+| `visual`（可选） | `<摘要>.scn`，含 Godot 场景、材质、碰撞、设施锚点和植被批次 | Godot 三维视图 |
+
+分发时复制清单及其引用的文件。服务端、Python 和电子地图可省略三维文件。Godot 三维加载要求匹配的引擎版本与视觉格式版本。摘要用于检测文件损坏，无法证明发布者身份。只加载可信来源的 Godot 场景包。
+
+开发时可把包放入 `.local/maps/<目录名>/`、`assets/maps/<目录名>/` 或 `user://maps/<目录名>/`。客户端优先识别目录中的清单。原始地图在首次打开时使用相同的导入流程，电子地图跳过三维转换。开发态缓存位于 `.cache/maps/`，导出客户端写入 `user://cache/maps/`。
+
+路网和三维资源分别检查输入内容。三维缓存还检查 glTF 外部缓冲区与贴图、引擎版本、视觉转换版本和分批选项。生成新文件后更新清单。复用同一输出目录时，旧摘要文件可能保留，分发时以当前清单为准。更换路网编码或编译规则时同步更新 Rust 与 Godot 的场景版本，修改三维转换时更新 `VISUAL_VERSION`。
+
+### 植被与设施处理
+
+导入器校正地图朝向，生成道路碰撞体并记录交通灯、路灯与表面节点。对于无动画场景中可独立处理的静态灌木，按共享网格、图层和 32 米网格分组。组内至少两个实例时使用 MultiMesh，记录 `vegetation` 标记、来源路径及变换。材质覆盖、蒙皮、混合形状和其他不满足条件的节点保留原状。分批沿用原网格，程序化树种生成和替换见[植被设计](vegetation.md)。
+
+如需逐实例对照本地源地图和保存后的场景，运行 `godot --headless --path client -s tools/verify_scene_visual.gd -- ScenarioBasic TunnelAndBridge USCityBlockBidirectional`。该检查覆盖变换、贴图、碰撞、设施和挂载。可见画面和帧耗时需要在实际图形后端分别验证。
+
+## 贴图与材质处理
 
 ### 1. 贴图限幅、Mipmap 生成与硬件压缩
 
@@ -20,7 +55,7 @@ Movara 在运行时动态解析外部 glTF 2.0（`.glb`）资产，无需将外�
 
 按照 glTF 2.0 规范，材质若省略 `metallicFactor` 字段，解析器默认按 `1.0`（纯金属）处理。部分建模与道路软件导出的砖墙、混凝土、石材、木饰面与路面材质会省略该字段，导致非金属表面在 PBR 渲染下漫反射归零，在建筑墙面呈现大面积黑色噪点。
 
-客户端在挂载地图 `.glb` 时自动执行材质规范化：
+导入器在转换地图时执行材质规范化：
 
 - 识别非金属建筑、路面与环境材质，将异常缺省的 `metallic` 归零，恢复正常漫反射与粗糙度表现。
 - 将容易产生颗粒噪点的抖动透明模式（`ALPHA_HASH`）统一转换为边界清晰的 `ALPHA_SCISSOR`。
