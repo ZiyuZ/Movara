@@ -99,6 +99,9 @@ fn decode(bytes: &[u8]) -> Result<RoadNetwork, CoreError> {
 pub fn load_network(path: &Path) -> Result<RoadNetwork, CoreError> {
     match path.extension().and_then(|s| s.to_str()) {
         Some("xodr") => RoadNetwork::from_opendrive(&parse_xodr_file(path)?, 2.5),
+        Some("json") if path.to_string_lossy().ends_with(".movara.json") => {
+            compile_road_project(std::str::from_utf8(&read(path)?).map_err(invalid)?)
+        }
         Some("movara") => {
             let manifest: Manifest = serde_json::from_slice(&read(path)?).map_err(invalid)?;
             if manifest.format != "movara.scene" || manifest.version != 1 {
@@ -156,6 +159,20 @@ mod tests {
         ));
         fs::create_dir(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn saved_project_and_trial_share_the_same_network() {
+        let dir = package_directory();
+        let path = dir.join("angled.movara.json");
+        let data = r#"{"version":1,"roads":[{"id":4,"start":[-54.3,10],"end":[32,-21.4],"forward":3,"reverse":2}]}"#;
+        fs::write(&path, data).unwrap();
+        let key = compile_network(&path, &dir).unwrap();
+        let bytes = read(&dir.join(format!("{key}.json"))).unwrap();
+        assert_eq!(decode(&bytes).unwrap(), compile_road_project(data).unwrap());
+        fs::remove_file(path).unwrap();
+        fs::remove_file(dir.join(format!("{key}.json"))).unwrap();
+        fs::remove_dir(dir).unwrap();
     }
 
     #[test]

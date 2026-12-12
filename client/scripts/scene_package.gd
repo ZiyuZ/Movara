@@ -25,6 +25,9 @@ static func cache_path(folder: String) -> String:
 
 
 static func source(folder: String) -> Dictionary:
+	if folder.ends_with(".movara.json"):
+		return {"name": folder.get_file().trim_suffix(".movara.json"), "source": folder,
+			"model": "", "output": cache_path(folder)}
 	var stem := folder.get_basename() if folder.get_extension() == "xodr" else folder.path_join(folder.get_file())
 	var name := stem.get_file()
 	var model := ""
@@ -108,7 +111,8 @@ static func prepare(entry: Dictionary) -> Dictionary:
 	var settings := {}
 	if entry.model.is_empty():
 		# A malformed sidecar affects 3D only. Digital maps can still use the network.
-		settings = SemanticScene.Details.read_config(entry.source.get_basename() + ".scene.json")
+		var stem: String = entry.source.trim_suffix(".movara.json") if entry.source.ends_with(".movara.json") else entry.source.get_basename()
+		settings = SemanticScene.Details.read_config(stem + ".scene.json")
 		if settings.ok and info.get("visual_source") != SemanticScene.cache_key(info.network, settings.config):
 			clear_visual(info)
 	info.name = entry.name

@@ -22,7 +22,7 @@ func _path(value: String) -> String:
 func _run() -> void:
 	var args := Array(OS.get_cmdline_user_args())
 	if args.is_empty() or "--help" in args:
-		print("just import-map <source-folder|file.xodr> [--visual <file.glb>] [--out <folder>] [--network-only] [--no-batch]\njust import-map <package-folder> --verify")
+		print("just import-map <source-folder|file.xodr|file.movara.json> [--visual <file.glb>] [--out <folder>] [--network-only] [--no-batch]\njust import-map <package-folder> --verify")
 		quit(0 if "--help" in args else 1)
 		return
 	var started := Time.get_ticks_msec()
