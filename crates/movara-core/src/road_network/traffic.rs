@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
+use crate::conflict_graph::{ConflictKind, ConflictZone};
 use crate::contact::{ActiveContact, footprints_overlap};
 use crate::entity::{ContactId, EntityId, EntityKind, Footprint, PedestrianBehaviorState};
 use crate::environment::RoadHazard;
@@ -23,6 +24,36 @@ use super::{
     RoadNetwork, TrafficFlowConfig, TrafficStepStats, are_vertically_separated,
 };
 use super::{StopReason, impacts::DrivenPath};
+
+fn shared_exit(lane: &DirectedLane, other: &DirectedLane, zone: &ConflictZone) -> bool {
+    zone.kind == ConflictKind::Merging
+        && lane.successors.len() == 1
+        && lane.successors == other.successors
+        && zone.my_s_exit >= lane.length
+        && zone.other_s_exit >= other.length
+}
+
+// Follow traffic already in a shared merge by distance to its common exit.
+// Connector origins may differ, so their local stations are not comparable.
+fn merged_headway(
+    lane: &DirectedLane,
+    station: f64,
+    other: &DirectedLane,
+    other_station: f64,
+    zone: &ConflictZone,
+) -> Option<f64> {
+    if !shared_exit(lane, other, zone)
+        || station < zone.my_s_enter - CROSS_LANE_RANGE_M
+        || other_station <= zone.other_s_enter - CONFLICT_STOP_MARGIN
+    {
+        return None;
+    }
+    let delta = (lane.length - station) - (other.length - other_station);
+    // Until the other vehicle is clearly ahead, keep entry arbitration.
+    // Once inside, neither driver should yield to a car following behind.
+    let inside = station > zone.my_s_enter - CONFLICT_STOP_MARGIN;
+    (delta > CONFLICT_STOP_MARGIN || (inside && delta < -CONFLICT_STOP_MARGIN)).then_some(delta)
+}
 
 const SIGNAL_STOP_MARGIN: f64 = 1.5;
 pub(super) const FOLLOW_MARGIN_M: f64 = 3.2;
@@ -950,6 +981,29 @@ impl OpenWorldTraffic {
                 cruise = cruise
                     .min(self.network.driving_lanes[change.target_lane].speed_limit)
                     .min(curve_speed);
+            }
+            // A long merge can have two distinct connector IDs over the same
+            // strip of pavement. Use the same observation time as normal following.
+            for zone in self.network.lane_conflicts(lane.index) {
+                if zone.my_s_enter - station > CROSS_LANE_RANGE_M {
+                    break;
+                }
+                if zone.kind != ConflictKind::Merging || zone.my_s_exit < lane.length {
+                    continue;
+                }
+                let other = &self.network.driving_lanes[zone.other_lane];
+                for &(id, s, v) in &leaders_at_start[zone.other_lane] {
+                    if id != vehicle.id
+                        && let Some(ahead) = merged_headway(lane, station, other, s, zone)
+                        && ahead > 0.0
+                    {
+                        let distance = ahead - center_clearance(id);
+                        if distance < gap {
+                            (gap, leader_speed, leader_decel, lead_id) =
+                                (distance, v, apparent_decel(id), id);
+                        }
+                    }
+                }
             }
             // A leader just beyond a section boundary is still ahead of us.
             if let Some(next) = vehicle
@@ -2124,37 +2178,65 @@ impl OpenWorldTraffic {
             }
             let stop = zone.my_s_enter - CONFLICT_STOP_MARGIN;
             let inside = vehicle.lane_index == lane_index && station > stop;
+            let lane = &self.network.driving_lanes[lane_index];
+            let other_lane = &self.network.driving_lanes[zone.other_lane];
+            // The nearest approach must go before a car farther back in the
+            // competing queue. Otherwise arrival order can cycle across lanes.
+            let merging = shared_exit(lane, other_lane, zone);
+            let approach = |distance: f64| if merging { distance.max(0.0) } else { 0.0 };
             let priority = (
                 !inside,
                 self.lane_signs[lane_index].must_yield(zone.my_s_enter, zone.my_s_exit),
                 !self.network.driving_lanes[vehicle.lane_index].is_junction_lane,
+                approach(stop - station),
                 vehicle.id,
             );
-            let other_lane = &self.network.driving_lanes[zone.other_lane];
             let other_yields =
                 self.lane_signs[zone.other_lane].must_yield(zone.other_s_enter, zone.other_s_exit);
+            let other_stop = zone.other_s_enter - CONFLICT_STOP_MARGIN;
             if occupants[zone.other_lane].iter().any(|&(id, s, speed)| {
-                let other_stop = zone.other_s_enter - CONFLICT_STOP_MARGIN;
-                id != vehicle.id
-                    && s >= zone.other_s_enter - CROSS_LANE_RANGE_M
-                    && s <= zone.other_s_exit
-                    // A long merge can remain occupied far downstream. Its local conflict
-                    // is only relevant when the other body is close enough to interact.
-                    && (zone.kind != crate::conflict_graph::ConflictKind::Merging
-                        || {
-                            let nearby=|pose:Pose3|{
-                                let dx=pose.position.x-vehicle.pose.position.x;
-                                let dy=pose.position.y-vehicle.pose.position.y;
-                                dx.hypot(dy)<=CROSS_LANE_RANGE_M+0.5*speed
-                            };
-                            if self.traffic_model()==TrafficModelPreset::MovaraNative && !vehicle.is_cyclist(){
-                                self.network.sample_lane_pose(zone.other_lane,s).is_ok_and(nearby)
-                            }else{
-                                self.vehicle_by_id(id).is_none_or(|other|nearby(other.pose))
-                            }
-                        })
-                    && !(recovering && speed < 0.15)
-                    && (s <= other_stop, other_yields, !other_lane.is_junction_lane, id) < priority
+                if id == vehicle.id
+                    || s < zone.other_s_enter - CROSS_LANE_RANGE_M
+                    || s > zone.other_s_exit
+                    || (recovering && speed < 0.15)
+                {
+                    return false;
+                }
+                let other_priority = (
+                    s <= other_stop,
+                    other_yields,
+                    !other_lane.is_junction_lane,
+                    approach(other_stop - s),
+                    id,
+                );
+                if other_priority >= priority {
+                    return false;
+                }
+                if zone.kind != ConflictKind::Merging {
+                    return true;
+                }
+                // Only the current lane has merge leaders in the following model.
+                // Keep conflict checks for a prospective target or successor.
+                if vehicle.lane_index == lane_index
+                    && merged_headway(lane, station, other_lane, s, zone).is_some()
+                {
+                    return false;
+                }
+                // A long merge can remain occupied far downstream.
+                let nearby = |pose: Pose3| {
+                    let dx = pose.position.x - vehicle.pose.position.x;
+                    let dy = pose.position.y - vehicle.pose.position.y;
+                    dx.hypot(dy) <= CROSS_LANE_RANGE_M + 0.5 * speed
+                };
+                if self.traffic_model() == TrafficModelPreset::MovaraNative && !vehicle.is_cyclist()
+                {
+                    self.network
+                        .sample_lane_pose(zone.other_lane, s)
+                        .is_ok_and(nearby)
+                } else {
+                    self.vehicle_by_id(id)
+                        .is_none_or(|other| nearby(other.pose))
+                }
             }) {
                 distance = distance.min(stop - station);
             }

@@ -184,6 +184,48 @@ fn synthetic_oblique_and_y_merge_no_deadlock_or_overlap() {
 }
 
 #[test]
+fn overlapping_merge_tails_follow_the_front_car_in_either_id_order() {
+    // Two connectors share the final 90 m leading into a single lane.
+    // Their local stations differ by 20 m even at identical world positions.
+    for (a, b) in [(110., 90.), (90., 110.)] {
+        let net = network(&[
+            road(1, -a, 0., 0., a, Some(3)),
+            road(2, -b, 0., 0., b, Some(3)),
+            road(3, 0., 0., 0., 100., None),
+        ]);
+        let cfg = TrafficFlowConfig {
+            target_vehicle_count: 2,
+            traffic_model: TrafficModelPreset::MovaraNative,
+            heterogeneity: 0.,
+            ..Default::default()
+        };
+        let mut world = OpenWorldTraffic::new(net, cfg, 42).unwrap();
+        let rear =
+            usize::from(world.vehicles()[0].pose.position.x > world.vehicles()[1].pose.position.x);
+        let front = 1 - rear;
+        assert_ne!(
+            world.vehicles()[rear].lane_index,
+            world.vehicles()[front].lane_index
+        );
+        let mut tracked = false;
+        for _ in 0..280 {
+            world.step(0.02).unwrap();
+            assert!(world.native_impacts().is_empty());
+            let follower = &world.vehicles()[rear];
+            let leader = &world.vehicles()[front];
+            assert!(leader.speed > 9., "front car yielded to a follower");
+            let step = follower.longitudinal_step.unwrap();
+            if step.leader_id == Some(leader.id) {
+                let gap = leader.pose.position.x - follower.pose.position.x - cfg.vehicle_length;
+                assert!((step.leader_gap_m.unwrap() - gap).abs() < 0.3);
+                tracked = true;
+            }
+        }
+        assert!(tracked, "missed the car ahead on the shared exit");
+    }
+}
+
+#[test]
 fn real_maps_with_full_driver_diversity() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.local/maps");
     for (name, steps) in [
