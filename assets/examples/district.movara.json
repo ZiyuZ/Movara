@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "grid": true,
+  "roads": [
+    {"id": 1, "start": [-180, -56], "end": [180, -56], "forward": 1, "reverse": 1},
+    {"id": 2, "start": [-180, 56], "end": [180, 56], "forward": 1, "reverse": 1},
+    {"id": 3, "start": [-72, -155], "end": [-72, 155], "forward": 1, "reverse": 1},
+    {"id": 4, "start": [72, -155], "end": [72, 155], "forward": 1, "reverse": 1},
+    {"id": 5, "start": [138, -105], "end": [138, 105], "forward": 1, "reverse": 1, "elevation": 7},
+    {"id": 6, "start": [-112, 204], "end": [112, 204], "forward": 1, "reverse": 1, "bend": 24}
+  ]
+}
