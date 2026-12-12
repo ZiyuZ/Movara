@@ -340,6 +340,14 @@ OpenDRIVE 导入器在 `movara-core` 中采用纯 Rust 实现，将受支持的�
 
 `road_markings` 按道路 ID、车道段序号、带符号的车道 ID 和段内 `sOffset` 定位每条 `roadMark`。零号车道也保留标线。记录包含线型、颜色、宽高、粗细、材料、`laneChange`、子线与横向偏移曲线，以及有效长度、采样里程和三维折线。双线顺序按道路横向坐标解释。`type="none"` 表示无可见标线。通行许可由 `laneChange` 单独指定。
 
+### 交通标志与停止线
+
+`signals` 中的每条记录代表一个实体。通过 ID 解析 `signalReference`，引用保存在该实体的 `references` 中。每个引用分别记录道路、参考线里程和适用车道。导入器按引用所在车道段解析 [OpenDRIVE 车道有效范围](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.8.1/specification/14_signals/14_02_lane_validity_signals.html)。部分导出器把引用方向写成牌面朝向。为兼容这类数据，引用明确给出 `validity` 时以车道范围为准，省略时按方向选取。找不到对应实体的引用会触发导入错误。
+
+停车与让行规则分别识别代码 `206` 和 `205`。支持德国目录、空目录和 `OpenDRIVE` 目录。绘制时保留实体的原始坐标，仿真按各引用的车道里程生效。车道上重复出现的 STOP 路面文字供 CARLA 模型提前减速，同一地点只执行一次停车。
+
+`pavement_marks` 保留道路对象中的 `StopLine` 和 `Stencil_*`。停止线按源长度与朝向绘制，线宽接近零时使用 0.4 米。由 `signal` 定义的停止线按入口车道宽度绘制。两种视图都支持 STOP 字样和左右转箭头。停止线本身只表示位置，是否需要停车由牌面、信号相位和路口规则决定。
+
 ### 换道许可
 
 按 [ASAM OpenDRIVE 1.8.1 道路标线规范](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.8.1/specification/11_lanes/11_08_road_markings.html)，`increase` 和 `decrease` 分别允许向编号更大和更小的车道移动。`-2 → -1` 属于 `increase`，`2 → 1` 属于 `decrease`。`none` 禁止双向换道，`both` 允许双向换道。缺省值为 `both`，单凭实线外观无法确定许可。

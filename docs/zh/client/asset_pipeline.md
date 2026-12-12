@@ -18,6 +18,19 @@ just run-server --scene .cache/export/ScenarioBasic/scene.movara
 | `--no-batch` | 保留独立灌木节点，便于与默认分块实例化结果对照。 |
 | `--verify` | 使用场景包目录校验版本、摘要和资源加载。无需原始地图。 |
 
+### 纯语义地图
+
+启动器中的 `Town10HD_Opt` 来自 [CARLA 1.0](https://github.com/carla-simulator/carla/tree/3ea166118d2c3c094b13b15c5b7a66a9a279998d)，来源与 CC BY 署名见仓库内的 `assets/maps/Town10HD_Opt/NOTICE.md`。仓库包含 OpenDRIVE 路网。运行场景无需启动 CARLA。
+
+```sh
+just import-map assets/maps/Town10HD_Opt --out .cache/export/Town10
+just import-map .cache/export/Town10 --verify
+```
+
+没有同名 GLB 或 glTF 时，导入器按道路横断面生成路面、人行道、分隔带及静态碰撞网格。标线、路口补面和过街条纹使用与电子地图相同的几何规则。停车牌、让行牌、限速牌和机动车信号灯按源数据生成简化模型。建筑、植被和原场景材质需要额外资产。电子地图模式跳过三维生成，切换到实景总览时再生成并缓存。程序化三维缓存按路网摘要和生成版本更新。
+
+内置环路东北侧的停车点用于观察规则巡航。车辆在停止线前停稳至少 1 秒后恢复行驶。手动驾驶时由驾驶员控制制动。
+
 ### 场景包 v1
 
 `scene.movara` 是 UTF-8 JSON 清单。格式标识为 `movara.scene`，版本为 `1`。清单不保存机器上的源文件路径。文件名由内容的 SHA-256 十六进制摘要构成。
@@ -31,7 +44,7 @@ just run-server --scene .cache/export/ScenarioBasic/scene.movara
 
 开发时可把包放入 `.local/maps/<目录名>/`、`assets/maps/<目录名>/` 或 `user://maps/<目录名>/`。客户端优先识别目录中的清单。原始地图在首次打开时使用相同的导入流程，电子地图跳过三维转换。开发态缓存位于 `.cache/maps/`，导出客户端写入 `user://cache/maps/`。
 
-路网和三维资源分别检查输入内容。路网缓存按源内容和 `network_revision` 识别编译结果。修订 2 保留每条连接车道的 `junction_id`，供[无灯路口判定](../core/traffic_comparison.md#跨地图处理)使用。修订 3 记录每段人行道的最小采样宽度，供[行人双向通行](../core/pedestrians.md)使用。当前修订 5 保留[车道横断面、路口归属和分段标线](../core/network.md#纯-rust-opendrive-导入)。客户端会从源地图自动重编译旧缓存。仅持有旧版成品包时，Rust 仍可读取已有路网。电子地图需要路面数据，缺失时会提示用源地图重新导入。远程运行时应同时更新服务端场景包。
+路网和三维资源分别检查输入内容。路网缓存按源内容和 `network_revision` 识别编译结果。修订 2 保留每条连接车道的 `junction_id`，供[无灯路口判定](../core/traffic_comparison.md#跨地图处理)使用。修订 3 记录每段人行道的最小采样宽度，供[行人双向通行](../core/pedestrians.md)使用。修订 5 保留[车道横断面、路口归属和分段标线](../core/network.md#纯-rust-opendrive-导入)。当前修订 9 还保留跨路标志引用、安装高度和路面图案的车道归属。客户端会从源地图自动重编译旧缓存。仅持有旧版成品包时，Rust 仍可读取已有路网。电子地图需要路面数据，缺失时会提示用源地图重新导入。远程运行时应同时更新服务端场景包。
 
 三维缓存还检查 glTF 外部缓冲区与贴图、引擎版本、视觉转换版本和分批选项。仅路网编译规则改变时，导入器复用校验通过的三维文件，同时将新路网摘要写回清单。复用同一输出目录时，旧摘要文件可能保留，分发时以当前清单为准。更换路网编码或编译规则时同步更新 Rust 与 Godot 的场景版本，修改三维转换时更新 `VISUAL_VERSION`。
 
