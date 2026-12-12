@@ -314,6 +314,8 @@ func _draw_opendrive_network() -> void:
 	var ew_col := _signal_color_value(String(sigs.get("east_west", "Red")))
 	for sig in opendrive_network.get("signals", []):
 		var p := core_to_screen(Vector2(float(sig["position"]["x"]), float(sig["position"]["y"])))
+		if sig.get("sign") is Dictionary and _draw_traffic_sign(p, sig["sign"]):
+			continue
 		var is_dyn := bool(sig.get("dynamic", false))
 		var grp = sig.get("signal_group")
 		if is_dyn and not snapshot_data.get("junction_signals", []).is_empty():
@@ -324,6 +326,37 @@ func _draw_opendrive_network() -> void:
 			draw_circle(p, 3.8, col, true, -1.0, true)
 		else:
 			draw_circle(p, 2.6, Color(0.55, 0.62, 0.70, 0.65), true, -1.0, true)
+
+
+func _draw_traffic_sign(p: Vector2, sign_data: Dictionary) -> bool:
+	var red := Color("#c32b32")
+	match sign_data.get("kind"):
+		"flashing_yellow":
+			var lit := fmod(float(snapshot_data.get("sim_time", 0.0)), 1.0) < 0.5
+			draw_circle(p, 6.5, Color("#262932"), true, -1.0, true)
+			draw_circle(p, 4.5, Color("#ffc324") if lit else Color("#785514"), true, -1.0, true)
+		"stop":
+			var octagon := PackedVector2Array()
+			for i in range(8):
+				octagon.append(p + Vector2.from_angle((i + 0.5) * TAU / 8.0) * 15.0)
+			draw_colored_polygon(octagon, red)
+			octagon.append(octagon[0])
+			draw_polyline(octagon, Color.WHITE, 1.5, true)
+			draw_string(ThemeDB.fallback_font, p + Vector2(-14, 3), "STOP", HORIZONTAL_ALIGNMENT_CENTER, 28, 9, Color.WHITE)
+		"yield":
+			for r in [14.0, 8.0]:
+				draw_colored_polygon(PackedVector2Array([
+					p + Vector2(-0.866, -0.5) * r, p + Vector2(0.866, -0.5) * r,
+					p + Vector2.DOWN * r,
+				]), red if r == 14.0 else Color.WHITE)
+		"speed_limit":
+			draw_circle(p, 14.0, red, true, -1.0, true)
+			draw_circle(p, 11.0, Color.WHITE, true, -1.0, true)
+			var kmh := str(roundi(float(sign_data["mps"]) * 3.6))
+			draw_string(ThemeDB.fallback_font, p + Vector2(-11, 4), kmh, HORIZONTAL_ALIGNMENT_CENTER, 22, 11, Color.BLACK)
+		_:
+			return false
+	return true
 
 
 func _draw_grid() -> void:

@@ -108,8 +108,24 @@ pub struct SignalMarker3D {
     pub position: Vec3,
     pub heading: f64,
     pub dynamic: bool,
+    #[serde(default)]
+    pub sign: Option<TrafficSign>,
+    /// Indices into RoadNetwork::driving_lanes at the signal station.
+    #[serde(default)]
+    pub lane_indices: Vec<usize>,
+    #[serde(default)]
+    pub road_s: f64,
     /// Assigned phase group for dynamic traffic lights (`None` for static signs).
     pub signal_group: Option<SignalGroup>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TrafficSign {
+    FlashingYellow,
+    Stop,
+    Yield,
+    SpeedLimit { mps: f64 },
 }
 
 /// A signalized junction and its incoming/outgoing lane indices, ordered by signal group.

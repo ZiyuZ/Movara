@@ -13,7 +13,10 @@ use crate::opendrive::{
 use crate::signal::SignalGroup;
 use crate::signal_control::ApproachDirection;
 
-use super::{Crosswalk3D, DirectedLane, LaneKey, RoadNetwork, SignalMarker3D, SignalizedJunction};
+use super::{
+    Crosswalk3D, DirectedLane, LaneKey, RoadNetwork, SignalMarker3D, SignalizedJunction,
+    TrafficSign,
+};
 
 const DEFAULT_SPEED_LIMIT_MPS: f64 = 13.89;
 const COMFORT_LATERAL_ACCEL: f64 = 2.4;
@@ -82,6 +85,7 @@ impl RoadNetwork {
                     road.id
                 )));
             }
+            let first_lane = network.driving_lanes.len();
             for (section_index, section) in road.lane_sections.iter().enumerate() {
                 let end = road
                     .lane_sections
@@ -209,11 +213,30 @@ impl RoadNetwork {
                 let (position, heading) =
                     road_marker(road, signal.s, signal.t, signal.z_offset, offset)?;
                 network.include_bound(position);
-                let signal_group = signal.dynamic.then(|| {
+                let signal_group = is_vehicle_traffic_light(signal).then(|| {
                     let (sin, cos) = heading.sin_cos();
                     signal_group_for_direction(cos, sin)
                 });
+                let section = road
+                    .lane_sections
+                    .partition_point(|section| section.s <= signal.s)
+                    .saturating_sub(1);
+                let lane_indices = network.driving_lanes[first_lane..]
+                    .iter()
+                    .filter(|lane| lane.key.section_index == section)
+                    .filter(|lane| {
+                        let id = lane.key.lane_id;
+                        let direction = if travels_forward(road, id) { "+" } else { "-" };
+                        (signal.orientation == "none" || signal.orientation == direction)
+                            && (signal.validity.is_empty()
+                                || signal.validity.iter().any(|&(a, b)| (a..=b).contains(&id)))
+                    })
+                    .map(|lane| lane.index)
+                    .collect();
                 network.signals.push(SignalMarker3D {
+                    sign: traffic_sign(signal)?,
+                    lane_indices,
+                    road_s: signal.s,
                     id: signal.id.clone(),
                     name: signal.name.clone(),
                     position,
@@ -487,7 +510,7 @@ impl RoadNetwork {
             .collect();
         let mut signalized: BTreeSet<_> = roads
             .values()
-            .filter(|road| road.signals.iter().any(|signal| signal.dynamic))
+            .filter(|road| road.signals.iter().any(is_vehicle_traffic_light))
             .filter_map(|road| road.junction_id.as_deref())
             .collect();
 
@@ -1134,4 +1157,42 @@ fn is_vehicle_traffic_light(signal: &SignalSpec) -> bool {
         || lower.contains("flash")
         || lower.contains("warning")
         || lower.contains("pedestrian"))
+}
+
+// Numeric codes follow the German catalog, also used by the bundled countryless maps.
+fn traffic_sign(signal: &SignalSpec) -> Result<Option<TrafficSign>, CoreError> {
+    if !matches!(
+        signal.country.to_ascii_uppercase().as_str(),
+        "" | "DE" | "DEU"
+    ) {
+        return Ok(None);
+    }
+    if signal.dynamic {
+        return Ok((signal.signal_type == "1000008").then_some(TrafficSign::FlashingYellow));
+    }
+    Ok(match signal.signal_type.as_str() {
+        "205" => Some(TrafficSign::Yield),
+        "206" => Some(TrafficSign::Stop),
+        "274" => {
+            let Some(value) = signal.value.filter(|v| *v > 0.0) else {
+                return Err(map_error(format!(
+                    "signal {} needs a positive speed",
+                    signal.id
+                )));
+            };
+            let mps = match signal.unit.as_deref() {
+                Some("km/h") => value / 3.6,
+                Some("mph") => value * 0.44704,
+                Some("m/s") => value,
+                _ => {
+                    return Err(map_error(format!(
+                        "signal {} needs a supported speed unit",
+                        signal.id
+                    )));
+                }
+            };
+            Some(TrafficSign::SpeedLimit { mps })
+        }
+        _ => None,
+    })
 }

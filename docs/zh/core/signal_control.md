@@ -9,6 +9,21 @@
 3. **全局与单路口交互分离**：客户端顶栏新增独立 `Signals`（信号）面板仅管理全局调度模型与默认参数，单路口配时微调与相位干预只在 2D 视图点击具体路口时弹出专属卡片操作。
 4. **全栈透传**：Rust Core、GDExtension、Server JSON 协议与 Python SDK 共享同一份信号配置、单路口状态与排队指标语义。
 
+## OpenDRIVE 交通标志与警示灯
+
+`RoadNetwork.signals` 中的每个标记保留道路参考线里程 `road_s`（米）。`lane_indices` 指向该位置所在车道段的 `driving_lanes` 条目。核心按道路通行规则和 `orientation` 筛选行驶方向，再取各个 `validity` 闭区间的并集与候选车道的交集。省略 `validity` 时保留该方向的全部候选车道。空数组表示没有匹配的行驶车道。
+
+标记的 `sign.kind` 使用下表中的名称。静态编号采用德国目录，适用于 `DE`、`DEU` 和项目中省略国家代码的地图。黄闪警示灯沿用项目示例地图的设备编号。其余标记的 `sign` 为 `null`。
+
+| 类型编号 | dynamic | sign.kind | 电子地图 |
+| --- | --- | --- | --- |
+| 205 | no | `yield` | 红边倒三角让行标志 |
+| 206 | no | `stop` | 红色八角停车让行标志 |
+| 274 | no | `speed_limit` | 红圈内显示限速值（km/h） |
+| 1000008 | yes | `flashing_yellow` | 随仿真时钟闪烁，周期 1 秒，亮灭各半 |
+
+限速牌要求正数 `value` 和明确的 `unit`（`m/s`、`km/h` 或 `mph`）。核心将数值换算为 `sign.mps`。黄闪警示灯独立于路口红绿灯相位。标志的车道关联目前供展示和查询使用，车辆行为仍按现有车道限速和路口控制规则计算。
+
 ## 核心数据模型（`crates/movara-core/src/signal_control.rs`）
 
 ### 1. 路口信号定义与实时状态

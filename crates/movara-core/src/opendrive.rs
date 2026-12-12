@@ -121,6 +121,17 @@ pub struct SignalSpec {
     pub orientation: String,
     pub dynamic: bool,
     pub signal_type: String,
+    #[serde(default)]
+    pub country: String,
+    #[serde(default)]
+    pub subtype: String,
+    #[serde(default)]
+    pub value: Option<f64>,
+    #[serde(default)]
+    pub unit: Option<String>,
+    /// Inclusive OpenDRIVE lane ID ranges.
+    #[serde(default)]
+    pub validity: Vec<(i32, i32)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -552,6 +563,23 @@ fn parse_signal(node: Node<'_, '_>) -> Result<SignalSpec, CoreError> {
         orientation: orientation.to_owned(),
         dynamic,
         signal_type: identifier(node, "type")?,
+        country: node.attribute("country").unwrap_or_default().to_owned(),
+        subtype: node.attribute("subtype").unwrap_or_default().to_owned(),
+        value: node
+            .attribute("value")
+            .map(|_| number(node, "value"))
+            .transpose()?,
+        unit: node.attribute("unit").map(str::to_owned),
+        validity: children(node, "validity")
+            .map(|range| {
+                let from = scalar(range, "fromLane")?;
+                let to = scalar(range, "toLane")?;
+                if from > to {
+                    return Err(xml_error(range, "fromLane must not exceed toLane"));
+                }
+                Ok((from, to))
+            })
+            .collect::<Result<_, _>>()?,
     })
 }
 

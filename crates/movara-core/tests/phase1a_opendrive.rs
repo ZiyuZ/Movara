@@ -5,8 +5,8 @@ use std::f64::consts::FRAC_PI_2;
 use std::path::PathBuf;
 
 use movara_core::{
-    CoreError, OpenWorldTraffic, RoadNetwork, TrafficFlowConfig, are_vertically_separated,
-    parse_xodr, parse_xodr_file,
+    CoreError, OpenWorldTraffic, RoadNetwork, TrafficFlowConfig, TrafficSign,
+    are_vertically_separated, parse_xodr, parse_xodr_file,
 };
 
 fn approx_eq(a: f64, b: f64, tol: f64) -> bool {
@@ -168,6 +168,33 @@ fn real_roadrunner_local_maps_parse_and_simulate() {
             !net.driving_lanes.is_empty(),
             "{name}: driving_lanes must not be empty"
         );
+        if name == "ScenarioBasic" {
+            let signs: Vec<_> = net.signals.iter().filter(|s| s.sign.is_some()).collect();
+            assert_eq!(signs.len(), 3);
+            assert_eq!(
+                signs
+                    .iter()
+                    .filter(|s| s.sign == Some(TrafficSign::Stop))
+                    .count(),
+                1
+            );
+            for sign in signs {
+                assert_eq!(sign.lane_indices.len(), 1, "{sign:?}");
+            }
+        }
+        if name == "TunnelAndBridge" {
+            let beacons: Vec<_> = net
+                .signals
+                .iter()
+                .filter(|s| s.sign == Some(TrafficSign::FlashingYellow))
+                .collect();
+            assert_eq!(beacons.len(), 4);
+            assert!(
+                beacons
+                    .iter()
+                    .all(|s| s.dynamic && s.signal_group.is_none())
+            );
+        }
         if expect_elevation_span {
             assert!(
                 net.bounds_max.z - net.bounds_min.z > 20.0,
@@ -368,4 +395,50 @@ fn adversarial_lane_offset_left_lane_pitch_and_spiral_continuity() {
             flow.total_despawned()
         );
     }
+}
+
+fn with_signals(signals: &str) -> String {
+    SYNTHETIC_XODR.replacen(
+        "</lanes>",
+        &format!("</lanes><signals>{signals}</signals>"),
+        1,
+    )
+}
+
+#[test]
+fn traffic_signs_respect_direction_validity_and_catalog() {
+    let xml = with_signals(
+        r#"
+        <signal id="a" dynamic="no" s="5" t="0" zOffset="0" orientation="+" country="DEU" type="274" value="36" unit="km/h">
+          <validity fromLane="-4" toLane="-3"/><validity fromLane="-2" toLane="-1"/>
+        </signal>
+        <signal id="b" dynamic="no" s="8" t="0" zOffset="0" orientation="-" type="206"/>
+        <signal id="c" dynamic="no" s="9" t="0" zOffset="0" orientation="none" type="205">
+          <validity fromLane="0" toLane="0"/>
+        </signal>
+        <signal id="d" dynamic="yes" s="10" t="0" zOffset="0" orientation="+" type="206"/>
+        <signal id="e" dynamic="no" s="11" t="0" zOffset="0" orientation="+" country="USA" type="206"/>
+    "#,
+    );
+    let net = RoadNetwork::from_opendrive(&parse_xodr(&xml).unwrap(), 2.0).unwrap();
+    let signs = &net.signals;
+    assert_eq!(signs[0].sign, Some(TrafficSign::SpeedLimit { mps: 10.0 }));
+    assert_eq!(signs[0].lane_indices, [0]);
+    assert_eq!(signs[0].road_s, 5.0);
+    assert_eq!(signs[1].sign, Some(TrafficSign::Stop));
+    assert!(signs[1].lane_indices.is_empty());
+    assert_eq!(signs[2].sign, Some(TrafficSign::Yield));
+    assert!(signs[2].lane_indices.is_empty());
+    assert_eq!(signs[3].sign, None);
+    assert_eq!(signs[4].sign, None);
+}
+
+#[test]
+fn reject_invalid_sign_units_and_reversed_lane_ranges() {
+    let xml = with_signals(
+        r#"<signal id="a" dynamic="no" s="5" t="0" zOffset="0" orientation="+" type="274" value="36" unit="kg">
+        <validity fromLane="-2" toLane="-1"/></signal>"#,
+    );
+    assert!(RoadNetwork::from_opendrive(&parse_xodr(&xml).unwrap(), 2.0).is_err());
+    assert!(parse_xodr(&xml.replace("-2", "1")).is_err());
 }
