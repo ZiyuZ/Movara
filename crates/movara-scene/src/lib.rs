@@ -294,14 +294,15 @@ fn town10_has_one_object_per_sign_and_seven_lane_bindings() {
     let net = load_network(&source).unwrap();
     assert_eq!(net.name, "Town10HD_Opt");
     assert!(!net.road_surfaces.is_empty() && !net.road_markings.is_empty());
-    for (name, count) in [
-        ("StopLine", 21),
-        ("Stencil_STOP", 3),
-        ("Stencil_ArrowType4L", 4),
-        ("Stencil_ArrowType4R", 8),
+    use movara_core::opendrive::PavementKind::*;
+    for (kind, count) in [
+        (StopLine, 21),
+        (StopText, 3),
+        (ArrowLeft, 4),
+        (ArrowRight, 8),
     ] {
         assert_eq!(
-            net.pavement_marks.iter().filter(|m| m.name == name).count(),
+            net.pavement_marks.iter().filter(|m| m.kind == kind).count(),
             count
         );
     }
@@ -324,4 +325,29 @@ fn town10_has_one_object_per_sign_and_seven_lane_bindings() {
     assert_eq!(counts, [3, 1]);
     assert_eq!(bindings, [6, 1]);
     assert_eq!(decode(&serde_json::to_vec(&net).unwrap()).unwrap(), net);
+}
+
+#[cfg(test)]
+#[test]
+fn display_names_do_not_change_compiled_marks_or_light_bindings() {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/maps/Town10HD_Opt/Town10HD_Opt.xodr");
+    let mut parsed = parse_xodr_file(&source).unwrap();
+    let mut before = RoadNetwork::from_opendrive(&parsed, 2.5).unwrap();
+    for road in &mut parsed.roads {
+        for object in &mut road.objects {
+            object.name = "Unrelated".into();
+        }
+        for signal in &mut road.signals {
+            signal.name = "Pedestrian warning beacon".into();
+        }
+    }
+    let after = RoadNetwork::from_opendrive(&parsed, 2.5).unwrap();
+    for mark in &mut before.pavement_marks {
+        mark.name = "Unrelated".into();
+    }
+    for signal in &mut before.signals {
+        signal.name = "Pedestrian warning beacon".into();
+    }
+    assert!(before == after, "source labels changed network semantics");
 }

@@ -414,6 +414,7 @@ fn real_signal_marker_controls_perception_without_an_invisible_fallback() {
     lane.signal_junction_id = Some(1);
     let length = lane.length;
     network.signals.push(SignalMarker3D {
+        stop_line: false,
         id: "light".into(),
         name: "".into(),
         position: Vec3::new(length - 6., 8., 4.),

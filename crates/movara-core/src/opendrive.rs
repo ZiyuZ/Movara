@@ -133,6 +133,7 @@ pub struct LaneSection {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SignalSpec {
+    pub stop_line: bool,
     pub id: String,
     pub name: String,
     pub s: f64,
@@ -164,8 +165,19 @@ pub struct SignalReferenceSpec {
     pub validity: Vec<(i32, i32)>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PavementKind {
+    StopLine,
+    StopText,
+    ArrowLeft,
+    ArrowRight,
+    OtherStencil,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RoadObjectSpec {
+    pub pavement: Option<PavementKind>,
     pub id: String,
     pub name: String,
     pub object_type: String,
@@ -609,6 +621,9 @@ fn parse_signal(node: Node<'_, '_>) -> Result<SignalSpec, CoreError> {
         _ => return Err(xml_error(node, "signal dynamic must be yes or no")),
     };
     Ok(SignalSpec {
+        stop_line: !dynamic
+            && node.attribute("type") == Some("roadMark")
+            && node.attribute("name") == Some("StopLine"),
         id: identifier(node, "id")?,
         name: node.attribute("name").unwrap_or_default().to_owned(),
         s: number(node, "s")?,
@@ -630,7 +645,17 @@ fn parse_signal(node: Node<'_, '_>) -> Result<SignalSpec, CoreError> {
 }
 
 fn parse_object(node: Node<'_, '_>) -> Result<RoadObjectSpec, CoreError> {
+    // Resolve exporter labels once. Native drafts set the enum directly.
+    let pavement = match node.attribute("name").unwrap_or_default() {
+        "StopLine" => Some(PavementKind::StopLine),
+        "Stencil_STOP" => Some(PavementKind::StopText),
+        "Stencil_ArrowType4L" => Some(PavementKind::ArrowLeft),
+        "Stencil_ArrowType4R" => Some(PavementKind::ArrowRight),
+        other if other.starts_with("Stencil_") => Some(PavementKind::OtherStencil),
+        _ => None,
+    };
     Ok(RoadObjectSpec {
+        pavement,
         id: identifier(node, "id")?,
         name: node.attribute("name").unwrap_or_default().to_owned(),
         object_type: node.attribute("type").unwrap_or("none").to_owned(),

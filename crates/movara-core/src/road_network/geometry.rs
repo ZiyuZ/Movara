@@ -185,11 +185,11 @@ impl RoadNetwork {
                 }
             }
             for object in &road.objects {
-                if object.name == "StopLine" || object.name.starts_with("Stencil_") {
+                if let Some(kind) = object.pavement {
                     let (center, heading) =
                         road_marker(road, object.s, object.t, object.z_offset, object.hdg)?;
                     let mut lane_index = None;
-                    if object.name.starts_with("Stencil_") {
+                    if kind != crate::opendrive::PavementKind::StopLine {
                         let section = road
                             .lane_sections
                             .partition_point(|section| section.s <= object.s)
@@ -209,6 +209,7 @@ impl RoadNetwork {
                         }
                     }
                     network.pavement_marks.push(super::PavementMark {
+                        kind,
                         lane_index,
                         road_s: object.s,
                         id: object.id.clone(),
@@ -306,6 +307,7 @@ impl RoadNetwork {
                 });
                 let lane_indices = signal_lanes(signal.s, &signal.orientation, &signal.validity);
                 network.signals.push(SignalMarker3D {
+                    stop_line: signal.stop_line,
                     sign: traffic_sign(signal)?,
                     lane_indices,
                     references: Vec::new(),
@@ -1236,7 +1238,7 @@ fn is_vehicle_traffic_light(signal: &SignalSpec) -> bool {
         return false;
     }
     let kind = signal.signal_type.trim();
-    if matches!(
+    !matches!(
         kind,
         "1000002"
             | "1000007"
@@ -1246,15 +1248,7 @@ fn is_vehicle_traffic_light(signal: &SignalSpec) -> bool {
             | "1000014"
             | "1000015"
             | "1000016"
-    ) {
-        return false;
-    }
-    let lower = signal.name.to_ascii_lowercase();
-    !(lower.contains("1light")
-        || lower.contains("beacon")
-        || lower.contains("flash")
-        || lower.contains("warning")
-        || lower.contains("pedestrian"))
+    )
 }
 
 // Numeric codes follow the German catalog, also used by the bundled countryless maps.

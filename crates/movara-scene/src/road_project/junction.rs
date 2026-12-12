@@ -134,6 +134,7 @@ fn stop_control(road: &mut RoadSpec) {
     let count = road.lane_sections[0].left.len() as i32;
     let width = WIDTH * f64::from(count);
     road.signals.push(SignalSpec {
+        stop_line: false,
         id: format!("{}:stop", road.id),
         name: "Stop".into(),
         s: 1.,
@@ -151,7 +152,8 @@ fn stop_control(road: &mut RoadSpec) {
     });
     road.objects.push(RoadObjectSpec {
         id: format!("{}:line", road.id),
-        name: "StopLine".into(),
+        name: "Stop line".into(),
+        pavement: Some(movara_core::opendrive::PavementKind::StopLine),
         object_type: "roadMark".into(),
         s: 1.,
         t: width / 2.,

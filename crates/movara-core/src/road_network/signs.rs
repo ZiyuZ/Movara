@@ -54,7 +54,7 @@ impl LaneSigns {
         // CARLA also exposes STOP road paint as a 206 landmark for the
         // approach speed. It is not another mandatory stop.
         for mark in &net.pavement_marks {
-            if mark.name == "Stencil_STOP"
+            if mark.kind == crate::opendrive::PavementKind::StopText
                 && let Some(i) = mark.lane_index
             {
                 let lane = net

@@ -91,7 +91,7 @@ func _road_geometry(network: Dictionary) -> void:
 		_crosswalk(crossing)
 	var lanes: Array = network.get("driving_lanes", [])
 	for signal_data in network.get("signals", []):
-		if signal_data.get("name") == "StopLine":
+		if signal_data.get("stop_line", false):
 			_stop_line(signal_data, lanes)
 
 
@@ -341,7 +341,7 @@ func _symbol(mark: Dictionary) -> void:
 	var right := forward.orthogonal()
 	var center := _xy(mark.center)
 	var z := float(mark.center.z)
-	if mark.name == "StopLine":
+	if mark.kind == "stop_line":
 		var across := forward * float(mark.length) * 0.5
 		var along := right * (float(mark.width) * 0.5 if mark.width > 0.01 else 0.2)
 		if across.length_squared() > 0:
@@ -353,8 +353,8 @@ func _symbol(mark: Dictionary) -> void:
 	var short := minf(mark.length, mark.width)
 	if short < 0.1:
 		return
-	if mark.name in ["Stencil_ArrowType4L", "Stencil_ArrowType4R"]:
-		var turn := right if mark.name.ends_with("R") else -right
+	if mark.kind in ["arrow_left", "arrow_right"]:
+		var turn := right if mark.kind == "arrow_right" else -right
 		var origin := center - turn * short * 0.32
 		var bend := origin + forward * span * 0.21
 		var w := 0.07 * short
@@ -363,7 +363,7 @@ func _symbol(mark: Dictionary) -> void:
 		var base := bend + turn * short * 0.47
 		var tip := bend + turn * short * 0.82
 		_paint(Pass.DETAIL, z, z, base - forward * span * 0.2, tip, tip, base + forward * span * 0.2, WHITE)
-	elif mark.name == "Stencil_STOP":
+	elif mark.kind == "stop_text":
 		span *= 0.84
 		var letters := [
 			[Vector2(1,1), Vector2(0,1), Vector2(0,0.5), Vector2(1,0.5), Vector2(1,0), Vector2(0,0)],

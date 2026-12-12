@@ -5,7 +5,7 @@ const SemanticScene := preload("res://scripts/semantic_scene.gd")
 const Importer := preload("res://scripts/scene_importer.gd")
 const FORMAT := "movara.scene"
 const VERSION := 1
-const NETWORK_REVISION := 9
+const NETWORK_REVISION := 10
 const MANIFEST := "scene.movara"
 
 
@@ -95,6 +95,8 @@ static func prepare(entry: Dictionary) -> Dictionary:
 	if entry.source == path:
 		if info.is_empty():
 			return failed("Invalid or incompatible package: " + path)
+		if info.get("network_revision") != NETWORK_REVISION:
+			return failed("Incompatible road data. Reimport the source map: " + path)
 		return {"ok": true, "path": path, "info": info, "model": "", "compiled": true, "network_hit": true}
 	var key := FileAccess.get_sha256(entry.source)
 	if key.is_empty():

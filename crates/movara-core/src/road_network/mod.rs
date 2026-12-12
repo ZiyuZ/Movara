@@ -121,6 +121,7 @@ pub struct Crosswalk3D {
 /// Painted symbols exported as road objects, independent of right-of-way rules.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PavementMark {
+    pub kind: crate::opendrive::PavementKind,
     #[serde(default)]
     pub lane_index: Option<usize>,
     #[serde(default)]
@@ -144,6 +145,7 @@ pub struct SignalReference {
 /// 3D traffic signal marker derived from OpenDRIVE `<signal>`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SignalMarker3D {
+    pub stop_line: bool,
     pub id: String,
     pub name: String,
     pub position: Vec3,

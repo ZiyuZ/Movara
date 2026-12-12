@@ -231,7 +231,10 @@ mod tests {
                 let key = &net.driving_lanes[i].key;
                 key.road_id == "9" && key.lane_id > 0
             }));
-            assert_eq!(net.pavement_marks[0].name, "StopLine");
+            assert_eq!(
+                net.pavement_marks[0].kind,
+                movara_core::opendrive::PavementKind::StopLine
+            );
             assert_eq!(net.pavement_marks[0].length, WIDTH * f64::from(branch));
             for lane in &net.driving_lanes {
                 if lane.is_junction_lane {

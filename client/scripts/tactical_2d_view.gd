@@ -397,7 +397,7 @@ func _draw_road_signals() -> void:
 	var ew_col := _signal_color_value(String(sigs.get("east_west", "Red")))
 	for sig in opendrive_network.get("signals", []):
 		var p := core_to_screen(Vector2(float(sig["position"]["x"]), float(sig["position"]["y"])))
-		if sig.get("name") == "StopLine" or not Rect2(Vector2.ZERO, size).grow(16).has_point(p):
+		if sig.get("stop_line", false) or not Rect2(Vector2.ZERO, size).grow(16).has_point(p):
 			continue
 		if sig.get("sign") is Dictionary and _draw_traffic_sign(p, sig["sign"]):
 			continue
