@@ -1845,25 +1845,7 @@ func _create_npc_node(kind: String, entity: Dictionary) -> Node3D:
 					root.set_meta("wheel_spin", wheel_spin)
 				return root
 
-		var body := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = Vector3(l, 0.72, w)
-		body.mesh = bm
-		body.material_override = mat
-		body.position = Vector3(0.0, 0.62, 0.0)
-		root.add_child(body)
-
-		var cabin := MeshInstance3D.new()
-		var cm := BoxMesh.new()
-		cm.size = Vector3(l * 0.52, 0.54, w * 0.86)
-		var glass := StandardMaterial3D.new()
-		glass.albedo_color = Color(0.11, 0.15, 0.21, 1.0)
-		cabin.mesh = cm
-		cabin.material_override = glass
-		cabin.position = Vector3(-l * 0.06, 1.24, 0.0)
-		root.add_child(cabin)
-
-		var bounds := AABB(Vector3(-l * 0.5 - 0.002, 0, -w * 0.5), Vector3(l + 0.004, 1.56, w))
+		var bounds := VehicleAssetLibrary.add_simple_body(root, l, w, mat)
 		root.set_meta("front_view_bounds", bounds)
 		root.set_meta("vehicle_lights", VehicleAssetLibrary.mount_fallback_lights(root, bounds))
 		VehicleAssetLibrary.configure_npc_shadows(root)

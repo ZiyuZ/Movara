@@ -89,6 +89,16 @@ func _map_controls() -> void:
 	_check(app._toggle_ego_mode() and app.is_manual_ego, "Manual takeover failed")
 	var offset := vehicle.global_position - expected
 	_check(Vector2(offset.x, offset.z).length() < 0.001, "Handoff reused stale physical pose")
+	var pose := vehicle.global_transform
+	var snapshot := app.bridge.get_snapshot_json()
+	_check(app._command_palette.execute_command("file.editor"), "Editor refused local session")
+	await physics_frame
+	await physics_frame
+	_check(vehicle.freeze and app.is_manual_ego and not app._can_switch_driver(), "Unprotected manual vehicle")
+	app._editor.request_close()
+	_check(app.bridge.get_snapshot_json() == snapshot and vehicle.global_transform.is_equal_approx(pose),
+		"Editor changed manual session")
+	_check(not app.is_running and app.is_manual_ego, "Paused manual state lost")
 	await app._toggle_flat_2d_mode()
 	_check(not app.is_manual_ego and not app.is_3d_view and app._advance_core_step(), "Digital map did not return control")
 

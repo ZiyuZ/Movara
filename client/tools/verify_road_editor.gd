@@ -125,6 +125,25 @@ func _run() -> void:
 		await physics_frame
 		_check(tick == trial.snapshot.tick, "Pause advanced")
 		await _shot("trial")
+		var settings := FileAccess.open(prefix + ".scene.json", FileAccess.WRITE)
+		settings.store_string(JSON.stringify({"buildings": [{"id": "office", "elevation": 0, "height": 12,
+			"footprint": [[-30, 12], [-8, 12], [-8, 26], [-30, 26]]}],
+			"trees": [{"id": "a", "position": [6, 16, 0], "height": 8, "crown_diameter": 5}]}))
+		settings.close()
+		editor._switch_view()
+		await process_frame
+		_check(editor._preview._vehicles.size() == trial.snapshot.entities.size(), "3D vehicle count")
+		_check(editor._preview.find_child("Building_*", true, false) != null, "Missing 3D building")
+		var wheel := InputEventMouseButton.new()
+		wheel.position = center
+		wheel.pressed = true
+		wheel.button_index = MOUSE_BUTTON_WHEEL_UP
+		var distance := editor._preview._distance
+		root.push_input(wheel, true)
+		_check(editor._preview._distance < distance, "3D zoom did not receive input")
+		await _shot("preview")
+		editor._switch_view()
+		_check(editor._map.visible and trial.snapshot.tick == tick, "View changed trial state")
 		editor._stop()
 	_check(project.selection == 1 and editor.canvas._zoom == zoom and project.dirty(), "Draft lost")
 	editor.canvas.road_drawn.emit(Vector2(0, -30), Vector2(0, 30))
@@ -141,7 +160,7 @@ func _run() -> void:
 	app.is_running = false
 	await process_frame
 	app.free()
-	for file in [path, prefix + ".json"]:
+	for file in [path, prefix + ".json", prefix + ".scene.json"]:
 		if FileAccess.file_exists(file):
 			DirAccess.remove_absolute(file)
 	print("Road editor verification ", "FAILED" if failed else "passed")

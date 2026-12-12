@@ -84,6 +84,11 @@ static func _manifest(path: String) -> Dictionary:
 	return data
 
 
+static func scene_settings(source_path: String) -> Dictionary:
+	var stem := source_path.trim_suffix(".movara.json") if source_path.ends_with(".movara.json") else source_path.get_basename()
+	return SemanticScene.Details.read_config(stem + ".scene.json" if not stem.is_empty() else "")
+
+
 static func prepare(entry: Dictionary) -> Dictionary:
 	var path: String = entry.output.path_join(MANIFEST)
 	var info := _manifest(path)
@@ -111,8 +116,7 @@ static func prepare(entry: Dictionary) -> Dictionary:
 	var settings := {}
 	if entry.model.is_empty():
 		# A malformed sidecar affects 3D only. Digital maps can still use the network.
-		var stem: String = entry.source.trim_suffix(".movara.json") if entry.source.ends_with(".movara.json") else entry.source.get_basename()
-		settings = SemanticScene.Details.read_config(stem + ".scene.json")
+		settings = scene_settings(entry.source)
 		if settings.ok and info.get("visual_source") != SemanticScene.cache_key(info.network, settings.config):
 			clear_visual(info)
 	info.name = entry.name

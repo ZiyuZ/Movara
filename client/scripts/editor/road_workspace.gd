@@ -4,6 +4,8 @@ signal closed
 
 const ClientTheme := preload("res://scripts/ui/ui_theme.gd")
 
+const Package := preload("res://scripts/scene_package.gd")
+const TrialView := preload("res://scripts/editor/trial_view.gd")
 const Project := preload("res://scripts/editor/road_project.gd")
 const Canvas := preload("res://scripts/editor/road_canvas.gd")
 const Trial := preload("res://scripts/editor/road_trial.gd")
@@ -24,6 +26,8 @@ var _undo: Button
 var _redo: Button
 var _run: Button
 var _pause: Button
+var _switch: Button
+var _preview: TrialView
 var _lanes := {}
 var _files := FileDialog.new()
 var _discard := ConfirmationDialog.new()
@@ -52,6 +56,7 @@ func _ready() -> void:
 	_run.theme_type_variation = &"PrimaryButton"
 	_run.icon = Palette.load_lucide_icon("play", Color.WHITE)
 	_playback = _row(header)
+	_switch = _button(_playback, "", _switch_view, "Tab")
 	_pause = _button(_playback, "", _toggle_pause, "Space")
 	_button(_playback, strings.text("Return to editing", "返回编辑"), _stop, "Esc").theme_type_variation = &"PrimaryButton"
 	_playback.hide()
@@ -234,6 +239,7 @@ func _start() -> void:
 	_tools.hide()
 	_properties.hide()
 	_playback.show()
+	_switch.hide()
 	_pause.hide()
 	canvas.mouse_filter = MOUSE_FILTER_IGNORE
 	canvas.release_focus()
@@ -245,14 +251,36 @@ func _started() -> void:
 	canvas.hide()
 	_map.show()
 	_map.set_opendrive_network(trial.session.map)
+	_switch.text = strings.text("3D view", "三维视图")
+	_switch.show()
 	_pause.show()
 	_pause.text = strings.text("Pause", "暂停")
 	_status.remove_theme_color_override("font_color")
 
 
+func _switch_view() -> void:
+	if _preview == null:
+		var settings := Package.scene_settings(project.path)
+		if not settings.ok:
+			if not trial.paused:
+				_toggle_pause()
+			_message(settings.error)
+			return
+		_preview = TrialView.new()
+		_map.get_parent().add_child(_preview)
+		_preview.build(trial.session.map, settings.config)
+	_map.visible = not _map.visible
+	_preview.visible = not _map.visible
+	_switch.text = strings.text("3D view", "三维视图") if _map.visible else strings.text("Digital map", "电子地图")
+	_present()
+
+
 func _present() -> void:
 	var snapshot := trial.session.snapshot
-	_map.set_snapshot_data(snapshot)
+	if _map.visible:
+		_map.set_snapshot_data(snapshot)
+	else:
+		_preview.present(snapshot, trial.session.bridge)
 	_status.text = strings.text("%.2f s    ·    %d vehicles", "%.2f 秒    ·    %d 辆车") % [snapshot.sim_time, snapshot.entities.size()]
 
 
@@ -263,6 +291,9 @@ func _toggle_pause() -> void:
 
 func _stop(error := "") -> void:
 	trial.cancel()
+	if _preview != null:
+		_preview.queue_free()
+		_preview = null
 	_map.set_snapshot_data({})
 	_map.set_opendrive_network({})
 	_map.hide()
@@ -281,6 +312,8 @@ func _input(event: InputEvent) -> void:
 	if _playback.visible:
 		if event.keycode == KEY_ESCAPE:
 			_stop()
+		elif event.keycode == KEY_TAB and trial.session:
+			_switch_view()
 		elif event.keycode == KEY_SPACE and trial.session:
 			_toggle_pause()
 		else:

@@ -6,7 +6,7 @@ const Vegetation := preload("res://scripts/scene_vegetation.gd")
 
 static func read_config(path: String) -> Dictionary:
 	var config: Variant = {}
-	if FileAccess.file_exists(path):
+	if not path.is_empty() and FileAccess.file_exists(path):
 		var json := JSON.new()
 		if json.parse(FileAccess.get_file_as_string(path)) != OK:
 			return {"ok": false, "error": "%s:%d %s" % [path, json.get_error_line(), json.get_error_message()]}

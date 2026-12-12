@@ -1086,3 +1086,41 @@ func _compute_aabb(node: Node, parent_xf: Transform3D) -> AABB:
 				acc = cbb
 				has_any = true
 	return acc
+
+
+static func add_simple_body(root: Node3D, l: float, w: float, mat: StandardMaterial3D) -> AABB:
+	var body := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(l, 0.72, w)
+	body.mesh = bm
+	body.material_override = mat
+	body.position = Vector3(0.0, 0.62, 0.0)
+	root.add_child(body)
+
+	var cabin := MeshInstance3D.new()
+	var cm := BoxMesh.new()
+	cm.size = Vector3(l * 0.52, 0.54, w * 0.86)
+	var glass := StandardMaterial3D.new()
+	glass.albedo_color = Color(0.11, 0.15, 0.21, 1.0)
+	cabin.mesh = cm
+	cabin.material_override = glass
+	cabin.position = Vector3(-l * 0.06, 1.24, 0.0)
+	root.add_child(cabin)
+
+	var tire := CylinderMesh.new()
+	tire.top_radius = 0.32
+	tire.bottom_radius = 0.32
+	tire.height = 0.22
+	tire.radial_segments = 12
+	tire.rings = 0
+	var rubber := StandardMaterial3D.new()
+	rubber.albedo_color = Color("#212630")
+	tire.material = rubber
+	for x in [-1, 1]:
+		for z in [-1, 1]:
+			var wheel := MeshInstance3D.new()
+			wheel.mesh = tire
+			wheel.rotation.x = PI * 0.5
+			wheel.position = Vector3(x * l * 0.32, 0.32, z * (w * 0.5 - 0.09))
+			root.add_child(wheel)
+	return AABB(Vector3(-l * 0.5 - 0.002, 0, -w * 0.5), Vector3(l + 0.004, 1.56, w))
