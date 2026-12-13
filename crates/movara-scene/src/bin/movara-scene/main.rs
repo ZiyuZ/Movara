@@ -14,7 +14,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const HELP: &str = "Usage: movara-scene PROJECT.movara.json init | inspect | validate | station ROAD_ID METRES | apply (--dry-run | --output NEW.movara.json [--expect-preview TOKEN])
 init creates a new grid. Both init and apply read a JSON array on stdin. Example for apply:
 [{\"kind\":\"roads\",\"id\":1,\"set\":{\"forward\":2}}]
-Kinds: roads, buildings, trees, plazas, models. Settings: project, scene (id 0, set only). Actions: set, add, move, delete.";
+Kinds: roads, buildings, trees, plazas, models. Settings: project, scene (id 0, set only). Actions: set, add, move, place (trees/models), delete.";
 
 fn companion(path: &Path) -> Result<PathBuf> {
     let stem = path

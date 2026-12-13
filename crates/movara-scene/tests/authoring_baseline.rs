@@ -1,5 +1,5 @@
 use movara_core::{OpenWorldTraffic, RoadNetwork, TrafficFlowConfig};
-use movara_scene::{compile_network, load_network};
+use movara_scene::{compile_network, edit_draft, load_network};
 use serde_json::{Value, json};
 use std::fs;
 
@@ -30,19 +30,19 @@ fn compile(stem: &str, project: &Value, scene: &Value) -> (String, RoadNetwork) 
 
 #[test]
 fn district_rename_and_visual_edits_preserve_network_and_traffic() {
-    let (mut project, mut scene) = district();
+    let (project, scene) = district();
     let (original_key, original) = compile("district", &project, &scene);
 
-    project["models"] = json!([{
-        "id": 1, "asset": "a".repeat(64), "position": [12, 18, 0],
-        "yaw": 90, "scale": 1.5, "tint": "ffdead"
-    }]);
-    let tree = &mut scene["trees"][0]["position"];
-    tree[0] = json!(tree[0].as_f64().unwrap() + 1.0);
-    for point in scene["buildings"][0]["footprint"].as_array_mut().unwrap() {
-        point[1] = json!(point[1].as_f64().unwrap() - 1.0);
-    }
-    let (visual_key, visual) = compile("renamed", &project, &scene);
+    let edits = json!([
+        {"kind":"models", "id":1, "add":{
+            "asset":"a".repeat(64), "position":[12,18,0],
+            "yaw":90, "scale":1.5, "tint":"ffdead"
+        }},
+        {"kind":"trees", "id":scene["trees"][0]["id"], "move":[1,0]},
+        {"kind":"buildings", "id":scene["buildings"][0]["id"], "move":[0,-1]}
+    ]);
+    let draft = edit_draft(project, scene, edits).unwrap();
+    let (visual_key, visual) = compile("renamed", &draft["project"], &draft["scene"]);
     assert_eq!(original_key, visual_key);
     let config = TrafficFlowConfig {
         target_vehicle_count: 16,
@@ -61,16 +61,17 @@ fn district_rename_and_visual_edits_preserve_network_and_traffic() {
 
 #[test]
 fn district_ramp_edit_changes_the_bridge_and_preserves_both_underpasses() {
-    let (mut project, scene) = district();
+    let (project, scene) = district();
     let (original_key, original) = compile("district", &project, &scene);
-    let bridge = project["roads"]
-        .as_array_mut()
-        .unwrap()
-        .iter_mut()
-        .find(|road| road["id"] == 5)
-        .unwrap();
-    bridge["ramp_length"] = json!(110);
-    let (ramp_key, network) = compile("district", &project, &scene);
+    let draft = edit_draft(
+        project,
+        scene,
+        json!([
+            {"kind":"roads","id":5,"set":{"ramp_length":110}}
+        ]),
+    )
+    .unwrap();
+    let (ramp_key, network) = compile("district", &draft["project"], &draft["scene"]);
     assert_ne!(original_key, ramp_key);
     let lanes = &network.driving_lanes;
     let before = &original.driving_lanes;

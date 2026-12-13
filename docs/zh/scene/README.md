@@ -22,7 +22,7 @@
 | [仿真核心](../core/core.md) | 运行路网、逻辑时钟、动态主体、规则执行与记录 | 每个会话绑定具体路网，交通控制通过运行命令进入 |
 | [实验接口](../python-api/README.md) | 创建或连接会话，控制实验、采集和比较结果 | 明确记录使用的输入与运行参数 |
 
-以上是职责划分。当前 Godot 的 `road_project.gd` 管理交互草稿和撤销，原生命令行单独实现批量修改。两者已共用工程格式与 Rust 道路编译器。共用编辑操作的设计见[工程编辑与 Agent 接口](authoring.md)。现有 crate 可以承载这些操作，部署时无需增加常驻服务。
+Godot 的 `road_project.gd` 管理选择、草稿修订和撤销。它通过 `MovaraSceneCompiler` 与原生命令行共用 Rust 的 [edit_draft](../../../crates/movara-scene/src/road_project/authoring.rs)。两端对道路、模型和街景对象按 ID 提交同一组操作。参考线取样和路网编译共用平曲线与高程计算。接口约定见[工程编辑与 Agent 接口](authoring.md)。
 
 ## 工程与产物
 

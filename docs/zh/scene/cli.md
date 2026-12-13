@@ -12,6 +12,7 @@ cli=.cache/target/debug/movara-scene.exe
 project=assets/examples/district.movara.json
 "$cli" "$project" inspect
 "$cli" "$project" validate
+"$cli" "$project" station 5 57.5
 ```
 
 `validate` 使用与试跑相同的[道路编译器](../client/road_editor.md)，同时检查外观选项、物件 ID、尺寸、坐标和轮廓。成功时输出道路、编译后的行车道、广场、建筑和树木数量。道路与物件之间的占地冲突、模型资源、视距和碰撞需另行核对。
@@ -27,6 +28,8 @@ project=assets/examples/district.movara.json
 JSON
 ```
 
+`station ROAD_ID METRES` 读取源道路参考线，里程从起点沿平面弧长计算。结果包括长度、三维位置、平面切向、从 X 正向逆时针计算的弧度角、纵坡和左右行车道外缘。示例桥在 57.5 米处高 3.5 米。查询仅针对选定参考线，完整路网仍需单独校验。
+
 以下命令把示例工程中道路 5 两端的坡道各改为 110 米，调整一栋楼的高度并移动一棵树。两次调用复用同一份 JSON 数组。
 
 ```sh
@@ -39,7 +42,9 @@ edits='[
 "$cli" "$project" apply --output .local/edited.movara.json <<< "$edits"
 ```
 
-`apply` 按数组顺序执行下表中的操作，最后检查整批结果。移动道路时，周围建筑和树木保留原位。`--dry-run` 仅输出计数以及修改后的 `project` 和 `scene`。`--output` 写出新的 `*.movara.json` 和 `*.scene.json`，任一目标已存在时拒绝写入。原生命令出错时在标准错误中输出带 `error` 字段的 JSON，退出码为 2。
+`apply` 按数组顺序执行下表中的操作，最后检查整批结果。移动道路时，周围建筑和树木保留原位。`--dry-run` 输出计数、修改后的 `project` 和 `scene` 以及 `preview` 摘要。`--output` 写出新的 `*.movara.json` 和 `*.scene.json`，任一目标已存在时拒绝写入。原生命令出错时在标准错误中输出带 `error` 字段的 JSON，退出码为 2。
+
+需要确认预览与实际写出一致时，先审查候选结果，再将返回的 `preview` 值传给 `apply --output NEW.movara.json --expect-preview TOKEN`。摘要覆盖读入的工程和外观 JSON、按序操作及修改结果。任一内容不匹配时拒绝写出。摘要不包含 GLB 文件内容，也不替代文件锁。
 
 带有静态模型的工程只可另存到原目录。客户端从工程目录下的 `models/` 读取模型，原生命令检查实例字段和引用范围，模型文件内容与摘要由客户端验证。
 
@@ -52,7 +57,18 @@ edits='[
 | `add` | 填写除 ID 外的完整记录。道路和模型分别使用正整数 ID。建筑、广场和树木共用唯一字符串 ID。 |
 | `set` | 按字段修改已有记录，保留 ID。坐标数组和轮廓按整个字段替换。 |
 | `move` | 按 `[dx, dy]` 平移道路两端、树根、模型原点或轮廓的所有顶点。 |
-| `delete` | 取值为 `true`，移除对应记录。 |
+| `place` | 按源道路、平面里程、左右侧及退距摆放已有树木或模型。 |
+| `delete` | 取值为 `true`，移除对应记录。删除主路会同时删除其支路。 |
+
+工程与场景设置使用 `id: 0` 和 `set`。`project` 可修改 `grid`，`scene` 可修改 `seed`、`asphalt`、`streetscape` 和 `bridges`。
+
+以下操作将一棵树放在道路 1 起点向前 40 米、右侧行车道外缘以外 5 米的位置。
+
+```json
+[{"kind":"trees","id":"r1-0-minus-t2","place":{"road":1,"station":40,"side":"right","setback":5}}]
+```
+
+`side` 可取 `left` 或 `right`，以里程增长方向为准。`setback` 为非负水平距离。默认采用该里程的道路高程，可用 `elevation` 指定绝对高程。操作按当前批次中此前修改后的道路求值，只写入坐标。放置前需另行核对地面、净空和占地，尤其是桥侧。
 
 `roads` 使用 `start`、`end`、`forward`、`reverse`。可选的 `bend` 是以参考线左侧为正的弓高，绝对值上限为弦长的 35%。`elevation` 为 0 或 5 至 50 米。`ramp_length` 指每端坡道的长度，默认 0 表示全程等高。设置坡道时，单端长度至少为桥高的 15 倍，至多为参考线长度的一半。
 

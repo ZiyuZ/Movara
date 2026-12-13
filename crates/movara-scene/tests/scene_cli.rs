@@ -235,3 +235,38 @@ fn station_and_guarded_save_use_the_reviewed_input_pair() {
     }
     fs::remove_dir(dir).unwrap();
 }
+
+#[test]
+fn placement_uses_current_width_and_resolves_once() {
+    let preview = invoke(
+        DISTRICT,
+        &["apply", "--dry-run"],
+        json!([
+            {"kind":"roads","id":1,"set":{"forward":2}},
+            {"kind":"trees","id":"r1-0-minus-t0","place":{"road":1,"station":40,"side":"right","setback":5}},
+            {"kind":"roads","id":1,"set":{"forward":1}}
+        ]),
+        true,
+    );
+    let tree = preview["scene"]["trees"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"] == "r1-0-minus-t0")
+        .unwrap();
+    assert_eq!(tree["position"], json!([-140.0, -68.0, 0.0]));
+    for invalid in [
+        json!({"road":1,"station":40,"side":"right","setback":-1}),
+        json!({"road":1,"station":40,"side":"wrong","setback":1}),
+        json!({"road":99,"station":40,"side":"right","setback":1}),
+    ] {
+        invoke(
+            DISTRICT,
+            &["apply", "--dry-run"],
+            json!([
+                {"kind":"trees","id":"r1-0-minus-t0","place":invalid}
+            ]),
+            false,
+        );
+    }
+}

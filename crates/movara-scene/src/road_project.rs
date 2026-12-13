@@ -162,6 +162,19 @@ fn parse_project(json: &str) -> Result<Project, CoreError> {
     Ok(project)
 }
 
+#[derive(serde::Serialize)]
+struct Station {
+    road_id: i64,
+    station: f64,
+    length: f64,
+    position: [f64; 3],
+    heading: f64,
+    tangent: [f64; 2],
+    grade: f64,
+    left_edge: [f64; 3],
+    right_edge: [f64; 3],
+}
+
 /// Sample an editable road before junction splitting, independently of other roads.
 /// Station is planar arc length in metres. Edges follow increasing station.
 pub fn road_station(
@@ -169,7 +182,11 @@ pub fn road_station(
     road_id: i64,
     station: f64,
 ) -> Result<serde_json::Value, CoreError> {
-    let project = parse_project(project)?;
+    let sample = sample_station(&parse_project(project)?, road_id, station)?;
+    serde_json::to_value(sample).map_err(invalid)
+}
+
+fn sample_station(project: &Project, road_id: i64, station: f64) -> Result<Station, CoreError> {
     let mut matches = project.roads.iter().filter(|road| road.id == road_id);
     let road = matches
         .next()
@@ -190,13 +207,17 @@ pub fn road_station(
     let p = sample.position;
     let (sin, cos) = sample.heading.sin_cos();
     let edge = |offset: f64| [p.x - offset * sin, p.y + offset * cos, p.z];
-    Ok(serde_json::json!({
-        "road_id": road_id, "station": station, "length": length,
-        "position": [p.x, p.y, p.z], "heading": sample.heading,
-        "tangent": [cos, sin], "grade": -sample.pitch.tan(),
-        "left_edge": edge(f64::from(road.reverse) * WIDTH),
-        "right_edge": edge(-f64::from(road.forward) * WIDTH),
-    }))
+    Ok(Station {
+        road_id,
+        station,
+        length,
+        position: [p.x, p.y, p.z],
+        heading: sample.heading,
+        tangent: [cos, sin],
+        grade: -sample.pitch.tan(),
+        left_edge: edge(f64::from(road.reverse) * WIDTH),
+        right_edge: edge(-f64::from(road.forward) * WIDTH),
+    })
 }
 
 /// Compile a local editor draft through the same network builder as XODR.

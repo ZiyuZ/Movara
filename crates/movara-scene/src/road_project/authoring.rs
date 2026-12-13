@@ -91,6 +91,44 @@ fn translate(point: &mut Value, delta: [f64; 2]) -> Result<()> {
     Ok(())
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Side {
+    Left,
+    Right,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Placement {
+    road: i64,
+    station: f64,
+    side: Side,
+    setback: f64,
+    elevation: Option<f64>,
+}
+
+// Resolve once against the draft as it exists at this point in the batch.
+// A later road edit never silently moves a surveyed object.
+fn place(project: &Value, spec: Value) -> Result<Value> {
+    let placement: Placement = serde_json::from_value(spec)?;
+    if placement.setback < 0. {
+        return Err("Expected non-negative setback".into());
+    }
+    let draft = Project::deserialize(project)?;
+    let sample = super::sample_station(&draft, placement.road, placement.station)?;
+    let ([x, y, z], signed) = match placement.side {
+        Side::Left => (sample.left_edge, placement.setback),
+        Side::Right => (sample.right_edge, -placement.setback),
+    };
+    let [dx, dy] = sample.tangent;
+    Ok(json!([
+        x - dy * signed,
+        y + dx * signed,
+        placement.elevation.unwrap_or(z)
+    ]))
+}
+
 fn edit(project: &mut Value, scene: &mut Value, edit: Edit) -> Result<()> {
     let Edit { kind, id, action } = edit;
     if action.len() != 1 {
@@ -118,6 +156,14 @@ fn edit(project: &mut Value, scene: &mut Value, edit: Edit) -> Result<()> {
             .extend(fields);
         return Ok(());
     }
+    let (op, value) = if op == "place" {
+        if !matches!(kind.as_str(), "trees" | "models") {
+            return Err("Roadside placement requires a tree or model".into());
+        }
+        ("set".to_owned(), json!({"position":place(project,value)?}))
+    } else {
+        (op, value)
+    };
     let records = match kind.as_str() {
         "models" => project
             .as_object_mut()
