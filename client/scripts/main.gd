@@ -130,9 +130,6 @@ var _pending_ring_3d: bool = false
 func _ready() -> void:
 	_settings_load_error = _client_config.load_settings()
 	_settings_ready = _settings_load_error in [OK, ERR_FILE_NOT_FOUND]
-	var cmd_args := OS.get_cmdline_user_args()
-	if "--verify-slice3" in cmd_args or "--verify-opendrive" in cmd_args:
-		_client_config.values["ui"]["flat_2d_only"] = false
 	_chrome = WindowChrome.new()
 	_chrome.configure_native(self, _client_config.values["window"], _quit_client)
 	_panels = SettingsPanels.new()
@@ -163,17 +160,6 @@ func _ready() -> void:
 		_chrome.window_changed.connect(_on_window_changed)
 
 	var args := OS.get_cmdline_user_args()
-	if "--verify-slice3" in args:
-		is_running = false
-		set_ui_interaction_mode(UiInteractionMode.FULL_INTERACTIVE)
-		call_deferred("_run_headless_verification")
-		return
-	if "--verify-opendrive" in args:
-		is_running = false
-		set_ui_interaction_mode(UiInteractionMode.FULL_INTERACTIVE)
-		call_deferred("_run_opendrive_verification")
-		return
-
 	var remote_addr := ""
 	for arg in args:
 		if arg.begins_with("--road-editor="):
@@ -2642,141 +2628,3 @@ func _select_ego_model(id: String, save: bool) -> void:
 	_hud.bind_model_calibration(_panels.model_calibration())
 	_panels.select_model(vehicle.ego_model)
 	_panels.refresh_controls()
-
-
-func _run_headless_verification() -> void:
-	print("SLICE3_VERIFY_START")
-	if not await _init_local():
-		printerr("FAIL: init_local failed: ", _launch_error)
-		get_tree().quit(1)
-		return
-
-	# 1. Verify 25 consecutive 2D <-> 3D switches in both running and paused states have diff == 0
-	for i in range(25):
-		if i % 2 == 0:
-			var step_out := bridge.step()
-			if step_out.is_empty():
-				printerr("FAIL: step failed at switch ", i)
-				get_tree().quit(1)
-				return
-		var before_json := bridge.get_snapshot_json()
-		var expected_3d := not is_3d_view
-		await _change_view(View.SCENE_OVERVIEW if expected_3d else View.DIGITAL_MAP)
-		if is_3d_view != expected_3d:
-			printerr("FAIL: view did not switch at iteration ", i)
-			get_tree().quit(1)
-			return
-		_pull_snapshot(true)
-		_render_views(0.0, 1.0)
-		var after_json := bridge.get_snapshot_json()
-		if before_json != after_json:
-			printerr("FAIL: snapshot mismatch across 2D/3D switch ", i)
-			get_tree().quit(1)
-			return
-	print("PASS: 25x 2D/3D view switches bit-identical (diff == 0)")
-
-	# 2. Verify 1000-step determinism + jaywalk stimulus + ring road containment
-	bridge.reset()
-	var snap0: Dictionary = JSON.parse_string(bridge.get_snapshot_json())
-	var ped_id := -1
-	for e in snap0["entities"]:
-		if e["kind"] == "Pedestrian":
-			ped_id = int(e["id"])
-			break
-	if ped_id < 0:
-		printerr("FAIL: no pedestrian found")
-		get_tree().quit(1)
-		return
-
-	var ring_r := float(map_data.get("ring_radius", 48.0))
-	for step_idx in range(1000):
-		if step_idx == 100:
-			if not bridge.trigger_pedestrian_jaywalk(ped_id, 0.0, 0.0, 2.2):
-				printerr("FAIL: trigger_pedestrian_jaywalk failed")
-				get_tree().quit(1)
-				return
-		if bridge.step().is_empty():
-			printerr("FAIL: step failed at ", step_idx)
-			get_tree().quit(1)
-			return
-	var snap1000_a := bridge.get_snapshot_json()
-	var parsed_a: Dictionary = JSON.parse_string(snap1000_a)
-	for e in parsed_a["entities"]:
-		var p: Dictionary = e["pose"]["position"]
-		var r := Vector2(float(p["x"]), float(p["y"])).length()
-		if r > ring_r + 12.0:
-			printerr("FAIL: entity escaped ring road: id=", e["id"], " r=", r)
-			get_tree().quit(1)
-			return
-
-	bridge.reset()
-	for step_idx in range(1000):
-		if step_idx == 100:
-			bridge.trigger_pedestrian_jaywalk(ped_id, 0.0, 0.0, 2.2)
-		bridge.step()
-	var snap1000_b := bridge.get_snapshot_json()
-	if snap1000_a != snap1000_b:
-		printerr("FAIL: 1000-step Godot determinism mismatch")
-		get_tree().quit(1)
-		return
-	print("PASS: 1000-step Godot CoreRuleCruise bit-identical and stayed inside ring road")
-
-	# 3. Verify hard-abort on invalid dt without crashing Godot host
-	var bad_step := bridge.step_with_dt(0.0)
-	if not bad_step.is_empty() or not bridge.is_halted():
-		printerr("FAIL: invalid dt did not trigger hard-abort")
-		get_tree().quit(1)
-		return
-	if not bridge.reset() or bridge.is_halted():
-		printerr("FAIL: reset did not recover from halt")
-		get_tree().quit(1)
-		return
-	print("PASS: hard-abort on dt <= 0 and reset recovery")
-
-	print("SLICE3_VERIFY_OK")
-	get_tree().quit(0)
-
-
-func _run_opendrive_verification() -> void:
-	print("OPENDRIVE_VERIFY_START")
-	for name_str in ["Town10HD_Opt", "ScenarioBasic", "TunnelAndBridge", "USCityBlockBidirectional"]:
-		var folder := "assets/maps" if name_str == "Town10HD_Opt" else ".local/maps"
-		var entry := ScenePackage.source(ScenePackage.project_root().path_join(folder).path_join(name_str))
-		if not FileAccess.file_exists(entry.source) and folder == ".local/maps":
-			print("SKIP: ", name_str)
-			continue
-		var package := ScenePackage.open(entry)
-		if not package.ok or not bridge.load_opendrive_map(package.path, 16, FIXED_DT, DEFAULT_SEED):
-			printerr("FAIL: map import: ", name_str, ": ", bridge.last_error() if package.ok else package.error)
-			get_tree().quit(1)
-			return
-		var net: Dictionary = JSON.parse_string(bridge.get_opendrive_network_json())
-		_tactical_2d.set_opendrive_network(net)
-		_scene_3d.set_signal_network(bridge, net)
-		var imported := await ScenePackage.load_visual(package, get_tree())
-		var res := _scene_3d.mount_imported_scene(imported)
-		if not bool(res.get("ok", false)):
-			printerr("FAIL: scene import failed for ", name_str, ": ", res)
-			get_tree().quit(1)
-			return
-		var colliders := int(res.get("collider_meshes", 0))
-		if name_str == "Town10HD_Opt" and (res.signal_bulbs != 51 or net.name != name_str):
-			printerr("FAIL: semantic scene lost its signal heads or network name")
-			get_tree().quit(1)
-			return
-		if colliders <= 0:
-			printerr("FAIL: no road colliders generated for ", name_str)
-			get_tree().quit(1)
-			return
-		for _i in range(50):
-			if bridge.step().is_empty():
-				printerr("FAIL: step failed on ", name_str)
-				get_tree().quit(1)
-				return
-		_pull_snapshot(true)
-		_render_views(0.0, 1.0)
-		print("PASS: %s (Movara scene, road_colliders=%d, flipped_fixed=%s, active_vehicles=%d)" % [
-			name_str, colliders, str(res.get("flipped_fixed", false)), snapshot_data.get("entities", []).size()
-		])
-	print("OPENDRIVE_VERIFY_OK")
-	get_tree().quit(0)

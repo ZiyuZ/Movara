@@ -21,7 +21,7 @@ func _initialize() -> void:
 
 
 func _run() -> void:
-	create_timer(90).timeout.connect(func() -> void: quit(1))
+	create_timer(900 if "--run-maps" in OS.get_cmdline_user_args() else 90).timeout.connect(func() -> void: quit(1))
 	root.size = Vector2i(1120, 680)
 	var app: Main = load("res://scenes/main.tscn").instantiate()
 	var test := Library.Package.project_root().path_join(".cache/home-" + Library.new()._token())
@@ -106,7 +106,7 @@ func _run() -> void:
 	app._open_startup_launcher()
 	home.end_requested.emit()
 	check(home.visible and app.map_data.is_empty() and not home._back.visible, "End session")
-	if "--existing" in OS.get_cmdline_user_args():
+	if "--existing" in OS.get_cmdline_user_args() or "--run-maps" in OS.get_cmdline_user_args():
 		home._choose_maps()
 		home._existing.hide()
 		for i in home._sources.item_count:
@@ -121,6 +121,19 @@ func _run() -> void:
 			check(FileAccess.get_sha256(item.source) == FileAccess.get_sha256(path), "Changed network source")
 			if not original.model.is_empty():
 				check(FileAccess.get_sha256(item.model) == FileAccess.get_sha256(original.model), "Changed model")
+			if "--run-maps" in OS.get_cmdline_user_args():
+				app._client_config.values.ui.flat_2d_only = false
+				var loaded := await app._load_scene_package(item)
+				check(loaded and app._session.physics_ready, "Scene or road colliders missing: " + path)
+				if loaded:
+					app.is_running = false
+					if path.get_file() == "Town10HD_Opt.xodr":
+						check(app._scene_3d._glb_signal_nodes.size() == 51 and app.map_data.name == "Town10HD_Opt", "Town10 signal heads or network name changed")
+					for tick in 50:
+						check(app._advance_core_step(), "Step failed: " + path)
+					app._render_views(0, 1)
+					app._clear_local_session()
+				app._client_config.values.ui.flat_2d_only = true
 			home._edit_scene()
 			check(home._convert.visible, "Missing conversion report")
 			home._convert.hide()

@@ -54,7 +54,7 @@ func _initialize() -> void:
 			for other in occupied:
 				check(not box.intersects(other, true), "Overlapping objects")
 			occupied.append(box)
-			if item.id.begins_with("front-"):
+			if not config[kind].has(item):
 				for corridor: Rect2 in [Rect2(-9.5, -120, 19, 240), Rect2(-190, -9.5, 380, 19),
 						Rect2(60.5, -90, 19, 180), Rect2(-104.5, -90, 49, 180)]:
 					check(not box.intersects(corridor, true), "Road encroachment")

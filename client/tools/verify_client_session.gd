@@ -83,6 +83,8 @@ func _map_controls() -> void:
 	_check(not await app._start_local_map("missing.map", "MovaraNative") and session == app._session, "Invalid map replaced active session")
 	await app._toggle_flat_2d_mode()
 	_check(app.is_3d_view and app._can_switch_driver(), "No handoff after mounting physics")
+	if not app.bridge.is_opendrive_mode():
+		await _switch_views()
 	var expected := _ego_position()
 	var vehicle := app._scene_3d.ego_vehicle
 	vehicle.global_position = expected + Vector3(20, 0, 20)
@@ -101,6 +103,53 @@ func _map_controls() -> void:
 	_check(not app.is_running and app.is_manual_ego, "Paused manual state lost")
 	await app._toggle_flat_2d_mode()
 	_check(not app.is_manual_ego and not app.is_3d_view and app._advance_core_step(), "Digital map did not return control")
+
+
+func _switch_views() -> void:
+	# Complete each round trip before handing control to the driver.
+	for i in 13:
+		if i % 2 == 0:
+			_check(app._advance_core_step(), "Step between view changes failed")
+		var before := app.bridge.get_snapshot_json()
+		for target in [Main.View.DIGITAL_MAP, Main.View.SCENE_OVERVIEW]:
+			await app._change_view(target)
+			_check(app.is_3d_view == (target == Main.View.SCENE_OVERVIEW), "View did not switch")
+			_check(app.bridge.get_snapshot_json() == before, "View switch changed the world")
+
+
+func _replay(bridge: MovaraBridge, pedestrian: int) -> String:
+	if not bridge.reset():
+		return ""
+	for tick in 1000:
+		if tick == 100 and not bridge.trigger_pedestrian_jaywalk(pedestrian, 0, 0, 2.2):
+			return ""
+		if bridge.step().is_empty():
+			return ""
+	return bridge.get_snapshot_json()
+
+
+func _ring_replay() -> void:
+	var bridge := MovaraBridge.new()
+	if not bridge.init_local(Main.FIXED_DT, Main.DEFAULT_SEED):
+		_check(false, bridge.last_error())
+		return
+	var initial: Dictionary = JSON.parse_string(bridge.get_snapshot_json())
+	var pedestrians: Array = initial.entities.filter(func(e: Dictionary) -> bool: return e.kind == "Pedestrian")
+	if pedestrians.is_empty():
+		_check(false, "No pedestrian on ring")
+		return
+	var id := int(pedestrians[0].id)
+	var first := _replay(bridge, id)
+	if first.is_empty():
+		_check(false, "Ring replay failed")
+		return
+	_check(first == _replay(bridge, id), "1000-step replay diverged after reset")
+	var network: Dictionary = JSON.parse_string(bridge.get_map_json())
+	for entity in JSON.parse_string(first).entities:
+		var p: Dictionary = entity.pose.position
+		_check(Vector2(p.x, p.y).length() <= network.ring_radius + 12, "Entity escaped the ring")
+	_check(bridge.step_with_dt(0).is_empty() and bridge.is_halted(), "Invalid dt did not halt")
+	_check(bridge.reset() and not bridge.is_halted(), "Reset did not recover from halt")
 
 
 func _remote(address: String) -> void:
@@ -124,6 +173,7 @@ func _remote(address: String) -> void:
 func _run() -> void:
 	create_timer(45.0).timeout.connect(func() -> void: quit(1))
 	_gestures()
+	_ring_replay()
 	app = load("res://scenes/main.tscn").instantiate()
 	var path := ProjectSettings.globalize_path("res://../.cache/session-test-%d.json" % OS.get_process_id())
 	app._client_config = TestConfig.new(path)

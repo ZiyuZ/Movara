@@ -85,8 +85,9 @@ func _verify() -> bool:
 		return false
 	valid = valid and reused.cache_hit and reused.vegetation_instances == trees.size() and reused.vegetation_batches == 4
 	valid = valid and _instances(reused.scene) == signature and reused.procedural == built.procedural
-	var structure: MeshInstance3D = reused.scene.find_child("Building_*", true, false)
-	valid = valid and structure != null and structure.get_aabb().size.is_equal_approx(Vector3(15, 18, 23))
+	var structures: Array = reused.scene.find_children("*", "MeshInstance3D", true, false).filter(
+		func(mesh: Node) -> bool: return Asset.role(mesh) == Asset.Role.BUILDING)
+	valid = valid and structures.size() == 1 and structures[0].get_aabb().size.is_equal_approx(Vector3(15, 18, 23))
 	valid = await _check_physics(reused.scene) and valid
 	var network_path: String = entry.output.path_join(built.procedural.network + ".json")
 	var draft := await Package.load_visual({

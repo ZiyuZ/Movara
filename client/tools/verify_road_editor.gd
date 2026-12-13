@@ -1,6 +1,7 @@
 extends SceneTree
 ## Run without --headless for screenshots in .cache/editor.
 
+const Asset := preload("res://scripts/scene_asset.gd")
 const Main := preload("res://scripts/main.gd")
 
 class TestConfig extends "res://scripts/client_config.gd":
@@ -21,6 +22,11 @@ func _check(ok: bool, message: String) -> void:
 	if not ok:
 		failed = true
 		printerr("FAIL: ", message)
+
+
+func _buildings(view: Node) -> Array:
+	return view.find_children("*", "MeshInstance3D", true, false).filter(
+		func(mesh: Node) -> bool: return Asset.role(mesh) == Asset.Role.BUILDING)
 
 
 func _shot(title: String) -> void:
@@ -97,7 +103,6 @@ func _run() -> void:
 	editor._history(true)
 	await _shot("draft")
 	_check(editor.project.save(path).is_empty(), "Fixture write failed")
-	_check(editor.project.save(path).is_empty(), "Fixture write failed")
 	_check(not project.dirty(), "Save failed")
 	editor._delete()
 	var settings := FileAccess.open(prefix + ".scene.json", FileAccess.WRITE)
@@ -142,7 +147,7 @@ func _run() -> void:
 		editor._switch_view()
 		await process_frame
 		_check(editor._preview._vehicles.size() == trial.snapshot.entities.size(), "3D vehicle count")
-		_check(editor._preview.find_child("Building_*", true, false) != null, "Missing 3D building")
+		_check(_buildings(editor._preview).any(func(mesh: Node) -> bool: return mesh.get_meta("building_id") == "office"), "Missing 3D building")
 		var wheel := InputEventMouseButton.new()
 		wheel.position = center
 		wheel.pressed = true
@@ -170,7 +175,7 @@ func _run() -> void:
 	_check(editor.trial.session != null, "Example could not start")
 	if editor.trial.session:
 		_key(KEY_TAB)
-		_check(editor._preview.find_children("Building_*", "MeshInstance3D", true, false).size() == 4, "Example buildings missing")
+		_check(_buildings(editor._preview).size() == project.details.buildings.size() and not project.details.buildings.is_empty(), "Example buildings missing")
 		await _shot("avenue")
 		editor.request_close()
 		_check(editor.trial.session == null and app._editor == editor, "Back skipped draft")
