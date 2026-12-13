@@ -115,8 +115,38 @@ pub fn import_draft(path: &std::path::Path) -> Result<String, CoreError> {
     Ok(json!({"roads": roads, "skipped": skipped}).to_string())
 }
 
-/// Compile a local editor draft through the same network builder as XODR.
-pub fn compile_road_project(json: &str) -> Result<RoadNetwork, CoreError> {
+impl Road {
+    fn spec(&self, geometry: PlanGeometry, elevations: Vec<CubicPoly>) -> RoadSpec {
+        let id = self.id;
+        RoadSpec {
+            id: id.to_string(),
+            name: format!("Road {id}"),
+            length: geometry.length,
+            junction_id: None,
+            right_hand_traffic: true,
+            predecessor: None,
+            successor: None,
+            geometries: vec![geometry],
+            elevations,
+            lane_offsets: vec![],
+            lane_sections: vec![LaneSection {
+                s: 0.0,
+                center: Some(lane(0, true)),
+                left: (1..=self.reverse)
+                    .map(|i| lane(i, i == self.reverse))
+                    .collect(),
+                right: (1..=self.forward)
+                    .map(|i| lane(-i, i == self.forward))
+                    .collect(),
+            }],
+            signals: vec![],
+            signal_references: vec![],
+            objects: vec![],
+        }
+    }
+}
+
+fn parse_project(json: &str) -> Result<Project, CoreError> {
     let project: Project = serde_json::from_str(json).map_err(invalid)?;
     if project.version != 1 {
         return Err(invalid(format!(
@@ -127,20 +157,55 @@ pub fn compile_road_project(json: &str) -> Result<RoadNetwork, CoreError> {
     if project.roads.is_empty() {
         return Err(invalid("Draw at least one road before starting a trial"));
     }
+    Ok(project)
+}
+
+/// Sample an editable road before junction splitting, independently of other roads.
+/// Station is planar arc length in metres. Edges follow increasing station.
+pub fn road_station(
+    project: &str,
+    road_id: i64,
+    station: f64,
+) -> Result<serde_json::Value, CoreError> {
+    let project = parse_project(project)?;
+    let mut matches = project.roads.iter().filter(|road| road.id == road_id);
+    let road = matches
+        .next()
+        .ok_or_else(|| invalid(format!("Unknown road ID {road_id}")))?;
+    if matches.next().is_some() {
+        return Err(invalid(format!("Duplicate road ID {road_id}")));
+    }
+    let (geometry, elevations) = alignment::reference(road)?;
+    let length = geometry.length;
+    if !(0.0..=length).contains(&station) {
+        return Err(invalid(format!(
+            "Road {road_id} station {station} is outside [0, {length}]"
+        )));
+    }
+    let sample = road
+        .spec(geometry, elevations)
+        .eval_reference_line(station)?;
+    let p = sample.position;
+    let (sin, cos) = sample.heading.sin_cos();
+    let edge = |offset: f64| [p.x - offset * sin, p.y + offset * cos, p.z];
+    Ok(serde_json::json!({
+        "road_id": road_id, "station": station, "length": length,
+        "position": [p.x, p.y, p.z], "heading": sample.heading,
+        "tangent": [cos, sin], "grade": -sample.pitch.tan(),
+        "left_edge": edge(f64::from(road.reverse) * WIDTH),
+        "right_edge": edge(-f64::from(road.forward) * WIDTH),
+    }))
+}
+
+/// Compile a local editor draft through the same network builder as XODR.
+pub fn compile_road_project(json: &str) -> Result<RoadNetwork, CoreError> {
+    let project = parse_project(json)?;
     let mut sources = BTreeMap::new();
     let mut branches = BTreeMap::new();
     let mut crossings = Vec::new();
     let mut occupied: Vec<alignment::Corridor> = Vec::new();
     for road in project.roads {
         let id = road.id;
-        if id <= 0 {
-            return Err(invalid(format!("Road ID {id} must be positive")));
-        }
-        if !(1..=4).contains(&road.forward) || !(1..=4).contains(&road.reverse) {
-            return Err(invalid(format!(
-                "Road {id} needs 1 to 4 lanes per direction"
-            )));
-        }
         let (geometry, corridor) = alignment::build(&road)?;
         if project.grid && road.branch_of.is_some() {
             return Err(invalid(format!(
@@ -180,37 +245,7 @@ pub fn compile_road_project(json: &str) -> Result<RoadNetwork, CoreError> {
         }
         let elevations = corridor.elevations.clone();
         occupied.push(corridor);
-        sources.insert(
-            id,
-            (
-                road.branch_of,
-                RoadSpec {
-                    id: id.to_string(),
-                    name: format!("Road {id}"),
-                    length: geometry.length,
-                    junction_id: None,
-                    right_hand_traffic: true,
-                    predecessor: None,
-                    successor: None,
-                    geometries: vec![geometry],
-                    elevations,
-                    lane_offsets: vec![],
-                    lane_sections: vec![LaneSection {
-                        s: 0.0,
-                        center: Some(lane(0, true)),
-                        left: (1..=road.reverse)
-                            .map(|i| lane(i, i == road.reverse))
-                            .collect(),
-                        right: (1..=road.forward)
-                            .map(|i| lane(-i, i == road.forward))
-                            .collect(),
-                    }],
-                    signals: vec![],
-                    signal_references: vec![],
-                    objects: vec![],
-                },
-            ),
-        );
+        sources.insert(id, (road.branch_of, road.spec(geometry, elevations)));
     }
     let mut roads = Vec::new();
     let mut junctions = Vec::new();
@@ -287,6 +322,66 @@ mod tests {
 
     fn road() -> Value {
         json!({"id":7,"start":[0,0],"end":[10,0],"forward":2,"reverse":1})
+    }
+
+    #[test]
+    fn station_reports_asymmetric_edges_even_before_crossings_are_resolved() {
+        let project = json!({"version":1,"roads":[crossing(1, 0),road()]}).to_string();
+        let p = road_station(&project, 7, 10.0).unwrap();
+        assert_eq!(p["position"], json!([10.0, 0.0, 0.0]));
+        assert_eq!(p["tangent"], json!([1.0, 0.0]));
+        assert_eq!(p["left_edge"], json!([10.0, 3.5, 0.0]));
+        assert_eq!(p["right_edge"], json!([10.0, -7.0, 0.0]));
+    }
+
+    #[test]
+    fn station_uses_arc_length_for_either_bend_direction() {
+        for bend in [-20.0, 20.0] {
+            let mut arc = crossing(1, 0);
+            arc["bend"] = json!(bend);
+            let project = json!({"version":1,"roads":[arc]}).to_string();
+            let start = road_station(&project, 1, 0.0).unwrap();
+            let length = start["length"].as_f64().unwrap();
+            assert!(length > 120.0);
+            assert!(start["heading"].as_f64().unwrap() * bend > 0.0);
+            let mid = road_station(&project, 1, length / 2.0).unwrap();
+            assert!(mid["position"][0].as_f64().unwrap().abs() < 1e-9);
+            assert!((mid["position"][1].as_f64().unwrap() - bend).abs() < 1e-9);
+            assert!(mid["heading"].as_f64().unwrap().abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn station_follows_both_ramps_and_the_deck() {
+        let project = json!({"version":1,"roads":[bridge()]}).to_string();
+        let peak = 1.5 * 7.0 / 115.0;
+        for (s, z, grade) in [
+            (57.5, 3.5, peak),
+            (190., 7., 0.),
+            (322.5, 3.5, -peak),
+            (380., 0., 0.),
+        ] {
+            let p = road_station(&project, 1, s).unwrap();
+            for key in ["position", "left_edge", "right_edge"] {
+                assert!((p[key][2].as_f64().unwrap() - z).abs() < 1e-9);
+            }
+            assert!((p["grade"].as_f64().unwrap() - grade).abs() < 1e-9);
+            assert!((p["left_edge"][0].as_f64().unwrap() + 3.5).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn station_rejects_invalid_inputs_and_ambiguous_ids() {
+        let project = json!({"version":1,"roads":[road()]}).to_string();
+        for s in [-0.1, 10.1, f64::NAN, f64::INFINITY] {
+            assert!(road_station(&project, 7, s).is_err());
+        }
+        assert!(road_station(&project, 8, 0.).is_err());
+        let mut invalid = road();
+        invalid["forward"] = json!(0);
+        for roads in [json!([invalid]), json!([road(), road()])] {
+            assert!(road_station(&json!({"version":1,"roads":roads}).to_string(), 7, 0.).is_err());
+        }
     }
 
     fn compile(roads: Vec<Value>) -> Result<RoadNetwork, CoreError> {

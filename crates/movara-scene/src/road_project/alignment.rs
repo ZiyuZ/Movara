@@ -35,8 +35,16 @@ impl Corridor {
     }
 }
 
-pub(super) fn build(road: &Road) -> Result<(PlanGeometry, Corridor), CoreError> {
+pub(super) fn reference(road: &Road) -> Result<(PlanGeometry, Vec<CubicPoly>), CoreError> {
     let id = road.id;
+    if id <= 0 {
+        return Err(invalid(format!("Road ID {id} must be positive")));
+    }
+    if !(1..=4).contains(&road.forward) || !(1..=4).contains(&road.reverse) {
+        return Err(invalid(format!(
+            "Road {id} needs 1 to 4 lanes per direction"
+        )));
+    }
     let [x, y] = road.start;
     let dx = road.end[0] - x;
     let dy = road.end[1] - y;
@@ -80,9 +88,27 @@ pub(super) fn build(road: &Road) -> Result<(PlanGeometry, Corridor), CoreError> 
         length,
         kind,
     };
+    Ok((geometry, profile(road, length)?))
+}
+
+pub(super) fn build(road: &Road) -> Result<(PlanGeometry, Corridor), CoreError> {
+    let (geometry, elevations) = reference(road)?;
+    let id = road.id;
+    let PlanGeometry {
+        x,
+        y,
+        hdg,
+        length,
+        kind,
+        ..
+    } = geometry;
+    let curvature = match kind {
+        PlanGeometryKind::Arc { curvature } => curvature,
+        _ => 0.0,
+    };
+    let curved = curvature != 0.0;
     let width = f64::from(road.forward + road.reverse) * WIDTH;
     let offset = f64::from(road.reverse - road.forward) * WIDTH * 0.5;
-    let elevations = profile(road, length)?;
     let mut parts = Vec::new();
     // Each polynomial is monotone. Bound the entire road width and height
     // over each interval, including the edges of skew crossings.
