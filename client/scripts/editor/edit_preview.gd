@@ -34,6 +34,7 @@ func setup(strings: Strings) -> void:
 	_map.resized.connect(_map.fit_roads)
 	body.add_child(_map)
 	_changes.custom_minimum_size.x = 250
+	_changes.item_selected.connect(_focus_change)
 	body.add_child(_changes)
 	var note := Label.new()
 	note.text = strings.text("One undo restores the draft. Test the network with F5 after applying.", "整批可一步撤销。应用后按 F5 编译并试跑。")
@@ -55,6 +56,7 @@ func present(project: Project, data: Dictionary, strings: Strings) -> void:
 		_changes.set_item_tooltip(index, line)
 	_summary.text = strings.text("%d added    %d changed    %d deleted", "新增 %d    修改 %d    删除 %d") % [counts.add, counts.set, counts.delete]
 	get_ok_button().disabled = data.changes.is_empty()
+	_map.chinese = strings.language == "zh"
 	_compare(false)
 	popup_centered_clamped(Vector2i(900, 550))
 
@@ -66,3 +68,35 @@ func _compare(original: bool) -> void:
 	_map.details = data.details
 	_map.set_model(data.roads, 0)
 	_map.fit_roads()
+	var selected := _changes.get_selected_items()
+	if not selected.is_empty():
+		_locate(data, candidate.changes[selected[0]])
+
+
+func _focus_change(index: int) -> void:
+	var change: Dictionary = candidate.changes[index]
+	_original.set_pressed_no_signal(change.action == "delete")
+	_compare(_original.button_pressed)
+
+
+func _locate(data: Dictionary, change: Dictionary) -> void:
+	if change.kind in ["project", "scene"]:
+		return
+	var items: Array = data.get(change.kind, data.details.get(change.kind, []))
+	for item: Dictionary in items:
+		if item.id != change.id:
+			continue
+		if change.kind == "roads":
+			_map.set_model(data.roads, item.id)
+			_map._center = (_map._point(item.start) + _map._point(item.end)) * 0.5
+		elif item.has("position"):
+			_map._center = _map._point(item.position)
+			_map._zoom = 5
+		else:
+			var bounds := Rect2(_map._point(item.footprint[0]), Vector2.ZERO)
+			for p: Array in item.footprint:
+				bounds = bounds.expand(_map._point(p))
+			_map._center = bounds.get_center()
+			_map._zoom = minf(5, minf(_map.size.x / bounds.size.x, _map.size.y / bounds.size.y) * 0.75)
+		_map.queue_redraw()
+		return

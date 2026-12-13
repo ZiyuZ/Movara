@@ -592,6 +592,32 @@ func _draw_crossings(active: Dictionary, a: Vector2, b: Vector2, creating: bool)
 					draw_circle(light, 2.6, Color("#f5b64a"), true, -1, true)
 
 
+				for rule: Dictionary in road.get("turns", []):
+					if rule.cross != cross.get("id", 0):
+						continue
+					var direction := 1 if rule.lane < 0 else -1
+					var entry := center + (right * (absi(rule.lane) - 0.5) * lane - along * cut) * direction
+					_draw_permission(entry, along * direction, right * direction, lane, rule.allowed)
+
+
+func _draw_permission(stop: Vector2, heading: Vector2, right: Vector2, width: float, allowed: Array) -> void:
+	var color := Color("ffbd60")
+	if width < 12:
+		draw_circle(stop - heading * 3, 2.5, color, true, -1, true)
+		return
+	var scale := minf(width, 36)
+	var origin := stop - heading * scale * 0.8
+	draw_circle(origin, scale * 0.49, INK, true, -1, true)
+	draw_line(origin - heading * scale * 0.36, origin, color, 2, true)
+	for turn: String in allowed:
+		var axis := heading if turn == "straight" else right * (-1 if turn == "left" else 1)
+		var tip := origin + axis * scale * 0.38
+		var base := tip - axis * scale * 0.15
+		var wing := axis.orthogonal() * scale * 0.13
+		draw_line(origin, tip, color, 2, true)
+		draw_polyline([base - wing, tip, base + wing], color, 2, true)
+
+
 func _draw_segment(road: Dictionary, a: Vector2, b: Vector2, accent: Color) -> void:
 	var bend: float = _bend if _drag == Drag.BEND and road.id == selected_id else road.get("bend", 0.0)
 	var elevated: bool = road.get("elevation", 0) > 0

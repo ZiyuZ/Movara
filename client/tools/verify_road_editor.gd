@@ -208,6 +208,13 @@ func _test_junction(prefix: String) -> void:
 	_check(preview._map.roads.is_empty(), "Preview lost original")
 	preview._original.button_pressed = false
 	_check(preview._map.roads.size() == 4 and preview._map.details.buildings.size() > 10, "Missing preview")
+	var hall: int = preview.candidate.changes.find_custom(func(item: Dictionary) -> bool: return item.kind == "buildings" and item.id == "hall")
+	if hall >= 0:
+		preview._changes.select(hall)
+		preview._changes.item_selected.emit(hall)
+		_check(preview._map._center == Vector2(12, 59), "Could not locate changed building")
+	else:
+		_check(false, "Hall missing from changes")
 	preview.confirmed.emit()
 	preview.hide()
 	var market := editor.project
@@ -220,6 +227,17 @@ func _test_junction(prefix: String) -> void:
 	_check(not market.accept_preview(preview.candidate), "Accepted stale preview")
 	editor._history(true)
 	_check(market.roads.size() == 4 and market.details.trees.size() > 10, "Market redo")
+	editor.canvas._zoom = 7
+	editor.canvas.queue_redraw()
+	await process_frame
+	_key(KEY_F5)
+	while editor.trial.candidate:
+		await process_frame
+	if editor.trial.session:
+		_check(editor.trial.session.map.driving_lanes.size() == 27, "Market CLI and trial lane counts differ")
+		_key(KEY_ESCAPE)
+	else:
+		_check(false, "Market trial failed: " + editor._status.text)
 	editor._new_project()
 	editor._example.pressed.emit()
 	var doc := editor.project
