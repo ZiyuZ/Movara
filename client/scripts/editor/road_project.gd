@@ -221,7 +221,7 @@ func read(file_path: String) -> String:
 			branches[road.branch_of] = road.id
 		if road.has("branch_of") and data.get("grid", false):
 			return "Grid mode requires independent reference lines."
-		if road.size() != 5 + int(road.has("branch_of")) + int(road.has("bend")) + int(road.has("elevation")):
+		if road.size() != 5 + int(road.has("branch_of")) + int(road.has("bend")) + int(road.has("elevation")) + int(road.has("ramp_length")):
 			return "Invalid fields on road %d." % road.id
 		ids[road.id] = road
 		next_id = maxi(next_id, road.id + 1)
@@ -237,7 +237,7 @@ func read(file_path: String) -> String:
 				if not value is float or not is_finite(value) or absf(value) > 10000000.0:
 					return "Invalid coordinate on road %d." % road.id
 		var distance := Vector2(road.start[0], road.start[1]).distance_to(Vector2(road.end[0], road.end[1]))
-		for key in ["bend", "elevation"]:
+		for key in ["bend", "elevation", "ramp_length"]:
 			if road.has(key) and (not road[key] is float or not is_finite(road[key])):
 				return "Invalid %s on road %d." % [key, road.id]
 		if distance < 10.0 or distance > 5000.0:

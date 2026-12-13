@@ -70,7 +70,13 @@ func _verify() -> bool:
 	for lane in network.road_surfaces.slice(0, 2):
 		lane.outer_boundary = lane.outer_boundary.slice(15, 46)
 		lane.inner_boundary = lane.inner_boundary.slice(15, 46)
+	# Ground-level endpoints must not suppress the bridge or misplace lamps below it.
+	for lane in network.road_surfaces.slice(2):
+		for edge in [lane.outer_boundary, lane.inner_boundary]:
+			for sample in edge:
+				sample.z = 7.0 * smoothstep(0.0, 20.0, 30.0 - absf(sample.y))
 	var crossing := Semantic.new().generate(network, config)
+	ok = ok and crossing.get_node("StreetDetails").get_aabb().end.y > 8
 	var imported := await Importer.prepare_scene(crossing, false, self, Callable(), false)
 	ok = ok and imported.ok and imported.streetlight_positions.is_empty()
 	crossing.free()

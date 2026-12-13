@@ -47,7 +47,7 @@ func build(root: Node3D, network: Dictionary, config: Dictionary, ground: float)
 			continue
 		var left: Array = edges[1].outer_boundary
 		var right: Array = edges[-1].outer_boundary
-		if bridges and left[0].z > 0:
+		if bridges and left.any(func(sample: Dictionary) -> bool: return sample.z >= 5.0):
 			_bridge(left, right, ground)
 		elif streets:
 			for side: int in [-1, 1]:
@@ -221,7 +221,7 @@ func _bridge(left: Array, right: Array, ground: float) -> void:
 	var a := _world(left[0])
 	var b := _world(right[0])
 	var next := 7.0
-	var depth := minf(0.85, (a.y - ground) * 0.4)
+	const depth := 0.85
 	for i in range(1, left.size()):
 		var c := _world(right[i])
 		var d := _world(left[i])
@@ -260,17 +260,18 @@ func _clear(point: Vector3, lamp: bool) -> bool:
 		var edge: Array = surface.outer_boundary
 		if edge.size() < 2:
 			continue
-		if lamp and (edge[0].z <= point.y or edge[0].z > point.y + 8.6):
-			continue
-		if not lamp and edge[0].z >= point.y:
-			continue
 		var inner: Array = surface.inner_boundary
 		var a := (_world(edge[0]) + _world(inner[0])) * 0.5
 		for i in range(1, edge.size()):
 			var b := (_world(edge[i]) + _world(inner[i])) * 0.5
 			var radius := b.distance_to(_world(edge[i])) + (2.8 if lamp else 1.5)
-			var projected := Vector3(point.x, b.y, point.z)
-			if Geometry3D.get_closest_point_to_segment(projected, a, b).distance_to(projected) < radius:
-				return false
+			# Sample height at the closest station. A ramp can start at ground level.
+			var delta := Vector2(b.x - a.x, b.z - a.z)
+			var offset := Vector2(point.x - a.x, point.z - a.z)
+			var t := clampf(offset.dot(delta) / maxf(delta.length_squared(), 0.000001), 0, 1)
+			if (offset - delta * t).length_squared() < radius * radius:
+				var dz := lerpf(a.y, b.y, t) - point.y
+				if (lamp and dz > 0.1 and dz <= 8.6) or (not lamp and dz < -1):
+					return false
 			a = b
 	return true

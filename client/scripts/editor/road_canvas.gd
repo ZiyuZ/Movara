@@ -541,6 +541,8 @@ func _draw_roads() -> void:
 		text += "   ↷ %+.1f m" % bend
 	if active.get("elevation", 0) > 0:
 		text += "   ↑ %.1f m" % active.elevation
+		if active.get("ramp_length", 0) > 0:
+			text += "   ↗ %.1f m × 2" % active.ramp_length
 	_label(label_pos, text, color)
 
 
@@ -612,6 +614,19 @@ func _draw_segment(road: Dictionary, a: Vector2, b: Vector2, accent: Color) -> v
 			for i in axis.size():
 				mark[i] += normals[i] * k * lane
 			draw_polyline(mark, Color("#f6ce85") if k == 0 else MARK, clampf(_zoom * 0.12, 1, 4), true)
+
+	if elevated and road.get("ramp_length", 0) > 0:
+		# Mark the two transitions to the level deck at equal arc-length stations.
+		var remaining: float = road.ramp_length * _zoom
+		for i in range(1, axis.size()):
+			var span := axis[i - 1].distance_to(axis[i])
+			if span > 0 and remaining <= span:
+				for pair in [[i - 1, i], [-i, -i - 1]]:
+					var pos := center[pair[0]].lerp(center[pair[1]], remaining / span)
+					var n := normals[pair[0]].lerp(normals[pair[1]], remaining / span) * (width * 0.5 + 3)
+					draw_line(pos - n, pos + n, Color("#90e2da"), 2, true)
+				break
+			remaining -= span
 
 
 func _draw_road(a: Vector2, b: Vector2, forward: int, reverse: int, accent: Color) -> void:

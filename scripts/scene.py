@@ -5,6 +5,7 @@ import json
 import random
 import sys
 from dataclasses import dataclass
+from math import atan
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -18,7 +19,7 @@ def district():
         ([-180, 56], [180, 56], {}),
         ([-72, -155], [-72, 155], {}),
         ([72, -155], [72, 155], {}),
-        ([138, -105], [138, 105], {'elevation': 7}),
+        ([138, -190], [138, 190], {'elevation': 7, 'ramp_length': 115}),
         ([-112, 204], [112, 204], {'bend': 24}),
     ):
         roads.append(dict(id=len(roads) + 1, start=start, end=end, forward=1, reverse=1, **extra))
@@ -101,7 +102,7 @@ def layout(project):
         key = road['id']
         error = f'Invalid or duplicate road {key}'
         require(type(key) is int and 0 < key < 2**63 and key not in streets, error)
-        require(not road.keys() - {'id', 'start', 'end', 'forward', 'reverse', 'bend', 'elevation'}, error)
+        require(not road.keys() - {'id', 'start', 'end', 'forward', 'reverse', 'bend', 'elevation', 'ramp_length'}, error)
         a, b = road['start'], road['end']
         require(point(a) and point(b) and (a[0] == b[0] or a[1] == b[1]), f'Expected axis-aligned road {key}')
         lanes = road['forward'], road['reverse']
@@ -112,9 +113,14 @@ def layout(project):
         z = road.get('elevation', 0)
         require(10 <= hi - lo <= 5000 and number(bend) and abs(bend) <= 0.35 * (hi - lo) and number(z), error)
         require(z == 0 or 5 <= z <= 50, error)
+        ramp = road.get('ramp_length', 0)
+        require(number(ramp) and (ramp == 0 or z > 0 and ramp >= 15 * z), error)
+        length = hi - lo
         if bend:
             radius = (hi - lo) ** 2 / (8 * abs(bend)) + abs(bend) / 2
             require(radius >= 6 + 3.5 * (lanes[0] if bend > 0 else lanes[1]), error)
+            length = 4 * radius * atan(2 * abs(bend) / length)
+        require(2 * ramp <= length, error)
         streets[key] = Street(key, bool(axis), lo, hi, a[1 - axis], max(lanes) * 3.5, z, bend)
     ordered = sorted(streets.values(), key=lambda s: s.key)
     return [(s, list(s.spans(ordered))) for s in ordered]

@@ -86,7 +86,8 @@ class SceneTests(unittest.TestCase):
             dict(kind='roads', id=1, move=[0, 112]),
             dict(kind='roads', id=3, move=[-100, 0]),
             dict(kind='roads', id=6, set=dict(bend=120)),
-            dict(kind='roads', id=5, set=dict(elevation=2)),
+            dict(kind='roads', id=5, set=dict(ramp_length=99)),
+            dict(kind='roads', id=5, set=dict(ramp_length=191)),
             dict(kind='buildings', id='r1-0-minus-b0', move=[0, 14]),
             dict(kind='plazas', id='test', add=dict(footprint=[[0, 0], [2, 2], [0, 2], [2, 0]], elevation=0)),
         ]:

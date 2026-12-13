@@ -45,6 +45,7 @@ var _detail_tools: HBoxContainer
 var _fill: Button
 var _backdrop: Button
 var _height := OptionButton.new()
+var _ramps := OptionButton.new()
 var _straight: Button
 var library := preload("res://scripts/scene_library.gd").new()
 var entry := {}
@@ -176,10 +177,13 @@ func _ready() -> void:
 	_height.add_item(strings.text("Ground", "地面"), 0)
 	for level in range(5, 51):
 		_height.add_item(strings.text("Bridge", "高架") + "  %d m" % level, level)
-	_height.item_selected.connect(func(index: int) -> void:
-		project.change(project.selection, {"elevation": _height.get_item_id(index)})
-		_refresh())
+	_height.item_selected.connect(_set_height)
 	_properties.add_child(_height)
+	_ramps.tooltip_text = strings.text("Length of each approach ramp", "每端引坡长度")
+	_ramps.item_selected.connect(func(index: int) -> void:
+		project.change(project.selection, {"ramp_length": _ramps.get_item_metadata(index)})
+		_refresh())
+	_properties.add_child(_ramps)
 	_straight = _button(_properties, strings.text("Straighten", "拉直"), func() -> void:
 		project.change(project.selection, {"bend": 0})
 		_refresh())
@@ -277,6 +281,19 @@ func _refresh() -> void:
 		_height.select(level_index)
 		if level != floorf(level) or level_index < 0:
 			_height.text = "%.2f m" % level
+		_ramps.visible = _height.visible and level > 0
+		if _ramps.visible:
+			_ramps.clear()
+			var ramp: float = road.get("ramp_length", 0)
+			var lengths := [0.0, ceilf(level * 15), ceilf(level * 16), ceilf(level * 20), ceilf(level * 25)]
+			if not lengths.has(ramp):
+				lengths.append(ramp)
+				lengths.sort()
+			for length: float in lengths:
+				var caption := strings.text("Flat deck", "等高桥面") if length == 0 else strings.text("Ramps %s m", "引坡 %s 米") % str(length)
+				_ramps.add_item(caption)
+				_ramps.set_item_metadata(_ramps.item_count - 1, length)
+			_ramps.select(lengths.find(ramp))
 		_straight.visible = road.get("bend", 0) != 0
 		_remove.text = strings.text("Delete both", "删除两条路") if linked else strings.text("Delete", "删除")
 		for key in _lanes:
@@ -294,6 +311,23 @@ func _refresh() -> void:
 func _message(message: String) -> void:
 	_status.add_theme_color_override("font_color", ClientTheme.DARK.warning)
 	_status.text = message
+
+
+func _set_height(index: int) -> void:
+	var level := _height.get_item_id(index)
+	var road := project.selected()
+	var patch := {"elevation": level}
+	var ramp: float = road.get("ramp_length", 0)
+	if level == 0:
+		patch.ramp_length = 0
+	elif ramp > 0:
+		patch.ramp_length = maxf(ramp, level * 15)
+	elif road.get("elevation", 0) == 0:
+		var length := Vector2(road.start[0], road.start[1]).distance_to(Vector2(road.end[0], road.end[1]))
+		if length >= level * 30:
+			patch.ramp_length = minf(level * 16, length * 0.5)
+	project.change(project.selection, patch)
+	_refresh()
 
 
 func _set_lanes(index: int, key: String) -> void:
