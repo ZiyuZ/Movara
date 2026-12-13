@@ -1,0 +1,105 @@
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::Write,
+    process::{Command, Stdio},
+};
+
+const DISTRICT: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../assets/examples/district.movara.json"
+);
+
+fn invoke(path: &str, args: &[&str], input: Value, success: bool) -> Value {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_movara-scene"))
+        .arg(path)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    if !input.is_null() {
+        write!(child.stdin.take().unwrap(), "{input}").unwrap();
+    }
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(if success { 0 } else { 2 }),
+        "{out:?}"
+    );
+    let result: Value =
+        serde_json::from_slice(if success { &out.stdout } else { &out.stderr }).unwrap();
+    if !success {
+        assert!(result["error"].is_string());
+    }
+    result
+}
+
+#[test]
+fn preview_edits_by_id_without_changing_source() {
+    let original = invoke(DISTRICT, &["inspect"], Value::Null, true);
+    let preview = invoke(
+        DISTRICT,
+        &["apply", "--dry-run"],
+        json!([
+            {"kind":"roads","id":5,"set":{"ramp_length":110}},
+            {"kind":"buildings","id":"r1-0-minus-b0","set":{"height":12}},
+            {"kind":"trees","id":"r1-0-minus-t0","delete":true},
+            {"kind":"trees","id":"linden","add":{"position":[0,0,2],"height":8,"crown_diameter":5}},
+            {"kind":"trees","id":"linden","move":[2,3]}
+        ]),
+        true,
+    );
+    assert_eq!(preview["project"]["roads"][4]["ramp_length"], 110);
+    assert_eq!(preview["scene"]["buildings"][0]["height"], 12);
+    let trees = preview["scene"]["trees"].as_array().unwrap();
+    assert!(!trees.iter().any(|t| t["id"] == "r1-0-minus-t0"));
+    assert_eq!(trees.last().unwrap()["position"], json!([2.0, 3.0, 2]));
+    assert_eq!(original, invoke(DISTRICT, &["inspect"], Value::Null, true));
+}
+
+#[test]
+fn rejects_invalid_edits_and_geometry() {
+    for edit in [
+        json!({"kind":"roads","id":5,"set":{"ramp_length":50}}),
+        json!({"kind":"roads","id":1,"move":[0,0],"delete":true}),
+        json!({"kind":"trees","id":"missing","delete":true}),
+        json!({"kind":"trees","id":"r1-0-minus-b0","add":{"position":[0,0,0],"height":2,"crown_diameter":1}}),
+        json!({"kind":"buildings","id":"r1-0-minus-b0","set":{"footprint":[[0,0],[3,4],[3,0],[0,4]]}}),
+    ] {
+        invoke(DISTRICT, &["apply", "--dry-run"], json!([edit]), false);
+    }
+}
+
+#[test]
+fn saves_a_valid_pair_and_refuses_either_existing_name() {
+    let dir = std::env::temp_dir().join(format!("movara-cli-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("demo.movara.json");
+    let scene = dir.join("demo.scene.json");
+    let dest = path.to_str().unwrap();
+    let args = ["apply", "--output", dest];
+    let edits = json!([{"kind":"roads","id":6,"move":[0,3]}]);
+    invoke(
+        DISTRICT,
+        &args,
+        json!([{"kind":"roads","id":1,"set":{"forward":0}}]),
+        false,
+    );
+    assert!(!path.exists() && !scene.exists());
+    invoke(DISTRICT, &args, edits.clone(), true);
+    assert!(scene.is_file());
+    assert_eq!(invoke(dest, &["validate"], Value::Null, true)["roads"], 6);
+    for (existing, absent) in [(&scene, &path), (&path, &scene)] {
+        if absent.exists() {
+            fs::remove_file(absent).unwrap();
+        }
+        fs::write(existing, "preserve").unwrap();
+        invoke(DISTRICT, &args, edits.clone(), false);
+        assert_eq!(fs::read_to_string(existing).unwrap(), "preserve");
+        assert!(!absent.exists());
+    }
+    fs::remove_file(path).unwrap();
+    fs::remove_dir(dir).unwrap();
+}

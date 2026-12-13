@@ -1,8 +1,55 @@
 # 从命令行编辑街区
 
-[`scripts/scene.py`](../../../scripts/scene.py) 用 Python 标准库编辑 v1 网格工程。Agent 可以通过标准输入提交多项修改。道路保存在 `*.movara.json`，广场、建筑和树木保存在同目录的 `*.scene.json`。所有坐标和尺寸均以米为单位。
+原生命令 `movara-scene` 读取 v1 道路工程和同目录的外观配置。Agent 可通过标准输入提交一批修改，先预览结果，再将通过检查的工程另存为新文件。运行时无需启动 Godot 或安装 Python。所有坐标和尺寸均以米为单位。
 
-## 新建与检查
+## 原生命令
+
+在仓库根目录用 Git Bash 检查[示例工程](../../../assets/examples/district.movara.json)和[外观配置](../../../assets/examples/district.scene.json)。`inspect` 以 JSON 返回 `project` 和 `scene` 的完整内容，便于按 ID 选择记录。缺少同名外观配置时，`scene` 为空对象。
+
+```sh
+cargo.exe build -p movara-scene --bin movara-scene
+cli=.cache/target/debug/movara-scene.exe
+project=assets/examples/district.movara.json
+"$cli" "$project" inspect
+"$cli" "$project" validate
+```
+
+`validate` 使用与试跑相同的[道路编译器](road_editor.md)，同时检查外观选项、物件 ID、尺寸、坐标和轮廓。成功时输出道路、编译后的行车道、广场、建筑和树木数量。道路与物件之间的占地冲突、模型资源、视距和碰撞需另行核对。
+
+以下命令把道路 5 两端的坡道各改为 110 米，调整一栋楼的高度并移动一棵树。两次调用复用同一份 JSON 数组。
+
+```sh
+edits='[
+  {"kind":"roads","id":5,"set":{"ramp_length":110}},
+  {"kind":"buildings","id":"r1-0-minus-b0","set":{"height":12}},
+  {"kind":"trees","id":"r1-0-minus-t0","move":[1,0]}
+]'
+"$cli" "$project" apply --dry-run <<< "$edits"
+"$cli" "$project" apply --output .local/edited.movara.json <<< "$edits"
+```
+
+`apply` 按数组顺序执行下表中的操作，最后检查整批结果。移动道路时，周围建筑和树木保留原位。`--dry-run` 仅输出计数以及修改后的 `project` 和 `scene`。`--output` 写出新的 `*.movara.json` 和 `*.scene.json`，任一目标已存在时拒绝写入。原生命令出错时在标准错误中输出带 `error` 字段的 JSON，退出码为 2。
+
+## 编辑格式
+
+每项指定 `kind`、`id` 和一个操作。
+
+| 操作 | 参数与效果 |
+| --- | --- |
+| `add` | 填写除 ID 外的完整记录。道路使用正整数 ID，三类物件共用唯一字符串 ID。 |
+| `set` | 按字段修改已有记录，保留 ID。坐标数组和轮廓按整个字段替换。 |
+| `move` | 按 `[dx, dy]` 平移道路两端、树根或轮廓的所有顶点。 |
+| `delete` | 取值为 `true`，移除对应记录。 |
+
+`roads` 使用 `start`、`end`、`forward`、`reverse`。可选的 `bend` 是以参考线左侧为正的弓高，绝对值上限为弦长的 35%。`elevation` 为 0 或 5 至 50 米。`ramp_length` 指每端坡道的长度，默认 0 表示全程等高。设置坡道时，单端长度至少为桥高的 15 倍，至多为参考线长度的一半。
+
+`buildings` 使用 `footprint`、`elevation` 和 `height`。`plazas` 使用 `footprint` 和 `elevation`。轮廓按边界顺序列出 XY 顶点，末尾省略首点。`trees` 使用 XYZ 根部 `position`、`height` 和 `crown_diameter`。
+
+## Python 网格生成器
+
+[`scripts/scene.py`](../../../scripts/scene.py) 用 Python 标准库生成和更新轴对齐的 v1 网格街区。
+
+### 新建与检查
 
 在仓库根目录执行以下命令。第一条检查随附的[示例工程](../../../assets/examples/district.movara.json)和[外观配置](../../../assets/examples/district.scene.json)。第二条在本机新建相同的街区。两个目标文件中有任意一个已存在时，`init` 会报错。
 
@@ -17,7 +64,7 @@ uv run --no-project python scripts/scene.py .local/demo.movara.json init --seed 
 {"roads": 6, "plazas": 2, "buildings": 65, "trees": 139}
 ```
 
-## 批量编辑
+### 批量编辑
 
 先读两个 JSON 文件，按 ID 选取道路或物件。以下 Git Bash 示例将道路 1 向北移动 3 米，固定一栋楼的高度，删除一棵行道树，并在街区中心种一棵树。
 
@@ -33,20 +80,9 @@ JSON
 uv run --no-project python scripts/scene.py .local/demo.movara.json validate
 ```
 
-也可以把数组保存为 UTF-8 文件，用 `apply edits.json` 读取。每项指定 `kind`、`id` 和一个操作。操作按顺序执行，整批通过检查后才写文件。输入或几何错误会在标准错误中给出原因，退出码为 2。
+也可以把数组保存为 UTF-8 文件，用 `apply edits.json` 读取。脚本在整批通过检查后更新原文件。输入或几何错误会在标准错误中给出原因，退出码为 2。
 
-| 操作 | 参数与效果 |
-| --- | --- |
-| `add` | 填写除 ID 外的完整记录。道路使用正整数 ID，三类物件共用唯一字符串 ID。 |
-| `set` | 按字段修改已有记录，保留 ID。坐标数组和轮廓按整个字段替换。 |
-| `move` | 按 `[dx, dy]` 平移道路两端、树根或轮廓的所有顶点。 |
-| `delete` | 取值为 `true`，移除对应记录。 |
-
-`roads` 使用 `start`、`end`、`forward`、`reverse`。可选的 `bend` 是以参考线左侧为正的弓高，绝对值上限为弦长的 35%。`elevation` 为 0 或 5 至 50 米。地面直路交叉时自动切分。高架桥和弯道保持独立。
-
-`buildings` 使用 `footprint`、`elevation` 和 `height`。`plazas` 使用 `footprint` 和 `elevation`。轮廓按边界顺序列出 XY 顶点，末尾省略首点。`trees` 使用 XYZ 根部 `position`、`height` 和 `crown_diameter`。
-
-## 生成与保留手工调整
+### 生成与保留手工调整
 
 对已有 `grid: true` 工程执行 `generate` 时，脚本按道路 ID 和交点顺序布置地面直路两侧的建筑和树木。在横向道路的相邻交点之间，扣除路口后长度至少 85 米时，北侧预留广场。种子与物件 ID 一起决定建筑和树木的尺寸。缺少外观文件时使用种子 7。
 
