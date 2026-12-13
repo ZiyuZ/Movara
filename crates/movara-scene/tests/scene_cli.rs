@@ -196,3 +196,42 @@ fn init_builds_a_grid_and_model_references_stay_local() {
     }
     fs::remove_dir(dir).unwrap();
 }
+
+#[test]
+fn station_and_guarded_save_use_the_reviewed_input_pair() {
+    let loc = invoke(DISTRICT, &["station", "5", "57.5"], Value::Null, true);
+    assert!((loc["position"][2].as_f64().unwrap() - 3.5).abs() < 1e-9);
+    assert!(loc["grade"].as_f64().unwrap() > 0.0);
+    invoke(DISTRICT, &["station", "5", "381"], Value::Null, false);
+    let dir = std::env::temp_dir().join(format!("movara-review-{}", std::process::id()));
+    let input = dir.join("review.movara.json");
+    let src = input.to_str().unwrap();
+    let edits = json!([{"kind":"roads","id":5,"set":{"ramp_length":110}}]);
+    invoke(DISTRICT, &["apply", "--output", src], edits.clone(), true);
+    let preview = invoke(src, &["apply", "--dry-run"], edits.clone(), true);
+    let path = dir.join("approved.movara.json");
+    let args = [
+        "apply",
+        "--output",
+        path.to_str().unwrap(),
+        "--expect-preview",
+        preview["preview"].as_str().unwrap(),
+    ];
+    invoke(
+        src,
+        &args,
+        json!([{"kind":"roads","id":5,"set":{"ramp_length":115}}]),
+        false,
+    );
+    let sidecar = dir.join("review.scene.json");
+    let original = fs::read(&sidecar).unwrap();
+    fs::write(&sidecar, "{}").unwrap();
+    invoke(src, &args, edits.clone(), false);
+    assert!(!path.exists() && !dir.join("approved.scene.json").exists());
+    fs::write(&sidecar, original).unwrap();
+    invoke(src, &args, edits, true);
+    for file in [input, sidecar, path, dir.join("approved.scene.json")] {
+        fs::remove_file(file).unwrap();
+    }
+    fs::remove_dir(dir).unwrap();
+}

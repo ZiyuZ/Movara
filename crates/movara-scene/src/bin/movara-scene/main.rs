@@ -1,6 +1,7 @@
 //! Edit a road project and its companion scene without starting the client.
-use movara_scene::{compile_road_project, edit_draft};
+use movara_scene::{compile_road_project, edit_draft, road_station};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{
     env, fs,
     io::{self, Write},
@@ -10,7 +11,7 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-const HELP: &str = "Usage: movara-scene PROJECT.movara.json init | inspect | validate | apply (--dry-run | --output NEW.movara.json)
+const HELP: &str = "Usage: movara-scene PROJECT.movara.json init | inspect | validate | station ROAD_ID METRES | apply (--dry-run | --output NEW.movara.json [--expect-preview TOKEN])
 init creates a new grid. Both init and apply read a JSON array on stdin. Example for apply:
 [{\"kind\":\"roads\",\"id\":1,\"set\":{\"forward\":2}}]
 Kinds: roads, buildings, trees, plazas, models. Settings: project, scene (id 0, set only). Actions: set, add, move, delete.";
@@ -61,7 +62,23 @@ fn run(args: &[String]) -> Result<Value> {
         return Err(HELP.into());
     };
     let path = Path::new(path);
+    let (options, expected) = match (command.as_str(), options) {
+        ("apply", [output, _, flag, token])
+            if output == "--output" && flag == "--expect-preview" =>
+        {
+            (&options[..2], Some(token.as_str()))
+        }
+        _ => (options, None),
+    };
     let output = match (command.as_str(), options) {
+        ("station", [id, metres]) => {
+            companion(path)?;
+            return Ok(road_station(
+                &fs::read_to_string(path)?,
+                id.parse()?,
+                metres.parse()?,
+            )?);
+        }
         ("init", []) => Some(path),
         ("inspect" | "validate", []) => None,
         ("apply", [flag]) if flag == "--dry-run" => None,
@@ -99,6 +116,12 @@ fn run(args: &[String]) -> Result<Value> {
     } else {
         json!([])
     };
+    // Bind a preview to both inputs and the ordered commands, including edits that
+    // overwrite a changed field. Compare the actual result too across tool versions.
+    let mut preview = Sha256::new();
+    if command == "apply" {
+        serde_json::to_writer(&mut preview, &(&project, &scene, &edits))?;
+    }
     let mut draft = edit_draft(project, scene, edits)?;
     let project = draft["project"].take();
     let scene = draft["scene"].take();
@@ -120,6 +143,14 @@ fn run(args: &[String]) -> Result<Value> {
         "buildings":scene["buildings"].as_array().unwrap().len(),
         "plazas":scene["plazas"].as_array().unwrap().len(),
     });
+    if command == "apply" {
+        serde_json::to_writer(&mut preview, &(&project, &scene))?;
+        let token = format!("{:x}", preview.finalize());
+        if expected.is_some_and(|value| value != token) {
+            return Err("Preview mismatch. Check the source and edits, then preview again.".into());
+        }
+        report["preview"] = json!(token);
+    }
     if let Some(dest) = output {
         // Model assets live under models/ beside the source project.
         if project["models"]
