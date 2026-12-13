@@ -159,22 +159,48 @@ func apply_batch(edits: Array, expected_revision: int, selected_id := 0, importe
 		return false
 	var raw := _compiler.edit_draft(encode(), JSON.stringify(details, "", true, true),
 			JSON.stringify(edits, "", true, true))
+	var candidate := _candidate(raw, imported_asset)
+	if candidate.is_empty():
+		return false
+	_accept(candidate, selected_id)
+	return true
+
+
+func preview_batch(source: String) -> Dictionary:
+	var raw := _compiler.preview_draft(encode(), JSON.stringify(details, "", true, true), source)
+	return _candidate(raw, "")
+
+
+func accept_preview(candidate: Dictionary) -> bool:
+	if candidate.get("owner") != get_instance_id() or candidate.get("revision") != revision:
+		edit_error = "Draft changed. Preview the edits again."
+		return false
+	edit_error = ""
+	_accept(candidate, 0)
+	return true
+
+
+func _candidate(raw: String, imported_asset: String) -> Dictionary:
 	edit_error = _compiler.last_error()
 	if raw.is_empty():
-		return false
+		return {}
 	var result: Dictionary = JSON.parse_string(raw)
 	var data: Dictionary = result.project
 	var instances := _normalize(data.get("models", []), models, "models")
 	for model: Dictionary in instances:
 		if not files.has(model.asset) and model.asset != imported_asset:
 			edit_error = "Missing model asset: " + model.asset
-			return false
+			return {}
 	var appearance: Dictionary = result.scene
 	appearance.seed = int(appearance.seed)
 	for kind in ["trees", "buildings", "plazas"]:
 		appearance[kind] = _normalize(appearance[kind], details[kind], kind)
-	_commit(_normalize(data.roads, roads, "roads"), selected_id, instances, data.get("grid", false), appearance)
-	return true
+	return {"owner": get_instance_id(), "revision": revision, "roads": _normalize(data.roads, roads, "roads"),
+			"models": instances, "grid": data.get("grid", false), "details": appearance, "changes": result.get("changes", [])}
+
+
+func _accept(candidate: Dictionary, selected_id: int) -> void:
+	_commit(candidate.roads, selected_id, candidate.models, candidate.grid, candidate.details)
 
 
 func _commit(next: Array, id: int, instances: Array, next_grid: bool, appearance: Dictionary) -> void:

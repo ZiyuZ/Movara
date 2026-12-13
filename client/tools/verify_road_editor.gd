@@ -200,6 +200,27 @@ func _run() -> void:
 func _test_junction(prefix: String) -> void:
 	var editor := app._editor
 	editor._new_project()
+	editor._market.pressed.emit()
+	await process_frame
+	var preview := editor._edits
+	_check(preview.visible and editor.project.roads.is_empty(), "Review changed the draft")
+	preview._original.button_pressed = true
+	_check(preview._map.roads.is_empty(), "Preview lost original")
+	preview._original.button_pressed = false
+	_check(preview._map.roads.size() == 4 and preview._map.details.buildings.size() > 10, "Missing preview")
+	preview.confirmed.emit()
+	preview.hide()
+	var market := editor.project
+	_check(market.grid and market.junctions().size() == 1 and market.roads[0].turns.size() == 2, "Market import")
+	var line := market.sight_line(Vector3(0, 25, 1.6), Vector3(0, 60, 1.6))
+	_check(not line.visible and line.occluder.id == "hall" and line.occluder.distance_m == 23, "Market sight probe")
+	_check(market.sight_line(Vector3(0, 25, 20), Vector3(0, 60, 20)).visible, "Roof clearance")
+	editor._history(false)
+	_check(market.roads.is_empty() and not market.dirty(), "Market undo")
+	_check(not market.accept_preview(preview.candidate), "Accepted stale preview")
+	editor._history(true)
+	_check(market.roads.size() == 4 and market.details.trees.size() > 10, "Market redo")
+	editor._new_project()
 	editor._example.pressed.emit()
 	var doc := editor.project
 	if doc.roads.size() != 2:

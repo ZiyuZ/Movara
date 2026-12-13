@@ -26,6 +26,8 @@ var _street: Button
 var _lighting := OptionButton.new()
 var _street_active := false
 var _example: Button
+var _market: Button
+var _edits := preload("res://scripts/editor/edit_preview.gd").new()
 var _remove: Button
 var _title := Label.new()
 var _status := Label.new()
@@ -162,6 +164,8 @@ func _ready() -> void:
 	_inspector.setup(canvas, strings, _status, footer)
 	_inspector.changed.connect(_refresh)
 	footer.add_child(_grid)
+	_market = _button(footer, strings.text("Market example", "市集街区示例"), func() -> void:
+		_import_asset(Package.project_root().path_join("assets/examples/crossroads.edits.json")))
 	_fill = _button(footer, strings.text("Fill streets", "沿街填充"), _populate)
 	_fill.tooltip_text = strings.text("Add trees and buildings in available spaces", "在空位补充树木和建筑，保留已有对象")
 	_detail_tools = _row(footer)
@@ -202,12 +206,15 @@ func _ready() -> void:
 	add_child(_naming)
 	_import.access = FileDialog.ACCESS_FILESYSTEM
 	_import.file_mode = FileDialog.FILE_MODE_OPEN_FILE
-	_import.filters = PackedStringArray(["*.xodr,*.glb ; OpenDRIVE / Static model"])
+	_import.filters = PackedStringArray(["*.xodr,*.glb,*.edits.json ; OpenDRIVE / GLB / Movara edits"])
 	_import.file_selected.connect(_import_asset)
 	add_child(_import)
 	_report.title = strings.text("Import editable copy", "导入可编辑副本")
 	_report.confirmed.connect(_accept_import)
 	add_child(_report)
+	add_child(_edits)
+	_edits.setup(strings)
+	_edits.confirmed.connect(_apply_edits)
 	add_child(_models)
 	_models.setup(strings)
 	_models.changed.connect(_refresh)
@@ -268,7 +275,8 @@ func _refresh_controls() -> void:
 	var drawing := _layer.selected == 0
 	_properties.visible = drawing and not road.is_empty()
 	_grid.visible = drawing
-	_fill.visible = _layer.selected < 3 and canvas.detail_index < 0 and road.get("elevation", 0) == 0
+	_market.visible = drawing and _example.visible and project.details.trees.is_empty() and project.details.buildings.is_empty() and project.details.plazas.is_empty()
+	_fill.visible = not _market.visible and _layer.selected < 3 and canvas.detail_index < 0 and road.get("elevation", 0) == 0
 	_fill.text = [strings.text("Fill streets", "沿街填充") if road.is_empty() else strings.text("Fill road", "填充本路"),
 			strings.text("Fill trees", "补植树木"), strings.text("Fill buildings", "补充建筑")][mini(_layer.selected, 2)]
 	_fill.tooltip_text = _fill.text + strings.text("   ·   Keep existing objects", "   ·   保留已有对象")
@@ -461,7 +469,30 @@ func _choose_import() -> void:
 	_import.popup_centered_ratio(0.7)
 
 
+func _apply_edits() -> void:
+	var frame := project.roads.is_empty()
+	if project.accept_preview(_edits.candidate):
+		_backdrop.set_pressed_no_signal(true)
+		canvas.show_details = true
+		_set_layer(0)
+		if frame:
+			canvas.fit_roads()
+	else:
+		_refresh()
+
+
 func _import_asset(path: String) -> void:
+	if path.to_lower().ends_with(".edits.json"):
+		var file := FileAccess.open(path, FileAccess.READ)
+		if not file:
+			_message(error_string(FileAccess.get_open_error()))
+			return
+		var data := project.preview_batch(file.get_as_text())
+		if data.is_empty():
+			_refresh()
+			return
+		_edits.present(project, data, strings)
+		return
 	if path.get_extension().to_lower() == "glb":
 		var error := project.import_model(path, canvas._center)
 		if not error.is_empty():
@@ -546,6 +577,7 @@ func _start() -> void:
 	_layer.hide()
 	_inspector.heights.hide()
 	_fill.hide()
+	_market.hide()
 	_detail_tools.hide()
 	_switch.hide()
 	_street.hide()
@@ -659,7 +691,7 @@ func _stop(error := "") -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if not visible or not event is InputEventKey or not event.pressed or event.echo or _naming.visible or _discard.visible or _import.visible or _report.visible or _models.visible or _inspector.turns.visible:
+	if not visible or not event is InputEventKey or not event.pressed or event.echo or _naming.visible or _discard.visible or _import.visible or _report.visible or _models.visible or _edits.visible or _inspector.turns.visible:
 		return
 	if _playback.visible:
 		if event.keycode == KEY_ESCAPE:

@@ -68,6 +68,26 @@ impl MovaraSceneCompiler {
         })())
     }
 
+    /// Retain the exact candidate for a single revision-checked editor confirmation.
+    #[func]
+    fn preview_draft(&mut self, project: GString, scene: GString, edits: GString) -> GString {
+        let parse = |json: GString| {
+            serde_json::from_str::<serde_json::Value>(&json.to_string()).map_err(|e| e.to_string())
+        };
+        self.reply((|| {
+            let (project, scene, edits) = (parse(project)?, parse(scene)?, parse(edits)?);
+            if edits.as_array().is_none_or(Vec::is_empty) {
+                return Err("Expected a non-empty array of edits".to_owned());
+            }
+            let mut draft = movara_scene::edit_draft(project.clone(), scene.clone(), edits)?;
+            draft["changes"] = movara_scene::draft_changes(
+                (&project, &scene),
+                (&draft["project"], &draft["scene"]),
+            );
+            Ok(draft)
+        })())
+    }
+
     #[func]
     fn junction_options(&mut self, project: GString) -> GString {
         self.reply(movara_scene::junction_options(&project.to_string()).map_err(|e| e.to_string()))
