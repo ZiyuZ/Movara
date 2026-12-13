@@ -1,5 +1,6 @@
 //! Orthogonal junctions with straight approaches and tangent turns.
 mod grid;
+mod turns;
 use super::{WIDTH, invalid, lane};
 pub(super) use grid::grid;
 use movara_core::CoreError;
@@ -9,10 +10,16 @@ use movara_core::opendrive::{
     SignalSpec,
 };
 use std::f64::consts::FRAC_PI_2;
+pub use turns::junction_options;
+pub(super) use turns::validate_turns;
 
 fn setback(cross: &RoadSpec) -> f64 {
     let section = &cross.lane_sections[0];
-    6.0 + WIDTH * section.left.len().max(section.right.len()) as f64
+    setback_for_lanes(section.left.len().max(section.right.len()) as i32)
+}
+
+fn setback_for_lanes(count: i32) -> f64 {
+    6.0 + WIDTH * f64::from(count)
 }
 
 fn trim(road: &mut RoadSpec, start: f64, end: f64) {

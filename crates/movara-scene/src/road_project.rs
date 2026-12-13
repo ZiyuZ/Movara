@@ -4,6 +4,9 @@ mod authoring;
 mod junction;
 use super::invalid;
 pub use authoring::edit_draft;
+pub(crate) use authoring::validate_scene;
+pub use junction::junction_options;
+use junction::validate_turns;
 use movara_core::contact::footprints_overlap;
 use movara_core::opendrive::{
     CubicPoly, LaneSection, LaneSpec, OpenDriveMap, PlanGeometry, PlanGeometryKind, RoadMarkSpec,
@@ -42,6 +45,24 @@ struct Road {
     elevation: f64,
     #[serde(default)]
     ramp_length: f64,
+    #[serde(default, deserialize_with = "turn_records")]
+    turns: Vec<LaneTurns>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LaneTurns {
+    cross: i64,
+    lane: i32,
+    allowed: Vec<String>,
+}
+
+// Require named fields. Serde also accepts positional arrays for structs.
+fn turn_records<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Vec<LaneTurns>, D::Error> {
+    Vec::<serde_json::Map<String, serde_json::Value>>::deserialize(input)?
+        .into_iter()
+        .map(|record| serde_json::from_value(record.into()).map_err(serde::de::Error::custom))
+        .collect()
 }
 
 /// Preserve collinear references and single circular arcs in the editable copy.
@@ -156,9 +177,6 @@ fn parse_project(json: &str) -> Result<Project, CoreError> {
             project.version
         )));
     }
-    if project.roads.is_empty() {
-        return Err(invalid("Draw at least one road before starting a trial"));
-    }
     Ok(project)
 }
 
@@ -223,13 +241,17 @@ fn sample_station(project: &Project, road_id: i64, station: f64) -> Result<Stati
 /// Compile a local editor draft through the same network builder as XODR.
 pub fn compile_road_project(json: &str) -> Result<RoadNetwork, CoreError> {
     let project = parse_project(json)?;
+    if project.roads.is_empty() {
+        return Err(invalid("Draw at least one road before starting a trial"));
+    }
+    let turns = validate_turns(&project)?;
     let mut sources = BTreeMap::new();
     let mut branches = BTreeMap::new();
     let mut crossings = Vec::new();
     let mut occupied: Vec<alignment::Corridor> = Vec::new();
-    for road in project.roads {
+    for road in &project.roads {
         let id = road.id;
-        let (geometry, corridor) = alignment::build(&road)?;
+        let (geometry, corridor) = alignment::build(road)?;
         if project.grid && road.branch_of.is_some() {
             return Err(invalid(format!(
                 "Road {id} cannot use branch_of in grid mode"
@@ -288,18 +310,31 @@ pub fn compile_road_project(json: &str) -> Result<RoadNetwork, CoreError> {
     if crossings.is_empty() {
         roads.extend(sources.into_values().map(|(_, road)| road));
     } else {
-        junction::grid(sources, crossings, &mut roads, &mut junctions)?;
+        junction::grid(sources, crossings, &turns, &mut roads, &mut junctions)?;
     }
-    RoadNetwork::from_opendrive(
-        &OpenDriveMap {
-            rev_major: 1,
-            rev_minor: 8,
-            name: "Road project".into(),
-            roads,
-            junctions,
-        },
-        2.5,
-    )
+    let map = OpenDriveMap {
+        rev_major: 1,
+        rev_minor: 8,
+        name: "Road project".into(),
+        roads,
+        junctions,
+    };
+    let mut network = RoadNetwork::from_opendrive(&map, 2.5)?;
+    if !turns.is_empty() {
+        // An outbound lane with all incoming movements prohibited is still
+        // inside the map. Only spawn traffic at an open end of a source road.
+        let segments: BTreeMap<_, _> = map.roads.iter().map(|r| (&r.id, r)).collect();
+        network.entry_lanes.retain(|&i| {
+            let key = &network.driving_lanes[i].key;
+            let road = segments[&key.road_id];
+            if key.lane_id < 0 {
+                road.predecessor.is_none()
+            } else {
+                road.successor.is_none()
+            }
+        });
+    }
+    Ok(network)
 }
 
 fn lane(id: i32, solid: bool) -> LaneSpec {
