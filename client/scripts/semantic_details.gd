@@ -1,5 +1,5 @@
 extends RefCounted
-## Appearance only. The author supplies surveyed footprints and tree roots in map coordinates.
+## The author supplies surveyed footprints and tree roots in map coordinates.
 
 const Asset := preload("res://scripts/scene_asset.gd")
 const Vegetation := preload("res://scripts/scene_vegetation.gd")
@@ -152,6 +152,18 @@ static func _facade(tint: Color) -> StandardMaterial3D:
 	return material
 
 
+static func _add_obstacle(parent: Node3D, faces: PackedVector3Array) -> void:
+	var body := StaticBody3D.new()
+	body.collision_layer = Asset.OBSTACLE_LAYER
+	body.collision_mask = 0
+	var collider := CollisionShape3D.new()
+	var shape := ConcavePolygonShape3D.new()
+	shape.set_faces(faces)
+	collider.shape = shape
+	body.add_child(collider)
+	parent.add_child(body)
+
+
 static func add_buildings(root: Node3D, buildings: Array) -> void:
 	if buildings.is_empty():
 		return
@@ -194,6 +206,7 @@ static func add_buildings(root: Node3D, buildings: Array) -> void:
 		node.set_meta("building_id", item.id)
 		node.position.y = item.elevation
 		node.mesh = mesh
+		_add_obstacle(node, mesh.get_faces())
 		root.add_child(node)
 
 
@@ -223,7 +236,7 @@ static func _leaf_material() -> StandardMaterial3D:
 	return leaves
 
 
-static func _tree() -> Mesh:
+static func _tree(trunk_faces: PackedVector3Array) -> Mesh:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 841
 	var trunk := CylinderMesh.new()
@@ -235,7 +248,9 @@ static func _tree() -> Mesh:
 	var bark := StandardMaterial3D.new()
 	bark.albedo_color = Color("#645342")
 	var wood := SurfaceTool.new()
-	wood.append_from(trunk, 0, Transform3D(Basis.IDENTITY, Vector3.UP * trunk.height * 0.5))
+	var offset := Transform3D(Basis.IDENTITY, Vector3.UP * trunk.height * 0.5)
+	wood.append_from(trunk, 0, offset)
+	trunk_faces.append_array(offset * trunk.get_faces())
 	wood.set_material(bark)
 	var crown := SurfaceTool.new()
 	crown.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -279,7 +294,8 @@ static func add_trees(root: Node3D, config: Dictionary, data: Dictionary) -> voi
 		var p: Array = tree.position
 		var key := Vector2i(floori(p[0] / Vegetation.CELL_SIZE), floori(p[1] / Vegetation.CELL_SIZE))
 		cells.get_or_add(key, []).append(tree)
-	var mesh := _tree()
+	var trunk_faces := PackedVector3Array()
+	var mesh := _tree(trunk_faces)
 	for cell: Array in cells.values():
 		var transforms: Array[Transform3D] = []
 		var ids := PackedStringArray()
@@ -291,5 +307,10 @@ static func add_trees(root: Node3D, config: Dictionary, data: Dictionary) -> voi
 			transforms.append(Transform3D(basis, Vector3(p[0], p[2], -p[1])))
 			ids.append(tree.id)
 		var batch := Vegetation.add_batch(root, mesh, 1, transforms, [], data)
+		# Keep one static body per cell and leave the branches and leaves permeable.
+		var faces := PackedVector3Array()
+		for placement in transforms:
+			faces.append_array(placement * trunk_faces)
+		_add_obstacle(batch, faces)
 		batch.set_meta("instance_ids", ids)
 		batch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON

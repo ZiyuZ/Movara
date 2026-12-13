@@ -3,6 +3,7 @@ extends SceneTree
 ## Omit --headless to save a junction and a straight road with both materials.
 
 const Package := preload("res://scripts/scene_package.gd")
+const Asset := preload("res://scripts/scene_asset.gd")
 const MAP := "Town10HD_Opt"
 var folder := Package.project_root().path_join(".cache/verify-procedural")
 var settings := folder.path_join(MAP + ".scene.json")
@@ -86,6 +87,18 @@ func _verify() -> bool:
 	valid = valid and _instances(reused.scene) == signature and reused.procedural == built.procedural
 	var structure: MeshInstance3D = reused.scene.find_child("Building_*", true, false)
 	valid = valid and structure != null and structure.get_aabb().size.is_equal_approx(Vector3(15, 18, 23))
+	valid = await _check_physics(reused.scene) and valid
+	var network_path: String = entry.output.path_join(built.procedural.network + ".json")
+	var draft := await Package.load_visual({
+		"draft_network": JSON.parse_string(FileAccess.get_file_as_string(network_path)),
+		"settings": {"config": built.procedural.config},
+	}, self)
+	if draft.ok:
+		valid = await _check_physics(draft.scene) and valid
+		draft.scene.free()
+	else:
+		printerr(draft.error)
+		valid = false
 	var texture: Texture2D
 	for surface: Dictionary in reused.surfaces:
 		if surface.road:
@@ -105,6 +118,54 @@ func _verify() -> bool:
 		valid = valid and settings in rejected.get("error", "")
 	_write(config)
 	return valid
+
+
+func _check_physics(scene: Node3D) -> bool:
+	root.add_child(scene)
+	await physics_frame
+	var space := scene.get_world_3d().direct_space_state
+	var roof := _probe(space, Vector3(74, 20, -25))
+	var ok := not roof.is_empty() and is_equal_approx(roof.position.y, 17.33)
+	ok = ok and _probe(space, Vector3(68, 20, -25)).is_empty() # Recessed corner.
+	for placement: Transform3D in _instances(scene).values():
+		var start := placement.origin + Vector3.UP * 10
+		var trunk := _probe(space, start)
+		ok = ok and not trunk.is_empty() and is_equal_approx(trunk.position.y, -0.67 + 9 * 0.79)
+		ok = ok and _probe(space, start + Vector3.RIGHT).is_empty() # Crown only.
+	if not ok:
+		printerr("Incorrect roof, footprint or trunk bounds")
+	ok = await _drive_into(scene, Vector3(62, 1, -10), Vector3.RIGHT, "building_id") and ok
+	ok = await _drive_into(scene, Vector3(89, 1, -4), Vector3.LEFT, "instance_ids") and ok
+	root.remove_child(scene)
+	return ok
+
+
+func _probe(space: PhysicsDirectSpaceState3D, start: Vector3) -> Dictionary:
+	return space.intersect_ray(PhysicsRayQueryParameters3D.create(
+		start, start + Vector3.DOWN * 21, Asset.OBSTACLE_LAYER))
+
+
+func _drive_into(scene: Node3D, start: Vector3, direction: Vector3, tag: String) -> bool:
+	var ego := JoltEgoVehicle.new()
+	ego.defer_visual = true
+	ego.gravity_scale = 0
+	ego.position = start
+	ego.max_contacts_reported = 8
+	ego.contact_monitor = true
+	scene.add_child(ego)
+	ego.set_manual_enabled(true, direction * 12.0)
+	var hit := false
+	for i in 20:
+		await physics_frame
+		for body in ego.get_colliding_bodies():
+			if body.get_parent().has_meta(tag):
+				hit = true
+		if hit:
+			break
+	if not hit:
+		printerr("Jolt ego missed ", tag, " at ", ego.position)
+	ego.free()
+	return hit
 
 
 func _instances(scene: Node3D) -> Dictionary:

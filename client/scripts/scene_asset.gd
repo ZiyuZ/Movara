@@ -1,6 +1,9 @@
 extends RefCounted
 ## Stable metadata shared by authored, generated and imported map assets.
 
+## Solid scenery is separate from the suspension rays' road layer.
+const OBSTACLE_LAYER := 8
+
 enum Role {
 	UNKNOWN, ROAD, SIDEWALK, CURB, GUTTER, GROUND, MARKING, SIGNAL_POST,
 	SIGNAL, STREETLIGHT, PROP, FOLIAGE, VEGETATION, MODEL, BUILDING,

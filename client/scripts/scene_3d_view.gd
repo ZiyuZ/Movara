@@ -2,6 +2,7 @@ extends Node3D
 class_name Scene3DView
 
 const Atmosphere := preload("res://scripts/atmosphere.gd")
+const SceneAsset := preload("res://scripts/scene_asset.gd")
 const VehicleProfiles := preload("res://scripts/vehicle_profiles.gd")
 const PedestrianGait := preload("res://scripts/pedestrian_gait.gd")
 const VehicleAssetLibrary := preload("res://scripts/vehicle_asset_library.gd")
@@ -1621,7 +1622,7 @@ func _create_hazard(hazard: Dictionary) -> Node3D:
 		lightweight.sleeping = true
 		lightweight.linear_damp = 0.24
 		lightweight.angular_damp = 0.55
-		lightweight.collision_mask = 1 | 2 | 4
+		lightweight.collision_mask = 1 | 2 | 4 | SceneAsset.OBSTACLE_LAYER
 		var material := PhysicsMaterial.new()
 		material.friction = 0.68
 		material.bounce = 0.25 if kind == "Cone" else 0.15

@@ -273,6 +273,9 @@ static func _read_visual(package: Dictionary, batch: bool) -> Dictionary:
 			return failed("Incompatible visual version, reimport the scene.")
 		if FileAccess.get_sha256(path) == info.visual:
 			var result := Importer.load_visual(path)
+			if result.ok and result.has("procedural") and result.procedural.version != SemanticScene.VERSION:
+				result.scene.free()
+				return failed("Incompatible procedural scene, reimport the source map.")
 			result.cache_hit = true
 			return result
 		if package.compiled:

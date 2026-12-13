@@ -1,7 +1,7 @@
 extends "res://scripts/road_map_layer.gd"
 ## Render an OpenDRIVE-only map using the same strips and paint as the digital map.
 
-const VERSION := 10
+const VERSION := 11
 const Streets := preload("res://scripts/semantic_streets.gd")
 const Asset := preload("res://scripts/scene_asset.gd")
 const Role := Asset.Role

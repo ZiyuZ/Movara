@@ -2,6 +2,7 @@ extends RigidBody3D
 class_name JoltEgoVehicle
 
 const CockpitCluster := preload("res://scripts/cockpit_cluster_ui.gd")
+const SceneAsset := preload("res://scripts/scene_asset.gd")
 const Profiles := preload("res://scripts/vehicle_profiles.gd")
 const LightRig := preload("res://scripts/vehicle_light_rig.gd")
 const VehicleAssetLibrary := preload("res://scripts/vehicle_asset_library.gd")
@@ -1018,7 +1019,7 @@ func set_manual_enabled(enabled: bool, initial_velocity: Vector3 = Vector3.ZERO)
 	_suspension_initialized = false
 	if enabled:
 		collision_layer = 2
-		collision_mask = 1 | 4
+		collision_mask = 1 | 4 | SceneAsset.OBSTACLE_LAYER
 		_paused_linear_velocity = initial_velocity
 		_paused_angular_velocity = Vector3.ZERO
 		if _paused:
