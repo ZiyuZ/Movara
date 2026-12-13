@@ -121,7 +121,8 @@ static func scene_settings(source_path: String, read_models := true) -> Dictiona
 		if not issue.is_empty():
 			return failed(issue)
 		settings.config.models = data.get("models", [])
-		if data.get("roads") is Array:
+		settings.has_roads = data.get("roads") is Array and not data.roads.is_empty()
+		if settings.has_roads:
 			apply_road_settings(settings.config, data.roads)
 	return settings
 

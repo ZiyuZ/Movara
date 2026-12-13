@@ -1,9 +1,11 @@
 extends RefCounted
-## Each gesture replaces an array and only the road it changed. Published records are immutable.
+## Rust applies edits. The workspace owns local resources, selection and undo history.
 
 const Models := preload("res://scripts/scene_models.gd")
 
 const Details := preload("res://scripts/semantic_details.gd")
+var _compiler := MovaraSceneCompiler.new()
+var edit_error := ""
 var details: Dictionary = Details.read_config("").config
 var _saved_details := details
 var grid := false
@@ -49,38 +51,40 @@ func _allocate_id() -> int:
 	return id
 
 
+# Resolve UI selections to stable IDs before crossing the native boundary.
+static func _add(kind: String, id: Variant, fields: Dictionary) -> Dictionary:
+	var values := fields.duplicate()
+	values.erase("id")
+	return {"kind": kind, "id": id, "add": values}
+
+
+static func _update(kind: String, id: Variant, patch: Dictionary) -> Dictionary:
+	if patch.is_empty():
+		return {"kind": kind, "id": id, "delete": true}
+	return {"kind": kind, "id": id, "set": patch}
+
+
 func add(a: Vector2, b: Vector2, parent_id := 0) -> void:
-	var next := roads.duplicate()
-	var road := {"id": _allocate_id(), "start": [a.x, a.y], "end": [b.x, b.y], "forward": 1, "reverse": 1}
+	var id := _allocate_id()
+	var fields := {"start": [a.x, a.y], "end": [b.x, b.y], "forward": 1, "reverse": 1}
 	if parent_id > 0:
-		road.branch_of = parent_id
-	next.append(road)
-	_commit(next, road.id)
+		fields.branch_of = parent_id
+	apply_batch([_add("roads", id, fields)], revision, id)
 
 
 func change(id: int, patch: Dictionary) -> void:
-	for i in roads.size():
-		if roads[i].id == id:
-			var next := roads.duplicate()
-			if patch.is_empty():
-				# Deleting a main road also removes its branch in this undo step.
-				next = roads.filter(func(road: Dictionary) -> bool:
-					return road.id != id and road.get("branch_of", 0) != id)
-			else:
-				next[i] = roads[i].merged(patch, true)
-			_commit(next, 0 if patch.is_empty() else id)
-			return
+	if id > 0:
+		apply_batch([_update("roads", id, patch)], revision, 0 if patch.is_empty() else id)
 
 
 func import_roads(items: Array) -> void:
-	var next := roads.duplicate()
-	for item: Dictionary in items:
-		item = item.duplicate()
-		item.forward = int(item.forward)
-		item.reverse = int(item.reverse)
-		item.id = _allocate_id()
-		next.append(item)
-	_commit(next, 0)
+	var edits := []
+	for road: Dictionary in items:
+		var fields := road.duplicate()
+		fields.forward = int(road.forward)
+		fields.reverse = int(road.reverse)
+		edits.append(_add("roads", _allocate_id(), fields))
+	apply_batch(edits, revision, 0)
 
 
 func import_model(source: String, origin: Vector2) -> String:
@@ -90,42 +94,80 @@ func import_model(source: String, origin: Vector2) -> String:
 	var id := 1
 	for item: Dictionary in models:
 		id = maxi(id, item.id + 1)
-	files.get_or_add(geometry.digest, source)
-	var model := {"id": id, "asset": geometry.digest, "position": [origin.x, origin.y, 0.0],
+	var model := {"asset": geometry.digest, "position": [origin.x, origin.y, 0.0],
 		"yaw": 0.0, "scale": 1.0, "tint": "ffffff"}
-	_commit(roads, 0, models + [model])
+	if not apply_batch([_add("models", id, model)], revision, 0, geometry.digest):
+		return edit_error
+	files.get_or_add(geometry.digest, source)
 	return ""
 
 
 func edit_model(index: int, patch: Dictionary) -> void:
-	var next := models.duplicate()
-	if patch.is_empty():
-		next.remove_at(index)
-	else:
-		next[index] = models[index].merged(patch, true)
-	_commit(roads, 0, next)
+	apply_batch([_update("models", models[index].id, patch)], revision, 0)
 
 
 func set_grid(enabled: bool) -> void:
-	_commit(roads, selection, models, enabled)
+	apply_batch([{"kind": "project", "id": 0, "set": {"grid": enabled}}], revision, selection)
 
 
-func set_details(next: Dictionary) -> void:
-	_commit(roads, selection, models, grid, next)
+func append_frontage(config: Dictionary) -> void:
+	var edits := [{"kind": "scene", "id": 0, "set": {"streetscape": true}}]
+	for kind in ["trees", "buildings"]:
+		for i in range(details[kind].size(), config[kind].size()):
+			var item: Dictionary = config[kind][i]
+			edits.append(_add(kind, item.id, item))
+	apply_batch(edits, revision, selection)
 
 
 func edit_detail(kind: String, index: int, patch: Dictionary) -> void:
-	var items: Array = details[kind].duplicate()
-	if index < 0:
-		items.append(patch)
-	elif patch.is_empty():
-		items.remove_at(index)
-	else:
-		items[index] = items[index].merged(patch, true)
-	set_details(details.merged({kind: items}, true))
+	var edit := _add(kind, patch.id, patch) if index < 0 else _update(kind, details[kind][index].id, patch)
+	apply_batch([edit], revision, selection)
 
 
-func _commit(next: Array, id: int, instances := models, next_grid := grid, appearance := details) -> void:
+# JSON decodes all numbers as floats. Keep identities and lane counts integral
+# for the next command, and reuse immutable records across undo snapshots.
+static func _normalize(items: Array, previous: Array, kind: String) -> Array:
+	var old := {}
+	for item: Dictionary in previous:
+		old[item.id] = item
+	for i in items.size():
+		var item: Dictionary = items[i]
+		if kind == "roads":
+			for key in ["id", "forward", "reverse", "branch_of"]:
+				if item.has(key):
+					item[key] = int(item[key])
+		elif kind == "models":
+			item.id = int(item.id)
+		if old.get(item.id) == item:
+			items[i] = old[item.id]
+	return previous if items == previous else items
+
+
+func apply_batch(edits: Array, expected_revision: int, selected_id := 0, imported_asset := "") -> bool:
+	if expected_revision != revision:
+		edit_error = "Draft changed. Preview the edits again."
+		return false
+	var raw := _compiler.edit_draft(encode(), JSON.stringify(details, "", true, true),
+			JSON.stringify(edits, "", true, true))
+	edit_error = _compiler.last_error()
+	if raw.is_empty():
+		return false
+	var result: Dictionary = JSON.parse_string(raw)
+	var data: Dictionary = result.project
+	var instances := _normalize(data.get("models", []), models, "models")
+	for model: Dictionary in instances:
+		if not files.has(model.asset) and model.asset != imported_asset:
+			edit_error = "Missing model asset: " + model.asset
+			return false
+	var appearance: Dictionary = result.scene
+	appearance.seed = int(appearance.seed)
+	for kind in ["trees", "buildings", "plazas"]:
+		appearance[kind] = _normalize(appearance[kind], details[kind], kind)
+	_commit(_normalize(data.roads, roads, "roads"), selected_id, instances, data.get("grid", false), appearance)
+	return true
+
+
+func _commit(next: Array, id: int, instances: Array, next_grid: bool, appearance: Dictionary) -> void:
 	if appearance == details and roads == next and instances == models and grid == next_grid:
 		return
 	_undo.append({"roads": roads, "selection": selection, "models": models, "grid": grid, "details": details})
@@ -139,6 +181,7 @@ func _commit(next: Array, id: int, instances := models, next_grid := grid, appea
 
 
 func history(redo: bool) -> void:
+	edit_error = ""
 	var source := _redo if redo else _undo
 	var target := _undo if redo else _redo
 	if source.is_empty():
@@ -197,54 +240,14 @@ func read(file_path: String) -> String:
 	var file := FileAccess.open(file_path, FileAccess.READ)
 	if not file:
 		return error_string(FileAccess.get_open_error())
-	var json := JSON.new()
-	if json.parse(file.get_as_text()) != OK:
-		return json.get_error_message()
-	var data: Variant = json.data
-	if not data is Dictionary or data.size() != 2 + int(data.has("models")) + int(data.has("grid")) or not data.get("grid", false) is bool or not _integer(data.get("version"), 1) or not data.get("roads") is Array:
-		return "Expected a Movara road project (v1)."
-	var ids := {}
-	var branches := {}
+	var raw := _compiler.edit_draft(file.get_as_text(), "{}", "[]")
+	if raw.is_empty():
+		return _compiler.last_error()
+	var data: Dictionary = JSON.parse_string(raw).project
+	_normalize(data.roads, [], "roads")
 	var next_id := 1
-	for road in data.roads:
-		if not road is Dictionary or not _integer(road.get("id"), 9007199254740991):
-			return "Invalid road record."
-		road.id = int(road.id)
-		if ids.has(road.id):
-			return "Duplicate road ID %d." % road.id
-		if road.has("branch_of"):
-			if not _integer(road.branch_of, 9007199254740991):
-				return "Invalid parent for road %d." % road.id
-			road.branch_of = int(road.branch_of)
-			if branches.has(road.branch_of):
-				return "Road %d can have only one branch." % road.branch_of
-			branches[road.branch_of] = road.id
-		if road.has("branch_of") and data.get("grid", false):
-			return "Grid mode requires independent reference lines."
-		if road.size() != 5 + int(road.has("branch_of")) + int(road.has("bend")) + int(road.has("elevation")) + int(road.has("ramp_length")):
-			return "Invalid fields on road %d." % road.id
-		ids[road.id] = road
+	for road: Dictionary in data.roads:
 		next_id = maxi(next_id, road.id + 1)
-		for key in ["forward", "reverse"]:
-			if not _integer(road.get(key), 4):
-				return "Invalid lane count on road %d." % road.id
-			road[key] = int(road[key])
-		for key in ["start", "end"]:
-			var point: Variant = road.get(key)
-			if not point is Array or point.size() != 2:
-				return "Missing endpoint on road %d." % road.id
-			for value in point:
-				if not value is float or not is_finite(value) or absf(value) > 10000000.0:
-					return "Invalid coordinate on road %d." % road.id
-		var distance := Vector2(road.start[0], road.start[1]).distance_to(Vector2(road.end[0], road.end[1]))
-		for key in ["bend", "elevation", "ramp_length"]:
-			if road.has(key) and (not road[key] is float or not is_finite(road[key])):
-				return "Invalid %s on road %d." % [key, road.id]
-		if distance < 10.0 or distance > 5000.0:
-			return "Road %d must be 10 to 5000 m long." % road.id
-	for parent_id in branches:
-		if not ids.has(parent_id) or ids[parent_id].has("branch_of"):
-			return "Road %d needs a valid main road." % branches[parent_id]
 	var sources := {}
 	var issue := Models.validate(data.get("models", []), file_path, sources)
 	if not issue.is_empty():
@@ -252,6 +255,7 @@ func read(file_path: String) -> String:
 	var appearance := Details.read_config(file_path.trim_suffix(".movara.json") + ".scene.json")
 	if not appearance.ok:
 		return appearance.error
+	edit_error = ""
 	details = appearance.config
 	grid = data.get("grid", false)
 	files = sources
@@ -268,7 +272,3 @@ func read(file_path: String) -> String:
 	_redo.clear()
 	revision += 1
 	return ""
-
-
-static func _integer(value: Variant, maximum: int) -> bool:
-	return value is float and value >= 1 and value <= maximum and value == floorf(value)

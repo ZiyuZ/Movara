@@ -133,12 +133,13 @@ func _collect(path: String, target: String, project: Project = null) -> String:
 			if error != OK:
 				return error_string(error)
 	if draft:
-		if not project:
-			project = Project.new()
-			var issue := project.read(path)
-			if not issue.is_empty():
-				return issue
-		return Package.Models.store(project.models, project.files, dest)
+		if project:
+			return Package.Models.store(project.models, project.files, dest)
+		# Staging runs on a Godot worker. Only collect resources here.
+		var settings := Package.scene_settings(path)
+		if not settings.ok:
+			return settings.error
+		return Package.Models.store(settings.config.models, settings.files, dest)
 	var model: String = Package.source(path).model
 	if not model.is_empty():
 		var deps := Package.visual_dependencies(model)
@@ -221,15 +222,35 @@ func cancel(stage: Dictionary) -> void:
 		_cleanup(Package.cache_path(stage.source))
 
 
+# Call the extension only on the main thread. A structurally valid draft
+# may still fail network compilation and be retained as an editable scene.
+func _validate_stage(stage: Dictionary) -> String:
+	if not stage.source.ends_with(".movara.json"):
+		return ""
+	var compiler := MovaraSceneCompiler.new()
+	var sidecar: String = stage.source.trim_suffix(".movara.json") + ".scene.json"
+	var details := FileAccess.get_file_as_string(sidecar) if FileAccess.file_exists(sidecar) else "{}"
+	compiler.edit_draft(FileAccess.get_file_as_string(stage.source), details, "[]")
+	return compiler.last_error()
+
+
 func publish(stage: Dictionary, title := "") -> Dictionary:
 	if not stage.ok:
 		return stage
+	var problem := _validate_stage(stage)
+	if not problem.is_empty():
+		cancel(stage)
+		return Package.failed(problem)
 	return _publish_record(stage, _prepare_record(stage, title))
 
 
 func import_async(stage: Dictionary, title: String, tree: SceneTree, cancelled: Callable) -> Dictionary:
 	if not stage.ok:
 		return stage
+	var problem := _validate_stage(stage)
+	if not problem.is_empty():
+		cancel(stage)
+		return Package.failed(problem)
 	var compiler := MovaraSceneCompiler.new()
 	var issue := compiler.begin_compile(stage.source, Package.cache_path(stage.source))
 	if not issue.is_empty():
@@ -280,11 +301,7 @@ func _prepare_record(stage: Dictionary, title: String, compiled := {}) -> Dictio
 	if not settings.ok:
 		return settings
 	if entry.editable:
-		var draft := Project.new()
-		var issue := draft.read(source.source)
-		if not issue.is_empty():
-			return Package.failed(issue)
-		info.can_run = not draft.roads.is_empty()
+		info.can_run = settings.has_roads
 	var error := OK
 	if info.can_run:
 		source.output = entry.output

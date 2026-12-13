@@ -237,6 +237,13 @@ func _button(parent: Control, title: String, action: Callable, shortcut := "") -
 
 
 func _refresh() -> void:
+	_refresh_controls()
+	if not project.edit_error.is_empty():
+		_message(project.edit_error)
+		project.edit_error = ""
+
+
+func _refresh_controls() -> void:
 	canvas.grid = project.grid
 	_grid.set_pressed_no_signal(project.grid)
 	_grid.disabled = project.roads.any(func(item: Dictionary) -> bool: return item.has("branch_of"))
@@ -349,6 +356,9 @@ func _set_layer(index: int) -> void:
 func _edit_detail(kind: String, index: int, patch: Dictionary) -> void:
 	if not patch.is_empty():
 		project.edit_detail(kind, index, patch)
+		if not project.edit_error.is_empty():
+			_refresh()
+			return
 	canvas.detail_index = index if index >= 0 else project.details[kind].size() - 1
 	_refresh()
 
@@ -367,7 +377,10 @@ func _resize_detail(step: int) -> void:
 func _populate() -> void:
 	var old: Dictionary = project.details
 	var config := preload("res://scripts/editor/frontage.gd").fill(project.roads, old)
-	project.set_details(config)
+	project.append_frontage(config)
+	if not project.edit_error.is_empty():
+		_refresh()
+		return
 	canvas.show_details = true
 	_backdrop.set_pressed_no_signal(true)
 	_refresh()

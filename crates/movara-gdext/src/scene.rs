@@ -58,6 +58,37 @@ struct MovaraSceneCompiler {
 
 #[godot_api]
 impl MovaraSceneCompiler {
+    /// Draft editing does not require a compiled network or a running world.
+    #[func]
+    fn edit_draft(&mut self, project: GString, scene: GString, edits: GString) -> GString {
+        let parse =
+            |json: GString| serde_json::from_str(&json.to_string()).map_err(|e| e.to_string());
+        self.reply((|| {
+            movara_scene::edit_draft(parse(project)?, parse(scene)?, parse(edits)?)
+        })())
+    }
+
+    #[func]
+    fn road_station(&mut self, project: GString, road_id: i64, station: f64) -> GString {
+        self.reply(
+            movara_scene::road_station(&project.to_string(), road_id, station)
+                .map_err(|e| e.to_string()),
+        )
+    }
+
+    fn reply(&mut self, result: Result<serde_json::Value, String>) -> GString {
+        match result {
+            Ok(data) => {
+                self.last_error = GString::new();
+                GString::from(&data.to_string())
+            }
+            Err(message) => {
+                self.last_error = GString::from(&message);
+                GString::new()
+            }
+        }
+    }
+
     #[func]
     fn import_draft(&mut self, source: GString) -> GString {
         match movara_scene::import_draft(Path::new(&source.to_string())) {

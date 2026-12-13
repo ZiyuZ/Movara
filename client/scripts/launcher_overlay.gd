@@ -834,6 +834,9 @@ func _edit_scene() -> void:
 func _make_copy() -> void:
 	var project := Library.Project.new()
 	project.import_roads(_draft)
+	if not project.edit_error.is_empty():
+		show_failure("import", project.edit_error)
+		return
 	var result := library.save(project, _maps[_selected].name + _text(" draft", " 编辑副本"))
 	if result.ok:
 		reload(result.entry.id)
