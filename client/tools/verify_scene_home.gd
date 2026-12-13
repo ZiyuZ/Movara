@@ -50,6 +50,13 @@ func _run() -> void:
 	home.cancel_import.call_deferred()
 	await home._import_sources(PackedStringArray([example]))
 	check(home._maps.is_empty() and not home.is_pending(), "Cancelled import")
+	var invalid := test.path_join("bad.movara.json")
+	home.library._write(invalid, '{"version":1,"roads":[{"id":2}]}')
+	var bad := home.library.stage_source(invalid)
+	var refused := await home.library.import_async(bad, "bad", self, func() -> bool: return false)
+	check(not refused.ok and home.library.entries().is_empty(), "Malformed draft published")
+	if bad.ok:
+		check(not DirAccess.dir_exists_absolute(bad.folder), "Rejected revision left files behind")
 	var cancelled := home.library.stage_source(example)
 	var stopped := await home.library.import_async(cancelled, "cancel", self, func() -> bool: return true)
 	check(not stopped.ok and home.library.entries().is_empty() and not DirAccess.dir_exists_absolute(cancelled.folder), "Cancel during compile")

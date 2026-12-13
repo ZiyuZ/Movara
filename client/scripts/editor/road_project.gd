@@ -240,7 +240,10 @@ func read(file_path: String) -> String:
 	var file := FileAccess.open(file_path, FileAccess.READ)
 	if not file:
 		return error_string(FileAccess.get_open_error())
-	var raw := _compiler.edit_draft(file.get_as_text(), "{}", "[]")
+	var appearance := Details.read_config(file_path.trim_suffix(".movara.json") + ".scene.json")
+	if not appearance.ok:
+		return appearance.error
+	var raw := _compiler.edit_draft(file.get_as_text(), JSON.stringify(appearance.config, "", true, true), "[]")
 	if raw.is_empty():
 		return _compiler.last_error()
 	var data: Dictionary = JSON.parse_string(raw).project
@@ -252,9 +255,6 @@ func read(file_path: String) -> String:
 	var issue := Models.validate(data.get("models", []), file_path, sources)
 	if not issue.is_empty():
 		return issue
-	var appearance := Details.read_config(file_path.trim_suffix(".movara.json") + ".scene.json")
-	if not appearance.ok:
-		return appearance.error
 	edit_error = ""
 	details = appearance.config
 	grid = data.get("grid", false)
