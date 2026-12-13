@@ -15,7 +15,7 @@ const platform = [
         items: [
             link('平台需求', 'docs/zh/requirements'),
             link('路线图', 'docs/zh/ROADMAP'),
-            link('工程筹备计划', 'docs/zh/TODO'),
+            link('工程待办', 'docs/zh/TODO'),
             link('开发指南', 'docs/zh/development'),
             link('同类工具对比', 'docs/zh/comparisons'),
         ],
