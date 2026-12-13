@@ -69,6 +69,21 @@ impl MovaraSceneCompiler {
     }
 
     #[func]
+    fn junction_options(&mut self, project: GString) -> GString {
+        self.reply(movara_scene::junction_options(&project.to_string()).map_err(|e| e.to_string()))
+    }
+
+    #[func]
+    fn sight_line(&mut self, scene: GString, from: Vector3, to: Vector3) -> GString {
+        let point = |p: Vector3| [p.x as f64, p.y as f64, p.z as f64];
+        self.reply(
+            serde_json::from_str(&scene.to_string())
+                .map_err(|e| e.to_string())
+                .and_then(|data| movara_scene::sight_line(&data, point(from), point(to))),
+        )
+    }
+
+    #[func]
     fn road_station(&mut self, project: GString, road_id: i64, station: f64) -> GString {
         self.reply(
             movara_scene::road_station(&project.to_string(), road_id, station)

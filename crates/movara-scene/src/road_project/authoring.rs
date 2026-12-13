@@ -1,5 +1,7 @@
 //! Atomic changes to editable source data, independent of network compilation.
 mod appearance;
+mod frontage;
+pub(crate) use appearance::validate as validate_scene;
 
 use super::Project;
 use serde::Deserialize;
@@ -70,6 +72,7 @@ fn validate_project(value: &Value) -> Result<()> {
             return Err(format!("Invalid main road {parent}").into());
         }
     }
+    super::validate_turns(&project)?;
     if let Some(models) = value["models"].as_array() {
         appearance::validate_models(models)?;
     }
@@ -135,6 +138,11 @@ fn edit(project: &mut Value, scene: &mut Value, edit: Edit) -> Result<()> {
         return Err("Expected exactly one action".into());
     }
     let (op, value) = action.into_iter().next().unwrap();
+    if kind == "scene" && id == 0 && op == "fill" {
+        validate_project(project)?;
+        appearance::validate(scene)?;
+        return frontage::fill(project, scene, value);
+    }
     if kind == "project" || kind == "scene" {
         let Value::Object(fields) = value else {
             return Err("Expected settings".into());
@@ -206,6 +214,11 @@ fn edit(project: &mut Value, scene: &mut Value, edit: Edit) -> Result<()> {
             records.remove(i);
             if kind == "roads" {
                 records.retain(|road| road["branch_of"] != id);
+                for road in records {
+                    if let Some(turns) = road.get_mut("turns").and_then(Value::as_array_mut) {
+                        turns.retain(|rule| rule["cross"] != id);
+                    }
+                }
             }
         }
         "move" => {
