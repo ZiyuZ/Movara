@@ -38,6 +38,8 @@ struct Road {
     bend: f64,
     #[serde(default)]
     elevation: f64,
+    #[serde(default)]
+    ramp_length: f64,
 }
 
 /// Preserve collinear references and single circular arcs in the editable copy.
@@ -166,11 +168,17 @@ pub fn compile_road_project(json: &str) -> Result<RoadNetwork, CoreError> {
                     crossings.push((other.min(id), other.max(id)));
                     continue;
                 }
+                if !corridor.elevations.is_empty() || !prior.elevations.is_empty() {
+                    return Err(invalid(format!(
+                        "Roads {other} and {id} need 5 m of vertical clearance across their full widths"
+                    )));
+                }
                 return Err(invalid(format!(
                     "Roads {other} and {id} touch or overlap. Leave a gap between roads."
                 )));
             }
         }
+        let elevations = corridor.elevations.clone();
         occupied.push(corridor);
         sources.insert(
             id,
@@ -185,17 +193,7 @@ pub fn compile_road_project(json: &str) -> Result<RoadNetwork, CoreError> {
                     predecessor: None,
                     successor: None,
                     geometries: vec![geometry],
-                    elevations: if road.elevation > 0.0 {
-                        vec![CubicPoly {
-                            s0: 0.0,
-                            a: road.elevation,
-                            b: 0.0,
-                            c: 0.0,
-                            d: 0.0,
-                        }]
-                    } else {
-                        vec![]
-                    },
+                    elevations,
                     lane_offsets: vec![],
                     lane_sections: vec![LaneSection {
                         s: 0.0,
@@ -312,6 +310,68 @@ mod tests {
         assert!(compile(vec![arc.clone(), ground]).is_err());
         arc["bend"] = json!(-71);
         assert!(compile(vec![arc]).is_err());
+    }
+
+    fn bridge() -> Value {
+        json!({"id":1,"start":[0,-190],"end":[0,190],"forward":1,"reverse":1,
+               "elevation":7,"ramp_length":115})
+    }
+
+    fn crossing(id: i32, y: i32) -> Value {
+        json!({"id":id,"start":[-60,y],"end":[60,y],"forward":1,"reverse":1})
+    }
+
+    #[test]
+    fn ramps_return_to_ground_and_clear_both_crossings() {
+        let net = compile(vec![bridge(), crossing(2, -56), crossing(3, 56)]).unwrap();
+        assert_eq!(net.entry_lanes.len(), 6);
+        assert!(net.signals.is_empty());
+        for lane in net.driving_lanes.iter().filter(|l| l.key.road_id == "1") {
+            let points = &lane.polyline;
+            assert!(points[0].z.abs() < 1e-9 && points.last().unwrap().z.abs() < 1e-9);
+            for p in points {
+                let t = ((190.0 - p.y.abs()) / 115.0).min(1.0);
+                assert!((p.z - 7.0 * t * t * (3.0 - 2.0 * t)).abs() < 1e-9);
+            }
+        }
+        let road: Road = serde_json::from_value(bridge()).unwrap();
+        let (_, corridor) = alignment::build(&road).unwrap();
+        let profile = &corridor.elevations;
+        for (poly, end) in profile.iter().zip([115., 265., 380.]) {
+            assert!(poly.deriv(poly.s0).abs() < 1e-9 && poly.deriv(end).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn checks_ramp_clearance_across_the_whole_road_in_either_order() {
+        for side in [-1, 1] {
+            // At |y|=114 the centre clears 5 m but the outer edge does not.
+            assert!(compile(vec![bridge(), crossing(2, 114 * side)]).is_err());
+            assert!(compile(vec![crossing(2, 114 * side), bridge()]).is_err());
+            assert!(compile(vec![bridge(), crossing(2, 105 * side)]).is_ok());
+            let mut upper = crossing(2, 114 * side);
+            upper["elevation"] = json!(10);
+            assert!(compile(vec![bridge(), upper]).is_err());
+        }
+    }
+
+    #[test]
+    fn ramp_limits_use_arc_length_and_allow_a_shared_crest() {
+        let mut draft = bridge();
+        for ramp in [-1, 104, 191] {
+            draft["ramp_length"] = json!(ramp);
+            assert!(compile(vec![draft.clone()]).is_err());
+        }
+        draft["bend"] = json!(50);
+        assert!(compile(vec![draft.clone()]).is_ok());
+        draft["bend"] = json!(0);
+        for ramp in [0, 105, 190] {
+            draft["ramp_length"] = json!(ramp);
+            assert!(compile(vec![draft.clone()]).is_ok());
+        }
+        draft["elevation"] = json!(0);
+        assert!(compile(vec![draft]).is_err());
+        assert!(compile(vec![bridge()]).is_ok());
     }
 
     fn tee(main: i32, branch: i32, side: i32) -> Vec<Value> {
