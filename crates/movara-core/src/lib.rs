@@ -22,6 +22,7 @@ pub mod opendrive;
 mod opendrive_session;
 pub mod road_network;
 pub mod schema;
+pub mod sight;
 pub mod signal;
 pub mod signal_control;
 pub mod simulation;

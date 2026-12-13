@@ -45,6 +45,23 @@ impl Vec2 {
     }
 }
 
+/// Even-odd containment including the polygon boundary.
+pub(crate) fn polygon_contains(vertices: &[Vec2], point: Vec2) -> bool {
+    let mut inside = false;
+    for (&a, &b) in vertices.iter().zip(vertices.iter().cycle().skip(1)) {
+        let (dx, dy) = (b.x - a.x, b.y - a.y);
+        let (x, y) = (point.x - a.x, point.y - a.y);
+        let along = x * dx + y * dy;
+        if a != b && (x * dy - y * dx).abs() <= 1e-9 && (0.0..=dx * dx + dy * dy).contains(&along) {
+            return true;
+        }
+        if (a.y > point.y) != (b.y > point.y) && point.x < a.x + y * dx / dy {
+            inside = !inside;
+        }
+    }
+    inside
+}
+
 /// 3D vector in `movara-core` right-handed Z-up frame.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub struct Vec3 {

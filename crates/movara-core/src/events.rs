@@ -171,24 +171,7 @@ impl ZoneShape {
                 let (x, y) = (point.x - center.x, point.y - center.y);
                 (x * c + y * s).abs() <= half_extents.x && (y * c - x * s).abs() <= half_extents.y
             }
-            Self::Polygon { vertices } => {
-                let mut inside = false;
-                for (&a, &b) in vertices.iter().zip(vertices.iter().cycle().skip(1)) {
-                    let (dx, dy) = (b.x - a.x, b.y - a.y);
-                    let (x, y) = (point.x - a.x, point.y - a.y);
-                    let along = x * dx + y * dy;
-                    if a != b
-                        && (x * dy - y * dx).abs() <= 1e-9
-                        && (0.0..=dx * dx + dy * dy).contains(&along)
-                    {
-                        return true;
-                    }
-                    if (a.y > point.y) != (b.y > point.y) && point.x < a.x + y * dx / dy {
-                        inside = !inside;
-                    }
-                }
-                inside
-            }
+            Self::Polygon { vertices } => crate::math::polygon_contains(vertices, point),
         }
     }
 }
