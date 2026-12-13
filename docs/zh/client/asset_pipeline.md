@@ -10,7 +10,7 @@ just import-map .cache/export/ScenarioBasic --verify
 just run-server --scene .cache/export/ScenarioBasic/scene.movara
 ```
 
-[道路工程](road_editor.md)可直接作为输入。例如运行 `just import-map .local/avenue.movara.json --out .local/maps/Avenue`，再运行 `just import-map .local/maps/Avenue --verify`。重新启动客户端后可选择新场景包。源工程和输出目录分别保存。
+[道路工程](road_editor.md)可直接作为输入。例如运行 `just import-map .local/avenue.movara.json --out .local/maps/Avenue`，再运行 `just import-map .local/maps/Avenue --verify`。源工程和输出目录分别保存。要在客户端编辑，请从[场景库](workspace.md#首次启动与导入)导入源工程。
 
 也可指定路网文件和单独命名的外观文件，例如 `just import-map data/A.xodr --visual data/City.glb --out .cache/export/City`。相对路径以仓库根目录为基准。每张地图使用独立输出目录。省略 `--out` 时，工具按输入路径选择本地缓存目录并打印清单位置。
 
@@ -22,7 +22,7 @@ just run-server --scene .cache/export/ScenarioBasic/scene.movara
 
 ### 纯语义地图
 
-启动器中的 `Town10HD_Opt` 来自 [CARLA 1.0](https://github.com/carla-simulator/carla/tree/3ea166118d2c3c094b13b15c5b7a66a9a279998d)，来源与 CC BY 署名见仓库内的 `assets/maps/Town10HD_Opt/NOTICE.md`。仓库包含 OpenDRIVE 路网。运行场景无需启动 CARLA。
+「导入已有地图」中的 `Town10HD_Opt` 来自 [CARLA 1.0](https://github.com/carla-simulator/carla/tree/3ea166118d2c3c094b13b15c5b7a66a9a279998d)，来源与 CC BY 署名见仓库内的 `assets/maps/Town10HD_Opt/NOTICE.md`。仓库包含 OpenDRIVE 路网。运行场景无需启动 CARLA。
 
 ```sh
 just import-map assets/maps/Town10HD_Opt --out .cache/export/Town10
@@ -35,9 +35,9 @@ just import-map .cache/export/Town10 --verify
 
 ### 日常加载与版本升级
 
-日常运行可直接选择源地图。将同名的 `.xodr` 与可选的 `.glb` 或 `.gltf` 放在独立的地图目录中。开发时客户端在 `.cache/maps/` 自动生成派生文件。路网修订变化时重编译路网，首次需要三维时按外观版本校验或重建。希望提前完成转换时可运行 `just import-map <地图目录>`，省略 `--out` 以使用默认缓存。
+日常使用从场景库选择已导入的修订。首次导入前，将同名的 `.xodr` 与可选的 `.glb` 或 `.gltf` 放在独立的地图目录中。开发时客户端在 `.cache/maps/` 自动生成派生文件。路网修订变化时重编译路网，首次需要三维时按外观版本校验或重建。希望提前完成转换时可运行 `just import-map <地图目录>`，省略 `--out` 以使用默认缓存。
 
-独立场景包适合离线分发或固定实验输入。有 `scene.movara` 的目录优先按成品包读取。旧包缺少新版要求的字段时，用原始地图重新构建到独立输出目录。运行缓存重建与编辑器的有损导入相互独立，升级缓存无需创建编辑副本。
+独立场景包适合离线分发或固定实验输入。有 `scene.movara` 的目录优先按成品包读取。旧包缺少新版要求的字段时，用原始地图重新构建到独立输出目录。库内原始输入可重建缓存，升级无需创建编辑副本。程序化场景生成版本 11 加入建筑和树干碰撞。只持有旧成品包时，需要用源数据重新制作包。
 
 ### 场景包 v1
 

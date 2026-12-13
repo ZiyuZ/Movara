@@ -72,7 +72,9 @@ Windows 原生环境为主开发与优先验收平台，保留跨平台目标。
 | `just check` | 检查 Rust 格式、编译与 Clippy 诊断 |
 | `just test` | 执行 Rust 单元、集成与文档测试 |
 | `just verify-traffic` | 检查场景导入前后的决策一致性、参考模型对照、原生感知、换道与制动 |
-| `just verify-godot` | 构建 Godot 扩展，验证视图切换、步进、车道灯色和连环碰撞诊断 |
+| `just verify-godot` | 构建 Godot 扩展，验证会话回放、视图切换、场景库、编辑试跑、信号灯和程序化场景碰撞 |
+| `godot --headless --path client -s tools/verify_scene_home.gd -- --run-maps` | 在临时库导入本地样图，验证三维挂载、道路碰撞、50 步仿真和编辑副本。只检查导入与副本时使用 `--existing` |
+| `cargo.exe test -p movara-scene` | 检查道路编译、场景包和[原生命令行编辑](client/scene_cli.md) |
 | `just rumdl` | 格式化并检查全部 Markdown 文档 |
 
 Python 侧使用 `uv` 管理虚拟环境，使用 `ruff` 负责检查与格式化，`ty` 负责类型检查。相关命令在进入实现阶段后接入 `justfile`。
