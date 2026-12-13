@@ -99,13 +99,13 @@ struct Model {
     tint: String,
 }
 
-pub fn validate_models(models: &[Value], assets: &HashSet<String>) -> Result<()> {
+pub fn validate_models(models: &[Value]) -> Result<()> {
     let mut ids = HashSet::new();
     for record in models {
         let model: Model = serde_json::from_value(record.clone())?;
         if model.id <= 0
             || !ids.insert(model.id)
-            || !assets.contains(&model.asset)
+            || !record.is_object()
             || model.asset.len() != 64
             || !model.asset.bytes().all(|c| c.is_ascii_hexdigit())
             || model.position.iter().any(|v| v.abs() > 1e7)
@@ -114,11 +114,7 @@ pub fn validate_models(models: &[Value], assets: &HashSet<String>) -> Result<()>
             || model.tint.len() != 6
             || !model.tint.bytes().all(|c| c.is_ascii_hexdigit())
         {
-            return Err(format!(
-                "Invalid model instance or unknown asset for ID {}",
-                model.id
-            )
-            .into());
+            return Err(format!("Invalid model instance for ID {}", model.id).into());
         }
     }
     Ok(())

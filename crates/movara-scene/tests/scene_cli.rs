@@ -88,6 +88,18 @@ fn saves_a_valid_pair_and_refuses_either_existing_name() {
         false,
     );
     assert!(!path.exists() && !scene.exists());
+    let failure = invoke(
+        DISTRICT,
+        &args,
+        json!([
+            {"kind":"roads","id":6,"move":[0,3]},
+            {"kind":"scene","id":0,"set":{"bridges":true}},
+            {"kind":"trees","id":"missing","delete":true}
+        ]),
+        false,
+    );
+    assert!(failure["error"].as_str().unwrap().contains("Edit 3"));
+    assert!(!path.exists() && !scene.exists());
     invoke(DISTRICT, &args, edits.clone(), true);
     assert!(scene.is_file());
     assert_eq!(invoke(dest, &["validate"], Value::Null, true)["roads"], 6);
@@ -121,6 +133,14 @@ fn init_builds_a_grid_and_model_references_stay_local() {
     let report = invoke(dest, &["inspect"], Value::Null, true);
     assert_eq!(report["project"]["grid"], true);
     assert_eq!(report["scene"]["trees"][0]["id"], "oak");
+    invoke(
+        dest,
+        &["apply", "--dry-run"],
+        json!([{
+            "kind":"models","id":1,"add":{"asset":"0".repeat(64),"position":[0,0,0],"yaw":0,"scale":1,"tint":"ffffff"}
+        }]),
+        false,
+    );
     let mut project = report["project"].clone();
     project["models"] = json!([{"id":1,"asset":"0".repeat(64),"position":[0,0,0],"yaw":0,"scale":1,"tint":"ffffff"}]);
     fs::write(&path, project.to_string()).unwrap();

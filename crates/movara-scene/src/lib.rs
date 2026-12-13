@@ -1,6 +1,6 @@
 //! Source adapters and portable Movara road data. No rendering or simulation loop.
 mod road_project;
-pub use road_project::{compile_road_project, import_draft};
+pub use road_project::{compile_road_project, edit_draft, import_draft, road_station};
 
 use movara_core::{CoreError, RoadNetwork, parse_xodr_file};
 use serde::Deserialize;

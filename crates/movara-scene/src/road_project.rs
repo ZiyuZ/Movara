@@ -1,7 +1,9 @@
 //! Version 1 stores reference lines in core XY metres.
 mod alignment;
+mod authoring;
 mod junction;
 use super::invalid;
+pub use authoring::edit_draft;
 use movara_core::contact::footprints_overlap;
 use movara_core::opendrive::{
     CubicPoly, LaneSection, LaneSpec, OpenDriveMap, PlanGeometry, PlanGeometryKind, RoadMarkSpec,
