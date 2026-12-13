@@ -1,4 +1,5 @@
 //! Edit a road project and its companion scene without starting the client.
+mod preview;
 use movara_scene::{compile_road_project, edit_draft, road_station};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -11,10 +12,10 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-const HELP: &str = "Usage: movara-scene PROJECT.movara.json init | inspect | validate | station ROAD_ID METRES | apply (--dry-run | --output NEW.movara.json [--expect-preview TOKEN])
+const HELP: &str = "Usage: movara-scene PROJECT.movara.json init | inspect | validate [--svg NEW.svg] | junctions | sight X Y Z X Y Z | station ROAD_ID METRES | apply (--dry-run [--svg NEW.svg] | --output NEW.movara.json [--expect-preview TOKEN])
 init creates a new grid. Both init and apply read a JSON array on stdin. Example for apply:
 [{\"kind\":\"roads\",\"id\":1,\"set\":{\"forward\":2}}]
-Kinds: roads, buildings, trees, plazas, models. Settings: project, scene (id 0, set only). Actions: set, add, move, place (trees/models), delete.";
+Kinds: roads, buildings, trees, plazas, models. Settings: project, scene (id 0, scene also supports fill). Actions: set, add, move, place (trees/models), delete.";
 
 fn companion(path: &Path) -> Result<PathBuf> {
     let stem = path
@@ -41,8 +42,12 @@ fn save(path: &Path, project: &Value, scene: &Value) -> Result<()> {
 }
 
 fn write_new(path: &Path, data: &Value) -> io::Result<()> {
+    write_bytes(path, format!("{data:#}\n").as_bytes())
+}
+
+fn write_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut file = fs::File::create_new(path)?;
-    if let Err(error) = file.write_all(format!("{data:#}\n").as_bytes()) {
+    if let Err(error) = file.write_all(bytes) {
         drop(file);
         fs::remove_file(path)?;
         return Err(error);
@@ -62,6 +67,13 @@ fn run(args: &[String]) -> Result<Value> {
         return Err(HELP.into());
     };
     let path = Path::new(path);
+    let (options, svg) = match (command.as_str(), options) {
+        ("validate", [flag, path]) if flag == "--svg" => (&options[..0], Some(Path::new(path))),
+        ("apply", [dry, flag, path]) if dry == "--dry-run" && flag == "--svg" => {
+            (&options[..1], Some(Path::new(path)))
+        }
+        _ => (options, None),
+    };
     let (options, expected) = match (command.as_str(), options) {
         ("apply", [output, _, flag, token])
             if output == "--output" && flag == "--expect-preview" =>
@@ -71,6 +83,11 @@ fn run(args: &[String]) -> Result<Value> {
         _ => (options, None),
     };
     let output = match (command.as_str(), options) {
+        ("junctions", []) => {
+            companion(path)?;
+            return Ok(movara_scene::junction_options(&fs::read_to_string(path)?)?);
+        }
+        ("sight", [_, _, _, _, _, _]) => None,
         ("station", [id, metres]) => {
             companion(path)?;
             return Ok(road_station(
@@ -97,6 +114,17 @@ fn run(args: &[String]) -> Result<Value> {
         };
         (project, scene)
     };
+    if command == "sight" {
+        let point = |a: &[String]| -> Result<[f64; 3]> {
+            Ok([a[0].parse()?, a[1].parse()?, a[2].parse()?])
+        };
+        let data = edit_draft(project, scene, json!([]))?;
+        return Ok(movara_scene::sight_line(
+            &data["scene"],
+            point(options)?,
+            point(&options[3..])?,
+        )?);
+    }
     if command == "inspect" {
         return Ok(json!({"project":project, "scene":scene}));
     }
@@ -122,6 +150,7 @@ fn run(args: &[String]) -> Result<Value> {
     if command == "apply" {
         serde_json::to_writer(&mut preview, &(&project, &scene, &edits))?;
     }
+    let original = (command == "apply").then(|| (project.clone(), scene.clone()));
     let mut draft = edit_draft(project, scene, edits)?;
     let project = draft["project"].take();
     let scene = draft["scene"].take();
@@ -143,13 +172,23 @@ fn run(args: &[String]) -> Result<Value> {
         "buildings":scene["buildings"].as_array().unwrap().len(),
         "plazas":scene["plazas"].as_array().unwrap().len(),
     });
-    if command == "apply" {
+    if let Some((old_project, old_scene)) = original {
+        report["changes"] =
+            movara_scene::draft_changes((&old_project, &old_scene), (&project, &scene));
         serde_json::to_writer(&mut preview, &(&project, &scene))?;
         let token = format!("{:x}", preview.finalize());
         if expected.is_some_and(|value| value != token) {
             return Err("Preview mismatch. Check the source and edits, then preview again.".into());
         }
         report["preview"] = json!(token);
+    }
+    if let Some(dest) = svg {
+        if dest.extension().and_then(|s| s.to_str()) != Some("svg") {
+            return Err("Expected a new .svg file".into());
+        }
+        let drawing = preview::render(&project, &scene, &network)?;
+        write_bytes(dest, drawing.as_bytes())?;
+        report["svg"] = json!(dest);
     }
     if let Some(dest) = output {
         // Model assets live under models/ beside the source project.

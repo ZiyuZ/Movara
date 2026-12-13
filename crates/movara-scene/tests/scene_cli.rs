@@ -270,3 +270,44 @@ fn placement_uses_current_width_and_resolves_once() {
         );
     }
 }
+
+#[test]
+fn review_crossroads_from_an_empty_project() {
+    let dir = std::env::temp_dir().join(format!("movara-cross-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let file = dir.join("market.movara.json");
+    let path = file.to_str().unwrap();
+    let recipe = include_str!("../../../assets/examples/crossroads.edits.json");
+    let initial = invoke(path, &["init"], serde_json::from_str(recipe).unwrap(), true);
+    assert!(initial["trees"].as_u64().unwrap() > 10);
+    assert!(initial["buildings"].as_u64().unwrap() > 1);
+    let options = invoke(path, &["junctions"], Value::Null, true);
+    assert_eq!(options.as_array().unwrap().len(), 1);
+    assert_eq!(options[0]["lanes"].as_array().unwrap().len(), 5);
+    let probe = invoke(
+        path,
+        &["sight", "0", "25", "1.6", "0", "60", "1.6"],
+        Value::Null,
+        true,
+    );
+    assert_eq!(probe["occluder"]["id"], "hall");
+    assert_eq!(probe["occluder"]["distance_m"], 23.0);
+    let svg = dir.join("market.svg");
+    let args = ["apply", "--dry-run", "--svg", svg.to_str().unwrap()];
+    let edits = json!([{"kind":"scene","id":0,"fill":{}},{"kind":"roads","id":2,"delete":true}]);
+    let report = invoke(path, &args, edits.clone(), true);
+    assert_eq!(
+        report["changes"],
+        json!([
+            {"kind":"roads","id":1,"action":"set","fields":["turns"]},
+            {"kind":"roads","id":2,"action":"delete"}
+        ])
+    );
+    let drawing = fs::read_to_string(&svg).unwrap();
+    assert!(drawing.contains("<svg") && drawing.contains("hall"));
+    invoke(path, &args, edits.clone(), false);
+    assert_eq!(fs::read_to_string(svg).unwrap(), drawing);
+    let again = invoke(path, &["apply", "--dry-run"], edits, true);
+    assert_eq!(again["preview"], report["preview"]);
+    fs::remove_dir_all(dir).unwrap();
+}

@@ -1,0 +1,12 @@
+[
+  {"kind":"project","id":0,"set":{"grid":true}},
+  {"kind":"scene","id":0,"set":{"seed":42,"bridges":true}},
+  {"kind":"roads","id":1,"add":{"start":[-176,0],"end":[176,0],"forward":2,"reverse":1,
+    "turns":[{"cross":2,"lane":-1,"allowed":["left"]},{"cross":2,"lane":-2,"allowed":["straight","right"]}]}},
+  {"kind":"roads","id":2,"add":{"start":[-40,-138],"end":[-40,138],"forward":1,"reverse":1}},
+  {"kind":"roads","id":3,"add":{"start":[92,-185],"end":[92,185],"forward":1,"reverse":1,"elevation":7,"ramp_length":115}},
+  {"kind":"roads","id":4,"add":{"start":[-170,190],"end":[35,190],"forward":1,"reverse":2,"bend":25}},
+  {"kind":"plazas","id":"market","add":{"elevation":0,"footprint":[[-18,12],[42,12],[42,47],[-18,47]]}},
+  {"kind":"buildings","id":"hall","add":{"elevation":0,"height":15,"footprint":[[-18,48],[42,48],[42,70],[-18,70]]}},
+  {"kind":"scene","id":0,"fill":{}}
+]

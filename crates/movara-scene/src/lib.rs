@@ -1,6 +1,8 @@
 //! Source adapters and portable Movara road data. No rendering or simulation loop.
+mod changes;
 mod road_project;
 mod sight;
+pub use changes::draft_changes;
 pub use road_project::{
     compile_road_project, edit_draft, import_draft, junction_options, road_station,
 };
