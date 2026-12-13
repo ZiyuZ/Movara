@@ -13,6 +13,7 @@ project=assets/examples/district.movara.json
 "$cli" "$project" inspect
 "$cli" "$project" validate
 "$cli" "$project" station 5 57.5
+"$cli" "$project" junctions
 ```
 
 `validate` 使用与试跑相同的[道路编译器](../client/road_editor.md)，同时检查外观选项、物件 ID、尺寸、坐标和轮廓。成功时输出道路、编译后的行车道、广场、建筑和树木数量。道路与物件之间的占地冲突、模型资源、视距和碰撞需另行核对。
@@ -30,6 +31,23 @@ JSON
 
 `station ROAD_ID METRES` 读取源道路参考线，里程从起点沿平面弧长计算。结果包括长度、三维位置、平面切向、从 X 正向逆时针计算的弧度角、纵坡和左右行车道外缘。示例桥在 57.5 米处高 3.5 米。查询仅针对选定参考线，完整路网仍需单独校验。
 
+## 从空工程制作市集街区
+
+[市集命令](../../../assets/examples/crossroads.edits.json)可以直接在[编辑器](../client/road_editor.md#预览与应用编辑命令)中应用，也可以交给原生命令行。以下操作需使用新的目标文件名。
+
+```sh
+market=.local/market.movara.json
+"$cli" "$market" init < assets/examples/crossroads.edits.json
+"$cli" "$market" validate --svg .local/market.svg
+"$cli" "$market" sight 0 25 1.6 0 60 1.6
+```
+
+`validate --svg NEW.svg` 与 `apply --dry-run --svg NEW.svg` 将已编译的当前或候选道路绘制成俯视图。图上包含车道、广场、建筑、树木和自定义转向清单。图中省略外部模型。已有文件保留原样，目标目录须存在。
+
+`sight X1 Y1 Z1 X2 Y2 Z2` 在地图坐标系中检查三维线段，返回 `distance_m`、`visible` 和最近的 `occluder`。命中记录包含类型、对象 ID、距离和坐标。上例在 23 米处命中 `hall`。将两端高度改为 20 米可越过会堂。检测范围见[程序化场景](../client/procedural_scene.md)。
+
+## 批量预览与提交
+
 以下命令把示例工程中道路 5 两端的坡道各改为 110 米，调整一栋楼的高度并移动一棵树。两次调用复用同一份 JSON 数组。
 
 ```sh
@@ -42,7 +60,7 @@ edits='[
 "$cli" "$project" apply --output .local/edited.movara.json <<< "$edits"
 ```
 
-`apply` 按数组顺序执行下表中的操作，最后检查整批结果。移动道路时，周围建筑和树木保留原位。`--dry-run` 输出计数、修改后的 `project` 和 `scene` 以及 `preview` 摘要。`--output` 写出新的 `*.movara.json` 和 `*.scene.json`，任一目标已存在时拒绝写入。原生命令出错时在标准错误中输出带 `error` 字段的 JSON，退出码为 2。
+`apply` 按数组顺序执行下表中的操作，最后检查整批结果。移动道路时，周围建筑和树木保留原位。`changes` 列出净变化，每项包含对象类型、ID 和动作。更新项同时给出变化的字段名。`--dry-run` 输出计数、修改后的 `project` 和 `scene` 以及 `preview` 摘要。`--output` 写出新的 `*.movara.json` 和 `*.scene.json`，任一目标已存在时拒绝写入。原生命令出错时在标准错误中输出带 `error` 字段的 JSON，退出码为 2。
 
 需要确认预览与实际写出一致时，先审查候选结果，再将返回的 `preview` 值传给 `apply --output NEW.movara.json --expect-preview TOKEN`。摘要覆盖读入的工程和外观 JSON、按序操作及修改结果。任一内容不匹配时拒绝写出。摘要不包含 GLB 文件内容，也不替代文件锁。
 
@@ -58,9 +76,18 @@ edits='[
 | `set` | 按字段修改已有记录，保留 ID。坐标数组和轮廓按整个字段替换。 |
 | `move` | 按 `[dx, dy]` 平移道路两端、树根、模型原点或轮廓的所有顶点。 |
 | `place` | 按源道路、平面里程、左右侧及退距摆放已有树木或模型。 |
+| `fill` | 使用 `kind: "scene"` 与 `id: 0`，按当前道路和已有占地补充街景。 |
 | `delete` | 取值为 `true`，移除对应记录。删除主路会同时删除其支路。 |
 
 工程与场景设置使用 `id: 0` 和 `set`。`project` 可修改 `grid`，`scene` 可修改 `seed`、`asphalt`、`streetscape` 和 `bridges`。
+
+`fill: {}` 补齐所有地面道路两侧的树木和建筑，并启用 `streetscape`。使用 `{"road":4,"buildings":false}` 只在道路 4 补树。`trees` 和 `buildings` 默认均为 `true`。选址按道路 ID 排序，沿直线或弧线按两侧实际路幅计算，避让全网道路及现有广场、树木、建筑。静态模型缺少占地数据，需单独核对。已放置对象保持原位。
+
+`junctions` 返回正交地面路口的位置、两条道路 ID 和各入口车道的可选方向。`roads.turns` 中每项指定另一条道路 `cross`、带符号车道 `lane` 和允许方向 `allowed`。车道编号从内侧 1 开始，负数沿参考线，正数沿反向。省略的车道采用默认规则。`set` 会替换该道路的完整规则数组，传空数组可清空。以下命令将花园街区道路 1 在道路 3 交点的正向入口改为直行专用。
+
+```json
+[{"kind":"roads","id":1,"set":{"turns":[{"cross":3,"lane":-1,"allowed":["straight"]}]}}]
+```
 
 以下操作将一棵树放在道路 1 起点向前 40 米、右侧行车道外缘以外 5 米的位置。
 
