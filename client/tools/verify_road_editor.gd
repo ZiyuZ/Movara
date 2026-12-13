@@ -227,6 +227,13 @@ func _test_junction(prefix: String) -> void:
 	_check(not market.accept_preview(preview.candidate), "Accepted stale preview")
 	editor._history(true)
 	_check(market.roads.size() == 4 and market.details.trees.size() > 10, "Market redo")
+	var next := market.preview_batch('[{"kind":"buildings","id":"hall","set":{"height":28}}]')
+	preview.present(market, next, editor.strings)
+	preview._changes.select(0)
+	preview._changes.item_selected.emit(0)
+	_check("height" in preview._values.text and "15" in preview._values.text and "28" in preview._values.text, "Missing field comparison")
+	preview.hide()
+	_check(market.details.buildings[0].height == 15, "Preview mutated height")
 	editor.canvas._zoom = 7
 	editor.canvas.queue_redraw()
 	await process_frame

@@ -296,13 +296,14 @@ fn review_crossroads_from_an_empty_project() {
     let args = ["apply", "--dry-run", "--svg", svg.to_str().unwrap()];
     let edits = json!([{"kind":"scene","id":0,"fill":{}},{"kind":"roads","id":2,"delete":true}]);
     let report = invoke(path, &args, edits.clone(), true);
-    assert_eq!(
-        report["changes"],
-        json!([
-            {"kind":"roads","id":1,"action":"set","fields":["turns"]},
-            {"kind":"roads","id":2,"action":"delete"}
-        ])
-    );
+    let changes = report["changes"].as_array().unwrap();
+    assert_eq!(changes.len(), 2);
+    assert_eq!(changes[0]["id"], 1);
+    assert_eq!(changes[0]["fields"], json!(["turns"]));
+    let turns = &changes[0]["values"]["turns"];
+    assert_eq!(turns["before"].as_array().unwrap().len(), 2);
+    assert_eq!(turns["after"], json!([]));
+    assert_eq!(changes[1], json!({"kind":"roads","id":2,"action":"delete"}));
     let drawing = fs::read_to_string(&svg).unwrap();
     assert!(drawing.contains("<svg") && drawing.contains("hall"));
     invoke(path, &args, edits.clone(), false);

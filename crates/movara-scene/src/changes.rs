@@ -17,6 +17,14 @@ fn fields(before: &Value, after: &Value, skip: &[&str]) -> Vec<String> {
     fields
 }
 
+fn update(kind: &str, id: &Value, before: &Value, after: &Value, fields: Vec<String>) -> Value {
+    let mut values = json!({});
+    for key in &fields {
+        values[key] = json!({"before":before[key], "after":after[key]});
+    }
+    json!({"kind":kind, "id":id, "action":"set", "fields":fields, "values":values})
+}
+
 pub fn draft_changes(before: (&Value, &Value), after: (&Value, &Value)) -> Value {
     let mut changes = Vec::new();
     for (name, kinds, old, new) in [
@@ -30,7 +38,7 @@ pub fn draft_changes(before: (&Value, &Value), after: (&Value, &Value)) -> Value
     ] {
         let settings = fields(old, new, kinds);
         if !settings.is_empty() {
-            changes.push(json!({"kind":name,"id":0,"action":"set","fields":settings}));
+            changes.push(update(name, &json!(0), old, new, settings));
         }
         for kind in kinds {
             let records = old[kind].as_array().map(Vec::as_slice).unwrap_or_default();
@@ -39,9 +47,13 @@ pub fn draft_changes(before: (&Value, &Value), after: (&Value, &Value)) -> Value
                 let id = &record["id"];
                 match index.remove(id) {
                     None => changes.push(json!({"kind":kind,"id":id,"action":"add"})),
-                    Some(original) if original != record => changes.push(json!({
-                        "kind":kind,"id":id,"action":"set","fields":fields(original, record, &[])
-                    })),
+                    Some(original) if original != record => changes.push(update(
+                        kind,
+                        id,
+                        original,
+                        record,
+                        fields(original, record, &[]),
+                    )),
                     _ => {}
                 }
             }

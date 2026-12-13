@@ -11,6 +11,7 @@ var _map := Canvas.new()
 var _original := CheckButton.new()
 var _summary := Label.new()
 var _changes := ItemList.new()
+var _values := RichTextLabel.new()
 
 
 func setup(strings: Strings) -> void:
@@ -36,6 +37,9 @@ func setup(strings: Strings) -> void:
 	_changes.custom_minimum_size.x = 250
 	_changes.item_selected.connect(_focus_change)
 	body.add_child(_changes)
+	_values.custom_minimum_size.y = 64
+	_values.selection_enabled = true
+	panel.add_child(_values)
 	var note := Label.new()
 	note.text = strings.text("One undo restores the draft. Test the network with F5 after applying.", "整批可一步撤销。应用后按 F5 编译并试跑。")
 	panel.add_child(note)
@@ -46,6 +50,7 @@ func present(project: Project, data: Dictionary, strings: Strings) -> void:
 	_before = {"roads": project.roads, "models": project.models, "details": project.details, "grid": project.grid}
 	_original.set_pressed_no_signal(false)
 	_changes.clear()
+	_values.text = strings.text("Select a change to inspect it", "选中一条变更查看详情")
 	var counts := {"add": 0, "set": 0, "delete": 0}
 	var signs := {"add": "+", "set": "~", "delete": "−"}
 	for item: Dictionary in data.changes:
@@ -75,6 +80,19 @@ func _compare(original: bool) -> void:
 
 func _focus_change(index: int) -> void:
 	var change: Dictionary = candidate.changes[index]
+	var lines := PackedStringArray()
+	for field: String in change.get("fields", []):
+		var diff: Dictionary = change["values"][field]
+		lines.append("%s   %s   →   %s" % [field, JSON.stringify(diff.before), JSON.stringify(diff.after)])
+	if lines.is_empty():
+		var source := _before if change.action == "delete" else candidate
+		var items: Array = source.get(change.kind, source.details.get(change.kind, []))
+		for record: Dictionary in items:
+			if record.id == change.id:
+				lines.append(JSON.stringify(record))
+				break
+	_values.text = "\n".join(lines)
+	_values.scroll_to_line(0)
 	_original.set_pressed_no_signal(change.action == "delete")
 	_compare(_original.button_pressed)
 

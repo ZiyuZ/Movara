@@ -60,7 +60,7 @@ edits='[
 "$cli" "$project" apply --output .local/edited.movara.json <<< "$edits"
 ```
 
-`apply` 按数组顺序执行下表中的操作，最后检查整批结果。移动道路时，周围建筑和树木保留原位。`changes` 列出净变化，每项包含对象类型、ID 和动作。更新项同时给出变化的字段名。`--dry-run` 输出计数、修改后的 `project` 和 `scene` 以及 `preview` 摘要。`--output` 写出新的 `*.movara.json` 和 `*.scene.json`，任一目标已存在时拒绝写入。原生命令出错时在标准错误中输出带 `error` 字段的 JSON，退出码为 2。
+`apply` 按数组顺序执行下表中的操作，最后检查整批结果。移动道路时，周围建筑和树木保留原位。`changes` 列出净变化，每项包含对象类型、ID 和动作。更新项的 `fields` 列出字段名，`values` 给出各字段的 `before` 和 `after`，缺失值显示为 `null`。`--dry-run` 输出计数、修改后的 `project` 和 `scene` 以及 `preview` 摘要。`--output` 写出新的 `*.movara.json` 和 `*.scene.json`，任一目标已存在时拒绝写入。原生命令出错时在标准错误中输出带 `error` 字段的 JSON，退出码为 2。
 
 需要确认预览与实际写出一致时，先审查候选结果，再将返回的 `preview` 值传给 `apply --output NEW.movara.json --expect-preview TOKEN`。摘要覆盖读入的工程和外观 JSON、按序操作及修改结果。任一内容不匹配时拒绝写出。摘要不包含 GLB 文件内容，也不替代文件锁。
 
