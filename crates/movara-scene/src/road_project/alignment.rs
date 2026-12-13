@@ -35,7 +35,8 @@ impl Corridor {
     }
 }
 
-pub(super) fn reference(road: &Road) -> Result<(PlanGeometry, Vec<CubicPoly>), CoreError> {
+// Structural limits apply even when a draft is not yet runnable.
+pub(super) fn chord_length(road: &Road) -> Result<f64, CoreError> {
     let id = road.id;
     if id <= 0 {
         return Err(invalid(format!("Road ID {id} must be positive")));
@@ -52,6 +53,15 @@ pub(super) fn reference(road: &Road) -> Result<(PlanGeometry, Vec<CubicPoly>), C
     if !(10.0..=5000.0).contains(&chord) {
         return Err(invalid(format!("Road {id} must be 10 to 5000 m long")));
     }
+    Ok(chord)
+}
+
+pub(super) fn reference(road: &Road) -> Result<(PlanGeometry, Vec<CubicPoly>), CoreError> {
+    let chord = chord_length(road)?;
+    let id = road.id;
+    let [x, y] = road.start;
+    let dx = road.end[0] - x;
+    let dy = road.end[1] - y;
     if road.elevation != 0.0 && !(5.0..=50.0).contains(&road.elevation) {
         return Err(invalid(format!(
             "Road {id} needs a deck height of 5 to 50 m"

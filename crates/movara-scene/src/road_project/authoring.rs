@@ -19,8 +19,12 @@ pub fn edit_draft(
     for kind in ["trees", "buildings", "plazas"] {
         fields.entry(kind).or_insert(json!([]));
     }
-    let edits: Vec<Edit> = serde_json::from_value(edits).map_err(|e| e.to_string())?;
+    let Value::Array(edits) = edits else {
+        return Err("Expected an array of edits".into());
+    };
     for (i, change) in edits.into_iter().enumerate() {
+        let change: Edit =
+            serde_json::from_value(change).map_err(|e| format!("Edit {}: {e}", i + 1))?;
         edit(&mut project, &mut scene, change).map_err(|e| format!("Edit {}: {e}", i + 1))?;
     }
     validate_project(&project).map_err(|e| e.to_string())?;
@@ -45,15 +49,9 @@ fn validate_project(value: &Value) -> Result<()> {
         if !record.is_object() || !(1..=9_007_199_254_740_991).contains(&id) || !ids.insert(id) {
             return Err(format!("Invalid or duplicate road ID {id}").into());
         }
-        if !(1..=4).contains(&road.forward) || !(1..=4).contains(&road.reverse) {
-            return Err(format!("Road {id} needs 1 to 4 lanes per direction").into());
-        }
+        super::alignment::chord_length(road)?;
         if road.start.iter().chain(&road.end).any(|v| v.abs() > 1e7) {
             return Err(format!("Invalid coordinate on road {id}").into());
-        }
-        let [x, y] = road.start;
-        if !(10.0..=5000.0).contains(&(road.end[0] - x).hypot(road.end[1] - y)) {
-            return Err(format!("Road {id} must be 10 to 5000 m long").into());
         }
         if let Some(parent) = road.branch_of {
             if project.grid {
