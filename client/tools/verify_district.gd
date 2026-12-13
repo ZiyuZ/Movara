@@ -121,6 +121,14 @@ func _run() -> void:
 	check(app._scene_3d._streetlight_positions.size() > 10, "No streetlights")
 	check(app.snapshot_data.junction_signals.size() == 4, "Missing junction signals")
 	check(app._chrome.get_combined_minimum_size().x <= root.size.x, "Trial toolbar overflow")
+	await physics_frame
+	var space := app._scene_3d.ego_vehicle.get_world_3d().direct_space_state
+	for station in [-189.0, -132.5, -56.0, 0.0, 56.0, 132.5, 189.0]:
+		var point := app.bridge.core_pos_to_godot(139.75, station, 0)
+		var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(
+			point + Vector3.UP * 10, point + Vector3.DOWN, 1))
+		var height := 7.0 * smoothstep(0.0, 115.0, 190.0 - absf(station))
+		check(not hit.is_empty() and absf(hit.position.y - height) < 0.04, "Wrong deck collision at %s: %s" % [station, hit.get("position")])
 	for i in 100:
 		if not app._advance_core_step():
 			check(false, "Core step failed")
