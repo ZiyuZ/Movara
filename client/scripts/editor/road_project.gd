@@ -110,13 +110,20 @@ func set_grid(enabled: bool) -> void:
 	apply_batch([{"kind": "project", "id": 0, "set": {"grid": enabled}}], revision, selection)
 
 
-func append_frontage(config: Dictionary) -> void:
-	var edits := [{"kind": "scene", "id": 0, "set": {"streetscape": true}}]
-	for kind in ["trees", "buildings"]:
-		for i in range(details[kind].size(), config[kind].size()):
-			var item: Dictionary = config[kind][i]
-			edits.append(_add(kind, item.id, item))
-	apply_batch(edits, revision, selection)
+func fill_frontage(options := {}) -> bool:
+	return apply_batch([{"kind": "scene", "id": 0, "fill": options}], revision, selection)
+
+
+func junctions() -> Array:
+	var raw := _compiler.junction_options(encode())
+	edit_error = _compiler.last_error()
+	return [] if raw.is_empty() else JSON.parse_string(raw)
+
+
+func sight_line(a: Vector3, b: Vector3) -> Dictionary:
+	var raw := _compiler.sight_line(JSON.stringify(details, "", true, true), a, b)
+	edit_error = _compiler.last_error()
+	return {} if raw.is_empty() else JSON.parse_string(raw)
 
 
 func edit_detail(kind: String, index: int, patch: Dictionary) -> void:
@@ -136,6 +143,9 @@ static func _normalize(items: Array, previous: Array, kind: String) -> Array:
 			for key in ["id", "forward", "reverse", "branch_of"]:
 				if item.has(key):
 					item[key] = int(item[key])
+			for rule: Dictionary in item.get("turns", []):
+				rule.cross = int(rule.cross)
+				rule.lane = int(rule.lane)
 		elif kind == "models":
 			item.id = int(item.id)
 		if old.get(item.id) == item:

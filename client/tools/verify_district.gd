@@ -104,6 +104,48 @@ func _run() -> void:
 	check(not project.dirty(), "Undo failed")
 	editor._history(true)
 	check(project.dirty(), "Redo failed")
+	editor._set_layer(3)
+	var inspector := editor._inspector
+	check(inspector.junctions.size() == 4, "Wrong junctions")
+	canvas._begin(canvas._screen(Vector2(-72, -56)))
+	await process_frame
+	var dialog := inspector.turns
+	if dialog._rows.size() != 4:
+		printerr("Missing turn rows: ", editor._status.text)
+		quit(1)
+		return
+	var lane: Dictionary = dialog._rows[0].buttons
+	lane.left.button_pressed = false
+	lane.left.pressed.emit()
+	lane.right.button_pressed = false
+	lane.right.pressed.emit()
+	check(lane.straight.disabled, "Allowed an empty lane")
+	dialog.confirmed.emit()
+	dialog.hide()
+	check(project.roads[0].get("turns", []) == [{"cross": 3, "lane": -1, "allowed": ["straight"]}], "Wrong turn restriction")
+	var constrained := project.encode()
+	project.change(3, {})
+	check(project.roads[0].turns.is_empty(), "Dangling relation")
+	editor._history(false)
+	check(project.encode() == constrained, "Lost relation on undo")
+	canvas._begin(canvas._screen(Vector2(-72, -56)))
+	check(not dialog._rows[0].buttons.left.button_pressed, "Rule not restored")
+	dialog._reset.pressed.emit()
+	dialog.confirmed.emit()
+	dialog.hide()
+	check(project.roads[0].turns.is_empty(), "Reset did not clear restriction")
+	editor._history(false)
+	editor._set_layer(4)
+	var building: Dictionary = project.details.buildings[0]
+	var center := Vector2.ZERO
+	for corner: Array in building.footprint:
+		center += canvas._point(corner) / building.footprint.size()
+	canvas._begin(canvas._screen(center))
+	canvas._begin(canvas._screen(center + Vector2.RIGHT * 2))
+	check(not inspector.result.visible and inspector.result.occluder.id == building.id, "Wrong static occluder")
+	check(project.encode() == constrained, "Inspection changed draft")
+	editor._set_layer(0)
+	canvas.road_selected.emit(6)
 	var encoded := project.encode()
 	var zoom := canvas._zoom
 	key(KEY_F5)
@@ -142,7 +184,10 @@ func _run() -> void:
 	check(app._editor == editor and editor.visible and app.map_data.is_empty(), "Esc did not restore editor")
 	check(project.encode() == encoded and project.selection == 6 and canvas._zoom == zoom and project.dirty(), "Draft changed")
 	editor._history(false)
+	editor._history(false)
 	check(not project.dirty(), "Lost history")
+	editor._history(true)
+	editor._history(true)
 	editor._set_layer(1)
 	canvas._add_detail(Vector2.ZERO)
 	editor._save()
@@ -150,6 +195,7 @@ func _run() -> void:
 	var saved := library.entries()[0]
 	var reloaded := Library.Project.new()
 	check(reloaded.read(saved.source).is_empty() and reloaded.details.trees.size() == trees + 1, "Tree missing after reopen")
+	check(reloaded.encode() == encoded, "Lost turn rules on reopen")
 	editor.request_close()
 	await process_frame
 	check(home.visible and home.selected_id() == entry.id, "Library return")

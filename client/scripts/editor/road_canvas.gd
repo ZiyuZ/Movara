@@ -1,6 +1,8 @@
 extends Control
 ## Straight road draft in metres. Only completed edits leave the canvas.
 
+signal inspected(point: Vector2)
+
 signal detail_edited(kind: String, index: int, patch: Dictionary)
 signal model_moved(index: int, target: Vector2)
 signal model_selected(index: int)
@@ -41,6 +43,7 @@ var _parent := {}
 var _normal := Vector2.ZERO
 
 
+var inspecting := false
 var detail_tool := ""
 var detail_index := -1
 var details := {}
@@ -209,7 +212,9 @@ func _gui_input(event: InputEvent) -> void:
 	elif event is InputEventMouseMotion:
 		match _drag:
 			Drag.NONE:
-				if not detail_tool.is_empty():
+				if inspecting:
+					mouse_default_cursor_shape = CURSOR_CROSS
+				elif not detail_tool.is_empty():
 					mouse_default_cursor_shape = CURSOR_MOVE if _detail_hit(event.position) >= 0 else CURSOR_CROSS
 				elif _model_hit(event.position) >= 0:
 					mouse_default_cursor_shape = CURSOR_MOVE
@@ -270,6 +275,9 @@ func _model_hit(p: Vector2) -> int:
 func _begin(p: Vector2, move := false) -> void:
 	grab_focus()
 	_press = p
+	if inspecting:
+		inspected.emit(p)
+		return
 	if not detail_tool.is_empty():
 		detail_index = _detail_hit(p)
 		_drag = Drag.DETAIL

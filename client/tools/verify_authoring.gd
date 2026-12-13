@@ -2,7 +2,6 @@ extends SceneTree
 ## Native edits applied through the UI's draft boundary, without a simulation.
 
 const Project := preload("res://scripts/editor/road_project.gd")
-const Frontage := preload("res://scripts/editor/frontage.gd")
 var failed := false
 
 
@@ -55,7 +54,7 @@ func _initialize() -> void:
 	check(draft.roads.is_empty(), "Dependent branch left behind")
 	draft.history(false)
 	check(draft.branch_of(1).id == 2, "Branch missing after undo")
-	draft.append_frontage(Frontage.fill(draft.roads, draft.details))
+	draft.fill_frontage()
 	check(draft.details.streetscape and not draft.details.trees.is_empty(), draft.edit_error)
 	draft.history(false)
 	check(not draft.details.streetscape and draft.details.trees.is_empty(), "Partial infill after undo")

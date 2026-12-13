@@ -40,6 +40,7 @@ var _switch: Button
 var _preview: TrialView
 var _lanes := {}
 var _grid := CheckButton.new()
+var _inspector := preload("res://scripts/editor/street_inspector.gd").new()
 var _layer := OptionButton.new()
 var _detail_tools: HBoxContainer
 var _fill: Button
@@ -153,8 +154,13 @@ func _ready() -> void:
 	_layer.add_item(strings.text("Roads", "道路"))
 	_layer.add_item(strings.text("Trees", "树木"))
 	_layer.add_item(strings.text("Buildings", "建筑"))
+	_layer.add_item(strings.text("Turns", "路口转向"))
+	_layer.add_item(strings.text("Sight lines", "视线检查"))
 	_layer.item_selected.connect(_set_layer)
 	footer.add_child(_layer)
+	add_child(_inspector)
+	_inspector.setup(canvas, strings, _status, footer)
+	_inspector.changed.connect(_refresh)
 	footer.add_child(_grid)
 	_fill = _button(footer, strings.text("Fill streets", "沿街填充"), _populate)
 	_fill.tooltip_text = strings.text("Add trees and buildings in available spaces", "在空位补充树木和建筑，保留已有对象")
@@ -259,14 +265,20 @@ func _refresh_controls() -> void:
 	_redo.disabled = project._redo.is_empty()
 	_run.disabled = project.roads.is_empty() or trial.candidate != null
 	var road := project.selected()
-	var drawing := canvas.detail_tool.is_empty()
+	var drawing := _layer.selected == 0
 	_properties.visible = drawing and not road.is_empty()
 	_grid.visible = drawing
-	_fill.visible = not _properties.visible and canvas.detail_index < 0
+	_fill.visible = _layer.selected < 3 and canvas.detail_index < 0 and road.get("elevation", 0) == 0
+	_fill.text = [strings.text("Fill streets", "沿街填充") if road.is_empty() else strings.text("Fill road", "填充本路"),
+			strings.text("Fill trees", "补植树木"), strings.text("Fill buildings", "补充建筑")][mini(_layer.selected, 2)]
+	_fill.tooltip_text = _fill.text + strings.text("   ·   Keep existing objects", "   ·   保留已有对象")
 	_fill.disabled = project.roads.is_empty()
 	_detail_tools.visible = not drawing and canvas.detail_index >= 0
 	_backdrop.disabled = not drawing
 	_status.remove_theme_color_override("font_color")
+	_inspector.refresh(project, _layer.selected)
+	if canvas.inspecting:
+		return
 	if not drawing:
 		if canvas.detail_index >= 0:
 			var item: Dictionary = project.details[canvas.detail_tool][canvas.detail_index]
@@ -344,7 +356,7 @@ func _set_lanes(index: int, key: String) -> void:
 
 func _set_layer(index: int) -> void:
 	_layer.select(index)
-	canvas.detail_tool = ["", "trees", "buildings"][index]
+	canvas.detail_tool = ["", "trees", "buildings", "", ""][index]
 	canvas.detail_index = -1
 	if index != 0:
 		_backdrop.set_pressed_no_signal(true)
@@ -376,8 +388,11 @@ func _resize_detail(step: int) -> void:
 
 func _populate() -> void:
 	var old: Dictionary = project.details
-	var config := preload("res://scripts/editor/frontage.gd").fill(project.roads, old)
-	project.append_frontage(config)
+	var options := {"trees": _layer.selected != 2, "buildings": _layer.selected != 1}
+	if project.selection:
+		options.road = project.selection
+	project.fill_frontage(options)
+	var config := project.details
 	if not project.edit_error.is_empty():
 		_refresh()
 		return
@@ -395,6 +410,8 @@ func _history(redo: bool) -> void:
 
 
 func _delete() -> void:
+	if canvas.inspecting:
+		return
 	if not canvas.detail_tool.is_empty():
 		if canvas.detail_index >= 0:
 			project.edit_detail(canvas.detail_tool, canvas.detail_index, {})
@@ -527,6 +544,7 @@ func _start() -> void:
 	_playback.show()
 	_grid.hide()
 	_layer.hide()
+	_inspector.heights.hide()
 	_fill.hide()
 	_detail_tools.hide()
 	_switch.hide()
@@ -641,7 +659,7 @@ func _stop(error := "") -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if not visible or not event is InputEventKey or not event.pressed or event.echo or _naming.visible or _discard.visible or _import.visible or _report.visible or _models.visible:
+	if not visible or not event is InputEventKey or not event.pressed or event.echo or _naming.visible or _discard.visible or _import.visible or _report.visible or _models.visible or _inspector.turns.visible:
 		return
 	if _playback.visible:
 		if event.keycode == KEY_ESCAPE:
@@ -671,7 +689,7 @@ func _input(event: InputEvent) -> void:
 			KEY_HOME: canvas.fit_roads()
 			KEY_F5: _start()
 			KEY_ESCAPE:
-				if not canvas.cancel_drag() and not canvas.detail_tool.is_empty():
+				if not canvas.cancel_drag() and _layer.selected != 0:
 					_set_layer(0)
 			_: return
 	get_viewport().set_input_as_handled()
