@@ -103,3 +103,50 @@ fn saves_a_valid_pair_and_refuses_either_existing_name() {
     fs::remove_file(path).unwrap();
     fs::remove_dir(dir).unwrap();
 }
+
+#[test]
+fn init_builds_a_grid_and_model_references_stay_local() {
+    let dir = std::env::temp_dir().join(format!("movara-init-{}", std::process::id()));
+    let path = dir.join("demo.movara.json");
+    let scene = dir.join("demo.scene.json");
+    let dest = path.to_str().unwrap();
+    let edits = json!([
+        {"kind":"roads","id":1,"add":{"start":[-60,0],"end":[60,0],"forward":1,"reverse":1}},
+        {"kind":"trees","id":"oak","add":{"position":[0,15,0],"height":8,"crown_diameter":5}}
+    ]);
+    invoke(dest, &["init"], json!([]), false);
+    assert!(!dir.exists());
+    invoke(dest, &["init"], edits.clone(), true);
+    invoke(dest, &["init"], edits, false);
+    let report = invoke(dest, &["inspect"], Value::Null, true);
+    assert_eq!(report["project"]["grid"], true);
+    assert_eq!(report["scene"]["trees"][0]["id"], "oak");
+    let mut project = report["project"].clone();
+    project["models"] = json!([{"id":1,"asset":"0".repeat(64),"position":[0,0,0],"yaw":0,"scale":1,"tint":"ffffff"}]);
+    fs::write(&path, project.to_string()).unwrap();
+    let change = json!([{"kind":"roads","id":1,"set":{"forward":2}}]);
+    let subdir = dir.join("other");
+    fs::create_dir(&subdir).unwrap();
+    let relocated = subdir.join("copy.movara.json");
+    let error = invoke(
+        dest,
+        &["apply", "--output", relocated.to_str().unwrap()],
+        change.clone(),
+        false,
+    );
+    assert!(error["error"].as_str().unwrap().contains("models"));
+    fs::remove_dir(subdir).unwrap();
+    let local = dir.join("copy.movara.json");
+    invoke(
+        dest,
+        &["apply", "--output", local.to_str().unwrap()],
+        change,
+        true,
+    );
+    let copy = invoke(local.to_str().unwrap(), &["inspect"], Value::Null, true);
+    assert_eq!(copy["project"]["models"], project["models"]);
+    for file in [path, scene, local, dir.join("copy.scene.json")] {
+        fs::remove_file(file).unwrap();
+    }
+    fs::remove_dir(dir).unwrap();
+}

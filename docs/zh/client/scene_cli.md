@@ -16,7 +16,18 @@ project=assets/examples/district.movara.json
 
 `validate` 使用与试跑相同的[道路编译器](road_editor.md)，同时检查外观选项、物件 ID、尺寸、坐标和轮廓。成功时输出道路、编译后的行车道、广场、建筑和树木数量。道路与物件之间的占地冲突、模型资源、视距和碰撞需另行核对。
 
-以下命令把道路 5 两端的坡道各改为 110 米，调整一栋楼的高度并移动一棵树。两次调用复用同一份 JSON 数组。
+新建工程时，`init` 从空的 `grid: true` 工程开始，读取标准输入的编辑数组。整批操作完成后需至少有一条可编译的道路。道路工程和外观配置均使用新文件名。
+
+```sh
+"$cli" .local/street.movara.json init <<'JSON'
+[
+  {"kind":"roads","id":1,"add":{"start":[-60,0],"end":[60,0],"forward":1,"reverse":1}},
+  {"kind":"trees","id":"oak","add":{"position":[0,15,0],"height":8,"crown_diameter":5}}
+]
+JSON
+```
+
+以下命令把示例工程中道路 5 两端的坡道各改为 110 米，调整一栋楼的高度并移动一棵树。两次调用复用同一份 JSON 数组。
 
 ```sh
 edits='[
@@ -29,6 +40,8 @@ edits='[
 ```
 
 `apply` 按数组顺序执行下表中的操作，最后检查整批结果。移动道路时，周围建筑和树木保留原位。`--dry-run` 仅输出计数以及修改后的 `project` 和 `scene`。`--output` 写出新的 `*.movara.json` 和 `*.scene.json`，任一目标已存在时拒绝写入。原生命令出错时在标准错误中输出带 `error` 字段的 JSON，退出码为 2。
+
+带有静态模型的工程只可另存到原目录。客户端从工程目录下的 `models/` 读取模型，原生命令保留原有模型记录，模型文件由客户端验证。
 
 ## 编辑格式
 

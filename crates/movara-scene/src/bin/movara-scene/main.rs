@@ -13,8 +13,8 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-const HELP: &str = "Usage: movara-scene PROJECT.movara.json inspect | validate | apply (--dry-run | --output NEW.movara.json)
-apply reads a JSON array on stdin. Example:
+const HELP: &str = "Usage: movara-scene PROJECT.movara.json init | inspect | validate | apply (--dry-run | --output NEW.movara.json)
+init creates a new grid. Both init and apply read a JSON array on stdin. Example for apply:
 [{\"kind\":\"roads\",\"id\":1,\"set\":{\"forward\":2}}]
 Kinds: roads, buildings, trees, plazas. Actions: set, add, move, delete.";
 
@@ -134,23 +134,36 @@ fn write_new(path: &Path, data: &Value) -> io::Result<()> {
     Ok(())
 }
 
+fn project_dir(path: &Path) -> io::Result<PathBuf> {
+    let path = env::current_dir()?.join(path);
+    path.parent()
+        .ok_or(io::ErrorKind::InvalidInput)?
+        .canonicalize()
+}
+
 fn run(args: &[String]) -> Result<Value> {
     let [path, command, options @ ..] = args else {
         return Err(HELP.into());
     };
+    let path = Path::new(path);
     let output = match (command.as_str(), options) {
+        ("init", []) => Some(path),
         ("inspect" | "validate", []) => None,
         ("apply", [flag]) if flag == "--dry-run" => None,
         ("apply", [flag, dest]) if flag == "--output" => Some(Path::new(dest)),
         _ => return Err(HELP.into()),
     };
-    let path = Path::new(path);
     let sidecar = companion(path)?;
-    let mut project: Value = serde_json::from_slice(&fs::read(path)?)?;
-    let mut scene: Value = match fs::read(&sidecar) {
-        Ok(bytes) => serde_json::from_slice(&bytes)?,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => json!({}),
-        Err(e) => return Err(e.into()),
+    let (mut project, mut scene) = if command == "init" {
+        (json!({"version":1, "grid":true, "roads":[]}), json!({}))
+    } else {
+        let project = serde_json::from_slice(&fs::read(path)?)?;
+        let scene = match fs::read(&sidecar) {
+            Ok(bytes) => serde_json::from_slice(&bytes)?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => json!({}),
+            Err(e) => return Err(e.into()),
+        };
+        (project, scene)
     };
     if command == "inspect" {
         return Ok(json!({"project":project, "scene":scene}));
@@ -159,7 +172,7 @@ fn run(args: &[String]) -> Result<Value> {
     for kind in ["trees", "buildings", "plazas"] {
         scene_fields.entry(kind).or_insert(json!([]));
     }
-    if command == "apply" {
+    if command == "apply" || command == "init" {
         let edits: Vec<Edit> = serde_json::from_reader(io::stdin().lock())?;
         if edits.is_empty() {
             return Err("Expected at least one edit".into());
@@ -178,6 +191,14 @@ fn run(args: &[String]) -> Result<Value> {
         "plazas":scene["plazas"].as_array().unwrap().len(),
     });
     if let Some(dest) = output {
+        // Model assets live under models/ beside the source project.
+        if project["models"]
+            .as_array()
+            .is_some_and(|models| !models.is_empty())
+            && project_dir(dest).ok() != Some(project_dir(path)?)
+        {
+            return Err("Projects with models must stay in their original directory".into());
+        }
         save(dest, &project, &scene)?;
         report["output"] = json!(dest);
     } else if command == "apply" {
