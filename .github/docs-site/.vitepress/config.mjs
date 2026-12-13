@@ -59,6 +59,14 @@ const core = [
         ],
     },
 ];
+const scene = [{
+    text: '场景制作与编译',
+    items: [
+        link('设计与组件边界', 'docs/zh/scene/README'),
+        link('工程编辑与 Agent 接口', 'docs/zh/scene/authoring'),
+        link('命令行场景编辑', 'docs/zh/scene/cli'),
+    ],
+}];
 const client = [{
     text: 'Godot 客户端',
     items: [
@@ -117,7 +125,7 @@ export default defineConfig({
                     const dir = posix.dirname(env.relativePath.replaceAll('\\', '/'));
                     const [path] = href.split(/[?#]/, 1);
                     const file = posix.join(dir, path);
-                    if (/^(client|crates|python)\//.test(file)) {
+                    if (/^(client|crates|python|assets|scripts)\//.test(file)) {
                         const source = resolve(process.env.MOVARA_REPOSITORY, file);
                         if (!statSync(source, { throwIfNoEntry: false })?.isFile()) {
                             throw new Error(`Missing source file ${file} in ${env.relativePath}`);
@@ -145,7 +153,8 @@ export default defineConfig({
         logo: '/logo.svg',
         nav: [
             link('平台总览', 'docs/zh/requirements'),
-            link('Rust 核心', 'docs/zh/core/core'),
+            link('仿真核心', 'docs/zh/core/core'),
+            link('场景制作与编译', 'docs/zh/scene/README'),
             link('Godot 客户端', 'docs/zh/client/README'),
             link('Python API', 'docs/zh/python-api/README'),
             link('English', 'docs/en/README'),
@@ -153,6 +162,7 @@ export default defineConfig({
         sidebar: {
             '/docs/en/': enDocs,
             '/docs/zh/core/': core,
+            '/docs/zh/scene/': scene,
             '/docs/zh/client/': client,
             '/docs/zh/python-api/': python,
             '/docs/zh/': platform,

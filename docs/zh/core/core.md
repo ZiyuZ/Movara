@@ -1,6 +1,6 @@
 # 核心设计
 
-Movara 由 Rust 核心、Godot 4 客户端和 Python 接口组成。本文定义 Rust 核心的模块边界、世界模型、坐标约定和程序接口。客户端架构与界面设计见[Godot 客户端](../client/README.md)，Python 使用方式见[Python API](../python-api/README.md)。
+本文定义仿真核心的模块边界、世界模型、坐标约定和程序接口。客户端架构与界面设计见[Godot 客户端](../client/README.md)，Python 使用方式见[Python API](../python-api/README.md)。
 
 ## 系统结构
 
@@ -12,7 +12,7 @@ Movara 由 Rust 核心、Godot 4 客户端和 Python 接口组成。本文定义
 | 独立服务端 | `crates/movara-server` | 无界面命令行入口与局域网多终端托管服务 |
 | Godot 绑定 | `crates/movara-gdext` | 通过 `godot-rust`（`gdext`）将核心暴露给 Godot 4 客户端 |
 | Python 绑定 | `crates/movara-py` | 通过 `PyO3` 将核心暴露为 Python 进程内扩展模块 |
-| 场景数据 | `crates/movara-scene` | 编译和校验场景包中的路网数据，供服务端、Python 与 Godot 读取 |
+| [场景制作与编译](../scene/README.md) | `crates/movara-scene` | 提供工程编辑命令行、道路编译和场景包路网校验，供服务端、Python 与 Godot 读取 |
 | 统一客户端 | `client/` | Godot 4 客户端，提供电子地图、实景总览和驾驶视角 |
 | Python 接口 | `python/` | Python 高层封装、类型存根与实验脚本 |
 

@@ -16,5 +16,6 @@ Movara is a multi-agent interaction simulator for autonomous transportation syst
 - [Repository README (English)](https://github.com/ZiyuZ/Movara/blob/main/README.md)
 - [平台需求 (Requirements - ZH)](../zh/requirements.md)
 - [核心设计 (Core Architecture - ZH)](../zh/core/core.md)
+- [场景制作与编译 (Scene Authoring and Compilation - ZH)](../zh/scene/README.md)
 - [客户端设计 (Client Design - ZH)](../zh/client/README.md)
 - [Python API (ZH)](../zh/python-api/README.md)

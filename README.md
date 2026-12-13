@@ -41,6 +41,7 @@ The world is grounded in physical space, object geometry, and continuous motion,
 | Path | Role |
 | --- | --- |
 | `crates/movara-core` | Simulation core, road network, agent logic, and recording |
+| [`crates/movara-scene`](docs/zh/scene/README.md) | Scene authoring CLI, road compilation and network loading |
 | `crates/movara-server` | Standalone headless runner and LAN session host |
 | `crates/movara-gdext` | Godot 4 (`gdext`) binding layer |
 | `crates/movara-py` | Python (`PyO3`) binding layer |

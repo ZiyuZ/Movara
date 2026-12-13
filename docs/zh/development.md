@@ -7,6 +7,7 @@
 | 模块 | 目录 | 职责 |
 | --- | --- | --- |
 | 仿真核心 | `crates/movara-core` | 地图解析、世界状态、主体行为、运动、接触、录制与检查点 |
+| [场景制作与编译](scene/README.md) | `crates/movara-scene` | 工程编辑命令行、道路编译、源地图与场景包路网读取 |
 | 独立服务端 | `crates/movara-server` | 无界面命令行运行与局域网多终端托管 |
 | Godot 绑定 | `crates/movara-gdext` | 通过 `godot-rust`（`gdext`）导出核心接口 |
 | Python 绑定 | `crates/movara-py` | 通过 `PyO3` 导出进程内 Python 扩展模块 |
@@ -22,7 +23,7 @@
 | Rust 核心与绑定 | `crates/` |
 | Godot 4 客户端工程与文档 | `client/`、`docs/zh/client/` |
 | Python 源码、测试与文档 | `python/src/`、`python/tests/`、`docs/zh/python-api/` |
-| 可分发地图与场景样例 | `assets/maps/`、`assets/scenes/` |
+| 可分发地图与场景样例 | `assets/maps/`、`assets/examples/` |
 | 构建产物与工具缓存 | `.cache/`（可随时清空重建，已忽略） |
 | 本机工作笔记与临时站点工程 | `.local/`（不纳入 Git） |
 
@@ -74,7 +75,7 @@ Windows 原生环境为主开发与优先验收平台，保留跨平台目标。
 | `just verify-traffic` | 检查场景导入前后的决策一致性、参考模型对照、原生感知、换道与制动 |
 | `just verify-godot` | 构建 Godot 扩展，验证会话回放、视图切换、场景库、编辑试跑、信号灯和程序化场景碰撞 |
 | `godot --headless --path client -s tools/verify_scene_home.gd -- --run-maps` | 在临时库导入本地样图，验证三维挂载、道路碰撞、50 步仿真和编辑副本。只检查导入与副本时使用 `--existing` |
-| `cargo.exe test -p movara-scene` | 检查道路编译、场景包和[原生命令行编辑](client/scene_cli.md) |
+| `cargo.exe test -p movara-scene` | 检查道路编译、场景包和[原生命令行编辑](scene/cli.md) |
 | `just rumdl` | 格式化并检查全部 Markdown 文档 |
 
 Python 侧使用 `uv` 管理虚拟环境，使用 `ruff` 负责检查与格式化，`ty` 负责类型检查。相关命令在进入实现阶段后接入 `justfile`。
@@ -111,7 +112,7 @@ Python 侧使用 `uv` 管理虚拟环境，使用 `ruff` 负责检查与格式�
 
 正式文档全部统一归口在根 `docs/` 下，按 `zh/` 与 `en/` 平级组织：
 
-- `docs/zh/` 与 `docs/en/`：包含平台顶层文档、Rust 核心设计（`core/`）、Godot 客户端设计（`client/`）、Python API 文档（`python-api/`）及按专题分组的图示目录（`figures/{core,network,agents,client,python}/`）。
+- `docs/zh/` 与 `docs/en/`：包含平台顶层文档、仿真核心设计（`core/`）、场景制作与编译（`scene/`）、Godot 客户端设计（`client/`）、Python API 文档（`python-api/`）及按专题分组的图示目录（`figures/{core,network,agents,client,python}/`）。
 - `docs/diagrams/`：轻量 TypeScript SVG 渲染器与按同专题分组的图表源码。
 
 仓库根目录维护英文主入口 `README.md` 与中文入口 `README.zh-CN.md`。开发期以 `zh/` 中文文档为主维护，在 `en/` 保留占位说明，并于首个正式 Release 前同步生成完整英文文档。

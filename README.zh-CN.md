@@ -45,6 +45,7 @@ Movara 面向自主式交通系统研究，支持机动车、非机动车与行�
 | --- | --- | --- |
 | 平台总览 | [平台需求](docs/zh/requirements.md) / [路线图](docs/zh/ROADMAP.md) / [开发指南](docs/zh/development.md) | 定位边界、交付阶段、工程规范与筹备进度 |
 | 核心设计 | [核心设计](docs/zh/core/core.md) / [路网与空间](docs/zh/core/network.md) / [主体设计](docs/zh/core/agents/README.md) / [执行与记录](docs/zh/core/execution.md) | 世界模型、双推进模式、坐标规范、主体行为与录制分支 |
+| 场景制作与编译 | [组件设计](docs/zh/scene/README.md) / [Agent 编辑接口](docs/zh/scene/authoring.md) / [命令行](docs/zh/scene/cli.md) | 工程编辑、空间查询、编译产物与仿真输入 |
 | 客户端设计 | [客户端设计](docs/zh/client/README.md) | 2D 态势工作区、3D 视景与可插拔视觉层、端内本地标定 |
 | Python API | [Python API 概览](docs/zh/python-api/README.md) | 进程内直连、远端会话、控制回合、事件回调与示例 |
 

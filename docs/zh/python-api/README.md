@@ -13,7 +13,7 @@ Movara Python API 为研究者提供场景加载、高速无头批跑、强化�
 | [通信与绑定](transport.md) | PyO3 零拷贝内存布局与局域网二进制协议 |
 | [使用示例](examples.md) | 无头批跑、强化学习循环与实时接入示例 |
 
-Rust 核心架构见[核心设计](../core/core.md)，执行与记录规则见[执行与记录](../core/execution.md)。
+工程制作与路网编译见[场景制作与编译](../scene/README.md)，Rust 核心架构见[核心设计](../core/core.md)，执行与记录规则见[执行与记录](../core/execution.md)。
 
 ## 双模式接入
 
