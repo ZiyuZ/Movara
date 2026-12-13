@@ -16,7 +16,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const HELP: &str = "Usage: movara-scene PROJECT.movara.json init | inspect | validate | apply (--dry-run | --output NEW.movara.json)
 init creates a new grid. Both init and apply read a JSON array on stdin. Example for apply:
 [{\"kind\":\"roads\",\"id\":1,\"set\":{\"forward\":2}}]
-Kinds: roads, buildings, trees, plazas. Actions: set, add, move, delete.";
+Kinds: roads, buildings, trees, plazas, models. Actions: set, add, move, delete.";
 
 #[derive(Deserialize)]
 struct Edit {
@@ -36,6 +36,9 @@ fn translate(point: &mut Value, delta: [f64; 2]) -> Result<()> {
 fn edit(project: &mut Value, scene: &mut Value, edit: Edit) -> Result<()> {
     let Edit { kind, id, action } = edit;
     let records = match kind.as_str() {
+        "models" => project
+            .get_mut("models")
+            .ok_or("No imported model assets")?,
         "roads" => project.get_mut("roads").ok_or("Missing roads")?,
         "buildings" | "trees" | "plazas" => &mut scene[kind.as_str()],
         _ => return Err(format!("Unknown kind {kind}").into()),
@@ -83,7 +86,9 @@ fn edit(project: &mut Value, scene: &mut Value, edit: Edit) -> Result<()> {
                     translate(item.get_mut("start").ok_or("Missing start")?, delta)?;
                     translate(item.get_mut("end").ok_or("Missing end")?, delta)?;
                 }
-                "trees" => translate(item.get_mut("position").ok_or("Missing position")?, delta)?,
+                "trees" | "models" => {
+                    translate(item.get_mut("position").ok_or("Missing position")?, delta)?
+                }
                 _ => {
                     for point in item
                         .get_mut("footprint")
@@ -172,6 +177,13 @@ fn run(args: &[String]) -> Result<Value> {
     for kind in ["trees", "buildings", "plazas"] {
         scene_fields.entry(kind).or_insert(json!([]));
     }
+    // Limit placement to immutable assets already imported by the client.
+    let assets: std::collections::HashSet<String> = project["models"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|m| m["asset"].as_str().map(String::from))
+        .collect();
     if command == "apply" || command == "init" {
         let edits: Vec<Edit> = serde_json::from_reader(io::stdin().lock())?;
         if edits.is_empty() {
@@ -183,6 +195,9 @@ fn run(args: &[String]) -> Result<Value> {
     }
     let network = compile_road_project(&project.to_string())?;
     appearance::validate(&scene)?;
+    if let Some(models) = project["models"].as_array() {
+        appearance::validate_models(models, &assets)?;
+    }
     let mut report = json!({
         "roads":project["roads"].as_array().unwrap().len(),
         "driving_lanes":network.driving_lanes.len(),

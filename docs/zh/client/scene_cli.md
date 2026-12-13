@@ -41,7 +41,7 @@ edits='[
 
 `apply` 按数组顺序执行下表中的操作，最后检查整批结果。移动道路时，周围建筑和树木保留原位。`--dry-run` 仅输出计数以及修改后的 `project` 和 `scene`。`--output` 写出新的 `*.movara.json` 和 `*.scene.json`，任一目标已存在时拒绝写入。原生命令出错时在标准错误中输出带 `error` 字段的 JSON，退出码为 2。
 
-带有静态模型的工程只可另存到原目录。客户端从工程目录下的 `models/` 读取模型，原生命令保留原有模型记录，模型文件由客户端验证。
+带有静态模型的工程只可另存到原目录。客户端从工程目录下的 `models/` 读取模型，原生命令检查实例字段和引用范围，模型文件内容与摘要由客户端验证。
 
 ## 编辑格式
 
@@ -49,14 +49,23 @@ edits='[
 
 | 操作 | 参数与效果 |
 | --- | --- |
-| `add` | 填写除 ID 外的完整记录。道路使用正整数 ID，三类物件共用唯一字符串 ID。 |
+| `add` | 填写除 ID 外的完整记录。道路和模型分别使用正整数 ID。建筑、广场和树木共用唯一字符串 ID。 |
 | `set` | 按字段修改已有记录，保留 ID。坐标数组和轮廓按整个字段替换。 |
-| `move` | 按 `[dx, dy]` 平移道路两端、树根或轮廓的所有顶点。 |
+| `move` | 按 `[dx, dy]` 平移道路两端、树根、模型原点或轮廓的所有顶点。 |
 | `delete` | 取值为 `true`，移除对应记录。 |
 
 `roads` 使用 `start`、`end`、`forward`、`reverse`。可选的 `bend` 是以参考线左侧为正的弓高，绝对值上限为弦长的 35%。`elevation` 为 0 或 5 至 50 米。`ramp_length` 指每端坡道的长度，默认 0 表示全程等高。设置坡道时，单端长度至少为桥高的 15 倍，至多为参考线长度的一半。
 
 `buildings` 使用 `footprint`、`elevation` 和 `height`。`plazas` 使用 `footprint` 和 `elevation`。轮廓按边界顺序列出 XY 顶点，末尾省略首点。`trees` 使用 XYZ 根部 `position`、`height` 和 `crown_diameter`。
+
+`models` 操作已导入的静态 GLB 实例。先用 `inspect` 读取实例编号与 `asset` 摘要。可通过 `add` 复用原工程中已有的资源，或用 `set` 修改 XYZ 坐标 `position`、以度为单位的朝向 `yaw`、统一缩放 `scale` 和六位十六进制颜色 `tint`。实例操作保留原始网格。以下编辑要求工程中已有编号为 1 的模型。
+
+```json
+[
+  {"kind":"models","id":1,"move":[2,3]},
+  {"kind":"models","id":1,"set":{"yaw":90,"scale":1.2,"tint":"ffdead"}}
+]
+```
 
 ## Python 网格生成器
 

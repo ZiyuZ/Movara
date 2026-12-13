@@ -124,6 +124,32 @@ fn init_builds_a_grid_and_model_references_stay_local() {
     let mut project = report["project"].clone();
     project["models"] = json!([{"id":1,"asset":"0".repeat(64),"position":[0,0,0],"yaw":0,"scale":1,"tint":"ffffff"}]);
     fs::write(&path, project.to_string()).unwrap();
+    let edited = invoke(
+        dest,
+        &["apply", "--dry-run"],
+        json!([
+            {"kind":"models","id":1,"move":[2,3]},
+            {"kind":"models","id":1,"set":{"yaw":90,"scale":2,"tint":"ffdead"}},
+            {"kind":"models","id":2,"add":{"asset":"0".repeat(64),"position":[10,0,1],"yaw":0,"scale":1,"tint":"ffffff"}}
+        ]),
+        true,
+    );
+    let instances = edited["project"]["models"].as_array().unwrap();
+    assert_eq!(instances.len(), 2);
+    assert_eq!(instances[0]["position"], json!([2.0, 3.0, 0]));
+    assert_eq!(instances[0]["yaw"], 90);
+    for patch in [
+        json!({"scale":0}),
+        json!({"asset":"a".repeat(64)}),
+        json!({"tint":"blue"}),
+    ] {
+        invoke(
+            dest,
+            &["apply", "--dry-run"],
+            json!([{"kind":"models","id":1,"set":patch}]),
+            false,
+        );
+    }
     let change = json!([{"kind":"roads","id":1,"set":{"forward":2}}]);
     let subdir = dir.join("other");
     fs::create_dir(&subdir).unwrap();

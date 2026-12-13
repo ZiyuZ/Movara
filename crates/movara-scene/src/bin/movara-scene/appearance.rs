@@ -87,3 +87,39 @@ pub fn validate(scene: &Value) -> Result<()> {
     }
     Ok(())
 }
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Model {
+    id: i32,
+    asset: String,
+    position: [f64; 3],
+    yaw: f64,
+    scale: f64,
+    tint: String,
+}
+
+pub fn validate_models(models: &[Value], assets: &HashSet<String>) -> Result<()> {
+    let mut ids = HashSet::new();
+    for record in models {
+        let model: Model = serde_json::from_value(record.clone())?;
+        if model.id <= 0
+            || !ids.insert(model.id)
+            || !assets.contains(&model.asset)
+            || model.asset.len() != 64
+            || !model.asset.bytes().all(|c| c.is_ascii_hexdigit())
+            || model.position.iter().any(|v| v.abs() > 1e7)
+            || model.yaw.abs() > 1e7
+            || !(0.001..=1000.).contains(&model.scale)
+            || model.tint.len() != 6
+            || !model.tint.bytes().all(|c| c.is_ascii_hexdigit())
+        {
+            return Err(format!(
+                "Invalid model instance or unknown asset for ID {}",
+                model.id
+            )
+            .into());
+        }
+    }
+    Ok(())
+}
