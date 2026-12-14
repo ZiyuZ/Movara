@@ -56,7 +56,12 @@ fn marked_right_turn_can_depart_after_yielding_on_red() {
 #[test]
 fn district_stops_during_signal_cycles() {
     let network = compile_road_project(DISTRICT).unwrap();
-    let config = TrafficFlowConfig::default();
+    // Match movara-gdext build_trial and its 50 Hz simulation clock.
+    let config = TrafficFlowConfig {
+        target_vehicle_count: network.entry_lanes.len(),
+        target_cyclist_count: Some(0),
+        ..Default::default()
+    };
     let mut world = OpenWorldTraffic::new(network, config, 2026).unwrap();
     let mut queued = std::collections::BTreeSet::new();
     for _ in 0..3000 {
@@ -80,6 +85,58 @@ fn district_stops_during_signal_cycles() {
         }
     }
     assert!(queued.len() >= 4, "{queued:?}");
+}
+
+#[test]
+fn tee_stop_sign_uses_the_painted_edge_and_releases_after_dwell() {
+    let mut network = compile_road_project(include_str!(
+        "../../../assets/examples/junction.movara.json"
+    ))
+    .unwrap();
+    let approach = network
+        .signals
+        .iter()
+        .find(|s| s.sign == Some(movara_core::TrafficSign::Stop))
+        .unwrap()
+        .lane_indices[0];
+    network.entry_lanes = vec![approach];
+    let config = TrafficFlowConfig {
+        target_vehicle_count: 1,
+        target_cyclist_count: Some(0),
+        target_pedestrian_count: Some(0),
+        ..Default::default()
+    };
+    for width in [0.4, 1.2, 0.0] {
+        if width == 0.0 {
+            network.pavement_marks.clear();
+        } else {
+            network.pavement_marks[0].width = width;
+        }
+        let mut world = OpenWorldTraffic::new(network.clone(), config, 2026).unwrap();
+        let mut held_ticks = 0;
+        for _ in 0..1000 {
+            world.step(0.02).unwrap();
+            let car = &world.vehicles()[0];
+            if car.lane_index != approach {
+                break;
+            }
+            if car.speed == 0.0 {
+                let gap = network.driving_lanes[approach].length
+                    - 1.0
+                    - width * 0.5
+                    - car.s_along_lane
+                    - config.vehicle_length * 0.5;
+                let minimum = if width == 0.0 { 0.0 } else { 0.5 };
+                assert!(
+                    (minimum - 1e-6..=minimum + 0.6).contains(&gap),
+                    "stripe {width}, gap {gap}"
+                );
+                held_ticks += 1;
+            }
+        }
+        assert!(held_ticks >= 50);
+        assert_ne!(world.vehicles()[0].lane_index, approach);
+    }
 }
 
 #[test]

@@ -8,12 +8,14 @@ const WARNING_SPEED: f64 = 8.0;
 const WARNING_RANGE: f64 = 12.0;
 const STOP_DWELL: f64 = 1.0;
 const STOP_TOLERANCE: f64 = 0.6;
+pub(super) const FRONT_CLEARANCE_M: f64 = 0.5;
 
 #[derive(Debug, Clone, Copy)]
 struct Marker {
     index: usize,
     station: f64,
     sign: TrafficSign,
+    stop_edge: Option<f64>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -47,6 +49,7 @@ impl LaneSigns {
                         index,
                         station,
                         sign,
+                        stop_edge: None,
                     });
                 } else {
                     lanes[id].lights.push(station);
@@ -58,7 +61,8 @@ impl LaneSigns {
                 // One transverse stripe can span several lanes. Road station
                 // alone cannot distinguish the opposite approach or a bridge.
                 for lane in &net.driving_lanes {
-                    if lane.signal_group.is_none() {
+                    let signs = &mut lanes[lane.index];
+                    if lane.signal_group.is_none() && signs.markers.is_empty() {
                         continue;
                     }
                     let s = (mark.road_s - lane.road_s_start) * lane.road_s_direction;
@@ -78,8 +82,14 @@ impl LaneSigns {
                         continue;
                     }
                     let edge = s - mark.width * 0.5 / normal;
-                    let signs = &mut lanes[lane.index];
-                    signs.stop_edge = Some(signs.stop_edge.map_or(edge, |old| old.max(edge)));
+                    if lane.signal_group.is_some() {
+                        signs.stop_edge = Some(signs.stop_edge.map_or(edge, |old| old.max(edge)));
+                    }
+                    for marker in &mut signs.markers {
+                        if marker.sign == TrafficSign::Stop && (marker.station - s).abs() <= 1e-6 {
+                            marker.stop_edge = Some(edge);
+                        }
+                    }
                 }
             }
             // CARLA exposes STOP road paint as a 206 speed landmark.
@@ -188,10 +198,13 @@ impl LaneSigns {
     // Negative stations represent an approach from the preceding lane.
     pub fn stop(&self, s: f64, half_length: f64, served: Option<usize>) -> Option<(usize, f64)> {
         self.markers.iter().find_map(|marker| {
+            let target = marker
+                .stop_edge
+                .map_or(marker.station, |edge| edge - FRONT_CLEARANCE_M);
             (marker.sign == TrafficSign::Stop
                 && Some(marker.index) != served
                 && marker.station >= s)
-                .then_some((marker.index, (marker.station - s - half_length).max(0.0)))
+                .then_some((marker.index, (target - s - half_length).max(0.0)))
         })
     }
 }

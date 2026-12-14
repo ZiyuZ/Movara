@@ -87,9 +87,8 @@ fn rtor_thresholds(config: SignalControllerConfig, profile: DriverProfile) -> Rt
 
 impl OpenWorldTraffic {
     fn signal_stop(&self, lane: &DirectedLane, length: f64) -> f64 {
-        const FRONT_CLEARANCE_M: f64 = 0.5;
         match self.lane_signs[lane.index].stop_edge {
-            Some(edge) => edge - length * 0.5 - FRONT_CLEARANCE_M,
+            Some(edge) => edge - length * 0.5 - super::signs::FRONT_CLEARANCE_M,
             None => lane.length - SIGNAL_STOP_MARGIN,
         }
         .max(0.0)
