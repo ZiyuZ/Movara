@@ -1,7 +1,7 @@
 //! Built-in parametric standard 4-way intersection map for Phase 0.
 //!
 //! `movara-core` holds only structured geometric/semantic road network data.
-//! Godot 4 reads this structure to draw 2D vector lines and build 3D proxy geometry.
+//! A renderer reads this structure to draw 2D vector lines and build 3D proxy geometry.
 
 use std::f64::consts::{FRAC_PI_2, PI};
 

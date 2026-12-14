@@ -19,7 +19,7 @@ def session(request: pytest.FixtureRequest) -> Iterator[LocalSession | RemoteSes
         yield LocalSession()
         return
 
-    server = Path(__file__).resolve().parents[2] / '.cache' / 'target' / 'debug' / 'movara-server.exe'
+    server = Path(__file__).resolve().parents[2] / '.cache' / 'target' / 'debug' / 'movara-server'
     assert server.is_file(), f'missing built server binary: {server}'
     with subprocess.Popen(
         [str(server), '--bind', '127.0.0.1:0', '--lockstep'], stdout=subprocess.PIPE, text=True

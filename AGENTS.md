@@ -2,15 +2,15 @@
 
 ## 工作范围
 
-- 与用户使用简体中文沟通。当前处于设计与工程筹备阶段，进度见[工程筹备计划](docs/zh/TODO.md)。按已确定范围逐项推进，实现与依赖安装另行安排。
+- 与用户使用简体中文沟通。当前推进平台重构，进度见[工程待办](docs/zh/TODO.md)，目标见[路线图](docs/zh/ROADMAP.md)。
 - `archive/` 与 `docs/archive/` 由用户管理，日常搜索、读取、修改和检查均跳过。
 - 本文件只保留每次会话都适用的核心约束。技术栈、构建优化与详细流程见[开发指南](docs/zh/development.md)。
 
 ## 运行环境
 
-- 日常开发与验证均在 Windows 环境下进行。
-- Shell 优先使用 Git Bash（`gbash`）、Python 或 `xonsh`，配合本机已安装的 Rust 版 `coreutils`。仅在需要特定 Windows Shell 功能时再使用 PowerShell。
-- Rust 编译、测试与检查统一调用 `cargo.exe`。构建产物与缓存默认置于 `.cache/`，本机私有笔记与临时站点工程置于 `.local/`。
+- 在 Linux 环境开发和验证，优先使用 Linux 原生文件系统。
+- 使用 Bash 和 Linux 原生工具链。Python 项目由 `uv` 管理。
+- Rust 编译、测试与检查统一调用 `cargo`。构建产物与缓存默认置于 `.cache/`，本机私有笔记与临时站点工程置于 `.local/`。
 - 日常开发不执行 `git diff --check`，仅在提交前按需使用。
 
 ## 工程与代码原则

@@ -42,7 +42,7 @@ pub use map::{
     CardinalDirection, CrosswalkZone, IntersectionConfig, LaneSegment, Rect2, SidewalkZone,
     StandardIntersection, SurfaceKind, TrafficSignalDef,
 };
-pub use math::{CoordTransform, DeterministicRng, GodotQuat, GodotVec3, Pose3, Quat, Vec2, Vec3};
+pub use math::{DeterministicRng, Pose3, Quat, Vec2, Vec3};
 pub use motion::{
     PedestrianControl, PedestrianMotionParams, PedestrianMotionState, PedestrianStepOutput,
     PoseSample, VehicleControl, VehicleKinematicsParams, VehicleMotionState, VehicleStepOutput,

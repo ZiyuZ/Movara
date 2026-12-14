@@ -247,13 +247,12 @@ fn multi_client_shared_world_and_hard_abort() {
     .expect("start server");
     let addr = server.local_addr();
 
-    let mut godot_like = connect_client(addr, "godot-client", ClientRole::Controller);
+    let mut peer = connect_client(addr, "peer-client", ClientRole::Controller);
     let mut python_like = connect_client(addr, "python-client", ClientRole::Controller);
 
     // Client A reads initial snapshot
-    write_frame(&mut godot_like, &ClientMessage::GetSnapshot).expect("get snapshot");
-    let ServerMessage::Snapshot { snapshot: snap0 } = read_frame(&mut godot_like).expect("snap")
-    else {
+    write_frame(&mut peer, &ClientMessage::GetSnapshot).expect("get snapshot");
+    let ServerMessage::Snapshot { snapshot: snap0 } = read_frame(&mut peer).expect("snap") else {
         panic!("expected Snapshot");
     };
     let ped_id = snap0
@@ -287,9 +286,8 @@ fn multi_client_shared_world_and_hard_abort() {
     ));
 
     // Client A sees updated tick and jaywalking pedestrian immediately
-    write_frame(&mut godot_like, &ClientMessage::GetSnapshot).expect("get snapshot");
-    let ServerMessage::Snapshot { snapshot: snap1 } = read_frame(&mut godot_like).expect("snap1")
-    else {
+    write_frame(&mut peer, &ClientMessage::GetSnapshot).expect("get snapshot");
+    let ServerMessage::Snapshot { snapshot: snap1 } = read_frame(&mut peer).expect("snap1") else {
         panic!("expected Snapshot");
     };
     assert_eq!(snap1.tick, 1);
@@ -317,17 +315,17 @@ fn multi_client_shared_world_and_hard_abort() {
     assert!(matches!(err_msg, ServerMessage::Error { halted: true, .. }));
 
     // Subsequent Step while faulted must remain rejected until Reset
-    write_frame(&mut godot_like, &ClientMessage::Step { dt: None }).expect("step while halted");
+    write_frame(&mut peer, &ClientMessage::Step { dt: None }).expect("step while halted");
     assert!(matches!(
-        read_frame::<_, ServerMessage>(&mut godot_like).expect("halted error"),
+        read_frame::<_, ServerMessage>(&mut peer).expect("halted error"),
         ServerMessage::Error { halted: true, .. }
     ));
 
     // Reset clears fault and restores tick 0
-    write_frame(&mut godot_like, &ClientMessage::Reset).expect("send reset");
+    write_frame(&mut peer, &ClientMessage::Reset).expect("send reset");
     let ServerMessage::Snapshot {
         snapshot: reset_snap,
-    } = read_frame(&mut godot_like).expect("reset snap")
+    } = read_frame(&mut peer).expect("reset snap")
     else {
         panic!("expected Snapshot after Reset");
     };
@@ -419,7 +417,7 @@ fn remote_environment_and_hazard_commands() {
     .expect("start server");
     let addr = server.local_addr();
     let mut driver = connect_client(addr, "ego-driver", ClientRole::CriticalDriver);
-    let mut controller = connect_client(addr, "godot-controller", ClientRole::Controller);
+    let mut controller = connect_client(addr, "test-controller", ClientRole::Controller);
     let mut observer = connect_client(addr, "observer", ClientRole::Observer);
     let request = |stream: &mut TcpStream, message: ClientMessage| -> ServerMessage {
         write_frame(stream, &message).expect("write request");

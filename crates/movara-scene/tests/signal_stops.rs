@@ -56,7 +56,7 @@ fn marked_right_turn_can_depart_after_yielding_on_red() {
 #[test]
 fn district_stops_during_signal_cycles() {
     let network = compile_road_project(DISTRICT).unwrap();
-    // Match movara-gdext build_trial and its 50 Hz simulation clock.
+    // Use one vehicle per entry lane and the default 50 Hz clock.
     let config = TrafficFlowConfig {
         target_vehicle_count: network.entry_lanes.len(),
         target_cyclist_count: Some(0),

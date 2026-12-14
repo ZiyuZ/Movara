@@ -1,5 +1,5 @@
 //! Phase 1B acceptance tests: OpenDRIVE traffic signal binding, red-light stopping,
-//! external Jolt ego pose sync, and 3D vertical separation contact filtering.
+//! external ego pose sync, and 3D vertical separation contact filtering.
 
 use std::{
     collections::{BTreeMap, BTreeSet},

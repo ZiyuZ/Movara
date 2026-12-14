@@ -34,7 +34,7 @@ pub(crate) const CYCLIST_MAX_SPEED: f64 = 7.5;
 pub enum ControlMode {
     /// Driven by built-in `movara-core` rules and kinematic models.
     CoreRuleCruise,
-    /// Pose and velocity are synced from external Godot Jolt physics (ego vehicle only).
+    /// Pose and velocity are synced from external physics (ego vehicle only).
     ExternalPhysics,
     /// Controlled via explicit per-step external control commands (e.g., Python/RL).
     ExternalControl,
@@ -116,7 +116,7 @@ pub struct Entity {
     pub rng: DeterministicRng,
 }
 
-/// Flat read-only entity snapshot shared across `movara-core`, `movara-gdext`, `movara-py`, and `movara-server`.
+/// Flat read-only entity snapshot shared across `movara-core`, `movara-py`, and `movara-server`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct EntitySnapshot {
     pub id: EntityId,

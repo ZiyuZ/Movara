@@ -1,4 +1,4 @@
-//! Wire protocol shared between `movara-server`, Python `RemoteSession`, and Godot 4 clients.
+//! Wire protocol shared between `movara-server`, Python `RemoteSession`, and other clients.
 //!
 //! Framing: 4-byte big-endian unsigned payload length (`<= MAX_FRAME_BYTES`) followed by
 //! UTF-8 JSON encoding of [`ClientMessage`] or [`ServerMessage`].

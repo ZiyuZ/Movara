@@ -88,7 +88,7 @@ def test_local_hard_abort_exceptions() -> None:
 
 def test_remote_server_shared_world_and_hard_abort() -> None:
     repo_root = Path(__file__).resolve().parents[2]
-    server_exe = repo_root / '.cache' / 'target' / 'debug' / 'movara-server.exe'
+    server_exe = repo_root / '.cache' / 'target' / 'debug' / 'movara-server'
     assert server_exe.exists(), f'missing built server binary: {server_exe}'
 
     proc = subprocess.Popen(
@@ -107,7 +107,7 @@ def test_remote_server_shared_world_and_hard_abort() -> None:
         port = int(port_s)
 
         with (
-            RemoteSession(host, port, client_name='godot-sim', role='Controller') as client_a,
+            RemoteSession(host, port, client_name='peer-sim', role='Controller') as client_a,
             RemoteSession(host, port, client_name='python-sim', role='Controller') as client_b,
         ):
             snap0 = client_a.snapshot_dict()

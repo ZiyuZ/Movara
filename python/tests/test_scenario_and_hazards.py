@@ -258,7 +258,7 @@ def test_server_scenario_matches_local_after_reset(
     tmp_path: Path, scenario: ScenarioConfig, model: str | None, override: bool
 ) -> None:
     root = Path(__file__).resolve().parents[2]
-    server = root / '.cache/target/debug/movara-server.exe'
+    server = root / '.cache/target/debug/movara-server'
     path = tmp_path / 'scenario.json'
     scene = root / 'assets/examples/district.movara.json' if model else None
     fog = replace(scenario.environment, weather='Fog', precip_intensity=0.0, fog_visibility_m=28.0)
@@ -313,7 +313,7 @@ def test_server_scenario_matches_local_after_reset(
 
 def test_remote_environment_and_hazard_snapshots(scenario: ScenarioConfig) -> None:
     repo_root = Path(__file__).resolve().parents[2]
-    server_exe = repo_root / '.cache' / 'target' / 'debug' / 'movara-server.exe'
+    server_exe = repo_root / '.cache' / 'target' / 'debug' / 'movara-server'
     assert server_exe.exists(), f'missing built server binary: {server_exe}'
 
     with subprocess.Popen(

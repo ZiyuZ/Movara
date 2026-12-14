@@ -1,5 +1,5 @@
 //! Isomorphic command, event, and snapshot schema shared by `movara-core`,
-//! `movara-gdext`, `movara-py`, and `movara-server`.
+//! `movara-py`, and `movara-server`.
 
 use serde::{Deserialize, Serialize};
 
@@ -31,7 +31,7 @@ pub enum Command {
         entity_id: EntityId,
         mode: ControlMode,
     },
-    /// Sync pose and velocities from external Godot Jolt physics (requires `ExternalPhysics` mode).
+    /// Sync pose and velocities from external physics (requires `ExternalPhysics` mode).
     SyncExternalPose {
         entity_id: EntityId,
         pose: Pose3,

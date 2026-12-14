@@ -199,7 +199,7 @@ class LocalSession:
         heterogeneity: float | None = None,
         events: Sequence[EventSpec | dict[str, Any]] = (),
     ) -> LocalSession:
-        """Open scene.movara without loading visual assets or needing Godot."""
+        """Open scene.movara without loading visual assets."""
         if Path(path).suffix != '.movara':
             raise ValueError('Expected a .movara scene manifest')
         return cls.from_opendrive(

@@ -16,7 +16,7 @@ struct Cut {
     junction: String,
 }
 
-// Godot Vector2 uses single precision. Match the canvas angle tolerance on
+// Allow for positions from single-precision editors on
 // rotated blocks and solve the two axes at their actual intersection.
 const ANGLE_TOLERANCE: f64 = 1e-5;
 

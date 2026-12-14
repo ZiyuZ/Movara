@@ -15,7 +15,7 @@ MODELS = [("Krauss", 2.4, 4.5, 1), ("IDM", 2, 3, 1.4)]
 
 
 def run(work, tool, *args):
-    return subprocess.check_output([BIN / (tool + ".exe"), *args], cwd=work, text=True)
+    return subprocess.check_output([BIN / tool, *args], cwd=work, text=True)
 
 
 def car_type(model, a, b, tau):
@@ -113,7 +113,7 @@ def cut_in(work):
             for brake in (4, 6.25):
                 traci.start(
                     [
-                        str(BIN / "sumo.exe"),
+                        str(BIN / "sumo"),
                         "-n",
                         str(work / "road.net.xml"),
                         "-r",

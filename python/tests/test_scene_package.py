@@ -10,7 +10,7 @@ from movara import LocalSession
 
 def test_scene_requires_manifest(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match='manifest'):
-        LocalSession.from_scene(tmp_path / 'visual.scn')
+        LocalSession.from_scene(tmp_path / 'visual.glb')
 
 
 def test_scene_validates_road_data_without_visual_assets(tmp_path: Path) -> None:

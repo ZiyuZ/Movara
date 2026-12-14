@@ -1,5 +1,5 @@
 //! Compare the longitudinal kernel with a controlled, homogeneous OpenDRIVE platoon.
-//! Run with cargo.exe run -p movara-core --example traffic_probe
+//! Run with cargo run -p movara-core --example traffic_probe
 //! The isolated column uses a separate closing scenario (8 m/s behind 4 m/s,
 //! 9 m net gap, 13 m/s desired, friction scale 0.68) without runtime filtering.
 //! Other columns describe a 20 s platoon run. Spacing is center to center.

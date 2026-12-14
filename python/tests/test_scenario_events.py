@@ -408,7 +408,7 @@ def test_opendrive_actor_events_spawn_safely(xodr: Path, target: dict, action: d
 
 
 def test_remote_event_lifecycle(tmp_path: Path) -> None:
-    server = Path(__file__).resolve().parents[2] / '.cache' / 'target' / 'debug' / 'movara-server.exe'
+    server = Path(__file__).resolve().parents[2] / '.cache' / 'target' / 'debug' / 'movara-server'
     path = tmp_path / 'scenario.json'
     action = Action.weather_transition(FOG, 0.0)
     startup = EventSpec('startup', Trigger.manual(), Target.world(), action)

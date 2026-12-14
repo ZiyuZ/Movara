@@ -212,7 +212,7 @@ impl SignalizedJunction {
     }
 }
 
-/// Runtime OpenDRIVE road network ready for simulation and Godot 2D/3D visualization.
+/// Runtime OpenDRIVE road network ready for simulation and 2D/3D visualization.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RoadNetwork {
     pub name: String,
@@ -848,7 +848,7 @@ impl OpenWorldTraffic {
         &self.sidewalk_cyclists
     }
 
-    /// Entity state shared by the OpenDRIVE Python and Godot frontends.
+    /// Entity state shared by the OpenDRIVE Python and remote sessions.
     pub fn entity_snapshots(&self) -> Vec<EntitySnapshot> {
         let ego = self.vehicles.first().map(|first| first.id);
         let mut entities: Vec<_> = self
@@ -1080,7 +1080,7 @@ impl OpenWorldTraffic {
         self.hazards.clear();
     }
 
-    /// Toggle external Jolt physics control for the ego vehicle (`vehicles[0]`).
+    /// Toggle external physics control for the ego vehicle (`vehicles[0]`).
     pub fn set_ego_external_physics(&mut self, enabled: bool) -> Result<(), CoreError> {
         let takeover = (self.ego_external_physics && !enabled)
             .then(|| self.automatic_takeover_pose())
@@ -1125,7 +1125,7 @@ impl OpenWorldTraffic {
         Ok(())
     }
 
-    /// Sync ego vehicle 3D pose and linear velocity from external Jolt physics.
+    /// Sync ego vehicle 3D pose and linear velocity from external physics.
     /// Rejects non-finite values and requires `ego_external_physics == true`.
     pub fn sync_ego_pose(&mut self, pose: Pose3, linear_velocity: Vec3) -> Result<(), CoreError> {
         if !self.ego_external_physics {

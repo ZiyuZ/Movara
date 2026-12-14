@@ -1,10 +1,8 @@
-//! Double-precision geometry primitives, deterministic RNG, and coordinate transforms.
+//! Double-precision geometry primitives and deterministic RNG.
 //!
 //! Coordinate convention:
 //! - `movara-core` & Python API: right-handed Z-up (`+X` east, `+Y` north, `+Z` up;
 //!   planar yaw is measured counter-clockwise from `+X` in the XY plane).
-//! - Godot 4 & Jolt Physics: right-handed Y-up (`+X` right, `+Y` up, `-Z` forward).
-//! - Position mapping: `Core (x, y, z)` <-> `Godot (x, z, -y)`.
 
 use std::f64::consts::{PI, TAU};
 
@@ -195,107 +193,6 @@ impl Pose3 {
         ensure_finite(&format!("{prefix}.pitch"), self.pitch)?;
         ensure_finite(&format!("{prefix}.roll"), self.roll)?;
         Ok(self)
-    }
-}
-
-/// 3D vector in Godot 4 / Jolt right-handed Y-up frame.
-#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
-pub struct GodotVec3 {
-    pub x: f64,
-    pub y: f64,
-    pub z: f64,
-}
-
-impl GodotVec3 {
-    pub const fn new(x: f64, y: f64, z: f64) -> Self {
-        Self { x, y, z }
-    }
-
-    pub fn validate_finite(self, prefix: &str) -> Result<Self, CoreError> {
-        ensure_finite(&format!("{prefix}.x"), self.x)?;
-        ensure_finite(&format!("{prefix}.y"), self.y)?;
-        ensure_finite(&format!("{prefix}.z"), self.z)?;
-        Ok(self)
-    }
-}
-
-/// Unit quaternion `(x, y, z, w)` in Godot 4 / Jolt right-handed Y-up frame.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct GodotQuat {
-    pub x: f64,
-    pub y: f64,
-    pub z: f64,
-    pub w: f64,
-}
-
-impl GodotQuat {
-    pub const fn new(x: f64, y: f64, z: f64, w: f64) -> Self {
-        Self { x, y, z, w }
-    }
-
-    pub fn validate_finite(self, prefix: &str) -> Result<Self, CoreError> {
-        ensure_finite(&format!("{prefix}.x"), self.x)?;
-        ensure_finite(&format!("{prefix}.y"), self.y)?;
-        ensure_finite(&format!("{prefix}.z"), self.z)?;
-        ensure_finite(&format!("{prefix}.w"), self.w)?;
-        Ok(self)
-    }
-}
-
-/// Single authoritative coordinate converter between `movara-core` (Z-up) and Godot 4 (Y-up).
-///
-/// Mapping:
-/// - `core_to_godot(pos) = (pos.x - origin.x, pos.z - origin.z, -(pos.y - origin.y))`
-/// - `godot_to_core(pos) = (pos.x + origin.x, -pos.z + origin.y, pos.y + origin.z)`
-/// - Velocity and angular velocity apply the same basis rotation without origin translation.
-/// - Quaternion applies basis similarity transform `q_g = q_b * q_c * q_b^-1` where
-///   `q_b` rotates Z-up basis into Y-up basis (`Rx(-pi/2)`).
-#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
-pub struct CoordTransform {
-    pub origin: Vec3,
-}
-
-impl CoordTransform {
-    pub const IDENTITY: Self = Self { origin: Vec3::ZERO };
-
-    pub fn new(origin: Vec3) -> Result<Self, CoreError> {
-        origin.validate_finite("coord_transform.origin")?;
-        Ok(Self { origin })
-    }
-
-    pub fn core_pos_to_godot(&self, pos: Vec3) -> Result<GodotVec3, CoreError> {
-        let origin = self.origin.validate_finite("coord_transform.origin")?;
-        pos.validate_finite("position")?;
-        GodotVec3::new(pos.x - origin.x, pos.z - origin.z, origin.y - pos.y)
-            .validate_finite("godot_position")
-    }
-
-    pub fn godot_pos_to_core(&self, pos: GodotVec3) -> Result<Vec3, CoreError> {
-        let origin = self.origin.validate_finite("coord_transform.origin")?;
-        pos.validate_finite("position")?;
-        Vec3::new(pos.x + origin.x, origin.y - pos.z, pos.y + origin.z)
-            .validate_finite("core_position")
-    }
-
-    pub fn core_vec_to_godot(&self, vec: Vec3) -> Result<GodotVec3, CoreError> {
-        vec.validate_finite("vector")?;
-        Ok(GodotVec3::new(vec.x, vec.z, -vec.y))
-    }
-
-    pub fn godot_vec_to_core(&self, vec: GodotVec3) -> Result<Vec3, CoreError> {
-        vec.validate_finite("vector")?;
-        Ok(Vec3::new(vec.x, -vec.z, vec.y))
-    }
-
-    pub fn core_quat_to_godot(&self, quat: Quat) -> Result<GodotQuat, CoreError> {
-        quat.validate_finite("quaternion")?;
-        // Conjugation by a unit basis quaternion rotates only the vector part.
-        Ok(GodotQuat::new(quat.x, quat.z, -quat.y, quat.w))
-    }
-
-    pub fn godot_quat_to_core(&self, quat: GodotQuat) -> Result<Quat, CoreError> {
-        quat.validate_finite("quaternion")?;
-        Ok(Quat::new(quat.x, -quat.z, quat.y, quat.w))
     }
 }
 

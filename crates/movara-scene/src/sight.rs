@@ -52,7 +52,7 @@ pub fn sight_line(scene: &Value, from: [f64; 3], to: [f64; 3]) -> Result<Value, 
         Some((t, b.id, "building"))
     });
     let trunks = scenery.trees.iter().filter_map(|tree| {
-        // Match semantic_details.gd's trunk profile with a circular section.
+        // Model the trunk as a tapered circular section, excluding the canopy.
         let t = line.frustum_entry(
             tree.position,
             tree.height * 0.79,

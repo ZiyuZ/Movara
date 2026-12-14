@@ -15,7 +15,7 @@ BIN = Path(sumo.__file__).parent / "bin"
 def generate(work, road):
     def run(tool, *args):
         return subprocess.check_output(
-            [BIN / (tool + ".exe"), *args], cwd=work, text=True
+            [BIN / tool, *args], cwd=work, text=True
         )
 
     if "Version 1.24.0" not in run("sumo", "--version").splitlines()[0]:

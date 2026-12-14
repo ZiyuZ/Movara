@@ -1,4 +1,4 @@
-"""End-to-end checks for scripts/scene.py, independent of Godot and the native bindings."""
+"""End-to-end checks for scripts/scene.py, independent of native bindings."""
 
 import json
 import subprocess

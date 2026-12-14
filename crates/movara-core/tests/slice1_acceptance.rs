@@ -8,10 +8,9 @@ use std::f64::consts::FRAC_PI_4;
 use movara_core::contact::footprints_overlap;
 use movara_core::motion::{center_to_rear_axle, step_vehicle_kinematics};
 use movara_core::{
-    Command, ControlMode, CoordTransform, CoreError, DomainEvent, EntityId, EntityKind, Footprint,
-    GodotVec3, MotionStatus, PedestrianMotionParams, PedestrianSpawnSpec, Pose3, Quat, Simulation,
-    SimulationConfig, Vec2, Vec3, VehicleControl, VehicleKinematicsParams, VehicleMotionState,
-    VehicleSpawnSpec,
+    Command, ControlMode, CoreError, DomainEvent, EntityId, EntityKind, Footprint, MotionStatus,
+    PedestrianMotionParams, PedestrianSpawnSpec, Pose3, Quat, Simulation, SimulationConfig, Vec2,
+    Vec3, VehicleControl, VehicleKinematicsParams, VehicleMotionState, VehicleSpawnSpec,
 };
 
 fn approx_eq(a: f64, b: f64, tol: f64) -> bool {
@@ -19,45 +18,17 @@ fn approx_eq(a: f64, b: f64, tol: f64) -> bool {
 }
 
 #[test]
-fn coord_transform_roundtrip_and_non_finite_rejection() {
-    let tf = CoordTransform::new(Vec3::new(120.5, -45.25, 3.0)).expect("valid origin");
-    let core_pos = Vec3::new(130.5, -35.25, 4.5);
-    let godot_pos = tf.core_pos_to_godot(core_pos).expect("core -> godot pos");
-
-    // Core (dx=10, dy=10, dz=1.5) -> Godot (10, 1.5, -10)
-    assert!(approx_eq(godot_pos.x, 10.0, 1e-12));
-    assert!(approx_eq(godot_pos.y, 1.5, 1e-12));
-    assert!(approx_eq(godot_pos.z, -10.0, 1e-12));
-
-    let back_pos = tf.godot_pos_to_core(godot_pos).expect("godot -> core pos");
-    assert!(approx_eq(back_pos.x, core_pos.x, 1e-12));
-    assert!(approx_eq(back_pos.y, core_pos.y, 1e-12));
-    assert!(approx_eq(back_pos.z, core_pos.z, 1e-12));
-
-    let core_vel = Vec3::new(5.0, -3.0, 0.25);
-    let godot_vel = tf.core_vec_to_godot(core_vel).expect("core -> godot vec");
-    assert!(approx_eq(godot_vel.x, 5.0, 1e-12));
-    assert!(approx_eq(godot_vel.y, 0.25, 1e-12));
-    assert!(approx_eq(godot_vel.z, 3.0, 1e-12));
-    let back_vel = tf.godot_vec_to_core(godot_vel).expect("godot -> core vec");
-    assert!(approx_eq(back_vel.x, core_vel.x, 1e-12));
-    assert!(approx_eq(back_vel.y, core_vel.y, 1e-12));
-    assert!(approx_eq(back_vel.z, core_vel.z, 1e-12));
-
-    let q_core = Quat::from_euler_zyx(0.7, -0.15, 0.2);
-    let q_godot = tf.core_quat_to_godot(q_core).expect("core -> godot quat");
-    let q_back = tf.godot_quat_to_core(q_godot).expect("godot -> core quat");
-    let dot =
-        (q_core.x * q_back.x + q_core.y * q_back.y + q_core.z * q_back.z + q_core.w * q_back.w)
-            .abs();
-    assert!(approx_eq(dot, 1.0, 1e-12));
-
+fn orientation_roundtrip_and_non_finite_rejection() {
+    let (yaw, pitch, roll) = Quat::from_euler_zyx(0.7, -0.15, 0.2).to_euler_zyx();
+    assert!(approx_eq(yaw, 0.7, 1e-12));
+    assert!(approx_eq(pitch, -0.15, 1e-12));
+    assert!(approx_eq(roll, 0.2, 1e-12));
     assert!(matches!(
-        tf.core_pos_to_godot(Vec3::new(f64::NAN, 0.0, 0.0)),
+        Vec3::new(f64::NAN, 0.0, 0.0).validate_finite("position"),
         Err(CoreError::NonFiniteValue { .. })
     ));
     assert!(matches!(
-        tf.godot_pos_to_core(GodotVec3::new(0.0, f64::INFINITY, 0.0)),
+        Quat::new(0.0, f64::INFINITY, 0.0, 1.0).validate_finite("orientation"),
         Err(CoreError::NonFiniteValue { .. })
     ));
 }
@@ -343,7 +314,7 @@ fn hard_abort_boundary_errors() {
     });
     assert!(matches!(nan_pose, Err(CoreError::NonFiniteValue { .. })));
 
-    // Switching back from ExternalPhysics after tiny Jolt negative speed jitter must succeed
+    // Switching back from ExternalPhysics after tiny negative speed jitter must succeed
     let ego_pose = sim
         .snapshot()
         .entities
