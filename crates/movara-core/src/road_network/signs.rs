@@ -20,6 +20,8 @@ struct Marker {
 pub(super) struct LaneSigns {
     markers: Vec<Marker>,
     lights: Vec<f64>,
+    /// Station where the lane centerline enters the painted stop stripe.
+    pub stop_edge: Option<f64>,
     stop_stencils: Vec<f64>,
     inherited_limit: Option<f64>,
 }
@@ -51,9 +53,36 @@ impl LaneSigns {
                 }
             }
         }
-        // CARLA also exposes STOP road paint as a 206 landmark for the
-        // approach speed. It is not another mandatory stop.
         for mark in &net.pavement_marks {
+            if mark.kind == crate::opendrive::PavementKind::StopLine {
+                // One transverse stripe can span several lanes. Road station
+                // alone cannot distinguish the opposite approach or a bridge.
+                for lane in &net.driving_lanes {
+                    if lane.signal_group.is_none() {
+                        continue;
+                    }
+                    let s = (mark.road_s - lane.road_s_start) * lane.road_s_direction;
+                    if !(0.0..=lane.length).contains(&s) {
+                        continue;
+                    }
+                    let pose = net.sample_lane_pose(lane.index, s)?;
+                    let (sin, cos) = mark.heading.sin_cos();
+                    let dx = pose.position.x - mark.center.x;
+                    let dy = pose.position.y - mark.center.y;
+                    let normal = (pose.yaw - mark.heading).sin().abs();
+                    if normal < 0.5
+                        || (dx * cos + dy * sin).abs() > mark.length * 0.5
+                        || (dy * cos - dx * sin).abs() > mark.width * 0.5
+                        || (pose.position.z - mark.center.z).abs() > 1.0
+                    {
+                        continue;
+                    }
+                    let edge = s - mark.width * 0.5 / normal;
+                    let signs = &mut lanes[lane.index];
+                    signs.stop_edge = Some(signs.stop_edge.map_or(edge, |old| old.max(edge)));
+                }
+            }
+            // CARLA exposes STOP road paint as a 206 speed landmark.
             if mark.kind == crate::opendrive::PavementKind::StopText
                 && let Some(i) = mark.lane_index
             {

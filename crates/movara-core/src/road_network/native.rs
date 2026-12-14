@@ -1,5 +1,5 @@
 //! Driver-specific observations and actuation for Movara Native.
-use super::traffic::{Occupant, red_or_yellow_stop, signal_stop};
+use super::traffic::{Occupant, red_or_yellow};
 use super::{
     BrakeConfig, DirectedLane, LongitudinalStep, NativeImpact, NetworkPedestrian, NetworkVehicle,
     OpenWorldTraffic, PerceptionConfig, StopReason, TrafficModelParams, braking,
@@ -106,8 +106,8 @@ pub(super) struct Frame {
 }
 
 impl Frame {
-    pub fn stop(&self, lane: &DirectedLane) -> Option<f64> {
-        self.red.contains(&lane.index).then(|| signal_stop(lane))
+    pub fn red_or_yellow(&self, lane: &DirectedLane) -> bool {
+        self.red.contains(&lane.index)
     }
 
     // Continue a previously observed track briefly if its estimated location
@@ -441,7 +441,7 @@ impl Driver {
                 if world.signal_samples[i]
                     .iter()
                     .any(|&point| world.can_observe(car, point, None, config))
-                    && red_or_yellow_stop(target, &world.signals).is_some()
+                    && red_or_yellow(target, &world.signals)
                 {
                     frame.red.insert(i);
                 }

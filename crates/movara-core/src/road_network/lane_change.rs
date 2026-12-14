@@ -6,7 +6,7 @@ use crate::traffic_model::sumo::{Integration, Leader};
 use crate::traffic_model::{DriverProfile, DriverStyle, TrafficModelParams};
 
 use super::geometry::blend_point;
-use super::traffic::{LaneOccupants, Occupant, red_or_yellow_stop};
+use super::traffic::{LaneOccupants, Occupant, red_or_yellow};
 use super::{DirectedLane, LaneChange, NetworkVehicle, OpenWorldTraffic, RoadNetwork};
 
 const MIN_CHANGE_ROOM_M: f64 = 12.0;
@@ -535,7 +535,10 @@ impl OpenWorldTraffic {
                         .is_some_and(|car| car.stopped_s >= STOPPED_S)
             });
         let color_stop = |target: &DirectedLane| {
-            view.map_or_else(|| red_or_yellow_stop(target, signals), |v| v.stop(target))
+            view.map_or_else(
+                || red_or_yellow(target, signals),
+                |v| v.red_or_yellow(target),
+            )
         };
         let hazard_gap = self.hazard_distance(
             view,
@@ -543,7 +546,7 @@ impl OpenWorldTraffic {
             dimensions,
         );
         let blocked = stalled || hazard_gap <= 30.0;
-        let current_red = color_stop(lane).is_some();
+        let current_red = color_stop(lane);
         let lookahead =
             station + vehicle.lc2013.merge_range(true, length + params.min_gap_m) + speed * dt;
         let mut best = None;
@@ -564,7 +567,7 @@ impl OpenWorldTraffic {
                 && joining.lane_change.is_none()
                 && joining.planned_successor.is_none()
                 && joining.departure_delay_s.is_none()
-                && color_stop(target).is_none()
+                && !color_stop(target)
                 && !joining.is_cyclist()
                 && joining.lane_index == target.index
                 && joining.lane_change_cooldown_s <= dt
@@ -632,7 +635,7 @@ impl OpenWorldTraffic {
             {
                 continue;
             }
-            let target_red = color_stop(target).is_some();
+            let target_red = color_stop(target);
             let merge = !is_approach(target)
                 && vehicle.planned_successor.is_none()
                 && !target_red

@@ -85,18 +85,24 @@ fn rtor_thresholds(config: SignalControllerConfig, profile: DriverProfile) -> Rt
     }
 }
 
-pub(super) fn signal_stop(lane: &DirectedLane) -> f64 {
-    (lane.length - SIGNAL_STOP_MARGIN).max(0.0)
+impl OpenWorldTraffic {
+    fn signal_stop(&self, lane: &DirectedLane, length: f64) -> f64 {
+        const FRONT_CLEARANCE_M: f64 = 0.5;
+        match self.lane_signs[lane.index].stop_edge {
+            Some(edge) => edge - length * 0.5 - FRONT_CLEARANCE_M,
+            None => lane.length - SIGNAL_STOP_MARGIN,
+        }
+        .max(0.0)
+    }
 }
 
-pub(super) fn red_or_yellow_stop(
-    lane: &DirectedLane,
-    signals: &JunctionSignalController,
-) -> Option<f64> {
-    let (id, group) = lane.signal_junction_id.zip(lane.signal_group)?;
-    (signals.lane_color(id, group, lane.approach_direction, lane.left_turn_only)
-        != SignalColor::Green)
-        .then(|| signal_stop(lane))
+pub(super) fn red_or_yellow(lane: &DirectedLane, signals: &JunctionSignalController) -> bool {
+    lane.signal_junction_id
+        .zip(lane.signal_group)
+        .is_some_and(|(id, group)| {
+            signals.lane_color(id, group, lane.approach_direction, lane.left_turn_only)
+                != SignalColor::Green
+        })
 }
 
 pub(super) type Occupant = (u64, f64, f64);
@@ -663,7 +669,8 @@ impl OpenWorldTraffic {
         for vehicle in self.road_users() {
             let lane = &self.network.driving_lanes[vehicle.lane_index];
             if let Some((id, group)) = lane.signal_junction_id.zip(lane.signal_group) {
-                let distance = signal_stop(lane) - vehicle.s_along_lane;
+                let distance = self.signal_stop(lane, vehicle.dimensions(self.config).0)
+                    - vehicle.s_along_lane;
                 let distance = if distance.abs() < 1e-6 { 0.0 } else { distance };
                 let entry = demand.entry(id).or_default();
                 if lane.left_turn_only {
@@ -963,7 +970,8 @@ impl OpenWorldTraffic {
             vacate(&mut occupants, &vehicle);
             let observed = perceived.as_deref().unwrap_or(&occupants);
             let light_stop = |lane: &DirectedLane| {
-                view.map_or_else(|| red_or_yellow_stop(lane, signals), |v| v.stop(lane))
+                view.map_or_else(|| red_or_yellow(lane, signals), |v| v.red_or_yellow(lane))
+                    .then(|| self.signal_stop(lane, length))
             };
             let center_clearance = |id| {
                 self.vehicle_by_id(id).map_or(length, |leader| {
@@ -1072,10 +1080,10 @@ impl OpenWorldTraffic {
                 cruise = cruise.min(rtor.max_turn_speed_mps);
             }
             let rush_light = model == TrafficModelPreset::CarlaTm
-                && red_or_yellow_stop(lane, signals).is_some()
+                && red_or_yellow(lane, signals)
                 && vehicle.tm_ignore_light(self.dawdle_seed, parameters.ignore_lights_ratio);
             let past_line = model == TrafficModelPreset::CarlaTm
-                && original.s_along_lane > signal_stop(lane) + 1e-6;
+                && original.s_along_lane > self.signal_stop(lane, length) + 1e-6;
             let pass_signal =
                 (rtor_permitted && model != TrafficModelPreset::CarlaTm) || rush_light || past_line;
             let mut stop_line = if pass_signal {
@@ -1104,7 +1112,7 @@ impl OpenWorldTraffic {
                     .clone()
                     .all(|next| !self.junction_route_open(next, observed))
             {
-                let junction_stop = signal_stop(lane);
+                let junction_stop = self.signal_stop(lane, length);
                 if stop_line.is_none_or(|stop| junction_stop < stop) {
                     stop_line = Some(junction_stop);
                     line_reason = StopReason::BlockedExit;
@@ -1180,9 +1188,9 @@ impl OpenWorldTraffic {
             consider_stop(sign_stop, StopReason::Sign);
             if let Some(change) = vehicle.lane_change {
                 let target = &self.network.driving_lanes[change.target_lane];
-                let end = light_stop(target).unwrap_or_else(|| signal_stop(target));
+                let end = self.signal_stop(target, length);
                 consider_stop(
-                    (end.min(signal_stop(lane)) - vehicle.s_along_lane).max(0.0),
+                    (end.min(self.signal_stop(lane, length)) - vehicle.s_along_lane).max(0.0),
                     StopReason::LaneChange,
                 );
             }
@@ -1538,8 +1546,9 @@ impl OpenWorldTraffic {
                 }
                 if motion.is_none()
                     && !(path.is_empty() && pass_signal)
-                    && let Some(stop) = red_or_yellow_stop(lane, signals)
+                    && red_or_yellow(lane, signals)
                 {
+                    let stop = self.signal_stop(lane, length);
                     // If the light changed after the vehicle passed the line, hold its position.
                     limited_by_traffic |= s > stop.max(lane_start_s);
                     s = s.min(stop.max(lane_start_s));
@@ -1564,7 +1573,7 @@ impl OpenWorldTraffic {
                 });
                 let open_count = available.clone().count();
                 if motion.is_none() && open_count == 0 && !lane.is_junction_lane {
-                    s = signal_stop(lane).max(lane_start_s);
+                    s = self.signal_stop(lane, length).max(lane_start_s);
                     vehicle.speed = 0.0;
                     limited_by_traffic = true;
                     break;
@@ -1577,7 +1586,7 @@ impl OpenWorldTraffic {
                     && open_count > 0
                     && !available.clone().any(|open| open == next)
                 {
-                    s = signal_stop(lane).max(lane_start_s);
+                    s = self.signal_stop(lane, length).max(lane_start_s);
                     vehicle.speed = 0.0;
                     limited_by_traffic = true;
                     break;
@@ -1760,6 +1769,7 @@ impl OpenWorldTraffic {
         } = motion;
         let impacts = self.resolve_impacts(vehicles, cyclists, pedestrians, paths, dt)?;
         for vehicle in vehicles.iter_mut() {
+            let length = vehicle.dimensions(self.config).0;
             if let Some(step) = vehicle
                 .longitudinal_step
                 .as_mut()
@@ -1772,8 +1782,13 @@ impl OpenWorldTraffic {
                     .finish(step);
                 let mut left = step.travel_m;
                 for &(lane, start, end) in &path.segments {
-                    if let Some(line) =
-                        red_or_yellow_stop(&self.network.driving_lanes[lane], &self.signals)
+                    let lane = &self.network.driving_lanes[lane];
+                    // A missed clearance target alone is not a crossing.
+                    let line = self.lane_signs[lane.index].stop_edge.map_or_else(
+                        || self.signal_stop(lane, length),
+                        |edge| edge - length * 0.5,
+                    );
+                    if red_or_yellow(lane, &self.signals)
                         && start <= line
                         && line < end.min(start + left)
                     {
@@ -2073,7 +2088,8 @@ impl OpenWorldTraffic {
             return false;
         }
         // Require slowing near the stop line before checking cross-traffic and pedestrians.
-        if signal_stop(lane) - vehicle.s_along_lane > 1.5 || vehicle.speed > rtor.max_stop_speed_mps
+        if self.signal_stop(lane, vehicle.dimensions(self.config).0) - vehicle.s_along_lane > 1.5
+            || vehicle.speed > rtor.max_stop_speed_mps
         {
             return false;
         }
@@ -2196,9 +2212,8 @@ impl OpenWorldTraffic {
         let params = driver_parameters(self.traffic_model_params, car.driver_profile);
         let friction = self.effective_friction_at(car.pose.position);
         let mut stop = self.conflict_stop_distance(car, occupied, false);
-        if let Some(line) = red_or_yellow_stop(lane, &self.signals)
-            && line >= car.s_along_lane
-        {
+        let line = self.signal_stop(lane, car.dimensions(self.config).0);
+        if red_or_yellow(lane, &self.signals) && line >= car.s_along_lane {
             stop = stop.min(line - car.s_along_lane);
         }
         if stop.is_finite() {
