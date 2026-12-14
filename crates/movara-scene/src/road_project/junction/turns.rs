@@ -84,7 +84,7 @@ pub(in crate::road_project) fn validate_turns(
         return Ok(rules);
     }
     if !project.grid {
-        return Err(invalid("Turn rules require grid mode"));
+        return Err(invalid("Enable junctions before assigning turns"));
     }
     let axes = axes(project)?;
     for road in &project.roads {
@@ -102,7 +102,7 @@ pub(in crate::road_project) fn validate_turns(
                 .and_then(|(&a, &b)| crossing(a, b));
             if position.is_none() {
                 return Err(invalid(format!(
-                    "No grid crossing between roads {id} and {cross}"
+                    "Roads {id} and {cross} have custom turns. Restore default turns before removing the intersection."
                 )));
             }
             let available = options(road, lane);

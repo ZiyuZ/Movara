@@ -16,14 +16,23 @@ struct Cut {
     junction: String,
 }
 
-// A perpendicular road's origin projects onto this axis at the crossing.
+// Godot Vector2 uses single precision. Match the canvas angle tolerance on
+// rotated blocks and solve the two axes at their actual intersection.
+const ANGLE_TOLERANCE: f64 = 1e-5;
+
 pub(super) fn crossing_stations(a: PlanGeometry, b: PlanGeometry) -> Option<[f64; 2]> {
-    if (a.hdg - b.hdg).cos().abs() > 1e-10 {
+    let dot = (a.hdg - b.hdg).cos();
+    if dot.abs() > ANGLE_TOLERANCE {
         return None;
     }
     let project =
         |g: PlanGeometry, h: PlanGeometry| (h.x - g.x) * g.hdg.cos() + (h.y - g.y) * g.hdg.sin();
-    Some([project(a, b), project(b, a)])
+    let (s, t) = (project(a, b), project(b, a));
+    if dot.abs() <= 1e-10 {
+        return Some([s, t]);
+    }
+    let scale = (1. - dot * dot).recip();
+    Some([(s + dot * t) * scale, (t + dot * s) * scale])
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -103,7 +112,7 @@ fn link_segments(from: &mut RoadSpec, to: &mut RoadSpec) -> Result<(), CoreError
         || to.predecessor.is_some()
         || dx.hypot(dy) > 1e-7
         || angle.cos() < 0.
-        || angle.sin().abs() > 1e-10
+        || angle.sin().abs() > ANGLE_TOLERANCE
         || before.left.len() != after.left.len()
         || before.right.len() != after.right.len()
     {
@@ -167,7 +176,7 @@ pub(in crate::road_project) fn grid(
         let y = sources[&b].1.geometries[0];
         let Some([s, t]) = crossing_stations(x, y) else {
             return Err(invalid(format!(
-                "Grid roads {a} and {b} must cross at a right angle"
+                "Roads {a} and {b} overlap. Separate them or connect them at a right angle."
             )));
         };
         let junction = if grid_mode {
