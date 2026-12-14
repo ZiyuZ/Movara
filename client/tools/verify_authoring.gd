@@ -58,6 +58,18 @@ func _initialize() -> void:
 	check(draft.details.streetscape and not draft.details.trees.is_empty(), draft.edit_error)
 	draft.history(false)
 	check(not draft.details.streetscape and draft.details.trees.is_empty(), "Partial infill after undo")
+	# Opening an old map must not silently change its simulation. A gesture
+	# that introduces a crossing opts in atomically, including undo and redo.
+	var legacy := Project.new()
+	var avenue := ProjectSettings.globalize_path("res://../assets/examples/avenue.movara.json")
+	check(legacy.read(avenue).is_empty() and not legacy.grid and not legacy.dirty(), "Legacy source changed on open")
+	var saved := legacy.encode()
+	legacy.add(Vector2(0, -40), Vector2(0, 40))
+	check(legacy.grid and legacy.junctions().size() == 1, "No automatic junction in an old draft")
+	legacy.history(false)
+	check(saved == legacy.encode() and not legacy.dirty(), "Undo did not restore the old source")
+	legacy.history(true)
+	check(legacy.grid and legacy.junctions().size() == 1, "Redo lost automatic junction")
 	# Optional cross-process parity check using a previously generated CLI copy.
 	var args := OS.get_cmdline_user_args()
 	if not args.is_empty():
