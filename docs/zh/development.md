@@ -6,13 +6,13 @@
 
 | 模块 | 目录 | 职责 |
 | --- | --- | --- |
-| 仿真核心 | `crates/movara-core` | 地图解析、世界状态、主体行为、运动、接触、录制与检查点 |
+| 仿真核心 | `crates/movara-core` | 地图解析、世界状态、主体行为、运动、接触、事件与快照 |
 | [场景制作与编译](scene/README.md) | `crates/movara-scene` | 工程编辑命令行、道路编译、源地图与场景包路网读取 |
 | 独立服务端 | `crates/movara-server` | 无界面命令行运行与局域网多终端托管 |
 | Godot 绑定 | `crates/movara-gdext` | 通过 `godot-rust`（`gdext`）导出核心接口 |
 | Python 绑定 | `crates/movara-py` | 通过 `PyO3` 导出进程内 Python 扩展模块 |
 | Godot 客户端 | `client/` | Godot 4 双视角统一客户端与界面设计文档 |
-| Python 接口 | `python/` | Python 高层封装、类型存根、测试、示例与 API 文档 |
+| Python 接口 | `python/` | Python 本地与远程会话、实验配置、测试和性能基准 |
 
 仓库根目录下维护唯一的 `Cargo.toml` Workspace，所有 Rust crate 共享同一份 `Cargo.lock` 与 `.cache/target` 构建目录。Python 包在 `python/pyproject.toml` 下由 `uv` 管理。
 
@@ -31,25 +31,23 @@
 
 Windows 原生环境为主开发与优先验收平台，保留跨平台目标。日常开发优先使用 Git Bash（`gbash`）、Python 或 `xonsh`，配合本机已安装的 Rust 版 `coreutils`，仅在需要特定 Windows Shell 能力时再使用 PowerShell。Rust 编译与检查统一调用 `cargo.exe`（MSVC 工具链）。
 
-平台严格采用三种语言分工：
+以下分工描述现有工程。下一阶段的工作台与运行环境见[路线图](ROADMAP.md)。
 
-- **Rust**：承担全部核心算法、OpenDRIVE 解析、局域网同步协议、Windows 方向盘力反馈，以及 `gdext` 与 `PyO3` 薄绑定层。
+- **Rust**：承担交通仿真、场景编译、OpenDRIVE 解析、局域网同步协议以及 `gdext` 与 `PyO3` 绑定。
 - **GDScript**：承担 Godot 4 客户端的 3D 场景装配、镜头与后视镜、骨骼动画混合、端内标定、多窗口 HUD 与 2D 态势控制台界面。重型交通仿真算法不写在 GDScript 中。
 - **Python**：面向研究者提供实验控制接口、批量场景脚本、强化学习策略接入与数据分析。
 
-原生底层能力（OpenDRIVE 解析、Windows DirectInput 方向盘力反馈）优先采用纯 Rust 实现。仅在确无纯 Rust 替代方案（如厂商闭源硬件 SDK）时，才以独立动态链接库隔离引入，不污染主构建链。
+仿真与场景算法优先采用纯 Rust 实现。平台专用设备接口与厂商 SDK 放在宿主边界。
 
 ## 依赖选型与边界
 
-| 领域 | 选型方向 | 说明 |
+| 领域 | 当前实现 | 说明 |
 | --- | --- | --- |
 | Godot 绑定 | `godot-rust`（`gdext`） | 进程内直连 `movara-core`，封装唯一 `CoordTransform`（Z-up 与 Y-up 互转） |
-| Python 绑定 | `PyO3` + `maturin` | 无头零拷贝进程内批跑 |
-| 3D 引擎与主车物理 | Godot 4.7+（Forward+ / Vulkan + Jolt Physics） | 承载 2D/3D 双视角、主车四轮悬挂物理与程序化场景 |
-| OpenDRIVE 解析 | 纯 Rust（`roxmltree` / `quick-xml` 自研解析器） | 覆盖 RoadRunner 导出子集，便于扩展人行道与过街语义 |
-| 几何与接触 | `parry` / 自研扫掠检测 | 完整轮廓区间接触与空间查询 |
-| CPU 并行 | `rayon` | 配合主体独立随机源保证确定性 |
-| Windows 方向盘 FFB | `windows` crate（DirectInput 8） | 直接调用系统 `dinput8.dll` 实现恒力、弹簧回正、阻尼与震动 |
+| Python 绑定 | `PyO3` + `maturin` | 本地无头仿真。实体快照从字节缓冲复制为 NumPy 数组 |
+| 三维引擎与主车物理 | Godot 4 与 Jolt Physics | GDScript 计算悬架和控制力，物理引擎处理射线、刚体运动和碰撞响应 |
+| OpenDRIVE 解析 | Rust 与 `roxmltree` | 覆盖 OpenDRIVE 子集，支持路网、信号与人行道语义 |
+| 几何与交通接触 | Rust 轮廓扫掠检测 | `contact.rs` 检测平面轮廓，路网接触处理另核对高程分离、接触时刻和碰前速度 |
 
 核心依赖要求免费开源，需商业授权的库不进入核心依赖。外部模型训练与道路制作位于外部工具链（如 PyTorch、RoadRunner、Blender），内核不内置自动微分、训练框架或道路编辑器。
 
@@ -57,10 +55,9 @@ Windows 原生环境为主开发与优先验收平台，保留跨平台目标。
 
 为控制增量编译耗时与 `target/` 体积，仓库遵循以下工程配置：
 
-1. **独立绑定 crate 隔离过程宏**：核心业务逻辑全部保留在纯 Rust 的 `movara-core` 中。日常开发与单元测试优先执行 `cargo.exe test -p movara-core`，仅在跨语言接口变更时重新编译 `movara-gdext` 或 `movara-py`。
+1. **按范围构建**。日常使用 `cargo.exe test -p movara-core` 或 `cargo.exe test -p movara-scene`。需要验证服务器和 Python 绑定时可用 `cargo.exe build --workspace --exclude movara-gdext --locked`。交付前检查完整工作区和受影响的宿主。
 2. **单一 Workspace 共享缓存**：所有 crate 共用 `.cache/target`，避免 `gdext` 与 `PyO3` 重复编译相同依赖。
 3. **开发期调试信息分级**：根目录 `Cargo.toml` 在 `[profile.dev]` 中设置 `debug = "line-tables-only"`，在 `[profile.dev.package."*"]` 中设置 `debug = 0` 与 `opt-level = 1`，减小 PDB 体积并保持调试期运行流畅。
-4. **快速链接器**：进入实现阶段后，在 `.cargo/config.toml` 中配置 Windows `lld-link`（或 `rust-lld`），缩短动态库（`.dll` / `.pyd`）链接耗时。
 
 ## 开发命令
 
@@ -78,7 +75,7 @@ Windows 原生环境为主开发与优先验收平台，保留跨平台目标。
 | `cargo.exe test -p movara-scene` | 检查道路编译、场景包和[原生命令行编辑](scene/cli.md) |
 | `just rumdl` | 格式化并检查全部 Markdown 文档 |
 
-Python 侧使用 `uv` 管理虚拟环境，使用 `ruff` 负责检查与格式化，`ty` 负责类型检查。相关命令在进入实现阶段后接入 `justfile`。
+Python 侧使用 `uv` 管理虚拟环境，使用 `ruff` 检查和格式化。测试前构建当前版本的调试服务器与 Python 扩展，避免将旧二进制的行为归因于当前源码。Windows 下在包含当前扩展、NumPy 和 pytest 的环境中，从仓库根目录运行 `python -m pytest python/tests`。`just test` 仅执行 Rust 测试。
 
 ## 代码与语言规范
 
