@@ -1,4 +1,4 @@
-extends ConfirmationDialog
+extends "res://scripts/editor/editor_dialog.gd"
 ## The caller keeps the active draft until confirmation. No command is replayed.
 
 const Project := preload("res://scripts/editor/road_project.gd")
@@ -19,6 +19,7 @@ func setup(strings: Strings) -> void:
 	ok_button_text = strings.text("Apply edits", "应用修改")
 	cancel_button_text = strings.text("Cancel", "取消")
 	var panel := VBoxContainer.new()
+	panel.add_theme_constant_override("separation", 12)
 	add_child(panel)
 	var header := HBoxContainer.new()
 	panel.add_child(header)
@@ -28,24 +29,38 @@ func setup(strings: Strings) -> void:
 	_original.toggled.connect(_compare)
 	header.add_child(_original)
 	var body := HBoxContainer.new()
+	body.add_theme_constant_override("separation", 12)
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	panel.add_child(body)
 	_map.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_map.inspecting = true
 	_map.resized.connect(_map.fit_roads)
 	body.add_child(_map)
-	_changes.custom_minimum_size.x = 250
+	_changes.custom_minimum_size.x = 270
+	_changes.add_theme_constant_override("v_separation", 8)
 	_changes.item_selected.connect(_focus_change)
 	body.add_child(_changes)
-	_values.custom_minimum_size.y = 64
+	_values.custom_minimum_size.y = 80
 	_values.selection_enabled = true
 	panel.add_child(_values)
 	var note := Label.new()
-	note.text = strings.text("One undo restores the draft. Test the network with F5 after applying.", "整批可一步撤销。应用后按 F5 编译并试跑。")
+	note.theme_type_variation = &"MutedLabel"
+	note.text = strings.text("Undo all edits in one step. Press F5 to test.", "修改可一次撤销。按 F5 试跑。")
 	panel.add_child(note)
 
 
 func present(project: Project, data: Dictionary, strings: Strings) -> void:
+	var text := get_theme_color("text", "Movara")
+	var panel := DialogTheme.box(get_theme_color("surface", "Movara"), get_theme_color("border", "Movara"), 10)
+	_values.add_theme_stylebox_override("normal", panel)
+	_values.add_theme_color_override("default_color", text)
+	_changes.add_theme_stylebox_override("panel", panel)
+	_changes.add_theme_color_override("font_color", text)
+	_changes.add_theme_color_override("font_selected_color", get_theme_color("accent", "Movara"))
+	var selected := DialogTheme.box(get_theme_color("accent_fill", "Movara"), Color.TRANSPARENT, 4)
+	for state in ["selected", "selected_focus", "hovered_selected", "hovered_selected_focus"]:
+		_changes.add_theme_stylebox_override(state, selected)
+	_changes.add_theme_stylebox_override("hovered", DialogTheme.box(get_theme_color("hover", "Movara"), Color.TRANSPARENT, 4))
 	candidate = data
 	_before = {"roads": project.roads, "models": project.models, "details": project.details, "grid": project.grid}
 	_original.set_pressed_no_signal(false)
@@ -63,7 +78,7 @@ func present(project: Project, data: Dictionary, strings: Strings) -> void:
 	get_ok_button().disabled = data.changes.is_empty()
 	_map.chinese = strings.language == "zh"
 	_compare(false)
-	popup_centered_clamped(Vector2i(900, 550))
+	_popup_sized(Vector2i(940, 620))
 
 
 func _compare(original: bool) -> void:

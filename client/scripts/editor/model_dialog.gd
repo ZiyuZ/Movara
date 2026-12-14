@@ -1,4 +1,4 @@
-extends ConfirmationDialog
+extends "res://scripts/editor/editor_dialog.gd"
 
 signal changed
 
@@ -13,12 +13,14 @@ var _remove: Button
 func setup(strings: RefCounted) -> void:
 	title = strings.text("Static models", "静态模型")
 	ok_button_text = strings.text("Apply", "应用")
+	cancel_button_text = strings.text("Cancel", "取消")
 	var grid := GridContainer.new()
 	grid.columns = 2
-	grid.add_theme_constant_override("v_separation", 8)
+	grid.add_theme_constant_override("v_separation", 10)
 	grid.add_theme_constant_override("h_separation", 14)
 	add_child(grid)
 	_label(grid, strings.text("Instance", "实例"))
+	_selector.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	grid.add_child(_selector)
 	_selector.item_selected.connect(_select)
 	for caption in ["X (m)", "Y (m)", "Z (m)", strings.text("Yaw (°)", "朝向 (°)"), strings.text("Scale", "缩放")]:
@@ -28,6 +30,7 @@ func setup(strings: RefCounted) -> void:
 		field.min_value = 0.001 if _fields.size() == 4 else -1e7
 		field.max_value = 1000 if _fields.size() == 4 else 1e7
 		field.step = 0.001
+		field.select_all_on_focus = true
 		grid.add_child(field)
 		_fields.append(field)
 	_label(grid, strings.text("Tint", "着色"))
@@ -41,11 +44,17 @@ func setup(strings: RefCounted) -> void:
 func _label(grid: GridContainer, caption: String) -> void:
 	var label := Label.new()
 	label.text = caption
+	label.theme_type_variation = &"MutedLabel"
 	grid.add_child(label)
 
 
 func open_project(project: Project, index := -1) -> void:
 	_project = project
+	_remove.add_theme_color_override("font_color", get_theme_color("danger", "Movara"))
+	for state in ["normal", "hover", "pressed", "focus"]:
+		_tint.add_theme_stylebox_override(state, get_theme_stylebox(state, "Button"))
+	_tint.get_popup().add_theme_stylebox_override("panel",
+		DialogTheme.box(get_theme_color("card", "Movara"), get_theme_color("border", "Movara"), 12))
 	_selector.clear()
 	for item: Dictionary in project.models:
 		_selector.add_item("M%d" % item.id)

@@ -1,4 +1,4 @@
-extends ConfirmationDialog
+extends "res://scripts/editor/editor_dialog.gd"
 ## Only explicit overrides are stored. Geometry and lane choices come from the compiler.
 
 const Project := preload("res://scripts/editor/road_project.gd")
@@ -14,9 +14,11 @@ var _reset: Button
 
 
 func _ready() -> void:
+	super()
 	_grid.columns = 4
 	_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_grid.add_theme_constant_override("h_separation", 10)
+	_grid.add_theme_constant_override("v_separation", 8)
 	_scroll.add_child(_grid)
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	add_child(_scroll)
@@ -35,6 +37,8 @@ func _guard(buttons: Dictionary) -> void:
 		count += int(button.button_pressed)
 	for button: Button in buttons.values():
 		button.disabled = count == 1 and button.button_pressed
+		button.add_theme_stylebox_override("disabled", button.get_theme_stylebox("pressed"))
+		button.add_theme_color_override("font_disabled_color", get_theme_color("accent", "Movara"))
 
 
 func present(project: Project, canvas: Canvas, junction: Dictionary, strings: Strings) -> void:
@@ -67,7 +71,9 @@ func present(project: Project, canvas: Canvas, junction: Dictionary, strings: St
 		for turn: String in labels:
 			var button := Button.new()
 			button.text = labels[turn]
-			button.custom_minimum_size.x = 88
+			button.custom_minimum_size = Vector2(88, 36)
+			button.add_theme_color_override("font_pressed_color", get_theme_color("accent", "Movara"))
+			button.add_theme_color_override("font_hover_pressed_color", get_theme_color("accent", "Movara"))
 			button.toggle_mode = true
 			button.disabled = not turn in item.options
 			if not button.disabled:
@@ -78,7 +84,7 @@ func present(project: Project, canvas: Canvas, junction: Dictionary, strings: St
 		_guard(buttons)
 		_rows.append({"road": road, "cross": cross, "lane": lane, "buttons": buttons})
 	_scroll.scroll_vertical = 0
-	popup_centered_clamped(Vector2i(550, mini(470, 110 + _rows.size() * 46)))
+	_popup_sized(Vector2i(570, mini(510, 152 + _rows.size() * 44)))
 
 
 func _apply() -> void:
