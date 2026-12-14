@@ -65,9 +65,12 @@ func _initialize() -> void:
 	var conflict := Project.new()
 	conflict.add(Vector2.ZERO, Vector2(90, 0))
 	conflict.add(Vector2(20, -30), Vector2(20, 30))
+	var crossing := library.save(conflict, "Four-way junction")
+	check(crossing.ok and crossing.entry.can_run, "Automatic junction not runnable")
+	conflict.add(Vector2(24, -30), Vector2(24, 30))
 	var draft := library.save(conflict, "Conflicting roads")
 	check(draft.ok and not draft.entry.can_run and not draft.entry.issue.is_empty(), "Keep editable conflict " + str(draft))
-	for item in [entry, saved.entry, copy.entry, draft.get("entry", entry)]:
+	for item in [entry, saved.entry, copy.entry, crossing.get("entry", entry), draft.get("entry", entry)]:
 		library._cleanup(item.output)
 	library._cleanup(test)
 	if not failed:

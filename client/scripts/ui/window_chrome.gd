@@ -9,7 +9,7 @@ const TITLEBAR_REVEAL_MARGIN := 8.0
 
 enum UiInteractionMode { LOCKED_ALL, MENU_ONLY, MENU_AND_TOOLBAR, FULL_INTERACTIVE }
 
-signal return_to_editor
+signal navigate_back
 signal window_changed
 signal toolbar_layout_changed
 
@@ -34,6 +34,8 @@ var _windowed_rect: Rect2i
 var _resize_handles: Array[Control] = []
 var _btn_view: Button
 var _return := Button.new()
+var _brand := HBoxContainer.new()
+var _page := HBoxContainer.new()
 var _btn_play: Button
 var _btn_mode: Button
 var _btn_env: DropdownButton
@@ -73,21 +75,28 @@ func build(palette: CommandPalette, strings: UiStrings, baseline: String, traffi
 		hbox.mouse_filter = Control.MOUSE_FILTER_PASS
 		gui_input.connect(_on_titlebar_input)
 
-	ClientIcons.add_brand_icon(hbox, native_enabled)
+	hbox.add_child(_brand)
+	ClientIcons.add_brand_icon(_brand, native_enabled)
 	var brand := Label.new()
 	_brand_label = brand
 	brand.text = "MOVARA"
 	brand.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	brand.theme_type_variation = &"AccentLabel"
 	brand.add_theme_font_size_override("font_size", 15)
-	hbox.add_child(brand)
+	_brand.add_child(brand)
 
-	_build_titlebar_menus(hbox, baseline, traffic, weather, sun)
-	_strings.label(_return, "Edit  Esc", "返回编辑  Esc")
-	_return.theme_type_variation = &"PrimaryButton"
-	_return.pressed.connect(func() -> void: return_to_editor.emit())
+	_return.theme_type_variation = &"PanelIconButton"
+	_return.icon = preload("res://scripts/ui/ui_theme.gd")._svg('<path d="M20 12H4m7-7-7 7 7 7" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>', 24, 24)
+	_return.custom_minimum_size.x = 38
+	_return.focus_mode = Control.FOCUS_NONE
+	_return.pressed.connect(navigate_back.emit)
 	hbox.add_child(_return)
 	_return.hide()
+	_build_titlebar_menus(hbox, baseline, traffic, weather, sun)
+	_page.mouse_filter = Control.MOUSE_FILTER_PASS
+	_page.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_page.hide()
+	hbox.add_child(_page)
 	_search_slot = Control.new()
 	_search_slot.mouse_filter = Control.MOUSE_FILTER_PASS
 	_search_slot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -131,6 +140,18 @@ func build(palette: CommandPalette, strings: UiStrings, baseline: String, traffi
 	if native_enabled:
 		_build_window_controls(hbox)
 	set_ui_interaction_mode(_ui_interaction_mode)
+
+
+func mount_header(header: Control) -> void:
+	header.reparent(_page, false)
+
+
+func show_page(editing: bool, returning: bool, return_label: String) -> void:
+	_page.visible = editing
+	_search_slot.visible = not editing
+	_return.visible = editing or returning
+	_return.tooltip_text = return_label
+	_brand.visible = not _return.visible
 
 
 func menu_open() -> bool:

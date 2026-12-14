@@ -160,14 +160,16 @@ func _run() -> void:
 		_check(editor._map.visible and trial.snapshot.tick == tick, "View changed trial state")
 		editor._stop()
 	_check(project.selection == 1 and editor.canvas._zoom == zoom and project.dirty(), "Draft lost")
-	editor.canvas.road_drawn.emit(Vector2(0, -30), Vector2(0, 30))
+	editor.canvas.road_drawn.emit(Vector2(-30, project.roads[0].start[1]), Vector2(30, project.roads[0].start[1]))
 	editor._start()
 	while editor.trial.candidate:
 		await process_frame
-	_check(editor.trial.session == null and editor._status.text.contains("overlap"), "Missing conflict")
+	_check(editor.trial.session == null and editor._status.text.contains("overlap"), "Missing conflict " + editor._status.text)
 	editor._history(false)
 	editor._history(false)
 	_check(not project.dirty(), "Undo missed saved state")
+	await _mixed_junctions(editor)
+
 	editor._read(ProjectSettings.globalize_path("res://../assets/examples/avenue.movara.json"))
 	_key(KEY_F5)
 	while editor.trial.candidate:
@@ -175,7 +177,7 @@ func _run() -> void:
 	_check(editor.trial.session != null, "Example could not start")
 	if editor.trial.session:
 		_key(KEY_TAB)
-		_check(_buildings(editor._preview).size() == project.details.buildings.size() and not project.details.buildings.is_empty(), "Example buildings missing")
+		_check(_buildings(editor._preview).size() == editor.project.details.buildings.size() and not editor.project.details.buildings.is_empty(), "Example buildings missing")
 		await _shot("avenue")
 		editor.request_close()
 		_check(editor.trial.session == null and app._editor == editor, "Back skipped draft")
@@ -197,10 +199,49 @@ func _run() -> void:
 	quit(1 if failed else 0)
 
 
+func _mixed_junctions(editor: Node) -> void:
+	editor._new_project()
+	var c: Control = editor.canvas
+	var center := c.get_global_rect().get_center()
+	for pair in [[Vector2(-450, 0), Vector2(450, 0)], [Vector2(0, 3), Vector2(6, 220)],
+			[Vector2(-235, -218), Vector2(-227, 218)], [Vector2(230, -218), Vector2(232, -6)]]:
+		_mouse(center + pair[0], true)
+		_mouse(center + pair[1], false)
+		await process_frame
+	_check(editor.project.roads.size() == 4 and editor.project.junctions().size() == 1, "Drawing mixed crossings")
+	_check(editor._property_panel.get_rect().end.x <= c.size.x and editor._property_panel.size.y < c.size.y, "Inspector overflow")
+	var edit: PopupMenu = editor._commands.menus.edit
+	edit.index_pressed.emit(0)
+	_check(editor.project.roads.size() == 3, "Menu undo")
+	edit.index_pressed.emit(1)
+	_check(editor.project.roads.size() == 4, "Menu redo")
+	editor._run.pressed.emit()
+	while editor.trial.candidate:
+		await process_frame
+	if not editor.trial.session:
+		_check(false, "T / cross compilation: " + editor._status.text)
+		return
+	_check(editor.trial.session.map.entry_lanes.size() == 6, "Incorrect entry count")
+	app._chrome._return.pressed.emit()
+	_check(editor.visible and editor.project.roads.size() == 4 and not editor.trial.session, "Back lost draft")
+	editor._new_project()
+	for pair in [[Vector2(-320, 145), Vector2(320, -145)], [Vector2(-95, -224), Vector2(117, 220)]]:
+		_mouse(center + pair[0], true)
+		_mouse(center + pair[1], false)
+		await process_frame
+	_check(editor.project.junctions().size() == 1, "Rotated road did not snap to crossing")
+	editor._start()
+	while editor.trial.candidate:
+		await process_frame
+	_check(editor.trial.session != null, "Rotated crossing failed: " + editor._status.text)
+	if editor.trial.session:
+		editor._stop()
+
+
 func _test_junction(prefix: String) -> void:
 	var editor := app._editor
 	editor._new_project()
-	editor._market.pressed.emit()
+	editor._import_asset(ProjectSettings.globalize_path("res://../assets/examples/crossroads.edits.json"))
 	await process_frame
 	var preview := editor._edits
 	_check(preview.visible and editor.project.roads.is_empty(), "Review changed the draft")
@@ -246,7 +287,7 @@ func _test_junction(prefix: String) -> void:
 	else:
 		_check(false, "Market trial failed: " + editor._status.text)
 	editor._new_project()
-	editor._example.pressed.emit()
+	editor._read(ProjectSettings.globalize_path("res://../assets/examples/junction.movara.json"))
 	var doc := editor.project
 	if doc.roads.size() != 2:
 		_check(false, "T-junction example not loaded")
@@ -254,7 +295,7 @@ func _test_junction(prefix: String) -> void:
 	var source := doc.encode()
 	editor.canvas.road_selected.emit(1)
 	editor._delete()
-	_check(doc.roads.is_empty(), "Dangling branch after deletion")
+	_check(doc.roads.size() == 1 and doc.roads[0].id == 2, "Deleting the main road also removed the independent side road")
 	editor._history(false)
 	_check(doc.encode() == source and not doc.dirty(), "Junction undo lost geometry")
 	editor.canvas.road_selected.emit(2)
@@ -314,7 +355,7 @@ func _test_junction(prefix: String) -> void:
 	DirAccess.remove_absolute(path)
 	editor._new_project()
 	editor.canvas.road_drawn.emit(Vector2(-60, 0), Vector2(60, 0))
-	editor.canvas.branch_drawn.emit(1, Vector2.ZERO, Vector2(0, 45))
-	_check(editor.project.branch_of(1).get("id") == 2, "Canvas branch not recorded")
+	editor.canvas.road_drawn.emit(Vector2.ZERO, Vector2(0, 45))
+	_check(editor.project.roads.size() == 2 and not editor.project.roads[1].has("branch_of"), "Canvas should record independent axes")
 	editor._history(false)
 	editor._history(false)

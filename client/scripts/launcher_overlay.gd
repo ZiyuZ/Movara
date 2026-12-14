@@ -21,22 +21,24 @@ var _local := HBoxContainer.new()
 var _remote: VBoxContainer
 var _tabs := HBoxContainer.new()
 var _edit: Button
+const AppDialog := preload("res://scripts/ui/app_dialog.gd")
 var _files := FileDialog.new()
 var _export := FileDialog.new()
-var _rename := ConfirmationDialog.new()
+var _rename := AppDialog.new()
 var _name := LineEdit.new()
-var _convert := ConfirmationDialog.new()
+var _convert := AppDialog.new()
 var _cancel: Button
 var _cancelled := false
 var _draft := []
 var _allow_editor := true
 var _end: Button
-var _confirm_end := ConfirmationDialog.new()
-var _confirm_remove := ConfirmationDialog.new()
-var _trash := ConfirmationDialog.new()
+var _confirm_end := AppDialog.new()
+var _confirm_remove := AppDialog.new()
+var _trash := AppDialog.new()
 var _removed := ItemList.new()
 var _trash_button: Button
-var _existing := ConfirmationDialog.new()
+var _samples := MenuButton.new()
+var _existing := AppDialog.new()
 var _sources := ItemList.new()
 
 const PALETTE := preload("res://scripts/command_palette.gd")
@@ -152,7 +154,11 @@ func _ready() -> void:
 	left.add_child(_list)
 	_primary(left, "Import scene", "导入场景").pressed.connect(_browse)
 	_action(left, "Import existing maps…", "导入已有地图…", _choose_maps)
-	_action(left, "Import sample district", "导入示例街区", _import_district)
+	_localize(_samples, "Examples  ▾", "示例场景  ▾")
+	_samples.flat = false
+	left.add_child(_samples)
+	_samples.get_popup().id_pressed.connect(_open_sample)
+	_sample_titles()
 	_trash_button = _action(left, "Recently deleted…", "最近删除…", _browse_trash)
 	_editor = _action(left, "New blank scene", "新建空白场景", _blank)
 	_empty = _mode(_local, "globe", "Your library is empty", "场景库为空")
@@ -332,12 +338,20 @@ func _select(index: int) -> void:
 
 func set_language(language: String) -> void:
 	_language = language
+	_sample_titles()
 	for control: Control in _localized:
 		var titles: Array = _localized[control]
 		control.set("text", _text(titles[0], titles[1]))
 	_refresh_controls()
 	_files.title = _text("Import scenes", "导入场景")
 	_export.title = _text("Choose export folder", "选择导出位置")
+	for dialog in [_rename, _convert, _confirm_end, _confirm_remove, _trash, _existing]:
+		dialog.cancel_button_text = _text("Cancel", "取消")
+	_rename.ok_button_text = _text("Rename", "重命名")
+	_confirm_end.ok_button_text = _text("End", "结束")
+	_confirm_remove.ok_button_text = _text("Delete", "删除")
+	_convert.ok_button_text = _text("Create copy", "创建副本")
+	_existing.ok_button_text = _text("Import", "导入")
 	_rename.title = _text("Rename scene", "重命名场景")
 	_existing.title = _text("Select maps to import", "选择要导入的地图")
 	_confirm_end.title = _text("End simulation", "结束仿真")
@@ -644,6 +658,7 @@ func _notification(what: int) -> void:
 
 
 func _refresh_colors() -> void:
+	_samples.get_popup().theme = theme
 	_background.color = get_theme_color("surface", "Movara")
 	for icon in _icons:
 		icon.self_modulate = get_theme_color("accent", "Movara")
@@ -674,6 +689,10 @@ func _switch_page(index: int) -> void:
 
 
 func _setup_dialogs() -> void:
+	_confirm_end.destructive = true
+	_confirm_remove.destructive = true
+	_files.use_native_dialog = true
+	_export.use_native_dialog = true
 	_confirm_end.confirmed.connect(func() -> void: end_requested.emit())
 	add_child(_confirm_end)
 	_confirm_remove.confirmed.connect(func() -> void: _set_removed(_maps[_selected], true))
@@ -730,9 +749,38 @@ func cancel_import() -> void:
 		_cancel.disabled = true
 
 
-func _import_district() -> void:
-	var sample := Library.Package.project_root().path_join("assets/examples/district.movara.json")
-	_import_sources(PackedStringArray([sample]), _text("Garden district", "花园街区"))
+func _sample_titles() -> void:
+	var menu := _samples.get_popup()
+	menu.clear()
+	menu.theme = theme
+	menu.add_item(_text("Garden district", "花园街区"), 0)
+	menu.add_item(_text("Market square", "市集街区"), 1)
+	menu.add_item(_text("T-junction", "丁字路口"), 2)
+
+
+func _open_sample(index: int) -> void:
+	if _busy:
+		return
+	var folder := Library.Package.project_root().path_join("assets/examples")
+	var project := Library.Project.new()
+	var error := ""
+	if index == 1:
+		var source := FileAccess.get_file_as_string(folder.path_join("crossroads.edits.json"))
+		var data := project.preview_batch(source)
+		if data.is_empty() or not project.accept_preview(data):
+			error = project.edit_error
+	else:
+		error = project.read(folder.path_join("district.movara.json" if index == 0 else "junction.movara.json"))
+	if not error.is_empty():
+		show_failure("import", error)
+		return
+	var result := library.save(project, _samples.get_popup().get_item_text(index))
+	if not result.ok:
+		show_failure("import", result.error)
+		return
+	reload(result.entry.id)
+	if _allow_editor:
+		editor_requested.emit(result.entry)
 
 
 func _browse() -> void:

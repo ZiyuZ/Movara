@@ -22,7 +22,6 @@ func _run() -> void:
 	root.add_child(canvas)
 	canvas.size = Vector2(800, 600)
 	canvas.road_drawn.connect(func(a, b): events.append([a, b]))
-	canvas.branch_drawn.connect(func(id, a, b): events.append(["branch", id, a, b]))
 	canvas.road_moved.connect(func(id, a, b): events.append([id, a, b]))
 	canvas.road_selected.connect(func(id): events.append(id))
 	canvas.hint_changed.connect(func(_message): events.append("hint"))
@@ -95,14 +94,16 @@ func _branches() -> bool:
 	var original := [main, branch].duplicate(true)
 	canvas.set_model([main], 7)
 	var origin := canvas.size * 0.5
-	await _drag(origin + Vector2(0, 70), origin + Vector2(12, 161))
-	await _drag(origin + Vector2(0, 70), origin + Vector2(12, 160))
-	# Select a point ten metres from the middle, then drag its upper plus.
-	_button(origin + Vector2(70, 0), true)
-	_button(origin + Vector2(70, 0), false)
-	await _drag(origin + Vector2(70, -46), origin + Vector2(75, -210))
+	# Start on an unselected road, end on the pavement, then pass straight through.
+	canvas.set_model([main], 0)
+	await _drag(origin + Vector2(0, 7), origin + Vector2(12, 210))
 	await _drag(origin + Vector2(-140, -210), origin + Vector2(-132, -10))
-	await _drag(origin + Vector2(-280, -210), origin + Vector2(-280, 0))
+	await _drag(origin + Vector2(140, -210), origin + Vector2(147, 210))
+	await _drag(origin + Vector2(350, 0), origin + Vector2(490, 6))
+	var arm := branch.duplicate()
+	arm.erase("branch_of")
+	canvas.set_model([main, arm], 8)
+	await _drag(origin + Vector2(70, 0), origin + Vector2(140, 8))
 	canvas.set_model([main, branch], 7)
 	await _drag(origin + Vector2(-350, 0), origin + Vector2(-300, 20))
 	canvas.set_model([main, branch], 8)
@@ -110,9 +111,11 @@ func _branches() -> bool:
 	await _drag(origin + Vector2(70, 0), origin + Vector2(140, 34))
 	await _drag(origin + Vector2(70, 0), origin + Vector2(175, 0))
 	var expected := [
-		["branch", 7, Vector2.ZERO, Vector2(0, -23)], "hint",
-		7, ["branch", 7, Vector2(10, 0), Vector2(10, 30)],
-		["branch", 7, Vector2(-20, 0), Vector2(-20, 30)], "hint",
+		[Vector2.ZERO, Vector2(0, -30)],
+		[Vector2(-20, 30), Vector2(-20, 0)],
+		[Vector2(20, 30), Vector2(20, -30)],
+		[Vector2(50, 0), Vector2(70, 0)],
+		[8, Vector2(20, 0), Vector2(20, 30)],
 		"hint", [8, Vector2(10, 0), Vector2(10, 35)], [8, Vector2(20, 0), Vector2(20, 30)], "hint",
 	]
 	if events != expected or original != [main, branch]:

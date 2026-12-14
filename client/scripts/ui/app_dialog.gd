@@ -1,5 +1,5 @@
 extends ConfirmationDialog
-## Keep native modal input and button signals, with an embedded editor frame.
+## Keep native modal input and button signals, with a shared application frame.
 
 const DialogTheme := preload("res://scripts/ui/ui_theme.gd")
 var destructive := false
@@ -64,6 +64,12 @@ func _style() -> void:
 	var panel := DialogTheme.box(get_theme_color("panel", "Movara"), get_theme_color("border", "Movara"), 22, 12)
 	panel.content_margin_top = 64
 	add_theme_stylebox_override("panel", panel)
+	for item in get_children():
+		if item is ItemList:
+			item.add_theme_stylebox_override("panel", DialogTheme.box(get_theme_color("surface", "Movara"), get_theme_color("border", "Movara")))
+			item.add_theme_color_override("font_color", get_theme_color("text", "Movara"))
+			item.add_theme_color_override("font_selected_color", get_theme_color("accent", "Movara"))
+			item.add_theme_stylebox_override("selected", DialogTheme.box(get_theme_color("accent_fill", "Movara"), Color.TRANSPARENT, 4))
 	var action := get_ok_button()
 	action.theme_type_variation = &"PrimaryButton"
 	action.add_theme_color_override("font_focus_color", Color.WHITE)

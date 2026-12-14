@@ -1,4 +1,4 @@
-extends "res://scripts/editor/editor_dialog.gd"
+extends "res://scripts/ui/app_dialog.gd"
 
 signal changed
 

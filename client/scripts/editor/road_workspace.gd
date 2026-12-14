@@ -1,6 +1,7 @@
 extends VBoxContainer
 
 signal closed
+signal navigation_changed
 signal run_ready(session: Session, package: Dictionary)
 
 const Session := preload("res://scripts/client_session.gd")
@@ -25,68 +26,62 @@ var _card := LaneCard.new()
 var _street: Button
 var _lighting := OptionButton.new()
 var _street_active := false
-var _example: Button
-var _market: Button
+const EditorBar := preload("res://scripts/editor/editor_bar.gd")
+var header := HBoxContainer.new()
+var _commands := EditorBar.new()
+var _rail := PanelContainer.new()
+var _buttons: Array[Button]
+var _layer := 0
+var _property_panel := PanelContainer.new()
+var _road_title := Label.new()
 var _edits := preload("res://scripts/editor/edit_preview.gd").new()
 var _remove: Button
 var _title := Label.new()
 var _status := Label.new()
-var _tools: HBoxContainer
+var _tools := HBoxContainer.new()
 var _playback: HBoxContainer
-var _properties: HBoxContainer
-var _undo: Button
-var _redo: Button
+var _properties := VBoxContainer.new()
 var _run: Button
 var _pause: Button
 var _switch: Button
 var _preview: TrialView
 var _lanes := {}
-var _grid := CheckButton.new()
 var _inspector := preload("res://scripts/editor/street_inspector.gd").new()
-var _layer := OptionButton.new()
 var _detail_tools: HBoxContainer
-var _fill: Button
-var _backdrop: Button
 var _height := OptionButton.new()
 var _ramps := OptionButton.new()
 var _straight: Button
 var library := preload("res://scripts/scene_library.gd").new()
 var entry := {}
-var _naming := ConfirmationDialog.new()
+const AppDialog := preload("res://scripts/ui/app_dialog.gd")
+var _naming := AppDialog.new()
 var _name := LineEdit.new()
 var _import := FileDialog.new()
-var _report := ConfirmationDialog.new()
+var _report := AppDialog.new()
 var _draft := []
 var _models := preload("res://scripts/editor/model_dialog.gd").new()
-var _discard := ConfirmationDialog.new()
+var _discard := AppDialog.new()
 var _after_discard: Callable
 
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	add_theme_constant_override("separation", 0)
-	theme = ClientTheme.build("dark")
-	var header := _bar()
-	_button(header, strings.text("Back", "返回"), request_close)
+	add_child(header)
+	header.mouse_filter = Control.MOUSE_FILTER_PASS
+	header.add_theme_constant_override("separation", 6)
+	header.size_flags_horizontal = SIZE_EXPAND_FILL
+	header.add_child(_commands)
+	_commands.apply_theme(theme)
+	theme_changed.connect(func() -> void: _commands.apply_theme(theme))
+	_build_menus()
 	_title.size_flags_horizontal = SIZE_EXPAND_FILL
 	_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	_title.theme_type_variation = &"AccentLabel"
+	_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_title.mouse_filter = MOUSE_FILTER_IGNORE
 	header.add_child(_title)
-	_tools = _row(header)
-	_example = _button(_tools, strings.text("T-junction example", "丁字路口示例"), _example_project)
-	_button(_tools, strings.text("New", "新建"), confirm_discard.bind(_new_project), "Ctrl+N")
-	_backdrop = _button(_tools, strings.text("Backdrop", "背景"), _toggle_details)
-	_backdrop.toggle_mode = true
-	_backdrop.button_pressed = true
-	_button(_tools, strings.text("Import", "导入"), _choose_import)
-	_button(_tools, strings.text("Models", "模型"), _edit_models)
-	_button(_tools, strings.text("Save", "保存"), _save, "Ctrl+S")
-	_button(_tools, strings.text("Save copy", "另存副本"), _save_as, "Ctrl+Shift+S")
-	_tools.add_child(VSeparator.new())
-	_undo = _button(_tools, strings.text("Undo", "撤销"), _history.bind(false), "Ctrl+Z")
-	_redo = _button(_tools, strings.text("Redo", "重做"), _history.bind(true), "Ctrl+Y")
-	_button(_tools, strings.text("Fit", "全图"), canvas.fit_roads, "Home")
-	_run = _button(_tools, strings.text("Test run", "试跑"), _start, "F5")
+	header.add_child(_tools)
+	_run = _button(_tools, strings.text("Run", "运行"), _start, "F5")
 	_run.theme_type_variation = &"PrimaryButton"
 	_run.icon = Palette.load_lucide_icon("play", Color.WHITE)
 	_playback = _row(header)
@@ -100,7 +95,6 @@ func _ready() -> void:
 	_playback.add_child(_lighting)
 	_lighting.hide()
 	_pause = _button(_playback, "", _toggle_pause, "Space")
-	_button(_playback, strings.text("Return to editing", "返回编辑"), _stop, "Esc").theme_type_variation = &"PrimaryButton"
 	_playback.hide()
 
 	var stage := Control.new()
@@ -111,9 +105,6 @@ func _ready() -> void:
 	canvas.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	canvas.road_drawn.connect(func(a: Vector2, b: Vector2) -> void:
 		project.add(a, b)
-		_refresh())
-	canvas.branch_drawn.connect(func(parent_id: int, a: Vector2, b: Vector2) -> void:
-		project.add(a, b, parent_id)
 		_refresh())
 	canvas.road_moved.connect(func(id: int, a: Vector2, b: Vector2) -> void:
 		project.change(id, {"start": [a.x, a.y], "end": [b.x, b.y]})
@@ -145,44 +136,49 @@ func _ready() -> void:
 	trial.discarded.connect(func() -> void: _run.disabled = project.roads.is_empty())
 	trial.frame.connect(_present)
 
+	_rail.theme_type_variation = &"FloatingCard"
+	_rail.position = Vector2(16, 16)
+	stage.add_child(_rail)
+	_buttons = EditorBar.tools(_rail, [strings.text("Roads", "道路"), strings.text("Trees", "树木"),
+			strings.text("Buildings", "建筑"), strings.text("Turns", "转向"), strings.text("Sight", "视线")], _set_layer)
+	_buttons[0].button_pressed = true
+	_property_panel.theme_type_variation = &"FloatingCard"
+	_property_panel.custom_minimum_size.x = 194
+	stage.add_child(_property_panel)
+	_property_panel.set_anchors_and_offsets_preset(PRESET_TOP_RIGHT)
+	_property_panel.grow_horizontal = GROW_DIRECTION_BEGIN
+	_property_panel.offset_right = -16
+	_property_panel.offset_left = -210
+	_property_panel.offset_top = 16
+	_property_panel.add_child(_properties)
+	_properties.add_theme_constant_override("separation", 9)
+	_properties.minimum_size_changed.connect(_property_panel.reset_size)
+	_road_title.theme_type_variation = &"AccentLabel"
+	_properties.add_child(_road_title)
 	var footer := _bar()
 	_status.size_flags_horizontal = SIZE_EXPAND_FILL
-	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_grid.text = strings.text("Auto junctions", "自动路口")
-	_grid.tooltip_text = strings.text("Snap roads to axes and connect signalized crossings", "沿坐标轴吸附，为十字交叉生成信号路口")
-	_grid.toggled.connect(func(enabled: bool) -> void:
-		project.set_grid(enabled)
-		_refresh())
-	_layer.add_item(strings.text("Roads", "道路"))
-	_layer.add_item(strings.text("Trees", "树木"))
-	_layer.add_item(strings.text("Buildings", "建筑"))
-	_layer.add_item(strings.text("Turns", "路口转向"))
-	_layer.add_item(strings.text("Sight lines", "视线检查"))
-	_layer.item_selected.connect(_set_layer)
-	footer.add_child(_layer)
+	_status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_status.add_theme_font_size_override("font_size", 13)
+	_status.custom_minimum_size.y = 22
 	add_child(_inspector)
 	_inspector.setup(canvas, strings, _status, footer)
 	_inspector.changed.connect(_refresh)
-	footer.add_child(_grid)
-	_market = _button(footer, strings.text("Market example", "市集街区示例"), func() -> void:
-		_import_asset(Package.project_root().path_join("assets/examples/crossroads.edits.json")))
-	_fill = _button(footer, strings.text("Fill streets", "沿街填充"), _populate)
-	_fill.tooltip_text = strings.text("Add trees and buildings in available spaces", "在空位补充树木和建筑，保留已有对象")
 	_detail_tools = _row(footer)
 	_button(_detail_tools, "−", _resize_detail.bind(-1))
 	_button(_detail_tools, "+", _resize_detail.bind(1))
 	_button(_detail_tools, strings.text("Delete", "删除"), _delete, "Del")
 	footer.add_child(_status)
-	_properties = _row(footer)
 	for key: String in ["forward", "reverse"]:
 		var label := Label.new()
 		label.text = strings.text("Forward", "正向") if key == "forward" else strings.text("Reverse", "反向")
-		_properties.add_child(label)
+		var row := _row(_properties)
+		label.size_flags_horizontal = SIZE_EXPAND_FILL
+		row.add_child(label)
 		var picker := OptionButton.new()
 		for n in range(1, 5):
 			picker.add_item(str(n))
 		picker.item_selected.connect(_set_lanes.bind(key))
-		_properties.add_child(picker)
+		row.add_child(picker)
 		_lanes[key] = picker
 	_height.add_item(strings.text("Ground", "地面"), 0)
 	for level in range(5, 51):
@@ -199,11 +195,18 @@ func _ready() -> void:
 		_refresh())
 	_remove = _button(_properties, strings.text("Delete", "删除"), _delete, "Del")
 
+	for dialog in [_naming, _discard, _report]:
+		dialog.cancel_button_text = strings.text("Cancel", "取消")
+	_naming.ok_button_text = strings.text("Save", "保存")
+	_report.ok_button_text = strings.text("Import", "导入")
+	_discard.title = strings.text("Unsaved changes", "尚未保存")
+	_discard.destructive = true
 	_naming.title = strings.text("Save to scene library", "保存到场景库")
 	_name.custom_minimum_size.x = 320
 	_naming.add_child(_name)
 	_naming.confirmed.connect(func() -> void: _save_library(_name.text.strip_edges(), {}))
 	add_child(_naming)
+	_import.use_native_dialog = true
 	_import.access = FileDialog.ACCESS_FILESYSTEM
 	_import.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 	_import.filters = PackedStringArray(["*.xodr,*.glb,*.edits.json ; OpenDRIVE / GLB / Movara edits"])
@@ -225,9 +228,33 @@ func _ready() -> void:
 	_refresh()
 
 
+func _build_menus() -> void:
+	_commands.menu("file", strings.text("File", "文件"))
+	_commands.action("file", "new", strings.text("New scene", "新建场景"), confirm_discard.bind(_new_project), KEY_MASK_CTRL | KEY_N)
+	_commands.action("file", "save", strings.text("Save", "保存"), _save, KEY_MASK_CTRL | KEY_S)
+	_commands.action("file", "copy", strings.text("Save as…", "另存为…"), _save_as, KEY_MASK_CTRL | KEY_MASK_SHIFT | KEY_S)
+	_commands.menus.file.add_separator()
+	_commands.action("file", "import", strings.text("Import…", "导入…"), _choose_import)
+	_commands.action("file", "close", strings.text("Close scene", "关闭场景"), request_close)
+	_commands.menu("edit", strings.text("Edit", "编辑"))
+	_commands.action("edit", "undo", strings.text("Undo", "撤销"), _history.bind(false), KEY_MASK_CTRL | KEY_Z)
+	_commands.action("edit", "redo", strings.text("Redo", "重做"), _history.bind(true), KEY_MASK_CTRL | KEY_Y)
+	_commands.action("edit", "delete", strings.text("Delete", "删除"), _delete, KEY_DELETE)
+	_commands.menu("view", strings.text("View", "视图"))
+	_commands.action("view", "fit", strings.text("Fit to view", "显示全图"), canvas.fit_roads, KEY_HOME)
+	_commands.action("view", "background", strings.text("Buildings and trees", "建筑与树木"), _toggle_details, 0, true)
+	_commands.menu("scene", strings.text("Scene", "场景"))
+	_commands.action("scene", "models", strings.text("Models…", "模型…"), _edit_models)
+	_commands.menus.scene.add_separator()
+	_commands.action("scene", "generate", strings.text("Add buildings and trees", "自动布置建筑与树木"), _populate)
+	_commands.action("scene", "one", strings.text("Along selected road", "仅在所选道路两侧布置"), _populate.bind(true))
+	_commands.action("scene", "trees", strings.text("Plant trees", "自动种植行道树"), _populate.bind(false, true, false))
+	_commands.action("scene", "buildings", strings.text("Add buildings", "自动布置建筑"), _populate.bind(false, false, true))
+
+
 func _bar() -> HBoxContainer:
 	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", ClientTheme.box(ClientTheme.DARK.card, Color.TRANSPARENT, 10, 0))
+	panel.theme_type_variation = &"StatusCard"
 	add_child(panel)
 	return _row(panel)
 
@@ -258,49 +285,42 @@ func _refresh() -> void:
 
 func _refresh_controls() -> void:
 	canvas.grid = project.grid
-	_grid.set_pressed_no_signal(project.grid)
-	_grid.disabled = project.roads.any(func(item: Dictionary) -> bool: return item.has("branch_of"))
 	canvas.details = project.details
 	canvas.models = project.models
 	canvas.set_model(project.roads, project.selection)
 	var title := project.path.get_file() if not project.path.is_empty() else strings.text("Untitled", "未命名")
 	title = entry.get("name", title)
-	_title.text = strings.text("Road editor", "道路编辑器") + "   /   " + title + (" *" if project.dirty() else "")
+	_title.text = title + ("  •" if project.dirty() else "")
 	_title.tooltip_text = title
-	_example.visible = project.roads.is_empty() and project.models.is_empty()
-	_undo.disabled = project._undo.is_empty()
-	_redo.disabled = project._redo.is_empty()
 	_run.disabled = project.roads.is_empty() or trial.candidate != null
 	var road := project.selected()
-	var drawing := _layer.selected == 0
-	_properties.visible = drawing and not road.is_empty()
-	_grid.visible = drawing
-	_market.visible = drawing and _example.visible and project.details.trees.is_empty() and project.details.buildings.is_empty() and project.details.plazas.is_empty()
-	_fill.visible = not _market.visible and _layer.selected < 3 and canvas.detail_index < 0 and road.get("elevation", 0) == 0
-	_fill.text = [strings.text("Fill streets", "沿街填充") if road.is_empty() else strings.text("Fill road", "填充本路"),
-			strings.text("Fill trees", "补植树木"), strings.text("Fill buildings", "补充建筑")][mini(_layer.selected, 2)]
-	_fill.tooltip_text = _fill.text + strings.text("   ·   Keep existing objects", "   ·   保留已有对象")
-	_fill.disabled = project.roads.is_empty()
+	var drawing := _layer == 0
+	_property_panel.visible = drawing and not road.is_empty()
 	_detail_tools.visible = not drawing and canvas.detail_index >= 0
-	_backdrop.disabled = not drawing
+	_commands.available("undo", not project._undo.is_empty())
+	_commands.available("redo", not project._redo.is_empty())
+	_commands.available("delete", not road.is_empty() or _detail_tools.visible)
+	_commands.available("background", drawing)
+	_commands.checked("background", canvas.show_details)
+	for id in ["generate", "trees", "buildings"]:
+		_commands.available(id, not project.roads.is_empty())
+	_commands.available("one", not road.is_empty() and road.get("elevation", 0) == 0)
+	_commands.available("models", not project.models.is_empty())
 	_status.remove_theme_color_override("font_color")
-	_inspector.refresh(project, _layer.selected)
+	_inspector.refresh(project, _layer)
 	if canvas.inspecting:
 		return
 	if not drawing:
 		if canvas.detail_index >= 0:
 			var item: Dictionary = project.details[canvas.detail_tool][canvas.detail_index]
-			_status.text = strings.text("Height %.1f m   ·   Drag to move   ·   + / − to resize", "高 %.1f 米   ·   拖动移位   ·   + / − 调整高度") % item.height
+			_status.text = strings.text("Height %.1f m", "高度 %.1f 米") % item.height
 		else:
-			_status.text = strings.text("Click empty space to place   ·   Drag to move   ·   Esc for roads", "点击空位放置   ·   拖动移位   ·   Esc 返回道路")
+			_status.text = strings.text("%d trees    ·    %d buildings", "%d 棵树    ·    %d 栋建筑") % [project.details.trees.size(), project.details.buildings.size()]
 		return
 	if road.is_empty():
-		_status.text = strings.text("Drag to draw   ·   Right-drag to pan   ·   Scroll to zoom", "左拖画路   ·   右拖平移   ·   滚轮缩放")
-		if project.grid:
-			_status.text = strings.text("Drag across roads to connect    ·    Select a road, then Shift-drag to move    ·    F5 to run", "拖过道路自动连接    ·    选中后按 Shift 拖移整条路    ·    F5 试跑")
-		elif project.roads.any(func(item: Dictionary) -> bool: return item.has("branch_of")):
-			_status.text = strings.text("Select the side road to move the junction    ·    F5 to test", "选中支路可移动路口    ·    F5 试跑")
+		_status.text = strings.text("%d roads", "%d 条道路") % project.roads.size() if not project.roads.is_empty() else ""
 	else:
+		_road_title.text = strings.text("Road %d", "道路 %d") % road.id
 		var linked := not project.branch_of(road.id).is_empty()
 		_height.visible = not linked and not road.has("branch_of")
 		var level: float = road.get("elevation", 0)
@@ -327,16 +347,10 @@ func _refresh_controls() -> void:
 			_lanes[key].select(road[key] - 1)
 		var length_m := Vector2(road.start[0], road.start[1]).distance_to(Vector2(road.end[0], road.end[1]))
 		_status.text = strings.text("Road %d    ·    %.1f m long    ·    %.1f m wide", "道路 %d    ·    长 %.1f 米    ·    宽 %.1f 米") % [road.id, length_m, (road.forward + road.reverse) * 3.5]
-		if road.has("branch_of"):
-			_status.text += strings.text("    ·    Drag the junction along the main road", "    ·    拖动连接点可沿主路移动")
-		elif not linked and (project.grid or level > 0 or _straight.visible):
-			_status.text += strings.text("    ·    Drag the square to bend", "    ·    拖动方块弯曲道路")
-		elif not linked and length_m >= 39:
-			_status.text += strings.text("    ·    Drag + to add a branch", "    ·    拖动 + 拉出支路")
 
 
 func _message(message: String) -> void:
-	_status.add_theme_color_override("font_color", ClientTheme.DARK.warning)
+	_status.add_theme_color_override("font_color", get_theme_color("warning", "Movara"))
 	_status.text = message
 
 
@@ -363,11 +377,11 @@ func _set_lanes(index: int, key: String) -> void:
 
 
 func _set_layer(index: int) -> void:
-	_layer.select(index)
+	_layer = index
+	_buttons[index].button_pressed = true
 	canvas.detail_tool = ["", "trees", "buildings", "", ""][index]
 	canvas.detail_index = -1
 	if index != 0:
-		_backdrop.set_pressed_no_signal(true)
 		canvas.show_details = true
 		project.selection = 0
 	_refresh()
@@ -394,10 +408,10 @@ func _resize_detail(step: int) -> void:
 	_edit_detail(kind, index, patch)
 
 
-func _populate() -> void:
+func _populate(selected := false, trees := true, buildings := true) -> void:
 	var old: Dictionary = project.details
-	var options := {"trees": _layer.selected != 2, "buildings": _layer.selected != 1}
-	if project.selection:
+	var options := {"trees": trees, "buildings": buildings}
+	if selected and project.selection:
 		options.road = project.selection
 	project.fill_frontage(options)
 	var config := project.details
@@ -405,7 +419,6 @@ func _populate() -> void:
 		_refresh()
 		return
 	canvas.show_details = true
-	_backdrop.set_pressed_no_signal(true)
 	_refresh()
 	_status.text = strings.text("Added %d trees and %d buildings", "新增 %d 棵树、%d 栋建筑") % [
 		config.trees.size() - old.trees.size(), config.buildings.size() - old.buildings.size()]
@@ -439,6 +452,10 @@ func confirm_discard(action: Callable) -> void:
 		action.call()
 
 
+func playing() -> bool:
+	return _playback.visible
+
+
 func request_close() -> void:
 	if _playback.visible:
 		_stop()
@@ -451,10 +468,6 @@ func _new_project() -> void:
 	entry = {}
 	_set_layer(0)
 	canvas.fit_roads()
-
-
-func _example_project() -> void:
-	confirm_discard(_read.bind(Package.project_root().path_join("assets/examples/junction.movara.json")))
 
 
 func _edit_models() -> void:
@@ -472,7 +485,6 @@ func _choose_import() -> void:
 func _apply_edits() -> void:
 	var frame := project.roads.is_empty()
 	if project.accept_preview(_edits.candidate):
-		_backdrop.set_pressed_no_signal(true)
 		canvas.show_details = true
 		_set_layer(0)
 		if frame:
@@ -526,6 +538,7 @@ func _accept_import() -> void:
 
 func _toggle_details() -> void:
 	canvas.show_details = not canvas.show_details
+	_commands.checked("background", canvas.show_details)
 	canvas.queue_redraw()
 
 
@@ -571,13 +584,12 @@ func _start() -> void:
 		return
 	canvas.cancel_drag()
 	_tools.hide()
-	_properties.hide()
+	_property_panel.hide()
+	_commands.hide()
+	_rail.hide()
 	_playback.show()
-	_grid.hide()
-	_layer.hide()
+	navigation_changed.emit()
 	_inspector.heights.hide()
-	_fill.hide()
-	_market.hide()
 	_detail_tools.hide()
 	_switch.hide()
 	_street.hide()
@@ -656,12 +668,6 @@ func _present() -> void:
 	else:
 		_preview.present(snapshot, trial.session.bridge)
 	_status.text = strings.text("%.2f s    ·    %d vehicles", "%.2f 秒    ·    %d 辆车") % [snapshot.sim_time, snapshot.entities.size()]
-	if _map.visible:
-		_status.text += strings.text("    ·    Click a lane to trace turns", "    ·    点选车道查看转向")
-	elif _street_active:
-		_status.text += strings.text("    ·    Right-drag to look around    ·    Scroll to move", "    ·    右拖环顾    ·    滚轮前后移动")
-	else:
-		_status.text += strings.text("    ·    Right-drag to look around    ·    Scroll to zoom", "    ·    右拖环顾    ·    滚轮缩放")
 
 
 func _toggle_pause() -> void:
@@ -681,17 +687,19 @@ func _stop(error := "") -> void:
 	_map.set_opendrive_network({})
 	_map.hide()
 	_playback.hide()
+	navigation_changed.emit()
 	canvas.mouse_filter = MOUSE_FILTER_STOP
 	canvas.show()
 	_tools.show()
-	_layer.show()
+	_commands.show()
+	_rail.show()
 	_refresh()
 	if not error.is_empty():
 		_message(error)
 
 
 func _input(event: InputEvent) -> void:
-	if not visible or not event is InputEventKey or not event.pressed or event.echo or _naming.visible or _discard.visible or _import.visible or _report.visible or _models.visible or _edits.visible or _inspector.turns.visible:
+	if not visible or _commands.open() or not event is InputEventKey or not event.pressed or event.echo or _naming.visible or _discard.visible or _import.visible or _report.visible or _models.visible or _edits.visible or _inspector.turns.visible:
 		return
 	if _playback.visible:
 		if event.keycode == KEY_ESCAPE:
@@ -721,7 +729,7 @@ func _input(event: InputEvent) -> void:
 			KEY_HOME: canvas.fit_roads()
 			KEY_F5: _start()
 			KEY_ESCAPE:
-				if not canvas.cancel_drag() and _layer.selected != 0:
+				if not canvas.cancel_drag() and _layer != 0:
 					_set_layer(0)
 			_: return
 	get_viewport().set_input_as_handled()

@@ -1,4 +1,4 @@
-extends "res://scripts/editor/editor_dialog.gd"
+extends "res://scripts/ui/app_dialog.gd"
 ## The caller keeps the active draft until confirmation. No command is replayed.
 
 const Project := preload("res://scripts/editor/road_project.gd")
@@ -15,7 +15,7 @@ var _values := RichTextLabel.new()
 
 
 func setup(strings: Strings) -> void:
-	title = strings.text("Review scene edits", "预览工程修改")
+	title = strings.text("Import changes", "导入修改")
 	ok_button_text = strings.text("Apply edits", "应用修改")
 	cancel_button_text = strings.text("Cancel", "取消")
 	var panel := VBoxContainer.new()
@@ -25,7 +25,7 @@ func setup(strings: Strings) -> void:
 	panel.add_child(header)
 	_summary.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(_summary)
-	_original.text = strings.text("Show original", "查看原稿")
+	_original.text = strings.text("Before changes", "修改前")
 	_original.toggled.connect(_compare)
 	header.add_child(_original)
 	var body := HBoxContainer.new()
@@ -43,10 +43,6 @@ func setup(strings: Strings) -> void:
 	_values.custom_minimum_size.y = 80
 	_values.selection_enabled = true
 	panel.add_child(_values)
-	var note := Label.new()
-	note.theme_type_variation = &"MutedLabel"
-	note.text = strings.text("Undo all edits in one step. Press F5 to test.", "修改可一次撤销。按 F5 试跑。")
-	panel.add_child(note)
 
 
 func present(project: Project, data: Dictionary, strings: Strings) -> void:

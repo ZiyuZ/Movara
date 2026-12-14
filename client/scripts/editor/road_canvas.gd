@@ -7,13 +7,12 @@ signal detail_edited(kind: String, index: int, patch: Dictionary)
 signal model_moved(index: int, target: Vector2)
 signal model_selected(index: int)
 signal road_drawn(a: Vector2, b: Vector2)
-signal branch_drawn(parent_id: int, a: Vector2, b: Vector2)
 signal road_moved(id: int, a: Vector2, b: Vector2)
 signal bend_changed(id: int, amount: float)
 signal road_selected(id: int)
 signal hint_changed(message: String)
 
-enum Drag { NONE, PAN, DRAW, START, END, BRANCH, MODEL, BEND, MOVE, DETAIL }
+enum Drag { NONE, PAN, DRAW, START, END, MODEL, BEND, MOVE, DETAIL }
 const LANE := 3.5
 const DEFAULT_ZOOM := 7.0
 const FLIP_Y := Vector2(1, -1)
@@ -22,7 +21,7 @@ const INK := Color("101823")
 const MARK := Color("e8eff9")
 const ERROR := Color("ff9eaa")
 
-var grid := false
+var grid := true
 var _bend := 0.0
 var models: Array = []
 var _moving_model := -1
@@ -38,7 +37,7 @@ var _b := Vector2.ZERO
 var _offset := Vector2.ZERO
 var _by_id := {}
 var _branches := {}
-var _station := 0.5
+var _press_road := 0
 var _parent := {}
 var _normal := Vector2.ZERO
 
@@ -61,8 +60,6 @@ func _ready() -> void:
 func set_model(items: Array, selection: int) -> void:
 	cancel_drag()
 	roads = items
-	if selection != selected_id:
-		_station = 0.5
 	selected_id = selection
 	_by_id.clear()
 	_branches.clear()
@@ -133,10 +130,6 @@ func _independent(road: Dictionary) -> bool:
 	return not road.is_empty() and not road.has("branch_of") and not _branches.has(road.id)
 
 
-func _available(road: Dictionary) -> bool:
-	return not grid and _independent(road) and road.get("bend", 0) == 0 and road.get("elevation", 0) == 0
-
-
 static func _midpoint(a: Vector2, b: Vector2, bend: float) -> Vector2:
 	var direction := (b - a).normalized()
 	return a.lerp(b, 0.5) + Vector2(-direction.y, direction.x) * bend
@@ -158,23 +151,11 @@ static func _path(a: Vector2, b: Vector2, bend: float) -> PackedVector2Array:
 	return points
 
 
-func _junction_origin(road: Dictionary) -> Vector2:
-	var delta := _point(road.end) - _point(road.start)
-	return _point(road.start) + delta.normalized() * (_station * delta.length())
-
-
-func _plus(road: Dictionary, side: int) -> Vector2:
-	var lanes: int = road.forward if side > 0 else road.reverse
-	var out := _axis(road).orthogonal() * side * FLIP_Y
-	return _screen(_junction_origin(road)) + out * (lanes * LANE * _zoom + 21)
-
-
-func _plus_side(p: Vector2, road: Dictionary) -> int:
-	if _available(road):
-		for side: int in [-1, 1]:
-			if p.distance_to(_plus(road, side)) <= 14:
-				return side
-	return 0
+func _bend_handle(a: Vector2, b: Vector2, bend: float) -> Vector2:
+	var p := _screen(_midpoint(a, b, bend))
+	if bend == 0:
+		p += (b - a).normalized().orthogonal() * FLIP_Y * (LANE * _zoom * _selected().forward + 17)
+	return p
 
 
 func _handle(p: Vector2, road: Dictionary) -> Drag:
@@ -183,8 +164,8 @@ func _handle(p: Vector2, road: Dictionary) -> Drag:
 	var start := p.distance_to(_screen(_point(road.start)))
 	var end := p.distance_to(_screen(_point(road.end)))
 	if minf(start, end) > 12.0:
-		var mid := _midpoint(_point(road.start), _point(road.end), road.get("bend", 0))
-		if _independent(road) and p.distance_to(_screen(mid)) <= 9:
+		var mid := _bend_handle(_point(road.start), _point(road.end), road.get("bend", 0))
+		if _independent(road) and p.distance_to(mid) <= 9:
 			return Drag.BEND
 		return Drag.NONE
 	return Drag.START if start < end else Drag.END
@@ -218,8 +199,6 @@ func _gui_input(event: InputEvent) -> void:
 					mouse_default_cursor_shape = CURSOR_MOVE if _detail_hit(event.position) >= 0 else CURSOR_CROSS
 				elif _model_hit(event.position) >= 0:
 					mouse_default_cursor_shape = CURSOR_MOVE
-				elif _plus_side(event.position, _selected()):
-					mouse_default_cursor_shape = CURSOR_CROSS
 				elif _handle(event.position, _selected()) != Drag.NONE and not _branches.has(selected_id):
 					mouse_default_cursor_shape = CURSOR_MOVE
 				else:
@@ -256,7 +235,7 @@ func _gui_input(event: InputEvent) -> void:
 					model_selected.emit(index)
 				else:
 					model_moved.emit(index, _world(p) + _offset)
-			elif not event.pressed and _drag in [Drag.START, Drag.END, Drag.DRAW, Drag.BRANCH, Drag.BEND, Drag.MOVE]:
+			elif not event.pressed and _drag in [Drag.START, Drag.END, Drag.DRAW, Drag.BEND, Drag.MOVE]:
 				_finish(p)
 		elif event.pressed and _drag == Drag.NONE and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 			var anchor := _world(p)
@@ -315,25 +294,7 @@ func _begin(p: Vector2, move := false) -> void:
 				_normal = -_normal
 		_offset = (_a if _drag == Drag.START else _b) - _world(p)
 		return
-	var side := _plus_side(p, road)
-	if side:
-		_drag = Drag.BRANCH
-		_parent = road
-		_normal = _axis(road).orthogonal() * side
-		_a = _junction_origin(road)
-		_offset = Vector2.ZERO
-		_preview(p)
-		return
-	var hit := _pick(p)
-	if hit:
-		road_selected.emit(hit)
-		road = _by_id[hit]
-		if _available(road):
-			var a := _point(road.start)
-			var delta := _point(road.end) - a
-			_station = clampf((_world(p) - a).dot(delta) / delta.length_squared(), 0, 1)
-			queue_redraw()
-		return
+	_press_road = _pick(p)
 	_drag = Drag.DRAW
 	_offset = Vector2.ZERO
 	_a = _world(p)
@@ -354,38 +315,131 @@ func _preview(p: Vector2) -> void:
 		if absf(_bend) * _zoom < 6:
 			_bend = 0
 	elif _drag == Drag.DRAW:
-		_parent = _by_id.get(_pick(p), {})
 		_a = _world(_press)
 		_b = target
-		if _available(_parent):
-			_b = _a
-			_a = _point(_parent.start) + (_b - _point(_parent.start)).project(_axis(_parent))
-		else:
-			_parent = {}
+		_snap_road(target)
+	elif _parent.is_empty():
+		# Restore both endpoints when leaving a snap target mid-gesture.
+		var road := _selected()
+		_a = target if _drag == Drag.START else _point(road.start)
+		_b = target if _drag == Drag.END else _point(road.end)
+		if _ground_line(road) and not _slide_junction(road, target):
+			_snap_road(target)
 	elif _drag == Drag.START:
-		if _parent.is_empty():
-			_a = target
-		else:
-			var road := _selected()
-			var shift := (target - _point(road.start)).project(_axis(_parent))
-			_a = _point(road.start) + shift
-			_b = _point(road.end) + shift
-	elif not _parent.is_empty():
-		_b = _a + _normal * maxf(0, (target - _a).dot(_normal))
+		var road := _selected()
+		var shift := (target - _point(road.start)).project(_axis(_parent))
+		_a = _point(road.start) + shift
+		_b = _point(road.end) + shift
 	else:
-		_b = target
-	if grid and _drag in [Drag.DRAW, Drag.START, Drag.END]:
-		var fixed := _b if _drag == Drag.START else _a
-		var delta := target - fixed
-		if absf(delta.x) > absf(delta.y):
-			target.y = fixed.y
-		else:
-			target.x = fixed.x
-		if _drag == Drag.START:
-			_a = target
-		else:
-			_b = target
+		_b = _a + _normal * maxf(0, (target - _a).dot(_normal))
 	queue_redraw()
+
+
+func _ground_line(road: Dictionary) -> bool:
+	return not road.is_empty() and road.get("bend", 0) == 0 and road.get("elevation", 0) == 0
+
+
+func _snap_distance(road: Dictionary) -> float:
+	return maxf(10.0 / _zoom, LANE * maxi(road.forward, road.reverse) + 0.5)
+
+
+func _slide_junction(road: Dictionary, target: Vector2) -> bool:
+	var start := _point(road.start)
+	var end := _point(road.end)
+	var origin := start if _drag == Drag.START else end
+	for main: Dictionary in roads:
+		if road == main or not _ground_line(main) or absf(_axis(main).dot(_axis(road))) > 0.00001:
+			continue
+		var p := _point(main.start)
+		var q := _point(main.end)
+		if Geometry2D.get_closest_point_to_segment(origin, p, q).distance_to(origin) > 0.02:
+			continue
+		var hit := Geometry2D.get_closest_point_to_segment(target, p, q)
+		if hit.distance_to(target) <= _snap_distance(main):
+			_a = start + (hit - origin)
+			_b = end + (hit - origin)
+			return true
+	return false
+
+
+func _cross_direction(anchor: Vector2, delta: Vector2, drawing: bool) -> Vector2:
+	var direction := Vector2.ZERO
+	# Prefer a crossed road's normal to world axes on rotated blocks.
+	var best := 0.3
+	var heading := delta.normalized()
+	for road: Dictionary in roads:
+		if not _ground_line(road) or (not drawing and road.id == selected_id):
+			continue
+		var axis := _axis(road)
+		var error := absf(heading.dot(axis))
+		if error >= best:
+			continue
+		var start := _point(road.start)
+		var end := _point(road.end)
+		var foot := start + (anchor - start).project(axis)
+		var length := (foot - anchor).dot(axis.orthogonal())
+		var reach := delta.dot(axis.orthogonal())
+		if (foot - start).dot(foot - end) >= 0 or length * reach <= 0:
+			continue
+		if absf(length) <= absf(reach) + _snap_distance(road):
+			direction = axis.orthogonal()
+			best = error
+	if direction == Vector2.ZERO:
+		if absf(delta.x) <= absf(delta.y) * 0.3:
+			direction = Vector2.UP
+		elif absf(delta.y) <= absf(delta.x) * 0.3:
+			direction = Vector2.RIGHT
+	return direction
+
+
+# Connect the moving endpoint to the road axis, never to a pavement edge.
+# Both orientations remain editable source lines. Rust decides their topology.
+func _snap_road(target: Vector2) -> void:
+	var drawing := _drag == Drag.DRAW
+	var anchor := _b if _drag == Drag.START else _a
+	var source: Dictionary = _by_id.get(_press_road, {}) if drawing else {}
+	var delta := target - anchor
+	var direction := Vector2.ZERO
+	if _ground_line(source):
+		var axis := _axis(source)
+		anchor = Geometry2D.get_closest_point_to_segment(anchor, _point(source.start), _point(source.end))
+		if anchor.distance_to(_point(source.end)) * _zoom < 12 and delta.normalized().dot(axis) > 0.95:
+			anchor = _point(source.end)
+			direction = axis
+		else:
+			direction = axis.orthogonal()
+	else:
+		direction = _cross_direction(anchor, delta, drawing)
+	if direction != Vector2.ZERO:
+		target = anchor + (target - anchor).project(direction)
+	var nearest := INF
+	var snapped := target
+	for road: Dictionary in roads:
+		if not _ground_line(road) or road == source or (not drawing and road.id == selected_id):
+			continue
+		var axis := _axis(road)
+		var start := _point(road.start)
+		var end := _point(road.end)
+		var along := (anchor - start).dot(axis)
+		var hit := start + axis * along
+		var size_m := start.distance_to(end)
+		if (target - anchor).normalized().dot(axis) > 0.999 and start.distance_to(target) * _zoom < 12:
+			if absf(axis.cross(anchor - start)) < 0.001:
+				hit = start
+			else:
+				continue
+		elif along <= 0 or along >= size_m:
+			continue
+		var distance := hit.distance_to(target)
+		var limit := _snap_distance(road)
+		if distance < nearest and distance < limit and anchor.distance_to(hit) >= 10:
+			nearest = distance
+			snapped = hit
+	if _drag == Drag.START:
+		_a = snapped
+	else:
+		_a = anchor
+		_b = snapped
 
 
 func _clearance(road: Dictionary) -> float:
@@ -414,15 +468,12 @@ func _finish(p: Vector2) -> void:
 	_preview(p)
 	var gesture := _drag
 	var problem := _problem(_a, _b, _parent, _branch_spec())
-	var parent_id := int(_parent.get("id", 0))
 	cancel_drag()
 	if p.distance_to(_press) < 3.0:
 		if gesture == Drag.DRAW:
-			road_selected.emit(0)
+			road_selected.emit(_press_road)
 	elif not problem.is_empty():
 		hint_changed.emit(problem)
-	elif gesture in [Drag.DRAW, Drag.BRANCH] and parent_id:
-		branch_drawn.emit(parent_id, _a, _b)
 	elif gesture == Drag.BEND:
 		bend_changed.emit(selected_id, _bend)
 	elif gesture == Drag.DRAW:
@@ -469,7 +520,7 @@ func _grid(origin: float, spacing: float, span: float, axis: Vector2, extent: Ve
 
 
 func _draw_roads() -> void:
-	var creating := _drag in [Drag.DRAW, Drag.BRANCH]
+	var creating := _drag == Drag.DRAW
 	var moving := _drag in [Drag.START, Drag.END, Drag.BEND, Drag.MOVE]
 	var active := _branch_spec() if creating else _selected()
 	var problem := _problem(_a, _b, _parent, active) if creating or moving else ""
@@ -487,7 +538,7 @@ func _draw_roads() -> void:
 			_draw_segment(active, a, b, color)
 	elif roads.is_empty():
 		_label(size * 0.5, "拖动画出道路" if chinese else "Drag to draw a road", MARK)
-	if grid:
+	if grid or creating or moving:
 		_draw_crossings(active, a, b, creating)
 	for deck: Dictionary in roads:
 		if deck.get("elevation", 0) > 0:
@@ -531,19 +582,12 @@ func _draw_roads() -> void:
 	var bend: float = _bend if _drag == Drag.BEND else active.get("bend", 0)
 	var middle := _screen(_midpoint(a, b, bend))
 	if not creating and _independent(active):
-		draw_rect(Rect2(middle - Vector2.ONE * 6, Vector2.ONE * 12), INK)
-		draw_rect(Rect2(middle - Vector2.ONE * 5, Vector2.ONE * 10), Color("#ffc572"), false, 2)
+		var handle := _bend_handle(a, b, bend)
+		if handle != middle:
+			draw_line(middle, handle, Color("#ffc572"), 1.5)
+		draw_rect(Rect2(handle - Vector2.ONE * 6, Vector2.ONE * 12), INK)
+		draw_rect(Rect2(handle - Vector2.ONE * 5, Vector2.ONE * 10), Color("#ffc572"), false, 2)
 	var label_pos: Vector2 = middle - right * (LANE * _zoom * active.reverse + 24)
-	if not creating and not moving and _available(active):
-		if label_pos.distance_to(_plus(active, -1)) < 60:
-			label_pos -= right * 35
-		for side: int in [-1, 1]:
-			var center := _plus(active, side)
-			draw_line(center, center - right * side * 21, ACCENT, 2, true)
-			draw_circle(center, 13, INK, true, -1, true)
-			draw_circle(center, 11, ACCENT, true, -1, true)
-			draw_line(center - Vector2(6, 0), center + Vector2(6, 0), INK, 2)
-			draw_line(center - Vector2(0, 6), center + Vector2(0, 6), INK, 2)
 	var text := "%.1f m" % a.distance_to(b)
 	if bend != 0.0:
 		text += "   ↷ %+.1f m" % bend
@@ -552,6 +596,23 @@ func _draw_roads() -> void:
 		if active.get("ramp_length", 0) > 0:
 			text += "   ↗ %.1f m × 2" % active.ramp_length
 	_label(label_pos, text, color)
+
+
+func _draw_endpoint(main: Dictionary, arm: Dictionary, hit: Vector2) -> bool:
+	var a := _point(arm.start)
+	var b := _point(arm.end)
+	if minf(hit.distance_to(a), hit.distance_to(b)) > 0.02:
+		return false
+	if absf(_axis(main).dot(_axis(arm))) > 0.00001:
+		return false
+	var reversed := hit.distance_to(b) < hit.distance_to(a)
+	var branch := arm.merged({"forward": arm.reverse, "reverse": arm.forward}, true) if reversed else arm
+	var tip := a if reversed else b
+	if _problem(hit, tip, main, branch).is_empty():
+		_draw_junction(main, branch, hit, tip)
+	else:
+		draw_circle(_screen(hit), 10, ERROR, false, 2, true)
+	return true
 
 
 func _draw_crossings(active: Dictionary, a: Vector2, b: Vector2, creating: bool) -> void:
@@ -570,13 +631,17 @@ func _draw_crossings(active: Dictionary, a: Vector2, b: Vector2, creating: bool)
 			var hit: Variant = Geometry2D.segment_intersects_segment(_point(x.start), _point(x.end), _point(y.start), _point(y.end))
 			if hit == null:
 				continue
+			if x.has("branch_of") and x.branch_of == y.get("id") or y.has("branch_of") and y.branch_of == x.get("id"):
+				continue
+			if _draw_endpoint(x, y, hit) or _draw_endpoint(y, x, hit):
+				continue
 			var center := _screen(hit)
 			if absf(_axis(x).dot(_axis(y))) > 0.00001:
 				draw_circle(center, 10, ERROR, false, 2, true)
 				continue
 			for road: Dictionary in [x, y]:
 				var cross: Dictionary = y if road == x else x
-				var cut := (_clearance(cross) - 10.0) * _zoom
+				var cut := (_clearance(cross) - 9.0) * _zoom
 				var along := _axis(road) * FLIP_Y
 				var right := Vector2(-along.y, along.x)
 				var lane := LANE * _zoom
@@ -600,8 +665,7 @@ func _draw_crossings(active: Dictionary, a: Vector2, b: Vector2, creating: bool)
 					_draw_permission(entry, along * direction, right * direction, lane, rule.allowed)
 
 
-func _draw_permission(stop: Vector2, heading: Vector2, right: Vector2, width: float, allowed: Array) -> void:
-	var color := Color("ffbd60")
+func _draw_permission(stop: Vector2, heading: Vector2, right: Vector2, width: float, allowed: Array, color := Color("ffbd60")) -> void:
 	if width < 12:
 		draw_circle(stop - heading * 3, 2.5, color, true, -1, true)
 		return
@@ -648,6 +712,18 @@ func _draw_segment(road: Dictionary, a: Vector2, b: Vector2, accent: Color) -> v
 			for i in axis.size():
 				mark[i] += normals[i] * k * lane
 			draw_polyline(mark, Color("#f6ce85") if k == 0 else MARK, clampf(_zoom * 0.12, 1, 4), true)
+
+	if lane >= 9:
+		var length := a.distance_to(b) * _zoom
+		var count := maxi(1, int(length / maxf(180, lane * 8)))
+		for j in count:
+			var t := (j + 0.5) * (axis.size() - 1) / count
+			var n := floori(t)
+			var point := axis[n].lerp(axis[n + 1], t - n)
+			var right := normals[n].lerp(normals[n + 1], t - n).normalized()
+			for side: int in [-1, 1]:
+				for k in (road.forward if side == 1 else road.reverse):
+					_direction_arrow(point + right * side * (k + 0.5) * lane, right.orthogonal() * side, minf(12, lane * 0.32))
 
 	if elevated and road.get("ramp_length", 0) > 0:
 		# Mark the two transitions to the level deck at equal arc-length stations.
@@ -751,11 +827,15 @@ func _draw_lanes(a: Vector2, b: Vector2, stride: Vector2, direction: Vector2, co
 			continue
 		for j in arrows:
 			var p := a.lerp(b, (j + 0.5) / arrows) + stride * (i + 0.5)
-			var tip := p + direction * arrow_size
-			var wing := stride.normalized() * arrow_size * 0.6
-			var stroke := maxf(1.5, arrow_size * 0.24)
-			draw_line(p - direction * arrow_size, tip, MARK, stroke, true)
-			draw_polyline([p + wing, tip, p - wing], MARK, stroke, true)
+			_direction_arrow(p, direction, arrow_size)
+
+
+func _direction_arrow(p: Vector2, direction: Vector2, arrow_size: float) -> void:
+	var tip := p + direction * arrow_size
+	var wing := direction.orthogonal() * arrow_size * 0.6
+	var stroke := maxf(1.5, arrow_size * 0.24)
+	draw_line(p - direction * arrow_size, tip, MARK, stroke, true)
+	draw_polyline([p + wing, tip, p - wing], MARK, stroke, true)
 
 
 func _label(p: Vector2, text: String, color: Color) -> void:

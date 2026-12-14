@@ -72,6 +72,8 @@ var snapshot_data: Dictionary:
 var ego_entity_id: int = -1
 var is_running: bool = true
 const MapViewOverlay := preload("res://scripts/ui/map_view_overlay.gd")
+enum Workspace { SIMULATION, EDITOR }
+
 enum View { DIGITAL_MAP, SCENE_OVERVIEW, CHASE, FIRST_PERSON }
 var _view := View.DIGITAL_MAP
 var is_3d_view: bool:
@@ -97,6 +99,7 @@ var _scene_3d: Scene3DView
 var _command_palette: CommandPalette
 var _launcher: LauncherOverlay
 var _editor: RoadWorkspace
+var _workspace := Workspace.SIMULATION
 var _ui_interaction_mode := UiInteractionMode.LOCKED_ALL
 var _mode_before_loading := UiInteractionMode.LOCKED_ALL
 var _loading_in_progress := false
@@ -211,7 +214,11 @@ func _build_ui() -> void:
 	root_vbox.add_child(_titlebar_space)
 	add_child(_chrome)
 	_chrome.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
-	_chrome.return_to_editor.connect(_return_to_draft)
+	_chrome.navigate_back.connect(func() -> void:
+		if _running_draft():
+			_return_to_draft()
+		elif _editor != null:
+			_editor.request_close())
 	_chrome.minimum_size_changed.connect(_update_titlebar_height)
 	_chrome.build(_command_palette, _strings, BUILT_IN_MAP, LAUNCHER_TRAFFIC_MODELS, WEATHER_PRESETS, SUN_PRESETS)
 	_update_titlebar_height()
@@ -562,6 +569,7 @@ func _open_road_editor(return_to_session := false, entry := {}) -> void:
 	_launcher.hide()
 	_editor = RoadWorkspace.new()
 	_editor.library = _launcher.library
+	_editor.theme = theme
 	_editor.strings.language = _strings.language
 	# Keep an already-running experiment and its Jolt world intact. An editor
 	# opened over that world uses the isolated observation preview.
@@ -569,6 +577,9 @@ func _open_road_editor(return_to_session := false, entry := {}) -> void:
 		_editor.run_ready.connect(_run_draft)
 	_editor.z_index = 40
 	_launcher.get_parent().add_child(_editor)
+	_chrome.mount_header(_editor.header)
+	_switch_workspace(Workspace.EDITOR)
+	_editor.navigation_changed.connect(_refresh_toolbar_availability)
 	set_ui_interaction_mode(UiInteractionMode.LOCKED_ALL)
 	if not entry.is_empty():
 		_editor._read(entry.source, entry)
@@ -577,6 +588,9 @@ func _open_road_editor(return_to_session := false, entry := {}) -> void:
 	_editor.closed.connect(func() -> void:
 		var selected: String = _editor.entry.get("id", _launcher.selected_id())
 		_launcher.reload(selected)
+		_switch_workspace(Workspace.SIMULATION)
+		_editor.header.hide()
+		_editor.header.queue_free()
 		_editor.queue_free()
 		_editor = null
 		if return_to_session:
@@ -586,14 +600,21 @@ func _open_road_editor(return_to_session := false, entry := {}) -> void:
 			set_ui_interaction_mode(UiInteractionMode.LOCKED_ALL))
 
 
+# The library overlays either an empty shell or a paused session.
+# Only a simulation opened from a draft owns a return path into that draft.
+func _switch_workspace(page: Workspace) -> void:
+	_workspace = page
+	_editor.visible = page == Workspace.EDITOR
+
+
 func _running_draft() -> bool:
-	return _editor != null and not _editor.visible
+	return _editor != null and _workspace == Workspace.SIMULATION
 
 
 func _run_draft(candidate: ClientSession, package: Dictionary) -> void:
-	_editor.hide()
+	_switch_workspace(Workspace.SIMULATION)
 	is_running = false
-	_set_loading(true, _strings.text("Preparing test run…", "正在准备试跑…"))
+	_set_loading(true, _strings.text("Starting simulation…", "正在启动仿真…"))
 	await _activate_session(candidate, package)
 	_send_traffic_params(true)
 	_send_traffic_heterogeneity()
@@ -608,7 +629,7 @@ func _return_to_draft() -> void:
 	if not _running_draft() or _loading_in_progress or _debug_events_busy:
 		return
 	_clear_local_session()
-	_editor.show()
+	_switch_workspace(Workspace.EDITOR)
 	_editor._stop()
 	set_ui_interaction_mode(UiInteractionMode.LOCKED_ALL)
 	_editor.canvas.grab_focus()
@@ -647,7 +668,7 @@ func _clear_local_session() -> void:
 
 
 func _session_suspended() -> bool:
-	return (_editor != null and _editor.visible) or _launcher.visible or _loading_in_progress
+	return (_workspace == Workspace.EDITOR) or _launcher.visible or _loading_in_progress
 
 
 func _open_startup_launcher() -> void:
@@ -2256,6 +2277,8 @@ func _apply_theme() -> void:
 		_theme_mode = mode
 		theme = ClientTheme.build(mode)
 		_chrome.refresh_theme()
+		if _editor != null:
+			_editor.theme = theme
 	_launcher.theme = theme
 	_loading_overlay.color = Color(get_theme_color("surface", "Movara"), 0.76)
 	if _preferences_dialog != null:
@@ -2562,7 +2585,13 @@ func _refresh_toolbar_availability() -> void:
 		_reset_map_gesture()
 	var ready := not map_data.is_empty()
 	var trial := _running_draft()
-	_chrome._return.visible = trial and viewport_enabled
+	var editing := _workspace == Workspace.EDITOR
+	var return_label := _strings.text("Back to scenes", "返回场景库")
+	if trial or (editing and _editor.playing()):
+		return_label = _strings.text("Back to editing (Esc)", "返回编辑 (Esc)")
+	elif editing and ready:
+		return_label = _strings.text("Back to simulation", "返回仿真")
+	_chrome.show_page(editing, trial and viewport_enabled, return_label)
 	for id in ["file.editor", "file.launcher", BUILT_IN_MAP, "backend.toggle"]:
 		var disabled: bool = trial or (id == "file.editor" and bridge.is_remote()) or (id == "backend.toggle" and not _critical_sync_fault.is_empty())
 		_command_palette.set_command_disabled(id, disabled)

@@ -18,6 +18,8 @@ var _project: Project
 var _strings: Strings
 var _layer := 0
 var _status: Label
+var _roads: Array
+var _grid := false
 
 
 func setup(canvas: Canvas, strings: Strings, status: Label, footer: Control) -> void:
@@ -41,14 +43,17 @@ func refresh(project: Project, layer: int) -> void:
 		points.clear()
 	_layer = layer
 	_project = project
+	if not is_same(_roads, project.roads) or _grid != project.grid:
+		_grid = project.grid
+		_roads = project.roads
+		junctions = project.junctions() if project.grid else []
 	heights.visible = layer == 4
 	_canvas.inspecting = layer >= 3
 	if layer == 3:
-		junctions = project.junctions()
 		if junctions.is_empty():
-			_status.text = _strings.text("Use auto junctions with perpendicular ground roads", "开启自动路口，让两条地面直路垂直相交")
+			_status.text = _strings.text("No four-way intersections", "当前没有可编辑的十字路口")
 		else:
-			_status.text = _strings.text("Click a ring to edit turns   ·   Amber marks custom rules", "点击圆圈编辑车道转向   ·   金色表示已自定义")
+			_status.text = _strings.text("Select an intersection", "选择十字路口")
 	elif layer == 4:
 		_measure()
 
@@ -90,7 +95,26 @@ func _measure() -> void:
 			_status.text = _strings.text("%s %s blocks sight at %.1f / %.1f m", "%s %s 遮挡   ·   距离 %.1f / %.1f 米") % [kind, hit.id, hit.distance_m, result.distance_m]
 
 
+func _arrows() -> void:
+	var width := Canvas.LANE * _canvas._zoom
+	if width < 12 or _canvas._drag != Canvas.Drag.NONE:
+		return
+	for junction: Dictionary in junctions:
+		var center := _canvas._screen(_canvas._point(junction.position))
+		for item: Dictionary in junction.lanes:
+			var road: Dictionary = _canvas._by_id[int(item.road)]
+			var other := int(junction.roads[1] if int(junction.roads[0]) == road.id else junction.roads[0])
+			if road.get("turns", []).any(func(rule: Dictionary) -> bool: return rule.cross == other and rule.lane == item.lane):
+				continue
+			var along := _canvas._axis(road) * Canvas.FLIP_Y * (-1 if item.lane > 0 else 1)
+			var cut := (_canvas._clearance(_canvas._by_id[other]) - 9.0) * _canvas._zoom
+			var stop := center - along * cut - along.orthogonal() * (absf(item.lane) - 0.5) * width
+			_canvas._draw_permission(stop, along, -along.orthogonal(), width, item.options, Canvas.MARK)
+
+
 func _overlay() -> void:
+	if _layer in [0, 3]:
+		_arrows()
 	if _layer == 3:
 		for junction: Dictionary in junctions:
 			var p := _canvas._screen(_canvas._point(junction.position))

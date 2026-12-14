@@ -1,4 +1,4 @@
-extends "res://scripts/editor/editor_dialog.gd"
+extends "res://scripts/ui/app_dialog.gd"
 ## Only explicit overrides are stored. Geometry and lane choices come from the compiler.
 
 const Project := preload("res://scripts/editor/road_project.gd")

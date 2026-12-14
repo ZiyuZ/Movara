@@ -8,8 +8,8 @@ var _compiler := MovaraSceneCompiler.new()
 var edit_error := ""
 var details: Dictionary = Details.read_config("").config
 var _saved_details := details
-var grid := false
-var _saved_grid := false
+var grid := true
+var _saved_grid := true
 var models: Array = []
 var files := {}
 var _saved_models: Array = []
@@ -69,12 +69,25 @@ func add(a: Vector2, b: Vector2, parent_id := 0) -> void:
 	var fields := {"start": [a.x, a.y], "end": [b.x, b.y], "forward": 1, "reverse": 1}
 	if parent_id > 0:
 		fields.branch_of = parent_id
-	apply_batch([_add("roads", id, fields)], revision, id)
+	_geometry(_add("roads", id, fields), id)
 
 
 func change(id: int, patch: Dictionary) -> void:
 	if id > 0:
-		apply_batch([_update("roads", id, patch)], revision, 0 if patch.is_empty() else id)
+		var edit := _update("roads", id, patch)
+		if patch.has("start") or patch.has("end"):
+			_geometry(edit, id)
+		else:
+			apply_batch([edit], revision, 0 if patch.is_empty() else id)
+
+
+# Legacy sources retain their original compilation until a drawing gesture.
+func _geometry(edit: Dictionary, id: int) -> void:
+	var edits := []
+	if not grid:
+		edits.append({"kind": "project", "id": 0, "set": {"grid": true}})
+	edits.append(edit)
+	apply_batch(edits, revision, id)
 
 
 func import_roads(items: Array) -> void:
@@ -106,17 +119,14 @@ func edit_model(index: int, patch: Dictionary) -> void:
 	apply_batch([_update("models", models[index].id, patch)], revision, 0)
 
 
-func set_grid(enabled: bool) -> void:
-	apply_batch([{"kind": "project", "id": 0, "set": {"grid": enabled}}], revision, selection)
-
-
 func fill_frontage(options := {}) -> bool:
 	return apply_batch([{"kind": "scene", "id": 0, "fill": options}], revision, selection)
 
 
 func junctions() -> Array:
 	var raw := _compiler.junction_options(encode())
-	edit_error = _compiler.last_error()
+	if raw.is_empty():
+		edit_error = _compiler.last_error()
 	return [] if raw.is_empty() else JSON.parse_string(raw)
 
 

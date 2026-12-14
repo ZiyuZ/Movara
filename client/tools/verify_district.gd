@@ -48,19 +48,21 @@ func _run() -> void:
 	var library := home.library
 	library.root = test.path_join("scenes")
 	home.present(app._client_config.values.connection, false)
-	home._import_district()
-	await home.import_finished
+	home._samples.get_popup().id_pressed.emit(0)
 	if home.scenes().size() != 1 or home._launch.disabled:
 		printerr("District import failed: ", home._error_message, home.scenes())
 		quit(1)
 		return
 	var entry := home.scenes()[0]
-	home._edit.pressed.emit()
 	for i in 4:
 		await process_frame
 	var editor := app._editor
 	var project := editor.project
 	var canvas := editor.canvas
+	check(app._chrome._page.visible and editor.header.is_visible_in_tree(), "Editor has no menu bar")
+	check(app._chrome._return.visible and not app._chrome._brand.visible, "Back button must replace brand")
+	check(editor._commands.menus.size() == 4 and editor._run.visible, "Missing workspace commands")
+	check(editor._rail.size.y >= 290 and editor._rail.size.y < canvas.size.y, "Tool strip does not fit")
 	check(project.grid and canvas.grid and project.roads.size() == 6, "Missing grid")
 	check(canvas.details.trees.size() > 100, "Missing background")
 	check(editor.get_combined_minimum_size().x <= root.size.x, "Editor overflow")
@@ -75,6 +77,8 @@ func _run() -> void:
 	check(project.details.trees.size() == trees + 1, "Cannot undo removal")
 	editor._history(true)
 	editor._set_layer(2)
+	check(editor._buttons[2].button_pressed and not editor._buttons[1].button_pressed, "Only the active tool should be selected")
+	check(editor._commands.menus.edit.theme == app.theme, "Menu lost application theme")
 	var old: Array = project.details.buildings[0].footprint
 	canvas.detail_index = 0
 	editor._edit_detail("buildings", 0, canvas._translated(Vector2(2, 1)))
@@ -199,6 +203,16 @@ func _run() -> void:
 	editor.request_close()
 	await process_frame
 	check(home.visible and home.selected_id() == entry.id, "Library return")
+	for sample in [1, 2]:
+		home._samples.get_popup().id_pressed.emit(sample)
+		await process_frame
+		var page := app._editor
+		check(page != null and not page._edits.visible and not page.project.dirty(), "Sample opened as an edit patch")
+		check(not page.entry.is_empty() and page.project.roads.size() == (4 if sample == 1 else 2), "Sample has no library copy")
+		app._chrome._return.pressed.emit()
+		await process_frame
+		check(home.visible and not app._chrome._page.visible and app._chrome._brand.visible, "Close sample")
+
 	app.free()
 	library._cleanup(saved.output)
 	library._cleanup(entry.output)
