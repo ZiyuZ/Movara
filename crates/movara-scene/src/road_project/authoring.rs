@@ -56,10 +56,7 @@ fn validate_project(value: &Value) -> Result<()> {
             return Err(format!("Invalid coordinate on road {id}").into());
         }
         if let Some(parent) = road.branch_of {
-            if project.grid {
-                return Err(format!("Road {id} cannot use branch_of in grid mode").into());
-            }
-            if !parents.insert(parent) {
+            if !parents.insert(parent) && !project.grid {
                 return Err(format!("Road {parent} supports only one branch").into());
             }
             branches.insert(id);
@@ -285,6 +282,20 @@ mod tests {
     }
 
     #[test]
+    fn enabling_grid_preserves_existing_branches() {
+        let draft = edit_draft(
+            project(),
+            json!({}),
+            json!([
+                {"kind":"project","id":0,"set":{"grid":true}}
+            ]),
+        )
+        .unwrap();
+        assert_eq!(draft["project"]["roads"], project()["roads"]);
+        crate::compile_road_project(&draft["project"].to_string()).unwrap();
+    }
+
+    #[test]
     fn reject_invalid_fields_and_relationships() {
         for patch in [
             json!({"branch_of":99}),
@@ -301,7 +312,6 @@ mod tests {
             assert!(edit_draft(project(), json!({}), edits).is_err(), "{patch}");
         }
         for change in [
-            json!({"kind":"project","id":0,"set":{"grid":true}}),
             json!({"kind":"project","id":0,"set":{"grid":1}}),
             json!({"kind":"scene","id":0,"set":{"trees":[]}}),
             json!({"kind":"scene","id":0,"set":{"bridges":1}}),

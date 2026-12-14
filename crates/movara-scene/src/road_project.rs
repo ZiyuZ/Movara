@@ -252,12 +252,8 @@ pub fn compile_road_project(json: &str) -> Result<RoadNetwork, CoreError> {
     for road in &project.roads {
         let id = road.id;
         let (geometry, corridor) = alignment::build(road)?;
-        if project.grid && road.branch_of.is_some() {
-            return Err(invalid(format!(
-                "Road {id} cannot use branch_of in grid mode"
-            )));
-        }
         if let Some(parent) = road.branch_of
+            && !project.grid
             && branches.insert(parent, id).is_some()
         {
             return Err(invalid(format!("Road {parent} supports only one branch")));
@@ -294,24 +290,24 @@ pub fn compile_road_project(json: &str) -> Result<RoadNetwork, CoreError> {
     }
     let mut roads = Vec::new();
     let mut junctions = Vec::new();
-    for (parent, branch) in branches {
-        let Some((None, main)) = sources.remove(&parent) else {
-            return Err(invalid(format!(
-                "Branch {branch} needs a straight main road {parent}"
-            )));
-        };
-        let Some((_, side)) = sources.remove(&branch) else {
-            return Err(invalid(format!(
-                "Branch {branch} cannot be another junction"
-            )));
-        };
-        junctions.push(junction::build(main, side, &mut roads)?);
+    for (&id, (parent, _)) in &sources {
+        if let Some(parent) = parent {
+            if !matches!(sources.get(parent), Some((None, _))) {
+                return Err(invalid(format!(
+                    "Branch {id} needs a straight main road {parent}"
+                )));
+            }
+            crossings.push((id.min(*parent), id.max(*parent)));
+        }
     }
-    if crossings.is_empty() {
-        roads.extend(sources.into_values().map(|(_, road)| road));
-    } else {
-        junction::grid(sources, crossings, &turns, &mut roads, &mut junctions)?;
-    }
+    junction::grid(
+        sources,
+        crossings,
+        &turns,
+        &mut roads,
+        &mut junctions,
+        project.grid,
+    )?;
     let map = OpenDriveMap {
         rev_major: 1,
         rev_minor: 8,

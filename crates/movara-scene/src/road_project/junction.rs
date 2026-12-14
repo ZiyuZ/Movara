@@ -30,65 +30,27 @@ fn trim(road: &mut RoadSpec, start: f64, end: f64) {
     road.length = g.length;
 }
 
-pub(super) fn build(
-    mut main: RoadSpec,
-    mut branch: RoadSpec,
+fn connect_tee(
+    junction: &mut JunctionSpec,
     roads: &mut Vec<RoadSpec>,
-) -> Result<JunctionSpec, CoreError> {
-    let axis = main.geometries[0];
-    let arm = branch.geometries[0];
-    let (sin, cos) = axis.hdg.sin_cos();
-    let dx = arm.x - axis.x;
-    let dy = arm.y - axis.y;
-    let station = dx * cos + dy * sin;
-    let angle = arm.hdg - axis.hdg;
-    if (dy * cos - dx * sin).abs() > 0.02 || (angle.cos() * arm.length).abs() > 0.02 {
-        return Err(invalid(format!(
-            "Branch {} must start on road {} at a right angle",
-            branch.id, main.id
-        )));
-    }
-    let cut = setback(&branch);
-    let side_cut = setback(&main);
-    if station.min(main.length - station) < cut + 10.0 || branch.length < side_cut + 10.0 {
-        return Err(invalid(format!(
-            "Branch {} needs {:.1} m to both ends of road {} and a length of at least {:.1} m",
-            branch.id,
-            cut + 10.0,
-            main.id,
-            side_cut + 10.0
-        )));
-    }
-    let turn_left = angle.sin() > 0.;
-    let mut far = main.clone();
-    far.id = format!("{}:end", main.id);
-    trim(&mut main, 0., station - cut);
-    trim(&mut far, station + cut, axis.length);
-    let g = &mut branch.geometries[0];
-    g.x = axis.x + station * cos;
-    g.y = axis.y + station * sin;
-    g.hdg = axis.hdg + if turn_left { FRAC_PI_2 } else { -FRAC_PI_2 };
-    trim(&mut branch, side_cut, arm.length);
-    control(&mut branch, Control::Stop);
-
-    let mut junction = JunctionSpec {
-        id: main.id.clone(),
-        name: format!("Junction {}", main.id),
-        connections: vec![],
+    main: &RoadSpec,
+    far: &RoadSpec,
+    branch: &RoadSpec,
+    at_start: bool,
+) -> Result<(), CoreError> {
+    let angle = branch.geometries[0].hdg - main.geometries[0].hdg;
+    let turn_left = (angle.sin() > 0.) == at_start;
+    let section = &branch.lane_sections[0];
+    let (in_sign, inbound, outbound) = if at_start {
+        (1, section.left.len(), section.right.len())
+    } else {
+        (-1, section.right.len(), section.left.len())
     };
-    let link = RoadLinkTarget {
-        element_type: LinkElementType::Junction,
-        element_id: junction.id.clone(),
-        contact_point: None,
-    };
-    main.successor = Some(link.clone());
-    far.predecessor = Some(link.clone());
-    branch.predecessor = Some(link);
     let mut connect = |from: &RoadSpec, src, to: &RoadSpec, dst| {
-        add_connection(&mut junction, roads, from, src, to, dst)
+        add_connection(junction, roads, from, src, to, dst)
     };
     // The near leg meets the junction at its end, the far leg at its start.
-    for (from, to, sign, left) in [(&main, &far, -1, turn_left), (&far, &main, 1, !turn_left)] {
+    for (from, to, sign, left) in [(main, far, -1, turn_left), (far, main, 1, !turn_left)] {
         let section = &from.lane_sections[0];
         let (incoming, outgoing) = if sign == -1 {
             (&section.right, &section.left)
@@ -109,15 +71,14 @@ pub(super) fn build(
         } else {
             -sign
         };
-        for i in branch_lanes(branch.lane_sections[0].right.len(), left) {
-            connect(from, src, &branch, -i)?;
+        for i in branch_lanes(outbound, left) {
+            connect(from, src, branch, -in_sign * i)?;
         }
-        for i in branch_lanes(branch.lane_sections[0].left.len(), !left) {
-            connect(&branch, i, from, dst)?;
+        for i in branch_lanes(inbound, !left) {
+            connect(branch, in_sign * i, from, dst)?;
         }
     }
-    roads.extend([main, far, branch]);
-    Ok(junction)
+    Ok(())
 }
 
 fn add_connection(
@@ -150,7 +111,8 @@ fn branch_lanes(count: usize, left: bool) -> std::ops::RangeInclusive<i32> {
 }
 
 enum Control {
-    Stop,
+    StopAtStart,
+    StopAtEnd,
     LightAtStart,
     LightAtEnd,
 }
@@ -158,11 +120,12 @@ enum Control {
 fn control(road: &mut RoadSpec, control: Control) {
     let section = &road.lane_sections[0];
     let (s, side, count, suffix, orientation) = match control {
-        Control::Stop => (1., 1., section.left.len(), "", "-"),
+        Control::StopAtEnd => (road.length - 1., -1., section.right.len(), ":end", "+"),
+        Control::StopAtStart => (1., 1., section.left.len(), "", "-"),
         Control::LightAtStart => (1., 1., section.left.len(), ":start", "-"),
         Control::LightAtEnd => (road.length - 1., -1., section.right.len(), ":end", "+"),
     };
-    let dynamic = !matches!(control, Control::Stop);
+    let dynamic = matches!(control, Control::LightAtStart | Control::LightAtEnd);
     let count = count as i32;
     let width = WIDTH * f64::from(count);
     road.signals.push(SignalSpec {

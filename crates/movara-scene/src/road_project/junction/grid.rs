@@ -8,6 +8,7 @@ use movara_core::opendrive::PlanGeometry;
 use std::collections::BTreeMap;
 
 struct Cut {
+    leg: Leg,
     station: f64,
     radius: f64,
     other: i64,
@@ -24,14 +25,89 @@ pub(super) fn crossing_stations(a: PlanGeometry, b: PlanGeometry) -> Option<[f64
     Some([project(a, b), project(b, a)])
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Leg {
+    Through,
+    Signal,
+    BranchStart,
+    BranchEnd,
+}
+
+impl Cut {
+    fn attach(&self, road: &mut RoadSpec, start: bool) {
+        let link = Some(RoadLinkTarget {
+            element_type: LinkElementType::Junction,
+            element_id: self.junction.clone(),
+            contact_point: None,
+        });
+        if start {
+            road.predecessor = link;
+        } else {
+            road.successor = link;
+        }
+        let kind = match self.leg {
+            Leg::Through => return,
+            Leg::Signal if start => Control::LightAtStart,
+            Leg::Signal => Control::LightAtEnd,
+            Leg::BranchStart => Control::StopAtStart,
+            Leg::BranchEnd => Control::StopAtEnd,
+        };
+        control(road, kind);
+    }
+}
+
+// Snap small endpoint errors in the compiled reference only. The draft retains
+// the original axis, direction, signed lanes and station coordinates.
+fn branch_leg(main: PlanGeometry, arm: &mut PlanGeometry) -> Option<Leg> {
+    let angle = arm.hdg - main.hdg;
+    if (angle.cos() * arm.length).abs() > 0.02 {
+        return None;
+    }
+    let (sin, cos) = main.hdg.sin_cos();
+    for (leg, offset) in [(Leg::BranchStart, 0.), (Leg::BranchEnd, arm.length)] {
+        let dx = arm.x + offset * arm.hdg.cos() - main.x;
+        let dy = arm.y + offset * arm.hdg.sin() - main.y;
+        if (dy * cos - dx * sin).abs() > 0.02 {
+            continue;
+        }
+        let station = dx * cos + dy * sin;
+        arm.hdg = main.hdg + angle.sin().signum() * std::f64::consts::FRAC_PI_2;
+        arm.x = main.x + station * cos - offset * arm.hdg.cos();
+        arm.y = main.y + station * sin - offset * arm.hdg.sin();
+        return Some(leg);
+    }
+    None
+}
+
 pub(in crate::road_project) fn grid(
-    sources: BTreeMap<i64, (Option<i64>, RoadSpec)>,
+    mut sources: BTreeMap<i64, (Option<i64>, RoadSpec)>,
     mut crossings: Vec<(i64, i64)>,
     turns: &TurnRules<'_>,
     roads: &mut Vec<RoadSpec>,
     junctions: &mut Vec<JunctionSpec>,
+    grid_mode: bool,
 ) -> Result<(), CoreError> {
     crossings.sort_unstable();
+    let mut branches = BTreeMap::new();
+    for &(a, b) in &crossings {
+        for (id, other) in [(a, b), (b, a)] {
+            let main = sources[&other].1.geometries[0];
+            let (parent, road) = sources.get_mut(&id).unwrap();
+            let leg = branch_leg(main, &mut road.geometries[0]);
+            if *parent == Some(other) && leg != Some(Leg::BranchStart) {
+                return Err(invalid(format!(
+                    "Branch {id} must start on road {other} at a right angle"
+                )));
+            }
+            if let Some(leg) = leg
+                && branches.insert((a, b), (id, other, leg)).is_some()
+            {
+                return Err(invalid(format!(
+                    "Roads {a} and {b} cannot meet at two endpoints"
+                )));
+            }
+        }
+    }
     let mut cuts = BTreeMap::<i64, Vec<Cut>>::new();
     for &(a, b) in &crossings {
         let x = sources[&a].1.geometries[0];
@@ -41,17 +117,34 @@ pub(in crate::road_project) fn grid(
                 "Grid roads {a} and {b} must cross at a right angle"
             )));
         };
+        let junction = if grid_mode {
+            format!("{a}+{b}")
+        } else {
+            branches[&(a, b)].1.to_string()
+        };
         for (id, other, station) in [(a, b, s), (b, a, t)] {
+            let leg = match branches.get(&(a, b)) {
+                Some(&(branch, _, leg)) if branch == id => leg,
+                Some(_) => Leg::Through,
+                None => Leg::Signal,
+            };
             cuts.entry(id).or_default().push(Cut {
                 station,
                 radius: setback(&sources[&other].1),
                 other,
-                junction: format!("{a}+{b}"),
+                leg,
+                junction: junction.clone(),
             });
         }
+        junctions.push(JunctionSpec {
+            id: junction,
+            name: format!("Junction {a} + {b}"),
+            connections: vec![],
+        });
     }
 
-    // At each cut the two adjoining segments occupy consecutive slots.
+    // Keep the segment before an interior cut and the sole segment at a
+    // terminal cut. The opposite through segment always occupies the next slot.
     let mut near = BTreeMap::new();
     for (id, (_, road)) in sources {
         let Some(mut stops) = cuts.remove(&id) else {
@@ -59,46 +152,56 @@ pub(in crate::road_project) fn grid(
             continue;
         };
         stops.sort_by(|a, b| a.station.total_cmp(&b.station));
-        let mut start = 0.;
-        let mut predecessor = None;
-        for i in 0..=stops.len() {
+        let first = usize::from(stops[0].leg == Leg::BranchStart);
+        let last = stops.len() - usize::from(stops.last().unwrap().leg == Leg::BranchEnd);
+        for i in first..=last {
+            let prev = i.checked_sub(1).map(|n| &stops[n]);
             let next = stops.get(i);
+            let start = prev.map_or(0., |cut| cut.station + cut.radius);
             let end = next.map_or(road.length, |cut| cut.station - cut.radius);
             if end - start < 10. - 1e-8 {
                 return Err(invalid(format!(
-                    "Grid road {id} needs at least 10 m of clear road between junctions and at each end"
+                    "Road {id} needs at least 10 m of clear road between junctions and at each end"
                 )));
             }
             let mut segment = road.clone();
             trim(&mut segment, start, end);
-            if i > 0 {
-                segment.id = format!("{id}:{i}");
-                segment.predecessor = predecessor.take();
-                control(&mut segment, Control::LightAtStart);
+            if i > first {
+                segment.id = if grid_mode {
+                    format!("{id}:{}", i - first)
+                } else {
+                    format!("{id}:end")
+                };
+            }
+            if let Some(cut) = prev {
+                if cut.leg == Leg::BranchStart {
+                    near.insert((id, cut.other), roads.len());
+                }
+                cut.attach(&mut segment, true);
             }
             if let Some(cut) = next {
                 near.insert((id, cut.other), roads.len());
-                let link = RoadLinkTarget {
-                    element_type: LinkElementType::Junction,
-                    element_id: cut.junction.clone(),
-                    contact_point: None,
-                };
-                segment.successor = Some(link.clone());
-                predecessor = Some(link);
-                control(&mut segment, Control::LightAtEnd);
-                start = cut.station + cut.radius;
+                cut.attach(&mut segment, false);
             }
             roads.push(segment);
         }
     }
 
     let mut connectors = Vec::new();
-    for (a, b) in crossings {
-        let mut junction = JunctionSpec {
-            id: format!("{a}+{b}"),
-            name: format!("Junction {a} + {b}"),
-            connections: vec![],
-        };
+    for ((a, b), junction) in crossings.into_iter().zip(junctions) {
+        if let Some(&(branch, main, leg)) = branches.get(&(a, b)) {
+            let i = near[&(main, branch)];
+            let j = near[&(branch, main)];
+            super::connect_tee(
+                junction,
+                &mut connectors,
+                &roads[i],
+                &roads[i + 1],
+                &roads[j],
+                leg == Leg::BranchStart,
+            )?;
+            continue;
+        }
         for (id, cross) in [(a, b), (b, a)] {
             let i = near[&(id, cross)];
             let j = near[&(cross, id)];
@@ -120,7 +223,7 @@ pub(in crate::road_project) fn grid(
                 };
                 for lane in lanes {
                     if allows(lane.id, "straight") {
-                        add_connection(&mut junction, &mut connectors, from, lane.id, to, lane.id)?;
+                        add_connection(junction, &mut connectors, from, lane.id, to, lane.id)?;
                     }
                 }
                 // Left turns use the inside lanes, right turns the outside lanes.
@@ -139,14 +242,19 @@ pub(in crate::road_project) fn grid(
                     };
                     let dst = if left { out } else { out * count as i32 };
                     if allows(src, if left { "left" } else { "right" }) {
-                        add_connection(&mut junction, &mut connectors, from, src, dest, dst)?;
+                        add_connection(junction, &mut connectors, from, src, dest, dst)?;
                     }
                 }
             }
         }
-        junctions.push(junction);
     }
-    roads.extend(connectors);
+    if grid_mode {
+        roads.extend(connectors);
+    } else {
+        // Legacy trials seed traffic in lane order, with connectors first.
+        connectors.append(roads);
+        *roads = connectors;
+    }
     Ok(())
 }
 
@@ -168,6 +276,73 @@ mod tests {
 
     fn build(roads: &[Value]) -> Result<RoadNetwork, movara_core::CoreError> {
         compile_road_project(&json!({"version":1,"grid":true,"roads":roads}).to_string())
+    }
+
+    #[test]
+    fn mixed_junctions_use_only_available_arms_and_keep_their_inbound_controls() {
+        let mut roads = vec![
+            json!({"id":1,"start":[-140,0],"end":[140,0],"forward":1,"reverse":2}),
+            json!({"id":2,"start":[-80,0],"end":[-80,80],"forward":1,"reverse":2,"branch_of":1}),
+            json!({"id":3,"start":[0,-80],"end":[0,80],"forward":1,"reverse":1}),
+            json!({"id":4,"start":[80,-80],"end":[80,0],"forward":3,"reverse":2}),
+        ];
+        let net = build(&roads).unwrap();
+        let options = crate::road_project::junction_options(
+            &json!({"version":1,"grid":true,"roads":roads}).to_string(),
+        )
+        .unwrap();
+        assert_eq!(options.as_array().unwrap().len(), 1);
+        assert_eq!(options[0]["roads"], json!([1, 3]));
+        roads.reverse();
+        assert_eq!(net, build(&roads).unwrap());
+        roads[2].as_object_mut().unwrap().remove("branch_of");
+        assert_eq!(net, build(&roads).unwrap());
+        assert_eq!(net.signalized_junctions.len(), 1);
+        assert_eq!(net.signals.len(), 6);
+        assert_eq!(net.pavement_marks.len(), 6);
+        let mut stopped = BTreeSet::new();
+        for sign in net.signals.iter().filter(|s| !s.dynamic) {
+            assert_eq!(sign.sign, Some(movara_core::TrafficSign::Stop));
+            for &i in &sign.lane_indices {
+                let key = &net.driving_lanes[i].key;
+                stopped.insert((key.road_id.as_str(), key.lane_id));
+            }
+        }
+        assert_eq!(
+            stopped,
+            BTreeSet::from([("2", 1), ("2", 2), ("4", -1), ("4", -2), ("4", -3)])
+        );
+        assert_eq!(net.entry_lanes.len(), 10);
+        assert_eq!(net.exit_lanes.len(), 8);
+        for lane in &net.driving_lanes {
+            for &i in &lane.successors {
+                let a = lane.polyline.last().unwrap();
+                let b = net.driving_lanes[i].polyline[0];
+                assert!((a.x - b.x).hypot(a.y - b.y) < 1e-6);
+            }
+        }
+    }
+
+    #[test]
+    fn branch_can_join_two_roads_and_cross_a_third() {
+        let roads = [
+            json!({"id":1,"start":[0,-80],"end":[0,80],"forward":1,"reverse":1}),
+            json!({"id":2,"start":[-80,-80],"end":[80,-80],"forward":1,"reverse":1}),
+            json!({"id":3,"start":[-80,80],"end":[80,80],"forward":1,"reverse":1}),
+            json!({"id":4,"start":[-80,0],"end":[80,0],"forward":1,"reverse":1}),
+        ];
+        let net = build(&roads).unwrap();
+        assert_eq!(net.entry_lanes.len(), 6);
+        assert_eq!(net.exit_lanes.len(), 6);
+        assert_eq!(net.signals.len(), 6);
+        assert_eq!(net.signalized_junctions.len(), 1);
+        assert_eq!(
+            net.driving_lanes
+                .iter()
+                .filter(|l| l.is_junction_lane)
+                .count(),
+            24
+        );
     }
 
     #[test]
