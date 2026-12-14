@@ -26,6 +26,39 @@ func _run() -> void:
 	quit(0 if ok else 1)
 
 
+func _verify_piers(network: Dictionary) -> bool:
+	# The two outer obstacles only reach the cap. The plaza blocks one detour.
+	var config := {"asphalt": false, "bridges": true, "streetscape": true,
+		"buildings": [{"id": "shop", "height": 6, "elevation": 0,
+			"footprint": [[2.5, -24], [7, -24], [7, -22], [2.5, -22]]}],
+		"trees": [{"id": "oak", "height": 6, "position": [-3.2, 23, 0], "crown_diameter": 1.2}],
+		"plazas": [{"id": "square", "elevation": 0,
+			"footprint": [[-4, 7], [4, 7], [4, 11], [-4, 11]]}]}
+	if not Semantic.Details._validate(config).is_empty():
+		return false
+	var reversed := network.duplicate(true)
+	reversed.road_surfaces.reverse()
+	var scene := Semantic.new().generate(reversed, config)
+	var ends := {}
+	for p: Vector3 in scene.get_node("StreetDetails").mesh.get_faces():
+		if is_equal_approx(absf(p.x), 2.8) and is_equal_approx(p.y, 5.39):
+			ends[snappedf(-p.z, 0.01)] = true
+	scene.free()
+	var stations := ends.keys()
+	stations.sort()
+	if stations.size() != 6:
+		return false
+	for i in range(0, 6, 2):
+		var low: float = stations[i]
+		var high: float = stations[i + 1]
+		if not is_equal_approx(high - low, 1.6):
+			return false
+		for blocked in [Vector2(-24, -22), Vector2(-6.5, 6.5), Vector2(7, 11), Vector2(22.4, 23.6)]:
+			if low < blocked.y and high > blocked.x:
+				return false
+	return true
+
+
 func _verify() -> bool:
 	var config := {"asphalt": false, "buildings": [{"id": "shop", "height": 12, "elevation": 0,
 		"footprint": [[8, 10], [19, 10], [19, 22], [8, 22]]}]}
@@ -33,7 +66,7 @@ func _verify() -> bool:
 		"signals": [{"id": "east", "signal_group": "EastWest", "heading": 0, "sign": null,
 			"position": {"x": -8, "y": -4.25, "z": 0}}],
 		"road_surfaces": [_lane(1, 1, false), _lane(1, -1, false), _lane(2, 1, true), _lane(2, -1, true)]}
-	var ok := Semantic.Details._validate(config).is_empty()
+	var ok := Semantic.Details._validate(config).is_empty() and _verify_piers(network)
 	var plain := Semantic.new().generate(network, config)
 	var original := await Importer.prepare_scene(plain, false, self, Callable(), false)
 	ok = ok and original.ok and original.streetlight_positions.is_empty() and not plain.has_node("StreetDetails")
@@ -62,7 +95,7 @@ func _verify() -> bool:
 	for p: Vector3 in scene.get_node("StreetDetails").mesh.get_faces():
 		if p.y > 1 and p.y < 6.2 and absf(p.x) < 2:
 			support = true
-			ok = ok and absf(p.z) > 3.5
+			ok = ok and absf(p.z) > 6.5
 		if p.y > 2 and p.y < 4 and p.x > 8 and p.z < -8 and p.z > -10:
 			entrance = true
 	ok = ok and support and entrance

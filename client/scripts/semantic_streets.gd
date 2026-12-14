@@ -7,10 +7,64 @@ const STEEL := Color("#414c55")
 const CONCRETE := Color("#ada99f")
 const COPING := Color("#dcd6c8")
 const WALK_HEIGHT := 0.12
+const PIER_SPACING := 23.0
+const MAX_SHIFT := 9
 var _solid := SurfaceTool.new()
 var _paving := SurfaceTool.new()
 var _lamp := BoxMesh.new()
 var _roads: Array
+var _obstacles: Array[Obstacle] = []
+var _collect_ground := false
+
+
+class Obstacle:
+	var outline: PackedVector2Array
+	var bounds: Rect2
+	var bottom: float
+	var top: float
+
+	func _init(points: PackedVector2Array, low: float, high: float) -> void:
+		outline = points
+		bounds = Rect2(points[0], Vector2.ZERO)
+		for point in points:
+			bounds = bounds.expand(point)
+		bottom = low
+		top = high
+
+
+static func _map(p: Vector3) -> Vector2:
+	return Vector2(p.x, -p.z)
+
+
+static func _quad(a: Vector3, b: Vector3, c: Vector3, d: Vector3, height: float) -> Obstacle:
+	return Obstacle.new(PackedVector2Array([_map(a), _map(b), _map(c), _map(d)]),
+		min(a.y, b.y, c.y, d.y) - height, max(a.y, b.y, c.y, d.y))
+
+
+func _reserve_square(center: Vector2, radius: float, low: float, high: float) -> void:
+	var x := Vector2.RIGHT * radius
+	var y := Vector2.UP * radius
+	_obstacles.append(Obstacle.new(PackedVector2Array([
+		center - x - y, center + x - y, center + x + y, center - x + y]), low, high))
+
+
+func _reserve_ground(network: Dictionary, config: Dictionary) -> void:
+	for surface in _roads:
+		var edge: Array = surface.outer_boundary
+		var inner: Array = surface.inner_boundary
+		for i in range(1, edge.size()):
+			_obstacles.append(_quad(_world(edge[i - 1]), _world(edge[i]),
+				_world(inner[i]), _world(inner[i - 1]), 0.0))
+	for item in config.buildings + config.plazas:
+		_obstacles.append(Obstacle.new(Details._polygon(item.footprint), item.elevation,
+			item.elevation + item.get("height", WALK_HEIGHT)))
+	for tree in config.trees:
+		var p: Array = tree.position
+		_reserve_square(Vector2(p[0], p[1]), tree.crown_diameter * 0.5, p[2], p[2] + tree.height)
+	for marker in network.get("signals", []):
+		var p := _world(marker.position)
+		var offset := float(marker.get("z_offset", 0.0))
+		_reserve_square(_map(p), 0.5, p.y - offset, p.y - offset + maxf(offset, 4.5) + 0.65)
 
 
 static func _world(p: Dictionary) -> Vector3:
@@ -41,6 +95,8 @@ func build(root: Node3D, network: Dictionary, config: Dictionary, ground: float)
 		var side := signi(lane)
 		if not edges.has(side) or absi(lane) > absi(edges[side].key.lane_id):
 			edges[side] = surface
+	var spans := []
+	_collect_ground = bridges
 	var frontages := []
 	for edges: Dictionary in sections.values():
 		if not edges.has_all([-1, 1]):
@@ -48,7 +104,7 @@ func build(root: Node3D, network: Dictionary, config: Dictionary, ground: float)
 		var left: Array = edges[1].outer_boundary
 		var right: Array = edges[-1].outer_boundary
 		if bridges and left.any(func(sample: Dictionary) -> bool: return sample.z >= 5.0):
-			_bridge(left, right, ground)
+			spans.append([left, right])
 		elif streets:
 			for side: int in [-1, 1]:
 				if edges[side].kind == "driving":
@@ -63,6 +119,11 @@ func build(root: Node3D, network: Dictionary, config: Dictionary, ground: float)
 	if streets:
 		for building in config.buildings:
 			_front(building, frontages)
+	_collect_ground = false
+	if not spans.is_empty():
+		_reserve_ground(network, config)
+		for span in spans:
+			_bridge(span[0], span[1], ground)
 	_finish(root, "StreetDetails", _solid, false)
 	_finish(root, "Paving", _paving, true)
 
@@ -106,6 +167,8 @@ func _face(a: Vector3, b: Vector3, c: Vector3, d: Vector3, color: Color) -> void
 
 # Front and rear cross-sections allow consecutive bridge spans to share exact ends.
 func _prism(a: Vector3, b: Vector3, c: Vector3, d: Vector3, height: float, color: Color) -> void:
+	if _collect_ground:
+		_obstacles.append(_quad(a, b, c, d, height))
 	if (c - a).cross(b - a).y < 0:
 		var swap := b
 		b = d
@@ -161,7 +224,7 @@ func _walk(root: Node3D, edge: Array, opposite: Array, frontages: Array) -> void
 
 func _light(root: Node3D, edge: Vector3, outwards: Vector3) -> void:
 	var base := edge + outwards * 0.55
-	if not _clear(base, true):
+	if not _lamp_clear(base):
 		return
 	_box(base + Vector3.UP * 0.28, outwards, Vector3(0.27, 0.56, 0.27), STEEL)
 	_box(base + Vector3.UP * 3.8, outwards, Vector3(0.13, 7.6, 0.13), STEEL)
@@ -170,6 +233,8 @@ func _light(root: Node3D, edge: Vector3, outwards: Vector3) -> void:
 	head.mesh = _lamp
 	head.position = base + Vector3.UP * 7.54 - outwards * 1.96
 	head.rotation.y = atan2(-outwards.z, outwards.x)
+	if _collect_ground:
+		_reserve_square(_map(head.position), 0.43, head.position.y - 0.07, head.position.y + 0.07)
 	Asset.set_role(head, Asset.Role.STREETLIGHT)
 	root.add_child(head)
 
@@ -220,7 +285,7 @@ func _front(building: Dictionary, frontages: Array) -> void:
 func _bridge(left: Array, right: Array, ground: float) -> void:
 	var a := _world(left[0])
 	var b := _world(right[0])
-	var next := 7.0
+	var stations := PackedFloat64Array([0.0])
 	const depth := 0.85
 	for i in range(1, left.size()):
 		var c := _world(right[i])
@@ -240,22 +305,52 @@ func _bridge(left: Array, right: Array, ground: float) -> void:
 			_box(p + u * 0.2 + Vector3.UP * 0.82, u, Vector3(0.12, 0.4, 0.12), STEEL)
 		var start := (a + b) * 0.5
 		var end := (c + d) * 0.5
-		var length := start.distance_to(end)
-		while next < length:
-			var point := start.lerp(end, next / length)
-			var height := point.y - depth - ground
-			if height > 1.0 and _clear(point, false):
-				var across := a.direction_to(b)
-				_box(point - Vector3.UP * (depth + height * 0.5), across, Vector3(2.1, height, 1.45), CONCRETE)
-				_box(point - Vector3.UP * (depth + 0.38), across, Vector3(a.distance_to(b) * 0.8, 0.76, 1.6), COPING)
-			next += 23.0
-		next -= length
+		stations.append(stations[-1] + start.distance_to(end))
 		a = d
 		b = c
+	# Try nearby stations on both sides, keeping adjacent supports separated.
+	var nominal := 7.0
+	var previous := -INF
+	while nominal < stations[-1]:
+		for attempt in range(2 * MAX_SHIFT + 1):
+			var shift := ceilf(attempt * 0.5) * (1 if attempt % 2 else -1)
+			var station := nominal + shift
+			if station < 1 or station > stations[-1] - 1 or station - previous < PIER_SPACING - MAX_SHIFT:
+				continue
+			var i := stations.bsearch(station)
+			var t := inverse_lerp(stations[i - 1], stations[i], station)
+			var l := _world(left[i - 1]).lerp(_world(left[i]), t)
+			var r := _world(right[i - 1]).lerp(_world(right[i]), t)
+			if _pier(l, r, ground, depth):
+				previous = station
+				break
+		nominal += PIER_SPACING
 
 
-# Keep piers off the lower road and lamp arms clear of overhead spans.
-func _clear(point: Vector3, lamp: bool) -> bool:
+func _pier(left: Vector3, right: Vector3, ground: float, depth: float) -> bool:
+	var top := (left + right) * 0.5 - Vector3.UP * depth
+	var height := top.y - ground
+	if height <= 1.0:
+		return false
+	var across := (right - left).slide(Vector3.UP).normalized()
+	var shaft := Vector3(2.1, height, 1.45)
+	var cap := Vector3(left.distance_to(right) * 0.8, 0.76, 1.6)
+	# Reserve the full projection of both boxes with a small clearance.
+	var x := across * (maxf(shaft.x, cap.x) * 0.5 + 0.15)
+	var z := across.cross(Vector3.UP) * (maxf(shaft.z, cap.z) * 0.5 + 0.15)
+	var pier := _quad(top - x - z, top + x - z, top + x + z, top - x + z, height)
+	for obstacle in _obstacles:
+		if obstacle.bottom > top.y or obstacle.top < ground or not obstacle.bounds.intersects(pier.bounds):
+			continue
+		if not Geometry2D.intersect_polygons(obstacle.outline, pier.outline).is_empty():
+			return false
+	_obstacles.append(pier)
+	_box(top - Vector3.UP * height * 0.5, across, shaft, CONCRETE)
+	_box(top - Vector3.UP * cap.y * 0.5, across, cap, COPING)
+	return true
+
+
+func _lamp_clear(point: Vector3) -> bool:
 	for surface in _roads:
 		var edge: Array = surface.outer_boundary
 		if edge.size() < 2:
@@ -264,14 +359,14 @@ func _clear(point: Vector3, lamp: bool) -> bool:
 		var a := (_world(edge[0]) + _world(inner[0])) * 0.5
 		for i in range(1, edge.size()):
 			var b := (_world(edge[i]) + _world(inner[i])) * 0.5
-			var radius := b.distance_to(_world(edge[i])) + (2.8 if lamp else 1.5)
+			var radius := b.distance_to(_world(edge[i])) + 2.8
 			# Sample height at the closest station. A ramp can start at ground level.
 			var delta := Vector2(b.x - a.x, b.z - a.z)
 			var offset := Vector2(point.x - a.x, point.z - a.z)
 			var t := clampf(offset.dot(delta) / maxf(delta.length_squared(), 0.000001), 0, 1)
 			if (offset - delta * t).length_squared() < radius * radius:
 				var dz := lerpf(a.y, b.y, t) - point.y
-				if (lamp and dz > 0.1 and dz <= 8.6) or (not lamp and dz < -1):
+				if dz > 0.1 and dz <= 8.6:
 					return false
 			a = b
 	return true
