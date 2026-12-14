@@ -3,8 +3,9 @@ use super::{
     Control, JunctionSpec, LinkElementType, RoadLinkTarget, RoadSpec, add_connection, control,
     invalid, setback, trim,
 };
+use crate::road_project::Road;
 use movara_core::CoreError;
-use movara_core::opendrive::PlanGeometry;
+use movara_core::opendrive::{ContactPoint, PlanGeometry};
 use std::collections::BTreeMap;
 
 struct Cut {
@@ -79,9 +80,61 @@ fn branch_leg(main: PlanGeometry, arm: &mut PlanGeometry) -> Option<Leg> {
     None
 }
 
+// Test source endpoints directly. Rotated rectangles that share an edge
+// may be separated by rounding error in the footprint overlap test.
+pub(in crate::road_project) fn continuation(a: &Road, b: &Road) -> Option<(i64, i64)> {
+    for (from, to) in [(a, b), (b, a)] {
+        if (from.end[0] - to.start[0]).hypot(from.end[1] - to.start[1]) <= 1e-7 {
+            return Some((from.id, to.id));
+        }
+    }
+    None
+}
+
+fn link_segments(from: &mut RoadSpec, to: &mut RoadSpec) -> Result<(), CoreError> {
+    let a = from.geometries[0];
+    let b = to.geometries[0];
+    let dx = a.x + a.length * a.hdg.cos() - b.x;
+    let dy = a.y + a.length * a.hdg.sin() - b.y;
+    let angle = a.hdg - b.hdg;
+    let before = &mut from.lane_sections[0];
+    let after = &mut to.lane_sections[0];
+    if from.successor.is_some()
+        || to.predecessor.is_some()
+        || dx.hypot(dy) > 1e-7
+        || angle.cos() < 0.
+        || angle.sin().abs() > 1e-10
+        || before.left.len() != after.left.len()
+        || before.right.len() != after.right.len()
+    {
+        return Err(invalid(format!(
+            "Roads {} and {} must join end to start with matching headings and lane counts at an open end",
+            from.id, to.id
+        )));
+    }
+    from.successor = Some(RoadLinkTarget {
+        element_type: LinkElementType::Road,
+        element_id: to.id.clone(),
+        contact_point: Some(ContactPoint::Start),
+    });
+    to.predecessor = Some(RoadLinkTarget {
+        element_type: LinkElementType::Road,
+        element_id: from.id.clone(),
+        contact_point: Some(ContactPoint::End),
+    });
+    for lane in before.left.iter_mut().chain(&mut before.right) {
+        lane.successor_id = Some(lane.id);
+    }
+    for lane in after.left.iter_mut().chain(&mut after.right) {
+        lane.predecessor_id = Some(lane.id);
+    }
+    Ok(())
+}
+
 pub(in crate::road_project) fn grid(
     mut sources: BTreeMap<i64, (Option<i64>, RoadSpec)>,
     mut crossings: Vec<(i64, i64)>,
+    joins: Vec<(i64, i64)>,
     turns: &TurnRules<'_>,
     roads: &mut Vec<RoadSpec>,
     junctions: &mut Vec<JunctionSpec>,
@@ -146,8 +199,11 @@ pub(in crate::road_project) fn grid(
     // Keep the segment before an interior cut and the sole segment at a
     // terminal cut. The opposite through segment always occupies the next slot.
     let mut near = BTreeMap::new();
+    let mut ends = BTreeMap::new();
     for (id, (_, road)) in sources {
+        let begin = roads.len();
         let Some(mut stops) = cuts.remove(&id) else {
+            ends.insert(id, (begin, begin));
             roads.push(road);
             continue;
         };
@@ -185,6 +241,11 @@ pub(in crate::road_project) fn grid(
             }
             roads.push(segment);
         }
+        ends.insert(id, (begin, roads.len() - 1));
+    }
+    for (a, b) in joins {
+        let [from, to] = roads.get_disjoint_mut([ends[&a].1, ends[&b].0]).unwrap();
+        link_segments(from, to)?;
     }
 
     let mut connectors = Vec::new();
@@ -343,6 +404,53 @@ mod tests {
                 .count(),
             24
         );
+    }
+
+    #[test]
+    fn continuations_link_signed_lanes_between_split_roads_without_extra_entries() {
+        let mut roads = vec![
+            json!({"id":5,"start":[-160,0],"end":[0,0],"forward":2,"reverse":1}),
+            json!({"id":1,"start":[0,0],"end":[160,0],"forward":2,"reverse":1}),
+            json!({"id":2,"start":[-80,0],"end":[-80,80],"forward":1,"reverse":1}),
+            json!({"id":3,"start":[80,-80],"end":[80,80],"forward":1,"reverse":1}),
+        ];
+        let net = build(&roads).unwrap();
+        roads.reverse();
+        assert_eq!(net, build(&roads).unwrap());
+        assert_eq!(net.entry_lanes.len(), 6);
+        assert_eq!(net.exit_lanes.len(), 6);
+        assert_eq!(net.signals.len(), 5);
+        for (from, lane, to) in [("5:1", -1, "1"), ("5:1", -2, "1"), ("1", 1, "5:1")] {
+            let source = net
+                .driving_lanes
+                .iter()
+                .find(|l| l.key.road_id == from && l.key.lane_id == lane)
+                .unwrap();
+            assert_eq!(source.successors.len(), 1);
+            let target = &net.driving_lanes[source.successors[0]];
+            assert_eq!(target.key.road_id, to);
+            assert_eq!(target.key.lane_id, lane);
+            assert!(!target.successors.is_empty());
+        }
+    }
+
+    #[test]
+    fn rotated_continuations_require_matching_direction_and_lane_layout() {
+        let mut roads = [
+            json!({"id":1,"start":[-30,-40],"end":[0,0],"forward":2,"reverse":1}),
+            json!({"id":2,"start":[0,0],"end":[60,80],"forward":2,"reverse":1}),
+        ];
+        let net = build(&roads).unwrap();
+        assert_eq!(net.entry_lanes.len(), 3);
+        assert!(net.signals.is_empty());
+        assert!(net.driving_lanes.iter().all(|l| !l.is_junction_lane));
+        roads[1]["forward"] = json!(1);
+        assert!(build(&roads).is_err());
+        roads[1]["forward"] = json!(2);
+        roads[1]["end"] = json!([61, 80]);
+        assert!(build(&roads).is_err());
+        roads[1]["end"] = json!([-60, -80]);
+        assert!(build(&roads).is_err());
     }
 
     #[test]

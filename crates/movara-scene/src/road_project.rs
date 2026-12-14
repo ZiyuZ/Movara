@@ -248,6 +248,7 @@ pub fn compile_road_project(json: &str) -> Result<RoadNetwork, CoreError> {
     let mut sources = BTreeMap::new();
     let mut branches = BTreeMap::new();
     let mut crossings = Vec::new();
+    let mut joins = Vec::new();
     let mut occupied: Vec<alignment::Corridor> = Vec::new();
     for road in &project.roads {
         let id = road.id;
@@ -258,7 +259,7 @@ pub fn compile_road_project(json: &str) -> Result<RoadNetwork, CoreError> {
         {
             return Err(invalid(format!("Road {parent} supports only one branch")));
         }
-        for prior in &occupied {
+        for (prior, prior_road) in occupied.iter().zip(&project.roads) {
             let other = prior.id;
             if id == other {
                 return Err(invalid(format!("Duplicate road ID {id}")));
@@ -269,6 +270,12 @@ pub fn compile_road_project(json: &str) -> Result<RoadNetwork, CoreError> {
                         "Junction roads {id} and {other} must be straight and at grade"
                     )));
                 }
+            } else if project.grid
+                && corridor.at_grade()
+                && prior.at_grade()
+                && let Some(pair) = junction::continuation(road, prior_road)
+            {
+                joins.push(pair);
             } else if corridor.intersects(prior) {
                 if project.grid && corridor.at_grade() && prior.at_grade() {
                     crossings.push((other.min(id), other.max(id)));
@@ -303,6 +310,7 @@ pub fn compile_road_project(json: &str) -> Result<RoadNetwork, CoreError> {
     junction::grid(
         sources,
         crossings,
+        joins,
         &turns,
         &mut roads,
         &mut junctions,

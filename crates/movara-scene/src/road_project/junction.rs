@@ -2,7 +2,7 @@
 mod grid;
 mod turns;
 use super::{WIDTH, invalid, lane};
-pub(super) use grid::grid;
+pub(super) use grid::{continuation, grid};
 use movara_core::CoreError;
 use movara_core::opendrive::{
     ContactPoint, CubicPoly, JunctionConnection, JunctionLaneLink, JunctionSpec, LaneSection,
