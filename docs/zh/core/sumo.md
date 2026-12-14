@@ -4,7 +4,7 @@ Movara 在 Rust 中实现了 SUMO 1.24.0 的 Krauss 与 IDM 确定性跟驰计�
 
 ## 原生对照结果
 
-对照版本为 [Eclipse SUMO 1.24.0](https://github.com/eclipse-sumo/sumo/tree/b72eb3fabc806681f8c9048999a33dd8d64092b1) 的 Windows x64 发行包。参考数据由 `netconvert.exe` 构建单车道路网，再由 `sumo.exe` 按步输出车辆位置和标量速度。每组运行 12 秒，车辆长度均为 4.4 米，初速均为 10 米/秒，前车初始位置 70 米，后车初始位置 40 米，初始净距 25.6 米。前车的计划停车位置为 105 米。关闭随机慢化和驾驶员异质度。比较双方所有时间点和两辆车的最大绝对误差。
+对照版本为 [Eclipse SUMO 1.24.0](https://github.com/eclipse-sumo/sumo/tree/b72eb3fabc806681f8c9048999a33dd8d64092b1) 的发行包。参考数据由 `netconvert` 构建单车道路网，再由 `sumo` 按步输出车辆位置和标量速度。每组运行 12 秒，车辆长度均为 4.4 米，初速均为 10 米/秒，前车初始位置 70 米，后车初始位置 40 米，初始净距 25.6 米。前车的计划停车位置为 105 米。关闭随机慢化和驾驶员异质度。比较双方所有时间点和两辆车的最大绝对误差。
 
 | 对照范围 | 组数与步长 | 最大位置误差（米） | 最大速度误差（米/秒） |
 | --- | --- | ---: | ---: |
@@ -136,18 +136,18 @@ Krauss 和三种 IDM 预设在非路口路段采用 [LC2013 的战略前视](htt
 
 在仓库根目录执行以下命令即可使用已提交的参考数据，查看各组最大误差。
 
-```powershell
-cargo.exe test -p movara-core --test sumo_reference --test sumo_lane_change -- --nocapture
+```sh
+cargo test -p movara-core --test sumo_reference --test sumo_lane_change -- --nocapture
 ```
 
-以下命令在 Windows 隔离环境中重新生成[固定需求记录](../../../crates/movara-core/tests/sumo/generate_flow.py)、[绿灯与急刹记录](../../../crates/movara-core/tests/sumo/generate_interactions.py)、[内核轨迹](../../../crates/movara-core/tests/sumo/longitudinal.csv)、[路网轨迹](../../../crates/movara-core/tests/sumo/road.csv)和[四组换道事件文件](../../../crates/movara-core/tests/sumo/generate_lanes.py)。[生成脚本](../../../crates/movara-core/tests/sumo/generate.py) 核对二进制版本并将临时路网写入仓库缓存。
+以下命令在 Linux 隔离环境中重新生成[固定需求记录](../../../crates/movara-core/tests/sumo/generate_flow.py)、[绿灯与急刹记录](../../../crates/movara-core/tests/sumo/generate_interactions.py)、[内核轨迹](../../../crates/movara-core/tests/sumo/longitudinal.csv)、[路网轨迹](../../../crates/movara-core/tests/sumo/road.csv)和[四组换道事件文件](../../../crates/movara-core/tests/sumo/generate_lanes.py)。[生成脚本](../../../crates/movara-core/tests/sumo/generate.py) 核对二进制版本并将临时路网写入仓库缓存。
 
-```powershell
-uv.exe venv .cache/sumo-env --python 3.12
-uv.exe pip install --python .cache/sumo-env/Scripts/python.exe eclipse-sumo==1.24.0 traci==1.24.0
-.cache/sumo-env/Scripts/python.exe crates/movara-core/tests/sumo/generate.py
-.cache/sumo-env/Scripts/python.exe crates/movara-core/tests/sumo/generate_lanes.py
-.cache/sumo-env/Scripts/python.exe crates/movara-core/tests/sumo/generate_interactions.py
-.cache/sumo-env/Scripts/python.exe crates/movara-core/tests/sumo/generate_flow.py
-cargo.exe test -p movara-core --test sumo_reference --test sumo_lane_change -- --nocapture
+```sh
+uv venv .cache/sumo-env --python 3.12
+uv pip install --python .cache/sumo-env/bin/python eclipse-sumo==1.24.0 traci==1.24.0 sumolib==1.24.0
+.cache/sumo-env/bin/python crates/movara-core/tests/sumo/generate.py
+.cache/sumo-env/bin/python crates/movara-core/tests/sumo/generate_lanes.py
+.cache/sumo-env/bin/python crates/movara-core/tests/sumo/generate_interactions.py
+.cache/sumo-env/bin/python crates/movara-core/tests/sumo/generate_flow.py
+cargo test -p movara-core --test sumo_reference --test sumo_lane_change -- --nocapture
 ```

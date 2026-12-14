@@ -1,14 +1,14 @@
 # 从命令行编辑街区
 
-原生命令 `movara-scene` 读取 v1 道路工程和同目录的外观配置。Agent 可通过标准输入提交一批修改，先预览结果，再将通过检查的工程另存为新文件。运行时无需启动 Godot 或安装 Python。所有坐标和尺寸均以米为单位。
+原生命令 `movara-scene` 读取 v1 道路工程和同目录的外观配置。Agent 可通过标准输入提交一批修改，先预览结果，再将通过检查的工程另存为新文件。原生命令无需 Python。所有坐标和尺寸均以米为单位。
 
 ## 原生命令
 
-在仓库根目录用 Git Bash 检查[示例工程](../../../assets/examples/district.movara.json)和[外观配置](../../../assets/examples/district.scene.json)。`inspect` 以 JSON 返回 `project` 和 `scene` 的完整内容，便于按 ID 选择记录。缺少同名外观配置时，`scene` 为空对象。
+在仓库根目录用 Bash 检查[示例工程](../../../assets/examples/district.movara.json)和[外观配置](../../../assets/examples/district.scene.json)。`inspect` 以 JSON 返回 `project` 和 `scene` 的完整内容，便于按 ID 选择记录。缺少同名外观配置时，`scene` 为空对象。
 
 ```sh
-cargo.exe build -p movara-scene --bin movara-scene
-cli=.cache/target/debug/movara-scene.exe
+cargo build -p movara-scene --bin movara-scene
+cli=.cache/target/debug/movara-scene
 project=assets/examples/district.movara.json
 "$cli" "$project" inspect
 "$cli" "$project" validate
@@ -16,9 +16,9 @@ project=assets/examples/district.movara.json
 "$cli" "$project" junctions
 ```
 
-`validate` 使用与试跑相同的[道路编译器](../client/road_editor.md)，同时检查外观选项、物件 ID、尺寸、坐标和轮廓。成功时输出道路、编译后的行车道、广场、建筑和树木数量。道路与物件之间的占地冲突、模型资源、视距和碰撞需另行核对。
+`validate` 使用与试跑相同的[道路编译器](README.md)，同时检查外观选项、物件 ID、尺寸、坐标和轮廓。成功时输出道路、编译后的行车道、广场、建筑和树木数量。道路与物件之间的占地冲突、模型资源、视距和碰撞需另行核对。
 
-新建工程时，`init` 从空的 `grid: true` 工程开始，读取标准输入的编辑数组。与画布相同，地面直路可用端点垂直接入另一条路，也可垂直贯穿。同一路段上可布置多个丁字和十字路口。同向共线且各方向车道数一致的直路可以首尾连接。整批操作完成后需至少有一条可编译的道路。道路工程和外观配置均使用新文件名。
+新建工程时，`init` 从空的 `grid: true` 工程开始，读取标准输入的编辑数组。地面直路可用端点垂直接入另一条路，也可垂直贯穿。同一路段上可布置多个丁字和十字路口。同向共线且各方向车道数一致的直路可以首尾连接。整批操作完成后需至少有一条可编译的道路。道路工程和外观配置均使用新文件名。
 
 ```sh
 "$cli" .local/street.movara.json init <<'JSON'
@@ -33,9 +33,10 @@ JSON
 
 ## 从空工程制作市集街区
 
-[市集命令](../../../assets/examples/crossroads.edits.json)可以直接在[编辑器](../client/road_editor.md#预览与应用编辑命令)中应用，也可以交给原生命令行。以下操作需使用新的目标文件名。
+[市集命令](../../../assets/examples/crossroads.edits.json)可以作为一批操作交给原生命令行。以下操作需使用新的目标文件名。
 
 ```sh
+mkdir -p .local
 market=.local/market.movara.json
 "$cli" "$market" init < assets/examples/crossroads.edits.json
 "$cli" "$market" validate --svg .local/market.svg
@@ -44,7 +45,7 @@ market=.local/market.movara.json
 
 `validate --svg NEW.svg` 与 `apply --dry-run --svg NEW.svg` 将已编译的当前或候选道路绘制成俯视图。图上包含车道、广场、建筑、树木和自定义转向清单。图中省略外部模型。已有文件保留原样，目标目录须存在。
 
-`sight X1 Y1 Z1 X2 Y2 Z2` 在地图坐标系中检查三维线段，返回 `distance_m`、`visible` 和最近的 `occluder`。命中记录包含类型、对象 ID、距离和坐标。上例在 23 米处命中 `hall`。将两端高度改为 20 米可越过会堂。检测范围见[程序化场景](../client/procedural_scene.md)。
+`sight X1 Y1 Z1 X2 Y2 Z2` 在地图坐标系中检查三维线段，返回 `distance_m`、`visible` 和最近的 `occluder`。命中记录包含类型、对象 ID、距离和坐标。上例在 23 米处命中 `hall`。将两端高度改为 20 米可越过会堂。检测范围见[程序化场景](README.md)。
 
 ## 批量预览与提交
 
@@ -131,7 +132,7 @@ uv run --no-project python scripts/scene.py .local/demo.movara.json init --seed 
 
 ### 批量编辑
 
-先读两个 JSON 文件，按 ID 选取道路或物件。以下 Git Bash 示例将道路 1 向北移动 3 米，固定一栋楼的高度，删除一棵行道树，并在街区中心种一棵树。
+先读两个 JSON 文件，按 ID 选取道路或物件。以下 Bash 示例将道路 1 向北移动 3 米，固定一栋楼的高度，删除一棵行道树，并在街区中心种一棵树。
 
 ```sh
 uv run --no-project python scripts/scene.py .local/demo.movara.json apply <<'JSON'
@@ -153,4 +154,4 @@ uv run --no-project python scripts/scene.py .local/demo.movara.json validate
 
 `generate` 保留已有记录，补齐可用空位，包括之前删除的候选物件。`apply` 则用修改前的道路和种子重算原始布局。与原布局完全一致的物件随道路更新。手工改过的记录和本批编辑的物件优先保留，原布局中已删除的 ID 继续跳过。移动道路后若与保留的物件冲突，可在同一批次一起移动这些物件。
 
-`validate` 只读检查 ID、几何、路口间距和占地。脚本支持与坐标轴平行的直路和弦，按较宽一侧的车道总宽向两侧预留路幅，另留 3 米人行道。高架桥保留地面投影，圆弧按弓高向外扩展检查范围。物件采用轴对齐包围盒，树木按冠幅计算，部分实际可用的空隙会被跳过。正式路网以[道路工程](../client/road_editor.md)编译结果为准。静态模型占地、路口视距和车辆碰撞需另行核对。
+`validate` 只读检查 ID、几何、路口间距和占地。脚本支持与坐标轴平行的直路和弦，按较宽一侧的车道总宽向两侧预留路幅，另留 3 米人行道。高架桥保留地面投影，圆弧按弓高向外扩展检查范围。物件采用轴对齐包围盒，树木按冠幅计算，部分实际可用的空隙会被跳过。正式路网以[道路工程](README.md)编译结果为准。静态模型占地、路口视距和车辆碰撞需另行核对。

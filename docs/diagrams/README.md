@@ -14,7 +14,7 @@
 ## 适用范围
 
 - **使用本渲染器维护**：分层架构图、模块拓扑图、数据流管线图、阶段流程图、时序泳道图。
-- **保持手写 SVG**：涉及精确几何、坐标系向量、车辆转向圆弧或 UI 控件像素示意的图示（如 `coordinate-frames.svg`、`vehicle-steering.svg`、`network-free-movement.svg`、`docs/zh/client/figures/` 下早期 UI 规范图）。
+- **保持手写 SVG**：涉及精确几何、坐标系向量、车辆转向圆弧或 UI 控件像素示意的图示（如 `coordinate-frames.svg`、`vehicle-steering.svg`、`network-free-movement.svg`）。
 
 ## 常用命令
 

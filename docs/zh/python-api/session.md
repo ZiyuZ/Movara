@@ -6,7 +6,7 @@
 
 ## 加载 Movara 场景包
 
-使用 `LocalSession.from_scene("maps/Example/scene.movara", seed=42, target_vehicle_count=24)` 直接加载[预处理的路网](../client/asset_pipeline.md#独立地图导入工具)。Python 仅读取清单与路网数据，无需安装 Godot 或提供原始地图。模型参数和场景事件与本地 OpenDRIVE 会话共用同一套接口。
+使用 `LocalSession.from_scene("maps/Example/scene.movara", seed=42, target_vehicle_count=24)` 读取[场景包](../scene/README.md#工程与产物)。Python 只需清单与编译路网。模型参数和场景事件与本地 OpenDRIVE 会话共用同一套接口。
 
 ## 本地 OpenDRIVE 交通流
 

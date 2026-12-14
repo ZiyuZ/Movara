@@ -10,19 +10,19 @@ Movara Python API 为研究者提供场景加载、高速无头批跑、强化�
 | [连接与会话](session.md) | 创建本地核心实例、连接远端运行实例与会话生命周期 |
 | [数据与控制](data-and-control.md) | 状态快照、查询、批量动作与命令提交 |
 | [事件与回调](events.md) | 领域事件、Python 回调、定时命令与事故处理 |
-| [通信与绑定](transport.md) | PyO3 零拷贝内存布局与局域网二进制协议 |
+| [通信与绑定](transport.md) | PyO3 数组与 TCP 协议 |
 | [使用示例](examples.md) | 无头批跑、强化学习循环与实时接入示例 |
 
 工程制作与路网编译见[场景制作与编译](../scene/README.md)，Rust 核心架构见[核心设计](../core/core.md)，执行与记录规则见[执行与记录](../core/execution.md)。
 
 ## 双模式接入
 
-![Python API 双模式接入架构：进程内直连与局域网接入共用同一套查询、动作提交、检查点与事件语义](../figures/python/readme-diagram-1.svg)
+![目标架构中的进程内调用与远端连接](../figures/python/readme-diagram-1.svg)
 
-Python API 保持统一的会话对象（`Session`）与命令语义，底层按使用场景支持两种接入方式：
+下文区分当前两种接入方式。统一 `Session`、回调和检查点等内容属于设计目标。实际可运行的示例见[最小实验](../core/prototype.md)。
 
-1. **进程内无头直连（`PyO3`）**：Python 直接在进程内实例化 `movara-core`，通过零拷贝或紧凑数组读写状态并执行同步 `step`，无网络序列化与跨进程开销。适合批量场景评估、强化学习训练与大规模检查点分叉。
-2. **网络接入运行实例（局域网 / 本机）**：连接正在运行的 `movara-server` 或 Godot 4 客户端实例，实时读取状态快照、注入实验刺激事件或接管特定主体策略，与 2D 态势控制台和 3D 驾驶终端共享同一世界。
+1. **进程内调用**。使用 `LocalSession` 在进程内执行同步步进，以 NumPy 数组批量读取实体状态。
+2. **连接运行实例**。通过 `RemoteSession` 接入 `movara-server`，查询状态或以控制者身份推进仿真。
 
 ## 核心约定
 

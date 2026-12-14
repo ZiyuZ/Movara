@@ -14,6 +14,7 @@ const platform = [
         text: '平台与工程',
         items: [
             link('平台需求', 'docs/zh/requirements'),
+            link('Web 客户端提案', 'docs/zh/web-client-proposal'),
             link('路线图', 'docs/zh/ROADMAP'),
             link('工程待办', 'docs/zh/TODO'),
             link('开发指南', 'docs/zh/development'),
@@ -23,7 +24,7 @@ const platform = [
     {
         text: '原型与验证',
         items: [
-            link('技术原型方案', 'docs/zh/core/prototype'),
+            link('最小可复现实验', 'docs/zh/core/prototype'),
             link('技术验证计划', 'docs/zh/core/validation'),
         ],
     },
@@ -67,24 +68,6 @@ const scene = [{
         link('命令行场景编辑', 'docs/zh/scene/cli'),
     ],
 }];
-const client = [{
-    text: 'Godot 客户端',
-    items: [
-        link('设计入口', 'docs/zh/client/README'),
-        link('客户端架构与双视角', 'docs/zh/client/architecture'),
-        link('三维资产制作与导入', 'docs/zh/client/asset_pipeline'),
-        link('程序化三维场景设计', 'docs/zh/client/procedural_scene'),
-        link('植被生成与替换', 'docs/zh/client/vegetation'),
-        link('工作区与交互', 'docs/zh/client/workspace'),
-        link('内置道路编辑器设计', 'docs/zh/client/road_editor'),
-        link('视觉与组件', 'docs/zh/client/visual-design'),
-        link('设计参数', 'docs/zh/client/tokens'),
-        link('组件与操作规则', 'docs/zh/client/components'),
-        link('视口布局编辑与属性浮层', 'docs/zh/client/hud_layout_editor'),
-        link('轨迹编辑交互', 'docs/zh/client/trajectory-editor'),
-        link('工作区原型', 'docs/zh/client/prototype/README'),
-    ],
-}];
 const python = [{
     text: 'Python API',
     items: [
@@ -125,7 +108,7 @@ export default defineConfig({
                     const dir = posix.dirname(env.relativePath.replaceAll('\\', '/'));
                     const [path] = href.split(/[?#]/, 1);
                     const file = posix.join(dir, path);
-                    if (/^(client|crates|python|assets|scripts)\//.test(file)) {
+                    if (/^(crates|python|assets|scripts)\//.test(file)) {
                         const source = resolve(process.env.MOVARA_REPOSITORY, file);
                         if (!statSync(source, { throwIfNoEntry: false })?.isFile()) {
                             throw new Error(`Missing source file ${file} in ${env.relativePath}`);
@@ -155,7 +138,7 @@ export default defineConfig({
             link('平台总览', 'docs/zh/requirements'),
             link('仿真核心', 'docs/zh/core/core'),
             link('场景制作与编译', 'docs/zh/scene/README'),
-            link('Godot 客户端', 'docs/zh/client/README'),
+            link('Web 工作台', 'docs/zh/web-client-proposal'),
             link('Python API', 'docs/zh/python-api/README'),
             link('English', 'docs/en/README'),
         ],
@@ -163,7 +146,6 @@ export default defineConfig({
             '/docs/en/': enDocs,
             '/docs/zh/core/': core,
             '/docs/zh/scene/': scene,
-            '/docs/zh/client/': client,
             '/docs/zh/python-api/': python,
             '/docs/zh/': platform,
         },

@@ -1,7 +1,7 @@
 import { card, col, edge, flowDiagram, group, row, spacer } from '../../lib/index.ts';
 
 const fileCard = { height: 76, titleSize: 15 };
-const godotCard = { height: 74, titleSize: 15 };
+const viewCard = { height: 74, titleSize: 15 };
 
 export default flowDiagram({
     out: { zh: 'docs/zh/figures/network/coord-and-map-pipeline.svg' },
@@ -57,34 +57,34 @@ export default flowDiagram({
                 height: 108,
                 tone: 'accent',
                 stroke: '#93661f',
-                title: 'CoordTransform (movara-gdext)',
+                title: '视图坐标转换示例',
                 titleSize: 15,
                 lines: [
-                    { text: 'Core (x, y, z)  <->  Godot (x, z, -y)', color: '#243747', size: 13.5, mono: true },
+                    { text: 'Core (x, y, z)  <->  View (x, z, -y)', color: '#243747', size: 13.5, mono: true },
                     { text: '位置 · 线速度 · 角速度 · 四元数', size: 12.5 },
                 ],
             }),
         ]),
-        group('godot_world', {
+        group('view_world', {
             width: 384,
             tone: 'container',
-            title: 'Godot 4 客户端 · 右手 Y-up',
+            title: '三维视图示例 · 右手 Y-up',
             subtitle: '+X 右 · +Y 上 · -Z 前',
             child: col({ gap: 16 }, [
                 card('g_2d', {
-                    ...godotCard,
+                    ...viewCard,
                     tone: 'primary',
                     title: '2D 态势画布',
                     lines: ['车道中心线 · 信号状态 · 车人轮廓'],
                 }),
                 card('g_proxy', {
-                    ...godotCard,
+                    ...viewCard,
                     tone: 'muted',
                     title: '静态视觉与碰撞代理',
                     lines: ['路面碰撞体 · 护栏 · Shadow Catcher'],
                 }),
                 card('g_dyn', {
-                    ...godotCard,
+                    ...viewCard,
                     tone: 'muted',
                     title: '动态 3D 车人与信号灯',
                     lines: ['主车 · NPC · 骨骼行人'],
@@ -98,20 +98,20 @@ export default flowDiagram({
         edge('f_xodr.right', 'core_world.left', { horizontal: true }),
         edge('f_geo.right', 'core_world.left:72%', { routing: 'ortho', viaX: 326 }),
         edge('core_world.bottom', 'coord_tx.top', { vertical: true, tone: 'accent' }),
-        edge('core_world.right:50%', 'godot_world.left', {
+        edge('core_world.right:50%', 'view_world.left', {
             horizontal: true,
             dashed: true,
             label: '2D 投影',
             labelOffset: { dy: -8 },
         }),
-        edge('coord_tx.right', 'godot_world.left', { horizontal: true }),
-        edge('f_vis.right', 'godot_world.bottom:50%', {
+        edge('coord_tx.right', 'view_world.left', { horizontal: true }),
+        edge('f_vis.right', 'view_world.bottom:50%', {
             routing: 'ortho',
             outOffset: 42,
             viaY: 476,
             tone: 'accent',
             dashed: true,
-            label: 'GLTFDocument / 3DGS 运行期加载',
+            label: '视觉资源加载',
             labelOffset: { dx: -20, dy: -8 },
         }),
     ],

@@ -1,6 +1,6 @@
 # 感知、制动与首次接触
 
-本文说明本地 OpenDRIVE 路网和导入场景包中 `MovaraNative` 自动机动车的执行方式。其他跟驰预设保留各自的[冲突消解与位移约束](../conflict_resolution.md)。外部物理主车由 Jolt 推进。
+本文说明本地 OpenDRIVE 路网和导入场景包中 `MovaraNative` 自动机动车的执行方式。其他跟驰预设保留各自的[冲突消解与位移约束](../conflict_resolution.md)。
 
 在客户端打开交通流面板，选择「Movara 原生」后展开「感知与制动」。[Python 本地会话](../../python-api/session.md#movaranative-制动与感知)和 Rust 的 `OpenWorldTraffic::set_native_config` 支持按车队或单车设置参数。运行中调整参数会保留已有观测、等待反应的采样帧、制动段和制动压力。感知参数改变时，下一步立即按新设置采样。修改车队配置会覆盖所有单车设置，即使提交的值与原车队默认值相同。
 
@@ -62,7 +62,7 @@ b_actual = min(brake_fraction × b_mechanical, b_grip)
 
 轮胎附着限制下，最大纵向力近似为 `mu × mass_kg × g`，除以质量后得到 `mu × g`。同样的轮胎和路面条件下，单独增加质量不一定延长制动距离。制动力上限固定且成为瓶颈时，增加载荷会降低减速度。参见 [Georgia State University 的制动距离推导](https://230nsc1.phy-astr.gsu.edu/hbase/crstp.html)。弯中制动、坡道、热衰退和分轮附着需要单独建模，直线算例不能验证这些工况。
 
-背景车可按车型预先计算 `b_mechanical`，无需逐车运行刚体求解器。人类驾驶主车由 Jolt 推进，核心读取回写状态，避免重复施加制动力。当前[主车实现](../../../../client/scripts/jolt_ego_vehicle.gd)采用 1,450 千克和 12,000 牛的制动力参数，缩放为 1 时，该项力对应约 8.28 米/秒²。这个比值只描述代码中的制动力项，整车减速度需从运动记录测量。
+背景车可按车型预先计算 `b_mechanical`。外部接管的主车由控制方提交运动状态，核心避免重复施加制动力。
 
 ## 制动请求与接触判定
 

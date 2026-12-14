@@ -170,9 +170,9 @@ OpenDRIVE 的 Rust 接口 `OpenWorldTraffic::pedestrian_occluder_by_id(vehicle_i
 
 [对照实验](../../../crates/movara-core/tests/occluded_crossing.rs) 使用种子 0、步长 0.02 秒。观察车以 4 米/秒行驶，行人以 3.2 米/秒从路肩停车前方横穿。第 39 步结束时视线恢复，第 40 步观察车开始制动。保持观察车和行人的初始位置不变，移除停放车辆或将其抬高 6 米，观察车均在第 1 步制动。将同一观察车的反应延迟单独增至 1.5 秒，车辆在 0.78 秒发现行人，2.28 秒请求制动，约 2.46 秒发生接触。接触前车速约 3.19 米/秒。以下命令同时检查重复轨迹和移动车辆驶离视线的情况。
 
-```powershell
-cargo.exe test -p movara-core --test occluded_crossing -- --nocapture
-cargo.exe test -p movara-core --lib visibility
+```sh
+cargo test -p movara-core --test occluded_crossing -- --nocapture
+cargo test -p movara-core --lib visibility
 ```
 
 ### 世界与设施动作
@@ -338,7 +338,7 @@ session.register_events([signal_fault, real_sudden_cross])
 
 ## 客户端 Debug 面板集成边界
 
-Godot 4 客户端的 `Debug` 浮动面板不实现独立的高危事件脚本，而是作为 `EventEngine` 的可视化控制前端：
+计划中的事件面板通过 `EventEngine` 注册、触发和查询事件。界面应提供以下操作。
 
 1. **模式开关**：面板顶部提供 `Resolution` 切换选项，支持在 `Existing Only`（仅使用周边真实主体）与 `Existing or Spawn`（无合规主体时安全生成，调试默认）之间切换。
 2. **预置事件按钮**：启动场景后自动注册一组 `Trigger::Manual` 且允许重复触发的调试事件（行人鬼探头、相邻车加塞、前车急刹、投放抛洒物、团雾突变、路口信号全红）。点击按钮直接发送 `TriggerScenarioEventNow`。

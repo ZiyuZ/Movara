@@ -1,73 +1,36 @@
-# 技术原型方案（Phase 0）
+# 最小可复现实验
 
-本文定义 Phase 0 最小闭环原型的范围边界、失败语义与验收标准。平台阶段规划见[路线图](../ROADMAP.md)，开发进度见[工程待办](../TODO.md)。
+依赖见[开发指南](../development.md)。从仓库根目录运行，分别检查工程编译与会话执行。
 
-## 原型目标
+## 验证道路工程
 
-Phase 0 在单台 Windows 开发机上垂直打通 Rust 核心、Godot 4 客户端、Python API 与本机 `movara-server` 的最小闭环，验证核心推进、双视角切换、主车物理回写、核心行人行为、无头确定性与跨进程共连均无底层阻塞。Phase 0 不依赖实体方向盘外设与外部地图包。
+```sh
+cargo run --locked -p movara-scene -- assets/examples/district.movara.json validate
+```
 
-## 边界约定
+观察道路、车道和静态物件统计。使用[批量编辑](../scene/cli.md)在新工程中应用一组修改，重新编译，检查车道连通与信号。保留源输入和验证结果。
 
-### 路网与视觉职责分离
+## 启动无头实验
 
-- `movara-core` 只消费结构化路网数据，不涉及渲染网格、材质与点云。Phase 0 在核心内使用纯代码构造参数化标准十字路口（四向车道、人行道、斑马线与信号灯）。
-- Godot 4 客户端从核心读取路网结构用于 2D 矢量渲染和 3D 代理路面生成，并独立管理 3D 车辆与行人模型。
+```sh
+cargo run --locked -p movara-server -- --lockstep --bind 127.0.0.1:17890 --scene assets/examples/district.movara.json
+```
 
-### 单 Core 原则与接口同构
+在另一个终端进入仓库根目录，使用已构建的 Python 环境连接。服务端默认锁步，读取快照不推进时间。
 
-- 单个 `movara-core` 实例保持无全局状态的单世界设计（`Send`），后期通过外层多开独立实例实现并发批量仿真，不在核心内部引入多世界批量数据结构。
-- `movara-gdext`（进程内）、`movara-py`（进程内）与 `movara-server`（本机回环）共享同一套命令与状态快照 Schema。
+```sh
+cd python
+uv run --no-sync python - <<'PY'
+from movara import RemoteSession
 
-### 主车物理同步与接触裁决
-
-- Godot 固定物理步驱动单步同步，执行顺序固定为：采样 Jolt 主车位姿与速度 → 经唯一 `CoordTransform`（Z-up 与 Y-up 互转）写入 `movara-core` → 执行 `core.step(dt)` 与区间接触检测 → 拉取快照更新 2D/3D 视图。
-- Godot/Jolt 可负责表现层碰撞动画与反馈，但接触判定、涉事主体停驶占道与事件记录以 `movara-core` 区间接触检测为唯一真值。
-- 核心判定接触后，涉事背景车或行人停驶占道，主车同步锁定，显式清除状态后恢复通行。
-- 主车接管在“Jolt 人工驾驶”与“纯核心规则巡航（停用 Jolt 物理，零物理开销）”之间切换。2D 与 3D 视图切换不改变当前接管状态。
-
-### 失败语义（一律硬中止）
-
-- **`movara-core`**：所有边界入口返回强类型 `Result<T, CoreError>`，对 `dt <= 0`、无效实体 ID、非法状态转移、主车回写含 `NaN`/`Inf` 等情况一律拒绝，禁止静默忽略或默认值兜底。
-- **`movara-py`**：将 `CoreError` 直接映射为标准 Python 异常（`ValueError` 或 `RuntimeError`）并终止当前运行。
-- **`movara-gdext` 与 Godot 4**：安全捕获 `Result` 并转为显式错误返回，禁止 Rust `panic!` 击穿 Godot 宿主进程。收到边界错误后立即暂停仿真，输出 `push_error` 日志并在界面展示明确错误信息，等待重置后恢复。
-- **`movara-server`**：本机联调遇到非法协议帧、非法命令或关键端异常断开时，立即暂停核心仿真并返回明确错误响应，不做静默重连或自动降级。
-
-## 四条垂直闭环链路
-
-1. **Rust 核心与 Godot 4 进程内闭环及双视角（`movara-core` + `movara-gdext`）**：
-   - Rust 核心维护内置参数化标准十字路口、信号相位、数辆规则背景车与 10～20 名行人，按固定步长 `dt` 推进。
-   - `movara-gdext` 暴露状态快照与控制接口，包括运行、暂停、单步、触发指定行人违规横穿、切换主车接管与显式清除接触状态。
-   - 同一 Godot 4 窗口内一键切换 **2D 态势视图**（深色底色、路网矢量线、信号相位、车人轮廓与点选触发事件）与 **3D 交叉口视图**（程序化代理路口或尺寸对齐的静态 `.glb`、基础 3D 车模与人形骨骼动画）。切换视图时逻辑时钟、实体位姿与事件状态保持一致。
-2. **键盘驱动 Jolt 主车与核心行人交互**：
-   - 在 3D 视图中接入 1 辆基于 Jolt `RigidBody3D` 的四轮射线悬挂主车，Phase 0 仅使用键盘输入。
-   - 行人由 `movara-core` 统一驱动，完成沿人行道行走、遇红灯停等、绿灯过街、触发后违规横穿马路与群体避障，Godot 3D 端同步呈现贴地移动与动画混合。
-   - 专项验证 Jolt 表现层碰撞动画与 `movara-core` 区间接触判定的一致性，确认物理反馈不会导致核心漏判。
-3. **PyO3 单实例无头锁步与 NumPy 导出（`movara-py`）**：
-   - 在 Python 进程内直连 `movara-core`，完成单实例确定性锁步推进（相同场景、种子与命令序列多次运行结果逐位一致）。
-   - 每步将单实例全实体状态导出为 C-contiguous NumPy 连续数值数组。
-4. **本机 `movara-server` 共连闭环**：
-   - 启动监听 `127.0.0.1` 的最小 `movara-server`，托管单个 `movara-core` 实例。
-   - 1 个 Godot 客户端与 1 个 Python 客户端同时接入该实例，实现 Godot 实时渲染与驾驶、Python 实时读取状态并注入指定行人违规横穿命令。
+with RemoteSession() as session:
+    first = session.reset()
+    assert first["tick"] == 0
+    assert session.step()["to_tick"] == 1
+    assert session.reset() == first
+PY
+```
 
 ## 验收标准
 
-`CoordTransform` 正反变换精度与单轨运动学解析解属于 `movara-core` 常规单元测试，纳入第 6 项“纯核心单元测试全绿”。顶层验收聚焦端到端系统级指标：
-
-| 编号 | 验收项 | 量化通过条件 |
-| --- | --- | --- |
-| 1 | 跨语言闭环与双视角一致 | 2D 与 3D 中车辆航向、转向方向、斑马线与信号灯对齐，无镜像或轴向错位。运行态与暂停态下连续 2D 与 3D 切换 `≥ 20` 次零崩溃零报错，切换前后同一 `tick` 全实体位姿与状态逐位一致（`diff == 0`） |
-| 2 | 主车物理回写、碰撞对照与硬中止 | 键盘驱动 Jolt 主车起步、转向与制动稳定。低速接触、高速区间穿越接触与行人违规横穿接触 3 类用例在核心层捕获率 `100%`（命中即锁主车与涉事主体，显式清除后恢复），且 Jolt 表现层碰撞不导致核心漏判。注入 `dt <= 0`、无效 ID、`NaN`/`Inf` 等边界错误 `100%` 触发硬中止 |
-| 3 | 三端确定性与核心行人一致 | 10～20 名行人完成沿人行道行走、红灯停等、绿灯过街、触发违规横穿与群体避障。同内置场景、同种子与同命令序列下，`movara-core` 单测、Python `movara-py` 重复运行与 Godot 规则巡航模式各推进 `1000` 步，全实体轨迹逐位一致（`diff == 0`） |
-| 4 | 本机 `movara-server` 协同闭环 | `127.0.0.1` 下 1 个 Godot 与 1 个 Python 同时接入同一 `movara-server` 实例，Python 实时读取状态并注入指定行人违规横穿命令，Godot 端实时可见对应行为与主车交互，协议与进程内 Schema 同构 |
-| 5 | PyO3 无头与 NumPy 导出 | 单实例无头推进 `1000` 步且每步导出 C-contiguous NumPy 数组，吞吐 `≥ 1000 steps/s`（单步均值 `≤ 1 ms`），连续推进 `10,000` 步无内存持续增长 |
-| 6 | 工程构建、单测与渲染性能 | `cargo.exe test -p movara-core`（含坐标变换与运动学解析解单测）全绿且增量运行 `≤ 5 s`，Godot 3D 代理交叉口 1080p 稳定 `≥ 60 FPS`，`.cache/target` 总占用 `≤ 10 GB` |
-
-## 明确延后至 Phase 1 及以后
-
-以下能力不进入 Phase 0，按[路线图](../ROADMAP.md)在 Phase 1 至 Phase 3 依次推进：
-
-- 3DGS `.ply` 独立验证场景、Shadow Catcher 深度遮挡与三路后视镜
-- 罗技方向盘轴/踏板输入与纯 Rust DirectInput 力反馈（FFB）
-- 纯 Rust OpenDRIVE（`.xodr`）与 `.geojson` 解析、RoadRunner 地图包动态加载
-- PyO3 检查点分叉、外层多开 Core 并发批量仿真与快照持久化
-- 多 Godot 多车联合驾驶、局域网多终端同步、断线重连与时钟抖动补偿
+标准路口与花园街区分别核对启动、首帧、单步、重置。带实验文件启动时核对环境、路障、信号和预设事件。客户端读取路网、多人控制和实验参数归档的缺口见[待办](../TODO.md)。

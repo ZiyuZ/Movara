@@ -24,13 +24,13 @@ export default flowDiagram({
             group('mode_standalone', {
                 title: '形态二 · 单机一体',
                 child: col({ gap: 16 }, [
-                    card('godot_app', {
+                    card('web_app', {
                         height: 66,
                         tone: 'primaryStrong',
-                        title: 'Godot 4 双视角客户端',
+                        title: 'Web 工作台（规划）',
                         lines: ['2D 态势控制台 ⇄ 3D 视景'],
                     }),
-                    card('bind_gdext', { ...bindingPill, title: 'movara-gdext (gdext)' }),
+                    card('web_adapter', { ...bindingPill, title: 'WASM / 原生适配' }),
                 ]),
             }),
             group('mode_lan', {
@@ -76,7 +76,7 @@ export default flowDiagram({
                     ...coreModule,
                     tone: 'primary',
                     title: '执行引擎与双推进模式',
-                    lines: ['锁步/实时 · 运动学 · Jolt 同步 · 接触'],
+                    lines: ['锁步/实时 · 运动学 · 位姿同步 · 接触'],
                 }),
                 card('m_info', {
                     ...coreModule,
@@ -90,11 +90,11 @@ export default flowDiagram({
                     title: '录制、回放与检查点',
                     lines: ['独立随机源 · 检查点 · 分支 · 打标'],
                 }),
-                card('m_ffb', {
+                card('m_scenario', {
                     ...coreModule,
                     tone: 'accent',
-                    title: 'Windows DirectInput FFB',
-                    lines: ['windows crate · dinput8.dll'],
+                    title: '环境与场景事件',
+                    lines: ['天气 · 附着 · 事件触发'],
                 }),
             ]),
         }),
@@ -107,12 +107,12 @@ export default flowDiagram({
         }),
         edge('mode_standalone.bottom', 'core.top', {
             vertical: true,
-            label: '进程内直连 + CoordTransform',
+            label: '本地调用',
             labelOffset: { dx: 102, dy: 4 },
         }),
         edge('mode_lan.bottom', 'core.top', {
             vertical: true,
-            label: '二进制状态同步',
+            label: '状态与命令同步',
             labelOffset: { dx: 58, dy: 4 },
         }),
     ],

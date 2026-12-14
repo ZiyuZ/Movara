@@ -24,7 +24,7 @@
 <text x="890" y="169.1" font-size="16" fill="#243747" text-anchor="middle" font-weight="600">Python 控制与观测脚本</text>
 <text x="890" y="193.1" font-size="13" fill="#607585" text-anchor="middle">movara.connect(endpoint) · 事件触发 · 策略接管</text>
 <rect x="636" y="264" width="508" height="112" rx="10" fill="#e8f2f1" stroke="#177c79" stroke-width="1.4"/>
-<text x="890" y="302.6" font-size="16" fill="#243747" text-anchor="middle" font-weight="600">movara-server / Godot 4 实例</text>
+<text x="890" y="302.6" font-size="16" fill="#243747" text-anchor="middle" font-weight="600">movara-server 实例</text>
 <text x="890" y="326.6" font-size="13" fill="#607585" text-anchor="middle">承载 movara-core</text>
 <text x="890" y="349.6" font-size="13" fill="#607585" text-anchor="middle">共享逻辑时钟与世界状态</text>
 <path d="M310 208 L310 232" fill="none" stroke="#177c79" stroke-width="2" stroke-linecap="butt" stroke-linejoin="round" marker-end="url(#arr)"/>

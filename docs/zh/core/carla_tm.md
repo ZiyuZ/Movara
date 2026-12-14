@@ -1,6 +1,6 @@
 # CARLA Traffic Manager 纵向控制与路网行为
 
-`CarlaTm` 用 Rust 计算目标速度、油门和制动。对照版本为 CARLA 1.0 Windows 发行包，源码提交为 [3ea166118d2c](https://github.com/carla-simulator/carla/tree/3ea166118d2c3c094b13b15c5b7a66a9a279998d/LibCarla/source/carla/trafficmanager)。运行 Movara 和执行回归测试都无需 CARLA。重新采集参考数据才需要对应版本的服务器与 Python 包。
+`CarlaTm` 用 Rust 计算目标速度、油门和制动。对照版本为 CARLA 1.0发行包，源码提交为 [3ea166118d2c](https://github.com/carla-simulator/carla/tree/3ea166118d2c3c094b13b15c5b7a66a9a279998d/LibCarla/source/carla/trafficmanager)。运行 Movara 和执行回归测试都无需 CARLA。重新采集参考数据才需要对应版本的服务器与 Python 包。
 
 ## 原生对照
 
@@ -81,14 +81,14 @@ print(session.tm_state(1))
 
 在仓库根目录运行以下命令读取已提交的数据。双车检查还要求全程保持车身净距、最终停车并输出紧急制动。
 
-```powershell
-cargo.exe test -p movara-core --test carla_reference -- --nocapture
-cargo.exe test -p movara-core --test phase2_conflict_graph tm_
+```sh
+cargo test -p movara-core --test carla_reference -- --nocapture
+cargo test -p movara-core --test phase2_conflict_graph tm_
 ```
 
 [采集脚本](../../../python/benchmarks/carla_tm_reference.py) 使用独立空载服务器，默认本机 RPC 端口 26371、TM 端口 26375。服务器初始为异步模式。脚本切换为同步模式，结束时清理测试车辆并恢复初始设置。以下命令把新轨迹写入缓存以便核对。
 
-```powershell
+```sh
 python python/benchmarks/carla_tm_reference.py > .cache/tm_1_0.csv
 python python/benchmarks/carla_tm_reference.py --parked > .cache/parked_1_0.csv
 python python/benchmarks/carla_tm_reference.py --moving > .cache/moving_1_0.csv

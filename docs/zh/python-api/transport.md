@@ -1,17 +1,13 @@
 # 通信与绑定
 
-Python API 在接口层保持一致，底层分别由 `PyO3` 原生扩展和轻量局域网二进制协议承载。
+## 进程内绑定
 
-## 进程内绑定（PyO3 + maturin）
+`crates/movara-py` 通过 PyO3 访问 Rust。maturin 在 Linux 上构建 Python 原生扩展。`LocalSession.snapshot_array()` 将实体状态从字节缓冲复制为连续的双精度 NumPy 数组，列定义见 `movara.session.ENTITY_STATE_COLUMNS`。
 
-- 绑定层集中在 `crates/movara-py`，通过 `maturin` 编译为 Windows `.pyd`（及其他平台原生扩展）并纳入 `python/` 包中。
-- 高频读取的批量实体状态（位置、速度、航向、加速度等）优先导出为连续数值数组（支持 NumPy / 零拷贝缓冲协议），避免逐实体构造大量 Python 对象带来的解释器开销。
-- 长时间计算（如连续推进多个逻辑步）在调用 `movara-core` 时释放 GIL，避免阻塞 Python 侧其他线程。
+## 远程协议
 
-## 局域网同步协议
+`RemoteSession` 通过 TCP 连接 `movara-server`。每个请求和响应以四字节大端无符号数表示 JSON 字节长度，单帧上限为 16 MiB。客户端先发送 `Hello`，在 `Welcome` 后按请求读取响应。观察端可读取地图和快照。锁步控制端通过 `Step` 推进仿真。
 
-连接 `movara-server` 或 Godot 4 客户端时，使用与客户端共用的轻量二进制协议：
+内置路口返回 `Map.map`，开放路网返回 `OpenDriveMap.network`。当前 Python 的 `RemoteSession.map_dict()` 仅处理前者。路网实验可通过快照查询实体与信号。两类世界的操作能力和控制权问题见[工程待办](../TODO.md)。
 
-- **传输层**：默认面向局域网低延迟环境，采用带长度前缀的二进制帧（TCP 或轻量 UDP/QUIC 通道按状态帧与可靠命令分离评估）。
-- **消息内容**：握手校验协议版本与运行身份，随后仅传输紧凑的实体增量位姿、信号相位、领域事件与类型化命令批次，避免复杂文本解析开销。
-- **连接隔离**：每个远端连接维护独立身份与订阅范围，断线与超时在服务端按当前推进模式（锁步报错或实时隔离）明确处理。
+消息定义与长度检查见[协议实现](../../../crates/movara-server/src/protocol.rs)。当前服务适用于可信环境。跨端访问、认证与重连策略需要单独验证。

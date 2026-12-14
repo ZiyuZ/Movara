@@ -65,7 +65,7 @@ export default flowDiagram({
                 stroke: '#177c79',
                 title: '被试机 A · 3D 驾驶席',
                 lines: [
-                    '本地 Jolt 物理 + DirectInput FFB',
+                    '驾驶输入与位姿同步',
                     '远端实体帧间插值',
                     { text: '上行：主车位姿  |  下行：周边帧', color: '#177c79', size: 12 },
                 ],

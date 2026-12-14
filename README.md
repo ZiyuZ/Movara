@@ -10,9 +10,8 @@
   </p>
 
   <p>
-    <img src="https://img.shields.io/badge/platform-Windows-0078D4?style=flat-square" alt="Platform: Windows">
+    <img src="https://img.shields.io/badge/platform-Linux-333333?style=flat-square" alt="Platform: Linux">
     <a href="Cargo.toml"><img src="https://img.shields.io/badge/core-Rust-dea584?style=flat-square" alt="Core: Rust"></a>
-    <a href="docs/zh/client/README.md"><img src="https://img.shields.io/badge/client-Godot%204-478CBF?style=flat-square" alt="Client: Godot 4"></a>
     <a href="python/pyproject.toml"><img src="https://img.shields.io/badge/API-Python-3776AB?style=flat-square" alt="API: Python"></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-green?style=flat-square" alt="License: Apache-2.0"></a>
   </p>
@@ -28,7 +27,7 @@
 ---
 
 > [!IMPORTANT]
-> Movara is in early design and engineering preparation. Architecture, APIs, and data formats are actively evolving. Complete English documentation will be synced for the first release; active design specifications are currently maintained in Simplified Chinese.
+> Movara is in a platform redesign. The current distribution runs headlessly. See the [Web workbench proposal](docs/zh/web-client-proposal.md). Architecture, APIs, and data formats are actively evolving. Complete English documentation will be synced for the first release. Active design specifications are currently maintained in Simplified Chinese.
 
 ## Overview
 
@@ -36,16 +35,23 @@ Movara is an open simulation platform for autonomous transportation systems, sup
 
 The world is grounded in physical space, object geometry, and continuous motion, while road networks and traffic rules provide navigation and regulatory semantics. Agents participate through configurable perception, communication, memory, behavior policies, and human control, covering normal traffic, violations, incidents, and recovery.
 
+## Run on Linux
+
+With stable Rust and a native linker, validate the district and start a lockstep server. See the [development guide](docs/zh/development.md) for Python and test dependencies.
+
+```sh
+cargo run --locked -p movara-scene -- assets/examples/district.movara.json validate
+cargo run --locked -p movara-server -- --lockstep --scene assets/examples/district.movara.json
+```
+
 ## Repository Layout
 
 | Path | Role |
 | --- | --- |
-| `crates/movara-core` | Simulation core, road network, agent logic, and recording |
+| `crates/movara-core` | Simulation core, road network, agent logic, and contact detection |
 | [`crates/movara-scene`](docs/zh/scene/README.md) | Scene authoring CLI, road compilation and network loading |
 | `crates/movara-server` | Standalone headless runner and LAN session host |
-| `crates/movara-gdext` | Godot 4 (`gdext`) binding layer |
 | `crates/movara-py` | Python (`PyO3`) binding layer |
-| `client/` | Godot 4 dual-view client (2D tactical console and 3D view) |
 | `python/` | Python API package and experiment scripts |
 | `docs/` | Requirements, architecture, roadmap, and diagrams (`zh/` & `en/`) |
 

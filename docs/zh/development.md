@@ -1,6 +1,6 @@
 # 开发指南
 
-本指南面向 Movara 贡献者，说明仓库组织、技术栈选型、构建优化、代码规范与文档维护要求。
+本指南面向 Movara 贡献者。日常开发、测试和文档构建使用 Linux 工具链。
 
 ## 工程组织
 
@@ -9,9 +9,7 @@
 | 仿真核心 | `crates/movara-core` | 地图解析、世界状态、主体行为、运动、接触、事件与快照 |
 | [场景制作与编译](scene/README.md) | `crates/movara-scene` | 工程编辑命令行、道路编译、源地图与场景包路网读取 |
 | 独立服务端 | `crates/movara-server` | 无界面命令行运行与局域网多终端托管 |
-| Godot 绑定 | `crates/movara-gdext` | 通过 `godot-rust`（`gdext`）导出核心接口 |
 | Python 绑定 | `crates/movara-py` | 通过 `PyO3` 导出进程内 Python 扩展模块 |
-| Godot 客户端 | `client/` | Godot 4 双视角统一客户端与界面设计文档 |
 | Python 接口 | `python/` | Python 本地与远程会话、实验配置、测试和性能基准 |
 
 仓库根目录下维护唯一的 `Cargo.toml` Workspace，所有 Rust crate 共享同一份 `Cargo.lock` 与 `.cache/target` 构建目录。Python 包在 `python/pyproject.toml` 下由 `uv` 管理。
@@ -21,7 +19,6 @@
 | 内容 | 目录 |
 | --- | --- |
 | Rust 核心与绑定 | `crates/` |
-| Godot 4 客户端工程与文档 | `client/`、`docs/zh/client/` |
 | Python 源码、测试与文档 | `python/src/`、`python/tests/`、`docs/zh/python-api/` |
 | 可分发地图与场景样例 | `assets/maps/`、`assets/examples/` |
 | 构建产物与工具缓存 | `.cache/`（可随时清空重建，已忽略） |
@@ -29,53 +26,40 @@
 
 ## 平台与技术路线
 
-Windows 原生环境为主开发与优先验收平台，保留跨平台目标。日常开发优先使用 Git Bash（`gbash`）、Python 或 `xonsh`，配合本机已安装的 Rust 版 `coreutils`，仅在需要特定 Windows Shell 能力时再使用 PowerShell。Rust 编译与检查统一调用 `cargo.exe`（MSVC 工具链）。
-
-以下分工描述现有工程。下一阶段的工作台与运行环境见[路线图](ROADMAP.md)。
-
-- **Rust**：承担交通仿真、场景编译、OpenDRIVE 解析、局域网同步协议以及 `gdext` 与 `PyO3` 绑定。
-- **GDScript**：承担 Godot 4 客户端的 3D 场景装配、镜头与后视镜、骨骼动画混合、端内标定、多窗口 HUD 与 2D 态势控制台界面。重型交通仿真算法不写在 GDScript 中。
-- **Python**：面向研究者提供实验控制接口、批量场景脚本、强化学习策略接入与数据分析。
-
-仿真与场景算法优先采用纯 Rust 实现。平台专用设备接口与厂商 SDK 放在宿主边界。
-
-## 依赖选型与边界
-
-| 领域 | 当前实现 | 说明 |
-| --- | --- | --- |
-| Godot 绑定 | `godot-rust`（`gdext`） | 进程内直连 `movara-core`，封装唯一 `CoordTransform`（Z-up 与 Y-up 互转） |
-| Python 绑定 | `PyO3` + `maturin` | 本地无头仿真。实体快照从字节缓冲复制为 NumPy 数组 |
-| 三维引擎与主车物理 | Godot 4 与 Jolt Physics | GDScript 计算悬架和控制力，物理引擎处理射线、刚体运动和碰撞响应 |
-| OpenDRIVE 解析 | Rust 与 `roxmltree` | 覆盖 OpenDRIVE 子集，支持路网、信号与人行道语义 |
-| 几何与交通接触 | Rust 轮廓扫掠检测 | `contact.rs` 检测平面轮廓，路网接触处理另核对高程分离、接触时刻和碰前速度 |
-
-核心依赖要求免费开源，需商业授权的库不进入核心依赖。外部模型训练与道路制作位于外部工具链（如 PyTorch、RoadRunner、Blender），内核不内置自动微分、训练框架或道路编辑器。
-
-## Rust 编译速度与磁盘占用优化
-
-为控制增量编译耗时与 `target/` 体积，仓库遵循以下工程配置：
-
-1. **按范围构建**。日常使用 `cargo.exe test -p movara-core` 或 `cargo.exe test -p movara-scene`。需要验证服务器和 Python 绑定时可用 `cargo.exe build --workspace --exclude movara-gdext --locked`。交付前检查完整工作区和受影响的宿主。
-2. **单一 Workspace 共享缓存**：所有 crate 共用 `.cache/target`，避免 `gdext` 与 `PyO3` 重复编译相同依赖。
-3. **开发期调试信息分级**：根目录 `Cargo.toml` 在 `[profile.dev]` 中设置 `debug = "line-tables-only"`，在 `[profile.dev.package."*"]` 中设置 `debug = 0` 与 `opt-level = 1`，减小 PDB 体积并保持调试期运行流畅。
+在 Linux 原生文件系统中使用 Bash、Rust stable（2024 edition）、C 链接器、just、uv 和 Python 3.14 或更新版本。检查代码需要 rustfmt 与 Clippy。文档维护使用 rumdl 和 Bun。浏览器及桌面工作台的目标见[路线图](ROADMAP.md)。
 
 ## 开发命令
 
-根目录通过 `justfile` 提供统一入口：
+在仓库根目录执行。首次构建前准备解释器，PyO3 需要与目标 Python 版本匹配。
+
+```sh
+uv python install 3.14
+export UV_PYTHON=3.14
+export PYO3_PYTHON="$(uv python find 3.14)"
+just build
+just check
+just test
+just test-python
+```
+
+`just build` 构建四个 Rust 包。`just test` 执行 Rust 单元、集成及文档测试。`just test-python` 先构建本地服务器，在 `python/.venv` 内安装当前扩展并运行 Python 测试，最后运行场景辅助脚本的独立测试。只运行脚本测试时可使用 `python3 -m unittest discover -s scripts`。
 
 | 命令 | 用途 |
 | --- | --- |
 | `just fmt` | 格式化 Rust 代码 |
-| `just build` | 构建 Cargo Workspace |
-| `just check` | 检查 Rust 格式、编译与 Clippy 诊断 |
-| `just test` | 执行 Rust 单元、集成与文档测试 |
-| `just verify-traffic` | 检查场景导入前后的决策一致性、参考模型对照、原生感知、换道与制动 |
-| `just verify-godot` | 构建 Godot 扩展，验证会话回放、视图切换、场景库、编辑试跑、信号灯和程序化场景碰撞 |
-| `godot --headless --path client -s tools/verify_scene_home.gd -- --run-maps` | 在临时库导入本地样图，验证三维挂载、道路碰撞、50 步仿真和编辑副本。只检查导入与副本时使用 `--existing` |
-| `cargo.exe test -p movara-scene` | 检查道路编译、场景包和[原生命令行编辑](scene/cli.md) |
-| `just rumdl` | 格式化并检查全部 Markdown 文档 |
+| `just check` | 检查 Rust 格式、全部目标与 Clippy 诊断 |
+| `just verify-traffic` | 检查场景编译等价性、参考模型对照、感知、换道与制动 |
+| `just run-server --lockstep` | 启动独立服务器，默认为内置标准路口 |
+| `cargo test -p movara-scene` | 检查道路编译、场景包和[命令行编辑](scene/cli.md) |
+| `just check-wasm` | 构建核心和场景库，先执行 `rustup target add wasm32-unknown-unknown` |
+| `just diagrams` | 用 Bun 生成设计图 |
+| `just rumdl` | 格式化并检查正式 Markdown 文档 |
 
-Python 侧使用 `uv` 管理虚拟环境，使用 `ruff` 检查和格式化。测试前构建当前版本的调试服务器与 Python 扩展，避免将旧二进制的行为归因于当前源码。Windows 下在包含当前扩展、NumPy 和 pytest 的环境中，从仓库根目录运行 `python -m pytest python/tests`。`just test` 仅执行 Rust 测试。
+`.cache/target` 是工作区共享的构建目录。只改动部分模块时可用 `cargo test -p movara-core` 等命令缩小范围。复制工程时保留原始输入与 `.local/notes/`。本地扩展、虚拟环境和编译缓存需要在目标系统重新生成。私有地图位于 `.local/maps/<名称>/<名称>.xodr`。部分测试在地图缺失时跳过对应工况，验收时需另行记录实际覆盖范围。
+
+## 依赖选型与边界
+
+核心依赖以可分发的开源组件为主。OpenDRIVE 解析使用 `roxmltree`，交通接触使用核心轮廓检测。Python 通过 PyO3 和 maturin 构建原生模块，当前实体数组从字节缓冲复制。场景工程可以通过命令行独立修改，图形视图和硬件接入属于宿主。
 
 ## 代码与语言规范
 
@@ -101,7 +85,7 @@ Python 侧使用 `uv` 管理虚拟环境，使用 `ruff` 检查和格式化。�
 | 拓扑 | 行驶方向、道路与路口连接、分合流与信号关联 |
 | 混合交通 | 人行道、斑马线、等待区、自由共享空间与 `.geojson` 补充语义 |
 | 地图包热加载 | RoadRunner 导出的 glTF 2.0 + `.xodr` + `.geojson` 运行期动态导入与代理碰撞生成 |
-| 坐标对齐 | Z-up 逻辑路网与 Godot Y-up 三维网格及碰撞体的空间位置一致 |
+| 坐标对齐 | 核心公制 Z-up 坐标、模型资源和碰撞代理的方向与位置一致 |
 
 ## 文档站与双语维护
 
@@ -109,8 +93,8 @@ Python 侧使用 `uv` 管理虚拟环境，使用 `ruff` 检查和格式化。�
 
 正式文档全部统一归口在根 `docs/` 下，按 `zh/` 与 `en/` 平级组织：
 
-- `docs/zh/` 与 `docs/en/`：包含平台顶层文档、仿真核心设计（`core/`）、场景制作与编译（`scene/`）、Godot 客户端设计（`client/`）、Python API 文档（`python-api/`）及按专题分组的图示目录（`figures/{core,network,agents,client,python}/`）。
-- `docs/diagrams/`：轻量 TypeScript SVG 渲染器与按同专题分组的图表源码。
+- `docs/diagrams/` 保存图表渲染器与源码。
+- `docs/zh/` 与 `docs/en/` 组织平台、核心、场景、Web 工作台、Python API 与图示。
 
 仓库根目录维护英文主入口 `README.md` 与中文入口 `README.zh-CN.md`。开发期以 `zh/` 中文文档为主维护，在 `en/` 保留占位说明，并于首个正式 Release 前同步生成完整英文文档。
 

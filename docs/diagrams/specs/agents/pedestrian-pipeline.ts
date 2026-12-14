@@ -71,13 +71,13 @@ export default flowDiagram({
                 card('pv_3d', {
                     ...outCard,
                     tone: 'primary',
-                    title: 'Godot 3D 视景',
+                    title: '三维 视景',
                     lines: ['AnimationTree 骨骼混合', '地形贴地 · LookAt'],
                 }),
                 card('pv_2d', {
                     ...outCard,
                     tone: 'muted',
-                    title: 'Godot 2D 态势画布',
+                    title: '二维 态势画布',
                     lines: ['轮廓 · 速度箭头 · 轨迹'],
                 }),
                 card('pv_py', {

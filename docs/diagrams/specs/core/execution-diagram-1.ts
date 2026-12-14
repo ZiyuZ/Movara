@@ -42,7 +42,7 @@ export default flowDiagram({
                 tone: 'primary',
                 badge: '阶段 4',
                 title: '运动与区间接触',
-                lines: ['运动学积分', '采纳 Jolt 主车位姿', '区间接触与违规判定'],
+                lines: ['运动学积分', '接收主车位姿', '区间接触与违规判定'],
             }),
             card('s5', {
                 ...stageCard,
@@ -55,12 +55,12 @@ export default flowDiagram({
             }),
         ]),
         row({ gap: 22 }, [
-            card('jolt_hint', {
+            card('driver_input', {
                 alignCenterWith: 's4',
                 width: 212,
                 height: 64,
                 tone: 'accent',
-                title: 'Godot Jolt (60-120 Hz)',
+                title: '外部控制输入',
                 titleSize: 14,
                 lines: [{ text: '提交主车位姿与控制量', size: 12 }],
             }),
@@ -71,6 +71,6 @@ export default flowDiagram({
         edge('s2.right', 's3.left', { horizontal: true }),
         edge('s3.right', 's4.left', { horizontal: true }),
         edge('s4.right', 's5.left', { horizontal: true }),
-        edge('jolt_hint.top', 's4.bottom', { vertical: true, tone: 'accent', dashed: true }),
+        edge('driver_input.top', 's4.bottom', { vertical: true, tone: 'accent', dashed: true }),
     ],
 });

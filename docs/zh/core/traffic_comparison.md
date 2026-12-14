@@ -16,7 +16,7 @@
 
 在已构建 Python 扩展的环境中运行[逐车诊断脚本](../../../python/benchmarks/traffic_trace.py)。脚本接受 `.xodr` 或 `scene.movara`，按步输出 CSV。加入 `--compare-scene` 时，先核对两份路网的车道信息，再按相同初始条件同步推进两个独立会话，逐步比较机动车决策及包括行人和非机动车的状态数组。首次出现差异时命令失败并报告对应步和车辆。省略该选项即可单独采集一份轨迹。
 
-```powershell
+```sh
 python python/benchmarks/traffic_trace.py data/town.xodr --model CarlaTm --seed 2026 --steps 500 --compare-scene data/town/scene.movara > trace.csv
 ```
 
@@ -52,7 +52,7 @@ SUMO 的默认换道模型 [LC2013](https://sumo.dlr.de/docs/Definition_of_Vehic
 
 ## CARLA Traffic Manager
 
-本次以 [CARLA 1.0 源码](https://github.com/carla-simulator/carla/tree/3ea166118d2c3c094b13b15c5b7a66a9a279998d/LibCarla/source/carla/trafficmanager) 和相同版本的 Windows 发行包为参照。早期审查使用 [0.9.16](https://github.com/carla-simulator/carla/tree/294096eb1c38eabf246e4f3a9cdab704e33a7f4c)，两个版本的数值结果应分开记录。
+本次以 [CARLA 1.0 源码](https://github.com/carla-simulator/carla/tree/3ea166118d2c3c094b13b15c5b7a66a9a279998d/LibCarla/source/carla/trafficmanager) 和相同版本的发行包为参照。早期审查使用 [0.9.16](https://github.com/carla-simulator/carla/tree/294096eb1c38eabf246e4f3a9cdab704e33a7f4c)，两个版本的数值结果应分开记录。
 
 | 职责 | Movara 的处理与边界 |
 | --- | --- |

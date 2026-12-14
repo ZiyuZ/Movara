@@ -1,13 +1,13 @@
 # 交通信号控制系统与单路口交互设计
 
-本文定义 Movara 在 Core、Server、Python SDK 与 Godot 客户端之间的**按路口独立信号控制架构**、四种交通工程标准调度模型，以及 2D 视图单路口交互边界。
+本文说明核心、服务器和 Python 接口的路口信号控制语义、四种调度模型与视图需求。
 
 ## 设计目标
 
 1. **按路口独立状态机**：摆脱全图共用单一相位的限制，使城市多路口地图支持独立配时、干道绿波错峰与局部感应自适应控制。
 2. **交通科研标准模型**：在 `movara-core` 内置固定配时、感应控制、干道绿波与最大压力四种经典信号调度模型，全部保持确定性可复现。
 3. **全局与单路口交互分离**：客户端顶栏新增独立 `Signals`（信号）面板仅管理全局调度模型与默认参数，单路口配时微调与相位干预只在 2D 视图点击具体路口时弹出专属卡片操作。
-4. **全栈透传**：Rust Core、GDExtension、Server JSON 协议与 Python SDK 共享同一份信号配置、单路口状态与排队指标语义。
+4. **跨端查询**。核心、服务器与 Python 对信号配置、单路口状态与排队指标采用统一语义。
 
 ## OpenDRIVE 交通标志与警示灯
 
@@ -82,7 +82,7 @@
 
 ## 跨层控制接口
 
-- **Rust Core / GDExtension / Server / Python SDK**：
+- **Rust Core / Server / Python SDK**
   - `set_signal_controller(config)`：切换全局调度模型与全局默认参数。
   - `set_junction_signal(junction_id, timing, override_mode)`：设置单路口配时与锁定状态（或恢复 `Auto`）。
   - `advance_junction_signal_phase(junction_id)`：立即推动指定路口进入下一个安全切换相位（绿灯切黄灯，再进入全红与垂直方向绿灯）。

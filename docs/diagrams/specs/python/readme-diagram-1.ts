@@ -42,7 +42,7 @@ export default flowDiagram({
                 card('lan_server', {
                     height: 112,
                     tone: 'primaryStrong',
-                    title: 'movara-server / Godot 4 实例',
+                    title: 'movara-server 实例',
                     lines: ['承载 movara-core', '共享逻辑时钟与世界状态'],
                 }),
             ]),
