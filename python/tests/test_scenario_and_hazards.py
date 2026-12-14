@@ -8,9 +8,22 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock, call
 
+import numpy as np
 import pytest
 
-from movara import EnvironmentSpec, HazardSpec, LocalSession, RemoteSession, ScenarioConfig, _native
+from movara import (
+    Action,
+    EnvironmentSpec,
+    EventSpec,
+    HazardSpec,
+    LocalSession,
+    RemoteSession,
+    ScenarioConfig,
+    SignalControllerConfig,
+    Target,
+    Trigger,
+    _native,
+)
 
 
 @pytest.fixture
@@ -224,6 +237,78 @@ def test_local_environment_and_hazard_snapshots(scenario: ScenarioConfig) -> Non
     session.clear_hazards()
     assert session.snapshot_dict()['hazards'] == []
     assert session.tick == 0
+
+
+@pytest.mark.parametrize(
+    ('model', 'override'),
+    [
+        (None, False),
+        (None, True),
+        ('IdmStandard', False),
+        ('IdmCautious', False),
+        ('IdmAggressive', False),
+        ('Krauss', False),
+        ('Gipps', False),
+        ('CarlaTm', False),
+        ('MovaraNative', False),
+        ('IdmCautious', True),
+    ],
+)
+def test_server_scenario_matches_local_after_reset(
+    tmp_path: Path, scenario: ScenarioConfig, model: str | None, override: bool
+) -> None:
+    root = Path(__file__).resolve().parents[2]
+    server = root / '.cache/target/debug/movara-server.exe'
+    path = tmp_path / 'scenario.json'
+    scene = root / 'assets/examples/district.movara.json' if model else None
+    fog = replace(scenario.environment, weather='Fog', precip_intensity=0.0, fog_visibility_m=28.0)
+    scenario = replace(
+        scenario,
+        signal_controller=SignalControllerConfig(strategy='Actuated', max_green_s=22.0),
+        traffic_model=model or 'IdmStandard',
+        events=[EventSpec('fog', Trigger.manual(), Target.world(), Action.weather_transition(fog, 0.0))],
+    )
+    scenario.to_json(path)
+    args = [str(server), '--bind', '127.0.0.1:0', '--lockstep', '--scenario', str(path)]
+    if scene:
+        args.extend(['--scene', str(scene)])
+    if override:
+        model = 'Gipps' if scene else 'IdmStandard'
+        args.extend(['--dt', '0.03', '--seed', '83', '--traffic-model', model])
+        scenario = replace(scenario, dt=0.03, seed=83, traffic_model=model)
+    local = LocalSession(dt=scenario.dt, seed=scenario.seed, xodr_path=scene)
+    local.apply_scenario(scenario)
+    with subprocess.Popen(args, stdout=subprocess.PIPE, text=True) as proc:
+        try:
+            assert proc.stdout is not None
+            line = proc.stdout.readline().strip()
+            assert line.startswith('MOVARA_SERVER_LISTENING ')
+            with RemoteSession(port=int(line.rsplit(':', 1)[1])) as remote:
+                initial = remote.snapshot_dict()
+                assert initial['environment'] == scenario.environment.to_state_dict()
+                assert initial['signal_controller'] == local.snapshot_dict()['signal_controller']
+                assert len(initial['hazards']) == len(scenario.hazards)
+                for actual, spec in zip(initial['hazards'], scenario.hazards, strict=True):
+                    assert actual['kind'] == spec.kind
+                    assert actual['pose']['position'] == {'x': spec.x, 'y': spec.y, 'z': spec.z}
+                    assert actual['pose']['yaw'] == spec.yaw
+                for _ in range(10):
+                    np.testing.assert_array_equal(local.snapshot_array(), remote.snapshot_array())
+                    signals = local.snapshot_dict()['junction_signals']
+                    assert signals == remote.snapshot_dict()['junction_signals']
+                    local.step()
+                    assert remote.step()['dt'] == scenario.dt
+                assert remote.trigger_event('fog')
+                remote.step()
+                assert remote.snapshot_dict()['environment']['fog_visibility_m'] == 28.0
+                remote.clear_hazards()
+                assert remote.reset() == initial
+                assert remote.trigger_event('fog')
+                assert remote.step()['dt'] == scenario.dt
+                assert remote.snapshot_dict()['environment']['fog_visibility_m'] == 28.0
+        finally:
+            proc.terminate()
+            proc.wait(timeout=5)
 
 
 def test_remote_environment_and_hazard_snapshots(scenario: ScenarioConfig) -> None:

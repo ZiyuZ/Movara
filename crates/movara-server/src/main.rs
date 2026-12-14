@@ -3,17 +3,15 @@
 use std::env;
 use std::process::ExitCode;
 
-use movara_core::{Command, OpenWorldTraffic, TrafficFlowConfig};
 use movara_server::{RunningServer, ScenarioConfig, ServerConfig};
 
 fn main() -> ExitCode {
     let mut config = ServerConfig::default();
     let mut opendrive = None;
     let mut scenario_path = None;
-    let mut flow_config = TrafficFlowConfig::default();
-    let mut explicit_dt = false;
-    let mut explicit_seed = false;
-    let mut explicit_model = false;
+    let mut explicit_dt = None;
+    let mut explicit_seed = None;
+    let mut explicit_model = None;
     let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -30,10 +28,7 @@ fn main() -> ExitCode {
                     return ExitCode::FAILURE;
                 };
                 match raw.parse::<f64>() {
-                    Ok(dt) => {
-                        config.sim_config.dt = dt;
-                        explicit_dt = true;
-                    }
+                    Ok(dt) => explicit_dt = Some(dt),
                     Err(err) => {
                         eprintln!("error: invalid --dt `{raw}`: {err}");
                         return ExitCode::FAILURE;
@@ -46,10 +41,7 @@ fn main() -> ExitCode {
                     return ExitCode::FAILURE;
                 };
                 match raw.parse::<u64>() {
-                    Ok(seed) => {
-                        config.sim_config.seed = seed;
-                        explicit_seed = true;
-                    }
+                    Ok(seed) => explicit_seed = Some(seed),
                     Err(err) => {
                         eprintln!("error: invalid --seed `{raw}`: {err}");
                         return ExitCode::FAILURE;
@@ -78,10 +70,7 @@ fn main() -> ExitCode {
                     return ExitCode::FAILURE;
                 };
                 match model.parse() {
-                    Ok(preset) => {
-                        flow_config.traffic_model = preset;
-                        explicit_model = true;
-                    }
+                    Ok(preset) => explicit_model = Some(preset),
                     Err(err) => {
                         eprintln!("error: {err}");
                         return ExitCode::FAILURE;
@@ -95,7 +84,7 @@ fn main() -> ExitCode {
         }
     }
 
-    let scenario = if let Some(path) = scenario_path {
+    let mut scenario = if let Some(path) = scenario_path {
         match std::fs::File::open(path)
             .and_then(|file| serde_json::from_reader(file).map_err(std::io::Error::from))
         {
@@ -108,35 +97,21 @@ fn main() -> ExitCode {
     } else {
         ScenarioConfig::default()
     };
-    if !explicit_dt && let Some(dt) = scenario.dt {
-        config.sim_config.dt = dt;
-    }
-    if !explicit_seed && let Some(seed) = scenario.seed {
-        config.sim_config.seed = seed;
-    }
-    if !explicit_model && let Some(model) = scenario.traffic_model {
-        flow_config.traffic_model = model;
-    }
-    let server = if let Some(path) = opendrive {
-        let traffic = movara_scene::load_network(&path)
-            .and_then(|network| OpenWorldTraffic::new(network, flow_config, config.sim_config.seed))
-            .and_then(|mut traffic| {
-                traffic.submit_scenario_command(Command::RegisterScenarioEvents {
-                    events: scenario.events,
-                })?;
-                Ok(traffic)
-            });
-        match traffic {
-            Ok(traffic) => RunningServer::start_opendrive(config, traffic),
-            Err(err) => {
-                eprintln!("error: {err}");
-                return ExitCode::FAILURE;
-            }
+    scenario.dt = explicit_dt.or(scenario.dt);
+    scenario.seed = explicit_seed.or(scenario.seed);
+    scenario.traffic_model = explicit_model.or(scenario.traffic_model);
+    let network = match opendrive
+        .as_deref()
+        .map(movara_scene::load_network)
+        .transpose()
+    {
+        Ok(network) => network,
+        Err(err) => {
+            eprintln!("error: {err}");
+            return ExitCode::FAILURE;
         }
-    } else {
-        RunningServer::start_with_scenario(config, scenario)
     };
-    match server {
+    match RunningServer::start_with_scenario(config, scenario, network) {
         Ok(server) => {
             println!("MOVARA_SERVER_LISTENING {}", server.local_addr());
             loop {

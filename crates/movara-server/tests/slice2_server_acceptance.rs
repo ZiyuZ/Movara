@@ -596,10 +596,42 @@ fn remote_signal_controls_update_the_shared_snapshot() {
 }
 
 #[test]
+fn scenario_rejects_misspelled_settings_and_unsupported_model_before_listening() {
+    use movara_server::ScenarioConfig;
+    for (json, field) in [
+        (r#"{"enviroment":{}}"#, "enviroment"),
+        (r#"{"environment":{"visiblity":350}}"#, "visiblity"),
+        (r#"{"hazards":[{"heading":0.25}]}"#, "heading"),
+        (r#"{"signal_controller":{"stratgy":"Actuated"}}"#, "stratgy"),
+    ] {
+        let error = serde_json::from_str::<ScenarioConfig>(json).unwrap_err();
+        assert!(error.to_string().contains(field), "{error}");
+    }
+    for (json, field) in [
+        (r#"{"traffic_model":"Krauss"}"#, "traffic_model"),
+        (r#"{"signal_controller":{"min_green_s":-1}}"#, "min_green_s"),
+        (r#"{"dt":0}"#, "dt"),
+    ] {
+        let scenario = serde_json::from_str(json).unwrap();
+        let config = ServerConfig {
+            bind_addr: "127.0.0.1:0".to_owned(),
+            ..Default::default()
+        };
+        match RunningServer::start_with_scenario(config, scenario, None) {
+            Err(error) => {
+                assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+                assert!(error.to_string().contains(field), "{error}");
+            }
+            Ok(server) => {
+                server.shutdown();
+                panic!("invalid scenario accepted: {json}");
+            }
+        }
+    }
+}
+
+#[test]
 fn scenario_file_and_tcp_event_commands_share_the_same_registry() {
-    let old: movara_server::ScenarioConfig =
-        serde_json::from_str(r#"{"name":"legacy","seed":42,"dt":0.02}"#).unwrap();
-    assert!(old.events.is_empty());
     let event = |id: &str| {
         serde_json::json!({
             "id": id, "trigger": "Manual", "target": { "role": "WorldLocation" },
@@ -612,7 +644,7 @@ fn scenario_file_and_tcp_event_commands_share_the_same_registry() {
         bind_addr: "127.0.0.1:0".to_owned(),
         ..Default::default()
     };
-    let server = RunningServer::start_with_scenario(config, scenario).unwrap();
+    let server = RunningServer::start_with_scenario(config, scenario, None).unwrap();
     let mut stream = connect_client(server.local_addr(), "events", ClientRole::Controller);
     for message in [
         serde_json::json!({"register_scenario_events":{"events":[event("cancelled")]}}),

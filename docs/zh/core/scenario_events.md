@@ -253,7 +253,13 @@ ScenarioEventCompleted {
 
 ### `scenario.json` 场景文件集成
 
-在现有 `ScenarioConfig` 中增加可选字段 `events: list[EventSpec]`（默认为空列表）。旧版场景配置文件无需修改即可继续加载。
+Python 的 `ScenarioConfig.to_json` 写出实验条件。`movara-server --scenario scenario.json --lockstep` 在内置路口加载该文件。加上 `--scene assets/examples/district.movara.json` 可在花园街区运行。工程文件决定路网，实验文件决定初始条件。
+
+服务器按命令行、实验文件、内置默认值的优先级解析 `--seed`、`--dt`、`--traffic-model`。内置路口只接受默认的 `IdmStandard` 占位值，其他跟驰模型需要路网。文件中的 `name` 用于标识实验。`events` 缺省为空列表。
+
+服务器在接受连接前注册事件、设置信号控制器、应用环境并按声明顺序放置路障。天气参数通过核心计算附着系数，路网车辆按环境重新计算初速。实验顶层、环境、路障和信号控制器中的未知字段会使加载失败。重置恢复启动时的配置、路障和事件，不重新读取磁盘。
+
+建议在锁步模式下核对初始快照的 `environment`、`signal_controller`、`hazards` 与各路口信号，再检查首次推进的 `dt`。现有快照未包含完整实验清单，复现时还应保存工程输入、实验文件和命令行覆盖项。
 
 ### Python SDK 使用示例
 

@@ -1,4 +1,4 @@
-//! Single-core TCP server hosting one `movara-core::Simulation` instance on `127.0.0.1`.
+//! TCP server hosting one standard intersection or road network.
 
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -8,33 +8,11 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use movara_core::{
-    Command, CommandResult, CoreError, EntityId, OpenDriveSession, OpenWorldTraffic, ScenarioEvent,
+    Command, CommandResult, CoreError, EntityId, OpenDriveSession, OpenWorldTraffic, RoadNetwork,
     Simulation, SimulationConfig, StepResult,
 };
 
-/// Scenario declarations read from an optional scenario.json file.
-#[derive(Debug, Default, serde::Deserialize)]
-pub struct ScenarioConfig {
-    #[serde(default)]
-    pub events: Vec<ScenarioEvent>,
-    pub seed: Option<u64>,
-    pub dt: Option<f64>,
-    pub traffic_model: Option<movara_core::TrafficModelPreset>,
-}
-
-fn standard_world(
-    config: SimulationConfig,
-    events: &[ScenarioEvent],
-) -> Result<Simulation, CoreError> {
-    let mut sim = Simulation::new_standard_intersection(config)?;
-    if !events.is_empty() {
-        sim.submit_command(Command::RegisterScenarioEvents {
-            events: events.to_vec(),
-        })?;
-    }
-    Ok(sim)
-}
-
+use crate::ScenarioConfig;
 use crate::protocol::{
     ClientMessage, ClientRole, PROTOCOL_VERSION, ServerMessage, read_frame, write_frame,
 };
@@ -69,16 +47,36 @@ pub struct RunningServer {
 impl RunningServer {
     /// Bind TCP listener, initialize `Simulation::new_standard_intersection`, and start serving clients.
     pub fn start(config: ServerConfig) -> io::Result<Self> {
-        Self::start_with_scenario(config, ScenarioConfig::default())
+        Self::start_with_scenario(config, ScenarioConfig::default(), None)
     }
 
-    pub fn start_with_scenario(config: ServerConfig, scenario: ScenarioConfig) -> io::Result<Self> {
-        let sim = standard_world(config.sim_config, &scenario.events)
+    /// Resolve scenario overrides and validate the entire initial world before binding.
+    pub fn start_with_scenario(
+        mut config: ServerConfig,
+        scenario: ScenarioConfig,
+        network: Option<RoadNetwork>,
+    ) -> io::Result<Self> {
+        if let Some(dt) = scenario.dt {
+            config.sim_config.dt = dt;
+        }
+        if let Some(seed) = scenario.seed {
+            config.sim_config.seed = seed;
+        }
+        if let Some(network) = network {
+            let traffic = scenario
+                .open_world(network, config.sim_config.seed)
+                .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))?;
+            return Self::start_opendrive(config, traffic);
+        }
+        let sim = scenario
+            .standard_world(config.sim_config)
             .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))?;
         Self::start_world(
             config,
-            ServerWorld::Standard(Box::new(sim)),
-            scenario.events,
+            ServerWorld::Standard {
+                sim: Box::new(sim),
+                scenario: Box::new(scenario),
+            },
         )
     }
 
@@ -95,22 +93,16 @@ impl RunningServer {
                 initial: traffic.clone(),
                 session: OpenDriveSession::new(traffic),
             })),
-            Vec::new(),
         )
     }
 
-    fn start_world(
-        config: ServerConfig,
-        world: ServerWorld,
-        scenario_events: Vec<ScenarioEvent>,
-    ) -> io::Result<Self> {
+    fn start_world(config: ServerConfig, world: ServerWorld) -> io::Result<Self> {
         let listener = TcpListener::bind(&config.bind_addr)?;
         let addr = listener.local_addr()?;
         listener.set_nonblocking(true)?;
 
         let state = Arc::new(Mutex::new(ServerState {
             world,
-            scenario_events,
             sim_config: config.sim_config,
             realtime: config.realtime,
             mode: RunMode::initial(config.realtime),
@@ -175,11 +167,13 @@ struct ServerState {
     sim_config: SimulationConfig,
     realtime: bool,
     mode: RunMode,
-    scenario_events: Vec<ScenarioEvent>,
 }
 
 enum ServerWorld {
-    Standard(Box<Simulation>),
+    Standard {
+        sim: Box<Simulation>,
+        scenario: Box<ScenarioConfig>,
+    },
     OpenDrive(Box<OpenDriveWorld>),
 }
 
@@ -319,14 +313,14 @@ impl ServerState {
     fn ego_entity_id(&self) -> Option<EntityId> {
         match &self.world {
             ServerWorld::OpenDrive(world) => world.session.ego_entity_id(),
-            ServerWorld::Standard(sim) => sim.ego_entity_id(),
+            ServerWorld::Standard { sim, .. } => sim.ego_entity_id(),
         }
     }
 
     fn step(&mut self) -> Result<StepResult, CoreError> {
         match &mut self.world {
             ServerWorld::OpenDrive(world) => world.session.step(self.sim_config.dt),
-            ServerWorld::Standard(sim) => sim.step(),
+            ServerWorld::Standard { sim, .. } => sim.step(),
         }
     }
 
@@ -368,7 +362,7 @@ impl ServerState {
                     return halted_error("ServerHalted", reason.clone());
                 }
                 let outcome = match &mut self.world {
-                    ServerWorld::Standard(sim) => sim
+                    ServerWorld::Standard { sim, .. } => sim
                         .submit_command(command)
                         .map(|result| ServerMessage::CommandAck { result }),
                     ServerWorld::OpenDrive(world) => world
@@ -384,8 +378,8 @@ impl ServerState {
             }
             request => request,
         };
-        let sim = match &mut self.world {
-            ServerWorld::Standard(sim) => sim.as_mut(),
+        let (sim, scenario) = match &mut self.world {
+            ServerWorld::Standard { sim, scenario } => (sim.as_mut(), scenario),
             ServerWorld::OpenDrive(world) => {
                 return world
                     .respond(&mut self.mode, self.sim_config, self.realtime, request)
@@ -409,14 +403,13 @@ impl ServerState {
                     snapshot: sim.snapshot(),
                 };
             }
-            (_, ClientMessage::Reset) => standard_world(self.sim_config, &self.scenario_events)
-                .map(|fresh| {
-                    *sim = fresh;
-                    self.mode = RunMode::initial(self.realtime);
-                    ServerMessage::Snapshot {
-                        snapshot: sim.snapshot(),
-                    }
-                }),
+            (_, ClientMessage::Reset) => scenario.standard_world(self.sim_config).map(|fresh| {
+                *sim = fresh;
+                self.mode = RunMode::initial(self.realtime);
+                ServerMessage::Snapshot {
+                    snapshot: sim.snapshot(),
+                }
+            }),
             (RunMode::Faulted(reason), _) => {
                 return halted_error("ServerHalted", reason.clone());
             }

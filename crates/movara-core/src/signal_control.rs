@@ -22,7 +22,7 @@ pub enum ProgressionAxis {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct SignalControllerConfig {
     pub strategy: SignalControlStrategy,
     pub min_green_s: f64,
