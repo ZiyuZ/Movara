@@ -2,6 +2,7 @@
 mod intersection;
 pub(in crate::road_project) use intersection::pose;
 mod joins;
+mod tapers;
 use super::*;
 use crate::road_project::{section, street_crossing};
 use intersection::{crossings, curvature, strips};
@@ -14,7 +15,7 @@ struct Cut {
     visit: usize,
     at: f64,
     setback: f64,
-    junction: usize,
+    junction: Option<usize>,
 }
 
 struct Arm<'a> {
@@ -98,6 +99,7 @@ pub(crate) fn validate_axis(r: &RoadSpec) -> Result<[(f64, f64); 2], CoreError> 
             return Err(invalid("Match both widths at the loop seam"));
         }
     }
+    tapers::validate(r)?;
     let guided = !r.control_points.is_empty();
     if guided || !r.corner_radii.is_empty() || !r.tangents.is_empty() {
         let expected = crate::road_project::editable_geometry(
@@ -497,7 +499,7 @@ fn connect(
     let same_axis = |a: &Arm, b: &Arm| a.source.id == b.source.id && a.visit == b.visit;
     let branch = |a: &Arm| arms.iter().filter(|b| same_axis(a, b)).count() == 1;
     for (i, a) in arms.iter().enumerate() {
-        let incoming = section::counts(a.source)[usize::from(a.inbound > 0)];
+        let incoming = section::counts(&roads[a.road])[usize::from(a.inbound > 0)];
         for rank in 1..=incoming as i32 {
             let src = a.inbound * rank;
             let mut allowed = [false; 3];
@@ -507,7 +509,7 @@ fn connect(
                 }
                 let from = &roads[a.road];
                 let to = &roads[b.road];
-                let outgoing = section::counts(b.source)[usize::from(b.inbound < 0)];
+                let outgoing = section::counts(to)[usize::from(b.inbound < 0)];
                 let straight = same_axis(a, b);
                 let left = (b.bearing - a.bearing).sin() < 0.;
                 let (direction, slot) = if straight {
@@ -731,7 +733,7 @@ pub(crate) fn resolve<'a>(
                         visit,
                         at,
                         setback,
-                        junction,
+                        junction: Some(junction),
                     });
                 }
             }
@@ -773,6 +775,7 @@ pub(crate) fn resolve<'a>(
                 (cut.at + cut.setback).min(source.length),
             ));
         }
+        tapers::add_cuts(source, &mut cuts, &mut reserved)?;
         let s = &source.lane_sections[0];
         for &(a, b) in &reserved {
             for l in s
@@ -829,6 +832,16 @@ pub(crate) fn resolve<'a>(
             }
             let start = prev.map_or(lo, |c| c.at + c.setback);
             let end = next.map_or(source.length - hi, |c| c.at - c.setback);
+            if end - start < 10. - 1e-7
+                && [prev, next]
+                    .into_iter()
+                    .flatten()
+                    .any(|c| c.junction.is_none())
+            {
+                return Err(invalid(
+                    "Leave 10 m between transitions, junctions and road ends",
+                ));
+            }
             if end - start < 10. - 1e-7 {
                 return Err(invalid(format!(
                     "Road {} needs 10 m of clear street beyond each junction. Extend the road or move the crossing",
@@ -836,9 +849,13 @@ pub(crate) fn resolve<'a>(
                 )));
             }
             let mut part = segment(source, index, start, end)?;
+            tapers::shape(&mut part, start, end)?;
             for (cut, at_start) in [(prev, true), (next, false)] {
                 let Some(cut) = cut else { continue };
-                let (node, arms, tee) = &mut nodes[cut.junction];
+                let Some(junction) = cut.junction else {
+                    continue;
+                };
+                let (node, arms, tee) = &mut nodes[junction];
                 let branch = cut.at == 0. || cut.at == source.length;
                 let automatic = source.junction_crosswalk_width;
                 attach(&mut part, at_start, &node.id, automatic);
@@ -889,6 +906,9 @@ pub(crate) fn resolve<'a>(
             trim_dividers(&mut part);
             ends[axis][1] = resolved.roads.len();
             resolved.roads.push(part);
+            if prev.is_some_and(|c| c.junction.is_none()) {
+                tapers::link(&mut resolved.roads, ends[axis][1]);
+            }
             index += 1;
         }
     }

@@ -124,6 +124,14 @@ impl RoadNetwork {
                     )));
                 }
                 let mut intervals = (length / sample_step_m).ceil().max(1.0);
+                let taper_lane = |lanes: &[crate::road_layout::LaneSpec]| {
+                    lanes.iter().find(|l| l.taper.is_some()).map(|l| l.id)
+                };
+                let left = taper_lane(&section.left);
+                let right = taper_lane(&section.right);
+                if left.is_some() || right.is_some() {
+                    intervals = intervals.max(24.);
+                }
                 if !road.active_shifts().is_empty() {
                     intervals = intervals.max((length / 0.5).ceil()).max(12.);
                 }
@@ -191,6 +199,8 @@ impl RoadNetwork {
                             index,
                             key,
                             is_junction_lane: road.junction_id.is_some(),
+                            taper_lane: (if lane.id > 0 { left } else { right })
+                                .filter(|id| id.abs_diff(lane.id) <= 1),
                             junction_id: None,
                             bicycle_only: matches!(lane.lane_type.as_str(), "biking" | "bicycle"),
                             length: distances.length(),
@@ -205,6 +215,7 @@ impl RoadNetwork {
                             predecessors: Vec::new(),
                             successors: Vec::new(),
                             left_adjacent_lane: None,
+                            merge_into: None,
                             right_adjacent_lane: None,
                             signal_group: None,
                             signal_junction_id: None,
@@ -498,6 +509,67 @@ impl RoadNetwork {
         }
 
         network.bind_adjacent_lanes();
+        // A single-route taper reserves the neighbouring path for the
+        // surviving lane. The ending lane has no longitudinal exit.
+        let mut internal_starts = BTreeSet::new();
+        for road in &map.roads {
+            let Some(section) = road.lane_sections.first() else {
+                continue;
+            };
+            for side in [&section.left, &section.right] {
+                let Some((i, t)) = side
+                    .iter()
+                    .enumerate()
+                    .find_map(|(i, l)| l.taper.map(|t| (i, t)))
+                else {
+                    continue;
+                };
+                if i == 0 || t.mode == crate::road_layout::TaperMode::Shared {
+                    continue;
+                }
+                let outer = &side[i];
+                let inner = &side[i - 1];
+                let (ending, through) = if t.mode == crate::road_layout::TaperMode::Inner {
+                    (outer, inner)
+                } else {
+                    (inner, outer)
+                };
+                let wide_link = if t.wide == 0. {
+                    &road.predecessor
+                } else {
+                    &road.successor
+                };
+                let link = wide_link
+                    .as_ref()
+                    .ok_or_else(|| map_error("Missing wide approach to lane transition"))?;
+                let approach = |id| {
+                    indices
+                        .get(&LaneKey {
+                            road_id: link.element_id.clone(),
+                            section_index: 0,
+                            lane_id: id,
+                        })
+                        .copied()
+                        .ok_or_else(|| map_error("Missing lane at transition"))
+                };
+                let source = approach(ending.id)?;
+                if (t.tip > t.wide) == travels_forward(road, outer.id) {
+                    let target = approach(through.id)?;
+                    let lane = &mut network.driving_lanes[source];
+                    if !lane.successors.is_empty()
+                        || ![lane.left_adjacent_lane, lane.right_adjacent_lane]
+                            .contains(&Some(target))
+                    {
+                        return Err(map_error(
+                            "Keep the merging lanes adjacent before the transition",
+                        ));
+                    }
+                    lane.merge_into = Some(target);
+                } else {
+                    internal_starts.insert(source);
+                }
+            }
+        }
         network.bind_signals(&roads, &junction_ids);
 
         for lane in &mut network.driving_lanes {
@@ -511,6 +583,7 @@ impl RoadNetwork {
             if !lane.bicycle_only
                 && !lane.path.zero_width()
                 && lane.predecessors.is_empty()
+                && !internal_starts.contains(&lane.index)
                 && !lane.is_junction_lane
                 && lane.length >= 4.0
             {
@@ -530,7 +603,7 @@ impl RoadNetwork {
                     network.entry_lanes.push(lane.index);
                 }
             }
-            if lane.successors.is_empty() {
+            if lane.successors.is_empty() && lane.merge_into.is_none() {
                 network.exit_lanes.push(lane.index);
             }
         }

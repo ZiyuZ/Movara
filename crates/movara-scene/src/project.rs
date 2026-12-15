@@ -184,6 +184,11 @@ pub enum LayoutEdit {
         forward: usize,
         reverse: usize,
     },
+    StreetTaper {
+        road: String,
+        lane: i32,
+        taper: Option<movara_core::road_layout::LaneTaper>,
+    },
     StreetMarking {
         road: String,
         lane: i32,
@@ -803,6 +808,29 @@ impl LayoutEdit {
             } => {
                 let start = index(&id)?;
                 streets::resize(layout, controls, undo, start, [forward, reverse])?;
+            }
+            Self::StreetTaper { road, lane, taper } => {
+                let at = index(&road)?;
+                let r = &mut layout.roads[at];
+                if !r.auto_junctions {
+                    return Err(invalid("Choose a drawn street for a lane transition"));
+                }
+                let s = r
+                    .lane_sections
+                    .first_mut()
+                    .ok_or_else(|| invalid("Missing lane section"))?;
+                let side = if lane > 0 { &mut s.left } else { &mut s.right };
+                let outer = side
+                    .iter_mut()
+                    .rev()
+                    .find(|l| l.lane_type == "driving" && l.id == lane)
+                    .ok_or_else(|| invalid("Choose the outer driving lane"))?;
+                let previous = std::mem::replace(&mut outer.taper, taper);
+                undo.push(Self::StreetTaper {
+                    road,
+                    lane,
+                    taper: previous,
+                });
             }
             Self::StreetMarking {
                 road,

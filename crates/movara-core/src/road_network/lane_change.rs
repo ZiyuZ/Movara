@@ -10,6 +10,7 @@ use super::traffic::{LaneOccupants, Occupant, red_or_yellow};
 use super::{DirectedLane, LaneChange, NetworkVehicle, OpenWorldTraffic, RoadNetwork};
 
 const MIN_CHANGE_ROOM_M: f64 = 12.0;
+pub(super) const MERGE_RESERVE_M: f64 = MIN_CHANGE_ROOM_M + 1.0;
 const SIGNAL_LEAD_S: f64 = 0.35;
 pub(super) const COOLDOWN_S: f64 = 3.5;
 const STOPPED_S: f64 = 4.0;
@@ -400,23 +401,23 @@ impl OpenWorldTraffic {
         }
         // An open boundary ends a trip. An ending lane with a legal
         // parallel continuation instead needs space to wait for a gap.
-        let dropping = sumo.is_some()
-            && !lane.is_junction_lane
-            && remaining >= MIN_CHANGE_ROOM_M
-            && self.network.motor_successors(lane).next().is_none()
-            && adjacent.clone().any(|target| {
-                let target_s = lane.parallel_station(target, station);
-                !target.bicycle_only
-                    && target.length - target_s >= 7.0
-                    && !target.is_junction_lane
-                    && target.can_traverse_from(target_s)
-                    && !is_approach(target)
-                    && self.network.motor_successors(target).next().is_some()
-                    && self.may_change_lane(vehicle, target.index, horizon)
-            });
+        let dropping = lane.merge_into.is_some()
+            || sumo.is_some()
+                && !lane.is_junction_lane
+                && remaining >= MIN_CHANGE_ROOM_M
+                && self.network.motor_successors(lane).next().is_none()
+                && adjacent.clone().any(|target| {
+                    let target_s = lane.parallel_station(target, station);
+                    !target.bicycle_only
+                        && target.length - target_s >= 7.0
+                        && !target.is_junction_lane
+                        && target.can_traverse_from(target_s)
+                        && !is_approach(target)
+                        && self.network.motor_successors(target).next().is_some()
+                        && self.may_change_lane(vehicle, target.index, horizon)
+                });
         if dropping {
-            let reserve = MIN_CHANGE_ROOM_M + 1.0;
-            vehicle.lc2013.merge_stop = Some((remaining - reserve).max(0.0));
+            vehicle.lc2013.merge_stop = Some((remaining - MERGE_RESERVE_M).max(0.0));
         }
         if vehicle.lane_change_cooldown_s > 0.0
             || vehicle.departure_delay_s.is_some()
@@ -552,6 +553,9 @@ impl OpenWorldTraffic {
             station + vehicle.lc2013.merge_range(true, length + params.min_gap_m) + speed * dt;
         let mut best = None;
         for target in adjacent {
+            if target.merge_into.is_some() || lane.merge_into.is_some_and(|i| i != target.index) {
+                continue;
+            }
             let target_s = lane.parallel_station(target, station);
             let projected = (vehicle.id, target_s, speed);
             let drop =
@@ -647,7 +651,8 @@ impl OpenWorldTraffic {
                 && matches!(drop, Some(LaneDrop::Current(end))
                     if end - station - speed * dt < vehicle.lc2013.merge_range(
                         lane.left_adjacent_lane == Some(target.index), length + params.min_gap_m));
-            let required = merge
+            let required = lane.merge_into == Some(target.index)
+                || merge
                 || vehicle.planned_successor.is_some_and(|index| {
                     !lane.successors.contains(&index) && target.successors.contains(&index)
                 }) && (25.0..=60.0).contains(&remaining);

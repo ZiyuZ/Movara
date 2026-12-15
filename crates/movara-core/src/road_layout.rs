@@ -121,6 +121,8 @@ pub struct RoadType {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LaneSpec {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub taper: Option<LaneTaper>,
     pub id: i32,
     pub lane_type: String,
     pub widths: Vec<CubicPoly>,
@@ -129,6 +131,23 @@ pub struct LaneSpec {
     pub predecessor_id: Option<i32>,
     pub successor_id: Option<i32>,
     pub speeds: Vec<LaneSpeed>,
+}
+
+/// Stations are in reference order. Either end can be the wide end.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LaneTaper {
+    pub wide: f64,
+    pub tip: f64,
+    pub mode: TaperMode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaperMode {
+    Shared,
+    Inner,
+    Outer,
 }
 
 impl LaneSpec {

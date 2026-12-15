@@ -1197,6 +1197,12 @@ impl OpenWorldTraffic {
                 consider_stop(0.0, StopReason::DepartureDelay);
             }
             consider_stop(signal_distance, line_reason);
+            if lane.merge_into.is_some() && vehicle.lane_change.is_none() {
+                consider_stop(
+                    (lane.length - station - super::lane_change::MERGE_RESERVE_M).max(0.),
+                    StopReason::LaneChange,
+                );
+            }
             if let Some(distance) = vehicle.lc2013.merge_stop {
                 consider_stop(distance, StopReason::LaneChange);
             }
@@ -1596,6 +1602,12 @@ impl OpenWorldTraffic {
                 let successors = self.network.usable_successors(lane, is_cyclist);
                 let total_count = successors.clone().count();
                 if total_count == 0 {
+                    if lane.merge_into.is_some() {
+                        s = self.signal_stop(lane, length).max(lane_start_s);
+                        vehicle.speed = 0.;
+                        limited_by_traffic = true;
+                        break;
+                    }
                     exited = true;
                     s = lane.length;
                     break;

@@ -258,6 +258,11 @@ pub(super) fn resize(
             continue;
         }
         let road = &mut layout.roads[i];
+        if section::has_taper(road) {
+            return Err(invalid(
+                "Remove the lane transition before resizing the full street",
+            ));
+        }
         let id = road.id.clone();
         undo.push(LayoutEdit::AddRoad {
             road: Box::new(road.clone()),
@@ -408,6 +413,11 @@ fn set_path(road: &mut RoadSpec, points: &[Point], radii: &[Option<f64>]) -> Res
 }
 
 pub(super) fn split(r: &RoadSpec, s: f64, id: String) -> Result<[RoadSpec; 2], CoreError> {
+    if section::has_taper(r) {
+        return Err(invalid(
+            "Remove the lane transition before splitting the street",
+        ));
+    }
     if !r.tangents.is_empty() {
         return Err(invalid("Convert smooth points to corners before splitting"));
     }

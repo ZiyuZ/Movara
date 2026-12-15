@@ -358,6 +358,7 @@ pub fn compile_road_project(json: &str) -> Result<RoadNetwork, CoreError> {
 
 fn lane(id: i32, solid: bool) -> LaneSpec {
     LaneSpec {
+        taper: None,
         id,
         lane_type: if id == 0 { "none" } else { "driving" }.into(),
         widths: if id == 0 {

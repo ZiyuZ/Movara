@@ -73,7 +73,7 @@ pub(super) fn spawn_slots(
     let mut rng = DeterministicRng::from_seed_and_entity(seed, u64::MAX - 1);
     let mut eligible = Vec::new();
     for lane in &network.driving_lanes {
-        if lane.is_junction_lane {
+        if lane.is_junction_lane || lane.merge_into.is_some() || lane.taper_lane.is_some() {
             continue;
         }
         let fits = if lane.bicycle_only {

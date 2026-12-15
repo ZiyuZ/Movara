@@ -398,6 +398,55 @@ impl LanePath {
             let [a, b, c, d] = combined;
             offsets.push(CubicPoly { s0, a, b, c, d });
         }
+        // The paved wedge ends at the side of the through lane. Its travel
+        // path ends at that lane's centre with the same heading and width.
+        if let Some(t) = lanes[index].taper
+            && !road.auto_junctions
+            && lanes[index].lane_type == "driving"
+        {
+            if index == 0
+                || section.s != 0.
+                || t.wide.min(t.tip) != 0.
+                || (t.wide.max(t.tip) - end).abs() > 1e-7
+            {
+                return Err(map_error("Invalid lane transition span"));
+            }
+            let inner = lanes[index - 1].width_at(&road.id, 0.)?;
+            let outer = lanes[index].width_at(&road.id, t.wide)?;
+            if inner <= 0. || outer <= 0. {
+                return Err(map_error("Invalid lane transition width"));
+            }
+            let sign = f64::from(lane_id.signum());
+            let smooth = |wide: f64, tip: f64| {
+                let (a, z) = if t.wide == 0. {
+                    (wide, tip)
+                } else {
+                    (tip, wide)
+                };
+                CubicPoly {
+                    s0: 0.,
+                    a,
+                    b: 0.,
+                    c: 3. * (z - a) / end.powi(2),
+                    d: -2. * (z - a) / end.powi(3),
+                }
+            };
+            let shift = smooth(0., -sign * inner * 0.5);
+            for p in &mut offsets {
+                let [a, b, c, d] = coefficients(std::slice::from_ref(&shift), p.s0);
+                p.a += a;
+                p.b += b;
+                p.c += c;
+                p.d += d;
+            }
+            return Ok(Self {
+                axis,
+                section_start: 0.,
+                section_end: end,
+                offsets,
+                widths: vec![smooth(outer, inner)],
+            });
+        }
         Ok(Self {
             axis,
             section_start: section.s,

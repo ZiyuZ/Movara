@@ -77,6 +77,9 @@ pub struct DirectedLane {
     /// Plan-view centerline arc length at each polyline vertex.
     pub stations: Vec<f64>,
     pub is_junction_lane: bool,
+    /// Both paths in a shared taper refer to the same outer lane.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub taper_lane: Option<i32>,
     /// Junction containing this connector, independent of any signal controller.
     #[serde(default)]
     pub junction_id: Option<u64>,
@@ -103,6 +106,9 @@ pub struct DirectedLane {
     pub successors: Vec<usize>,
     #[serde(default)]
     pub left_adjacent_lane: Option<usize>,
+    /// An ending lane must join this neighbour before the physical taper.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge_into: Option<usize>,
     #[serde(default)]
     pub right_adjacent_lane: Option<usize>,
     /// Traffic signal group governing the exit stop-line of this lane, if any.
@@ -365,7 +371,10 @@ impl RoadNetwork {
     ) -> impl Iterator<Item = usize> + Clone + 'a {
         // A zero-speed lane can host a parked actor but cannot carry through
         // traffic. An approach without a drivable successor ends the trip.
-        let permitted = move |next: usize| self.driving_lanes[next].can_traverse_from(0.);
+        let permitted = move |next: usize| {
+            let target = &self.driving_lanes[next];
+            (!cyclist || target.merge_into.is_none()) && target.can_traverse_from(0.)
+        };
         let dedicated = cyclist
             && lane
                 .successors
@@ -762,16 +771,23 @@ impl OpenWorldTraffic {
                     .iter()
                     .chain(&lane.successors)
                     .any(|&next| next >= lane_count)
-                || [lane.left_adjacent_lane, lane.right_adjacent_lane]
-                    .into_iter()
-                    .flatten()
-                    .any(|next| next >= lane_count || next == index)
+                || [
+                    lane.left_adjacent_lane,
+                    lane.right_adjacent_lane,
+                    lane.merge_into,
+                ]
+                .into_iter()
+                .flatten()
+                .any(|next| next >= lane_count || next == index)
             {
                 return Err(map_error(format!(
                     "lane {index} has invalid indexing, geometry, or successors"
                 )));
             }
-            if !lane.bicycle_only && !lane.path.zero_width() && lane.length >= config.vehicle_length
+            if !lane.bicycle_only
+                && lane.taper_lane.is_none()
+                && !lane.path.zero_width()
+                && lane.length >= config.vehicle_length
             {
                 let priority = if preferred[index] {
                     0
@@ -833,7 +849,8 @@ impl OpenWorldTraffic {
                     s,
                 )?;
                 let lane = &network.driving_lanes[lane_index];
-                if (lane.speed_limit_at(s) == 0. || lane.can_traverse_from(s))
+                if (lane.merge_into.is_none() || lane.length - s > lane_change::MERGE_RESERVE_M)
+                    && (lane.speed_limit_at(s) == 0. || lane.can_traverse_from(s))
                     && spawn_is_clear(config, &candidate, vehicles.iter())
                 {
                     vehicles.push(candidate);

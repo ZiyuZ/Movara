@@ -344,6 +344,7 @@ fn parse_lane(node: Node<'_, '_>) -> Result<LaneSpec, CoreError> {
         });
     }
     Ok(LaneSpec {
+        taper: None,
         id,
         lane_type,
         widths,

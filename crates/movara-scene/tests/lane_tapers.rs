@@ -1,0 +1,285 @@
+use movara_core::{CoreError, OpenWorldTraffic, RoadNetwork, SidewalkPosition, TrafficFlowConfig};
+use movara_scene::{LayoutEdit, ProjectAction, RoadProject, straight_street};
+use serde_json::{Value, json};
+
+fn change(p: &mut RoadProject, edits: Value) -> Result<RoadNetwork, CoreError> {
+    Ok(p.transact(
+        p.base(),
+        ProjectAction::Apply(serde_json::from_value(edits).unwrap()),
+    )?
+    .unwrap())
+}
+fn taper(lane: i32, wide: f64, tip: f64, mode: &str) -> Value {
+    json!({"kind":"street_taper","road":"1","lane":lane,"taper":{"wide":wide,"tip":tip,"mode":mode}})
+}
+fn project() -> Result<RoadProject, CoreError> {
+    let mut p = RoadProject::blank("Taper".into());
+    p.transact(
+        p.base(),
+        ProjectAction::Apply(vec![LayoutEdit::AddRoad {
+            road: Box::new(straight_street(1, [0., 0.], [240., 0.], true)?),
+            index: None,
+        }]),
+    )?;
+    change(
+        &mut p,
+        json!([{"kind":"street_lanes","id":"1","forward":2,"reverse":2}]),
+    )?;
+    Ok(p)
+}
+fn index(net: &RoadNetwork, road: &str, lane: i32) -> usize {
+    net.driving_lanes
+        .iter()
+        .position(|l| l.key.road_id == road && l.key.lane_id == lane)
+        .unwrap()
+}
+fn check_seams(net: &RoadNetwork) -> Result<(), CoreError> {
+    for lane in &net.driving_lanes {
+        for &to in &lane.successors {
+            let a = net.sample_lane_geometry(lane.index, lane.length)?;
+            let b = net.sample_lane_geometry(to, 0.)?;
+            assert!(
+                (a.position.x - b.position.x).hypot(a.position.y - b.position.y) < 1e-6,
+                "{:?} to {:?}",
+                lane.key,
+                net.driving_lanes[to].key
+            );
+            assert!((a.heading - b.heading).cos() > 0.999999);
+            assert!((a.width - b.width).abs() < 1e-6);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn tapered_routes_in_both_directions() -> Result<(), CoreError> {
+    for mode in ["shared", "inner", "outer"] {
+        for (wide, tip) in [(100., 140.), (140., 100.)] {
+            let mut p = project()?;
+            let initial = p.layout().clone();
+            let net = change(
+                &mut p,
+                json!([taper(-2, wide, tip, mode), taper(2, wide, tip, mode)]),
+            )?;
+            assert_eq!(net.entry_lanes.len(), 3);
+            assert_eq!(net.exit_lanes.len(), 3);
+            assert_eq!(net.sidewalk_links.len(), 4);
+            assert!(net.junction_centers.is_empty());
+            assert!(net.signals.is_empty());
+            let (wide_id, narrow_id, sign) = if wide < tip {
+                ("1", "1@2", -1)
+            } else {
+                ("1@2", "1", 1)
+            };
+            let joined = &net.driving_lanes[index(&net, narrow_id, sign)];
+            let splitting = &net.driving_lanes[index(&net, narrow_id, -sign)];
+            let n = if mode == "shared" { 2 } else { 1 };
+            assert_eq!(joined.predecessors.len(), n);
+            assert_eq!(splitting.successors.len(), n);
+            for rank in [1, 2] {
+                let i = index(&net, wide_id, sign * rank);
+                let l = &net.driving_lanes[i];
+                let ends = mode == "inner" && rank == 2 || mode == "outer" && rank == 1;
+                assert_eq!(l.successors.is_empty(), ends);
+                if ends {
+                    assert_eq!(l.merge_into, Some(index(&net, wide_id, sign * (3 - rank))));
+                    assert!(!net.exit_lanes.contains(&i));
+                }
+            }
+            check_seams(&net)?;
+            let world = OpenWorldTraffic::new_with_clear_junctions(
+                net,
+                TrafficFlowConfig {
+                    target_vehicle_count: 0,
+                    target_pedestrian_count: Some(0),
+                    ..Default::default()
+                },
+                42,
+            )?;
+            let point = |sidewalk| SidewalkPosition { sidewalk, s: 3. };
+            world.pedestrian_route(point(0), point(4))?;
+            world.pedestrian_route(point(1), point(5))?;
+            let mut saved: RoadProject =
+                serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+            saved.transact(saved.base(), ProjectAction::Undo)?;
+            assert_eq!(saved.layout(), &initial);
+            saved.transact(saved.base(), ProjectAction::Redo)?;
+            assert_eq!(saved.layout(), p.layout());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn vehicles_use_both_approaches_without_exiting_mid_street() -> Result<(), CoreError> {
+    use movara_core::TrafficModelPreset::*;
+    for traffic_model in [
+        IdmStandard,
+        IdmCautious,
+        IdmAggressive,
+        Krauss,
+        Gipps,
+        CarlaTm,
+        MovaraNative,
+    ] {
+        for mode in ["shared", "inner", "outer"] {
+            let mut p = project()?;
+            let net = change(&mut p, json!([taper(-2, 100., 140., mode)]))?;
+            let mut world = OpenWorldTraffic::new_with_clear_junctions(
+                net,
+                TrafficFlowConfig {
+                    traffic_model,
+                    target_vehicle_count: 4,
+                    target_pedestrian_count: Some(0),
+                    target_cyclist_count: Some(0),
+                    ..Default::default()
+                },
+                42,
+            )?;
+            let starts = world
+                .vehicles()
+                .iter()
+                .filter(|v| v.pose.position.x < 20.)
+                .map(|v| v.id)
+                .collect::<Vec<_>>();
+            assert_eq!(starts.len(), 2);
+            let mut crossed = std::collections::BTreeSet::new();
+            for _ in 0..1800 {
+                world.step(0.02)?;
+                let pair = world
+                    .vehicles()
+                    .iter()
+                    .filter(|v| starts.contains(&v.id))
+                    .collect::<Vec<_>>();
+                if let [a, b] = pair.as_slice() {
+                    let a = a.pose.position;
+                    let b = b.pose.position;
+                    assert!(
+                        (a.x - b.x).abs() >= 4.39 || (a.y - b.y).abs() >= 1.90,
+                        "{traffic_model:?} {mode} overlap {a:?} {b:?}"
+                    );
+                }
+                for car in world.vehicles().iter().filter(|v| starts.contains(&v.id)) {
+                    if car.pose.position.x > 152. {
+                        crossed.insert(car.id);
+                    }
+                }
+                if crossed.len() == 2 {
+                    break;
+                }
+            }
+            assert_eq!(
+                crossed.len(),
+                2,
+                "{traffic_model:?} {mode} starts {starts:?}, remaining {:?}",
+                world
+                    .vehicles()
+                    .iter()
+                    .map(|v| (v.id, v.lane_index, v.pose.position.x, v.speed))
+                    .collect::<Vec<_>>()
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn narrow_end_connects_to_normal_junction_and_refuses_conflicting_edits() -> Result<(), CoreError> {
+    let mut p = project()?;
+    change(
+        &mut p,
+        json!([taper(-2, 55., 95., "shared"), taper(2, 55., 95., "shared")]),
+    )?;
+    let net = p
+        .transact(
+            p.base(),
+            ProjectAction::Apply(vec![LayoutEdit::AddRoad {
+                road: Box::new(straight_street(2, [175., -65.], [175., 65.], true)?),
+                index: None,
+            }]),
+        )?
+        .unwrap();
+    assert_eq!(net.junction_centers.len(), 1);
+    assert_eq!(
+        net.driving_lanes[index(&net, "1@2", -1)].successors.len(),
+        3
+    );
+    let initial = p.layout().clone();
+    for edits in [
+        json!([taper(-2, 130., 190., "shared")]),
+        json!([taper(-2, 65., 115., "shared")]),
+        json!([taper(-1, 65., 115., "inner")]),
+        json!([taper(-2, 50., 51., "inner")]),
+        json!([{"kind":"street_crosswalks","id":"1","auto_width":3,"crossings":[[74.,3.]]}]),
+    ] {
+        assert!(change(&mut p, edits).is_err());
+        assert_eq!(p.layout(), &initial);
+    }
+    Ok(())
+}
+
+#[test]
+fn two_sides_can_change_independently_and_continue_at_the_narrow_end() -> Result<(), CoreError> {
+    let mut p = project()?;
+    let solid = json!({"kind":"street_marking","road":"1","lane":-1,"pattern":"solid","color":"white","width":0.15});
+    change(
+        &mut p,
+        json!([
+            solid,
+            taper(-2, 50., 90., "shared"),
+            taper(2, 130., 170., "outer")
+        ]),
+    )?;
+    let initial = p.layout().clone();
+    assert!(change(&mut p, json!([taper(-2, 50., 90., "inner")])).is_err());
+    assert_eq!(p.layout(), &initial);
+    let edit = p.draw_street([240., 0.], None, [345., 0.], true, [2, 2])?;
+    let net = p
+        .transact(p.base(), ProjectAction::Apply(vec![edit]))?
+        .unwrap();
+    assert_eq!(
+        net.driving_lanes
+            .iter()
+            .filter(|l| l.key.road_id == "2")
+            .count(),
+        2
+    );
+    let exit = index(&net, "2", -1);
+    assert_eq!(
+        net.driving_lanes[exit].predecessors,
+        [index(&net, "1@4", -1)]
+    );
+    assert_eq!(
+        net.driving_lanes[index(&net, "2", 1)].successors,
+        [index(&net, "1@4", 1)]
+    );
+    assert_eq!(
+        net.driving_lanes
+            .iter()
+            .filter(|l| l.taper_lane.is_some())
+            .count(),
+        3
+    );
+    Ok(())
+}
+
+#[test]
+fn unequal_widths_follow_a_curved_axis_in_both_directions() -> Result<(), CoreError> {
+    let mut p = RoadProject::blank("Bend".into());
+    let edit = p.draw_street([0., 0.], Some([120., 35.]), [240., 0.], true, [3, 2])?;
+    p.transact(p.base(), ProjectAction::Apply(vec![edit]))?;
+    let net = change(
+        &mut p,
+        json!([
+            {"kind":"lane_widths","road":"1","lane":-1,"points":[[0,3.5],[105,3.5],[130,4],[160,4]]},
+            {"kind":"lane_widths","road":"1","lane":-2,"points":[[0,3.1]]},
+            {"kind":"lane_widths","road":"1","lane":-3,"points":[[0,4.2]]},
+            taper(-3,90.,155.,"shared"),taper(2,90.,155.,"shared")
+        ]),
+    )?;
+    check_seams(&net)?;
+    let l = &net.driving_lanes[index(&net, "1@1", -3)];
+    assert!((net.sample_lane_geometry(l.index, 0.)?.width - 4.2).abs() < 1e-6);
+    assert!((net.sample_lane_geometry(l.index, l.length)?.width - 3.1).abs() < 1e-6);
+    Ok(())
+}

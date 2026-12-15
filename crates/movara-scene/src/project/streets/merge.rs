@@ -114,6 +114,9 @@ pub(in crate::project) fn merge(
     selected: &RoadSpec,
     other: &RoadSpec,
 ) -> Result<RoadSpec, CoreError> {
+    if section::has_taper(selected) || section::has_taper(other) {
+        return Err(invalid("Remove the lane transition before merging streets"));
+    }
     if !selected.tangents.is_empty() || !other.tangents.is_empty() {
         return Err(invalid("Convert smooth points to corners before merging"));
     }

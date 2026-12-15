@@ -66,7 +66,16 @@ pub(crate) fn counts(road: &RoadSpec) -> [usize; 2] {
     [s.right.len() - 1, s.left.len() - 1]
 }
 
+pub(crate) fn has_taper(road: &RoadSpec) -> bool {
+    let s = &road.lane_sections[0];
+    s.left.iter().chain(&s.right).any(|l| l.taper.is_some())
+}
+
 pub(crate) fn width_at(lane: &LaneSpec, s: f64) -> f64 {
+    if let Some(t) = lane.taper {
+        let u = ((s - t.tip) / (t.wide - t.tip)).clamp(0., 1.);
+        return lane.widths[0].a * u * u * (3. - 2. * u);
+    }
     let polys = &lane.widths;
     polys[polys.partition_point(|p| p.s0 <= s) - 1].eval(s)
 }
@@ -90,6 +99,7 @@ pub(crate) fn profile(road: &RoadSpec, at: f64) -> [Vec<f64>; 2] {
         side.iter()
             .filter(|l| l.lane_type == "driving")
             .map(|l| width_at(l, at))
+            .filter(|w| *w > 0.)
             .collect()
     })
 }
