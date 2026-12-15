@@ -14,17 +14,15 @@ pub(super) fn validate(road: &RoadSpec) -> Result<(), CoreError> {
                 ));
             }
             let inner = &side[i - 1];
-            if l.widths.len() != 1 {
-                return Err(invalid(
-                    "Use a constant width for the outer lane of a transition",
-                ));
-            }
             let (a, b) = (t.wide.min(t.tip), t.wide.max(t.tip));
             if !t.wide.is_finite()
                 || !t.tip.is_finite()
-                || a <= 0.
-                || b >= road.length
-                || b - a + 1e-7 < 2. * (l.widths[0].a + section::width_at(inner, t.wide))
+                || a < 0.
+                || b > road.length
+                || t.wide == 0.
+                || t.wide == road.length
+                || b - a + 1e-7
+                    < 2. * (section::width_at(l, t.wide) + section::width_at(inner, t.wide))
             {
                 return Err(invalid(
                     "Lengthen the transition and keep both ends inside the street",
@@ -79,6 +77,11 @@ pub(super) fn add_cuts(
         }
         ranges.push(range);
         for at in [range.0, range.1] {
+            // The road boundary itself is already a cut. Avoid a zero-length
+            // terminal piece when the narrowing reaches a free or joined end.
+            if at == 0. || at == road.length {
+                continue;
+            }
             cuts.push(Cut {
                 at,
                 visit: 0,
@@ -108,21 +111,13 @@ pub(super) fn shape(part: &mut RoadSpec, start: f64, end: f64) -> Result<(), Cor
             side[i - 1].road_marks = outer.road_marks;
             side[i].id = outer.id;
         } else if start == wide.min(tip) && end == wide.max(tip) {
-            let w = side[i].widths[0].a;
-            let len = part.length;
-            let (a, b) = if wide < tip { (w, 0.) } else { (0., w) };
-            side[i].widths = vec![CubicPoly {
-                s0: 0.,
-                a,
-                b: 0.,
-                c: 3. * (b - a) / len.powi(2),
-                d: -2. * (b - a) / len.powi(3),
-            }];
-            side[i].taper = Some(LaneTaper {
+            let local = LaneTaper {
                 wide: wide - start,
                 tip: tip - start,
                 mode: t.mode,
-            });
+            };
+            side[i].widths = local.scaled_widths(&side[i].widths)?;
+            side[i].taper = Some(local);
             side[i - 1].road_marks.clear();
             match t.mode {
                 TaperMode::Shared => {}
@@ -148,19 +143,35 @@ pub(super) fn link(roads: &mut [RoadSpec], index: usize) {
     let (before, after) = roads.split_at_mut(index);
     let a = before.last_mut().unwrap();
     let b = &mut after[0];
-    a.successor = Some(RoadLinkTarget {
+    link_ends(a, false, b, true);
+}
+
+pub(super) fn link_ends(a: &mut RoadSpec, front: bool, b: &mut RoadSpec, back: bool) {
+    let target = |road: &RoadSpec, start: bool| RoadLinkTarget {
         element_type: LinkElementType::Road,
-        element_id: b.id.clone(),
-        contact_point: Some(ContactPoint::Start),
-    });
-    b.predecessor = Some(RoadLinkTarget {
-        element_type: LinkElementType::Road,
-        element_id: a.id.clone(),
-        contact_point: Some(ContactPoint::End),
-    });
+        element_id: road.id.clone(),
+        contact_point: Some(if start {
+            ContactPoint::Start
+        } else {
+            ContactPoint::End
+        }),
+    };
+    let slot = |road: &mut RoadSpec, start: bool, link| {
+        if start {
+            road.predecessor = Some(link);
+        } else {
+            road.successor = Some(link);
+        }
+    };
+    slot(a, front, target(b, back));
+    slot(b, back, target(a, front));
     let a = &mut a.lane_sections[0];
     let b = &mut b.lane_sections[0];
-    for (x, y) in [(&mut a.left, &mut b.left), (&mut a.right, &mut b.right)] {
+    let mut sides = [&mut b.left, &mut b.right];
+    if front == back {
+        sides.reverse();
+    }
+    for (x, y) in [&mut a.left, &mut a.right].into_iter().zip(sides) {
         let target = |i: usize, len: usize, other: &[movara_core::road_layout::LaneSpec]| {
             let j = if i + 1 == len {
                 other.len() - 1
@@ -171,11 +182,19 @@ pub(super) fn link(roads: &mut [RoadSpec], index: usize) {
             };
             other[j].id
         };
-        for i in 0..x.len() {
-            x[i].successor_id = Some(target(i, x.len(), y));
+        let connect = |lane: &mut movara_core::road_layout::LaneSpec, start: bool, id| {
+            if start {
+                lane.predecessor_id = Some(id);
+            } else {
+                lane.successor_id = Some(id);
+            }
+        };
+        let (n, m) = (x.len(), y.len());
+        for (i, lane) in x.iter_mut().enumerate() {
+            connect(lane, front, target(i, n, y));
         }
-        for i in 0..y.len() {
-            y[i].predecessor_id = Some(target(i, y.len(), x));
+        for (i, lane) in y.iter_mut().enumerate() {
+            connect(lane, back, target(i, m, x));
         }
     }
 }

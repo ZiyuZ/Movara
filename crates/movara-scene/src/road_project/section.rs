@@ -72,12 +72,13 @@ pub(crate) fn has_taper(road: &RoadSpec) -> bool {
 }
 
 pub(crate) fn width_at(lane: &LaneSpec, s: f64) -> f64 {
+    let polys = &lane.widths;
+    let width = polys[polys.partition_point(|p| p.s0 <= s) - 1].eval(s);
     if let Some(t) = lane.taper {
         let u = ((s - t.tip) / (t.wide - t.tip)).clamp(0., 1.);
-        return lane.widths[0].a * u * u * (3. - 2. * u);
+        return width * u * u * (3. - 2. * u);
     }
-    let polys = &lane.widths;
-    polys[polys.partition_point(|p| p.s0 <= s) - 1].eval(s)
+    width
 }
 
 pub(crate) fn carriageway(lanes: &[LaneSpec], s: f64) -> f64 {
@@ -107,7 +108,7 @@ pub(crate) fn profile(road: &RoadSpec, at: f64) -> [Vec<f64>; 2] {
     let section = &road.lane_sections[0];
     [&section.right, &section.left].map(|side| {
         side.iter()
-            .filter(|l| l.lane_type == "driving")
+            .filter(|l| matches!(l.lane_type.as_str(), "driving" | "taper"))
             .map(|l| width_at(l, at))
             .filter(|w| *w > 0.)
             .collect()
@@ -189,7 +190,16 @@ pub(crate) fn blend_join(
     }
     let (la, lb) = (a.length, b.length);
     for (left, right) in oriented(a, a_start).into_iter().zip(oriented(b, !b_start)) {
-        for (x, y) in left.iter_mut().zip(right) {
+        // At a terminal tip the disappearing lane has no cross-section.
+        // Match the adjacent sidewalk to the sidewalk on the next road.
+        let active = |at: f64| move |l: &&mut LaneSpec| l.taper.is_none_or(|t| t.tip != at);
+        let x_lanes = left
+            .iter_mut()
+            .filter(active(if a_start { 0. } else { la }));
+        let y_lanes = right
+            .iter_mut()
+            .filter(active(if b_start { 0. } else { lb }));
+        for (x, y) in x_lanes.zip(y_lanes) {
             let u = width_at(x, if a_start { 0. } else { la });
             let v = width_at(y, if b_start { 0. } else { lb });
             if (u - v).abs() < 1e-7 {

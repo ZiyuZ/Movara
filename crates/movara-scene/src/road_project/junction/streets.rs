@@ -247,6 +247,13 @@ pub(crate) fn segment(
             l.widths.drain(..first);
             l.widths.retain(|w| w.s0 <= end);
             for w in &mut l.widths {
+                // A taper cut can fall inside a changing width. Translate the
+                // active polynomial to the cut, preserving its derivatives.
+                if w.s0 < start {
+                    w.a = w.eval(start);
+                    w.b = w.deriv(start);
+                    w.c += 3. * w.d * (start - w.s0);
+                }
                 w.s0 = (w.s0 - start).max(0.);
             }
         }
@@ -554,7 +561,6 @@ pub(crate) fn resolve<'a>(
                 (cut.at + cut.setback).min(source.length),
             ));
         }
-        tapers::add_cuts(source, &mut cuts, &mut reserved)?;
         let s = &source.lane_sections[0];
         for &(a, b) in &reserved {
             for l in s.left.iter().chain(&s.right) {
@@ -568,6 +574,7 @@ pub(crate) fn resolve<'a>(
                 }
             }
         }
+        tapers::add_cuts(source, &mut cuts, &mut reserved)?;
         for w in &source.objects {
             let half = 0.5 * w.width + 0.5;
             if w.s < half

@@ -64,6 +64,10 @@ impl Join {
                 section::blend_join(first, front, second, back)?;
                 section::finish_walks(first)?;
                 section::finish_walks(second)?;
+                if section::has_taper(first) || section::has_taper(second) {
+                    tapers::link_ends(first, front, second, back);
+                    return Ok(());
+                }
             }
             return link(roads, a, front, b, back);
         }

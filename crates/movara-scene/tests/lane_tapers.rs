@@ -366,3 +366,78 @@ fn harbor_avenue_connects_ferry_road_to_south_quay_in_one_action() -> Result<(),
     assert_eq!(p.layout(), &before);
     Ok(())
 }
+
+#[test]
+fn changing_outer_width_is_preserved_through_a_merge_or_split() -> Result<(), CoreError> {
+    for (wide, tip) in [(90., 150.), (150., 90.)] {
+        let mut p = project()?;
+        change(
+            &mut p,
+            json!([
+                {"kind":"lane_widths","road":"1","lane":-2,"points":[[0,4],[110,3],[240,2.7]]},
+                {"kind":"lane_widths","road":"1","lane":-1,"points":[[0,3.2],[240,3.8]]},
+                {"kind":"lane_widths","road":"1","lane":-3,"points":[[0,2],[240,4]]}
+            ]),
+        )?;
+        let before = p.layout().clone();
+        let net = change(&mut p, json!([taper(-2, wide, tip, "shared")]))?;
+        check_seams(&net)?;
+        let layout = p.resolved_layout()?;
+        let outer = &layout.roads[1].lane_sections[0].right[1];
+        let eval = |polys: &[movara_core::road_layout::CubicPoly], s: f64| {
+            polys[polys.partition_point(|q| q.s0 <= s) - 1].eval(s)
+        };
+        for i in 0..=600 {
+            let at = i as f64 / 10.;
+            let u = (at + 90. - tip) / (wide - tip);
+            let w = eval(&before.roads[0].lane_sections[0].right[1].widths, at + 90.);
+            assert!((eval(&outer.widths, at) - w * u * u * (3. - 2. * u)).abs() < 1.01e-5);
+        }
+        let net = change(
+            &mut p,
+            json!([{"kind":"lane_widths","road":"1","lane":-2,"points":[[0,3.6],[120,3.1],[240,2.6]]}]),
+        )?;
+        check_seams(&net)?;
+        let mut saved: RoadProject =
+            serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+        check_seams(&saved.compile()?.unwrap())?;
+        saved.transact(saved.base(), ProjectAction::Undo)?;
+        saved.transact(saved.base(), ProjectAction::Undo)?;
+        assert_eq!(saved.layout(), &before);
+    }
+    Ok(())
+}
+
+#[test]
+fn narrow_tip_can_end_at_the_street_boundary_and_connect_in_either_orientation()
+-> Result<(), CoreError> {
+    for (wide, tip, end) in [(180., 240., 350.), (60., 0., -110.)] {
+        for mode in ["shared", "inner", "outer"] {
+            for flip in [false, true] {
+                let mut p = project()?;
+                let net = change(
+                    &mut p,
+                    json!([
+                        {"kind":"lane_widths","road":"1","lane":-2,"points":[[0,3.6],[240,2.8]]},
+                        taper(-2,wide,tip,mode),taper(2,wide,tip,mode)
+                    ]),
+                )?;
+                check_seams(&net)?;
+                assert_eq!(p.resolved_layout()?.roads.len(), 2);
+                let (a, b) = if flip { (end, tip) } else { (tip, end) };
+                let next = p.draw_street([a, 0.], None, [b, 0.], false, [2, 2])?;
+                let net = p
+                    .transact(p.base(), ProjectAction::Apply(vec![next]))?
+                    .unwrap();
+                check_seams(&net)?;
+                let incoming = index(&net, "2", if flip { -1 } else { 1 });
+                let outgoing = index(&net, "2", if flip { 1 } else { -1 });
+                let count = if mode == "shared" { 2 } else { 1 };
+                assert_eq!(net.driving_lanes[incoming].successors.len(), count);
+                assert_eq!(net.driving_lanes[outgoing].predecessors.len(), count);
+                assert_eq!(net.sidewalk_links.len(), 4);
+            }
+        }
+    }
+    Ok(())
+}

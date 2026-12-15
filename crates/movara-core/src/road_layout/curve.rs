@@ -306,6 +306,69 @@ const GAUSS_LEGENDRE_16: [(f64, f64); 8] = [
     (0.989_400_934_991_649_9, 0.027_152_459_411_754_095),
 ];
 
+impl LaneTaper {
+    /// Scale a nominal width profile on a segment cut exactly at wide and tip.
+    /// Constant records remain exact cubics. For changing widths the product is
+    /// degree six. Preserve value and slope at each knot and subdivide until
+    /// the Hermite remainder bound is below 0.01 mm.
+    pub fn scaled_widths(self, widths: &[CubicPoly]) -> Result<Vec<CubicPoly>, CoreError> {
+        let span = self.wide - self.tip;
+        if !span.is_finite() || span == 0. || self.wide.min(self.tip) != 0. {
+            return Err(map_error("Invalid lane transition span"));
+        }
+        let end = self.wide.max(self.tip);
+        let mut result = Vec::new();
+        for (i, p) in widths.iter().enumerate() {
+            let stop = widths.get(i + 1).map_or(end, |q| q.s0.min(end));
+            if p.s0 >= stop {
+                continue;
+            }
+            let sample = |s: f64| {
+                let u = (s - self.tip) / span;
+                let factor = u * u * (3. - 2. * u);
+                (
+                    p.eval(s) * factor,
+                    p.deriv(s) * factor + p.eval(s) * 6. * u * (1. - u) / span,
+                )
+            };
+            // Bound the fourth derivative of the product on this interval.
+            let length = stop - p.s0;
+            let second = 2. * p.c.abs() + 6. * length * p.d.abs();
+            let first = p.b.abs() + length * second;
+            let fourth = 36. * p.d.abs() / span.abs()
+                + 36. * second / span.powi(2)
+                + 48. * first / span.abs().powi(3);
+            let count = (length * (fourth / (384. * 1e-5)).sqrt().sqrt())
+                .ceil()
+                .max(1.) as usize;
+            if count > 1024 || !fourth.is_finite() {
+                return Err(map_error("Invalid lane transition width profile"));
+            }
+            let mut s0 = p.s0;
+            for j in 1..=count {
+                let s1 = if j == count {
+                    stop
+                } else {
+                    p.s0 + length * j as f64 / count as f64
+                };
+                let (a, b) = sample(s0);
+                let (y, m) = sample(s1);
+                let h = s1 - s0;
+                let slope = (y - a) / h;
+                result.push(CubicPoly {
+                    s0,
+                    a,
+                    b,
+                    c: (3. * slope - 2. * b - m) / h,
+                    d: (b + m - 2. * slope) / h.powi(2),
+                });
+                s0 = s1;
+            }
+        }
+        Ok(result)
+    }
+}
+
 // Rebase the polynomial at a new origin without changing its derivatives.
 fn coefficients(polys: &[CubicPoly], s: f64) -> [f64; 4] {
     active_poly(polys, s).map_or([0.; 4], |p| {
@@ -359,7 +422,36 @@ impl LanePath {
             )
         })?;
         let lanes = &lanes[..=index];
+        // The paved wedge ends at the side of the through lane. Its travel
+        // path ends at that lane's centre with the same heading and width.
+        let shift = if let Some(t) = lanes[index].taper
+            && !road.auto_junctions
+            && lanes[index].lane_type == "driving"
+        {
+            if index == 0
+                || section.s != 0.
+                || t.wide.min(t.tip) != 0.
+                || (t.wide.max(t.tip) - end).abs() > 1e-7
+            {
+                return Err(map_error("Invalid lane transition span"));
+            }
+            let inner = lanes[index - 1].width_at(&road.id, t.tip)?;
+            let outer = lanes[index].width_at(&road.id, t.wide)?;
+            if inner <= 0. || outer <= 0. {
+                return Err(map_error("Invalid lane transition width"));
+            }
+            // Blend into the varying inner lane, retaining its tangent at the tip.
+            LaneTaper {
+                wide: t.tip,
+                tip: t.wide,
+                ..t
+            }
+            .scaled_widths(&lanes[index - 1].widths)?
+        } else {
+            Vec::new()
+        };
         let mut knots = vec![section.s];
+        knots.extend(shift.iter().map(|p| p.s0));
         knots.extend(
             road.lane_offsets
                 .iter()
@@ -377,6 +469,7 @@ impl LanePath {
         knots.sort_by(f64::total_cmp);
         knots.dedup();
         let mut offsets = Vec::with_capacity(knots.len());
+        let mut blended = Vec::new();
         for s0 in knots {
             let mut combined = coefficients(&road.lane_offsets, s0);
             for lane in lanes {
@@ -395,71 +488,39 @@ impl LanePath {
                     *c += weight * w
                 }
             }
+            if !shift.is_empty() {
+                let mut width = coefficients(&lanes[index].widths, s0);
+                for ((c, w), v) in combined
+                    .iter_mut()
+                    .zip(&mut width)
+                    .zip(coefficients(&shift, s0))
+                {
+                    *c -= 0.5 * f64::from(lane_id.signum()) * v;
+                    *w += v;
+                }
+                let [a, b, c, d] = width;
+                blended.push(CubicPoly { s0, a, b, c, d });
+            }
             let [a, b, c, d] = combined;
             offsets.push(CubicPoly { s0, a, b, c, d });
-        }
-        // The paved wedge ends at the side of the through lane. Its travel
-        // path ends at that lane's centre with the same heading and width.
-        if let Some(t) = lanes[index].taper
-            && !road.auto_junctions
-            && lanes[index].lane_type == "driving"
-        {
-            if index == 0
-                || section.s != 0.
-                || t.wide.min(t.tip) != 0.
-                || (t.wide.max(t.tip) - end).abs() > 1e-7
-            {
-                return Err(map_error("Invalid lane transition span"));
-            }
-            let inner = lanes[index - 1].width_at(&road.id, t.tip)?;
-            let outer = lanes[index].width_at(&road.id, t.wide)?;
-            if inner <= 0. || outer <= 0. {
-                return Err(map_error("Invalid lane transition width"));
-            }
-            let sign = f64::from(lane_id.signum());
-            let smooth = |wide: f64, tip: f64| {
-                let (a, z) = if t.wide == 0. {
-                    (wide, tip)
-                } else {
-                    (tip, wide)
-                };
-                CubicPoly {
-                    s0: 0.,
-                    a,
-                    b: 0.,
-                    c: 3. * (z - a) / end.powi(2),
-                    d: -2. * (z - a) / end.powi(3),
-                }
-            };
-            let shift = smooth(0., -sign * inner * 0.5);
-            for p in &mut offsets {
-                let [a, b, c, d] = coefficients(std::slice::from_ref(&shift), p.s0);
-                p.a += a;
-                p.b += b;
-                p.c += c;
-                p.d += d;
-            }
-            return Ok(Self {
-                axis,
-                section_start: 0.,
-                section_end: end,
-                offsets,
-                widths: vec![smooth(outer, inner)],
-            });
         }
         Ok(Self {
             axis,
             section_start: section.s,
             section_end: end,
             offsets,
-            widths: lanes[index]
-                .widths
-                .iter()
-                .map(|p| CubicPoly {
-                    s0: p.s0 + section.s,
-                    ..*p
-                })
-                .collect(),
+            widths: if !blended.is_empty() {
+                blended
+            } else {
+                lanes[index]
+                    .widths
+                    .iter()
+                    .map(|p| CubicPoly {
+                        s0: p.s0 + section.s,
+                        ..*p
+                    })
+                    .collect()
+            },
         })
     }
 
