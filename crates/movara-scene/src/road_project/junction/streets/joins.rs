@@ -82,6 +82,16 @@ fn link(
     b: usize,
     back: bool,
 ) -> Result<(), CoreError> {
+    link_lanes(roads, a, front, b, back, &[-1, 1, -2, 2])
+}
+fn link_lanes(
+    roads: &mut [RoadSpec],
+    a: usize,
+    front: bool,
+    b: usize,
+    back: bool,
+    ids: &[i32],
+) -> Result<(), CoreError> {
     for (i, start, j, other) in [(a, front, b, back), (b, back, a, front)] {
         let next = RoadLinkTarget {
             element_type: LinkElementType::Road,
@@ -102,13 +112,114 @@ fn link(
             return Err(invalid("Road endpoint is already connected"));
         }
         *slot = Some(next);
-        let section = &mut road.lane_sections[0];
+        let idx = if start {
+            0
+        } else {
+            road.lane_sections.len() - 1
+        };
+        let section = &mut road.lane_sections[idx];
         for lane in section.left.iter_mut().chain(&mut section.right) {
             let dst = if start == other { -lane.id } else { lane.id };
+            if !ids.contains(&(if i == a { lane.id } else { dst })) {
+                continue;
+            }
             if start {
                 lane.predecessor_id = Some(dst);
             } else {
                 lane.successor_id = Some(dst);
+            }
+        }
+    }
+    Ok(())
+}
+
+// An imported road keeps its original geometry, sections, signals and links.
+// Only a free end with coincident lane centres can accept a direct continuation.
+pub(super) fn connect_imports(
+    axes: &[&RoadSpec],
+    ends: &[[usize; 2]],
+    imported: &[usize],
+    roads: &mut [RoadSpec],
+) -> Result<(), CoreError> {
+    for (i, axis) in axes.iter().enumerate() {
+        if closed(axis) {
+            continue;
+        }
+        for (side, &a) in ends[i].iter().enumerate() {
+            let front = side == 0;
+            let p = axis.eval_reference_line(if front { 0. } else { axis.length })?;
+            for &b in imported {
+                for back in [true, false] {
+                    let target = &roads[b];
+                    let s = if back { 0. } else { target.length };
+                    let q = target.eval_reference_line(s)?;
+                    if (p.position.x - q.position.x).hypot(p.position.y - q.position.y) > 1e-6
+                        || (p.position.z - q.position.z).abs() >= 4.99
+                    {
+                        continue;
+                    }
+                    let incoming = &roads[a];
+                    let start = if front { 0. } else { incoming.length };
+                    let section = if back {
+                        0
+                    } else {
+                        target.lane_sections.len() - 1
+                    };
+                    let end = &target.lane_sections[section];
+                    let lanes = end.left.iter().chain(&end.right);
+                    if target.junction_id.is_some()
+                        || if back {
+                            target.predecessor.is_some()
+                        } else {
+                            target.successor.is_some()
+                        }
+                    {
+                        return Err(invalid("This imported endpoint is already connected"));
+                    }
+                    if !target.right_hand_traffic
+                        || lanes.clone().filter(|l| l.lane_type == "driving").count() != 2
+                        || lanes.clone().any(|l| {
+                            if back {
+                                l.predecessor_id.is_some()
+                            } else {
+                                l.successor_id.is_some()
+                            }
+                        })
+                    {
+                        return Err(invalid(
+                            "The imported endpoint needs two free opposing driving lanes",
+                        ));
+                    }
+                    let mut ids = Vec::new();
+                    for id in [-1, 1, -2, 2] {
+                        let other = if front == back { -id } else { id };
+                        let lane = lanes.clone().find(|l| l.id == other);
+                        if id == 2 || id == -2 {
+                            if !lane.is_some_and(|l| l.lane_type == "sidewalk") {
+                                continue;
+                            }
+                        } else if !lane.is_some_and(|l| l.lane_type == "driving") {
+                            return Err(invalid(
+                                "The imported endpoint needs two free opposing driving lanes",
+                            ));
+                        }
+                        let u = incoming.eval_lane_center(0, id, start)?;
+                        let v = target.eval_lane_center(section, other, s)?;
+                        let gap = (u.position.x - v.position.x)
+                            .hypot(u.position.y - v.position.y)
+                            .hypot(u.position.z - v.position.z);
+                        if gap > 0.02
+                            || (u.width - v.width).abs() > 0.02
+                            || (u.heading - v.heading).cos() < 0.99999
+                        {
+                            return Err(invalid(
+                                "Align the new street with the imported lane centres, widths and heading",
+                            ));
+                        }
+                        ids.push(id);
+                    }
+                    link_lanes(roads, a, front, b, back, &ids)?;
+                }
             }
         }
     }

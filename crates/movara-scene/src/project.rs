@@ -1,5 +1,5 @@
 //! A saved project owns the layout. Original files are retained for provenance only.
-use crate::invalid;
+use crate::{invalid, road_project::section};
 use movara_core::road_layout::{LaneSpeed, RoadSpec, RoadType};
 use movara_core::{CoreError, RoadLayout, RoadNetwork, parse_xodr};
 use serde::{Deserialize, Serialize};
@@ -113,6 +113,16 @@ pub enum LayoutEdit {
         end: [f64; 2],
         crossing: bool,
     },
+    LaneWidths {
+        road: String,
+        lane: i32,
+        points: Vec<[f64; 2]>,
+    },
+    StreetCrosswalks {
+        id: String,
+        auto_width: Option<f64>,
+        crossings: Vec<[f64; 2]>,
+    },
     StreetCrossing {
         id: String,
         crossing: bool,
@@ -125,7 +135,7 @@ pub enum LayoutEdit {
         points: Vec<[f64; 2]>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         radii: Vec<Option<f64>>,
-        crossing: bool,
+        auto_width: Option<f64>,
     },
     Roads {
         id: String,
@@ -446,7 +456,7 @@ fn compile_layout(
 
     let network = RoadNetwork::from_layout(resolved, 2.5)?;
     if layout.roads.iter().any(|r| r.auto_junctions) {
-        crate::road_project::check_explicit(layout, &network)?;
+        crate::road_project::check_explicit(layout, resolved, &network)?;
     }
     Ok(Some(network))
 }
@@ -518,7 +528,7 @@ impl LayoutEdit {
                         radii
                     },
                     points: if points.len() > 2 { points } else { vec![] },
-                    crossing: !road.objects.is_empty(),
+                    auto_width: section::auto(road).map(|w| w.width),
                 }
                 .apply(layout, controls)
             }
@@ -552,19 +562,59 @@ impl LayoutEdit {
                     id,
                     points: vec![],
                     radii: vec![],
+                    auto_width: section::auto(&road).map(|w| w.width),
                     geometries: road.geometries,
-                    crossing: !road.objects.is_empty(),
                 }
                 .apply(layout, controls)
             }
+            Self::LaneWidths { road, lane, points } => {
+                let at = index(&road)?;
+                let r = &mut layout.roads[at];
+                if !r.auto_junctions || !matches!(lane, -1 | 1) {
+                    return Err(invalid("Choose a driving lane on a drawn street"));
+                }
+                let l = r
+                    .lane_sections
+                    .first_mut()
+                    .ok_or_else(|| invalid("Missing lane section"))?;
+                let target = l
+                    .left
+                    .iter_mut()
+                    .chain(&mut l.right)
+                    .find(|x| x.id == lane && x.lane_type == "driving")
+                    .ok_or_else(|| invalid("Missing driving lane"))?;
+                let previous = section::controls(&target.widths);
+                target.widths = section::widths(&points, r.length)?;
+                Ok(Self::LaneWidths {
+                    road,
+                    lane,
+                    points: previous,
+                })
+            }
+            Self::StreetCrosswalks {
+                id,
+                auto_width,
+                crossings,
+            } => {
+                let at = index(&id)?;
+                let road = &mut layout.roads[at];
+                if !road.auto_junctions {
+                    return Err(invalid("Choose a drawn street for crosswalks"));
+                }
+                let inverse = Self::StreetCrosswalks {
+                    id,
+                    auto_width: section::auto(road).map(|o| o.width),
+                    crossings: section::manual_points(road),
+                };
+                section::set_crossings(road, auto_width, &crossings)?;
+                Ok(inverse)
+            }
             Self::StreetCrossing { id, crossing } => {
                 let r = &layout.roads[index(&id)?];
-                Self::StreetGeometry {
+                Self::StreetCrosswalks {
+                    auto_width: crossing.then(|| section::auto(r).map_or(3., |w| w.width)),
+                    crossings: section::manual_points(r),
                     id,
-                    points: r.control_points.clone(),
-                    radii: r.corner_radii.clone(),
-                    geometries: r.geometries.clone(),
-                    crossing,
                 }
                 .apply(layout, controls)
             }
@@ -586,11 +636,15 @@ impl LayoutEdit {
                     crate::road_project::extend_street(&mut next, point)?;
                 }
                 Self::StreetGeometry {
+                    auto_width: if crossing {
+                        Some(section::auto(&layout.roads[index(&id)?]).map_or(3., |w| w.width))
+                    } else {
+                        None
+                    },
                     id,
                     geometries: next.geometries,
                     points: vec![],
                     radii: vec![],
-                    crossing,
                 }
                 .apply(layout, controls)
             }
@@ -599,7 +653,7 @@ impl LayoutEdit {
                 points,
                 radii,
                 geometries,
-                crossing,
+                auto_width,
             } => {
                 let at = index(&id)?;
                 let r = &mut layout.roads[at];
@@ -611,18 +665,15 @@ impl LayoutEdit {
                     .ok_or_else(|| invalid("Missing street geometry"))?;
                 r.length = last.s + last.length;
                 let old = std::mem::replace(&mut r.geometries, geometries);
-                let had_crossing = !r.objects.is_empty();
-                r.objects = crate::road_project::street_crossing(
-                    id.parse().map_err(invalid)?,
-                    r.length,
-                    crossing,
-                );
+                let previous = section::auto(r).map(|w| w.width);
+                let manual = section::manual_points(r);
+                section::set_crossings(r, auto_width, &manual)?;
                 Ok(Self::StreetGeometry {
                     id,
                     geometries: old,
                     points: std::mem::replace(&mut r.control_points, points),
                     radii: std::mem::replace(&mut r.corner_radii, radii),
-                    crossing: had_crossing,
+                    auto_width: previous,
                 })
             }
             Self::Roads { id, mut set } => {

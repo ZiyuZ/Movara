@@ -1,6 +1,7 @@
 //! Version 1 stores reference lines in core XY metres.
 mod alignment;
 mod path;
+pub(crate) mod section;
 pub(crate) use path::path_geometry;
 mod fit;
 pub use fit::{FitReport, curved_street};

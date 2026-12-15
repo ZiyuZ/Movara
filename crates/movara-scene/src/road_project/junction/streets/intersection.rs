@@ -30,7 +30,7 @@ pub(super) fn strips(road: &RoadSpec) -> Result<Vec<(PlanGeometry, f64)>, CoreEr
     for &g in &road.geometries {
         let k = curvature(g).abs();
         if k == 0. {
-            result.push((g, WIDTH + 2.));
+            result.push((g, section::span(road)));
         } else {
             result.extend(arc_strips(road, g)?);
         }
@@ -47,7 +47,7 @@ fn arc_strips(road: &RoadSpec, g: PlanGeometry) -> Result<Vec<(PlanGeometry, f64
     for i in 0..count {
         let m = road.eval_reference_line(g.s + (i as f64 + 0.5) * span)?;
         // Enclose the full outer edge in the frame tangent at the strip centre.
-        let half = span * 0.5 * (1. + k * (WIDTH + 2.));
+        let half = span * 0.5 * (1. + k * (section::span(road)));
         result.push((
             PlanGeometry {
                 s: 0.,
@@ -57,7 +57,7 @@ fn arc_strips(road: &RoadSpec, g: PlanGeometry) -> Result<Vec<(PlanGeometry, f64
                 length: 2. * half,
                 kind: PlanGeometryKind::Line,
             },
-            WIDTH + 2. + k * span * span / 8.,
+            section::span(road) + k * span * span / 8.,
         ));
     }
     Ok(result)

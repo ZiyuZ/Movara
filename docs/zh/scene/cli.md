@@ -26,8 +26,10 @@ cli=.cache/target/debug/movara-scene
 | `street_path` | 字符串 `id`、平面坐标对数组 `points`、可选的 `radii` | 用至少两个[连续控制点](authoring.md#连续控制点与端点连接)替换该路参考线，保留横道设置。`radii` 按内部点排列，以米为单位。示例 `[12,null]` 指定第一处半径为 12 米，第二处自动倒圆。省略时全部自动计算。点列以首点结尾时闭合道路，半径数组从首角开始，重复点省略 |
 | `prepend_street` | 字符串 `id`、新起点 `start` | 从起点向外[相切续画](authoring.md#相切续画)。已有自动圆角控制点时在首部插入一点并重算圆角 |
 | `extend_street` | 字符串 `id`、新终点 `end` | 从末端相切续画。已有自动圆角控制点时在尾部追加一点并重算圆角 |
-| `street_crossing` | 字符串 `id`、布尔值 `crossing` | 单独切换自绘道路横道，保持参考线参数不变 |
+| `street_crossing` | 字符串 `id`、布尔值 `crossing` | 单独切换自绘道路的自动横道，保持参考线参数不变 |
 | `junction_control` | 自动路口 `id`、`control` | `signals` 设置信号控制，`all_stop` 设置全向停车让行，`null` 恢复默认控制 |
+| `lane_widths` | 字符串 `road`、带符号的 `lane`、`points` | 用 `[里程,宽度]` 数组替换自绘机动车道的[宽度曲线](authoring.md#车道变宽与横道)，单位为米 |
+| `street_crosswalks` | 字符串 `id`、`auto_width`、`crossings` | 设置自动横道宽度，`null` 关闭自动布置。`crossings` 为手动横道的 `[里程,宽度]` 数组，单位为米 |
 | `lane_speeds` | 字符串 `road`、从零开始的 `section`、带符号的 `lane`、`speeds` | 替换该车道段的限速数组。`s_offset` 沿参考线计量，`mps` 为米每秒。空数组清除车道覆盖 |
 | `add_road` | `road`、可选的 `index` | 添加完整内部道路定义，字段与 `inspect` 的 `project.layout.roads` 中的记录一致。省略位置时追加到末尾 |
 | `remove_road` | 字符串 `id` | 移除道路。批次结束时检查其余道路和路口的引用 |

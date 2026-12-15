@@ -1040,3 +1040,95 @@ fn rounded_loop_joins_both_directions_and_preserves_corner_radii() {
         }
     }
 }
+
+#[test]
+fn taper_crosswalks_and_reversible_edits() {
+    let mut p = RoadProject::blank("Stop".into());
+    let width = LayoutEdit::LaneWidths {
+        road: "1".into(),
+        lane: -1,
+        points: vec![[0., 3.5], [20., 3.5], [40., 6.], [60., 6.], [80., 3.5]],
+    };
+    let walks = LayoutEdit::StreetCrosswalks {
+        id: "1".into(),
+        auto_width: Some(4.),
+        crossings: vec![[50., 5.], [90., 2.]],
+    };
+    let net = p
+        .transact(
+            p.base(),
+            ProjectAction::Apply(vec![
+                LayoutEdit::AddRoad {
+                    road: Box::new(straight_street(1, [0., 0.], [150., 0.], true).unwrap()),
+                    index: None,
+                },
+                width,
+                walks,
+            ]),
+        )
+        .unwrap()
+        .unwrap();
+    let r = &p.layout().roads[0];
+    close(r.eval_lane_center(0, -1, 30.).unwrap().width, 4.75);
+    close(r.eval_lane_center(0, -1, 40.).unwrap().heading, 0.);
+    close(r.eval_lane_center(0, -1, 50.).unwrap().width, 6.);
+    close(r.eval_lane_center(0, -1, 80.).unwrap().width, 3.5);
+    assert_eq!(net.crosswalks.len(), 3);
+    let w = net.crosswalks.iter().find(|w| w.width == 5.).unwrap();
+    close(w.length, 9.5);
+    close(w.center.y, -1.25);
+    let saved = p.clone();
+    let crossing = |x| LayoutEdit::AddRoad {
+        road: Box::new(straight_street(2, [x, -60.], [x, 60.], false).unwrap()),
+        index: None,
+    };
+    assert!(
+        p.transact(p.base(), ProjectAction::Apply(vec![crossing(50.)]))
+            .is_err()
+    );
+    assert_eq!(p, saved);
+    let net = p
+        .transact(p.base(), ProjectAction::Apply(vec![crossing(120.)]))
+        .unwrap()
+        .unwrap();
+    assert_eq!(net.crosswalks.len(), 4);
+    p.transact(p.base(), ProjectAction::Undo).unwrap();
+    assert_eq!(p.layout(), saved.layout());
+    let mut reopened: RoadProject =
+        serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+    reopened
+        .transact(reopened.base(), ProjectAction::Redo)
+        .unwrap();
+}
+
+#[test]
+fn imported_open_end_joins_without_rewriting_source() {
+    let xml = r#"<OpenDRIVE><header revMajor="1" revMinor="4"/><road id="1" length="100" junction="-1">
+    <planView><geometry s="0" x="0" y="0" hdg="0" length="100"><line/></geometry></planView>
+    <lanes><laneSection s="0">
+    <left><lane id="1" type="driving"><width sOffset="0" a="3.5" b="0" c="0" d="0"/></lane></left>
+    <center><lane id="0" type="none"/></center>
+    <right><lane id="-1" type="driving"><width sOffset="0" a="3.5" b="0" c="0" d="0"/></lane></right>
+    </laneSection></lanes></road></OpenDRIVE>"#;
+    let mut p = RoadProject::from_xodr("Join", xml.into()).unwrap();
+    let original = p.clone();
+    let add = |x, y| LayoutEdit::AddRoad {
+        road: Box::new(straight_street(2, [100., 0.], [x, y], false).unwrap()),
+        index: None,
+    };
+    assert!(
+        p.transact(p.base(), ProjectAction::Apply(vec![add(200., 30.)]))
+            .is_err()
+    );
+    assert_eq!(original, p);
+    let net = p
+        .transact(p.base(), ProjectAction::Apply(vec![add(200., 0.)]))
+        .unwrap()
+        .unwrap();
+    assert_eq!(net.entry_lanes.len(), 2);
+    assert_eq!(net.exit_lanes.len(), 2);
+    assert_eq!(net.lane_joins().unwrap().len(), 2);
+    assert_eq!(p.layout().roads[0], original.layout().roads[0]);
+    p.transact(p.base(), ProjectAction::Undo).unwrap();
+    assert_eq!(p.layout(), original.layout());
+}

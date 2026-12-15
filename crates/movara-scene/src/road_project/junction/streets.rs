@@ -2,6 +2,7 @@
 mod intersection;
 mod joins;
 use super::*;
+use crate::road_project::section;
 use intersection::{crossings, curvature, strips};
 pub use intersection::{source_station, station as street_station};
 use movara_core::road_layout::RoadLayout;
@@ -37,14 +38,15 @@ fn validate_axis(r: &RoadSpec) -> Result<[(f64, f64); 2], CoreError> {
                 .all(|(i, (l, (kind, width)))| {
                     l.id == sign * (i as i32 + 1)
                         && l.lane_type == kind
-                        && l.widths
-                            == [CubicPoly {
-                                s0: 0.,
-                                a: width,
-                                b: 0.,
-                                c: 0.,
-                                d: 0.,
-                            }]
+                        && (i == 0
+                            || l.widths
+                                == [CubicPoly {
+                                    s0: 0.,
+                                    a: width,
+                                    b: 0.,
+                                    c: 0.,
+                                    d: 0.,
+                                }])
                         && l.predecessor_id.is_none()
                         && l.successor_id.is_none()
                         && l.road_marks.iter().all(|m| m.s_offset == 0.)
@@ -67,13 +69,27 @@ fn validate_axis(r: &RoadSpec) -> Result<[(f64, f64); 2], CoreError> {
         || r.junction_id.is_some()
         || r.predecessor.is_some()
         || r.successor.is_some()
-        || r.objects.len() > 1
-        || r.objects.iter().any(|o| o.object_type != "crosswalk")
+        || r.objects
+            .iter()
+            .any(|o| o.object_type != "crosswalk" || !(0.5..=12.).contains(&o.width))
     {
         return Err(invalid(format!(
             "Road {} is not a two-way local street axis",
             r.id
         )));
+    }
+    for l in [&s.left[0], &s.right[0]] {
+        let expected = section::widths(&section::controls(&l.widths), r.length)?;
+        if !expected
+            .iter()
+            .zip(&l.widths)
+            .all(|(a, b)| b.b == 0. && (a.c - b.c).abs() < 1e-8 && (a.d - b.d).abs() < 1e-8)
+        {
+            return Err(invalid("Street widths must match their control stations"));
+        }
+        if closed(r) && (expected[0].a - expected.last().unwrap().a).abs() > 1e-7 {
+            return Err(invalid("Match both widths at the loop seam"));
+        }
     }
     let guided = !r.control_points.is_empty();
     if guided || !r.corner_radii.is_empty() {
@@ -98,6 +114,26 @@ fn validate_axis(r: &RoadSpec) -> Result<[(f64, f64); 2], CoreError> {
     let mut previous: Option<(f64, f64, f64, f64)> = None;
     for &g in &r.geometries {
         let k = curvature(g).abs();
+        if k > 0. {
+            let inside = if curvature(g) > 0. {
+                &s.left[0]
+            } else {
+                &s.right[0]
+            };
+            for (i, w) in inside.widths.iter().enumerate() {
+                let start = w.s0.max(g.s);
+                let end = inside
+                    .widths
+                    .get(i + 1)
+                    .map_or(r.length, |p| p.s0)
+                    .min(g.s + g.length);
+                if start <= end && (w.eval(start).max(w.eval(end)) + 2.) * k >= 1. - 1e-8 {
+                    return Err(invalid(
+                        "The inside sidewalk folds. Increase the radius or narrow the lane",
+                    ));
+                }
+            }
+        }
         let (x, y, hdg) = intersection::pose(g, g.length);
         let valid = match g.kind {
             PlanGeometryKind::Line => true,
@@ -129,7 +165,7 @@ fn validate_axis(r: &RoadSpec) -> Result<[(f64, f64); 2], CoreError> {
         } else {
             2. * (k * g.length / 4.).sin().powi(2) / k
         };
-        let margin = WIDTH + 2. + sagitta;
+        let margin = section::span(r) + sagitta;
         for ((lo, hi), (a, b)) in bounds.iter_mut().zip([(g.x, x), (g.y, y)]) {
             *lo = lo.min(a.min(b) - margin);
             *hi = hi.max(a.max(b) + margin);
@@ -172,7 +208,14 @@ fn segment(source: &RoadSpec, index: usize, start: f64, end: f64) -> Result<Road
     }
     part.geometries = clipped(source, start, end);
     part.length = end - start;
-    part.objects.clear();
+    part.objects = section::manual(source)
+        .iter()
+        .filter(|w| w.s >= start && w.s <= end)
+        .map(|w| RoadObjectSpec {
+            s: w.s - start,
+            ..w.clone()
+        })
+        .collect();
     // A record active before the cut becomes the first record of the new piece.
     let first = part
         .types
@@ -185,6 +228,17 @@ fn segment(source: &RoadSpec, index: usize, start: f64, end: f64) -> Result<Road
     }
     let section = &mut part.lane_sections[0];
     for l in section.left.iter_mut().chain(&mut section.right) {
+        if l.lane_type == "driving" {
+            let first = l
+                .widths
+                .partition_point(|w| w.s0 <= start)
+                .saturating_sub(1);
+            l.widths.drain(..first);
+            l.widths.retain(|w| w.s0 <= end);
+            for w in &mut l.widths {
+                w.s0 = (w.s0 - start).max(0.);
+            }
+        }
         let first = l
             .speeds
             .partition_point(|v| v.s_offset <= start)
@@ -236,7 +290,7 @@ fn attach(part: &mut RoadSpec, at_start: bool, junction: &str, walk: Option<&Roa
     if let Some(w) = walk {
         part.objects.push(RoadObjectSpec {
             id: format!("{}:{junction}:{}", w.id, part.id),
-            s: station(2.),
+            s: station(0.5 + w.width / 2.),
             ..w.clone()
         });
     }
@@ -443,8 +497,12 @@ pub(crate) fn resolve<'a>(
         junctions: layout.junctions.clone(),
     };
     let mut axes_cuts = cuts.into_iter().enumerate();
+    let mut imported = vec![];
     for source in &layout.roads {
         if !source.auto_junctions {
+            if !source.reference_controls.is_empty() {
+                imported.push(resolved.roads.len());
+            }
             resolved.roads.push(source.clone());
             continue;
         }
@@ -455,15 +513,64 @@ pub(crate) fn resolve<'a>(
                 "Road too short for the corner. Move an endpoint farther away",
             ));
         }
+        // Generated bends and junctions still use standard width. Refuse to cut
+        // through an active taper or silently remove a crossing in a trimmed area.
+        let mut reserved = Vec::new();
+        if trims[axis][0].is_some() {
+            reserved.push((0., lo));
+        }
+        if trims[axis][1].is_some() {
+            reserved.push((source.length - hi, source.length));
+        }
+        for cut in &cuts {
+            reserved.push((
+                (cut.at - cut.setback).max(0.),
+                (cut.at + cut.setback).min(source.length),
+            ));
+        }
+        let s = &source.lane_sections[0];
+        for &(a, b) in &reserved {
+            for l in [&s.left[0], &s.right[0]] {
+                for (i, p) in l.widths.iter().enumerate() {
+                    let end = l.widths.get(i + 1).map_or(source.length, |p| p.s0);
+                    if end >= a
+                        && p.s0 <= b
+                        && ((p.a - WIDTH).abs() > 1e-7 || p.c != 0. || p.d != 0.)
+                    {
+                        return Err(invalid(
+                            "Keep 3.5 m lanes through joins and junctions. Move the taper away from the junction",
+                        ));
+                    }
+                }
+            }
+        }
+        for w in section::manual(source) {
+            let half = 0.5 * w.width + 0.5;
+            if w.s < half
+                || w.s + half > source.length
+                || reserved
+                    .iter()
+                    .any(|&(a, b)| w.s + half > a && w.s - half < b)
+            {
+                return Err(invalid(
+                    "Keep manual crosswalks away from road ends and junctions",
+                ));
+            }
+        }
         ends[axis][0] = resolved.roads.len();
         if cuts.is_empty() {
             let mut road = segment(source, 0, lo, source.length - hi)?;
-            if road.length >= 4.1 {
-                road.objects = source.objects.clone();
-                for obj in &mut road.objects {
-                    obj.s = road.length / 2.;
+            if let Some(w) = section::auto(source) {
+                if road.length + 1e-8 >= w.width + 1.1 {
+                    road.objects.push(RoadObjectSpec {
+                        s: road.length / 2.,
+                        ..w.clone()
+                    });
+                } else if w.width != 3. {
+                    return Err(invalid("Crosswalk is too wide for this street"));
                 }
             }
+            section::finish_walks(&mut road)?;
             trim_centerline(&mut road);
             ends[axis][1] = resolved.roads.len();
             resolved.roads.push(road);
@@ -496,7 +603,8 @@ pub(crate) fn resolve<'a>(
                 let Some(cut) = cut else { continue };
                 let (node, arms, tee) = &mut nodes[cut.junction];
                 let branch = cut.at == 0. || cut.at == source.length;
-                attach(&mut part, at_start, &node.id, source.objects.first());
+                let automatic = section::auto(source);
+                attach(&mut part, at_start, &node.id, automatic);
                 let setting = controls.get(&node.id);
                 if setting.is_some() || !*tee || branch {
                     let stop = setting.map_or(*tee, |c| *c == crate::JunctionControl::AllStop);
@@ -507,8 +615,16 @@ pub(crate) fn resolve<'a>(
                         (false, false) => Control::LightAtEnd,
                     };
                     control(&mut part, kind);
-                    if !source.objects.is_empty() {
-                        let s = if at_start { 4.5 } else { part.length - 4.5 };
+                    if let Some(w) = automatic {
+                        let setback = w.width + 1.5;
+                        if part.length < setback + 0.5 {
+                            return Err(invalid("Crosswalk leaves no space for the stop line"));
+                        }
+                        let s = if at_start {
+                            setback
+                        } else {
+                            part.length - setback
+                        };
                         part.signals.last_mut().unwrap().s = s;
                         part.objects.last_mut().unwrap().s = s;
                     }
@@ -523,6 +639,7 @@ pub(crate) fn resolve<'a>(
                     .rem_euclid(std::f64::consts::TAU),
                 });
             }
+            section::finish_walks(&mut part)?;
             trim_centerline(&mut part);
             ends[axis][1] = resolved.roads.len();
             resolved.roads.push(part);
@@ -532,6 +649,7 @@ pub(crate) fn resolve<'a>(
     for join in joins {
         join.build(&ends, &mut resolved.roads)?;
     }
+    joins::connect_imports(&axes, &ends, &imported, &mut resolved.roads)?;
     let mut links = vec![];
     for (mut node, mut arms, _) in nodes {
         connect(&mut node, &resolved.roads, &mut arms, &mut links)?;
@@ -545,6 +663,7 @@ pub(crate) fn resolve<'a>(
 /// overwritten or crossed by a disconnected road on the same level.
 pub(crate) fn check_explicit(
     layout: &RoadLayout,
+    resolved: &RoadLayout,
     network: &movara_core::RoadNetwork,
 ) -> Result<(), CoreError> {
     let explicit: std::collections::BTreeSet<_> = layout
@@ -557,18 +676,36 @@ pub(crate) fn check_explicit(
         return Ok(());
     }
     for road in layout.roads.iter().filter(|r| r.auto_junctions) {
+        let joined: std::collections::BTreeSet<_> = resolved
+            .roads
+            .iter()
+            .filter(|r| {
+                r.id == road.id
+                    || (r.id.split_once('@').is_some_and(|(id, _)| id == road.id)
+                        && !explicit.contains(&r.id))
+            })
+            .flat_map(|r| [&r.predecessor, &r.successor])
+            .flatten()
+            .filter(|link| link.element_type == LinkElementType::Road)
+            .map(|link| &link.element_id)
+            .collect();
         for (g, half_width) in strips(road)? {
             let (s, c) = g.hdg.sin_cos();
             let local = |p: movara_core::Vec3| {
                 let (x, y) = (p.x - g.x, p.y - g.y);
                 [x * c + y * s, y * c - x * s, p.z]
             };
-            let edge_hits = |a: movara_core::Vec3, b: movara_core::Vec3| {
+            let edge_hits = |a: movara_core::Vec3, b: movara_core::Vec3, seam: f64| {
                 let (a, b) = (local(a), local(b));
                 let (mut lo, mut hi) = (0_f64, 1_f64);
-                for (i, (min, max)) in [(0., g.length), (-half_width, half_width), (-4.99, 4.99)]
-                    .into_iter()
-                    .enumerate()
+                // Contact along the boundary of a tangent continuation has zero area.
+                for (i, (min, max)) in [
+                    (seam, g.length - seam),
+                    (-half_width, half_width),
+                    (-4.99, 4.99),
+                ]
+                .into_iter()
+                .enumerate()
                 {
                     let d = b[i] - a[i];
                     if d.abs() < 1e-10 {
@@ -588,12 +725,21 @@ pub(crate) fn check_explicit(
                 .iter()
                 .filter(|s| explicit.contains(&s.key.road_id))
             {
+                let seam = if joined.contains(&surface.key.road_id) {
+                    1e-7
+                } else {
+                    0.
+                };
                 let inner = &surface.inner_boundary;
                 let outer = &surface.outer_boundary;
-                if inner.iter().zip(outer).any(|(&a, &b)| edge_hits(a, b))
-                    || [inner, outer]
-                        .iter()
-                        .any(|line| line.windows(2).any(|pair| edge_hits(pair[0], pair[1])))
+                if inner
+                    .iter()
+                    .zip(outer)
+                    .any(|(&a, &b)| edge_hits(a, b, seam))
+                    || [inner, outer].iter().any(|line| {
+                        line.windows(2)
+                            .any(|pair| edge_hits(pair[0], pair[1], seam))
+                    })
                 {
                     return Err(invalid(format!(
                         "Road {} overlaps existing road {}. Automatic junctions require two drawn streets",
