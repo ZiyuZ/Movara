@@ -42,12 +42,21 @@ impl Join {
         let front = self.a.side == 0;
         let back = self.b.side == 0;
         let mut lanes = section::profile(&roads[a], if front { 0. } else { roads[a].length });
+        let mut walks = section::sidewalks(&roads[a]);
         if front {
+            walks.reverse();
             lanes.reverse();
         }
         let mut next = section::profile(&roads[b], if back { 0. } else { roads[b].length });
+        let mut other = section::sidewalks(&roads[b]);
         if !back {
+            other.reverse();
             next.reverse();
+        }
+        if walks != other {
+            return Err(invalid(
+                "Match sidewalk widths at the shared endpoint before joining",
+            ));
         }
         if lanes.iter().zip(&next).any(|(x, y)| x.len() != y.len()) {
             return Err(invalid(
@@ -78,8 +87,8 @@ impl Join {
         let id = format!("bend:{}+{}", roads[a].id, roads[b].id);
         let geometries = tangent_path(&id, p, q)?;
         if geometries.iter().any(|g| {
-            curvature(*g).abs()
-                >= 1. / (lanes[usize::from(curvature(*g) > 0.)].iter().sum::<f64>() + 2.)
+            let side = usize::from(curvature(*g) > 0.);
+            curvature(*g).abs() >= 1. / (lanes[side].iter().sum::<f64>() + walks[side])
         }) {
             return Err(invalid(
                 "Insufficient sidewalk clearance. Move the road ends or widen the bend",
@@ -87,6 +96,7 @@ impl Join {
         }
         let mut bend = crate::straight_street(1, [0., 0.], [10., 0.], false)?;
         section::initialise(&mut bend, lanes);
+        section::set_sidewalks(&mut bend, walks);
         bend.id = id;
         bend.name = "Bend".into();
         bend.auto_junctions = false;

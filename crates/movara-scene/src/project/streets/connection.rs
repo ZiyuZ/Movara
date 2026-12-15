@@ -54,6 +54,7 @@ impl RoadProject {
             None => crate::straight_street(id, start, end, crossing)?,
         };
         let mut ends: [Option<End>; 2] = [None, None];
+        let mut walks = None;
         for other in self.layout.roads.iter().filter(|r| open(r)) {
             for (side, pos) in [start, end].into_iter().enumerate() {
                 let at = if near(pos, point(other, 0.)?) {
@@ -66,8 +67,15 @@ impl RoadProject {
                 crate::road_project::validate_axis(other)?;
                 let flip = (side == 0) == (at == 0.);
                 let mut widths = section::profile(other, at);
+                let mut sidewalks = section::sidewalks(other);
                 if flip {
                     widths.reverse();
+                    sidewalks.reverse();
+                }
+                if walks.replace(sidewalks).is_some_and(|w| w != sidewalks) {
+                    return Err(invalid(
+                        "Match sidewalk widths at the shared endpoint before joining",
+                    ));
                 }
                 let a = road
                     .eval_reference_line(if side == 0 { 0. } else { road.length })?
@@ -97,6 +105,15 @@ impl RoadProject {
         let mut pieces = vec![];
         match ends {
             [Some(a), Some(b)] if a.widths != b.widths => {
+                if a.widths
+                    .iter()
+                    .zip(&b.widths)
+                    .any(|(x, y)| x.is_empty() != y.is_empty())
+                {
+                    return Err(invalid(
+                        "Match traffic directions at both ends. Use a junction to start or end a direction",
+                    ));
+                }
                 let stages = (0..2)
                     .map(|i| a.widths[i].len().abs_diff(b.widths[i].len()))
                     .max()
@@ -159,9 +176,14 @@ impl RoadProject {
         }
         Ok(pieces
             .into_iter()
-            .map(|road| LayoutEdit::AddRoad {
-                road: Box::new(road),
-                index: None,
+            .map(|mut road| {
+                if let Some(w) = walks {
+                    section::set_sidewalks(&mut road, w);
+                }
+                LayoutEdit::AddRoad {
+                    road: Box::new(road),
+                    index: None,
+                }
             })
             .collect())
     }

@@ -226,6 +226,11 @@ pub enum LayoutEdit {
         forward: usize,
         reverse: usize,
     },
+    StreetSidewalks {
+        id: String,
+        left: f64,
+        right: f64,
+    },
     StreetTaper {
         road: String,
         lane: i32,
@@ -632,6 +637,7 @@ impl LayoutEdit {
         if matches!(
             self,
             Self::StreetLanes { .. }
+                | Self::StreetSidewalks { .. }
                 | Self::InsertStreetPoint { .. }
                 | Self::SplitStreet { .. }
                 | Self::MergeStreets { .. }
@@ -872,6 +878,10 @@ impl LayoutEdit {
             } => {
                 let start = index(&id)?;
                 streets::resize(layout, controls, undo, start, [forward, reverse])?;
+            }
+            Self::StreetSidewalks { id, left, right } => {
+                let start = index(&id)?;
+                streets::sidewalks(layout, undo, start, [right, left])?;
             }
             Self::StreetTaper { road, lane, taper } => {
                 let at = index(&road)?;

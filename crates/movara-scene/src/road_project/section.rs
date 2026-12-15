@@ -88,9 +88,26 @@ pub(crate) fn carriageway(lanes: &[LaneSpec], s: f64) -> f64 {
         .sum()
 }
 
-pub(crate) fn widest_side(road: &RoadSpec, s: f64) -> f64 {
+// Both arrays use the same order as counts: right (forward), left (reverse).
+pub(crate) fn sidewalks(road: &RoadSpec) -> [f64; 2] {
+    let s = &road.lane_sections[0];
+    [&s.right, &s.left].map(|side| side.last().unwrap().widths[0].a)
+}
+
+pub(crate) fn set_sidewalks(road: &mut RoadSpec, widths: [f64; 2]) {
+    let s = &mut road.lane_sections[0];
+    for (side, width) in [&mut s.right, &mut s.left].into_iter().zip(widths) {
+        side.last_mut().unwrap().widths[0].a = width;
+    }
+}
+
+pub(crate) fn clearance_span(road: &RoadSpec, s: f64) -> f64 {
     let section = &road.lane_sections[0];
-    carriageway(&section.left, s).max(carriageway(&section.right, s))
+    // Existing clearance includes a standard two-metre walk. Reserve any
+    // additional width so the inside edge can follow the corner.
+    let reach =
+        |side: &[LaneSpec]| carriageway(side, s) + (side.last().unwrap().widths[0].a - 2.).max(0.);
+    reach(&section.left).max(reach(&section.right))
 }
 
 pub(crate) fn profile(road: &RoadSpec, at: f64) -> [Vec<f64>; 2] {
@@ -119,11 +136,23 @@ pub(crate) fn initialise(road: &mut RoadSpec, profile: [Vec<f64>; 2]) {
 }
 
 pub(crate) fn bend_radius(road: &RoadSpec, s: f64) -> f64 {
-    6.5 + widest_side(road, s)
+    6.5 + clearance_span(road, s)
 }
 
 pub(crate) fn resize(road: &mut RoadSpec, [forward, reverse]: [usize; 2]) {
+    let was_one_way = counts(road).contains(&0);
+    let one_way = forward == 0 || reverse == 0;
     let s = &mut road.lane_sections[0];
+    // Lane zero becomes a curb when the opposite direction disappears.
+    // Retain custom paint, including non-standard widths and line patterns.
+    if was_one_way != one_way
+        && let Some(center) = s.center.as_mut()
+    {
+        let default_marks = |curb| lane(if curb { 1 } else { 0 }, true).road_marks;
+        if center.road_marks == default_marks(was_one_way) {
+            center.road_marks = default_marks(one_way);
+        }
+    }
     for (lanes, n, sign) in [(&mut s.right, forward, -1), (&mut s.left, reverse, 1)] {
         if lanes.len() == n + 1 {
             continue;
@@ -131,17 +160,19 @@ pub(crate) fn resize(road: &mut RoadSpec, [forward, reverse]: [usize; 2]) {
         let mut path = lanes.pop().unwrap();
         // Preserve the curb marking when the outside lane moves. Dividers
         // that remain between the same lanes keep their explicit styles.
-        let marks = std::mem::take(&mut lanes.last_mut().unwrap().road_marks);
+        let marks = lanes.last_mut().map(|l| std::mem::take(&mut l.road_marks));
         let old = lanes.len();
         lanes.truncate(n);
         for i in lanes.len()..n {
             lanes.push(lane(sign * (i + 1) as i32, i + 1 == n));
         }
-        if old < n {
+        if old > 0 && old < n {
             let former = &mut lanes[old - 1];
             former.road_marks = lane(former.id, false).road_marks;
         }
-        lanes[n - 1].road_marks = marks;
+        if let (Some(curb), Some(marks)) = (lanes.last_mut(), marks) {
+            curb.road_marks = marks;
+        }
         path.id = sign * (n + 1) as i32;
         lanes.push(path);
     }

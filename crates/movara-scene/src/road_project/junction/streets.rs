@@ -1,7 +1,8 @@
-//! Compile two-way local street axes without replacing the editable source roads.
+//! Compile local street axes without replacing the editable source roads.
 mod intersection;
 pub(in crate::road_project) use intersection::pose;
 mod joins;
+mod movements;
 mod tapers;
 use super::*;
 use crate::road_project::{section, street_crossing};
@@ -34,20 +35,13 @@ fn closed(road: &RoadSpec) -> bool {
 pub(crate) fn validate_axis(r: &RoadSpec) -> Result<[(f64, f64); 2], CoreError> {
     let s = &r.lane_sections[0];
     let standard = |lanes: &[movara_core::road_layout::LaneSpec], sign: i32| {
-        (2..=5).contains(&lanes.len())
+        (1..=5).contains(&lanes.len())
             && lanes.iter().enumerate().all(|(i, l)| {
                 let walk = i + 1 == lanes.len();
                 l.id == sign * (i as i32 + 1)
                     && l.lane_type == if walk { "sidewalk" } else { "driving" }
                     && (!walk
-                        || l.widths
-                            == [CubicPoly {
-                                s0: 0.,
-                                a: 2.,
-                                b: 0.,
-                                c: 0.,
-                                d: 0.,
-                            }])
+                        || matches!(l.widths.as_slice(), [p] if p.s0 == 0. && (1.0..=12.).contains(&p.a) && p.b == 0. && p.c == 0. && p.d == 0.))
                     && l.predecessor_id.is_none()
                     && l.successor_id.is_none()
                     && l.road_marks.iter().all(|m| m.s_offset == 0.)
@@ -59,6 +53,7 @@ pub(crate) fn validate_axis(r: &RoadSpec) -> Result<[(f64, f64); 2], CoreError> 
             .center
             .as_ref()
             .is_some_and(|c| matches!(c.road_marks.as_slice(), [m] if m.s_offset == 0.))
+        || (s.left.len() == 1 && s.right.len() == 1)
         || !standard(&s.left, 1)
         || !standard(&s.right, -1)
         || !r.right_hand_traffic
@@ -76,10 +71,7 @@ pub(crate) fn validate_axis(r: &RoadSpec) -> Result<[(f64, f64); 2], CoreError> 
             .iter()
             .any(|o| o.object_type != "crosswalk" || !(0.5..=12.).contains(&o.width))
     {
-        return Err(invalid(format!(
-            "Road {} is not a two-way local street axis",
-            r.id
-        )));
+        return Err(invalid(format!("Road {} is not a local street axis", r.id)));
     }
     for l in s
         .left
@@ -282,8 +274,8 @@ pub(crate) fn segment(
 // bar. Only the incoming carriageway reaches that bar. Keep curb lines intact.
 fn trim_dividers(road: &mut RoadSpec) {
     let section = &mut road.lane_sections[0];
-    let left = section.left.len() - 2;
-    let right = section.right.len() - 2;
+    let left = section.left.len().saturating_sub(2);
+    let right = section.right.len().saturating_sub(2);
     for lane in section
         .center
         .iter_mut()
@@ -400,264 +392,6 @@ fn attach(part: &mut RoadSpec, at_start: bool, junction: &str, walk: Option<f64>
     }
 }
 
-// Offset the original primitives for the through lane, including any
-// curvature changes inside the intersection. Reverse positive-ID lanes.
-fn through(a: &Arm, b: &Arm, src: i32) -> Vec<PlanGeometry> {
-    let mut path = clipped(a.source, a.station.min(b.station), a.station.max(b.station));
-    let reverse = a.inbound > 0;
-    if reverse {
-        path.reverse();
-    }
-    let cross = &a.source.lane_sections[0];
-    let lanes = if src > 0 { &cross.left } else { &cross.right };
-    let index = src.unsigned_abs() as usize - 1;
-    let offset = f64::from(a.inbound)
-        * (section::carriageway(&lanes[..index], a.station)
-            + section::width_at(&lanes[index], a.station) / 2.);
-    let mut at = 0.;
-    for g in &mut path {
-        let k = curvature(*g);
-        let factor = 1. - offset * k;
-        let (x, y, h) = intersection::pose(*g, if reverse { g.length } else { 0. });
-        g.x = x - offset * h.sin();
-        g.y = y + offset * h.cos();
-        g.hdg = h + if reverse { std::f64::consts::PI } else { 0. };
-        g.s = at;
-        g.length *= factor;
-        if k != 0. {
-            g.kind = PlanGeometryKind::Arc {
-                curvature: if reverse { -k } else { k } / factor,
-            };
-        }
-        at += g.length;
-    }
-    path
-}
-
-// Search upstream from the stop line. A short approach or crosswalk
-// can leave too little room to paint an arrow without obscuring other marks.
-fn direction_arrow(road: &mut RoadSpec, inbound: i32, allowed: [bool; 3]) -> Result<(), CoreError> {
-    use movara_core::road_layout::PavementKind::*;
-    let kind = match allowed {
-        [true, false, false] => ArrowLeft,
-        [false, true, false] => ArrowThrough,
-        [false, false, true] => ArrowRight,
-        [true, true, false] => ArrowLeftThrough,
-        [false, true, true] => ArrowThroughRight,
-        [true, false, true] => ArrowLeftRight,
-        [true, true, true] => ArrowLeftThroughRight,
-        [false, false, false] => return Err(invalid("Keep at least one exit open per approach")),
-    };
-    let start = inbound > 0;
-    let station = |distance| {
-        if start {
-            distance
-        } else {
-            road.length - distance
-        }
-    };
-    let line = road
-        .objects
-        .iter()
-        .find(|o| o.pavement == Some(StopLine) && o.t * f64::from(inbound) > 0.);
-    let edge = line.map_or(0., |o| station(o.s) + o.width / 2.);
-    let length = 4.;
-    for i in 0..=24 {
-        let d = edge + 1. + length / 2. + f64::from(i) * 0.5;
-        if d + length / 2. + 0.5 > road.length {
-            break;
-        }
-        let s = station(d);
-        if road.objects.iter().any(|w| {
-            w.object_type == "crosswalk" && (s - w.s).abs() < (length + w.width) / 2. + 0.5
-        }) {
-            continue;
-        }
-        let center = road.eval_lane_center(0, inbound, s)?;
-        if center.width < 2.8 || center.curvature.abs() > 0.08 {
-            continue;
-        }
-        let reference = road.eval_reference_line(s)?;
-        road.objects.push(RoadObjectSpec {
-            id: format!("guide:{}:{inbound}", road.id),
-            name: "Direction arrow".into(),
-            outlines: vec![],
-            object_type: "roadMark".into(),
-            pavement: Some(kind),
-            s,
-            t: (center.position.y - reference.position.y) * reference.heading.cos()
-                - (center.position.x - reference.position.x) * reference.heading.sin(),
-            z_offset: 0.,
-            hdg: center.heading - reference.heading,
-            length,
-            width: 2.2,
-            height: 0.,
-        });
-        break;
-    }
-    Ok(())
-}
-
-// The connector reference follows the vehicle path. Interpolate the
-// pavement width with zero end slopes and keep that path centred.
-fn connector_width(link: &mut RoadSpec, from: f64, to: f64) -> Result<(), CoreError> {
-    let widths = if (from - to).abs() < 1e-8 {
-        section::widths(&[[0., from]], link.length)?
-    } else {
-        section::widths(&[[0., from], [link.length, to]], link.length)?
-    };
-    link.lane_offsets = widths
-        .iter()
-        .map(|p| CubicPoly {
-            s0: p.s0,
-            a: p.a / 2.,
-            b: p.b / 2.,
-            c: p.c / 2.,
-            d: p.d / 2.,
-        })
-        .collect();
-    link.lane_sections[0].right[0].widths = widths;
-    Ok(())
-}
-
-fn connect(
-    junction: &mut JunctionSpec,
-    roads: &mut [RoadSpec],
-    arms: &mut [Arm],
-    settings: Option<&crate::project::JunctionSettings>,
-    out: &mut Vec<RoadSpec>,
-) -> Result<(), CoreError> {
-    // Bearings point away from the node. In right-hand traffic the next arm
-    // counterclockwise shares the curb with the inbound lane of this arm.
-    arms.sort_by(|a, b| a.bearing.total_cmp(&b.bearing));
-    let mut prohibited = settings.map(|s| s.prohibited.clone()).unwrap_or_default();
-    let same_axis = |a: &Arm, b: &Arm| a.source.id == b.source.id && a.visit == b.visit;
-    let branch = |a: &Arm| arms.iter().filter(|b| same_axis(a, b)).count() == 1;
-    for (i, a) in arms.iter().enumerate() {
-        let incoming = section::counts(&roads[a.road])[usize::from(a.inbound > 0)];
-        for rank in 1..=incoming as i32 {
-            let src = a.inbound * rank;
-            let mut allowed = [false; 3];
-            for (j, b) in arms.iter().enumerate() {
-                if i == j {
-                    continue;
-                }
-                let from = &roads[a.road];
-                let to = &roads[b.road];
-                let outgoing = section::counts(to)[usize::from(b.inbound < 0)];
-                let straight = same_axis(a, b);
-                let left = (b.bearing - a.bearing).sin() < 0.;
-                let (direction, slot) = if straight {
-                    ("Through", 1)
-                } else if left {
-                    ("Left", 0)
-                } else {
-                    ("Right", 2)
-                };
-                // Keep through traffic in its lane. At a T, divide the branch
-                // from the median outward between the two turning directions.
-                let targets = if straight {
-                    rank..=rank
-                } else {
-                    let eligible = if branch(a) {
-                        branch_lanes(incoming, left).contains(&rank)
-                    } else if left {
-                        rank == 1
-                    } else {
-                        rank == incoming as i32
-                    };
-                    if !eligible {
-                        continue;
-                    }
-                    if branch(b) {
-                        branch_lanes(outgoing, left)
-                    } else {
-                        let depth = if left {
-                            rank
-                        } else {
-                            incoming as i32 - rank + 1
-                        };
-                        let d = depth.min(outgoing as i32);
-                        let n = if left { d } else { outgoing as i32 - d + 1 };
-                        n..=n
-                    }
-                };
-                for target in targets {
-                    let dst = -b.inbound * target;
-                    if straight {
-                        let connector =
-                            connection_road(&junction.id, from, src, to, dst, through(a, b, src));
-                        record_connection(junction, out, from, src, connector);
-                    } else {
-                        add_connection(junction, out, from, src, to, dst)?;
-                    }
-                    let link = out.last_mut().unwrap();
-                    let width = |arm: &Arm, id: i32| {
-                        let cross = &arm.source.lane_sections[0];
-                        let side = if id > 0 { &cross.left } else { &cross.right };
-                        section::width_at(&side[id.unsigned_abs() as usize - 1], arm.station)
-                    };
-                    connector_width(link, width(a, src), width(b, dst))?;
-                    let connection = junction.connections.last_mut().unwrap();
-                    let extra = if branch(b) && target != if left { 1 } else { outgoing as i32 } {
-                        format!(":to{target}")
-                    } else {
-                        String::new()
-                    };
-                    connection.id = format!("{}:{}:{src}{extra}:{direction}", a.source.id, a.visit);
-                    if prohibited.remove(&connection.id) {
-                        connection.lane_links.clear();
-                        link.lane_sections[0].right[0].lane_type = "restricted".into();
-                    } else {
-                        allowed[slot] = true;
-                    }
-                    if j == (i + 1) % arms.len()
-                        && rank == incoming as i32
-                        && target == outgoing as i32
-                    {
-                        let mut sidewalk = from.lane_sections[0].right.last().unwrap().clone();
-                        sidewalk.id = -2;
-                        sidewalk.predecessor_id = Some(src + a.inbound);
-                        sidewalk.successor_id = Some(dst - b.inbound);
-                        link.lane_sections[0].right.push(sidewalk);
-                    }
-                    if straight {
-                        let section = &from.lane_sections[0];
-                        let lane = if src > 0 {
-                            &section.left
-                        } else {
-                            &section.right
-                        };
-                        let at = if src > 0 { 0. } else { from.length };
-                        if let Some(t) = from.types.iter().rev().find(|t| t.s <= at) {
-                            link.types
-                                .push(movara_core::road_layout::RoadType { s: 0., ..t.clone() });
-                        }
-                        if let Some(v) = lane[rank as usize - 1]
-                            .speeds
-                            .iter()
-                            .rev()
-                            .find(|v| v.s_offset <= at)
-                        {
-                            link.lane_sections[0].right[0].speeds.push(
-                                movara_core::road_layout::LaneSpeed {
-                                    s_offset: 0.,
-                                    mps: v.mps,
-                                },
-                            );
-                        }
-                    }
-                }
-            }
-            direction_arrow(&mut roads[a.road], src, allowed)?;
-        }
-    }
-    if !prohibited.is_empty() {
-        return Err(invalid("Unknown movement at generated junction"));
-    }
-    Ok(())
-}
-
 pub(crate) fn resolve<'a>(
     layout: &'a RoadLayout,
     controls: &std::collections::BTreeMap<String, crate::project::JunctionSettings>,
@@ -726,7 +460,7 @@ pub(crate) fn resolve<'a>(
                     continue;
                 }
                 let angle = (x - y).sin().abs().min(1.).asin();
-                let width = section::widest_side(a, s).max(section::widest_side(b, t));
+                let width = section::clearance_span(a, s).max(section::clearance_span(b, t));
                 let suffix = if ordinal == 0 {
                     String::new()
                 } else {
@@ -914,7 +648,9 @@ pub(crate) fn resolve<'a>(
                     geometry.crossing_offset,
                 );
                 let setting = controls.get(&node.id).and_then(|s| s.control);
-                if setting.is_some() || !*tee || branch {
+                if section::counts(&part)[usize::from(at_start)] > 0
+                    && (setting.is_some() || !*tee || branch)
+                {
                     let stop = setting.map_or(*tee, |c| c == crate::JunctionControl::AllStop);
                     let kind = match (stop, at_start) {
                         (true, true) => Control::StopAtStart,
@@ -973,7 +709,7 @@ pub(crate) fn resolve<'a>(
     let mut links = vec![];
     for (mut node, mut arms, _) in nodes {
         let settings = controls.get(&node.id);
-        connect(
+        movements::connect(
             &mut node,
             &mut resolved.roads,
             &mut arms,

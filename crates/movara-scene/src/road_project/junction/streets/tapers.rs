@@ -94,7 +94,9 @@ pub(super) fn add_cuts(
 pub(super) fn shape(part: &mut RoadSpec, start: f64, end: f64) -> Result<(), CoreError> {
     let section = &mut part.lane_sections[0];
     for side in [&mut section.left, &mut section.right] {
-        let i = side.len() - 2;
+        let Some(i) = side.len().checked_sub(2) else {
+            continue;
+        };
         let Some(t) = side[i].taper.take() else {
             continue;
         };
