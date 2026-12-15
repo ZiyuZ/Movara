@@ -9,3 +9,6 @@ __pycache__/
 /python/src/movara/*.so
 .ruff_cache/
 .rumdl_cache/
+
+# Local workbench and rendering prototypes, including their standalone Rust host.
+/workbench/

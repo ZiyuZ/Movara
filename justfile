@@ -34,3 +34,5 @@ test-python:
 
 check-wasm:
     cargo build --locked --target wasm32-unknown-unknown -p movara-core -p movara-scene --lib
+
+import? "workbench/prototype.just"
