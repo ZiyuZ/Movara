@@ -152,7 +152,7 @@ pub fn source_station(road: &RoadSpec, x: f64, y: f64) -> Result<f64, CoreError>
     Err(invalid("Point is not on the authored street"))
 }
 
-pub(super) fn check_self(road: &RoadSpec) -> Result<(), CoreError> {
+pub(super) fn self_crossings(road: &RoadSpec) -> Result<Vec<[f64; 2]>, CoreError> {
     let mut hits = vec![];
     for (i, &g) in road.geometries.iter().enumerate() {
         for &prev in &road.geometries[..i.saturating_sub(1)] {
@@ -161,12 +161,9 @@ pub(super) fn check_self(road: &RoadSpec) -> Result<(), CoreError> {
                 continue;
             }
             pair(prev, g, &mut hits);
-            if !hits.is_empty() {
-                return Err(invalid("Split self-crossing streets into separate roads"));
-            }
         }
     }
-    Ok(())
+    validated(road, road, hits)
 }
 
 pub(super) fn crossings(a: &RoadSpec, b: &RoadSpec) -> Result<Vec<[f64; 2]>, CoreError> {
@@ -186,6 +183,23 @@ pub(super) fn crossings(a: &RoadSpec, b: &RoadSpec) -> Result<Vec<[f64; 2]>, Cor
             }
         }
     }
+    if hits.is_empty() {
+        let aa = strips(a)?;
+        let bb = strips(b)?;
+        if aa.iter().any(|x| bb.iter().any(|y| overlap(x, y))) {
+            return Err(invalid(
+                "Separate overlapping streets or snap the endpoint to the road axis for a T-junction",
+            ));
+        }
+    }
+    validated(a, b, hits)
+}
+
+fn validated(
+    a: &RoadSpec,
+    b: &RoadSpec,
+    mut hits: Vec<[f64; 2]>,
+) -> Result<Vec<[f64; 2]>, CoreError> {
     for [s, t] in &mut hits {
         *s = on_street(*s, a.length);
         *t = on_street(*t, b.length);
@@ -202,16 +216,7 @@ pub(super) fn crossings(a: &RoadSpec, b: &RoadSpec) -> Result<Vec<[f64; 2]>, Cor
             return Err(invalid("Cross streets at an angle of at least 45°"));
         }
     }
-    if hits.is_empty() {
-        let aa = strips(a)?;
-        let bb = strips(b)?;
-        if aa.iter().any(|x| bb.iter().any(|y| overlap(x, y))) {
-            return Err(invalid(
-                "Separate overlapping streets or snap the endpoint to the road axis for a T-junction",
-            ));
-        }
-    }
-    hits.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    hits.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
     hits.dedup_by(|a, b| (a[0] - b[0]).abs() < 1e-6 && (a[1] - b[1]).abs() < 1e-6);
     Ok(hits)
 }

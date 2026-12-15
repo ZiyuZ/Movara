@@ -514,7 +514,21 @@ impl RoadNetwork {
                 && !lane.is_junction_lane
                 && lane.length >= 4.0
             {
-                network.entry_lanes.push(lane.index);
+                // An exit with every incoming movement prohibited is still
+                // inside the junction. It must not become a new spawn point.
+                let road = roads[lane.key.road_id.as_str()];
+                let (section, link) = if travels_forward(road, lane.key.lane_id) {
+                    (0, &road.predecessor)
+                } else {
+                    (road.lane_sections.len() - 1, &road.successor)
+                };
+                if lane.key.section_index != section
+                    || !link
+                        .as_ref()
+                        .is_some_and(|l| l.element_type == LinkElementType::Junction)
+                {
+                    network.entry_lanes.push(lane.index);
+                }
             }
             if lane.successors.is_empty() {
                 network.exit_lanes.push(lane.index);

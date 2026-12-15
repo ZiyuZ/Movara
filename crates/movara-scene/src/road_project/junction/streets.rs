@@ -10,6 +10,7 @@ use std::borrow::Cow;
 
 #[derive(Clone, Copy)]
 struct Cut {
+    visit: usize,
     at: f64,
     setback: f64,
     junction: usize,
@@ -17,6 +18,7 @@ struct Cut {
 
 struct Arm<'a> {
     source: &'a RoadSpec,
+    visit: usize,
     station: f64,
     road: usize,
     inbound: i32,
@@ -171,7 +173,6 @@ fn validate_axis(r: &RoadSpec) -> Result<[(f64, f64); 2], CoreError> {
             *hi = hi.max(a.max(b) + margin);
         }
     }
-    intersection::check_self(r)?;
     Ok(bounds)
 }
 
@@ -329,19 +330,30 @@ fn connect(
     junction: &mut JunctionSpec,
     roads: &[RoadSpec],
     arms: &mut [Arm],
+    settings: Option<&crate::project::JunctionSettings>,
     out: &mut Vec<RoadSpec>,
 ) -> Result<(), CoreError> {
     // Bearings point away from the node. In right-hand traffic the next arm
     // counterclockwise shares the curb with the inbound lane of this arm.
     arms.sort_by(|a, b| a.bearing.total_cmp(&b.bearing));
+    let mut prohibited = settings.map(|s| s.prohibited.clone()).unwrap_or_default();
     for (i, a) in arms.iter().enumerate() {
+        let mut exits = 0;
         for (j, b) in arms.iter().enumerate() {
             if i == j {
                 continue;
             }
             let from = &roads[a.road];
             let to = &roads[b.road];
-            let straight = a.source.id == b.source.id;
+            // A self-crossing has two distinct passages on the same source axis.
+            let straight = a.source.id == b.source.id && a.visit == b.visit;
+            let direction = if straight {
+                "Through"
+            } else if (b.bearing - a.bearing).sin() > 0. {
+                "Right"
+            } else {
+                "Left"
+            };
             if straight {
                 let connector =
                     connection_road(&junction.id, from, a.inbound, to, -b.inbound, through(a, b));
@@ -350,6 +362,17 @@ fn connect(
                 add_connection(junction, out, from, a.inbound, to, -b.inbound)?;
             }
             let link = out.last_mut().unwrap();
+            // Physical segment numbers can change when another junction is inserted.
+            let movement = format!("{}:{}:{}:{direction}", a.source.id, a.visit, a.inbound);
+            let connection = junction.connections.last_mut().unwrap();
+            connection.id = movement;
+            if prohibited.remove(&connection.id) {
+                // Keep the pavement and its curb path. Only the driving lane is closed.
+                connection.lane_links.clear();
+                link.lane_sections[0].right[0].lane_type = "restricted".into();
+            } else {
+                exits += 1;
+            }
             if j == (i + 1) % arms.len() {
                 let mut sidewalk = from.lane_sections[0].right[1].clone();
                 sidewalk.predecessor_id = Some(2 * a.inbound);
@@ -378,13 +401,19 @@ fn connect(
                 }
             }
         }
+        if exits == 0 {
+            return Err(invalid("Keep at least one exit open per approach"));
+        }
+    }
+    if !prohibited.is_empty() {
+        return Err(invalid("Unknown movement at generated junction"));
     }
     Ok(())
 }
 
 pub(crate) fn resolve<'a>(
     layout: &'a RoadLayout,
-    controls: &std::collections::BTreeMap<String, crate::JunctionControl>,
+    controls: &std::collections::BTreeMap<String, crate::project::JunctionSettings>,
 ) -> Result<Cow<'a, RoadLayout>, CoreError> {
     if !layout.roads.iter().any(|r| r.auto_junctions) {
         return Ok(Cow::Borrowed(layout));
@@ -408,7 +437,7 @@ pub(crate) fn resolve<'a>(
                 trim: 0.,
             });
         }
-        for (j, b) in axes[..i].iter().enumerate() {
+        for (j, b) in axes[..=i].iter().enumerate() {
             if bounds[i]
                 .into_iter()
                 .zip(bounds[j])
@@ -416,7 +445,12 @@ pub(crate) fn resolve<'a>(
             {
                 continue;
             }
-            for (ordinal, [s, t]) in crossings(a, b)?.into_iter().enumerate() {
+            let hits = if i == j {
+                intersection::self_crossings(a)?
+            } else {
+                crossings(a, b)?
+            };
+            for (ordinal, [s, t]) in hits.into_iter().enumerate() {
                 let x = a.eval_reference_line(s)?.heading;
                 let y = b.eval_reference_line(t)?.heading;
                 let end_a = s == 0. || s == a.length;
@@ -481,8 +515,9 @@ pub(crate) fn resolve<'a>(
                     Vec::new(),
                     end_a || end_b,
                 ));
-                for (k, at) in [(i, s), (j, t)] {
+                for (k, at, visit) in [(i, s, 0), (j, t, usize::from(i == j))] {
                     cuts[k].push(Cut {
+                        visit,
                         at,
                         setback,
                         junction,
@@ -605,9 +640,9 @@ pub(crate) fn resolve<'a>(
                 let branch = cut.at == 0. || cut.at == source.length;
                 let automatic = section::auto(source);
                 attach(&mut part, at_start, &node.id, automatic);
-                let setting = controls.get(&node.id);
+                let setting = controls.get(&node.id).and_then(|s| s.control);
                 if setting.is_some() || !*tee || branch {
-                    let stop = setting.map_or(*tee, |c| *c == crate::JunctionControl::AllStop);
+                    let stop = setting.map_or(*tee, |c| c == crate::JunctionControl::AllStop);
                     let kind = match (stop, at_start) {
                         (true, true) => Control::StopAtStart,
                         (true, false) => Control::StopAtEnd,
@@ -631,6 +666,7 @@ pub(crate) fn resolve<'a>(
                 }
                 arms.push(Arm {
                     source,
+                    visit: cut.visit,
                     station: if at_start { start } else { end },
                     road: resolved.roads.len(),
                     inbound: if at_start { 1 } else { -1 },
@@ -652,7 +688,8 @@ pub(crate) fn resolve<'a>(
     joins::connect_imports(&axes, &ends, &imported, &mut resolved.roads)?;
     let mut links = vec![];
     for (mut node, mut arms, _) in nodes {
-        connect(&mut node, &resolved.roads, &mut arms, &mut links)?;
+        let settings = controls.get(&node.id);
+        connect(&mut node, &resolved.roads, &mut arms, settings, &mut links)?;
         resolved.junctions.push(node);
     }
     resolved.roads.extend(links);
@@ -773,6 +810,215 @@ mod tests {
             }]),
         )?
         .unwrap())
+    }
+
+    #[test]
+    fn unreachable_exit_does_not_spawn_traffic_in_the_junction() -> Result<(), CoreError> {
+        let mut p = RoadProject::blank("Dead exit".into());
+        add(&mut p, [-80., 0.], [80., 0.], false)?;
+        add(&mut p, [0., -80.], [0., 80.], false)?;
+        let net = p
+            .transact(
+                p.base(),
+                ProjectAction::Apply(vec![LayoutEdit::JunctionTurns {
+                    id: "auto:1+2".into(),
+                    prohibited: ["1:0:-1:Through", "2:0:-1:Right", "2:0:1:Left"]
+                        .map(String::from)
+                        .into(),
+                }]),
+            )?
+            .unwrap();
+        let east = net
+            .driving_lanes
+            .iter()
+            .find(|l| l.key.road_id == "1@1" && l.key.lane_id == -1)
+            .unwrap();
+        assert!(east.predecessors.is_empty());
+        assert!(!net.entry_lanes.contains(&east.index));
+        assert_eq!(net.entry_lanes.len(), 4);
+        Ok(())
+    }
+
+    #[test]
+    fn closing_a_turn_keeps_the_sidewalk_and_survives_history() -> Result<(), CoreError> {
+        let mut p = RoadProject::blank("Turns".into());
+        add(&mut p, [-80., 0.], [80., 0.], true)?;
+        add(&mut p, [0., -80.], [0., 80.], true)?;
+        let id = p.resolved_layout()?.junctions[0].id.clone();
+        let block = |dirs: &[&str]| {
+            ProjectAction::Apply(vec![LayoutEdit::JunctionTurns {
+                id: id.clone(),
+                prohibited: dirs.iter().map(|d| format!("1:0:-1:{d}")).collect(),
+            }])
+        };
+        let net = p.transact(p.base(), block(&["Right"]))?.unwrap();
+        let lane = net
+            .driving_lanes
+            .iter()
+            .find(|l| l.key.road_id == "1" && l.key.lane_id == -1)
+            .unwrap();
+        assert_eq!(lane.successors.len(), 2);
+        let resolved = p.resolved_layout()?;
+        assert_eq!(
+            resolved.junctions[0]
+                .connections
+                .iter()
+                .map(|c| c.lane_links.len())
+                .sum::<usize>(),
+            11
+        );
+        assert_eq!(net.driving_lanes.len(), 19);
+        assert_eq!(net.sidewalk_links.len(), 8);
+        assert_eq!(net.crosswalks.len(), 4);
+        assert_eq!(net.signalized_junctions.len(), 1);
+        assert!(
+            p.transact(p.base(), block(&["Through", "Left", "Right"]))
+                .is_err()
+        );
+        assert!(p.transact(p.base(), block(&["Unknown"])).is_err());
+        let mut p: RoadProject = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+        assert_eq!(p.compile()?.unwrap().driving_lanes.len(), 19);
+        assert_eq!(
+            p.transact(p.base(), ProjectAction::Undo)?
+                .unwrap()
+                .driving_lanes
+                .len(),
+            20
+        );
+        assert_eq!(
+            p.transact(p.base(), ProjectAction::Redo)?
+                .unwrap()
+                .driving_lanes
+                .len(),
+            19
+        );
+        p.transact(
+            p.base(),
+            ProjectAction::Apply(vec![LayoutEdit::RemoveRoad { id: "2".into() }]),
+        )?;
+        assert_eq!(
+            p.transact(p.base(), ProjectAction::Undo)?
+                .unwrap()
+                .driving_lanes
+                .len(),
+            19
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn shared_endpoint_keeps_the_other_roads_radius_and_controls() -> Result<(), CoreError> {
+        let mut p = RoadProject::blank("Corner".into());
+        add(&mut p, [-90., 0.], [0., 0.], false)?;
+        add(&mut p, [0., 0.], [80., 0.], true)?;
+        let path = |id: &str, points, radii| {
+            ProjectAction::Apply(vec![LayoutEdit::StreetPath {
+                id: id.into(),
+                points,
+                radii,
+            }])
+        };
+        p.transact(
+            p.base(),
+            path("2", vec![[0., 0.], [80., 0.], [80., 80.]], vec![Some(18.)]),
+        )?;
+        p.transact(p.base(), path("1", vec![[-90., 0.], [5., -20.]], vec![]))?;
+        let r = &p.layout().roads[1];
+        assert_eq!(r.corner_radii, [Some(18.)]);
+        assert_eq!(r.control_points, [[5., -20.], [80., 0.], [80., 80.]]);
+        assert!(section::auto(r).is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn shared_endpoint_reshapes_both_streets_in_one_edit() -> Result<(), CoreError> {
+        for front in [false, true] {
+            for reverse in [false, true] {
+                let mut p = RoadProject::blank("Shared".into());
+                let (a, b, c) = ([-90., 0.], [0., 0.], [0., 90.]);
+                let (start, end) = if front { (b, a) } else { (a, b) };
+                add(&mut p, start, end, false)?;
+                let (s, t) = if reverse { (c, b) } else { (b, c) };
+                add(&mut p, s, t, true)?;
+                let old = p.layout().clone();
+                let reshape = |q| {
+                    ProjectAction::Apply(vec![LayoutEdit::StreetPath {
+                        id: "1".into(),
+                        points: if front { vec![q, a] } else { vec![a, q] },
+                        radii: vec![],
+                    }])
+                };
+                assert!(p.transact(p.base(), reshape(c)).is_err());
+                assert_eq!(p.layout(), &old);
+                let q = [15., 10.];
+                let net = p.transact(p.base(), reshape(q))?.unwrap();
+                assert_eq!(net.driving_lanes.len(), 6);
+                let neighbor = &p.layout().roads[1];
+                let pos = neighbor
+                    .eval_reference_line(if reverse { neighbor.length } else { 0. })?
+                    .position;
+                assert!((pos.x - q[0]).hypot(pos.y - q[1]) < 1e-7);
+                let moved = p.layout().clone();
+                p.transact(p.base(), ProjectAction::Undo)?;
+                assert_eq!(p.layout(), &old);
+                p.transact(p.base(), ProjectAction::Redo)?;
+                assert_eq!(p.layout(), &moved);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn self_crossing_has_two_passages_and_one_junction() -> Result<(), CoreError> {
+        let mut p = RoadProject::blank("Loop".into());
+        add(&mut p, [-80., -80.], [80., 80.], true)?;
+        let net = p
+            .transact(
+                p.base(),
+                ProjectAction::Apply(vec![LayoutEdit::StreetPath {
+                    id: "1".into(),
+                    points: vec![[-80., -80.], [80., 80.], [-80., 80.], [80., -80.]],
+                    radii: vec![],
+                }]),
+            )?
+            .unwrap();
+        assert_eq!(p.layout().roads.len(), 1);
+        assert_eq!(net.junction_centers.len(), 1);
+        assert_eq!(net.signalized_junctions.len(), 1);
+        assert_eq!(net.crosswalks.len(), 4);
+        assert_eq!(net.sidewalk_links.len(), 8);
+        let connectors: Vec<_> = net
+            .driving_lanes
+            .iter()
+            .filter(|l| l.is_junction_lane)
+            .collect();
+        assert_eq!(connectors.len(), 12);
+        for lane in connectors {
+            assert_eq!(lane.predecessors.len(), 1);
+            assert_eq!(lane.successors.len(), 1);
+            assert!(lane.length < 40.);
+        }
+        assert_eq!(
+            net.driving_lanes
+                .iter()
+                .filter(|l| l.successors.len() == 3)
+                .count(),
+            4
+        );
+        assert!(
+            p.transact(p.base(), ProjectAction::Undo)?
+                .unwrap()
+                .junction_centers
+                .is_empty()
+        );
+        assert_eq!(
+            p.transact(p.base(), ProjectAction::Redo)?
+                .unwrap()
+                .junction_centers
+                .len(),
+            1
+        );
+        Ok(())
     }
 
     #[test]

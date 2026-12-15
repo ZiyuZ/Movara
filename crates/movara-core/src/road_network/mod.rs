@@ -333,7 +333,7 @@ pub struct RoadNetwork {
     pub road_surfaces: Vec<RoadSurface>,
     #[serde(default)]
     pub road_markings: Vec<RoadMarking>,
-    /// Open-boundary entry lane indices (`predecessors.is_empty()` and non-junction).
+    /// Open-boundary entry lanes have no predecessors and do not start at a junction.
     pub entry_lanes: Vec<usize>,
     /// Open-boundary exit lane indices (`successors.is_empty()`).
     pub exit_lanes: Vec<usize>,

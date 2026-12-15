@@ -4,7 +4,11 @@ use movara_core::road_layout::{LaneSpeed, RoadSpec, RoadType};
 use movara_core::{CoreError, RoadLayout, RoadNetwork, parse_xodr};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, path::Path, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    sync::Arc,
+};
 use uuid::Uuid;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,7 +43,7 @@ pub struct RoadProject {
     source: Option<Arc<SourceDocument>>,
     history: History,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    controls: BTreeMap<String, JunctionControl>,
+    controls: BTreeMap<String, JunctionSettings>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -71,6 +75,14 @@ pub enum JunctionControl {
     AllStop,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct JunctionSettings {
+    pub control: Option<JunctionControl>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub prohibited: BTreeSet<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum LayoutEdit {
@@ -84,6 +96,10 @@ pub enum LayoutEdit {
     JunctionControl {
         id: String,
         control: Option<JunctionControl>,
+    },
+    JunctionTurns {
+        id: String,
+        prohibited: BTreeSet<String>,
     },
     MoveReferencePoint {
         id: String,
@@ -274,7 +290,7 @@ impl RoadProject {
     }
 
     pub fn junction_control(&self, id: &str) -> Option<JunctionControl> {
-        self.controls.get(id).copied()
+        self.controls.get(id).and_then(|s| s.control)
     }
 
     pub fn base(&self) -> ProjectRevision {
@@ -388,10 +404,16 @@ impl RoadProject {
         let mut controls = self.controls.clone();
         let mut inverse = Vec::with_capacity(edits.len());
         for (i, edit) in edits.iter().enumerate() {
+            // Only reshaping moves a shared endpoint. Extensions, deletions and
+            // exact geometry records in the history have their own semantics.
+            let linked = linked_endpoints(edit, &layout)?;
             inverse.push(
                 edit.apply(&mut layout, &mut controls)
                     .map_err(|e| invalid(format!("edit {i}: {e}")))?,
             );
+            for neighbor in linked {
+                inverse.push(neighbor.apply(&mut layout, &mut controls)?);
+            }
         }
         if layout == self.layout && controls == self.controls {
             return Err(invalid("Batch leaves the project unchanged"));
@@ -400,27 +422,38 @@ impl RoadProject {
         let resolved = crate::road_project::resolve(&layout, &controls)?;
         if !controls.is_empty() {
             let mut stale = Vec::new();
-            for (id, control) in &controls {
+            for id in controls.keys() {
                 if !resolved.junctions[layout.junctions.len()..]
                     .iter()
                     .any(|j| &j.id == id)
                 {
                     if !self.controls.contains_key(id)
-                        || edits
-                            .iter()
-                            .any(|e| matches!(e,LayoutEdit::JunctionControl{id:k,..} if k==id))
+                        || edits.iter().any(|e| {
+                            matches!(e,
+                                LayoutEdit::JunctionControl { id: k, .. }
+                                | LayoutEdit::JunctionTurns { id: k, .. } if k == id
+                            )
+                        })
                     {
                         return Err(invalid(format!("Unknown generated junction {id}")));
                     }
-                    stale.push((id.clone(), *control));
+                    stale.push(id.clone());
                 }
             }
-            for (id, control) in stale {
-                controls.remove(&id);
-                inverse.push(LayoutEdit::JunctionControl {
-                    id,
-                    control: Some(control),
-                });
+            for id in stale {
+                let previous = controls.remove(&id).unwrap();
+                if previous.control.is_some() {
+                    inverse.push(LayoutEdit::JunctionControl {
+                        id: id.clone(),
+                        control: previous.control,
+                    });
+                }
+                if !previous.prohibited.is_empty() {
+                    inverse.push(LayoutEdit::JunctionTurns {
+                        id,
+                        prohibited: previous.prohibited,
+                    });
+                }
             }
         }
         let network = compile_layout(&layout, &resolved)?;
@@ -446,6 +479,114 @@ impl RoadProject {
     }
 }
 
+fn linked_endpoints(edit: &LayoutEdit, layout: &RoadLayout) -> Result<Vec<LayoutEdit>, CoreError> {
+    fn open(r: &RoadSpec) -> bool {
+        r.auto_junctions
+            && (r.control_points.is_empty() || r.control_points.first() != r.control_points.last())
+    }
+    fn point(r: &RoadSpec, s: f64) -> Result<[f64; 2], CoreError> {
+        let p = r.eval_reference_line(s)?.position;
+        Ok([p.x, p.y])
+    }
+    // Reuse the requested coordinates exactly. Sampling the new line or arc
+    // would introduce roundoff into the neighbour's stored control points.
+    let (id, start, end, count) = match edit {
+        LayoutEdit::Street {
+            id,
+            start,
+            end,
+            extensions,
+            ..
+        } => (
+            id,
+            *start,
+            *extensions.last().unwrap_or(end),
+            extensions.len() + 2,
+        ),
+        LayoutEdit::StreetPath { id, points, .. }
+            if points.len() >= 2 && points.first() != points.last() =>
+        {
+            (id, points[0], points[points.len() - 1], points.len())
+        }
+        _ => return Ok(vec![]),
+    };
+    let Some(before) = layout.roads.iter().find(|r| &r.id == id && open(r)) else {
+        return Ok(vec![]);
+    };
+    let old_count = if before.control_points.is_empty() {
+        before.geometries.len() + 1
+    } else {
+        before.control_points.len()
+    };
+    if count != old_count {
+        return Ok(vec![]);
+    }
+    let same = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-6;
+    let mut moves = Vec::new();
+    for (s, new) in [(0., start), (before.length, end)] {
+        let old = point(before, s)?;
+        if !same(old, new) {
+            moves.push((old, new));
+        }
+    }
+    if moves.is_empty() {
+        return Ok(vec![]);
+    }
+    let mut edits = Vec::new();
+    for r in layout.roads.iter().filter(|r| r.id != before.id && open(r)) {
+        let moved = |p| {
+            moves
+                .iter()
+                .find(|(old, _)| same(p, *old))
+                .map(|&(_, new)| new)
+        };
+        let start = moved(point(r, 0.)?);
+        let end = moved(point(r, r.length)?);
+        if start.is_none() && end.is_none() {
+            continue;
+        }
+        let id = r.id.clone();
+        if !r.control_points.is_empty() {
+            let mut points = r.control_points.clone();
+            if let Some(p) = start {
+                points[0] = p;
+            }
+            if let Some(p) = end {
+                *points.last_mut().unwrap() = p;
+            }
+            edits.push(LayoutEdit::StreetPath {
+                id,
+                points,
+                radii: r.corner_radii.clone(),
+            });
+        } else {
+            let first = r.geometries[0];
+            let through = if matches!(first.kind, movara_core::PlanGeometryKind::Arc { .. }) {
+                Some(point(r, first.length / 2.)?)
+            } else {
+                None
+            };
+            let mut ends = r
+                .geometries
+                .iter()
+                .map(|g| point(r, g.s + g.length))
+                .collect::<Result<Vec<_>, _>>()?;
+            if let Some(p) = end {
+                *ends.last_mut().unwrap() = p;
+            }
+            edits.push(LayoutEdit::Street {
+                id,
+                start: start.unwrap_or(point(r, 0.)?),
+                through,
+                end: ends.remove(0),
+                extensions: ends,
+                crossing: section::auto(r).is_some(),
+            });
+        }
+    }
+    Ok(edits)
+}
+
 fn compile_layout(
     layout: &RoadLayout,
     resolved: &RoadLayout,
@@ -466,7 +607,7 @@ impl LayoutEdit {
     fn apply(
         &self,
         layout: &mut RoadLayout,
-        controls: &mut BTreeMap<String, JunctionControl>,
+        controls: &mut BTreeMap<String, JunctionSettings>,
     ) -> Result<Self, CoreError> {
         let index = |id: &str| {
             layout
@@ -488,13 +629,25 @@ impl LayoutEdit {
             }
             .apply(layout, controls),
             Self::JunctionControl { id, control } => {
-                let previous = match control {
-                    Some(v) => controls.insert(id.clone(), v),
-                    None => controls.remove(&id),
-                };
+                let settings = controls.entry(id.clone()).or_default();
+                let previous = std::mem::replace(&mut settings.control, control);
+                if *settings == JunctionSettings::default() {
+                    controls.remove(&id);
+                }
                 Ok(Self::JunctionControl {
                     id,
                     control: previous,
+                })
+            }
+            Self::JunctionTurns { id, prohibited } => {
+                let settings = controls.entry(id.clone()).or_default();
+                let previous = std::mem::replace(&mut settings.prohibited, prohibited);
+                if *settings == JunctionSettings::default() {
+                    controls.remove(&id);
+                }
+                Ok(Self::JunctionTurns {
+                    id,
+                    prohibited: previous,
                 })
             }
             Self::MoveReferencePoint {
