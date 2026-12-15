@@ -1,6 +1,5 @@
 //! Road-relative width controls and pedestrian crossings for local streets.
 use super::*;
-use movara_core::RoadObjectSpec;
 
 pub(crate) fn widths(points: &[[f64; 2]], length: f64) -> Result<Vec<CubicPoly>, CoreError> {
     if points.first().is_none_or(|p| p[0] != 0.)
@@ -36,46 +35,29 @@ pub(crate) fn controls(polys: &[CubicPoly]) -> Vec<[f64; 2]> {
     polys.iter().map(|p| [p.s0, p.a]).collect()
 }
 
-pub(crate) fn auto(road: &RoadSpec) -> Option<&RoadObjectSpec> {
-    road.objects
-        .first()
-        .filter(|o| o.id == format!("walk-{}", road.id))
-}
-pub(crate) fn manual(road: &RoadSpec) -> &[RoadObjectSpec] {
-    &road.objects[usize::from(auto(road).is_some())..]
-}
 pub(crate) fn set_crossings(
     road: &mut RoadSpec,
     auto_width: Option<f64>,
     points: &[[f64; 2]],
 ) -> Result<(), CoreError> {
-    let template = street_crossing(road.id.parse().map_err(invalid)?, road.length, true).remove(0);
-    let mut walks = vec![];
-    if let Some(width) = auto_width {
-        walks.push(RoadObjectSpec {
-            width,
-            ..template.clone()
-        });
-    }
-    for (i, &[s, width]) in points.iter().enumerate() {
-        walks.push(RoadObjectSpec {
-            id: format!("crossing-{}-{i}", road.id),
-            s,
-            width,
-            ..template.clone()
-        });
-    }
-    if walks
+    let walks: Vec<_> = points
         .iter()
-        .any(|w| !w.s.is_finite() || !(0.5..=12.).contains(&w.width))
+        .enumerate()
+        .map(|(i, &[s, width])| street_crossing(format!("crossing-{}-{i}", road.id), s, width))
+        .collect();
+    if auto_width.is_some_and(|width| !(0.5..=12.).contains(&width))
+        || walks
+            .iter()
+            .any(|w| !w.s.is_finite() || !(0.5..=12.).contains(&w.width))
     {
         return Err(invalid("Use a crosswalk width of 0.5 to 12 m"));
     }
+    road.junction_crosswalk_width = auto_width;
     road.objects = walks;
     Ok(())
 }
 pub(crate) fn manual_points(road: &RoadSpec) -> Vec<[f64; 2]> {
-    manual(road).iter().map(|w| [w.s, w.width]).collect()
+    road.objects.iter().map(|w| [w.s, w.width]).collect()
 }
 
 // Authored axes have one outer sidewalk on each side.

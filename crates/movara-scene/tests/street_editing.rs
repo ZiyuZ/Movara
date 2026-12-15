@@ -569,3 +569,70 @@ fn drawing_from_a_wide_street_matches_the_join_in_either_direction() -> Result<(
     }
     Ok(())
 }
+
+#[test]
+fn bezier_handles_are_independent_and_round_trip_through_undo() -> Result<(), CoreError> {
+    let mut p = RoadProject::blank("Tangent handles".into());
+    add(&mut p, 1, [-100., 0.], [100., 0.])?;
+    let initial = p.layout().clone();
+    let edit = |h: f64, incoming: f64, outgoing: f64| {
+        json!([{
+            "kind":"street_path","id":"1","points":[[-100,0],[0,25],[100,0]],
+            "tangents":[null,[h,incoming,outgoing],null]
+        }])
+    };
+    apply(&mut p, edit(0.12, 30., 18.))?;
+    let r = &p.layout().roads[0];
+    let at = r
+        .geometries
+        .iter()
+        .position(|g| g.x.hypot(g.y - 25.) < 1e-8)
+        .unwrap();
+    assert!((r.geometries[at].hdg - 0.12).abs() < 1e-8);
+    let before = r.geometries[..at].to_vec();
+    let length = r.length;
+    let curve = p.layout().clone();
+    apply(&mut p, edit(0.12, 30., 36.))?;
+    let r = &p.layout().roads[0];
+    assert_eq!(before, r.geometries[..at]);
+    assert!((length - r.length).abs() > 0.01);
+    let adjusted = p.layout().clone();
+    let mut p: RoadProject = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+    assert_eq!(p.layout(), &adjusted);
+    p.transact(p.base(), ProjectAction::Undo)?;
+    assert_eq!(p.layout(), &curve);
+    p.transact(p.base(), ProjectAction::Undo)?;
+    assert_eq!(p.layout(), &initial);
+    p.transact(p.base(), ProjectAction::Redo)?;
+    assert_eq!(p.layout(), &curve);
+    for edit in [edit(0.0, 0., 18.), edit(0.0, 30., 180.), edit(3., 30., 18.)] {
+        assert!(apply(&mut p, edit).is_err());
+        assert_eq!(p.layout(), &curve);
+    }
+    for station in [45., 154., 75.] {
+        apply(
+            &mut p,
+            json!([{"kind":"insert_street_point","id":"1","station":station}]),
+        )?;
+        let road = &p.layout().roads[0];
+        let old = &curve.roads[0];
+        assert!((road.length - old.length).abs() < 0.01);
+        for i in 0..=200 {
+            let s = f64::from(i);
+            let a = road.eval_reference_line(s)?.position;
+            let b = old.eval_reference_line(s)?.position;
+            assert!((a.x - b.x).hypot(a.y - b.y) < 0.006);
+        }
+    }
+    add(&mut p, 2, [0., -80.], [0., 100.])?;
+    assert_eq!(
+        p.compile()?
+            .unwrap()
+            .driving_lanes
+            .iter()
+            .filter(|lane| lane.is_junction_lane)
+            .count(),
+        12
+    );
+    Ok(())
+}

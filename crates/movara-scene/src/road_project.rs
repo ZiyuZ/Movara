@@ -1,8 +1,10 @@
 //! Version 1 stores reference lines in core XY metres.
 mod alignment;
+mod bezier;
+pub(crate) use bezier::insert_smooth;
 mod path;
 pub(crate) mod section;
-pub(crate) use path::path_geometry;
+pub(crate) use path::{editable_geometry, path_geometry};
 mod fit;
 pub use fit::{FitReport, curved_street};
 pub(crate) use fit::{extend_street, fit_street, prepend_street};
@@ -78,8 +80,10 @@ impl Road {
         let id = self.id;
         RoadSpec {
             auto_junctions: false,
+            junction_crosswalk_width: None,
             control_points: vec![],
             corner_radii: vec![],
+            tangents: vec![],
             reference_controls: vec![],
             id: id.to_string(),
             name: format!("Road {id}"),
@@ -147,32 +151,25 @@ pub fn straight_street(
             section.right.push(path)
         }
     }
-    spec.objects = street_crossing(id, spec.length, crossing);
+    spec.junction_crosswalk_width = crossing.then_some(3.);
     Ok(spec)
 }
 
-pub(crate) fn street_crossing(
-    id: i64,
-    length: f64,
-    crossing: bool,
-) -> Vec<movara_core::RoadObjectSpec> {
-    if !crossing {
-        return vec![];
-    }
-    vec![movara_core::RoadObjectSpec {
-        id: format!("walk-{id}"),
+fn street_crossing(id: String, s: f64, width: f64) -> movara_core::RoadObjectSpec {
+    movara_core::RoadObjectSpec {
+        id,
         name: "Crosswalk".into(),
         pavement: None,
         outlines: vec![],
         object_type: "crosswalk".into(),
-        s: length / 2.,
+        s,
         t: 0.,
         z_offset: 0.,
         hdg: std::f64::consts::FRAC_PI_2,
         length: 2. * WIDTH,
-        width: 3.,
+        width,
         height: 0.,
-    }]
+    }
 }
 
 fn parse_project(json: &str) -> Result<Project, CoreError> {

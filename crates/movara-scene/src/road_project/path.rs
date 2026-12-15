@@ -21,6 +21,14 @@ pub(crate) fn path_geometry(
     points: &[Point],
     radii: &[Option<f64>],
 ) -> Result<Vec<PlanGeometry>, CoreError> {
+    editable_geometry(points, radii, &[])
+}
+
+pub(crate) fn editable_geometry(
+    points: &[Point],
+    radii: &[Option<f64>],
+    tangents: &[Option<[f64; 3]>],
+) -> Result<Vec<PlanGeometry>, CoreError> {
     if points.len() < 2 {
         return Err(invalid("A road needs two control points"));
     }
@@ -32,6 +40,16 @@ pub(crate) fn path_geometry(
     if !radii.is_empty() && radii.len() != points.len() - 1 - first {
         return Err(invalid("Expected one radius or null per corner"));
     }
+    if !tangents.is_empty()
+        && (tangents.len() != points.len()
+            || tangents[0].is_some()
+            || tangents[points.len() - 1].is_some())
+    {
+        return Err(invalid(
+            "Use one tangent entry per point and leave endpoints empty",
+        ));
+    }
+    let tangent = |i: usize| tangents.get(i).copied().flatten();
     let mut edges = Vec::new();
     for pair in points.windows(2) {
         let dx = pair[1][0] - pair[0][0];
@@ -56,6 +74,17 @@ pub(crate) fn path_geometry(
         let turn = angle.sin().atan2(angle.cos());
         let label = i + 1 - first;
         let radius = radii.get(i - first).copied().flatten();
+        if let Some([heading, a, b]) = tangent(i) {
+            if radius.is_some()
+                || !heading.is_finite()
+                || ![a, b].iter().all(|v| (0.05..=5000.).contains(v))
+            {
+                return Err(invalid(
+                    "Use two positive tangent lengths and clear the corner radius",
+                ));
+            }
+            continue;
+        }
         if turn.abs() < 1e-9 {
             if radius.is_some() {
                 return Err(invalid(format!(
@@ -104,15 +133,28 @@ pub(crate) fn path_geometry(
             )));
         }
         let [x, y] = edge.at(cuts[i]);
-        result.push(PlanGeometry {
-            s,
-            x,
-            y,
-            hdg: edge.heading,
-            length,
-            kind: PlanGeometryKind::Line,
-        });
-        s += length;
+        if tangent(i).is_some() || tangent(i + 1).is_some() {
+            let end = edge.at(edge.length - cuts[i + 1]);
+            let controls = bezier::controls(
+                [x, y],
+                end,
+                tangent(i),
+                tangent(i + 1),
+                !closed && i == 0,
+                !closed && i + 1 == n,
+            );
+            bezier::compile(controls, &mut result, &mut s)?;
+        } else {
+            result.push(PlanGeometry {
+                s,
+                x,
+                y,
+                hdg: edge.heading,
+                length,
+                kind: PlanGeometryKind::Line,
+            });
+            s += length;
+        }
         let turn = turns[i + 1];
         if turn != 0. {
             let curvature = (turn * 0.5).tan() / cuts[i + 1];

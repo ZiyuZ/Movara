@@ -256,6 +256,9 @@ pub struct RoadSpec {
     /// Local street axes are split by the scene compiler before building the network.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub auto_junctions: bool,
+    /// Width of crossings generated at junction arms. Mid-block crossings are explicit objects.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub junction_crosswalk_width: Option<f64>,
     /// Editable tangent-intersection points. Repeat the first point to close a loop.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub control_points: Vec<[f64; 2]>,
@@ -263,6 +266,10 @@ pub struct RoadSpec {
     /// An empty list uses automatic radii throughout.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub corner_radii: Vec<Option<f64>>,
+    /// Optional cubic handles in point order: tangent heading in radians,
+    /// incoming length and outgoing length in metres.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tangents: Vec<Option<[f64; 3]>>,
     /// Interior controls on explicit roads. The endpoints keep their existing connections.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reference_controls: Vec<ReferenceControl>,
@@ -422,6 +429,12 @@ impl RoadLayout {
 
         for road in &self.roads {
             let id = &road.id;
+            if !road.tangents.is_empty() && (!road.auto_junctions || road.control_points.is_empty())
+            {
+                return Err(map_error(format!(
+                    "Road {id} needs an editable path for tangent handles"
+                )));
+            }
             if !road.reference_controls.is_empty() {
                 if road.auto_junctions || !road.control_points.is_empty() {
                     return Err(map_error(format!(

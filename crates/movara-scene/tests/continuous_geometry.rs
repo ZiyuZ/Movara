@@ -120,7 +120,8 @@ fn drawn_arc_is_an_editable_primitive_and_history_roundtrips() {
     close(m.position.x, 20.);
     close(m.position.y, 5.);
     angle(m.heading, 0.);
-    close(road.objects[0].s, road.length / 2.);
+    assert!(road.objects.is_empty());
+    assert_eq!(road.junction_crosswalk_width, Some(3.));
     let mut copy: RoadProject = serde_json::from_slice(&serde_json::to_vec(&p).unwrap()).unwrap();
     assert!(
         copy.transact(copy.base(), ProjectAction::Undo)
@@ -727,6 +728,7 @@ fn control_path_rounds_corners_and_supports_short_edits() {
     p.transact(p.base(), ProjectAction::Apply(vec![draw]))
         .unwrap();
     let path = LayoutEdit::StreetPath {
+        tangents: vec![],
         radii: vec![],
         id: "1".into(),
         points: vec![[-30., 0.], [0., 0.], [0., 30.], [30., 30.]],
@@ -736,7 +738,8 @@ fn control_path_rounds_corners_and_supports_short_edits() {
         .unwrap()
         .unwrap();
     assert!(net.junction_centers.is_empty());
-    assert_eq!(net.crosswalks.len(), 1);
+    assert!(net.crosswalks.is_empty());
+    assert!(p.layout().roads[0].objects.is_empty());
     let road = &p.layout().roads[0];
     assert_eq!(road.geometries.len(), 5);
     for pair in road.geometries.windows(2) {
@@ -751,6 +754,7 @@ fn control_path_rounds_corners_and_supports_short_edits() {
     assert_eq!(p.layout().roads[0].control_points.len(), 4);
     let old = p.clone();
     let bad = LayoutEdit::StreetPath {
+        tangents: vec![],
         radii: vec![],
         id: "1".into(),
         points: vec![[0., 0.], [2., 0.], [2., 3.]],
@@ -846,6 +850,7 @@ fn corner_radius_survives_prepend_reopen_and_undo() {
         index: None,
     };
     let path = |r: f64| LayoutEdit::StreetPath {
+        tangents: vec![],
         id: "1".into(),
         points: vec![[0., 0.], [40., 0.], [40., 40.], [80., 40.]],
         radii: vec![Some(r), None],
@@ -981,6 +986,7 @@ fn rounded_loop_joins_both_directions_and_preserves_corner_radii() {
             index: None,
         };
         let path = LayoutEdit::StreetPath {
+            tangents: vec![],
             id: "1".into(),
             points: vec![[0., 0.], [120., 0.], [120., 90.], [0., 90.]],
             radii: vec![Some(18.), Some(15.)],
@@ -1073,7 +1079,22 @@ fn taper_crosswalks_and_reversible_edits() {
     close(r.eval_lane_center(0, -1, 40.).unwrap().heading, 0.);
     close(r.eval_lane_center(0, -1, 50.).unwrap().width, 6.);
     close(r.eval_lane_center(0, -1, 80.).unwrap().width, 3.5);
-    assert_eq!(net.crosswalks.len(), 3);
+    assert_eq!(net.crosswalks.len(), 2);
+    // Transferring an active project keeps the two explicit crossings and
+    // turns the old placeholder into a junction setting.
+    let mut transfer = serde_json::to_value(&p).unwrap();
+    let road = &mut transfer["layout"]["roads"][0];
+    road.as_object_mut()
+        .unwrap()
+        .remove("junction_crosswalk_width");
+    let objects = road["objects"].as_array_mut().unwrap();
+    let mut template = objects[0].clone();
+    template["id"] = "walk-1".into();
+    template["s"] = 75.0.into();
+    template["width"] = 4.0.into();
+    objects.insert(0, template);
+    let restored: RoadProject = serde_json::from_value(transfer).unwrap();
+    assert_eq!(restored.layout(), p.layout());
     let w = net.crosswalks.iter().find(|w| w.width == 5.).unwrap();
     close(w.length, 9.5);
     close(w.center.y, -1.25);

@@ -1,8 +1,9 @@
 //! Compile two-way local street axes without replacing the editable source roads.
 mod intersection;
+pub(in crate::road_project) use intersection::pose;
 mod joins;
 use super::*;
-use crate::road_project::section;
+use crate::road_project::{section, street_crossing};
 use intersection::{crossings, curvature, strips};
 pub use intersection::{source_station, station as street_station};
 use movara_core::road_layout::RoadLayout;
@@ -68,6 +69,8 @@ pub(crate) fn validate_axis(r: &RoadSpec) -> Result<[(f64, f64); 2], CoreError> 
         || r.junction_id.is_some()
         || r.predecessor.is_some()
         || r.successor.is_some()
+        || r.junction_crosswalk_width
+            .is_some_and(|w| !(0.5..=12.).contains(&w))
         || r.objects
             .iter()
             .any(|o| o.object_type != "crosswalk" || !(0.5..=12.).contains(&o.width))
@@ -96,8 +99,12 @@ pub(crate) fn validate_axis(r: &RoadSpec) -> Result<[(f64, f64); 2], CoreError> 
         }
     }
     let guided = !r.control_points.is_empty();
-    if guided || !r.corner_radii.is_empty() {
-        let expected = crate::road_project::path_geometry(&r.control_points, &r.corner_radii)?;
+    if guided || !r.corner_radii.is_empty() || !r.tangents.is_empty() {
+        let expected = crate::road_project::editable_geometry(
+            &r.control_points,
+            &r.corner_radii,
+            &r.tangents,
+        )?;
         // Trigonometric functions can round differently on another platform.
         if expected.len() != r.geometries.len()
             || !expected.iter().zip(&r.geometries).all(|(&a, &b)| {
@@ -215,14 +222,17 @@ pub(crate) fn segment(
 ) -> Result<RoadSpec, CoreError> {
     let mut part = source.clone();
     part.auto_junctions = false;
+    part.junction_crosswalk_width = None;
     part.control_points.clear();
     part.corner_radii.clear();
+    part.tangents.clear();
     if index > 0 {
         part.id = format!("{}@{index}", source.id);
     }
     part.geometries = clipped(source, start, end);
     part.length = end - start;
-    part.objects = section::manual(source)
+    part.objects = source
+        .objects
         .iter()
         .filter(|w| w.s >= start && w.s <= end)
         .map(|w| RoadObjectSpec {
@@ -305,7 +315,7 @@ fn trim_dividers(road: &mut RoadSpec) {
     }
 }
 
-fn attach(part: &mut RoadSpec, at_start: bool, junction: &str, walk: Option<&RoadObjectSpec>) {
+fn attach(part: &mut RoadSpec, at_start: bool, junction: &str, walk: Option<f64>) {
     let link = Some(RoadLinkTarget {
         element_type: LinkElementType::Junction,
         element_id: junction.into(),
@@ -317,12 +327,16 @@ fn attach(part: &mut RoadSpec, at_start: bool, junction: &str, walk: Option<&Roa
     } else {
         part.successor = link
     }
-    if let Some(w) = walk {
-        part.objects.push(RoadObjectSpec {
-            id: format!("{}:{junction}:{}", w.id, part.id),
-            s: station(0.5 + w.width / 2.),
-            ..w.clone()
-        });
+    if let Some(width) = walk {
+        part.objects.push(street_crossing(
+            format!(
+                "walk-{}:{junction}:{}",
+                part.id,
+                if at_start { "start" } else { "end" }
+            ),
+            station(0.5 + width / 2.),
+            width,
+        ));
     }
 }
 
@@ -754,7 +768,7 @@ pub(crate) fn resolve<'a>(
                 }
             }
         }
-        for w in section::manual(source) {
+        for w in &source.objects {
             let half = 0.5 * w.width + 0.5;
             if w.s < half
                 || w.s + half > source.length
@@ -770,16 +784,6 @@ pub(crate) fn resolve<'a>(
         ends[axis][0] = resolved.roads.len();
         if cuts.is_empty() {
             let mut road = segment(source, 0, lo, source.length - hi)?;
-            if let Some(w) = section::auto(source) {
-                if road.length + 1e-8 >= w.width + 1.1 {
-                    road.objects.push(RoadObjectSpec {
-                        s: road.length / 2.,
-                        ..w.clone()
-                    });
-                } else if w.width != 3. {
-                    return Err(invalid("Crosswalk is too wide for this street"));
-                }
-            }
             section::finish_walks(&mut road)?;
             trim_dividers(&mut road);
             ends[axis][1] = resolved.roads.len();
@@ -813,7 +817,7 @@ pub(crate) fn resolve<'a>(
                 let Some(cut) = cut else { continue };
                 let (node, arms, tee) = &mut nodes[cut.junction];
                 let branch = cut.at == 0. || cut.at == source.length;
-                let automatic = section::auto(source);
+                let automatic = source.junction_crosswalk_width;
                 attach(&mut part, at_start, &node.id, automatic);
                 let setting = controls.get(&node.id).and_then(|s| s.control);
                 if setting.is_some() || !*tee || branch {
@@ -825,8 +829,8 @@ pub(crate) fn resolve<'a>(
                         (false, false) => Control::LightAtEnd,
                     };
                     control(&mut part, kind);
-                    if let Some(w) = automatic {
-                        let setback = w.width + 1.5;
+                    if let Some(width) = automatic {
+                        let setback = width + 1.5;
                         if part.length < setback + 0.5 {
                             return Err(invalid("Crosswalk leaves no space for the stop line"));
                         }
@@ -1102,6 +1106,7 @@ mod tests {
         add(&mut p, [0., 0.], [80., 0.], true)?;
         let path = |id: &str, points, radii| {
             ProjectAction::Apply(vec![LayoutEdit::StreetPath {
+                tangents: vec![],
                 id: id.into(),
                 points,
                 radii,
@@ -1115,7 +1120,7 @@ mod tests {
         let r = &p.layout().roads[1];
         assert_eq!(r.corner_radii, [Some(18.)]);
         assert_eq!(r.control_points, [[5., -20.], [80., 0.], [80., 80.]]);
-        assert!(section::auto(r).is_some());
+        assert_eq!(r.junction_crosswalk_width, Some(3.));
         Ok(())
     }
 
@@ -1132,6 +1137,7 @@ mod tests {
                 let old = p.layout().clone();
                 let reshape = |q| {
                     ProjectAction::Apply(vec![LayoutEdit::StreetPath {
+                        tangents: vec![],
                         id: "1".into(),
                         points: if front { vec![q, a] } else { vec![a, q] },
                         radii: vec![],
@@ -1165,6 +1171,7 @@ mod tests {
             .transact(
                 p.base(),
                 ProjectAction::Apply(vec![LayoutEdit::StreetPath {
+                    tangents: vec![],
                     id: "1".into(),
                     points: vec![[-80., -80.], [80., 80.], [-80., 80.], [80., -80.]],
                     radii: vec![],
@@ -1273,7 +1280,7 @@ mod tests {
         let mut p: RoadProject = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
         let undone = p.transact(p.base(), ProjectAction::Undo)?.unwrap();
         assert_eq!(undone.driving_lanes.len(), original.driving_lanes.len());
-        assert_eq!(undone.crosswalks.len(), 1);
+        assert!(undone.crosswalks.is_empty());
         assert!(undone.junction_centers.is_empty());
         assert_eq!(
             p.transact(p.base(), ProjectAction::Redo)?

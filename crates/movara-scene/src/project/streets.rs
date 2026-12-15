@@ -98,6 +98,7 @@ fn move_ends(
             id,
             points,
             radii: r.corner_radii.clone(),
+            tangents: r.tangents.clone(),
         })
     } else {
         let first = r.geometries[0];
@@ -120,7 +121,7 @@ fn move_ends(
             through,
             end: ends.remove(0),
             extensions: ends,
-            crossing: section::auto(r).is_some(),
+            crossing: r.junction_crosswalk_width.is_some(),
         })
     }
 }
@@ -378,9 +379,13 @@ pub(super) fn insert_point(r: &RoadSpec, s: f64) -> Result<LayoutEdit, CoreError
             "Choose a straight section of a control-point street",
         ));
     }
+    if !r.tangents.is_empty() {
+        return crate::road_project::insert_smooth(r, s);
+    }
     let Cut { points, radii, .. } = inserted(r, s)?;
     Ok(LayoutEdit::StreetPath {
         id: r.id.clone(),
+        tangents: vec![],
         points,
         radii,
     })
@@ -403,6 +408,9 @@ fn set_path(road: &mut RoadSpec, points: &[Point], radii: &[Option<f64>]) -> Res
 }
 
 pub(super) fn split(r: &RoadSpec, s: f64, id: String) -> Result<[RoadSpec; 2], CoreError> {
+    if !r.tangents.is_empty() {
+        return Err(invalid("Convert smooth points to corners before splitting"));
+    }
     if !open(r) || !s.is_finite() || s < 1. - 1e-7 || s > r.length - 1. + 1e-7 {
         return Err(invalid(
             "Split an open drawn street at least 1 m from each end",
@@ -436,7 +444,7 @@ pub(super) fn split(r: &RoadSpec, s: f64, id: String) -> Result<[RoadSpec; 2], C
             .iter()
             .map(|o| [o.s, o.width])
             .collect::<Vec<_>>();
-        section::set_crossings(part, section::auto(r).map(|w| w.width), &walks)?;
+        section::set_crossings(part, r.junction_crosswalk_width, &walks)?;
     }
     if guided(r) {
         // A split can also promote an existing collinear point to two ends.

@@ -295,8 +295,10 @@ fn connection_road(
     };
     RoadSpec {
         auto_junctions: false,
+        junction_crosswalk_width: None,
         control_points: vec![],
         corner_radii: vec![],
+        tangents: vec![],
         reference_controls: vec![],
         id: format!("{}:{src}>{}:{dst}", from.id, to.id),
         name: "Connector".into(),

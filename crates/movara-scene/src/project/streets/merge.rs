@@ -81,12 +81,13 @@ fn reverse(r: &mut RoadSpec, reverse_geometry: bool) -> Result<(), CoreError> {
     r.corner_radii.reverse();
     r.types = road_limits(r);
     reverse_steps(&mut r.types, r.length, |t| &mut t.s);
-    let walks = section::manual(r)
+    let walks = r
+        .objects
         .iter()
         .rev()
         .map(|w| [r.length - w.s, w.width])
         .collect::<Vec<_>>();
-    section::set_crossings(r, section::auto(r).map(|w| w.width), &walks)?;
+    section::set_crossings(r, r.junction_crosswalk_width, &walks)?;
     let section = &mut r.lane_sections[0];
     std::mem::swap(&mut section.left, &mut section.right);
     for lane in section.left.iter_mut().chain(&mut section.right) {
@@ -113,6 +114,9 @@ pub(in crate::project) fn merge(
     selected: &RoadSpec,
     other: &RoadSpec,
 ) -> Result<RoadSpec, CoreError> {
+    if !selected.tangents.is_empty() || !other.tangents.is_empty() {
+        return Err(invalid("Convert smooth points to corners before merging"));
+    }
     if selected.id == other.id || !open(selected) || !open(other) {
         return Err(invalid("Merge two open streets at a shared endpoint"));
     }
@@ -122,8 +126,8 @@ pub(in crate::project) fn merge(
             "Only merge tangent arcs with straight streets or other tangent arcs",
         ));
     }
-    let auto = section::auto(selected).map(|w| w.width);
-    if auto != section::auto(other).map(|w| w.width) {
+    let auto = selected.junction_crosswalk_width;
+    if auto != other.junction_crosswalk_width {
         return Err(invalid("Match automatic crosswalk settings before merging"));
     }
     let (mut a, mut b) = (selected.clone(), other.clone());
@@ -187,7 +191,7 @@ pub(in crate::project) fn merge(
     let offset = result.length - b.length;
     let mut walks = section::manual_points(&a);
 
-    walks.extend(section::manual(&b).iter().map(|w| [w.s + offset, w.width]));
+    walks.extend(b.objects.iter().map(|w| [w.s + offset, w.width]));
     section::set_crossings(&mut result, auto, &walks)?;
     if !selected.types.is_empty() || !other.types.is_empty() {
         result.types = road_limits(&a);

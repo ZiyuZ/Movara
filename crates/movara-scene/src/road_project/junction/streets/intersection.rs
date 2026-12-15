@@ -132,7 +132,7 @@ fn pair(ga: PlanGeometry, gb: PlanGeometry, hits: &mut Vec<[f64; 2]>) {
     }
 }
 
-pub(super) fn pose(g: PlanGeometry, t: f64) -> (f64, f64, f64) {
+pub(in crate::road_project) fn pose(g: PlanGeometry, t: f64) -> (f64, f64, f64) {
     let k = curvature(g);
     let half = k * t * 0.5;
     let d = if k == 0. { t } else { 2. * half.sin() / k };

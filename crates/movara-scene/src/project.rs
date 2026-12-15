@@ -40,11 +40,32 @@ pub struct RoadProject {
     project_id: Uuid,
     revision: u64,
     cloned_from: Option<ProjectRevision>,
+    #[serde(deserialize_with = "read_layout")]
     layout: RoadLayout,
     source: Option<Arc<SourceDocument>>,
     history: History,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     controls: BTreeMap<String, JunctionSettings>,
+}
+
+// A running editor may hand a saved automatic crosswalk template to a
+// restarted host. Keep the junction setting and leave manual objects intact.
+fn extract_junction_width(road: &mut RoadSpec) {
+    if road.auto_junctions
+        && road
+            .objects
+            .first()
+            .is_some_and(|o| o.id == format!("walk-{}", road.id))
+    {
+        road.junction_crosswalk_width = Some(road.objects.remove(0).width);
+    }
+}
+fn read_layout<'de, D: serde::Deserializer<'de>>(input: D) -> Result<RoadLayout, D::Error> {
+    let mut layout = RoadLayout::deserialize(input)?;
+    for road in &mut layout.roads {
+        extract_junction_width(road);
+    }
+    Ok(layout)
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -120,6 +141,8 @@ pub enum LayoutEdit {
         points: Vec<[f64; 2]>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         radii: Vec<Option<f64>>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        tangents: Vec<Option<[f64; 3]>>,
     },
     InsertStreetPoint {
         id: String,
@@ -183,6 +206,8 @@ pub enum LayoutEdit {
         points: Vec<[f64; 2]>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         radii: Vec<Option<f64>>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        tangents: Vec<Option<[f64; 3]>>,
         auto_width: Option<f64>,
     },
     Roads {
@@ -691,19 +716,30 @@ impl LayoutEdit {
                     offset,
                 })
             }
-            Self::StreetPath { id, points, radii } => {
+            Self::StreetPath {
+                id,
+                points,
+                radii,
+                tangents,
+            } => {
                 let road = &layout.roads[index(&id)?];
-                let geometries = crate::road_project::path_geometry(&points, &radii)?;
+                let geometries =
+                    crate::road_project::editable_geometry(&points, &radii, &tangents)?;
                 Self::StreetGeometry {
                     id,
                     geometries,
+                    tangents: if tangents.iter().all(Option::is_none) {
+                        vec![]
+                    } else {
+                        tangents
+                    },
                     radii: if radii.iter().all(Option::is_none) {
                         vec![]
                     } else {
                         radii
                     },
                     points: if points.len() > 2 { points } else { vec![] },
-                    auto_width: section::auto(road).map(|w| w.width),
+                    auto_width: road.junction_crosswalk_width,
                 }
                 .apply(layout, controls, undo)?
             }
@@ -723,7 +759,17 @@ impl LayoutEdit {
                             radii.insert(0, None);
                         }
                     }
-                    return Self::StreetPath { id, points, radii }.apply(layout, controls, undo);
+                    let mut tangents = road.tangents;
+                    if !tangents.is_empty() {
+                        tangents.insert(if front { 0 } else { tangents.len() }, None);
+                    }
+                    return Self::StreetPath {
+                        id,
+                        points,
+                        radii,
+                        tangents,
+                    }
+                    .apply(layout, controls, undo);
                 }
                 if !road.auto_junctions {
                     return Err(invalid("Only drawn streets can be extended"));
@@ -737,7 +783,8 @@ impl LayoutEdit {
                     id,
                     points: vec![],
                     radii: vec![],
-                    auto_width: section::auto(&road).map(|w| w.width),
+                    tangents: vec![],
+                    auto_width: road.junction_crosswalk_width,
                     geometries: road.geometries,
                 }
                 .apply(layout, controls, undo)?
@@ -786,7 +833,7 @@ impl LayoutEdit {
                 }
                 let inverse = Self::StreetCrosswalks {
                     id,
-                    auto_width: section::auto(road).map(|o| o.width),
+                    auto_width: road.junction_crosswalk_width,
                     crossings: section::manual_points(road),
                 };
                 section::set_crossings(road, auto_width, &crossings)?;
@@ -795,7 +842,7 @@ impl LayoutEdit {
             Self::StreetCrossing { id, crossing } => {
                 let r = &layout.roads[index(&id)?];
                 Self::StreetCrosswalks {
-                    auto_width: crossing.then(|| section::auto(r).map_or(3., |w| w.width)),
+                    auto_width: crossing.then(|| r.junction_crosswalk_width.unwrap_or(3.)),
                     crossings: section::manual_points(r),
                     id,
                 }
@@ -820,7 +867,11 @@ impl LayoutEdit {
                 }
                 Self::StreetGeometry {
                     auto_width: if crossing {
-                        Some(section::auto(&layout.roads[index(&id)?]).map_or(3., |w| w.width))
+                        Some(
+                            layout.roads[index(&id)?]
+                                .junction_crosswalk_width
+                                .unwrap_or(3.),
+                        )
                     } else {
                         None
                     },
@@ -828,6 +879,7 @@ impl LayoutEdit {
                     geometries: next.geometries,
                     points: vec![],
                     radii: vec![],
+                    tangents: vec![],
                 }
                 .apply(layout, controls, undo)?
             }
@@ -835,6 +887,7 @@ impl LayoutEdit {
                 id,
                 points,
                 radii,
+                tangents,
                 geometries,
                 auto_width,
             } => {
@@ -848,13 +901,14 @@ impl LayoutEdit {
                     .ok_or_else(|| invalid("Missing street geometry"))?;
                 r.length = last.s + last.length;
                 let old = std::mem::replace(&mut r.geometries, geometries);
-                let previous = section::auto(r).map(|w| w.width);
+                let previous = r.junction_crosswalk_width;
                 let manual = section::manual_points(r);
                 section::set_crossings(r, auto_width, &manual)?;
                 undo.push(Self::StreetGeometry {
                     id,
                     geometries: old,
                     points: std::mem::replace(&mut r.control_points, points),
+                    tangents: std::mem::replace(&mut r.tangents, tangents),
                     radii: std::mem::replace(&mut r.corner_radii, radii),
                     auto_width: previous,
                 })
@@ -895,7 +949,8 @@ impl LayoutEdit {
                     speeds,
                 })
             }
-            Self::AddRoad { road, index } => {
+            Self::AddRoad { mut road, index } => {
+                extract_junction_width(&mut road);
                 let at = index.unwrap_or(layout.roads.len());
                 if at > layout.roads.len() {
                     return Err(invalid(format!(
@@ -1066,7 +1121,7 @@ mod tests {
             crossing: false,
         };
         let net = apply(&mut p, shifted)?.unwrap();
-        assert_eq!(net.crosswalks.len(), 1);
+        assert!(net.crosswalks.is_empty());
         assert!(p.controls.is_empty());
         assert!(apply(&mut p, stop).is_err());
         let net = p.transact(p.base(), ProjectAction::Undo)?.unwrap();

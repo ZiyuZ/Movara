@@ -99,9 +99,6 @@ fn street(
     let mut road = straight_street(id, points[0], points[points.len() - 1], crossing)?;
     road.geometries = vec![g];
     road.length = g.length;
-    for walk in &mut road.objects {
-        walk.s = g.length * 0.5
-    }
     Ok(road)
 }
 
