@@ -14,9 +14,9 @@ pub(super) fn validate(road: &RoadSpec) -> Result<(), CoreError> {
                 ));
             }
             let inner = &side[i - 1];
-            if l.widths.len() != 1 || inner.widths.len() != 1 {
+            if l.widths.len() != 1 {
                 return Err(invalid(
-                    "Use constant widths for both lanes of a transition",
+                    "Use a constant width for the outer lane of a transition",
                 ));
             }
             let (a, b) = (t.wide.min(t.tip), t.wide.max(t.tip));
@@ -24,7 +24,7 @@ pub(super) fn validate(road: &RoadSpec) -> Result<(), CoreError> {
                 || !t.tip.is_finite()
                 || a <= 0.
                 || b >= road.length
-                || b - a < 2. * (l.widths[0].a + inner.widths[0].a)
+                || b - a + 1e-7 < 2. * (l.widths[0].a + section::width_at(inner, t.wide))
             {
                 return Err(invalid(
                     "Lengthen the transition and keep both ends inside the street",

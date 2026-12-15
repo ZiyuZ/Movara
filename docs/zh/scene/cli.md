@@ -32,6 +32,7 @@ cli=.cache/target/debug/movara-scene
 | `prepend_street` | 字符串 `id`、新起点 `start` | 从起点向外[相切续画](authoring.md#相切续画)。已有自动圆角控制点时在首部插入一点并重算圆角 |
 | `extend_street` | 字符串 `id`、新终点 `end` | 从末端相切续画。已有自动圆角控制点时在尾部追加一点并重算圆角 |
 | `street_crossing` | 字符串 `id`、布尔值 `crossing` | 单独切换自绘道路的路口横道，保持参考线参数不变 |
+| `junction_geometry` | 自动路口 `id`、`geometry` | 设置[路口几何](authoring.md#进口与街角)，例如 `{"clearance":8,"crossing_offset":2,"stop_gap":2.5}`，单位为米。`null` 恢复默认值 |
 | `junction_control` | 自动路口 `id`、`control` | `signals` 设置信号控制，`all_stop` 设置全向停车让行，`null` 恢复默认控制 |
 | `junction_turns` | 自动路口 `id`、字符串数组 `prohibited` | 替换该路口全部禁行方向，空数组恢复默认转向。每个进口至少保留一个方向 |
 | `street_taper` | 字符串 `road`、带符号的 `lane`、`taper` | 在同向最外侧机动车道上设置[车道渐变](authoring.md#车道渐变与分合流)。例如 `{"wide":60,"tip":100,"mode":"shared"}`。宽端和窄端按参考线里程计量，单位为米。`mode` 取 `shared`、`inner` 或 `outer`。`taper` 为 `null` 时移除 |

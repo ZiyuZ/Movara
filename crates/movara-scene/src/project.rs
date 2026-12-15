@@ -97,9 +97,47 @@ pub enum JunctionControl {
     AllStop,
 }
 
+/// Distances in metres, shared by the arms of a generated junction.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JunctionGeometry {
+    /// Extra clearance beyond the widest carriageway before angle correction.
+    pub clearance: f64,
+    /// From the junction boundary to the nearest crosswalk edge.
+    pub crossing_offset: f64,
+    /// From the upstream crosswalk edge (or junction boundary) to the stop line.
+    pub stop_gap: f64,
+}
+
+impl Default for JunctionGeometry {
+    fn default() -> Self {
+        Self {
+            clearance: 6.,
+            crossing_offset: 0.5,
+            stop_gap: 1.,
+        }
+    }
+}
+
+impl JunctionGeometry {
+    pub(crate) fn validate(self) -> Result<(), CoreError> {
+        if !(2.0..=30.).contains(&self.clearance)
+            || !(0.0..=20.).contains(&self.crossing_offset)
+            || !(0.5..=20.).contains(&self.stop_gap)
+        {
+            return Err(invalid(
+                "Use 2–30 m clearance, 0–20 m crosswalk offset and 0.5–20 m stop gap",
+            ));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct JunctionSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub geometry: Option<JunctionGeometry>,
     pub control: Option<JunctionControl>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub prohibited: BTreeSet<String>,
@@ -118,6 +156,10 @@ pub enum LayoutEdit {
     JunctionControl {
         id: String,
         control: Option<JunctionControl>,
+    },
+    JunctionGeometry {
+        id: String,
+        geometry: Option<JunctionGeometry>,
     },
     JunctionTurns {
         id: String,
@@ -357,6 +399,10 @@ impl RoadProject {
         crate::road_project::resolve(&self.layout, &self.controls)
     }
 
+    pub fn junction_geometry(&self, id: &str) -> Option<JunctionGeometry> {
+        self.controls.get(id).and_then(|s| s.geometry)
+    }
+
     pub fn junction_control(&self, id: &str) -> Option<JunctionControl> {
         self.controls.get(id).and_then(|s| s.control)
     }
@@ -497,6 +543,7 @@ impl RoadProject {
                         || edits.iter().any(|e| {
                             matches!(e,
                                 LayoutEdit::JunctionControl { id: k, .. }
+                                | LayoutEdit::JunctionGeometry { id: k, .. }
                                 | LayoutEdit::JunctionTurns { id: k, .. } if k == id
                             )
                         })
@@ -512,6 +559,12 @@ impl RoadProject {
                     inverse.push(LayoutEdit::JunctionControl {
                         id: id.clone(),
                         control: previous.control,
+                    });
+                }
+                if previous.geometry.is_some() {
+                    inverse.push(LayoutEdit::JunctionGeometry {
+                        id: id.clone(),
+                        geometry: previous.geometry,
                     });
                 }
                 if !previous.prohibited.is_empty() {
@@ -668,6 +721,17 @@ impl LayoutEdit {
                 undo.push(Self::JunctionControl {
                     id,
                     control: previous,
+                })
+            }
+            Self::JunctionGeometry { id, geometry } => {
+                let settings = controls.entry(id.clone()).or_default();
+                let previous = std::mem::replace(&mut settings.geometry, geometry);
+                if *settings == JunctionSettings::default() {
+                    controls.remove(&id);
+                }
+                undo.push(Self::JunctionGeometry {
+                    id,
+                    geometry: previous,
                 })
             }
             Self::JunctionTurns { id, prohibited } => {

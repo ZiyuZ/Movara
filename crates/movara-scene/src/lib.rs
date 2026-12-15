@@ -2,7 +2,8 @@
 mod changes;
 mod project;
 pub use project::{
-    JunctionControl, LayoutEdit, ProjectAction, ProjectRevision, RoadProject, RoadSettings,
+    JunctionControl, JunctionGeometry, LayoutEdit, ProjectAction, ProjectRevision, RoadProject,
+    RoadSettings,
 };
 mod road_project;
 mod sight;

@@ -791,3 +791,54 @@ fn marking_style_survives_history_resize_and_split() -> Result<(), CoreError> {
     apply(&mut p, merge())?;
     Ok(())
 }
+
+#[test]
+fn junction_geometry_moves_the_boundaries_walks_and_stop_lines_as_one_edit() -> Result<(), CoreError>
+{
+    let mut p = RoadProject::blank("Junction".into());
+    for (id, start, end) in [(1, [-100., 0.], [100., 0.]), (2, [0., -100.], [0., 100.])] {
+        p.transact(
+            p.base(),
+            ProjectAction::Apply(vec![LayoutEdit::AddRoad {
+                road: Box::new(straight_street(id, start, end, true)?),
+                index: None,
+            }]),
+        )?;
+    }
+    let id = "auto:1+2";
+    let edit = |clearance| json!([{"kind":"junction_geometry","id":id,"geometry":{"clearance":clearance,"crossing_offset":2.,"stop_gap":3.}}]);
+    let network = apply(&mut p, edit(8.))?;
+    assert_eq!(network.crosswalks.len(), 4);
+    assert_eq!(network.signals.len(), 4);
+    {
+        let resolved = p.resolved_layout()?;
+        for r in resolved.roads.iter().filter(|r| r.junction_id.is_none()) {
+            assert!((r.length - 88.5).abs() < 1e-7);
+            let walk = r
+                .objects
+                .iter()
+                .find(|o| o.object_type == "crosswalk")
+                .unwrap();
+            let line = r.objects.iter().find(|o| o.name == "Stop line").unwrap();
+            assert!((walk.s.min(r.length - walk.s) - walk.width / 2. - 2.).abs() < 1e-7);
+            assert!(((line.s - walk.s).abs() - walk.width / 2. - 3.).abs() < 1e-7);
+            assert_eq!(r.signals[0].s, line.s);
+        }
+    }
+    let before = p.clone();
+    assert!(apply(&mut p, edit(-1.)).is_err());
+    assert_eq!(before, p);
+    p.transact(
+        p.base(),
+        ProjectAction::Apply(vec![LayoutEdit::RemoveRoad { id: "2".into() }]),
+    )?;
+    assert!(p.junction_geometry(id).is_none());
+    p.transact(p.base(), ProjectAction::Undo)?;
+    assert_eq!(p.junction_geometry(id), before.junction_geometry(id));
+    apply(
+        &mut p,
+        json!([{"kind":"junction_geometry","id":id,"geometry":null}]),
+    )?;
+    assert!(p.junction_geometry(id).is_none());
+    Ok(())
+}

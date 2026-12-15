@@ -340,7 +340,42 @@ fn trim_dividers(road: &mut RoadSpec) {
     }
 }
 
-fn attach(part: &mut RoadSpec, at_start: bool, junction: &str, walk: Option<f64>) {
+// The two stop lines delimit the portion available for mid-block crossings.
+fn check_approach_space(part: &RoadSpec) -> Result<(), CoreError> {
+    let mut lo = 0.;
+    let mut hi = part.length;
+    for signal in &part.signals {
+        if signal.orientation == "-" {
+            lo = signal.s + 0.5;
+        } else {
+            hi = signal.s - 0.5;
+        }
+    }
+    if lo > hi
+        || part
+            .objects
+            .iter()
+            .filter(|w| w.object_type == "crosswalk")
+            .any(|w| {
+                let a = w.s - w.width / 2.;
+                let b = w.s + w.width / 2.;
+                if w.id.starts_with("crossing-") {
+                    a < lo || b > hi
+                } else if w.id.ends_with(":start") {
+                    b > hi
+                } else {
+                    a < lo
+                }
+            })
+    {
+        return Err(invalid(
+            "Leave room between stop lines and adjacent crossings",
+        ));
+    }
+    Ok(())
+}
+
+fn attach(part: &mut RoadSpec, at_start: bool, junction: &str, walk: Option<f64>, offset: f64) {
     let link = Some(RoadLinkTarget {
         element_type: LinkElementType::Junction,
         element_id: junction.into(),
@@ -359,7 +394,7 @@ fn attach(part: &mut RoadSpec, at_start: bool, junction: &str, walk: Option<f64>
                 part.id,
                 if at_start { "start" } else { "end" }
             ),
-            station(0.5 + width / 2.),
+            station(offset + width / 2.),
             width,
         ));
     }
@@ -692,7 +727,18 @@ pub(crate) fn resolve<'a>(
                 }
                 let angle = (x - y).sin().abs().min(1.).asin();
                 let width = section::widest_side(a, s).max(section::widest_side(b, t));
-                let setback = (6. + width) / (angle / 2.).tan();
+                let suffix = if ordinal == 0 {
+                    String::new()
+                } else {
+                    format!(":{ordinal}")
+                };
+                let id = format!("auto:{}+{}{suffix}", b.id, a.id);
+                let geometry = controls
+                    .get(&id)
+                    .and_then(|c| c.geometry)
+                    .unwrap_or_default();
+                geometry.validate()?;
+                let setback = (geometry.clearance + width) / (angle / 2.).tan();
                 // Put the phase boundary halfway between the two undirected axes.
                 // A fixed 45° world boundary can assign both streets the same green.
                 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
@@ -713,15 +759,10 @@ pub(crate) fn resolve<'a>(
                     ));
                 }
                 let junction = nodes.len();
-                let suffix = if ordinal == 0 {
-                    String::new()
-                } else {
-                    format!(":{ordinal}")
-                };
                 nodes.push((
                     JunctionSpec {
                         signal_heading: bisector.rem_euclid(FRAC_PI_2) - FRAC_PI_4,
-                        id: format!("auto:{}+{}{suffix}", b.id, a.id),
+                        id,
                         name: format!("Junction {} + {}{suffix}", b.id, a.id),
                         connections: vec![],
                     },
@@ -832,17 +873,20 @@ pub(crate) fn resolve<'a>(
             }
             let start = prev.map_or(lo, |c| c.at + c.setback);
             let end = next.map_or(source.length - hi, |c| c.at - c.setback);
-            if end - start < 10. - 1e-7
-                && [prev, next]
-                    .into_iter()
-                    .flatten()
-                    .any(|c| c.junction.is_none())
-            {
-                return Err(invalid(
-                    "Leave 10 m between transitions, junctions and road ends",
-                ));
-            }
-            if end - start < 10. - 1e-7 {
+            let has_transition = [prev, next]
+                .into_iter()
+                .flatten()
+                .any(|c| c.junction.is_none());
+            if has_transition && (prev.is_none() || next.is_none()) {
+                if end - start < 3. - 1e-7 {
+                    return Err(invalid(
+                        "Leave 3 m of clear road at the end of a transition",
+                    ));
+                }
+            } else if end - start < 10. - 1e-7 {
+                if has_transition {
+                    return Err(invalid("Leave 10 m between transitions and junctions"));
+                }
                 return Err(invalid(format!(
                     "Road {} needs 10 m of clear street beyond each junction. Extend the road or move the crossing",
                     source.id
@@ -858,7 +902,17 @@ pub(crate) fn resolve<'a>(
                 let (node, arms, tee) = &mut nodes[junction];
                 let branch = cut.at == 0. || cut.at == source.length;
                 let automatic = source.junction_crosswalk_width;
-                attach(&mut part, at_start, &node.id, automatic);
+                let geometry = controls
+                    .get(&node.id)
+                    .and_then(|c| c.geometry)
+                    .unwrap_or_default();
+                attach(
+                    &mut part,
+                    at_start,
+                    &node.id,
+                    automatic,
+                    geometry.crossing_offset,
+                );
                 let setting = controls.get(&node.id).and_then(|s| s.control);
                 if setting.is_some() || !*tee || branch {
                     let stop = setting.map_or(*tee, |c| c == crate::JunctionControl::AllStop);
@@ -869,19 +923,18 @@ pub(crate) fn resolve<'a>(
                         (false, false) => Control::LightAtEnd,
                     };
                     control(&mut part, kind);
-                    if let Some(width) = automatic {
-                        let setback = width + 1.5;
-                        if part.length < setback + 0.5 {
-                            return Err(invalid("Crosswalk leaves no space for the stop line"));
-                        }
-                        let s = if at_start {
-                            setback
-                        } else {
-                            part.length - setback
-                        };
-                        part.signals.last_mut().unwrap().s = s;
-                        part.objects.last_mut().unwrap().s = s;
+                    let setback = automatic.map_or(0., |width| width + geometry.crossing_offset)
+                        + geometry.stop_gap;
+                    if part.length < setback + 0.5 {
+                        return Err(invalid("Crosswalk leaves no space for the stop line"));
                     }
+                    let s = if at_start {
+                        setback
+                    } else {
+                        part.length - setback
+                    };
+                    part.signals.last_mut().unwrap().s = s;
+                    part.objects.last_mut().unwrap().s = s;
                     let signal = part.signals.last_mut().unwrap();
                     let line = part.objects.last_mut().unwrap();
                     let cross = &part.lane_sections[0];
@@ -903,6 +956,7 @@ pub(crate) fn resolve<'a>(
                 });
             }
             section::finish_walks(&mut part)?;
+            check_approach_space(&part)?;
             trim_dividers(&mut part);
             ends[axis][1] = resolved.roads.len();
             resolved.roads.push(part);

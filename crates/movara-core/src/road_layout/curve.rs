@@ -411,7 +411,7 @@ impl LanePath {
             {
                 return Err(map_error("Invalid lane transition span"));
             }
-            let inner = lanes[index - 1].width_at(&road.id, 0.)?;
+            let inner = lanes[index - 1].width_at(&road.id, t.tip)?;
             let outer = lanes[index].width_at(&road.id, t.wide)?;
             if inner <= 0. || outer <= 0. {
                 return Err(map_error("Invalid lane transition width"));

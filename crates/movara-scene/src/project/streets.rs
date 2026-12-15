@@ -161,58 +161,7 @@ fn reversed_join(ends: [Point; 2], other: &RoadSpec) -> Result<Option<bool>, Cor
     })
 }
 
-impl RoadProject {
-    /// Start with [forward, reverse] lane counts. At an adjoining end,
-    /// inherit the existing cross section in the new road's direction.
-    /// A second, incompatible connection is rejected when compiling the edit.
-    pub fn draw_street(
-        &self,
-        start: Point,
-        through: Option<Point>,
-        end: Point,
-        crossing: bool,
-        counts: [usize; 2],
-    ) -> Result<LayoutEdit, CoreError> {
-        check_counts(counts)?;
-        let id = self
-            .layout
-            .roads
-            .iter()
-            .filter_map(|r| r.id.parse::<i64>().ok())
-            .max()
-            .unwrap_or(0)
-            .max(0)
-            .checked_add(1)
-            .ok_or_else(|| invalid("No available road ID"))?;
-        let mut road = match through {
-            Some(p) => crate::curved_street(id, start, p, end, crossing)?,
-            None => crate::straight_street(id, start, end, crossing)?,
-        };
-        section::resize(&mut road, counts);
-        for other in self.layout.roads.iter().filter(|r| open(r)) {
-            if let Some(flip) = reversed_join([start, end], other)? {
-                crate::road_project::validate_axis(other)?;
-                let p = point(other, 0.)?;
-                let at = if near(start, p) || near(end, p) {
-                    0.
-                } else {
-                    other.length
-                };
-                let mut widths = section::profile(other, at);
-                if flip {
-                    widths.reverse();
-                }
-                section::initialise(&mut road, widths);
-                break;
-            }
-        }
-        Ok(LayoutEdit::AddRoad {
-            road: Box::new(road),
-            index: None,
-        })
-    }
-}
-
+mod connection;
 fn check_counts(counts: [usize; 2]) -> Result<(), CoreError> {
     if counts.iter().any(|n| !(1..=4).contains(n)) {
         return Err(invalid("Choose 1 to 4 driving lanes in each direction"));
@@ -572,6 +521,7 @@ pub(super) fn replace<const N: usize>(
                     id,
                     JunctionSettings {
                         control: settings.control,
+                        geometry: settings.geometry,
                         prohibited,
                     },
                 )
@@ -592,6 +542,13 @@ pub(super) fn replace<const N: usize>(
             LayoutEdit::JunctionControl {
                 id: id.clone(),
                 control: next.control,
+            }
+            .apply(layout, controls, undo)?;
+        }
+        if old.geometry != next.geometry {
+            LayoutEdit::JunctionGeometry {
+                id: id.clone(),
+                geometry: next.geometry,
             }
             .apply(layout, controls, undo)?;
         }

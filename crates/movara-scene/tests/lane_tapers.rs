@@ -283,3 +283,86 @@ fn unequal_widths_follow_a_curved_axis_in_both_directions() -> Result<(), CoreEr
     assert!((net.sample_lane_geometry(l.index, l.length)?.width - 3.1).abs() < 1e-6);
     Ok(())
 }
+
+#[test]
+fn connect_existing_roads_from_either_end_without_resizing() -> Result<(), CoreError> {
+    for reverse in [false, true] {
+        let mut p = RoadProject::blank("Link".into());
+        let mut edits = vec![];
+        for (id, a, b) in [(1, 0., 100.), (2, 300., 200.)] {
+            edits.push(LayoutEdit::AddRoad {
+                road: Box::new(straight_street(id, [a, 0.], [b, 0.], true)?),
+                index: None,
+            });
+        }
+        p.transact(p.base(), ProjectAction::Apply(edits))?;
+        change(
+            &mut p,
+            json!([{"kind":"street_lanes","id":"2","forward":2,"reverse":2},{"kind":"lane_widths","road":"2","lane":-1,"points":[[0,3.2]]}]),
+        )?;
+        let old = p.layout().clone();
+        let (a, b) = if reverse { (200., 100.) } else { (100., 200.) };
+        let edit = p.draw_street([a, 0.], None, [b, 0.], true, [1, 1])?;
+        let net = p
+            .transact(p.base(), ProjectAction::Apply(vec![edit]))?
+            .unwrap();
+        check_seams(&net)?;
+        assert_eq!(&p.layout().roads[..2], old.roads.as_slice());
+        assert_eq!(net.entry_lanes.len(), 3);
+        assert_eq!(net.exit_lanes.len(), 3);
+        assert_eq!(net.sidewalk_links.len(), 8);
+        p.transact(p.base(), ProjectAction::Undo)?;
+        assert_eq!(p.layout(), &old);
+    }
+    Ok(())
+}
+
+#[test]
+fn extend_from_narrow_end_adds_several_stages_in_one_edit() -> Result<(), CoreError> {
+    let mut p = RoadProject::blank("Extend".into());
+    let edit = p.draw_street([0., 0.], None, [80., 0.], false, [1, 1])?;
+    p.transact(p.base(), ProjectAction::Apply(vec![edit]))?;
+    let original = p.layout().clone();
+    for through in [None, Some([160., 20.])] {
+        let edits =
+            p.draw_connection([80., 0.], through, [240., 0.], true, [1, 1], Some([4, 2]))?;
+        assert_eq!(edits.len(), 3);
+        let net = p.transact(p.base(), ProjectAction::Apply(edits))?.unwrap();
+        check_seams(&net)?;
+        assert_eq!(net.entry_lanes.len(), 3);
+        assert_eq!(net.exit_lanes.len(), 5);
+        p.transact(p.base(), ProjectAction::Undo)?;
+        assert_eq!(p.layout(), &original);
+    }
+    Ok(())
+}
+
+#[test]
+fn harbor_avenue_connects_ferry_road_to_south_quay_in_one_action() -> Result<(), CoreError> {
+    let mut p: RoadProject = serde_json::from_str(include_str!(
+        "../../../assets/maps/HarborAvenue.movara.json"
+    ))
+    .unwrap();
+    let before = p.layout().clone();
+    let initial = p.compile()?.unwrap();
+    assert_eq!(initial.junction_centers.len(), 12);
+    let edits = p.draw_connection([12., -125.], None, [82., -125.], true, [1, 1], None)?;
+    assert_eq!(edits.len(), 2);
+    let net = p.transact(p.base(), ProjectAction::Apply(edits))?.unwrap();
+    assert_eq!(net.entry_lanes.len() + 3, initial.entry_lanes.len());
+    assert_eq!(net.exit_lanes.len() + 4, initial.exit_lanes.len());
+    let mut world = OpenWorldTraffic::new_with_clear_junctions(
+        net,
+        TrafficFlowConfig {
+            target_vehicle_count: 42,
+            ..Default::default()
+        },
+        42,
+    )?;
+    for _ in 0..150 {
+        world.step(0.02)?;
+    }
+    p.transact(p.base(), ProjectAction::Undo)?;
+    assert_eq!(p.layout(), &before);
+    Ok(())
+}
