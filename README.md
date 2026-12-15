@@ -27,7 +27,7 @@
 ---
 
 > [!IMPORTANT]
-> Movara is in a platform redesign. The current distribution runs headlessly. See the [Web workbench proposal](docs/zh/web-client-proposal.md). Architecture, APIs, and data formats are actively evolving. Complete English documentation will be synced for the first release. Active design specifications are currently maintained in Simplified Chinese.
+> Movara is in a platform redesign. The current distribution runs headlessly. See the [workbench design](docs/zh/workbench.md). Architecture, APIs, and data formats are actively evolving. Complete English documentation will be synced for the first release. Active design specifications are currently maintained in Simplified Chinese.
 
 ## Overview
 

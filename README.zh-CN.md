@@ -21,7 +21,7 @@
     <a href="https://ziyuz.github.io/Movara/">在线文档</a> ·
     <a href="docs/zh/requirements.md">平台需求</a> ·
     <a href="docs/zh/core/core.md">核心设计</a> ·
-    <a href="docs/zh/web-client-proposal.md">Web 工作台提案</a> ·
+    <a href="docs/zh/workbench.md">工作台设计</a> ·
     <a href="docs/zh/python-api/README.md">Python API</a> ·
     <a href="docs/zh/ROADMAP.md">路线图</a>
   </p>
@@ -30,7 +30,7 @@
 ---
 
 > [!IMPORTANT]
-> Movara 当前处于平台重构阶段，当前主线提供无头工具，Web 工作台尚在规划中，架构、接口和数据格式仍在演进。
+> Movara 正在重构平台。主线提供无头工具，图形工作台处于本地原型验证阶段。架构、接口和数据格式仍在演进。
 
 ## 项目目标
 
@@ -51,10 +51,10 @@ cargo run --locked -p movara-server -- --lockstep --scene assets/examples/distri
 
 | 模块 | 入口 | 内容 |
 | --- | --- | --- |
-| 平台总览 | [平台需求](docs/zh/requirements.md) / [路线图](docs/zh/ROADMAP.md) / [工程待办](docs/zh/TODO.md) / [开发指南](docs/zh/development.md) | 定位边界、交付阶段、工程规范与开发进度 |
+| 平台总览 | [平台需求](docs/zh/requirements.md) / [平台架构](docs/zh/platform.md) / [路线图](docs/zh/ROADMAP.md) / [工程待办](docs/zh/TODO.md) / [开发指南](docs/zh/development.md) | 定位边界、交付阶段、工程规范与开发进度 |
 | 核心设计 | [核心设计](docs/zh/core/core.md) / [路网与空间](docs/zh/core/network.md) / [主体设计](docs/zh/core/agents/README.md) / [执行与记录](docs/zh/core/execution.md) | 世界模型、双推进模式、坐标规范、主体行为与录制分支 |
 | 场景制作与编译 | [组件设计](docs/zh/scene/README.md) / [Agent 编辑接口](docs/zh/scene/authoring.md) / [命令行](docs/zh/scene/cli.md) | 工程编辑、空间查询、编译产物与仿真输入 |
-| Web 工作台提案 | [Web 工作台提案](docs/zh/web-client-proposal.md) | 浏览器、桌面、工程编辑和驾驶的验收目标 |
+| 工作台 | [工作台设计](docs/zh/workbench.md) | 场景编辑、实验编排、主试控制与驾驶视图 |
 | Python API | [Python API 概览](docs/zh/python-api/README.md) | 进程内直连、远端会话、控制回合、事件回调与示例 |
 
 ## 许可证

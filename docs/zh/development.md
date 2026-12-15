@@ -9,6 +9,7 @@
 | 仿真核心 | `crates/movara-core` | 地图解析、世界状态、主体行为、运动、接触、事件与快照 |
 | [场景制作与编译](scene/README.md) | `crates/movara-scene` | 工程编辑命令行、道路编译、源地图与场景包路网读取 |
 | 独立服务端 | `crates/movara-server` | 无界面命令行运行与局域网多终端托管 |
+| [本地工作台](workbench.md) | `workbench/` | 工程入口、平面地图、道路检查与交通试跑 |
 | Python 绑定 | `crates/movara-py` | 通过 `PyO3` 导出进程内 Python 扩展模块 |
 | Python 接口 | `python/` | Python 本地与远程会话、实验配置、测试和性能基准 |
 
@@ -26,7 +27,28 @@
 
 ## 平台与技术路线
 
-在 Linux 原生文件系统中使用 Bash、Rust stable（2024 edition）、C 链接器、just、uv 和 Python 3.14 或更新版本。检查代码需要 rustfmt 与 Clippy。文档维护使用 rumdl 和 Bun。浏览器及桌面工作台的目标见[路线图](ROADMAP.md)。
+在 Linux 原生文件系统中使用 Bash、Rust stable（2024 edition）、C 链接器、just、uv 和 Python 3.14 或更新版本。检查代码需要 rustfmt 与 Clippy。文档维护使用 rumdl 和 Bun。[工作台](workbench.md)优先在 Windows 浏览器中联调。目标模块与接口见[平台架构](platform.md)。
+
+### 工作台开发与桌面联调
+
+工作台原型位于本地忽略目录 `workbench/`。仓库根目录的 justfile 按需加载 `workbench/prototype.just`，常规 Rust 构建和测试可独立执行。以下命令适用于已有原型的开发环境。
+
+在 WSL 的 Linux 文件系统中安装 Rust、Bun、Node.js 和 just，执行 `just workbench`。Windows 浏览器打开 `http://localhost:4173/`。Vite 在同一端口提供界面和热更新，通过 `/session` 转发到本机回环地址上端口为 4174 的 Rust 服务。
+
+- 修改样式或 React 组件后自动更新页面。需要重建模块时，Vite 自动重载。
+- 修改 Core、Scene 或原型宿主的 Rust 源码后自动构建。构建成功时重启宿主并重载页面，失败时保留运行中的宿主，在终端显示 Cargo 诊断。
+- 每条连接独立持有一个工程和一次试跑。开发模式下重载或断线会直接释放会话，重新连接后从工程入口开始。
+
+浏览器回归测试需要已启动的工作台。在 `workbench/` 执行以下命令。若已安装兼容的 Chromium，可设置 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指向可执行文件，跳过安装。通过 `MOVARA_WORKBENCH_URL` 选择测试入口。
+
+```sh
+./node_modules/.bin/playwright install chromium
+bun run test
+```
+
+React 负责面板与交互。高频帧直接更新渲染缓冲。平面地图独立绘制，透视与驾驶视图共用一个三维引擎。优先验证 WebGPU，WebGL2 按支持范围验收功能，单独报告性能。页面内独立运行的示例另行验证 WASM。
+
+桌面封装阶段启用 [WSL 互操作](https://learn.microsoft.com/windows/wsl/filesystems)，在 Bash 中调用 Windows 的 `cargo.exe`，使用 MSVC 工具链构建原生程序。通过 `--target-dir` 指定独立的 Windows 本地缓存。Tauri 负责服务生命周期、文件选择和[原生窗口控制](https://v2.tauri.app/learn/window-customization/)。浏览器直接连接服务即可开发和使用工作台。
 
 ## 开发命令
 
@@ -94,7 +116,7 @@ just test-python
 正式文档全部统一归口在根 `docs/` 下，按 `zh/` 与 `en/` 平级组织：
 
 - `docs/diagrams/` 保存图表渲染器与源码。
-- `docs/zh/` 与 `docs/en/` 组织平台、核心、场景、Web 工作台、Python API 与图示。
+- `docs/zh/` 与 `docs/en/` 组织平台、核心、场景、工作台、Python API 与图示。
 
 仓库根目录维护英文主入口 `README.md` 与中文入口 `README.zh-CN.md`。开发期以 `zh/` 中文文档为主维护，在 `en/` 保留占位说明，并于首个正式 Release 前同步生成完整英文文档。
 

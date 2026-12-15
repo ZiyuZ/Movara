@@ -6,64 +6,64 @@ const coreModule = { height: 80, titleSize: 16 };
 export default flowDiagram({
     out: { zh: 'docs/zh/figures/core/architecture-overview.svg' },
     width: 1200,
-    title: { zh: 'Movara 总体架构与三种运行形态' },
+    title: { zh: 'Movara 仿真执行与运行宿主' },
     layout: col({ gap: 64 }, [
         row({ gap: 26, equalWidth: true, equalHeight: true }, [
             group('mode_headless', {
-                title: '形态一 · 无头批跑（锁步）',
+                title: '无头批跑',
                 child: col({ gap: 16 }, [
                     card('py_app', {
                         height: 66,
                         tone: 'primaryStrong',
-                        title: 'Python 实验与强化学习',
-                        lines: ['批量评估 · 策略训练 · 检查点分叉'],
+                        title: 'Rust 实验程序',
+                        lines: ['批量评估 · 对照实验 · 检查点分叉'],
                     }),
-                    card('bind_py', { ...bindingPill, title: 'movara-py (PyO3)' }),
+                    card('bind_py', { ...bindingPill, title: '进程内调用' }),
                 ]),
             }),
             group('mode_standalone', {
-                title: '形态二 · 单机一体',
+                title: '本机交互',
                 child: col({ gap: 16 }, [
                     card('web_app', {
                         height: 66,
                         tone: 'primaryStrong',
-                        title: 'Web 工作台（规划）',
-                        lines: ['2D 态势控制台 ⇄ 3D 视景'],
+                        title: '浏览器或桌面工作台',
+                        lines: ['场景编辑 · 交通配置 · 实验与回放'],
                     }),
-                    card('web_adapter', { ...bindingPill, title: 'WASM / 原生适配' }),
+                    card('web_adapter', { ...bindingPill, title: 'movara-server · HTTP 与 WebSocket' }),
                 ]),
             }),
             group('mode_lan', {
-                title: '形态三 · 局域网多终端（实时）',
+                title: '局域网多终端',
                 child: col({ gap: 16 }, [
                     row({ gap: 12, equalWidth: true, equalHeight: true }, [
                         card('lan_host', {
                             height: 66,
                             tone: 'default',
-                            title: '主试端 (2D)',
+                            title: '主试端',
                             titleSize: 15,
                             lines: ['监控 · 事件触发'],
                         }),
                         card('lan_client', {
                             height: 66,
                             tone: 'default',
-                            title: '被试端 (3D)',
+                            title: '被试端',
                             titleSize: 15,
-                            lines: ['驾驶席 · 行人端'],
+                            lines: ['车前 · 座舱'],
                         }),
                     ]),
-                    card('bind_server', { ...bindingPill, title: 'movara-server (LAN)' }),
+                    card('bind_server', { ...bindingPill, title: 'movara-server · 会话与订阅' }),
                 ]),
             }),
         ]),
         group('core', {
             tone: 'container',
-            title: 'movara-core · Rust 核心（右手 Z-up）',
+            title: 'movara-runtime · 调度与记录     ／     movara-core · 世界与逻辑步',
             child: grid({ columns: 3, gapX: 22, gapY: 18, rowHeight: 80 }, [
                 card('m_map', {
                     ...coreModule,
                     tone: 'primary',
-                    title: 'OpenDRIVE 与空间查询',
+                    title: '内部路网与空间查询',
                     lines: ['道路几何 · 车道拓扑 · 高程 · 信号'],
                 }),
                 card('m_agents', {
@@ -102,12 +102,12 @@ export default flowDiagram({
     edges: [
         edge('mode_headless.bottom', 'core.top', {
             vertical: true,
-            label: '进程内直连',
+            label: '直接执行',
             labelOffset: { dx: 48, dy: 4 },
         }),
         edge('mode_standalone.bottom', 'core.top', {
             vertical: true,
-            label: '本地调用',
+            label: '创建与控制',
             labelOffset: { dx: 102, dy: 4 },
         }),
         edge('mode_lan.bottom', 'core.top', {
