@@ -42,38 +42,29 @@ impl Join {
         let front = self.a.side == 0;
         let back = self.b.side == 0;
         let mut lanes = section::profile(&roads[a], if front { 0. } else { roads[a].length });
-        let mut walks = section::sidewalks(&roads[a]);
+        let mut walks = section::sidewalks(&roads[a], if front { 0. } else { roads[a].length });
         if front {
             walks.reverse();
             lanes.reverse();
         }
         let mut next = section::profile(&roads[b], if back { 0. } else { roads[b].length });
-        let mut other = section::sidewalks(&roads[b]);
+        let mut other = section::sidewalks(&roads[b], if back { 0. } else { roads[b].length });
         if !back {
             other.reverse();
             next.reverse();
-        }
-        if walks != other {
-            return Err(invalid(
-                "Match sidewalk widths at the shared endpoint before joining",
-            ));
         }
         if lanes.iter().zip(&next).any(|(x, y)| x.len() != y.len()) {
             return Err(invalid(
                 "Match lane counts at the shared endpoint before joining",
             ));
         }
-        if lanes
-            .iter()
-            .flatten()
-            .zip(next.iter().flatten())
-            .any(|(x, y)| (x - y).abs() > 1e-7)
-        {
-            return Err(invalid(
-                "Match lane widths at the shared endpoint before joining",
-            ));
-        }
         if self.trim == 0. {
+            if a != b {
+                let [first, second] = roads.get_disjoint_mut([a, b]).unwrap();
+                section::blend_join(first, front, second, back)?;
+                section::finish_walks(first)?;
+                section::finish_walks(second)?;
+            }
             return link(roads, a, front, b, back);
         }
         let mut p = roads[a].eval_reference_line(if front { 0. } else { roads[a].length })?;
@@ -88,20 +79,34 @@ impl Join {
         let geometries = tangent_path(&id, p, q)?;
         if geometries.iter().any(|g| {
             let side = usize::from(curvature(*g) > 0.);
-            curvature(*g).abs() >= 1. / (lanes[side].iter().sum::<f64>() + walks[side])
+            curvature(*g).abs()
+                >= 1.
+                    / ((lanes[side].iter().sum::<f64>() + walks[side])
+                        .max(next[side].iter().sum::<f64>() + other[side]))
         }) {
             return Err(invalid(
                 "Insufficient sidewalk clearance. Move the road ends or widen the bend",
             ));
         }
         let mut bend = crate::straight_street(1, [0., 0.], [10., 0.], false)?;
-        section::initialise(&mut bend, lanes);
-        section::set_sidewalks(&mut bend, walks);
+        section::initialise(&mut bend, lanes.clone());
         bend.id = id;
         bend.name = "Bend".into();
         bend.auto_junctions = false;
         bend.length = geometries.iter().map(|g| g.length).sum();
         bend.geometries = geometries;
+        let s = &mut bend.lane_sections[0];
+        for (i, side) in [&mut s.right, &mut s.left].into_iter().enumerate() {
+            lanes[i].push(walks[i]);
+            next[i].push(other[i]);
+            for ((l, &x), &y) in side.iter_mut().zip(&lanes[i]).zip(&next[i]) {
+                l.widths = if (x - y).abs() < 1e-7 {
+                    section::widths(&[[0., x]], bend.length)?
+                } else {
+                    section::widths(&[[0., x], [bend.length, y]], bend.length)?
+                };
+            }
+        }
         let via = roads.len();
         roads.push(bend);
         link(roads, a, front, via, true)?;

@@ -40,8 +40,6 @@ pub(crate) fn validate_axis(r: &RoadSpec) -> Result<[(f64, f64); 2], CoreError> 
                 let walk = i + 1 == lanes.len();
                 l.id == sign * (i as i32 + 1)
                     && l.lane_type == if walk { "sidewalk" } else { "driving" }
-                    && (!walk
-                        || matches!(l.widths.as_slice(), [p] if p.s0 == 0. && (1.0..=12.).contains(&p.a) && p.b == 0. && p.c == 0. && p.d == 0.))
                     && l.predecessor_id.is_none()
                     && l.successor_id.is_none()
                     && l.road_marks.iter().all(|m| m.s_offset == 0.)
@@ -73,12 +71,7 @@ pub(crate) fn validate_axis(r: &RoadSpec) -> Result<[(f64, f64); 2], CoreError> 
     {
         return Err(invalid(format!("Road {} is not a local street axis", r.id)));
     }
-    for l in s
-        .left
-        .iter()
-        .chain(&s.right)
-        .filter(|l| l.lane_type == "driving")
-    {
+    for l in s.left.iter().chain(&s.right) {
         let expected = section::widths(&section::controls(&l.widths), r.length)?;
         if !expected
             .iter()
@@ -246,7 +239,7 @@ pub(crate) fn segment(
     }
     let section = &mut part.lane_sections[0];
     for l in section.left.iter_mut().chain(&mut section.right) {
-        if l.lane_type == "driving" {
+        {
             let first = l
                 .widths
                 .partition_point(|w| w.s0 <= start)
@@ -448,7 +441,13 @@ pub(crate) fn resolve<'a>(
                         axis: j,
                         side: usize::from(t > 0.),
                     };
-                    let join = joins::Join::new(a_end, b_end, x, y, section::bend_radius(a, s))?;
+                    let join = joins::Join::new(
+                        a_end,
+                        b_end,
+                        x,
+                        y,
+                        section::bend_radius(a, s).max(section::bend_radius(b, t)),
+                    )?;
                     for e in [a_end, b_end] {
                         if trims[e.axis][e.side].replace(join.trim).is_some() {
                             return Err(invalid(
@@ -553,12 +552,7 @@ pub(crate) fn resolve<'a>(
         tapers::add_cuts(source, &mut cuts, &mut reserved)?;
         let s = &source.lane_sections[0];
         for &(a, b) in &reserved {
-            for l in s
-                .left
-                .iter()
-                .chain(&s.right)
-                .filter(|l| l.lane_type == "driving")
-            {
+            for l in s.left.iter().chain(&s.right) {
                 for (i, p) in l.widths.iter().enumerate() {
                     let end = l.widths.get(i + 1).map_or(source.length, |p| p.s0);
                     if end > a && p.s0 < b && (p.c != 0. || p.d != 0.) {

@@ -5,6 +5,7 @@ use movara_core::road_layout::{LaneTaper, TaperMode};
 type Profile = [Vec<f64>; 2];
 struct End {
     widths: Profile,
+    sidewalks: [f64; 2],
     trim: f64,
 }
 
@@ -54,7 +55,7 @@ impl RoadProject {
             None => crate::straight_street(id, start, end, crossing)?,
         };
         let mut ends: [Option<End>; 2] = [None, None];
-        let mut walks = None;
+
         for other in self.layout.roads.iter().filter(|r| open(r)) {
             for (side, pos) in [start, end].into_iter().enumerate() {
                 let at = if near(pos, point(other, 0.)?) {
@@ -67,15 +68,10 @@ impl RoadProject {
                 crate::road_project::validate_axis(other)?;
                 let flip = (side == 0) == (at == 0.);
                 let mut widths = section::profile(other, at);
-                let mut sidewalks = section::sidewalks(other);
+                let mut sidewalks = section::sidewalks(other, at);
                 if flip {
                     widths.reverse();
                     sidewalks.reverse();
-                }
-                if walks.replace(sidewalks).is_some_and(|w| w != sidewalks) {
-                    return Err(invalid(
-                        "Match sidewalk widths at the shared endpoint before joining",
-                    ));
                 }
                 let a = road
                     .eval_reference_line(if side == 0 { 0. } else { road.length })?
@@ -83,7 +79,14 @@ impl RoadProject {
                 let b = other.eval_reference_line(at)?.heading;
                 let d = b - a + if flip { std::f64::consts::PI } else { 0. };
                 let trim = section::bend_radius(other, at) * (d / 2.).tan().abs();
-                if ends[side].replace(End { widths, trim }).is_some() {
+                if ends[side]
+                    .replace(End {
+                        widths,
+                        sidewalks,
+                        trim,
+                    })
+                    .is_some()
+                {
                     return Err(invalid("Select a free road end to connect"));
                 }
             }
@@ -92,16 +95,24 @@ impl RoadProject {
             && ends[1].is_none()
         {
             check_counts(n)?;
-            let mut widths = ends[0]
+            let origin = ends[0]
                 .as_ref()
-                .ok_or_else(|| invalid("Start the transition on a free road end"))?
-                .widths
-                .clone();
+                .ok_or_else(|| invalid("Start the transition on a free road end"))?;
+            let mut widths = origin.widths.clone();
             for (v, count) in widths.iter_mut().zip(n) {
                 v.resize(count, 3.5);
             }
-            ends[1] = Some(End { widths, trim: 0. });
+            ends[1] = Some(End {
+                widths,
+                sidewalks: origin.sidewalks,
+                trim: 0.,
+            });
         }
+        let walks = match &ends {
+            [Some(a), Some(b)] => Some((a.sidewalks, b.sidewalks, a.trim, b.trim)),
+            [Some(e), None] | [None, Some(e)] => Some((e.sidewalks, e.sidewalks, 0., 0.)),
+            _ => None,
+        };
         let mut pieces = vec![];
         match ends {
             [Some(a), Some(b)] if a.widths != b.widths => {
@@ -174,19 +185,70 @@ impl RoadProject {
                 pieces.push(road);
             }
         }
+        if let Some((a, b, lo, hi)) = walks {
+            let n = pieces.len();
+            let mut current = a;
+            for (i, part) in pieces.iter_mut().enumerate() {
+                let next = if i + 1 == n {
+                    b
+                } else {
+                    std::array::from_fn(|k| a[k] + (b[k] - a[k]) * (i + 1) as f64 / n as f64)
+                };
+                let start = if i == 0 { lo } else { 0. };
+                let end = part.length - if i + 1 == n { hi } else { 0. };
+                walk_transition(part, current, next, start, end)?;
+                current = next;
+            }
+        }
         Ok(pieces
             .into_iter()
-            .map(|mut road| {
-                if let Some(w) = walks {
-                    section::set_sidewalks(&mut road, w);
-                }
-                LayoutEdit::AddRoad {
-                    road: Box::new(road),
-                    index: None,
-                }
+            .map(|road| LayoutEdit::AddRoad {
+                road: Box::new(road),
+                index: None,
             })
             .collect())
     }
+}
+
+// Keep the widths flat across corner trims. On a lane taper use the
+// same two stations, so every compiled cut has a horizontal tangent.
+fn walk_transition(
+    road: &mut RoadSpec,
+    start: [f64; 2],
+    end: [f64; 2],
+    lo: f64,
+    hi: f64,
+) -> Result<(), CoreError> {
+    let cross = &mut road.lane_sections[0];
+    let lead = ((hi - lo) * 0.18).clamp(0., 20.);
+    let (a, b) = cross
+        .left
+        .iter()
+        .chain(&cross.right)
+        .find_map(|l| l.taper)
+        .map(|t| (t.tip.min(t.wide), t.tip.max(t.wide)))
+        .unwrap_or((lo + lead, hi - lead));
+    for ((side, x), y) in [&mut cross.right, &mut cross.left]
+        .into_iter()
+        .zip(start)
+        .zip(end)
+    {
+        let lane = side.last_mut().unwrap();
+        if (x - y).abs() < 1e-7 {
+            lane.widths[0].a = x;
+            continue;
+        }
+        if b - a < 0.1 {
+            return Err(invalid("Leave more room for the sidewalk transition"));
+        }
+        let mut points = vec![[0., x]];
+        if a >= 0.1 {
+            points.push([a, x]);
+        }
+        points.push([b, y]);
+        lane.widths = section::widths(&points, road.length)?;
+    }
+    Ok(())
 }
 
 fn transition(

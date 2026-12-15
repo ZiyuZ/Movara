@@ -285,7 +285,6 @@ pub(super) fn split(r: &RoadSpec, s: f64, id: String) -> Result<[RoadSpec; 2], C
         .left
         .iter()
         .chain(&r.lane_sections[0].right)
-        .filter(|l| l.lane_type == "driving")
         .any(|l| {
             let w = &l.widths[l.widths.partition_point(|w| w.s0 <= s).saturating_sub(1)];
             w.c != 0. || w.d != 0.

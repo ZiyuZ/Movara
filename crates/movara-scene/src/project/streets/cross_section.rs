@@ -64,19 +64,22 @@ pub(in crate::project) fn sidewalks(
         return Err(invalid("Use sidewalk widths of 1 to 12 m"));
     }
     let linked = chain(layout, start)?;
-    let road = &layout.roads[start];
-    let [right, left] = section::sidewalks(road);
-    undo.push(LayoutEdit::StreetSidewalks {
-        id: road.id.clone(),
-        left,
-        right,
-    });
     for (i, flip) in linked {
-        let [right, left] = widths;
-        section::set_sidewalks(
-            &mut layout.roads[i],
-            if flip { [left, right] } else { widths },
-        );
+        let r = &mut layout.roads[i];
+        let cross = &mut r.lane_sections[0];
+        let mut widths = widths;
+        if flip {
+            widths.reverse();
+        }
+        for (side, width) in [&mut cross.right, &mut cross.left].into_iter().zip(widths) {
+            let lane = side.last_mut().unwrap();
+            undo.push(LayoutEdit::LaneWidths {
+                road: r.id.clone(),
+                lane: lane.id,
+                points: section::controls(&lane.widths),
+            });
+            lane.widths = section::widths(&[[0., width]], r.length)?;
+        }
     }
     Ok(())
 }

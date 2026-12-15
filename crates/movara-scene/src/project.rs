@@ -959,7 +959,7 @@ impl LayoutEdit {
                 let at = index(&road)?;
                 let r = &mut layout.roads[at];
                 if !r.auto_junctions {
-                    return Err(invalid("Choose a driving lane on a drawn street"));
+                    return Err(invalid("Choose a lane or sidewalk on a drawn street"));
                 }
                 let l = r
                     .lane_sections
@@ -969,8 +969,10 @@ impl LayoutEdit {
                     .left
                     .iter_mut()
                     .chain(&mut l.right)
-                    .find(|x| x.id == lane && x.lane_type == "driving")
-                    .ok_or_else(|| invalid("Missing driving lane"))?;
+                    .find(|x| {
+                        x.id == lane && matches!(x.lane_type.as_str(), "driving" | "sidewalk")
+                    })
+                    .ok_or_else(|| invalid("Missing lane or sidewalk"))?;
                 let previous = section::controls(&target.widths);
                 target.widths = section::widths(&points, r.length)?;
                 undo.push(Self::LaneWidths {

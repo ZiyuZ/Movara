@@ -89,16 +89,9 @@ pub(crate) fn carriageway(lanes: &[LaneSpec], s: f64) -> f64 {
 }
 
 // Both arrays use the same order as counts: right (forward), left (reverse).
-pub(crate) fn sidewalks(road: &RoadSpec) -> [f64; 2] {
+pub(crate) fn sidewalks(road: &RoadSpec, at: f64) -> [f64; 2] {
     let s = &road.lane_sections[0];
-    [&s.right, &s.left].map(|side| side.last().unwrap().widths[0].a)
-}
-
-pub(crate) fn set_sidewalks(road: &mut RoadSpec, widths: [f64; 2]) {
-    let s = &mut road.lane_sections[0];
-    for (side, width) in [&mut s.right, &mut s.left].into_iter().zip(widths) {
-        side.last_mut().unwrap().widths[0].a = width;
-    }
+    [&s.right, &s.left].map(|side| width_at(side.last().unwrap(), at))
 }
 
 pub(crate) fn clearance_span(road: &RoadSpec, s: f64) -> f64 {
@@ -106,7 +99,7 @@ pub(crate) fn clearance_span(road: &RoadSpec, s: f64) -> f64 {
     // Existing clearance includes a standard two-metre walk. Reserve any
     // additional width so the inside edge can follow the corner.
     let reach =
-        |side: &[LaneSpec]| carriageway(side, s) + (side.last().unwrap().widths[0].a - 2.).max(0.);
+        |side: &[LaneSpec]| carriageway(side, s) + (width_at(side.last().unwrap(), s) - 2.).max(0.);
     reach(&section.left).max(reach(&section.right))
 }
 
@@ -176,6 +169,71 @@ pub(crate) fn resize(road: &mut RoadSpec, [forward, reverse]: [usize; 2]) {
         path.id = sign * (n + 1) as i32;
         lanes.push(path);
     }
+}
+
+// Join two pieces without overwriting either authored width. Only borrow
+// flat intervals next to the seam, keeping nearby width controls intact.
+pub(crate) fn blend_join(
+    a: &mut RoadSpec,
+    a_start: bool,
+    b: &mut RoadSpec,
+    b_start: bool,
+) -> Result<(), CoreError> {
+    fn oriented(r: &mut RoadSpec, reverse: bool) -> [&mut Vec<LaneSpec>; 2] {
+        let s = &mut r.lane_sections[0];
+        if reverse {
+            [&mut s.left, &mut s.right]
+        } else {
+            [&mut s.right, &mut s.left]
+        }
+    }
+    let (la, lb) = (a.length, b.length);
+    for (left, right) in oriented(a, a_start).into_iter().zip(oriented(b, !b_start)) {
+        for (x, y) in left.iter_mut().zip(right) {
+            let u = width_at(x, if a_start { 0. } else { la });
+            let v = width_at(y, if b_start { 0. } else { lb });
+            if (u - v).abs() < 1e-7 {
+                continue;
+            }
+            let distance = (3. * (u - v).abs()).max(3.);
+            let available = |lane: &LaneSpec, len: f64, front: bool| {
+                let w = &lane.widths;
+                let free = if front {
+                    if w[0].c != 0. || w[0].d != 0. {
+                        0.
+                    } else {
+                        w.get(1).map_or(len, |p| p.s0)
+                    }
+                } else {
+                    len - w.last().unwrap().s0
+                };
+                let d = distance.min(free * 0.45);
+                if d < 0.1 { 0. } else { d }
+            };
+            let dx = available(x, la, a_start);
+            let dy = available(y, lb, b_start);
+            if dx + dy == 0. {
+                return Err(invalid(
+                    "Leave a flat width interval at one end of the join",
+                ));
+            }
+            let shared = u + (v - u) * (dx / (dx + dy));
+            for (l, len, front, d, w) in [(x, la, a_start, dx, u), (y, lb, b_start, dy, v)] {
+                if d == 0. {
+                    continue;
+                }
+                let mut pts = controls(&l.widths);
+                if front {
+                    pts[0][1] = shared;
+                    pts.insert(1, [d, w]);
+                } else {
+                    pts.extend([[len - d, w], [len, shared]]);
+                }
+                l.widths = widths(&pts, len)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn span(road: &RoadSpec) -> f64 {

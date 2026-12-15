@@ -92,9 +92,7 @@ fn reverse(r: &mut RoadSpec, reverse_geometry: bool) -> Result<(), CoreError> {
     std::mem::swap(&mut section.left, &mut section.right);
     for lane in section.left.iter_mut().chain(&mut section.right) {
         lane.id = -lane.id;
-        if lane.lane_type != "driving" {
-            continue;
-        }
+
         reverse_steps(&mut lane.speeds, r.length, |v| &mut v.s_offset);
         let mut pts = section::controls(&lane.widths);
         pts.reverse();
@@ -202,6 +200,9 @@ pub(in crate::project) fn merge(
         result.length = a.length + b.length;
         0.
     };
+    if trim == 0. {
+        section::blend_join(&mut a, false, &mut b, true)?;
+    }
     let offset = result.length - b.length;
     let mut walks = section::manual_points(&a);
 
@@ -221,12 +222,7 @@ pub(in crate::project) fn merge(
             .dedup_by(|x, y| x.kind == y.kind && x.speed == y.speed);
     }
     let lanes = &mut result.lane_sections[0];
-    for dst in lanes
-        .left
-        .iter_mut()
-        .chain(&mut lanes.right)
-        .filter(|l| l.lane_type == "driving")
-    {
+    for dst in lanes.left.iter_mut().chain(&mut lanes.right) {
         let side = |r: &RoadSpec| {
             let s = &r.lane_sections[0];
             let lanes = if dst.id > 0 { &s.left } else { &s.right };
@@ -252,6 +248,13 @@ pub(in crate::project) fn merge(
         }
         let mut widths = section::controls(&x.widths);
         widths.retain(|p| p[0] <= a.length - trim);
+        if trim > 0. && (widths.last().unwrap()[1] - y.widths[0].a).abs() > 1e-7 {
+            let end = a.length - trim;
+            if end - widths.last().unwrap()[0] >= 0.1 {
+                widths.push([end, widths.last().unwrap()[1]]);
+            }
+            widths.push([offset + trim, y.widths[0].a]);
+        }
         if y.widths.len() > 1 {
             let at = offset + trim;
             if at - widths.last().unwrap()[0] >= 0.1 {
@@ -277,7 +280,8 @@ fn join_controls(a: &RoadSpec, b: &RoadSpec, result: &mut RoadSpec) -> Result<f6
     let t = b.control_points[1];
     let turn = (t[1] - q[1]).atan2(t[0] - q[0]) - (q[1] - p[1]).atan2(q[0] - p[0]);
     let angle = turn.sin().atan2(turn.cos()).abs();
-    let radius = (angle >= 1e-6).then_some(section::bend_radius(a, a.length));
+    let radius = (angle >= 1e-6)
+        .then_some(section::bend_radius(a, a.length).max(section::bend_radius(b, 0.)));
     let trim = radius.unwrap_or(0.) * (angle / 2.).tan();
     let mut radii = a.corner_radii.clone();
     radii.resize(points.len() - 2, None);

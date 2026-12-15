@@ -38,7 +38,7 @@ cli=.cache/target/debug/movara-scene
 | `street_taper` | 字符串 `road`、带符号的 `lane`、`taper` | 在同向最外侧机动车道上设置[车道渐变](authoring.md#车道渐变与分合流)。例如 `{"wide":60,"tip":100,"mode":"shared"}`。宽端和窄端按参考线里程计量，单位为米。`mode` 取 `shared`、`inner` 或 `outer`。`taper` 为 `null` 时移除 |
 | `street_lanes` | 字符串 `id`、整数 `forward` 和 `reverse` | 设置[正向和反向车道数](authoring.md#自绘道路横断面)，各为 0 至 4，合计至少 1 条。与共享端点的自绘道路联动 |
 | `street_sidewalks` | 字符串 `id`、数值 `left` 和 `right` | 按参考线方向设置左右人行道宽度，单位为米，各为 1 至 12。与共享端点的自绘道路联动 |
-| `lane_widths` | 字符串 `road`、带符号的 `lane`、`points` | 用 `[里程,宽度]` 数组替换自绘机动车道的[宽度曲线](authoring.md#车道变宽与横道)，单位为米 |
+| `lane_widths` | 字符串 `road`、带符号的 `lane`、`points` | 用 `[里程,宽度]` 数组替换自绘机动车道或人行道的[宽度曲线](authoring.md#车道变宽与横道)，单位为米 |
 | `street_marking` | 字符串 `road`、带符号的 `lane`、`pattern`、`color`、`width` | 设置自绘道路的[纵向标线](authoring.md#道路标线)。`lane` 为 0 时编辑中线。线型可选 `solid`、`broken`、`solid solid`，颜色可选 `white`、`yellow`，单线宽度为 0.05 至 0.5 米 |
 | `street_crosswalks` | 字符串 `id`、`auto_width`、`crossings` | 设置路口自动横道宽度，`null` 关闭自动布置。`crossings` 为手动横道的 `[里程,宽度]` 数组，单位为米 |
 | `lane_speeds` | 字符串 `road`、从零开始的 `section`、带符号的 `lane`、`speeds` | 替换该车道段的限速数组。`s_offset` 沿参考线计量，`mps` 为米每秒。空数组清除车道覆盖 |

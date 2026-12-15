@@ -168,7 +168,11 @@ pub(super) fn connect(
         };
         link.name = "Sidewalk corner".into();
         link.lane_sections[0].right[0].lane_type = "sidewalk".into();
-        connector_width(&mut link, src.widths[0].a, dst.widths[0].a)?;
+        connector_width(
+            &mut link,
+            section::width_at(src, if a.inbound > 0 { 0. } else { from.length }),
+            section::width_at(dst, if b.inbound > 0 { 0. } else { to.length }),
+        )?;
         out.push(link);
     }
     for (i, a) in arms.iter().enumerate() {
