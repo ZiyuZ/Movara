@@ -121,8 +121,11 @@ pub struct RoadType {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LaneSpec {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub taper: Option<LaneTaper>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tapers: Vec<LaneTaper>,
+    /// Section-local target widths over the original imported polynomials.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub width_controls: Vec<[f64; 2]>,
     pub id: i32,
     pub lane_type: String,
     pub widths: Vec<CubicPoly>,
@@ -343,6 +346,9 @@ pub struct JunctionLaneLink {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct JunctionConnection {
+    /// Ordinals of the incoming and outgoing passes at a generated crossing.
+    #[serde(default)]
+    pub visits: [usize; 2],
     pub id: String,
     pub incoming_road: String,
     pub connecting_road: String,
@@ -353,6 +359,9 @@ pub struct JunctionConnection {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct JunctionSpec {
+    /// Disabled arcs from an approach lane to the first connector lane.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub blocked_entries: std::collections::BTreeSet<[crate::LaneKey; 2]>,
     pub id: String,
     pub name: String,
     /// Orientation of the local east-west signal group, in radians.

@@ -38,7 +38,13 @@ impl RoadNetwork {
         let mut roads = BTreeMap::new();
         let mut junction_ids = BTreeMap::new();
         for road in &map.roads {
-            if road.auto_junctions {
+            if road.auto_junctions
+                || road
+                    .lane_sections
+                    .iter()
+                    .flat_map(|s| s.left.iter().chain(&s.right))
+                    .any(|l| !l.width_controls.is_empty() || l.tapers.len() > 1)
+            {
                 return Err(map_error(format!(
                     "Resolve street {} in the scene compiler before building the network",
                     road.id
@@ -125,7 +131,7 @@ impl RoadNetwork {
                 }
                 let mut intervals = (length / sample_step_m).ceil().max(1.0);
                 let taper_lane = |lanes: &[crate::road_layout::LaneSpec]| {
-                    lanes.iter().find(|l| l.taper.is_some()).map(|l| l.id)
+                    lanes.iter().find(|l| !l.tapers.is_empty()).map(|l| l.id)
                 };
                 let left = taper_lane(&section.left);
                 let right = taper_lane(&section.right);
@@ -516,6 +522,7 @@ impl RoadNetwork {
         // A single-route taper reserves the neighbouring path for the
         // surviving lane. The ending lane has no longitudinal exit.
         let mut internal_starts = BTreeSet::new();
+        let mut shared_exits = BTreeSet::new();
         for road in &map.roads {
             let Some(section) = road.lane_sections.first() else {
                 continue;
@@ -524,14 +531,38 @@ impl RoadNetwork {
                 let Some((i, t)) = side
                     .iter()
                     .enumerate()
-                    .find_map(|(i, l)| l.taper.map(|t| (i, t)))
+                    .find_map(|(i, l)| l.tapers.first().map(|t| (i, t)))
                 else {
                     continue;
                 };
-                if i == 0 || t.mode == crate::road_layout::TaperMode::Shared {
+                if i == 0 {
                     continue;
                 }
                 let outer = &side[i];
+                if t.mode == crate::road_layout::TaperMode::Shared {
+                    // At a free tip both paths share one physical portal. Spawn
+                    // on the inner path only and count one exit in reverse.
+                    let tip_link = if t.tip == 0. {
+                        &road.predecessor
+                    } else {
+                        &road.successor
+                    };
+                    if tip_link.is_none() {
+                        let key = LaneKey {
+                            road_id: road.id.clone(),
+                            section_index: 0,
+                            lane_id: outer.id,
+                        };
+                        if let Some(&index) = indices.get(&key) {
+                            if (t.tip > t.wide) == travels_forward(road, outer.id) {
+                                shared_exits.insert(index);
+                            } else {
+                                internal_starts.insert(index);
+                            }
+                        }
+                    }
+                    continue;
+                }
                 let inner = &side[i - 1];
                 let (ending, through) = if t.mode == crate::road_layout::TaperMode::Inner {
                     (outer, inner)
@@ -607,7 +638,10 @@ impl RoadNetwork {
                     network.entry_lanes.push(lane.index);
                 }
             }
-            if lane.successors.is_empty() && lane.merge_into.is_none() {
+            if lane.successors.is_empty()
+                && lane.merge_into.is_none()
+                && !shared_exits.contains(&lane.index)
+            {
                 network.exit_lanes.push(lane.index);
             }
         }
@@ -1510,6 +1544,42 @@ fn lane_edges(
                     index(incoming, exit, link.from).expect("driving lane was sampled"),
                     index(connecting, entry, link.to).expect("driving lane was sampled"),
                 ));
+            }
+        }
+    }
+    // Both the road links and the junction can declare the same edge.
+    // Apply permissions after collecting all declarations, without removing
+    // the connector surface or disconnecting other approaches to that lane.
+    let mut blocked = BTreeSet::new();
+    for j in &map.junctions {
+        for [from, via] in &j.blocked_entries {
+            let bad = || {
+                map_error(format!(
+                    "Junction {} has an invalid blocked entry from {from:?} to {via:?}",
+                    j.id
+                ))
+            };
+            let a = *indices.get(from).ok_or_else(bad)?;
+            let b = *indices.get(via).ok_or_else(bad)?;
+            if !j
+                .connections
+                .iter()
+                .any(|c| c.incoming_road == from.road_id && c.connecting_road == via.road_id)
+                || lanes[a].is_junction_lane
+                || !lanes[b].is_junction_lane
+                || roads[via.road_id.as_str()].junction_id.as_ref() != Some(&j.id)
+                || !edges.contains(&(a, b))
+            {
+                return Err(bad());
+            }
+            blocked.insert((a, b));
+        }
+    }
+    if !blocked.is_empty() {
+        edges.retain(|e| !blocked.contains(e));
+        for &(from, _) in &blocked {
+            if !edges.iter().any(|&(a, _)| a == from) {
+                return Err(map_error("Keep at least one exit open per approach"));
             }
         }
     }

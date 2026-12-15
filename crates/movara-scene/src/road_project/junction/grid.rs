@@ -197,6 +197,7 @@ pub(in crate::road_project) fn grid(
             });
         }
         junctions.push(JunctionSpec {
+            blocked_entries: Default::default(),
             signal_heading: 0.,
             id: junction,
             name: format!("Junction {a} + {b}"),

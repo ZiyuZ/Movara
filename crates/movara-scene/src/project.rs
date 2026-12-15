@@ -137,11 +137,14 @@ impl JunctionGeometry {
     }
 }
 
-/// Additional movement between signed lanes on two authored street axes.
+/// Additional movement between signed lanes on authored street axes.
 /// Lane numbers follow each axis even when the compiled road has been split.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StreetLink {
+    /// Passage along each source axis at this junction, in reference order.
+    #[serde(default)]
+    pub visits: [usize; 2],
     pub from: String,
     pub lane: i32,
     pub to: String,
@@ -177,6 +180,12 @@ pub enum LayoutEdit {
     JunctionGeometry {
         id: String,
         geometry: Option<JunctionGeometry>,
+    },
+    ImportedTurn {
+        id: String,
+        from: movara_core::LaneKey,
+        via: movara_core::LaneKey,
+        allowed: bool,
     },
     JunctionLinks {
         id: String,
@@ -252,10 +261,10 @@ pub enum LayoutEdit {
         left: f64,
         right: f64,
     },
-    StreetTaper {
+    StreetTapers {
         road: String,
         lane: i32,
-        taper: Option<movara_core::road_layout::LaneTaper>,
+        tapers: Vec<movara_core::road_layout::LaneTaper>,
     },
     StreetMarking {
         road: String,
@@ -263,6 +272,12 @@ pub enum LayoutEdit {
         pattern: String,
         color: String,
         width: f64,
+    },
+    ImportedLaneWidths {
+        road: String,
+        section: usize,
+        lane: i32,
+        points: Vec<[f64; 2]>,
     },
     LaneWidths {
         road: String,
@@ -768,6 +783,34 @@ impl LayoutEdit {
                     geometry: previous,
                 })
             }
+            Self::ImportedTurn {
+                id,
+                from,
+                via,
+                allowed,
+            } => {
+                let j = layout
+                    .junctions
+                    .iter_mut()
+                    .find(|j| j.id == id)
+                    .ok_or_else(|| invalid("Choose an imported junction"))?;
+                let entry = [from, via];
+                let changed = if allowed {
+                    j.blocked_entries.remove(&entry)
+                } else {
+                    j.blocked_entries.insert(entry.clone())
+                };
+                if !changed {
+                    return Err(invalid("Junction entry already has this permission"));
+                }
+                let [from, via] = entry;
+                undo.push(Self::ImportedTurn {
+                    id,
+                    from,
+                    via,
+                    allowed: !allowed,
+                });
+            }
             Self::JunctionLinks { id, links } => {
                 let settings = controls.entry(id.clone()).or_default();
                 let previous = std::mem::replace(&mut settings.links, links);
@@ -922,7 +965,7 @@ impl LayoutEdit {
                 let start = index(&id)?;
                 streets::sidewalks(layout, undo, start, [right, left])?;
             }
-            Self::StreetTaper { road, lane, taper } => {
+            Self::StreetTapers { road, lane, tapers } => {
                 let at = index(&road)?;
                 let r = &mut layout.roads[at];
                 if !r.auto_junctions {
@@ -938,11 +981,11 @@ impl LayoutEdit {
                     .rev()
                     .find(|l| l.lane_type == "driving" && l.id == lane)
                     .ok_or_else(|| invalid("Choose the outer driving lane"))?;
-                let previous = std::mem::replace(&mut outer.taper, taper);
-                undo.push(Self::StreetTaper {
+                let previous = std::mem::replace(&mut outer.tapers, tapers);
+                undo.push(Self::StreetTapers {
                     road,
                     lane,
-                    taper: previous,
+                    tapers: previous,
                 });
             }
             Self::StreetMarking {
@@ -993,6 +1036,36 @@ impl LayoutEdit {
                 mark.kind = pattern;
                 mark.color = color;
                 mark.width = width;
+            }
+            Self::ImportedLaneWidths {
+                road,
+                section,
+                lane,
+                points,
+            } => {
+                let at = index(&road)?;
+                let r = &mut layout.roads[at];
+                if r.auto_junctions || r.reference_controls.is_empty() {
+                    return Err(invalid("Choose an imported lane section"));
+                }
+                let s = r
+                    .lane_sections
+                    .get_mut(section)
+                    .ok_or_else(|| invalid("Unknown lane section"))?;
+                let target = s
+                    .left
+                    .iter_mut()
+                    .chain(&mut s.right)
+                    .find(|l| {
+                        l.id == lane && matches!(l.lane_type.as_str(), "driving" | "sidewalk")
+                    })
+                    .ok_or_else(|| invalid("Missing lane or sidewalk"))?;
+                undo.push(Self::ImportedLaneWidths {
+                    road,
+                    section,
+                    lane,
+                    points: std::mem::replace(&mut target.width_controls, points),
+                });
             }
             Self::LaneWidths { road, lane, points } => {
                 let at = index(&road)?;

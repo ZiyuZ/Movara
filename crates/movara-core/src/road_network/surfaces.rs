@@ -14,6 +14,8 @@ pub struct RoadSurface {
     pub kind: String,
     pub is_junction_lane: bool,
     pub junction_id: Option<u64>,
+    /// Reference stations relative to the lane section, paired with both edges.
+    pub stations: Vec<f64>,
     pub inner_boundary: Vec<Vec3>,
     pub outer_boundary: Vec<Vec3>,
 }
@@ -169,6 +171,7 @@ impl RoadNetwork {
                         kind: lane.lane_type.clone(),
                         is_junction_lane: road.junction_id.is_some(),
                         junction_id: None,
+                        stations: stations.iter().map(|s| s.local).collect(),
                         inner_boundary: inner,
                         outer_boundary: outer.clone(),
                     });

@@ -344,7 +344,8 @@ fn parse_lane(node: Node<'_, '_>) -> Result<LaneSpec, CoreError> {
         });
     }
     Ok(LaneSpec {
-        taper: None,
+        tapers: vec![],
+        width_controls: vec![],
         id,
         lane_type,
         widths,
@@ -646,6 +647,7 @@ fn parse_junction(node: Node<'_, '_>) -> Result<JunctionSpec, CoreError> {
     let connections = children(node, "connection")
         .map(|part| {
             Ok(JunctionConnection {
+                visits: [0; 2],
                 id: identifier(part, "id")?,
                 incoming_road: identifier(part, "incomingRoad")?,
                 connecting_road: identifier(part, "connectingRoad")?,
@@ -662,6 +664,7 @@ fn parse_junction(node: Node<'_, '_>) -> Result<JunctionSpec, CoreError> {
         })
         .collect::<Result<_, CoreError>>()?;
     Ok(JunctionSpec {
+        blocked_entries: Default::default(),
         signal_heading: 0.,
         id: identifier(node, "id")?,
         name: node.attribute("name").unwrap_or_default().to_owned(),

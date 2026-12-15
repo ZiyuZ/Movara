@@ -178,12 +178,6 @@ pub(super) fn connect(
     arms.sort_by(|a, b| a.bearing.total_cmp(&b.bearing));
     let mut prohibited = settings.map(|s| s.prohibited.clone()).unwrap_or_default();
     let mut links = settings.map(|s| s.links.clone()).unwrap_or_default();
-    if !links.is_empty()
-        && arms.iter().any(|a| a.visit != 0)
-        && arms.iter().all(|a| a.source.id == arms[0].source.id)
-    {
-        return Err(invalid("Select a junction between two distinct streets"));
-    }
     let same_axis = |a: &Arm, b: &Arm| a.source.id == b.source.id && a.visit == b.visit;
     let branch = |a: &Arm| arms.iter().filter(|b| same_axis(a, b)).count() == 1;
     // Each pair of adjacent arms shares a pedestrian corner, even if the
@@ -273,6 +267,7 @@ pub(super) fn connect(
                     let dst = -b.inbound * target;
                     let custom = !links.is_empty()
                         && links.remove(&crate::StreetLink {
+                            visits: [a.visit, b.visit],
                             from: a.source.id.clone(),
                             lane: src,
                             to: b.source.id.clone(),
@@ -311,6 +306,7 @@ pub(super) fn connect(
                     };
                     connector_width(link, width(a, src), width(b, dst))?;
                     let connection = junction.connections.last_mut().unwrap();
+                    connection.visits = [a.visit, b.visit];
                     let extra = if custom {
                         format!(":manual{dst}")
                     } else if branch(b) && target != if left { 1 } else { outgoing as i32 } {

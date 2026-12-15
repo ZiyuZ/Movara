@@ -359,6 +359,7 @@ fn movements(layout: &RoadLayout) -> Result<Vec<Movement>, CoreError> {
             let axis = |id: &str| id.split('@').next().unwrap().to_owned();
             result.push(Movement {
                 link: StreetLink {
+                    visits: c.visits,
                     from: axis(&c.incoming_road),
                     lane: lane.predecessor_id.unwrap(),
                     to: axis(&r.successor.as_ref().unwrap().element_id),
@@ -435,23 +436,26 @@ pub(super) fn replace<const N: usize>(
                 return Err(conflict());
             }
             if !settings.links.is_empty() {
-                for (src, i, dst, j, entrance) in [
+                for (src, i, dst, j, end) in [
                     (
                         &old.link.from,
                         old.link.lane,
                         &new.link.from,
                         new.link.lane,
-                        true,
+                        0,
                     ),
                     (
                         &old.link.to,
                         old.link.target,
                         &new.link.to,
                         new.link.target,
-                        false,
+                        1,
                     ),
                 ] {
-                    endpoints.insert((src, i, entrance), (dst, j));
+                    endpoints.insert(
+                        (src, i, end, old.link.visits[end]),
+                        (dst, j, new.link.visits[end]),
+                    );
                 }
             }
             if settings.prohibited.contains(&old.id) {
@@ -459,13 +463,14 @@ pub(super) fn replace<const N: usize>(
             }
         }
         for l in &settings.links {
-            let &(from, lane) = endpoints
-                .get(&(&l.from, l.lane, true))
+            let &(from, lane, a) = endpoints
+                .get(&(&l.from, l.lane, 0, l.visits[0]))
                 .ok_or_else(conflict)?;
-            let &(to, target) = endpoints
-                .get(&(&l.to, l.target, false))
+            let &(to, target, b) = endpoints
+                .get(&(&l.to, l.target, 1, l.visits[1]))
                 .ok_or_else(conflict)?;
             links.insert(StreetLink {
+                visits: [a, b],
                 from: from.clone(),
                 lane,
                 to: to.clone(),

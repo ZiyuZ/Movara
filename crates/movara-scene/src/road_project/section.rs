@@ -68,17 +68,26 @@ pub(crate) fn counts(road: &RoadSpec) -> [usize; 2] {
 
 pub(crate) fn has_taper(road: &RoadSpec) -> bool {
     let s = &road.lane_sections[0];
-    s.left.iter().chain(&s.right).any(|l| l.taper.is_some())
+    s.left.iter().chain(&s.right).any(|l| !l.tapers.is_empty())
+}
+
+pub(crate) fn nominal_width(lane: &LaneSpec, s: f64) -> f64 {
+    let polys = &lane.widths;
+    polys[polys.partition_point(|p| p.s0 <= s) - 1].eval(s)
 }
 
 pub(crate) fn width_at(lane: &LaneSpec, s: f64) -> f64 {
-    let polys = &lane.widths;
-    let width = polys[polys.partition_point(|p| p.s0 <= s) - 1].eval(s);
-    if let Some(t) = lane.taper {
+    nominal_width(lane, s) * width_factor(lane, s)
+}
+
+pub(crate) fn width_factor(lane: &LaneSpec, s: f64) -> f64 {
+    // Between alternating transitions either neighbour gives the same width.
+    let i = lane.tapers.partition_point(|t| t.wide.max(t.tip) < s);
+    if let Some(t) = lane.tapers.get(i).or_else(|| lane.tapers.last()) {
         let u = ((s - t.tip) / (t.wide - t.tip)).clamp(0., 1.);
-        return width * u * u * (3. - 2. * u);
+        return u * u * (3. - 2. * u);
     }
-    width
+    1.
 }
 
 pub(crate) fn carriageway(lanes: &[LaneSpec], s: f64) -> f64 {
@@ -192,7 +201,7 @@ pub(crate) fn blend_join(
     for (left, right) in oriented(a, a_start).into_iter().zip(oriented(b, !b_start)) {
         // At a terminal tip the disappearing lane has no cross-section.
         // Match the adjacent sidewalk to the sidewalk on the next road.
-        let active = |at: f64| move |l: &&mut LaneSpec| l.taper.is_none_or(|t| t.tip != at);
+        let active = |at: f64| move |l: &&mut LaneSpec| width_at(l, at) > 0.;
         let x_lanes = left
             .iter_mut()
             .filter(active(if a_start { 0. } else { la }));

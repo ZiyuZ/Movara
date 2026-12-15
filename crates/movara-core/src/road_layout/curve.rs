@@ -424,7 +424,7 @@ impl LanePath {
         let lanes = &lanes[..=index];
         // The paved wedge ends at the side of the through lane. Its travel
         // path ends at that lane's centre with the same heading and width.
-        let shift = if let Some(t) = lanes[index].taper
+        let shift = if let Some(&t) = lanes[index].tapers.first()
             && !road.auto_junctions
             && lanes[index].lane_type == "driving"
         {

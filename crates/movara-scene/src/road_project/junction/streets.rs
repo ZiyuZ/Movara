@@ -401,6 +401,15 @@ pub(crate) fn resolve<'a>(
     layout: &'a RoadLayout,
     controls: &std::collections::BTreeMap<String, crate::project::JunctionSettings>,
 ) -> Result<Cow<'a, RoadLayout>, CoreError> {
+    let mut resolved = resolve_streets(layout, controls)?;
+    crate::road_project::imported_widths::apply(&mut resolved)?;
+    Ok(resolved)
+}
+
+fn resolve_streets<'a>(
+    layout: &'a RoadLayout,
+    controls: &std::collections::BTreeMap<String, crate::project::JunctionSettings>,
+) -> Result<Cow<'a, RoadLayout>, CoreError> {
     if !layout.roads.iter().any(|r| r.auto_junctions) {
         return Ok(Cow::Borrowed(layout));
     }
@@ -506,6 +515,7 @@ pub(crate) fn resolve<'a>(
                 let junction = nodes.len();
                 nodes.push((
                     JunctionSpec {
+                        blocked_entries: Default::default(),
                         signal_heading: bisector.rem_euclid(FRAC_PI_2) - FRAC_PI_4,
                         id,
                         name: format!("Junction {} + {}{suffix}", b.id, a.id),

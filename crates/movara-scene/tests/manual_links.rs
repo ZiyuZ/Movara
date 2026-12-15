@@ -15,6 +15,7 @@ fn cross() -> Result<RoadProject, CoreError> {
 }
 fn link(lane: i32, to: &str, target: i32) -> StreetLink {
     StreetLink {
+        visits: [0; 2],
         from: "1".into(),
         lane,
         to: to.into(),
@@ -189,6 +190,7 @@ fn a_branch_can_use_only_its_new_exit_and_restore_after_removal() -> Result<(), 
         .map(|c| c.id.clone())
         .collect();
     let manual = StreetLink {
+        visits: [0; 2],
         from: "2".into(),
         lane: -1,
         to: "1".into(),
@@ -208,5 +210,81 @@ fn a_branch_can_use_only_its_new_exit_and_restore_after_removal() -> Result<(), 
     assert!(edit(&mut p, links(vec![])).is_err());
     edit(&mut p, LayoutEdit::RemoveRoad { id: "2".into() })?;
     assert_eq!(p.transact(p.base(), ProjectAction::Undo)?.unwrap(), net);
+    Ok(())
+}
+
+#[test]
+fn self_crossing_distinguishes_lane_ends_before_and_after_a_split() -> Result<(), CoreError> {
+    let mut p = RoadProject::blank("Loop".into());
+    let points = vec![[-100., -100.], [100., 100.], [-100., 100.], [100., -100.]];
+    let road = p.draw_street(points[0], None, points[1], true, [2, 2])?;
+    edit(&mut p, road)?;
+    edit(
+        &mut p,
+        LayoutEdit::StreetPath {
+            id: "1".into(),
+            points,
+            radii: vec![],
+            tangents: vec![],
+        },
+    )?;
+    let add = |visits| LayoutEdit::JunctionLinks {
+        id: "auto:1+1".into(),
+        links: [StreetLink {
+            visits,
+            ..link(-2, "1", -1)
+        }]
+        .into_iter()
+        .collect(),
+    };
+    let before = p.compile()?.unwrap();
+    assert!(edit(&mut p, add([2, 2])).is_err());
+    for visits in [[0, 0], [1, 1], [0, 1], [1, 0]] {
+        let net = edit(&mut p, add(visits))?;
+        assert_eq!(net.driving_lanes.len(), before.driving_lanes.len() + 1);
+        let resolved = p.resolved_layout()?;
+        let c = resolved.junctions[0]
+            .connections
+            .iter()
+            .find(|c| c.id.contains(":manual"))
+            .unwrap();
+        assert_eq!(c.visits, visits);
+        assert_eq!(c.incoming_road, ["1", "1@1"][visits[0]]);
+        let via = resolved
+            .roads
+            .iter()
+            .find(|r| r.id == c.connecting_road)
+            .unwrap();
+        assert_eq!(
+            via.successor.as_ref().unwrap().element_id,
+            ["1@1", "1@2"][visits[1]]
+        );
+        assert_eq!(net.sidewalks, before.sidewalks);
+    }
+    let old = p.layout().clone();
+    edit(
+        &mut p,
+        LayoutEdit::SplitStreet {
+            id: "1".into(),
+            station: 350.,
+            new_id: "2".into(),
+        },
+    )?;
+    let resolved = p.resolved_layout()?;
+    let c = resolved.junctions[0]
+        .connections
+        .iter()
+        .find(|c| c.id.contains(":manual"))
+        .unwrap();
+    assert_eq!(c.visits, [0, 0]);
+    assert_eq!(c.incoming_road, "2");
+    p.transact(p.base(), ProjectAction::Undo)?;
+    assert_eq!(p.layout(), &old);
+    assert!(
+        p.resolved_layout()?.junctions[0]
+            .connections
+            .iter()
+            .any(|c| c.visits == [1, 0] && c.id.contains(":manual"))
+    );
     Ok(())
 }

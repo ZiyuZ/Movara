@@ -103,6 +103,7 @@ fn record_connection(
     connector: RoadSpec,
 ) {
     junction.connections.push(JunctionConnection {
+        visits: [0; 2],
         id: connector.id.clone(),
         incoming_road: from.id.clone(),
         connecting_road: connector.id.clone(),

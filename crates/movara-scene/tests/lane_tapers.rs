@@ -10,7 +10,7 @@ fn change(p: &mut RoadProject, edits: Value) -> Result<RoadNetwork, CoreError> {
     .unwrap())
 }
 fn taper(lane: i32, wide: f64, tip: f64, mode: &str) -> Value {
-    json!({"kind":"street_taper","road":"1","lane":lane,"taper":{"wide":wide,"tip":tip,"mode":mode}})
+    json!({"kind":"street_tapers","road":"1","lane":lane,"tapers":[{"wide":wide,"tip":tip,"mode":mode}]})
 }
 fn project() -> Result<RoadProject, CoreError> {
     let mut p = RoadProject::blank("Taper".into());
@@ -437,6 +437,83 @@ fn narrow_tip_can_end_at_the_street_boundary_and_connect_in_either_orientation()
                 assert_eq!(net.driving_lanes[outgoing].predecessors.len(), count);
                 assert_eq!(net.sidewalk_links.len(), 4);
             }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn alternating_transitions_preserve_routes_and_the_authored_axis() -> Result<(), CoreError> {
+    for reverse in [false, true] {
+        let mut p = project()?;
+        let transitions = |lane: i32| {
+            let mut spans = [[40, 75], [155, 115], [195, 240]];
+            if reverse {
+                spans = [[75, 40], [115, 155], [225, 195]];
+            }
+            let tapers = spans
+                .into_iter()
+                .zip(["shared", "outer", "shared"])
+                .map(|([wide, tip], mode)| json!({"wide":wide,"tip":tip,"mode":mode}))
+                .collect::<Vec<_>>();
+            json!({"kind":"street_tapers","road":"1","lane":lane,"tapers":tapers})
+        };
+        let before = p.layout().clone();
+        let net = change(
+            &mut p,
+            json!([
+                {"kind":"lane_widths","road":"1","lane":-2,"points":[[0,3.5],[123,4.5],[240,3.5]]},
+                transitions(-2),transitions(2)
+            ]),
+        )?;
+        assert_eq!(p.layout().roads.len(), 1);
+        assert_eq!(net.entry_lanes.len(), 3);
+        assert_eq!(net.exit_lanes.len(), 3);
+        assert!(net.junction_centers.is_empty());
+        check_seams(&net)?;
+        let last = if reverse { 12 } else { 10 };
+        let mut world = OpenWorldTraffic::new_with_clear_junctions(
+            net,
+            TrafficFlowConfig {
+                target_vehicle_count: 4,
+                target_pedestrian_count: Some(0),
+                ..Default::default()
+            },
+            42,
+        )?;
+        let point = |sidewalk| SidewalkPosition { sidewalk, s: 3. };
+        for i in [0, 1] {
+            world.pedestrian_route(point(i), point(last + i))?;
+        }
+        let mut arrivals = std::collections::BTreeSet::new();
+        for _ in 0..2500 {
+            world.step(0.02)?;
+            for v in world.vehicles() {
+                let x = v.pose.position.x;
+                if x > 220. && v.pose.yaw.cos() > 0. {
+                    arrivals.insert(1);
+                }
+                if x < 20. && v.pose.yaw.cos() < 0. {
+                    arrivals.insert(-1);
+                }
+            }
+            if arrivals.len() == 2 {
+                break;
+            }
+        }
+        assert_eq!(arrivals.len(), 2);
+        let mut saved: RoadProject =
+            serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+        saved.transact(saved.base(), ProjectAction::Undo)?;
+        assert_eq!(saved.layout(), &before);
+        saved.transact(saved.base(), ProjectAction::Redo)?;
+        assert_eq!(saved.layout(), p.layout());
+        for (wide, tip) in [(120, 160), (90, 55), (40, 0)] {
+            let bad = json!({"kind":"street_tapers","road":"1","lane":-2,"tapers":[
+                {"wide":40,"tip":75,"mode":"shared"},{"wide":wide,"tip":tip,"mode":"shared"}
+            ]});
+            assert!(change(&mut p, json!([bad])).is_err());
+            assert_eq!(p.layout(), saved.layout());
         }
     }
     Ok(())

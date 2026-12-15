@@ -1105,11 +1105,13 @@
                 "speeds": []
               },
               {
-                "taper": {
-                  "wide": 199.0,
-                  "tip": 288.0,
-                  "mode": "shared"
-                },
+                "tapers": [
+                  {
+                    "wide": 199.0,
+                    "tip": 288.0,
+                    "mode": "shared"
+                  }
+                ],
                 "id": 2,
                 "lane_type": "driving",
                 "widths": [
@@ -1193,11 +1195,13 @@
                 "speeds": []
               },
               {
-                "taper": {
-                  "wide": 199.0,
-                  "tip": 288.0,
-                  "mode": "shared"
-                },
+                "tapers": [
+                  {
+                    "wide": 199.0,
+                    "tip": 288.0,
+                    "mode": "shared"
+                  }
+                ],
                 "id": -2,
                 "lane_type": "driving",
                 "widths": [
@@ -1338,11 +1342,13 @@
                 "speeds": []
               },
               {
-                "taper": {
-                  "wide": 386.0,
-                  "tip": 295.0,
-                  "mode": "outer"
-                },
+                "tapers": [
+                  {
+                    "wide": 386.0,
+                    "tip": 295.0,
+                    "mode": "outer"
+                  }
+                ],
                 "id": 2,
                 "lane_type": "driving",
                 "widths": [
@@ -1426,11 +1432,23 @@
                 "speeds": []
               },
               {
-                "taper": {
-                  "wide": 82.0,
-                  "tip": 127.0,
-                  "mode": "inner"
-                },
+                "tapers": [
+                  {
+                    "wide": 82.0,
+                    "tip": 127.0,
+                    "mode": "inner"
+                  },
+                  {
+                    "wide": 278.0,
+                    "tip": 235.0,
+                    "mode": "shared"
+                  },
+                  {
+                    "wide": 295.0,
+                    "tip": 386.0,
+                    "mode": "shared"
+                  }
+                ],
                 "id": -2,
                 "lane_type": "driving",
                 "widths": [

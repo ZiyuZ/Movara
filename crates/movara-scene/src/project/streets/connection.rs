@@ -225,7 +225,7 @@ fn walk_transition(
         .left
         .iter()
         .chain(&cross.right)
-        .find_map(|l| l.taper)
+        .find_map(|l| l.tapers.first())
         .map(|t| (t.tip.min(t.wide), t.tip.max(t.wide)))
         .unwrap_or((lo + lead, hi - lead));
     for ((side, x), y) in [&mut cross.right, &mut cross.left]
@@ -307,7 +307,7 @@ fn transition(
             } else {
                 (to, from)
             };
-            lanes[i].taper = Some(LaneTaper {
+            lanes[i].tapers.push(LaneTaper {
                 wide,
                 tip,
                 mode: TaperMode::Shared,

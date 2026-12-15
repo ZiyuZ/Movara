@@ -9,6 +9,7 @@ mod fit;
 pub use fit::{FitReport, curved_street};
 pub(crate) use fit::{extend_street, fit_street, prepend_street};
 mod authoring;
+mod imported_widths;
 mod junction;
 use super::invalid;
 pub use authoring::edit_draft;
@@ -358,7 +359,8 @@ pub fn compile_road_project(json: &str) -> Result<RoadNetwork, CoreError> {
 
 fn lane(id: i32, solid: bool) -> LaneSpec {
     LaneSpec {
-        taper: None,
+        tapers: vec![],
+        width_controls: vec![],
         id,
         lane_type: if id == 0 { "none" } else { "driving" }.into(),
         widths: if id == 0 {
