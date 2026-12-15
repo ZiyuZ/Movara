@@ -359,7 +359,7 @@ pub struct JunctionConnection {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct JunctionSpec {
-    /// Disabled arcs from an approach lane to the first connector lane.
+    /// Disabled directed edges at connector entrances or downstream forks.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub blocked_entries: std::collections::BTreeSet<[crate::LaneKey; 2]>,
     pub id: String,

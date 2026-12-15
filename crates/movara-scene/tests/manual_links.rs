@@ -288,3 +288,20 @@ fn self_crossing_distinguishes_lane_ends_before_and_after_a_split() -> Result<()
     );
     Ok(())
 }
+
+#[test]
+fn resize_coalesces_an_explicit_turn_that_becomes_automatic() -> Result<(), CoreError> {
+    let mut p = cross()?;
+    let before = edit(&mut p, links(vec![link(-1, "2", 2)]))?;
+    let resize = LayoutEdit::StreetLanes {
+        id: "1".into(),
+        forward: 1,
+        reverse: 2,
+    };
+    let after = edit(&mut p, resize.clone())?;
+    let baseline = edit(&mut cross()?, resize)?;
+    assert_eq!(after, baseline);
+    assert_eq!(p.transact(p.base(), ProjectAction::Undo)?.unwrap(), before);
+    assert_eq!(p.transact(p.base(), ProjectAction::Redo)?.unwrap(), after);
+    Ok(())
+}

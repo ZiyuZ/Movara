@@ -1561,15 +1561,18 @@ fn lane_edges(
             };
             let a = *indices.get(from).ok_or_else(bad)?;
             let b = *indices.get(via).ok_or_else(bad)?;
-            if !j
-                .connections
-                .iter()
-                .any(|c| c.incoming_road == from.road_id && c.connecting_road == via.road_id)
-                || lanes[a].is_junction_lane
-                || !lanes[b].is_junction_lane
-                || roads[via.road_id.as_str()].junction_id.as_ref() != Some(&j.id)
-                || !edges.contains(&(a, b))
-            {
+            let connector = |id: &str| {
+                roads[id].junction_id.as_ref() == Some(&j.id)
+                    && j.connections.iter().any(|c| c.connecting_road == id)
+            };
+            let entry = !lanes[a].is_junction_lane
+                && connector(&via.road_id)
+                && j.connections
+                    .iter()
+                    .any(|c| c.incoming_road == from.road_id && c.connecting_road == via.road_id);
+            let fork =
+                connector(&from.road_id) && (!lanes[b].is_junction_lane || connector(&via.road_id));
+            if !(entry || fork) || !edges.contains(&(a, b)) {
                 return Err(bad());
             }
             blocked.insert((a, b));

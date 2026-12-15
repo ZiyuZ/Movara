@@ -1,0 +1,224 @@
+use movara_core::{CoreError, OpenWorldTraffic, RoadNetwork, TrafficFlowConfig};
+use movara_scene::{JunctionControl, LayoutEdit, ProjectAction, RoadProject};
+
+fn add(p: &mut RoadProject, a: [f64; 2], b: [f64; 2]) -> Result<RoadNetwork, CoreError> {
+    let edit = p.draw_street(a, None, b, true, [1, 1])?;
+    Ok(p.transact(p.base(), ProjectAction::Apply(vec![edit]))?
+        .unwrap())
+}
+
+fn simple_xml() -> String {
+    r#"<OpenDRIVE><header revMajor="1" revMinor="4"/>
+ <road id="base" length="200" junction="-1">
+ <planView><geometry s="0" x="-100" y="0" hdg="0" length="200"><line/></geometry></planView>
+ <lanes><laneSection s="0"><left><lane id="1" type="driving"><width sOffset="0" a="3.5" b="0" c="0" d="0"/></lane></left>
+ <center><lane id="0" type="none"><roadMark sOffset="0" type="broken" color="yellow" width="0.15"/><roadMark sOffset="135" type="solid" color="yellow" width="0.15"/></lane></center>
+ <right><lane id="-1" type="driving"><width sOffset="0" a="3.5" b="0" c="0" d="0"/><speed sOffset="0" max="12" unit="m/s"/><speed sOffset="135" max="9" unit="m/s"/></lane></right>
+ </laneSection></lanes></road></OpenDRIVE>"#.into()
+}
+
+#[test]
+fn branch_and_through_streets_preserve_imported_records() -> Result<(), CoreError> {
+    for y in [0., 80.] {
+        let mut p = RoadProject::from_xodr("Imported", simple_xml())?;
+        let before = p.layout().clone();
+        let net = add(&mut p, [0., -80.], [0., y])?;
+        assert_eq!(net.junction_centers.len(), 1);
+        assert_eq!(net.entry_lanes.len(), if y == 0. { 3 } else { 4 });
+        assert_eq!(net.exit_lanes.len(), net.entry_lanes.len());
+        assert_eq!(&p.layout().roads[0], &before.roads[0]);
+        let layout = p.resolved_layout()?;
+        let tail = layout.roads.iter().find(|r| r.id == "base@1").unwrap();
+        let x = tail.geometries[0].x;
+        let cross = &tail.lane_sections[0];
+        assert_eq!(cross.right[0].speeds[0].mps, 12.);
+        assert!((x + cross.right[0].speeds[1].s_offset - 35.).abs() < 1e-7);
+        let paint = cross.center.as_ref().unwrap().road_marks.last().unwrap();
+        assert_eq!(paint.kind, "solid");
+        assert!((x + paint.s_offset - 35.).abs() < 1e-7);
+        let id = layout.junctions[0].id.clone();
+        p.transact(
+            p.base(),
+            ProjectAction::Apply(vec![LayoutEdit::JunctionControl {
+                id,
+                control: Some(JunctionControl::AllStop),
+            }]),
+        )?;
+        let mut saved: RoadProject =
+            serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+        assert_eq!(saved.compile()?.unwrap().junction_centers.len(), 1);
+        for _ in 0..2 {
+            saved.transact(saved.base(), ProjectAction::Undo)?;
+        }
+        assert_eq!(saved.layout(), &before);
+    }
+    Ok(())
+}
+
+#[test]
+fn town10_branch_keeps_the_original_interchange_and_walks() -> Result<(), CoreError> {
+    let mut p = RoadProject::import_xodr(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets/maps/Town10HD_Opt/Town10HD_Opt.xodr"),
+    )?;
+    let old = p.compile()?.unwrap();
+    let r = p.layout().roads.iter().find(|r| r.id == "1").unwrap();
+    assert!(movara_scene::can_intersect_import(r));
+    let a = r.eval_reference_line(32.)?;
+    let point = [a.position.x, a.position.y];
+    let end = [
+        point[0] + a.heading.sin() * 75.,
+        point[1] - a.heading.cos() * 75.,
+    ];
+    let net = add(&mut p, point, end)?;
+    assert_eq!(net.junction_centers.len(), old.junction_centers.len() + 1);
+    assert_eq!(net.entry_lanes.len(), old.entry_lanes.len() + 1);
+    assert_eq!(net.exit_lanes.len(), old.exit_lanes.len() + 1);
+    assert_eq!(net.crosswalks.len(), old.crosswalks.len() + 3);
+    let tail = net
+        .driving_lanes
+        .iter()
+        .find(|l| l.key.road_id == "1@1" && l.key.lane_id == -1)
+        .unwrap();
+    assert!(!tail.successors.is_empty());
+    let mut world = OpenWorldTraffic::new_with_clear_junctions(
+        net,
+        TrafficFlowConfig {
+            target_vehicle_count: 18,
+            target_pedestrian_count: Some(10),
+            ..Default::default()
+        },
+        42,
+    )?;
+    for _ in 0..300 {
+        world.step(0.02)?;
+    }
+    assert_eq!(p.transact(p.base(), ProjectAction::Undo)?.unwrap(), old);
+    Ok(())
+}
+
+#[test]
+fn curved_import_preserves_width_corrections_at_both_ends_of_a_crossing() -> Result<(), CoreError> {
+    let xml = simple_xml().replace("<line/>", r#"<arc curvature="0.002"/>"#);
+    let mut p = RoadProject::from_xodr("Curve", xml)?;
+    p.transact(
+        p.base(),
+        ProjectAction::Apply(vec![LayoutEdit::ImportedLaneWidths {
+            road: "base".into(),
+            section: 0,
+            lane: -1,
+            points: vec![[50., 4.5], [170., 3.]],
+        }]),
+    )?;
+    let original = p.resolved_layout()?.roads[0].clone();
+    let at = original.eval_reference_line(100.)?;
+    let point = |d: f64| {
+        [
+            at.position.x + d * at.heading.sin(),
+            at.position.y - d * at.heading.cos(),
+        ]
+    };
+    let net = add(&mut p, point(-80.), point(80.))?;
+    assert_eq!(net.junction_centers.len(), 1);
+    let layout = p.resolved_layout()?;
+    for id in ["base", "base@1"] {
+        let part = layout.roads.iter().find(|r| r.id == id).unwrap();
+        let first = part.geometries[0];
+        let start = movara_scene::source_station(&original, first.x, first.y)?;
+        for i in 0..=10 {
+            let s = part.length * (i as f64 / 10.);
+            let a = part.eval_lane_center(0, -1, s)?;
+            let b = original.eval_lane_center(0, -1, s + start)?;
+            assert!((a.position.x - b.position.x).hypot(a.position.y - b.position.y) < 1e-6);
+            assert!((a.width - b.width).abs() < 1e-6);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn imported_objects_survive_and_prevent_destructive_cuts() -> Result<(), CoreError> {
+    let xml=simple_xml().replace("</road>",r#"<objects><object id="keep" type="pole" zOffset="0" hdg="0" s="100" t="3" length="1" width="1" height="2"/></objects></road>"#);
+    let mut p = RoadProject::from_xodr("Pole", xml)?;
+    let before = p.clone();
+    assert!(add(&mut p, [0., -60.], [0., 0.]).is_err());
+    assert_eq!(p, before);
+    add(&mut p, [-55., -60.], [-55., 0.])?;
+    let layout = p.resolved_layout()?;
+    let tail = layout.roads.iter().find(|r| r.id == "base@1").unwrap();
+    let o = tail.objects.iter().find(|o| o.id == "keep").unwrap();
+    assert!((o.s + tail.geometries[0].x).abs() < 1e-6);
+    Ok(())
+}
+
+#[test]
+fn split_approach_preserves_manual_paths_and_entry_permissions() -> Result<(), CoreError> {
+    let mut p = RoadProject::import_xodr(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets/maps/Town10HD_Opt/Town10HD_Opt.xodr"),
+    )?;
+    let net = p.compile()?.unwrap();
+    let from = net
+        .driving_lanes
+        .iter()
+        .find(|l| l.key.road_id == "6" && l.key.lane_id == -1)
+        .unwrap();
+    let via = net.driving_lanes[from.successors[0]].key.clone();
+    let link = LayoutEdit::JunctionLinks {
+        id: "23".into(),
+        links: [movara_scene::StreetLink {
+            from: "6".into(),
+            lane: -1,
+            to: "7".into(),
+            target: -2,
+            visits: [0; 2],
+        }]
+        .into(),
+    };
+    let restrict = LayoutEdit::ImportedTurn {
+        id: "23".into(),
+        from: from.key.clone(),
+        via,
+        allowed: false,
+    };
+    let before = p
+        .transact(p.base(), ProjectAction::Apply(vec![link, restrict]))?
+        .unwrap();
+    let source = p.layout().roads.iter().find(|r| r.id == "6").unwrap();
+    let pose = source.eval_reference_line(40.)?;
+    let start = [pose.position.x, pose.position.y];
+    let end = [
+        start[0] + pose.heading.sin() * 30.,
+        start[1] - pose.heading.cos() * 30.,
+    ];
+    let branch = p.draw_street(start, None, end, false, [1, 1])?;
+    let net = p
+        .transact(p.base(), ProjectAction::Apply(vec![branch]))?
+        .unwrap();
+    assert_eq!(net.crosswalks.len(), before.crosswalks.len());
+    let check = |p: &RoadProject, net: &RoadNetwork| -> Result<(), CoreError> {
+        let resolved = p.resolved_layout()?;
+        let j = resolved.junctions.iter().find(|j| j.id == "23").unwrap();
+        let source = p.layout().junctions.iter().find(|j| j.id == "23").unwrap();
+        assert_eq!(source.blocked_entries.first().unwrap()[0].road_id, "6");
+        assert_eq!(j.blocked_entries.first().unwrap()[0].road_id, "6@1");
+        let paths = movara_scene::imported_movements(net, j, source)?;
+        let m = paths.iter().find(|m| m.manual).unwrap();
+        assert_eq!(net.driving_lanes[m.from].key.road_id, "6@1");
+        assert_eq!(net.driving_lanes[m.from].successors, m.via);
+        assert!(
+            paths
+                .iter()
+                .any(|other| other.from == m.from && !other.allowed)
+        );
+        Ok(())
+    };
+    check(&p, &net)?;
+    let mut saved: RoadProject = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+    check(&saved, &saved.compile()?.unwrap())?;
+    assert_eq!(p.transact(p.base(), ProjectAction::Undo)?.unwrap(), before);
+    saved.transact(saved.base(), ProjectAction::Undo)?;
+    let replay = saved.transact(saved.base(), ProjectAction::Redo)?.unwrap();
+    check(&saved, &replay)?;
+    Ok(())
+}

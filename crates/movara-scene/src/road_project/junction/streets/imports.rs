@@ -1,0 +1,274 @@
+//! Cut an imported through street only in the resolved layout. Its original
+//! axis, lane IDs, markings and existing junctions remain authored data.
+use super::*;
+use movara_core::road_layout::{LaneSpec, OutlinePoint, RoadMarkSpec};
+use std::collections::BTreeMap;
+
+/// The automatic junction solver uses plan-view lines and minor arcs, with
+/// driving lanes numbered from the centre and optional shoulders and sidewalks.
+pub fn can_intersect_import(road: &RoadSpec) -> bool {
+    let [s] = road.lane_sections.as_slice() else {
+        return false;
+    };
+    let supported = |side: &[LaneSpec]| {
+        let mut driving = true;
+        for (i, l) in side.iter().enumerate() {
+            if l.id.unsigned_abs() as usize != i + 1 || l.widths.first().is_none_or(|p| p.s0 != 0.)
+            {
+                return false;
+            }
+            match l.lane_type.as_str() {
+                "driving" if driving => {}
+                "shoulder" => driving = false,
+                "sidewalk" if i + 1 == side.len() => {}
+                _ => return false,
+            }
+        }
+        true
+    };
+    !road.auto_junctions
+        && road.junction_id.is_none()
+        && road.right_hand_traffic
+        && !road.reference_controls.is_empty()
+        && road
+            .reference_controls
+            .iter()
+            .all(|p| p.dx == 0. && p.dy == 0.)
+        && !road.id.contains(['@', '+', ':'])
+        && road.geometries.iter().all(|g| {
+            matches!(
+                g.kind,
+                PlanGeometryKind::Line | PlanGeometryKind::Arc { .. }
+            ) && curvature(*g).abs() * g.length < std::f64::consts::PI
+        })
+        && road
+            .bank_angles
+            .iter()
+            .chain(&road.elevations)
+            .chain(&road.lane_offsets)
+            .all(|p| p.a == 0. && p.b == 0. && p.c == 0. && p.d == 0.)
+        && s.left
+            .iter()
+            .chain(&s.right)
+            .any(|l| l.lane_type == "driving")
+        && supported(&s.left)
+        && supported(&s.right)
+}
+
+pub(super) fn bounds(r: &RoadSpec) -> [(f64, f64); 2] {
+    let mut result = [(f64::INFINITY, f64::NEG_INFINITY); 2];
+    for g in &r.geometries {
+        let margin = g.length + section::span(r);
+        for ((lo, hi), x) in result.iter_mut().zip([g.x, g.y]) {
+            *lo = lo.min(x - margin);
+            *hi = hi.max(x + margin);
+        }
+    }
+    result
+}
+
+pub(super) fn check_clear(r: &RoadSpec, reserved: &[(f64, f64)]) -> Result<(), CoreError> {
+    for &(a, b) in reserved {
+        let inside = |s: f64| s > a && s < b;
+        if r.signals.iter().any(|o| inside(o.s))
+            || r.signal_references.iter().any(|o| inside(o.s))
+            || r.objects.iter().any(|o| {
+                let half = (o.length * o.hdg.cos().abs() + o.width * o.hdg.sin().abs()) * 0.5;
+                (o.s + half > a && o.s - half < b)
+                    || o.outlines
+                        .iter()
+                        .flatten()
+                        .any(|v| matches!(v, OutlinePoint::Road{s,..} if inside(*s)))
+            })
+        {
+            return Err(invalid(format!(
+                "Move the junction clear of existing signals and objects on road {}",
+                r.id
+            )));
+        }
+    }
+    Ok(())
+}
+
+// Translate the active paint record to a new origin without restarting its
+// dash cycle. Explicit strokes retain only their remaining painted length.
+pub(super) fn paint_from(mut mark: RoadMarkSpec, at: f64) -> RoadMarkSpec {
+    let d = at - mark.s_offset;
+    mark.s_offset = at;
+    if d <= 0. {
+        return mark;
+    }
+    mark.lines.retain_mut(|l| {
+        l.s_offset -= d;
+        if l.s_offset < 0. && !l.explicit && l.length + l.space > 0. {
+            l.s_offset = -(-l.s_offset).rem_euclid(l.length + l.space);
+        }
+        if l.explicit && l.s_offset < 0. {
+            l.length += l.s_offset;
+            l.s_offset = 0.;
+            return l.length > 0.;
+        }
+        true
+    });
+    let first = mark.sway.partition_point(|p| p.s0 <= d).saturating_sub(1);
+    mark.sway.drain(..first);
+    for p in &mut mark.sway {
+        if p.s0 < d {
+            p.a = p.eval(d);
+            p.b = p.deriv(d);
+            p.c += 3. * p.d * (d - p.s0);
+        }
+        p.s0 = (p.s0 - d).max(0.);
+    }
+    mark
+}
+
+pub(super) fn slice(part: &mut RoadSpec, start: f64, end: f64, length: f64) {
+    part.reference_controls.clear();
+    // Eligibility guarantees identically zero elevation, bank and offset.
+    part.elevations.clear();
+    part.bank_angles.clear();
+    part.lane_offsets.clear();
+    part.signals.retain_mut(|o| {
+        let keep = o.s >= start && o.s <= end;
+        o.s -= start;
+        keep
+    });
+    part.signal_references.retain_mut(|o| {
+        let keep = o.s >= start && o.s <= end;
+        o.s -= start;
+        keep
+    });
+    for o in &mut part.objects {
+        for v in o.outlines.iter_mut().flatten() {
+            if let OutlinePoint::Road { s, .. } = v {
+                *s -= start;
+            }
+        }
+    }
+    let s = &mut part.lane_sections[0];
+    for l in s.center.iter_mut().chain(&mut s.left).chain(&mut s.right) {
+        if start > 0. {
+            l.predecessor_id = None;
+        }
+        if end < length {
+            l.successor_id = None;
+        }
+        let first = l
+            .road_marks
+            .partition_point(|m| m.s_offset <= start)
+            .saturating_sub(1);
+        l.road_marks.drain(..first);
+        l.road_marks.retain(|m| m.s_offset < end);
+        for m in &mut l.road_marks {
+            if m.s_offset < start {
+                *m = paint_from(m.clone(), start);
+            }
+            m.s_offset -= start;
+        }
+    }
+}
+
+// The first piece retains the original ID. Move references to the original
+// end, including explicit restrictions, to the last piece.
+pub(super) fn rebind(
+    layout: &mut RoadLayout,
+    tails: &BTreeMap<String, String>,
+) -> Result<(), CoreError> {
+    if tails.is_empty() {
+        return Ok(());
+    }
+    let roads = layout
+        .roads
+        .iter()
+        .map(|r| (&r.id, r))
+        .collect::<BTreeMap<_, _>>();
+    for j in &mut layout.junctions {
+        for c in &mut j.connections {
+            if let Some(new) = tails.get(&c.incoming_road) {
+                // Sidewalks are bidirectional. A negative sidewalk lane can
+                // connect at the start even on a right-hand traffic road.
+                let contact = roads
+                    .get(&c.connecting_road)
+                    .and_then(|r| match c.contact_point {
+                        ContactPoint::Start => r.predecessor.as_ref(),
+                        ContactPoint::End => r.successor.as_ref(),
+                    })
+                    .filter(|l| {
+                        l.element_type == LinkElementType::Road && l.element_id == c.incoming_road
+                    })
+                    .and_then(|l| l.contact_point);
+                let end = if let Some(contact) = contact {
+                    contact == ContactPoint::End
+                } else {
+                    let points_here = |l: &Option<RoadLinkTarget>| {
+                        l.as_ref().is_some_and(|l| {
+                            l.element_type == LinkElementType::Junction && l.element_id == j.id
+                        })
+                    };
+                    match (
+                        points_here(&roads[&c.incoming_road].predecessor),
+                        points_here(&roads[new].successor),
+                    ) {
+                        (true, false) => false,
+                        (false, true) => true,
+                        _ => {
+                            return Err(invalid(format!(
+                                "Ambiguous connection to junction {} on road {}",
+                                j.id, c.incoming_road
+                            )));
+                        }
+                    }
+                };
+                if end {
+                    c.incoming_road.clone_from(new);
+                }
+            }
+        }
+        j.blocked_entries = std::mem::take(&mut j.blocked_entries)
+            .into_iter()
+            .map(|[mut from, mut via]| {
+                if from.lane_id < 0
+                    && let Some(id) = tails.get(&from.road_id)
+                {
+                    from.road_id.clone_from(id);
+                }
+                if via.lane_id > 0
+                    && let Some(id) = tails.get(&via.road_id)
+                {
+                    via.road_id.clone_from(id);
+                }
+                [from, via]
+            })
+            .collect();
+    }
+    for r in &mut layout.roads {
+        for link in [&mut r.predecessor, &mut r.successor].into_iter().flatten() {
+            if link.element_type == LinkElementType::Road
+                && link.contact_point == Some(ContactPoint::End)
+                && let Some(new) = tails.get(&link.element_id)
+            {
+                link.element_id.clone_from(new);
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn finish_walks(part: &mut RoadSpec, first_object: usize) {
+    let cross = &part.lane_sections[0];
+    for o in &mut part.objects[first_object..] {
+        if o.object_type != "crosswalk" {
+            continue;
+        }
+        let extent = |side: &[LaneSpec]| {
+            side.iter()
+                .take_while(|l| l.lane_type != "sidewalk")
+                .map(|l| section::nominal_width(l, o.s))
+                .sum::<f64>()
+        };
+        let (left, right) = (extent(&cross.left), extent(&cross.right));
+        o.t = (left - right) * 0.5;
+        o.length = left + right;
+    }
+}

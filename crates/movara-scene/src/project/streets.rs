@@ -409,6 +409,10 @@ pub(super) fn replace<const N: usize>(
     let mut mapped = BTreeMap::new();
     let conflict = || invalid("Cannot preserve junction settings here. Choose a different point");
     for (key, settings) in controls.iter() {
+        if layout.junctions.iter().any(|j| &j.id == key) {
+            mapped.insert(key.clone(), settings.clone());
+            continue;
+        }
         let mut target = None;
         let mut prohibited = BTreeSet::new();
         // A hand-drawn link can have a different path from every automatic

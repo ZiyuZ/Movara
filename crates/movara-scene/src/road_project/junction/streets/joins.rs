@@ -188,18 +188,18 @@ fn link_lanes(
 pub(super) fn connect_imports(
     axes: &[&RoadSpec],
     ends: &[[usize; 2]],
-    imported: &[usize],
+    imported: &[[usize; 2]],
     roads: &mut [RoadSpec],
 ) -> Result<(), CoreError> {
     for (i, axis) in axes.iter().enumerate() {
-        if closed(axis) {
+        if !axis.auto_junctions || closed(axis) {
             continue;
         }
         for (side, &a) in ends[i].iter().enumerate() {
             let front = side == 0;
             let p = axis.eval_reference_line(if front { 0. } else { axis.length })?;
-            for &b in imported {
-                for back in [true, false] {
+            for pair in imported {
+                for (back, b) in [(true, pair[0]), (false, pair[1])] {
                     let target = &roads[b];
                     let s = if back { 0. } else { target.length };
                     let q = target.eval_reference_line(s)?;

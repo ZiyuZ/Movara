@@ -15,8 +15,10 @@ use super::invalid;
 pub use authoring::edit_draft;
 pub(crate) use authoring::validate_scene;
 pub use junction::junction_options;
+pub use junction::streets::{
+    ImportedMovement, can_intersect_import, imported_movements, source_station, street_station,
+};
 pub(crate) use junction::streets::{check_explicit, resolve, segment, validate_axis};
-pub use junction::streets::{source_station, street_station};
 use junction::validate_turns;
 use movara_core::contact::footprints_overlap;
 use movara_core::road_layout::{

@@ -95,7 +95,7 @@ fn direction_arrow(road: &mut RoadSpec, inbound: i32, allowed: [bool; 3]) -> Res
 
 // The connector reference follows the centre of each path. Interpolate the
 // pavement width with zero end slopes and keep that path centred.
-fn connector_width(link: &mut RoadSpec, from: f64, to: f64) -> Result<(), CoreError> {
+pub(super) fn connector_width(link: &mut RoadSpec, from: f64, to: f64) -> Result<(), CoreError> {
     let widths = if (from - to).abs() < 1e-8 {
         section::widths(&[[0., from]], link.length)?
     } else {
@@ -115,21 +115,50 @@ fn connector_width(link: &mut RoadSpec, from: f64, to: f64) -> Result<(), CoreEr
     Ok(())
 }
 
-// Read offsets on the compiled arm. A taper can move the sidewalk to
-// another lane number before the street reaches the intersection.
+// Preserve intervening shoulders when following the through sidewalk.
 fn offset(road: &RoadSpec, id: i32, inbound: i32) -> f64 {
     let at = if inbound > 0 { 0. } else { road.length };
     let cross = &road.lane_sections[0];
     let side = if id > 0 { &cross.left } else { &cross.right };
-    let index = id.unsigned_abs() as usize - 1;
-    section::carriageway(&side[..index], at) + section::width_at(&side[index], at) / 2.
+    let i = id.unsigned_abs() as usize - 1;
+    side[..i]
+        .iter()
+        .map(|l| section::nominal_width(l, at))
+        .sum::<f64>()
+        + section::nominal_width(&side[i], at) * 0.5
 }
 
-fn curb(road: &RoadSpec, sign: i32) -> &movara_core::road_layout::LaneSpec {
+fn curb(road: &RoadSpec, sign: i32) -> Option<&movara_core::road_layout::LaneSpec> {
     let cross = &road.lane_sections[0];
     if sign > 0 { &cross.left } else { &cross.right }
         .last()
-        .unwrap()
+        .filter(|l| l.lane_type == "sidewalk")
+}
+
+fn straight_path(
+    a: &Arm,
+    b: &Arm,
+    from: &RoadSpec,
+    src: i32,
+    to: &RoadSpec,
+    dst: i32,
+) -> Result<Vec<PlanGeometry>, CoreError> {
+    if !a.source.auto_junctions {
+        let varying = |side: &[movara_core::road_layout::LaneSpec]| {
+            side.iter().take(src.unsigned_abs() as usize).any(|l| {
+                l.widths.len() > 1 || l.widths.iter().any(|w| w.b != 0. || w.c != 0. || w.d != 0.)
+            })
+        };
+        let section = &a.source.lane_sections[0];
+        if varying(if src > 0 {
+            &section.left
+        } else {
+            &section.right
+        }) {
+            return shifted(from, src, to, dst);
+        }
+    }
+    Ok(through(a, b, offset(from, src, a.inbound)))
 }
 
 // A through movement that changes lateral position needs a path tangent
@@ -142,6 +171,13 @@ fn shifted(
 ) -> Result<Vec<PlanGeometry>, CoreError> {
     let a = from.eval_lane_center(0, src, if src < 0 { from.length } else { 0. })?;
     let b = to.eval_lane_center(0, dst, if dst < 0 { 0. } else { to.length })?;
+    tangent_curve(a, b)
+}
+
+pub(super) fn tangent_curve(
+    a: movara_core::CurveSample3D,
+    b: movara_core::CurveSample3D,
+) -> Result<Vec<PlanGeometry>, CoreError> {
     let d = (a.position.x - b.position.x).hypot(a.position.y - b.position.y) / 3.;
     let at = |p: &movara_core::CurveSample3D, k: f64| {
         [
@@ -186,8 +222,9 @@ pub(super) fn connect(
     for (a, b) in arms.iter().zip(arms.iter().cycle().skip(1)) {
         let from = &roads[a.road];
         let to = &roads[b.road];
-        let src = curb(from, a.inbound);
-        let dst = curb(to, -b.inbound);
+        let (Some(src), Some(dst)) = (curb(from, a.inbound), curb(to, -b.inbound)) else {
+            continue;
+        };
         let mut link = if same_axis(a, b) {
             connection_road(
                 &junction.id,
@@ -195,7 +232,7 @@ pub(super) fn connect(
                 src.id,
                 to,
                 dst.id,
-                through(a, b, offset(from, src.id, a.inbound)),
+                straight_path(a, b, from, src.id, to, dst.id)?,
             )
         } else {
             connector(&junction.id, from, src.id, to, dst.id)?
@@ -291,7 +328,7 @@ pub(super) fn connect(
                             if custom {
                                 shifted(from, src, to, dst)?
                             } else {
-                                through(a, b, offset(from, src, a.inbound))
+                                straight_path(a, b, from, src, to, dst)?
                             },
                         );
                         record_connection(junction, out, from, src, connector);

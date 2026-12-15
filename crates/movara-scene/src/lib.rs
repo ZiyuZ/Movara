@@ -9,8 +9,9 @@ mod road_project;
 mod sight;
 pub use changes::draft_changes;
 pub use road_project::{
-    FitReport, compile_road_project, curved_street, edit_draft, junction_options, road_station,
-    source_station, straight_street, street_station,
+    FitReport, ImportedMovement, can_intersect_import, compile_road_project, curved_street,
+    edit_draft, imported_movements, junction_options, road_station, source_station,
+    straight_street, street_station,
 };
 pub use sight::sight_line;
 

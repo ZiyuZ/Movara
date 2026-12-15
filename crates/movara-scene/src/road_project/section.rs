@@ -60,10 +60,14 @@ pub(crate) fn manual_points(road: &RoadSpec) -> Vec<[f64; 2]> {
     road.objects.iter().map(|w| [w.s, w.width]).collect()
 }
 
-// Authored axes have one outer sidewalk on each side.
+// Imported cross sections can include shoulders or omit either sidewalk.
 pub(crate) fn counts(road: &RoadSpec) -> [usize; 2] {
     let s = &road.lane_sections[0];
-    [s.right.len() - 1, s.left.len() - 1]
+    [&s.right, &s.left].map(|side| {
+        side.iter()
+            .filter(|l| matches!(l.lane_type.as_str(), "driving" | "taper"))
+            .count()
+    })
 }
 
 pub(crate) fn has_taper(road: &RoadSpec) -> bool {
@@ -108,8 +112,18 @@ pub(crate) fn clearance_span(road: &RoadSpec, s: f64) -> f64 {
     let section = &road.lane_sections[0];
     // Existing clearance includes a standard two-metre walk. Reserve any
     // additional width so the inside edge can follow the corner.
-    let reach =
-        |side: &[LaneSpec]| carriageway(side, s) + (width_at(side.last().unwrap(), s) - 2.).max(0.);
+    let reach = |side: &[LaneSpec]| {
+        side.iter()
+            .map(|l| {
+                let width = width_at(l, s);
+                if l.lane_type == "sidewalk" {
+                    (width - 2.).max(0.)
+                } else {
+                    width
+                }
+            })
+            .sum::<f64>()
+    };
     reach(&section.left).max(reach(&section.right))
 }
 

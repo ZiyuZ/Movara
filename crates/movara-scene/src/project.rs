@@ -490,11 +490,8 @@ impl RoadProject {
         self.validate_metadata()?;
         let resolved = self.resolved_layout()?;
         for id in self.controls.keys() {
-            if !resolved.junctions[self.layout.junctions.len()..]
-                .iter()
-                .any(|j| &j.id == id)
-            {
-                return Err(invalid(format!("Unknown generated junction {id}")));
+            if !resolved.junctions.iter().any(|j| &j.id == id) {
+                return Err(invalid(format!("Unknown junction {id}")));
             }
         }
         compile_layout(&self.layout, &resolved)
@@ -576,10 +573,7 @@ impl RoadProject {
         if !controls.is_empty() {
             let mut stale = Vec::new();
             for id in controls.keys() {
-                if !resolved.junctions[layout.junctions.len()..]
-                    .iter()
-                    .any(|j| &j.id == id)
-                {
+                if !resolved.junctions.iter().any(|j| &j.id == id) {
                     if !self.controls.contains_key(id)
                         || edits.iter().any(|e| {
                             matches!(e,
@@ -590,7 +584,7 @@ impl RoadProject {
                             )
                         })
                     {
-                        return Err(invalid(format!("Unknown generated junction {id}")));
+                        return Err(invalid(format!("Unknown junction {id}")));
                     }
                     stale.push(id.clone());
                 }
@@ -655,6 +649,11 @@ fn compile_layout(
     }
 
     let network = RoadNetwork::from_layout(resolved, 2.5)?;
+    for (original, junction) in layout.junctions.iter().zip(&resolved.junctions) {
+        if junction.connections.len() > original.connections.len() {
+            crate::imported_movements(&network, junction, original)?;
+        }
+    }
     if layout.roads.iter().any(|r| r.auto_junctions) {
         crate::road_project::check_explicit(layout, resolved, &network)?;
     }

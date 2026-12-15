@@ -183,7 +183,7 @@ pub(super) fn crossings(a: &RoadSpec, b: &RoadSpec) -> Result<Vec<[f64; 2]>, Cor
             }
         }
     }
-    if hits.is_empty() {
+    if hits.is_empty() && a.auto_junctions && b.auto_junctions {
         let aa = strips(a)?;
         let bb = strips(b)?;
         if aa.iter().any(|x| bb.iter().any(|y| overlap(x, y))) {

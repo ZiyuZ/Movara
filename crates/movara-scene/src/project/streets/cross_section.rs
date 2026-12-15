@@ -142,5 +142,26 @@ pub(in crate::project) fn resize(
             }
         }
     }
+    // A changed curb lane can make an explicit movement automatic. Keep one
+    // physical path and put the old override back on undo.
+    if controls
+        .iter()
+        .any(|(id, s)| !s.links.is_empty() && !layout.junctions.iter().any(|j| &j.id == id))
+    {
+        let auto = super::movements(layout)?;
+        for (id, settings) in controls.iter_mut() {
+            let previous = settings.links.clone();
+            settings
+                .links
+                .retain(|link| !auto.iter().any(|m| &m.junction == id && &m.link == link));
+            if settings.links != previous {
+                undo.push(LayoutEdit::JunctionLinks {
+                    id: id.clone(),
+                    links: previous,
+                });
+            }
+        }
+    }
+    controls.retain(|_, s| *s != JunctionSettings::default());
     Ok(())
 }
