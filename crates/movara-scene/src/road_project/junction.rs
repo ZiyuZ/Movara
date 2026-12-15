@@ -297,6 +297,7 @@ fn connection_road(
         auto_junctions: false,
         control_points: vec![],
         corner_radii: vec![],
+        reference_controls: vec![],
         id: format!("{}:{src}>{}:{dst}", from.id, to.id),
         name: "Connector".into(),
         length,

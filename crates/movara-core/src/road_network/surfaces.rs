@@ -33,6 +33,8 @@ pub struct RoadMarking {
 struct Station {
     local: f64,
     normal: Vec3,
+    curvature: f64,
+    center_offset: f64,
 }
 
 impl Station {
@@ -115,11 +117,13 @@ impl RoadNetwork {
         for local in offsets {
             let s = start + local;
             let sample = road.eval_reference_line(s)?;
+            let offset = active_poly(&road.lane_offsets, s).map_or(0.0, |p| p.eval(s));
             let station = Station {
                 local,
+                curvature: sample.curvature * sample.roll.cos(),
+                center_offset: offset,
                 normal: sample.lateral_axis(),
             };
-            let offset = active_poly(&road.lane_offsets, s).map_or(0.0, |p| p.eval(s));
             center.push(station.shift(sample.position, offset)?);
             stations.push(station);
         }
@@ -131,13 +135,29 @@ impl RoadNetwork {
         if let Some(lane) = &section.center {
             self.sample_marks(lane, &key(lane), start, &stations, &center)?;
         }
+        let shifted = !road.active_shifts().is_empty();
         for side in [&section.left, &section.right] {
+            let mut lateral =
+                shifted.then(|| stations.iter().map(|p| p.center_offset).collect::<Vec<_>>());
             let mut inner = center.clone();
             for lane in side {
                 let mut outer = Vec::with_capacity(stations.len());
-                for (station, &point) in stations.iter().zip(&inner) {
+                for (j, (station, &point)) in stations.iter().zip(&inner).enumerate() {
                     let width = lane.width_at(&road.id, station.local)?;
-                    let edge = station.shift(point, f64::from(lane.id.signum()) * width)?;
+                    let delta = f64::from(lane.id.signum()) * width;
+                    if let Some(t) = &mut lateral {
+                        t[j] += delta;
+                        // An inner boundary reverses at the centre of curvature.
+                        if t[j] * station.curvature >= 1. {
+                            return Err(map_error(format!(
+                                "Road {}: the bend folds lane {} near s={:.2} m. Reduce the displacement",
+                                road.id,
+                                lane.id,
+                                start + station.local
+                            )));
+                        }
+                    }
+                    let edge = station.shift(point, delta)?;
                     self.include_bound(point);
                     self.include_bound(edge);
                     outer.push(edge);

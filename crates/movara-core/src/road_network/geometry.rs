@@ -123,7 +123,10 @@ impl RoadNetwork {
                         road.id
                     )));
                 }
-                let intervals = (length / sample_step_m).ceil().max(1.0);
+                let mut intervals = (length / sample_step_m).ceil().max(1.0);
+                if !road.active_shifts().is_empty() {
+                    intervals = intervals.max((length / 0.5).ceil()).max(12.);
+                }
                 if intervals >= usize::MAX as f64 {
                     return Err(parameter_error(
                         "sample_step_m",

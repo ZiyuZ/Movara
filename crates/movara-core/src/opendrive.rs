@@ -616,6 +616,7 @@ fn parse_road(node: Node<'_, '_>) -> Result<RoadSpec, CoreError> {
         auto_junctions: false,
         control_points: vec![],
         corner_radii: vec![],
+        reference_controls: vec![],
         id,
         name: node.attribute("name").unwrap_or_default().to_owned(),
         length,

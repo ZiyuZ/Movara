@@ -900,3 +900,74 @@ fn prepend_rejects_incomplete_geometry_in_same_batch() {
     assert!(p.transact(p.base(), ProjectAction::Apply(batch)).is_err());
     assert!(p.layout().roads.is_empty());
 }
+
+#[test]
+fn xodr_import_creates_controls_and_preserves_every_original_primitive() {
+    let xml = include_str!("../../../assets/maps/Town10HD_Opt/Town10HD_Opt.xodr");
+    let mut p = RoadProject::from_xodr("Town", xml.into()).unwrap();
+    let raw = movara_core::parse_xodr(xml).unwrap();
+    let original = p.layout().clone();
+    for (road, source) in original.roads.iter().zip(&raw.layout.roads) {
+        assert!(!road.reference_controls.is_empty());
+        let mut unedited = road.clone();
+        unedited.reference_controls.clear();
+        assert_eq!(&unedited, source);
+        for s in [0., road.length / 2., road.length] {
+            assert_eq!(
+                road.eval_reference_line(s).unwrap(),
+                source.eval_reference_line(s).unwrap()
+            );
+        }
+    }
+    let road = original.roads.iter().find(|r| r.id == "1").unwrap();
+    let station = road.reference_controls[0].s;
+    close(station, road.geometries[1].s);
+    let change = |dy| {
+        ProjectAction::Apply(vec![LayoutEdit::MoveReferencePoint {
+            id: "1".into(),
+            index: 0,
+            offset: [0., dy],
+        }])
+    };
+    let net = p.transact(p.base(), change(2.)).unwrap().unwrap();
+    let moved = p.layout().roads.iter().find(|r| r.id == "1").unwrap();
+    assert_eq!(road.geometries, moved.geometries);
+    assert_eq!(road.lane_sections, moved.lane_sections);
+    assert_eq!(original.junctions, p.layout().junctions);
+    for s in [0., road.length] {
+        assert_eq!(
+            road.eval_reference_line(s).unwrap(),
+            moved.eval_reference_line(s).unwrap()
+        );
+    }
+    let sample = |r: &movara_core::road_layout::RoadSpec| r.eval_reference_line(station).unwrap();
+    close(sample(moved).position.y - sample(road).position.y, 2.);
+    let lane = net
+        .driving_lanes
+        .iter()
+        .find(|l| l.key.road_id == "1" && l.key.section_index == 0)
+        .unwrap();
+    let s = station * 0.5;
+    let pose = net
+        .sample_lane_geometry(lane.index, lane.lane_station(s).unwrap())
+        .unwrap();
+    let point = |s| moved.eval_lane_center(0, lane.key.lane_id, s).unwrap();
+    close(point(s).position.y, pose.position.y);
+    let a = point(s - 1e-3);
+    let b = point(s + 1e-3);
+    let ds = (b.position.x - a.position.x).hypot(b.position.y - a.position.y);
+    let sign = if lane.key.lane_id < 0 { 1. } else { -1. };
+    close((b.heading - a.heading) * sign / ds, pose.curvature);
+    let mut reopened: RoadProject =
+        serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+    assert!(reopened.transact(reopened.base(), change(200.)).is_err());
+    assert_eq!(reopened, p);
+    reopened
+        .transact(reopened.base(), ProjectAction::Undo)
+        .unwrap();
+    assert_eq!(reopened.layout(), &original);
+    reopened
+        .transact(reopened.base(), ProjectAction::Redo)
+        .unwrap();
+    assert_eq!(reopened.layout(), p.layout());
+}

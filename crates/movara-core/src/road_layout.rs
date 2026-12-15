@@ -236,6 +236,15 @@ pub struct RoadObjectSpec {
     pub height: f64,
 }
 
+/// A displacement in world XY at a fixed station on the original analytic axis.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReferenceControl {
+    pub s: f64,
+    pub dx: f64,
+    pub dy: f64,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RoadSpec {
@@ -248,6 +257,9 @@ pub struct RoadSpec {
     /// One optional radius in metres per interior vertex. Empty means all automatic.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub corner_radii: Vec<Option<f64>>,
+    /// Interior controls on explicit roads. The endpoints keep their existing connections.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reference_controls: Vec<ReferenceControl>,
     pub id: String,
     pub name: String,
     pub length: f64,
@@ -404,6 +416,38 @@ impl RoadLayout {
 
         for road in &self.roads {
             let id = &road.id;
+            if !road.reference_controls.is_empty() {
+                if road.auto_junctions || !road.control_points.is_empty() {
+                    return Err(map_error(format!(
+                        "road {id} has conflicting reference controls"
+                    )));
+                }
+                let mut prev = ReferenceControl {
+                    s: 0.,
+                    dx: 0.,
+                    dy: 0.,
+                };
+                let end = ReferenceControl {
+                    s: road.length,
+                    ..prev
+                };
+                for &p in road.reference_controls.iter().chain([&end]) {
+                    let span = p.s - prev.s;
+                    // Quintic interpolation peaks at 1.875 times the average rate.
+                    if !span.is_finite()
+                        || span <= 0.
+                        || !p.dx.is_finite()
+                        || !p.dy.is_finite()
+                        || (p.dx - prev.dx).hypot(p.dy - prev.dy) > span * 0.4
+                    {
+                        return Err(map_error(format!(
+                            "Road {id}: invalid reference controls near s={:.2} m. Keep adjacent shifts within 40% of their station spacing",
+                            p.s
+                        )));
+                    }
+                    prev = p;
+                }
+            }
             let mut end = 0.;
             for g in &road.geometries {
                 if !g.length.is_finite() || g.length <= 0. || (g.s - end).abs() > STATION_TOLERANCE

@@ -79,6 +79,7 @@ impl Road {
             auto_junctions: false,
             control_points: vec![],
             corner_radii: vec![],
+            reference_controls: vec![],
             id: id.to_string(),
             name: format!("Road {id}"),
             length: geometry.length,

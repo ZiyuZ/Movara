@@ -85,6 +85,11 @@ pub enum LayoutEdit {
         id: String,
         control: Option<JunctionControl>,
     },
+    MoveReferencePoint {
+        id: String,
+        index: usize,
+        offset: [f64; 2],
+    },
     StreetPath {
         id: String,
         points: Vec<[f64; 2]>,
@@ -142,6 +147,46 @@ pub enum LayoutEdit {
     },
 }
 
+// Choose stations once when converting the interchange document to an editable project.
+// Keep well-separated primitive seams. Split long spans and give single spans a midpoint.
+fn import_controls(road: &RoadSpec) -> Vec<movara_core::road_layout::ReferenceControl> {
+    use movara_core::road_layout::ReferenceControl;
+    let mut result = Vec::new();
+    let mut start = 0.;
+    for end in road
+        .geometries
+        .iter()
+        .skip(1)
+        .map(|g| g.s)
+        .chain([road.length])
+    {
+        if end != road.length && (end - start < 10. || road.length - end < 10.) {
+            continue;
+        }
+        let count = (((end - start) / 50.).ceil() as usize).clamp(
+            if start == 0. && end == road.length {
+                2
+            } else {
+                1
+            },
+            4096,
+        );
+        for i in 1..=count {
+            if i == count && end == road.length {
+                break;
+            }
+            let s = if i == count {
+                end
+            } else {
+                start + (end - start) * (i as f64 / count as f64)
+            };
+            result.push(ReferenceControl { s, dx: 0., dy: 0. });
+        }
+        start = end;
+    }
+    result
+}
+
 impl RoadProject {
     pub fn blank(name: String) -> Self {
         Self {
@@ -173,6 +218,9 @@ impl RoadProject {
         }
         if map.layout.name.trim().is_empty() {
             map.layout.name = name.to_owned();
+        }
+        for road in &mut map.layout.roads {
+            road.reference_controls = import_controls(road);
         }
         Ok(Self {
             layout: map.layout,
@@ -437,6 +485,25 @@ impl LayoutEdit {
                 Ok(Self::JunctionControl {
                     id,
                     control: previous,
+                })
+            }
+            Self::MoveReferencePoint {
+                id,
+                index: point,
+                offset: [dx, dy],
+            } => {
+                let at = index(&id)?;
+                let road = &mut layout.roads[at];
+                let p = road.reference_controls.get_mut(point).ok_or_else(|| {
+                    invalid(format!("Unknown reference point {point} on road {id}"))
+                })?;
+                let offset = [p.dx, p.dy];
+                p.dx = dx;
+                p.dy = dy;
+                Ok(Self::MoveReferencePoint {
+                    id,
+                    index: point,
+                    offset,
                 })
             }
             Self::StreetPath { id, points, radii } => {
