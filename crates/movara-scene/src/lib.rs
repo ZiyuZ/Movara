@@ -3,7 +3,7 @@ mod changes;
 mod project;
 pub use project::{
     JunctionControl, JunctionGeometry, LayoutEdit, ProjectAction, ProjectRevision, RoadProject,
-    RoadSettings,
+    RoadSettings, StreetLink,
 };
 mod road_project;
 mod sight;

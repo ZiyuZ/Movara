@@ -133,9 +133,22 @@ impl JunctionGeometry {
     }
 }
 
+/// Additional movement between signed lanes on two authored street axes.
+/// Lane numbers follow each axis even when the compiled road has been split.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StreetLink {
+    pub from: String,
+    pub lane: i32,
+    pub to: String,
+    pub target: i32,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct JunctionSettings {
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub links: BTreeSet<StreetLink>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub geometry: Option<JunctionGeometry>,
     pub control: Option<JunctionControl>,
@@ -160,6 +173,10 @@ pub enum LayoutEdit {
     JunctionGeometry {
         id: String,
         geometry: Option<JunctionGeometry>,
+    },
+    JunctionLinks {
+        id: String,
+        links: BTreeSet<StreetLink>,
     },
     JunctionTurns {
         id: String,
@@ -549,6 +566,7 @@ impl RoadProject {
                             matches!(e,
                                 LayoutEdit::JunctionControl { id: k, .. }
                                 | LayoutEdit::JunctionGeometry { id: k, .. }
+                                | LayoutEdit::JunctionLinks {id:k,..}
                                 | LayoutEdit::JunctionTurns { id: k, .. } if k == id
                             )
                         })
@@ -570,6 +588,12 @@ impl RoadProject {
                     inverse.push(LayoutEdit::JunctionGeometry {
                         id: id.clone(),
                         geometry: previous.geometry,
+                    });
+                }
+                if !previous.links.is_empty() {
+                    inverse.push(LayoutEdit::JunctionLinks {
+                        id: id.clone(),
+                        links: previous.links,
                     });
                 }
                 if !previous.prohibited.is_empty() {
@@ -738,6 +762,17 @@ impl LayoutEdit {
                 undo.push(Self::JunctionGeometry {
                     id,
                     geometry: previous,
+                })
+            }
+            Self::JunctionLinks { id, links } => {
+                let settings = controls.entry(id.clone()).or_default();
+                let previous = std::mem::replace(&mut settings.links, links);
+                if *settings == JunctionSettings::default() {
+                    controls.remove(&id);
+                }
+                undo.push(Self::JunctionLinks {
+                    id,
+                    links: previous,
                 })
             }
             Self::JunctionTurns { id, prohibited } => {

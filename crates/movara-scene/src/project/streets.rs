@@ -342,6 +342,7 @@ pub(super) fn split(r: &RoadSpec, s: f64, id: String) -> Result<[RoadSpec; 2], C
 // A split or merge can change both road IDs and the ordinal of a crossing.
 // Identify movements by their two physical contacts, including self-crossings.
 struct Movement {
+    link: StreetLink,
     junction: String,
     id: String,
     from: Point,
@@ -354,7 +355,15 @@ fn movements(layout: &RoadLayout) -> Result<Vec<Movement>, CoreError> {
     for j in &resolved.junctions[layout.junctions.len()..] {
         for c in &j.connections {
             let r = roads[&c.connecting_road];
+            let lane = &r.lane_sections[0].right[0];
+            let axis = |id: &str| id.split('@').next().unwrap().to_owned();
             result.push(Movement {
+                link: StreetLink {
+                    from: axis(&c.incoming_road),
+                    lane: lane.predecessor_id.unwrap(),
+                    to: axis(&r.successor.as_ref().unwrap().element_id),
+                    target: lane.successor_id.unwrap(),
+                },
                 junction: j.id.clone(),
                 id: c.id.clone(),
                 from: point(r, 0.)?,
@@ -401,6 +410,10 @@ pub(super) fn replace<const N: usize>(
     for (key, settings) in controls.iter() {
         let mut target = None;
         let mut prohibited = BTreeSet::new();
+        // A hand-drawn link can have a different path from every automatic
+        // movement. Remap its two lane ends independently across a split.
+        let mut links = BTreeSet::new();
+        let mut endpoints = BTreeMap::new();
         for old in before.iter().filter(|m| &m.junction == key) {
             let new = after
                 .iter()
@@ -412,9 +425,43 @@ pub(super) fn replace<const N: usize>(
             {
                 return Err(conflict());
             }
+            if !settings.links.is_empty() {
+                for (src, i, dst, j, entrance) in [
+                    (
+                        &old.link.from,
+                        old.link.lane,
+                        &new.link.from,
+                        new.link.lane,
+                        true,
+                    ),
+                    (
+                        &old.link.to,
+                        old.link.target,
+                        &new.link.to,
+                        new.link.target,
+                        false,
+                    ),
+                ] {
+                    endpoints.insert((src, i, entrance), (dst, j));
+                }
+            }
             if settings.prohibited.contains(&old.id) {
                 prohibited.insert(new.id.clone());
             }
+        }
+        for l in &settings.links {
+            let &(from, lane) = endpoints
+                .get(&(&l.from, l.lane, true))
+                .ok_or_else(conflict)?;
+            let &(to, target) = endpoints
+                .get(&(&l.to, l.target, false))
+                .ok_or_else(conflict)?;
+            links.insert(StreetLink {
+                from: from.clone(),
+                lane,
+                to: to.clone(),
+                target,
+            });
         }
         let id = target.ok_or_else(conflict)?.clone();
         if prohibited.len() != settings.prohibited.len()
@@ -425,6 +472,7 @@ pub(super) fn replace<const N: usize>(
                         control: settings.control,
                         geometry: settings.geometry,
                         prohibited,
+                        links,
                     },
                 )
                 .is_some()
@@ -451,6 +499,13 @@ pub(super) fn replace<const N: usize>(
             LayoutEdit::JunctionGeometry {
                 id: id.clone(),
                 geometry: next.geometry,
+            }
+            .apply(layout, controls, undo)?;
+        }
+        if old.links != next.links {
+            LayoutEdit::JunctionLinks {
+                id: id.clone(),
+                links: next.links,
             }
             .apply(layout, controls, undo)?;
         }

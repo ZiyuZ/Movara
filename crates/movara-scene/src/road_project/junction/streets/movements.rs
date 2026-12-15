@@ -133,6 +133,40 @@ fn curb(road: &RoadSpec, sign: i32) -> &movara_core::road_layout::LaneSpec {
         .unwrap()
 }
 
+// A through movement that changes lateral position needs a path tangent
+// to both lane centres. Reuse the same cubic-to-arc fit as the road editor.
+fn shifted(
+    from: &RoadSpec,
+    src: i32,
+    to: &RoadSpec,
+    dst: i32,
+) -> Result<Vec<PlanGeometry>, CoreError> {
+    let a = from.eval_lane_center(0, src, if src < 0 { from.length } else { 0. })?;
+    let b = to.eval_lane_center(0, dst, if dst < 0 { 0. } else { to.length })?;
+    let d = (a.position.x - b.position.x).hypot(a.position.y - b.position.y) / 3.;
+    let at = |p: &movara_core::CurveSample3D, k: f64| {
+        [
+            p.position.x + k * p.heading.cos(),
+            p.position.y + k * p.heading.sin(),
+        ]
+    };
+    let mut geometry = vec![];
+    crate::road_project::bezier::compile(
+        [at(&a, 0.), at(&a, d), at(&b, -d), at(&b, 0.)],
+        &mut geometry,
+        &mut 0.,
+    )?;
+    if geometry
+        .iter()
+        .any(|g| curvature(*g).abs() * a.width.max(b.width) * 0.5 >= 1.)
+    {
+        return Err(invalid(
+            "Increase the junction clearance for this lane connection",
+        ));
+    }
+    Ok(geometry)
+}
+
 pub(super) fn connect(
     junction: &mut JunctionSpec,
     roads: &mut [RoadSpec],
@@ -144,6 +178,13 @@ pub(super) fn connect(
     // counterclockwise shares the curb with the inbound lane of this arm.
     arms.sort_by(|a, b| a.bearing.total_cmp(&b.bearing));
     let mut prohibited = settings.map(|s| s.prohibited.clone()).unwrap_or_default();
+    let mut links = settings.map(|s| s.links.clone()).unwrap_or_default();
+    if !links.is_empty()
+        && arms.iter().any(|a| a.visit != 0)
+        && arms.iter().all(|a| a.source.id == arms[0].source.id)
+    {
+        return Err(invalid("Select a junction between two distinct streets"));
+    }
     let same_axis = |a: &Arm, b: &Arm| a.source.id == b.source.id && a.visit == b.visit;
     let branch = |a: &Arm| arms.iter().filter(|b| same_axis(a, b)).count() == 1;
     // Each pair of adjacent arms shares a pedestrian corner, even if the
@@ -201,7 +242,7 @@ pub(super) fn connect(
                 };
                 // Keep through traffic in its lane. At a T, divide the branch
                 // from the median outward between the two turning directions.
-                let targets = if straight {
+                let automatic = if straight {
                     rank..=rank
                 } else {
                     let eligible = if branch(a) {
@@ -213,9 +254,8 @@ pub(super) fn connect(
                         rank == incoming as i32
                     };
                     if !eligible {
-                        continue;
-                    }
-                    if branch(b) && section::counts(from).contains(&0) {
+                        0..=0
+                    } else if branch(b) && section::counts(from).contains(&0) {
                         1..=outgoing as i32
                     } else if branch(b) {
                         branch_lanes(outgoing, left)
@@ -230,8 +270,23 @@ pub(super) fn connect(
                         n..=n
                     }
                 };
-                for target in targets {
+                for target in 1..=outgoing as i32 {
                     let dst = -b.inbound * target;
+                    let custom = !links.is_empty()
+                        && links.remove(&crate::StreetLink {
+                            from: a.source.id.clone(),
+                            lane: src,
+                            to: b.source.id.clone(),
+                            target: dst,
+                        });
+                    if !custom && !automatic.contains(&target) {
+                        continue;
+                    }
+                    if custom && automatic.contains(&target) {
+                        return Err(invalid(
+                            "This lane connection is already generated automatically",
+                        ));
+                    }
                     if straight {
                         let connector = connection_road(
                             &junction.id,
@@ -239,7 +294,11 @@ pub(super) fn connect(
                             src,
                             to,
                             dst,
-                            through(a, b, offset(from, src, a.inbound)),
+                            if custom {
+                                shifted(from, src, to, dst)?
+                            } else {
+                                through(a, b, offset(from, src, a.inbound))
+                            },
                         );
                         record_connection(junction, out, from, src, connector);
                     } else {
@@ -253,13 +312,15 @@ pub(super) fn connect(
                     };
                     connector_width(link, width(a, src), width(b, dst))?;
                     let connection = junction.connections.last_mut().unwrap();
-                    let extra = if branch(b) && target != if left { 1 } else { outgoing as i32 } {
+                    let extra = if custom {
+                        format!(":manual{dst}")
+                    } else if branch(b) && target != if left { 1 } else { outgoing as i32 } {
                         format!(":to{target}")
                     } else {
                         String::new()
                     };
                     connection.id = format!("{}:{}:{src}{extra}:{direction}", a.source.id, a.visit);
-                    if prohibited.remove(&connection.id) {
+                    if !custom && prohibited.remove(&connection.id) {
                         connection.lane_links.clear();
                         link.lane_sections[0].right[0].lane_type = "restricted".into();
                     } else {
@@ -295,6 +356,11 @@ pub(super) fn connect(
             }
             direction_arrow(&mut roads[a.road], src, allowed)?;
         }
+    }
+    if !links.is_empty() {
+        return Err(invalid(
+            "Remove the manual connection before changing its lane or direction",
+        ));
     }
     if !prohibited.is_empty() {
         return Err(invalid("Unknown movement at generated junction"));
