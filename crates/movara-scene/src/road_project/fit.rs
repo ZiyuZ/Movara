@@ -22,8 +22,8 @@ fn frame(points: &[Point]) -> Result<(f64, f64, Vec<Point>), CoreError> {
     let dx = last[0] - first[0];
     let dy = last[1] - first[1];
     let chord = dx.hypot(dy);
-    if !(10.0..=5000.0).contains(&chord) {
-        return Err(invalid("Expected an open street with a 10 to 5000 m chord"));
+    if !(1.0..=5000.0).contains(&chord) {
+        return Err(invalid("Expected an open street with a 1 to 5000 m chord"));
     }
     let local = points
         .iter()
@@ -171,13 +171,48 @@ pub(crate) fn fit_street(
 /// Continue the last tangent to a new endpoint with a line or a minor arc.
 pub(crate) fn extend_street(road: &mut RoadSpec, end: Point) -> Result<(), CoreError> {
     let a = road.eval_reference_line(road.length)?;
-    let dx = end[0] - a.position.x;
-    let dy = end[1] - a.position.y;
-    let chord = dx.hypot(dy);
-    if !(10.0..=5000.0).contains(&chord) {
-        return Err(invalid("Expected an extension with a 10 to 5000 m chord"));
+    let g = tangent([a.position.x, a.position.y], a.heading, end, road.length)?;
+    road.length += g.length;
+    road.geometries.push(g);
+    Ok(())
+}
+
+pub(crate) fn prepend_street(road: &mut RoadSpec, start: Point) -> Result<(), CoreError> {
+    let first = road
+        .geometries
+        .first()
+        .ok_or_else(|| invalid("Missing street geometry"))?;
+    let mut head = tangent(
+        [first.x, first.y],
+        first.hdg + std::f64::consts::PI,
+        start,
+        0.,
+    )?;
+    head.x = start[0];
+    head.y = start[1];
+    head.hdg = first.hdg;
+    if let PlanGeometryKind::Arc { curvature } = head.kind {
+        head.hdg += curvature * head.length;
+        head.kind = PlanGeometryKind::Arc {
+            curvature: -curvature,
+        };
     }
-    let (s, c) = a.heading.sin_cos();
+    for part in &mut road.geometries {
+        part.s += head.length;
+    }
+    road.length += head.length;
+    road.geometries.insert(0, head);
+    Ok(())
+}
+
+fn tangent(a: Point, heading: f64, end: Point, station: f64) -> Result<PlanGeometry, CoreError> {
+    let dx = end[0] - a[0];
+    let dy = end[1] - a[1];
+    let chord = dx.hypot(dy);
+    if !(1.0..=5000.0).contains(&chord) {
+        return Err(invalid("Expected an extension with a 1 to 5000 m chord"));
+    }
+    let (s, c) = heading.sin_cos();
     let (along, across) = (dx * c + dy * s, dy * c - dx * s);
     if along <= 1e-9 {
         return Err(invalid(
@@ -197,14 +232,12 @@ pub(crate) fn extend_street(road: &mut RoadSpec, end: Point) -> Result<(), CoreE
             PlanGeometryKind::Arc { curvature },
         )
     };
-    road.geometries.push(PlanGeometry {
-        s: road.length,
-        x: a.position.x,
-        y: a.position.y,
-        hdg: a.heading,
+    Ok(PlanGeometry {
+        s: station,
+        x: a[0],
+        y: a[1],
+        hdg: heading,
         length,
         kind,
-    });
-    road.length += length;
-    Ok(())
+    })
 }

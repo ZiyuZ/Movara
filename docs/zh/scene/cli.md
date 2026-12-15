@@ -22,7 +22,9 @@ cli=.cache/target/debug/movara-scene
 | --- | --- | --- |
 | `roads` | 字符串 `id`、`set` | 修改 `name` 或整体替换道路类型与限速分段 `types` |
 | `street` | 字符串 `id`、坐标对 `start` 与 `end`、可选坐标对 `through`、可选端点数组 `extensions`、布尔值 `crossing` | 整体替换参考线和横道设置。首段有途经点时创建圆弧，省略时使用直线。后续端点依次相切连接。保留名称及限速记录 |
-| `extend_street` | 字符串 `id`、新端点 `end` | 沿当前末端的方向[相切续画](authoring.md#相切续画)一段，保留已有各段 |
+| `street_path` | 字符串 `id`、平面坐标对数组 `points`、可选的 `radii` | 用至少两个[连续控制点](authoring.md#连续控制点与端点连接)替换该路参考线，保留横道设置。`radii` 按内部点排列，以米为单位。示例 `[12,null]` 指定第一处半径为 12 米，第二处自动倒圆。省略时全部自动计算 |
+| `prepend_street` | 字符串 `id`、新起点 `start` | 从起点向外[相切续画](authoring.md#相切续画)。已有自动圆角控制点时在首部插入一点并重算圆角 |
+| `extend_street` | 字符串 `id`、新终点 `end` | 从末端相切续画。已有自动圆角控制点时在尾部追加一点并重算圆角 |
 | `street_crossing` | 字符串 `id`、布尔值 `crossing` | 单独切换自绘道路横道，保持参考线参数不变 |
 | `junction_control` | 自动路口 `id`、`control` | `signals` 设置信号控制，`all_stop` 设置全向停车让行，`null` 恢复默认控制 |
 | `lane_speeds` | 字符串 `road`、从零开始的 `section`、带符号的 `lane`、`speeds` | 替换该车道段的限速数组。`s_offset` 沿参考线计量，`mps` 为米每秒。空数组清除车道覆盖 |
@@ -31,7 +33,7 @@ cli=.cache/target/debug/movara-scene
 
 ### 点列导入与曲线创建
 
-已有解析曲线的 OpenDRIVE 文件直接使用 `import`。`import-polyline POINTS.json TOLERANCE_M` 供仅有测量点的单段道路使用。输入为按行进顺序排列的米制平面 XY 坐标数组，起终点弦长为 10 至 5,000 米。误差上限由调用方按测量精度给出。
+已有解析曲线的 OpenDRIVE 文件直接使用 `import`。`import-polyline POINTS.json TOLERANCE_M` 供仅有测量点的单段道路使用。输入为按行进顺序排列的米制平面 XY 坐标数组，起终点弦长为 1 至 5,000 米。误差上限由调用方按测量精度给出。
 
 工具固定两端，先检查所有点到直线的距离。超出容差时至少需要五个点，圆心约束在弦的垂直平分线上，按最小二乘法求解。检查点序、半径与最大顶点径向误差。误差只衡量输入顶点，不承诺相邻点间的真实道路形状。无法由单条直线或劣弧解释的输入需要先分段。成功后保留原始点列，`source_fit` 报告容差、最大顶点误差和圆弧半径。直线半径为 `null`。
 

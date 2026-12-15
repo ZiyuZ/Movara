@@ -242,6 +242,12 @@ pub struct RoadSpec {
     /// Local street axes are split by the scene compiler before building the network.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub auto_junctions: bool,
+    /// Editable tangent-intersection points for automatically rounded local streets.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub control_points: Vec<[f64; 2]>,
+    /// One optional radius in metres per interior vertex. Empty means all automatic.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub corner_radii: Vec<Option<f64>>,
     pub id: String,
     pub name: String,
     pub length: f64,

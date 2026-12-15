@@ -1,8 +1,10 @@
 //! Version 1 stores reference lines in core XY metres.
 mod alignment;
+mod path;
+pub(crate) use path::path_geometry;
 mod fit;
 pub use fit::{FitReport, curved_street};
-pub(crate) use fit::{extend_street, fit_street};
+pub(crate) use fit::{extend_street, fit_street, prepend_street};
 mod authoring;
 mod junction;
 use super::invalid;
@@ -75,6 +77,8 @@ impl Road {
         let id = self.id;
         RoadSpec {
             auto_junctions: false,
+            control_points: vec![],
+            corner_radii: vec![],
             id: id.to_string(),
             name: format!("Road {id}"),
             length: geometry.length,
@@ -123,7 +127,10 @@ pub fn straight_street(
         ramp_length: 0.,
         turns: vec![],
     };
-    let (geometry, _) = alignment::build(&road)?;
+    if id <= 0 {
+        return Err(invalid("Road ID must be positive"));
+    }
+    let geometry = path_geometry(&[start, end], &[])?[0];
     let mut spec = road.spec(geometry, vec![]);
     spec.auto_junctions = true;
     let section = &mut spec.lane_sections[0];

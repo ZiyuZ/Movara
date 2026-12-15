@@ -172,9 +172,27 @@ pub(super) fn crossings(a: &RoadSpec, b: &RoadSpec) -> Result<Vec<[f64; 2]>, Cor
             pair(ga, gb, &mut hits);
         }
     }
+    // Collinear and tangent curves have no isolated transverse root.
+    for s in [0., a.length] {
+        let p = a.eval_reference_line(s)?.position;
+        for t in [0., b.length] {
+            let q = b.eval_reference_line(t)?.position;
+            if (p.x - q.x).hypot(p.y - q.y) < 1e-6 {
+                hits.push([s, t]);
+            }
+        }
+    }
     for [s, t] in &mut hits {
         *s = on_street(*s, a.length);
         *t = on_street(*t, b.length);
+        if (*s == 0. || *s == a.length) && (*t == 0. || *t == b.length) {
+            let p = a.eval_reference_line(*s)?.position;
+            let q = b.eval_reference_line(*t)?.position;
+            if (p.x - q.x).hypot(p.y - q.y) > 1e-6 {
+                return Err(invalid("Snap both road endpoints together"));
+            }
+            continue;
+        }
         let angle = a.eval_reference_line(*s)?.heading - b.eval_reference_line(*t)?.heading;
         if angle.sin().abs() < 45_f64.to_radians().sin() - 1e-8 {
             return Err(invalid("Cross streets at an angle of at least 45°"));

@@ -1,5 +1,6 @@
 //! Compile two-way local street axes without replacing the editable source roads.
 mod intersection;
+mod joins;
 use super::*;
 use intersection::{crossings, curvature, strips};
 pub use intersection::{source_station, station as street_station};
@@ -70,6 +71,25 @@ fn validate_axis(r: &RoadSpec) -> Result<[(f64, f64); 2], CoreError> {
             r.id
         )));
     }
+    let guided = !r.control_points.is_empty();
+    if guided || !r.corner_radii.is_empty() {
+        let expected = crate::road_project::path_geometry(&r.control_points, &r.corner_radii)?;
+        // Trigonometric functions can round differently on another platform.
+        if expected.len() != r.geometries.len()
+            || !expected.iter().zip(&r.geometries).all(|(&a, &b)| {
+                (a.x - b.x).hypot(a.y - b.y) < 1e-7
+                    && (a.s - b.s).abs() < 1e-7
+                    && (a.hdg - b.hdg).abs() < 1e-9
+                    && (a.length - b.length).abs() < 1e-7
+                    && (curvature(a) - curvature(b)).abs() < 1e-12
+                    && std::mem::discriminant(&a.kind) == std::mem::discriminant(&b.kind)
+            })
+        {
+            return Err(invalid("Road geometry does not match its control points"));
+        }
+    }
+    let min_chord = if guided { 1e-9 } else { 1. - 1e-7 };
+    let min_radius = if guided { WIDTH + 2.5 } else { WIDTH + 6. };
     let mut bounds = [(f64::INFINITY, f64::NEG_INFINITY); 2];
     let mut previous: Option<(f64, f64, f64, f64)> = None;
     for &g in &r.geometries {
@@ -78,11 +98,12 @@ fn validate_axis(r: &RoadSpec) -> Result<[(f64, f64); 2], CoreError> {
         let valid = match g.kind {
             PlanGeometryKind::Line => true,
             PlanGeometryKind::Arc { .. } => {
-                (1e-12..=1. / (WIDTH + 6.)).contains(&k) && k * g.length < std::f64::consts::PI
+                (1e-12..=1. / min_radius + 1e-12).contains(&k)
+                    && k * g.length < std::f64::consts::PI
             }
             _ => false,
         };
-        if !valid || !(10. - 1e-7..=5000. + 1e-7).contains(&(x - g.x).hypot(y - g.y)) {
+        if !valid || !(min_chord..=5000. + 1e-7).contains(&(x - g.x).hypot(y - g.y)) {
             return Err(invalid("Invalid local street segment"));
         }
         if let Some((px, py, ph, at)) = previous {
@@ -140,6 +161,8 @@ fn clipped(source: &RoadSpec, start: f64, end: f64) -> Vec<PlanGeometry> {
 fn segment(source: &RoadSpec, index: usize, start: f64, end: f64) -> Result<RoadSpec, CoreError> {
     let mut part = source.clone();
     part.auto_junctions = false;
+    part.control_points.clear();
+    part.corner_radii.clear();
     if index > 0 {
         part.id = format!("{}@{index}", source.id);
     }
@@ -312,6 +335,9 @@ pub(crate) fn resolve<'a>(
     let axes: Vec<_> = layout.roads.iter().filter(|r| r.auto_junctions).collect();
     let mut cuts = vec![Vec::new(); axes.len()];
     let mut nodes = Vec::new();
+    let mut joins = vec![];
+    let mut trims = vec![[None; 2]; axes.len()];
+    let mut ends = vec![[usize::MAX; 2]; axes.len()];
     let bounds = axes
         .iter()
         .map(|r| validate_axis(r))
@@ -331,9 +357,24 @@ pub(crate) fn resolve<'a>(
                 let end_a = s == 0. || s == a.length;
                 let end_b = t == 0. || t == b.length;
                 if end_a && end_b {
-                    return Err(invalid(
-                        "A junction needs a through street. Extend one axis past the intersection",
-                    ));
+                    let a_end = joins::End {
+                        axis: i,
+                        side: usize::from(s > 0.),
+                    };
+                    let b_end = joins::End {
+                        axis: j,
+                        side: usize::from(t > 0.),
+                    };
+                    let join = joins::Join::new(a_end, b_end, x, y)?;
+                    for e in [a_end, b_end] {
+                        if trims[e.axis][e.side].replace(join.trim).is_some() {
+                            return Err(invalid(
+                                "Only two roads can meet end to end. Use a through street for a junction",
+                            ));
+                        }
+                    }
+                    joins.push(join);
+                    continue;
                 }
                 let angle = (x - y).sin().abs().min(1.).asin();
                 let setback = 9.5 / (angle / 2.).tan();
@@ -387,19 +428,38 @@ pub(crate) fn resolve<'a>(
         roads: vec![],
         junctions: layout.junctions.clone(),
     };
-    let mut axes_cuts = cuts.into_iter();
+    let mut axes_cuts = cuts.into_iter().enumerate();
     for source in &layout.roads {
         if !source.auto_junctions {
             resolved.roads.push(source.clone());
             continue;
         }
-        let mut cuts = axes_cuts.next().unwrap();
+        let (axis, mut cuts) = axes_cuts.next().unwrap();
+        let [lo, hi] = trims[axis].map(|d| d.unwrap_or(0.));
+        if source.length - lo - hi < 0.1 {
+            return Err(invalid(
+                "Road too short for the corner. Move an endpoint farther away",
+            ));
+        }
+        ends[axis][0] = resolved.roads.len();
         if cuts.is_empty() {
-            let mut road = source.clone();
-            road.auto_junctions = false;
+            let mut road = segment(source, 0, lo, source.length - hi)?;
+            if road.length >= 4.1 {
+                road.objects = source.objects.clone();
+                for obj in &mut road.objects {
+                    obj.s = road.length / 2.;
+                }
+            }
             trim_centerline(&mut road);
+            ends[axis][1] = resolved.roads.len();
             resolved.roads.push(road);
             continue;
+        }
+        if cuts.iter().any(|c| {
+            (c.at == 0. && trims[axis][0].is_some())
+                || (c.at == source.length && trims[axis][1].is_some())
+        }) {
+            return Err(invalid("A joined endpoint cannot also be a junction arm"));
         }
         cuts.sort_by(|a, b| a.at.total_cmp(&b.at));
         let mut index = 0;
@@ -409,8 +469,8 @@ pub(crate) fn resolve<'a>(
             if i == 0 && cuts[0].at == 0. || i == cuts.len() && cuts[i - 1].at == source.length {
                 continue;
             }
-            let start = prev.map_or(0., |c| c.at + c.setback);
-            let end = next.map_or(source.length, |c| c.at - c.setback);
+            let start = prev.map_or(lo, |c| c.at + c.setback);
+            let end = next.map_or(source.length - hi, |c| c.at - c.setback);
             if end - start < 10. - 1e-7 {
                 return Err(invalid(format!(
                     "Road {} needs 10 m of clear street beyond each junction. Extend the road or move the crossing",
@@ -450,9 +510,13 @@ pub(crate) fn resolve<'a>(
                 });
             }
             trim_centerline(&mut part);
+            ends[axis][1] = resolved.roads.len();
             resolved.roads.push(part);
             index += 1;
         }
+    }
+    for join in joins {
+        join.build(&ends, &mut resolved.roads)?;
     }
     let mut links = vec![];
     for (mut node, mut arms, _) in nodes {

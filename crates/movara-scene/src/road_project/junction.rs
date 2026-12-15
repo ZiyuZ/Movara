@@ -184,6 +184,21 @@ fn connector(
 ) -> Result<RoadSpec, CoreError> {
     let a = from.eval_lane_center(0, src, if src < 0 { from.length } else { 0. })?;
     let b = to.eval_lane_center(0, dst, if dst < 0 { 0. } else { to.length })?;
+    Ok(connection_road(
+        id,
+        from,
+        src,
+        to,
+        dst,
+        tangent_path(id, a, b)?,
+    ))
+}
+
+fn tangent_path(
+    id: &str,
+    a: movara_core::CurveSample3D,
+    b: movara_core::CurveSample3D,
+) -> Result<Vec<PlanGeometry>, CoreError> {
     let dx = b.position.x - a.position.x;
     let dy = b.position.y - a.position.y;
     let along = dx * a.heading.cos() + dy * a.heading.sin();
@@ -251,7 +266,7 @@ fn connector(
             PlanGeometryKind::Line,
         );
     }
-    Ok(connection_road(id, from, src, to, dst, geometries))
+    Ok(geometries)
 }
 
 fn connection_road(
@@ -280,6 +295,8 @@ fn connection_road(
     };
     RoadSpec {
         auto_junctions: false,
+        control_points: vec![],
+        corner_radii: vec![],
         id: format!("{}:{src}>{}:{dst}", from.id, to.id),
         name: "Connector".into(),
         length,

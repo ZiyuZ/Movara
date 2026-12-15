@@ -85,6 +85,16 @@ pub enum LayoutEdit {
         id: String,
         control: Option<JunctionControl>,
     },
+    StreetPath {
+        id: String,
+        points: Vec<[f64; 2]>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        radii: Vec<Option<f64>>,
+    },
+    PrependStreet {
+        id: String,
+        start: [f64; 2],
+    },
     ExtendStreet {
         id: String,
         end: [f64; 2],
@@ -106,6 +116,10 @@ pub enum LayoutEdit {
     StreetGeometry {
         id: String,
         geometries: Vec<movara_core::PlanGeometry>,
+        #[serde(default)]
+        points: Vec<[f64; 2]>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        radii: Vec<Option<f64>>,
         crossing: bool,
     },
     Roads {
@@ -425,24 +439,58 @@ impl LayoutEdit {
                     control: previous,
                 })
             }
-            Self::ExtendStreet { id, end } => {
+            Self::StreetPath { id, points, radii } => {
+                let road = &layout.roads[index(&id)?];
+                let geometries = crate::road_project::path_geometry(&points, &radii)?;
+                Self::StreetGeometry {
+                    id,
+                    geometries,
+                    radii: if radii.iter().all(Option::is_none) {
+                        vec![]
+                    } else {
+                        radii
+                    },
+                    points: if points.len() > 2 { points } else { vec![] },
+                    crossing: !road.objects.is_empty(),
+                }
+                .apply(layout, controls)
+            }
+            Self::PrependStreet { id, start } | Self::ExtendStreet { id, end: start } => {
+                let front = matches!(self, Self::PrependStreet { .. });
                 let mut road = layout.roads[index(&id)?].clone();
+                if !road.control_points.is_empty() {
+                    let mut points = road.control_points;
+                    points.insert(if front { 0 } else { points.len() }, start);
+                    let mut radii = road.corner_radii;
+                    if !radii.is_empty() {
+                        radii.insert(if front { 0 } else { radii.len() }, None);
+                    }
+                    return Self::StreetPath { id, points, radii }.apply(layout, controls);
+                }
                 if !road.auto_junctions {
                     return Err(invalid("Only drawn streets can be extended"));
                 }
-                crate::road_project::extend_street(&mut road, end)?;
+                if front {
+                    crate::road_project::prepend_street(&mut road, start)?;
+                } else {
+                    crate::road_project::extend_street(&mut road, start)?;
+                }
                 Self::StreetGeometry {
                     id,
+                    points: vec![],
+                    radii: vec![],
                     geometries: road.geometries,
                     crossing: !road.objects.is_empty(),
                 }
                 .apply(layout, controls)
             }
             Self::StreetCrossing { id, crossing } => {
-                let geometries = layout.roads[index(&id)?].geometries.clone();
+                let r = &layout.roads[index(&id)?];
                 Self::StreetGeometry {
                     id,
-                    geometries,
+                    points: r.control_points.clone(),
+                    radii: r.corner_radii.clone(),
+                    geometries: r.geometries.clone(),
                     crossing,
                 }
                 .apply(layout, controls)
@@ -467,12 +515,16 @@ impl LayoutEdit {
                 Self::StreetGeometry {
                     id,
                     geometries: next.geometries,
+                    points: vec![],
+                    radii: vec![],
                     crossing,
                 }
                 .apply(layout, controls)
             }
             Self::StreetGeometry {
                 id,
+                points,
+                radii,
                 geometries,
                 crossing,
             } => {
@@ -495,6 +547,8 @@ impl LayoutEdit {
                 Ok(Self::StreetGeometry {
                     id,
                     geometries: old,
+                    points: std::mem::replace(&mut r.control_points, points),
+                    radii: std::mem::replace(&mut r.corner_radii, radii),
                     crossing: had_crossing,
                 })
             }

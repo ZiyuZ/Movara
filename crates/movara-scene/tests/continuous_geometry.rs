@@ -716,3 +716,187 @@ fn tangent_extensions_keep_one_editable_street_and_cross_a_shared_knot_once() {
         assert_eq!(p.layout(), &before);
     }
 }
+
+#[test]
+fn control_path_rounds_corners_and_supports_short_edits() {
+    let mut p = RoadProject::blank("Path".into());
+    let draw = LayoutEdit::AddRoad {
+        road: Box::new(straight_street(1, [0., 0.], [3., 0.], true).unwrap()),
+        index: None,
+    };
+    p.transact(p.base(), ProjectAction::Apply(vec![draw]))
+        .unwrap();
+    let path = LayoutEdit::StreetPath {
+        radii: vec![],
+        id: "1".into(),
+        points: vec![[-30., 0.], [0., 0.], [0., 30.], [30., 30.]],
+    };
+    let net = p
+        .transact(p.base(), ProjectAction::Apply(vec![path]))
+        .unwrap()
+        .unwrap();
+    assert!(net.junction_centers.is_empty());
+    assert_eq!(net.crosswalks.len(), 1);
+    let road = &p.layout().roads[0];
+    assert_eq!(road.geometries.len(), 5);
+    for pair in road.geometries.windows(2) {
+        let s = pair[1].s;
+        let prev = road.eval_reference_line(s - 1e-8).unwrap();
+        let next = road.eval_reference_line(s).unwrap();
+        angle(prev.heading, next.heading);
+    }
+    p.transact(p.base(), ProjectAction::Undo).unwrap();
+    assert_eq!(p.layout().roads[0].length, 3.);
+    p.transact(p.base(), ProjectAction::Redo).unwrap();
+    assert_eq!(p.layout().roads[0].control_points.len(), 4);
+    let old = p.clone();
+    let bad = LayoutEdit::StreetPath {
+        radii: vec![],
+        id: "1".into(),
+        points: vec![[0., 0.], [2., 0.], [2., 3.]],
+    };
+    assert!(
+        p.transact(p.base(), ProjectAction::Apply(vec![bad]))
+            .is_err()
+    );
+    assert_eq!(p, old);
+}
+
+#[test]
+fn endpoint_links_preserve_signed_lanes_sidewalks_and_no_signals() {
+    for front in [false, true] {
+        for back in [false, true] {
+            for end in [[60., 0.], [0., 60.], [40., -40.]] {
+                let mut p = RoadProject::blank("Join".into());
+                let [a, b] = if front {
+                    [[0., 0.], [-60., 0.]]
+                } else {
+                    [[-60., 0.], [0., 0.]]
+                };
+                let [c, d] = if back {
+                    [[0., 0.], end]
+                } else {
+                    [end, [0., 0.]]
+                };
+                let draw = |id, x, y| LayoutEdit::AddRoad {
+                    road: Box::new(straight_street(id, x, y, true).unwrap()),
+                    index: None,
+                };
+                let net = p
+                    .transact(
+                        p.base(),
+                        ProjectAction::Apply(vec![draw(1, a, b), draw(2, c, d)]),
+                    )
+                    .unwrap()
+                    .unwrap();
+                assert!(net.junction_centers.is_empty() && net.signals.is_empty());
+                assert_eq!(net.entry_lanes.len(), 2);
+                assert_eq!(net.exit_lanes.len(), 2);
+                for join in net.lane_joins().unwrap() {
+                    assert!(
+                        join.gap_m < 1e-6 && join.heading_delta_rad.abs() < 1e-6,
+                        "{join:?}"
+                    );
+                }
+                assert_eq!(net.sidewalk_links.len(), if end[1] == 0. { 2 } else { 4 });
+            }
+        }
+    }
+}
+
+#[test]
+fn prepend_to_an_arc_and_snap_the_other_end_to_a_street() {
+    let mut p = RoadProject::blank("Bend".into());
+    let arc = LayoutEdit::DrawCurve {
+        id: 1,
+        start: [0., 0.],
+        through: [40., 10.],
+        end: [80., 0.],
+        crossing: true,
+    };
+    let prepend = LayoutEdit::PrependStreet {
+        id: "1".into(),
+        start: [-60., -10.],
+    };
+    let join = LayoutEdit::AddRoad {
+        road: Box::new(straight_street(2, [80., 0.], [100., -60.], true).unwrap()),
+        index: None,
+    };
+    let net = p
+        .transact(p.base(), ProjectAction::Apply(vec![arc, prepend, join]))
+        .unwrap()
+        .unwrap();
+    assert_eq!(net.entry_lanes.len(), 2);
+    let start = p.layout().roads[0].eval_reference_line(0.).unwrap();
+    close(start.position.x, -60.);
+    close(start.position.y, -10.);
+    for join in net.lane_joins().unwrap() {
+        assert!(
+            join.gap_m < 1e-6 && join.heading_delta_rad.abs() < 1e-6,
+            "{join:?}"
+        );
+    }
+}
+
+#[test]
+fn corner_radius_survives_prepend_reopen_and_undo() {
+    let mut p = RoadProject::blank("Corners".into());
+    let draw = LayoutEdit::AddRoad {
+        road: Box::new(straight_street(1, [0., 0.], [40., 0.], false).unwrap()),
+        index: None,
+    };
+    let path = |r: f64| LayoutEdit::StreetPath {
+        id: "1".into(),
+        points: vec![[0., 0.], [40., 0.], [40., 40.], [80., 40.]],
+        radii: vec![Some(r), None],
+    };
+    p.transact(p.base(), ProjectAction::Apply(vec![draw, path(12.)]))
+        .unwrap();
+    let old = p.clone();
+    for r in [5.9, 23.] {
+        assert!(
+            p.transact(p.base(), ProjectAction::Apply(vec![path(r)]))
+                .is_err()
+        );
+        assert_eq!(p, old);
+    }
+    let before = &p.layout().roads[0].geometries;
+    for (i, expected) in [(1, 12.), (3, 18.)] {
+        let PlanGeometryKind::Arc { curvature } = before[i].kind else {
+            panic!()
+        };
+        close(curvature.abs().recip(), expected);
+    }
+    p.transact(
+        p.base(),
+        ProjectAction::Apply(vec![LayoutEdit::PrependStreet {
+            id: "1".into(),
+            start: [-20., 0.],
+        }]),
+    )
+    .unwrap();
+    let mut p: RoadProject = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+    p.resolved_layout().unwrap();
+    assert_eq!(p.layout().roads[0].corner_radii, [None, Some(12.), None]);
+    p.transact(p.base(), ProjectAction::Undo).unwrap();
+    assert_eq!(p.layout().roads[0], old.layout().roads[0]);
+}
+
+#[test]
+fn prepend_rejects_incomplete_geometry_in_same_batch() {
+    let mut p = RoadProject::blank("Empty".into());
+    let mut road = straight_street(1, [0., 0.], [10., 0.], false).unwrap();
+    road.geometries.clear();
+    let batch = vec![
+        LayoutEdit::AddRoad {
+            road: Box::new(road),
+            index: None,
+        },
+        LayoutEdit::PrependStreet {
+            id: "1".into(),
+            start: [-4., 0.],
+        },
+    ];
+    assert!(p.transact(p.base(), ProjectAction::Apply(batch)).is_err());
+    assert!(p.layout().roads.is_empty());
+}
