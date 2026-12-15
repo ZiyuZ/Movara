@@ -971,3 +971,72 @@ fn xodr_import_creates_controls_and_preserves_every_original_primitive() {
         .unwrap();
     assert_eq!(reopened.layout(), p.layout());
 }
+
+#[test]
+fn rounded_loop_joins_both_directions_and_preserves_corner_radii() {
+    for front in [false, true] {
+        let mut p = RoadProject::blank("Loop".into());
+        let draw = LayoutEdit::AddRoad {
+            road: Box::new(straight_street(1, [0., 0.], [120., 0.], false).unwrap()),
+            index: None,
+        };
+        let path = LayoutEdit::StreetPath {
+            id: "1".into(),
+            points: vec![[0., 0.], [120., 0.], [120., 90.], [0., 90.]],
+            radii: vec![Some(18.), Some(15.)],
+        };
+        p.transact(p.base(), ProjectAction::Apply(vec![draw, path]))
+            .unwrap();
+        let close = if front {
+            LayoutEdit::PrependStreet {
+                id: "1".into(),
+                start: [0., 90.],
+            }
+        } else {
+            LayoutEdit::ExtendStreet {
+                id: "1".into(),
+                end: [0., 0.],
+            }
+        };
+        let net = p
+            .transact(p.base(), ProjectAction::Apply(vec![close]))
+            .unwrap()
+            .unwrap();
+        assert!(net.junction_centers.is_empty() && net.signals.is_empty());
+        assert!(net.entry_lanes.is_empty() && net.exit_lanes.is_empty());
+        assert_eq!(net.sidewalk_links.len(), 2);
+        assert!(
+            net.driving_lanes
+                .iter()
+                .all(|l| l.successors == [l.index] && l.predecessors == [l.index])
+        );
+        let road = &p.layout().roads[0];
+        assert_eq!(road.geometries.len(), 8);
+        assert_eq!(
+            road.corner_radii[if front { 2..4 } else { 1..3 }],
+            [Some(18.), Some(15.)]
+        );
+        let a = road.eval_reference_line(0.).unwrap();
+        let b = road.eval_reference_line(road.length).unwrap();
+        assert!((a.position.x - b.position.x).hypot(a.position.y - b.position.y) < 1e-7);
+        angle(a.heading, b.heading);
+        p.transact(p.base(), ProjectAction::Undo).unwrap();
+        assert_eq!(p.layout().roads[0].control_points.len(), 4);
+        p.transact(p.base(), ProjectAction::Redo).unwrap();
+        let branch = LayoutEdit::AddRoad {
+            road: Box::new(straight_street(2, [60., -70.], [60., 0.], false).unwrap()),
+            index: None,
+        };
+        let net = p
+            .transact(p.base(), ProjectAction::Apply(vec![branch]))
+            .unwrap()
+            .unwrap();
+        assert_eq!(net.junction_centers.len(), 1);
+        for join in net.lane_joins().unwrap() {
+            assert!(
+                join.gap_m < 1e-6 && join.heading_delta_rad.abs() < 1e-6,
+                "{join:?}"
+            );
+        }
+    }
+}

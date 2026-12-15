@@ -156,6 +156,10 @@ pub(super) fn check_self(road: &RoadSpec) -> Result<(), CoreError> {
     let mut hits = vec![];
     for (i, &g) in road.geometries.iter().enumerate() {
         for &prev in &road.geometries[..i.saturating_sub(1)] {
+            // The first line and final tangent arc are neighbours on a loop.
+            if super::closed(road) && i + 1 == road.geometries.len() && prev.s == 0. {
+                continue;
+            }
             pair(prev, g, &mut hits);
             if !hits.is_empty() {
                 return Err(invalid("Split self-crossing streets into separate roads"));

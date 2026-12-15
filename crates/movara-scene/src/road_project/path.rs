@@ -24,10 +24,13 @@ pub(crate) fn path_geometry(
     if points.len() < 2 {
         return Err(invalid("A road needs two control points"));
     }
-    if !radii.is_empty() && radii.len() != points.len() - 2 {
-        return Err(invalid(
-            "Expected one radius or null per interior control point",
-        ));
+    let closed = points.first() == points.last();
+    if closed && points.len() < 4 {
+        return Err(invalid("A loop needs at least three corners"));
+    }
+    let first = usize::from(!closed);
+    if !radii.is_empty() && radii.len() != points.len() - 1 - first {
+        return Err(invalid("Expected one radius or null per corner"));
     }
     let mut edges = Vec::new();
     for pair in points.windows(2) {
@@ -45,15 +48,19 @@ pub(crate) fn path_geometry(
     }
     let mut cuts = vec![0.; points.len()];
     let mut turns = vec![0.; points.len()];
-    for i in 1..edges.len() {
-        let a = &edges[i - 1];
+    let n = edges.len();
+    for i in first..n {
+        let a = &edges[(i + n - 1) % n];
         let b = &edges[i];
         let angle = b.heading - a.heading;
         let turn = angle.sin().atan2(angle.cos());
-        let radius = radii.get(i - 1).copied().flatten();
+        let label = i + 1 - first;
+        let radius = radii.get(i - first).copied().flatten();
         if turn.abs() < 1e-9 {
             if radius.is_some() {
-                return Err(invalid(format!("Clear the radius on straight point P{i}")));
+                return Err(invalid(format!(
+                    "Clear the radius on straight point P{label}"
+                )));
             }
             continue;
         }
@@ -62,26 +69,31 @@ pub(crate) fn path_geometry(
         let free = a.length.min(b.length) * 0.45;
         cuts[i] = match radius {
             Some(r) if r.is_finite() && r >= WIDTH + 2.5 => r * tangent,
-            Some(_) => return Err(invalid(format!("Minimum radius at P{i} is 6 m"))),
+            Some(_) => return Err(invalid(format!("Minimum radius at P{label} is 6 m"))),
             None => (25. * tangent).min(free).max((WIDTH + 2.5) * tangent),
         };
         turns[i] = turn;
     }
+    // The last arc returns to the tangent point on the first edge.
+    cuts[n] = cuts[0];
+    turns[n] = turns[0];
     let mut result = vec![];
     let mut s = 0.;
     for (i, edge) in edges.iter().enumerate() {
         let length = edge.length - cuts[i] - cuts[i + 1];
         if length < 0.05 - 1e-8 {
             for k in [i, i + 1] {
-                if k > 0 && radii.get(k - 1).is_some_and(Option::is_some) {
-                    let available = (edges[k - 1].length - cuts[k - 1])
-                        .min(edges[k].length - cuts[k + 1])
-                        - 0.05;
+                let k = k % n;
+                if k >= first && radii.get(k - first).is_some_and(Option::is_some) {
+                    let prev = (k + n - 1) % n;
+                    let label = k + 1 - first;
+                    let available =
+                        (edges[prev].length - cuts[prev]).min(edges[k].length - cuts[k + 1]) - 0.05;
                     let limit = available / (turns[k].abs() * 0.5).tan();
                     if limit >= WIDTH + 2.5 {
                         let max = (limit * 100.).floor() / 100.;
                         return Err(invalid(format!(
-                            "Radius at P{k} must be between 6 and {max:.2} m. Move the adjacent points apart for a wider turn"
+                            "Radius at P{label} must be between 6 and {max:.2} m. Move the adjacent points apart for a wider turn"
                         )));
                     }
                 }

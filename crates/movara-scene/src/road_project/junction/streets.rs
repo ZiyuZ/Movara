@@ -22,6 +22,10 @@ struct Arm<'a> {
     bearing: f64,
 }
 
+fn closed(road: &RoadSpec) -> bool {
+    road.control_points.len() >= 4 && road.control_points.first() == road.control_points.last()
+}
+
 fn validate_axis(r: &RoadSpec) -> Result<[(f64, f64); 2], CoreError> {
     let s = &r.lane_sections[0];
     let standard = |lanes: &[movara_core::road_layout::LaneSpec], sign: i32| {
@@ -343,6 +347,13 @@ pub(crate) fn resolve<'a>(
         .map(|r| validate_axis(r))
         .collect::<Result<Vec<_>, _>>()?;
     for (i, a) in axes.iter().enumerate() {
+        if closed(a) {
+            joins.push(joins::Join {
+                a: joins::End { axis: i, side: 1 },
+                b: joins::End { axis: i, side: 0 },
+                trim: 0.,
+            });
+        }
         for (j, b) in axes[..i].iter().enumerate() {
             if bounds[i]
                 .into_iter()
@@ -356,6 +367,9 @@ pub(crate) fn resolve<'a>(
                 let y = b.eval_reference_line(t)?.heading;
                 let end_a = s == 0. || s == a.length;
                 let end_b = t == 0. || t == b.length;
+                if (end_a && closed(a)) || (end_b && closed(b)) {
+                    return Err(invalid("Move the junction away from the loop seam"));
+                }
                 if end_a && end_b {
                     let a_end = joins::End {
                         axis: i,

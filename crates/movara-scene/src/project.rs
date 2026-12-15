@@ -527,10 +527,16 @@ impl LayoutEdit {
                 let mut road = layout.roads[index(&id)?].clone();
                 if !road.control_points.is_empty() {
                     let mut points = road.control_points;
+                    if points.first() == points.last() {
+                        return Err(invalid("A closed street has no open endpoints"));
+                    }
                     points.insert(if front { 0 } else { points.len() }, start);
                     let mut radii = road.corner_radii;
                     if !radii.is_empty() {
                         radii.insert(if front { 0 } else { radii.len() }, None);
+                        if points.first() == points.last() {
+                            radii.insert(0, None);
+                        }
                     }
                     return Self::StreetPath { id, points, radii }.apply(layout, controls);
                 }
