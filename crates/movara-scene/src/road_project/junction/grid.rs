@@ -57,12 +57,10 @@ impl Cut {
         }
         let kind = match self.leg {
             Leg::Through => return,
-            Leg::Signal if start => Control::LightAtStart,
-            Leg::Signal => Control::LightAtEnd,
-            Leg::BranchStart => Control::StopAtStart,
-            Leg::BranchEnd => Control::StopAtEnd,
+            Leg::Signal => Control::Light,
+            Leg::BranchStart | Leg::BranchEnd => Control::Stop,
         };
-        control(road, kind);
+        control(road, kind, start);
     }
 }
 

@@ -52,10 +52,9 @@ fn direction_arrow(road: &mut RoadSpec, inbound: i32, allowed: [bool; 3]) -> Res
             road.length - distance
         }
     };
-    let line = road
-        .objects
-        .iter()
-        .find(|o| o.pavement == Some(StopLine) && o.t * f64::from(inbound) > 0.);
+    let line = road.objects.iter().find(|o| {
+        matches!(o.pavement, Some(StopLine | YieldLine)) && o.t * f64::from(inbound) > 0.
+    });
     let edge = line.map_or(0., |o| station(o.s) + o.width / 2.);
     let length = 4.;
     for i in 0..=24 {

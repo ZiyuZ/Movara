@@ -284,8 +284,13 @@ fn trim_dividers(road: &mut RoadSpec) {
             let (start, end) = if o.object_type == "crosswalk" {
                 let half = o.width * 0.5 + 0.5;
                 (o.s - half, o.s + half)
-            } else if o.pavement == Some(movara_core::road_layout::PavementKind::StopLine)
-                && f64::from(lane.id) * o.t >= 0.
+            } else if matches!(
+                o.pavement,
+                Some(
+                    movara_core::road_layout::PavementKind::StopLine
+                        | movara_core::road_layout::PavementKind::YieldLine
+                )
+            ) && f64::from(lane.id) * o.t >= 0.
             {
                 if o.t > 0. {
                     (0., o.s + o.width * 0.5)
@@ -641,18 +646,20 @@ pub(crate) fn resolve<'a>(
                     automatic,
                     geometry.crossing_offset,
                 );
-                let setting = controls.get(&node.id).and_then(|s| s.control);
-                if section::counts(&part)[usize::from(at_start)] > 0
-                    && (setting.is_some() || !*tee || branch)
+                use crate::JunctionControl;
+                let setting = controls.get(&node.id).and_then(|s| s.control.as_ref());
+                let kind = match setting {
+                    Some(JunctionControl::Yield { road }) => {
+                        (road == &source.id).then_some(Control::Yield)
+                    }
+                    Some(JunctionControl::AllStop) => Some(Control::Stop),
+                    None if *tee => branch.then_some(Control::Stop),
+                    None | Some(JunctionControl::Signals) => Some(Control::Light),
+                };
+                if let Some(kind) = kind
+                    && section::counts(&part)[usize::from(at_start)] > 0
                 {
-                    let stop = setting.map_or(*tee, |c| c == crate::JunctionControl::AllStop);
-                    let kind = match (stop, at_start) {
-                        (true, true) => Control::StopAtStart,
-                        (true, false) => Control::StopAtEnd,
-                        (false, true) => Control::LightAtStart,
-                        (false, false) => Control::LightAtEnd,
-                    };
-                    control(&mut part, kind);
+                    control(&mut part, kind, at_start);
                     let setback = automatic.map_or(0., |width| width + geometry.crossing_offset)
                         + geometry.stop_gap;
                     if part.length < setback + 0.5 {
@@ -703,6 +710,20 @@ pub(crate) fn resolve<'a>(
     let mut links = vec![];
     for (mut node, mut arms, _) in nodes {
         let settings = controls.get(&node.id);
+        if let Some(crate::JunctionControl::Yield { road }) =
+            settings.and_then(|s| s.control.as_ref())
+        {
+            let has_inlet = |a: &Arm<'_>| {
+                section::counts(&resolved.roads[a.road])[usize::from(a.inbound > 0)] > 0
+            };
+            if !arms.iter().any(|a| &a.source.id == road && has_inlet(a))
+                || !arms.iter().any(|a| &a.source.id != road && has_inlet(a))
+            {
+                return Err(invalid(
+                    "Yield requires incoming lanes from two distinct roads",
+                ));
+            }
+        }
         movements::connect(
             &mut node,
             &mut resolved.roads,

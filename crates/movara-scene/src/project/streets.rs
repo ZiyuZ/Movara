@@ -414,6 +414,7 @@ pub(super) fn replace<const N: usize>(
         // movement. Remap its two lane ends independently across a split.
         let mut links = BTreeSet::new();
         let mut endpoints = BTreeMap::new();
+        let mut yielding_road = None;
         for old in before.iter().filter(|m| &m.junction == key) {
             let new = after
                 .iter()
@@ -422,6 +423,14 @@ pub(super) fn replace<const N: usize>(
             if target
                 .replace(&new.junction)
                 .is_some_and(|j| j != &new.junction)
+            {
+                return Err(conflict());
+            }
+            if let Some(JunctionControl::Yield { road }) = &settings.control
+                && &old.link.from == road
+                && yielding_road
+                    .replace(&new.link.from)
+                    .is_some_and(|r| r != &new.link.from)
             {
                 return Err(conflict());
             }
@@ -469,7 +478,12 @@ pub(super) fn replace<const N: usize>(
                 .insert(
                     id,
                     JunctionSettings {
-                        control: settings.control,
+                        control: match &settings.control {
+                            Some(JunctionControl::Yield { .. }) => Some(JunctionControl::Yield {
+                                road: yielding_road.ok_or_else(conflict)?.clone(),
+                            }),
+                            other => other.clone(),
+                        },
                         geometry: settings.geometry,
                         prohibited,
                         links,

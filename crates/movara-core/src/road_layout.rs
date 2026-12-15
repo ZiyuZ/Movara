@@ -216,6 +216,7 @@ pub struct SignalReferenceSpec {
 #[serde(rename_all = "snake_case")]
 pub enum PavementKind {
     StopLine,
+    YieldLine,
     StopText,
     ArrowLeft,
     ArrowRight,

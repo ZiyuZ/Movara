@@ -239,7 +239,11 @@ impl RoadNetwork {
                     let (center, heading) =
                         road_marker(road, object.s, object.t, object.z_offset, object.hdg)?;
                     let mut lane_index = None;
-                    if kind != crate::road_layout::PavementKind::StopLine {
+                    if !matches!(
+                        kind,
+                        crate::road_layout::PavementKind::StopLine
+                            | crate::road_layout::PavementKind::YieldLine
+                    ) {
                         let section = road
                             .lane_sections
                             .partition_point(|section| section.s <= object.s)

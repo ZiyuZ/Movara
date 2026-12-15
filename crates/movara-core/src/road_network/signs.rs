@@ -26,6 +26,7 @@ pub(super) struct LaneSigns {
     pub stop_edge: Option<f64>,
     stop_stencils: Vec<f64>,
     inherited_limit: Option<f64>,
+    yield_on_entry: bool,
 }
 
 impl LaneSigns {
@@ -53,7 +54,11 @@ impl LaneSigns {
             }
         }
         for mark in &net.pavement_marks {
-            if mark.kind == crate::road_layout::PavementKind::StopLine {
+            if matches!(
+                mark.kind,
+                crate::road_layout::PavementKind::StopLine
+                    | crate::road_layout::PavementKind::YieldLine
+            ) {
                 // One transverse stripe can span several lanes. Road station
                 // alone cannot distinguish the opposite approach or a bridge.
                 for lane in &net.driving_lanes {
@@ -81,7 +86,9 @@ impl LaneSigns {
                         signs.stop_edge = Some(signs.stop_edge.map_or(edge, |old| old.max(edge)));
                     }
                     for marker in &mut signs.markers {
-                        if marker.sign == TrafficSign::Stop && (marker.station - s).abs() <= 1e-6 {
+                        if matches!(marker.sign, TrafficSign::Yield | TrafficSign::Stop)
+                            && (marker.station - s).abs() <= 1e-6
+                        {
                             marker.stop_edge = Some(edge);
                         }
                     }
@@ -103,6 +110,25 @@ impl LaneSigns {
                 .markers
                 .sort_by(|a, b| a.station.total_cmp(&b.station).then(a.index.cmp(&b.index)));
             signs.markers.dedup_by_key(|m| (m.index, m.station));
+        }
+        // A sign belongs to the incoming road. Conflicts inside an explicitly
+        // connected junction belong to its connector, often well past the sign.
+        // Inherit only priority, never the obligation to stop a second time.
+        for lane in net.driving_lanes.iter().filter(|l| l.is_junction_lane) {
+            let [from] = lane.predecessors.as_slice() else {
+                continue;
+            };
+            let Some(approach) = net.driving_lanes.get(*from) else {
+                continue;
+            };
+            if approach.is_junction_lane {
+                continue;
+            }
+            lanes[lane.index].yield_on_entry = lanes[*from].markers.iter().any(|marker| {
+                matches!(marker.sign, TrafficSign::Yield | TrafficSign::Stop)
+                    && (approach.length - marker.station <= CROSS_LANE_RANGE_M
+                        || marker.stop_edge.is_some())
+            });
         }
         // Propagate in travel order. A merge or road boundary ends inheritance.
         let mut order: Vec<_> = net.driving_lanes.iter().collect();
@@ -195,11 +221,12 @@ impl LaneSigns {
     }
 
     pub fn must_yield(&self, enter: f64, exit: f64) -> bool {
-        self.markers.iter().any(|marker| {
-            matches!(marker.sign, TrafficSign::Yield | TrafficSign::Stop)
-                && marker.station >= enter - CROSS_LANE_RANGE_M
-                && marker.station <= exit
-        })
+        self.yield_on_entry
+            || self.markers.iter().any(|marker| {
+                matches!(marker.sign, TrafficSign::Yield | TrafficSign::Stop)
+                    && marker.station >= enter - CROSS_LANE_RANGE_M
+                    && marker.station <= exit
+            })
     }
 
     // Negative stations represent an approach from the preceding lane.

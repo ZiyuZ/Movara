@@ -90,11 +90,15 @@ pub struct RoadSettings {
     pub types: Option<Vec<RoadType>>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum JunctionControl {
     Signals,
     AllStop,
+    /// All incoming lanes of this source road give way to the other road.
+    Yield {
+        road: String,
+    },
 }
 
 /// Distances in metres, shared by the arms of a generated junction.
@@ -426,7 +430,7 @@ impl RoadProject {
     }
 
     pub fn junction_control(&self, id: &str) -> Option<JunctionControl> {
-        self.controls.get(id).and_then(|s| s.control)
+        self.controls.get(id).and_then(|s| s.control.clone())
     }
 
     pub fn base(&self) -> ProjectRevision {

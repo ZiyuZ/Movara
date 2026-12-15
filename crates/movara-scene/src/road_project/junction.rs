@@ -122,37 +122,48 @@ fn branch_lanes(count: usize, left: bool) -> std::ops::RangeInclusive<i32> {
 }
 
 enum Control {
-    StopAtStart,
-    StopAtEnd,
-    LightAtStart,
-    LightAtEnd,
+    Stop,
+    Light,
+    Yield,
 }
 
-fn control(road: &mut RoadSpec, control: Control) {
+fn control(road: &mut RoadSpec, control: Control, start: bool) {
+    use movara_core::road_layout::PavementKind;
     let section = &road.lane_sections[0];
-    let count = |lanes: &[movara_core::road_layout::LaneSpec]| {
-        lanes.iter().filter(|l| l.lane_type == "driving").count()
+    let (s, side, lanes, suffix, orientation) = if start {
+        let suffix = if matches!(control, Control::Stop) {
+            ""
+        } else {
+            ":start"
+        };
+        (1., 1., &section.left, suffix, "-")
+    } else {
+        (road.length - 1., -1., &section.right, ":end", "+")
     };
-    let (s, side, count, suffix, orientation) = match control {
-        Control::StopAtEnd => (road.length - 1., -1., count(&section.right), ":end", "+"),
-        Control::StopAtStart => (1., 1., count(&section.left), "", "-"),
-        Control::LightAtStart => (1., 1., count(&section.left), ":start", "-"),
-        Control::LightAtEnd => (road.length - 1., -1., count(&section.right), ":end", "+"),
+    let count = lanes.iter().filter(|l| l.lane_type == "driving").count();
+    let (name, code, stripe, line_name) = match control {
+        Control::Light => (
+            "Traffic light",
+            "1000001",
+            PavementKind::StopLine,
+            "Stop line",
+        ),
+        Control::Stop => ("Stop", "206", PavementKind::StopLine, "Stop line"),
+        Control::Yield => ("Yield", "205", PavementKind::YieldLine, "Yield line"),
     };
-    let dynamic = matches!(control, Control::LightAtStart | Control::LightAtEnd);
     let count = count as i32;
     let width = WIDTH * f64::from(count);
     road.signals.push(SignalSpec {
         stop_line: false,
         id: format!("{}{}:stop", road.id, suffix),
-        name: if dynamic { "Traffic light" } else { "Stop" }.into(),
+        name: name.into(),
         s,
         t: side * (width + 0.75),
         z_offset: 0.,
         h_offset: 0.,
         orientation: orientation.into(),
-        dynamic,
-        signal_type: if dynamic { "1000001" } else { "206" }.into(),
+        dynamic: matches!(control, Control::Light),
+        signal_type: code.into(),
         country: "DE".into(),
         subtype: String::new(),
         value: None,
@@ -162,8 +173,8 @@ fn control(road: &mut RoadSpec, control: Control) {
     road.objects.push(RoadObjectSpec {
         outlines: vec![],
         id: format!("{}{}:line", road.id, suffix),
-        name: "Stop line".into(),
-        pavement: Some(movara_core::road_layout::PavementKind::StopLine),
+        name: line_name.into(),
+        pavement: Some(stripe),
         object_type: "roadMark".into(),
         s,
         t: side * width / 2.,
