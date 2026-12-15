@@ -34,13 +34,14 @@ cli=.cache/target/debug/movara-scene
 | `street_crossing` | 字符串 `id`、布尔值 `crossing` | 单独切换自绘道路的自动横道，保持参考线参数不变 |
 | `junction_control` | 自动路口 `id`、`control` | `signals` 设置信号控制，`all_stop` 设置全向停车让行，`null` 恢复默认控制 |
 | `junction_turns` | 自动路口 `id`、字符串数组 `prohibited` | 替换该路口全部禁行方向，空数组恢复默认转向。每个进口至少保留一个方向 |
+| `street_lanes` | 字符串 `id`、整数 `forward` 和 `reverse` | 设置[正向和反向车道数](authoring.md#自绘道路横断面)，各为 1 至 4。与共享端点的自绘道路联动 |
 | `lane_widths` | 字符串 `road`、带符号的 `lane`、`points` | 用 `[里程,宽度]` 数组替换自绘机动车道的[宽度曲线](authoring.md#车道变宽与横道)，单位为米 |
 | `street_crosswalks` | 字符串 `id`、`auto_width`、`crossings` | 设置自动横道宽度，`null` 关闭自动布置。`crossings` 为手动横道的 `[里程,宽度]` 数组，单位为米 |
 | `lane_speeds` | 字符串 `road`、从零开始的 `section`、带符号的 `lane`、`speeds` | 替换该车道段的限速数组。`s_offset` 沿参考线计量，`mps` 为米每秒。空数组清除车道覆盖 |
 | `add_road` | `road`、可选的 `index` | 添加完整内部道路定义，字段与 `inspect` 的 `project.layout.roads` 中的记录一致。省略位置时追加到末尾 |
 | `remove_road` | 字符串 `id` | 移除道路。批次结束时检查其余道路和路口的引用 |
 
-`junction_turns` 使用 `道路编号:经过次序:进口车道编号:方向` 标识一次通行。方向为 `Left`、`Through` 或 `Right`。经过次序沿源参考线从 0 开始，只有自交时才有第二次经过。例如 `{"kind":"junction_turns","id":"auto:1+2","prohibited":["1:0:-1:Left"]}` 禁止道路 1 的 -1 车道在此路口左转。道路切段后仍使用源道路编号。
+`junction_turns` 使用 `道路编号:经过次序:进口车道编号:方向` 标识一次通行。方向为 `Left`、`Through` 或 `Right`。经过次序沿源参考线从 0 开始，只有自交时才有第二次经过。例如 `{"kind":"junction_turns","id":"auto:1+2","prohibited":["1:0:-1:Left"]}` 禁止道路 1 的 -1 车道在此路口左转。道路切段后仍使用源道路编号。同一进口车道转入支路的多个目标车道时，附加连接在方向前加 `toN`，其中 N 为目标车道编号的绝对值。例如 `1:0:-1:to2:Left` 表示转入支路第二车道的附加左转连接。
 
 ### 点列导入与曲线创建
 

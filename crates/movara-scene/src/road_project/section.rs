@@ -78,16 +78,84 @@ pub(crate) fn manual_points(road: &RoadSpec) -> Vec<[f64; 2]> {
     manual(road).iter().map(|w| [w.s, w.width]).collect()
 }
 
-pub(crate) fn span(road: &RoadSpec) -> f64 {
-    let section = &road.lane_sections[0];
-    section
-        .left
+// Authored axes have one outer sidewalk on each side.
+pub(crate) fn counts(road: &RoadSpec) -> [usize; 2] {
+    let s = &road.lane_sections[0];
+    [s.right.len() - 1, s.left.len() - 1]
+}
+
+pub(crate) fn width_at(lane: &LaneSpec, s: f64) -> f64 {
+    let polys = &lane.widths;
+    polys[polys.partition_point(|p| p.s0 <= s) - 1].eval(s)
+}
+
+pub(crate) fn carriageway(lanes: &[LaneSpec], s: f64) -> f64 {
+    lanes
         .iter()
-        .chain(&section.right)
-        .flat_map(|l| &l.widths)
-        .map(|p| p.a)
-        .fold(WIDTH, f64::max)
-        + 2.
+        .filter(|l| l.lane_type == "driving")
+        .map(|l| width_at(l, s))
+        .sum()
+}
+
+pub(crate) fn widest_side(road: &RoadSpec, s: f64) -> f64 {
+    let section = &road.lane_sections[0];
+    carriageway(&section.left, s).max(carriageway(&section.right, s))
+}
+
+pub(crate) fn profile(road: &RoadSpec, at: f64) -> [Vec<f64>; 2] {
+    let section = &road.lane_sections[0];
+    [&section.right, &section.left].map(|side| {
+        side.iter()
+            .filter(|l| l.lane_type == "driving")
+            .map(|l| width_at(l, at))
+            .collect()
+    })
+}
+
+// Only used to initialise a new continuation or a generated bend.
+pub(crate) fn initialise(road: &mut RoadSpec, profile: [Vec<f64>; 2]) {
+    resize(road, [profile[0].len(), profile[1].len()]);
+    let section = &mut road.lane_sections[0];
+    for (lanes, widths) in [&mut section.right, &mut section.left]
+        .into_iter()
+        .zip(profile)
+    {
+        for (l, w) in lanes.iter_mut().zip(widths) {
+            l.widths[0].a = w;
+        }
+    }
+}
+
+pub(crate) fn bend_radius(road: &RoadSpec, s: f64) -> f64 {
+    6.5 + widest_side(road, s)
+}
+
+pub(crate) fn resize(road: &mut RoadSpec, [forward, reverse]: [usize; 2]) {
+    let s = &mut road.lane_sections[0];
+    for (lanes, n, sign) in [(&mut s.right, forward, -1), (&mut s.left, reverse, 1)] {
+        let mut path = lanes.pop().unwrap();
+        lanes.truncate(n);
+        for i in lanes.len()..n {
+            lanes.push(lane(sign * (i + 1) as i32, i + 1 == n));
+        }
+        for (i, l) in lanes.iter_mut().enumerate() {
+            l.road_marks = lane(l.id, i + 1 == n).road_marks;
+        }
+        path.id = sign * (n + 1) as i32;
+        lanes.push(path);
+    }
+}
+
+pub(crate) fn span(road: &RoadSpec) -> f64 {
+    let s = &road.lane_sections[0];
+    [&s.left, &s.right]
+        .into_iter()
+        .map(|side| {
+            side.iter()
+                .map(|lane| lane.widths.iter().map(|p| p.a).fold(0., f64::max))
+                .sum::<f64>()
+        })
+        .fold(0., f64::max)
 }
 
 pub(crate) fn finish_walks(part: &mut RoadSpec) -> Result<(), CoreError> {
@@ -105,12 +173,8 @@ pub(crate) fn finish_walks(part: &mut RoadSpec) -> Result<(), CoreError> {
         }
         edge = walk.s + walk.width / 2. + 1.;
         let section = &part.lane_sections[0];
-        let width = |lanes: &[movara_core::road_layout::LaneSpec]| {
-            let polys = &lanes[0].widths;
-            polys[polys.partition_point(|p| p.s0 <= walk.s) - 1].eval(walk.s)
-        };
-        let left = width(&section.left);
-        let right = width(&section.right);
+        let left = carriageway(&section.left, walk.s);
+        let right = carriageway(&section.right, walk.s);
         walk.length = left + right;
         walk.t = (left - right) / 2.;
     }

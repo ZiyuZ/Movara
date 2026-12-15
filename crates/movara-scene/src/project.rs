@@ -156,6 +156,11 @@ pub enum LayoutEdit {
         end: [f64; 2],
         crossing: bool,
     },
+    StreetLanes {
+        id: String,
+        forward: usize,
+        reverse: usize,
+    },
     LaneWidths {
         road: String,
         lane: i32,
@@ -536,7 +541,8 @@ impl LayoutEdit {
         // An earlier edit in this batch may have supplied an unvalidated axis.
         if matches!(
             self,
-            Self::InsertStreetPoint { .. }
+            Self::StreetLanes { .. }
+                | Self::InsertStreetPoint { .. }
                 | Self::SplitStreet { .. }
                 | Self::MergeStreets { .. }
                 | Self::DetachStreetEnd { .. }
@@ -736,10 +742,18 @@ impl LayoutEdit {
                 }
                 .apply(layout, controls, undo)?
             }
+            Self::StreetLanes {
+                id,
+                forward,
+                reverse,
+            } => {
+                let start = index(&id)?;
+                streets::resize(layout, controls, undo, start, [forward, reverse])?;
+            }
             Self::LaneWidths { road, lane, points } => {
                 let at = index(&road)?;
                 let r = &mut layout.roads[at];
-                if !r.auto_junctions || !matches!(lane, -1 | 1) {
+                if !r.auto_junctions {
                     return Err(invalid("Choose a driving lane on a drawn street"));
                 }
                 let l = r

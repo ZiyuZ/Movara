@@ -320,3 +320,252 @@ fn merging_opposite_arcs_reverses_the_second_geometry() -> Result<(), CoreError>
     }
     Ok(())
 }
+
+fn lanes(id: &str, forward: usize, reverse: usize) -> Value {
+    json!({"kind":"street_lanes","id":id,"forward":forward,"reverse":reverse})
+}
+
+#[test]
+fn asymmetric_streets_route_each_lane_and_span_the_crossing() -> Result<(), CoreError> {
+    let mut p = RoadProject::blank("Avenue".into());
+    add(&mut p, 1, [-120., 0.], [120., 0.])?;
+    add(&mut p, 2, [0., -120.], [0., 120.])?;
+    let baseline = p.layout().clone();
+    let net = apply(
+        &mut p,
+        json!([
+            lanes("1",3,2),lanes("2",1,4),
+            {"kind":"street_crossing","id":"1","crossing":true},
+            {"kind":"street_crossing","id":"2","crossing":true}
+        ]),
+    )?;
+    assert_eq!(net.crosswalks.len(), 4);
+    assert_eq!(net.sidewalk_links.len(), 8);
+    assert_eq!(net.entry_lanes.len(), 10);
+    assert_eq!(
+        net.driving_lanes
+            .iter()
+            .filter(|l| l.is_junction_lane)
+            .count(),
+        18
+    );
+    for lane in &net.driving_lanes {
+        if lane.is_junction_lane {
+            let before = &net.driving_lanes[lane.predecessors[0]];
+            let after = &net.driving_lanes[lane.successors[0]];
+            for (a, b) in [(before, lane), (lane, after)] {
+                let pos = a.polyline.last().unwrap();
+                let end = b.polyline.first().unwrap();
+                assert!((pos.x - end.x).hypot(pos.y - end.y) < 1e-6);
+            }
+        }
+    }
+    for lane in [-1, -2, -3] {
+        let l = net
+            .driving_lanes
+            .iter()
+            .find(|l| l.key.road_id == "1" && l.key.lane_id == lane)
+            .unwrap();
+        assert_eq!(l.successors.len(), if lane == -2 { 1 } else { 2 });
+        assert!(
+            net.signals
+                .iter()
+                .any(|s| s.dynamic && s.lane_indices.contains(&l.index))
+        );
+        assert!(
+            net.pavement_marks
+                .iter()
+                .any(|m| m.id.starts_with("guide:") && m.lane_index == Some(l.index))
+        );
+    }
+    let layout = p.resolved_layout()?;
+    let road = &layout.roads[0];
+    let walk = road
+        .objects
+        .iter()
+        .find(|o| o.object_type == "crosswalk")
+        .unwrap();
+    assert_eq!((walk.length, walk.t), (17.5, -1.75));
+    drop(layout);
+    let before = p.clone();
+    assert!(apply(&mut p, json!([lanes("1", 5, 1)])).is_err());
+    assert_eq!(before, p);
+    p.transact(p.base(), ProjectAction::Undo)?;
+    assert_eq!(p.layout(), &baseline);
+    Ok(())
+}
+
+#[test]
+fn lane_counts_follow_reversed_joins_and_survive_merge_and_split() -> Result<(), CoreError> {
+    let mut p = RoadProject::blank("Avenue".into());
+    add(&mut p, 1, [-120., 0.], [0., 0.])?;
+    add(&mut p, 3, [0., 120.], [0., 0.])?;
+    let net = apply(&mut p, json!([lanes("1", 3, 1)]))?;
+    let other = &p.layout().roads[1].lane_sections[0];
+    assert_eq!((other.left.len(), other.right.len()), (4, 2));
+    assert_eq!(net.entry_lanes.len(), 4);
+    assert_eq!(net.sidewalk_links.len(), 4);
+    apply(
+        &mut p,
+        json!([
+            {"kind":"lane_speeds","road":"3","section":0,"lane":3,"speeds":[{"s_offset":0,"mps":7}]},
+            {"kind":"lane_widths","road":"3","lane":3,"points":[[0,3.5],[45,4.5],[65,3.5]]}
+        ]),
+    )?;
+    let net = apply(&mut p, merge())?;
+    assert_eq!(net.driving_lanes.len(), 4);
+    let r = &p.layout().roads[0].lane_sections[0].right[2];
+    assert_eq!(r.speeds.last().unwrap().mps, 7.);
+    assert!(r.widths.iter().any(|w| w.a == 4.5));
+    let net = apply(&mut p, split(55.))?;
+    assert_eq!(net.entry_lanes.len(), 4);
+    let mut p: RoadProject = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+    let original = p.layout().clone();
+    apply(&mut p, json!([lanes("3", 1, 1)]))?;
+    p.transact(p.base(), ProjectAction::Undo)?;
+    assert_eq!(p.layout(), &original);
+    Ok(())
+}
+
+#[test]
+fn right_turn_restrictions_follow_the_curb_lane() -> Result<(), CoreError> {
+    let mut p = RoadProject::blank("Avenue".into());
+    add(&mut p, 1, [-120., 0.], [120., 0.])?;
+    add(&mut p, 2, [0., -120.], [0., 120.])?;
+    apply(
+        &mut p,
+        json!([{"kind":"junction_turns","id":"auto:1+2","prohibited":["1:0:-1:Right"]}]),
+    )?;
+    for n in [2, 4, 1] {
+        let net = apply(&mut p, json!([lanes("1", n, 1)]))?;
+        let l = net
+            .driving_lanes
+            .iter()
+            .find(|l| l.key.road_id == "1" && l.key.lane_id == -(n as i32))
+            .unwrap();
+        assert_eq!(l.successors.len(), if n == 1 { 2 } else { 1 });
+        assert_eq!(net.sidewalk_links.len(), 8);
+    }
+    Ok(())
+}
+
+#[test]
+fn every_branch_lane_has_a_turn_and_both_curbs_connect() -> Result<(), CoreError> {
+    for n in 2..=4 {
+        let mut p = RoadProject::blank("Tee".into());
+        add(&mut p, 1, [-120., 0.], [120., 0.])?;
+        add(&mut p, 2, [0., -120.], [0., 0.])?;
+        let net = apply(&mut p, json!([lanes("2", n, n)]))?;
+        assert_eq!(net.sidewalk_links.len(), 6);
+        for l in net.driving_lanes.iter().filter(|l| l.key.road_id == "2") {
+            assert!(!l.successors.is_empty() || !l.predecessors.is_empty());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn mixed_widths_reach_the_stop_line_and_turn_without_a_step() -> Result<(), CoreError> {
+    use movara_core::{OpenWorldTraffic, SidewalkPosition, TrafficFlowConfig};
+    let mut p = RoadProject::blank("Mixed widths".into());
+    add(&mut p, 1, [-140., 0.], [140., 0.])?;
+    add(&mut p, 2, [0., -140.], [0., 140.])?;
+    let net = apply(
+        &mut p,
+        json!([
+            lanes("1",3,2),lanes("2",2,2),
+            {"kind":"lane_widths","road":"1","lane":-1,"points":[[0,3.1]]},
+            {"kind":"lane_widths","road":"1","lane":-2,"points":[[0,3.2]]},
+            {"kind":"lane_widths","road":"1","lane":-3,"points":[[0,4.2]]},
+            {"kind":"lane_widths","road":"2","lane":2,"points":[[0,3.2]]},
+            {"kind":"street_crossing","id":"1","crossing":true},
+            {"kind":"street_crossing","id":"2","crossing":true}
+        ]),
+    )?;
+    let resolved = p.resolved_layout()?;
+    let road = &resolved.roads[0];
+    let stop = road
+        .objects
+        .iter()
+        .find(|m| m.pavement == Some(movara_core::road_layout::PavementKind::StopLine))
+        .unwrap();
+    assert!((stop.length - 10.5).abs() < 1e-7);
+    assert!((stop.t + 5.25).abs() < 1e-7);
+    let connector = resolved
+        .roads
+        .iter()
+        .find(|r| r.id.starts_with("1:-3>2:"))
+        .unwrap();
+    let last = connector.eval_lane_center(0, -1, connector.length)?;
+    assert!((last.width - 3.2).abs() < 1e-7);
+    assert!((connector.eval_lane_center(0, -1, 0.)?.width - 4.2).abs() < 1e-7);
+    for lane in &net.driving_lanes {
+        for &next in &lane.successors {
+            let a = lane.polyline.last().unwrap();
+            let b = net.driving_lanes[next].polyline[0];
+            assert!((a.x - b.x).hypot(a.y - b.y) < 1e-6);
+        }
+    }
+    let mut world = OpenWorldTraffic::new_with_clear_junctions(
+        net,
+        TrafficFlowConfig {
+            target_vehicle_count: 24,
+            target_pedestrian_count: Some(2),
+            ..Default::default()
+        },
+        42,
+    )?;
+    let point = |sidewalk| SidewalkPosition { sidewalk, s: 3. };
+    for i in 1..8 {
+        world.pedestrian_route(point(0), point(i))?;
+    }
+    let mut exited = false;
+    for _ in 0..2000 {
+        world.step(0.02)?;
+        exited |= world.vehicles().iter().any(|v| {
+            let lane = &world.network().driving_lanes[v.lane_index];
+            !lane.is_junction_lane && !lane.predecessors.is_empty() && v.s_along_lane > 3.
+        });
+    }
+    assert!(exited);
+    Ok(())
+}
+
+#[test]
+fn drawing_from_a_wide_street_matches_the_join_in_either_direction() -> Result<(), CoreError> {
+    for reverse in [false, true] {
+        let mut p = RoadProject::blank("Continuation".into());
+        add(&mut p, 1, [-100., 0.], [0., 0.])?;
+        apply(
+            &mut p,
+            json!([lanes("1",2,1),{"kind":"lane_widths","road":"1","lane":-2,"points":[[0,4.]]}]),
+        )?;
+        let mut ends = [[0., 0.], [0., 120.]];
+        if reverse {
+            ends.reverse();
+        }
+        let edit = p.draw_street(ends[0], None, ends[1], false, [4, 1])?;
+        let net = p
+            .transact(p.base(), ProjectAction::Apply(vec![edit]))?
+            .unwrap();
+        assert_eq!(net.entry_lanes.len(), 3);
+        let section = &p.layout().roads[1].lane_sections[0];
+        let side = if reverse {
+            &section.left
+        } else {
+            &section.right
+        };
+        assert_eq!(side[1].widths[0].a, 4.);
+        apply(
+            &mut p,
+            json!([{"kind":"merge_streets","id":"1","other":"2"}]),
+        )?;
+        let net = apply(&mut p, split(35.))?;
+        assert_eq!(net.entry_lanes.len(), 3);
+        assert_eq!(
+            p.layout().roads[1].lane_sections[0].right[1].widths[0].a,
+            4.
+        );
+    }
+    Ok(())
+}

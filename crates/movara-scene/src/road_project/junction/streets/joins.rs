@@ -12,7 +12,7 @@ pub(super) struct Join {
     pub trim: f64,
 }
 impl Join {
-    pub(super) fn new(a: End, b: End, x: f64, y: f64) -> Result<Self, CoreError> {
+    pub(super) fn new(a: End, b: End, x: f64, y: f64, radius: f64) -> Result<Self, CoreError> {
         let d = y - x
             + if a.side == b.side {
                 std::f64::consts::PI
@@ -28,7 +28,7 @@ impl Join {
         let trim = if angle < 1e-6 {
             0.
         } else {
-            10. * (angle * 0.5).tan()
+            radius * (angle * 0.5).tan()
         };
         Ok(Self { a, b, trim })
     }
@@ -41,6 +41,29 @@ impl Join {
         let b = ends[self.b.axis][self.b.side];
         let front = self.a.side == 0;
         let back = self.b.side == 0;
+        let mut lanes = section::profile(&roads[a], if front { 0. } else { roads[a].length });
+        if front {
+            lanes.reverse();
+        }
+        let mut next = section::profile(&roads[b], if back { 0. } else { roads[b].length });
+        if !back {
+            next.reverse();
+        }
+        if lanes.iter().zip(&next).any(|(x, y)| x.len() != y.len()) {
+            return Err(invalid(
+                "Match lane counts at the shared endpoint before joining",
+            ));
+        }
+        if lanes
+            .iter()
+            .flatten()
+            .zip(next.iter().flatten())
+            .any(|(x, y)| (x - y).abs() > 1e-7)
+        {
+            return Err(invalid(
+                "Match lane widths at the shared endpoint before joining",
+            ));
+        }
         if self.trim == 0. {
             return link(roads, a, front, b, back);
         }
@@ -54,15 +77,16 @@ impl Join {
         }
         let id = format!("bend:{}+{}", roads[a].id, roads[b].id);
         let geometries = tangent_path(&id, p, q)?;
-        if geometries
-            .iter()
-            .any(|g| curvature(*g).abs() >= 1. / (WIDTH + 2.))
-        {
+        if geometries.iter().any(|g| {
+            curvature(*g).abs()
+                >= 1. / (lanes[usize::from(curvature(*g) > 0.)].iter().sum::<f64>() + 2.)
+        }) {
             return Err(invalid(
                 "Insufficient sidewalk clearance. Move the road ends or widen the bend",
             ));
         }
         let mut bend = crate::straight_street(1, [0., 0.], [10., 0.], false)?;
+        section::initialise(&mut bend, lanes);
         bend.id = id;
         bend.name = "Bend".into();
         bend.auto_junctions = false;
@@ -82,7 +106,14 @@ fn link(
     b: usize,
     back: bool,
 ) -> Result<(), CoreError> {
-    link_lanes(roads, a, front, b, back, &[-1, 1, -2, 2])
+    let s = &roads[a].lane_sections[0];
+    let ids = s
+        .left
+        .iter()
+        .chain(&s.right)
+        .map(|l| l.id)
+        .collect::<Vec<_>>();
+    link_lanes(roads, a, front, b, back, &ids)
 }
 fn link_lanes(
     roads: &mut [RoadSpec],
@@ -177,7 +208,8 @@ pub(super) fn connect_imports(
                         return Err(invalid("This imported endpoint is already connected"));
                     }
                     if !target.right_hand_traffic
-                        || lanes.clone().filter(|l| l.lane_type == "driving").count() != 2
+                        || lanes.clone().filter(|l| l.lane_type == "driving").count()
+                            != section::counts(incoming).iter().sum::<usize>()
                         || lanes.clone().any(|l| {
                             if back {
                                 l.predecessor_id.is_some()
@@ -187,20 +219,22 @@ pub(super) fn connect_imports(
                         })
                     {
                         return Err(invalid(
-                            "The imported endpoint needs two free opposing driving lanes",
+                            "Match the free driving lanes at the imported endpoint",
                         ));
                     }
                     let mut ids = Vec::new();
-                    for id in [-1, 1, -2, 2] {
+                    let authored = &incoming.lane_sections[0];
+                    for source in authored.left.iter().chain(&authored.right) {
+                        let id = source.id;
                         let other = if front == back { -id } else { id };
                         let lane = lanes.clone().find(|l| l.id == other);
-                        if id == 2 || id == -2 {
+                        if source.lane_type == "sidewalk" {
                             if !lane.is_some_and(|l| l.lane_type == "sidewalk") {
                                 continue;
                             }
                         } else if !lane.is_some_and(|l| l.lane_type == "driving") {
                             return Err(invalid(
-                                "The imported endpoint needs two free opposing driving lanes",
+                                "Match the free driving lanes at the imported endpoint",
                             ));
                         }
                         let u = incoming.eval_lane_center(0, id, start)?;

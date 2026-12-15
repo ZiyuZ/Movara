@@ -147,6 +147,154 @@ pub(super) fn detach(
     Err(invalid("Select a shared endpoint on two drawn streets"))
 }
 
+// Return true for a join that reverses the road's reference direction.
+fn reversed_join(ends: [Point; 2], other: &RoadSpec) -> Result<Option<bool>, CoreError> {
+    let a = point(other, 0.)?;
+    let b = point(other, other.length)?;
+    Ok(if near(a, ends[0]) || near(b, ends[1]) {
+        Some(true)
+    } else if near(a, ends[1]) || near(b, ends[0]) {
+        Some(false)
+    } else {
+        None
+    })
+}
+
+impl RoadProject {
+    /// Start with [forward, reverse] lane counts. At an adjoining end,
+    /// inherit the existing cross section in the new road's direction.
+    /// A second, incompatible connection is rejected when compiling the edit.
+    pub fn draw_street(
+        &self,
+        start: Point,
+        through: Option<Point>,
+        end: Point,
+        crossing: bool,
+        counts: [usize; 2],
+    ) -> Result<LayoutEdit, CoreError> {
+        check_counts(counts)?;
+        let id = self
+            .layout
+            .roads
+            .iter()
+            .filter_map(|r| r.id.parse::<i64>().ok())
+            .max()
+            .unwrap_or(0)
+            .max(0)
+            .checked_add(1)
+            .ok_or_else(|| invalid("No available road ID"))?;
+        let mut road = match through {
+            Some(p) => crate::curved_street(id, start, p, end, crossing)?,
+            None => crate::straight_street(id, start, end, crossing)?,
+        };
+        section::resize(&mut road, counts);
+        for other in self.layout.roads.iter().filter(|r| open(r)) {
+            if let Some(flip) = reversed_join([start, end], other)? {
+                crate::road_project::validate_axis(other)?;
+                let p = point(other, 0.)?;
+                let at = if near(start, p) || near(end, p) {
+                    0.
+                } else {
+                    other.length
+                };
+                let mut widths = section::profile(other, at);
+                if flip {
+                    widths.reverse();
+                }
+                section::initialise(&mut road, widths);
+                break;
+            }
+        }
+        Ok(LayoutEdit::AddRoad {
+            road: Box::new(road),
+            index: None,
+        })
+    }
+}
+
+fn check_counts(counts: [usize; 2]) -> Result<(), CoreError> {
+    if counts.iter().any(|n| !(1..=4).contains(n)) {
+        return Err(invalid("Choose 1 to 4 driving lanes in each direction"));
+    }
+    Ok(())
+}
+
+// A shared end has a one-to-one correspondence of lanes. Follow only
+// these ends, never intersecting axes, and swap directions at a reversed join.
+pub(super) fn resize(
+    layout: &mut RoadLayout,
+    controls: &mut BTreeMap<String, JunctionSettings>,
+    undo: &mut Vec<LayoutEdit>,
+    start: usize,
+    counts: [usize; 2],
+) -> Result<(), CoreError> {
+    check_counts(counts)?;
+    if !layout.roads[start].auto_junctions {
+        return Err(invalid("Choose a drawn street to change lane counts"));
+    }
+    let mut pending = vec![(start, counts)];
+    let mut visited = BTreeSet::new();
+    while let Some((i, next)) = pending.pop() {
+        if !visited.insert(i) {
+            continue;
+        }
+        let r = &layout.roads[i];
+        if open(r) {
+            let ends = [point(r, 0.)?, point(r, r.length)?];
+            for (j, other) in layout
+                .roads
+                .iter()
+                .enumerate()
+                .filter(|(j, o)| !visited.contains(j) && open(o))
+            {
+                if let Some(flip) = reversed_join(ends, other)? {
+                    pending.push((j, if flip { [next[1], next[0]] } else { next }));
+                }
+            }
+        }
+        let old = section::counts(r);
+        if old == next {
+            continue;
+        }
+        let road = &mut layout.roads[i];
+        let id = road.id.clone();
+        undo.push(LayoutEdit::AddRoad {
+            road: Box::new(road.clone()),
+            index: Some(i),
+        });
+        undo.push(LayoutEdit::RemoveRoad { id: id.clone() });
+        section::resize(road, next);
+
+        // A no-right-turn rule belongs on the new curb lane.
+        for (junction, settings) in controls.iter_mut() {
+            let before = settings.prohibited.clone();
+            let mut updated = BTreeSet::new();
+            for key in &before {
+                let fields: Vec<_> = key.split(':').collect();
+                let mut movement = key.clone();
+                if fields.len() >= 4 && fields[0] == id {
+                    let lane = fields[2].parse::<i32>().map_err(invalid)?;
+                    let side = usize::from(lane > 0);
+                    if fields.last() == Some(&"Right") && lane.unsigned_abs() as usize == old[side]
+                    {
+                        let src = lane.signum() * next[side] as i32;
+                        movement = format!("{}:{}:{src}:{}", id, fields[1], fields[3..].join(":"));
+                    }
+                }
+                updated.insert(movement);
+            }
+            if updated != before {
+                undo.push(LayoutEdit::JunctionTurns {
+                    id: junction.clone(),
+                    prohibited: before,
+                });
+                settings.prohibited = updated;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn guided(r: &RoadSpec) -> bool {
     !r.control_points.is_empty()
         || matches!(r.geometries.as_slice(),[g] if matches!(g.kind,PlanGeometryKind::Line))
@@ -270,12 +418,10 @@ pub(super) fn split(r: &RoadSpec, s: f64, id: String) -> Result<[RoadSpec; 2], C
         .filter(|l| l.lane_type == "driving")
         .any(|l| {
             let w = &l.widths[l.widths.partition_point(|w| w.s0 <= s).saturating_sub(1)];
-            w.c != 0. || w.d != 0. || (w.a - 3.5).abs() > 1e-7
+            w.c != 0. || w.d != 0.
         })
     {
-        return Err(invalid(
-            "Split where both lanes have a constant width of 3.5 m",
-        ));
+        return Err(invalid("Split where all lanes have constant widths"));
     }
     let mut a = segment(r, 0, 0., s)?;
     let mut b = segment(r, 0, s, r.length)?;

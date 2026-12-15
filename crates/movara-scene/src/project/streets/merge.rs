@@ -33,7 +33,12 @@ fn complete_limits(r: &mut RoadSpec) -> Result<(), CoreError> {
     use movara_core::road_layout::RoadSpeed;
     let types = road_limits(r);
     let lanes = &mut r.lane_sections[0];
-    for lane in [&mut lanes.left[0], &mut lanes.right[0]] {
+    for lane in lanes
+        .left
+        .iter_mut()
+        .chain(&mut lanes.right)
+        .filter(|l| l.lane_type == "driving")
+    {
         let end = lane.speeds.first().map_or(r.length, |v| v.s_offset);
         let mut limits = vec![];
         for t in types.iter().take_while(|t| t.s < end) {
@@ -83,10 +88,12 @@ fn reverse(r: &mut RoadSpec, reverse_geometry: bool) -> Result<(), CoreError> {
         .collect::<Vec<_>>();
     section::set_crossings(r, section::auto(r).map(|w| w.width), &walks)?;
     let section = &mut r.lane_sections[0];
-    let (left, right) = (&mut section.left[0], &mut section.right[0]);
-    std::mem::swap(&mut left.speeds, &mut right.speeds);
-    std::mem::swap(&mut left.widths, &mut right.widths);
-    for lane in [left, right] {
+    std::mem::swap(&mut section.left, &mut section.right);
+    for lane in section.left.iter_mut().chain(&mut section.right) {
+        lane.id = -lane.id;
+        if lane.lane_type != "driving" {
+            continue;
+        }
         reverse_steps(&mut lane.speeds, r.length, |v| &mut v.s_offset);
         let mut pts = section::controls(&lane.widths);
         pts.reverse();
@@ -129,16 +136,28 @@ pub(in crate::project) fn merge(
         return Err(invalid("Choose streets sharing exactly one endpoint"));
     }
     let flip = near(a0, b0) || near(a1, b1);
+    let mut counts = section::counts(&b);
+    if flip {
+        counts.reverse();
+    }
+    if counts != section::counts(&a) {
+        return Err(invalid("Match lane counts before merging"));
+    }
     let needs_limits = |r: &RoadSpec| {
         let s = &r.lane_sections[0];
-        [!s.left[0].speeds.is_empty(), !s.right[0].speeds.is_empty()]
+        s.left
+            .iter()
+            .chain(&s.right)
+            .filter(|l| !l.speeds.is_empty())
+            .map(|l| l.id)
+            .collect::<BTreeSet<_>>()
     };
-    let mut needs = needs_limits(&b);
-    if flip {
-        needs.reverse();
-    }
-    let own = needs_limits(&a);
-    let keep = [own[0] || needs[0], own[1] || needs[1]];
+    let mut keep = needs_limits(&a);
+    keep.extend(
+        needs_limits(&b)
+            .into_iter()
+            .map(|id| if flip { -id } else { id }),
+    );
     complete_limits(&mut a)?;
     complete_limits(&mut b)?;
     if flip {
@@ -183,23 +202,21 @@ pub(in crate::project) fn merge(
             .types
             .dedup_by(|x, y| x.kind == y.kind && x.speed == y.speed);
     }
-    for (i, keep) in keep.into_iter().enumerate() {
-        let lanes = &mut result.lane_sections[0];
-        let dst = if i == 0 {
-            &mut lanes.left[0]
-        } else {
-            &mut lanes.right[0]
-        };
+    let lanes = &mut result.lane_sections[0];
+    for dst in lanes
+        .left
+        .iter_mut()
+        .chain(&mut lanes.right)
+        .filter(|l| l.lane_type == "driving")
+    {
         let side = |r: &RoadSpec| {
-            if i == 0 {
-                r.lane_sections[0].left[0].clone()
-            } else {
-                r.lane_sections[0].right[0].clone()
-            }
+            let s = &r.lane_sections[0];
+            let lanes = if dst.id > 0 { &s.left } else { &s.right };
+            lanes[dst.id.unsigned_abs() as usize - 1].clone()
         };
         let (x, y) = (side(&a), side(&b));
         dst.speeds.clear();
-        if keep {
+        if keep.contains(&dst.id) {
             dst.speeds.extend(
                 x.speeds
                     .into_iter()
@@ -242,7 +259,7 @@ fn join_controls(a: &RoadSpec, b: &RoadSpec, result: &mut RoadSpec) -> Result<f6
     let t = b.control_points[1];
     let turn = (t[1] - q[1]).atan2(t[0] - q[0]) - (q[1] - p[1]).atan2(q[0] - p[0]);
     let angle = turn.sin().atan2(turn.cos()).abs();
-    let radius = (angle >= 1e-6).then_some(10.);
+    let radius = (angle >= 1e-6).then_some(section::bend_radius(a, a.length));
     let trim = radius.unwrap_or(0.) * (angle / 2.).tan();
     let mut radii = a.corner_radii.clone();
     radii.resize(points.len() - 2, None);
