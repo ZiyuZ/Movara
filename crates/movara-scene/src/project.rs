@@ -1,6 +1,7 @@
 //! A saved project owns the layout. Original files are retained for provenance only.
+mod streets;
 use crate::{invalid, road_project::section};
-use movara_core::road_layout::{LaneSpeed, RoadSpec, RoadType};
+use movara_core::road_layout::{LaneSpeed, ReferenceControl, RoadSpec, RoadType};
 use movara_core::{CoreError, RoadLayout, RoadNetwork, parse_xodr};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -101,6 +102,14 @@ pub enum LayoutEdit {
         id: String,
         prohibited: BTreeSet<String>,
     },
+    RemoveReferencePoint {
+        id: String,
+        index: usize,
+    },
+    ReferenceControls {
+        id: String,
+        controls: Vec<ReferenceControl>,
+    },
     MoveReferencePoint {
         id: String,
         index: usize,
@@ -111,6 +120,24 @@ pub enum LayoutEdit {
         points: Vec<[f64; 2]>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         radii: Vec<Option<f64>>,
+    },
+    InsertStreetPoint {
+        id: String,
+        station: f64,
+    },
+    SplitStreet {
+        id: String,
+        station: f64,
+        new_id: String,
+    },
+    MergeStreets {
+        id: String,
+        other: String,
+    },
+    DetachStreetEnd {
+        id: String,
+        start: bool,
+        point: [f64; 2],
     },
     PrependStreet {
         id: String,
@@ -175,8 +202,7 @@ pub enum LayoutEdit {
 
 // Choose stations once when converting the interchange document to an editable project.
 // Keep well-separated primitive seams. Split long spans and give single spans a midpoint.
-fn import_controls(road: &RoadSpec) -> Vec<movara_core::road_layout::ReferenceControl> {
-    use movara_core::road_layout::ReferenceControl;
+fn import_controls(road: &RoadSpec) -> Vec<ReferenceControl> {
     let mut result = Vec::new();
     let mut start = 0.;
     for end in road
@@ -406,13 +432,11 @@ impl RoadProject {
         for (i, edit) in edits.iter().enumerate() {
             // Only reshaping moves a shared endpoint. Extensions, deletions and
             // exact geometry records in the history have their own semantics.
-            let linked = linked_endpoints(edit, &layout)?;
-            inverse.push(
-                edit.apply(&mut layout, &mut controls)
-                    .map_err(|e| invalid(format!("edit {i}: {e}")))?,
-            );
+            let linked = streets::linked_endpoints(edit, &layout)?;
+            edit.apply(&mut layout, &mut controls, &mut inverse)
+                .map_err(|e| invalid(format!("edit {i}: {e}")))?;
             for neighbor in linked {
-                inverse.push(neighbor.apply(&mut layout, &mut controls)?);
+                neighbor.apply(&mut layout, &mut controls, &mut inverse)?;
             }
         }
         if layout == self.layout && controls == self.controls {
@@ -479,114 +503,6 @@ impl RoadProject {
     }
 }
 
-fn linked_endpoints(edit: &LayoutEdit, layout: &RoadLayout) -> Result<Vec<LayoutEdit>, CoreError> {
-    fn open(r: &RoadSpec) -> bool {
-        r.auto_junctions
-            && (r.control_points.is_empty() || r.control_points.first() != r.control_points.last())
-    }
-    fn point(r: &RoadSpec, s: f64) -> Result<[f64; 2], CoreError> {
-        let p = r.eval_reference_line(s)?.position;
-        Ok([p.x, p.y])
-    }
-    // Reuse the requested coordinates exactly. Sampling the new line or arc
-    // would introduce roundoff into the neighbour's stored control points.
-    let (id, start, end, count) = match edit {
-        LayoutEdit::Street {
-            id,
-            start,
-            end,
-            extensions,
-            ..
-        } => (
-            id,
-            *start,
-            *extensions.last().unwrap_or(end),
-            extensions.len() + 2,
-        ),
-        LayoutEdit::StreetPath { id, points, .. }
-            if points.len() >= 2 && points.first() != points.last() =>
-        {
-            (id, points[0], points[points.len() - 1], points.len())
-        }
-        _ => return Ok(vec![]),
-    };
-    let Some(before) = layout.roads.iter().find(|r| &r.id == id && open(r)) else {
-        return Ok(vec![]);
-    };
-    let old_count = if before.control_points.is_empty() {
-        before.geometries.len() + 1
-    } else {
-        before.control_points.len()
-    };
-    if count != old_count {
-        return Ok(vec![]);
-    }
-    let same = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-6;
-    let mut moves = Vec::new();
-    for (s, new) in [(0., start), (before.length, end)] {
-        let old = point(before, s)?;
-        if !same(old, new) {
-            moves.push((old, new));
-        }
-    }
-    if moves.is_empty() {
-        return Ok(vec![]);
-    }
-    let mut edits = Vec::new();
-    for r in layout.roads.iter().filter(|r| r.id != before.id && open(r)) {
-        let moved = |p| {
-            moves
-                .iter()
-                .find(|(old, _)| same(p, *old))
-                .map(|&(_, new)| new)
-        };
-        let start = moved(point(r, 0.)?);
-        let end = moved(point(r, r.length)?);
-        if start.is_none() && end.is_none() {
-            continue;
-        }
-        let id = r.id.clone();
-        if !r.control_points.is_empty() {
-            let mut points = r.control_points.clone();
-            if let Some(p) = start {
-                points[0] = p;
-            }
-            if let Some(p) = end {
-                *points.last_mut().unwrap() = p;
-            }
-            edits.push(LayoutEdit::StreetPath {
-                id,
-                points,
-                radii: r.corner_radii.clone(),
-            });
-        } else {
-            let first = r.geometries[0];
-            let through = if matches!(first.kind, movara_core::PlanGeometryKind::Arc { .. }) {
-                Some(point(r, first.length / 2.)?)
-            } else {
-                None
-            };
-            let mut ends = r
-                .geometries
-                .iter()
-                .map(|g| point(r, g.s + g.length))
-                .collect::<Result<Vec<_>, _>>()?;
-            if let Some(p) = end {
-                *ends.last_mut().unwrap() = p;
-            }
-            edits.push(LayoutEdit::Street {
-                id,
-                start: start.unwrap_or(point(r, 0.)?),
-                through,
-                end: ends.remove(0),
-                extensions: ends,
-                crossing: section::auto(r).is_some(),
-            });
-        }
-    }
-    Ok(edits)
-}
-
 fn compile_layout(
     layout: &RoadLayout,
     resolved: &RoadLayout,
@@ -603,12 +519,13 @@ fn compile_layout(
 }
 
 impl LayoutEdit {
-    /// Return the inverse operation, keeping only the data changed by this edit.
+    /// Record inverse operations in application order, reversed once per transaction.
     fn apply(
         &self,
         layout: &mut RoadLayout,
         controls: &mut BTreeMap<String, JunctionSettings>,
-    ) -> Result<Self, CoreError> {
+        undo: &mut Vec<Self>,
+    ) -> Result<(), CoreError> {
         let index = |id: &str| {
             layout
                 .roads
@@ -616,7 +533,78 @@ impl LayoutEdit {
                 .position(|r| r.id == id)
                 .ok_or_else(|| invalid(format!("Unknown road {id}")))
         };
+        // An earlier edit in this batch may have supplied an unvalidated axis.
+        if matches!(
+            self,
+            Self::InsertStreetPoint { .. }
+                | Self::SplitStreet { .. }
+                | Self::MergeStreets { .. }
+                | Self::DetachStreetEnd { .. }
+        ) {
+            layout.validate_parameters()?;
+            for road in layout.roads.iter().filter(|r| r.auto_junctions) {
+                crate::road_project::validate_axis(road)?;
+            }
+        }
         match self.clone() {
+            Self::InsertStreetPoint { id, station } => {
+                let road = &layout.roads[index(&id)?];
+                if road.reference_controls.is_empty() {
+                    streets::insert_point(road, station)?.apply(layout, controls, undo)?;
+                } else {
+                    // Quintic displacement curves have zero slope at every knot.
+                    // A new knot preserves the shape only on a constant offset.
+                    let mut points = road.reference_controls.clone();
+                    let i = points.partition_point(|p| p.s < station);
+                    let zero = ReferenceControl {
+                        s: 0.,
+                        dx: 0.,
+                        dy: 0.,
+                    };
+                    let a = i.checked_sub(1).map_or(zero, |j| points[j]);
+                    let b = points.get(i).copied().unwrap_or(ReferenceControl {
+                        s: road.length,
+                        ..zero
+                    });
+                    if !station.is_finite()
+                        || station - a.s < 1. - 1e-7
+                        || b.s - station < 1. - 1e-7
+                    {
+                        return Err(invalid(
+                            "Leave at least 1 m between reference points and endpoints",
+                        ));
+                    }
+                    if a.dx != b.dx || a.dy != b.dy {
+                        return Err(invalid(
+                            "Insert on a section with constant displacement or reset the neighbouring controls",
+                        ));
+                    }
+                    points.insert(i, ReferenceControl { s: station, ..a });
+                    Self::ReferenceControls {
+                        id,
+                        controls: points,
+                    }
+                    .apply(layout, controls, undo)?;
+                }
+            }
+            Self::DetachStreetEnd { id, start, point } => {
+                streets::detach(layout, &layout.roads[index(&id)?], start, point)?
+                    .apply(layout, controls, undo)?;
+            }
+            Self::SplitStreet {
+                id,
+                station,
+                new_id,
+            } => {
+                let i = index(&id)?;
+                let parts = streets::split(&layout.roads[i], station, new_id)?;
+                streets::replace(layout, controls, undo, &[i], parts)?;
+            }
+            Self::MergeStreets { id, other } => {
+                let (i, j) = (index(&id)?, index(&other)?);
+                let merged = streets::merge(&layout.roads[i], &layout.roads[j])?;
+                streets::replace(layout, controls, undo, &[i, j], [merged])?;
+            }
             Self::DrawCurve {
                 id,
                 start,
@@ -627,14 +615,14 @@ impl LayoutEdit {
                 road: Box::new(crate::curved_street(id, start, through, end, crossing)?),
                 index: None,
             }
-            .apply(layout, controls),
+            .apply(layout, controls, undo)?,
             Self::JunctionControl { id, control } => {
                 let settings = controls.entry(id.clone()).or_default();
                 let previous = std::mem::replace(&mut settings.control, control);
                 if *settings == JunctionSettings::default() {
                     controls.remove(&id);
                 }
-                Ok(Self::JunctionControl {
+                undo.push(Self::JunctionControl {
                     id,
                     control: previous,
                 })
@@ -645,10 +633,38 @@ impl LayoutEdit {
                 if *settings == JunctionSettings::default() {
                     controls.remove(&id);
                 }
-                Ok(Self::JunctionTurns {
+                undo.push(Self::JunctionTurns {
                     id,
                     prohibited: previous,
                 })
+            }
+            Self::RemoveReferencePoint { id, index: at } => {
+                let mut points = layout.roads[index(&id)?].reference_controls.clone();
+                if at >= points.len() {
+                    return Err(invalid("Select an imported reference point"));
+                }
+                points.remove(at);
+                Self::ReferenceControls {
+                    id,
+                    controls: points,
+                }
+                .apply(layout, controls, undo)?;
+            }
+            Self::ReferenceControls {
+                id,
+                controls: points,
+            } => {
+                let at = index(&id)?;
+                let r = &mut layout.roads[at];
+                if r.reference_controls.is_empty() || points.is_empty() {
+                    return Err(invalid(
+                        "Keep at least one control point on an imported road",
+                    ));
+                }
+                undo.push(Self::ReferenceControls {
+                    id,
+                    controls: std::mem::replace(&mut r.reference_controls, points),
+                });
             }
             Self::MoveReferencePoint {
                 id,
@@ -663,7 +679,7 @@ impl LayoutEdit {
                 let offset = [p.dx, p.dy];
                 p.dx = dx;
                 p.dy = dy;
-                Ok(Self::MoveReferencePoint {
+                undo.push(Self::MoveReferencePoint {
                     id,
                     index: point,
                     offset,
@@ -683,7 +699,7 @@ impl LayoutEdit {
                     points: if points.len() > 2 { points } else { vec![] },
                     auto_width: section::auto(road).map(|w| w.width),
                 }
-                .apply(layout, controls)
+                .apply(layout, controls, undo)?
             }
             Self::PrependStreet { id, start } | Self::ExtendStreet { id, end: start } => {
                 let front = matches!(self, Self::PrependStreet { .. });
@@ -701,7 +717,7 @@ impl LayoutEdit {
                             radii.insert(0, None);
                         }
                     }
-                    return Self::StreetPath { id, points, radii }.apply(layout, controls);
+                    return Self::StreetPath { id, points, radii }.apply(layout, controls, undo);
                 }
                 if !road.auto_junctions {
                     return Err(invalid("Only drawn streets can be extended"));
@@ -718,7 +734,7 @@ impl LayoutEdit {
                     auto_width: section::auto(&road).map(|w| w.width),
                     geometries: road.geometries,
                 }
-                .apply(layout, controls)
+                .apply(layout, controls, undo)?
             }
             Self::LaneWidths { road, lane, points } => {
                 let at = index(&road)?;
@@ -738,7 +754,7 @@ impl LayoutEdit {
                     .ok_or_else(|| invalid("Missing driving lane"))?;
                 let previous = section::controls(&target.widths);
                 target.widths = section::widths(&points, r.length)?;
-                Ok(Self::LaneWidths {
+                undo.push(Self::LaneWidths {
                     road,
                     lane,
                     points: previous,
@@ -760,7 +776,7 @@ impl LayoutEdit {
                     crossings: section::manual_points(road),
                 };
                 section::set_crossings(road, auto_width, &crossings)?;
-                Ok(inverse)
+                undo.push(inverse)
             }
             Self::StreetCrossing { id, crossing } => {
                 let r = &layout.roads[index(&id)?];
@@ -769,7 +785,7 @@ impl LayoutEdit {
                     crossings: section::manual_points(r),
                     id,
                 }
-                .apply(layout, controls)
+                .apply(layout, controls, undo)?
             }
             Self::Street {
                 id,
@@ -799,7 +815,7 @@ impl LayoutEdit {
                     points: vec![],
                     radii: vec![],
                 }
-                .apply(layout, controls)
+                .apply(layout, controls, undo)?
             }
             Self::StreetGeometry {
                 id,
@@ -821,7 +837,7 @@ impl LayoutEdit {
                 let previous = section::auto(r).map(|w| w.width);
                 let manual = section::manual_points(r);
                 section::set_crossings(r, auto_width, &manual)?;
-                Ok(Self::StreetGeometry {
+                undo.push(Self::StreetGeometry {
                     id,
                     geometries: old,
                     points: std::mem::replace(&mut r.control_points, points),
@@ -841,7 +857,7 @@ impl LayoutEdit {
                 if let Some(types) = &mut set.types {
                     std::mem::swap(&mut road.types, types);
                 }
-                Ok(Self::Roads { id, set })
+                undo.push(Self::Roads { id, set })
             }
             Self::LaneSpeeds {
                 road,
@@ -858,7 +874,7 @@ impl LayoutEdit {
                         invalid(format!("Unknown road {road} section {section} lane {lane}"))
                     })?;
                 std::mem::swap(&mut target.speeds, &mut speeds);
-                Ok(Self::LaneSpeeds {
+                undo.push(Self::LaneSpeeds {
                     road,
                     section,
                     lane,
@@ -878,17 +894,18 @@ impl LayoutEdit {
                 }
                 let id = road.id.clone();
                 layout.roads.insert(at, *road);
-                Ok(Self::RemoveRoad { id })
+                undo.push(Self::RemoveRoad { id })
             }
             Self::RemoveRoad { id } => {
                 let at = index(&id)?;
                 let road = Box::new(layout.roads.remove(at));
-                Ok(Self::AddRoad {
+                undo.push(Self::AddRoad {
                     road,
                     index: Some(at),
                 })
             }
         }
+        Ok(())
     }
 }
 

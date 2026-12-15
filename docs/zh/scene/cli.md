@@ -23,6 +23,11 @@ cli=.cache/target/debug/movara-scene
 | `roads` | 字符串 `id`、`set` | 修改 `name` 或整体替换道路类型与限速分段 `types` |
 | `street` | 字符串 `id`、坐标对 `start` 与 `end`、可选坐标对 `through`、可选端点数组 `extensions`、布尔值 `crossing` | 整体替换参考线和横道设置。首段有途经点时创建圆弧，省略时使用直线。后续端点依次相切连接。保留名称及限速记录 |
 | `move_reference_point` | 字符串 `id`、从零开始的 `index`、米制坐标对 `offset` | 设置[导入控制点](authoring.md#导入道路的控制点)相对原始位置的 XY 偏移。`[0,0]` 恢复原位 |
+| `insert_street_point` | 字符串 `id`、参考线里程 `station`（米） | 在自绘道路直段或导入道路偏移恒定的区间插入控制点 |
+| `remove_reference_point` | 字符串 `id`、从零开始的 `index` | 删除导入道路的内部控制点 |
+| `split_street` | 字符串 `id`、里程 `station`（米）、正整数字符串 `new_id` | [拆分自绘道路](authoring.md#插点拆分与合并)，终点侧使用新编号 |
+| `merge_streets` | 字符串 `id`、`other` | 合并两条共享端点的道路，沿用 `id` 的方向 |
+| `detach_street_end` | 字符串 `id`、布尔值 `start`、米制坐标对 `point` | 单独移动共享端点。`start` 为真时移动起点，为假时移动终点 |
 | `street_path` | 字符串 `id`、平面坐标对数组 `points`、可选的 `radii` | 用至少两个[连续控制点](authoring.md#连续控制点与端点连接)替换该路参考线，保留横道设置。`radii` 按内部点排列，以米为单位。示例 `[12,null]` 指定第一处半径为 12 米，第二处自动倒圆。省略时全部自动计算。点列以首点结尾时闭合道路，半径数组从首角开始，重复点省略 |
 | `prepend_street` | 字符串 `id`、新起点 `start` | 从起点向外[相切续画](authoring.md#相切续画)。已有自动圆角控制点时在首部插入一点并重算圆角 |
 | `extend_street` | 字符串 `id`、新终点 `end` | 从末端相切续画。已有自动圆角控制点时在尾部追加一点并重算圆角 |

@@ -19,7 +19,7 @@ use super::{
     TrafficSign,
 };
 
-const DEFAULT_SPEED_LIMIT_MPS: f64 = 13.89;
+pub const DEFAULT_SPEED_LIMIT_MPS: f64 = 13.89;
 const COMFORT_LATERAL_ACCEL: f64 = 2.4;
 const CURVE_APPROACH_DECEL: f64 = 1.5;
 pub(super) const CURVE_LOOKAHEAD_M: f64 = 60.0;

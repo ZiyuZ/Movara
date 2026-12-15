@@ -29,7 +29,7 @@ fn closed(road: &RoadSpec) -> bool {
     road.control_points.len() >= 4 && road.control_points.first() == road.control_points.last()
 }
 
-fn validate_axis(r: &RoadSpec) -> Result<[(f64, f64); 2], CoreError> {
+pub(crate) fn validate_axis(r: &RoadSpec) -> Result<[(f64, f64); 2], CoreError> {
     let s = &r.lane_sections[0];
     let standard = |lanes: &[movara_core::road_layout::LaneSpec], sign: i32| {
         lanes.len() == 2
@@ -199,7 +199,12 @@ fn clipped(source: &RoadSpec, start: f64, end: f64) -> Vec<PlanGeometry> {
         .collect()
 }
 
-fn segment(source: &RoadSpec, index: usize, start: f64, end: f64) -> Result<RoadSpec, CoreError> {
+pub(crate) fn segment(
+    source: &RoadSpec,
+    index: usize,
+    start: f64,
+    end: f64,
+) -> Result<RoadSpec, CoreError> {
     let mut part = source.clone();
     part.auto_junctions = false;
     part.control_points.clear();
@@ -326,9 +331,72 @@ fn through(a: &Arm, b: &Arm) -> Vec<PlanGeometry> {
     path
 }
 
+// Search upstream from the stop line. A short approach or crosswalk
+// can leave too little room to paint an arrow without obscuring other marks.
+fn direction_arrow(road: &mut RoadSpec, inbound: i32, allowed: [bool; 3]) -> Result<(), CoreError> {
+    use movara_core::road_layout::PavementKind::*;
+    let kind = match allowed {
+        [true, false, false] => ArrowLeft,
+        [false, true, false] => ArrowThrough,
+        [false, false, true] => ArrowRight,
+        [true, true, false] => ArrowLeftThrough,
+        [false, true, true] => ArrowThroughRight,
+        [true, false, true] => ArrowLeftRight,
+        [true, true, true] => ArrowLeftThroughRight,
+        [false, false, false] => return Err(invalid("Keep at least one exit open per approach")),
+    };
+    let start = inbound > 0;
+    let station = |distance| {
+        if start {
+            distance
+        } else {
+            road.length - distance
+        }
+    };
+    let line = road
+        .objects
+        .iter()
+        .find(|o| o.pavement == Some(StopLine) && o.t * f64::from(inbound) > 0.);
+    let edge = line.map_or(0., |o| station(o.s) + o.width / 2.);
+    let length = 4.;
+    for i in 0..=24 {
+        let d = edge + 1. + length / 2. + f64::from(i) * 0.5;
+        if d + length / 2. + 0.5 > road.length {
+            break;
+        }
+        let s = station(d);
+        if road.objects.iter().any(|w| {
+            w.object_type == "crosswalk" && (s - w.s).abs() < (length + w.width) / 2. + 0.5
+        }) {
+            continue;
+        }
+        let center = road.eval_lane_center(0, inbound, s)?;
+        if center.width < 2.8 || center.curvature.abs() > 0.08 {
+            continue;
+        }
+        let reference = road.eval_reference_line(s)?;
+        road.objects.push(RoadObjectSpec {
+            id: format!("guide:{}:{inbound}", road.id),
+            name: "Direction arrow".into(),
+            outlines: vec![],
+            object_type: "roadMark".into(),
+            pavement: Some(kind),
+            s,
+            t: f64::from(inbound) * center.width / 2.,
+            z_offset: 0.,
+            hdg: center.heading - reference.heading,
+            length,
+            width: 2.2,
+            height: 0.,
+        });
+        break;
+    }
+    Ok(())
+}
+
 fn connect(
     junction: &mut JunctionSpec,
-    roads: &[RoadSpec],
+    roads: &mut [RoadSpec],
     arms: &mut [Arm],
     settings: Option<&crate::project::JunctionSettings>,
     out: &mut Vec<RoadSpec>,
@@ -338,7 +406,7 @@ fn connect(
     arms.sort_by(|a, b| a.bearing.total_cmp(&b.bearing));
     let mut prohibited = settings.map(|s| s.prohibited.clone()).unwrap_or_default();
     for (i, a) in arms.iter().enumerate() {
-        let mut exits = 0;
+        let mut allowed = [false; 3];
         for (j, b) in arms.iter().enumerate() {
             if i == j {
                 continue;
@@ -347,12 +415,12 @@ fn connect(
             let to = &roads[b.road];
             // A self-crossing has two distinct passages on the same source axis.
             let straight = a.source.id == b.source.id && a.visit == b.visit;
-            let direction = if straight {
-                "Through"
+            let (direction, slot) = if straight {
+                ("Through", 1)
             } else if (b.bearing - a.bearing).sin() > 0. {
-                "Right"
+                ("Right", 2)
             } else {
-                "Left"
+                ("Left", 0)
             };
             if straight {
                 let connector =
@@ -371,7 +439,7 @@ fn connect(
                 connection.lane_links.clear();
                 link.lane_sections[0].right[0].lane_type = "restricted".into();
             } else {
-                exits += 1;
+                allowed[slot] = true;
             }
             if j == (i + 1) % arms.len() {
                 let mut sidewalk = from.lane_sections[0].right[1].clone();
@@ -401,9 +469,7 @@ fn connect(
                 }
             }
         }
-        if exits == 0 {
-            return Err(invalid("Keep at least one exit open per approach"));
-        }
+        direction_arrow(&mut roads[a.road], a.inbound, allowed)?;
     }
     if !prohibited.is_empty() {
         return Err(invalid("Unknown movement at generated junction"));
@@ -689,7 +755,13 @@ pub(crate) fn resolve<'a>(
     let mut links = vec![];
     for (mut node, mut arms, _) in nodes {
         let settings = controls.get(&node.id);
-        connect(&mut node, &resolved.roads, &mut arms, settings, &mut links)?;
+        connect(
+            &mut node,
+            &mut resolved.roads,
+            &mut arms,
+            settings,
+            &mut links,
+        )?;
         resolved.junctions.push(node);
     }
     resolved.roads.extend(links);

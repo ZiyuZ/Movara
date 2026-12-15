@@ -6,6 +6,7 @@ pub use braking::BrakeConfig;
 pub mod carla;
 mod cyclists;
 mod geometry;
+pub use geometry::DEFAULT_SPEED_LIMIT_MPS;
 mod joins;
 pub use joins::LaneJoin;
 mod surfaces;

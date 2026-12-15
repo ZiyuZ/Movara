@@ -200,6 +200,11 @@ pub enum PavementKind {
     StopText,
     ArrowLeft,
     ArrowRight,
+    ArrowThrough,
+    ArrowLeftThrough,
+    ArrowThroughRight,
+    ArrowLeftRight,
+    ArrowLeftThroughRight,
     OtherStencil,
 }
 
