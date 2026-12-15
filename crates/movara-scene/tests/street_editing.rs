@@ -636,3 +636,55 @@ fn bezier_handles_are_independent_and_round_trip_through_undo() -> Result<(), Co
     );
     Ok(())
 }
+
+#[test]
+fn independent_guide_keeps_the_opposite_road_and_shared_heading() -> Result<(), CoreError> {
+    let mut p = RoadProject::blank("Independent handles".into());
+    add(&mut p, 1, [-100., 0.], [100., 0.])?;
+    let edit = |a: f64, b: f64| {
+        json!([{
+            "kind":"street_path","id":"1","points":[[-100,0],[0,25],[100,0]],
+            "tangents":[null,[0,32,34,a,b],null]
+        }])
+    };
+    apply(&mut p, edit(0., 0.))?;
+    let original = p.layout().roads[0].clone();
+    apply(&mut p, edit(0., 0.27))?;
+    let modified = p.layout().roads[0].clone();
+    let joint = |r: &movara_core::road_layout::RoadSpec| {
+        r.geometries
+            .iter()
+            .position(|g| g.x.hypot(g.y - 25.) < 1e-7)
+            .unwrap()
+    };
+    let idx = joint(&original);
+    assert_eq!(joint(&modified), idx);
+    assert_eq!(original.geometries[..idx], modified.geometries[..idx]);
+    assert!((original.length - modified.length).abs() > 0.01);
+    assert!(modified.geometries[idx].hdg.abs() < 1e-8);
+    apply(&mut p, edit(-0.31, 0.27))?;
+    let edited = p.layout().roads[0].clone();
+    let s = edited.geometries[joint(&edited)].s;
+    let old_s = modified.geometries[idx].s;
+    for i in 0..100 {
+        let a = edited.eval_reference_line(s + f64::from(i))?.position;
+        let b = modified.eval_reference_line(old_s + f64::from(i))?.position;
+        assert!((a.x - b.x).hypot(a.y - b.y) < 1e-6);
+    }
+    let mut p: RoadProject = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+    p.transact(p.base(), ProjectAction::Undo)?;
+    assert_eq!(p.layout().roads[0], modified);
+    p.transact(p.base(), ProjectAction::Redo)?;
+    assert_eq!(p.layout().roads[0], edited);
+    apply(
+        &mut p,
+        json!([{"kind":"insert_street_point","id":"1","station":176}]),
+    )?;
+    let split = &p.layout().roads[0];
+    for i in 0..201 {
+        let a = edited.eval_reference_line(f64::from(i))?.position;
+        let b = split.eval_reference_line(f64::from(i))?.position;
+        assert!((a.x - b.x).hypot(a.y - b.y) < 0.006);
+    }
+    Ok(())
+}

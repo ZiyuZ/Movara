@@ -1,7 +1,7 @@
 //! A saved project owns the layout. Original files are retained for provenance only.
 mod streets;
 use crate::{invalid, road_project::section};
-use movara_core::road_layout::{LaneSpeed, ReferenceControl, RoadSpec, RoadType};
+use movara_core::road_layout::{LaneSpeed, ReferenceControl, RoadSpec, RoadTangent, RoadType};
 use movara_core::{CoreError, RoadLayout, RoadNetwork, parse_xodr};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -142,7 +142,7 @@ pub enum LayoutEdit {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         radii: Vec<Option<f64>>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        tangents: Vec<Option<[f64; 3]>>,
+        tangents: Vec<Option<RoadTangent>>,
     },
     InsertStreetPoint {
         id: String,
@@ -207,7 +207,7 @@ pub enum LayoutEdit {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         radii: Vec<Option<f64>>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        tangents: Vec<Option<[f64; 3]>>,
+        tangents: Vec<Option<RoadTangent>>,
         auto_width: Option<f64>,
     },
     Roads {

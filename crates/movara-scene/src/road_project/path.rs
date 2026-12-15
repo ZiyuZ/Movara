@@ -27,7 +27,7 @@ pub(crate) fn path_geometry(
 pub(crate) fn editable_geometry(
     points: &[Point],
     radii: &[Option<f64>],
-    tangents: &[Option<[f64; 3]>],
+    tangents: &[Option<RoadTangent>],
 ) -> Result<Vec<PlanGeometry>, CoreError> {
     if points.len() < 2 {
         return Err(invalid("A road needs two control points"));
@@ -74,9 +74,10 @@ pub(crate) fn editable_geometry(
         let turn = angle.sin().atan2(angle.cos());
         let label = i + 1 - first;
         let radius = radii.get(i - first).copied().flatten();
-        if let Some([heading, a, b]) = tangent(i) {
+        if let Some(t) = tangent(i) {
+            let [heading, a, b, incoming, outgoing] = t.components();
             if radius.is_some()
-                || !heading.is_finite()
+                || ![heading, incoming, outgoing].iter().all(|h| h.is_finite())
                 || ![a, b].iter().all(|v| (0.05..=5000.).contains(v))
             {
                 return Err(invalid(
@@ -135,7 +136,7 @@ pub(crate) fn editable_geometry(
         let [x, y] = edge.at(cuts[i]);
         if tangent(i).is_some() || tangent(i + 1).is_some() {
             let end = edge.at(edge.length - cuts[i + 1]);
-            let controls = bezier::controls(
+            let curves = bezier::curves(
                 [x, y],
                 end,
                 tangent(i),
@@ -143,7 +144,9 @@ pub(crate) fn editable_geometry(
                 !closed && i == 0,
                 !closed && i + 1 == n,
             );
-            bezier::compile(controls, &mut result, &mut s)?;
+            for curve in curves {
+                bezier::compile(curve, &mut result, &mut s)?;
+            }
         } else {
             result.push(PlanGeometry {
                 s,

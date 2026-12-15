@@ -250,6 +250,25 @@ pub struct ReferenceControl {
     pub dy: f64,
 }
 
+/// Anchor heading (radians), incoming and outgoing lengths (metres).
+/// Independent guides also specify incoming and outgoing bearings (radians).
+/// All directions point along increasing road station.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum RoadTangent {
+    Linked([f64; 3]),
+    Independent([f64; 5]),
+}
+
+impl RoadTangent {
+    pub fn components(self) -> [f64; 5] {
+        match self {
+            Self::Linked([h, a, b]) => [h, a, b, h, h],
+            Self::Independent(v) => v,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RoadSpec {
@@ -266,10 +285,9 @@ pub struct RoadSpec {
     /// An empty list uses automatic radii throughout.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub corner_radii: Vec<Option<f64>>,
-    /// Optional cubic handles in point order: tangent heading in radians,
-    /// incoming length and outgoing length in metres.
+    /// Optional cubic handles in control point order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub tangents: Vec<Option<[f64; 3]>>,
+    pub tangents: Vec<Option<RoadTangent>>,
     /// Interior controls on explicit roads. The endpoints keep their existing connections.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reference_controls: Vec<ReferenceControl>,

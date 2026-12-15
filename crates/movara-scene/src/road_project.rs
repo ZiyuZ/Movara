@@ -20,7 +20,7 @@ use junction::validate_turns;
 use movara_core::contact::footprints_overlap;
 use movara_core::road_layout::{
     CubicPoly, LaneSection, LaneSpec, PlanGeometry, PlanGeometryKind, RoadLayout, RoadMarkSpec,
-    RoadSpec,
+    RoadSpec, RoadTangent,
 };
 use movara_core::{CoreError, Footprint, Pose3, RoadNetwork};
 use serde::Deserialize;

@@ -31,21 +31,23 @@ fn split([a, b, c, d]: Cubic, t: f64) -> [Cubic; 2] {
     [[a, x, l, p], [p, r, z, d]]
 }
 
-pub(super) fn controls(
+pub(super) fn curves(
     a: Point,
     d: Point,
-    left: Option<[f64; 3]>,
-    right: Option<[f64; 3]>,
+    left: Option<RoadTangent>,
+    right: Option<RoadTangent>,
     start: bool,
     end: bool,
-) -> Cubic {
+) -> Vec<Cubic> {
+    let left = left.map(RoadTangent::components);
+    let right = right.map(RoadTangent::components);
     let mut b = left.map_or_else(
         || lerp(a, d, 1. / 3.),
-        |[h, _, s]| [a[0] + s * h.cos(), a[1] + s * h.sin()],
+        |[_, _, s, _, h]| [a[0] + s * h.cos(), a[1] + s * h.sin()],
     );
     let mut c = right.map_or_else(
         || lerp(a, d, 2. / 3.),
-        |[h, s, _]| [d[0] - s * h.cos(), d[1] - s * h.sin()],
+        |[_, s, _, h, _]| [d[0] - s * h.cos(), d[1] - s * h.sin()],
     );
     // Natural ends avoid an unnecessary counter-bend at a free endpoint.
     if start {
@@ -54,11 +56,50 @@ pub(super) fn controls(
     if end {
         c = lerp(d, b, 0.5);
     }
-    [a, b, c, d]
+    let curve = [a, b, c, d];
+    // Freeze the actual road tangent at the anchor. A detached guide shapes
+    // only its own span. Both halves retain their shared midpoint tangent.
+    let outgoing = left.filter(|t| t[0] != t[4]);
+    let incoming = right.filter(|t| t[0] != t[3]);
+    if outgoing.is_none() && incoming.is_none() {
+        return vec![curve];
+    }
+    let [mut first, mut last] = split(curve, 0.5);
+    if let Some([h, _, s, _, _]) = outgoing {
+        first[1] = [a[0] + s * h.cos() / 2., a[1] + s * h.sin() / 2.];
+    }
+    if let Some([h, s, _, _, _]) = incoming {
+        last[2] = [d[0] - s * h.cos() / 2., d[1] - s * h.sin() / 2.];
+    }
+    vec![first, last]
 }
 
-// Subdivide the authored curve, never the circular approximation. Ordered
-// controls make projection along the chord monotonic even on an S curve.
+// Ordered controls make projection along the local chord monotonic.
+fn at_point(curve: Cubic, target: Point) -> [Cubic; 2] {
+    let (mut lo, mut hi) = (0., 1.);
+    let dir = delta(curve[0], curve[3]);
+    for _ in 0..48 {
+        let t = (lo + hi) * 0.5;
+        let p = split(curve, t)[0][3];
+        if dot(delta(target, p), dir) < 0. {
+            lo = t;
+        } else {
+            hi = t;
+        }
+    }
+    split(curve, (lo + hi) * 0.5)
+}
+
+fn shorten(t: &mut RoadTangent, side: usize, length: f64) {
+    match t {
+        RoadTangent::Linked(v) => v[side] = length,
+        RoadTangent::Independent(v) => {
+            v[side] = length;
+            v[side + 2] = v[0];
+        }
+    }
+}
+
 pub(crate) fn insert_smooth(r: &RoadSpec, s: f64) -> Result<crate::LayoutEdit, CoreError> {
     let mut points = r.control_points.clone();
     let mut tangents = r.tangents.clone();
@@ -84,31 +125,41 @@ pub(crate) fn insert_smooth(r: &RoadSpec, s: f64) -> Result<crate::LayoutEdit, C
     }
     let a = points[i];
     let d = points[i + 1];
-    let curve = controls(a, d, tangents[i], tangents[i + 1], i == 0, i + 1 == n);
-    let mut lo = 0.;
-    let mut hi = 1.;
-    for _ in 0..48 {
-        let t = (lo + hi) * 0.5;
-        let p = split(curve, t)[0][3];
-        if dot(delta([target.x, target.y], p), delta(a, d)) < 0. {
-            lo = t;
-        } else {
-            hi = t;
-        }
+    let mut parts = curves(a, d, tangents[i], tangents[i + 1], i == 0, i + 1 == n);
+    let target = [target.x, target.y];
+    // Materialize the existing smooth join if present, then split exactly
+    // at the requested station unless it is already at that join.
+    if parts.len() == 1 || norm(delta(parts[0][3], target)) >= 1. {
+        let (index, halves) = parts
+            .iter()
+            .enumerate()
+            .map(|(j, &curve)| (j, at_point(curve, target)))
+            .min_by(|a, b| {
+                norm(delta(a.1[0][3], target)).total_cmp(&norm(delta(b.1[0][3], target)))
+            })
+            .unwrap();
+        parts.splice(index..=index, halves);
     }
-    let [[_, b, l, p], [_, q, c, _]] = split(curve, (lo + hi) * 0.5);
     if let Some(t) = &mut tangents[i] {
-        t[2] = norm(delta(a, b));
+        shorten(t, 2, norm(delta(a, parts[0][1])));
     }
     if let Some(t) = &mut tangents[i + 1] {
-        t[1] = norm(delta(c, d));
+        shorten(t, 1, norm(delta(parts.last().unwrap()[2], d)));
     }
-    let dir = delta(l, q);
-    points.insert(i + 1, p);
-    tangents.insert(
-        i + 1,
-        Some([dir[1].atan2(dir[0]), norm(delta(l, p)), norm(delta(p, q))]),
-    );
+    for (j, pair) in parts.windows(2).enumerate() {
+        let [_, _, l, p] = pair[0];
+        let q = pair[1][1];
+        let dir = delta(l, q);
+        points.insert(i + j + 1, p);
+        tangents.insert(
+            i + j + 1,
+            Some(RoadTangent::Linked([
+                dir[1].atan2(dir[0]),
+                norm(delta(l, p)),
+                norm(delta(p, q)),
+            ])),
+        );
+    }
     Ok(crate::LayoutEdit::StreetPath {
         id: r.id.clone(),
         points,
