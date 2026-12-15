@@ -115,14 +115,23 @@ pub(crate) fn bend_radius(road: &RoadSpec, s: f64) -> f64 {
 pub(crate) fn resize(road: &mut RoadSpec, [forward, reverse]: [usize; 2]) {
     let s = &mut road.lane_sections[0];
     for (lanes, n, sign) in [(&mut s.right, forward, -1), (&mut s.left, reverse, 1)] {
+        if lanes.len() == n + 1 {
+            continue;
+        }
         let mut path = lanes.pop().unwrap();
+        // Preserve the curb marking when the outside lane moves. Dividers
+        // that remain between the same lanes keep their explicit styles.
+        let marks = std::mem::take(&mut lanes.last_mut().unwrap().road_marks);
+        let old = lanes.len();
         lanes.truncate(n);
         for i in lanes.len()..n {
             lanes.push(lane(sign * (i + 1) as i32, i + 1 == n));
         }
-        for (i, l) in lanes.iter_mut().enumerate() {
-            l.road_marks = lane(l.id, i + 1 == n).road_marks;
+        if old < n {
+            let former = &mut lanes[old - 1];
+            former.road_marks = lane(former.id, false).road_marks;
         }
+        lanes[n - 1].road_marks = marks;
         path.id = sign * (n + 1) as i32;
         lanes.push(path);
     }

@@ -170,6 +170,17 @@ pub(in crate::project) fn merge(
     if prepend {
         std::mem::swap(&mut a, &mut b);
     }
+    fn markings(r: &RoadSpec) -> impl Iterator<Item = &[movara_core::road_layout::RoadMarkSpec]> {
+        let s = &r.lane_sections[0];
+        s.center
+            .iter()
+            .chain(&s.left)
+            .chain(&s.right)
+            .map(|l| l.road_marks.as_slice())
+    }
+    if !markings(&a).eq(markings(&b)) {
+        return Err(invalid("Match boundary markings before merging streets"));
+    }
     let mut result = selected.clone();
     let trim = if automatic {
         join_controls(&a, &b, &mut result)?

@@ -276,42 +276,65 @@ pub(crate) fn segment(
     Ok(part)
 }
 
-// Interrupt lane dividers at crossings. Outer edges remain continuous.
+// Break longitudinal paint at crossings and at the upstream face of a stop
+// bar. Only the incoming carriageway reaches that bar. Keep curb lines intact.
 fn trim_dividers(road: &mut RoadSpec) {
     let section = &mut road.lane_sections[0];
-    let left = section.left.len() - 1;
-    let right = section.right.len() - 1;
+    let left = section.left.len() - 2;
+    let right = section.right.len() - 2;
     for lane in section
         .center
         .iter_mut()
-        .chain(&mut section.left[..left - 1])
-        .chain(&mut section.right[..right - 1])
+        .chain(&mut section.left[..left])
+        .chain(&mut section.right[..right])
     {
         let marks = &mut lane.road_marks;
         let Some(style) = marks.first().cloned() else {
             continue;
         };
-        for walk in road.objects.iter().filter(|o| o.object_type == "crosswalk") {
-            let half = walk.width / 2. + 0.5;
-            let start = walk.s - half;
-            let stop = walk.s + half;
-            if start <= marks.last().unwrap().s_offset + 1e-8 {
-                marks.pop();
-            }
-            if start > 0. && marks.last().is_none_or(|m| m.kind != "none") {
+        let mut gaps: Vec<(f64, f64)> = Vec::new();
+        for o in &road.objects {
+            let (start, end) = if o.object_type == "crosswalk" {
+                let half = o.width * 0.5 + 0.5;
+                (o.s - half, o.s + half)
+            } else if o.pavement == Some(movara_core::road_layout::PavementKind::StopLine)
+                && f64::from(lane.id) * o.t >= 0.
+            {
+                if o.t > 0. {
+                    (0., o.s + o.width * 0.5)
+                } else {
+                    (o.s - o.width * 0.5, road.length)
+                }
+            } else {
+                continue;
+            };
+            gaps.push((start.max(0.), end.min(road.length)));
+        }
+        if gaps.is_empty() {
+            continue;
+        }
+        gaps.sort_by(|a, b| a.0.total_cmp(&b.0));
+        marks.clear();
+        let mut resume = 0.;
+        for (start, end) in gaps {
+            if start > resume + 1e-8 {
+                let mut paint = style.clone();
+                paint.s_offset = resume;
+                marks.push(paint);
                 let mut gap = style.clone();
                 gap.s_offset = start;
                 gap.kind = "none".into();
                 gap.lines.clear();
                 marks.push(gap);
             }
-            // Include a temporary record at the end until all walks have
-            // been combined, so neighbouring gaps cannot duplicate a station.
-            let mut resume = style.clone();
-            resume.s_offset = stop;
-            marks.push(resume);
+            resume = resume.max(end);
         }
-        marks.retain(|m| m.s_offset < road.length);
+        if resume < road.length - 1e-8 {
+            marks.push(movara_core::road_layout::RoadMarkSpec {
+                s_offset: resume,
+                ..style
+            });
+        }
     }
 }
 
@@ -1232,7 +1255,7 @@ mod tests {
             .filter(|m| m.spec.color == "yellow" && m.spec.kind == "solid")
             .collect::<Vec<_>>();
         assert_eq!(yellow.len(), 4);
-        assert!(yellow.iter().all(|m| (m.length - 66.5).abs() < 1e-6));
+        assert!(yellow.iter().all(|m| (m.length - 65.8).abs() < 1e-6));
         assert_eq!(net.signalized_junctions.len(), 1);
         assert_eq!(net.driving_lanes.len(), 20);
         let mut inbound = 0;

@@ -184,6 +184,13 @@ pub enum LayoutEdit {
         forward: usize,
         reverse: usize,
     },
+    StreetMarking {
+        road: String,
+        lane: i32,
+        pattern: String,
+        color: String,
+        width: f64,
+    },
     LaneWidths {
         road: String,
         lane: i32,
@@ -796,6 +803,55 @@ impl LayoutEdit {
             } => {
                 let start = index(&id)?;
                 streets::resize(layout, controls, undo, start, [forward, reverse])?;
+            }
+            Self::StreetMarking {
+                road,
+                lane,
+                pattern,
+                color,
+                width,
+            } => {
+                let at = index(&road)?;
+                let r = &mut layout.roads[at];
+                if !r.auto_junctions {
+                    return Err(invalid("Choose a boundary on a drawn street"));
+                }
+                if !matches!(pattern.as_str(), "solid" | "broken" | "solid solid")
+                    || !matches!(color.as_str(), "white" | "yellow")
+                    || !(0.05..=0.5).contains(&width)
+                {
+                    return Err(invalid(
+                        "Use solid, broken or double solid paint in white or yellow, 0.05 to 0.5 m wide",
+                    ));
+                }
+                let s = &mut r.lane_sections[0];
+                let side = if lane > 0 { &mut s.left } else { &mut s.right };
+                let divider = lane != 0 && (lane.unsigned_abs() as usize) < side.len() - 1;
+                let Some([mark]) = s
+                    .center
+                    .iter_mut()
+                    .chain(side)
+                    .find(|l| l.id == lane && (lane == 0 || l.lane_type == "driving"))
+                    .map(|l| l.road_marks.as_mut_slice())
+                else {
+                    return Err(invalid("Choose a centre line or driving lane boundary"));
+                };
+                undo.push(Self::StreetMarking {
+                    road,
+                    lane,
+                    pattern: mark.kind.clone(),
+                    color: mark.color.clone(),
+                    width: mark.width,
+                });
+                mark.lane_change = if divider && pattern == "broken" {
+                    "both"
+                } else {
+                    "none"
+                }
+                .into();
+                mark.kind = pattern;
+                mark.color = color;
+                mark.width = width;
             }
             Self::LaneWidths { road, lane, points } => {
                 let at = index(&road)?;

@@ -688,3 +688,106 @@ fn independent_guide_keeps_the_opposite_road_and_shared_heading() -> Result<(), 
     }
     Ok(())
 }
+
+#[test]
+fn dividers_end_at_the_incoming_stop_bar_only() -> Result<(), CoreError> {
+    use movara_core::road_layout::PavementKind;
+    for walk in [None, Some(3.), Some(5.25)] {
+        let mut p = RoadProject::blank("Stop bars".into());
+        add(&mut p, 1, [-110., 0.], [110., 0.])?;
+        add(&mut p, 2, [0., -110.], [0., 110.])?;
+        let net = apply(
+            &mut p,
+            json!([
+                lanes("1",2,2), lanes("2",2,2),
+                {"kind":"street_crosswalks","id":"1","auto_width":walk,"crossings":[]},
+                {"kind":"street_crosswalks","id":"2","auto_width":walk,"crossings":[]}
+            ]),
+        )?;
+        let resolved = p.resolved_layout()?;
+        let mut checked = 0;
+        for r in &resolved.roads {
+            for stop in r
+                .objects
+                .iter()
+                .filter(|o| o.pavement == Some(PavementKind::StopLine))
+            {
+                let start = stop.t > 0.;
+                let incoming = if start { 1 } else { -1 };
+                let painted = |id| {
+                    net.road_markings
+                        .iter()
+                        .find(|m| {
+                            m.key.road_id == r.id && m.key.lane_id == id && m.spec.kind != "none"
+                        })
+                        .unwrap()
+                };
+                let edge = if start {
+                    stop.s + stop.width * 0.5
+                } else {
+                    stop.s - stop.width * 0.5
+                };
+                let endpoint = |id| {
+                    let line = painted(id);
+                    if start {
+                        line.stations[0]
+                    } else {
+                        *line.stations.last().unwrap()
+                    }
+                };
+                assert!((endpoint(incoming) - edge).abs() < 1e-7);
+                assert!((endpoint(0) - edge).abs() < 1e-7);
+                let gap = walk.map_or(0., |w| w + 1.);
+                let outbound = if start { gap } else { r.length - gap };
+                assert!((endpoint(-incoming) - outbound).abs() < 1e-7);
+                assert!((painted(incoming * 2).length - r.length).abs() < 1e-7);
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, 4);
+    }
+    Ok(())
+}
+
+#[test]
+fn marking_style_survives_history_resize_and_split() -> Result<(), CoreError> {
+    let mut p = RoadProject::blank("Avenue".into());
+    add(&mut p, 1, [0., 0.], [240., 0.])?;
+    apply(&mut p, json!([lanes("1", 2, 1)]))?;
+    let before = p.layout().clone();
+    let style = |lane, width| json!({"kind":"street_marking","road":"1","lane":lane,"pattern":"solid solid","color":"yellow","width":width});
+    let net = apply(
+        &mut p,
+        json!([style(-1, 0.18), style(0, 0.2), style(-2, 0.22)]),
+    )?;
+    let mark = net
+        .road_markings
+        .iter()
+        .find(|m| m.key.lane_id == -1)
+        .unwrap();
+    assert_eq!(mark.spec.kind, "solid solid");
+    assert_eq!(mark.spec.lane_change, "none");
+    let mut p: RoadProject = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+    p.transact(p.base(), ProjectAction::Undo)?;
+    assert_eq!(p.layout(), &before);
+    p.transact(p.base(), ProjectAction::Redo)?;
+    let old = p.clone();
+    for bad in [style(-1, 0.), style(2, 0.15), style(-3, 0.15)] {
+        assert!(apply(&mut p, json!([bad])).is_err());
+        assert_eq!(p, old);
+    }
+    apply(&mut p, json!([lanes("1", 3, 1)]))?;
+    apply(&mut p, split(100.))?;
+    for r in &p.layout().roads {
+        let s = &r.lane_sections[0];
+        assert_eq!(s.center.as_ref().unwrap().road_marks[0].width, 0.2);
+        assert_eq!(s.right[0].road_marks[0].width, 0.18);
+        assert_eq!(s.right[1].road_marks[0].kind, "broken");
+        assert_eq!(s.right[2].road_marks[0].width, 0.22);
+    }
+    apply(&mut p, json!([style(-1, 0.15)]))?;
+    assert!(apply(&mut p, merge()).is_err());
+    p.transact(p.base(), ProjectAction::Undo)?;
+    apply(&mut p, merge())?;
+    Ok(())
+}
