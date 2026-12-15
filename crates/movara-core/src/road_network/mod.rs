@@ -15,6 +15,7 @@ mod lane_change;
 mod lane_permissions;
 mod navigation;
 mod pedestrians;
+mod walk_area;
 mod walking;
 pub use navigation::{SidewalkPosition, WalkExit, WalkLeg, WalkRoute};
 pub use walking::PedestrianModel;

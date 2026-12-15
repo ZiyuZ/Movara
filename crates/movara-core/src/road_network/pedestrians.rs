@@ -87,8 +87,8 @@ pub(super) struct SuddenCrossing {
 
 #[derive(Debug, Clone)]
 pub(super) struct WalkingPath {
-    points: Vec<Vec3>,
-    stations: Vec<f64>,
+    pub(super) points: Vec<Vec3>,
+    pub(super) stations: Vec<f64>,
     pub(super) offset: f64,
     pub(super) exits: [Vec<(usize, f64)>; 2],
 }
@@ -296,8 +296,13 @@ impl OpenWorldTraffic {
         to: super::SidewalkPosition,
     ) -> Result<(super::WalkRoute, Vec<Vec3>), CoreError> {
         let route = self.pedestrian_route(from, to)?;
+        let line = self.walking_line(&route.legs)?;
+        Ok((route, line))
+    }
+
+    pub(super) fn walking_line(&self, legs: &[super::WalkLeg]) -> Result<Vec<Vec3>, CoreError> {
         let mut line = Vec::new();
-        for leg in &route.legs {
+        for leg in legs {
             let sidewalk = &self.sidewalks[leg.from.sidewalk];
             let (a, b) = (leg.from.s, leg.to_s);
             let dir = if b < a { -1. } else { 1. };
@@ -331,7 +336,7 @@ impl OpenWorldTraffic {
             }
         }
         line.dedup();
-        Ok((route, line))
+        Ok(line)
     }
 
     /// Start one unsolicited crossing across a drivable lane.
@@ -572,6 +577,15 @@ impl OpenWorldTraffic {
         let planned = person.walk.journey.as_ref().map(|route| route.current());
         if let Some(leg) = planned {
             debug_assert_eq!(leg.from.sidewalk, person.sidewalk_index);
+            if leg.exit == WalkExit::Destination
+                && person
+                    .walk
+                    .journey
+                    .as_ref()
+                    .is_some_and(|j| j.surface.is_some())
+            {
+                return self.advance_on_surface(person, dt);
+            }
             if leg.to_s != s {
                 person.direction = (leg.to_s - s).signum();
             }
@@ -876,7 +890,7 @@ impl OpenWorldTraffic {
                         } else {
                             start + travel * (step as f64 / samples as f64)
                         };
-                        if self.crossing_pose_blocked(pose_at(next)?) {
+                        if self.crossing_body_blocked(pedestrian, pose_at(next)?) {
                             break;
                         }
                         progress = next;
@@ -950,8 +964,8 @@ impl OpenWorldTraffic {
                 });
             if blocked
                 || (previous.sudden_cross.is_none()
-                    && self.crossing_pose_blocked(pedestrian.pose)
-                    && !self.crossing_pose_blocked(previous.pose))
+                    && self.crossing_body_blocked(pedestrian, pedestrian.pose)
+                    && !self.crossing_body_blocked(&previous, previous.pose))
             {
                 *pedestrian = previous;
                 pedestrian.speed = 0.0;
@@ -1048,26 +1062,6 @@ impl OpenWorldTraffic {
             (0.0..=2.3).contains(&time)
                 && dx.hypot(dy) <= 13.0
                 && (dx - time * vx).hypot(dy - time * vy) <= width / 2.0 + 1.8
-        })
-    }
-
-    fn crossing_pose_blocked(&self, pose: Pose3) -> bool {
-        let pedestrian_shape = Footprint::Circle {
-            radius: NetworkPedestrian::RADIUS,
-        };
-        self.road_users().any(|vehicle| {
-            let (length, width, height) = vehicle.dimensions(self.config);
-            !are_vertically_separated(
-                pose.position.z,
-                NetworkPedestrian::HEIGHT,
-                vehicle.pose.position.z,
-                height,
-            ) && footprints_overlap(
-                pedestrian_shape,
-                pose,
-                Footprint::Rectangle { length, width },
-                vehicle.pose,
-            )
         })
     }
 

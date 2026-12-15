@@ -39,6 +39,7 @@ pub(super) struct Journey {
     legs: Arc<[WalkLeg]>,
     index: usize,
     pub arrived: bool,
+    pub surface: Option<super::walk_area::SurfaceRoute>,
 }
 
 impl Journey {
@@ -233,6 +234,13 @@ impl OpenWorldTraffic {
         id: u64,
         to: Option<SidewalkPosition>,
     ) -> Result<(), CoreError> {
+        let (index, from) = self.walk_start(id)?;
+        let route = to.map(|to| self.pedestrian_route(from, to)).transpose()?;
+        self.assign_walk(index, route, None);
+        Ok(())
+    }
+
+    pub(super) fn walk_start(&self, id: u64) -> Result<(usize, SidewalkPosition), CoreError> {
         let index = self
             .pedestrians
             .iter()
@@ -255,20 +263,25 @@ impl OpenWorldTraffic {
             sidewalk: p.sidewalk_index,
             s: p.s_along_path,
         };
-        let journey = match to {
-            Some(to) => Some(Journey {
-                legs: self.pedestrian_route(from, to)?.legs.into(),
-                index: 0,
-                arrived: false,
-            }),
-            None => None,
-        };
+        Ok((index, from))
+    }
+
+    pub(super) fn assign_walk(
+        &mut self,
+        index: usize,
+        route: Option<WalkRoute>,
+        surface: Option<super::walk_area::SurfaceRoute>,
+    ) {
         let p = &mut self.pedestrians[index];
         p.behavior = PedestrianBehaviorState::SidewalkWalk {
             waypoint_index: p.sidewalk_index,
         };
         p.walk.turn_s = 0.;
-        p.walk.journey = journey;
-        Ok(())
+        p.walk.journey = route.map(|r| Journey {
+            legs: r.legs.into(),
+            index: 0,
+            arrived: false,
+            surface,
+        });
     }
 }
