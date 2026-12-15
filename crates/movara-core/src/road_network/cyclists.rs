@@ -73,7 +73,7 @@ pub(super) fn spawn_slots(
     let mut rng = DeterministicRng::from_seed_and_entity(seed, u64::MAX - 1);
     let mut eligible = Vec::new();
     for lane in &network.driving_lanes {
-        if lane.is_junction_lane || lane.speed_limit < 4.2 {
+        if lane.is_junction_lane {
             continue;
         }
         let fits = if lane.bicycle_only {
@@ -94,10 +94,10 @@ pub(super) fn spawn_slots(
         for fraction in [0.15, 0.4, 0.65] {
             for &(_, _, index) in eligible.iter().filter(|item| item.0 == shared) {
                 let lane = &network.driving_lanes[index];
-                slots.push((
-                    index,
-                    (lane.length * fraction).clamp(3.0, lane.length - 3.0),
-                ));
+                let s = (lane.length * fraction).clamp(3.0, lane.length - 3.0);
+                if lane.speed_limit_at(s) >= 4.2 && lane.can_traverse_from(s) {
+                    slots.push((index, s));
+                }
             }
         }
     }
@@ -311,11 +311,9 @@ impl OpenWorldTraffic {
             candidate.pose = candidate.lane_pose(&self.network, index, station)?;
             let same_lane_near = |other: &NetworkVehicle| {
                 let minimum = 3.0 + (LENGTH + other.dimensions(self.config).0) / 2.0;
-                (other.lane_index == index
-                    || other
-                        .lane_change
-                        .is_some_and(|change| change.target_lane == index))
-                    && (other.s_along_lane - station).abs() < minimum
+                other
+                    .occupied_station(&self.network, index)
+                    .is_some_and(|at| (at - station).abs() < minimum)
             };
             if vehicles.iter().chain(&cyclists).any(same_lane_near)
                 || !spawn_is_clear(self.config, &candidate, vehicles.iter().chain(&cyclists))

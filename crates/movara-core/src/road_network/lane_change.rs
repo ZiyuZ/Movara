@@ -45,10 +45,7 @@ impl OpenWorldTraffic {
             .flatten()
         {
             let target = &self.network.driving_lanes[index];
-            let station = car.s_along_lane;
-            if station > target.length {
-                continue;
-            }
+            let station = lane.parallel_station(target, car.s_along_lane);
             // Test the near side of a car, as in observes_vehicle. Stop at the
             // first blind interval even if the road becomes visible again.
             let visible = |s| -> Result<bool, CoreError> {
@@ -78,7 +75,7 @@ impl OpenWorldTraffic {
             let top = car.speed + params.max_accel * age;
             let rear = margin
                 + rear_lookback(
-                    target.speed_limit,
+                    target.speed_limit_at(station),
                     car.speed,
                     age,
                     LONGEST_CHANGE_S,
@@ -139,6 +136,7 @@ impl RoadNetwork {
         let mut b = &self.driving_lanes[adjacent];
         let left = a.left_adjacent_lane == Some(adjacent);
         let mut end = a.length;
+        let mut adjacent_end = b.length;
         // Bound traversal even on cyclic roads with very short sections.
         for _ in 0..16 {
             if a.is_junction_lane || b.is_junction_lane {
@@ -148,7 +146,7 @@ impl RoadNetwork {
             let mut there = self.motor_successors(b);
             let (i, j) = match (here.next(), there.next()) {
                 (None, Some(_)) => return Some(LaneDrop::Current(end)),
-                (Some(_), None) => return Some(LaneDrop::Adjacent(end)),
+                (Some(_), None) => return Some(LaneDrop::Adjacent(adjacent_end)),
                 (Some(i), Some(j)) if i != j && end < lookahead => (i, j),
                 _ => break,
             };
@@ -170,6 +168,7 @@ impl RoadNetwork {
                 break;
             }
             end += a.length;
+            adjacent_end += b.length;
             if end > lookahead {
                 break;
             }
@@ -247,7 +246,8 @@ impl Neighbors {
         let Some(view) = frame.lane_views.iter().find(|v| v.lane == target.index) else {
             return false;
         };
-        let s = vehicle.s_along_lane;
+        let s = world.network.driving_lanes[vehicle.lane_index]
+            .parallel_station(target, vehicle.s_along_lane);
         let speed = vehicle.speed;
         // Outside the observed interval assume a stopped leader and a follower
         // at the lane limit. A detected neighbor can itself end the sightline.
@@ -256,7 +256,7 @@ impl Neighbors {
         let mut rear = s
             - margin
             - rear_lookback(
-                target.speed_limit,
+                target.speed_limit_at(s),
                 speed,
                 age,
                 horizon,
@@ -293,14 +293,14 @@ impl Neighbors {
         view.rear <= rear && view.front >= front
     }
 
-    pub(super) fn at(lane: &[Occupant], vehicle: &NetworkVehicle) -> Self {
+    pub(super) fn at(lane: &[Occupant], vehicle_id: u64, at: f64) -> Self {
         let mut neighbors = Self::default();
         for &(id, station, speed) in lane {
-            if id == vehicle.id {
+            if id == vehicle_id {
                 continue;
             }
             let other = (id, station, speed);
-            if station >= vehicle.s_along_lane {
+            if station >= at {
                 if neighbors
                     .ahead
                     .is_none_or(|(_, nearest, _)| station < nearest)
@@ -405,10 +405,11 @@ impl OpenWorldTraffic {
             && remaining >= MIN_CHANGE_ROOM_M
             && self.network.motor_successors(lane).next().is_none()
             && adjacent.clone().any(|target| {
+                let target_s = lane.parallel_station(target, station);
                 !target.bicycle_only
-                    && target.length - station >= 7.0
+                    && target.length - target_s >= 7.0
                     && !target.is_junction_lane
-                    && target.speed_limit > 0.0
+                    && target.can_traverse_from(target_s)
                     && !is_approach(target)
                     && self.network.motor_successors(target).next().is_some()
                     && self.may_change_lane(vehicle, target.index, horizon)
@@ -437,18 +438,18 @@ impl OpenWorldTraffic {
         if !dropping && remaining < speed * (duration + SIGNAL_LEAD_S) + 7.0 {
             return Ok(());
         }
-        let here = Neighbors::at(&occupants[lane.index], vehicle);
+        let here = Neighbors::at(&occupants[lane.index], vehicle.id, station);
         let dimensions = vehicle.dimensions(self.config);
         let length = dimensions.0;
-        let desired = |lane: &DirectedLane, car: &NetworkVehicle| {
+        let desired = |lane: &DirectedLane, car: &NetworkVehicle, s: f64| {
+            let limit = self.lane_signs[lane.index].limit_at(lane, s);
             if carla_tm && !car.is_cyclist() {
-                car.tm_cruise(lane.speed_limit, params.speed_diff_pct)
+                car.tm_cruise(limit, params.speed_diff_pct)
             } else {
-                lane.speed_limit
-                    .min(self.config.cruise_speed_mps * car.driver_profile.speed_scale)
+                limit.min(self.config.cruise_speed_mps * car.driver_profile.speed_scale)
             }
         };
-        let source_cruise = desired(lane, vehicle);
+        let source_cruise = desired(lane, vehicle, station);
         let source_gap = here.leader(station, source_cruise).0;
         // Native drivers estimate follower behavior using their own profile
         // and sampled kinematics. Other presets know each driver's profile.
@@ -456,7 +457,7 @@ impl OpenWorldTraffic {
             let (id, position, velocity) = state;
             let profile_id = if view.is_some() { vehicle.id } else { id };
             let car = self.vehicle_by_id(profile_id).expect("known lane occupant");
-            let cruise = desired(lane, car);
+            let cruise = desired(lane, car, position);
             let grip = self.effective_friction_at(car.pose.position);
             let mut p = if car.is_cyclist() {
                 super::cyclists::parameters()
@@ -551,15 +552,17 @@ impl OpenWorldTraffic {
             station + vehicle.lc2013.merge_range(true, length + params.min_gap_m) + speed * dt;
         let mut best = None;
         for target in adjacent {
+            let target_s = lane.parallel_station(target, station);
+            let projected = (vehicle.id, target_s, speed);
             let drop =
                 sumo.and_then(|_| self.network.lane_drop(lane.index, target.index, lookahead));
             if let Some(driver) = sumo
                 && let Some(LaneDrop::Adjacent(end)) = drop
                 && !is_approach(lane)
                 && !target.bicycle_only
-                && target.speed_limit > 0.0
+                && target.can_traverse_from(target_s)
                 && !current_red
-                && let Some((id, s, v)) = Neighbors::at(&occupants[target.index], vehicle).ahead
+                && let Some((id, s, v)) = Neighbors::at(&occupants[target.index], vehicle.id,target_s).ahead
                 // A car processed earlier may already have reserved our lane.
                 // Normal following will handle it in the longitudinal pass.
                 && here.ahead.is_none_or(|front| front.0 != id)
@@ -573,7 +576,7 @@ impl OpenWorldTraffic {
                 && joining.lane_change_cooldown_s <= dt
                 && (target.left_adjacent_lane == Some(lane.index)
                     || target.right_adjacent_lane == Some(lane.index))
-                && Neighbors::at(&occupants[lane.index], joining)
+                && Neighbors::at(&occupants[lane.index], joining.id, target.parallel_station(lane,s))
                     .behind
                     .is_some_and(|other| other.0 == vehicle.id)
             {
@@ -583,10 +586,11 @@ impl OpenWorldTraffic {
                 let mut memory = joining.lc2013;
                 memory.approach(v, dt);
                 let room = target.length - s - v * dt;
-                let gap = s - station - 0.5 * (length + joining.dimensions(self.config).0);
+                let joining_s = target.parallel_station(lane, s);
+                let gap = joining_s - station - 0.5 * (length + joining.dimensions(self.config).0);
                 let lead_b = self.apparent_decel(joining);
                 let enough_room = room >= 7.0 + v * join_horizon
-                    || (end == lane.length && room >= MIN_CHANGE_ROOM_M);
+                    || (end == target.length && room >= MIN_CHANGE_ROOM_M);
                 if enough_room
                     && self.may_change_lane(joining, lane.index, join_horizon)
                     && end - s - v * dt
@@ -595,7 +599,7 @@ impl OpenWorldTraffic {
                             length + params.min_gap_m,
                         )
                 {
-                    let (_, front_safe, front) = predict((id, s, v), lane, here.ahead);
+                    let (_, front_safe, front) = predict((id, joining_s, v), lane, here.ahead);
                     let seconds = memory.merge_seconds(end - s, dt);
                     let model = self
                         .traffic_model()
@@ -627,8 +631,8 @@ impl OpenWorldTraffic {
                 }
             }
             if !self.may_change_lane(vehicle, target.index, horizon)
-                || target.speed_limit <= 0.0
-                || target.length - station < 7.0
+                || !target.can_traverse_from(target_s)
+                || target.length - target_s < 7.0
                 || matches!(drop, Some(LaneDrop::Adjacent(_)))
                 || (target.successors.is_empty() && !lane.successors.is_empty())
                 || (is_approach(lane) && !is_approach(target))
@@ -655,11 +659,11 @@ impl OpenWorldTraffic {
             {
                 continue;
             }
-            let target_pose = self.network.sample_lane_pose(target.index, station)?;
+            let target_pose = self.network.sample_lane_pose(target.index, target_s)?;
             if self.hazard_distance(view, target_pose, dimensions) <= 30.0 {
                 continue;
             }
-            let neighbors = Neighbors::at(&occupants[target.index], vehicle);
+            let neighbors = Neighbors::at(&occupants[target.index], vehicle.id, target_s);
             if let Some(frame) = view
                 && !neighbors.observed_gap_safe(
                     target,
@@ -672,9 +676,9 @@ impl OpenWorldTraffic {
             {
                 continue;
             }
-            let cruise = desired(target, vehicle);
-            let front_gap = neighbors.leader(station, cruise).0;
-            let (target_accel, front_safe, lead) = predict(current, target, neighbors.ahead);
+            let cruise = desired(target, vehicle, target_s);
+            let front_gap = neighbors.leader(target_s, cruise).0;
+            let (target_accel, front_safe, lead) = predict(projected, target, neighbors.ahead);
             if merge
                 && let Some(LaneDrop::Current(end)) = drop
                 && let Some(driver) = sumo
@@ -695,7 +699,7 @@ impl OpenWorldTraffic {
                     let rear_length = self
                         .vehicle_by_id(id)
                         .map_or(length, |c| c.dimensions(self.config).0);
-                    v >= speed && station - s < 0.5 * (length + rear_length)
+                    v >= speed && target_s - s < 0.5 * (length + rear_length)
                 }) && urgent
                 {
                     let decel = (params.comfort_decel * grip)
@@ -710,7 +714,7 @@ impl OpenWorldTraffic {
             }
             let mut new_follower_delta = 0.0;
             if let Some(follower) = neighbors.behind {
-                let (after, rear_safe, rear_lead) = predict(follower, target, Some(current));
+                let (after, rear_safe, rear_lead) = predict(follower, target, Some(projected));
                 // Reserving this lane immediately makes us the follower's
                 // leader. Leave room for its next ballistic step as well.
                 let rear_step = (follower.2 + 0.5 * after * dt).max(0.) * dt;
@@ -733,7 +737,7 @@ impl OpenWorldTraffic {
                 && front_gap > source_gap.min(hazard_gap + length).min(30.0)
                 && neighbors
                     .ahead
-                    .is_none_or(|(_, s, v)| v >= 1.5 || s - station - length > 30.0);
+                    .is_none_or(|(_, s, v)| v >= 1.5 || s - target_s - length > 30.0);
             let mut keep_right = false;
             if let Some(driver) = sumo
                 && lane.right_adjacent_lane == Some(target.index)
@@ -745,12 +749,14 @@ impl OpenWorldTraffic {
                 && speed > 0.0
                 && source_cruise > 0.0
                 && cruise >= source_cruise - 5.0 / 3.6
-                && target.length - station
+                && target.length - target_s
                     > 2.0
                         * (10.0 * vehicle.lc2013.lookahead_speed
                             + 2.0 * (length + params.min_gap_m))
             {
-                let acceptance = 7.0 * (source_cruise / lane.speed_limit) * speed.max(1.0);
+                let acceptance = 7.0
+                    * (source_cruise / self.lane_signs[lane.index].limit_at(lane, station))
+                    * speed.max(1.0);
                 let brake = source_cruise
                     * (params.time_headway_s + source_cruise / (2.0 * params.comfort_decel * grip));
                 let free = (target.length - brake).max(0.0);
@@ -832,6 +838,11 @@ impl OpenWorldTraffic {
 }
 
 impl LaneChange {
+    pub(super) fn target_station(self, network: &RoadNetwork, station: f64) -> f64 {
+        network.driving_lanes[self.source_lane]
+            .parallel_station(&network.driving_lanes[self.target_lane], station)
+    }
+
     pub(super) fn pose(
         self,
         network: &RoadNetwork,
@@ -840,10 +851,8 @@ impl LaneChange {
         speed: f64,
     ) -> Result<Pose3, CoreError> {
         let source = network.sample_lane_pose(self.source_lane, station)?;
-        let target = network.sample_lane_pose(
-            self.target_lane,
-            station.min(network.driving_lanes[self.target_lane].length),
-        )?;
+        let target =
+            network.sample_lane_pose(self.target_lane, self.target_station(network, station))?;
         let weight = progress * progress * (3.0 - 2.0 * progress);
         let (sin, cos) = source.yaw.sin_cos();
         let lateral = (target.position.y - source.position.y) * cos
@@ -912,7 +921,7 @@ mod tests {
         let mut ego = world.vehicles[0].clone();
         ego.s_along_lane += ego.speed * world.event_time;
         let lanes = frame.occupants(&world);
-        let cars = Neighbors::at(&lanes[1], &ego);
+        let cars = Neighbors::at(&lanes[1], ego.id, ego.s_along_lane);
         assert_eq!(cars.ahead.unwrap().1, 133.);
         assert_eq!(cars.behind.unwrap().1, 82.);
         let safe = |f: &super::super::native::Frame| {
@@ -928,5 +937,39 @@ mod tests {
         frame.lane_views[0] = actual;
         frame.lane_views[0].front = 116.;
         assert!(!safe(&frame), "unseen space ahead");
+    }
+    #[test]
+    fn change_on_a_bend_keeps_the_same_cross_section_through_handoff() {
+        let xml = r#"<OpenDRIVE><header revMajor="1" revMinor="8"/>
+        <road id="1" length="100" junction="-1">
+        <planView><geometry s="0" x="0" y="0" hdg="0" length="100"><arc curvature="0.02"/></geometry></planView>
+        <lanes><laneSection s="0"><right>
+        <lane id="-1" type="driving"><width sOffset="0" a="3.5" b="0" c="0" d="0"/></lane>
+        <lane id="-2" type="driving"><width sOffset="0" a="3.5" b="0" c="0" d="0"/></lane>
+        </right></laneSection></lanes></road></OpenDRIVE>"#;
+        let network = RoadNetwork::from_opendrive(&parse_xodr(xml).unwrap(), 2.).unwrap();
+        let source = &network.driving_lanes[0];
+        let target = &network.driving_lanes[1];
+        assert_eq!(source.right_adjacent_lane, Some(1));
+        let change = LaneChange {
+            source_lane: 0,
+            target_lane: 1,
+            progress: 0.,
+            duration_s: 3.,
+            signal_lead_s: 0.,
+        };
+        let s = source.lane_station(70.).unwrap();
+        let at = change.target_station(&network, s);
+        assert!((at - s - 4.9).abs() < 1e-9);
+        for progress in [0., 0.5, 1.] {
+            let pose = change.pose(&network, s, progress, 8.).unwrap();
+            let r = 51.75 + 3.5 * progress;
+            assert!((pose.position.x - r * 1.4_f64.sin()).abs() < 1e-9);
+            assert!((pose.position.y - (50. - r * 1.4_f64.cos())).abs() < 1e-9);
+        }
+        assert_eq!(
+            change.pose(&network, s, 1., 8.).unwrap(),
+            network.sample_lane_pose(target.index, at).unwrap()
+        );
     }
 }

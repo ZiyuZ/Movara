@@ -1,0 +1,474 @@
+//! Parametric road definitions in metres, radians and seconds. Z points up.
+//! The compiler accepts the same layout from native tools and file importers.
+use crate::error::CoreError;
+use crate::math::Vec3;
+mod curve;
+pub(crate) use curve::{LaneDistances, LanePath, RoadAxis};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RoadLayout {
+    pub name: String,
+    pub roads: Vec<RoadSpec>,
+    pub junctions: Vec<JunctionSpec>,
+}
+
+pub(crate) const STATION_TOLERANCE: f64 = 1e-4;
+
+/// Cubic polynomial `a + b*ds + c*ds^2 + d*ds^3` valid for `s >= s0`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CubicPoly {
+    pub s0: f64,
+    pub a: f64,
+    pub b: f64,
+    pub c: f64,
+    pub d: f64,
+}
+
+impl CubicPoly {
+    pub fn eval(&self, s: f64) -> f64 {
+        let ds = s - self.s0;
+        self.a + ds * (self.b + ds * (self.c + ds * self.d))
+    }
+
+    pub fn deriv(&self, s: f64) -> f64 {
+        let ds = s - self.s0;
+        self.b + ds * (2.0 * self.c + 3.0 * self.d * ds)
+    }
+}
+
+/// Parametric geometry primitive inside `<planView>`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum PlanGeometryKind {
+    Line,
+    Arc {
+        curvature: f64,
+    },
+    Spiral {
+        curv_start: f64,
+        curv_end: f64,
+    },
+    ParamPoly3 {
+        a_u: f64,
+        b_u: f64,
+        c_u: f64,
+        d_u: f64,
+        a_v: f64,
+        b_v: f64,
+        c_v: f64,
+        d_v: f64,
+        /// True when `pRange="arcLength"`, false when `pRange="normalized"` (default `[0, 1]`).
+        arc_length_range: bool,
+    },
+}
+
+/// One `<geometry>` element in `<planView>`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlanGeometry {
+    pub s: f64,
+    pub x: f64,
+    pub y: f64,
+    pub hdg: f64,
+    pub length: f64,
+    pub kind: PlanGeometryKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LinkElementType {
+    Road,
+    Junction,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ContactPoint {
+    Start,
+    End,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RoadLinkTarget {
+    pub element_type: LinkElementType,
+    pub element_id: String,
+    pub contact_point: Option<ContactPoint>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LaneSpeed {
+    pub s_offset: f64,
+    pub mps: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum RoadSpeed {
+    LimitMps(f64),
+    Undefined,
+    Unlimited,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RoadType {
+    pub s: f64,
+    pub kind: String,
+    pub speed: Option<RoadSpeed>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LaneSpec {
+    pub id: i32,
+    pub lane_type: String,
+    pub widths: Vec<CubicPoly>,
+    #[serde(default)]
+    pub road_marks: Vec<RoadMarkSpec>,
+    pub predecessor_id: Option<i32>,
+    pub successor_id: Option<i32>,
+    pub speeds: Vec<LaneSpeed>,
+}
+
+impl LaneSpec {
+    pub(crate) fn width_at(&self, road_id: &str, local_s: f64) -> Result<f64, CoreError> {
+        let width = active_poly(&self.widths, local_s).map_or(0.0, |p| p.eval(local_s));
+        if !width.is_finite() || width < -1e-9 {
+            return Err(map_error(format!(
+                "road {road_id} lane {} has invalid width {width} at sOffset={local_s}",
+                self.id
+            )));
+        }
+        // Tapering widths can be a few ulps below zero at section boundaries.
+        Ok(width.max(0.0))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LaneSection {
+    pub s: f64,
+    #[serde(default)]
+    pub center: Option<LaneSpec>,
+    /// Left lanes (`id > 0`), sorted ascending by `id` (innermost `1` first).
+    pub left: Vec<LaneSpec>,
+    /// Right lanes (`id < 0`), sorted descending by `id` (innermost `-1` first).
+    pub right: Vec<LaneSpec>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SignalSpec {
+    pub stop_line: bool,
+    pub id: String,
+    pub name: String,
+    pub s: f64,
+    pub t: f64,
+    pub z_offset: f64,
+    pub h_offset: f64,
+    pub orientation: String,
+    pub dynamic: bool,
+    pub signal_type: String,
+    #[serde(default)]
+    pub country: String,
+    #[serde(default)]
+    pub subtype: String,
+    #[serde(default)]
+    pub value: Option<f64>,
+    #[serde(default)]
+    pub unit: Option<String>,
+    /// Inclusive OpenDRIVE lane ID ranges.
+    #[serde(default)]
+    pub validity: Vec<(i32, i32)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SignalReferenceSpec {
+    pub id: String,
+    pub s: f64,
+    pub t: f64,
+    pub orientation: String,
+    pub validity: Vec<(i32, i32)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PavementKind {
+    StopLine,
+    StopText,
+    ArrowLeft,
+    ArrowRight,
+    OtherStencil,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum OutlinePoint {
+    Local {
+        u: f64,
+        v: f64,
+        z: f64,
+        height: f64,
+    },
+    Road {
+        s: f64,
+        t: f64,
+        dz: f64,
+        height: f64,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RoadObjectSpec {
+    pub pavement: Option<PavementKind>,
+    pub outlines: Vec<Vec<OutlinePoint>>,
+    pub id: String,
+    pub name: String,
+    pub object_type: String,
+    pub s: f64,
+    pub t: f64,
+    pub z_offset: f64,
+    pub hdg: f64,
+    pub length: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RoadSpec {
+    /// Local street axes are split by the scene compiler before building the network.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto_junctions: bool,
+    pub id: String,
+    pub name: String,
+    pub length: f64,
+    /// `None` when `junction="-1"`; `Some(junction_id)` when inside a junction.
+    pub junction_id: Option<String>,
+    /// True for right-hand traffic (`rule="RHT"` or omitted).
+    pub right_hand_traffic: bool,
+    pub types: Vec<RoadType>,
+    pub predecessor: Option<RoadLinkTarget>,
+    pub successor: Option<RoadLinkTarget>,
+    pub geometries: Vec<PlanGeometry>,
+    pub elevations: Vec<CubicPoly>,
+    /// Bank in radians, positive when the left road edge is higher.
+    pub bank_angles: Vec<CubicPoly>,
+    pub lane_offsets: Vec<CubicPoly>,
+    pub lane_sections: Vec<LaneSection>,
+    pub signals: Vec<SignalSpec>,
+    #[serde(default)]
+    pub signal_references: Vec<SignalReferenceSpec>,
+    pub objects: Vec<RoadObjectSpec>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JunctionLaneLink {
+    pub from: i32,
+    pub to: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JunctionConnection {
+    pub id: String,
+    pub incoming_road: String,
+    pub connecting_road: String,
+    pub contact_point: ContactPoint,
+    pub lane_links: Vec<JunctionLaneLink>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JunctionSpec {
+    pub id: String,
+    pub name: String,
+    /// Orientation of the local east-west signal group, in radians.
+    #[serde(default)]
+    pub signal_heading: f64,
+    pub connections: Vec<JunctionConnection>,
+}
+
+/// OpenDRIVE roadMark attributes and ordered stroke definitions. Offsets are in metres.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RoadMarkSpec {
+    pub s_offset: f64,
+    pub kind: String,
+    pub color: String,
+    pub weight: String,
+    pub material: String,
+    pub width: f64,
+    pub height: f64,
+    /// Relative to increasing/decreasing lane IDs, independent of travel direction.
+    pub lane_change: String,
+    pub type_name: Option<String>,
+    pub type_width: Option<f64>,
+    pub lines: Vec<RoadMarkLine>,
+    pub sway: Vec<CubicPoly>,
+}
+
+/// A repeating type/line or a single explicit/line, relative to the parent roadMark.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RoadMarkLine {
+    pub explicit: bool,
+    pub length: f64,
+    pub space: f64,
+    pub t_offset: f64,
+    pub s_offset: f64,
+    pub width: f64,
+    pub color: String,
+    pub rule: String,
+}
+
+/// Evaluated 3D pose on a road reference line or lane centerline.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CurveSample3D {
+    pub position: Vec3,
+    pub heading: f64,
+    /// Pitch in radians in Z-up frame (positive slope `dz/ds > 0` => negative pitch around local +Y).
+    pub pitch: f64,
+    /// Bank in the direction of travel, positive when the left edge is higher.
+    pub roll: f64,
+    /// Signed horizontal curvature in travel direction (1/m), positive for a left turn.
+    pub curvature: f64,
+    pub width: f64,
+}
+
+impl CurveSample3D {
+    /// Unit cross-section direction in the vertical plane normal to the plan tangent.
+    pub(crate) fn lateral_axis(&self) -> Vec3 {
+        let (sin, cos) = self.heading.sin_cos();
+        let (rise, run) = self.roll.sin_cos();
+        Vec3::new(-sin * run, cos * run, rise)
+    }
+}
+
+pub(crate) fn map_error(reason: impl Into<String>) -> CoreError {
+    CoreError::MapValidation {
+        reason: reason.into(),
+    }
+}
+
+pub(crate) fn parameter_error(field: &str, reason: impl Into<String>) -> CoreError {
+    CoreError::InvalidParameter {
+        field: field.to_owned(),
+        reason: reason.into(),
+    }
+}
+
+pub(crate) fn travels_forward(road: &RoadSpec, lane_id: i32) -> bool {
+    (lane_id < 0) == road.right_hand_traffic
+}
+
+pub(crate) fn checked_station(s: f64, start: f64, end: f64) -> Result<f64, CoreError> {
+    if !s.is_finite() || s < start - STATION_TOLERANCE || s > end + STATION_TOLERANCE {
+        return Err(parameter_error(
+            "s",
+            format!("{s} is outside [{start}, {end}]"),
+        ));
+    }
+    if !start.is_finite() || !end.is_finite() || end < start {
+        return Err(map_error("invalid station interval"));
+    }
+    Ok(s.clamp(start, end))
+}
+
+pub(crate) fn active_poly(polys: &[CubicPoly], s: f64) -> Option<&CubicPoly> {
+    let count = polys.partition_point(|poly| poly.s0 <= s);
+    count.checked_sub(1).map(|index| &polys[index])
+}
+
+impl RoadLayout {
+    /// Check ordering before using binary search or sampling a saved or edited layout.
+    pub fn validate_parameters(&self) -> Result<(), CoreError> {
+        fn ordered(mut stations: impl Iterator<Item = f64>) -> bool {
+            let mut last = -1.;
+            stations.all(|s| {
+                let valid = s.is_finite() && s >= 0. && s > last;
+                last = s;
+                valid
+            })
+        }
+
+        for road in &self.roads {
+            let id = &road.id;
+            let mut end = 0.;
+            for g in &road.geometries {
+                if !g.length.is_finite() || g.length <= 0. || (g.s - end).abs() > STATION_TOLERANCE
+                {
+                    return Err(map_error(format!("road {id} invalid geometry at {}", g.s)));
+                }
+                end = g.s + g.length;
+            }
+            if id.trim().is_empty()
+                || !road.length.is_finite()
+                || road.length <= 0.
+                || road.geometries.is_empty()
+                || (end - road.length).abs() > STATION_TOLERANCE
+                || !ordered(road.geometries.iter().map(|g| g.s))
+                || !ordered(road.elevations.iter().map(|p| p.s0))
+                || !ordered(road.bank_angles.iter().map(|p| p.s0))
+                || !ordered(road.lane_offsets.iter().map(|p| p.s0))
+            {
+                return Err(map_error(format!(
+                    "invalid geometry or profile on road {id}"
+                )));
+            }
+            if !ordered(road.types.iter().map(|t| t.s)) || road.types.iter().any(|t| {
+                t.s >= road.length
+                    || matches!(t.speed,Some(RoadSpeed::LimitMps(v)) if !v.is_finite() || v < 0.)
+            }) {
+                return Err(map_error(format!(
+                    "invalid road type or speed on road {id}"
+                )));
+            }
+            let sections = &road.lane_sections;
+            if sections.first().is_none_or(|s| s.s != 0.)
+                || !ordered(sections.iter().map(|s| s.s))
+                || sections.last().is_some_and(|s| s.s >= road.length)
+            {
+                return Err(map_error(format!("invalid lane sections on road {id}")));
+            }
+            for (i, section) in sections.iter().enumerate() {
+                if section.center.as_ref().is_some_and(|l| l.id != 0)
+                    || section.left.iter().any(|l| l.id <= 0)
+                    || section.right.iter().any(|l| l.id >= 0)
+                    || section.left.windows(2).any(|p| p[0].id >= p[1].id)
+                    || section.right.windows(2).any(|p| p[0].id <= p[1].id)
+                {
+                    return Err(map_error(format!(
+                        "invalid lane IDs on road {id} section {i}"
+                    )));
+                }
+                let length = sections.get(i + 1).map_or(road.length, |s| s.s) - section.s;
+                for lane in section
+                    .left
+                    .iter()
+                    .chain(&section.right)
+                    .chain(&section.center)
+                {
+                    if !ordered(lane.widths.iter().map(|p| p.s0))
+                        || !ordered(lane.road_marks.iter().map(|m| m.s_offset))
+                        || !ordered(lane.speeds.iter().map(|s| s.s_offset))
+                        || lane
+                            .speeds
+                            .iter()
+                            .any(|s| !s.mps.is_finite() || s.mps < 0. || s.s_offset >= length)
+                    {
+                        return Err(map_error(format!(
+                            "invalid width, marking or speed on road {id} section {i} lane {}",
+                            lane.id
+                        )));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}

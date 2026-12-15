@@ -20,6 +20,7 @@ pub mod math;
 pub mod motion;
 pub mod opendrive;
 mod opendrive_session;
+pub mod road_layout;
 pub mod road_network;
 pub mod schema;
 pub mod sight;
@@ -47,17 +48,19 @@ pub use motion::{
     PedestrianControl, PedestrianMotionParams, PedestrianMotionState, PedestrianStepOutput,
     PoseSample, VehicleControl, VehicleKinematicsParams, VehicleMotionState, VehicleStepOutput,
 };
-pub use opendrive::{
-    ContactPoint, CubicPoly, CurveSample3D, JunctionConnection, JunctionLaneLink, JunctionSpec,
-    LaneSection, LaneSpec, LinkElementType, OpenDriveMap, PlanGeometry, PlanGeometryKind,
-    RoadLinkTarget, RoadObjectSpec, RoadSpec, SignalSpec, parse_xodr, parse_xodr_file,
-};
+pub use opendrive::{OpenDriveMap, parse_xodr, parse_xodr_file};
 pub use opendrive_session::OpenDriveSession;
+pub use road_layout::{
+    ContactPoint, CubicPoly, CurveSample3D, JunctionConnection, JunctionLaneLink, JunctionSpec,
+    LaneSection, LaneSpec, LinkElementType, PlanGeometry, PlanGeometryKind, RoadLayout,
+    RoadLinkTarget, RoadObjectSpec, RoadSpec, SignalSpec,
+};
 pub use road_network::{
     AgentAction, BrakeConfig, Crosswalk3D, DirectedLane, LaneChange, LaneKey, LongitudinalStep,
     NativeConfig, NativeImpact, NativeObservation, NativeStep, NetworkVehicle, OpenWorldTraffic,
-    PedestrianModel, PerceptionConfig, RoadNetwork, SignalMarker3D, SignalizedJunction,
-    TrafficFlowConfig, TrafficSign, TrafficStepStats, are_vertically_separated,
+    PedestrianModel, PerceptionConfig, RoadNetwork, SidewalkPosition, SignalMarker3D,
+    SignalizedJunction, TrafficFlowConfig, TrafficSign, TrafficStepStats, WalkExit, WalkLeg,
+    WalkRoute, are_vertically_separated,
 };
 pub use schema::{Command, CommandResult, DomainEvent, StepResult, WorldSnapshot};
 pub use signal::{SignalColor, SignalController, SignalGroup, SignalSnapshot, SignalTimingConfig};

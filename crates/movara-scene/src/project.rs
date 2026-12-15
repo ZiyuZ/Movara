@@ -1,0 +1,717 @@
+//! A saved project owns the layout. Original files are retained for provenance only.
+use crate::invalid;
+use movara_core::road_layout::{LaneSpeed, RoadSpec, RoadType};
+use movara_core::{CoreError, RoadLayout, RoadNetwork, parse_xodr};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{collections::BTreeMap, path::Path, sync::Arc};
+use uuid::Uuid;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectRevision {
+    pub project_id: Uuid,
+    pub revision: u64,
+}
+
+#[derive(Debug)]
+pub enum ProjectAction {
+    Apply(Vec<LayoutEdit>),
+    Undo,
+    Redo,
+}
+
+#[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct History {
+    undo: Vec<Vec<LayoutEdit>>,
+    redo: Vec<Vec<LayoutEdit>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RoadProject {
+    version: u32,
+    project_id: Uuid,
+    revision: u64,
+    cloned_from: Option<ProjectRevision>,
+    layout: RoadLayout,
+    source: Option<Arc<SourceDocument>>,
+    history: History,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    controls: BTreeMap<String, JunctionControl>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "format", deny_unknown_fields)]
+enum SourceDocument {
+    Polyline {
+        points: Vec<[f64; 2]>,
+        fit: crate::FitReport,
+    },
+    OpenDrive {
+        revision: [u16; 2],
+        sha256: String,
+        xml: String,
+        source_only: BTreeMap<String, usize>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RoadSettings {
+    pub name: Option<String>,
+    pub types: Option<Vec<RoadType>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JunctionControl {
+    Signals,
+    AllStop,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum LayoutEdit {
+    DrawCurve {
+        id: i64,
+        start: [f64; 2],
+        through: [f64; 2],
+        end: [f64; 2],
+        crossing: bool,
+    },
+    JunctionControl {
+        id: String,
+        control: Option<JunctionControl>,
+    },
+    ExtendStreet {
+        id: String,
+        end: [f64; 2],
+    },
+    Street {
+        id: String,
+        #[serde(default)]
+        extensions: Vec<[f64; 2]>,
+        through: Option<[f64; 2]>,
+        start: [f64; 2],
+        end: [f64; 2],
+        crossing: bool,
+    },
+    StreetCrossing {
+        id: String,
+        crossing: bool,
+    },
+    // History stores the exact primitive so undo never has to refit an arc.
+    StreetGeometry {
+        id: String,
+        geometries: Vec<movara_core::PlanGeometry>,
+        crossing: bool,
+    },
+    Roads {
+        id: String,
+        set: RoadSettings,
+    },
+    LaneSpeeds {
+        road: String,
+        section: usize,
+        lane: i32,
+        speeds: Vec<LaneSpeed>,
+    },
+    AddRoad {
+        road: Box<RoadSpec>,
+        /// Preserve the order used for compiled lane indices when restoring a road.
+        index: Option<usize>,
+    },
+    RemoveRoad {
+        id: String,
+    },
+}
+
+impl RoadProject {
+    pub fn blank(name: String) -> Self {
+        Self {
+            version: 2,
+            project_id: Uuid::new_v4(),
+            revision: 0,
+            cloned_from: None,
+            history: History::default(),
+            controls: BTreeMap::new(),
+            layout: RoadLayout {
+                name,
+                ..Default::default()
+            },
+            source: None,
+        }
+    }
+
+    pub fn import_xodr(path: &Path) -> Result<Self, CoreError> {
+        let xml = String::from_utf8(crate::read(path)?).map_err(invalid)?;
+        let name = path.file_stem().unwrap_or_default().to_string_lossy();
+        Self::from_xodr(&name, xml).map_err(|e| invalid(format!("{}: {e}", path.display())))
+    }
+
+    /// Parse uploaded XML without interpreting the client's file name as a server path.
+    pub fn from_xodr(name: &str, xml: String) -> Result<Self, CoreError> {
+        let mut map = parse_xodr(&xml)?;
+        if map.layout.roads.is_empty() {
+            return Err(invalid("OpenDRIVE input contains no roads"));
+        }
+        if map.layout.name.trim().is_empty() {
+            map.layout.name = name.to_owned();
+        }
+        Ok(Self {
+            layout: map.layout,
+            source: Some(Arc::new(SourceDocument::OpenDrive {
+                revision: [map.rev_major, map.rev_minor],
+                sha256: format!("{:x}", Sha256::digest(xml.as_bytes())),
+                xml,
+                source_only: map.source_only,
+            })),
+            ..Self::blank(String::new())
+        })
+    }
+
+    /// Import one planar survey run. Never refit an existing analytic road.
+    pub fn from_polyline(
+        name: &str,
+        points: Vec<[f64; 2]>,
+        tolerance_m: f64,
+    ) -> Result<Self, CoreError> {
+        let (road, fit) = crate::road_project::fit_street(&points, tolerance_m)?;
+        let mut project = Self::blank(name.to_owned());
+        project.layout.roads.push(road);
+        project.source = Some(Arc::new(SourceDocument::Polyline { points, fit }));
+        Ok(project)
+    }
+
+    pub fn source_fit(&self) -> Option<&crate::FitReport> {
+        match self.source.as_deref()? {
+            SourceDocument::Polyline { fit, .. } => Some(fit),
+            SourceDocument::OpenDrive { .. } => None,
+        }
+    }
+
+    pub fn layout(&self) -> &RoadLayout {
+        &self.layout
+    }
+
+    /// Physical approaches and connectors derived from this revision.
+    pub fn resolved_layout(&self) -> Result<std::borrow::Cow<'_, RoadLayout>, CoreError> {
+        crate::road_project::resolve(&self.layout, &self.controls)
+    }
+
+    pub fn junction_control(&self, id: &str) -> Option<JunctionControl> {
+        self.controls.get(id).copied()
+    }
+
+    pub fn base(&self) -> ProjectRevision {
+        ProjectRevision {
+            project_id: self.project_id,
+            revision: self.revision,
+        }
+    }
+
+    pub fn cloned_from(&self) -> Option<ProjectRevision> {
+        self.cloned_from
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.history.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.history.redo.is_empty()
+    }
+
+    /// A new identity and independent edit history, retaining immutable input data.
+    pub fn clone_project(&self) -> Self {
+        Self {
+            cloned_from: Some(self.base()),
+            layout: self.layout.clone(),
+            controls: self.controls.clone(),
+            source: self.source.clone(),
+            ..Self::blank(String::new())
+        }
+    }
+
+    pub fn source_only(&self) -> Option<&BTreeMap<String, usize>> {
+        match self.source.as_deref()? {
+            SourceDocument::OpenDrive { source_only, .. } => Some(source_only),
+            SourceDocument::Polyline { .. } => None,
+        }
+    }
+
+    /// Empty drafts can be saved, but have no network to run.
+    pub fn compile(&self) -> Result<Option<RoadNetwork>, CoreError> {
+        self.validate_metadata()?;
+        let resolved = self.resolved_layout()?;
+        for id in self.controls.keys() {
+            if !resolved.junctions[self.layout.junctions.len()..]
+                .iter()
+                .any(|j| &j.id == id)
+            {
+                return Err(invalid(format!("Unknown generated junction {id}")));
+            }
+        }
+        compile_layout(&self.layout, &resolved)
+    }
+
+    fn validate_metadata(&self) -> Result<(), CoreError> {
+        if self.project_id.is_nil()
+            || self.cloned_from.is_some_and(|origin| {
+                origin.project_id.is_nil() || origin.project_id == self.project_id
+            })
+        {
+            return Err(invalid("Invalid project identity"));
+        }
+        if self.version != 2 {
+            return Err(invalid(format!(
+                "Unsupported road project version {}",
+                self.version
+            )));
+        }
+        if let Some(SourceDocument::OpenDrive { xml, sha256, .. }) = self.source.as_deref()
+            && format!("{:x}", Sha256::digest(xml.as_bytes())) != *sha256
+        {
+            return Err(invalid("OpenDRIVE source checksum mismatch"));
+        }
+        Ok(())
+    }
+
+    /// Compile a private candidate before advancing either history stack.
+    pub fn transact(
+        &mut self,
+        base: ProjectRevision,
+        action: ProjectAction,
+    ) -> Result<Option<RoadNetwork>, CoreError> {
+        if base != self.base() {
+            return Err(invalid(format!(
+                "Expected project {} revision {}, got {} revision {}",
+                self.project_id, self.revision, base.project_id, base.revision
+            )));
+        }
+        self.validate_metadata()?;
+        let revision = self
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| invalid("Project revision overflow"))?;
+        let edits = match &action {
+            ProjectAction::Apply(edits) => edits,
+            ProjectAction::Undo => self
+                .history
+                .undo
+                .last()
+                .ok_or_else(|| invalid("Nothing to undo"))?,
+            ProjectAction::Redo => self
+                .history
+                .redo
+                .last()
+                .ok_or_else(|| invalid("Nothing to redo"))?,
+        };
+        if edits.is_empty() {
+            return Err(invalid("Expected at least one edit"));
+        }
+        let mut layout = self.layout.clone();
+        let mut controls = self.controls.clone();
+        let mut inverse = Vec::with_capacity(edits.len());
+        for (i, edit) in edits.iter().enumerate() {
+            inverse.push(
+                edit.apply(&mut layout, &mut controls)
+                    .map_err(|e| invalid(format!("edit {i}: {e}")))?,
+            );
+        }
+        if layout == self.layout && controls == self.controls {
+            return Err(invalid("Batch leaves the project unchanged"));
+        }
+        // Removing a crossing also removes its override. Restore both on undo.
+        let resolved = crate::road_project::resolve(&layout, &controls)?;
+        if !controls.is_empty() {
+            let mut stale = Vec::new();
+            for (id, control) in &controls {
+                if !resolved.junctions[layout.junctions.len()..]
+                    .iter()
+                    .any(|j| &j.id == id)
+                {
+                    if !self.controls.contains_key(id)
+                        || edits
+                            .iter()
+                            .any(|e| matches!(e,LayoutEdit::JunctionControl{id:k,..} if k==id))
+                    {
+                        return Err(invalid(format!("Unknown generated junction {id}")));
+                    }
+                    stale.push((id.clone(), *control));
+                }
+            }
+            for (id, control) in stale {
+                controls.remove(&id);
+                inverse.push(LayoutEdit::JunctionControl {
+                    id,
+                    control: Some(control),
+                });
+            }
+        }
+        let network = compile_layout(&layout, &resolved)?;
+        inverse.reverse();
+        match action {
+            ProjectAction::Apply(_) => {
+                self.history.undo.push(inverse);
+                self.history.redo.clear();
+            }
+            ProjectAction::Undo => {
+                self.history.undo.pop();
+                self.history.redo.push(inverse);
+            }
+            ProjectAction::Redo => {
+                self.history.redo.pop();
+                self.history.undo.push(inverse);
+            }
+        }
+        self.layout = layout;
+        self.controls = controls;
+        self.revision = revision;
+        Ok(network)
+    }
+}
+
+fn compile_layout(
+    layout: &RoadLayout,
+    resolved: &RoadLayout,
+) -> Result<Option<RoadNetwork>, CoreError> {
+    if layout.roads.is_empty() && layout.junctions.is_empty() {
+        return Ok(None);
+    }
+
+    let network = RoadNetwork::from_layout(resolved, 2.5)?;
+    if layout.roads.iter().any(|r| r.auto_junctions) {
+        crate::road_project::check_explicit(layout, &network)?;
+    }
+    Ok(Some(network))
+}
+
+impl LayoutEdit {
+    /// Return the inverse operation, keeping only the data changed by this edit.
+    fn apply(
+        &self,
+        layout: &mut RoadLayout,
+        controls: &mut BTreeMap<String, JunctionControl>,
+    ) -> Result<Self, CoreError> {
+        let index = |id: &str| {
+            layout
+                .roads
+                .iter()
+                .position(|r| r.id == id)
+                .ok_or_else(|| invalid(format!("Unknown road {id}")))
+        };
+        match self.clone() {
+            Self::DrawCurve {
+                id,
+                start,
+                through,
+                end,
+                crossing,
+            } => Self::AddRoad {
+                road: Box::new(crate::curved_street(id, start, through, end, crossing)?),
+                index: None,
+            }
+            .apply(layout, controls),
+            Self::JunctionControl { id, control } => {
+                let previous = match control {
+                    Some(v) => controls.insert(id.clone(), v),
+                    None => controls.remove(&id),
+                };
+                Ok(Self::JunctionControl {
+                    id,
+                    control: previous,
+                })
+            }
+            Self::ExtendStreet { id, end } => {
+                let mut road = layout.roads[index(&id)?].clone();
+                if !road.auto_junctions {
+                    return Err(invalid("Only drawn streets can be extended"));
+                }
+                crate::road_project::extend_street(&mut road, end)?;
+                Self::StreetGeometry {
+                    id,
+                    geometries: road.geometries,
+                    crossing: !road.objects.is_empty(),
+                }
+                .apply(layout, controls)
+            }
+            Self::StreetCrossing { id, crossing } => {
+                let geometries = layout.roads[index(&id)?].geometries.clone();
+                Self::StreetGeometry {
+                    id,
+                    geometries,
+                    crossing,
+                }
+                .apply(layout, controls)
+            }
+            Self::Street {
+                id,
+                extensions,
+                start,
+                through,
+                end,
+                crossing,
+            } => {
+                let number = id.parse::<i64>().map_err(invalid)?;
+                let mut next = if let Some(middle) = through {
+                    crate::curved_street(number, start, middle, end, crossing)?
+                } else {
+                    crate::straight_street(number, start, end, crossing)?
+                };
+                for point in extensions {
+                    crate::road_project::extend_street(&mut next, point)?;
+                }
+                Self::StreetGeometry {
+                    id,
+                    geometries: next.geometries,
+                    crossing,
+                }
+                .apply(layout, controls)
+            }
+            Self::StreetGeometry {
+                id,
+                geometries,
+                crossing,
+            } => {
+                let at = index(&id)?;
+                let r = &mut layout.roads[at];
+                if !r.auto_junctions {
+                    return Err(invalid("Only drawn streets have editable geometry"));
+                }
+                let last = geometries
+                    .last()
+                    .ok_or_else(|| invalid("Missing street geometry"))?;
+                r.length = last.s + last.length;
+                let old = std::mem::replace(&mut r.geometries, geometries);
+                let had_crossing = !r.objects.is_empty();
+                r.objects = crate::road_project::street_crossing(
+                    id.parse().map_err(invalid)?,
+                    r.length,
+                    crossing,
+                );
+                Ok(Self::StreetGeometry {
+                    id,
+                    geometries: old,
+                    crossing: had_crossing,
+                })
+            }
+            Self::Roads { id, mut set } => {
+                let at = index(&id)?;
+                let road = &mut layout.roads[at];
+                if set.name.is_none() && set.types.is_none() {
+                    return Err(invalid("Expected at least one road setting"));
+                }
+                if let Some(name) = &mut set.name {
+                    std::mem::swap(&mut road.name, name);
+                }
+                if let Some(types) = &mut set.types {
+                    std::mem::swap(&mut road.types, types);
+                }
+                Ok(Self::Roads { id, set })
+            }
+            Self::LaneSpeeds {
+                road,
+                section,
+                lane,
+                mut speeds,
+            } => {
+                let at = index(&road)?;
+                let target = layout.roads[at]
+                    .lane_sections
+                    .get_mut(section)
+                    .and_then(|s| s.left.iter_mut().chain(&mut s.right).find(|l| l.id == lane))
+                    .ok_or_else(|| {
+                        invalid(format!("Unknown road {road} section {section} lane {lane}"))
+                    })?;
+                std::mem::swap(&mut target.speeds, &mut speeds);
+                Ok(Self::LaneSpeeds {
+                    road,
+                    section,
+                    lane,
+                    speeds,
+                })
+            }
+            Self::AddRoad { road, index } => {
+                let at = index.unwrap_or(layout.roads.len());
+                if at > layout.roads.len() {
+                    return Err(invalid(format!(
+                        "Invalid insertion index {at} for road {}",
+                        road.id
+                    )));
+                }
+                if layout.roads.iter().any(|other| other.id == road.id) {
+                    return Err(invalid(format!("Duplicate road {}", road.id)));
+                }
+                let id = road.id.clone();
+                layout.roads.insert(at, *road);
+                Ok(Self::RemoveRoad { id })
+            }
+            Self::RemoveRoad { id } => {
+                let at = index(&id)?;
+                let road = Box::new(layout.roads.remove(at));
+                Ok(Self::AddRoad {
+                    road,
+                    index: Some(at),
+                })
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn invalid_or_outdated_batch_cannot_mutate_draft_or_history() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets/maps/Town10HD_Opt/Town10HD_Opt.xodr");
+        let mut project = RoadProject::import_xodr(&path).unwrap();
+        let key = project.compile().unwrap().unwrap().driving_lanes[0]
+            .key
+            .clone();
+        let batch = |mps: f64| {
+            ProjectAction::Apply(
+                serde_json::from_value(json!([
+                    {"kind":"roads","id":key.road_id,"set":{"name":"renamed"}},
+                    {"kind":"lane_speeds","road":key.road_id,"section":key.section_index,
+                     "lane":key.lane_id,"speeds":[{"s_offset":0.,"mps":mps}]}
+                ]))
+                .unwrap(),
+            )
+        };
+        let start = project.base();
+        project.transact(start, batch(5.)).unwrap();
+        project
+            .transact(project.base(), ProjectAction::Undo)
+            .unwrap();
+        let unchanged = project.clone();
+        assert!(project.transact(start, batch(7.)).is_err());
+        assert!(project.transact(project.base(), batch(-1.)).is_err());
+        let copy = project.clone_project();
+        assert!(project.transact(copy.base(), ProjectAction::Redo).is_err());
+        assert_eq!(project, unchanged);
+        assert!(project.can_redo());
+        assert!(!copy.can_redo());
+        assert!(Arc::ptr_eq(
+            project.source.as_ref().unwrap(),
+            copy.source.as_ref().unwrap()
+        ));
+        project
+            .transact(project.base(), ProjectAction::Redo)
+            .unwrap();
+        assert_ne!(copy.layout(), project.layout());
+        let removed = ProjectAction::Apply(vec![LayoutEdit::RemoveRoad { id: key.road_id }]);
+        let prior = project.clone();
+        assert!(project.transact(project.base(), removed).is_err());
+        assert_eq!(project, prior);
+    }
+    #[test]
+    fn junction_controls_follow_street_geometry_and_history() -> Result<(), CoreError> {
+        let mut p = RoadProject::blank("Cross".into());
+        let apply =
+            |p: &mut RoadProject, edit| p.transact(p.base(), ProjectAction::Apply(vec![edit]));
+        for (i, a, b) in [(1, [-60., 0.], [60., 0.]), (2, [0., -60.], [0., 60.])] {
+            apply(
+                &mut p,
+                LayoutEdit::AddRoad {
+                    road: Box::new(crate::straight_street(i, a, b, true)?),
+                    index: None,
+                },
+            )?;
+        }
+        let id = p.resolved_layout()?.junctions[0].id.clone();
+        let stop = LayoutEdit::JunctionControl {
+            id: id.clone(),
+            control: Some(JunctionControl::AllStop),
+        };
+        let net = apply(&mut p, stop.clone())?.unwrap();
+        assert!(net.signalized_junctions.is_empty());
+        assert_eq!(
+            net.signals
+                .iter()
+                .filter(|s| s.sign.is_some() && !s.dynamic)
+                .count(),
+            4
+        );
+        assert_eq!(net.crosswalks.len(), 4);
+        // Exercise each arm independently. A sign must hold the vehicle behind
+        // the stop line, then let it enter the same compiled connector.
+        for sign in &net.signals {
+            assert_eq!(sign.sign, Some(movara_core::TrafficSign::Stop));
+            let approach = sign.lane_indices[0];
+            let mut single = net.clone();
+            single.entry_lanes = vec![approach];
+            let config = movara_core::TrafficFlowConfig {
+                target_vehicle_count: 1,
+                target_cyclist_count: Some(0),
+                target_pedestrian_count: Some(0),
+                ..Default::default()
+            };
+            let mut world =
+                movara_core::OpenWorldTraffic::new_with_clear_junctions(single, config, 2026)?;
+            let mut stopped = 0;
+            for _ in 0..1000 {
+                world.step(0.02)?;
+                let car = &world.vehicles()[0];
+                if car.lane_index != approach {
+                    break;
+                }
+                if car.speed == 0. {
+                    assert!(
+                        car.s_along_lane + config.vehicle_length / 2.
+                            < net.driving_lanes[approach].length - 4.5
+                    );
+                    stopped += 1;
+                }
+            }
+            assert!(stopped >= 50);
+            assert!(net.driving_lanes[world.vehicles()[0].lane_index].is_junction_lane);
+        }
+        assert_eq!(
+            net.driving_lanes
+                .iter()
+                .filter(|l| l.is_junction_lane)
+                .count(),
+            12
+        );
+        let mut p: RoadProject = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+        assert!(
+            p.clone_project()
+                .compile()?
+                .unwrap()
+                .signalized_junctions
+                .is_empty()
+        );
+        assert_eq!(
+            p.transact(p.base(), ProjectAction::Undo)?
+                .unwrap()
+                .signalized_junctions
+                .len(),
+            1
+        );
+        p.transact(p.base(), ProjectAction::Redo)?;
+        let shifted = LayoutEdit::Street {
+            extensions: vec![],
+            through: None,
+            id: "2".into(),
+            start: [90., -60.],
+            end: [90., 60.],
+            crossing: false,
+        };
+        let net = apply(&mut p, shifted)?.unwrap();
+        assert_eq!(net.crosswalks.len(), 1);
+        assert!(p.controls.is_empty());
+        assert!(apply(&mut p, stop).is_err());
+        let net = p.transact(p.base(), ProjectAction::Undo)?.unwrap();
+        assert_eq!(net.signals.len(), 4);
+        assert_eq!(p.junction_control(&id), Some(JunctionControl::AllStop));
+        p.transact(p.base(), ProjectAction::Redo)?;
+        assert!(p.controls.is_empty());
+        Ok(())
+    }
+}

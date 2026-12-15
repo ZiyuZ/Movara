@@ -1,6 +1,73 @@
-# 从命令行编辑街区
+# 从命令行编辑工程
 
-原生命令 `movara-scene` 读取 v1 道路工程和同目录的外观配置。Agent 可通过标准输入提交一批修改，先预览结果，再将通过检查的工程另存为新文件。原生命令无需 Python。所有坐标和尺寸均以米为单位。
+原生命令 `movara-scene` 支持参数化道路工程和街区工程。两者都使用 `*.movara.json`，通过 `version` 区分。命令从标准输入读取修改，向标准输出写入 JSON。失败时向标准错误写入原因。长度以米为单位。
+
+## 参数化道路工程
+
+`blank` 新建 v2 空白草稿。`import` 将 OpenDRIVE 转成内部道路定义并编译检查，成功后才写入新文件。保存的是参数化定义和来源记录，打开时可重新编译。空白草稿的 `network_compiled` 为 `false`，添加道路后才能试跑。以下命令在仓库根目录执行，输出路径需尚未使用。
+
+```sh
+cargo build -p movara-scene --bin movara-scene
+cli=.cache/target/debug/movara-scene
+"$cli" .local/blank.movara.json blank
+"$cli" .local/town.movara.json import assets/maps/Town10HD_Opt/Town10HD_Opt.xodr
+"$cli" .local/town.movara.json validate
+```
+
+`inspect` 输出完整工程。内部 `layout` 保留道路、车道、路口、标线、信号、对象轮廓和横坡参数。`source` 保存原始 XML、版本与 SHA-256，编译读取 `layout` 和自动路口控制设置 `controls`，重开时校验原文摘要。导入报告中的 `source_only` 统计部分仅存于原文的元素，例如外部控制器和厂商扩展。横坡参与车道、路面、标线和设施定位。对象轮廓保存在工程中，过街区域仍使用矩形近似。
+
+`apply` 从标准输入接收操作数组。每个批次占用一个撤销步骤。预览、校验和失败的操作保留原文件及其历史。删除最后一条道路后，引用关系完整且没有路口的工程可恢复为空白草稿。
+
+| `kind` | 参数 | 含义 |
+| --- | --- | --- |
+| `roads` | 字符串 `id`、`set` | 修改 `name` 或整体替换道路类型与限速分段 `types` |
+| `street` | 字符串 `id`、坐标对 `start` 与 `end`、可选坐标对 `through`、可选端点数组 `extensions`、布尔值 `crossing` | 整体替换参考线和横道设置。首段有途经点时创建圆弧，省略时使用直线。后续端点依次相切连接。保留名称及限速记录 |
+| `extend_street` | 字符串 `id`、新端点 `end` | 沿当前末端的方向[相切续画](authoring.md#相切续画)一段，保留已有各段 |
+| `street_crossing` | 字符串 `id`、布尔值 `crossing` | 单独切换自绘道路横道，保持参考线参数不变 |
+| `junction_control` | 自动路口 `id`、`control` | `signals` 设置信号控制，`all_stop` 设置全向停车让行，`null` 恢复默认控制 |
+| `lane_speeds` | 字符串 `road`、从零开始的 `section`、带符号的 `lane`、`speeds` | 替换该车道段的限速数组。`s_offset` 沿参考线计量，`mps` 为米每秒。空数组清除车道覆盖 |
+| `add_road` | `road`、可选的 `index` | 添加完整内部道路定义，字段与 `inspect` 的 `project.layout.roads` 中的记录一致。省略位置时追加到末尾 |
+| `remove_road` | 字符串 `id` | 移除道路。批次结束时检查其余道路和路口的引用 |
+
+### 点列导入与曲线创建
+
+已有解析曲线的 OpenDRIVE 文件直接使用 `import`。`import-polyline POINTS.json TOLERANCE_M` 供仅有测量点的单段道路使用。输入为按行进顺序排列的米制平面 XY 坐标数组，起终点弦长为 10 至 5,000 米。误差上限由调用方按测量精度给出。
+
+工具固定两端，先检查所有点到直线的距离。超出容差时至少需要五个点，圆心约束在弦的垂直平分线上，按最小二乘法求解。检查点序、半径与最大顶点径向误差。误差只衡量输入顶点，不承诺相邻点间的真实道路形状。无法由单条直线或劣弧解释的输入需要先分段。成功后保留原始点列，`source_fit` 报告容差、最大顶点误差和圆弧半径。直线半径为 `null`。
+
+`draw_curve` 根据作者给出的起点、途经点和终点创建一条圆弧道路。圆弧小于半圆，半径至少 9.5 米。两种入口都创建双向各一车道和两侧人行道，独立保存解析几何。生成的直路和圆弧路均参与[自动路口](authoring.md#自动路口)编译。
+
+```sh
+printf '%s\n' '[[0,0],[10,5],[20,6],[30,5],[40,0]]' > .local/survey.json
+"$cli" .local/survey.movara.json import-polyline .local/survey.json 0.5
+printf '%s\n' '[{"kind":"draw_curve","id":7,"start":[0,0],"through":[20,5],"end":[40,0],"crossing":true}]' |
+  "$cli" .local/blank.movara.json apply --output .local/curve.movara.json
+printf '%s\n' '[{"kind":"extend_street","id":"7","end":[80,0]}]' |
+  "$cli" .local/curve.movara.json apply --output .local/compound.movara.json
+"$cli" .local/curve.movara.json lane-station 7 0 -1 8
+"$cli" .local/curve.movara.json lane-at-road 7 0 -1 15
+```
+
+`lane-station` 的参数依次为编译后的道路 ID、从零开始的车道段序号、带符号的车道 ID 和从车道段入口起算的中心线平面弧长。`lane-at-road` 的最后一个参数改用道路参考线里程。两者都返回 `road_s`、`lane_s`、`lane_length`、三维位置、航向、俯仰、横滚、曲率与宽度。结果定义见[连续车道查询](../core/network.md#连续车道查询)。
+
+参数化工程导入与校验报告的 `lane_joins` 为检查的车道接缝数。`discontinuities` 列出位置间隙超过 1 厘米或航向、俯仰、横滚任一变化超过 0.001 弧度的接缝。每条记录标明两侧车道、道路里程和曲率变化。阈值用于筛查，接缝需要结合源数据和通行方向复核。
+
+### 撤销、重做与克隆
+
+新工程分配独立的 `project_id`，初始 `revision` 为 0。`apply`、`undo`、`redo` 成功后修订号递增。三个命令都支持 `--dry-run` 预览、`--output` 另存为新文件，以及在输出路径后追加 `--expect-preview TOKEN` 核对预览。`validate` 返回 `can_undo`、`can_redo` 和当前文件的 `base`。将 `--expect-base TOKEN` 放在操作末尾即可校验输入。两个文件即使工程身份和修订号相同，内容不同也会生成不同的基准令牌。
+
+`clone --output` 从当前修订创建独立工程。`cloned_from` 记录来源工程身份和修订。新工程可以独立打开，保留道路、车道、信号等标识，撤销和重做历史从空栈开始。以下命令接续前面的 Town10 示例。
+
+```sh
+"$cli" .local/town.movara.json apply --output .local/edited.movara.json <<'JSON'
+[{"kind":"roads","id":"7","set":{"name":"Research approach"}}]
+JSON
+"$cli" .local/edited.movara.json undo --output .local/restored.movara.json
+"$cli" .local/restored.movara.json redo --output .local/reapplied.movara.json
+"$cli" .local/reapplied.movara.json clone --output .local/experiment.movara.json
+```
+
+v2 编辑范围集中在道路。下文的外观编辑、网格生成、里程查询与 SVG 预览适用于 v1 街区工程。
 
 ## 原生命令
 

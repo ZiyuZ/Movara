@@ -533,3 +533,234 @@ fn native_vehicle_negotiates_an_unsignalized_crossing_and_resumes() {
     }
     panic!("traffic did not resume");
 }
+
+#[test]
+fn destination_controls_crossing_and_holds_after_arrival() {
+    use movara_core::{SidewalkPosition, WalkExit};
+    let mut world = OpenWorldTraffic::new(
+        crossing_network(false),
+        TrafficFlowConfig {
+            target_vehicle_count: 0,
+            target_cyclist_count: Some(0),
+            target_pedestrian_count: Some(1),
+            ..Default::default()
+        },
+        42,
+    )
+    .unwrap();
+    let p = &world.pedestrians()[0];
+    let id = p.id;
+    let start = SidewalkPosition {
+        sidewalk: p.sidewalk_index,
+        s: p.s_along_path,
+    };
+    let target = SidewalkPosition {
+        sidewalk: 1 - start.sidewalk,
+        s: 40.,
+    };
+    let route = world.pedestrian_route(start, target).unwrap();
+    assert_eq!(route.legs.len(), 2);
+    assert_eq!(route.legs[0].exit, WalkExit::Crosswalk(0));
+    assert_eq!(route.legs[1].exit, WalkExit::Destination);
+    assert!((route.distance_m - ((route.legs[0].to_s - start.s).abs() + 5.5 + 20.)).abs() < 1e-7);
+    world.set_pedestrian_destination(id, Some(target)).unwrap();
+    for s in [f64::NAN, -1., 81.] {
+        assert!(
+            world
+                .set_pedestrian_destination(id, Some(SidewalkPosition { s, ..target }))
+                .is_err()
+        );
+        assert_eq!(world.pedestrians()[0].destination(), Some(target));
+    }
+    world.set_signal_override(SignalGroup::NorthSouth, Some(SignalColor::Red));
+    for _ in 0..350 {
+        world.step(DT).unwrap();
+    }
+    assert!(matches!(
+        world.pedestrians()[0].behavior,
+        PedestrianBehaviorState::WaitingAtCrosswalk { crosswalk_id: 0 }
+    ));
+    world.set_signal_override(SignalGroup::NorthSouth, Some(SignalColor::Green));
+    let mut crossed = false;
+    for _ in 0..1500 {
+        let prior = world.pedestrians()[0].pose.position;
+        world.step(DT).unwrap();
+        let p = &world.pedestrians()[0];
+        assert!((prior.x - p.pose.position.x).hypot(prior.y - p.pose.position.y) < 0.07);
+        if matches!(p.behavior, PedestrianBehaviorState::Crossing { .. }) && !crossed {
+            crossed = true;
+            assert!(world.set_pedestrian_destination(id, Some(start)).is_err());
+        }
+        if world.pedestrians()[0].has_arrived() {
+            break;
+        }
+    }
+    let p = &world.pedestrians()[0];
+    assert!(crossed && p.has_arrived());
+    assert_eq!(p.sidewalk_index, target.sidewalk);
+    assert_eq!(p.s_along_path, target.s);
+    assert_eq!(p.speed, 0.);
+    let pose = p.pose;
+    for _ in 0..100 {
+        world.step(DT).unwrap();
+    }
+    assert_eq!(world.pedestrians()[0].pose, pose);
+
+    // Passing a crossing on the same sidewalk must not force an unwanted turn.
+    let onward = SidewalkPosition {
+        sidewalk: target.sidewalk,
+        s: if route.legs[1].from.s > 40. { 75. } else { 5. },
+    };
+    world.set_pedestrian_destination(id, Some(onward)).unwrap();
+    for _ in 0..1700 {
+        world.step(DT).unwrap();
+        let p = &world.pedestrians()[0];
+        assert!(matches!(
+            p.behavior,
+            PedestrianBehaviorState::SidewalkWalk { .. }
+        ));
+        if p.has_arrived() {
+            break;
+        }
+    }
+    assert_eq!(world.pedestrians()[0].s_along_path, onward.s);
+    assert!(world.pedestrians()[0].has_arrived());
+    world.set_pedestrian_destination(id, None).unwrap();
+    world.step(DT).unwrap();
+    assert_ne!(world.pedestrians()[0].s_along_path, onward.s);
+}
+
+#[test]
+fn routing_uses_nearest_viable_crossing_or_reports_disconnected_paths() {
+    use movara_core::{SidewalkPosition, WalkExit};
+    let mut network = crossing_network(false);
+    let mut other = network.crosswalks[0].clone();
+    other.center.x = 15.;
+    network.crosswalks.push(other);
+    let world_for = |net| {
+        OpenWorldTraffic::new(
+            net,
+            TrafficFlowConfig {
+                target_vehicle_count: 0,
+                target_cyclist_count: Some(0),
+                target_pedestrian_count: Some(0),
+                ..Default::default()
+            },
+            7,
+        )
+        .unwrap()
+    };
+    let world = world_for(network.clone());
+    let a = SidewalkPosition {
+        sidewalk: 0,
+        s: 67.,
+    };
+    let b = SidewalkPosition {
+        sidewalk: 1,
+        s: 20.,
+    };
+    let route = world.pedestrian_route(a, b).unwrap();
+    assert_eq!(route.legs[0].exit, WalkExit::Crosswalk(1));
+    assert!((route.distance_m - 12.5).abs() < 1e-8);
+    assert_eq!(
+        world.pedestrian_route(b, a).unwrap().distance_m,
+        route.distance_m
+    );
+    network.crosswalks.clear();
+    assert!(world_for(network).pedestrian_route(a, b).is_err());
+}
+
+#[test]
+fn town10_walker_follows_a_multiblock_route_to_the_selected_position() {
+    use movara_core::{SidewalkPosition, WalkExit};
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/maps/Town10HD_Opt/Town10HD_Opt.xodr");
+    let map = parse_xodr_file(&source).unwrap();
+    let network = RoadNetwork::from_layout(&map.layout, 2.5).unwrap();
+    let mut world = OpenWorldTraffic::new(
+        network,
+        TrafficFlowConfig {
+            target_vehicle_count: 0,
+            target_cyclist_count: Some(0),
+            target_pedestrian_count: Some(1),
+            ..Default::default()
+        },
+        42,
+    )
+    .unwrap();
+    let p = &world.pedestrians()[0];
+    let id = p.id;
+    let start = SidewalkPosition {
+        sidewalk: p.sidewalk_index,
+        s: p.s_along_path,
+    };
+    // Select a reachable destination by route complexity, without freezing a spawn pose.
+    let (goal, route) = (0..world.network().sidewalks.len())
+        .map(|sidewalk| {
+            let goal = SidewalkPosition {
+                sidewalk,
+                s: 0.5 * world.sidewalk_length(sidewalk).unwrap(),
+            };
+            (goal, world.pedestrian_route(start, goal).unwrap())
+        })
+        .filter(|(_, route)| {
+            route
+                .legs
+                .iter()
+                .any(|l| matches!(l.exit, WalkExit::Crosswalk(_)))
+        })
+        .max_by_key(|(_, route)| route.legs.len())
+        .unwrap();
+    assert!(route.legs.iter().any(|l| l.exit == WalkExit::Join));
+    let mut visited = vec![start.sidewalk];
+    let mut crossed = Vec::new();
+    world.set_pedestrian_destination(id, Some(goal)).unwrap();
+    for _ in 0..20000 {
+        let old = &world.pedestrians()[0];
+        let previous = old.pose.position;
+        let waiting = matches!(
+            old.behavior,
+            PedestrianBehaviorState::WaitingAtCrosswalk { .. }
+        );
+        world.step(0.05).unwrap();
+        let p = &world.pedestrians()[0];
+        let now = p.pose.position;
+        assert!(
+            (now.x - previous.x)
+                .hypot(now.y - previous.y)
+                .hypot(now.z - previous.z)
+                < 0.16
+        );
+        if visited.last() != Some(&p.sidewalk_index) {
+            visited.push(p.sidewalk_index);
+        }
+        if waiting && let PedestrianBehaviorState::Crossing { crosswalk_id, .. } = p.behavior {
+            crossed.push(crosswalk_id as usize);
+        }
+        if p.has_arrived() {
+            break;
+        }
+    }
+    let p = &world.pedestrians()[0];
+    assert!(p.has_arrived());
+    assert_eq!(p.s_along_path, goal.s);
+    assert_eq!(
+        visited,
+        route
+            .legs
+            .iter()
+            .map(|leg| leg.from.sidewalk)
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        crossed,
+        route
+            .legs
+            .iter()
+            .filter_map(|leg| match leg.exit {
+                WalkExit::Crosswalk(id) => Some(id),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    );
+}

@@ -4,7 +4,7 @@ use super::{NetworkPedestrian, OpenWorldTraffic, RoadNetwork, WalkingPath};
 use crate::entity::PedestrianBehaviorState;
 use crate::error::CoreError;
 use crate::math::{Pose3, normalize_angle};
-use crate::opendrive::map_error;
+use crate::road_layout::map_error;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -16,9 +16,12 @@ pub enum PedestrianModel {
     MovaraNative,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(super) struct Walker {
+    pub journey: Option<super::navigation::Journey>,
     pub pace: f64,
+    // Rotate through declared exits on repeated visits without touching traffic RNG.
+    pub branch: u64,
     // Distance still to walk before considering the crossing just left.
     pub last_crossing: Option<(u32, f64)>,
     pub turn_s: f64,
@@ -27,8 +30,10 @@ pub(super) struct Walker {
 impl Default for Walker {
     fn default() -> Self {
         Self {
+            journey: None,
             last_crossing: None,
             pace: 1.35,
+            branch: 0,
             turn_s: 0.0,
             enter_delay_s: 0.0,
         }
@@ -43,7 +48,7 @@ impl std::str::FromStr for PedestrianModel {
             "MovaraNative" => Ok(Self::MovaraNative),
             "SocialForce" => Ok(Self::SocialForce),
             "CollisionFreeSpeed" => Ok(Self::CollisionFreeSpeed),
-            _ => Err(crate::opendrive::parameter_error(
+            _ => Err(crate::road_layout::parameter_error(
                 "pedestrian_model",
                 format!("unknown walking law {name:?}"),
             )),
@@ -91,22 +96,52 @@ impl WalkingPath {
     }
 }
 
-/// Link nearly touching section ends on the same level. Account for reversed
-/// polylines. A spatial index avoids comparing every pair of sidewalks.
-pub(super) fn connect_sidewalks(network: &RoadNetwork) -> Result<Vec<WalkingPath>, CoreError> {
-    if !network.sidewalk_widths.is_empty()
-        && network.sidewalk_widths.len() != network.sidewalks.len()
-    {
-        return Err(map_error("expected one width per sidewalk"));
+impl RoadNetwork {
+    pub fn validate_sidewalks(&self) -> Result<(), CoreError> {
+        if self.sidewalk_keys.len() != self.sidewalks.len()
+            || self.sidewalk_widths.len() != self.sidewalks.len()
+            || self
+                .sidewalk_widths
+                .iter()
+                .any(|w| !w.is_finite() || *w < 0.)
+        {
+            return Err(map_error(
+                "expected one key and nonnegative width per sidewalk",
+            ));
+        }
+        let point = |end: super::SidewalkEnd| {
+            self.sidewalks
+                .get(end.path)
+                .and_then(|points| {
+                    if end.at_end {
+                        points.last()
+                    } else {
+                        points.first()
+                    }
+                })
+                .ok_or_else(|| map_error("unknown sidewalk endpoint"))
+        };
+        for &[a, b] in &self.sidewalk_links {
+            let (p, q) = (point(a)?, point(b)?);
+            if a == b || (p.z - q.z).abs() > 0.22 || (p.x - q.x).hypot(p.y - q.y) > 0.6 {
+                return Err(map_error(format!(
+                    "disconnected sidewalk endpoints {:?} and {:?}",
+                    self.sidewalk_keys[a.path], self.sidewalk_keys[b.path]
+                )));
+            }
+        }
+        Ok(())
     }
+}
+
+/// Use declared topology first. Infer only between unclaimed endpoints.
+pub(super) fn connect_sidewalks(network: &RoadNetwork) -> Result<Vec<WalkingPath>, CoreError> {
+    network.validate_sidewalks()?;
     let mut paths = Vec::new();
     let mut ends = BTreeMap::<(i64, i64), Vec<(usize, f64, Pose3)>>::new();
     for (i, points) in network.sidewalks.iter().enumerate() {
         let mut path = WalkingPath::new(points)?;
-        let width = network.sidewalk_widths.get(i).copied().unwrap_or(0.0);
-        if !width.is_finite() || width < 0.0 {
-            return Err(map_error("invalid sidewalk width"));
-        }
+        let width = network.sidewalk_widths[i];
         path.offset = ((width - 0.8) * 0.5).clamp(0.0, 0.43);
         for (s, dir) in [(0.0, 1.0), (path.length(), -1.0)] {
             let pose = path.pose(s, dir)?;
@@ -117,8 +152,19 @@ pub(super) fn connect_sidewalks(network: &RoadNetwork) -> Result<Vec<WalkingPath
         }
         paths.push(path);
     }
+    let mut declared = vec![[false; 2]; paths.len()];
+    for &[a, b] in &network.sidewalk_links {
+        for (from, to) in [(a, b), (b, a)] {
+            let side = usize::from(from.at_end);
+            declared[from.path][side] = true;
+            paths[from.path].exits[side].push((to.path, if to.at_end { -1. } else { 1. }));
+        }
+    }
     for (i, path) in paths.iter_mut().enumerate() {
         for (side, (s, dir)) in [(0.0, -1.0), (path.length(), 1.0)].into_iter().enumerate() {
+            if declared[i][side] {
+                continue;
+            }
             let pose = path.pose(s, dir)?;
             let p = pose.position;
             let mut best = f64::INFINITY;
@@ -129,14 +175,17 @@ pub(super) fn connect_sidewalks(network: &RoadNetwork) -> Result<Vec<WalkingPath
                         (p.y.floor() as i64).saturating_add(y),
                     );
                     for &(j, out, q) in ends.get(&cell).into_iter().flatten() {
-                        if i == j || (p.z - q.position.z).abs() > 0.22 {
+                        if i == j
+                            || declared[j][usize::from(out < 0.)]
+                            || (p.z - q.position.z).abs() > 0.22
+                        {
                             continue;
                         }
                         let angle = normalize_angle(q.yaw - pose.yaw).abs();
                         let distance = (p.x - q.position.x).hypot(p.y - q.position.y);
                         let cost = distance + 0.4 * angle;
                         if angle <= 1.65 && distance <= 0.6 && cost < best {
-                            path.exits[side] = Some((j, out));
+                            path.exits[side] = vec![(j, out)];
                             best = cost;
                         }
                     }

@@ -46,7 +46,6 @@ impl ConflictGraph {
         let segments: Vec<_> = lanes
             .iter()
             .map(|lane| {
-                let step = lane.length / (lane.polyline.len() - 1) as f64;
                 lane.polyline
                     .windows(2)
                     .enumerate()
@@ -54,8 +53,8 @@ impl ConflictGraph {
                         a: pair[0],
                         b: pair[1],
                         bounds: Bounds::of(pair),
-                        station: index as f64 * step,
-                        step,
+                        station: lane.stations[index],
+                        step: lane.stations[index + 1] - lane.stations[index],
                     })
                     .collect::<Vec<_>>()
             })

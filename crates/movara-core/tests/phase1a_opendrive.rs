@@ -71,10 +71,10 @@ fn synthetic_xodr_geometry_elevation_and_open_boundary_flow() {
     let map = parse_xodr(SYNTHETIC_XODR).expect("parse synthetic xodr");
     assert_eq!(map.rev_major, 1);
     assert_eq!(map.rev_minor, 8);
-    assert_eq!(map.roads.len(), 2);
+    assert_eq!(map.layout.roads.len(), 2);
 
     // Road 1: line length 40 with slope dz/ds = 0.05 from z = 10 -> z = 12
-    let r1 = &map.roads[0];
+    let r1 = &map.layout.roads[0];
     let end1 = r1.eval_reference_line(40.0).expect("eval road 1 end");
     assert!(approx_eq(end1.position.x, 40.0, 1e-6));
     assert!(approx_eq(end1.position.y, 0.0, 1e-6));
@@ -88,7 +88,7 @@ fn synthetic_xodr_geometry_elevation_and_open_boundary_flow() {
     assert!(approx_eq(lane1.position.z, 11.0, 1e-6));
 
     // Road 2: quarter circle radius 20 (curvature = 0.05) from (40, 0) heading 0 -> (60, 20) heading +pi/2
-    let r2 = &map.roads[1];
+    let r2 = &map.layout.roads[1];
     let end2 = r2.eval_reference_line(r2.length).expect("eval road 2 end");
     assert!(approx_eq(end2.position.x, 60.0, 1e-4));
     assert!(approx_eq(end2.position.y, 20.0, 1e-4));
@@ -160,7 +160,10 @@ fn real_roadrunner_local_maps_parse_and_simulate() {
             continue;
         }
         let xodr = parse_xodr_file(&path).unwrap_or_else(|e| panic!("parse {name}: {e}"));
-        assert!(!xodr.roads.is_empty(), "{name}: roads must not be empty");
+        assert!(
+            !xodr.layout.roads.is_empty(),
+            "{name}: roads must not be empty"
+        );
 
         let net = RoadNetwork::from_opendrive(&xodr, 2.5)
             .unwrap_or_else(|e| panic!("build network {name}: {e}"));
@@ -320,7 +323,7 @@ fn adversarial_lane_offset_left_lane_pitch_and_spiral_continuity() {
 </OpenDRIVE>"#;
 
     let map = parse_xodr(xodr).expect("parse offset ramp");
-    let r = &map.roads[0];
+    let r = &map.layout.roads[0];
     let right_mid = r.eval_lane_center(0, -1, 20.0).expect("right lane");
     let left_mid = r.eval_lane_center(0, 1, 20.0).expect("left lane");
     assert!(approx_eq(right_mid.position.y, 1.75, 1e-6));
@@ -379,7 +382,7 @@ fn adversarial_lane_offset_left_lane_pitch_and_spiral_continuity() {
         let xodr = parse_xodr_file(&path).expect("parse real map");
 
         // Geometry continuity check
-        for road in &xodr.roads {
+        for road in &xodr.layout.roads {
             for pair in road.geometries.windows(2) {
                 let end_s = pair[0].s + pair[0].length;
                 let sample = road.eval_reference_line(end_s).expect("eval geom end");

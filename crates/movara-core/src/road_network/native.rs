@@ -4,7 +4,7 @@ use super::{
     BrakeConfig, DirectedLane, LongitudinalStep, NativeImpact, NetworkPedestrian, NetworkVehicle,
     OpenWorldTraffic, PerceptionConfig, StopReason, TrafficModelParams, braking,
 };
-use crate::opendrive::parameter_error;
+use crate::road_layout::parameter_error;
 use crate::{CoreError, RoadHazard};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -398,7 +398,14 @@ impl Driver {
                 let occupant = (other.id, other.s_along_lane, other.speed);
                 frame.cars.push((other.lane_index, occupant));
                 if let Some(change) = other.lane_change {
-                    frame.cars.push((change.target_lane, occupant));
+                    frame.cars.push((
+                        change.target_lane,
+                        (
+                            other.id,
+                            change.target_station(&world.network, other.s_along_lane),
+                            other.speed,
+                        ),
+                    ));
                 }
             }
         }

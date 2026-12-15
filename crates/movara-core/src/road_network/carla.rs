@@ -4,7 +4,7 @@ use super::{NetworkVehicle, OpenWorldTraffic, RoadNetwork, TrafficModelPreset};
 use crate::carla_tm::{Control, Controller, Speed};
 use crate::error::CoreError;
 use crate::math::DeterministicRng;
-use crate::opendrive::parameter_error;
+use crate::road_layout::parameter_error;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet, VecDeque};
 
@@ -229,7 +229,7 @@ pub(super) fn crossing_lanes(network: &RoadNetwork) -> Vec<bool> {
     let lanes = &network.driving_lanes;
     let mut crosses = vec![false; lanes.len()];
     let mut pending = Vec::new();
-    let motor = |i: usize| !lanes[i].bicycle_only && lanes[i].speed_limit > 0.0;
+    let motor = |i: usize| !lanes[i].bicycle_only && lanes[i].can_traverse_from(0.);
     for lane in lanes {
         let Some(id) = lane.junction_id else { continue };
         if !signals.contains(&id)

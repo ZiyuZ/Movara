@@ -514,7 +514,7 @@ impl OpenWorldTraffic {
                     && change.progress >= 1. - 1e-9
                 {
                     car.lane_index = change.target_lane;
-                    car.s_along_lane = s.min(self.network.driving_lanes[car.lane_index].length);
+                    car.s_along_lane = change.target_station(&self.network, car.s_along_lane);
                     car.lane_change = None;
                 }
                 let sample = path.motion.at(t);

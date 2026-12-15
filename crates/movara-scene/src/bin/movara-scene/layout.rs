@@ -1,0 +1,129 @@
+//! Commands for standalone parametric projects.
+use super::{Result, companion, write_bytes};
+use movara_core::RoadNetwork;
+use movara_scene::{ProjectAction, RoadProject};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{fs, io, path::Path};
+
+// Two standalone output files can share a project ID and revision but differ in content.
+fn base_token(project: &RoadProject) -> Result<String> {
+    let mut hash = Sha256::new();
+    serde_json::to_writer(&mut hash, project)?;
+    Ok(format!("{:x}", hash.finalize()))
+}
+
+fn report(project: &RoadProject, network: Option<&RoadNetwork>) -> Result<Value> {
+    let resolved = project.resolved_layout()?;
+    let roads = &project.layout().roads;
+    let joins = network
+        .map(RoadNetwork::lane_joins)
+        .transpose()?
+        .unwrap_or_default();
+    let discontinuities: Vec<_> = joins
+        .iter()
+        .filter(|j| {
+            j.gap_m > 0.01
+                || j.heading_delta_rad.abs() > 0.001
+                || j.pitch_delta_rad.abs() > 0.001
+                || j.roll_delta_rad.abs() > 0.001
+        })
+        .collect();
+    Ok(json!({
+        "version":2,
+        "project_id":project.base().project_id,
+        "revision":project.base().revision,
+        "base":base_token(project)?,
+        "cloned_from":project.cloned_from(),
+        "can_undo":project.can_undo(),
+        "can_redo":project.can_redo(),
+        "roads":roads.len(),
+        "connectors":resolved.roads.iter().filter(|r|r.junction_id.is_some()).count(),
+        "junctions":resolved.junctions.len(),
+        "lane_links":resolved.junctions.iter().flat_map(|j|&j.connections).map(|c|c.lane_links.len()).sum::<usize>(),
+        "lane_joins":joins.len(),
+        "discontinuities":discontinuities,
+        "bank_profiles":roads.iter().map(|r|r.bank_angles.len()).sum::<usize>(),
+        "object_outlines":roads.iter().flat_map(|r|&r.objects).map(|o|o.outlines.len()).sum::<usize>(),
+        "source_only":project.source_only(),
+        "source_fit":project.source_fit(),
+        "network_compiled":network.is_some(),
+        "driving_lanes":network.map_or(0,|n|n.driving_lanes.len()),
+        "sidewalks":network.map_or(0,|n|n.sidewalks.len()),
+        "sidewalk_links":network.map_or(0,|n|n.sidewalk_links.len()),
+        "crosswalks":network.map_or(0,|n|n.crosswalks.len()),
+    }))
+}
+
+fn save(path: &Path, project: &RoadProject, result: &mut Value) -> Result<()> {
+    companion(path)?;
+    let bytes = serde_json::to_vec(project)?;
+    if serde_json::from_slice::<RoadProject>(&bytes)? != *project {
+        return Err("Project round-trip mismatch".into());
+    }
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    write_bytes(path, &bytes)?;
+    result["output"] = json!(path);
+    Ok(())
+}
+
+pub(super) fn create(path: &Path, project: RoadProject) -> Result<Value> {
+    let network = project.compile()?;
+    let mut result = report(&project, network.as_ref())?;
+    save(path, &project, &mut result)?;
+    Ok(result)
+}
+
+pub(super) fn run(
+    mut project: RoadProject,
+    command: &str,
+    output: Option<&Path>,
+    expected: Option<&str>,
+    base: Option<&str>,
+) -> Result<Value> {
+    if let Some(base) = base
+        && base_token(&project)? != base
+    {
+        return Err("Project base mismatch. Read the current revision and retry.".into());
+    }
+    match command {
+        "inspect" => {
+            project.compile()?;
+            Ok(json!({"project":project,"base":base_token(&project)?}))
+        }
+        "validate" => report(&project, project.compile()?.as_ref()),
+        "clone" => create(output.ok_or("Expected --output")?, project.clone_project()),
+        "apply" | "undo" | "redo" => {
+            let mut digest = Sha256::new();
+            serde_json::to_writer(&mut digest, &(&project, command))?;
+            let action = match command {
+                "undo" => ProjectAction::Undo,
+                "redo" => ProjectAction::Redo,
+                _ => {
+                    let edits: Value = serde_json::from_reader(io::stdin().lock())?;
+                    serde_json::to_writer(&mut digest, &edits)?;
+                    ProjectAction::Apply(serde_json::from_value(edits)?)
+                }
+            };
+            let network = project.transact(project.base(), action)?;
+            serde_json::to_writer(&mut digest, &project)?;
+            let token = format!("{:x}", digest.finalize());
+            if expected.is_some_and(|s| s != token) {
+                return Err(
+                    "Preview mismatch. Check the source and edits, then preview again.".into(),
+                );
+            }
+            let mut result = report(&project, network.as_ref())?;
+            result["preview"] = json!(token);
+            if let Some(dest) = output {
+                save(dest, &project, &mut result)?;
+            } else {
+                result["project"] = json!(project);
+            }
+            Ok(result)
+        }
+        _ => Err(format!("Unsupported command for a parametric road project: {command}").into()),
+    }
+}

@@ -1,8 +1,8 @@
 //! Lane-local traffic rules. Stations increase in the direction of travel.
 
-use super::{CROSS_LANE_RANGE_M, NetworkVehicle, RoadNetwork, TrafficSign};
+use super::{CROSS_LANE_RANGE_M, DirectedLane, NetworkVehicle, RoadNetwork, TrafficSign};
 use crate::error::CoreError;
-use crate::opendrive::map_error;
+use crate::road_layout::map_error;
 
 const WARNING_SPEED: f64 = 8.0;
 const WARNING_RANGE: f64 = 12.0;
@@ -39,11 +39,7 @@ impl LaneSigns {
                 let lane = net.driving_lanes.get(id).ok_or_else(|| {
                     map_error(format!("signal {} references unknown lane {id}", signal.id))
                 })?;
-                let station = (road_s - lane.road_s_start) * lane.road_s_direction;
-                if !station.is_finite() || station < -1e-6 || station > lane.length + 1e-6 {
-                    return Err(map_error(format!("signal {} outside lane {id}", signal.id)));
-                }
-                let station = station.clamp(0., lane.length);
+                let station = lane.lane_station(road_s)?;
                 if let Some(sign) = signal.sign {
                     lanes[id].markers.push(Marker {
                         index,
@@ -57,7 +53,7 @@ impl LaneSigns {
             }
         }
         for mark in &net.pavement_marks {
-            if mark.kind == crate::opendrive::PavementKind::StopLine {
+            if mark.kind == crate::road_layout::PavementKind::StopLine {
                 // One transverse stripe can span several lanes. Road station
                 // alone cannot distinguish the opposite approach or a bridge.
                 for lane in &net.driving_lanes {
@@ -65,10 +61,9 @@ impl LaneSigns {
                     if lane.signal_group.is_none() && signs.markers.is_empty() {
                         continue;
                     }
-                    let s = (mark.road_s - lane.road_s_start) * lane.road_s_direction;
-                    if !(0.0..=lane.length).contains(&s) {
+                    let Ok(s) = lane.lane_station(mark.road_s) else {
                         continue;
-                    }
+                    };
                     let pose = net.sample_lane_pose(lane.index, s)?;
                     let (sin, cos) = mark.heading.sin_cos();
                     let dx = pose.position.x - mark.center.x;
@@ -93,16 +88,14 @@ impl LaneSigns {
                 }
             }
             // CARLA exposes STOP road paint as a 206 speed landmark.
-            if mark.kind == crate::opendrive::PavementKind::StopText
+            if mark.kind == crate::road_layout::PavementKind::StopText
                 && let Some(i) = mark.lane_index
             {
                 let lane = net
                     .driving_lanes
                     .get(i)
                     .ok_or_else(|| map_error(format!("stencil {} outside network", mark.id)))?;
-                lanes[i]
-                    .stop_stencils
-                    .push((mark.road_s - lane.road_s_start) * lane.road_s_direction);
+                lanes[i].stop_stencils.push(lane.lane_station(mark.road_s)?);
             }
         }
         for signs in &mut lanes {
@@ -127,7 +120,7 @@ impl LaneSigns {
             let Some(upstream) = net.driving_lanes.get(*prev) else {
                 continue;
             };
-            let end = upstream.road_s_start + upstream.length * upstream.road_s_direction;
+            let end = upstream.road_at(upstream.length);
             if upstream.key.road_id == lane.key.road_id
                 && upstream.road_s_direction == lane.road_s_direction
                 && (end - lane.road_s_start).abs() <= 1e-6
@@ -149,10 +142,24 @@ impl LaneSigns {
             .or(self.inherited_limit)
     }
 
-    pub fn speed(&self, s: f64, decel: f64) -> f64 {
-        let mut limit = self.posted_limit(s.max(0.0)).map_or(f64::INFINITY, |v| {
-            (v * v + 2.0 * decel * (-s).max(0.0)).sqrt()
-        });
+    pub fn limit_at(&self, lane: &DirectedLane, s: f64) -> f64 {
+        self.posted_limit(s)
+            .unwrap_or_else(|| lane.speed_limit_at(s))
+    }
+
+    pub fn speed(&self, lane: &DirectedLane, s: f64, decel: f64) -> f64 {
+        let mut limit = self
+            .posted_limit(s.max(0.0))
+            .or_else(|| (s < 0.).then_some(lane.speed_limit))
+            .map_or(f64::INFINITY, |v| {
+                (v * v + 2.0 * decel * (-s).max(0.0)).sqrt()
+            });
+        // Preview lower limits using the same braking envelope as signs.
+        for &(at, target) in &lane.speed_changes {
+            if at >= s && self.posted_limit(at).is_none() {
+                limit = limit.min((target * target + 2. * decel * (at - s)).sqrt());
+            }
+        }
         for marker in &self.markers {
             let distance = marker.station - s;
             let (target, ahead) = match marker.sign {

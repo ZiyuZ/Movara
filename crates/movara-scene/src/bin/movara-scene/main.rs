@@ -1,4 +1,5 @@
 //! Edit a road project and its companion scene without starting the client.
+mod layout;
 mod preview;
 use movara_scene::{compile_road_project, edit_draft, road_station};
 use serde_json::{Value, json};
@@ -12,7 +13,9 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-const HELP: &str = "Usage: movara-scene PROJECT.movara.json init | inspect | validate [--svg NEW.svg] | junctions | sight X Y Z X Y Z | station ROAD_ID METRES | apply (--dry-run [--svg NEW.svg] | --output NEW.movara.json [--expect-preview TOKEN])
+const HELP: &str = "Usage: movara-scene PROJECT.movara.json blank | import SOURCE.xodr | import-polyline POINTS.json TOLERANCE_M | lane-station ROAD SECTION LANE METRES | lane-at-road ROAD SECTION LANE ROAD_S | init | inspect | validate [--svg NEW.svg] | junctions | sight X Y Z X Y Z | station ROAD_ID METRES | apply (--dry-run [--svg NEW.svg] | --output NEW.movara.json [--expect-preview TOKEN])
+blank creates an empty parametric project. import converts an OpenDRIVE road network.
+Parametric projects support clone --output NEW.movara.json and apply | undo | redo (--dry-run | --output NEW.movara.json [--expect-preview TOKEN]). Append --expect-base TOKEN to check the input.
 init creates a new grid. Both init and apply read a JSON array on stdin. Example for apply:
 [{\"kind\":\"roads\",\"id\":1,\"set\":{\"forward\":2}}]
 Kinds: roads, buildings, trees, plazas, models. Settings: project, scene (id 0, scene also supports fill). Actions: set, add, move, place (trees/models), delete.";
@@ -67,6 +70,14 @@ fn run(args: &[String]) -> Result<Value> {
         return Err(HELP.into());
     };
     let path = Path::new(path);
+    let (options, base) = match (command.as_str(), options) {
+        ("apply" | "undo" | "redo" | "clone", [other @ .., flag, token])
+            if flag == "--expect-base" =>
+        {
+            (other, Some(token.as_str()))
+        }
+        _ => (options, None),
+    };
     let (options, svg) = match (command.as_str(), options) {
         ("validate", [flag, path]) if flag == "--svg" => (&options[..0], Some(Path::new(path))),
         ("apply", [dry, flag, path]) if dry == "--dry-run" && flag == "--svg" => {
@@ -75,7 +86,7 @@ fn run(args: &[String]) -> Result<Value> {
         _ => (options, None),
     };
     let (options, expected) = match (command.as_str(), options) {
-        ("apply", [output, _, flag, token])
+        ("apply" | "undo" | "redo", [output, _, flag, token])
             if output == "--output" && flag == "--expect-preview" =>
         {
             (&options[..2], Some(token.as_str()))
@@ -83,6 +94,52 @@ fn run(args: &[String]) -> Result<Value> {
         _ => (options, None),
     };
     let output = match (command.as_str(), options) {
+        ("blank", []) => {
+            companion(path)?;
+            return layout::create(path, movara_scene::RoadProject::blank(String::new()));
+        }
+        ("import-polyline", [source, tolerance]) => {
+            companion(path)?;
+            let source = Path::new(source);
+            let points = serde_json::from_slice(&fs::read(source)?)?;
+            let name = source.file_stem().unwrap_or_default().to_string_lossy();
+            return layout::create(
+                path,
+                movara_scene::RoadProject::from_polyline(&name, points, tolerance.parse()?)?,
+            );
+        }
+        ("lane-station" | "lane-at-road", [road, section, lane, station]) => {
+            let network = movara_scene::load_network(path)?;
+            let key = movara_core::LaneKey {
+                road_id: road.clone(),
+                section_index: section.parse()?,
+                lane_id: lane.parse()?,
+            };
+            let target = network
+                .driving_lanes
+                .iter()
+                .find(|l| l.key == key)
+                .ok_or("Unknown driving lane")?;
+            let input = station.parse()?;
+            let lane_s = if command == "lane-at-road" {
+                target.lane_station(input)?
+            } else {
+                input
+            };
+            let mut sample =
+                serde_json::to_value(network.sample_lane_geometry(target.index, lane_s)?)?;
+            sample["lane_s"] = lane_s.into();
+            sample["road_s"] = target.road_station(lane_s)?.into();
+            sample["lane_length"] = target.length.into();
+            return Ok(sample);
+        }
+        ("import", [source]) => {
+            companion(path)?;
+            return layout::create(
+                path,
+                movara_scene::RoadProject::import_xodr(Path::new(source))?,
+            );
+        }
         ("junctions", []) => {
             companion(path)?;
             return Ok(movara_scene::junction_options(&fs::read_to_string(path)?)?);
@@ -98,15 +155,33 @@ fn run(args: &[String]) -> Result<Value> {
         }
         ("init", []) => Some(path),
         ("inspect" | "validate", []) => None,
-        ("apply", [flag]) if flag == "--dry-run" => None,
-        ("apply", [flag, dest]) if flag == "--output" => Some(Path::new(dest)),
+        ("apply" | "undo" | "redo", [flag]) if flag == "--dry-run" => None,
+        ("apply" | "undo" | "redo" | "clone", [flag, dest]) if flag == "--output" => {
+            Some(Path::new(dest))
+        }
         _ => return Err(HELP.into()),
     };
     let sidecar = companion(path)?;
     let (project, scene): (Value, Value) = if command == "init" {
         (json!({"version":1, "grid":true, "roads":[]}), json!({}))
     } else {
-        let project = serde_json::from_slice(&fs::read(path)?)?;
+        let bytes = fs::read(path)?;
+        let project: Value = serde_json::from_slice(&bytes)?;
+        if project["version"] == 2 {
+            if svg.is_some() {
+                return Err("SVG previews are currently available for grid projects only".into());
+            }
+            return layout::run(
+                serde_json::from_slice(&bytes)?,
+                command,
+                output,
+                expected,
+                base,
+            );
+        }
+        if base.is_some() || matches!(command.as_str(), "undo" | "redo" | "clone") {
+            return Err("This operation requires a parametric road project".into());
+        }
         let scene = match fs::read(&sidecar) {
             Ok(bytes) => serde_json::from_slice(&bytes)?,
             Err(e) if e.kind() == io::ErrorKind::NotFound => json!({}),

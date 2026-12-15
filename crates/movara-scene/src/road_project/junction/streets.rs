@@ -1,0 +1,735 @@
+//! Compile two-way local street axes without replacing the editable source roads.
+mod intersection;
+use super::*;
+use intersection::{crossings, curvature, strips};
+pub use intersection::{source_station, station as street_station};
+use movara_core::road_layout::RoadLayout;
+use std::borrow::Cow;
+
+#[derive(Clone, Copy)]
+struct Cut {
+    at: f64,
+    setback: f64,
+    junction: usize,
+}
+
+struct Arm<'a> {
+    source: &'a RoadSpec,
+    station: f64,
+    road: usize,
+    inbound: i32,
+    bearing: f64,
+}
+
+fn validate_axis(r: &RoadSpec) -> Result<[(f64, f64); 2], CoreError> {
+    let s = &r.lane_sections[0];
+    let standard = |lanes: &[movara_core::road_layout::LaneSpec], sign: i32| {
+        lanes.len() == 2
+            && lanes
+                .iter()
+                .zip([("driving", WIDTH), ("sidewalk", 2.)])
+                .enumerate()
+                .all(|(i, (l, (kind, width)))| {
+                    l.id == sign * (i as i32 + 1)
+                        && l.lane_type == kind
+                        && l.widths
+                            == [CubicPoly {
+                                s0: 0.,
+                                a: width,
+                                b: 0.,
+                                c: 0.,
+                                d: 0.,
+                            }]
+                        && l.predecessor_id.is_none()
+                        && l.successor_id.is_none()
+                        && l.road_marks.iter().all(|m| m.s_offset == 0.)
+                })
+    };
+    if r.id.parse::<i64>().is_err()
+        || r.lane_sections.len() != 1
+        || !s
+            .center
+            .as_ref()
+            .is_some_and(|c| matches!(c.road_marks.as_slice(), [m] if m.s_offset == 0.))
+        || !standard(&s.left, 1)
+        || !standard(&s.right, -1)
+        || !r.right_hand_traffic
+        || !r.elevations.is_empty()
+        || !r.bank_angles.is_empty()
+        || !r.lane_offsets.is_empty()
+        || !r.signals.is_empty()
+        || !r.signal_references.is_empty()
+        || r.junction_id.is_some()
+        || r.predecessor.is_some()
+        || r.successor.is_some()
+        || r.objects.len() > 1
+        || r.objects.iter().any(|o| o.object_type != "crosswalk")
+    {
+        return Err(invalid(format!(
+            "Road {} is not a two-way local street axis",
+            r.id
+        )));
+    }
+    let mut bounds = [(f64::INFINITY, f64::NEG_INFINITY); 2];
+    let mut previous: Option<(f64, f64, f64, f64)> = None;
+    for &g in &r.geometries {
+        let k = curvature(g).abs();
+        let (x, y, hdg) = intersection::pose(g, g.length);
+        let valid = match g.kind {
+            PlanGeometryKind::Line => true,
+            PlanGeometryKind::Arc { .. } => {
+                (1e-12..=1. / (WIDTH + 6.)).contains(&k) && k * g.length < std::f64::consts::PI
+            }
+            _ => false,
+        };
+        if !valid || !(10. - 1e-7..=5000. + 1e-7).contains(&(x - g.x).hypot(y - g.y)) {
+            return Err(invalid("Invalid local street segment"));
+        }
+        if let Some((px, py, ph, at)) = previous {
+            let turn: f64 = g.hdg - ph;
+            if (g.x - px).hypot(g.y - py) > 1e-7
+                || turn.sin().atan2(turn.cos()).abs() > 1e-8
+                || (g.s - at).abs() > 1e-8
+            {
+                return Err(invalid(
+                    "Street segments must share an endpoint and tangent",
+                ));
+            }
+        } else if g.s != 0. {
+            return Err(invalid("Street must start at station zero"));
+        }
+        previous = Some((x, y, hdg, g.s + g.length));
+        let sagitta = if k == 0. {
+            0.
+        } else {
+            2. * (k * g.length / 4.).sin().powi(2) / k
+        };
+        let margin = WIDTH + 2. + sagitta;
+        for ((lo, hi), (a, b)) in bounds.iter_mut().zip([(g.x, x), (g.y, y)]) {
+            *lo = lo.min(a.min(b) - margin);
+            *hi = hi.max(a.max(b) + margin);
+        }
+    }
+    intersection::check_self(r)?;
+    Ok(bounds)
+}
+
+fn clipped(source: &RoadSpec, start: f64, end: f64) -> Vec<PlanGeometry> {
+    source
+        .geometries
+        .iter()
+        .filter_map(|&g| {
+            let lo = g.s.max(start);
+            let hi = (g.s + g.length).min(end);
+            if hi - lo <= 1e-9 {
+                return None;
+            }
+            let (x, y, hdg) = intersection::pose(g, lo - g.s);
+            Some(PlanGeometry {
+                s: lo - start,
+                x,
+                y,
+                hdg,
+                length: hi - lo,
+                kind: g.kind,
+            })
+        })
+        .collect()
+}
+
+fn segment(source: &RoadSpec, index: usize, start: f64, end: f64) -> Result<RoadSpec, CoreError> {
+    let mut part = source.clone();
+    part.auto_junctions = false;
+    if index > 0 {
+        part.id = format!("{}@{index}", source.id);
+    }
+    part.geometries = clipped(source, start, end);
+    part.length = end - start;
+    part.objects.clear();
+    // A record active before the cut becomes the first record of the new piece.
+    let first = part
+        .types
+        .partition_point(|t| t.s <= start)
+        .saturating_sub(1);
+    part.types.drain(..first);
+    part.types.retain(|t| t.s < end);
+    for t in &mut part.types {
+        t.s = (t.s - start).max(0.);
+    }
+    let section = &mut part.lane_sections[0];
+    for l in section.left.iter_mut().chain(&mut section.right) {
+        let first = l
+            .speeds
+            .partition_point(|v| v.s_offset <= start)
+            .saturating_sub(1);
+        l.speeds.drain(..first);
+        l.speeds.retain(|v| v.s_offset < end);
+        for v in &mut l.speeds {
+            v.s_offset = (v.s_offset - start).max(0.);
+        }
+    }
+    Ok(part)
+}
+
+// Keep the centerline clear of the stripes, including the short strip of
+// pavement between a junction crosswalk and the turning lanes.
+fn trim_centerline(road: &mut RoadSpec) {
+    let marks = &mut road.lane_sections[0].center.as_mut().unwrap().road_marks;
+    for walk in road.objects.iter().filter(|o| o.object_type == "crosswalk") {
+        let half = walk.width / 2. + 0.5;
+        if walk.s <= half {
+            marks[0].s_offset = walk.s + half;
+        } else {
+            let mut gap = marks[0].clone();
+            gap.s_offset = walk.s - half;
+            gap.kind = "none".into();
+            gap.lines.clear();
+            marks.push(gap);
+            if walk.s + half < road.length {
+                let mut resume = marks[0].clone();
+                resume.s_offset = walk.s + half;
+                marks.push(resume);
+            }
+        }
+    }
+}
+
+fn attach(part: &mut RoadSpec, at_start: bool, junction: &str, walk: Option<&RoadObjectSpec>) {
+    let link = Some(RoadLinkTarget {
+        element_type: LinkElementType::Junction,
+        element_id: junction.into(),
+        contact_point: None,
+    });
+    let station = |d: f64| if at_start { d } else { part.length - d };
+    if at_start {
+        part.predecessor = link
+    } else {
+        part.successor = link
+    }
+    if let Some(w) = walk {
+        part.objects.push(RoadObjectSpec {
+            id: format!("{}:{junction}:{}", w.id, part.id),
+            s: station(2.),
+            ..w.clone()
+        });
+    }
+}
+
+// Offset the original primitives for the through lane, including any
+// curvature changes inside the intersection. Reverse positive-ID lanes.
+fn through(a: &Arm, b: &Arm) -> Vec<PlanGeometry> {
+    let mut path = clipped(a.source, a.station.min(b.station), a.station.max(b.station));
+    let reverse = a.inbound > 0;
+    if reverse {
+        path.reverse();
+    }
+    let offset = f64::from(a.inbound) * WIDTH / 2.;
+    let mut at = 0.;
+    for g in &mut path {
+        let k = curvature(*g);
+        let factor = 1. - offset * k;
+        let (x, y, h) = intersection::pose(*g, if reverse { g.length } else { 0. });
+        g.x = x - offset * h.sin();
+        g.y = y + offset * h.cos();
+        g.hdg = h + if reverse { std::f64::consts::PI } else { 0. };
+        g.s = at;
+        g.length *= factor;
+        if k != 0. {
+            g.kind = PlanGeometryKind::Arc {
+                curvature: if reverse { -k } else { k } / factor,
+            };
+        }
+        at += g.length;
+    }
+    path
+}
+
+fn connect(
+    junction: &mut JunctionSpec,
+    roads: &[RoadSpec],
+    arms: &mut [Arm],
+    out: &mut Vec<RoadSpec>,
+) -> Result<(), CoreError> {
+    // Bearings point away from the node. In right-hand traffic the next arm
+    // counterclockwise shares the curb with the inbound lane of this arm.
+    arms.sort_by(|a, b| a.bearing.total_cmp(&b.bearing));
+    for (i, a) in arms.iter().enumerate() {
+        for (j, b) in arms.iter().enumerate() {
+            if i == j {
+                continue;
+            }
+            let from = &roads[a.road];
+            let to = &roads[b.road];
+            let straight = a.source.id == b.source.id;
+            if straight {
+                let connector =
+                    connection_road(&junction.id, from, a.inbound, to, -b.inbound, through(a, b));
+                record_connection(junction, out, from, a.inbound, connector);
+            } else {
+                add_connection(junction, out, from, a.inbound, to, -b.inbound)?;
+            }
+            let link = out.last_mut().unwrap();
+            if j == (i + 1) % arms.len() {
+                let mut sidewalk = from.lane_sections[0].right[1].clone();
+                sidewalk.predecessor_id = Some(2 * a.inbound);
+                sidewalk.successor_id = Some(-2 * b.inbound);
+                link.lane_sections[0].right.push(sidewalk);
+            }
+            if straight {
+                let section = &from.lane_sections[0];
+                let lane = if a.inbound > 0 {
+                    &section.left[0]
+                } else {
+                    &section.right[0]
+                };
+                let at = if a.inbound > 0 { 0. } else { from.length };
+                if let Some(t) = from.types.iter().rev().find(|t| t.s <= at) {
+                    link.types
+                        .push(movara_core::road_layout::RoadType { s: 0., ..t.clone() });
+                }
+                if let Some(v) = lane.speeds.iter().rev().find(|v| v.s_offset <= at) {
+                    link.lane_sections[0].right[0].speeds.push(
+                        movara_core::road_layout::LaneSpeed {
+                            s_offset: 0.,
+                            mps: v.mps,
+                        },
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn resolve<'a>(
+    layout: &'a RoadLayout,
+    controls: &std::collections::BTreeMap<String, crate::JunctionControl>,
+) -> Result<Cow<'a, RoadLayout>, CoreError> {
+    if !layout.roads.iter().any(|r| r.auto_junctions) {
+        return Ok(Cow::Borrowed(layout));
+    }
+    layout.validate_parameters()?;
+    let axes: Vec<_> = layout.roads.iter().filter(|r| r.auto_junctions).collect();
+    let mut cuts = vec![Vec::new(); axes.len()];
+    let mut nodes = Vec::new();
+    let bounds = axes
+        .iter()
+        .map(|r| validate_axis(r))
+        .collect::<Result<Vec<_>, _>>()?;
+    for (i, a) in axes.iter().enumerate() {
+        for (j, b) in axes[..i].iter().enumerate() {
+            if bounds[i]
+                .into_iter()
+                .zip(bounds[j])
+                .any(|((lo, hi), (start, end))| hi < start || end < lo)
+            {
+                continue;
+            }
+            for (ordinal, [s, t]) in crossings(a, b)?.into_iter().enumerate() {
+                let x = a.eval_reference_line(s)?.heading;
+                let y = b.eval_reference_line(t)?.heading;
+                let end_a = s == 0. || s == a.length;
+                let end_b = t == 0. || t == b.length;
+                if end_a && end_b {
+                    return Err(invalid(
+                        "A junction needs a through street. Extend one axis past the intersection",
+                    ));
+                }
+                let angle = (x - y).sin().abs().min(1.).asin();
+                let setback = 9.5 / (angle / 2.).tan();
+                // Put the phase boundary halfway between the two undirected axes.
+                // A fixed 45° world boundary can assign both streets the same green.
+                use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
+                let bisector = x + (y - x).rem_euclid(PI) / 2.;
+                // Each approach must remain in its own signal sector.
+                if [(a, s), (b, t)].into_iter().any(|(r, at)| {
+                    [-1., 1.].iter().any(|sign| {
+                        let far = at + sign * setback;
+                        clipped(r, at.min(far), at.max(far))
+                            .iter()
+                            .map(|g| curvature(*g).abs() * g.length)
+                            .sum::<f64>()
+                            >= angle * 0.4
+                    })
+                }) {
+                    return Err(invalid(
+                        "Bend too tight for this junction. Increase the radius or move the intersection",
+                    ));
+                }
+                let junction = nodes.len();
+                let suffix = if ordinal == 0 {
+                    String::new()
+                } else {
+                    format!(":{ordinal}")
+                };
+                nodes.push((
+                    JunctionSpec {
+                        signal_heading: bisector.rem_euclid(FRAC_PI_2) - FRAC_PI_4,
+                        id: format!("auto:{}+{}{suffix}", b.id, a.id),
+                        name: format!("Junction {} + {}{suffix}", b.id, a.id),
+                        connections: vec![],
+                    },
+                    Vec::new(),
+                    end_a || end_b,
+                ));
+                for (k, at) in [(i, s), (j, t)] {
+                    cuts[k].push(Cut {
+                        at,
+                        setback,
+                        junction,
+                    });
+                }
+            }
+        }
+    }
+    let mut resolved = RoadLayout {
+        name: layout.name.clone(),
+        roads: vec![],
+        junctions: layout.junctions.clone(),
+    };
+    let mut axes_cuts = cuts.into_iter();
+    for source in &layout.roads {
+        if !source.auto_junctions {
+            resolved.roads.push(source.clone());
+            continue;
+        }
+        let mut cuts = axes_cuts.next().unwrap();
+        if cuts.is_empty() {
+            let mut road = source.clone();
+            road.auto_junctions = false;
+            trim_centerline(&mut road);
+            resolved.roads.push(road);
+            continue;
+        }
+        cuts.sort_by(|a, b| a.at.total_cmp(&b.at));
+        let mut index = 0;
+        for i in 0..=cuts.len() {
+            let prev = i.checked_sub(1).map(|x| cuts[x]);
+            let next = cuts.get(i).copied();
+            if i == 0 && cuts[0].at == 0. || i == cuts.len() && cuts[i - 1].at == source.length {
+                continue;
+            }
+            let start = prev.map_or(0., |c| c.at + c.setback);
+            let end = next.map_or(source.length, |c| c.at - c.setback);
+            if end - start < 10. - 1e-7 {
+                return Err(invalid(format!(
+                    "Road {} needs 10 m of clear street beyond each junction. Extend the road or move the crossing",
+                    source.id
+                )));
+            }
+            let mut part = segment(source, index, start, end)?;
+            for (cut, at_start) in [(prev, true), (next, false)] {
+                let Some(cut) = cut else { continue };
+                let (node, arms, tee) = &mut nodes[cut.junction];
+                let branch = cut.at == 0. || cut.at == source.length;
+                attach(&mut part, at_start, &node.id, source.objects.first());
+                let setting = controls.get(&node.id);
+                if setting.is_some() || !*tee || branch {
+                    let stop = setting.map_or(*tee, |c| *c == crate::JunctionControl::AllStop);
+                    let kind = match (stop, at_start) {
+                        (true, true) => Control::StopAtStart,
+                        (true, false) => Control::StopAtEnd,
+                        (false, true) => Control::LightAtStart,
+                        (false, false) => Control::LightAtEnd,
+                    };
+                    control(&mut part, kind);
+                    if !source.objects.is_empty() {
+                        let s = if at_start { 4.5 } else { part.length - 4.5 };
+                        part.signals.last_mut().unwrap().s = s;
+                        part.objects.last_mut().unwrap().s = s;
+                    }
+                }
+                arms.push(Arm {
+                    source,
+                    station: if at_start { start } else { end },
+                    road: resolved.roads.len(),
+                    inbound: if at_start { 1 } else { -1 },
+                    bearing: (source.eval_reference_line(cut.at)?.heading
+                        + if at_start { 0. } else { std::f64::consts::PI })
+                    .rem_euclid(std::f64::consts::TAU),
+                });
+            }
+            trim_centerline(&mut part);
+            resolved.roads.push(part);
+            index += 1;
+        }
+    }
+    let mut links = vec![];
+    for (mut node, mut arms, _) in nodes {
+        connect(&mut node, &resolved.roads, &mut arms, &mut links)?;
+        resolved.junctions.push(node);
+    }
+    resolved.roads.extend(links);
+    Ok(Cow::Owned(resolved))
+}
+
+/// Explicit topology (e.g. an imported interchange) must never be silently
+/// overwritten or crossed by a disconnected road on the same level.
+pub(crate) fn check_explicit(
+    layout: &RoadLayout,
+    network: &movara_core::RoadNetwork,
+) -> Result<(), CoreError> {
+    let explicit: std::collections::BTreeSet<_> = layout
+        .roads
+        .iter()
+        .filter(|r| !r.auto_junctions)
+        .map(|r| &r.id)
+        .collect();
+    if explicit.is_empty() {
+        return Ok(());
+    }
+    for road in layout.roads.iter().filter(|r| r.auto_junctions) {
+        for (g, half_width) in strips(road)? {
+            let (s, c) = g.hdg.sin_cos();
+            let local = |p: movara_core::Vec3| {
+                let (x, y) = (p.x - g.x, p.y - g.y);
+                [x * c + y * s, y * c - x * s, p.z]
+            };
+            let edge_hits = |a: movara_core::Vec3, b: movara_core::Vec3| {
+                let (a, b) = (local(a), local(b));
+                let (mut lo, mut hi) = (0_f64, 1_f64);
+                for (i, (min, max)) in [(0., g.length), (-half_width, half_width), (-4.99, 4.99)]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let d = b[i] - a[i];
+                    if d.abs() < 1e-10 {
+                        if a[i] < min || a[i] > max {
+                            return false;
+                        }
+                    } else {
+                        let (u, v) = ((min - a[i]) / d, (max - a[i]) / d);
+                        lo = lo.max(u.min(v));
+                        hi = hi.min(u.max(v));
+                    }
+                }
+                lo <= hi
+            };
+            for surface in network
+                .road_surfaces
+                .iter()
+                .filter(|s| explicit.contains(&s.key.road_id))
+            {
+                let inner = &surface.inner_boundary;
+                let outer = &surface.outer_boundary;
+                if inner.iter().zip(outer).any(|(&a, &b)| edge_hits(a, b))
+                    || [inner, outer]
+                        .iter()
+                        .any(|line| line.windows(2).any(|pair| edge_hits(pair[0], pair[1])))
+                {
+                    return Err(invalid(format!(
+                        "Road {} overlaps existing road {}. Automatic junctions require two drawn streets",
+                        road.id, surface.key.road_id
+                    )));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{LayoutEdit, ProjectAction, RoadProject, straight_street};
+    use movara_core::{OpenWorldTraffic, RoadNetwork, SidewalkPosition, TrafficFlowConfig};
+
+    fn add(
+        p: &mut RoadProject,
+        a: [f64; 2],
+        b: [f64; 2],
+        walk: bool,
+    ) -> Result<RoadNetwork, CoreError> {
+        let road = straight_street(p.layout().roads.len() as i64 + 1, a, b, walk)?;
+        Ok(p.transact(
+            p.base(),
+            ProjectAction::Apply(vec![LayoutEdit::AddRoad {
+                road: Box::new(road),
+                index: None,
+            }]),
+        )?
+        .unwrap())
+    }
+
+    #[test]
+    fn crossing_is_one_edit_with_driving_and_walking_connections() -> Result<(), CoreError> {
+        let mut p = RoadProject::blank("Cross".into());
+        let original = add(&mut p, [-80., 0.], [80., 0.], true)?;
+        let net = add(&mut p, [0., -80.], [0., 80.], true)?;
+        assert_eq!(p.layout().roads.len(), 2);
+        assert_eq!(net.junction_centers.len(), 1);
+        assert_eq!(net.sidewalk_links.len(), 8);
+        assert_eq!(net.crosswalks.len(), 4);
+        let yellow = net
+            .road_markings
+            .iter()
+            .filter(|m| m.spec.color == "yellow" && m.spec.kind == "solid")
+            .collect::<Vec<_>>();
+        assert_eq!(yellow.len(), 4);
+        assert!(yellow.iter().all(|m| (m.length - 66.5).abs() < 1e-6));
+        assert_eq!(net.signalized_junctions.len(), 1);
+        assert_eq!(net.driving_lanes.len(), 20);
+        let mut inbound = 0;
+        for lane in &net.driving_lanes {
+            if lane.is_junction_lane {
+                assert_eq!(lane.predecessors.len(), 1);
+                assert_eq!(lane.successors.len(), 1);
+            } else if !lane.successors.is_empty() {
+                inbound += 1;
+                assert_eq!(lane.successors.len(), 3);
+            }
+        }
+        assert_eq!(inbound, 4);
+        let mut world = OpenWorldTraffic::new_with_clear_junctions(
+            net,
+            TrafficFlowConfig {
+                target_vehicle_count: 18,
+                target_pedestrian_count: Some(1),
+                ..Default::default()
+            },
+            42,
+        )?;
+        let point = |sidewalk| SidewalkPosition { sidewalk, s: 3. };
+        for i in 1..8 {
+            world.pedestrian_route(point(0), point(i))?;
+        }
+        assert!(
+            world
+                .vehicles()
+                .iter()
+                .all(|v| !world.network().driving_lanes[v.lane_index].is_junction_lane)
+        );
+        let mut entered = false;
+        let mut exited = false;
+        for _ in 0..2000 {
+            world.step(0.02)?;
+            for v in world.vehicles() {
+                let lane = &world.network().driving_lanes[v.lane_index];
+                entered |= lane.is_junction_lane;
+                exited |=
+                    !lane.is_junction_lane && !lane.predecessors.is_empty() && v.s_along_lane > 3.;
+            }
+        }
+        assert!(entered && exited);
+        let mut p: RoadProject = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+        let undone = p.transact(p.base(), ProjectAction::Undo)?.unwrap();
+        assert_eq!(undone.driving_lanes.len(), original.driving_lanes.len());
+        assert_eq!(undone.crosswalks.len(), 1);
+        assert!(undone.junction_centers.is_empty());
+        assert_eq!(
+            p.transact(p.base(), ProjectAction::Redo)?
+                .unwrap()
+                .crosswalks
+                .len(),
+            4
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn angles_and_tees_have_continuous_paths() -> Result<(), CoreError> {
+        for (a, b, legs) in [
+            ([-60., -60.], [60., 60.], 4),
+            ([0., 0.], [0., 80.], 3),
+            ([40., -80.], [0., 0.], 3),
+        ] {
+            let mut p = RoadProject::blank("Test".into());
+            add(&mut p, [-80., 0.], [80., 0.], false)?;
+            let net = add(&mut p, a, b, false)?;
+            assert_eq!(net.sidewalk_links.len(), legs * 2);
+            assert_eq!(net.driving_lanes.len(), legs * (legs + 1));
+            assert!(net.crosswalks.is_empty());
+            if legs == 4 {
+                let j = &net.signalized_junctions[0];
+                assert_eq!((j.ns_entrances.len(), j.ew_entrances.len()), (2, 2));
+                for light in &net.signals {
+                    assert_eq!(
+                        light.signal_group,
+                        net.driving_lanes[light.lane_indices[0]].signal_group
+                    );
+                }
+            }
+            for l in &net.driving_lanes {
+                for &i in &l.successors {
+                    let a = l.polyline.last().unwrap();
+                    let b = net.driving_lanes[i].polyline[0];
+                    assert!((b.x - a.x).hypot(b.y - a.y) < 1e-6);
+                }
+            }
+            for pair in net.sidewalk_links {
+                let [a, b] = pair.map(|e| {
+                    let path = &net.sidewalks[e.path];
+                    if e.at_end {
+                        *path.last().unwrap()
+                    } else {
+                        path[0]
+                    }
+                });
+                assert!((a.x - b.x).hypot(a.y - b.y) < 1e-6);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn joining_keeps_lane_speed_overrides_and_explicit_topology_is_protected()
+    -> Result<(), CoreError> {
+        let mut p = RoadProject::blank("Limits".into());
+        add(&mut p, [-60., 0.], [60., 0.], false)?;
+        p.transact(
+            p.base(),
+            ProjectAction::Apply(vec![LayoutEdit::LaneSpeeds {
+                road: "1".into(),
+                section: 0,
+                lane: -1,
+                speeds: vec![
+                    movara_core::road_layout::LaneSpeed {
+                        s_offset: 0.,
+                        mps: 8.,
+                    },
+                    movara_core::road_layout::LaneSpeed {
+                        s_offset: 90.,
+                        mps: 12.,
+                    },
+                ],
+            }]),
+        )?;
+        let net = add(&mut p, [0., -60.], [0., 60.], false)?;
+        let far = net
+            .driving_lanes
+            .iter()
+            .find(|l| l.key.road_id == "1@1" && l.key.lane_id == -1)
+            .unwrap();
+        assert_eq!(far.speed_limit_at(0.), 8.);
+        assert_eq!(far.speed_limit_at(25.), 12.);
+        let mut p = RoadProject::blank("Explicit".into());
+        let mut explicit = straight_street(1, [-60., 0.], [60., 0.], false)?;
+        explicit.auto_junctions = false;
+        p.transact(
+            p.base(),
+            ProjectAction::Apply(vec![LayoutEdit::AddRoad {
+                road: Box::new(explicit),
+                index: None,
+            }]),
+        )?;
+        let before = p.clone();
+        assert!(add(&mut p, [0., -60.], [0., 60.], false).is_err());
+        assert_eq!(before, p);
+        Ok(())
+    }
+
+    #[test]
+    fn multiple_junctions_and_rejected_overlap_are_atomic() -> Result<(), CoreError> {
+        let mut p = RoadProject::blank("Multiple".into());
+        add(&mut p, [0., -60.], [0., 60.], true)?;
+        add(&mut p, [60., -60.], [60., 60.], true)?;
+        let net = add(&mut p, [-80., 0.], [120., 0.], true)?;
+        assert_eq!(net.junction_centers.len(), 2);
+        assert_eq!(net.crosswalks.len(), 8);
+        let snapshot = p.clone();
+        assert!(add(&mut p, [15., -60.], [15., 60.], true).is_err());
+        assert!(add(&mut p, [0., -30.], [0., 30.], true).is_err());
+        assert_eq!(p, snapshot);
+        Ok(())
+    }
+}

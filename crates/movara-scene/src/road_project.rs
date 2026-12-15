@@ -1,15 +1,20 @@
 //! Version 1 stores reference lines in core XY metres.
 mod alignment;
+mod fit;
+pub use fit::{FitReport, curved_street};
+pub(crate) use fit::{extend_street, fit_street};
 mod authoring;
 mod junction;
 use super::invalid;
 pub use authoring::edit_draft;
 pub(crate) use authoring::validate_scene;
 pub use junction::junction_options;
+pub(crate) use junction::streets::{check_explicit, resolve};
+pub use junction::streets::{source_station, street_station};
 use junction::validate_turns;
 use movara_core::contact::footprints_overlap;
-use movara_core::opendrive::{
-    CubicPoly, LaneSection, LaneSpec, OpenDriveMap, PlanGeometry, PlanGeometryKind, RoadMarkSpec,
+use movara_core::road_layout::{
+    CubicPoly, LaneSection, LaneSpec, PlanGeometry, PlanGeometryKind, RoadLayout, RoadMarkSpec,
     RoadSpec,
 };
 use movara_core::{CoreError, Footprint, Pose3, RoadNetwork};
@@ -65,92 +70,22 @@ fn turn_records<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Vec<LaneTu
         .collect()
 }
 
-/// Preserve collinear references and single circular arcs in the editable copy.
-/// The caller reports losses before creating the independent roads.
-pub fn import_draft(path: &std::path::Path) -> Result<String, CoreError> {
-    use serde_json::json;
-    let map = movara_core::parse_xodr_file(path)?;
-    let mut roads = Vec::new();
-    let mut skipped = Vec::new();
-    for road in &map.roads {
-        let counts = |section: &LaneSection| {
-            let count =
-                |lanes: &[LaneSpec]| lanes.iter().filter(|l| l.lane_type == "driving").count();
-            (count(&section.right), count(&section.left))
-        };
-        let (forward, reverse) = road.lane_sections.first().map(counts).unwrap_or_default();
-        let reason = if road.junction_id.is_some() {
-            "junction connector"
-        } else if !road.right_hand_traffic
-            || !(1..=4).contains(&forward)
-            || !(1..=4).contains(&reverse)
-            || road
-                .lane_sections
-                .iter()
-                .any(|s| counts(s) != (forward, reverse))
-        {
-            "unsupported lane layout"
-        } else if !(10.0..=5000.0).contains(&road.length) {
-            "length outside 10–5000 m"
-        } else {
-            let a = road.eval_reference_line(0.0)?.position;
-            let b = road.eval_reference_line(road.length)?.position;
-            let chord = (b.x - a.x).hypot(b.y - a.y);
-            let mut output = json!({"id": roads.len()+1, "start":[a.x,a.y], "end":[b.x,b.y],
-                                   "forward":forward, "reverse":reverse});
-            if !(10.0..=5000.0).contains(&chord) {
-                "chord outside 10–5000 m"
-            } else if let [
-                PlanGeometry {
-                    kind: PlanGeometryKind::Arc { curvature },
-                    ..
-                },
-            ] = road.geometries.as_slice()
-            {
-                let turn = curvature * road.length;
-                // Positive curvature turns left, placing the midpoint right of its chord.
-                let sagitta = -0.5 * chord * (turn * 0.25).tan();
-                let inside = if *curvature > 0.0 { reverse } else { forward };
-                if turn.abs() >= std::f64::consts::PI || sagitta.abs() > 0.35 * chord {
-                    "arc exceeds bend limit"
-                } else if curvature.abs().recip() < inside as f64 * WIDTH + 6.0 {
-                    "arc radius too small for inside lanes"
-                } else {
-                    output["bend"] = json!(sagitta);
-                    roads.push(output);
-                    continue;
-                }
-            } else if road
-                .geometries
-                .iter()
-                .any(|g| !matches!(g.kind, PlanGeometryKind::Line))
-            {
-                "compound curve or spiral"
-            } else if (chord - road.length).abs() > 1e-5 {
-                "non-collinear segments"
-            } else {
-                roads.push(output);
-                continue;
-            }
-        };
-        skipped.push(format!("{}: {reason}", road.id));
-    }
-    Ok(json!({"roads": roads, "skipped": skipped}).to_string())
-}
-
 impl Road {
     fn spec(&self, geometry: PlanGeometry, elevations: Vec<CubicPoly>) -> RoadSpec {
         let id = self.id;
         RoadSpec {
+            auto_junctions: false,
             id: id.to_string(),
             name: format!("Road {id}"),
             length: geometry.length,
             junction_id: None,
             right_hand_traffic: true,
+            types: Vec::new(),
             predecessor: None,
             successor: None,
             geometries: vec![geometry],
             elevations,
+            bank_angles: vec![],
             lane_offsets: vec![],
             lane_sections: vec![LaneSection {
                 s: 0.0,
@@ -167,6 +102,68 @@ impl Road {
             objects: vec![],
         }
     }
+}
+
+/// Two-way straight local street with sidewalks. The scene compiler resolves crossings on the authored axes.
+pub fn straight_street(
+    id: i64,
+    start: [f64; 2],
+    end: [f64; 2],
+    crossing: bool,
+) -> Result<RoadSpec, CoreError> {
+    let road = Road {
+        id,
+        start,
+        end,
+        forward: 1,
+        reverse: 1,
+        branch_of: None,
+        bend: 0.,
+        elevation: 0.,
+        ramp_length: 0.,
+        turns: vec![],
+    };
+    let (geometry, _) = alignment::build(&road)?;
+    let mut spec = road.spec(geometry, vec![]);
+    spec.auto_junctions = true;
+    let section = &mut spec.lane_sections[0];
+    for sign in [-1, 1] {
+        let mut path = lane(sign * 2, true);
+        path.lane_type = "sidewalk".into();
+        path.widths[0].a = 2.;
+        path.road_marks.clear();
+        if sign == 1 {
+            section.left.push(path)
+        } else {
+            section.right.push(path)
+        }
+    }
+    spec.objects = street_crossing(id, spec.length, crossing);
+    Ok(spec)
+}
+
+pub(crate) fn street_crossing(
+    id: i64,
+    length: f64,
+    crossing: bool,
+) -> Vec<movara_core::RoadObjectSpec> {
+    if !crossing {
+        return vec![];
+    }
+    vec![movara_core::RoadObjectSpec {
+        id: format!("walk-{id}"),
+        name: "Crosswalk".into(),
+        pavement: None,
+        outlines: vec![],
+        object_type: "crosswalk".into(),
+        s: length / 2.,
+        t: 0.,
+        z_offset: 0.,
+        hdg: std::f64::consts::FRAC_PI_2,
+        length: 2. * WIDTH,
+        width: 3.,
+        height: 0.,
+    }]
 }
 
 fn parse_project(json: &str) -> Result<Project, CoreError> {
@@ -240,6 +237,20 @@ fn sample_station(project: &Project, road_id: i64, station: f64) -> Result<Stati
 
 /// Compile a local editor draft through the same network builder as XODR.
 pub fn compile_road_project(json: &str) -> Result<RoadNetwork, CoreError> {
+    #[derive(Deserialize)]
+    struct Header {
+        version: i64,
+    }
+    if serde_json::from_str::<Header>(json)
+        .map_err(invalid)?
+        .version
+        == 2
+    {
+        let project: crate::RoadProject = serde_json::from_str(json).map_err(invalid)?;
+        return project
+            .compile()?
+            .ok_or_else(|| invalid("Draw at least one road before starting a trial"));
+    }
     let project = parse_project(json)?;
     if project.roads.is_empty() {
         return Err(invalid("Draw at least one road before starting a trial"));
@@ -316,14 +327,12 @@ pub fn compile_road_project(json: &str) -> Result<RoadNetwork, CoreError> {
         &mut junctions,
         project.grid,
     )?;
-    let map = OpenDriveMap {
-        rev_major: 1,
-        rev_minor: 8,
+    let map = RoadLayout {
         name: "Road project".into(),
         roads,
         junctions,
     };
-    let mut network = RoadNetwork::from_opendrive(&map, 2.5)?;
+    let mut network = RoadNetwork::from_layout(&map, 2.5)?;
     if !turns.is_empty() {
         // An outbound lane with all incoming movements prohibited is still
         // inside the map. Only spawn traffic at an open end of a source road.
@@ -372,7 +381,7 @@ fn lane(id: i32, solid: bool) -> LaneSpec {
         }],
         predecessor_id: None,
         successor_id: None,
-        speed_limit: None,
+        speeds: Vec::new(),
     }
 }
 
@@ -555,7 +564,7 @@ mod tests {
             }));
             assert_eq!(
                 net.pavement_marks[0].kind,
-                movara_core::opendrive::PavementKind::StopLine
+                movara_core::road_layout::PavementKind::StopLine
             );
             assert_eq!(net.pavement_marks[0].length, WIDTH * f64::from(branch));
             for lane in &net.driving_lanes {
@@ -731,10 +740,10 @@ mod tests {
     fn rejects_invalid_drafts_before_network_build() {
         assert!(compile_road_project("invalid").is_err());
         assert!(
-            compile_road_project(r#"{"version":2,"roads":[]}"#)
+            compile_road_project(r#"{"version":999,"roads":[]}"#)
                 .unwrap_err()
                 .to_string()
-                .contains("version 2")
+                .contains("version 999")
         );
         assert!(compile(vec![]).is_err());
         assert!(

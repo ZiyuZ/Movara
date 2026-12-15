@@ -2,7 +2,9 @@
 use super::{LaneKey, RoadNetwork};
 use crate::error::CoreError;
 use crate::math::Vec3;
-use crate::opendrive::{LaneSpec, RoadMarkSpec, RoadSpec, active_poly, map_error, parameter_error};
+use crate::road_layout::{
+    LaneSpec, RoadMarkSpec, RoadSpec, active_poly, map_error, parameter_error,
+};
 use serde::{Deserialize, Serialize};
 
 /// Matched edges in increasing road s. Inner is the edge nearest lane zero.
@@ -30,17 +32,18 @@ pub struct RoadMarking {
 
 struct Station {
     local: f64,
-    normal: (f64, f64),
+    normal: Vec3,
 }
 
 impl Station {
     fn shift(&self, base: Vec3, t: f64) -> Result<Vec3, CoreError> {
-        let x = base.x + self.normal.0 * t;
-        let y = base.y + self.normal.1 * t;
-        if !x.is_finite() || !y.is_finite() {
+        let x = base.x + self.normal.x * t;
+        let y = base.y + self.normal.y * t;
+        let z = base.z + self.normal.z * t;
+        if !x.is_finite() || !y.is_finite() || !z.is_finite() {
             return Err(map_error("non-finite lane boundary"));
         }
-        Ok(Vec3::new(x, y, base.z))
+        Ok(Vec3::new(x, y, z))
     }
 }
 
@@ -59,11 +62,31 @@ impl RoadNetwork {
             .try_reserve_exact(steps + 1)
             .map_err(|err| parameter_error("sample_step_m", err.to_string()))?;
         offsets.extend((0..=steps).map(|i| length * (i as f64 / steps as f64)));
+        // Bound the heading change on both edges of a circular or transition curve.
+        for g in &road.geometries {
+            use crate::road_layout::PlanGeometryKind::*;
+            let peak = match g.kind {
+                Arc { curvature } => curvature.abs(),
+                Spiral {
+                    curv_start,
+                    curv_end,
+                } => curv_start.abs().max(curv_end.abs()),
+                _ => continue,
+            };
+            let from = g.s.max(start);
+            let span = (g.s + g.length).min(start + length) - from;
+            if span <= 0. {
+                continue;
+            }
+            let n = (peak * span / 5_f64.to_radians()).ceil().clamp(1., 4096.) as usize;
+            offsets.extend((1..n).map(|i| from - start + span * i as f64 / n as f64));
+        }
         offsets.extend(road.geometries.iter().map(|g| g.s - start));
         offsets.extend(
             road.elevations
                 .iter()
                 .chain(&road.lane_offsets)
+                .chain(&road.bank_angles)
                 .map(|p| p.s0 - start),
         );
         for lane in section
@@ -92,10 +115,9 @@ impl RoadNetwork {
         for local in offsets {
             let s = start + local;
             let sample = road.eval_reference_line(s)?;
-            let (sin, cos) = sample.heading.sin_cos();
             let station = Station {
                 local,
-                normal: (-sin, cos),
+                normal: sample.lateral_axis(),
             };
             let offset = active_poly(&road.lane_offsets, s).map_or(0.0, |p| p.eval(s));
             center.push(station.shift(sample.position, offset)?);

@@ -760,22 +760,18 @@ fn keep_clear_can_be_disabled_without_disabling_collision_avoidance() {
 fn heterogeneous_traffic_mixes_driver_styles_safely() {
     use DriverStyle::{Aggressive, Cautious, SlowReaction, Standard};
 
-    let mut network = red_light_approach_network();
-    let lane = network.driving_lanes[0].clone();
-    network.driving_lanes = (0..24)
+    let mut layout = red_light_layout();
+    let template = layout.roads.remove(0);
+    layout.roads = (0..24)
         .map(|index| {
-            let mut lane = lane.clone();
-            lane.index = index;
-            lane.key.road_id = index.to_string();
-            for point in &mut lane.polyline {
-                point.y += index as f64 * 20.0;
-            }
-            lane
+            let mut road = template.clone();
+            road.id = index.to_string();
+            road.signals[0].id = index.to_string();
+            road.geometries[0].y += index as f64 * 20.;
+            road
         })
         .collect();
-    network.entry_lanes = (0..24).collect();
-    network.exit_lanes = network.entry_lanes.clone();
-    network.bounds_max.y += 23.0 * 20.0;
+    let network = RoadNetwork::from_layout(&layout, 2.5).unwrap();
 
     let config = TrafficFlowConfig::default();
     assert_eq!(config.heterogeneity, 0.35);
@@ -1409,15 +1405,18 @@ fn pedestrian_test_network() -> RoadNetwork {
 }
 
 fn red_light_approach_network() -> RoadNetwork {
-    let map = parse_xodr(r#"<OpenDRIVE><header revMajor="1" revMinor="8"/>
+    RoadNetwork::from_layout(&red_light_layout(), 2.5).unwrap()
+}
+
+fn red_light_layout() -> movara_core::RoadLayout {
+    parse_xodr(r#"<OpenDRIVE><header revMajor="1" revMinor="8"/>
         <road id="1" length="80" junction="-1">
         <planView><geometry s="0" x="0" y="0" hdg="0" length="80"><line/></geometry></planView>
         <lanes><laneSection s="0"><right><lane id="-1" type="driving">
         <width sOffset="0" a="3.5" b="0" c="0" d="0"/>
         </lane></right></laneSection></lanes>
         <signals><signal id="1" dynamic="yes" s="78" t="0" zOffset="0" orientation="+" type="1000001"/></signals>
-        </road></OpenDRIVE>"#).expect("parse approach");
-    RoadNetwork::from_opendrive(&map, 2.5).expect("build approach")
+        </road></OpenDRIVE>"#).expect("parse approach").layout
 }
 
 #[test]

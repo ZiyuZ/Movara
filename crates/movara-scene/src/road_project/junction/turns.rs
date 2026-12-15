@@ -1,7 +1,7 @@
 use super::setback_for_lanes;
 use crate::road_project::{Project, Road, alignment, invalid, parse_project};
 use movara_core::CoreError;
-use movara_core::opendrive::{PlanGeometry, PlanGeometryKind};
+use movara_core::road_layout::{PlanGeometry, PlanGeometryKind};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 

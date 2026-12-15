@@ -5,7 +5,7 @@ use std::f64::consts::TAU;
 use serde::{Deserialize, Serialize};
 
 use super::{NetworkPedestrian, NetworkVehicle, OpenWorldTraffic, positive_parameter};
-use crate::opendrive::parameter_error;
+use crate::road_layout::parameter_error;
 use crate::{CoreError, Pose3, RoadHazard, Vec3};
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -92,7 +92,7 @@ pub(super) fn signal_samples(network: &super::RoadNetwork) -> Result<Vec<Vec<Vec
                 .driving_lanes
                 .get(index)
                 .ok_or_else(|| parameter_error("signal.lane_indices", "unknown signal lane"))?;
-            let station = (road_s - lane.road_s_start) * lane.road_s_direction;
+            let station = lane.lane_station(road_s)?;
             if lane.signal_junction_id.is_none()
                 || !(0.5 * lane.length..=lane.length + 1e-6).contains(&station)
             {

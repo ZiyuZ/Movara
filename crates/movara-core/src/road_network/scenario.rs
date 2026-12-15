@@ -41,7 +41,7 @@ impl OpenWorldTraffic {
         dt: f64,
         actions: &[super::AgentAction],
     ) -> Result<TrafficStepStats, CoreError> {
-        use crate::opendrive::parameter_error;
+        use crate::road_layout::parameter_error;
         crate::motion::validate_dt(dt)?;
         if !actions.is_empty() && self.traffic_model() != crate::TrafficModelPreset::MovaraNative {
             return Err(parameter_error(
@@ -141,28 +141,30 @@ impl OpenWorldTraffic {
             || car.lane_change.is_some()
             || lane.is_junction_lane
             || source.is_junction_lane
-            || lane.length.min(source.length) - car.s_along_lane < 8.0 + car.speed * 2.0
-            || lane.speed_limit <= 0.0
+            || source.length - car.s_along_lane < 8.0 + car.speed * 2.0
         {
             return None;
         }
         let correct_side = (side.allows(LaneSide::Left)
             && lane.left_adjacent_lane == Some(car.lane_index))
             || (side.allows(LaneSide::Right) && lane.right_adjacent_lane == Some(car.lane_index));
+        if !correct_side {
+            return None;
+        }
+        let station = source.parallel_station(lane, car.s_along_lane);
         let gap = self.config.vehicle_length + 2.0;
         let change = event_lane_change(source.index, ego_lane);
         let horizon = change.duration_s + change.signal_lead_s;
-        (correct_side
+        (lane.length - station >= 8. + car.speed * 2.
+            && lane.can_traverse_from(station)
             && self.may_change_lane(car, ego_lane, horizon)
             && self.road_users().all(|other| {
                 if other.id == ego.id {
-                    return (ego_station - car.s_along_lane).abs() >= gap;
+                    return (ego_station - station).abs() >= gap;
                 }
-                (other.lane_index != ego_lane
-                    && other
-                        .lane_change
-                        .is_none_or(|change| change.target_lane != ego_lane))
-                    || (other.s_along_lane - car.s_along_lane).abs() >= gap
+                other
+                    .occupied_station(&self.network, ego_lane)
+                    .is_none_or(|at| (at - station).abs() >= gap)
             }))
         .then_some(ego_lane)
     }
@@ -209,12 +211,12 @@ impl OpenWorldTraffic {
             if distance > end {
                 break;
             }
-            let station = ego_station + distance;
             for lane in lanes.into_iter().flatten() {
                 let dest = &self.network.driving_lanes[lane];
+                let station = ego_lane.parallel_station(dest, ego_station) + distance;
                 if dest.is_junction_lane
                     || dest.bicycle_only
-                    || dest.speed_limit <= 0.0
+                    || !dest.can_traverse_from(station)
                     || station > dest.length - clearance * 0.5
                     || self.network.lane_conflicts(lane).iter().any(|zone| {
                         station + clearance * 0.5 >= zone.my_s_enter
@@ -385,6 +387,7 @@ fn start_crossing(
         speed,
     };
     p.sudden_cross = Some(route);
+    p.walk.journey = None;
     p.running = !p.cyclist;
 }
 
@@ -452,7 +455,7 @@ impl EventWorld for OpenWorldTraffic {
         Some((
             &lane.key.road_id,
             lane.key.lane_id,
-            lane.road_s_start + lane.road_s_direction * station,
+            lane.road_station(station).ok()?,
         ))
     }
     fn activate_entity(

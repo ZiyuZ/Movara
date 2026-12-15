@@ -7,6 +7,10 @@ use movara_core::{
 const DT: f64 = 0.02;
 
 fn network(sidewalks: bool, signal: bool) -> RoadNetwork {
+    RoadNetwork::from_layout(&layout(sidewalks, signal), 2.).unwrap()
+}
+
+fn layout(sidewalks: bool, signal: bool) -> movara_core::RoadLayout {
     let width = r#"<width sOffset="0" a="2.5" b="0" c="0" d="0"/>"#;
     let left = if sidewalks {
         format!(r#"<left><lane id="1" type="sidewalk">{width}</lane></left>"#)
@@ -32,7 +36,7 @@ fn network(sidewalks: bool, signal: bool) -> RoadNetwork {
         <width sOffset="0" a="3.5" b="0" c="0" d="0"/>
         </lane>{right}</right></laneSection></lanes>{signal}</road></OpenDRIVE>"#,
     );
-    RoadNetwork::from_opendrive(&parse_xodr(&xml).unwrap(), 2.0).unwrap()
+    parse_xodr(&xml).unwrap().layout
 }
 
 fn assert_separated(world: &OpenWorldTraffic) {
@@ -476,10 +480,15 @@ fn snapshot_reports_velocity_change_after_following_constraints() {
         heterogeneity: 0.0,
         ..Default::default()
     };
-    let mut net = network(false, false);
-    for point in &mut net.driving_lanes[0].polyline {
-        point.z = point.x * 0.1;
-    }
+    let mut map = layout(false, false);
+    map.roads[0].elevations.push(movara_core::CubicPoly {
+        s0: 0.,
+        a: 0.,
+        b: 0.1,
+        c: 0.,
+        d: 0.,
+    });
+    let net = RoadNetwork::from_layout(&map, 2.).unwrap();
     let mut world = OpenWorldTraffic::new_at_cruise(net, config, 42).unwrap();
     let before = world.entity_snapshots();
     assert_eq!(before[0].acceleration, Vec3::ZERO);

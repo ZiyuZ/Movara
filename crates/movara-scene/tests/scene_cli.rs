@@ -312,3 +312,263 @@ fn review_crossroads_from_an_empty_project() {
     assert_eq!(again["preview"], report["preview"]);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn full_town_import_reopens_without_source_and_matches_the_original_network() {
+    let dir = std::env::temp_dir().join(format!("movara-full-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let input = dir.join("town.xodr");
+    let file = dir.join("town.movara.json");
+    let dest = file.to_str().unwrap();
+    let xml = include_str!("../../../assets/maps/Town10HD_Opt/Town10HD_Opt.xodr");
+    fs::write(&input, xml).unwrap();
+    let original = movara_scene::load_network(&input).unwrap();
+    let report = invoke(
+        dest,
+        &["import", input.to_str().unwrap()],
+        Value::Null,
+        true,
+    );
+    fs::remove_file(input).unwrap();
+    for (key, count) in [
+        ("roads", 108),
+        ("connectors", 85),
+        ("junctions", 9),
+        ("lane_links", 163),
+        ("sidewalks", 74),
+        ("sidewalk_links", 74),
+        ("bank_profiles", 772),
+        ("object_outlines", 41),
+    ] {
+        assert_eq!(report[key], count, "{key}");
+    }
+    assert_eq!(report["source_only"]["controller"], 32);
+    let restored = movara_scene::load_network(&file).unwrap();
+    assert_eq!(original, restored);
+    let project: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!(project["source"]["xml"], xml);
+    let corners: usize = project["layout"]["roads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|r| r["objects"].as_array().unwrap())
+        .flat_map(|o| o["outlines"].as_array().unwrap())
+        .map(|outline| outline.as_array().unwrap().len())
+        .sum();
+    assert_eq!(corners, 219);
+    assert_eq!(
+        movara_scene::compile_network(&file, &dir).unwrap().len(),
+        64
+    );
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn blank_project_and_transactional_speed_edit_use_only_internal_data() {
+    let dir = std::env::temp_dir().join(format!("movara-layout-{}", std::process::id()));
+    let blank = dir.join("empty.movara.json");
+    let report = invoke(blank.to_str().unwrap(), &["blank"], Value::Null, true);
+    assert_eq!(report["network_compiled"], false);
+    assert_eq!(
+        invoke(blank.to_str().unwrap(), &["validate"], Value::Null, true)["roads"],
+        0
+    );
+    assert!(movara_scene::load_network(&blank).is_err());
+
+    let xml = r#"<OpenDRIVE><header revMajor="1" revMinor="8"/>
+    <road id="west" length="40" junction="-1">
+    <type s="0" type="town"><speed max="36" unit="km/h"/></type>
+    <planView><geometry s="0" x="0" y="0" hdg="0" length="40"><line/></geometry></planView>
+    <lanes><laneSection s="0"><right>
+    <lane id="-1" type="driving"><width sOffset="0" a="3.5" b="0" c="0" d="0"/></lane>
+    </right></laneSection></lanes>
+    <userData><example attribute="retain"/></userData>
+    </road></OpenDRIVE>"#;
+    let source = dir.join("west.xodr");
+    fs::write(&source, xml).unwrap();
+    let project = dir.join("west.movara.json");
+    let path = project.to_str().unwrap();
+    let imported = invoke(
+        path,
+        &["import", source.to_str().unwrap()],
+        Value::Null,
+        true,
+    );
+    assert_eq!(imported["source_only"]["userData"], 1);
+    fs::remove_file(&source).unwrap();
+    let before = fs::read(&project).unwrap();
+    let edited = dir.join("edited.movara.json");
+    let output = edited.to_str().unwrap();
+    let edits = json!([
+        {"kind":"roads","id":"west","set":{"name":"West approach"}},
+        {"kind":"lane_speeds","road":"west","section":0,"lane":-1,"speeds":[{"s_offset":12.0,"mps":6.0}]}
+    ]);
+    let preview = invoke(path, &["apply", "--dry-run"], edits.clone(), true);
+    let args = [
+        "apply",
+        "--output",
+        output,
+        "--expect-preview",
+        preview["preview"].as_str().unwrap(),
+    ];
+    let mut changed = edits.clone();
+    changed[1]["speeds"][0]["mps"] = json!(7.);
+    invoke(path, &args, changed.clone(), false);
+    changed[1]["speeds"][0]["mps"] = json!(-1.);
+    invoke(path, &["apply", "--output", output], changed, false);
+    assert!(!edited.exists());
+    invoke(path, &args, edits.clone(), true);
+    invoke(path, &args, edits, false);
+    assert_eq!(fs::read(&project).unwrap(), before);
+    let network = movara_scene::load_network(&edited).unwrap();
+    let lane = &network.driving_lanes[0];
+    assert_eq!(lane.speed_limit_at(11.), 10.);
+    assert_eq!(lane.speed_limit_at(12.), 6.);
+    let mut saved = invoke(output, &["inspect"], Value::Null, true)["project"].take();
+    assert_eq!(saved["source"]["xml"], xml);
+    assert_eq!(saved["layout"]["roads"][0]["name"], "West approach");
+    let road = saved["layout"]["roads"][0].clone();
+    let addition = invoke(
+        blank.to_str().unwrap(),
+        &["apply", "--dry-run"],
+        json!([{"kind":"add_road","road":road}]),
+        true,
+    );
+    assert_eq!(addition["driving_lanes"], 1);
+    saved["source"]["xml"] = json!("modified");
+    assert!(movara_scene::compile_road_project(&saved.to_string()).is_err());
+    saved["source"] = Value::Null;
+    assert_eq!(
+        movara_scene::compile_road_project(&saved.to_string()).unwrap(),
+        network
+    );
+    saved["layout"]["roads"][0]["lane_sections"][0]["s"] = json!(1.);
+    assert!(movara_scene::compile_road_project(&saved.to_string()).is_err());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn persisted_history_and_clones_keep_separate_road_revisions() {
+    let dir = std::env::temp_dir().join(format!("movara-history-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let file = |name: &str| {
+        dir.join(format!("{name}.movara.json"))
+            .to_string_lossy()
+            .into_owned()
+    };
+    let input = dir.join("street.xodr");
+    let (original, edited, undone, redone, copy, branch) = (
+        file("original"),
+        file("edited"),
+        file("undone"),
+        file("redone"),
+        file("copy"),
+        file("branch"),
+    );
+    fs::write(
+        &input,
+        r#"<OpenDRIVE><header revMajor="1" revMinor="8"/>
+    <road id="north" length="80" junction="-1">
+    <planView><geometry s="0" x="0" y="0" hdg="0" length="80"><line/></geometry></planView>
+    <lanes><laneSection s="0"><right><lane id="-1" type="driving">
+    <width sOffset="0" a="3" b="0" c="0" d="0"/></lane></right></laneSection></lanes>
+    </road></OpenDRIVE>"#,
+    )
+    .unwrap();
+    let first = invoke(
+        &original,
+        &["import", input.to_str().unwrap()],
+        Value::Null,
+        true,
+    );
+    let batch = json!([
+        {"kind":"roads","id":"north","set":{"name":"temporary"}},
+        {"kind":"lane_speeds","road":"north","section":0,"lane":-1,"speeds":[{"s_offset":10.,"mps":8.}]},
+        {"kind":"roads","id":"north","set":{"name":"updated"}}
+    ]);
+    let second = invoke(
+        &original,
+        &[
+            "apply",
+            "--output",
+            &edited,
+            "--expect-base",
+            first["base"].as_str().unwrap(),
+        ],
+        batch,
+        true,
+    );
+    assert_eq!(first["project_id"], second["project_id"]);
+    assert_eq!(second["revision"], 1);
+    assert_eq!(second["can_undo"], true);
+    invoke(
+        &edited,
+        &[
+            "undo",
+            "--output",
+            &undone,
+            "--expect-base",
+            first["base"].as_str().unwrap(),
+        ],
+        Value::Null,
+        false,
+    );
+    assert!(!std::path::Path::new(&undone).exists());
+    let preview = invoke(&edited, &["undo", "--dry-run"], Value::Null, true);
+    let third = invoke(
+        &edited,
+        &[
+            "undo",
+            "--output",
+            &undone,
+            "--expect-preview",
+            preview["preview"].as_str().unwrap(),
+        ],
+        Value::Null,
+        true,
+    );
+    assert_eq!(third["revision"], 2);
+    assert_eq!(third["can_undo"], false);
+    assert_eq!(third["can_redo"], true);
+    let layout =
+        |path: &str| invoke(path, &["inspect"], Value::Null, true)["project"]["layout"].take();
+    assert_eq!(layout(&original), layout(&undone));
+    let fourth = invoke(&undone, &["redo", "--output", &redone], Value::Null, true);
+    assert_eq!(fourth["revision"], 3);
+    assert_eq!(layout(&edited), layout(&redone));
+    let clone = invoke(&redone, &["clone", "--output", &copy], Value::Null, true);
+    assert_ne!(clone["project_id"], fourth["project_id"]);
+    assert_eq!(
+        clone["cloned_from"],
+        json!({"project_id":fourth["project_id"],"revision":3})
+    );
+    assert_eq!(clone["revision"], 0);
+    assert_eq!(clone["can_undo"], false);
+    assert_eq!(clone["can_redo"], false);
+    assert_eq!(layout(&copy), layout(&redone));
+    invoke(&copy, &["undo", "--dry-run"], Value::Null, false);
+    let result = invoke(
+        &undone,
+        &["apply", "--output", &branch],
+        json!([{"kind":"remove_road","id":"north"}]),
+        true,
+    );
+    assert_eq!(result["can_redo"], false);
+    assert_eq!(result["network_compiled"], false);
+    assert_eq!(
+        invoke(&branch, &["undo", "--dry-run"], Value::Null, true)["project"]["layout"],
+        layout(&original)
+    );
+    for source in [&original, &edited, &undone, &redone, &branch] {
+        fs::remove_file(source).unwrap();
+    }
+    fs::remove_file(input).unwrap();
+    assert_eq!(
+        movara_scene::load_network(std::path::Path::new(&copy))
+            .unwrap()
+            .driving_lanes[0]
+            .speed_limit_at(12.),
+        8.
+    );
+    fs::remove_dir_all(&dir).unwrap();
+}

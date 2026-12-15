@@ -6,12 +6,16 @@ pub use braking::BrakeConfig;
 pub mod carla;
 mod cyclists;
 mod geometry;
+mod joins;
+pub use joins::LaneJoin;
 mod surfaces;
 pub use surfaces::{RoadMarking, RoadSurface};
 mod lane_change;
 mod lane_permissions;
+mod navigation;
 mod pedestrians;
 mod walking;
+pub use navigation::{SidewalkPosition, WalkExit, WalkLeg, WalkRoute};
 pub use walking::PedestrianModel;
 mod scenario;
 mod signs;
@@ -37,7 +41,7 @@ use crate::entity::{
 use crate::environment::{EnvironmentState, HazardKind, RoadHazard, SurfacePatch};
 use crate::error::{CoreError, ensure_finite};
 use crate::math::{DeterministicRng, Pose3, Vec3};
-use crate::opendrive::map_error;
+use crate::road_layout::map_error;
 use crate::signal::{SignalGroup, SignalSnapshot};
 use crate::signal_control::{
     ApproachDirection, JunctionSignalController, JunctionSignalOverride, JunctionSignalSnapshot,
@@ -67,19 +71,27 @@ pub struct LaneKey {
 pub struct DirectedLane {
     pub index: usize,
     pub key: LaneKey,
+    path: crate::road_layout::LanePath,
+    distances: crate::road_layout::LaneDistances,
+    /// Plan-view centerline arc length at each polyline vertex.
+    pub stations: Vec<f64>,
     pub is_junction_lane: bool,
     /// Junction containing this connector, independent of any signal controller.
     #[serde(default)]
     pub junction_id: Option<u64>,
     #[serde(default)]
     pub bicycle_only: bool,
+    /// Plan-view arc length in metres from entry to drivable exit.
     pub length: f64,
     /// Reference-line station at directed lane entry.
     #[serde(default)]
     pub road_s_start: f64,
     #[serde(default = "default_road_s_direction")]
     pub road_s_direction: f64,
+    /// Base limit at the lane entrance (m/s), before posted signs.
     pub speed_limit: f64,
+    /// Changes in travel order, as (distance from lane entrance, m/s).
+    pub speed_changes: Vec<(f64, f64)>,
     /// Centerline 3D samples ordered in actual travel direction (start = entry, end = exit).
     pub polyline: Vec<Vec3>,
     /// Lane width at each sample point (m).
@@ -108,6 +120,94 @@ fn default_road_s_direction() -> f64 {
     1.0
 }
 
+impl DirectedLane {
+    pub fn validate_geometry(&self) -> Result<(), CoreError> {
+        self.distances.validate(&self.path)?;
+        if !matches!(self.road_s_direction, -1.0 | 1.0)
+            || self.road_s_start != self.road_at(0.)
+            || self.length > self.distances.length()
+            || self.stations.len() != self.polyline.len()
+            || self.stations.len() < 2
+            || self.stations.first() != Some(&0.)
+            || self.stations.last() != Some(&self.length)
+            || !self.stations.windows(2).all(|p| p[0] < p[1])
+        {
+            return Err(map_error(format!(
+                "Invalid distance table for lane {}",
+                self.index
+            )));
+        }
+        Ok(())
+    }
+
+    /// Absolute reference-line station at a directed centerline distance.
+    pub fn road_station(&self, lane_s: f64) -> Result<f64, CoreError> {
+        let s = crate::road_layout::checked_station(lane_s, 0., self.length)?;
+        Ok(self.road_at(s))
+    }
+
+    /// Directed centerline distance for a station on this part of the road.
+    pub fn lane_station(&self, road_s: f64) -> Result<f64, CoreError> {
+        let end = self.road_at(self.length);
+        let s = crate::road_layout::checked_station(
+            road_s,
+            self.road_s_start.min(end),
+            self.road_s_start.max(end),
+        )?;
+        Ok(self
+            .distances
+            .lane_s(s, self.road_s_direction > 0.)
+            .clamp(0., self.length))
+    }
+
+    fn road_at(&self, lane_s: f64) -> f64 {
+        self.distances.road_s(lane_s, self.road_s_direction > 0.)
+    }
+
+    /// Parallel lanes share road stations, not centerline distances.
+    fn parallel_station(&self, target: &Self, station: f64) -> f64 {
+        if self.index == target.index {
+            return station;
+        }
+        target
+            .distances
+            .lane_s(self.road_at(station), target.road_s_direction > 0.)
+            .clamp(0., target.length)
+    }
+
+    /// Lane rules override road types, and begin at the exact reference-line station.
+    pub fn speed_limit_at(&self, s: f64) -> f64 {
+        let count = self
+            .speed_changes
+            .partition_point(|&(at, _)| at < s || (at == s && self.road_s_direction > 0.));
+        if count == 0 {
+            self.speed_limit
+        } else {
+            self.speed_changes[count - 1].1
+        }
+    }
+
+    // A zero-speed section can hold a stationary actor, but is not a through route.
+    fn can_traverse_from(&self, s: f64) -> bool {
+        !self.path.zero_width()
+            && self.speed_limit_at(s) > 0.
+            && !self.speed_changes.iter().any(|&(at, v)| at >= s && v == 0.)
+    }
+
+    pub fn validate_speeds(&self) -> Result<(), CoreError> {
+        validate_speed_limit(self.speed_limit)?;
+        let mut last = 0.;
+        for &(at, speed) in &self.speed_changes {
+            if !(at > last && at < self.length) {
+                return Err(map_error("invalid speed change station"));
+            }
+            validate_speed_limit(speed)?;
+            last = at;
+        }
+        Ok(())
+    }
+}
+
 /// 3D crosswalk rectangle derived from OpenDRIVE `<object type="crosswalk">`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Crosswalk3D {
@@ -121,7 +221,7 @@ pub struct Crosswalk3D {
 /// Painted symbols exported as road objects, independent of right-of-way rules.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PavementMark {
-    pub kind: crate::opendrive::PavementKind,
+    pub kind: crate::road_layout::PavementKind,
     #[serde(default)]
     pub lane_index: Option<usize>,
     #[serde(default)]
@@ -190,6 +290,8 @@ pub enum TrafficSign {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SignalizedJunction {
     pub junction_id: u64,
+    #[serde(default)]
+    pub signal_heading: f64,
     pub center: Vec3,
     pub ns_entrances: Vec<usize>,
     pub ew_entrances: Vec<usize>,
@@ -212,6 +314,13 @@ impl SignalizedJunction {
     }
 }
 
+/// Endpoint of a sampled sidewalk, in polyline order (not road reference order).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct SidewalkEnd {
+    pub path: usize,
+    pub at_end: bool,
+}
+
 /// Runtime OpenDRIVE road network ready for simulation and 2D/3D visualization.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RoadNetwork {
@@ -219,6 +328,7 @@ pub struct RoadNetwork {
     pub bounds_min: Vec3,
     pub bounds_max: Vec3,
     pub driving_lanes: Vec<DirectedLane>,
+    axes: Vec<crate::road_layout::RoadAxis>,
     #[serde(default)]
     pub road_surfaces: Vec<RoadSurface>,
     #[serde(default)]
@@ -229,8 +339,10 @@ pub struct RoadNetwork {
     pub exit_lanes: Vec<usize>,
     /// Sidewalk polylines for 2D visualization and pedestrian grounding.
     pub sidewalks: Vec<Vec<Vec3>>,
+    pub sidewalk_keys: Vec<LaneKey>,
+    /// Undirected connections declared by the source map, ordered and deduplicated.
+    pub sidewalk_links: Vec<[SidewalkEnd; 2]>,
     /// Minimum sampled widths along the sidewalk sections, in metres.
-    #[serde(default)]
     pub sidewalk_widths: Vec<f64>,
     pub crosswalks: Vec<Crosswalk3D>,
     #[serde(default)]
@@ -252,7 +364,7 @@ impl RoadNetwork {
     ) -> impl Iterator<Item = usize> + Clone + 'a {
         // A zero-speed lane can host a parked actor but cannot carry through
         // traffic. An approach without a drivable successor ends the trip.
-        let permitted = move |next: usize| self.driving_lanes[next].speed_limit > 0.0;
+        let permitted = move |next: usize| self.driving_lanes[next].can_traverse_from(0.);
         let dedicated = cyclist
             && lane
                 .successors
@@ -285,7 +397,7 @@ impl RoadNetwork {
     /// Whether a scheduled motor vehicle may use this entry.
     pub fn is_motor_entry(&self, index: usize) -> bool {
         self.driving_lanes.get(index).is_some_and(|lane| {
-            !lane.bicycle_only && lane.speed_limit > 0.0 && self.entry_lanes.contains(&index)
+            !lane.bicycle_only && lane.can_traverse_from(0.) && self.entry_lanes.contains(&index)
         })
     }
 
@@ -480,6 +592,12 @@ pub struct NetworkVehicle {
 
 fn lane_velocity(pose: Pose3, speed: f64) -> Vec3 {
     let (sin, cos) = pose.yaw.sin_cos();
+    // Motor traffic advances in horizontal arc length, pedestrians in 3D.
+    Vec3::new(speed * cos, speed * sin, -speed * pose.pitch.tan())
+}
+
+fn walking_velocity(pose: Pose3, speed: f64) -> Vec3 {
+    let (sin, cos) = pose.yaw.sin_cos();
     let (slope, horizontal) = pose.pitch.sin_cos();
     Vec3::new(
         speed * horizontal * cos,
@@ -555,6 +673,7 @@ pub struct OpenWorldTraffic {
     cyclist_target: usize,
     cyclist_curve_limits: Vec<Vec<f64>>,
     sidewalks: Vec<WalkingPath>,
+    walk_graph: navigation::WalkGraph,
     pedestrian_crossings: Vec<Option<PedestrianCrossing>>,
     pedestrians: Vec<NetworkPedestrian>,
     sidewalk_cyclists: Vec<NetworkPedestrian>,
@@ -586,9 +705,30 @@ impl OpenWorldTraffic {
     /// Start at road-limited cruise even in dense traffic. Useful for
     /// comparing responses to identical, potentially infeasible initial states.
     pub fn new_at_cruise(
+        network: RoadNetwork,
+        config: TrafficFlowConfig,
+        seed: u64,
+    ) -> Result<Self, CoreError> {
+        Self::seed_traffic(network, config, seed, false)
+    }
+
+    /// Keep conflict zones clear at trial start. Vehicles enter connectors
+    /// through the ordinary lane and signal rules after the first tick.
+    pub fn new_with_clear_junctions(
+        network: RoadNetwork,
+        config: TrafficFlowConfig,
+        seed: u64,
+    ) -> Result<Self, CoreError> {
+        let mut traffic = Self::seed_traffic(network, config, seed, true)?;
+        traffic.refresh_initial_traffic_speeds()?;
+        Ok(traffic)
+    }
+
+    fn seed_traffic(
         mut network: RoadNetwork,
         config: TrafficFlowConfig,
         seed: u64,
+        clear_junctions: bool,
     ) -> Result<Self, CoreError> {
         for (field, value) in [
             ("min_spawn_clearance_m", config.min_spawn_clearance_m),
@@ -612,7 +752,8 @@ impl OpenWorldTraffic {
         let mut candidates = Vec::new();
         for (index, lane) in network.driving_lanes.iter().enumerate() {
             positive_parameter("lane.length", lane.length)?;
-            validate_speed_limit(lane.speed_limit)?;
+            lane.validate_geometry()?;
+            lane.validate_speeds()?;
             if lane.index != index
                 || lane.polyline.len() < 2
                 || lane
@@ -629,7 +770,8 @@ impl OpenWorldTraffic {
                     "lane {index} has invalid indexing, geometry, or successors"
                 )));
             }
-            if !lane.bicycle_only && lane.length >= config.vehicle_length {
+            if !lane.bicycle_only && !lane.path.zero_width() && lane.length >= config.vehicle_length
+            {
                 let priority = if preferred[index] {
                     0
                 } else if !lane.is_junction_lane && lane.length >= 12.0 {
@@ -641,11 +783,13 @@ impl OpenWorldTraffic {
             }
         }
         let lane_signs = signs::LaneSigns::build(&network)?;
-        let curve_limits: Vec<_> = network
-            .driving_lanes
-            .iter()
-            .map(curve_speed_limits)
-            .collect();
+        let mut curve_limits = Vec::with_capacity(network.driving_lanes.len());
+        let mut cyclist_curve_limits = Vec::with_capacity(network.driving_lanes.len());
+        for lane in &network.driving_lanes {
+            let (cars, bikes) = curve_speed_limits(&network, lane)?;
+            curve_limits.push(cars);
+            cyclist_curve_limits.push(bikes);
+        }
         let mut rng = DeterministicRng::from_seed_and_entity(seed, 0);
         candidates.sort_unstable();
         let mut positions = Vec::new();
@@ -663,6 +807,9 @@ impl OpenWorldTraffic {
             }
         }
         for &(_, lane_index) in &candidates {
+            if clear_junctions && network.driving_lanes[lane_index].is_junction_lane {
+                continue;
+            }
             let length = network.driving_lanes[lane_index].length;
             let s = (0.5 * clearance).min(0.5 * length);
             positions.push((lane_index, s));
@@ -684,7 +831,10 @@ impl OpenWorldTraffic {
                     lane_index,
                     s,
                 )?;
-                if spawn_is_clear(config, &candidate, vehicles.iter()) {
+                let lane = &network.driving_lanes[lane_index];
+                if (lane.speed_limit_at(s) == 0. || lane.can_traverse_from(s))
+                    && spawn_is_clear(config, &candidate, vehicles.iter())
+                {
                     vehicles.push(candidate);
                 }
                 let next = s + clearance;
@@ -755,11 +905,6 @@ impl OpenWorldTraffic {
         let cyclist_target = config
             .target_cyclist_count
             .unwrap_or_else(|| cyclists::automatic_count(&network, &cyclist_spawn_slots));
-        let cyclist_curve_limits = network
-            .driving_lanes
-            .iter()
-            .map(|lane| geometry::curve_speed_limits_with_acceleration(lane, 1.2))
-            .collect();
         let mut traffic = Self {
             event_engine: crate::EventEngine::new(seed),
             event_time: 0.0,
@@ -789,6 +934,7 @@ impl OpenWorldTraffic {
             cyclist_spawn_slots,
             cyclist_target,
             cyclist_curve_limits,
+            walk_graph: navigation::WalkGraph::new(&sidewalks, &pedestrian_crossings)?,
             sidewalks,
             pedestrian_crossings,
             pedestrians,
@@ -920,7 +1066,7 @@ impl OpenWorldTraffic {
                     footprint: pedestrian.footprint(),
                     height: pedestrian.height(),
                     pose: pedestrian.pose,
-                    linear_velocity: lane_velocity(pedestrian.pose, pedestrian.speed),
+                    linear_velocity: walking_velocity(pedestrian.pose, pedestrian.speed),
                     angular_velocity: Vec3::ZERO,
                     acceleration: Vec3::ZERO,
                     speed: pedestrian.speed,
@@ -1093,7 +1239,9 @@ impl OpenWorldTraffic {
             ego.lane_index = lane;
             ego.pose = pose;
             ego.s_along_lane = s;
-            ego.speed = ego.speed.min(self.network.driving_lanes[lane].speed_limit);
+            ego.speed = ego
+                .speed
+                .min(self.lane_signs[lane].limit_at(&self.network.driving_lanes[lane], s));
             ego.held_accel = 0.0;
             ego.perceived_accel_timer = 0.0;
             ego.positive_accel = 0.0;
@@ -1254,3 +1402,6 @@ fn ego_transition_error(reason: &str) -> CoreError {
         reason: reason.to_owned(),
     }
 }
+
+#[cfg(test)]
+mod import_tests;

@@ -74,11 +74,10 @@ impl LanePermissions {
     /// Test the whole proposed sweep, including the indicator lead time.
     /// Mark intervals are [start, end) in lane-section s, even for reverse travel.
     fn allows(&self, lane: &DirectedLane, target: usize, station: f64, travel: f64) -> bool {
-        let (start, end) = if lane.road_s_direction > 0.0 {
-            (station, station + travel)
-        } else {
-            (lane.length - station - travel, lane.length - station)
-        };
+        let origin = lane.distances.road_start();
+        let a = lane.road_at(station) - origin;
+        let b = lane.road_at((station + travel).min(lane.length)) - origin;
+        let (start, end) = (a.min(b), a.max(b));
         !self.0[lane.index]
             .iter()
             .any(|rule| rule.target == target && end >= rule.start && start < rule.end)

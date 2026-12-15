@@ -5,7 +5,7 @@ use super::{
 };
 use crate::road_project::Road;
 use movara_core::CoreError;
-use movara_core::opendrive::{ContactPoint, PlanGeometry};
+use movara_core::road_layout::{ContactPoint, PlanGeometry};
 use std::collections::BTreeMap;
 
 struct Cut {
@@ -199,6 +199,7 @@ pub(in crate::road_project) fn grid(
             });
         }
         junctions.push(JunctionSpec {
+            signal_heading: 0.,
             id: junction,
             name: format!("Junction {a} + {b}"),
             connections: vec![],

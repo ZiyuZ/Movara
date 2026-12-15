@@ -1,10 +1,15 @@
 //! Source adapters and portable Movara road data. No rendering or simulation loop.
 mod changes;
+mod project;
+pub use project::{
+    JunctionControl, LayoutEdit, ProjectAction, ProjectRevision, RoadProject, RoadSettings,
+};
 mod road_project;
 mod sight;
 pub use changes::draft_changes;
 pub use road_project::{
-    compile_road_project, edit_draft, import_draft, junction_options, road_station,
+    FitReport, compile_road_project, curved_street, edit_draft, junction_options, road_station,
+    source_station, straight_street, street_station,
 };
 pub use sight::sight_line;
 
@@ -42,15 +47,7 @@ fn decode(bytes: &[u8]) -> Result<RoadNetwork, CoreError> {
     {
         return Err(invalid("invalid network boundaries"));
     }
-    if !network.sidewalk_widths.is_empty()
-        && (network.sidewalk_widths.len() != network.sidewalks.len()
-            || network
-                .sidewalk_widths
-                .iter()
-                .any(|w| !w.is_finite() || *w < 0.0))
-    {
-        return Err(invalid("invalid sidewalk widths"));
-    }
+    network.validate_sidewalks()?;
     for surface in &network.road_surfaces {
         if surface.key.lane_id == 0
             || surface.inner_boundary.len() < 2
@@ -78,6 +75,10 @@ fn decode(bytes: &[u8]) -> Result<RoadNetwork, CoreError> {
         }
     }
     for (i, lane) in network.driving_lanes.iter().enumerate() {
+        lane.validate_geometry()?;
+        lane.validate_speeds()?;
+        network.sample_lane_geometry(i, 0.)?;
+        network.sample_lane_geometry(i, lane.length)?;
         if lane.index != i
             || lane.polyline.len() < 2
             || lane.widths.len() != lane.polyline.len()
@@ -182,11 +183,27 @@ mod tests {
     }
 
     #[test]
+    fn compiled_town10_preserves_and_validates_walk_links_and_speeds() {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets/maps/Town10HD_Opt/Town10HD_Opt.xodr");
+        let mut net = load_network(&source).unwrap();
+        let bytes = serde_json::to_vec(&net).unwrap();
+        assert_eq!(decode(&bytes).unwrap(), net);
+        let first = net.sidewalk_links[0];
+        net.sidewalk_links[0][0].path = net.sidewalks.len();
+        assert!(decode(&serde_json::to_vec(&net).unwrap()).is_err());
+        net.sidewalk_links[0] = first;
+        net.driving_lanes[0].speed_changes = vec![(1., -1.)];
+        assert!(decode(&serde_json::to_vec(&net).unwrap()).is_err());
+    }
+
+    #[test]
     fn compiled_network_preserves_traffic_decisions() {
         let dir = package_directory();
         let source = dir.join("test.xodr");
         fs::write(&source, r#"<OpenDRIVE><header revMajor="1" revMinor="8"/>
         <road id="17" length="120" junction="-1">
+        <type s="0" type="town"><speed max="12"/></type><type s="60" type="town"><speed max="8"/></type>
         <planView><geometry s="0" x="11.25" y="-10" hdg="0.47" length="120"><line/></geometry></planView>
         <lanes><laneSection s="0"><right><lane id="-1" type="driving">
         <width sOffset="0" a="3.5" b="0" c="0" d="0"/>
@@ -300,7 +317,7 @@ fn town10_has_one_object_per_sign_and_seven_lane_bindings() {
     let net = load_network(&source).unwrap();
     assert_eq!(net.name, "Town10HD_Opt");
     assert!(!net.road_surfaces.is_empty() && !net.road_markings.is_empty());
-    use movara_core::opendrive::PavementKind::*;
+    use movara_core::road_layout::PavementKind::*;
     for (kind, count) in [
         (StopLine, 21),
         (StopText, 3),
@@ -340,7 +357,7 @@ fn display_names_do_not_change_compiled_marks_or_light_bindings() {
         .join("../../assets/maps/Town10HD_Opt/Town10HD_Opt.xodr");
     let mut parsed = parse_xodr_file(&source).unwrap();
     let mut before = RoadNetwork::from_opendrive(&parsed, 2.5).unwrap();
-    for road in &mut parsed.roads {
+    for road in &mut parsed.layout.roads {
         for object in &mut road.objects {
             object.name = "Unrelated".into();
         }

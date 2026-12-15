@@ -1,0 +1,506 @@
+//! Continuous road and lane geometry.
+mod distance;
+use super::*;
+use crate::math::normalize_angle;
+pub(crate) use distance::LaneDistances;
+use std::f64::consts::PI;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct RoadAxis {
+    pub id: String,
+    length: f64,
+    geometries: Vec<PlanGeometry>,
+    elevations: Vec<CubicPoly>,
+    bank_angles: Vec<CubicPoly>,
+}
+
+impl From<&RoadSpec> for RoadAxis {
+    fn from(road: &RoadSpec) -> Self {
+        Self {
+            id: road.id.clone(),
+            length: road.length,
+            geometries: road.geometries.clone(),
+            elevations: road.elevations.clone(),
+            bank_angles: road.bank_angles.clone(),
+        }
+    }
+}
+
+struct AxisRef<'a> {
+    id: &'a str,
+    length: f64,
+    geometries: &'a [PlanGeometry],
+    elevations: &'a [CubicPoly],
+    bank_angles: &'a [CubicPoly],
+}
+
+struct AxisPoint {
+    position: Vec3,
+    heading: f64,
+    slope: f64,
+    bank: f64,
+    bank_rate: f64,
+    bank_second: f64,
+    speed: f64,
+    speed_rate: f64,
+    omega: f64,
+    omega_rate: f64,
+}
+
+impl AxisRef<'_> {
+    // Evaluate both sides at exactly the join, without stepping a finite
+    // distance along either primitive or mixing two different profiles.
+    fn before(mut self, s: f64) -> Self {
+        self.geometries = &self.geometries[..self.geometries.partition_point(|g| g.s < s)];
+        self.elevations = &self.elevations[..self.elevations.partition_point(|p| p.s0 < s)];
+        self.bank_angles = &self.bank_angles[..self.bank_angles.partition_point(|p| p.s0 < s)];
+        self
+    }
+
+    fn evaluate(&self, s: f64) -> Result<AxisPoint, CoreError> {
+        let s = checked_station(s, 0.0, self.length)?;
+        let active = self.geometries.partition_point(|geometry| geometry.s <= s);
+        let geometry = self
+            .geometries
+            .get(active.saturating_sub(1))
+            .ok_or_else(|| map_error(format!("road {} has no plan geometry", self.id)))?;
+        if !geometry.length.is_finite() || geometry.length <= 0.0 {
+            return Err(map_error(format!(
+                "road {} has invalid plan geometry length",
+                self.id
+            )));
+        }
+        let ds = (s - geometry.s).clamp(0.0, geometry.length);
+        let hdg = geometry.hdg;
+        let along = |distance: f64, angle: f64| {
+            let (sin, cos) = angle.sin_cos();
+            (distance * cos, distance * sin)
+        };
+        // Derivatives with respect to road station. A normalized polynomial need not have unit speed.
+        let (mut speed, mut speed_rate, mut omega, mut omega_rate) = (1., 0., 0., 0.);
+        let (dx, dy, heading) = match geometry.kind {
+            PlanGeometryKind::Line => {
+                let (x, y) = along(ds, hdg);
+                (x, y, hdg)
+            }
+            PlanGeometryKind::Arc { curvature } if curvature.abs() < 1e-12 => {
+                let (x, y) = along(ds, hdg);
+                (x, y, hdg)
+            }
+            PlanGeometryKind::Arc { curvature } => {
+                omega = curvature;
+                let turn = curvature * ds;
+                let (x, y) = along(2.0 * (0.5 * turn).sin() / curvature, hdg + 0.5 * turn);
+                (x, y, hdg + turn)
+            }
+            PlanGeometryKind::Spiral {
+                curv_start,
+                curv_end,
+            } => {
+                let gradient = (curv_end - curv_start) / geometry.length;
+                omega = curv_start + gradient * ds;
+                omega_rate = gradient;
+                let theta = |u: f64| hdg + u * (curv_start + 0.5 * gradient * u);
+                let half = ds * 0.5;
+                let (mut x, mut y) = (0.0, 0.0);
+                for (node, weight) in GAUSS_LEGENDRE_16 {
+                    let (sin_a, cos_a) = theta(half * (1.0 - node)).sin_cos();
+                    let (sin_b, cos_b) = theta(half * (1.0 + node)).sin_cos();
+                    x += weight * (cos_a + cos_b);
+                    y += weight * (sin_a + sin_b);
+                }
+                (half * x, half * y, theta(ds))
+            }
+            PlanGeometryKind::ParamPoly3 {
+                a_u,
+                b_u,
+                c_u,
+                d_u,
+                a_v,
+                b_v,
+                c_v,
+                d_v,
+                arc_length_range,
+            } => {
+                let p = if arc_length_range {
+                    ds
+                } else {
+                    ds / geometry.length
+                };
+                let u = CubicPoly {
+                    s0: 0.0,
+                    a: a_u,
+                    b: b_u,
+                    c: c_u,
+                    d: d_u,
+                };
+                let v = CubicPoly {
+                    s0: 0.0,
+                    a: a_v,
+                    b: b_v,
+                    c: c_v,
+                    d: d_v,
+                };
+                let (sin, cos) = hdg.sin_cos();
+                let (u_pos, v_pos) = (u.eval(p), v.eval(p));
+                let (mut du, mut dv) = (u.deriv(p), v.deriv(p));
+                if du != 0. || dv != 0. {
+                    let rate = if arc_length_range {
+                        1.
+                    } else {
+                        geometry.length.recip()
+                    };
+                    let (ddu, ddv) = (2. * u.c + 6. * u.d * p, 2. * v.c + 6. * v.d * p);
+                    let magnitude = du.hypot(dv);
+                    let dot = du * ddu + dv * ddv;
+                    speed = magnitude * rate;
+                    speed_rate = dot / magnitude * rate * rate;
+                    omega = (du * ddv - dv * ddu) / magnitude.powi(2) * rate;
+                    omega_rate = (6. * (du * v.d - dv * u.d) * rate * rate
+                        - 2. * omega * dot * rate)
+                        / magnitude.powi(2);
+                } else if ds == 0.0 || ds == geometry.length {
+                    // At a stationary endpoint, take the tangent from the interior.
+                    let side = if ds == 0.0 { 1.0 } else { -1.0 };
+                    du = side * (u.c + 3.0 * u.d * p);
+                    dv = side * (v.c + 3.0 * v.d * p);
+                    if du == 0.0 && dv == 0.0 {
+                        (du, dv) = (u.d, v.d);
+                    }
+                }
+                if !du.is_finite() || !dv.is_finite() || (du == 0.0 && dv == 0.0) {
+                    return Err(map_error(format!(
+                        "road {} has an invalid paramPoly3 tangent at s={s}",
+                        self.id
+                    )));
+                }
+                (
+                    u_pos * cos - v_pos * sin,
+                    u_pos * sin + v_pos * cos,
+                    hdg + dv.atan2(du),
+                )
+            }
+        };
+        let (z, slope) = active_poly(self.elevations, s)
+            .map_or((0.0, 0.0), |poly| (poly.eval(s), poly.deriv(s)));
+        let [bank, bank_rate, c, _] = coefficients(self.bank_angles, s);
+        if !bank.is_finite() || bank.abs() >= PI * 0.5 || !bank_rate.is_finite() || !c.is_finite() {
+            return Err(map_error(format!(
+                "road {} has invalid bank at s={s}",
+                self.id
+            )));
+        }
+        let position = Vec3::new(geometry.x + dx, geometry.y + dy, z);
+        if ![position.x, position.y, position.z, heading, slope]
+            .into_iter()
+            .all(f64::is_finite)
+        {
+            return Err(map_error(format!(
+                "road {} produces non-finite geometry at s={s}",
+                self.id
+            )));
+        }
+
+        Ok(AxisPoint {
+            position,
+            heading,
+            slope,
+            bank,
+            bank_rate,
+            bank_second: 2. * c,
+            speed,
+            speed_rate,
+            omega,
+            omega_rate,
+        })
+    }
+}
+// Positive abscissae and weights. The other eight nodes are their reflections.
+const GAUSS_LEGENDRE_16: [(f64, f64); 8] = [
+    (0.095_012_509_837_637_44, 0.189_450_610_455_068_5),
+    (0.281_603_550_779_258_9, 0.182_603_415_044_923_6),
+    (0.458_016_777_657_227_4, 0.169_156_519_395_002_54),
+    (0.617_876_244_402_643_8, 0.149_595_988_816_576_73),
+    (0.755_404_408_355_003, 0.124_628_971_255_533_87),
+    (0.865_631_202_387_831_8, 0.095_158_511_682_492_79),
+    (0.944_575_023_073_232_6, 0.062_253_523_938_647_89),
+    (0.989_400_934_991_649_9, 0.027_152_459_411_754_095),
+];
+
+// Rebase the polynomial at a new origin without changing its derivatives.
+fn coefficients(polys: &[CubicPoly], s: f64) -> [f64; 4] {
+    active_poly(polys, s).map_or([0.; 4], |p| {
+        [p.eval(s), p.deriv(s), p.c + 3. * p.d * (s - p.s0), p.d]
+    })
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct LanePath {
+    pub axis: usize,
+    section_start: f64,
+    section_end: f64,
+    // Both profiles use absolute road stations, including on reverse lanes.
+    offsets: Vec<CubicPoly>,
+    widths: Vec<CubicPoly>,
+}
+
+// Widths are measured on the sloping cross-section. Differentiate
+// d = offset*cos(bank) and z = elevation + offset*sin(bank) together.
+struct LaneOffset {
+    d: f64,
+    lateral: f64,
+    second: f64,
+    height: f64,
+    slope: f64,
+}
+impl LanePath {
+    pub fn compile(
+        road: &RoadSpec,
+        axis: usize,
+        section_index: usize,
+        lane_id: i32,
+    ) -> Result<Self, CoreError> {
+        let section = road
+            .lane_sections
+            .get(section_index)
+            .ok_or_else(|| parameter_error("section_index", "Unknown lane section"))?;
+        let end = road
+            .lane_sections
+            .get(section_index + 1)
+            .map_or(road.length, |next| next.s);
+        let lanes = if lane_id > 0 {
+            &section.left
+        } else {
+            &section.right
+        };
+        let index = lanes.iter().position(|l| l.id == lane_id).ok_or_else(|| {
+            parameter_error(
+                "lane_id",
+                format!("Unknown lane {lane_id} on road {}", road.id),
+            )
+        })?;
+        let lanes = &lanes[..=index];
+        let mut knots = vec![section.s];
+        knots.extend(
+            road.lane_offsets
+                .iter()
+                .map(|p| p.s0)
+                .filter(|s| *s > section.s && *s < end),
+        );
+        for lane in lanes {
+            knots.extend(
+                lane.widths
+                    .iter()
+                    .map(|p| section.s + p.s0)
+                    .filter(|s| *s > section.s && *s < end),
+            );
+        }
+        knots.sort_by(f64::total_cmp);
+        knots.dedup();
+        let mut offsets = Vec::with_capacity(knots.len());
+        for s0 in knots {
+            let mut combined = coefficients(&road.lane_offsets, s0);
+            for lane in lanes {
+                let weight = lane_id.signum() as f64 * if lane.id == lane_id { 0.5 } else { 1. };
+                // Compare in the same coordinate system used to create the knots.
+                let active = lane.widths.partition_point(|p| section.s + p.s0 <= s0);
+                if active == 0 {
+                    continue;
+                }
+                let p = &lane.widths[active - 1];
+                let local = p.s0 + (s0 - (section.s + p.s0));
+                for (c, w) in combined
+                    .iter_mut()
+                    .zip(coefficients(std::slice::from_ref(p), local))
+                {
+                    *c += weight * w
+                }
+            }
+            let [a, b, c, d] = combined;
+            offsets.push(CubicPoly { s0, a, b, c, d });
+        }
+        Ok(Self {
+            axis,
+            section_start: section.s,
+            section_end: end,
+            offsets,
+            widths: lanes[index]
+                .widths
+                .iter()
+                .map(|p| CubicPoly {
+                    s0: p.s0 + section.s,
+                    ..*p
+                })
+                .collect(),
+        })
+    }
+
+    pub fn evaluate(
+        &self,
+        axis: &RoadAxis,
+        s: f64,
+        forward: bool,
+    ) -> Result<CurveSample3D, CoreError> {
+        let s = checked_station(s, self.section_start, self.section_end)?;
+        self.evaluate_side(axis, s, forward, s == self.section_end)
+    }
+
+    // Some imports use an identically zero-width lane to carry road paint.
+    // Keep its source and markings, but never infer a traffic connection.
+    pub(crate) fn zero_width(&self) -> bool {
+        self.widths
+            .iter()
+            .all(|p| p.a == 0. && p.b == 0. && p.c == 0. && p.d == 0.)
+    }
+
+    pub(crate) fn breakpoints(&self, axis: &RoadAxis) -> Vec<f64> {
+        let mut points: Vec<_> = axis
+            .geometries
+            .iter()
+            .map(|g| g.s)
+            .chain(
+                axis.elevations
+                    .iter()
+                    .chain(&axis.bank_angles)
+                    .chain(&self.offsets)
+                    .map(|p| p.s0),
+            )
+            .filter(|&s| s > self.section_start && s < self.section_end)
+            .collect();
+        points.sort_by(f64::total_cmp);
+        points.dedup();
+        points
+    }
+
+    pub(crate) fn evaluate_side(
+        &self,
+        axis: &RoadAxis,
+        s: f64,
+        forward: bool,
+        before: bool,
+    ) -> Result<CurveSample3D, CoreError> {
+        let reference = AxisRef {
+            id: &axis.id,
+            length: axis.length,
+            geometries: &axis.geometries,
+            elevations: &axis.elevations,
+            bank_angles: &axis.bank_angles,
+        };
+        self.on_axis(reference, s, forward, before)
+    }
+
+    fn offset(&self, point: &AxisPoint, s: f64, profile_s: f64) -> Result<LaneOffset, CoreError> {
+        let offset = active_poly(&self.offsets, profile_s)
+            .ok_or_else(|| map_error("Missing lane offset profile"))?;
+        let t = offset.eval(s);
+        let dt = offset.deriv(s);
+        let ddt = 2. * offset.c + 6. * offset.d * (s - offset.s0);
+        let (sin, cos) = point.bank.sin_cos();
+        let rate = point.bank_rate;
+        Ok(LaneOffset {
+            d: t * cos,
+            lateral: dt * cos - t * sin * rate,
+            second: (ddt - t * rate * rate) * cos - (2. * dt * rate + t * point.bank_second) * sin,
+            height: t * sin,
+            slope: point.slope + dt * sin + t * cos * rate,
+        })
+    }
+
+    fn on_axis(
+        &self,
+        reference: AxisRef<'_>,
+        s: f64,
+        forward: bool,
+        before: bool,
+    ) -> Result<CurveSample3D, CoreError> {
+        let reference = if before {
+            reference.before(s)
+        } else {
+            reference
+        };
+        let point = reference.evaluate(s)?;
+        let profile_s = if before { s.next_down() } else { s };
+        let LaneOffset {
+            d,
+            lateral,
+            second,
+            height,
+            slope,
+        } = self.offset(&point, s, profile_s)?;
+        let width = active_poly(&self.widths, profile_s).map_or(0., |p| p.eval(s));
+        // In the moving tangent/normal frame, (axis + d N)' = (speed - d θ') T + d' N.
+        let along = point.speed - d * point.omega;
+        let norm = along.hypot(lateral);
+        let acc_t = point.speed_rate - d * point.omega_rate - 2. * lateral * point.omega;
+        let acc_n = along * point.omega + second;
+        let direction = if forward { 1. } else { -1. };
+        let curvature = direction * (along * acc_n - lateral * acc_t) / norm.powi(3);
+        let (sin, cos) = point.heading.sin_cos();
+        let mut position = point.position;
+        position.x -= sin * d;
+        position.y += cos * d;
+        position.z += height;
+        let heading =
+            normalize_angle(point.heading + lateral.atan2(along) + if forward { 0. } else { PI });
+        let pitch = -direction * slope.atan2(norm);
+        if width < -1e-9
+            || norm < 1e-12
+            || ![
+                position.x, position.y, position.z, heading, pitch, curvature, width,
+            ]
+            .into_iter()
+            .all(f64::is_finite)
+        {
+            return Err(map_error(format!(
+                "Invalid lane centerline at road station {s}"
+            )));
+        }
+        Ok(CurveSample3D {
+            position,
+            heading,
+            pitch,
+            roll: direction * point.bank,
+            width: width.max(0.),
+            curvature,
+        })
+    }
+}
+
+impl RoadSpec {
+    fn axis(&self) -> AxisRef<'_> {
+        AxisRef {
+            id: &self.id,
+            length: self.length,
+            geometries: &self.geometries,
+            elevations: &self.elevations,
+            bank_angles: &self.bank_angles,
+        }
+    }
+    /// Evaluate a line, arc, clothoid or parametric cubic at a road station.
+    pub fn eval_reference_line(&self, s: f64) -> Result<CurveSample3D, CoreError> {
+        let p = self.axis().evaluate(s)?;
+        Ok(CurveSample3D {
+            position: p.position,
+            heading: normalize_angle(p.heading),
+            pitch: -p.slope.atan2(p.speed),
+            roll: p.bank,
+            width: 0.,
+            curvature: p.omega / p.speed,
+        })
+    }
+    /// Station is measured along the road. Direction, grade and curvature follow lane travel.
+    pub fn eval_lane_center(
+        &self,
+        section_index: usize,
+        lane_id: i32,
+        s: f64,
+    ) -> Result<CurveSample3D, CoreError> {
+        let path = LanePath::compile(self, 0, section_index, lane_id)?;
+        let end = self
+            .lane_sections
+            .get(section_index + 1)
+            .map_or(self.length, |next| next.s);
+        let s = checked_station(s, path.section_start, end)?;
+        path.on_axis(self.axis(), s, travels_forward(self, lane_id), s == end)
+    }
+}

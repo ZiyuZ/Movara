@@ -221,6 +221,7 @@ fn city_green_wave_runs_independent_signals_without_stalls_or_overlap() {
     let map = parse_xodr_file(&path).unwrap();
     let network = RoadNetwork::from_opendrive(&map, 2.5).unwrap();
     let signalized_roads: std::collections::BTreeSet<_> = map
+        .layout
         .roads
         .iter()
         .filter(|road| road.signals.iter().any(|signal| signal.dynamic))

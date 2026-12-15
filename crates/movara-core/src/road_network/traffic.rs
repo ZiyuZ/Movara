@@ -8,7 +8,7 @@ use crate::entity::{ContactId, EntityId, EntityKind, Footprint, PedestrianBehavi
 use crate::environment::RoadHazard;
 use crate::error::{CoreError, ensure_finite};
 use crate::math::{DeterministicRng, Pose3, Vec3, normalize_angle};
-use crate::opendrive::parameter_error;
+use crate::road_layout::parameter_error;
 use crate::signal::SignalColor;
 use crate::signal_control::{
     JunctionDemand, JunctionSignalController, PhasingScheme, SignalControllerConfig,
@@ -128,11 +128,15 @@ struct ProposedMotion {
     cyclist_rng: DeterministicRng,
 }
 
-fn occupy(occupants: &mut LaneOccupants, vehicle: &NetworkVehicle) {
+fn occupy(network: &RoadNetwork, occupants: &mut LaneOccupants, vehicle: &NetworkVehicle) {
     let occupant = (vehicle.id, vehicle.s_along_lane, vehicle.speed);
     occupants[vehicle.lane_index].push(occupant);
     if let Some(change) = vehicle.lane_change {
-        occupants[change.target_lane].push(occupant);
+        occupants[change.target_lane].push((
+            vehicle.id,
+            change.target_station(network, vehicle.s_along_lane),
+            vehicle.speed,
+        ));
     }
 }
 
@@ -154,6 +158,15 @@ fn vacate(occupants: &mut LaneOccupants, vehicle: &NetworkVehicle) {
 }
 
 impl NetworkVehicle {
+    pub(super) fn occupied_station(&self, network: &RoadNetwork, index: usize) -> Option<f64> {
+        if self.lane_index == index {
+            return Some(self.s_along_lane);
+        }
+        self.lane_change
+            .filter(|change| change.target_lane == index)
+            .map(|change| change.target_station(network, self.s_along_lane))
+    }
+
     fn queue_departure(
         &mut self,
         red: bool,
@@ -370,7 +383,7 @@ impl OpenWorldTraffic {
                 .road_users()
                 .skip(usize::from(self.ego_external_physics))
             {
-                occupy(&mut initial, other);
+                occupy(&self.network, &mut initial, other);
             }
         }
         for (index, lane_index, station) in order {
@@ -384,7 +397,11 @@ impl OpenWorldTraffic {
             let friction = self.effective_friction_at(car.pose.position);
             let mut speed = self
                 .motor_cruise(car)
-                .min(self.lane_signs[lane.index].speed(station, params.comfort_decel * friction))
+                .min(self.lane_signs[lane.index].speed(
+                    lane,
+                    station,
+                    params.comfort_decel * friction,
+                ))
                 .min(curve_approach_speed(
                     lane,
                     &self.curve_limits[lane.index],
@@ -415,11 +432,11 @@ impl OpenWorldTraffic {
 
     fn motor_cruise(&self, vehicle: &NetworkVehicle) -> f64 {
         let lane = &self.network.driving_lanes[vehicle.lane_index];
+        let limit = self.lane_signs[lane.index].limit_at(lane, vehicle.s_along_lane);
         if self.traffic_model() == TrafficModelPreset::CarlaTm {
-            return vehicle.tm_cruise(lane.speed_limit, self.traffic_model_params.speed_diff_pct);
+            return vehicle.tm_cruise(limit, self.traffic_model_params.speed_diff_pct);
         }
-        lane.speed_limit
-            .min(self.config.cruise_speed_mps * vehicle.driver_profile.speed_scale)
+        limit.min(self.config.cruise_speed_mps * vehicle.driver_profile.speed_scale)
     }
 
     pub(super) fn fill_traffic_density(&mut self, target: usize) -> Result<(), CoreError> {
@@ -438,7 +455,7 @@ impl OpenWorldTraffic {
             .network
             .driving_lanes
             .iter()
-            .filter(|lane| !lane.bicycle_only && !lane.is_junction_lane && lane.speed_limit > 0.0)
+            .filter(|lane| !lane.bicycle_only && !lane.is_junction_lane)
             .collect();
         for offset in [0.0, margin] {
             let mut positions: Vec<_> = eligible
@@ -456,6 +473,9 @@ impl OpenWorldTraffic {
                         break;
                     }
                     let s = next_station - clearance;
+                    if !lane.can_traverse_from(s) {
+                        continue;
+                    }
                     if self
                         .network
                         .lane_conflicts(lane.index)
@@ -467,11 +487,9 @@ impl OpenWorldTraffic {
                     let road_users = || self.road_users().chain(&added);
                     if road_users().any(|other| {
                         Some(other.id) != ego_external
-                            && (other.lane_index == lane.index
-                                || other
-                                    .lane_change
-                                    .is_some_and(|change| change.target_lane == lane.index))
-                            && (s - other.s_along_lane).abs() < clearance
+                            && other
+                                .occupied_station(&self.network, lane.index)
+                                .is_some_and(|at| (s - at).abs() < clearance)
                     }) {
                         continue;
                     }
@@ -555,9 +573,8 @@ impl OpenWorldTraffic {
             .network
             .driving_lanes
             .iter()
-            .filter(|lane| !lane.bicycle_only && lane.speed_limit > 0.0)
+            .filter(|lane| !lane.bicycle_only)
         {
-            let spacing = lane.length / (lane.polyline.len() - 1) as f64;
             for (index, pair) in lane.polyline.windows(2).enumerate() {
                 let a = pair[0];
                 let b = pair[1];
@@ -573,7 +590,11 @@ impl OpenWorldTraffic {
                 if distance > 4.0 || (center.z - point.z).abs() > 1.0 {
                     continue;
                 }
-                let station = ((index as f64 + fraction) * spacing).min(lane.length);
+                let station = lane.stations[index]
+                    + fraction * (lane.stations[index + 1] - lane.stations[index]);
+                if !lane.can_traverse_from(station) {
+                    continue;
+                }
                 let pose = self.network.sample_lane_pose(lane.index, station)?;
                 let turn = normalize_angle(pose.yaw - ego.pose.yaw);
                 let alignment = turn.cos();
@@ -726,7 +747,7 @@ impl OpenWorldTraffic {
                 .then(a.id.cmp(&b.id))
         });
         for vehicle in &by_lane {
-            occupy(&mut occupants, vehicle);
+            occupy(&self.network, &mut occupants, vehicle);
         }
         let native = motor_model == TrafficModelPreset::MovaraNative;
         let mut drivers = self.native_drivers.clone();
@@ -776,7 +797,7 @@ impl OpenWorldTraffic {
             {
                 occupants[change.target_lane].push((
                     vehicle.id,
-                    vehicle.s_along_lane,
+                    change.target_station(&self.network, vehicle.s_along_lane),
                     vehicle.speed,
                 ));
             }
@@ -878,12 +899,16 @@ impl OpenWorldTraffic {
             };
             let profile = vehicle.driver_profile;
             let mut cruise = if is_cyclist {
-                lane.speed_limit.min(cyclists::desired_speed(&vehicle))
+                self.lane_signs[lane.index]
+                    .limit_at(lane, vehicle.s_along_lane)
+                    .min(cyclists::desired_speed(&vehicle))
             } else {
                 self.motor_cruise(&vehicle)
             };
             if let Some(intent) = intent.filter(|intent| intent.decel.is_none()) {
-                cruise = lane.speed_limit.min(intent.speed);
+                cruise = self.lane_signs[lane.index]
+                    .limit_at(lane, vehicle.s_along_lane)
+                    .min(intent.speed);
             }
             let mut parameters = if is_cyclist {
                 cyclists::parameters()
@@ -917,7 +942,7 @@ impl OpenWorldTraffic {
             let braking = parameters.comfort_decel * friction;
             let station = vehicle.s_along_lane;
             let signs = &self.lane_signs[lane.index];
-            let mut sign_speed = signs.speed(station, braking);
+            let mut sign_speed = signs.speed(lane, station, braking);
             if model == TrafficModelPreset::CarlaTm {
                 let target = cruise;
                 let mut preview = |index: usize, s: f64| {
@@ -930,7 +955,10 @@ impl OpenWorldTraffic {
                 };
                 preview(lane.index, station);
                 if let Some(change) = vehicle.lane_change {
-                    preview(change.target_lane, station);
+                    preview(
+                        change.target_lane,
+                        change.target_station(&self.network, station),
+                    );
                 }
                 let mut distance = remaining;
                 for next in vehicle.tm_route() {
@@ -944,7 +972,8 @@ impl OpenWorldTraffic {
             let mut stop = signs.stop(station, length * 0.5, None);
             let mut consider = |index: usize, s: f64| {
                 let rules = &self.lane_signs[index];
-                sign_speed = sign_speed.min(rules.speed(s, braking));
+                sign_speed =
+                    sign_speed.min(rules.speed(&self.network.driving_lanes[index], s, braking));
                 if let Some(candidate) = rules.stop(s, length * 0.5, None)
                     && stop.is_none_or(|(_, distance)| candidate.1 < distance)
                 {
@@ -952,7 +981,10 @@ impl OpenWorldTraffic {
                 }
             };
             if let Some(change) = vehicle.lane_change {
-                consider(change.target_lane, station);
+                consider(
+                    change.target_lane,
+                    change.target_station(&self.network, station),
+                );
             }
             if remaining < CURVE_LOOKAHEAD_M {
                 let mut options = successors.clone();
@@ -984,14 +1016,14 @@ impl OpenWorldTraffic {
                 self.vehicle_by_id(id)
                     .map_or(braking, |car| self.apparent_decel(car))
             };
-            let leader = |index: usize| {
-                Neighbors::at(&leaders_at_start[index], &vehicle)
+            let leader = |index: usize, at: f64, cruise: f64| {
+                Neighbors::at(&leaders_at_start[index], vehicle.id, at)
                     .ahead
                     .map_or(
                         (f64::INFINITY, cruise, braking, 0),
                         |(id, station, speed)| {
                             (
-                                station - vehicle.s_along_lane - center_clearance(id),
+                                station - at - center_clearance(id),
                                 speed,
                                 apparent_decel(id),
                                 id,
@@ -999,21 +1031,17 @@ impl OpenWorldTraffic {
                         },
                     )
             };
-            let (mut gap, mut leader_speed, mut leader_decel, mut lead_id) = leader(lane.index);
+            let (mut gap, mut leader_speed, mut leader_decel, mut lead_id) =
+                leader(lane.index, station, cruise);
             let target_leader = vehicle.lane_change.map(|change| {
                 let target = &self.network.driving_lanes[change.target_lane];
-                curve_speed = curve_speed.min(curve_limit(
-                    target.index,
-                    vehicle.s_along_lane.min(target.length),
-                    0.0,
-                ));
-                leader(target.index)
-            });
-            if let Some(change) = vehicle.lane_change {
+                let at = change.target_station(&self.network, station);
+                curve_speed = curve_speed.min(curve_limit(target.index, at, 0.));
                 cruise = cruise
-                    .min(self.network.driving_lanes[change.target_lane].speed_limit)
+                    .min(self.lane_signs[target.index].limit_at(target, at))
                     .min(curve_speed);
-            }
+                leader(target.index, at, cruise)
+            });
             // A long merge can have two distinct connector IDs over the same
             // strip of pavement. Use the same observation time as normal following.
             for zone in self.network.lane_conflicts(lane.index) {
@@ -1143,7 +1171,7 @@ impl OpenWorldTraffic {
                 self.lane_conflict_distance(
                     original,
                     change.target_lane,
-                    original.s_along_lane,
+                    change.target_station(&self.network, original.s_along_lane),
                     observed,
                     false,
                 )
@@ -1187,9 +1215,10 @@ impl OpenWorldTraffic {
             consider_stop(sign_stop, StopReason::Sign);
             if let Some(change) = vehicle.lane_change {
                 let target = &self.network.driving_lanes[change.target_lane];
-                let end = self.signal_stop(target, length);
+                let end = self.signal_stop(target, length)
+                    - change.target_station(&self.network, station);
                 consider_stop(
-                    (end.min(self.signal_stop(lane, length)) - vehicle.s_along_lane).max(0.0),
+                    end.min(self.signal_stop(lane, length) - station).max(0.),
                     StopReason::LaneChange,
                 );
             }
@@ -1503,9 +1532,8 @@ impl OpenWorldTraffic {
                 vehicle.lane_change = Some(change);
                 if change.progress >= 1.0 - 1e-9 {
                     vehicle.lane_index = change.target_lane;
-                    vehicle.s_along_lane = vehicle
-                        .s_along_lane
-                        .min(self.network.driving_lanes[change.target_lane].length);
+                    vehicle.s_along_lane =
+                        change.target_station(&self.network, vehicle.s_along_lane);
                     vehicle.lane_change = None;
                     vehicle.lane_change_cooldown_s = COOLDOWN_S;
                     vehicle.departure_delay_s = None;
@@ -1519,7 +1547,7 @@ impl OpenWorldTraffic {
                 );
                 vehicle.brake_light |= vehicle.tm_control().is_some_and(|c| c.brake > 0.0)
                     || intent.is_some_and(|intent| intent.decel.is_some());
-                occupy(&mut occupants, &vehicle);
+                occupy(&self.network, &mut occupants, &vehicle);
                 occupied_poses.insert(vehicle.id, body(&vehicle, self.config));
                 vehicles.push(vehicle);
                 continue;
@@ -1541,7 +1569,12 @@ impl OpenWorldTraffic {
                     limited_by_traffic = true;
                 }
                 if motion.is_none() {
-                    vehicle.speed = vehicle.speed.min(rules.speed(s.min(lane.length), braking));
+                    let end = s.min(lane.length);
+                    vehicle.speed = vehicle.speed.min(rules.speed(lane, end, braking));
+                    // A single integration step may cross the speed boundary.
+                    if lane.speed_limit_at(end) < lane.speed_limit_at(lane_start_s) {
+                        vehicle.speed = vehicle.speed.min(rules.limit_at(lane, end));
+                    }
                 }
                 if motion.is_none()
                     && !(path.is_empty() && pass_signal)
@@ -1637,7 +1670,8 @@ impl OpenWorldTraffic {
                 vehicle.tm_advance_route(next);
                 vehicle.departure_delay_s = None;
                 lane_start_s = 0.0;
-                let next_limit = self.network.driving_lanes[next].speed_limit;
+                let next_limit =
+                    self.lane_signs[next].limit_at(&self.network.driving_lanes[next], remaining);
                 if motion.is_none() && (enforce_limit_at_transition || next_limit == 0.0) {
                     vehicle.speed = vehicle.speed.min(next_limit);
                 }
@@ -1722,7 +1756,7 @@ impl OpenWorldTraffic {
                 let turn = lookahead_turn(&self.network, &vehicle)?;
                 vehicle.left_blinker = turn > TURN_SIGNAL_ANGLE;
                 vehicle.right_blinker = turn < -TURN_SIGNAL_ANGLE;
-                occupy(&mut occupants, &vehicle);
+                occupy(&self.network, &mut occupants, &vehicle);
                 occupied_poses.insert(vehicle.id, body(&vehicle, self.config));
                 if is_cyclist {
                     cyclists.push(vehicle);
@@ -1810,7 +1844,7 @@ impl OpenWorldTraffic {
                 .skip(usize::from(self.ego_external_physics))
                 .chain(cyclists.iter())
             {
-                occupy(occupants, v);
+                occupy(&self.network, occupants, v);
             }
         }
         Ok(impacts)
@@ -1831,7 +1865,7 @@ impl OpenWorldTraffic {
             .road_users()
             .skip(usize::from(self.ego_external_physics))
         {
-            occupy(&mut occupants, car);
+            occupy(&self.network, &mut occupants, car);
         }
         let id = self.next_entity_id;
         let Some(car) = self.entry_candidate(
@@ -2502,10 +2536,14 @@ pub(super) fn spawn_vehicle(
     let pose = network.sample_lane_pose(lane_index, s)?;
     let driver_profile = sample_driver_profile(id, config.heterogeneity);
     let lane = &network.driving_lanes[lane_index];
-    let speed = lane
-        .speed_limit
+    let speed = lane_signs[lane_index]
+        .limit_at(lane, s)
         .min(config.cruise_speed_mps * driver_profile.speed_scale)
-        .min(lane_signs[lane_index].speed(s, config.traffic_model.default_params().comfort_decel))
+        .min(lane_signs[lane_index].speed(
+            lane,
+            s,
+            config.traffic_model.default_params().comfort_decel,
+        ))
         .min(curve_approach_speed(
             lane,
             &curve_limits[lane_index],
