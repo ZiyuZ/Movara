@@ -335,6 +335,8 @@ pub(crate) fn finish_walks(part: &mut RoadSpec) -> Result<(), CoreError> {
                 "Move crosswalks apart and keep them inside the street",
             ));
         }
+        walk.crossing_owner
+            .get_or_insert(movara_core::road_layout::CrossingOwner::Midblock);
         edge = walk.s + walk.width / 2. + 1.;
         let section = &part.lane_sections[0];
         let left = carriageway(&section.left, walk.s);

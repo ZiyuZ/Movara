@@ -15,7 +15,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 const HELP: &str = "Usage: movara-scene PROJECT.movara.json blank | import SOURCE.xodr | import-polyline POINTS.json TOLERANCE_M | lane-station ROAD SECTION LANE METRES | lane-at-road ROAD SECTION LANE ROAD_S | init | inspect | validate [--svg NEW.svg] | junctions | sight X Y Z X Y Z | station ROAD_ID METRES | apply (--dry-run [--svg NEW.svg] | --output NEW.movara.json [--expect-preview TOKEN])
 blank creates an empty parametric project. import converts an OpenDRIVE road network.
-Parametric projects support clone --output NEW.movara.json and apply | undo | redo (--dry-run | --output NEW.movara.json [--expect-preview TOKEN]). Append --expect-base TOKEN to check the input.
+Parametric projects support topology, motor-path and review-lanes (JSON input on stdin for path and review), clone --output NEW.movara.json and apply | undo | redo (--dry-run | --output NEW.movara.json [--expect-preview TOKEN]). Append --expect-base TOKEN to check the input.
 init creates a new grid. Both init and apply read a JSON array on stdin. Example for apply:
 [{\"kind\":\"roads\",\"id\":1,\"set\":{\"forward\":2}}]
 Kinds: roads, buildings, trees, plazas, models. Settings: project, scene (id 0, scene also supports fill). Actions: set, add, move, place (trees/models), delete.";
@@ -154,7 +154,7 @@ fn run(args: &[String]) -> Result<Value> {
             )?);
         }
         ("init", []) => Some(path),
-        ("inspect" | "validate", []) => None,
+        ("inspect" | "validate" | "topology" | "motor-path" | "review-lanes", []) => None,
         ("apply" | "undo" | "redo", [flag]) if flag == "--dry-run" => None,
         ("apply" | "undo" | "redo" | "clone", [flag, dest]) if flag == "--output" => {
             Some(Path::new(dest))
@@ -179,7 +179,12 @@ fn run(args: &[String]) -> Result<Value> {
                 base,
             );
         }
-        if base.is_some() || matches!(command.as_str(), "undo" | "redo" | "clone") {
+        if base.is_some()
+            || matches!(
+                command.as_str(),
+                "undo" | "redo" | "clone" | "topology" | "motor-path" | "review-lanes"
+            )
+        {
             return Err("This operation requires a parametric road project".into());
         }
         let scene = match fs::read(&sidecar) {

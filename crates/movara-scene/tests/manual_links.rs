@@ -334,3 +334,164 @@ fn a_local_merge_coalesces_only_the_matching_manual_turn() -> Result<(), CoreErr
     assert_eq!(p.transact(p.base(), ProjectAction::Undo)?.unwrap(), before);
     Ok(())
 }
+
+#[test]
+fn review_repairs_removed_lane_and_coalesces_in_one_revision() -> Result<(), CoreError> {
+    use movara_scene::RuleStatus;
+    let mut p = cross()?;
+    let before = edit(
+        &mut p,
+        links(vec![link(-2, "1", -1), link(-1, "2", 2), link(1, "1", 2)]),
+    )?;
+    let saved = p.clone();
+    let resize = LayoutEdit::StreetLanes {
+        id: "1".into(),
+        forward: 1,
+        reverse: 2,
+    };
+    let review = p.review_lanes(p.base(), vec![resize.clone()])?;
+    assert_eq!(p, saved);
+    assert_eq!(review.len(), 1);
+    let j = &review[0];
+    assert_eq!(j.ports.len(), 14);
+    assert_eq!(
+        j.rules.iter().map(|r| r.status).collect::<Vec<_>>(),
+        [RuleStatus::Invalid, RuleStatus::Automatic, RuleStatus::Kept]
+    );
+    assert_eq!(j.rules[0].suggested, None);
+    let revision = p.base();
+    let new = link(-1, "2", -2);
+    let updated = p.transact_build(
+        revision,
+        ProjectAction::Apply(vec![
+            resize.clone(),
+            links(vec![new.clone(), link(1, "1", 2)]),
+        ]),
+    )?;
+    assert_eq!(updated.base.revision, revision.revision + 1);
+    assert!(
+        updated.topology.movements[&j.junction]
+            .iter()
+            .any(|m| m.manual && m.link == new)
+    );
+    assert!(p.review_lanes(revision, vec![resize]).is_err());
+    let mut reopened: RoadProject =
+        serde_json::from_slice(&serde_json::to_vec(&p).unwrap()).unwrap();
+    assert_eq!(
+        reopened
+            .transact(reopened.base(), ProjectAction::Undo)?
+            .unwrap(),
+        before
+    );
+    assert_eq!(
+        reopened.transact(reopened.base(), ProjectAction::Redo)?,
+        updated.network
+    );
+    Ok(())
+}
+
+#[test]
+fn lane_path_respects_restriction_and_tracks_approach_signals() -> Result<(), CoreError> {
+    use movara_core::road_layout::CrossingOwner;
+    let mut p = cross()?;
+    let j = "auto:1+2";
+    let location = |road: &str, lane_id, station| movara_scene::LaneLocation {
+        key: movara_core::LaneKey {
+            road_id: road.into(),
+            section_index: 0,
+            lane_id,
+        },
+        station,
+    };
+    let (a, b) = (location("1", -2, 30.), location("2", 2, 30.));
+    let build = p.transact_build(
+        p.base(),
+        ProjectAction::Apply(vec![LayoutEdit::StreetCrosswalks {
+            id: "1".into(),
+            auto_width: Some(3.),
+            crossings: vec![[103., 3.]],
+        }]),
+    )?;
+    let path = build.motor_path(&a, &b)?.unwrap();
+    assert_eq!(path.len(), 3);
+    let net = build.network.as_ref().unwrap();
+    let mid = net
+        .crosswalks
+        .iter()
+        .find(|c| matches!(c.owner, Some(CrossingOwner::Midblock)))
+        .unwrap();
+    assert_eq!(mid.signal_junction_id, None);
+    let arms = &build.topology.arms[j];
+    assert_eq!(arms.len(), 4);
+    for arm in arms {
+        let cross = &net.crosswalks[arm.crossing.unwrap()];
+        assert_eq!(cross.owner, Some(CrossingOwner::Approach(arm.key.clone())));
+        let ped = arm.pedestrian_signal.unwrap();
+        let drive = arm.vehicle_signal.unwrap();
+        assert_eq!(ped.controller, drive.controller);
+        assert_ne!(ped.group, drive.group);
+        assert_eq!(arm.sidewalks.len(), 2);
+        assert!(
+            cross
+                .landings
+                .unwrap()
+                .iter()
+                .all(|i| arm.sidewalks.contains(i))
+        );
+        assert_eq!(arm.controls.len(), 1);
+        let light = net
+            .signals
+            .iter()
+            .find(|l| l.id == arm.controls[0])
+            .unwrap();
+        assert_eq!(light.signal_group, Some(drive.group));
+    }
+    let mut wide = p.clone();
+    let far = wide.transact_build(
+        wide.base(),
+        ProjectAction::Apply(vec![
+            LayoutEdit::StreetCrosswalks {
+                id: "1".into(),
+                auto_width: Some(3.),
+                crossings: vec![],
+            },
+            LayoutEdit::JunctionGeometry {
+                id: j.into(),
+                geometry: Some(movara_scene::JunctionGeometry {
+                    clearance: 30.,
+                    crossing_offset: 16.,
+                    stop_gap: 1.,
+                }),
+            },
+        ]),
+    )?;
+    let net = far.network.as_ref().unwrap();
+    assert_eq!(net.crosswalks.len(), 4);
+    for x in &net.crosswalks {
+        assert!(x.center.x.hypot(x.center.y) > 35.);
+        assert!(x.signal_junction_id.is_some());
+    }
+    let restricted = p.transact_build(
+        p.base(),
+        ProjectAction::Apply(vec![LayoutEdit::JunctionTurns {
+            id: j.into(),
+            prohibited: ["1:0:-2:Right".into()].into(),
+        }]),
+    )?;
+    assert!(restricted.motor_path(&a, &b)?.is_none());
+    let off = p.transact_build(
+        p.base(),
+        ProjectAction::Apply(vec![LayoutEdit::JunctionControl {
+            id: j.into(),
+            control: Some(movara_scene::JunctionControl::Uncontrolled),
+        }]),
+    )?;
+    for arm in &off.topology.arms[j] {
+        assert!(
+            arm.crossing.is_some()
+                && arm.vehicle_signal.is_none()
+                && arm.pedestrian_signal.is_none()
+        );
+    }
+    Ok(())
+}

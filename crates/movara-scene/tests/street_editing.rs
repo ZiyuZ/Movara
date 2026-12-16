@@ -872,7 +872,15 @@ fn a_lane_change_between_junctions_only_moves_the_downstream_curb_rule() -> Resu
             {"kind":"junction_turns","id":"auto:1+3","prohibited":["1:0:-1:Right"]}
         ]),
     )?;
-    let edit=serde_json::from_value(json!({"kind":"street_lane_count","road":"1","side":-1,"start":220,"end":355,"count":3,"mode":"shared"})).unwrap();
+    let edit:LayoutEdit=serde_json::from_value(json!({"kind":"street_lane_count","road":"1","side":-1,"start":220,"end":355,"count":3,"mode":"shared"})).unwrap();
+    let review = p.review_lanes(p.base(), vec![edit.clone()])?;
+    assert_eq!(review.len(), 2);
+    assert_eq!(review[0].rules[0].status, movara_scene::RuleStatus::Kept);
+    assert_eq!(
+        review[1].rules[0].status,
+        movara_scene::RuleStatus::Remapped
+    );
+    assert_eq!(review[1].rules[0].suggested.as_ref().unwrap().lane, -3);
     let result = p.transact_build(p.base(), ProjectAction::Apply(vec![edit]))?;
     let [
         TurnAdjustment::RightTurnRestriction {

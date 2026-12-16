@@ -373,6 +373,31 @@ fn merged_inlets_keep_independent_exits_on_a_shared_lane() -> Result<(), CoreErr
     };
     let changed = p.transact(p.base(), edit(closed, false))?.unwrap();
     assert_eq!(changed.driving_lanes, initial.driving_lanes);
+    let build = p.build()?;
+    let at = |i: usize| {
+        let part = build
+            .topology
+            .intervals
+            .iter()
+            .find(|p| p.drive == Some(i))
+            .unwrap();
+        movara_scene::LaneLocation {
+            key: part.source.clone(),
+            station: (part.start + part.end) * 0.5,
+        }
+    };
+    assert_eq!(build.topology.imported["J"].len(), 4);
+    assert!(
+        build
+            .motor_path(&at(closed.from), &at(closed.to))?
+            .is_none()
+    );
+    for m in [open, other] {
+        let mut expected = vec![m.from];
+        expected.extend(&m.via);
+        expected.push(m.to);
+        assert_eq!(build.motor_path(&at(m.from), &at(m.to))?, Some(expected));
+    }
     let current = moves(&p, &changed)?;
     assert_eq!(current.iter().filter(|m| !m.allowed).count(), 1);
     assert_eq!(

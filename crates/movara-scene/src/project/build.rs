@@ -12,6 +12,7 @@ pub struct RoadSpan {
     /// A generated corner belongs to its first road at one endpoint.
     pub bend: bool,
     pub(crate) reversed: bool,
+    pub(crate) approaches: [Option<movara_core::road_layout::ApproachKey>; 2],
     // (compiled, authored) driving lane counts at a narrowed curb.
     pub(crate) curbs: [Option<(i32, i32)>; 2],
 }
@@ -41,9 +42,26 @@ impl RoadSpan {
             end,
             bend: false,
             reversed: false,
+            approaches: [None, None],
             curbs: [None; 2],
         }
     }
+    /// A corner shares the owner's endpoint and curb identities. The other
+    /// end of that owner may touch a junction, which the corner never does.
+    pub(crate) fn corner(&self, reversed: bool) -> Self {
+        let station = if reversed { self.start } else { self.end };
+        Self {
+            road: self.road.clone(),
+            first_section: self.first_section,
+            start: station,
+            end: station,
+            bend: true,
+            reversed,
+            curbs: self.curbs,
+            approaches: [None, None],
+        }
+    }
+
     pub fn station(&self, local: f64) -> f64 {
         if self.bend {
             self.start
@@ -51,7 +69,7 @@ impl RoadSpan {
             self.start + local
         }
     }
-    fn origin(&self, key: &LaneKey, mark: bool) -> LaneKey {
+    pub(super) fn origin(&self, key: &LaneKey, mark: bool) -> LaneKey {
         let mut id = if self.reversed {
             -key.lane_id
         } else {
@@ -79,6 +97,7 @@ pub struct SceneBuild {
     resolved: Option<RoadLayout>,
     pub spans: BTreeMap<String, RoadSpan>,
     pub turn_adjustments: Vec<TurnAdjustment>,
+    pub topology: SceneTopology,
     pub network: Option<RoadNetwork>,
 }
 impl SceneBuild {
@@ -97,21 +116,24 @@ impl SceneBuild {
     }
     fn new(
         base: ProjectRevision,
+        source: &RoadLayout,
         resolved: Cow<'_, RoadLayout>,
         spans: BTreeMap<String, RoadSpan>,
         network: Option<RoadNetwork>,
-    ) -> Self {
+    ) -> Result<Self, CoreError> {
+        let topology = SceneTopology::new(source, &resolved, &spans, network.as_ref())?;
         let resolved = match resolved {
             Cow::Owned(r) => Some(r),
             Cow::Borrowed(_) => None,
         };
-        Self {
+        Ok(Self {
+            topology,
             base,
             resolved,
             spans,
             turn_adjustments: Vec::new(),
             network,
-        }
+        })
     }
     pub fn resolved<'a>(&'a self, source: &'a RoadProject) -> Result<&'a RoadLayout, CoreError> {
         if source.base() != self.base {
@@ -138,7 +160,7 @@ impl RoadProject {
             }
         }
         let network = compile_layout(&self.layout, &resolved)?;
-        Ok(SceneBuild::new(self.base(), resolved, spans, network))
+        SceneBuild::new(self.base(), &self.layout, resolved, spans, network)
     }
 
     /// Compile a private candidate before advancing either history stack.
@@ -198,14 +220,8 @@ impl RoadProject {
         // Only the final cross sections of a batch define its approaches.
         // Undo and redo already carry the exact previous movement settings.
         let adjustments = if matches!(action, ProjectAction::Apply(_))
-            && edits.iter().any(|e| {
-                matches!(
-                    e,
-                    LayoutEdit::StreetLanes { .. }
-                        | LayoutEdit::StreetLaneCount { .. }
-                        | LayoutEdit::StreetTapers { .. }
-                )
-            }) {
+            && edits.iter().any(LayoutEdit::changes_lane_count)
+        {
             streets::reconcile_turns(self, &layout, &mut controls, &mut inverse)?
         } else {
             Vec::new()
@@ -276,10 +292,11 @@ impl RoadProject {
                 project_id: self.project_id,
                 revision,
             },
+            &layout,
             resolved,
             spans,
             network,
-        );
+        )?;
         build.turn_adjustments = adjustments;
         inverse.reverse();
         match action {
@@ -312,11 +329,6 @@ fn compile_layout(
     }
 
     let network = RoadNetwork::from_layout(resolved, 2.5)?;
-    for (original, junction) in layout.junctions.iter().zip(&resolved.junctions) {
-        if junction.connections.len() > original.connections.len() {
-            crate::imported_movements(&network, junction, original)?;
-        }
-    }
     if layout.roads.iter().any(|r| r.auto_junctions) {
         crate::road_project::check_explicit(layout, resolved, &network)?;
     }

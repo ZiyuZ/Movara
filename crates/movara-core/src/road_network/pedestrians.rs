@@ -9,8 +9,7 @@ use crate::math::{DeterministicRng, Pose3, Vec3, normalize_angle};
 use crate::road_layout::map_error;
 use crate::signal::{SignalColor, SignalGroup};
 
-use super::SignalizedJunction;
-use super::geometry::{blend_point, sample_segment_pose, signal_group_for_direction};
+use super::geometry::{blend_point, sample_segment_pose};
 use super::{
     CROSS_LANE_RANGE_M, Crosswalk3D, NetworkPedestrian, NetworkVehicle, OpenWorldTraffic,
     are_vertically_separated,
@@ -193,7 +192,6 @@ impl PedestrianCrossing {
 pub(super) fn connect_crosswalk(
     crosswalk: &Crosswalk3D,
     sidewalks: &[WalkingPath],
-    junctions: &[SignalizedJunction],
 ) -> Result<Option<PedestrianCrossing>, CoreError> {
     let (sin, cos) = crosswalk.heading.sin_cos();
     let edge = |sign: f64| {
@@ -206,11 +204,16 @@ pub(super) fn connect_crosswalk(
     let connect = |sign: f64| {
         let edge = edge(sign);
         let mut best = None;
-        let mut best_distance = 4.0;
+        let landing = crosswalk.landings.map(|pair| pair[usize::from(sign > 0.)]);
+        let mut best_distance = if landing.is_some() {
+            f64::INFINITY
+        } else {
+            4.0
+        };
         for (sidewalk_index, sidewalk) in sidewalks
             .iter()
             .enumerate()
-            .filter(|(_, path)| path.length() >= 6.0)
+            .filter(|(i, path)| landing.map_or_else(|| path.length() >= 6., |target| *i == target))
         {
             for (index, points) in sidewalk.points.windows(2).enumerate() {
                 let [a, b] = [points[0], points[1]];
@@ -245,24 +248,13 @@ pub(super) fn connect_crosswalk(
     if a == b {
         return Ok(None);
     }
-    let junction = junctions
-        .iter()
-        .filter_map(|junction| {
-            let distance = (junction.center.x - crosswalk.center.x)
-                .hypot(junction.center.y - crosswalk.center.y);
-            (distance <= 35.0 && (junction.center.z - crosswalk.center.z).abs() <= 2.0)
-                .then_some((junction, distance))
-        })
-        .min_by(|a, b| a.1.total_cmp(&b.1))
-        .map(|(j, _)| j);
-    let (sin, cos) = (crosswalk.heading - junction.map_or(0., |j| j.signal_heading)).sin_cos();
     Ok(Some(PedestrianCrossing {
         sidewalks: [(a, s_a), (b, s_b)],
         path: WalkingPath::new(&[point_a, edge(-1.0), edge(1.0), point_b])?,
         heading: crosswalk.heading,
         offset: ((crosswalk.width - 0.8) * 0.5).clamp(0.0, 0.46),
-        group: signal_group_for_direction(cos, sin),
-        junction_id: junction.map(|j| j.junction_id),
+        group: crosswalk.signal_group,
+        junction_id: crosswalk.signal_junction_id,
     }))
 }
 

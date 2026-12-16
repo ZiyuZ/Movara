@@ -185,6 +185,8 @@ pub struct LaneSection {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SignalSpec {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approach: Option<ApproachKey>,
     pub stop_line: bool,
     pub id: String,
     pub name: String,
@@ -250,9 +252,27 @@ pub enum OutlinePoint {
     },
 }
 
+/// Side is -1 before the junction, +1 after.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct ApproachKey {
+    pub junction: String,
+    pub road: String,
+    pub visit: usize,
+    pub side: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CrossingOwner {
+    Midblock,
+    Approach(ApproachKey),
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RoadObjectSpec {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crossing_owner: Option<CrossingOwner>,
     pub pavement: Option<PavementKind>,
     pub outlines: Vec<Vec<OutlinePoint>>,
     pub id: String,

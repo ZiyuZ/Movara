@@ -344,3 +344,12 @@ pub enum LayoutEdit {
 fn one_lane() -> usize {
     1
 }
+
+impl LayoutEdit {
+    pub(super) fn changes_lane_count(&self) -> bool {
+        matches!(
+            self,
+            Self::StreetLanes { .. } | Self::StreetLaneCount { .. } | Self::StreetTapers { .. }
+        )
+    }
+}

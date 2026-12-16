@@ -424,6 +424,7 @@ fn parse_signal(node: Node<'_, '_>) -> Result<SignalSpec, CoreError> {
         _ => return Err(xml_error(node, "signal dynamic must be yes or no")),
     };
     Ok(SignalSpec {
+        approach: None,
         stop_line: !dynamic
             && node.attribute("type") == Some("roadMark")
             && node.attribute("name") == Some("StopLine"),
@@ -483,6 +484,7 @@ fn parse_object(node: Node<'_, '_>) -> Result<RoadObjectSpec, CoreError> {
         outlines.push(points);
     }
     Ok(RoadObjectSpec {
+        crossing_owner: None,
         outlines,
         pavement,
         id: identifier(node, "id")?,

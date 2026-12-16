@@ -11,6 +11,7 @@ use std::{
     path::Path,
     sync::Arc,
 };
+pub use streets::{LanePort, LaneReview, RuleProposal, RuleStatus};
 use uuid::Uuid;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,7 +88,9 @@ enum SourceDocument {
 mod commands;
 pub use commands::*;
 mod build;
+mod topology;
 pub use build::{RoadSpan, SceneBuild, TurnAdjustment};
+pub use topology::*;
 // Choose stations once when converting the interchange document to an editable project.
 // Keep well-separated primitive seams. Split long spans and give single spans a midpoint.
 fn import_controls(road: &RoadSpec) -> Vec<ReferenceControl> {

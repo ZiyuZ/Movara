@@ -155,6 +155,7 @@ fn control(road: &mut RoadSpec, control: Control, start: bool) {
     let count = count as i32;
     let width = WIDTH * f64::from(count);
     road.signals.push(SignalSpec {
+        approach: None,
         stop_line: false,
         id: format!("{}{}:stop", road.id, suffix),
         name: name.into(),
@@ -172,6 +173,7 @@ fn control(road: &mut RoadSpec, control: Control, start: bool) {
         validity: vec![if side > 0. { (1, count) } else { (-count, -1) }],
     });
     road.objects.push(RoadObjectSpec {
+        crossing_owner: None,
         outlines: vec![],
         id: format!("{}{}:line", road.id, suffix),
         name: line_name.into(),

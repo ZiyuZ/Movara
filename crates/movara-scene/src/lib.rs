@@ -2,9 +2,10 @@
 mod changes;
 mod project;
 pub use project::{
-    ApproachControl, ApproachLayout, ApproachSign, JunctionControl, JunctionGeometry, LayoutEdit,
-    ProjectAction, ProjectRevision, RoadProject, RoadSettings, RoadSpan, SceneBuild, StreetLink,
-    TurnAdjustment,
+    ApproachControl, ApproachLayout, ApproachSign, ArmBinding, JunctionControl, JunctionGeometry,
+    LaneInterval, LaneLocation, LanePort, LaneReview, LayoutEdit, MovementBinding, ProjectAction,
+    ProjectRevision, RoadProject, RoadSettings, RoadSpan, RuleProposal, RuleStatus, SceneBuild,
+    SceneTopology, SignalBinding, StreetLink, TurnAdjustment,
 };
 mod road_project;
 pub use road_project::profile::vertical_profile;

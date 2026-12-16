@@ -71,6 +71,30 @@ fn tapered_routes_in_both_directions() -> Result<(), CoreError> {
             } else {
                 ("1@2", "1", 1)
             };
+            let build = p.build()?;
+            let location = |rank, station| movara_scene::LaneLocation {
+                key: movara_core::LaneKey {
+                    road_id: "1".into(),
+                    section_index: 0,
+                    lane_id: sign * rank,
+                },
+                station,
+            };
+            let (a, b) = if sign < 0 { (30., 185.) } else { (185., 30.) };
+            let walk = location(3, b);
+            let sidewalk = build.topology.at(&walk).next().unwrap();
+            assert!(sidewalk.walk.is_some());
+            assert_eq!(sidewalk.inner.lane_id, 2 * sign);
+            assert_eq!(sidewalk.physical.lane_id, 2 * sign);
+            assert!(build.topology.at(&location(2, tip)).next().is_none());
+            assert!(build.motor_path(&location(2, a), &location(2, b)).is_err());
+            for rank in [1, 2] {
+                let path = build
+                    .motor_path(&location(rank, a), &location(1, b))?
+                    .unwrap();
+                assert_eq!(path[0], index(&net, wide_id, sign * rank));
+                assert_eq!(path.last(), Some(&index(&net, narrow_id, sign)));
+            }
             let joined = &net.driving_lanes[index(&net, narrow_id, sign)];
             let splitting = &net.driving_lanes[index(&net, narrow_id, -sign)];
             let n = if mode == "shared" { 2 } else { 1 };
@@ -678,5 +702,39 @@ fn merge_clearance_uses_local_width_and_the_approach_marking() -> Result<(), Cor
     let accepted = p.clone();
     assert!(change(&mut p, json!([solid(82, 86)])).is_err());
     assert_eq!(accepted, p);
+    Ok(())
+}
+
+#[test]
+fn only_lane_intervals_touching_an_arm_supply_its_drivers_and_landings() -> Result<(), CoreError> {
+    for json in [
+        include_str!("../../../assets/maps/HarborAvenue.movara.json"),
+        include_str!("../../../assets/maps/WillowCircle.movara.json"),
+        include_str!("../../../assets/maps/RoadLab.movara.json"),
+    ] {
+        let project: RoadProject = serde_json::from_str(json).unwrap();
+        let build = project.build()?;
+        let net = build.network.as_ref().unwrap();
+        for arm in build.topology.arms.values().flatten() {
+            for idx in arm.incoming.iter().chain(&arm.outgoing) {
+                let key = build.source_lane(&net.driving_lanes[*idx].key);
+                assert_eq!(key.road_id, arm.key.road);
+                let contact = movara_scene::LaneLocation {
+                    key,
+                    station: arm.station,
+                };
+                assert!(
+                    build.topology.at(&contact).any(|i| i.drive == Some(*idx)),
+                    "{:?} has a spurious lane {idx}",
+                    arm.key
+                );
+            }
+            if let Some(id) = arm.crossing {
+                let pair = net.crosswalks[id].landings.unwrap();
+                assert_eq!(arm.sidewalks.len(), 2);
+                assert!(pair.iter().all(|i| arm.sidewalks.contains(i)));
+            }
+        }
+    }
     Ok(())
 }

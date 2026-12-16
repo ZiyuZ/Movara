@@ -146,6 +146,23 @@ fn replacement<'a>(old: &Movement, after: &'a [Movement]) -> Option<&'a Movement
     outer.find(|m| m.link.target == old.link.target)
 }
 
+pub(super) fn restriction_target<'a>(
+    old: &Movement,
+    after: &'a [Movement],
+    existing: &BTreeSet<String>,
+) -> Option<&'a Movement> {
+    if let Some(same) = after
+        .iter()
+        .find(|m| m.junction == old.junction && m.id == old.id)
+    {
+        return Some(same);
+    }
+    if !old.id.ends_with(":Right") {
+        return None;
+    }
+    replacement(old, after).filter(|m| !existing.contains(&m.id))
+}
+
 pub(in crate::project) fn reconcile_turns(
     source: &RoadProject,
     layout: &RoadLayout,
@@ -189,8 +206,9 @@ pub(in crate::project) fn reconcile_turns(
                     .flatten()
                     .find(|m| &m.junction == id && &m.id == key)
                     .ok_or_else(error)?;
-                let next = replacement(old, &after).ok_or_else(error)?;
-                if settings.prohibited.contains(&next.id) || !updated.insert(next.id.clone()) {
+                let next =
+                    restriction_target(old, &after, &settings.prohibited).ok_or_else(error)?;
+                if !updated.insert(next.id.clone()) {
                     return Err(error());
                 }
                 changes.push(TurnAdjustment::RightTurnRestriction {

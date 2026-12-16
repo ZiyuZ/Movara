@@ -88,6 +88,7 @@ fn endpoint<'a>(
 }
 
 /// Physical lane indices for one path, including every intermediate section.
+#[derive(Debug, serde::Serialize)]
 pub struct ImportedMovement {
     pub from: usize,
     pub via: Vec<usize>,

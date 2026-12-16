@@ -463,10 +463,17 @@ fn resolve_streets<'a>(
                 if automatic.is_some_and(|width| width + geometry.crossing_offset > part.length) {
                     return Err(invalid("Leave room for the crosswalk on the approach"));
                 }
+                let key = movara_core::road_layout::ApproachKey {
+                    junction: node.id.clone(),
+                    road: source.id.clone(),
+                    visit: cut.visit,
+                    side: if at_start { 1 } else { -1 },
+                };
+                span.approaches[usize::from(!at_start)] = Some(key.clone());
                 attach(
                     &mut part,
                     at_start,
-                    &node.id,
+                    &key,
                     automatic,
                     geometry.crossing_offset,
                 );
@@ -507,9 +514,10 @@ fn resolve_streets<'a>(
                     } else {
                         part.length - setback
                     };
-                    part.signals.last_mut().unwrap().s = s;
                     part.objects.last_mut().unwrap().s = s;
                     let signal = part.signals.last_mut().unwrap();
+                    signal.s = s;
+                    signal.approach = Some(key);
                     let line = part.objects.last_mut().unwrap();
                     let cross = &part.lane_sections[0];
                     let lanes = if at_start { &cross.left } else { &cross.right };
@@ -563,14 +571,7 @@ fn resolve_streets<'a>(
         join.build(&ends, &mut resolved.roads)?;
         if let Some(bend) = resolved.roads.get(n) {
             let owner = &resolved.roads[ends[join.a.axis][join.a.side]];
-            let mut span = spans[&owner.id].clone();
-            span.bend = true;
-            span.reversed = join.a.side == 0;
-            if span.reversed {
-                span.end = span.start;
-            } else {
-                span.start = span.end;
-            }
+            let span = spans[&owner.id].corner(join.a.side == 0);
             spans.insert(bend.id.clone(), span);
         }
     }

@@ -1,0 +1,360 @@
+//! Revision-local bindings. Only source lane keys and source stations persist.
+use super::*;
+use movara_core::{
+    LaneKey, SignalGroup,
+    road_layout::{ApproachKey, CrossingOwner},
+};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct LaneLocation {
+    pub key: LaneKey,
+    /// Absolute reference-line station on the authored road.
+    pub station: f64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct LaneInterval {
+    pub source: LaneKey,
+    pub physical: LaneKey,
+    pub start: f64,
+    pub end: f64,
+    pub open_start: bool,
+    pub open_end: bool,
+    pub inner: LaneKey,
+    pub outer: LaneKey,
+    pub drive: Option<usize>,
+    pub walk: Option<usize>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct SignalBinding {
+    pub controller: u64,
+    pub group: SignalGroup,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ArmBinding {
+    pub key: ApproachKey,
+    pub station: f64,
+    pub incoming: Vec<usize>,
+    pub outgoing: Vec<usize>,
+    pub sidewalks: Vec<usize>,
+    pub crossing: Option<usize>,
+    pub pedestrian_signal: Option<SignalBinding>,
+    pub vehicle_signal: Option<SignalBinding>,
+    pub controls: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct MovementBinding {
+    pub id: String,
+    pub link: StreetLink,
+    pub from: usize,
+    pub to: usize,
+    /// A prohibited movement retains its source contacts but has no drivable path.
+    pub via: Option<usize>,
+    pub manual: bool,
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct SceneTopology {
+    pub intervals: Vec<LaneInterval>,
+    pub imported: BTreeMap<String, Vec<crate::ImportedMovement>>,
+    pub arms: BTreeMap<String, Vec<ArmBinding>>,
+    pub movements: BTreeMap<String, Vec<MovementBinding>>,
+}
+
+impl LaneInterval {
+    fn from_surface(
+        s: &movara_core::road_network::RoadSurface,
+        road: &RoadSpec,
+        span: Option<&RoadSpan>,
+        drive: Option<usize>,
+        walk: Option<usize>,
+    ) -> Self {
+        let k = &s.key;
+        let origin =
+            |key: &LaneKey, mark| span.map_or_else(|| key.clone(), |sp| sp.origin(key, mark));
+        let station = |local: f64| {
+            let s = road.lane_sections[k.section_index].s + local;
+            span.map_or(s, |sp| sp.station(s))
+        };
+        let last = s.stations.len() - 1;
+        let zero = |i: usize| {
+            let a = s.inner_boundary[i];
+            let b = s.outer_boundary[i];
+            (a.x - b.x).hypot(a.y - b.y) < 1e-7
+        };
+        let mut inner = k.clone();
+        inner.lane_id -= k.lane_id.signum();
+        Self {
+            source: origin(k, false),
+            physical: k.clone(),
+            start: station(s.stations[0]),
+            end: station(s.stations[last]),
+            open_start: zero(0),
+            open_end: zero(last),
+            inner: origin(&inner, true),
+            outer: origin(k, s.kind != "sidewalk"),
+            drive,
+            walk,
+        }
+    }
+}
+
+impl ArmBinding {
+    fn new(
+        key: &ApproachKey,
+        at: f64,
+        road: &RoadSpec,
+        net: &RoadNetwork,
+        crossing: Option<usize>,
+    ) -> Self {
+        let pedestrian_signal = crossing.and_then(|idx| {
+            let c = &net.crosswalks[idx];
+            Some(SignalBinding {
+                controller: c.signal_junction_id?,
+                group: c.signal_group,
+            })
+        });
+        Self {
+            key: key.clone(),
+            station: at,
+            incoming: vec![],
+            outgoing: vec![],
+            sidewalks: vec![],
+            crossing,
+            pedestrian_signal,
+            vehicle_signal: None,
+            controls: road
+                .signals
+                .iter()
+                .filter(|s| s.approach.as_ref() == Some(key))
+                .map(|s| s.id.clone())
+                .collect(),
+        }
+    }
+}
+
+impl SceneTopology {
+    pub(super) fn new(
+        source: &RoadLayout,
+        layout: &RoadLayout,
+        spans: &BTreeMap<String, RoadSpan>,
+        net: Option<&RoadNetwork>,
+    ) -> Result<Self, CoreError> {
+        let mut out = Self::default();
+        let Some(net) = net else { return Ok(out) };
+        for (original, j) in source.junctions.iter().zip(&layout.junctions) {
+            out.imported
+                .insert(j.id.clone(), crate::imported_movements(net, j, original)?);
+        }
+        let roads: BTreeMap<_, _> = layout.roads.iter().map(|r| (&r.id, r)).collect();
+        let driving: BTreeMap<_, _> = net
+            .driving_lanes
+            .iter()
+            .map(|l| (&l.key, l.index))
+            .collect();
+        let walks: BTreeMap<_, _> = net
+            .sidewalk_keys
+            .iter()
+            .enumerate()
+            .map(|(i, k)| (k, i))
+            .collect();
+        let crossings: BTreeMap<_, _> = net
+            .crosswalks
+            .iter()
+            .enumerate()
+            .filter_map(|(i, c)| match &c.owner {
+                Some(CrossingOwner::Approach(a)) => Some((a, i)),
+                _ => None,
+            })
+            .collect();
+        let mut contacts = BTreeMap::new();
+        for s in &net.road_surfaces {
+            let k = &s.key;
+            let road = roads[&k.road_id];
+            let span = spans.get(&k.road_id);
+            let interval = LaneInterval::from_surface(
+                s,
+                road,
+                span,
+                driving.get(k).copied(),
+                walks.get(k).copied(),
+            );
+            if let Some(span) = span {
+                for (i, arm) in span.approaches.iter().enumerate() {
+                    let Some(key) = arm else { continue };
+                    let (at, open) = if i == 0 {
+                        (interval.start, interval.open_start)
+                    } else {
+                        (interval.end, interval.open_end)
+                    };
+                    if open || (at - if i == 0 { span.start } else { span.end }).abs() > 1e-6 {
+                        continue;
+                    }
+                    let group = out.arms.entry(key.junction.clone()).or_default();
+                    let pos = group.iter().position(|a| a.key == *key).unwrap_or_else(|| {
+                        let crossing = crossings.get(key).copied();
+                        group.push(ArmBinding::new(key, at, road, net, crossing));
+                        group.len() - 1
+                    });
+                    let arm = &mut group[pos];
+                    if let Some(w) = interval.walk {
+                        arm.sidewalks.push(w)
+                    }
+                    if let Some(d) = interval.drive {
+                        let l = &net.driving_lanes[d];
+                        if l.bicycle_only {
+                            continue;
+                        }
+                        let incoming = (l.road_s_direction > 0.) == (i == 1);
+                        contacts.insert((&key.junction, &k.road_id, k.lane_id, incoming), d);
+                        if incoming {
+                            arm.incoming.push(d);
+                            if let (Some(controller), Some(group)) =
+                                (l.signal_junction_id, l.signal_group)
+                            {
+                                arm.vehicle_signal = Some(SignalBinding { controller, group });
+                            }
+                        } else {
+                            arm.outgoing.push(d)
+                        }
+                    }
+                }
+            }
+            out.intervals.push(interval);
+        }
+        for j in layout
+            .junctions
+            .iter()
+            .filter(|j| out.arms.contains_key(&j.id))
+        {
+            let paths = out.movements.entry(j.id.clone()).or_default();
+            for c in &j.connections {
+                let r = roads[&c.connecting_road];
+                let lane = &r.lane_sections[0].right[0];
+                let contact = |road: &String, id: Option<i32>, incoming| {
+                    let fail = || invalid(format!("Missing lane contact on {road} at {}", j.id));
+                    contacts
+                        .get(&(&j.id, road, id.ok_or_else(fail)?, incoming))
+                        .copied()
+                        .ok_or_else(fail)
+                };
+                let dst = &r.successor.as_ref().unwrap().element_id;
+                let from = contact(&c.incoming_road, lane.predecessor_id, true)?;
+                let to = contact(dst, lane.successor_id, false)?;
+                let via = if lane.lane_type == "driving" {
+                    Some(
+                        *driving
+                            .get(&LaneKey {
+                                road_id: r.id.clone(),
+                                section_index: 0,
+                                lane_id: lane.id,
+                            })
+                            .ok_or_else(|| invalid("Missing junction path"))?,
+                    )
+                } else {
+                    None
+                };
+                let link = StreetLink {
+                    from: spans[&c.incoming_road].road.clone(),
+                    to: spans[dst].road.clone(),
+                    lane: net.driving_lanes[from].key.lane_id,
+                    target: net.driving_lanes[to].key.lane_id,
+                    visits: c.visits,
+                };
+                paths.push(MovementBinding {
+                    id: c.id.clone(),
+                    link,
+                    from,
+                    to,
+                    via,
+                    manual: c.id.contains(":manual"),
+                });
+            }
+        }
+        Ok(out)
+    }
+
+    /// At a seam both touching pieces are valid, except a zero-width tip.
+    pub fn at<'a>(&'a self, location: &'a LaneLocation) -> impl Iterator<Item = &'a LaneInterval> {
+        self.intervals.iter().filter(move |i| {
+            let s = location.station;
+            i.source == location.key
+                && i.start < i.end
+                && (s > i.start || (s == i.start && !i.open_start))
+                && (s < i.end || (s == i.end && !i.open_end))
+        })
+    }
+}
+
+impl SceneBuild {
+    /// Fewest directed segments, following the same approach gates as traffic.
+    /// Includes required advance merges but no discretionary lane changes.
+    pub fn motor_path(
+        &self,
+        from: &LaneLocation,
+        to: &LaneLocation,
+    ) -> Result<Option<Vec<usize>>, CoreError> {
+        let net = self
+            .network
+            .as_ref()
+            .ok_or_else(|| invalid("No traffic network"))?;
+        let lanes = |loc: &LaneLocation| -> Result<Vec<usize>, CoreError> {
+            let matches = self
+                .topology
+                .at(loc)
+                .filter_map(|i| i.drive)
+                .filter(|&d| {
+                    let lane = &net.driving_lanes[d];
+                    !lane.bicycle_only && !lane.is_junction_lane
+                })
+                .collect::<Vec<_>>();
+            if matches.is_empty() {
+                return Err(invalid(format!(
+                    "No motor lane {} ({}) at {} m",
+                    loc.key.road_id, loc.key.lane_id, loc.station
+                )));
+            }
+            Ok(matches)
+        };
+        let goals = lanes(to)?;
+        let mut queue = std::collections::VecDeque::new();
+        let mut prev = BTreeMap::new();
+        for d in lanes(from)? {
+            let start = (d, None);
+            if goals.contains(&d)
+                && (to.station - from.station) * net.driving_lanes[d].road_s_direction >= 0.
+            {
+                return Ok(Some(vec![d]));
+            }
+            prev.insert(start, None);
+            queue.push_back(start);
+        }
+        while let Some(state @ (d, approach)) = queue.pop_front() {
+            let lane = &net.driving_lanes[d];
+            for next in net
+                .motor_successors_from(lane, approach)
+                .chain(lane.merge_into)
+            {
+                if goals.contains(&next) {
+                    let mut path = vec![next];
+                    let mut cursor = Some(state);
+                    while let Some(s) = cursor {
+                        path.push(s.0);
+                        cursor = prev[&s]
+                    }
+                    path.reverse();
+                    return Ok(Some(path));
+                }
+                let dest = (next, net.next_approach(approach, d, next));
+                if let std::collections::btree_map::Entry::Vacant(e) = prev.entry(dest) {
+                    e.insert(Some(state));
+                    queue.push_back(dest);
+                }
+            }
+        }
+        Ok(None)
+    }
+}

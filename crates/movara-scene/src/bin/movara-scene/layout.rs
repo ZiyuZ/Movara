@@ -1,6 +1,6 @@
 //! Commands for standalone parametric projects.
 use super::{Result, companion, write_bytes};
-use movara_core::RoadNetwork;
+use movara_scene::SceneBuild;
 use movara_scene::{ProjectAction, RoadProject};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -13,11 +13,12 @@ fn base_token(project: &RoadProject) -> Result<String> {
     Ok(format!("{:x}", hash.finalize()))
 }
 
-fn report(project: &RoadProject, network: Option<&RoadNetwork>) -> Result<Value> {
-    let resolved = project.resolved_layout()?;
+fn report(project: &RoadProject, build: &SceneBuild) -> Result<Value> {
+    let resolved = build.resolved(project)?;
+    let network = build.network.as_ref();
     let roads = &project.layout().roads;
     let joins = network
-        .map(RoadNetwork::lane_joins)
+        .map(movara_core::RoadNetwork::lane_joins)
         .transpose()?
         .unwrap_or_default();
     let discontinuities: Vec<_> = joins
@@ -70,8 +71,7 @@ fn save(path: &Path, project: &RoadProject, result: &mut Value) -> Result<()> {
 }
 
 pub(super) fn create(path: &Path, project: RoadProject) -> Result<Value> {
-    let network = project.compile()?;
-    let mut result = report(&project, network.as_ref())?;
+    let mut result = report(&project, &project.build()?)?;
     save(path, &project, &mut result)?;
     Ok(result)
 }
@@ -93,7 +93,23 @@ pub(super) fn run(
             project.compile()?;
             Ok(json!({"project":project,"base":base_token(&project)?}))
         }
-        "validate" => report(&project, project.compile()?.as_ref()),
+        "validate" => report(&project, &project.build()?),
+        "review-lanes" => {
+            let edits = serde_json::from_reader(io::stdin().lock())?;
+            Ok(
+                json!({"base":base_token(&project)?,"reviews":project.review_lanes(project.base(),edits)?}),
+            )
+        }
+        "topology" => {
+            Ok(json!({"base":base_token(&project)?,"topology":project.build()?.topology}))
+        }
+        "motor-path" => {
+            let [from, to]: [movara_scene::LaneLocation; 2] =
+                serde_json::from_reader(io::stdin().lock())?;
+            let build = project.build()?;
+            let path = build.motor_path(&from, &to)?;
+            Ok(json!({"base":base_token(&project)?,"path":path}))
+        }
         "clone" => create(output.ok_or("Expected --output")?, project.clone_project()),
         "apply" | "undo" | "redo" => {
             let mut digest = Sha256::new();
@@ -115,7 +131,7 @@ pub(super) fn run(
                     "Preview mismatch. Check the source and edits, then preview again.".into(),
                 );
             }
-            let mut result = report(&project, build.network.as_ref())?;
+            let mut result = report(&project, &build)?;
             result["turn_adjustments"] = json!(build.turn_adjustments);
             result["preview"] = json!(token);
             if let Some(dest) = output {

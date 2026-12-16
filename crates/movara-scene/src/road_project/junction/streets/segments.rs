@@ -233,10 +233,11 @@ pub(super) fn check_approach_space(
 pub(super) fn attach(
     part: &mut RoadSpec,
     at_start: bool,
-    junction: &str,
+    approach: &movara_core::road_layout::ApproachKey,
     walk: Option<f64>,
     offset: f64,
 ) {
+    let junction = &approach.junction;
     let link = Some(RoadLinkTarget {
         element_type: LinkElementType::Junction,
         element_id: junction.into(),
@@ -249,7 +250,7 @@ pub(super) fn attach(
         part.successor = link
     }
     if let Some(width) = walk {
-        part.objects.push(street_crossing(
+        let mut crossing = street_crossing(
             format!(
                 "walk-{}:{junction}:{}",
                 part.id,
@@ -257,6 +258,10 @@ pub(super) fn attach(
             ),
             station(offset + width / 2.),
             width,
+        );
+        crossing.crossing_owner = Some(movara_core::road_layout::CrossingOwner::Approach(
+            approach.clone(),
         ));
+        part.objects.push(crossing);
     }
 }

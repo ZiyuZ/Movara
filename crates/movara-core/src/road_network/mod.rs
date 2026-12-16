@@ -220,6 +220,11 @@ impl DirectedLane {
 /// 3D crosswalk rectangle derived from OpenDRIVE `<object type="crosswalk">`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Crosswalk3D {
+    /// Right and left sidewalk on the owning piece, in reference-line order.
+    pub landings: Option<[usize; 2]>,
+    pub owner: Option<crate::road_layout::CrossingOwner>,
+    pub signal_junction_id: Option<u64>,
+    pub signal_group: SignalGroup,
     pub id: String,
     pub center: Vec3,
     pub heading: f64,
@@ -881,9 +886,7 @@ impl OpenWorldTraffic {
         let pedestrian_crossings = network
             .crosswalks
             .iter()
-            .map(|crosswalk| {
-                connect_crosswalk(crosswalk, &sidewalks, &network.signalized_junctions)
-            })
+            .map(|crosswalk| connect_crosswalk(crosswalk, &sidewalks))
             .collect::<Result<Vec<_>, _>>()?;
         let mut next_entity_id = total_spawned + 1;
         let pedestrians = spawn_pedestrians(

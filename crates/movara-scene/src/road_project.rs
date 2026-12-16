@@ -156,6 +156,7 @@ pub fn straight_street(
 
 fn street_crossing(id: String, s: f64, width: f64) -> movara_core::RoadObjectSpec {
     movara_core::RoadObjectSpec {
+        crossing_owner: None,
         id,
         name: "Crosswalk".into(),
         pavement: None,

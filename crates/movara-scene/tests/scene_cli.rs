@@ -597,6 +597,23 @@ fn review_lane_counts_and_downstream_rules_before_writing_a_project() {
     fs::write(&file, &source).unwrap();
     let request = json!([{"kind":"street_lane_count","road":"1","side":-1,
         "start":40,"end":156,"count":3,"mode":"shared"}]);
+    let inspect =
+        |command: &str, input: Value| invoke(file.to_str().unwrap(), &[command], input, true);
+    let topology = inspect("topology", Value::Null);
+    assert_eq!(
+        topology["topology"]["arms"]["auto:1+2"]
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
+    let reviews = inspect("review-lanes", request.clone());
+    assert_eq!(reviews["base"], topology["base"]);
+    assert_eq!(reviews["reviews"][0]["rules"][0]["status"], "remapped");
+    let at = |s| json!({"key":{"road_id":"1","section_index":0,"lane_id":-1},"station":s});
+    let path = inspect("motor-path", json!([at(40), at(300)]));
+    assert_eq!(path["path"].as_array().unwrap().len(), 3);
+    assert_eq!(path["base"], topology["base"]);
     let output = invoke(
         file.to_str().unwrap(),
         &["apply", "--dry-run"],

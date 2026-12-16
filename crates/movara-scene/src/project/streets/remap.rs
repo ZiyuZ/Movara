@@ -1,0 +1,271 @@
+//! Remap source contacts when a road is split, joined or renamed.
+use super::*;
+// Identify movements by their two physical contacts, including self-crossings.
+pub(super) struct Movement {
+    pub(super) link: StreetLink,
+    pub(super) junction: String,
+    pub(super) id: String,
+    from: Point,
+    to: Point,
+}
+fn movements(layout: &RoadLayout) -> Result<Vec<Movement>, CoreError> {
+    automatic_movements(layout, &BTreeMap::new())
+}
+
+pub(super) fn automatic_movements(
+    layout: &RoadLayout,
+    settings: &BTreeMap<String, JunctionSettings>,
+) -> Result<Vec<Movement>, CoreError> {
+    // Keep the actual junction geometry, including per-approach clearances.
+    let mut automatic = settings.clone();
+    for s in automatic.values_mut() {
+        s.links.clear();
+        s.prohibited.clear();
+    }
+    let mut spans = BTreeMap::new();
+    let resolved = crate::road_project::resolve_with_spans(layout, &automatic, &mut spans)?;
+    collect_movements(layout, &resolved, &spans)
+}
+
+pub(super) fn collect_movements(
+    layout: &RoadLayout,
+    resolved: &RoadLayout,
+    spans: &BTreeMap<String, RoadSpan>,
+) -> Result<Vec<Movement>, CoreError> {
+    let roads: BTreeMap<_, _> = resolved.roads.iter().map(|r| (&r.id, r)).collect();
+    let mut result = vec![];
+    for j in &resolved.junctions[layout.junctions.len()..] {
+        for c in &j.connections {
+            let r = roads[&c.connecting_road];
+            let lane = &r.lane_sections[0].right[0];
+            let axis = |id: &str| spans[id].road.clone();
+            result.push(Movement {
+                link: StreetLink {
+                    visits: c.visits,
+                    from: axis(&c.incoming_road),
+                    lane: lane.predecessor_id.unwrap(),
+                    to: axis(&r.successor.as_ref().unwrap().element_id),
+                    target: lane.successor_id.unwrap(),
+                },
+                junction: j.id.clone(),
+                id: c.id.clone(),
+                from: point(r, 0.)?,
+                to: point(r, r.length)?,
+            });
+        }
+    }
+    Ok(result)
+}
+
+pub(in crate::project) fn replace<const N: usize>(
+    layout: &mut RoadLayout,
+    controls: &mut BTreeMap<String, JunctionSettings>,
+    undo: &mut Vec<LayoutEdit>,
+    indices: &[usize],
+    roads: [RoadSpec; N],
+) -> Result<(), CoreError> {
+    let before = if controls.is_empty() {
+        vec![]
+    } else {
+        movements(layout)?
+    };
+    let at = indices[0] - indices.iter().filter(|&&i| i < indices[0]).count();
+    let ids: Vec<_> = indices
+        .iter()
+        .map(|&i| layout.roads[i].id.clone())
+        .collect();
+    for id in ids {
+        LayoutEdit::RemoveRoad { id }.apply(layout, controls, undo)?;
+    }
+    for (n, r) in roads.into_iter().enumerate() {
+        LayoutEdit::AddRoad {
+            road: Box::new(r),
+            index: Some(at + n),
+        }
+        .apply(layout, controls, undo)?;
+    }
+    if controls.is_empty() {
+        return Ok(());
+    }
+    let after = movements(layout)?;
+    let mut mapped = BTreeMap::new();
+    let conflict = || invalid("Cannot preserve junction settings here. Choose a different point");
+    for (key, settings) in controls.iter() {
+        if layout.junctions.iter().any(|j| &j.id == key) {
+            mapped.insert(key.clone(), settings.clone());
+            continue;
+        }
+        let mut target = None;
+        let mut prohibited = BTreeSet::new();
+        // A hand-drawn link can have a different path from every automatic
+        // movement. Remap its two lane ends independently across a split.
+        let mut links = BTreeSet::new();
+        let mut endpoints = BTreeMap::new();
+        let mut yielding_road = None;
+        let mut inlets = BTreeMap::new();
+        for old in before.iter().filter(|m| &m.junction == key) {
+            let new = after
+                .iter()
+                .find(|m| near(m.from, old.from) && near(m.to, old.to))
+                .ok_or_else(conflict)?;
+            if target
+                .replace(&new.junction)
+                .is_some_and(|j| j != &new.junction)
+            {
+                return Err(conflict());
+            }
+            inlets.insert(
+                (&old.link.from, old.link.visits[0], old.link.lane.signum()),
+                (&new.link.from, new.link.visits[0], new.link.lane.signum()),
+            );
+            if let Some(JunctionControl::Yield { road }) = &settings.control
+                && &old.link.from == road
+                && yielding_road
+                    .replace(&new.link.from)
+                    .is_some_and(|r| r != &new.link.from)
+            {
+                return Err(conflict());
+            }
+            if !settings.links.is_empty() {
+                for (src, i, dst, j, end) in [
+                    (
+                        &old.link.from,
+                        old.link.lane,
+                        &new.link.from,
+                        new.link.lane,
+                        0,
+                    ),
+                    (
+                        &old.link.to,
+                        old.link.target,
+                        &new.link.to,
+                        new.link.target,
+                        1,
+                    ),
+                ] {
+                    endpoints.insert(
+                        (src, i, end, old.link.visits[end]),
+                        (dst, j, new.link.visits[end]),
+                    );
+                }
+            }
+            if settings.prohibited.contains(&old.id) {
+                prohibited.insert(new.id.clone());
+            }
+        }
+        for l in &settings.links {
+            let &(from, lane, a) = endpoints
+                .get(&(&l.from, l.lane, 0, l.visits[0]))
+                .ok_or_else(conflict)?;
+            let &(to, target, b) = endpoints
+                .get(&(&l.to, l.target, 1, l.visits[1]))
+                .ok_or_else(conflict)?;
+            links.insert(StreetLink {
+                visits: [a, b],
+                from: from.clone(),
+                lane,
+                to: to.clone(),
+                target,
+            });
+        }
+        let id = target.ok_or_else(conflict)?.clone();
+        if prohibited.len() != settings.prohibited.len()
+            || mapped
+                .insert(
+                    id,
+                    JunctionSettings {
+                        control: match &settings.control {
+                            Some(JunctionControl::Yield { .. }) => Some(JunctionControl::Yield {
+                                road: yielding_road.ok_or_else(conflict)?.clone(),
+                            }),
+                            Some(JunctionControl::Approaches { signs }) => {
+                                Some(JunctionControl::Approaches {
+                                    signs: signs
+                                        .iter()
+                                        .map(|s| {
+                                            let &(road, visit, side) = inlets
+                                                .get(&(&s.road, s.visit, s.side))
+                                                .ok_or_else(conflict)?;
+                                            Ok(ApproachSign {
+                                                road: road.clone(),
+                                                visit,
+                                                side,
+                                                sign: s.sign.clone(),
+                                            })
+                                        })
+                                        .collect::<Result<_, CoreError>>()?,
+                                })
+                            }
+                            other => other.clone(),
+                        },
+                        approaches: settings
+                            .approaches
+                            .iter()
+                            .map(|arm| {
+                                let &(road, visit, side) = inlets
+                                    .get(&(&arm.road, arm.visit, arm.side))
+                                    .ok_or_else(conflict)?;
+                                Ok(ApproachLayout {
+                                    road: road.clone(),
+                                    visit,
+                                    side,
+                                    ..arm.clone()
+                                })
+                            })
+                            .collect::<Result<_, CoreError>>()?,
+                        geometry: settings.geometry,
+                        prohibited,
+                        links,
+                    },
+                )
+                .is_some()
+        {
+            return Err(conflict());
+        }
+    }
+    let keys = controls
+        .keys()
+        .chain(mapped.keys())
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    for id in keys {
+        let old = controls.get(&id).cloned().unwrap_or_default();
+        let next = mapped.remove(&id).unwrap_or_default();
+        if old.control != next.control {
+            LayoutEdit::JunctionControl {
+                id: id.clone(),
+                control: next.control,
+            }
+            .apply(layout, controls, undo)?;
+        }
+        if old.approaches != next.approaches {
+            LayoutEdit::JunctionApproaches {
+                id: id.clone(),
+                approaches: next.approaches,
+            }
+            .apply(layout, controls, undo)?;
+        }
+        if old.geometry != next.geometry {
+            LayoutEdit::JunctionGeometry {
+                id: id.clone(),
+                geometry: next.geometry,
+            }
+            .apply(layout, controls, undo)?;
+        }
+        if old.links != next.links {
+            LayoutEdit::JunctionLinks {
+                id: id.clone(),
+                links: next.links,
+            }
+            .apply(layout, controls, undo)?;
+        }
+        if old.prohibited != next.prohibited {
+            LayoutEdit::JunctionTurns {
+                id,
+                prohibited: next.prohibited,
+            }
+            .apply(layout, controls, undo)?;
+        }
+    }
+    Ok(())
+}
