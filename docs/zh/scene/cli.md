@@ -101,6 +101,23 @@ printf '%s\n' '[{"kind":"extend_street","id":"7","end":[80,0]}]' |
 ]
 ```
 
+将同一组车道命令送入 `review-lanes` 可以在写入前核对路口。每个受影响且有手动规则的自动路口返回候选车道端点 `ports`、自动路径 `automatic` 和规则 `rules`。状态为 `kept`、`remapped`、`automatic` 或 `invalid`。每条规则给出原连接 `before` 和建议连接 `suggested`。失效时建议为空。需要改接时，将相应路口的完整 `junction_links` 或 `junction_turns` 设置追加到原修改数组，再用 `apply --dry-run` 校验整批修改。
+
+### 查询车道区间与路径
+
+`topology` 返回当前工程的 `base` 与 `topology`。其中 `intervals` 给出源车道、编译车道、内外边界、起止里程以及行驶索引 `drive` 或步行索引 `walk`。`open_start` 和 `open_end` 为真表示对应端点宽度为零，查询时排除该端点。普通接缝可同时匹配两段。自动路口的进口与路径见 `arms`、`movements`，导入路口的路径和通行许可见 `imported`。
+
+`motor-path` 从标准输入读取起终点数组。以下示例查询源道路 1 上沿参考线正向通行的第一条车道。里程从源道路起点算起。车道段编号从 0 开始。
+
+```json
+[
+  {"key": {"road_id": "1", "section_index": 0, "lane_id": -1}, "station": 40},
+  {"key": {"road_id": "1", "section_index": 0, "lane_id": -1}, "station": 300}
+]
+```
+
+结果中的 `path` 是经过物理车道段数最少的有向路径，包含路口连接道和必须提前并入的相邻车道。查询遵守进口禁转规则，暂不规划自主换道。两点有效但不可达时返回 `null`。起终点缺少有效机动车道时返回错误。请在同一 `base` 下用 `intervals` 的 `drive` 查询路径各段的来源。
+
 ### 撤销、重做与克隆
 
 新工程分配独立的 `project_id`，初始 `revision` 为 0。`apply`、`undo`、`redo` 成功后修订号递增。三个命令都支持 `--dry-run` 预览、`--output` 另存为新文件，以及在输出路径后追加 `--expect-preview TOKEN` 核对预览。`validate` 返回 `can_undo`、`can_redo` 和当前文件的 `base`。将 `--expect-base TOKEN` 放在操作末尾即可校验输入。两个文件即使工程身份和修订号相同，内容不同也会生成不同的基准令牌。
