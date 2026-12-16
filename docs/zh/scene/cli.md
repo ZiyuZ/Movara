@@ -14,7 +14,7 @@ cli=.cache/target/debug/movara-scene
 "$cli" .local/town.movara.json validate
 ```
 
-`inspect` 输出完整工程。内部 `layout` 保留道路、车道、路口、标线、信号、对象轮廓和横坡参数。`source` 保存原始 XML、版本与 SHA-256，编译读取 `layout` 和路口控制设置 `controls`，重开时校验原文摘要。导入报告中的 `source_only` 统计部分仅存于原文的元素，例如重复对象和厂商扩展。`import_warnings` 记录导入时的修正及缺少定义的控制器。横坡参与车道、路面、标线和设施定位。对象轮廓保存在工程中，过街区域仍使用矩形近似。
+`inspect` 输出完整工程。内部 `layout` 保留道路、车道、路口、标线、信号、对象轮廓和横坡参数。`source` 保存原始 XML、版本与 SHA-256，编译读取 `layout` 和路口控制设置 `controls`，重开时校验原文摘要。导入报告中的 `source_only` 统计部分仅存于原文的元素，例如没有有效长度的标线和无法解释的厂商扩展。`import_warnings` 记录导入时的修正及缺少定义的控制器。横坡参与车道、路面、标线和设施定位。对象轮廓保存在工程中，过街区域仍使用矩形近似。
 
 `apply` 从标准输入接收操作数组。每个批次占用一个撤销步骤。预览、校验和失败的操作保留原文件及其历史。删除最后一条道路后，引用关系完整且没有路口的工程可恢复为空白草稿。
 
@@ -52,6 +52,7 @@ cli=.cache/target/debug/movara-scene
 | `street_marking_range` | `road`、`lane`、`start`、`end`、`pattern`、`color`、`width` | 仅修改参考线起止里程之间的边界标线，起点小于终点，单位为米 |
 | `street_marking` | 字符串 `road`、带符号的 `lane`、`pattern`、`color`、`width` | 设置自绘道路的[纵向标线](authoring.md#道路标线)。`lane` 为 0 时编辑中线。线型可选 `solid`、`broken`、`solid solid`，颜色可选 `white`、`yellow`，单线宽度为 0.05 至 0.5 米 |
 | `street_crosswalks` | 字符串 `id`、`auto_width`、`crossings` | 设置路口自动横道宽度，`null` 关闭自动布置。`crossings` 为手动横道的 `[里程,宽度]` 数组，单位为米 |
+| `signal_position` | `road`、`id`、`position` | 设置实体安装位置。指定道路或惯性坐标，传入 `null` 恢复跟随控制位置。适用车道保持原值 |
 | `signal` | `road`、`id`、`set` | 修改独立信号或标志的 `s`、`t`、`z_offset`、`h_offset`（弧度）、`orientation`（`+`、`-`、`none`）。限速牌 `value` 沿用原单位。停车或让行标志可设置 `priority` 为 `stop` 或 `yield` |
 | `road_object` | `road`、`id`、`set` | 修改独立矩形对象的 `s`、`t`、`z_offset`、`hdg`（弧度）、`length` 和 `width`，保留对象身份 |
 | `lane_access` | `road`、`section`、`lane`、`access` | 替换该车道段的通行限制。每项含 `s_offset`、布尔值 `allow` 和类别数组 `participants`。从段首按里程严格递增，空数组清除限制 |
@@ -65,17 +66,20 @@ cli=.cache/target/debug/movara-scene
 
 ### 调整设备与标线
 
-以下操作移动信号并调整横道宽度。两处变化共用一次撤销。信号引用仍保留各自的位置。切换到缺少适用车道的路段会使整批操作失败。自动生成的设备通过所属路口进口修改。
+以下操作把控制位置移到 62 米处，灯头独立安装在 65 米处，并调整横道宽度。整批变化共用一次撤销。信号引用仍保留各自的位置。切换到缺少适用车道的路段会使整批操作失败。自动生成的设备通过所属路口进口修改。
 
 ```sh
 "$cli" .local/signals.movara.json import crates/movara-scene/tests/fixtures/signals.xodr
 "$cli" .local/signals.movara.json apply --output .local/signals-edited.movara.json <<'JSON'
 [
-  {"kind":"signal","road":"1","id":"44","set":{"s":62,"z_offset":5}},
+  {"kind":"signal","road":"1","id":"44","set":{"s":62}},
+  {"kind":"signal_position","road":"1","id":"44","position":{"kind":"road","road":"1","s":65,"t":-4,"z_offset":5,"h_offset":0}},
   {"kind":"road_object","road":"1","id":"walk7","set":{"width":4.5}}
 ]
 JSON
 ```
+
+`position` 也可传入 `{"kind":"inertial","x":65,"y":-4,"z":5,"hdg":0}`。两种位置均可附带 `pitch` 和 `roll`。长度单位为米，角度单位为弧度。编译时使用位置与航向，俯仰和侧倾随工程及交换文件保存。
 
 ### 校验施工车道层
 
@@ -99,10 +103,14 @@ JSON
 
 | 内容 | 交换范围 |
 | --- | --- |
-| 几何与横断面 | 直线、圆弧、缓和曲线、参数三次曲线、纵断面、横坡、车道偏移、宽度、方向、标线、限速、高度、材质、通行限制和车道规则。导入的车道边界转换为分段宽度 |
-| 路网与设施 | 已解析的物理路段、普通路口、直接路口和带步行跨接的虚拟路口、永久与临时车道层、多前驱与多后继、信号及引用、对象位置、半径与轮廓。保留坐标参考文本、地图偏移、信号间依赖、控制器和路口绑定 |
+| 几何与横断面 | 直线、圆弧、缓和曲线、参数三次曲线、纵断面、横坡、横向形状与分带路面、车道偏移、宽度、方向、标线、限速、高度、材质、通行限制和车道规则。导入的车道边界转换为分段宽度 |
+| 路网与设施 | 物理路段、普通路口、直接路口和带步行跨接的虚拟路口、路口组、永久与临时车道层、多前驱与多后继、坐标参考和地图偏移 |
+| 信号 | 实体安装位置、逻辑位置、适用车道、标志规则、静态板与可变信息板、依赖、引用、控制器和有效的路口绑定 |
+| 对象 | 重复、轮廓与边框、材质、骨架、停车位、对象引用、桥隧、道岔、站台和外部路面引用。文件资源需要单独交付 |
 | 明确拒绝 | 空工程、未固化的参考线变形、依赖 Movara 专用路径的渐变、零宽端点上的车道连接、依赖内部封闭边的路口 |
-| 仅工程保留 | 控制点、覆盖来源、修订、实验状态、未建模属性、实验配时与厂商扩展。源文件以 `source` 保存。警告列出已统计的未交换元素，未穷举全部属性 |
+| 仅工程保留 | 控制点、覆盖来源、修订、实验状态、未建模属性、实验配时与未识别的厂商扩展。源文件以 `source` 保存。警告列出已统计的未交换元素，未穷举全部属性 |
+
+`validate` 分别统计 `object_repeats`、`object_references`、`road_structures`、`surface_files`、`railroad_switches` 和 `rail_stations`。`surface_files` 统计道路及路口引用次数。缺少控制器定义时工程保留绑定，导出时省略悬空引用并在 `warnings` 中标明路口与控制器。
 
 交换文件为非数值道路、路口和连接标识分配数字，更新相互引用，工程编号保持不变。旧地图可能在路口入口中重复描述反向的人行道和路肩。仅当连接道路的物理车道已记录同一接缝时，才省略这条方向相反的入口记录。输出警告说明数量。
 

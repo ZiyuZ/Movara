@@ -117,13 +117,17 @@ just test-python
 
 ```sh
 cargo build --locked -p movara-scene --bin movara-scene
-uv run scripts/audit_opendrive.py --schema "$ODR/xsd_schema_files/OpenDRIVE_Core.xsd" \
+uv run scripts/audit_opendrive.py --strict-semantics --schema "$ODR/xsd_schema_files/OpenDRIVE_Core.xsd" \
   "$ODR/examples_and_use-cases" assets/maps/Town10HD_Opt/Town10HD_Opt.xodr \
-  assets/maps/RoadLab.movara.json crates/movara-scene/tests/fixtures/{signals,walking,direct_fork}.xodr \
+  assets/maps/RoadLab.movara.json crates/movara-scene/tests/fixtures/{signals,walking,direct_fork,structures}.xodr \
   > .cache/opendrive-audit.json
 ```
 
-`stage` 指出失败阶段。导入时也会编译工程。`passed` 表示工程通过校验、导出、同库回读和输出 XSD 检查。原始文件的 `input_xsd_errors` 单独列出，旧版本输入可能不符合 1.9 结构。施工层校验失败单独计入 `roadworks_errors`。主流程或施工校验失败时进程退出码为 1。结合 `source_only`、`import_warnings` 和 `paths_absent_from_export` 复核缺失与规范化转换。路径比较无法证明数值、通行权限或仿真行为一致。
+`stage` 指出失败阶段。导入时也会编译工程。`passed` 表示工程通过校验、导出、同库回读和输出 XSD 检查。原始文件的 `input_xsd_errors` 单独列出，旧版本输入可能不符合 1.9 结构。施工层校验失败单独计入 `roadworks_errors`。主流程或施工校验失败时进程退出码为 1。
+
+`input_semantic_issues` 和 `output_semantic_issues` 由独立脚本直接读取 XML 产生。检查车道编号及相邻段双向接缝、对象与设备引用、过街落点的里程与车道类型、施工层接缝和宽度包络。比较桥隧、重复对象、路面文件、信号安装位置和板面等记录数量，避免部分实例丢失。每项给出位置或对象标识及处理建议。`--strict-semantics` 在输出存在这些问题时返回 1。输入问题单独报告，便于复核导入修正。
+
+结合 `source_only`、`import_warnings` 和 `paths_absent_from_export` 复核缺失与规范化转换。路径比较无法证明数值、通行权限或仿真行为一致。
 
 ## 文档站与双语维护
 
