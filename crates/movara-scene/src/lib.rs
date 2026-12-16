@@ -2,8 +2,8 @@
 mod changes;
 mod project;
 pub use project::{
-    ApproachControl, ApproachSign, JunctionControl, JunctionGeometry, LayoutEdit, ProjectAction,
-    ProjectRevision, RoadProject, RoadSettings, StreetLink,
+    ApproachControl, ApproachLayout, ApproachSign, JunctionControl, JunctionGeometry, LayoutEdit,
+    ProjectAction, ProjectRevision, RoadProject, RoadSettings, RoadSpan, SceneBuild, StreetLink,
 };
 mod road_project;
 pub use road_project::profile::vertical_profile;

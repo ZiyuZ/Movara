@@ -209,6 +209,17 @@ impl RoadProject {
         }
         if let Some((a, b, lo, hi)) = walks {
             let n = pieces.len();
+            // Keep a sidewalk when either endpoint supplies one. Otherwise
+            // omit it throughout the continuation, including all taper pieces.
+            let (mut a, mut b) = (a, b);
+            for k in 0..2 {
+                if a[k] == 0. {
+                    a[k] = b[k];
+                }
+                if b[k] == 0. {
+                    b[k] = a[k];
+                }
+            }
             let mut current = a;
             for (i, part) in pieces.iter_mut().enumerate() {
                 let next = if i + 1 == n {
@@ -255,6 +266,10 @@ fn walk_transition(
         .zip(start)
         .zip(end)
     {
+        if x == 0. && y == 0. {
+            side.pop();
+            continue;
+        }
         let lane = side.last_mut().unwrap();
         if (x - y).abs() < 1e-7 {
             lane.widths[0].a = x;

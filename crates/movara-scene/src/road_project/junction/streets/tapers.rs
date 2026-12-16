@@ -16,7 +16,10 @@ pub(super) fn validate(road: &RoadSpec) -> Result<(), CoreError> {
                 }
             }
             for t in &l.tapers {
-                if closed(road) || i == 0 || i + 2 != side.len() {
+                if closed(road)
+                    || i == 0
+                    || i + 1 + usize::from(section::has_walk(side)) != side.len()
+                {
                     return Err(invalid(
                         "Choose the outermost of at least two driving lanes on an open street",
                     ));
@@ -95,7 +98,7 @@ pub(super) fn add_cuts(
             cuts.push(Cut {
                 at,
                 visit: 0,
-                setback: 0.,
+                setback: [0.; 2],
                 junction: None,
             });
             reserved.push((at, at));
@@ -104,10 +107,15 @@ pub(super) fn add_cuts(
     Ok(())
 }
 
-pub(super) fn shape(part: &mut RoadSpec, start: f64, end: f64) -> Result<(), CoreError> {
+pub(super) fn shape(
+    part: &mut RoadSpec,
+    start: f64,
+    end: f64,
+    removed: &mut [Option<i32>; 2],
+) -> Result<(), CoreError> {
     let section = &mut part.lane_sections[0];
     for side in [&mut section.left, &mut section.right] {
-        let Some(i) = side.len().checked_sub(2) else {
+        let Some(i) = side.iter().rposition(|l| !l.tapers.is_empty()) else {
             continue;
         };
         let narrow = section::width_factor(&side[i], (end + start) / 2.) == 0.;
@@ -132,9 +140,8 @@ pub(super) fn shape(part: &mut RoadSpec, start: f64, end: f64) -> Result<(), Cor
                 }
             }
             if narrow {
-                let outer = side.remove(i);
-                side[i - 1].road_marks = outer.road_marks;
-                side[i].id = outer.id;
+                removed[usize::from(side[i].id > 0)] = Some(side[i].id);
+                section::remove_outer(side, i);
             }
             continue;
         };
@@ -191,15 +198,20 @@ pub(super) fn link_ends(a: &mut RoadSpec, front: bool, b: &mut RoadSpec, back: b
         sides.reverse();
     }
     for (x, y) in [&mut a.left, &mut a.right].into_iter().zip(sides) {
-        let target = |i: usize, len: usize, other: &[movara_core::road_layout::LaneSpec]| {
-            let j = if i + 1 == len {
-                other.len() - 1
-            } else if len < other.len() && i + 2 == len && other[i].lane_type == "taper" {
+        let target = |i: usize, n: usize, other: &[movara_core::road_layout::LaneSpec]| {
+            let m = other.len() - usize::from(section::has_walk(other));
+            if i == n {
+                return other.get(m).map(|l| l.id);
+            }
+            if m == 0 {
+                return None;
+            }
+            let j = if n < m && i + 1 == n && other[i].lane_type == "taper" {
                 i + 1
             } else {
-                i.min(other.len() - 2)
+                i.min(m - 1)
             };
-            other[j].id
+            Some(other[j].id)
         };
         let connect = |lane: &mut movara_core::road_layout::LaneSpec, start: bool, id| {
             if start {
@@ -208,12 +220,19 @@ pub(super) fn link_ends(a: &mut RoadSpec, front: bool, b: &mut RoadSpec, back: b
                 lane.successor_id = Some(id);
             }
         };
-        let (n, m) = (x.len(), y.len());
+        let (n, m) = (
+            x.len() - usize::from(section::has_walk(x)),
+            y.len() - usize::from(section::has_walk(y)),
+        );
         for (i, lane) in x.iter_mut().enumerate() {
-            connect(lane, front, target(i, n, y));
+            if let Some(id) = target(i, n, y) {
+                connect(lane, front, id);
+            }
         }
         for (i, lane) in y.iter_mut().enumerate() {
-            connect(lane, back, target(i, m, x));
+            if let Some(id) = target(i, m, x) {
+                connect(lane, back, id);
+            }
         }
     }
 }

@@ -23,18 +23,19 @@ cli=.cache/target/debug/movara-scene
 | `roads` | 字符串 `id`、`set` | 修改 `name` 或整体替换道路类型与限速分段 `types` |
 | `street` | 字符串 `id`、坐标对 `start` 与 `end`、可选坐标对 `through`、可选端点数组 `extensions`、布尔值 `crossing` | 整体替换参考线和横道设置。首段有途经点时创建圆弧，省略时使用直线。后续端点依次相切连接。保留名称及限速记录 |
 | `move_reference_point` | 字符串 `id`、从零开始的 `index`、米制坐标对 `offset` | 设置[导入控制点](authoring.md#导入道路的控制点)相对原始位置的 XY 偏移。`[0,0]` 恢复原位 |
-| `insert_street_point` | 字符串 `id`、参考线里程 `station`（米） | 在自绘道路直段、开放的纯贝塞尔路径或导入道路偏移恒定的区间插入控制点 |
+| `insert_street_point` | 字符串 `id`、参考线里程 `station`（米） | 在自绘道路直段、含贝塞尔段的开放路径或导入道路偏移恒定的区间插入控制点 |
 | `remove_reference_point` | 字符串 `id`、从零开始的 `index` | 删除导入道路的内部控制点 |
 | `split_street` | 字符串 `id`、里程 `station`（米）、正整数字符串 `new_id` | [拆分自绘道路](authoring.md#插点拆分与合并)，终点侧使用新编号 |
 | `merge_streets` | 字符串 `id`、`other` | 合并两条共享端点的道路，沿用 `id` 的方向 |
 | `detach_street_end` | 字符串 `id`、布尔值 `start`、米制坐标对 `point` | 单独移动共享端点。`start` 为真时移动起点，为假时移动终点 |
 | `street_profile` | 自绘道路 `id`、`points` | 用 `[里程,高程,纵坡百分比]` 数组替换[纵断面](authoring.md#纵断面与立体交叉)。首尾里程分别为 0 和道路长度，空数组恢复零高程 |
-| `create_roundabout` | `center`、`radius`、`width`、`arms`、`rotation`、`length`、`crossing` | 创建[单车道环岛](authoring.md#环岛)。圆心为平面坐标对，半径、车道宽和支路长以米计。支路数为 3 至 6，首条支路方位角自 X 轴逆时针计，单位为度。布尔值控制支路横道 |
+| `create_roundabout` | `center`、`radius`、`width`、`arms`、`lanes`、`rotation`、`length`、`crossing` | 创建[环岛](authoring.md#环岛)。圆心为平面坐标对，半径、车道宽和支路长以米计。支路数为 3 至 6，环道车道数为 1 至 3，默认 1。首条支路方位角自 X 轴逆时针计，单位为度。布尔值控制支路横道 |
 | `resize_roundabout` | 环道 `id`、`radius`、`width` | 调整中心岛半径和环道宽度，并更新支路接入端 |
 | `street_path` | 字符串 `id`、平面坐标对数组 `points`、可选的 `radii` 和 `tangents` | 用至少两个[连续控制点](authoring.md#连续控制点与端点连接)替换该路参考线，保留横道设置。`radii` 按内部点排列，以米为单位。示例 `[12,null]` 指定第一处半径为 12 米，第二处自动倒圆。省略时全部自动计算。点列以首点结尾时闭合道路，半径数组从首角开始，重复点省略。提供 `tangents` 时每个点对应一项，首尾为 `null`。例如 `[null,[0,20,30],null]` 指定中点沿 X 轴正向，入侧手柄长 20 米，出侧长 30 米。单侧模式在三项后追加入侧、出侧引导角，单位为弧度。例如 `[0,20,30,0.2,0]` 仅改变入侧引导方向。该点对应的半径须为空 |
 | `prepend_street` | 字符串 `id`、新起点 `start` | 从起点向外[相切续画](authoring.md#相切续画)。已有自动圆角控制点时在首部插入一点并重算圆角 |
 | `extend_street` | 字符串 `id`、新终点 `end` | 从末端相切续画。已有自动圆角控制点时在尾部追加一点并重算圆角 |
 | `street_crossing` | 字符串 `id`、布尔值 `crossing` | 单独切换自绘道路的路口横道，保持参考线参数不变 |
+| `junction_approaches` | 路口 `id`、`approaches` 数组 | 替换各进口的单独设置。每项含道路 `road`、进口方向 `side`（±1）、经过次序 `visit`（从 0 起）、`geometry` 与横道宽度 `crossing`（米，`null` 关闭）。移除一项即恢复该进口默认值 |
 | `junction_geometry` | 自动路口 `id`、`geometry` | 设置[路口几何](authoring.md#进口与街角)，例如 `{"clearance":8,"crossing_offset":2,"stop_gap":2.5}`，单位为米。`null` 恢复默认值 |
 | `junction_control` | 自动路口 `id`、`control` | `signals` 设置信号控制，`all_stop` 设置全向停车让行，`{"yield":{"road":"2"}}` 设置道路 2 的进口减速让行，`uncontrolled` 取消控制。`{"approaches":{"signs":[{"road":"2","visit":0,"side":-1,"sign":"stop"}]}}` 按进口设置，`side` 取进口车道编号的符号，`sign` 取 `stop` 或 `yield`，未列出的进口无标志。`null` 恢复默认控制 |
 | `junction_links` | 自动或导入路口 `id`、数组 `links` | 替换该路口的[手动车道连接](authoring.md#手动连接车道)，空数组移除全部手动连接 |
@@ -43,8 +44,10 @@ cli=.cache/target/debug/movara-scene
 | `street_tapers` | 字符串 `road`、带符号的 `lane`、数组 `tapers` | 按参考线顺序替换同向最外侧车道的[渐变段](authoring.md#车道渐变与分合流)。例如 `[{"wide":60,"tip":100,"mode":"shared"},{"wide":180,"tip":140,"mode":"inner"}]`。里程单位为米。`mode` 取 `shared`、`inner` 或 `outer`。空数组移除全部渐变 |
 | `imported_lane_widths` | 字符串 `road`、车道段索引 `section`、带符号的 `lane`、`points` | 用 `[段内里程,目标宽度]` 数组替换[导入车道的局部宽度](authoring.md#导入车道的局部宽度)控制点。空数组恢复原宽 |
 | `street_lanes` | 字符串 `id`、整数 `forward` 和 `reverse` | 设置[正向和反向车道数](authoring.md#自绘道路横断面)，各为 0 至 4，合计至少 1 条。与共享端点的自绘道路联动 |
+| `street_walks` | 字符串 `id`、布尔值 `left` 和 `right` | 按参考线方向分别添加或移除两侧人行道 |
 | `street_sidewalks` | 字符串 `id`、数值 `left` 和 `right` | 按参考线方向设置左右人行道宽度，单位为米，各为 1 至 12。与共享端点的自绘道路联动 |
 | `lane_widths` | 字符串 `road`、带符号的 `lane`、`points` | 用 `[里程,宽度]` 数组替换自绘机动车道或人行道的[宽度曲线](authoring.md#车道变宽与横道)，单位为米 |
+| `street_marking_range` | `road`、`lane`、`start`、`end`、`pattern`、`color`、`width` | 仅修改参考线起止里程之间的边界标线，起点小于终点，单位为米 |
 | `street_marking` | 字符串 `road`、带符号的 `lane`、`pattern`、`color`、`width` | 设置自绘道路的[纵向标线](authoring.md#道路标线)。`lane` 为 0 时编辑中线。线型可选 `solid`、`broken`、`solid solid`，颜色可选 `white`、`yellow`，单线宽度为 0.05 至 0.5 米 |
 | `street_crosswalks` | 字符串 `id`、`auto_width`、`crossings` | 设置路口自动横道宽度，`null` 关闭自动布置。`crossings` 为手动横道的 `[里程,宽度]` 数组，单位为米 |
 | `lane_speeds` | 字符串 `road`、从零开始的 `section`、带符号的 `lane`、`speeds` | 替换该车道段的限速数组。`s_offset` 沿参考线计量，`mps` 为米每秒。空数组清除车道覆盖 |

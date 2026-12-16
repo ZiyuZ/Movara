@@ -2,7 +2,7 @@
 //! the project. Intersection and lane offset code use the same analytic arcs.
 use super::*;
 type Point = [f64; 2];
-type Cubic = [Point; 4];
+pub(super) type Cubic = [Point; 4];
 
 fn delta(a: Point, b: Point) -> Point {
     [b[0] - a[0], b[1] - a[1]]
@@ -50,10 +50,10 @@ pub(super) fn curves(
         |[_, s, _, h, _]| [d[0] - s * h.cos(), d[1] - s * h.sin()],
     );
     // Natural ends avoid an unnecessary counter-bend at a free endpoint.
-    if start {
+    if start && left.is_none() {
         b = lerp(a, c, 0.5);
     }
-    if end {
+    if end && right.is_none() {
         c = lerp(d, b, 0.5);
     }
     let curve = [a, b, c, d];
@@ -103,15 +103,22 @@ fn shorten(t: &mut RoadTangent, side: usize, length: f64) {
 pub(crate) fn insert_smooth(r: &RoadSpec, s: f64) -> Result<crate::LayoutEdit, CoreError> {
     let mut points = r.control_points.clone();
     let mut tangents = r.tangents.clone();
-    if points.len() < 3 || tangents.len() != points.len() {
+    if points.len() < 2 || tangents.len() != points.len() {
         return Err(invalid("Expected one tangent entry per point"));
     }
     let n = points.len() - 1;
-    if !(1.0..=r.length - 1.).contains(&s)
-        || points[0] == points[n]
-        || tangents[1..n].iter().any(Option::is_none)
-    {
+    if !(1.0..=r.length - 1.).contains(&s) || points[0] == points[n] {
         return Err(invalid("Insert within an open Bézier path"));
+    }
+    if tangents[1..n].iter().any(Option::is_none) {
+        let (curves, _) = spans(r, Some(s))?;
+        let (points, tangents) = controls(&curves);
+        return Ok(crate::LayoutEdit::StreetPath {
+            id: r.id.clone(),
+            points,
+            tangents,
+            radii: vec![],
+        });
     }
     let target = r.eval_reference_line(s)?.position;
     let mut i = 0;
@@ -265,4 +272,131 @@ pub(super) fn compile(
         ));
     }
     append(curve, 0, geometry, station)
+}
+
+// Record the design spans, never the many short arcs used to compile a cubic.
+// A circular subarc has the exact end tangents and is recovered by pair().
+pub(super) fn record_primitive(g: PlanGeometry, record: &mut impl FnMut(f64, f64, Cubic)) {
+    let k = match g.kind {
+        PlanGeometryKind::Arc { curvature } => curvature,
+        _ => 0.,
+    };
+    let n = ((g.length * k).abs() / 0.75).ceil().max(1.) as usize;
+    let ds = g.length / n as f64;
+    let h = if k == 0. {
+        ds / 3.
+    } else {
+        4. / 3. * (ds * k / 4.).tan() / k
+    };
+    for i in 0..n {
+        let s = i as f64 * ds;
+        let (x, y, a) = junction::streets::pose(g, s);
+        let (u, v, b) = junction::streets::pose(g, s + ds);
+        record(
+            g.s + s,
+            g.s + s + ds,
+            [
+                [x, y],
+                [x + h * a.cos(), y + h * a.sin()],
+                [u - h * b.cos(), v - h * b.sin()],
+                [u, v],
+            ],
+        );
+    }
+}
+
+fn spans(r: &RoadSpec, cut: Option<f64>) -> Result<(Vec<Cubic>, usize), CoreError> {
+    let mut curves = vec![];
+    let mut index = None;
+    let mut record = |start: f64, end: f64, curve: Cubic| {
+        if let Some(s) = cut {
+            if (s - start).abs() < 1e-7 {
+                index = Some(curves.len());
+            } else if s > start && s < end - 1e-7 {
+                index = Some(curves.len() + 1);
+            }
+        }
+        curves.push((start, end, curve));
+    };
+    path::compile_path(&r.control_points, &r.corner_radii, &r.tangents, &mut record)?;
+    let mut result: Vec<_> = curves.iter().map(|c| c.2).collect();
+    let Some(s) = cut else { return Ok((result, 0)) };
+    let k = index.ok_or_else(|| invalid("Choose a station inside the curve"))?;
+    if k == 0 {
+        return Err(invalid("Choose a station inside the curve"));
+    }
+    if s < curves[k - 1].1 - 1e-7 {
+        let p = r.eval_reference_line(s)?.position;
+        let halves = at_point(result[k - 1], [p.x, p.y]);
+        result.splice(k - 1..k, halves);
+    }
+    Ok((result, k))
+}
+
+fn controls(curves: &[Cubic]) -> (Vec<Point>, Vec<Option<RoadTangent>>) {
+    (0..=curves.len())
+        .map(|i| {
+            let before = i.checked_sub(1).map(|j| delta(curves[j][2], curves[j][3]));
+            let after = curves.get(i).map(|c| delta(c[0], c[1]));
+            let dir = before.or(after).unwrap();
+            let p = if i == 0 {
+                curves[0][0]
+            } else {
+                curves[i - 1][3]
+            };
+            (
+                p,
+                Some(RoadTangent::Linked([
+                    dir[1].atan2(dir[0]),
+                    before.map_or(1., norm),
+                    after.map_or(1., norm),
+                ])),
+            )
+        })
+        .unzip()
+}
+
+fn set_spans(r: &mut RoadSpec, curves: &[Cubic]) -> Result<(), CoreError> {
+    (r.control_points, r.tangents) = controls(curves);
+    r.corner_radii.clear();
+    rebuild(r)
+}
+fn rebuild(r: &mut RoadSpec) -> Result<(), CoreError> {
+    r.geometries = editable_geometry(&r.control_points, &[], &r.tangents)?;
+    let last = r.geometries.last().unwrap();
+    r.length = last.s + last.length;
+    Ok(())
+}
+pub(crate) fn split_smooth(
+    r: &RoadSpec,
+    s: f64,
+    a: &mut RoadSpec,
+    b: &mut RoadSpec,
+) -> Result<(), CoreError> {
+    let (curves, k) = spans(r, Some(s))?;
+    set_spans(a, &curves[..k])?;
+    set_spans(b, &curves[k..])
+}
+pub(crate) fn explicit(r: &mut RoadSpec) -> Result<(), CoreError> {
+    set_spans(r, &spans(r, None)?.0)
+}
+pub(crate) fn join_smooth(
+    a: &RoadSpec,
+    b: &RoadSpec,
+    result: &mut RoadSpec,
+) -> Result<(), CoreError> {
+    let [h, incoming, _, _, _] = a.tangents.last().unwrap().unwrap().components();
+    let [j, _, outgoing, _, _] = b.tangents[0].unwrap().components();
+    if (h - j).sin().atan2((h - j).cos()).abs() > 1e-6 {
+        return Err(invalid("Align the tangents before merging these curves"));
+    }
+    result.corner_radii.clear();
+    result.control_points = a.control_points.clone();
+    result
+        .control_points
+        .extend_from_slice(&b.control_points[1..]);
+    result.tangents = a.tangents.clone();
+    *result.tangents.last_mut().unwrap() = Some(RoadTangent::Linked([h, incoming, outgoing]));
+    result.tangents.extend_from_slice(&b.tangents[1..]);
+    rebuild(result)
 }

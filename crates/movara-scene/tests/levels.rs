@@ -12,6 +12,7 @@ fn ring(arms: usize, radius: f64) -> LayoutEdit {
         radius,
         width: 4.5,
         arms,
+        lanes: 1,
         rotation: 13.,
         length: 90.,
         crossing: true,

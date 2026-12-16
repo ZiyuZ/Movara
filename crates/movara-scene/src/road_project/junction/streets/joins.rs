@@ -115,6 +115,9 @@ impl Join {
         );
         let s = &mut bend.lane_sections[0];
         for (i, side) in [&mut s.right, &mut s.left].into_iter().enumerate() {
+            if walks[i] == 0. || other[i] == 0. {
+                side.pop();
+            }
             lanes[i].push(walks[i]);
             next[i].push(other[i]);
             for ((l, &x), &y) in side.iter_mut().zip(&lanes[i]).zip(&next[i]) {
@@ -140,10 +143,19 @@ fn link(
     back: bool,
 ) -> Result<(), CoreError> {
     let s = &roads[a].lane_sections[0];
+    let t = &roads[b].lane_sections[0];
     let ids = s
         .left
         .iter()
         .chain(&s.right)
+        .filter(|l| {
+            l.lane_type != "sidewalk"
+                || section::has_walk(if (l.id > 0) ^ (front == back) {
+                    &t.left
+                } else {
+                    &t.right
+                })
+        })
         .map(|l| l.id)
         .collect::<Vec<_>>();
     link_lanes(roads, a, front, b, back, &ids)

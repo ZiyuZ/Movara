@@ -786,9 +786,24 @@ fn marking_style_survives_history_resize_and_split() -> Result<(), CoreError> {
         assert_eq!(s.right[2].road_marks[0].width, 0.22);
     }
     apply(&mut p, json!([style(-1, 0.15)]))?;
-    assert!(apply(&mut p, merge()).is_err());
+    apply(&mut p, merge())?;
+    let marks = &p.layout().roads[0].lane_sections[0].right[0].road_marks;
+    assert_eq!(
+        marks
+            .iter()
+            .map(|m| (m.s_offset, m.width))
+            .collect::<Vec<_>>(),
+        [(0., 0.15), (100., 0.18)]
+    );
+    p.transact(p.base(), ProjectAction::Undo)?;
     p.transact(p.base(), ProjectAction::Undo)?;
     apply(&mut p, merge())?;
+    assert_eq!(
+        p.layout().roads[0].lane_sections[0].right[0]
+            .road_marks
+            .len(),
+        1
+    );
     Ok(())
 }
 

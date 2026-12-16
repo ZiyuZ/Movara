@@ -103,13 +103,52 @@ pub(crate) fn carriageway(lanes: &[LaneSpec], s: f64) -> f64 {
 }
 
 // Both arrays use the same order as counts: right (forward), left (reverse).
+pub(crate) fn has_walk(side: &[LaneSpec]) -> bool {
+    side.last().is_some_and(|l| l.lane_type == "sidewalk")
+}
+
+pub(crate) fn remove_outer(side: &mut Vec<LaneSpec>, i: usize) {
+    let outer = side.remove(i);
+    side[i - 1].road_marks = outer.road_marks;
+    if let Some(walk) = side.get_mut(i) {
+        walk.id = outer.id;
+    }
+}
+
+pub(crate) fn set_walk(side: &mut Vec<LaneSpec>, sign: i32, enabled: bool) {
+    match (has_walk(side), enabled) {
+        (true, false) => {
+            side.pop();
+        }
+        (false, true) => {
+            let mut path = lane(sign * (side.len() as i32 + 1), true);
+            path.lane_type = "sidewalk".into();
+            path.widths[0].a = 2.;
+            path.road_marks.clear();
+            side.push(path);
+        }
+        _ => {}
+    }
+}
+
 pub(crate) fn sidewalks(road: &RoadSpec, at: f64) -> [f64; 2] {
     let s = &road.lane_sections[0];
-    [&s.right, &s.left].map(|side| width_at(side.last().unwrap(), at))
+    [&s.right, &s.left].map(|side| {
+        side.last()
+            .filter(|l| l.lane_type == "sidewalk")
+            .map_or(0., |l| width_at(l, at))
+    })
+}
+
+pub(crate) fn index_at(road: &RoadSpec, s: f64) -> usize {
+    road.lane_sections
+        .partition_point(|c| c.s <= s)
+        .saturating_sub(1)
 }
 
 pub(crate) fn clearance_span(road: &RoadSpec, s: f64) -> f64 {
-    let section = &road.lane_sections[0];
+    let section = &road.lane_sections[index_at(road, s)];
+    let s = s - section.s;
     // Existing clearance includes a standard two-metre walk. Reserve any
     // additional width so the inside edge can follow the corner.
     let reach = |side: &[LaneSpec]| {
@@ -171,10 +210,10 @@ pub(crate) fn resize(road: &mut RoadSpec, [forward, reverse]: [usize; 2]) {
         }
     }
     for (lanes, n, sign) in [(&mut s.right, forward, -1), (&mut s.left, reverse, 1)] {
-        if lanes.len() == n + 1 {
+        if lanes.len() == n + usize::from(has_walk(lanes)) {
             continue;
         }
-        let mut path = lanes.pop().unwrap();
+        let path = if has_walk(lanes) { lanes.pop() } else { None };
         // Preserve the curb marking when the outside lane moves. Dividers
         // that remain between the same lanes keep their explicit styles.
         let marks = lanes.last_mut().map(|l| std::mem::take(&mut l.road_marks));
@@ -190,8 +229,10 @@ pub(crate) fn resize(road: &mut RoadSpec, [forward, reverse]: [usize; 2]) {
         if let (Some(curb), Some(marks)) = (lanes.last_mut(), marks) {
             curb.road_marks = marks;
         }
-        path.id = sign * (n + 1) as i32;
-        lanes.push(path);
+        if let Some(mut path) = path {
+            path.id = sign * (n + 1) as i32;
+            lanes.push(path);
+        }
     }
 }
 
@@ -270,9 +311,9 @@ pub(crate) fn blend_join(
 }
 
 pub(crate) fn span(road: &RoadSpec) -> f64 {
-    let s = &road.lane_sections[0];
-    [&s.left, &s.right]
-        .into_iter()
+    road.lane_sections
+        .iter()
+        .flat_map(|s| [&s.left, &s.right])
         .map(|side| {
             side.iter()
                 .map(|lane| lane.widths.iter().map(|p| p.a).fold(0., f64::max))

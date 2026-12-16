@@ -7,9 +7,9 @@ use std::collections::BTreeMap;
 /// The automatic junction solver uses plan-view lines and minor arcs, with
 /// driving lanes numbered from the centre and optional shoulders and sidewalks.
 pub fn can_intersect_import(road: &RoadSpec) -> bool {
-    let [s] = road.lane_sections.as_slice() else {
+    if road.lane_sections.is_empty() {
         return false;
-    };
+    }
     let supported = |side: &[LaneSpec]| {
         let mut driving = true;
         for (i, l) in side.iter().enumerate() {
@@ -47,12 +47,53 @@ pub fn can_intersect_import(road: &RoadSpec) -> bool {
             .chain(&road.elevations)
             .chain(&road.lane_offsets)
             .all(|p| p.a == 0. && p.b == 0. && p.c == 0. && p.d == 0.)
-        && s.left
-            .iter()
-            .chain(&s.right)
-            .any(|l| l.lane_type == "driving")
-        && supported(&s.left)
-        && supported(&s.right)
+        && road.lane_sections.iter().all(|s| {
+            s.left
+                .iter()
+                .chain(&s.right)
+                .any(|l| l.lane_type == "driving")
+                && supported(&s.left)
+                && supported(&s.right)
+        })
+}
+
+// Preserve the original section-local widths, paint and lane IDs. The two
+// sides of a section seam retain their own explicit lane links.
+pub(super) fn add_seams(
+    source: &RoadSpec,
+    cuts: &mut Vec<Cut>,
+    reserved: &mut Vec<(f64, f64)>,
+) -> Result<(), CoreError> {
+    for section in source.lane_sections.iter().skip(1) {
+        let at = section.s;
+        if reserved.iter().any(|&(a, b)| at >= a && at <= b) {
+            return Err(invalid(
+                "Move the junction clear of the imported lane section boundary",
+            ));
+        }
+        reserved.push((at, at));
+        cuts.push(Cut {
+            at,
+            visit: 0,
+            junction: None,
+            setback: [0.; 2],
+        });
+    }
+    Ok(())
+}
+pub(super) fn link_seam(roads: &mut [RoadSpec], i: usize) {
+    let (before, after) = roads.split_at_mut(i);
+    let (a, b) = (&mut before[i - 1], &mut after[0]);
+    a.successor = Some(RoadLinkTarget {
+        element_type: LinkElementType::Road,
+        element_id: b.id.clone(),
+        contact_point: Some(ContactPoint::Start),
+    });
+    b.predecessor = Some(RoadLinkTarget {
+        element_type: LinkElementType::Road,
+        element_id: a.id.clone(),
+        contact_point: Some(ContactPoint::End),
+    });
 }
 
 pub(super) fn bounds(r: &RoadSpec) -> [(f64, f64); 2] {
@@ -123,7 +164,13 @@ pub(super) fn paint_from(mut mark: RoadMarkSpec, at: f64) -> RoadMarkSpec {
     mark
 }
 
-pub(super) fn slice(part: &mut RoadSpec, start: f64, end: f64, length: f64) {
+pub(super) fn slice(part: &mut RoadSpec, start: f64, end: f64, source: &RoadSpec) {
+    let index = section::index_at(source, start);
+    let origin = source.lane_sections[index].s;
+    let limit = source
+        .lane_sections
+        .get(index + 1)
+        .map_or(source.length, |s| s.s);
     part.reference_controls.clear();
     // Eligibility guarantees identically zero elevation, bank and offset.
     part.elevations.clear();
@@ -148,12 +195,13 @@ pub(super) fn slice(part: &mut RoadSpec, start: f64, end: f64, length: f64) {
     }
     let s = &mut part.lane_sections[0];
     for l in s.center.iter_mut().chain(&mut s.left).chain(&mut s.right) {
-        if start > 0. {
+        if start > origin {
             l.predecessor_id = None;
         }
-        if end < length {
+        if end < limit {
             l.successor_id = None;
         }
+        let (start, end) = (start - origin, end - origin);
         let first = l
             .road_marks
             .partition_point(|m| m.s_offset <= start)
@@ -232,11 +280,13 @@ pub(super) fn rebind(
                     && let Some(id) = tails.get(&from.road_id)
                 {
                     from.road_id.clone_from(id);
+                    from.section_index = 0;
                 }
                 if via.lane_id > 0
                     && let Some(id) = tails.get(&via.road_id)
                 {
                     via.road_id.clone_from(id);
+                    via.section_index = 0;
                 }
                 [from, via]
             })

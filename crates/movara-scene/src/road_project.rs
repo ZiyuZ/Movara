@@ -1,6 +1,6 @@
 //! Version 1 stores reference lines in core XY metres.
 mod alignment;
-mod bezier;
+pub(crate) mod bezier;
 pub(crate) mod profile;
 pub(crate) use bezier::insert_smooth;
 mod path;
@@ -19,7 +19,9 @@ pub use junction::junction_options;
 pub use junction::streets::{
     ImportedMovement, can_intersect_import, imported_movements, source_station, street_station,
 };
-pub(crate) use junction::streets::{check_explicit, resolve, segment, validate_axis};
+pub(crate) use junction::streets::{
+    check_explicit, resolve, resolve_with_spans, segment, validate_axis,
+};
 use junction::validate_turns;
 use movara_core::contact::footprints_overlap;
 use movara_core::road_layout::{
@@ -145,17 +147,8 @@ pub fn straight_street(
     let mut spec = road.spec(geometry, vec![]);
     spec.auto_junctions = true;
     let section = &mut spec.lane_sections[0];
-    for sign in [-1, 1] {
-        let mut path = lane(sign * 2, true);
-        path.lane_type = "sidewalk".into();
-        path.widths[0].a = 2.;
-        path.road_marks.clear();
-        if sign == 1 {
-            section.left.push(path)
-        } else {
-            section.right.push(path)
-        }
-    }
+    section::set_walk(&mut section.right, -1, true);
+    section::set_walk(&mut section.left, 1, true);
     spec.junction_crosswalk_width = crossing.then_some(3.);
     Ok(spec)
 }

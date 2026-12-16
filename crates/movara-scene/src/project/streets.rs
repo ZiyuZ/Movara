@@ -125,7 +125,7 @@ fn linked_profiles(
     Ok(result)
 }
 
-fn move_ends(
+pub(super) fn move_ends(
     r: &RoadSpec,
     start: Option<Point>,
     end: Option<Point>,
@@ -309,15 +309,40 @@ fn set_path(road: &mut RoadSpec, points: &[Point], radii: &[Option<f64>]) -> Res
     Ok(())
 }
 
+// A flat narrow piece with no remaining transition owns one fewer lane.
+// Move its curb paint and renumber its sidewalk exactly as in compilation.
+fn split_transitions(part: &mut RoadSpec, start: f64, end: f64) -> Result<(), CoreError> {
+    let cross = &mut part.lane_sections[0];
+    for side in [&mut cross.left, &mut cross.right] {
+        let Some(i) = side.iter().position(|l| !l.tapers.is_empty()) else {
+            continue;
+        };
+        let lane = &mut side[i];
+        let narrow = section::width_factor(lane, (start + end) / 2.) == 0.;
+        for t in &lane.tapers {
+            let (a, b) = (t.tip.min(t.wide), t.tip.max(t.wide));
+            if a < end && b > start && (a < start || b > end) {
+                return Err(invalid(
+                    "Split on a constant section outside the lane transition",
+                ));
+            }
+        }
+        lane.tapers.retain_mut(|t| {
+            if t.tip.max(t.wide) <= start || t.tip.min(t.wide) >= end {
+                return false;
+            }
+            t.wide -= start;
+            t.tip -= start;
+            true
+        });
+        if narrow && lane.tapers.is_empty() {
+            section::remove_outer(side, i);
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn split(r: &RoadSpec, s: f64, id: String) -> Result<[RoadSpec; 2], CoreError> {
-    if section::has_taper(r) {
-        return Err(invalid(
-            "Remove the lane transition before splitting the street",
-        ));
-    }
-    if !r.tangents.is_empty() {
-        return Err(invalid("Convert smooth points to corners before splitting"));
-    }
     if !open(r) || !s.is_finite() || s < 1. - 1e-7 || s > r.length - 1. + 1e-7 {
         return Err(invalid(
             "Split an open drawn street at least 1 m from each end",
@@ -339,6 +364,8 @@ pub(super) fn split(r: &RoadSpec, s: f64, id: String) -> Result<[RoadSpec; 2], C
     }
     let mut a = segment(r, 0, 0., s)?;
     let mut b = segment(r, 0, s, r.length)?;
+    split_transitions(&mut a, 0., s)?;
+    split_transitions(&mut b, s, r.length)?;
     b.id = id;
     if b.name == format!("Road {}", r.id) {
         b.name = format!("Road {}", b.id);
@@ -352,7 +379,9 @@ pub(super) fn split(r: &RoadSpec, s: f64, id: String) -> Result<[RoadSpec; 2], C
             .collect::<Vec<_>>();
         section::set_crossings(part, r.junction_crosswalk_width, &walks)?;
     }
-    if guided(r) {
+    if !r.tangents.is_empty() {
+        crate::road_project::bezier::split_smooth(r, s, &mut a, &mut b)?;
+    } else if guided(r) {
         // A split can also promote an existing collinear point to two ends.
         let at = r.geometries.windows(2).position(|pair| {
             matches!(pair[0].kind, PlanGeometryKind::Line)
@@ -561,6 +590,21 @@ pub(super) fn replace<const N: usize>(
                             }
                             other => other.clone(),
                         },
+                        approaches: settings
+                            .approaches
+                            .iter()
+                            .map(|arm| {
+                                let &(road, visit, side) = inlets
+                                    .get(&(&arm.road, arm.visit, arm.side))
+                                    .ok_or_else(conflict)?;
+                                Ok(ApproachLayout {
+                                    road: road.clone(),
+                                    visit,
+                                    side,
+                                    ..arm.clone()
+                                })
+                            })
+                            .collect::<Result<_, CoreError>>()?,
                         geometry: settings.geometry,
                         prohibited,
                         links,
@@ -583,6 +627,13 @@ pub(super) fn replace<const N: usize>(
             LayoutEdit::JunctionControl {
                 id: id.clone(),
                 control: next.control,
+            }
+            .apply(layout, controls, undo)?;
+        }
+        if old.approaches != next.approaches {
+            LayoutEdit::JunctionApproaches {
+                id: id.clone(),
+                approaches: next.approaches,
             }
             .apply(layout, controls, undo)?;
         }

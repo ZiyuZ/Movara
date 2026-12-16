@@ -222,3 +222,56 @@ fn split_approach_preserves_manual_paths_and_entry_permissions() -> Result<(), C
     check(&saved, &replay)?;
     Ok(())
 }
+
+#[test]
+fn section_links_and_local_station_records_survive_a_new_junction() -> Result<(), CoreError> {
+    let xml = r#"<OpenDRIVE><header revMajor="1" revMinor="4"/>
+    <road id="base" length="200" junction="-1">
+    <planView><geometry s="0" x="-100" y="0" hdg="0" length="200"><line/></geometry></planView>
+    <lanes>
+    <laneSection s="0"><center><lane id="0" type="none"/></center>
+    <right><lane id="-1" type="driving"><link><successor id="-1"/></link><width sOffset="0" a="3.5" b="0" c="0" d="0"/><speed sOffset="0" max="14" unit="m/s"/></lane></right></laneSection>
+    <laneSection s="40"><center><lane id="0" type="none"><roadMark sOffset="0" type="broken" color="yellow" width="0.15"/><roadMark sOffset="95" type="solid" color="yellow" width="0.15"/></lane></center>
+    <right><lane id="-1" type="driving"><link><predecessor id="-1"/></link><width sOffset="0" a="3.5" b="0" c="0" d="0"/><speed sOffset="0" max="12" unit="m/s"/><speed sOffset="95" max="9" unit="m/s"/></lane></right>
+    </laneSection></lanes></road></OpenDRIVE>"#;
+    for x in [-80., 0.] {
+        let mut p = RoadProject::from_xodr("Sections", xml.to_owned())?;
+        let source = p.layout().clone();
+        add(&mut p, [x, -90.], [x, 90.])?;
+        let build = p.build()?;
+        let layout = build.resolved(&p)?;
+        let index = layout.roads.iter().position(|r| r.id == "base@2").unwrap();
+        let end = &layout.roads[index];
+        let cross = &end.lane_sections[0];
+        assert_eq!(cross.right[0].speeds[0].mps, 12.);
+        let span = &build.spans["base@2"];
+        assert_eq!(span.first_section, 1);
+        let key = movara_core::LaneKey {
+            road_id: end.id.clone(),
+            section_index: 0,
+            lane_id: -1,
+        };
+        let original = build.source_lane(&key);
+        assert_eq!(original.road_id, "base");
+        assert_eq!(original.section_index, 1);
+        assert!((span.start + cross.right[0].speeds[1].s_offset - 135.).abs() < 1e-7);
+        assert!(
+            (span.start + cross.center.as_ref().unwrap().road_marks[1].s_offset - 135.).abs()
+                < 1e-7
+        );
+        let i = usize::from(x < 0.);
+        assert_eq!(
+            layout.roads[i + 1].predecessor.as_ref().unwrap().element_id,
+            layout.roads[i].id
+        );
+        assert_eq!(
+            layout.roads[i].lane_sections[0].right[0].successor_id,
+            Some(-1)
+        );
+        assert_eq!(build.network.unwrap().entry_lanes.len(), 3);
+        assert_eq!(p.layout().roads[0], source.roads[0]);
+        p.transact(p.base(), ProjectAction::Undo)?;
+        assert_eq!(p.layout(), &source);
+    }
+    Ok(())
+}

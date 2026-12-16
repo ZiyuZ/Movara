@@ -1,0 +1,291 @@
+//! Commit authoring state only after the complete candidate has compiled.
+use super::*;
+use movara_core::LaneKey;
+use std::borrow::Cow;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RoadSpan {
+    pub road: String,
+    pub first_section: usize,
+    pub start: f64,
+    pub end: f64,
+    /// A generated corner belongs to its first road at one endpoint.
+    pub bend: bool,
+    pub(crate) reversed: bool,
+    // Signed lane IDs removed at taper tips, in right/left order.
+    pub(crate) removed: [Option<i32>; 2],
+}
+
+impl RoadSpan {
+    pub(crate) fn straight(road: String, start: f64, end: f64) -> Self {
+        Self {
+            road,
+            first_section: 0,
+            start,
+            end,
+            bend: false,
+            reversed: false,
+            removed: [None; 2],
+        }
+    }
+    pub fn station(&self, local: f64) -> f64 {
+        if self.bend {
+            self.start
+        } else {
+            self.start + local
+        }
+    }
+    fn origin(&self, key: &LaneKey, mark: bool) -> LaneKey {
+        let mut id = if self.reversed {
+            -key.lane_id
+        } else {
+            key.lane_id
+        };
+        if let Some(outer) = self.removed[usize::from(id > 0)] {
+            // The sidewalk and the curb marking belong to different lanes.
+            if mark && id == outer - outer.signum() {
+                id = outer;
+            } else if !mark && id == outer {
+                id += outer.signum();
+            }
+        }
+        LaneKey {
+            road_id: self.road.clone(),
+            section_index: self.first_section + key.section_index,
+            lane_id: id,
+        }
+    }
+}
+
+/// Immutable derivatives of one project revision. Unmodified imported
+/// layouts share the authored layout. Generated pieces record exact stations.
+pub struct SceneBuild {
+    pub base: ProjectRevision,
+    resolved: Option<RoadLayout>,
+    pub spans: BTreeMap<String, RoadSpan>,
+    pub network: Option<RoadNetwork>,
+}
+impl SceneBuild {
+    /// Pick the source lane for a compiled surface or a traffic participant.
+    pub fn source_lane(&self, key: &LaneKey) -> LaneKey {
+        self.spans
+            .get(&key.road_id)
+            .map_or_else(|| key.clone(), |s| s.origin(key, false))
+    }
+
+    /// An outer marking follows its original curb across a narrowing.
+    pub fn source_marking(&self, key: &LaneKey) -> LaneKey {
+        self.spans
+            .get(&key.road_id)
+            .map_or_else(|| key.clone(), |s| s.origin(key, true))
+    }
+    fn new(
+        base: ProjectRevision,
+        resolved: Cow<'_, RoadLayout>,
+        spans: BTreeMap<String, RoadSpan>,
+        network: Option<RoadNetwork>,
+    ) -> Self {
+        let resolved = match resolved {
+            Cow::Owned(r) => Some(r),
+            Cow::Borrowed(_) => None,
+        };
+        Self {
+            base,
+            resolved,
+            spans,
+            network,
+        }
+    }
+    pub fn resolved<'a>(&'a self, source: &'a RoadProject) -> Result<&'a RoadLayout, CoreError> {
+        if source.base() != self.base {
+            return Err(invalid("Build and project revisions differ"));
+        }
+        Ok(self.resolved.as_ref().unwrap_or(source.layout()))
+    }
+}
+
+impl RoadProject {
+    /// Empty drafts can be saved, but have no network to run.
+    pub fn compile(&self) -> Result<Option<RoadNetwork>, CoreError> {
+        Ok(self.build()?.network)
+    }
+
+    pub fn build(&self) -> Result<SceneBuild, CoreError> {
+        self.validate_metadata()?;
+        let mut spans = BTreeMap::new();
+        let resolved =
+            crate::road_project::resolve_with_spans(&self.layout, &self.controls, &mut spans)?;
+        for id in self.controls.keys() {
+            if !resolved.junctions.iter().any(|j| &j.id == id) {
+                return Err(invalid(format!("Unknown junction {id}")));
+            }
+        }
+        let network = compile_layout(&self.layout, &resolved)?;
+        Ok(SceneBuild::new(self.base(), resolved, spans, network))
+    }
+
+    /// Compile a private candidate before advancing either history stack.
+    pub fn transact(
+        &mut self,
+        base: ProjectRevision,
+        action: ProjectAction,
+    ) -> Result<Option<RoadNetwork>, CoreError> {
+        Ok(self.transact_build(base, action)?.network)
+    }
+
+    pub fn transact_build(
+        &mut self,
+        base: ProjectRevision,
+        action: ProjectAction,
+    ) -> Result<SceneBuild, CoreError> {
+        if base != self.base() {
+            return Err(invalid(format!(
+                "Expected project {} revision {}, got {} revision {}",
+                self.project_id, self.revision, base.project_id, base.revision
+            )));
+        }
+        self.validate_metadata()?;
+        let revision = self
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| invalid("Project revision overflow"))?;
+        let edits = match &action {
+            ProjectAction::Apply(edits) => edits,
+            ProjectAction::Undo => self
+                .history
+                .undo
+                .last()
+                .ok_or_else(|| invalid("Nothing to undo"))?,
+            ProjectAction::Redo => self
+                .history
+                .redo
+                .last()
+                .ok_or_else(|| invalid("Nothing to redo"))?,
+        };
+        if edits.is_empty() {
+            return Err(invalid("Expected at least one edit"));
+        }
+        let mut layout = self.layout.clone();
+        let mut controls = self.controls.clone();
+        let mut inverse = Vec::with_capacity(edits.len());
+        for (i, edit) in edits.iter().enumerate() {
+            // Only reshaping moves a shared endpoint. Extensions, deletions and
+            // exact geometry records in the history have their own semantics.
+            let linked = streets::linked_endpoints(edit, &layout)?;
+            edit.apply(&mut layout, &mut controls, &mut inverse)
+                .map_err(|e| invalid(format!("edit {i}: {e}")))?;
+            for neighbor in linked {
+                neighbor.apply(&mut layout, &mut controls, &mut inverse)?;
+            }
+        }
+        if layout == self.layout && controls == self.controls {
+            return Err(invalid("Batch leaves the project unchanged"));
+        }
+        // Removing a crossing also removes its override. Restore both on undo.
+        let mut spans = BTreeMap::new();
+        let resolved = crate::road_project::resolve_with_spans(&layout, &controls, &mut spans)?;
+        if !controls.is_empty() {
+            let mut stale = Vec::new();
+            for id in controls.keys() {
+                if !resolved.junctions.iter().any(|j| &j.id == id) {
+                    if !self.controls.contains_key(id)
+                        || edits.iter().any(|e| {
+                            matches!(e,
+                                LayoutEdit::JunctionControl { id: k, .. }
+                                | LayoutEdit::JunctionApproaches{id:k,..}
+                                | LayoutEdit::JunctionGeometry { id: k, .. }
+                                | LayoutEdit::JunctionLinks {id:k,..}
+                                | LayoutEdit::JunctionTurns { id: k, .. } if k == id
+                            )
+                        })
+                    {
+                        return Err(invalid(format!("Unknown junction {id}")));
+                    }
+                    stale.push(id.clone());
+                }
+            }
+            for id in stale {
+                let previous = controls.remove(&id).unwrap();
+                if previous.control.is_some() {
+                    inverse.push(LayoutEdit::JunctionControl {
+                        id: id.clone(),
+                        control: previous.control,
+                    });
+                }
+                if !previous.approaches.is_empty() {
+                    inverse.push(LayoutEdit::JunctionApproaches {
+                        id: id.clone(),
+                        approaches: previous.approaches,
+                    });
+                }
+                if previous.geometry.is_some() {
+                    inverse.push(LayoutEdit::JunctionGeometry {
+                        id: id.clone(),
+                        geometry: previous.geometry,
+                    });
+                }
+                if !previous.links.is_empty() {
+                    inverse.push(LayoutEdit::JunctionLinks {
+                        id: id.clone(),
+                        links: previous.links,
+                    });
+                }
+                if !previous.prohibited.is_empty() {
+                    inverse.push(LayoutEdit::JunctionTurns {
+                        id,
+                        prohibited: previous.prohibited,
+                    });
+                }
+            }
+        }
+        let network = compile_layout(&layout, &resolved)?;
+        let build = SceneBuild::new(
+            ProjectRevision {
+                project_id: self.project_id,
+                revision,
+            },
+            resolved,
+            spans,
+            network,
+        );
+        inverse.reverse();
+        match action {
+            ProjectAction::Apply(_) => {
+                self.history.undo.push(inverse);
+                self.history.redo.clear();
+            }
+            ProjectAction::Undo => {
+                self.history.undo.pop();
+                self.history.redo.push(inverse);
+            }
+            ProjectAction::Redo => {
+                self.history.redo.pop();
+                self.history.undo.push(inverse);
+            }
+        }
+        self.layout = layout;
+        self.controls = controls;
+        self.revision = revision;
+        Ok(build)
+    }
+}
+
+fn compile_layout(
+    layout: &RoadLayout,
+    resolved: &RoadLayout,
+) -> Result<Option<RoadNetwork>, CoreError> {
+    if layout.roads.is_empty() && layout.junctions.is_empty() {
+        return Ok(None);
+    }
+
+    let network = RoadNetwork::from_layout(resolved, 2.5)?;
+    for (original, junction) in layout.junctions.iter().zip(&resolved.junctions) {
+        if junction.connections.len() > original.connections.len() {
+            crate::imported_movements(&network, junction, original)?;
+        }
+    }
+    if layout.roads.iter().any(|r| r.auto_junctions) {
+        crate::road_project::check_explicit(layout, resolved, &network)?;
+    }
+    Ok(Some(network))
+}

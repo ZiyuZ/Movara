@@ -86,6 +86,11 @@ fn reverse(r: &mut RoadSpec, reverse_geometry: bool) -> Result<(), CoreError> {
         crate::road_project::profile::set(r, pts)?;
     }
     r.control_points.reverse();
+    r.tangents.reverse();
+    for t in r.tangents.iter_mut().flatten() {
+        let [h, a, b, _, _] = t.components();
+        *t = RoadTangent::Linked([h + std::f64::consts::PI, b, a]);
+    }
     r.corner_radii.reverse();
     r.types = road_limits(r);
     reverse_steps(&mut r.types, r.length, |t| &mut t.s);
@@ -97,9 +102,22 @@ fn reverse(r: &mut RoadSpec, reverse_geometry: bool) -> Result<(), CoreError> {
         .collect::<Vec<_>>();
     section::set_crossings(r, r.junction_crosswalk_width, &walks)?;
     let section = &mut r.lane_sections[0];
+    for l in section
+        .center
+        .iter_mut()
+        .chain(&mut section.left)
+        .chain(&mut section.right)
+    {
+        reverse_steps(&mut l.road_marks, r.length, |m| &mut m.s_offset);
+    }
     std::mem::swap(&mut section.left, &mut section.right);
     for lane in section.left.iter_mut().chain(&mut section.right) {
         lane.id = -lane.id;
+        lane.tapers.reverse();
+        for t in &mut lane.tapers {
+            t.tip = r.length - t.tip;
+            t.wide = r.length - t.wide;
+        }
 
         reverse_steps(&mut lane.speeds, r.length, |v| &mut v.s_offset);
         let mut pts = section::controls(&lane.widths);
@@ -120,12 +138,6 @@ pub(in crate::project) fn merge(
     selected: &RoadSpec,
     other: &RoadSpec,
 ) -> Result<RoadSpec, CoreError> {
-    if section::has_taper(selected) || section::has_taper(other) {
-        return Err(invalid("Remove the lane transition before merging streets"));
-    }
-    if !selected.tangents.is_empty() || !other.tangents.is_empty() {
-        return Err(invalid("Convert smooth points to corners before merging"));
-    }
     if selected.id == other.id || !open(selected) || !open(other) {
         return Err(invalid("Merge two open streets at a shared endpoint"));
     }
@@ -140,6 +152,7 @@ pub(in crate::project) fn merge(
         return Err(invalid("Match automatic crosswalk settings before merging"));
     }
     let (mut a, mut b) = (selected.clone(), other.clone());
+    let smooth = !a.tangents.is_empty() || !b.tangents.is_empty();
     a.control_points = vertices(&a)?;
     b.control_points = vertices(&b)?;
     let (a0, a1) = (a.control_points[0], *a.control_points.last().unwrap());
@@ -149,13 +162,6 @@ pub(in crate::project) fn merge(
         return Err(invalid("Choose streets sharing exactly one endpoint"));
     }
     let flip = near(a0, b0) || near(a1, b1);
-    let mut counts = section::counts(&b);
-    if flip {
-        counts.reverse();
-    }
-    if counts != section::counts(&a) {
-        return Err(invalid("Match lane counts before merging"));
-    }
     let needs_limits = |r: &RoadSpec| {
         let s = &r.lane_sections[0];
         s.left
@@ -173,25 +179,29 @@ pub(in crate::project) fn merge(
     );
     complete_limits(&mut a)?;
     complete_limits(&mut b)?;
+    if smooth {
+        for road in [&mut a, &mut b] {
+            crate::road_project::bezier::explicit(road)?;
+        }
+    }
     if flip {
         reverse(&mut b, !automatic)?;
+    }
+    if section::sidewalks(&a, 0.).map(|w| w > 0.) != section::sidewalks(&b, 0.).map(|w| w > 0.) {
+        return Err(invalid("Match the sidewalk sides before merging streets"));
     }
     if prepend {
         std::mem::swap(&mut a, &mut b);
     }
-    fn markings(r: &RoadSpec) -> impl Iterator<Item = &[movara_core::road_layout::RoadMarkSpec]> {
-        let s = &r.lane_sections[0];
-        s.center
-            .iter()
-            .chain(&s.left)
-            .chain(&s.right)
-            .map(|l| l.road_marks.as_slice())
-    }
-    if !markings(&a).eq(markings(&b)) {
-        return Err(invalid("Match boundary markings before merging streets"));
+    if section::profile(&a, a.length).map(|s| s.len()) != section::profile(&b, 0.).map(|s| s.len())
+    {
+        return Err(invalid("Match lane counts before merging"));
     }
     let mut result = selected.clone();
-    let trim = if automatic {
+    let trim = if smooth {
+        crate::road_project::bezier::join_smooth(&a, &b, &mut result)?;
+        0.
+    } else if automatic {
         join_controls(&a, &b, &mut result)?
     } else {
         let angle = a.eval_reference_line(a.length)?.heading - b.geometries[0].hdg;
@@ -210,6 +220,14 @@ pub(in crate::project) fn merge(
     };
     if trim == 0. {
         section::blend_join(&mut a, false, &mut b, true)?;
+    }
+    let [ar, al] = section::counts(&a);
+    let [br, bl] = section::counts(&b);
+    let counts = [ar.max(br), al.max(bl)];
+    // Match the nominal lane slots after blending the actual join. At
+    // a narrow end the extra slot has zero physical width until the taper.
+    for road in [&mut a, &mut b, &mut result] {
+        section::resize(road, counts);
     }
     crate::road_project::profile::join(&mut result, &a, &b, trim)?;
     let offset = result.length - b.length;
@@ -231,6 +249,40 @@ pub(in crate::project) fn merge(
             .dedup_by(|x, y| x.kind == y.kind && x.speed == y.speed);
     }
     let lanes = &mut result.lane_sections[0];
+    let all = |r: &RoadSpec| {
+        let section = &r.lane_sections[0];
+        section
+            .center
+            .iter()
+            .chain(&section.left)
+            .chain(&section.right)
+            .map(|l| (l.id, l.road_marks.clone()))
+            .collect::<BTreeMap<_, _>>()
+    };
+    let (first, second) = (all(&a), all(&b));
+    for l in lanes
+        .center
+        .iter_mut()
+        .chain(&mut lanes.left)
+        .chain(&mut lanes.right)
+    {
+        let before = &first[&l.id];
+        let after = &second[&l.id];
+        l.road_marks = before
+            .iter()
+            .filter(|m| m.s_offset < a.length - trim)
+            .cloned()
+            .collect();
+        let i = after
+            .partition_point(|m| m.s_offset <= trim)
+            .saturating_sub(1);
+        l.road_marks
+            .extend(after.iter().skip(i).cloned().map(|mut m| {
+                m.s_offset = offset + m.s_offset.max(trim);
+                m
+            }));
+        crate::project::paint::coalesce(&mut l.road_marks);
+    }
     for dst in lanes.left.iter_mut().chain(&mut lanes.right) {
         let side = |r: &RoadSpec| {
             let s = &r.lane_sections[0];
@@ -238,6 +290,17 @@ pub(in crate::project) fn merge(
             lanes[dst.id.unsigned_abs() as usize - 1].clone()
         };
         let (x, y) = (side(&a), side(&b));
+        if x.tapers.iter().any(|t| t.tip.max(t.wide) > a.length - trim)
+            || y.tapers.iter().any(|t| t.tip.min(t.wide) < trim)
+        {
+            return Err(invalid("Keep the lane transition clear of the bend"));
+        }
+        dst.tapers = x.tapers;
+        dst.tapers.extend(y.tapers.into_iter().map(|mut t| {
+            t.tip += offset;
+            t.wide += offset;
+            t
+        }));
         dst.speeds.clear();
         if keep.contains(&dst.id) {
             dst.speeds.extend(

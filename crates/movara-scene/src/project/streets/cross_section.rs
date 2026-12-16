@@ -72,7 +72,9 @@ pub(in crate::project) fn sidewalks(
             widths.reverse();
         }
         for (side, width) in [&mut cross.right, &mut cross.left].into_iter().zip(widths) {
-            let lane = side.last_mut().unwrap();
+            let Some(lane) = side.last_mut().filter(|l| l.lane_type == "sidewalk") else {
+                continue;
+            };
             undo.push(LayoutEdit::LaneWidths {
                 road: r.id.clone(),
                 lane: lane.id,

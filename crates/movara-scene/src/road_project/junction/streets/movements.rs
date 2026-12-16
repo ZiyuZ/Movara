@@ -149,7 +149,7 @@ fn straight_path(
                 l.widths.len() > 1 || l.widths.iter().any(|w| w.b != 0. || w.c != 0. || w.d != 0.)
             })
         };
-        let section = &a.source.lane_sections[0];
+        let section = &a.source.lane_sections[section::index_at(a.source, a.station)];
         if varying(if src > 0 {
             &section.left
         } else {
@@ -279,6 +279,21 @@ pub(super) fn connect(
                 // from the median outward between the two turning directions.
                 let automatic = if straight {
                     rank..=rank
+                } else if a.source.roundabout || b.source.roundabout {
+                    // Pair lanes from the curb inwards. A single approach may
+                    // fan out. Surplus circulating lanes continue around the island.
+                    let (n, m) = (incoming as i32, outgoing as i32);
+                    if n == 1 {
+                        1..=m
+                    } else if n <= m {
+                        let first = if rank == 1 { 1 } else { m - n + rank };
+                        first..=m - n + rank
+                    } else if a.source.roundabout && rank <= n - m {
+                        0..=0
+                    } else {
+                        let target = (rank - (n - m)).max(1);
+                        target..=target
+                    }
                 } else {
                     let eligible = if branch(a) {
                         section::counts(to).contains(&0)
@@ -344,9 +359,13 @@ pub(super) fn connect(
                     let z = profile::sample(a.source, a.station)[1];
                     link.elevations = profile::blend(link.length, z, z, 0., 0.);
                     let width = |arm: &Arm, id: i32| {
-                        let cross = &arm.source.lane_sections[0];
+                        let cross =
+                            &arm.source.lane_sections[section::index_at(arm.source, arm.station)];
                         let side = if id > 0 { &cross.left } else { &cross.right };
-                        section::width_at(&side[id.unsigned_abs() as usize - 1], arm.station)
+                        section::width_at(
+                            &side[id.unsigned_abs() as usize - 1],
+                            arm.station - cross.s,
+                        )
                     };
                     connector_width(link, width(a, src), width(b, dst))?;
                     let connection = junction.connections.last_mut().unwrap();

@@ -32,18 +32,23 @@ fn dimensions(radius: f64, width: f64) -> Result<(), CoreError> {
 }
 
 pub(crate) fn validate(r: &RoadSpec) -> Result<(), CoreError> {
-    if section::counts(r) != [1, 0]
+    if !matches!(section::counts(r), [1..=3, 0])
         || r.geometries.len() != 4
         || !r.control_points.is_empty()
         || r.junction_crosswalk_width.is_some()
         || !r.objects.is_empty()
-        || r.lane_sections[0].right[0].widths.len() != 1
+        || r.lane_sections[0]
+            .right
+            .iter()
+            .filter(|l| l.lane_type == "driving")
+            .any(|l| l.widths.len() != 1 || !(2.5..=8.).contains(&l.widths[0].a))
+        || section::has_taper(r)
         || r.elevations
             .iter()
             .any(|p| p.a != 0. || p.b != 0. || p.c != 0. || p.d != 0.)
     {
         return Err(invalid(
-            "Keep the roundabout level with one continuous lane and place crossings on the approaches",
+            "Keep the roundabout level with one to three continuous lanes and place crossings on the approaches",
         ));
     }
     let radius = r.length / (2. * PI);
@@ -61,11 +66,15 @@ pub(super) fn create(
     radius: f64,
     width: f64,
     arms: usize,
+    lanes: usize,
     rotation: f64,
     length: f64,
     crossing: bool,
 ) -> Result<Vec<RoadSpec>, CoreError> {
     dimensions(radius, width)?;
+    if !(1..=3).contains(&lanes) {
+        return Err(invalid("Use one to three circulating lanes"));
+    }
     if !(3..=6).contains(&arms) || !rotation.is_finite() || length <= 0. {
         return Err(invalid(
             "Choose 3–6 approaches with a positive length and a finite angle",
@@ -78,7 +87,7 @@ pub(super) fn create(
     let start = rotation.to_radians().rem_euclid(2. * PI);
     ring.geometries = circle(center, radius, start - half);
     ring.length = 2. * PI * radius;
-    section::initialise(&mut ring, [vec![width], vec![]]);
+    section::initialise(&mut ring, [vec![width; lanes], vec![]]);
     let mut roads = vec![ring];
     for i in 0..arms {
         let a = start + 2. * half * i as f64;
@@ -86,12 +95,9 @@ pub(super) fn create(
         let id = first
             .checked_add(i as i64 + 1)
             .ok_or_else(|| invalid("No available road ID"))?;
-        roads.push(crate::straight_street(
-            id,
-            at(radius + length),
-            at(radius),
-            crossing,
-        )?);
+        let mut arm = crate::straight_street(id, at(radius + length), at(radius), crossing)?;
+        section::resize(&mut arm, [lanes, lanes]);
+        roads.push(arm);
     }
     Ok(roads)
 }
@@ -111,11 +117,13 @@ pub(super) fn resize(
     let g = ring.geometries[0];
     let old = ring.length / (2. * PI);
     let center = [g.x - old * g.hdg.sin(), g.y + old * g.hdg.cos()];
-    let mut edits = vec![LayoutEdit::LaneWidths {
-        road: id.into(),
-        lane: -1,
-        points: vec![[0., width]],
-    }];
+    let mut edits: Vec<_> = (1..=section::counts(ring)[0] as i32)
+        .map(|i| LayoutEdit::LaneWidths {
+            road: id.into(),
+            lane: -i,
+            points: vec![[0., width]],
+        })
+        .collect();
     if (radius - old).abs() < 1e-9 {
         return Ok(edits);
     }
@@ -133,46 +141,15 @@ pub(super) fn resize(
         .iter()
         .filter(|r| r.auto_junctions && !r.roundabout)
     {
-        let mut points = r.control_points.clone();
-        if points.is_empty() {
-            for s in [0., r.length] {
-                let p = r.eval_reference_line(s)?.position;
-                points.push([p.x, p.y]);
-            }
-        }
-        let mut changed = false;
-        for i in [0, points.len() - 1] {
-            let dx = points[i][0] - center[0];
-            let dy = points[i][1] - center[1];
-            if (dx.hypot(dy) - old).abs() < 1e-6
-                && crate::road_project::profile::sample(r, if i == 0 { 0. } else { r.length })[1]
-                    .abs()
-                    < 1e-6
-            {
-                points[i] = [center[0] + dx * radius / old, center[1] + dy * radius / old];
-                changed = true;
-            }
-        }
-        if changed {
-            if r.control_points.is_empty()
-                && !matches!(
-                    r.geometries.as_slice(),
-                    [PlanGeometry {
-                        kind: PlanGeometryKind::Line,
-                        ..
-                    }]
-                )
-            {
-                return Err(invalid(
-                    "Adjust the curved approach before resizing the island",
-                ));
-            }
-            edits.push(LayoutEdit::StreetPath {
-                id: r.id.clone(),
-                points,
-                radii: r.corner_radii.clone(),
-                tangents: r.tangents.clone(),
-            });
+        let shifted = |at: f64| -> Result<Option<[f64; 2]>, CoreError> {
+            let p = r.eval_reference_line(at)?.position;
+            let (dx, dy) = (p.x - center[0], p.y - center[1]);
+            Ok(((dx.hypot(dy) - old).abs() < 1e-6 && p.z.abs() < 1e-6)
+                .then_some([center[0] + dx * radius / old, center[1] + dy * radius / old]))
+        };
+        let (start, end) = (shifted(0.)?, shifted(r.length)?);
+        if start.is_some() || end.is_some() {
+            edits.push(streets::move_ends(r, start, end)?);
         }
     }
     Ok(edits)

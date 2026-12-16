@@ -29,6 +29,15 @@ pub(crate) fn editable_geometry(
     radii: &[Option<f64>],
     tangents: &[Option<RoadTangent>],
 ) -> Result<Vec<PlanGeometry>, CoreError> {
+    compile_path(points, radii, tangents, |_, _, _| {})
+}
+
+pub(super) fn compile_path(
+    points: &[Point],
+    radii: &[Option<f64>],
+    tangents: &[Option<RoadTangent>],
+    mut record: impl FnMut(f64, f64, bezier::Cubic),
+) -> Result<Vec<PlanGeometry>, CoreError> {
     if points.len() < 2 {
         return Err(invalid("A road needs two control points"));
     }
@@ -42,14 +51,23 @@ pub(crate) fn editable_geometry(
     }
     if !tangents.is_empty()
         && (tangents.len() != points.len()
-            || tangents[0].is_some()
-            || tangents[points.len() - 1].is_some())
+            || closed && (tangents[0].is_some() || tangents[points.len() - 1].is_some()))
     {
         return Err(invalid(
-            "Use one tangent entry per point and leave endpoints empty",
+            "Use one tangent entry per point and leave the loop seam empty",
         ));
     }
     let tangent = |i: usize| tangents.get(i).copied().flatten();
+    for t in tangents.iter().flatten() {
+        let [h, a, b, i, o] = t.components();
+        if ![h, i, o].iter().all(|v| v.is_finite())
+            || ![a, b].iter().all(|v| (0.05..=5000.).contains(v))
+        {
+            return Err(invalid(
+                "Use two positive tangent lengths and clear the corner radius",
+            ));
+        }
+    }
     let mut edges = Vec::new();
     for pair in points.windows(2) {
         let dx = pair[1][0] - pair[0][0];
@@ -74,12 +92,8 @@ pub(crate) fn editable_geometry(
         let turn = angle.sin().atan2(angle.cos());
         let label = i + 1 - first;
         let radius = radii.get(i - first).copied().flatten();
-        if let Some(t) = tangent(i) {
-            let [heading, a, b, incoming, outgoing] = t.components();
-            if radius.is_some()
-                || ![heading, incoming, outgoing].iter().all(|h| h.is_finite())
-                || ![a, b].iter().all(|v| (0.05..=5000.).contains(v))
-            {
+        if tangent(i).is_some() {
+            if radius.is_some() {
                 return Err(invalid(
                     "Use two positive tangent lengths and clear the corner radius",
                 ));
@@ -145,7 +159,9 @@ pub(crate) fn editable_geometry(
                 !closed && i + 1 == n,
             );
             for curve in curves {
+                let start = s;
                 bezier::compile(curve, &mut result, &mut s)?;
+                record(start, s, curve);
             }
         } else {
             result.push(PlanGeometry {
@@ -156,6 +172,7 @@ pub(crate) fn editable_geometry(
                 length,
                 kind: PlanGeometryKind::Line,
             });
+            bezier::record_primitive(*result.last().unwrap(), &mut record);
             s += length;
         }
         let turn = turns[i + 1];
@@ -171,6 +188,7 @@ pub(crate) fn editable_geometry(
                 length,
                 kind: PlanGeometryKind::Arc { curvature },
             });
+            bezier::record_primitive(*result.last().unwrap(), &mut record);
             s += length;
         }
     }
