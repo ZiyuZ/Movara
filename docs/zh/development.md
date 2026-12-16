@@ -111,6 +111,20 @@ just test-python
 | 地图包热加载 | RoadRunner 导出的 glTF 2.0 + `.xodr` + `.geojson` 运行期动态导入与代理碰撞生成 |
 | 坐标对齐 | 核心公制 Z-up 坐标、模型资源和碰撞代理的方向与位置一致 |
 
+### 批量复核 OpenDRIVE
+
+在本地解压 ASAM OpenDRIVE 1.9 的 XSD 包和样例包。将 `ODR` 设为包含以下两个目录的路径。脚本使用项目 CLI 和独立的 XSD 1.1 读取器，临时工程放在 `.cache/`。
+
+```sh
+cargo build --locked -p movara-scene --bin movara-scene
+uv run scripts/audit_opendrive.py --schema "$ODR/xsd_schema_files/OpenDRIVE_Core.xsd" \
+  "$ODR/examples_and_use-cases" assets/maps/Town10HD_Opt/Town10HD_Opt.xodr \
+  assets/maps/RoadLab.movara.json crates/movara-scene/tests/fixtures/{signals,walking,direct_fork}.xodr \
+  > .cache/opendrive-audit.json
+```
+
+`stage` 指出失败阶段。导入时也会编译工程。`passed` 表示工程通过校验、导出、同库回读和输出 XSD 检查。原始文件的 `input_xsd_errors` 单独列出，旧版本输入可能不符合 1.9 结构。施工层校验失败单独计入 `roadworks_errors`。主流程或施工校验失败时进程退出码为 1。结合 `source_only`、`import_warnings` 和 `paths_absent_from_export` 复核缺失与规范化转换。路径比较无法证明数值、通行权限或仿真行为一致。
+
 ## 文档站与双语维护
 
 ### 文档目录布局

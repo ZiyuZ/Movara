@@ -66,6 +66,12 @@ Transform 表达三维位置与姿态；位置、线速度、加速度和角速�
 
 逆行主体仍然可以获得有效的曲线投影、横向偏移与区域归属。规则判断通过独立查询表达。Waypoint 的参考姿态沿所选曲线方向定义，选定行驶方向后的导航参考需要明确自己的方向。
 
+OpenDRIVE 的车道编号表示物理侧别。默认方向由行车侧和车道侧别共同确定，`direction="reversed"` 翻转默认方向。`direction="both"` 和旧式双向车道生成两个有向通行区段，共用一块路面。`LaneKey.opposite` 标识附加方向，`opposing_lane` 指向对向区段。跟车、路口连接、适用信号和出口选择按行驶方向计算。
+
+两端车辆接近共用窄路时，核心在推进位置前读取同一时刻的占用和通行请求。对向车辆仍在相连的窄路区段内时，入口车辆在共用范围外等待。该约束覆盖连续的多段窄路。
+
+`DirectedLane.permits` 的两个位置均从该通行方向入口起算。查询转换到参考线里程后检查整个区间，包含两端。默认小汽车使用 `passengerCar`，骑行者使用 `bicycle`，进入下一段前检查该段的通行限制。车道用途、通行限制、边界换道许可与限速是独立条件。
+
 ### 分段限速
 
 OpenDRIVE 道路类型从参考线位置 `s` 起生效，直到下一条道路类型或道路末端。车道限速从本车道段的 `sOffset` 起覆盖道路限速，直到下一条车道限速或车道段末端。适用于该车道的限速标志优先。输入支持米每秒、千米每小时和英里每小时，内部统一使用米每秒。规则范围参见 ASAM 的[道路类型](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.9.0/specification/10_roads/10_04_road_type.html)和[车道属性](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.9.0/specification/11_lanes/11_08_lane_properties.html)。
@@ -360,7 +366,7 @@ Agent 可以使用 Waypoint 构造局部目标、调整参考位置或查询后�
 
 ### 纯 Rust OpenDRIVE 导入
 
-OpenDRIVE 导入器在 `movara-core` 中采用纯 Rust 实现，将受支持的源几何（直线、圆弧、缓和曲线、`paramPoly3`）、车道属性、高程剖面与路口连接转换为运行时模型，并保留源道路与车道身份以便追溯。导入验收标准见[地图导入验收](../development.md#地图导入验收标准)。
+OpenDRIVE 导入器在 `movara-core` 中采用纯 Rust 实现，将受支持的源几何（直线、圆弧、缓和曲线、旧式 `poly3` 和 `paramPoly3`）、车道属性、高程剖面与路口连接转换为运行时模型，并保留源道路与车道身份以便追溯。导入验收标准见[地图导入验收](../development.md#地图导入验收标准)。
 
 场景包分别保存可通行路径和路面几何。`driving_lanes` 按通行方向组织，供跟车、选路及轨迹分析使用。`road_surfaces` 按道路里程 `s` 递增排列，用同一组断面记录车道内外缘、高程、用途和路口归属。内缘靠近零号车道。车道宽度变化和参考线偏移一并参与采样。
 

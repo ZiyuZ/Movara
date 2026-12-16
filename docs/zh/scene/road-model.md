@@ -54,3 +54,19 @@
 - [对象轮廓](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.9.0/specification/13_objects/13_02_object_outline.html)可记录道路坐标角点、局部角点和局部曲线。圆柱体用半径表示。信号和对象可分别标记为临时或失效。模型保留失效记录，编译时排除失效设施及其信号引用。
 
 导出以当前修订的物理路网为准。验证分为 XML 结构检查、重导入后的几何与通行比较、第三方工具语义检查。三者覆盖范围不同。具体支持项和失败条件见[静态路网导出](cli.md#静态路网导出)。
+
+### 车道属性与坐标
+
+[车道属性](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.9.0/specification/11_lanes/11_08_lane_properties.html)按车道段起点的相对里程保存。每处通行限制给出完整名单及允许或禁止规则。旧式逐项记录在同一里程合并，允许和禁止混用时报错。`deny` 配合 `none` 恢复开放。材质保留表面名称、摩擦系数和粗糙度。附加文字规则保留原值。
+
+Movara 用车道内外缘的高度点表示路缘坡道，沿程线性插值。相邻车道分别相对道路表面抬高。切段时在斜坡上补入切点高度，把仍有效的限制和材质移到新段起点。在临时层只改一侧时，另一侧继续使用永久层对应区间的参数。
+
+[地图坐标参考](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.9.0/specification/08_coordinate_systems/08_05_geo_referencing.html)保存在 `RoadLayout.context`。路网编译使用工程局部坐标。对齐外部资源时用 `MapOffset.world` 先绕竖轴旋转再平移，逆变换用 `MapOffset.local`。投影定义随文件交换，经纬度投影转换由调用者处理。
+
+### 路口与设备引用
+
+[虚拟路口](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.9.0/specification/12_junctions/12_07_virtual_junctions.html)可以记录主路上的一段范围。[步行跨接](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.9.0/specification/12_junctions/12_05_cross_paths.html)连接两处指定的步行落点。主路保持连续，过街连接按两个落点之间的直线编译。插入支路后，路口范围及两端落点随所属路段更新。切口侵入过街范围时拒绝修改。包含机动车连接的虚拟路口仍需单独建模。
+
+道路上的信号实体、其他道路的信号引用、[信号依赖](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.9.0/specification/14_signals/14_03_signal_dependency.html)和[控制器](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.9.0/specification/14_signals/14_06_controllers.html)按身份关联。路口的控制器绑定与优先关系随工程保存。缺少控制器定义时报告绑定位置。控制器指向不存在的信号时校验失败。实验相位与实时灯色由运行会话管理。
+
+导入修正写入 `import_warnings`，保留原始 XML。例如信号灯指定的停止线 ID 已失效时，需有同路、同向、相距一米以内且明确反向依赖此灯的唯一静态信号。该信号还需有明确停止线身份，或与同图中已双向核对的停止线具有相同的目录编码。无法唯一确定时保留错误供定位。
