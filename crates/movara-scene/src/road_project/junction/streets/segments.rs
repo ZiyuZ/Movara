@@ -110,6 +110,7 @@ pub(crate) fn segment(
             .speeds
             .partition_point(|v| v.s_offset <= start)
             .saturating_sub(1);
+        l.properties.clip(start, end);
         l.speeds.drain(..first);
         l.speeds.retain(|v| v.s_offset < end);
         for v in &mut l.speeds {

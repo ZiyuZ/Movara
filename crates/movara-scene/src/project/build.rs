@@ -88,6 +88,7 @@ impl RoadSpan {
             }
         }
         LaneKey {
+            opposite: key.opposite,
             road_id: self.road.clone(),
             section_index: self.first_section + key.section_index,
             lane_id: id,

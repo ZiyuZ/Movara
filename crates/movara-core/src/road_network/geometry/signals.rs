@@ -65,7 +65,7 @@ impl RoadNetwork {
         let mut exits = Vec::with_capacity(lanes.len());
         for lane in lanes.iter() {
             let road = roads[lane.key.road_id.as_str()];
-            let forward = travels_forward(road, lane.key.lane_id);
+            let forward = lane.road_s_direction > 0.;
             let terminal_section = if forward {
                 road.lane_sections.len() - 1
             } else {

@@ -247,6 +247,7 @@ fn section_links_and_local_station_records_survive_a_new_junction() -> Result<()
         let span = &build.spans["base@2"];
         assert_eq!(span.first_section, 1);
         let key = movara_core::LaneKey {
+            opposite: false,
             road_id: end.id.clone(),
             section_index: 0,
             lane_id: -1,

@@ -1,6 +1,10 @@
 //! Lane links follow increasing road s. The target layer is independent of
 //! the layer containing the link and of the lane's travel direction.
 use super::*;
+mod boundaries;
+mod selection;
+mod slice;
+use selection::{Mask, select_sections};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -81,6 +85,12 @@ pub(super) fn validate(road: &RoadSpec) -> Result<(), CoreError> {
                 .chain(&section.right)
                 .chain(&section.center)
             {
+                if !lane.properties.valid(length, lane.id == 0, temp) {
+                    return Err(map_error(format!(
+                        "invalid lane properties on road {id} section {i} lane {}",
+                        lane.id
+                    )));
+                }
                 if !ordered(lane.widths.iter().map(|p| p.s0))
                     || !ordered(lane.road_marks.iter().map(|m| m.s_offset))
                     || !ordered(lane.speeds.iter().map(|s| s.s_offset))
@@ -160,19 +170,18 @@ fn validate_footprint(road: &RoadSpec, layer: &LaneLayer) -> Result<(), CoreErro
                 let a = edge(base, &road.lane_offsets, left, s0);
                 let b = edge(section, &layer.lane_offsets, left, s0);
                 let [a, b, c, d] = std::array::from_fn(|i| a[i] - b[i]);
-                if !nonnegative(
-                    CubicPoly {
-                        s0,
-                        a: a + 1e-6,
-                        b,
-                        c,
-                        d,
-                    },
-                    k[1],
-                ) {
+                let (margin, station) =
+                    minimum(CubicPoly { s0, a, b, c, d }, k[1]).ok_or_else(|| {
+                        map_error(format!(
+                            "Non-finite lane edge on road {} at s={s0}",
+                            road.id
+                        ))
+                    })?;
+                if margin < -1e-6 - 1e-9 {
+                    let side = if left { "left" } else { "right" };
                     return Err(map_error(format!(
-                        "temporary lanes extend outside road {} in [{s0}, {}] m",
-                        road.id, k[1]
+                        "temporary lanes extend outside road {} by {:.6} m on the {side} at s={station} m in [{s0}, {}] m",
+                        road.id, -margin, k[1]
                     )));
                 }
             }
@@ -184,7 +193,8 @@ fn validate_footprint(road: &RoadSpec, layer: &LaneLayer) -> Result<(), CoreErro
 impl RoadLayout {
     /// Select the temporary carriageway wherever a work zone is present.
     /// The authored layout, both layers and all alternative links remain intact.
-    /// An overlay must start and end at permanent section boundaries.
+    /// Each lane group selects its own layer. When an untouched group spans
+    /// a boundary, retain its exact lateral profiles on both sides.
     pub fn with_temporary_lanes(&self) -> Result<Self, CoreError> {
         self.validate_parameters()?;
         let mut result = self.clone();
@@ -204,7 +214,7 @@ impl RoadLayout {
                 }
                 select_sections(road, &layer)?
             } else {
-                vec![false; road.lane_sections.len()]
+                vec![Mask::default(); road.lane_sections.len()]
             };
             selected.insert(road.id.clone(), mask);
         }
@@ -215,15 +225,17 @@ impl RoadLayout {
                     .as_ref()
                     .filter(|l| l.element_type == LinkElementType::Road)
                 else {
-                    return false;
+                    return Mask::default();
                 };
-                selected.get(&link.element_id).is_some_and(|other| {
-                    if link.contact_point == Some(ContactPoint::Start) {
-                        other[0]
-                    } else {
-                        other[other.len() - 1]
-                    }
-                })
+                selected
+                    .get(&link.element_id)
+                    .map_or_else(Mask::default, |other| {
+                        if link.contact_point == Some(ContactPoint::Start) {
+                            other[0]
+                        } else {
+                            other[other.len() - 1]
+                        }
+                    })
             };
             for (idx, s) in r.lane_sections.iter_mut().enumerate() {
                 let before = if idx == 0 {
@@ -238,85 +250,15 @@ impl RoadLayout {
                 for l in s.left.iter_mut().chain(&mut s.right).chain(&mut s.center) {
                     for (links, temp) in [(&mut l.predecessors, before), (&mut l.successors, after)]
                     {
-                        if temp {
-                            links.permanent = std::mem::take(&mut links.temporary)
-                        } else if !links.temporary.is_empty() {
-                            return Err(map_error(format!(
-                                "road {} lane {} links to a missing temporary section",
-                                r.id, l.id
-                            )));
-                        }
+                        temp.select_links(links, &r.id, l.id)?;
                     }
                 }
             }
         }
+        for road in &mut result.roads {
+            selection::transitions(road, &selected[&road.id])?;
+        }
         result.validate_parameters()?;
         Ok(result)
     }
-}
-
-fn select_sections(r: &mut RoadSpec, layer: &LaneLayer) -> Result<Vec<bool>, CoreError> {
-    let mut active = Vec::new();
-    let mut offsets = Vec::new();
-    let mut mask = Vec::new();
-    let base = &r.lane_sections;
-    let mut cursor = 0.;
-    let mut overlay = spans(layer, r.length).peekable();
-    while cursor < r.length {
-        let idx = base.partition_point(|s| s.s < cursor);
-        let (section, end, temp, polys) =
-            if let Some(&(s, end)) = overlay.peek().filter(|(s, _)| s.s == cursor) {
-                if mask.last() != Some(&true) && base.get(idx).is_none_or(|b| b.s != cursor) {
-                    return Err(map_error(format!(
-                        "temporary lanes on {} start inside a permanent section at {cursor}",
-                        r.id
-                    )));
-                }
-                overlay.next();
-                (s, end, true, &layer.lane_offsets)
-            } else {
-                let Some(s) = base.get(idx).filter(|s| s.s == cursor) else {
-                    return Err(map_error(format!(
-                        "temporary lanes on {} end inside a permanent section at {cursor}",
-                        r.id
-                    )));
-                };
-                let end = base.get(idx + 1).map_or(r.length, |n| n.s);
-                if overlay.peek().is_some_and(|(t, _)| t.s < end) {
-                    return Err(map_error(format!(
-                        "temporary lanes on {} start inside a permanent section",
-                        r.id
-                    )));
-                }
-                (s, end, false, &r.lane_offsets)
-            };
-        let mut part = section.clone();
-        part.length = None;
-        active.push(part);
-        // Restart the offset polynomial on every layer switch, even if no
-        // offset is defined there (the previous layer may end far off-axis).
-        if mask.last() != Some(&temp) {
-            let [a, b, c, d] = curve::coefficients(polys, cursor);
-            offsets.push(CubicPoly {
-                s0: cursor,
-                a,
-                b,
-                c,
-                d,
-            });
-        }
-        offsets.extend(
-            polys
-                .iter()
-                .filter(|p| {
-                    p.s0 >= cursor && p.s0 < end && (p.s0 != cursor || mask.last() == Some(&temp))
-                })
-                .copied(),
-        );
-        mask.push(temp);
-        cursor = end;
-    }
-    r.lane_sections = active;
-    r.lane_offsets = offsets;
-    Ok(mask)
 }

@@ -110,9 +110,13 @@ enum SourceDocument {
         sha256: String,
         xml: String,
         source_only: BTreeMap<String, usize>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        warnings: Vec<String>,
     },
 }
 
+mod signals;
+pub use signals::{RoadObjectSettings, SignalSettings};
 mod commands;
 pub use commands::*;
 mod build;
@@ -201,6 +205,7 @@ impl RoadProject {
                 sha256: format!("{:x}", Sha256::digest(xml.as_bytes())),
                 xml,
                 source_only: map.source_only,
+                warnings: map.warnings,
             })),
             ..Self::blank(String::new())
         })
@@ -279,10 +284,10 @@ impl RoadProject {
         }
     }
 
-    pub(crate) fn source_xodr(&self) -> Option<&str> {
-        match self.source.as_deref()? {
-            SourceDocument::OpenDrive { xml, .. } => Some(xml),
-            SourceDocument::Polyline { .. } => None,
+    pub fn import_warnings(&self) -> &[String] {
+        match self.source.as_deref() {
+            Some(SourceDocument::OpenDrive { warnings, .. }) => warnings,
+            _ => &[],
         }
     }
 

@@ -342,7 +342,8 @@ fn full_town_import_reopens_without_source_and_matches_the_original_network() {
     ] {
         assert_eq!(report[key], count, "{key}");
     }
-    assert_eq!(report["source_only"]["controller"], 32);
+    assert_eq!(report["signal_controllers"], 16);
+    assert!(report["source_only"].get("controller").is_none());
     let exported = dir.join("exchange.xodr");
     let export = ["export-xodr", "--output", exported.to_str().unwrap()];
     let receipt = invoke(dest, &export, Value::Null, true);
@@ -351,12 +352,32 @@ fn full_town_import_reopens_without_source_and_matches_the_original_network() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|m| m.as_str().unwrap().contains("<controller>"))
+            .all(|m| !m.as_str().unwrap().contains("<controller>"))
     );
     let reread = movara_core::parse_xodr_file(&exported).unwrap();
     assert_eq!(reread.layout.roads.len(), 108);
     assert_eq!(reread.layout.junctions.len(), 9);
-    assert_eq!(reread.source_only["geoReference"], 1);
+    assert!(reread.layout.context.geo_reference.is_some());
+    assert_eq!(reread.layout.context.controllers.len(), 16);
+    assert_eq!(
+        reread
+            .layout
+            .context
+            .controllers
+            .iter()
+            .map(|c| c.controls.len())
+            .sum::<usize>(),
+        58
+    );
+    assert_eq!(
+        reread
+            .layout
+            .junctions
+            .iter()
+            .map(|j| j.context.controllers.len())
+            .sum::<usize>(),
+        16
+    );
     // Outgoing sidewalk/shoulder links are already encoded by the road lane links.
     assert_eq!(
         reread

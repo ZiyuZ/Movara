@@ -120,6 +120,7 @@ fn run(args: &[String]) -> Result<Value> {
         ("lane-station" | "lane-at-road", [road, section, lane, station]) => {
             let network = movara_scene::load_network(path)?;
             let key = movara_core::LaneKey {
+                opposite: false,
                 road_id: road.clone(),
                 section_index: section.parse()?,
                 lane_id: lane.parse()?,

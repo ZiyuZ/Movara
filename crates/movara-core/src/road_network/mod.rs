@@ -65,6 +65,9 @@ const CROSS_LANE_RANGE_M: f64 = 12.5;
 /// Unique key tracing a directed lane back to its OpenDRIVE source road, laneSection, and lane ID.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct LaneKey {
+    /// The secondary traversal of a bidirectional lane. Both traversals share one surface.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub opposite: bool,
     pub road_id: String,
     pub section_index: usize,
     pub lane_id: i32,
@@ -75,6 +78,9 @@ pub struct LaneKey {
 pub struct DirectedLane {
     pub index: usize,
     pub key: LaneKey,
+    /// Reverse traversal on the same physical strip, never a passing lane.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opposing_lane: Option<usize>,
     path: crate::road_layout::LanePath,
     distances: crate::road_layout::LaneDistances,
     /// Plan-view centerline arc length at each polyline vertex.
@@ -199,7 +205,27 @@ impl DirectedLane {
 
     // A zero-speed section can hold a stationary actor, but is not a through route.
     fn can_traverse_from(&self, s: f64) -> bool {
+        self.can_traverse_as(s, false)
+    }
+
+    /// Access over a directed lane interval. Both stations are measured from the lane entrance.
+    pub fn permits(&self, participant: &str, from: f64, to: f64) -> Result<bool, CoreError> {
+        let start = self.path.section_start;
+        Ok(self.path.properties.permits(
+            participant,
+            self.road_station(from)? - start,
+            self.road_station(to)? - start,
+        ))
+    }
+
+    fn can_traverse_as(&self, s: f64, cyclist: bool) -> bool {
         !self.path.zero_width()
+            && (self.path.properties.access.is_empty()
+                || self.path.properties.permits(
+                    if cyclist { "bicycle" } else { "passengerCar" },
+                    self.road_at(s) - self.path.section_start,
+                    self.road_at(self.length) - self.path.section_start,
+                ))
             && self.speed_limit_at(s) > 0.
             && !self.speed_changes.iter().any(|&(at, v)| at >= s && v == 0.)
     }
@@ -375,6 +401,37 @@ pub struct RoadNetwork {
 }
 
 impl RoadNetwork {
+    /// Two separated spawn points can still be on a head-on course. Follow a
+    /// shared strip through section seams, ending at the first one-way lane.
+    fn has_oncoming_traffic(&self, lane: usize, occupied: impl Fn(usize) -> bool) -> bool {
+        if self.driving_lanes[lane].opposing_lane.is_none() {
+            return false;
+        }
+        let mut pending = vec![lane];
+        let mut visited = HashSet::new();
+        while let Some(index) = pending.pop() {
+            let lane = &self.driving_lanes[index];
+            let Some(other) = lane.opposing_lane else {
+                continue;
+            };
+            if !visited.insert(index) {
+                continue;
+            }
+            if occupied(other) {
+                return true;
+            }
+            pending.extend(&lane.successors);
+            // A directed link might be declared only for the other traversal.
+            pending.extend(
+                self.driving_lanes[other]
+                    .predecessors
+                    .iter()
+                    .filter_map(|&i| self.driving_lanes[i].opposing_lane),
+            );
+        }
+        false
+    }
+
     fn usable_successors<'a>(
         &'a self,
         lane: &'a DirectedLane,
@@ -386,7 +443,7 @@ impl RoadNetwork {
         let permitted = move |next: usize| {
             let target = &self.driving_lanes[next];
             (!cyclist || target.merge_into.is_none())
-                && target.can_traverse_from(0.)
+                && target.can_traverse_as(0., cyclist)
                 && !self.restricted_turns.contains(&[
                     approach.unwrap_or(lane.index),
                     lane.index,
@@ -515,6 +572,7 @@ pub struct LaneChange {
 pub enum StopReason {
     Signal,
     JunctionQueue,
+    SharedLane,
     BlockedExit,
     DepartureDelay,
     Pedestrian,
@@ -791,6 +849,16 @@ impl OpenWorldTraffic {
                     .iter()
                     .chain(&lane.successors)
                     .any(|&next| next >= lane_count)
+                || lane.opposing_lane.is_some_and(|opposite| {
+                    network.driving_lanes.get(opposite).is_none_or(|other| {
+                        other.opposing_lane != Some(index)
+                            || other.road_s_direction == lane.road_s_direction
+                            || other.key.opposite == lane.key.opposite
+                            || other.key.road_id != lane.key.road_id
+                            || other.key.section_index != lane.key.section_index
+                            || other.key.lane_id != lane.key.lane_id
+                    })
+                })
                 || [
                     lane.left_adjacent_lane,
                     lane.right_adjacent_lane,
@@ -872,6 +940,11 @@ impl OpenWorldTraffic {
                 let lane = &network.driving_lanes[lane_index];
                 if lane_permissions.can_spawn(lane.index, s)
                     && (lane.speed_limit_at(s) == 0. || lane.can_traverse_from(s))
+                    && !network.has_oncoming_traffic(lane.index, |opposite| {
+                        vehicles
+                            .iter()
+                            .any(|v: &NetworkVehicle| v.lane_index == opposite)
+                    })
                     && spawn_is_clear(config, &candidate, vehicles.iter())
                 {
                     vehicles.push(candidate);

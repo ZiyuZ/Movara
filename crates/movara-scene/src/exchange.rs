@@ -2,6 +2,7 @@
 use crate::{RoadProject, invalid};
 use movara_core::{CoreError, RoadNetwork, road_layout::*};
 use xmlwriter::{Indent, Options, XmlWriter};
+mod context;
 mod lanes;
 mod projection;
 mod roadside;
@@ -24,7 +25,7 @@ impl RoadProject {
             .network
             .as_ref()
             .ok_or_else(|| invalid("Cannot export an empty road project"))?;
-        let mut warnings = Vec::new();
+        let mut warnings = self.import_warnings().to_vec();
         if let Some(only) = self.source_only() {
             warnings.push("Imported XML is regenerated from modeled fields only. Unmodeled attributes and extensions are omitted.".into());
             for (tag, n) in only {
@@ -54,27 +55,7 @@ impl RoadProject {
         x.attr("revMajor", 1);
         x.attr("revMinor", 9);
         x.attr("name", &layout.name);
-        if let Some(xml) = self.source_xodr() {
-            let doc = roxmltree::Document::parse(xml).map_err(invalid)?;
-            if let Some(geo) = doc
-                .root_element()
-                .children()
-                .find(|n| n.has_tag_name("header"))
-                .and_then(|h| h.children().find(|n| n.has_tag_name("geoReference")))
-            {
-                x.start("geoReference");
-                // Only the coordinate reference is inherited. No stale road data is copied.
-                let text: String = geo
-                    .children()
-                    .filter(|n| n.is_text())
-                    .filter_map(|n| n.text())
-                    .collect();
-                x.0.set_preserve_whitespaces(true);
-                x.0.write_text(&text.replace('&', "&amp;").replace('>', "&gt;"));
-                x.end();
-                x.0.set_preserve_whitespaces(false);
-            }
-        }
+        x.header_context(&layout.context);
         x.end();
         if layout
             .roads
@@ -97,17 +78,19 @@ impl RoadProject {
                 .spans
                 .get(&original.id)
                 .map_or(&original.id, |s| &s.road);
-            if r.reference_controls
+            if let Some(control) = r
+                .reference_controls
                 .iter()
-                .any(|p| p.dx != 0. || p.dy != 0.)
+                .find(|p| p.dx != 0. || p.dy != 0.)
             {
                 return Err(invalid(format!(
-                    "Road {} has a reference deformation that is not baked into planView",
-                    source_id
+                    "Road {source_id} has a reference deformation at s={} m. Its quintic displacement cannot be encoded exactly as a cubic planView while preserving road stations. Reset the control or save the Movara project.",
+                    control.s
                 )));
             }
             x.road(r, source_id)?;
         }
+        x.controllers(&layout.context);
         for (j, original) in layout.junctions.iter().zip(&resolved.junctions) {
             if !j.blocked_entries.is_empty() {
                 return Err(invalid(format!(
@@ -118,8 +101,19 @@ impl RoadProject {
             x.junction(j);
         }
         x.end();
-        let xml = x.0.end_document();
+        let xml = x.finish(&layout.context);
         let restored = Self::from_xodr("export", xml.clone())?;
+        if layout.context != restored.layout().context
+            || layout.junctions.iter().map(|j| &j.context).ne(restored
+                .layout()
+                .junctions
+                .iter()
+                .map(|j| &j.context))
+        {
+            return Err(invalid(
+                "Map, junction or signal controller context changed during exchange",
+            ));
+        }
         for (expected, actual) in layout.roads.iter().zip(&restored.layout().roads) {
             if expected.temporary_lanes != actual.temporary_lanes {
                 return Err(invalid(format!(
@@ -137,6 +131,8 @@ impl RoadProject {
                             l.predecessors.clone(),
                             l.successors.clone(),
                             l.road_works,
+                            l.direction,
+                            l.properties.clone(),
                         )
                     })
                     .collect::<Vec<_>>()
@@ -359,6 +355,15 @@ impl Xml {
         if j.direct {
             self.attr("type", "direct")
         }
+        if let Some(span) = &j.context.span {
+            self.attr("type", "virtual");
+            self.attr("mainRoad", &span.main_road);
+            self.attr("sStart", span.start);
+            self.attr("sEnd", span.end);
+            if let Some(v) = &span.orientation {
+                self.attr("orientation", v)
+            }
+        }
         for c in &j.connections {
             self.start("connection");
             self.attr("id", &c.id);
@@ -383,6 +388,7 @@ impl Xml {
             }
             self.end();
         }
+        self.junction_context(&j.context);
         self.end();
     }
 }

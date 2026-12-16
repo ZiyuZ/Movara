@@ -141,6 +141,18 @@ pub(in crate::project) fn merge(
     if selected.id == other.id || !open(selected) || !open(other) {
         return Err(invalid("Merge two open streets at a shared endpoint"));
     }
+    if [selected, other].iter().any(|road| {
+        road.lane_sections.iter().any(|s| {
+            s.left
+                .iter()
+                .chain(&s.right)
+                .any(|l| !l.properties.is_empty())
+        })
+    }) {
+        return Err(invalid(
+            "Merging these streets would lose lane properties at the seam",
+        ));
+    }
     let automatic = guided(selected) && guided(other);
     if !automatic && (!selected.control_points.is_empty() || !other.control_points.is_empty()) {
         return Err(invalid(

@@ -67,12 +67,16 @@ impl Xml {
                             source_id, l.id
                         )));
                     }
-                    if l.id != 0
-                        && (l.id.unsigned_abs() as usize > lanes.len() || l.widths.is_empty())
-                    {
+                    if l.id != 0 && l.id.unsigned_abs() as usize > lanes.len() {
                         return Err(invalid(format!(
-                            "Expected consecutive lanes with widths on road {}",
-                            source_id
+                            "Road {source_id} section {index} at s={}: nonconsecutive lane ID {} ({})",
+                            s.s, l.id, l.lane_type
+                        )));
+                    }
+                    if l.id != 0 && l.widths.is_empty() {
+                        return Err(invalid(format!(
+                            "Road {source_id} section {index} at s={}: missing widths for lane {} ({})",
+                            s.s, l.id, l.lane_type
                         )));
                     }
                     for (station, link) in [(0., &l.predecessors), (end, &l.successors)] {
@@ -102,6 +106,17 @@ impl Xml {
         self.start("lane");
         self.attr("id", l.id);
         self.attr("type", &l.lane_type);
+        if let Some(direction) = l.direction {
+            use movara_core::LaneDirection;
+            self.attr(
+                "direction",
+                match direction {
+                    LaneDirection::Standard => "standard",
+                    LaneDirection::Reversed => "reversed",
+                    LaneDirection::Both => "both",
+                },
+            );
+        }
         if l.road_works {
             self.attr("roadWorks", "true")
         }
@@ -129,11 +144,47 @@ impl Xml {
         for m in &l.road_marks {
             self.mark(m)
         }
+        for m in &l.properties.materials {
+            self.start("material");
+            self.attr("sOffset", m.s_offset);
+            if let Some(name) = &m.surface {
+                self.attr("surface", name);
+            }
+            self.attr("friction", m.friction);
+            if let Some(r) = m.roughness {
+                self.attr("roughness", r);
+            }
+            self.end();
+        }
         for speed in &l.speeds {
             self.start("speed");
             self.attr("sOffset", speed.s_offset);
             self.attr("max", speed.mps);
             self.attr("unit", "m/s");
+            self.end();
+        }
+        for a in &l.properties.access {
+            self.start("access");
+            self.attr("sOffset", a.s_offset);
+            self.attr("rule", if a.allow { "allow" } else { "deny" });
+            for participant in &a.participants {
+                self.start("restriction");
+                self.attr("type", participant);
+                self.end();
+            }
+            self.end();
+        }
+        for h in &l.properties.heights {
+            self.start("height");
+            self.attr("sOffset", h.s_offset);
+            self.attr("inner", h.inner);
+            self.attr("outer", h.outer);
+            self.end();
+        }
+        for rule in &l.properties.rules {
+            self.start("rule");
+            self.attr("sOffset", rule.s_offset);
+            self.attr("value", &rule.value);
             self.end();
         }
         self.end();

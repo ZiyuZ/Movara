@@ -1,4 +1,5 @@
 use super::*;
+pub(super) mod contacts;
 
 pub(super) fn flag(n: Node<'_, '_>, tag: &str) -> Result<bool, CoreError> {
     match n.attribute(tag) {
@@ -92,7 +93,24 @@ pub(super) fn parse(
                     "temporary lanes inherit height and material from the permanent layer",
                 ));
             }
-            lane_sections.push(parse_section(part, !lane_offsets.is_empty(), end - s)?);
+            let section = parse_section(part, !lane_offsets.is_empty(), end - s)?;
+            for (sign, side) in [(1, &section.left), (-1, &section.right)] {
+                for (rank, lane) in side.iter().enumerate() {
+                    let expected = sign * (rank as i32 + 1);
+                    if lane.id != expected {
+                        return Err(xml_error(
+                            part,
+                            format!(
+                                "road {} section {i} at s={s}: expected consecutive lane ID {expected}, found {} ({})",
+                                attr(road, "id")?,
+                                lane.id,
+                                lane.lane_type
+                            ),
+                        ));
+                    }
+                }
+            }
+            lane_sections.push(section);
         }
         *dest = Some(LaneLayer {
             lane_offsets,

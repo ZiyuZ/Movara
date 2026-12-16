@@ -18,7 +18,7 @@ pub fn can_intersect_import(road: &RoadSpec) -> bool {
                 return false;
             }
             match l.lane_type.as_str() {
-                "driving" if driving => {}
+                "driving" if driving && !l.bidirectional() && l.forward(road) == (l.id < 0) => {}
                 "shoulder" => driving = false,
                 "sidewalk" if i + 1 == side.len() => {}
                 _ => return false,
@@ -327,4 +327,62 @@ pub(super) fn finish_walks(part: &mut RoadSpec, first_object: usize) {
         o.t = (left - right) * 0.5;
         o.length = left + right;
     }
+}
+
+// Resolve every station against the same split map used by the viewport.
+// A new vehicle junction cannot consume an existing pedestrian crossing.
+pub(super) fn rebind_crossings(
+    layout: &mut RoadLayout,
+    spans: &BTreeMap<String, crate::RoadSpan>,
+) -> Result<(), CoreError> {
+    let piece = |road: &str, a: f64, b: f64| -> Result<Option<(&String, f64)>, CoreError> {
+        if !spans.contains_key(road) {
+            return Ok(None);
+        }
+        let mut matches = spans.iter().filter(|(_, span)| {
+            !span.bend && span.road == road && span.start <= a && span.end >= b
+        });
+        if let Some((id, span)) = matches.next()
+            && matches.next().is_none()
+        {
+            return Ok(Some((id, span.start)));
+        }
+        Err(invalid(format!(
+            "Road {road}: the junction would cut through a crossing at {a}–{b} m"
+        )))
+    };
+    for j in &mut layout.junctions {
+        if let Some(v) = &mut j.context.span
+            && let Some((id, start)) = piece(&v.main_road, v.start, v.end)?
+        {
+            for r in j
+                .context
+                .priorities
+                .iter_mut()
+                .flatten()
+                .filter(|r| **r == v.main_road)
+            {
+                r.clone_from(id);
+            }
+            v.main_road.clone_from(id);
+            v.start -= start;
+            v.end -= start;
+        }
+        for path in &mut j.context.paths {
+            for end in [&mut path.start, &mut path.end] {
+                let mut stations = end.links.iter().map(|l| l.station);
+                let Some(first) = stations.next() else {
+                    return Err(invalid("Missing crossing landing"));
+                };
+                let (lo, hi) = stations.fold((first, first), |(a, b), s| (a.min(s), b.max(s)));
+                if let Some((id, start)) = piece(&end.road, lo, hi)? {
+                    end.road.clone_from(id);
+                    for l in &mut end.links {
+                        l.station -= start;
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
 }

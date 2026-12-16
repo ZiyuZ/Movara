@@ -400,6 +400,7 @@ fn lane_path_respects_restriction_and_tracks_approach_signals() -> Result<(), Co
     let j = "auto:1+2";
     let location = |road: &str, lane_id, station| movara_scene::LaneLocation {
         key: movara_core::LaneKey {
+            opposite: false,
             road_id: road.into(),
             section_index: 0,
             lane_id,

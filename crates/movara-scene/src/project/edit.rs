@@ -33,6 +33,16 @@ impl LayoutEdit {
             }
         }
         match self.clone() {
+            Self::RoadObject { road, id, set } => {
+                let i = index(&road)?;
+                let set = set.apply(&mut layout.roads[i], &id)?;
+                undo.push(Self::RoadObject { road, id, set });
+            }
+            Self::Signal { road, id, set } => {
+                let i = index(&road)?;
+                let set = set.apply(&mut layout.roads[i], &id)?;
+                undo.push(Self::Signal { road, id, set });
+            }
             Self::CreateRoundabout {
                 center,
                 radius,
@@ -659,6 +669,22 @@ impl LayoutEdit {
                 }
                 undo.push(Self::Roads { id, set })
             }
+            Self::LaneAccess {
+                road,
+                section,
+                lane,
+                mut access,
+            } => {
+                let at = index(&road)?;
+                let target = section_lane(&mut layout.roads[at], section, lane)?;
+                std::mem::swap(&mut target.properties.access, &mut access);
+                undo.push(Self::LaneAccess {
+                    road,
+                    section,
+                    lane,
+                    access,
+                })
+            }
             Self::LaneSpeeds {
                 road,
                 section,
@@ -666,13 +692,7 @@ impl LayoutEdit {
                 mut speeds,
             } => {
                 let at = index(&road)?;
-                let target = layout.roads[at]
-                    .lane_sections
-                    .get_mut(section)
-                    .and_then(|s| s.left.iter_mut().chain(&mut s.right).find(|l| l.id == lane))
-                    .ok_or_else(|| {
-                        invalid(format!("Unknown road {road} section {section} lane {lane}"))
-                    })?;
+                let target = section_lane(&mut layout.roads[at], section, lane)?;
                 std::mem::swap(&mut target.speeds, &mut speeds);
                 undo.push(Self::LaneSpeeds {
                     road,
@@ -708,4 +728,20 @@ impl LayoutEdit {
         }
         Ok(())
     }
+}
+
+fn section_lane(
+    road: &mut RoadSpec,
+    section: usize,
+    lane: i32,
+) -> Result<&mut movara_core::road_layout::LaneSpec, CoreError> {
+    road.lane_sections
+        .get_mut(section)
+        .and_then(|s| s.left.iter_mut().chain(&mut s.right).find(|l| l.id == lane))
+        .ok_or_else(|| {
+            invalid(format!(
+                "Unknown road {} section {section} lane {lane}",
+                road.id
+            ))
+        })
 }

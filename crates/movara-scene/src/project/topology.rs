@@ -12,7 +12,7 @@ pub struct LaneLocation {
     pub station: f64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct LaneInterval {
     pub source: LaneKey,
     pub physical: LaneKey,
@@ -252,6 +252,7 @@ impl SceneTopology {
                     Some(
                         *driving
                             .get(&LaneKey {
+                                opposite: false,
                                 road_id: r.id.clone(),
                                 section_index: 0,
                                 lane_id: lane.id,
@@ -279,6 +280,19 @@ impl SceneTopology {
             }
         }
         out.boundaries = crate::boundary::boundaries(&out.intervals, net);
+        // The opposite traversal has its own route key but shares both boundaries.
+        let mut opposite = Vec::new();
+        for i in &out.intervals {
+            let mut key = i.physical.clone();
+            key.opposite = true;
+            if let Some(&index) = driving.get(&key) {
+                let mut other = i.clone();
+                other.source.opposite = true;
+                other.drive = Some(index);
+                opposite.push(other);
+            }
+        }
+        out.intervals.extend(opposite);
         Ok(out)
     }
 

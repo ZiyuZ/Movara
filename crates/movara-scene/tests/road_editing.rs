@@ -314,6 +314,7 @@ fn taper_owns_its_narrow_curb_before_and_after_a_split() -> Result<(), CoreError
             }],
         )?;
         let key = LaneKey {
+            opposite: false,
             road_id: "1@2".into(),
             section_index: 0,
             lane_id: -1,

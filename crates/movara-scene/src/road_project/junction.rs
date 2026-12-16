@@ -159,6 +159,8 @@ fn control(road: &mut RoadSpec, control: Control, start: bool) {
     let count = count as i32;
     let width = WIDTH * f64::from(count);
     road.signals.push(SignalSpec {
+        details: Default::default(),
+        dependencies: vec![],
         temporary: false,
         invalidated: false,
         approach: None,

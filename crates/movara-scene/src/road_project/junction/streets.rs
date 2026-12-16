@@ -250,6 +250,7 @@ fn resolve_streets<'a>(
         }
         nodes.push((
             JunctionSpec {
+                context: Default::default(),
                 direct: false,
                 blocked_entries: Default::default(),
                 signal_heading: bisector.rem_euclid(FRAC_PI_2) - FRAC_PI_4,
@@ -269,6 +270,7 @@ fn resolve_streets<'a>(
     }
     ids.validate(nodes.len())?;
     let mut resolved = RoadLayout {
+        context: layout.context.clone(),
         name: layout.name.clone(),
         roads: vec![],
         junctions: layout.junctions.clone(),
@@ -549,6 +551,7 @@ fn resolve_streets<'a>(
         }
     }
     imports::rebind(&mut resolved, &tails)?;
+    imports::rebind_crossings(&mut resolved, spans)?;
     // Connect internal seams only after external end references have moved.
     for i in seams {
         imports::link_seam(&mut resolved.roads, i);

@@ -105,7 +105,27 @@ impl Xml {
             self.attr("name", &s.name);
             self.attr("type", &s.signal_type);
             self.attr("subtype", &s.subtype);
-            self.attr("country", &s.country);
+            if !s.country.is_empty() {
+                self.attr("country", &s.country);
+            }
+            let details = &s.details;
+            if let Some(revision) = &details.country_revision {
+                self.attr("countryRevision", revision);
+            }
+            if let Some(text) = &details.text {
+                self.attr("text", text);
+            }
+            for (key, value) in [
+                ("width", details.width),
+                ("height", details.height),
+                ("length", details.length),
+                ("roll", details.roll),
+                ("pitch", details.pitch),
+            ] {
+                if let Some(value) = value {
+                    self.attr(key, value);
+                }
+            }
             self.attr("s", s.s);
             self.attr("t", s.t);
             self.attr("zOffset", s.z_offset);
@@ -119,6 +139,22 @@ impl Xml {
                 self.attr("unit", unit)
             }
             self.validity(&s.validity);
+            self.targets("dependency", "id", &s.dependencies);
+            for link in &details.references {
+                self.start("reference");
+                self.attr("elementId", &link.id);
+                self.attr(
+                    "elementType",
+                    match link.element {
+                        DeviceKind::Signal => "signal",
+                        DeviceKind::Object => "object",
+                    },
+                );
+                if let Some(role) = &link.role {
+                    self.attr("type", role);
+                }
+                self.end();
+            }
             self.end();
         }
         for s in &r.signal_references {

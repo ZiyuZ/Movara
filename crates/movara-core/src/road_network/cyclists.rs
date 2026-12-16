@@ -95,7 +95,7 @@ pub(super) fn spawn_slots(
             for &(_, _, index) in eligible.iter().filter(|item| item.0 == shared) {
                 let lane = &network.driving_lanes[index];
                 let s = (lane.length * fraction).clamp(3.0, lane.length - 3.0);
-                if lane.speed_limit_at(s) >= 4.2 && lane.can_traverse_from(s) {
+                if lane.speed_limit_at(s) >= 4.2 && lane.can_traverse_as(s, true) {
                     slots.push((index, s));
                 }
             }

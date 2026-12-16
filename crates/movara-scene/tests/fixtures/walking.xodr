@@ -1,0 +1,35 @@
+<OpenDRIVE>
+  <header revMajor="1" revMinor="9"/>
+  <road id="main" length="120" junction="-1">
+    <planView><geometry s="0" x="0" y="0" hdg="0" length="120"><line/></geometry></planView>
+    <lanes>
+      <laneSection s="0">
+        <left>
+          <lane id="2" type="walking"><width sOffset="0" a="2" b="0" c="0" d="0"/></lane>
+          <lane id="1" type="driving"><width sOffset="0" a="3.5" b="0" c="0" d="0"/></lane>
+        </left>
+        <center><lane id="0" type="none"/></center>
+        <right>
+          <lane id="-1" type="driving"><width sOffset="0" a="3.5" b="0" c="0" d="0"/></lane>
+          <lane id="-2" type="walking"><width sOffset="0" a="2" b="0" c="0" d="0"/></lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road id="walk" length="9" junction="site">
+    <planView><geometry s="0" x="58.5" y="-4.5" hdg="1.5707963267948966" length="9"><line/></geometry></planView>
+    <lanes>
+      <laneSection s="0">
+        <center><lane id="0" type="none"/></center>
+        <right><lane id="-1" type="walking"><width sOffset="0" a="3" b="0" c="0" d="0"/></lane></right>
+      </laneSection>
+    </lanes>
+  </road>
+  <junction id="site" type="virtual" mainRoad="main" sStart="57" sEnd="63" orientation="none">
+    <crossPath id="0" crossingRoad="walk" roadAtStart="main" roadAtEnd="main">
+      <startLaneLink s="60" from="-2" to="-1"/>
+      <endLaneLink s="60" from="2" to="-1"/>
+    </crossPath>
+    <priority high="main" low="walk"/>
+  </junction>
+</OpenDRIVE>

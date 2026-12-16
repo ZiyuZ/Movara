@@ -339,6 +339,7 @@ pub fn compile_road_project(json: &str) -> Result<RoadNetwork, CoreError> {
         project.grid,
     )?;
     let map = RoadLayout {
+        context: Default::default(),
         name: "Road project".into(),
         roads,
         junctions,
@@ -367,6 +368,7 @@ fn lane(id: i32, solid: bool) -> LaneSpec {
         width_controls: vec![],
         seam_width: None,
         id,
+        direction: None,
         lane_type: if id == 0 { "none" } else { "driving" }.into(),
         widths: if id == 0 {
             vec![]
@@ -397,6 +399,7 @@ fn lane(id: i32, solid: bool) -> LaneSpec {
         successors: Default::default(),
         road_works: false,
         speeds: Vec::new(),
+        properties: Default::default(),
     }
 }
 

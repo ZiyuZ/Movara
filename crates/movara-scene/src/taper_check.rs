@@ -43,6 +43,7 @@ impl RoadProject {
                     let station_span_m = (t.tip - t.wide).abs();
                     checks.push(TaperCheck {
                         lane: LaneKey {
+                            opposite: false,
                             road_id: r.id.clone(),
                             section_index,
                             lane_id: l.id,

@@ -90,7 +90,8 @@ pub(crate) fn boundaries(intervals: &[LaneInterval], net: &RoadNetwork) -> Vec<B
             let mut counts = BTreeMap::new();
             let (mut group, mut rank) = (0, 0);
             let traffic = |i: &&LaneInterval| {
-                matches!(kinds[&i.physical], "driving" | "taper" | "bidirectional")
+                kinds[&i.physical] == "taper"
+                    || movara_core::LaneSpec::is_motor_lane_type(kinds[&i.physical])
             };
             for (index, i) in side.iter().enumerate() {
                 let role = if traffic(i) {

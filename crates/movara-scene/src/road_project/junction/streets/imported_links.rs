@@ -78,12 +78,9 @@ fn endpoint<'a>(
         .lane_sections
         .get(index)
         .ok_or_else(|| invalid("Missing approach section"))?;
-    if !section
-        .left
-        .iter()
-        .chain(&section.right)
-        .any(|l| l.id == lane && l.lane_type == "driving")
-    {
+    if !section.left.iter().chain(&section.right).any(|l| {
+        l.id == lane && l.lane_type == "driving" && !l.bidirectional() && l.forward(r) == (l.id < 0)
+    }) {
         return Err(invalid("Choose a driving lane at the junction boundary"));
     }
     Ok((

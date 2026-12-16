@@ -2,15 +2,21 @@
 //! The compiler accepts the same layout from native tools and file importers.
 use crate::error::CoreError;
 use crate::math::Vec3;
+mod context;
 mod curve;
 mod layers;
+mod properties;
+pub use context::*;
 pub(crate) use curve::{LaneDistances, LanePath, RoadAxis};
 pub use layers::{LaneLayer, LaneLinks};
+pub use properties::*;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RoadLayout {
+    #[serde(default, skip_serializing_if = "MapContext::is_empty")]
+    pub context: MapContext,
     pub name: String,
     pub roads: Vec<RoadSpec>,
     pub junctions: Vec<JunctionSpec>,
@@ -133,6 +139,8 @@ pub struct LaneSpec {
     pub seam_width: Option<f64>,
     pub id: i32,
     pub lane_type: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<LaneDirection>,
     pub widths: Vec<CubicPoly>,
     #[serde(default)]
     pub road_marks: Vec<RoadMarkSpec>,
@@ -143,6 +151,8 @@ pub struct LaneSpec {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub road_works: bool,
     pub speeds: Vec<LaneSpeed>,
+    #[serde(default, skip_serializing_if = "LaneProperties::is_empty")]
+    pub properties: LaneProperties,
 }
 
 /// Stations are in reference order. Either end can be the wide end.
@@ -162,7 +172,45 @@ pub enum TaperMode {
     Outer,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LaneDirection {
+    Standard,
+    Reversed,
+    Both,
+}
+
 impl LaneSpec {
+    /// Travel of the primary traversal relative to increasing road station.
+    pub fn forward(&self, road: &RoadSpec) -> bool {
+        ((self.id < 0) == road.right_hand_traffic)
+            ^ (self.direction == Some(LaneDirection::Reversed))
+    }
+
+    pub fn bidirectional(&self) -> bool {
+        self.direction == Some(LaneDirection::Both)
+            || (self.direction.is_none() && self.lane_type == "bidirectional")
+    }
+
+    pub fn is_travel_lane(&self) -> bool {
+        self.id != 0
+            && (Self::is_motor_lane_type(&self.lane_type)
+                || matches!(self.lane_type.as_str(), "biking" | "bicycle"))
+    }
+
+    pub fn is_motor_lane_type(kind: &str) -> bool {
+        matches!(
+            kind,
+            "driving"
+                | "bidirectional"
+                | "entry"
+                | "exit"
+                | "onRamp"
+                | "offRamp"
+                | "connectingRamp"
+        )
+    }
+
     pub(crate) fn width_at(&self, road_id: &str, local_s: f64) -> Result<f64, CoreError> {
         let width = active_poly(&self.widths, local_s).map_or(0.0, |p| p.eval(local_s));
         if !width.is_finite() || width < -1e-9 {
@@ -194,6 +242,10 @@ pub struct LaneSection {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SignalSpec {
+    #[serde(default, skip_serializing_if = "SignalDetails::is_empty")]
+    pub details: SignalDetails,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dependencies: Vec<SignalTarget>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub temporary: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -418,6 +470,8 @@ pub struct JunctionConnection {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct JunctionSpec {
+    #[serde(default, skip_serializing_if = "JunctionContext::is_empty")]
+    pub context: JunctionContext,
     /// Direct connections lead to an exterior road without a connector.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub direct: bool,
@@ -503,10 +557,6 @@ pub(crate) fn parameter_error(field: &str, reason: impl Into<String>) -> CoreErr
     }
 }
 
-pub(crate) fn travels_forward(road: &RoadSpec, lane_id: i32) -> bool {
-    (lane_id < 0) == road.right_hand_traffic
-}
-
 pub(crate) fn checked_station(s: f64, start: f64, end: f64) -> Result<f64, CoreError> {
     if !s.is_finite() || s < start - STATION_TOLERANCE || s > end + STATION_TOLERANCE {
         return Err(parameter_error(
@@ -537,6 +587,7 @@ fn ordered(mut stations: impl Iterator<Item = f64>) -> bool {
 impl RoadLayout {
     /// Check ordering before using binary search or sampling a saved or edited layout.
     pub fn validate_parameters(&self) -> Result<(), CoreError> {
+        self.validate_device_references()?;
         for road in &self.roads {
             let id = &road.id;
             if !road.tangents.is_empty() && (!road.auto_junctions || road.control_points.is_empty())
@@ -616,21 +667,40 @@ impl RoadLayout {
 // Check both one-sided endpoints and every interior extremum. A sampled
 // centerline can miss a short overlap between independent cubic borders.
 pub(crate) fn nonnegative(p: CubicPoly, end: f64) -> bool {
-    let valid = |s| {
-        let width = p.eval(s);
-        width.is_finite() && width >= -1e-9
+    minimum(p, end).is_some_and(|(value, _)| value >= -1e-9)
+}
+
+fn minimum(p: CubicPoly, end: f64) -> Option<(f64, f64)> {
+    let first = p.eval(p.s0);
+    if !first.is_finite() {
+        return None;
+    }
+    let mut result = (first, p.s0);
+    let mut check = |s| {
+        let value = p.eval(s);
+        if value < result.0 {
+            result = (value, s);
+        }
+        value.is_finite().then_some(())
     };
-    if !valid(p.s0) || !valid(end) {
-        return false;
-    }
-    let check = |ds: f64| ds <= 0. || ds >= end - p.s0 || valid(p.s0 + ds);
+    check(end)?;
+    let mut stationary = |ds| {
+        if ds > 0. && ds < end - p.s0 {
+            check(p.s0 + ds)?;
+        }
+        Some(())
+    };
     if p.d == 0. {
-        return p.c == 0. || check(-p.b / (2. * p.c));
+        if p.c != 0. {
+            stationary(-p.b / (2. * p.c))?;
+        }
+    } else {
+        let disc = p.c * p.c - 3. * p.d * p.b;
+        if disc > 0. {
+            let q = -p.c - disc.sqrt().copysign(p.c);
+            stationary(q / (3. * p.d))?;
+            stationary(p.b / q)?;
+        }
     }
-    let disc = p.c * p.c - 3. * p.d * p.b;
-    if disc <= 0. {
-        return true;
-    }
-    let q = -p.c - disc.sqrt().copysign(p.c);
-    check(q / (3. * p.d)) && check(p.b / q)
+    Some(result)
 }

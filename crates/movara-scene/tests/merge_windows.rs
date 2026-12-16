@@ -34,6 +34,7 @@ fn solid(start: f64, end: f64) -> LayoutEdit {
 fn at(lane_id: i32, station: f64) -> LaneLocation {
     LaneLocation {
         key: LaneKey {
+            opposite: false,
             road_id: "1".into(),
             section_index: 0,
             lane_id,

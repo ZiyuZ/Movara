@@ -1,5 +1,6 @@
 //! Vehicle spawning, longitudinal traffic stepping, and swept collision filtering.
 
+mod shared;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use crate::conflict_graph::{ConflictKind, ConflictZone};
@@ -486,7 +487,9 @@ impl OpenWorldTraffic {
                         continue;
                     }
                     let road_users = || self.road_users().chain(&added);
-                    if road_users().any(|other| {
+                    if self.network.has_oncoming_traffic(lane.index, |i| {
+                        road_users().any(|v| Some(v.id) != ego_external && v.lane_index == i)
+                    }) || road_users().any(|other| {
                         Some(other.id) != ego_external
                             && other
                                 .occupied_station(&self.network, lane.index)
@@ -853,6 +856,7 @@ impl OpenWorldTraffic {
         let mut despawned_count = 0;
         // Following uses the same time slice for every driver, including new lane
         // reservations. Keep live occupancy for conflict and collision resolution.
+        let shared_stops = self.shared_stops(&planned, &occupants, signals);
         let leaders_at_start = occupants.clone();
         for original in &planned {
             let mut vehicle = original.clone();
@@ -1147,6 +1151,12 @@ impl OpenWorldTraffic {
                     stop_line = Some(junction_stop);
                     line_reason = StopReason::BlockedExit;
                 }
+            }
+            if let Some(&hold) = shared_stops.get(&vehicle.id)
+                && stop_line.is_none_or(|stop| hold < stop)
+            {
+                stop_line = Some(hold);
+                line_reason = StopReason::SharedLane;
             }
             let signal_distance =
                 stop_line.map_or(f64::INFINITY, |stop| (stop - vehicle.s_along_lane).max(0.0));
@@ -1660,6 +1670,20 @@ impl OpenWorldTraffic {
                         .nth((route_rng.next_u64() % open_count as u64) as usize)
                         .expect("available successor")
                 };
+                // A large tick can cross another lane, and uncommitted forks
+                // can choose a shared exit only at the boundary. Recheck live
+                // occupancy there. Native drivers retain their physical motion.
+                if motion.is_none()
+                    && lane.opposing_lane.is_none()
+                    && self
+                        .network
+                        .has_oncoming_traffic(next, |other| !occupants[other].is_empty())
+                {
+                    s = (lane.length - 0.5 * length - SIGNAL_STOP_MARGIN).max(lane_start_s);
+                    vehicle.speed = 0.;
+                    limited_by_traffic = true;
+                    break;
+                }
                 if motion.is_none()
                     && self.lane_conflict_distance(original, next, 0.0, &occupants, recovering)
                         <= 0.0
@@ -1933,7 +1957,11 @@ impl OpenWorldTraffic {
             .config
             .min_spawn_clearance_m
             .max(self.config.vehicle_length + gap);
-        if occupants[lane_index].iter().any(|&(_, s, _)| s < clearance) {
+        if occupants[lane_index].iter().any(|&(_, s, _)| s < clearance)
+            || self
+                .network
+                .has_oncoming_traffic(lane_index, |other| !occupants[other].is_empty())
+        {
             return Ok(None);
         }
         let mut candidate = spawn_vehicle(

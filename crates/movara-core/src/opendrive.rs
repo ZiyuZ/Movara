@@ -11,8 +11,13 @@ use serde::{Deserialize, Serialize};
 use crate::error::CoreError;
 
 mod borders;
+mod connections;
+mod context;
+mod landings;
 mod layers;
 mod markings;
+mod plan;
+mod properties;
 use crate::road_layout::*;
 
 /// File metadata is separate from the editable road layout.
@@ -23,6 +28,9 @@ pub struct OpenDriveMap {
     pub layout: RoadLayout,
     /// Selected elements retained only in the original document.
     pub source_only: std::collections::BTreeMap<String, usize>,
+    /// Source inconsistencies reconciled using independent evidence in the map.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 impl crate::RoadNetwork {
@@ -47,10 +55,12 @@ pub fn parse_xodr(xml: &str) -> Result<OpenDriveMap, CoreError> {
             format!("unsupported OpenDRIVE revision {rev_major}.{rev_minor}"),
         ));
     }
+    let mut warnings = Vec::new();
+    let mut corrections = Vec::new();
     let mut roads = children(root, "road")
-        .map(parse_road)
+        .map(|node| parse_road(node, &mut corrections))
         .collect::<Result<Vec<_>, _>>()?;
-    let junctions = children(root, "junction")
+    let mut junctions = children(root, "junction")
         .map(parse_junction)
         .collect::<Result<Vec<_>, _>>()?;
     check_ids("road", roads.iter().map(|road| road.id.as_str()))?;
@@ -58,9 +68,20 @@ pub fn parse_xodr(xml: &str) -> Result<OpenDriveMap, CoreError> {
         "junction",
         junctions.iter().map(|junction| junction.id.as_str()),
     )?;
+    for correction in corrections {
+        warnings.push(correction.verify(&roads, &junctions)?);
+    }
     let mut source_only = std::collections::BTreeMap::new();
+    let dangling = connections::reconcile(&mut roads, &mut junctions, &mut warnings)?;
+    landings::reconcile(&roads, &mut junctions, &mut warnings)?;
+    context::reconcile_stop_lines(&mut roads, &mut warnings);
+    if dangling != 0 {
+        source_only.insert("laneLink".into(), dangling);
+    }
     let mut skipped = 0;
     for road in &mut roads {
+        road.split_work_zone_contacts(&mut warnings)?;
+        layers::contacts::reconcile(road, &mut warnings)?;
         skipped += layers::remove_empty_marks(&mut road.lane_sections, road.length);
         if let Some(temp) = &mut road.temporary_lanes {
             skipped += layers::remove_empty_marks(&mut temp.lane_sections, road.length);
@@ -75,14 +96,17 @@ pub fn parse_xodr(xml: &str) -> Result<OpenDriveMap, CoreError> {
             && !node.parent_element().is_some_and(|lane| {
                 lane.has_tag_name("lane") && children(lane, "width").next().is_none()
             });
+        let lane_property = matches!(tag, "access" | "height" | "material" | "rule")
+            && node
+                .parent_element()
+                .is_some_and(|lane| lane.has_tag_name("lane"));
+        if lane_property {
+            continue;
+        }
         if unused_border
             || matches!(
                 tag,
-                "geoReference"
-                    | "offset"
-                    | "userData"
-                    | "controller"
-                    | "control"
+                "userData"
                     | "shape"
                     | "access"
                     | "material"
@@ -93,19 +117,33 @@ pub fn parse_xodr(xml: &str) -> Result<OpenDriveMap, CoreError> {
                     | "station"
                     | "include"
                     | "repeat"
+                    | "positionRoad"
+                    | "positionInertial"
                     | "semantics"
-                    | "dependency"
                     | "board"
             )
         {
             *source_only.entry(tag.to_owned()).or_default() += 1;
         }
     }
+    let context = context::map(root, header)?;
+    for j in &junctions {
+        for binding in &j.context.controllers {
+            if !context.controllers.iter().any(|c| c.id == binding.id) {
+                warnings.push(format!(
+                    "Junction {} refers to controller {} without a controller definition",
+                    j.id, binding.id
+                ));
+            }
+        }
+    }
     Ok(OpenDriveMap {
+        warnings,
         source_only,
         rev_major,
         rev_minor,
         layout: RoadLayout {
+            context,
             name: header.attribute("name").unwrap_or_default().to_owned(),
             roads,
             junctions,
@@ -216,7 +254,7 @@ fn parse_road_link(node: Node<'_, '_>) -> Result<RoadLinkTarget, CoreError> {
     })
 }
 
-fn geometry_kind(node: Node<'_, '_>) -> Result<PlanGeometryKind, CoreError> {
+fn geometry_primitive<'a, 'i>(node: Node<'a, 'i>) -> Result<Node<'a, 'i>, CoreError> {
     let mut primitives = node.children().filter(Node::is_element).filter(|child| {
         !matches!(
             child.tag_name().name(),
@@ -229,6 +267,10 @@ fn geometry_kind(node: Node<'_, '_>) -> Result<PlanGeometryKind, CoreError> {
     if primitives.next().is_some() {
         return Err(xml_error(node, "expected exactly one geometry primitive"));
     }
+    Ok(primitive)
+}
+
+fn geometry_kind(primitive: Node<'_, '_>) -> Result<PlanGeometryKind, CoreError> {
     let kind = match primitive.tag_name().name() {
         "line" => PlanGeometryKind::Line,
         "arc" => PlanGeometryKind::Arc {
@@ -263,8 +305,8 @@ fn geometry_kind(node: Node<'_, '_>) -> Result<PlanGeometryKind, CoreError> {
     Ok(kind)
 }
 
-fn parse_geometry(node: Node<'_, '_>) -> Result<PlanGeometry, CoreError> {
-    let kind = geometry_kind(node)?;
+fn parse_geometry(node: Node<'_, '_>, out: &mut Vec<PlanGeometry>) -> Result<(), CoreError> {
+    let primitive = geometry_primitive(node)?;
     let s = number(node, "s")?;
     let length = number(node, "length")?;
     if s < 0.0 || length <= 0.0 || !(s + length).is_finite() {
@@ -273,14 +315,30 @@ fn parse_geometry(node: Node<'_, '_>) -> Result<PlanGeometry, CoreError> {
             "geometry requires a nonnegative start and positive finite length",
         ));
     }
-    Ok(PlanGeometry {
+    let x = number(node, "x")?;
+    let y = number(node, "y")?;
+    let hdg = number(node, "hdg")?;
+    if primitive.has_tag_name("poly3") {
+        return CubicPoly {
+            s0: 0.,
+            a: number(primitive, "a")?,
+            b: number(primitive, "b")?,
+            c: number(primitive, "c")?,
+            d: number(primitive, "d")?,
+        }
+        .convert_poly3([x, y, hdg], s, length, out)
+        .map_err(|err| xml_error(primitive, err));
+    }
+    let kind = geometry_kind(primitive)?;
+    out.push(PlanGeometry {
         s,
-        x: number(node, "x")?,
-        y: number(node, "y")?,
-        hdg: number(node, "hdg")?,
+        x,
+        y,
+        hdg,
         length,
         kind,
-    })
+    });
+    Ok(())
 }
 
 fn parse_polys(
@@ -338,9 +396,10 @@ fn parse_lane(node: Node<'_, '_>) -> Result<LaneSpec, CoreError> {
         identifier(node, "type")?
     };
     let widths = parse_polys(node, "width", "sOffset")?;
-    if widths.is_empty()
+    if id != 0
+        && widths.is_empty()
         && children(node, "border").next().is_none()
-        && matches!(lane_type.as_str(), "driving" | "bidirectional" | "sidewalk")
+        && (LaneSpec::is_motor_lane_type(&lane_type) || lane_type == "sidewalk")
     {
         return Err(xml_error(node, "lane requires width or border records"));
     }
@@ -367,11 +426,21 @@ fn parse_lane(node: Node<'_, '_>) -> Result<LaneSpec, CoreError> {
         });
     }
     Ok(LaneSpec {
+        properties: properties::parse(node)?,
         tapers: vec![],
         width_controls: vec![],
         seam_width: None,
         id,
         lane_type,
+        direction: match node.attribute("direction") {
+            None => None,
+            Some("standard") => Some(LaneDirection::Standard),
+            Some("reversed") => Some(LaneDirection::Reversed),
+            Some("both") => Some(LaneDirection::Both),
+            Some(other) => {
+                return Err(xml_error(node, format!("unknown lane direction {other:?}")));
+            }
+        },
         widths,
         road_marks: markings::parse_marks(node)?,
         predecessors: layers::links(link, "predecessor")?,
@@ -458,6 +527,8 @@ fn parse_signal(node: Node<'_, '_>) -> Result<SignalSpec, CoreError> {
         _ => return Err(xml_error(node, "signal dynamic must be yes or no")),
     };
     Ok(SignalSpec {
+        details: context::signal(node)?,
+        dependencies: context::targets(node, "dependency", "id")?,
         temporary: layers::flag(node, "temporary")?,
         invalidated: layers::flag(node, "invalidated")?,
         approach: None,
@@ -502,7 +573,7 @@ fn parse_object(node: Node<'_, '_>) -> Result<RoadObjectSpec, CoreError> {
         for point in outline.children().filter(Node::is_element) {
             let p = match point.tag_name().name() {
                 "curveLocal" => {
-                    let kind = geometry_kind(point)?;
+                    let kind = geometry_kind(geometry_primitive(point)?)?;
                     let length = number(point, "length")?;
                     if length <= 0. || matches!(kind, PlanGeometryKind::Spiral { .. }) {
                         return Err(xml_error(point, "invalid local outline curve"));
@@ -567,7 +638,10 @@ fn parse_object(node: Node<'_, '_>) -> Result<RoadObjectSpec, CoreError> {
     })
 }
 
-fn parse_road(node: Node<'_, '_>) -> Result<RoadSpec, CoreError> {
+fn parse_road(
+    node: Node<'_, '_>,
+    corrections: &mut Vec<plan::LengthCorrection>,
+) -> Result<RoadSpec, CoreError> {
     let id = identifier(node, "id")?;
     let length = number(node, "length")?;
     if length <= 0.0 {
@@ -616,9 +690,10 @@ fn parse_road(node: Node<'_, '_>) -> Result<RoadSpec, CoreError> {
         });
     }
     let plan = required_child(node, "planView")?;
-    let mut geometries = children(plan, "geometry")
-        .map(parse_geometry)
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut geometries = Vec::new();
+    for item in children(plan, "geometry") {
+        parse_geometry(item, &mut geometries)?;
+    }
     geometries.sort_by(|a, b| a.s.total_cmp(&b.s));
     let mut end = 0.0;
     for (index, geometry) in geometries.iter().enumerate() {
@@ -632,12 +707,25 @@ fn parse_road(node: Node<'_, '_>) -> Result<RoadSpec, CoreError> {
         }
         end = geometry.s + geometry.length;
     }
-    if geometries.is_empty() || (end - length).abs() > STATION_TOLERANCE {
+    let length = if !geometries.is_empty() && (end - length).abs() <= STATION_TOLERANCE {
+        length
+    } else if end > length
+        && successor
+            .as_ref()
+            .is_some_and(|link| link.element_type == LinkElementType::Junction)
+    {
+        // Provisional. Require independent station and connector evidence after all roads are parsed.
+        corrections.push(plan::LengthCorrection {
+            id: id.clone(),
+            declared: length,
+        });
+        end
+    } else {
         return Err(xml_error(
             plan,
             "planView does not cover the declared road length",
         ));
-    }
+    };
     let elevations = match optional_child(node, "elevationProfile")? {
         Some(profile) => parse_polys(profile, "elevation", "s")?,
         None => Vec::new(),
@@ -703,7 +791,7 @@ fn parse_road(node: Node<'_, '_>) -> Result<RoadSpec, CoreError> {
 
 fn parse_junction(node: Node<'_, '_>) -> Result<JunctionSpec, CoreError> {
     let direct = match node.attribute("type") {
-        None | Some("default") => false,
+        None | Some("default" | "virtual") => false,
         Some("direct") => true,
         _ => return Err(xml_error(node, "unsupported junction type")),
     };
@@ -745,6 +833,7 @@ fn parse_junction(node: Node<'_, '_>) -> Result<JunctionSpec, CoreError> {
         })
         .collect::<Result<_, CoreError>>()?;
     Ok(JunctionSpec {
+        context: context::junction(node)?,
         direct,
         blocked_entries: Default::default(),
         signal_heading: 0.,

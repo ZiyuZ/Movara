@@ -1,5 +1,6 @@
 //! Continuous road and lane geometry.
 mod distance;
+mod poly3;
 use super::*;
 use crate::math::normalize_angle;
 pub(crate) use distance::LaneDistances;
@@ -379,7 +380,9 @@ pub(super) fn coefficients(polys: &[CubicPoly], s: f64) -> [f64; 4] {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct LanePath {
     pub axis: usize,
-    section_start: f64,
+    pub(crate) section_start: f64,
+    #[serde(default, skip_serializing_if = "LaneProperties::is_empty")]
+    pub(crate) properties: LaneProperties,
     section_end: f64,
     // Both profiles use absolute road stations, including on reverse lanes.
     offsets: Vec<CubicPoly>,
@@ -508,6 +511,7 @@ impl LanePath {
             axis,
             section_start: section.s,
             section_end: end,
+            properties: lanes[index].properties.clone(),
             offsets,
             widths: if !blended.is_empty() {
                 blended
@@ -547,6 +551,12 @@ impl LanePath {
             .geometries
             .iter()
             .map(|g| g.s)
+            .chain(
+                self.properties
+                    .heights
+                    .iter()
+                    .map(|p| self.section_start + p.s_offset),
+            )
             .chain(axis.shifts.iter().map(|p| p.s))
             .chain(
                 axis.elevations
@@ -588,12 +598,17 @@ impl LanePath {
         let ddt = 2. * offset.c + 6. * offset.d * (s - offset.s0);
         let (sin, cos) = point.bank.sin_cos();
         let rate = point.bank_rate;
+        let (h, dh) = self
+            .properties
+            .height_and_rate(s - self.section_start, profile_s - self.section_start)
+            .map_or((0., 0.), |(v, rate)| (0.5 * (v.inner + v.outer), rate));
         Ok(LaneOffset {
-            d: t * cos,
-            lateral: dt * cos - t * sin * rate,
-            second: (ddt - t * rate * rate) * cos - (2. * dt * rate + t * point.bank_second) * sin,
-            height: t * sin,
-            slope: point.slope + dt * sin + t * cos * rate,
+            d: t * cos - h * sin,
+            lateral: dt * cos - dh * sin - (t * sin + h * cos) * rate,
+            second: (ddt - t * rate * rate - 2. * dh * rate - h * point.bank_second) * cos
+                - (2. * dt * rate + t * point.bank_second - h * rate * rate) * sin,
+            height: t * sin + h * cos,
+            slope: point.slope + dt * sin + dh * cos + (t * cos - h * sin) * rate,
         })
     }
 
@@ -704,6 +719,13 @@ impl RoadSpec {
             .get(section_index + 1)
             .map_or(self.length, |next| next.s);
         let s = checked_station(s, path.section_start, end)?;
-        path.on_axis(self.axis(), s, travels_forward(self, lane_id), s == end)
+        let section = &self.lane_sections[section_index];
+        let lane = section
+            .left
+            .iter()
+            .chain(&section.right)
+            .find(|lane| lane.id == lane_id)
+            .expect("LanePath::compile validated the lane");
+        path.on_axis(self.axis(), s, lane.forward(self), s == end)
     }
 }

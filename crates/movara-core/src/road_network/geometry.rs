@@ -1,6 +1,9 @@
 //! Road topology, pose sampling, and the curvature-based speed envelope.
 
+mod cross_paths;
+mod links;
 mod signals;
+use links::lane_edges;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::PI;
 
@@ -10,7 +13,7 @@ use crate::math::{Pose3, Vec3, normalize_angle};
 use crate::road_layout::{
     ContactPoint, CurveSample3D, LaneDistances, LanePath, LaneSpec, LinkElementType, RoadAxis,
     RoadLayout, RoadLinkTarget, RoadSpec, RoadSpeed, RoadType, SignalSpec, checked_station,
-    map_error, parameter_error, travels_forward,
+    map_error, parameter_error,
 };
 use crate::signal::SignalGroup;
 use crate::signal_control::ApproachDirection;
@@ -94,6 +97,7 @@ impl RoadNetwork {
             conflict_graph: ConflictGraph::default(),
         };
         let mut indices = BTreeMap::new();
+        let crossing_roads = cross_paths::crossing_roads(map);
         let invalidated: BTreeSet<_> = map
             .roads
             .iter()
@@ -162,93 +166,113 @@ impl RoadNetwork {
                 let steps = intervals as usize;
                 network.sample_surfaces(road, section_index, length, steps)?;
                 for lane in section.left.iter().chain(&section.right) {
-                    let driving = is_travel_lane(lane);
-                    if !driving && lane.lane_type != "sidewalk" {
+                    let driving = lane.is_travel_lane();
+                    if !driving
+                        && (!matches!(lane.lane_type.as_str(), "sidewalk" | "walking")
+                            || crossing_roads.contains(road.id.as_str()))
+                    {
                         continue;
                     }
-                    let forward = travels_forward(road, lane.id);
-                    let path = LanePath::compile(road, road_index, section_index, lane.id)?;
-                    let mut polyline = Vec::new();
-                    let mut widths = Vec::new();
-                    let mut stations = Vec::new();
-                    polyline
-                        .try_reserve_exact(steps + 1)
-                        .map_err(|err| parameter_error("sample_step_m", err.to_string()))?;
-                    if driving {
-                        widths
+                    for opposite in [false, true] {
+                        if opposite && !(driving && lane.bidirectional()) {
+                            continue;
+                        }
+                        let forward = lane.forward(road) ^ opposite;
+                        let path = LanePath::compile(road, road_index, section_index, lane.id)?;
+                        let mut polyline = Vec::new();
+                        let mut widths = Vec::new();
+                        let mut stations = Vec::new();
+                        polyline
                             .try_reserve_exact(steps + 1)
                             .map_err(|err| parameter_error("sample_step_m", err.to_string()))?;
-                    }
-                    let mut min_width = f64::INFINITY;
-                    for index in 0..=steps {
-                        let step = if forward { index } else { steps - index };
-                        let s = if step == steps {
-                            end
-                        } else {
-                            section.s + length * (step as f64 / intervals)
-                        };
-                        let sample = path.evaluate(&network.axes[road_index], s, forward)?;
-                        network.include_bound(sample.position);
-                        polyline.push(sample.position);
-                        min_width = min_width.min(sample.width);
                         if driving {
-                            widths.push(sample.width);
-                            stations.push(s);
+                            widths
+                                .try_reserve_exact(steps + 1)
+                                .map_err(|err| parameter_error("sample_step_m", err.to_string()))?;
                         }
-                    }
-                    if driving {
-                        let key = LaneKey {
-                            road_id: road.id.clone(),
-                            section_index,
-                            lane_id: lane.id,
-                        };
-                        let index = network.driving_lanes.len();
-                        if indices.insert(key.clone(), index).is_some() {
-                            return Err(map_error(format!("duplicate lane {key:?}")));
+                        let mut min_width = f64::INFINITY;
+                        for index in 0..=steps {
+                            let step = if forward { index } else { steps - index };
+                            let s = if step == steps {
+                                end
+                            } else {
+                                section.s + length * (step as f64 / intervals)
+                            };
+                            let sample = path.evaluate(&network.axes[road_index], s, forward)?;
+                            network.include_bound(sample.position);
+                            polyline.push(sample.position);
+                            min_width = min_width.min(sample.width);
+                            if driving {
+                                widths.push(sample.width);
+                                stations.push(s);
+                            }
                         }
-                        let distances = LaneDistances::compile(road, &path)?;
-                        for s in &mut stations {
-                            *s = distances.lane_s(*s, forward);
+                        if driving {
+                            let key = LaneKey {
+                                opposite,
+                                road_id: road.id.clone(),
+                                section_index,
+                                lane_id: lane.id,
+                            };
+                            let index = network.driving_lanes.len();
+                            if indices.insert(key.clone(), index).is_some() {
+                                return Err(map_error(format!("duplicate lane {key:?}")));
+                            }
+                            let distances = LaneDistances::compile(road, &path)?;
+                            for s in &mut stations {
+                                *s = distances.lane_s(*s, forward);
+                            }
+                            let (speed_limit, speed_changes) =
+                                speed_profile(road, lane, section.s, end, forward, &distances)?;
+                            let opposing_lane = if opposite {
+                                network.driving_lanes[index - 1].opposing_lane = Some(index);
+                                Some(index - 1)
+                            } else {
+                                None
+                            };
+                            network.driving_lanes.push(DirectedLane {
+                                opposing_lane,
+                                path,
+                                index,
+                                key,
+                                is_junction_lane: road.junction_id.is_some(),
+                                taper_lane: (if lane.id > 0 { left } else { right })
+                                    .filter(|id| id.abs_diff(lane.id) <= 1),
+                                junction_id: None,
+                                bicycle_only: matches!(
+                                    lane.lane_type.as_str(),
+                                    "biking" | "bicycle"
+                                ),
+                                length: distances.length(),
+                                distances,
+                                stations,
+                                road_s_start: if forward { section.s } else { end },
+                                road_s_direction: if forward { 1.0 } else { -1.0 },
+                                speed_limit,
+                                speed_changes,
+                                polyline,
+                                widths,
+                                predecessors: Vec::new(),
+                                successors: Vec::new(),
+                                left_adjacent_lane: None,
+                                merge_into: None,
+                                right_adjacent_lane: None,
+                                signal_group: None,
+                                signal_junction_id: None,
+                                approach_direction: None,
+                                left_turn_only: false,
+                                right_turn_only: false,
+                            });
+                        } else {
+                            network.sidewalk_keys.push(LaneKey {
+                                opposite: false,
+                                road_id: road.id.clone(),
+                                section_index,
+                                lane_id: lane.id,
+                            });
+                            network.sidewalks.push(polyline);
+                            network.sidewalk_widths.push(min_width);
                         }
-                        let (speed_limit, speed_changes) =
-                            speed_profile(road, lane, section.s, end, forward, &distances)?;
-                        network.driving_lanes.push(DirectedLane {
-                            path,
-                            index,
-                            key,
-                            is_junction_lane: road.junction_id.is_some(),
-                            taper_lane: (if lane.id > 0 { left } else { right })
-                                .filter(|id| id.abs_diff(lane.id) <= 1),
-                            junction_id: None,
-                            bicycle_only: matches!(lane.lane_type.as_str(), "biking" | "bicycle"),
-                            length: distances.length(),
-                            distances,
-                            stations,
-                            road_s_start: if forward { section.s } else { end },
-                            road_s_direction: if forward { 1.0 } else { -1.0 },
-                            speed_limit,
-                            speed_changes,
-                            polyline,
-                            widths,
-                            predecessors: Vec::new(),
-                            successors: Vec::new(),
-                            left_adjacent_lane: None,
-                            merge_into: None,
-                            right_adjacent_lane: None,
-                            signal_group: None,
-                            signal_junction_id: None,
-                            approach_direction: None,
-                            left_turn_only: false,
-                            right_turn_only: false,
-                        });
-                    } else {
-                        network.sidewalk_keys.push(LaneKey {
-                            road_id: road.id.clone(),
-                            section_index,
-                            lane_id: lane.id,
-                        });
-                        network.sidewalks.push(polyline);
-                        network.sidewalk_widths.push(min_width);
                     }
                 }
             }
@@ -370,7 +394,7 @@ impl RoadNetwork {
                             return false;
                         }
                         orientation == "none"
-                            || orientation == if travels_forward(road, id) { "+" } else { "-" }
+                            || orientation == if lane.road_s_direction > 0. { "+" } else { "-" }
                     })
                     .map(|lane| lane.index)
                     .collect::<Vec<_>>()
@@ -449,6 +473,7 @@ impl RoadNetwork {
             }
         }
 
+        cross_paths::compile(map, &roads, &mut network)?;
         network.sidewalk_links = sidewalk_links(map, &roads, &network.sidewalk_keys)?;
         let edges = lane_edges(map, &roads, &network.driving_lanes, &indices)?;
         for (from, to) in edges {
@@ -508,7 +533,7 @@ impl RoadNetwork {
             }
             let lane = &network.driving_lanes[index];
             let road = roads[lane.key.road_id.as_str()];
-            let forward = travels_forward(road, lane.key.lane_id);
+            let forward = lane.road_s_direction > 0.;
             let next_sec = if forward {
                 (lane.key.section_index + 1 < road.lane_sections.len())
                     .then_some(lane.key.section_index + 1)
@@ -525,7 +550,7 @@ impl RoadNetwork {
                 if let Some((to_idx, dist)) = target_side
                     .iter()
                     .filter(|cand| {
-                        is_travel_lane(cand)
+                        cand.is_travel_lane()
                             && (!lane.bicycle_only
                                 || matches!(cand.lane_type.as_str(), "biking" | "bicycle"))
                             && (lane.bicycle_only
@@ -533,6 +558,7 @@ impl RoadNetwork {
                     })
                     .filter_map(|cand| {
                         let to_idx = *indices.get(&LaneKey {
+                            opposite: cand.forward(road) != forward,
                             road_id: lane.key.road_id.clone(),
                             section_index: sec_idx,
                             lane_id: cand.id,
@@ -590,12 +616,13 @@ impl RoadNetwork {
                     };
                     if tip_link.is_none() {
                         let key = LaneKey {
+                            opposite: false,
                             road_id: road.id.clone(),
                             section_index: 0,
                             lane_id: outer.id,
                         };
                         if let Some(&index) = indices.get(&key) {
-                            if (t.tip > t.wide) == travels_forward(road, outer.id) {
+                            if (t.tip > t.wide) == outer.forward(road) {
                                 shared_exits.insert(index);
                             } else {
                                 internal_starts.insert(index);
@@ -621,6 +648,7 @@ impl RoadNetwork {
                 let approach = |id| {
                     indices
                         .get(&LaneKey {
+                            opposite: false,
                             road_id: link.element_id.clone(),
                             section_index: 0,
                             lane_id: id,
@@ -629,7 +657,7 @@ impl RoadNetwork {
                         .ok_or_else(|| map_error("Missing lane at transition"))
                 };
                 let source = approach(ending.id)?;
-                if (t.tip > t.wide) == travels_forward(road, outer.id) {
+                if (t.tip > t.wide) == outer.forward(road) {
                     let target = approach(through.id)?;
                     let lane = &mut network.driving_lanes[source];
                     if !lane.successors.is_empty()
@@ -666,7 +694,7 @@ impl RoadNetwork {
                 // An exit with every incoming movement prohibited is still
                 // inside the junction. It must not become a new spawn point.
                 let road = roads[lane.key.road_id.as_str()];
-                let (section, link) = if travels_forward(road, lane.key.lane_id) {
+                let (section, link) = if lane.road_s_direction > 0. {
                     (0, &road.predecessor)
                 } else {
                     (road.lane_sections.len() - 1, &road.successor)
@@ -896,13 +924,6 @@ pub(super) fn validate_speed_limit(value: f64) -> Result<(), CoreError> {
     Ok(())
 }
 
-fn is_travel_lane(lane: &LaneSpec) -> bool {
-    matches!(
-        lane.lane_type.as_str(),
-        "driving" | "bidirectional" | "biking" | "bicycle"
-    )
-}
-
 fn road_marker(
     road: &RoadSpec,
     s: f64,
@@ -1047,13 +1068,15 @@ fn sidewalk_links(
     let indices: BTreeMap<_, _> = keys.iter().enumerate().map(|(i, k)| (k, i)).collect();
     let endpoint = |road: &RoadSpec, section_index, lane_id, at_end| {
         let key = LaneKey {
+            opposite: false,
             road_id: road.id.clone(),
             section_index,
             lane_id,
         };
+        let forward = lane_at(road, section_index, lane_id).ok()?.forward(road);
         indices.get(&key).map(|&path| super::SidewalkEnd {
             path,
-            at_end: at_end == travels_forward(road, lane_id),
+            at_end: at_end == forward,
         })
     };
     let mut links = BTreeSet::new();
@@ -1081,7 +1104,7 @@ fn sidewalk_links(
                 join(
                     super::SidewalkEnd {
                         path,
-                        at_end: end == travels_forward(road, key.lane_id),
+                        at_end: end == lane.forward(road),
                     },
                     target,
                 );
@@ -1152,196 +1175,6 @@ fn sidewalk_links(
         }
     }
     Ok(links.into_iter().collect())
-}
-
-fn lane_edges(
-    map: &RoadLayout,
-    roads: &BTreeMap<&str, &RoadSpec>,
-    lanes: &[DirectedLane],
-    indices: &BTreeMap<LaneKey, usize>,
-) -> Result<Vec<(usize, usize)>, CoreError> {
-    let mut edges = Vec::new();
-    let index = |road: &RoadSpec, section_index, lane_id| {
-        indices
-            .get(&LaneKey {
-                road_id: road.id.clone(),
-                section_index,
-                lane_id,
-            })
-            .copied()
-    };
-    for lane in lanes {
-        let road = roads[lane.key.road_id.as_str()];
-        let section = lane.key.section_index;
-        let spec = lane_at(road, section, lane.key.lane_id)?;
-        let forward = travels_forward(road, spec.id);
-        // Read both ends to honor declarations present on only one side of a connection.
-        for (at_end, link_id, road_link) in [
-            (false, &spec.predecessors.permanent, &road.predecessor),
-            (true, &spec.successors.permanent, &road.successor),
-        ]
-        .into_iter()
-        .flat_map(|(end, ids, road)| ids.iter().map(move |&id| (end, id, road)))
-        {
-            let is_exit = at_end == forward;
-            let Some((target, target_section, target_contact)) =
-                linked_section(roads, road, section, at_end, road_link.as_ref())?
-            else {
-                continue;
-            };
-            if let Some(other) = index(target, target_section, link_id) {
-                let enters_target =
-                    travels_forward(target, link_id) == (target_contact == ContactPoint::Start);
-                if enters_target != is_exit {
-                    return Err(map_error(format!(
-                        "road {} lane {} has an incompatible travel direction to road {} lane {link_id}",
-                        road.id, spec.id, target.id
-                    )));
-                }
-                edges.push(if is_exit {
-                    (lane.index, other)
-                } else {
-                    (other, lane.index)
-                });
-            } else {
-                lane_at(target, target_section, link_id)?;
-            }
-        }
-    }
-
-    for junction in &map.junctions {
-        for connection in &junction.connections {
-            let incoming = roads
-                .get(connection.incoming_road.as_str())
-                .copied()
-                .ok_or_else(|| {
-                    map_error(format!(
-                        "junction {} references unknown incoming road {}",
-                        junction.id, connection.incoming_road
-                    ))
-                })?;
-            let connecting = roads
-                .get(connection.connecting_road.as_str())
-                .copied()
-                .ok_or_else(|| {
-                    map_error(format!(
-                        "junction {} references unknown connecting road {}",
-                        junction.id, connection.connecting_road
-                    ))
-                })?;
-            let touches = |road: &RoadSpec, contact: ContactPoint| {
-                let link = match contact {
-                    ContactPoint::Start => &road.predecessor,
-                    ContactPoint::End => &road.successor,
-                };
-                link.as_ref().is_some_and(|l| {
-                    l.element_type == LinkElementType::Junction && l.element_id == junction.id
-                })
-            };
-            if junction.direct && !touches(connecting, connection.contact_point) {
-                return Err(map_error(format!(
-                    "linked road {} does not meet direct junction {} at its declared contact",
-                    connecting.id, junction.id
-                )));
-            }
-            let entry = section_at(connecting, connection.contact_point);
-            for link in &connection.lane_links {
-                if link.from == 0 || link.to == 0 {
-                    continue;
-                }
-                let exit_contact = if travels_forward(incoming, link.from) {
-                    ContactPoint::End
-                } else {
-                    ContactPoint::Start
-                };
-                let exit = section_at(incoming, exit_contact);
-                let target = lane_at(connecting, entry, link.to)?;
-                if !is_travel_lane(target) {
-                    continue;
-                }
-                let source = lane_at(incoming, exit, link.from)?;
-                if !is_travel_lane(source) {
-                    continue;
-                }
-                if junction.direct && !touches(incoming, exit_contact) {
-                    return Err(map_error(format!(
-                        "incoming road {} does not lead to direct junction {}",
-                        incoming.id, junction.id
-                    )));
-                }
-                if travels_forward(connecting, link.to)
-                    != (connection.contact_point == ContactPoint::Start)
-                {
-                    return Err(map_error(format!(
-                        "junction {} connects to the exit of road {} lane {}",
-                        junction.id, connecting.id, link.to
-                    )));
-                }
-                edges.push((
-                    index(incoming, exit, link.from).expect("driving lane was sampled"),
-                    index(connecting, entry, link.to).expect("driving lane was sampled"),
-                ));
-            }
-        }
-    }
-    // Both the road links and the junction can declare the same edge.
-    // Apply permissions after collecting all declarations, without removing
-    // the connector surface or disconnecting other approaches to that lane.
-    let mut blocked = BTreeSet::new();
-    for j in &map.junctions {
-        for [from, via] in &j.blocked_entries {
-            let bad = || {
-                map_error(format!(
-                    "Junction {} has an invalid blocked entry from {from:?} to {via:?}",
-                    j.id
-                ))
-            };
-            let a = *indices.get(from).ok_or_else(bad)?;
-            let b = *indices.get(via).ok_or_else(bad)?;
-            if j.direct {
-                if !j.connections.iter().any(|c| {
-                    c.incoming_road == from.road_id
-                        && c.connecting_road == via.road_id
-                        && c.lane_links
-                            .iter()
-                            .any(|l| l.from == from.lane_id && l.to == via.lane_id)
-                }) || !edges.contains(&(a, b))
-                {
-                    return Err(bad());
-                }
-                blocked.insert((a, b));
-                continue;
-            }
-            // Exterior pairs are resolved after the entire graph is connected.
-            if !lanes[a].is_junction_lane && !lanes[b].is_junction_lane {
-                continue;
-            }
-            let connector = |id: &str| {
-                roads[id].junction_id.as_ref() == Some(&j.id)
-                    && j.connections.iter().any(|c| c.connecting_road == id)
-            };
-            let entry = !lanes[a].is_junction_lane
-                && connector(&via.road_id)
-                && j.connections
-                    .iter()
-                    .any(|c| c.incoming_road == from.road_id && c.connecting_road == via.road_id);
-            let fork =
-                connector(&from.road_id) && (!lanes[b].is_junction_lane || connector(&via.road_id));
-            if !(entry || fork) || !edges.contains(&(a, b)) {
-                return Err(bad());
-            }
-            blocked.insert((a, b));
-        }
-    }
-    if !blocked.is_empty() {
-        edges.retain(|e| !blocked.contains(e));
-        for &(from, _) in &blocked {
-            if !edges.iter().any(|&(a, _)| a == from) {
-                return Err(map_error("Keep at least one exit open per approach"));
-            }
-        }
-    }
-    Ok(edges)
 }
 
 /// Returns `true` when two vertical intervals `[z_a, z_a + h_a]` and `[z_b, z_b + h_b]`

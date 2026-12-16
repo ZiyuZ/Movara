@@ -118,6 +118,16 @@ pub(crate) struct JunctionSettings {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum LayoutEdit {
+    RoadObject {
+        road: String,
+        id: String,
+        set: RoadObjectSettings,
+    },
+    Signal {
+        road: String,
+        id: String,
+        set: SignalSettings,
+    },
     CreateRoundabout {
         center: [f64; 2],
         radius: f64,
@@ -324,6 +334,12 @@ pub enum LayoutEdit {
     Roads {
         id: String,
         set: RoadSettings,
+    },
+    LaneAccess {
+        road: String,
+        section: usize,
+        lane: i32,
+        access: Vec<movara_core::road_layout::LaneAccess>,
     },
     LaneSpeeds {
         road: String,

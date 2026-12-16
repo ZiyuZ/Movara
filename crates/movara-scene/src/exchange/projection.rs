@@ -58,6 +58,21 @@ impl Ids {
         }
         for j in &mut layout.junctions {
             rename(&mut j.id, &self.junctions);
+            if let Some(v) = &mut j.context.span {
+                rename(&mut v.main_road, &self.roads)
+            }
+            for path in &mut j.context.paths {
+                for road in [
+                    &mut path.start.road,
+                    &mut path.end.road,
+                    &mut path.crossing_road,
+                ] {
+                    rename(road, &self.roads);
+                }
+            }
+            for road in j.context.priorities.iter_mut().flatten() {
+                rename(road, &self.roads);
+            }
             let connections = numeric(j.connections.iter().map(|c| c.id.as_str()));
             for c in &mut j.connections {
                 rename(&mut c.id, &connections);
@@ -120,9 +135,9 @@ pub(super) fn normalize_pavement(layout: &mut RoadLayout) -> usize {
             } else {
                 &to.successors.permanent
             };
-            let forward = |r: &RoadSpec, id: i32| (id < 0) == r.right_hand_traffic;
-            let inbound = forward(incoming, link.from) == (at == ContactPoint::End)
-                && forward(via, link.to) == start;
+            let inbound = (from.bidirectional()
+                || from.forward(incoming) == (at == ContactPoint::End))
+                && (to.bidirectional() || to.forward(via) == start);
             let redundant = !inbound
                 && physical.contains(&link.from)
                 && from.lane_type == to.lane_type

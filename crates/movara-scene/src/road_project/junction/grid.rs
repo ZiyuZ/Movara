@@ -197,6 +197,7 @@ pub(in crate::road_project) fn grid(
             });
         }
         junctions.push(JunctionSpec {
+            context: Default::default(),
             direct: false,
             blocked_entries: Default::default(),
             signal_heading: 0.,

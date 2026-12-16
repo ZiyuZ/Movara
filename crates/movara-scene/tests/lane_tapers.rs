@@ -74,6 +74,7 @@ fn tapered_routes_in_both_directions() -> Result<(), CoreError> {
             let build = p.build()?;
             let location = |rank, station| movara_scene::LaneLocation {
                 key: movara_core::LaneKey {
+                    opposite: false,
                     road_id: "1".into(),
                     section_index: 0,
                     lane_id: sign * rank,
@@ -567,6 +568,7 @@ fn alternating_lane_counts_share_one_road_and_keep_the_curb_identity() -> Result
             let lanes = if side > 0 { &cross.left } else { &cross.right };
             let n = lanes.len() - 1;
             let key = movara_core::LaneKey {
+                opposite: false,
                 road_id: r.id.clone(),
                 section_index: 0,
                 lane_id: side * (n as i32 + 1),

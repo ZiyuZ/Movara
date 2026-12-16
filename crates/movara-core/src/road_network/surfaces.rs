@@ -35,11 +35,19 @@ pub struct RoadMarking {
 struct Station {
     local: f64,
     normal: Vec3,
+    up: Vec3,
     curvature: f64,
     center_offset: f64,
 }
 
 impl Station {
+    fn raised(&self, p: Vec3, h: f64) -> Vec3 {
+        Vec3::new(
+            p.x + self.up.x * h,
+            p.y + self.up.y * h,
+            p.z + self.up.z * h,
+        )
+    }
     fn shift(&self, base: Vec3, t: f64) -> Result<Vec3, CoreError> {
         let x = base.x + self.normal.x * t;
         let y = base.y + self.normal.y * t;
@@ -99,6 +107,7 @@ impl RoadNetwork {
             .chain(&section.left)
             .chain(&section.right)
         {
+            offsets.extend(lane.properties.heights.iter().map(|p| p.s_offset));
             offsets.extend(lane.widths.iter().map(|p| p.s0));
             for mark in &lane.road_marks {
                 if mark.s_offset >= length {
@@ -125,11 +134,17 @@ impl RoadNetwork {
                 curvature: sample.curvature * sample.roll.cos(),
                 center_offset: offset,
                 normal: sample.lateral_axis(),
+                up: Vec3::new(
+                    sample.heading.sin() * sample.roll.sin(),
+                    -sample.heading.cos() * sample.roll.sin(),
+                    sample.roll.cos(),
+                ),
             };
             center.push(station.shift(sample.position, offset)?);
             stations.push(station);
         }
         let key = |lane: &LaneSpec| LaneKey {
+            opposite: false,
             road_id: road.id.clone(),
             section_index,
             lane_id: lane.id,
@@ -160,23 +175,35 @@ impl RoadNetwork {
                         }
                     }
                     let edge = station.shift(point, delta)?;
-                    self.include_bound(point);
-                    self.include_bound(edge);
                     outer.push(edge);
+                }
+                // Neighbouring lanes refer to the same unraised road plane.
+                let next = outer.clone();
+                for ((station, a), b) in stations.iter().zip(&mut inner).zip(&mut outer) {
+                    if let Some(h) = lane.properties.height_at(station.local) {
+                        *a = station.raised(*a, h.inner);
+                        *b = station.raised(*b, h.outer);
+                    }
+                    self.include_bound(*a);
+                    self.include_bound(*b);
                 }
                 self.sample_marks(lane, &key(lane), start, &stations, &outer)?;
                 if !lane.widths.is_empty() {
                     self.road_surfaces.push(RoadSurface {
                         key: key(lane),
-                        kind: lane.lane_type.clone(),
+                        kind: if lane.lane_type == "walking" {
+                            "sidewalk".into()
+                        } else {
+                            lane.lane_type.clone()
+                        },
                         is_junction_lane: road.junction_id.is_some(),
                         junction_id: None,
                         stations: stations.iter().map(|s| s.local).collect(),
                         inner_boundary: inner,
-                        outer_boundary: outer.clone(),
+                        outer_boundary: outer,
                     });
                 }
-                inner = outer;
+                inner = next;
             }
         }
         Ok(())
