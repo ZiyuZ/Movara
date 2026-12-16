@@ -68,7 +68,7 @@ Transform 表达三维位置与姿态；位置、线速度、加速度和角速�
 
 ### 分段限速
 
-OpenDRIVE 道路类型从参考线位置 `s` 起生效，直到下一条道路类型或道路末端。车道限速从本车道段的 `sOffset` 起覆盖道路限速，直到下一条车道限速或车道段末端。适用于该车道的限速标志优先。输入支持米每秒、千米每小时和英里每小时，内部统一使用米每秒。规则范围参见 ASAM 的[道路类型](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.8.1/specification/10_roads/10_04_road_type.html)和[车道属性](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.8.1/specification/11_lanes/11_07_lane_properties.html)。
+OpenDRIVE 道路类型从参考线位置 `s` 起生效，直到下一条道路类型或道路末端。车道限速从本车道段的 `sOffset` 起覆盖道路限速，直到下一条车道限速或车道段末端。适用于该车道的限速标志优先。输入支持米每秒、千米每小时和英里每小时，内部统一使用米每秒。规则范围参见 ASAM 的[道路类型](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.9.0/specification/10_roads/10_04_road_type.html)和[车道属性](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.9.0/specification/11_lanes/11_08_lane_properties.html)。
 
 `DirectedLane.speed_limit` 表示入口基础限速。`speed_limit_at(s)` 按行驶方向上的位置查询基础限速，反向车道在分界点遵循源参考线上的生效区间。运行时结合限速标志和前方降速位置计算巡航与减速。零限速区段可以放置静止车辆，经过该区段的路线不参与穿行选路。
 
@@ -368,7 +368,7 @@ OpenDRIVE 导入器在 `movara-core` 中采用纯 Rust 实现，将受支持的�
 
 ### 交通标志与停止线
 
-`signals` 中的每条记录代表一个实体。通过 ID 解析 `signalReference`，引用保存在该实体的 `references` 中。每个引用分别记录道路、参考线里程和适用车道。导入器按引用所在车道段解析 [OpenDRIVE 车道有效范围](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.8.1/specification/14_signals/14_02_lane_validity_signals.html)。部分导出器把引用方向写成牌面朝向。为兼容这类数据，引用明确给出 `validity` 时以车道范围为准，省略时按方向选取。找不到对应实体的引用会触发导入错误。
+`signals` 中的每条记录代表一个有效实体。设为 `invalidated` 的信号、指向它的引用以及失效的路面对象和人行横道保留在工程中，编译时跳过。通过 ID 解析 `signalReference`，引用保存在该实体的 `references` 中。每个引用分别记录道路、参考线里程和适用车道。导入器按引用所在车道段解析 [OpenDRIVE 车道有效范围](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.9.0/specification/14_signals/14_02_lane_validity_signals.html)。部分导出器把引用方向写成牌面朝向。为兼容这类数据，引用明确给出 `validity` 时以车道范围为准，省略时按方向选取。找不到对应实体的引用会触发导入错误。
 
 停车与让行规则分别识别代码 `206` 和 `205`。支持德国目录、空目录和 `OpenDRIVE` 目录。绘制时保留实体的原始坐标，仿真按各引用的车道里程生效。车道上重复出现的 STOP 路面文字供 CARLA 模型提前减速，同一地点只执行一次停车。
 
@@ -376,7 +376,7 @@ OpenDRIVE 解析时把 `StopLine` 与 `Stencil_*` 转换为 `pavement_marks[].ki
 
 ### 换道许可
 
-按 [ASAM OpenDRIVE 1.8.1 道路标线规范](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.8.1/specification/11_lanes/11_08_road_markings.html)，`increase` 和 `decrease` 分别允许向编号更大和更小的车道移动。`-2 → -1` 属于 `increase`，`2 → 1` 属于 `decrease`。`none` 禁止双向换道，`both` 允许双向换道。缺省值为 `both`，单凭实线外观无法确定许可。
+按 [ASAM OpenDRIVE 1.9 道路标线规范](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.9.0/specification/11_lanes/11_09_lane_road_markings.html)，`increase` 和 `decrease` 分别允许向编号更大和更小的车道移动。`-2 → -1` 属于 `increase`，`2 → 1` 属于 `decrease`。`none` 禁止双向换道，`both` 允许双向换道。缺省值为 `both`，单凭实线外观无法确定许可。
 
 车辆仍能观测禁换边界另一侧的交通。创建交通世界时，系统按道路、车道段和共用边界建立方向限制索引。反向车道用车道段长度减去行驶里程，得到参考线方向的段内偏移。标线从自身起点生效，到下一条记录起点失效。
 

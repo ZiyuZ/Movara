@@ -60,6 +60,17 @@ cli=.cache/target/debug/movara-scene
 
 `junction_turns` 使用 `道路编号:经过次序:进口车道编号:方向` 标识一次通行。方向为 `Left`、`Through` 或 `Right`。经过次序沿源参考线从 0 开始，只有自交时才有第二次经过。例如 `{"kind":"junction_turns","id":"auto:1+2","prohibited":["1:0:-1:Left"]}` 禁止道路 1 的 -1 车道在此路口左转。道路切段后仍使用源道路编号。同一进口车道转入支路的多个目标车道时，附加连接在方向前加 `toN`，其中 N 为目标车道编号的绝对值。例如 `1:0:-1:to2:Left` 表示转入支路第二车道的附加左转连接。
 
+### 校验施工车道层
+
+```sh
+"$cli" .local/works.movara.json validate
+"$cli" .local/works.movara.json validate-roadworks
+```
+
+`validate` 按永久层编译。`temporary_layers` 统计带临时层的道路数，`direct_junctions` 统计直接路口数。`validate-roadworks` 在工程副本上启用所有施工段，返回修订标识、车道段、行驶车道、人行道和车道接缝数量。两个命令都保留工程与撤销历史。
+
+施工范围的起点和终点需要与永久车道段边界重合。范围内部允许两层使用不同的分段和车道数量。跨层时根据目标层选择连接，并从当前里程重新计算横向偏移。没有临时层、切换位置不支持或目标车道缺失时，命令返回错误。临时层的保留和导出可独立于施工路网校验。
+
 ### 静态路网导出
 
 ```sh
@@ -67,12 +78,12 @@ cli=.cache/target/debug/movara-scene
 "$cli" .local/town.movara.json export-xodr --output .local/town-export.xodr
 ```
 
-`export-xodr` 从当前工程修订生成新的 OpenDRIVE 1.8 静态路网，目标路径必须以 `.xodr` 结尾。支持 `--expect-base`。输出已有文件时操作失败。结果列出 `base`、`profile`、`output` 和 `warnings`。先检查警告再向其他工具交付。
+`export-xodr` 从当前工程修订生成新的 OpenDRIVE 1.9 静态路网，目标路径必须以 `.xodr` 结尾。支持 `--expect-base`。输出已有文件时操作失败。结果列出 `base`、`profile`、`output` 和 `warnings`。先检查警告再向其他工具交付。
 
 | 内容 | 交换范围 |
 | --- | --- |
 | 几何与横断面 | 直线、圆弧、缓和曲线、参数三次曲线、纵断面、横坡、车道偏移、宽度、标线和限速。导入的车道边界转换为分段宽度 |
-| 路网与设施 | 已解析的物理路段、普通路口连接、车道前后继、信号及引用、对象位置与轮廓。保留原坐标参考文本 |
+| 路网与设施 | 已解析的物理路段、普通路口和直接路口、永久与临时车道层、多前驱与多后继、信号及引用、对象位置、半径与轮廓。保留原坐标参考文本 |
 | 明确拒绝 | 空工程、未固化的参考线变形、依赖 Movara 专用路径的渐变、零宽端点上的车道连接、依赖内部封闭边的路口 |
 | 仅工程保留 | 控制点、覆盖来源、修订、实验状态、未建模属性、外部控制器、坐标偏移与厂商扩展。源文件以 `source` 保存。警告列出已统计的未交换元素，未穷举全部属性 |
 

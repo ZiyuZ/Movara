@@ -45,10 +45,12 @@
 
 ## OpenDRIVE 交换约定
 
-[ASAM OpenDRIVE](https://www.asam.net/standards/detail/opendrive/) 定义静态道路网络，文件扩展名为 `.xodr`。道路层尽量遵循标准中可互操作的语义。工程另存控制点、自动生成关系、手工覆盖和撤销历史。实验事件、参与者行为、动态放行状态和记录归实验与运行层。
+[ASAM OpenDRIVE](https://www.asam.net/standards/detail/opendrive/) 定义静态道路网络，文件扩展名为 `.xodr`。道路层以 [1.9 版规范](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.9.0/specification/index.html)为交换目标。工程另存控制点、自动生成关系、手工覆盖和撤销历史。实验事件、参与者行为、动态放行状态和记录归实验与运行层。
 
-- [车道段](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.8.1/specification/11_lanes/11_03_lane_sections.html)描述沿参考线变化的横断面。[车道几何](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.8.1/specification/11_lanes/11_06_lane_geometry.html)可用相对宽度或绝对横向边界描述。同侧全部使用边界时，在相邻边界的全部分段点上平移三次多项式并相减。右侧反向取差。校验端点和内部极值，导出统一使用宽度。
-- [车道连接](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.8.1/specification/11_lanes/11_05_lane_link.html)的前驱和后继按参考线方向定义。物理连接处两端都要有非零宽度。渐变尖端不能直接填写车道连接。可行驶曲线与物理带的宽度应分别处理。
-- [普通路口](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.8.1/specification/12_junctions/12_02_common_junctions.html)使用连接道路表达转向。[直接路口](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.8.1/specification/12_junctions/12_06_direct_junctions.html)适用于满足规范条件的无交叉分合流。路段内部一般宽度变化保留在横断面中。
+- [车道层](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.9.0/specification/11_lanes/11_02_lane_layers.html)分为永久层和可选的临时层。每层独立记录车道段、偏移和连接目标。核对施工范围时，取两层车道段、偏移和宽度曲线的所有分段点，在每个区间内检查左右外缘之差的端点和极值。
+- [车道段](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.9.0/specification/11_lanes/11_04_lane_sections.html)描述沿参考线变化的横断面。[车道几何](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.9.0/specification/11_lanes/11_07_lane_geometry.html)可用相对宽度或绝对横向边界描述。同侧全部使用边界时，在相邻边界的全部分段点上平移三次多项式并相减。右侧反向取差。校验端点和内部极值，导出统一使用宽度。
+- [车道连接](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.9.0/specification/11_lanes/11_06_lane_link.html)的前驱和后继按参考线方向定义。一个端点可以连接多个车道，按目标层分别保存。只有唯一且无临时分支的永久接缝才参与共享宽度编辑。物理连接处两端都要有非零宽度。渐变尖端不能直接填写车道连接。可行驶曲线与物理带的宽度应分别处理。
+- [普通路口](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.9.0/specification/12_junctions/12_02_common_junctions.html)使用连接道路表达转向。[直接路口](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.9.0/specification/12_junctions/12_06_direct_junctions.html)适用于满足规范条件的无交叉分合流。直接路口的入口通过 `linkedRoad`、接触端和车道对指向出口，保留重叠长度 `overlapZone`。禁转作用于入口和出口之间的边。路段内部一般宽度变化保留在横断面中。
+- [对象轮廓](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.9.0/specification/13_objects/13_02_object_outline.html)可记录道路坐标角点、局部角点和局部曲线。圆柱体用半径表示。信号和对象可分别标记为临时或失效。模型保留失效记录，编译时排除失效设施及其信号引用。
 
 导出以当前修订的物理路网为准。验证分为 XML 结构检查、重导入后的几何与通行比较、第三方工具语义检查。三者覆盖范围不同。具体支持项和失败条件见[静态路网导出](cli.md#静态路网导出)。
