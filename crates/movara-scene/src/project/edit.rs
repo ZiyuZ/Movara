@@ -733,6 +733,26 @@ impl LayoutEdit {
                 layout.roads.insert(at, *road);
                 undo.push(Self::RemoveRoad { id })
             }
+            Self::DeleteRoads { ids } => removal::delete(layout, &ids, undo)?,
+            Self::JunctionRecord { id, index, record } => {
+                if record.as_ref().is_some_and(|r| r.id != id) || index > layout.junctions.len() {
+                    return Err(invalid("Invalid junction record"));
+                }
+                let existing = layout.junctions.iter().position(|j| j.id == id);
+                if existing.is_some_and(|at| at != index) || existing.is_none() && record.is_none()
+                {
+                    return Err(invalid("Unexpected junction position"));
+                }
+                let previous = existing.map(|at| Box::new(layout.junctions.remove(at)));
+                if let Some(j) = record {
+                    layout.junctions.insert(index, *j);
+                }
+                undo.push(Self::JunctionRecord {
+                    id,
+                    index,
+                    record: previous,
+                });
+            }
             Self::RemoveRoad { id } => {
                 let at = index(&id)?;
                 let road = Box::new(layout.roads.remove(at));

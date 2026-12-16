@@ -324,5 +324,6 @@ impl RoadProject {
 }
 mod edit;
 mod paint;
+mod removal;
 #[cfg(test)]
 mod tests;

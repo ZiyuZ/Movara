@@ -357,6 +357,17 @@ pub enum LayoutEdit {
         /// Preserve the order used for compiled lane indices when restoring a road.
         index: Option<usize>,
     },
+    /// Remove source roads together and detach their surviving neighbours.
+    DeleteRoads {
+        ids: BTreeSet<String>,
+    },
+    /// Exact source junction replacement for reversible topology changes.
+    JunctionRecord {
+        id: String,
+        index: usize,
+        record: Option<Box<movara_core::road_layout::JunctionSpec>>,
+    },
+    /// Low-level record operation used by replacements, splits and history.
     RemoveRoad {
         id: String,
     },
