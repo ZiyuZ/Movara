@@ -346,6 +346,7 @@ fn parse_lane(node: Node<'_, '_>) -> Result<LaneSpec, CoreError> {
     Ok(LaneSpec {
         tapers: vec![],
         width_controls: vec![],
+        seam_width: None,
         id,
         lane_type,
         widths,

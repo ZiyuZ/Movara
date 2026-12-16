@@ -127,16 +127,19 @@ fn invalid_links_do_not_change_the_revision() -> Result<(), CoreError> {
     }
     edit(&mut p, links(vec![link(-2, "1", -1)]))?;
     let base = p.base();
+    let error = edit(
+        &mut p,
+        LayoutEdit::StreetLanes {
+            id: "1".into(),
+            forward: 1,
+            reverse: 2,
+        },
+    )
+    .unwrap_err()
+    .to_string();
     assert!(
-        edit(
-            &mut p,
-            LayoutEdit::StreetLanes {
-                id: "1".into(),
-                forward: 1,
-                reverse: 2
-            }
-        )
-        .is_err()
+        error.contains("1 (-2) → 1 (-1) at junction auto:1+2"),
+        "{error}"
     );
     assert_eq!(p.base(), base);
     edit(&mut p, links(vec![]))?;
@@ -303,5 +306,31 @@ fn resize_coalesces_an_explicit_turn_that_becomes_automatic() -> Result<(), Core
     assert_eq!(after, baseline);
     assert_eq!(p.transact(p.base(), ProjectAction::Undo)?.unwrap(), before);
     assert_eq!(p.transact(p.base(), ProjectAction::Redo)?.unwrap(), after);
+    Ok(())
+}
+
+#[test]
+fn a_local_merge_coalesces_only_the_matching_manual_turn() -> Result<(), CoreError> {
+    let mut p = cross()?;
+    let old = link(-1, "2", 2);
+    let before = edit(&mut p, links(vec![old.clone()]))?;
+    let e = LayoutEdit::StreetLaneCount {
+        road: "1".into(),
+        side: -1,
+        start: 25.,
+        end: 72.,
+        count: 1,
+        mode: movara_core::road_layout::TaperMode::Shared,
+    };
+    let build = p.transact_build(p.base(), ProjectAction::Apply(vec![e.clone()]))?;
+    assert_eq!(
+        build.turn_adjustments,
+        [movara_scene::TurnAdjustment::AutomaticConnection {
+            junction: "auto:1+2".into(),
+            link: old
+        }]
+    );
+    assert_eq!(build.network.unwrap(), edit(&mut cross()?, e)?);
+    assert_eq!(p.transact(p.base(), ProjectAction::Undo)?.unwrap(), before);
     Ok(())
 }

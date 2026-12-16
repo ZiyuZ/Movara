@@ -126,6 +126,9 @@ pub struct LaneSpec {
     /// Section-local target widths over the original imported polynomials.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub width_controls: Vec<[f64; 2]>,
+    /// Shared target at the next section in increasing reference order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seam_width: Option<f64>,
     pub id: i32,
     pub lane_type: String,
     pub widths: Vec<CubicPoly>,

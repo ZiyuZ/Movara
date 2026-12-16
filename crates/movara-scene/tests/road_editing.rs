@@ -446,11 +446,13 @@ fn willow_circle_rebuilds_from_the_project_and_replays_each_edit() -> Result<(),
     let before = p.compile()?.unwrap();
     assert_eq!(before.junction_centers.len(), 5);
     assert_eq!(p.junction_approaches("auto:2+6")[0].crossing, Some(5.));
-    for _ in 0..3 {
+    let right = &p.layout().roads[4].lane_sections[0].right;
+    assert_eq!([right[2].tapers.len(), right[3].tapers.len()], [2, 2]);
+    for _ in 0..4 {
         p.transact(p.base(), ProjectAction::Undo)?;
     }
     assert!(p.layout().roads.is_empty());
-    for _ in 0..3 {
+    for _ in 0..4 {
         p.transact(p.base(), ProjectAction::Redo)?;
     }
     assert_eq!(p.compile()?.unwrap(), before);

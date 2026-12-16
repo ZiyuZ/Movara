@@ -408,7 +408,7 @@ fn resolve_streets<'a>(
             let mut span = crate::RoadSpan::straight(source.id.clone(), start, end);
             span.first_section = section::index_at(source, start);
             if source.auto_junctions {
-                tapers::shape(&mut part, start, end, &mut span.removed)?;
+                tapers::shape(&mut part, start, end, &mut span.curbs)?;
             } else {
                 imports::slice(&mut part, start, end, source);
             }

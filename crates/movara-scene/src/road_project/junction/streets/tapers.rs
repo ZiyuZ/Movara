@@ -16,12 +16,9 @@ pub(super) fn validate(road: &RoadSpec) -> Result<(), CoreError> {
                 }
             }
             for t in &l.tapers {
-                if closed(road)
-                    || i == 0
-                    || i + 1 + usize::from(section::has_walk(side)) != side.len()
-                {
+                if closed(road) || i == 0 || l.lane_type != "driving" {
                     return Err(invalid(
-                        "Choose the outermost of at least two driving lanes on an open street",
+                        "Choose a lane with an inner neighbour on an open street",
                     ));
                 }
                 let inner = &side[i - 1];
@@ -43,17 +40,45 @@ pub(super) fn validate(road: &RoadSpec) -> Result<(), CoreError> {
                 let merging = (t.tip > t.wide) == (l.id < 0);
                 if merging
                     && t.mode != TaperMode::Shared
-                    && !inner
-                        .road_marks
-                        .first()
-                        .is_some_and(|m| m.lane_change == "both")
+                    && !merge_window_open(inner, t.wide, l.id.signum())
                 {
                     return Err(invalid("Use a broken divider for an advance merge"));
                 }
             }
         }
+        // Consecutive sections can remove several outer lanes. Every
+        // active lane still needs its inner neighbour at full width.
+        for s in side
+            .iter()
+            .flat_map(|l| &l.tapers)
+            .flat_map(|t| [t.tip, t.wide])
+        {
+            let mut full = true;
+            for lane in side.iter().filter(|l| l.lane_type == "driving") {
+                let factor = section::width_factor(lane, s);
+                if !full && factor > 0. {
+                    return Err(invalid(
+                        "Change lanes in order from the curb and keep the inner lanes continuous",
+                    ));
+                }
+                full = factor == 1.;
+            }
+        }
     }
     Ok(())
+}
+
+fn merge_window_open(inner: &movara_core::road_layout::LaneSpec, wide: f64, sign: i32) -> bool {
+    let other = wide + 20. * f64::from(sign);
+    let (lo, hi) = (wide.min(other), wide.max(other));
+    inner.road_marks.iter().enumerate().all(|(i, m)| {
+        m.s_offset >= hi
+            || inner
+                .road_marks
+                .get(i + 1)
+                .is_some_and(|n| n.s_offset <= lo)
+            || m.lane_change == "both"
+    })
 }
 
 pub(super) fn add_cuts(
@@ -111,53 +136,53 @@ pub(super) fn shape(
     part: &mut RoadSpec,
     start: f64,
     end: f64,
-    removed: &mut [Option<i32>; 2],
+    curbs: &mut [Option<(i32, i32)>; 2],
 ) -> Result<(), CoreError> {
     let section = &mut part.lane_sections[0];
     for side in [&mut section.left, &mut section.right] {
-        let Some(i) = side.iter().rposition(|l| !l.tapers.is_empty()) else {
-            continue;
-        };
-        let narrow = section::width_factor(&side[i], (end + start) / 2.) == 0.;
-        let tapers = std::mem::take(&mut side[i].tapers);
-        if tapers.is_empty() {
-            continue;
-        }
-        // Cuts isolate every wedge. Only the local wedge reaches the runtime.
-        let Some(t) = tapers
-            .iter()
-            .find(|t| start == t.wide.min(t.tip) && end == t.wide.max(t.tip))
-        else {
-            for t in &tapers {
-                if (t.tip > t.wide) == (side[i].id < 0)
-                    && t.mode != TaperMode::Shared
-                    && (start == t.wide || end == t.wide)
-                    && part.length < 20.
-                {
-                    return Err(invalid(
-                        "Leave at least 20 m before the transition for lane changes",
-                    ));
+        let original = side.len() - usize::from(section::has_walk(side));
+        for i in (1..original).rev() {
+            let narrow = section::width_factor(&side[i], (end + start) / 2.) == 0.;
+            let tapers = std::mem::take(&mut side[i].tapers);
+            if tapers.is_empty() {
+                continue;
+            }
+            // Cuts isolate every wedge. Only the local wedge reaches the runtime.
+            let Some(t) = tapers
+                .iter()
+                .find(|t| start == t.wide.min(t.tip) && end == t.wide.max(t.tip))
+            else {
+                for t in &tapers {
+                    if (t.tip > t.wide) == (side[i].id < 0)
+                        && t.mode != TaperMode::Shared
+                        && (start == t.wide || end == t.wide)
+                        && part.length + 1e-7 < 20.
+                    {
+                        return Err(invalid(
+                            "Leave at least 20 m before the transition for lane changes",
+                        ));
+                    }
                 }
+                if narrow {
+                    curbs[usize::from(side[i].id > 0)] = Some((i as i32, original as i32));
+                    section::remove_outer(side, i);
+                }
+                continue;
+            };
+            let (wide, tip) = (t.wide, t.tip);
+            let local = LaneTaper {
+                wide: wide - start,
+                tip: tip - start,
+                mode: t.mode,
+            };
+            side[i].widths = local.scaled_widths(&side[i].widths)?;
+            side[i].tapers.push(local);
+            side[i - 1].road_marks.clear();
+            match t.mode {
+                TaperMode::Shared => {}
+                TaperMode::Inner => side[i].lane_type = "taper".into(),
+                TaperMode::Outer => side[i - 1].lane_type = "taper".into(),
             }
-            if narrow {
-                removed[usize::from(side[i].id > 0)] = Some(side[i].id);
-                section::remove_outer(side, i);
-            }
-            continue;
-        };
-        let (wide, tip) = (t.wide, t.tip);
-        let local = LaneTaper {
-            wide: wide - start,
-            tip: tip - start,
-            mode: t.mode,
-        };
-        side[i].widths = local.scaled_widths(&side[i].widths)?;
-        side[i].tapers.push(local);
-        side[i - 1].road_marks.clear();
-        match t.mode {
-            TaperMode::Shared => {}
-            TaperMode::Inner => side[i].lane_type = "taper".into(),
-            TaperMode::Outer => side[i - 1].lane_type = "taper".into(),
         }
     }
     Ok(())

@@ -572,3 +572,40 @@ fn persisted_history_and_clones_keep_separate_road_revisions() {
     );
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn review_lane_counts_and_downstream_rules_before_writing_a_project() {
+    use movara_scene::{LayoutEdit, ProjectAction, RoadProject};
+    let mut p = RoadProject::blank("Review".into());
+    let edits = vec![
+        p.draw_street([-250., 0.], None, [100., 0.], false, [1, 1])
+            .unwrap(),
+    ];
+    p.transact(p.base(), ProjectAction::Apply(edits)).unwrap();
+    let cross = p
+        .draw_street([0., -100.], None, [0., 100.], false, [1, 1])
+        .unwrap();
+    let rule = LayoutEdit::JunctionTurns {
+        id: "auto:1+2".into(),
+        prohibited: ["1:0:-1:Right".into()].into(),
+    };
+    p.transact(p.base(), ProjectAction::Apply(vec![cross, rule]))
+        .unwrap();
+    let file =
+        std::env::temp_dir().join(format!("movara-review-{}.movara.json", p.base().project_id));
+    let source = serde_json::to_vec(&p).unwrap();
+    fs::write(&file, &source).unwrap();
+    let request = json!([{"kind":"street_lane_count","road":"1","side":-1,
+        "start":40,"end":156,"count":3,"mode":"shared"}]);
+    let output = invoke(
+        file.to_str().unwrap(),
+        &["apply", "--dry-run"],
+        request,
+        true,
+    );
+    assert_eq!(fs::read(&file).unwrap(), source);
+    fs::remove_file(&file).unwrap();
+    assert_eq!(output["turn_adjustments"][0]["junction"], "auto:1+2");
+    assert_eq!(output["turn_adjustments"][0]["previous"]["lane"], -1);
+    assert_eq!(output["turn_adjustments"][0]["current"]["lane"], -3);
+}

@@ -104,3 +104,73 @@ fn invalid_section_edits_are_atomic() -> Result<(), CoreError> {
     }
     Ok(())
 }
+
+#[test]
+fn one_seam_target_edits_both_sides_and_preserves_local_overrides() -> Result<(), CoreError> {
+    let mut p = project()?;
+    let set = |width| LayoutEdit::ImportedSeamWidth {
+        road: "r".into(),
+        section: 0,
+        lane: -1,
+        width,
+    };
+    p.transact(
+        p.base(),
+        ProjectAction::Apply(vec![widths(-1, vec![[15., 4.5]])]),
+    )?;
+    let before = p.layout().clone();
+    let change = || ProjectAction::Apply(vec![set(Some(4.2))]);
+    let net = p.transact(p.base(), change())?;
+    let resolved = p.resolved_layout()?;
+    let lanes = &resolved.roads[0].lane_sections;
+    for (i, s, slope) in [(0, 40., 0.), (1, 0., 0.02)] {
+        let (value, derivative) = at(&lanes[i].right[0].widths, s);
+        assert!((value - 4.2).abs() < 1e-9);
+        assert!((derivative - slope).abs() < 1e-9);
+        assert_eq!(
+            before.roads[0].lane_sections[i].right[0].widths,
+            p.layout().roads[0].lane_sections[i].right[0].widths
+        );
+    }
+    assert!((at(&lanes[1].right[0].widths, 15.).0 - 4.5).abs() < 1e-9);
+    let mut p: RoadProject = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+    assert_eq!(p.compile()?, net);
+    let accepted = p.clone();
+    for invalid in [
+        set(Some(0.)),
+        LayoutEdit::ImportedSeamWidth {
+            road: "r".into(),
+            section: 1,
+            lane: -2,
+            width: Some(3.),
+        },
+    ] {
+        assert!(
+            p.transact(p.base(), ProjectAction::Apply(vec![invalid]))
+                .is_err()
+        );
+        assert_eq!(p, accepted);
+    }
+    p.transact(p.base(), ProjectAction::Undo)?;
+    assert_eq!(p.layout(), &before);
+    p.transact(p.base(), change())?;
+    p.transact(p.base(), ProjectAction::Apply(vec![set(None)]))?;
+    assert_eq!(p.layout(), &before);
+    Ok(())
+}
+
+#[test]
+fn seams_require_a_unique_reciprocal_link_and_matching_widths() -> Result<(), CoreError> {
+    let mut road = project()?.layout().roads[0].clone();
+    let seams = |road: &movara_core::road_layout::RoadSpec| movara_scene::width_seams(road).len();
+    assert_eq!(seams(&road), 1);
+    road.lane_sections[1].right[0].predecessor_id = None;
+    assert_eq!(seams(&road), 0);
+    road.lane_sections[1].right[0].predecessor_id = Some(-1);
+    road.lane_sections[1].right[1].predecessor_id = Some(-1);
+    assert_eq!(seams(&road), 0);
+    road.lane_sections[1].right[1].predecessor_id = None;
+    road.lane_sections[1].right[0].widths[0].a += 0.2;
+    assert_eq!(seams(&road), 0);
+    Ok(())
+}

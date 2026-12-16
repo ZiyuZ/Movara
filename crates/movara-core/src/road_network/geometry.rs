@@ -43,7 +43,9 @@ impl RoadNetwork {
                     .lane_sections
                     .iter()
                     .flat_map(|s| s.left.iter().chain(&s.right))
-                    .any(|l| !l.width_controls.is_empty() || l.tapers.len() > 1)
+                    .any(|l| {
+                        !l.width_controls.is_empty() || l.seam_width.is_some() || l.tapers.len() > 1
+                    })
             {
                 return Err(map_error(format!(
                     "Resolve street {} in the scene compiler before building the network",

@@ -4,15 +4,16 @@ mod project;
 pub use project::{
     ApproachControl, ApproachLayout, ApproachSign, JunctionControl, JunctionGeometry, LayoutEdit,
     ProjectAction, ProjectRevision, RoadProject, RoadSettings, RoadSpan, SceneBuild, StreetLink,
+    TurnAdjustment,
 };
 mod road_project;
 pub use road_project::profile::vertical_profile;
 mod sight;
 pub use changes::draft_changes;
 pub use road_project::{
-    FitReport, ImportedMovement, can_intersect_import, compile_road_project, curved_street,
-    edit_draft, imported_movements, junction_options, road_station, source_station,
-    straight_street, street_station,
+    FitReport, ImportedMovement, WidthSeam, can_intersect_import, compile_road_project,
+    curved_street, edit_draft, imported_movements, junction_options, road_station, source_station,
+    straight_street, street_station, width_seams,
 };
 pub use sight::sight_line;
 

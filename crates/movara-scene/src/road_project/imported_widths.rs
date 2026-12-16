@@ -3,24 +3,104 @@
 use super::*;
 use std::borrow::Cow;
 
+/// A one-to-one continuation, addressed from the earlier section.
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+pub struct WidthSeam {
+    pub section: usize,
+    pub lane: i32,
+    pub next: i32,
+    pub station: f64,
+    pub original: f64,
+    pub width: Option<f64>,
+}
+
+pub fn width_seams(road: &RoadSpec) -> Vec<WidthSeam> {
+    let mut seams = vec![];
+    if road.auto_junctions || road.reference_controls.is_empty() {
+        return seams;
+    }
+    for (section, pair) in road.lane_sections.windows(2).enumerate() {
+        let (a, b) = (&pair[0], &pair[1]);
+        if !(0.0..b.s).contains(&a.s) || b.s > road.length || !b.s.is_finite() {
+            continue;
+        }
+        for (from, to) in [(&a.left, &b.left), (&a.right, &b.right)] {
+            for l in from {
+                if !matches!(l.lane_type.as_str(), "driving" | "sidewalk")
+                    || l.widths.first().is_none_or(|w| w.s0 != 0.)
+                {
+                    continue;
+                }
+                let Some(next) = to.iter().find(|n| {
+                    Some(n.id) == l.successor_id
+                        && n.predecessor_id == Some(l.id)
+                        && n.lane_type == l.lane_type
+                }) else {
+                    continue;
+                };
+                let Some(base) = next.widths.first().filter(|w| w.s0 == 0.) else {
+                    continue;
+                };
+                let width = section::nominal_width(l, b.s - a.s);
+                if !(1.0..=12.).contains(&width)
+                    || (base.a - width).abs() > 1e-5
+                    || from
+                        .iter()
+                        .any(|v| v.id != l.id && v.successor_id == Some(next.id))
+                    || to
+                        .iter()
+                        .any(|v| v.id != next.id && v.predecessor_id == Some(l.id))
+                {
+                    continue;
+                }
+                seams.push(WidthSeam {
+                    section,
+                    lane: l.id,
+                    next: next.id,
+                    station: b.s,
+                    original: width,
+                    width: l.seam_width,
+                });
+            }
+        }
+    }
+    seams
+}
+
 pub(super) fn apply(layout: &mut Cow<'_, RoadLayout>) -> Result<(), CoreError> {
     if !layout
         .roads
         .iter()
         .flat_map(|r| &r.lane_sections)
         .flat_map(|s| s.left.iter().chain(&s.right))
-        .any(|l| !l.width_controls.is_empty())
+        .any(|l| !l.width_controls.is_empty() || l.seam_width.is_some())
     {
         return Ok(());
     }
     layout.validate_parameters()?;
     for road in &mut layout.to_mut().roads {
+        let seams = width_seams(road);
         let mut end = road.length;
-        for section in road.lane_sections.iter_mut().rev() {
+        for (index, section) in road.lane_sections.iter_mut().enumerate().rev() {
             let length = end - section.s;
             end = section.s;
             for lane in section.left.iter_mut().chain(&mut section.right) {
-                if lane.width_controls.is_empty() {
+                let start = seams
+                    .iter()
+                    .find(|s| s.section + 1 == index && s.next == lane.id)
+                    .and_then(|s| s.width);
+                let stop = lane.seam_width.take();
+                if let Some(w) = stop
+                    && (!(1.0..=12.).contains(&w)
+                        || !seams
+                            .iter()
+                            .any(|s| s.section == index && s.lane == lane.id))
+                {
+                    return Err(invalid(
+                        "Choose a continuous imported seam and a width of 1 to 12 m",
+                    ));
+                }
+                if lane.width_controls.is_empty() && start.is_none() && stop.is_none() {
                     continue;
                 }
                 if road.reference_controls.is_empty()
@@ -32,7 +112,7 @@ pub(super) fn apply(layout: &mut Cow<'_, RoadLayout>) -> Result<(), CoreError> {
                         "Choose an imported driving lane or sidewalk with a width profile",
                     ));
                 }
-                lane.widths = adjusted(lane, length)?;
+                lane.widths = adjusted(lane, length, start, stop)?;
                 lane.width_controls.clear();
             }
         }
@@ -40,8 +120,13 @@ pub(super) fn apply(layout: &mut Cow<'_, RoadLayout>) -> Result<(), CoreError> {
     Ok(())
 }
 
-fn adjusted(lane: &LaneSpec, length: f64) -> Result<Vec<CubicPoly>, CoreError> {
-    let mut offsets = vec![[0., 0.]];
+fn adjusted(
+    lane: &LaneSpec,
+    length: f64,
+    start: Option<f64>,
+    stop: Option<f64>,
+) -> Result<Vec<CubicPoly>, CoreError> {
+    let mut offsets = vec![[0., start.map_or(0., |w| w - lane.widths[0].a)]];
     for &[s, w] in &lane.width_controls {
         if !s.is_finite()
             || s - offsets.last().unwrap()[0] < 0.1
@@ -54,7 +139,10 @@ fn adjusted(lane: &LaneSpec, length: f64) -> Result<Vec<CubicPoly>, CoreError> {
         }
         offsets.push([s, w - section::nominal_width(lane, s)]);
     }
-    offsets.push([length, 0.]);
+    offsets.push([
+        length,
+        stop.map_or(0., |w| w - section::nominal_width(lane, length)),
+    ]);
     let mut result = Vec::new();
     for pair in offsets.windows(2) {
         let [[start, lo], [end, hi]] = [pair[0], pair[1]];

@@ -415,13 +415,17 @@ pub(super) fn connect(
             direction_arrow(&mut roads[a.road], src, allowed)?;
         }
     }
-    if !links.is_empty() {
-        return Err(invalid(
-            "Remove the manual connection before changing its lane or direction",
-        ));
+    if let Some(link) = links.first() {
+        return Err(invalid(format!(
+            "Review connection {} ({}) → {} ({}) at junction {} before changing lanes",
+            link.from, link.lane, link.to, link.target, junction.id
+        )));
     }
-    if !prohibited.is_empty() {
-        return Err(invalid("Unknown movement at generated junction"));
+    if let Some(key) = prohibited.first() {
+        return Err(invalid(format!(
+            "Review restricted movement {key} at junction {} before changing lanes",
+            junction.id
+        )));
     }
     Ok(())
 }

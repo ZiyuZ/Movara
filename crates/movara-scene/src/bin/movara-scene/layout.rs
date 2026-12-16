@@ -107,7 +107,7 @@ pub(super) fn run(
                     ProjectAction::Apply(serde_json::from_value(edits)?)
                 }
             };
-            let network = project.transact(project.base(), action)?;
+            let build = project.transact_build(project.base(), action)?;
             serde_json::to_writer(&mut digest, &project)?;
             let token = format!("{:x}", digest.finalize());
             if expected.is_some_and(|s| s != token) {
@@ -115,7 +115,8 @@ pub(super) fn run(
                     "Preview mismatch. Check the source and edits, then preview again.".into(),
                 );
             }
-            let mut result = report(&project, network.as_ref())?;
+            let mut result = report(&project, build.network.as_ref())?;
+            result["turn_adjustments"] = json!(build.turn_adjustments);
             result["preview"] = json!(token);
             if let Some(dest) = output {
                 save(dest, &project, &mut result)?;

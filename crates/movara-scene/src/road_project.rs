@@ -11,6 +11,7 @@ pub use fit::{FitReport, curved_street};
 pub(crate) use fit::{extend_street, fit_street, prepend_street};
 mod authoring;
 mod imported_widths;
+pub use imported_widths::{WidthSeam, width_seams};
 mod junction;
 use super::invalid;
 pub use authoring::edit_draft;
@@ -358,6 +359,7 @@ fn lane(id: i32, solid: bool) -> LaneSpec {
     LaneSpec {
         tapers: vec![],
         width_controls: vec![],
+        seam_width: None,
         id,
         lane_type: if id == 0 { "none" } else { "driving" }.into(),
         widths: if id == 0 {

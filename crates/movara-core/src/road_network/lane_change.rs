@@ -318,6 +318,39 @@ impl Neighbors {
         neighbors
     }
 
+    // A change reserves the adjacent lane immediately. A compiled cut can
+    // put its nearest follower just upstream of station zero. Keep the gap in
+    // the target lane's coordinates and use the same observed occupants.
+    fn target_gap(
+        target: &DirectedLane,
+        network: &RoadNetwork,
+        occupants: &LaneOccupants,
+        vehicle_id: u64,
+        at: f64,
+    ) -> Self {
+        let mut gap = Self::at(&occupants[target.index], vehicle_id, at);
+        let mut lane = target;
+        let mut offset = 0.;
+        while gap.behind.is_none() && at + offset < 60. {
+            let [previous] = lane.predecessors.as_slice() else {
+                break;
+            };
+            let upstream = &network.driving_lanes[*previous];
+            if upstream.is_junction_lane
+                || upstream.successors.len() != 1
+                || upstream.index == target.index
+            {
+                break;
+            }
+            offset += upstream.length;
+            gap.behind = Self::at(&occupants[*previous], vehicle_id, f64::INFINITY)
+                .behind
+                .map(|(id, s, v)| (id, s - offset, v));
+            lane = upstream;
+        }
+        gap
+    }
+
     pub(super) fn leader(&self, station: f64, cruise: f64) -> (f64, f64) {
         self.ahead.map_or((f64::INFINITY, cruise), |(_, s, speed)| {
             (s - station, speed)
@@ -553,7 +586,14 @@ impl OpenWorldTraffic {
             station + vehicle.lc2013.merge_range(true, length + params.min_gap_m) + speed * dt;
         let mut best = None;
         for target in adjacent {
-            if target.merge_into.is_some() || lane.merge_into.is_some_and(|i| i != target.index) {
+            // Follow the selected path through a taper. A second lateral
+            // manoeuvre here would reserve a third lane while the two
+            // converging paths are already sharing pavement.
+            if lane.taper_lane.is_some()
+                || target.taper_lane.is_some()
+                || target.merge_into.is_some()
+                || lane.merge_into.is_some_and(|i| i != target.index)
+            {
                 continue;
             }
             let target_s = lane.parallel_station(target, station);
@@ -668,7 +708,8 @@ impl OpenWorldTraffic {
             if self.hazard_distance(view, target_pose, dimensions) <= 30.0 {
                 continue;
             }
-            let neighbors = Neighbors::at(&occupants[target.index], vehicle.id, target_s);
+            let neighbors =
+                Neighbors::target_gap(target, &self.network, occupants, vehicle.id, target_s);
             if let Some(frame) = view
                 && !neighbors.observed_gap_safe(
                     target,

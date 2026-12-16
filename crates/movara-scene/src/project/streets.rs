@@ -194,9 +194,11 @@ pub(super) fn detach(
 }
 
 mod connection;
+mod transitions;
+pub(super) use transitions::change_count;
 mod cross_section;
 use cross_section::check_counts;
-pub(super) use cross_section::{resize, sidewalks};
+pub(super) use cross_section::{reconcile_turns, resize, sidewalks};
 
 fn guided(r: &RoadSpec) -> bool {
     !r.control_points.is_empty()
@@ -314,29 +316,29 @@ fn set_path(road: &mut RoadSpec, points: &[Point], radii: &[Option<f64>]) -> Res
 fn split_transitions(part: &mut RoadSpec, start: f64, end: f64) -> Result<(), CoreError> {
     let cross = &mut part.lane_sections[0];
     for side in [&mut cross.left, &mut cross.right] {
-        let Some(i) = side.iter().position(|l| !l.tapers.is_empty()) else {
-            continue;
-        };
-        let lane = &mut side[i];
-        let narrow = section::width_factor(lane, (start + end) / 2.) == 0.;
-        for t in &lane.tapers {
-            let (a, b) = (t.tip.min(t.wide), t.tip.max(t.wide));
-            if a < end && b > start && (a < start || b > end) {
-                return Err(invalid(
-                    "Split on a constant section outside the lane transition",
-                ));
+        let n = side.len() - usize::from(section::has_walk(side));
+        for i in (1..n).rev() {
+            let lane = &mut side[i];
+            let narrow = section::width_factor(lane, (start + end) / 2.) == 0.;
+            for t in &lane.tapers {
+                let (a, b) = (t.tip.min(t.wide), t.tip.max(t.wide));
+                if a < end && b > start && (a < start || b > end) {
+                    return Err(invalid(
+                        "Split on a constant section outside the lane transition",
+                    ));
+                }
             }
-        }
-        lane.tapers.retain_mut(|t| {
-            if t.tip.max(t.wide) <= start || t.tip.min(t.wide) >= end {
-                return false;
+            lane.tapers.retain_mut(|t| {
+                if t.tip.max(t.wide) <= start || t.tip.min(t.wide) >= end {
+                    return false;
+                }
+                t.wide -= start;
+                t.tip -= start;
+                true
+            });
+            if narrow && lane.tapers.is_empty() {
+                section::remove_outer(side, i);
             }
-            t.wide -= start;
-            t.tip -= start;
-            true
-        });
-        if narrow && lane.tapers.is_empty() {
-            section::remove_outer(side, i);
         }
     }
     Ok(())
@@ -423,7 +425,20 @@ struct Movement {
     to: Point,
 }
 fn movements(layout: &RoadLayout) -> Result<Vec<Movement>, CoreError> {
-    let resolved = resolve(layout, &BTreeMap::new())?;
+    automatic_movements(layout, &BTreeMap::new())
+}
+
+fn automatic_movements(
+    layout: &RoadLayout,
+    settings: &BTreeMap<String, JunctionSettings>,
+) -> Result<Vec<Movement>, CoreError> {
+    // Keep the actual junction geometry, including per-approach clearances.
+    let mut automatic = settings.clone();
+    for s in automatic.values_mut() {
+        s.links.clear();
+        s.prohibited.clear();
+    }
+    let resolved = resolve(layout, &automatic)?;
     let roads: BTreeMap<_, _> = resolved.roads.iter().map(|r| (&r.id, r)).collect();
     let mut result = vec![];
     for j in &resolved.junctions[layout.junctions.len()..] {

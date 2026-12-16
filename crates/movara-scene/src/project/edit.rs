@@ -20,6 +20,7 @@ impl LayoutEdit {
             self,
             Self::StreetLanes { .. }
                 | Self::StreetSidewalks { .. }
+                | Self::StreetLaneCount { .. }
                 | Self::InsertStreetPoint { .. }
                 | Self::SplitStreet { .. }
                 | Self::MergeStreets { .. }
@@ -370,7 +371,7 @@ impl LayoutEdit {
                 reverse,
             } => {
                 let start = index(&id)?;
-                streets::resize(layout, controls, undo, start, [forward, reverse])?;
+                streets::resize(layout, undo, start, [forward, reverse])?;
             }
             Self::StreetWalks { id, left, right } => {
                 let i = index(&id)?;
@@ -391,6 +392,23 @@ impl LayoutEdit {
                 let start = index(&id)?;
                 streets::sidewalks(layout, undo, start, [right, left])?;
             }
+            Self::StreetLaneCount {
+                road,
+                side,
+                start,
+                end,
+                count,
+                mode,
+            } => {
+                let i = index(&road)?;
+                let r = &mut layout.roads[i];
+                undo.push(Self::AddRoad {
+                    road: Box::new(r.clone()),
+                    index: Some(i),
+                });
+                undo.push(Self::RemoveRoad { id: road });
+                streets::change_count(r, side, [start, end], count, mode)?;
+            }
             Self::StreetTapers { road, lane, tapers } => {
                 let at = index(&road)?;
                 let r = &mut layout.roads[at];
@@ -402,12 +420,11 @@ impl LayoutEdit {
                     .first_mut()
                     .ok_or_else(|| invalid("Missing lane section"))?;
                 let side = if lane > 0 { &mut s.left } else { &mut s.right };
-                let outer = side
+                let target = side
                     .iter_mut()
-                    .rev()
                     .find(|l| l.lane_type == "driving" && l.id == lane)
-                    .ok_or_else(|| invalid("Choose the outer driving lane"))?;
-                let previous = std::mem::replace(&mut outer.tapers, tapers);
+                    .ok_or_else(|| invalid("Choose a driving lane for the transition"))?;
+                let previous = std::mem::replace(&mut target.tapers, tapers);
                 undo.push(Self::StreetTapers {
                     road,
                     lane,
@@ -423,6 +440,36 @@ impl LayoutEdit {
                     road: road.clone(),
                     lane,
                     marks,
+                });
+            }
+            Self::ImportedSeamWidth {
+                road,
+                section,
+                lane,
+                width,
+            } => {
+                let at = index(&road)?;
+                let r = &mut layout.roads[at];
+                if !crate::width_seams(r)
+                    .iter()
+                    .any(|s| s.section == section && s.lane == lane)
+                {
+                    return Err(invalid(
+                        "Select a continuous lane shared by two imported sections",
+                    ));
+                }
+                let s = &mut r.lane_sections[section];
+                let target = s
+                    .left
+                    .iter_mut()
+                    .chain(&mut s.right)
+                    .find(|l| l.id == lane)
+                    .unwrap();
+                undo.push(Self::ImportedSeamWidth {
+                    road,
+                    section,
+                    lane,
+                    width: std::mem::replace(&mut target.seam_width, width),
                 });
             }
             Self::ImportedLaneWidths {

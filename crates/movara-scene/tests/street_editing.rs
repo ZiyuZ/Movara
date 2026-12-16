@@ -857,3 +857,47 @@ fn junction_geometry_moves_the_boundaries_walks_and_stop_lines_as_one_edit() -> 
     assert!(p.junction_geometry(id).is_none());
     Ok(())
 }
+
+#[test]
+fn a_lane_change_between_junctions_only_moves_the_downstream_curb_rule() -> Result<(), CoreError> {
+    use movara_scene::TurnAdjustment;
+    let mut p = RoadProject::blank("Two junctions".into());
+    add(&mut p, 1, [-320., 0.], [320., 0.])?;
+    add(&mut p, 2, [-160., -120.], [-160., 120.])?;
+    add(&mut p, 3, [160., -120.], [160., 120.])?;
+    let before = apply(
+        &mut p,
+        json!([
+            {"kind":"junction_turns","id":"auto:1+2","prohibited":["1:0:-1:Right"]},
+            {"kind":"junction_turns","id":"auto:1+3","prohibited":["1:0:-1:Right"]}
+        ]),
+    )?;
+    let edit=serde_json::from_value(json!({"kind":"street_lane_count","road":"1","side":-1,"start":220,"end":355,"count":3,"mode":"shared"})).unwrap();
+    let result = p.transact_build(p.base(), ProjectAction::Apply(vec![edit]))?;
+    let [
+        TurnAdjustment::RightTurnRestriction {
+            junction,
+            previous,
+            current,
+        },
+    ] = result.turn_adjustments.as_slice()
+    else {
+        panic!("Expected one updated restriction")
+    };
+    assert_eq!(junction, "auto:1+3");
+    assert_eq!((previous.lane, current.lane), (-1, -3));
+    for (j, key) in result
+        .resolved(&p)?
+        .junctions
+        .iter()
+        .zip(["1:0:-1:Right", "1:0:-3:Right"])
+    {
+        let connection = j.connections.iter().find(|c| c.id == key).unwrap();
+        assert!(connection.lane_links.is_empty());
+    }
+    let mut p: RoadProject = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+    assert_eq!(p.compile()?, result.network);
+    assert_eq!(p.transact(p.base(), ProjectAction::Undo)?.unwrap(), before);
+    assert_eq!(p.transact(p.base(), ProjectAction::Redo)?, result.network);
+    Ok(())
+}

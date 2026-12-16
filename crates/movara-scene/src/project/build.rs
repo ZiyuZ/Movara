@@ -12,8 +12,24 @@ pub struct RoadSpan {
     /// A generated corner belongs to its first road at one endpoint.
     pub bend: bool,
     pub(crate) reversed: bool,
-    // Signed lane IDs removed at taper tips, in right/left order.
-    pub(crate) removed: [Option<i32>; 2],
+    // (compiled, authored) driving lane counts at a narrowed curb.
+    pub(crate) curbs: [Option<(i32, i32)>; 2],
+}
+
+/// Derived changes to existing turn rules in one accepted cross-section edit.
+/// These reference source roads, never compiler-generated lane indices.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TurnAdjustment {
+    RightTurnRestriction {
+        junction: String,
+        previous: StreetLink,
+        current: StreetLink,
+    },
+    AutomaticConnection {
+        junction: String,
+        link: StreetLink,
+    },
 }
 
 impl RoadSpan {
@@ -25,7 +41,7 @@ impl RoadSpan {
             end,
             bend: false,
             reversed: false,
-            removed: [None; 2],
+            curbs: [None; 2],
         }
     }
     pub fn station(&self, local: f64) -> f64 {
@@ -41,12 +57,11 @@ impl RoadSpan {
         } else {
             key.lane_id
         };
-        if let Some(outer) = self.removed[usize::from(id > 0)] {
+        if let Some((active, original)) = self.curbs[usize::from(id > 0)] {
             // The sidewalk and the curb marking belong to different lanes.
-            if mark && id == outer - outer.signum() {
-                id = outer;
-            } else if !mark && id == outer {
-                id += outer.signum();
+            let rank = active + i32::from(!mark);
+            if id.unsigned_abs() == rank as u32 {
+                id = id.signum() * (original + i32::from(!mark));
             }
         }
         LaneKey {
@@ -63,6 +78,7 @@ pub struct SceneBuild {
     pub base: ProjectRevision,
     resolved: Option<RoadLayout>,
     pub spans: BTreeMap<String, RoadSpan>,
+    pub turn_adjustments: Vec<TurnAdjustment>,
     pub network: Option<RoadNetwork>,
 }
 impl SceneBuild {
@@ -93,6 +109,7 @@ impl SceneBuild {
             base,
             resolved,
             spans,
+            turn_adjustments: Vec::new(),
             network,
         }
     }
@@ -178,6 +195,21 @@ impl RoadProject {
                 neighbor.apply(&mut layout, &mut controls, &mut inverse)?;
             }
         }
+        // Only the final cross sections of a batch define its approaches.
+        // Undo and redo already carry the exact previous movement settings.
+        let adjustments = if matches!(action, ProjectAction::Apply(_))
+            && edits.iter().any(|e| {
+                matches!(
+                    e,
+                    LayoutEdit::StreetLanes { .. }
+                        | LayoutEdit::StreetLaneCount { .. }
+                        | LayoutEdit::StreetTapers { .. }
+                )
+            }) {
+            streets::reconcile_turns(self, &layout, &mut controls, &mut inverse)?
+        } else {
+            Vec::new()
+        };
         if layout == self.layout && controls == self.controls {
             return Err(invalid("Batch leaves the project unchanged"));
         }
@@ -239,7 +271,7 @@ impl RoadProject {
             }
         }
         let network = compile_layout(&layout, &resolved)?;
-        let build = SceneBuild::new(
+        let mut build = SceneBuild::new(
             ProjectRevision {
                 project_id: self.project_id,
                 revision,
@@ -248,6 +280,7 @@ impl RoadProject {
             spans,
             network,
         );
+        build.turn_adjustments = adjustments;
         inverse.reverse();
         match action {
             ProjectAction::Apply(_) => {

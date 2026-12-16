@@ -124,7 +124,7 @@ fn sidewalks_and_motor_lanes_transition_together_across_multiple_stages() -> Res
     )?;
     let net = draw(&mut p, [0., 0.], [160., 0.], [1, 1])?;
     check_seams(&net);
-    assert_eq!(p.layout().roads.len(), 4);
+    assert_eq!(p.layout().roads.len(), 3);
     assert_eq!(
         p.layout().roads[2].lane_sections[0]
             .right
@@ -134,7 +134,7 @@ fn sidewalks_and_motor_lanes_transition_together_across_multiple_stages() -> Res
             .last()
             .unwrap()
             .a,
-        3.5
+        5.
     );
     Ok(())
 }

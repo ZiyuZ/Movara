@@ -1,6 +1,7 @@
 //! Connect the actual endpoint profiles, independent of the drawing direction.
+use super::transitions::append;
 use super::*;
-use movara_core::road_layout::{LaneTaper, TaperMode};
+use movara_core::road_layout::TaperMode;
 
 type Profile = [Vec<f64>; 2];
 struct End {
@@ -20,11 +21,7 @@ impl RoadProject {
         crossing: bool,
         counts: [usize; 2],
     ) -> Result<LayoutEdit, CoreError> {
-        let mut edits = self.draw_connection(start, through, end, crossing, counts, None)?;
-        if edits.len() != 1 {
-            return Err(invalid("Use draw_connection for a multi-stage transition"));
-        }
-        Ok(edits.remove(0))
+        self.connection(start, through, end, crossing, counts, None)
     }
 
     /// Draw one continuous link. When starting on a free endpoint, an explicit
@@ -39,6 +36,20 @@ impl RoadProject {
         counts: [usize; 2],
         target: Option<[usize; 2]>,
     ) -> Result<Vec<LayoutEdit>, CoreError> {
+        Ok(vec![self.connection(
+            start, through, end, crossing, counts, target,
+        )?])
+    }
+
+    fn connection(
+        &self,
+        start: Point,
+        through: Option<Point>,
+        end: Point,
+        crossing: bool,
+        counts: [usize; 2],
+        target: Option<[usize; 2]>,
+    ) -> Result<LayoutEdit, CoreError> {
         check_counts(counts)?;
         let id = self
             .layout
@@ -127,7 +138,7 @@ impl RoadProject {
             [Some(e), None] | [None, Some(e)] => Some((e.sidewalks, e.sidewalks, 0., 0.)),
             _ => None,
         };
-        let mut pieces = vec![];
+
         match ends {
             [Some(a), Some(b)] if a.widths != b.widths => {
                 if a.widths
@@ -139,64 +150,8 @@ impl RoadProject {
                         "Match traffic directions at both ends. Use a junction to start or end a direction",
                     ));
                 }
-                let stages = (0..2)
-                    .map(|i| a.widths[i].len().abs_diff(b.widths[i].len()))
-                    .max()
-                    .unwrap()
-                    .max(1);
-                let free = road.length - a.trim - b.trim;
-                if free < 6. * stages as f64 {
-                    return Err(invalid(
-                        "Move the road ends farther apart for the transition",
-                    ));
-                }
-                let mut prev = a.widths;
-                let mut p = start;
-                for k in 1..=stages {
-                    let s = a.trim + free * k as f64 / stages as f64;
-                    let q = if k == stages { end } else { point(&road, s)? };
-                    let mut part = if stages == 1 {
-                        road.clone()
-                    } else {
-                        let next = id
-                            .checked_add(k as i64 - 1)
-                            .ok_or_else(|| invalid("No available road ID"))?;
-                        if through.is_some() {
-                            let first = if k == 1 { 0. } else { s - free / stages as f64 };
-                            crate::curved_street(
-                                next,
-                                p,
-                                point(&road, (first + s) * 0.5)?,
-                                q,
-                                crossing,
-                            )?
-                        } else {
-                            crate::straight_street(next, p, q, crossing)?
-                        }
-                    };
-                    if stages > 1 && !road.elevations.is_empty() {
-                        let from = if k == 1 { 0. } else { s - free / stages as f64 };
-                        part.elevations = crate::road_project::profile::slice(
-                            &road,
-                            from,
-                            if k == stages { road.length } else { s },
-                        );
-                    }
-                    let mut next = b.widths.clone();
-                    for (v, old) in next.iter_mut().zip(&prev) {
-                        let count = v.len().clamp(old.len().saturating_sub(1), old.len() + 1);
-                        v.truncate(count);
-                        if v.len() < count {
-                            v.extend_from_slice(&old[v.len()..count]);
-                        }
-                    }
-                    let lo = if k == 1 { a.trim } else { 0. };
-                    let hi = part.length - if k == stages { b.trim } else { 0. };
-                    transition(&mut part, &prev, &next, lo, hi)?;
-                    pieces.push(part);
-                    prev = next;
-                    p = q;
-                }
+                let hi = road.length - b.trim;
+                transition(&mut road, &a.widths, &b.widths, a.trim, hi)?;
             }
             other => {
                 if let Some(e) = other.into_iter().flatten().next() {
@@ -204,14 +159,9 @@ impl RoadProject {
                 } else {
                     section::resize(&mut road, counts);
                 }
-                pieces.push(road);
             }
         }
-        if let Some((a, b, lo, hi)) = walks {
-            let n = pieces.len();
-            // Keep a sidewalk when either endpoint supplies one. Otherwise
-            // omit it throughout the continuation, including all taper pieces.
-            let (mut a, mut b) = (a, b);
+        if let Some((mut a, mut b, lo, hi)) = walks {
             for k in 0..2 {
                 if a[k] == 0. {
                     a[k] = b[k];
@@ -220,26 +170,13 @@ impl RoadProject {
                     b[k] = a[k];
                 }
             }
-            let mut current = a;
-            for (i, part) in pieces.iter_mut().enumerate() {
-                let next = if i + 1 == n {
-                    b
-                } else {
-                    std::array::from_fn(|k| a[k] + (b[k] - a[k]) * (i + 1) as f64 / n as f64)
-                };
-                let start = if i == 0 { lo } else { 0. };
-                let end = part.length - if i + 1 == n { hi } else { 0. };
-                walk_transition(part, current, next, start, end)?;
-                current = next;
-            }
+            let end = road.length - hi;
+            walk_transition(&mut road, a, b, lo, end)?;
         }
-        Ok(pieces
-            .into_iter()
-            .map(|road| LayoutEdit::AddRoad {
-                road: Box::new(road),
-                index: None,
-            })
-            .collect())
+        Ok(LayoutEdit::AddRoad {
+            road: Box::new(road),
+            index: None,
+        })
     }
 }
 
@@ -254,13 +191,7 @@ fn walk_transition(
 ) -> Result<(), CoreError> {
     let cross = &mut road.lane_sections[0];
     let lead = ((hi - lo) * 0.18).clamp(0., 20.);
-    let (a, b) = cross
-        .left
-        .iter()
-        .chain(&cross.right)
-        .find_map(|l| l.tapers.first())
-        .map(|t| (t.tip.min(t.wide), t.tip.max(t.wide)))
-        .unwrap_or((lo + lead, hi - lead));
+    let (a, b) = (lo + lead, hi - lead);
     for ((side, x), y) in [&mut cross.right, &mut cross.left]
         .into_iter()
         .zip(start)
@@ -295,22 +226,30 @@ fn transition(
     lo: f64,
     hi: f64,
 ) -> Result<(), CoreError> {
+    let stages = start
+        .iter()
+        .zip(end)
+        .map(|(a, b)| a.len().abs_diff(b.len()))
+        .max()
+        .unwrap()
+        .max(1);
     let mut required = 0_f64;
     for (a, b) in start.iter().zip(end) {
-        if a.len() != b.len() {
-            let wide = if a.len() > b.len() { a } else { b };
-            required = required.max(2. * wide.iter().rev().take(2).sum::<f64>());
+        let wide = if a.len() > b.len() { a } else { b };
+        for n in a.len().min(b.len()) + 1..=wide.len() {
+            required = required.max(2. * (wide[n - 1] + wide[n - 2]));
         }
     }
     let len = hi - lo;
-    if len + 1e-7 < required + 6. {
+    let minimum = stages as f64 * required + 10. * (stages - 1) as f64;
+    if len + 1e-7 < minimum + 6. {
         return Err(invalid(format!(
             "Leave at least {:.1} m of clear road for this transition",
-            required + 6.
+            minimum + 6.
         )));
     }
-    let lead = (len * 0.18)
-        .clamp(3., ((len - required) * 0.5).max(3.))
+    let lead = (len * 0.18 / stages as f64)
+        .clamp(3., ((len - minimum) * 0.5).max(3.))
         .min(20.);
     let (from, to) = (lo + lead, hi - lead);
     if to - from < 0.1 {
@@ -337,19 +276,13 @@ fn transition(
                 lane.widths = section::widths(&[[0., x], [from, x], [to, y]], road.length)?;
             }
         }
-        if a.len() != b.len() {
-            let i = lanes.len() - 2;
-            let (wide, tip) = if a.len() > b.len() {
-                (from, to)
-            } else {
-                (to, from)
-            };
-            lanes[i].tapers.push(LaneTaper {
-                wide,
-                tip,
-                mode: TaperMode::Shared,
-            });
-        }
+        append(
+            lanes,
+            [a.len(), b.len()],
+            [from, to],
+            stages,
+            TaperMode::Shared,
+        );
     }
     Ok(())
 }

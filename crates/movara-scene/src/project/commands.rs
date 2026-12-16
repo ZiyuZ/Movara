@@ -242,6 +242,14 @@ pub enum LayoutEdit {
         left: f64,
         right: f64,
     },
+    StreetLaneCount {
+        road: String,
+        side: i32,
+        start: f64,
+        end: f64,
+        count: usize,
+        mode: movara_core::road_layout::TaperMode,
+    },
     StreetTapers {
         road: String,
         lane: i32,
@@ -267,6 +275,12 @@ pub enum LayoutEdit {
         pattern: String,
         color: String,
         width: f64,
+    },
+    ImportedSeamWidth {
+        road: String,
+        section: usize,
+        lane: i32,
+        width: Option<f64>,
     },
     ImportedLaneWidths {
         road: String,

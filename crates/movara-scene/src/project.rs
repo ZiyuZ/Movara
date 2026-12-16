@@ -87,7 +87,7 @@ enum SourceDocument {
 mod commands;
 pub use commands::*;
 mod build;
-pub use build::{RoadSpan, SceneBuild};
+pub use build::{RoadSpan, SceneBuild, TurnAdjustment};
 // Choose stations once when converting the interchange document to an editable project.
 // Keep well-separated primitive seams. Split long spans and give single spans a midpoint.
 fn import_controls(road: &RoadSpec) -> Vec<ReferenceControl> {

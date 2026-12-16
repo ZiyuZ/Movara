@@ -88,7 +88,6 @@ pub(in crate::project) fn sidewalks(
 
 pub(in crate::project) fn resize(
     layout: &mut RoadLayout,
-    controls: &mut BTreeMap<String, JunctionSettings>,
     undo: &mut Vec<LayoutEdit>,
     start: usize,
     counts: [usize; 2],
@@ -113,50 +112,112 @@ pub(in crate::project) fn resize(
         });
         undo.push(LayoutEdit::RemoveRoad { id: id.clone() });
         section::resize(road, next);
+    }
+    Ok(())
+}
 
-        // A no-right-turn rule belongs on the new curb lane.
-        for (junction, settings) in controls.iter_mut() {
-            let before = settings.prohibited.clone();
+// Right-turn permissions follow the physical approach, not the maximum
+// number of lanes anywhere on this road. Match both ends and passage numbers
+// so a change between two junctions cannot rewrite an unrelated turn.
+fn replacement<'a>(old: &Movement, after: &'a [Movement]) -> Option<&'a Movement> {
+    let same_turn = |m: &&Movement| {
+        m.junction == old.junction
+            && m.link.from == old.link.from
+            && m.link.to == old.link.to
+            && m.link.visits == old.link.visits
+            && m.link.lane.signum() == old.link.lane.signum()
+            && m.link.target.signum() == old.link.target.signum()
+            && m.id.ends_with(":Right")
+    };
+    let candidates = after.iter().filter(same_turn);
+    let rank = candidates
+        .clone()
+        .map(|m| m.link.lane.unsigned_abs())
+        .max()?;
+    let mut outer = candidates.filter(|m| m.link.lane.unsigned_abs() == rank);
+    // Prefer the original destination. A replacement at a different
+    // rank is only safe if the branch has one possible turn.
+    let first = outer.next()?;
+    if first.link.target == old.link.target
+        || (!old.id.contains(":to") && outer.clone().next().is_none())
+    {
+        return Some(first);
+    }
+    outer.find(|m| m.link.target == old.link.target)
+}
+
+pub(in crate::project) fn reconcile_turns(
+    source: &RoadProject,
+    layout: &RoadLayout,
+    controls: &mut BTreeMap<String, JunctionSettings>,
+    undo: &mut Vec<LayoutEdit>,
+) -> Result<Vec<TurnAdjustment>, CoreError> {
+    let mut changes = vec![];
+    let affected = |id: &String, s: &JunctionSettings| {
+        !layout.junctions.iter().any(|j| &j.id == id)
+            && source.controls.get(id).is_some_and(|old| {
+                (!s.links.is_empty() && s.links == old.links)
+                    || (!s.prohibited.is_empty() && s.prohibited == old.prohibited)
+            })
+    };
+    if !controls.iter().any(|(id, s)| affected(id, s)) {
+        return Ok(changes);
+    }
+    let after = automatic_movements(layout, controls)?;
+    let mut before = None;
+    for (id, settings) in controls.iter_mut().filter(|(k, s)| affected(k, s)) {
+        let original = &source.controls[id];
+        if settings.prohibited == original.prohibited {
             let mut updated = BTreeSet::new();
-            for key in &before {
-                let fields: Vec<_> = key.split(':').collect();
-                let mut movement = key.clone();
-                if fields.len() >= 4 && fields[0] == id {
-                    let lane = fields[2].parse::<i32>().map_err(invalid)?;
-                    let side = usize::from(lane > 0);
-                    if next[side] == 0 {
-                        continue;
-                    }
-                    if fields.last() == Some(&"Right") && lane.unsigned_abs() as usize == old[side]
-                    {
-                        let src = lane.signum() * next[side] as i32;
-                        movement = format!("{}:{}:{src}:{}", id, fields[1], fields[3..].join(":"));
-                    }
+            for key in &settings.prohibited {
+                if !key.ends_with(":Right")
+                    || after.iter().any(|m| &m.junction == id && &m.id == key)
+                {
+                    updated.insert(key.clone());
+                    continue;
                 }
-                updated.insert(movement);
-            }
-            if updated != before {
-                undo.push(LayoutEdit::JunctionTurns {
-                    id: junction.clone(),
-                    prohibited: before,
+                if before.is_none() {
+                    before = Some(automatic_movements(&source.layout, &source.controls)?);
+                }
+                let error = || {
+                    invalid(format!(
+                        "Review restricted movement {key} at junction {id} before changing lanes"
+                    ))
+                };
+                let old = before
+                    .iter()
+                    .flatten()
+                    .find(|m| &m.junction == id && &m.id == key)
+                    .ok_or_else(error)?;
+                let next = replacement(old, &after).ok_or_else(error)?;
+                if settings.prohibited.contains(&next.id) || !updated.insert(next.id.clone()) {
+                    return Err(error());
+                }
+                changes.push(TurnAdjustment::RightTurnRestriction {
+                    junction: id.clone(),
+                    previous: old.link.clone(),
+                    current: next.link.clone(),
                 });
-                settings.prohibited = updated;
+            }
+            if updated != settings.prohibited {
+                undo.push(LayoutEdit::JunctionTurns {
+                    id: id.clone(),
+                    prohibited: std::mem::replace(&mut settings.prohibited, updated),
+                });
             }
         }
-    }
-    // A changed curb lane can make an explicit movement automatic. Keep one
-    // physical path and put the old override back on undo.
-    if controls
-        .iter()
-        .any(|(id, s)| !s.links.is_empty() && !layout.junctions.iter().any(|j| &j.id == id))
-    {
-        let auto = super::movements(layout)?;
-        for (id, settings) in controls.iter_mut() {
+        if settings.links == original.links {
             let previous = settings.links.clone();
             settings
                 .links
-                .retain(|link| !auto.iter().any(|m| &m.junction == id && &m.link == link));
+                .retain(|link| !after.iter().any(|m| &m.junction == id && &m.link == link));
             if settings.links != previous {
+                changes.extend(previous.difference(&settings.links).map(|link| {
+                    TurnAdjustment::AutomaticConnection {
+                        junction: id.clone(),
+                        link: link.clone(),
+                    }
+                }));
                 undo.push(LayoutEdit::JunctionLinks {
                     id: id.clone(),
                     links: previous,
@@ -165,5 +226,5 @@ pub(in crate::project) fn resize(
         }
     }
     controls.retain(|_, s| *s != JunctionSettings::default());
-    Ok(())
+    Ok(changes)
 }
