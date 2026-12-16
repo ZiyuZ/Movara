@@ -119,6 +119,8 @@ mod signals;
 pub use signals::{RoadObjectSettings, SignalSettings};
 mod commands;
 pub use commands::*;
+mod access;
+pub use access::{AccessMovement, AccessPreview};
 mod build;
 mod topology;
 pub use build::{RoadSpan, SceneBuild, TurnAdjustment};

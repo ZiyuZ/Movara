@@ -43,6 +43,26 @@ pub struct LaneAccess {
     pub participants: Vec<String>,
 }
 impl LaneAccess {
+    pub fn valid_participant(name: &str) -> bool {
+        matches!(
+            name,
+            "simulator"
+                | "autonomousTraffic"
+                | "pedestrian"
+                | "passengerCar"
+                | "bus"
+                | "delivery"
+                | "emergency"
+                | "taxi"
+                | "throughTraffic"
+                | "truck"
+                | "bicycle"
+                | "motorcycle"
+                | "trucks"
+                | "HOV"
+        )
+    }
+
     fn permits(&self, participant: &str) -> bool {
         self.allow
             == self
@@ -98,26 +118,6 @@ impl LaneProperties {
     }
     pub(super) fn valid(&self, length: f64, center: bool, temporary: bool) -> bool {
         let station = |v: f64| v < length;
-        let participant = |v: &String| {
-            matches!(
-                v.as_str(),
-                "simulator"
-                    | "autonomousTraffic"
-                    | "pedestrian"
-                    | "passengerCar"
-                    | "bus"
-                    | "delivery"
-                    | "emergency"
-                    | "taxi"
-                    | "throughTraffic"
-                    | "truck"
-                    | "bicycle"
-                    | "motorcycle"
-                    | "none"
-                    | "trucks"
-                    | "HOV"
-            )
-        };
         (!center || self.is_empty())
             && (!temporary || (self.heights.is_empty() && self.materials.is_empty()))
             && ordered(self.access.iter().map(|v| v.s_offset))
@@ -138,7 +138,9 @@ impl LaneProperties {
             && self.access.iter().all(|v| {
                 station(v.s_offset)
                     && !v.participants.is_empty()
-                    && v.participants.iter().all(participant)
+                    && v.participants
+                        .iter()
+                        .all(|p| p == "none" || LaneAccess::valid_participant(p))
             })
     }
 
