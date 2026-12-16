@@ -41,8 +41,10 @@ cli=.cache/target/debug/movara-scene
 | `junction_links` | 自动或导入路口 `id`、数组 `links` | 替换该路口的[手动车道连接](authoring.md#手动连接车道)，空数组移除全部手动连接 |
 | `junction_turns` | 自动路口 `id`、字符串数组 `prohibited` | 替换该路口全部禁行方向，空数组恢复全部自动连接。每个进口至少保留一个方向 |
 | `imported_turn` | 导入路口 `id`、车道 `from` 和 `via`、布尔值 `allowed` | 设置[导入路口的转向许可](authoring.md#导入路口的转向许可)。两条车道为相邻车道，或汇合再分流时的进口和出口，均用 `road_id`、`section_index` 和 `lane_id` 标识 |
-| `street_tapers` | 字符串 `road`、带符号的 `lane`、数组 `tapers` | 按参考线顺序替换同向最外侧车道的[渐变段](authoring.md#车道渐变与分合流)。例如 `[{"wide":60,"tip":100,"mode":"shared"},{"wide":180,"tip":140,"mode":"inner"}]`。里程单位为米。`mode` 取 `shared`、`inner` 或 `outer`。空数组移除全部渐变 |
-| `imported_lane_widths` | 字符串 `road`、车道段索引 `section`、带符号的 `lane`、`points` | 用 `[段内里程,目标宽度]` 数组替换[导入车道的局部宽度](authoring.md#导入车道的局部宽度)控制点。空数组恢复原宽 |
+| `street_lane_count` | 字符串 `road`、`side`、`start`、`end`、`count`、`mode` | 从起点的有效车道数逐级变为终点的目标数。里程单位为米，可反向指定。`side` 为 −1（正向）或 1（反向），`count` 为 1 至 4，贯通方式同下 |
+| `street_tapers` | 字符串 `road`、带符号的 `lane`、数组 `tapers` | 按参考线顺序替换指定车道的[渐变段](authoring.md#车道渐变与分合流)。例如 `[{"wide":60,"tip":100,"mode":"shared"},{"wide":180,"tip":140,"mode":"inner"}]`。里程单位为米。`mode` 取 `shared`、`inner` 或 `outer`。空数组移除全部渐变 |
+| `imported_lane_widths` | 字符串 `road`、车道段索引 `section`、带符号的 `lane`、`points` | 用 `[段内里程,目标宽度]` 数组替换[导入车道的局部宽度](authoring.md#导入车道的局部宽度)控制点。空数组清除该段的局部控制点，保留共享宽度 |
+| `imported_seam_width` | 字符串 `road`、车道段索引 `section`、带符号的 `lane`、`width` | 调整该段与下一段共享的接缝宽度，按参考线顺序定位。宽度为 1 至 12 米，`null` 恢复导入值 |
 | `street_lanes` | 字符串 `id`、整数 `forward` 和 `reverse` | 设置[正向和反向车道数](authoring.md#自绘道路横断面)，各为 0 至 4，合计至少 1 条。与共享端点的自绘道路联动 |
 | `street_walks` | 字符串 `id`、布尔值 `left` 和 `right` | 按参考线方向分别添加或移除两侧人行道 |
 | `street_sidewalks` | 字符串 `id`、数值 `left` 和 `right` | 按参考线方向设置左右人行道宽度，单位为米，各为 1 至 12。与共享端点的自绘道路联动 |
@@ -80,6 +82,24 @@ printf '%s\n' '[{"kind":"extend_street","id":"7","end":[80,0]}]' |
 `lane-station` 的参数依次为编译后的道路 ID、从零开始的车道段序号、带符号的车道 ID 和从车道段入口起算的中心线平面弧长。`lane-at-road` 的最后一个参数改用道路参考线里程。两者都返回 `road_s`、`lane_s`、`lane_length`、三维位置、航向、俯仰、横滚、曲率与宽度。结果定义见[连续车道查询](../core/network.md#连续车道查询)。
 
 参数化工程导入与校验报告的 `lane_joins` 为检查的车道接缝数。`discontinuities` 列出位置间隙超过 1 厘米或航向、俯仰、横滚任一变化超过 0.001 弧度的接缝。每条记录标明两侧车道、道路里程和曲率变化。阈值用于筛查，接缝需要结合源数据和通行方向复核。
+
+### 预览沿程车道变化
+
+在一条正向只有一条车道的自绘道路上，以下修改从 40 米处开始扩宽，到 156 米处达到三条车道。`apply --dry-run` 返回候选工程。`turn_adjustments` 列出随进口外缘移动的禁右转规则和转为自动生成的手动连接。`previous` 和 `current` 表示变化前后的车道引用，`link` 表示转为自动生成的连接。引用无法匹配时，命令返回路口与车道信息。
+
+```json
+[
+  {
+    "kind": "street_lane_count",
+    "road": "1",
+    "side": -1,
+    "start": 40,
+    "end": 156,
+    "count": 3,
+    "mode": "shared"
+  }
+]
+```
 
 ### 撤销、重做与克隆
 
