@@ -75,6 +75,7 @@ impl SignalSettings {
             return Err(invalid("Signal orientation must be +, - or none"));
         }
         let mut undo = Self::default();
+        use movara_core::road_layout::SignRule;
         if self.value.is_some() || self.priority.is_some() {
             if signal.dynamic
                 || !matches!(
@@ -88,6 +89,28 @@ impl SignalSettings {
                 if signal.signal_type != "274" || value <= 0. || signal.value.is_none() {
                     return Err(invalid("Choose a speed limit sign and a positive limit"));
                 }
+                match signal.details.rules.as_mut_slice() {
+                    [] => {}
+                    [
+                        SignRule::Speed {
+                            class: Some(c),
+                            value: v,
+                            unit: u,
+                        },
+                    ] if c == "maximum"
+                        && (u.is_none() || u == &signal.unit)
+                        && (v.is_none() || v == &signal.value) =>
+                    {
+                        if v.is_some() {
+                            *v = Some(value)
+                        }
+                    }
+                    _ => {
+                        return Err(invalid(
+                            "Edit the sign conditions and catalog speed together",
+                        ));
+                    }
+                }
                 undo.value = signal.value.replace(value);
             }
             if let Some(control) = self.priority {
@@ -96,6 +119,22 @@ impl SignalSettings {
                     "206" => ApproachControl::Stop,
                     _ => return Err(invalid("Choose a stop or yield sign")),
                 });
+                match signal.details.rules.as_mut_slice() {
+                    [] => {}
+                    [SignRule::Priority { class: Some(c) }]
+                        if matches!(
+                            (c.as_str(), signal.signal_type.as_str()),
+                            ("stop", "206") | ("yield", "205")
+                        ) =>
+                    {
+                        *c = match control {
+                            ApproachControl::Stop => "stop",
+                            ApproachControl::Yield => "yield",
+                        }
+                        .into();
+                    }
+                    _ => return Err(invalid("Edit the sign conditions and priority together")),
+                }
                 signal.signal_type = match control {
                     ApproachControl::Stop => "206",
                     ApproachControl::Yield => "205",
@@ -140,9 +179,7 @@ impl RoadObjectSettings {
         if objects.next().is_some()
             || road.auto_junctions
             || o.invalidated
-            || o.crossing_owner.is_some()
-            || o.radius.is_some()
-            || !o.outlines.is_empty()
+            || !o.has_independent_placement()
             || (o.object_type != "crosswalk" && o.pavement.is_none())
         {
             return Err(invalid(format!(

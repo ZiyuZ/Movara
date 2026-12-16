@@ -186,6 +186,7 @@ fn control(road: &mut RoadSpec, control: Control, start: bool) {
         radius: None,
         crossing_owner: None,
         outlines: vec![],
+        details: Default::default(),
         id: format!("{}{}:line", road.id, suffix),
         name: line_name.into(),
         pavement: Some(stripe),
@@ -319,6 +320,9 @@ fn connection_road(
         })
     };
     RoadSpec {
+        infrastructure: Default::default(),
+        railroad: None,
+        user_data: vec![],
         auto_junctions: false,
         roundabout: false,
         junction_crosswalk_width: None,
@@ -337,6 +341,7 @@ fn connection_road(
         geometries,
         elevations: vec![],
         bank_angles: vec![],
+        lateral_surface: Default::default(),
         // The path geometry follows the lane centre, not its left boundary.
         lane_offsets: vec![CubicPoly {
             s0: 0.,
@@ -347,6 +352,7 @@ fn connection_road(
         }],
         temporary_lanes: None,
         lane_sections: vec![LaneSection {
+            user_data: vec![],
             length: None,
             s: 0.,
             center: None,

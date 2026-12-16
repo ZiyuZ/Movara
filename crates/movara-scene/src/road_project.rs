@@ -86,6 +86,9 @@ impl Road {
     fn spec(&self, geometry: PlanGeometry, elevations: Vec<CubicPoly>) -> RoadSpec {
         let id = self.id;
         RoadSpec {
+            infrastructure: Default::default(),
+            railroad: None,
+            user_data: vec![],
             auto_junctions: false,
             roundabout: false,
             junction_crosswalk_width: None,
@@ -104,9 +107,11 @@ impl Road {
             geometries: vec![geometry],
             elevations,
             bank_angles: vec![],
+            lateral_surface: Default::default(),
             lane_offsets: vec![],
             temporary_lanes: None,
             lane_sections: vec![LaneSection {
+                user_data: vec![],
                 length: None,
                 s: 0.0,
                 center: Some(lane(0, true)),
@@ -166,6 +171,7 @@ fn street_crossing(id: String, s: f64, width: f64) -> movara_core::RoadObjectSpe
         name: "Crosswalk".into(),
         pavement: None,
         outlines: vec![],
+        details: Default::default(),
         object_type: "crosswalk".into(),
         s,
         t: 0.,
@@ -364,6 +370,8 @@ pub fn compile_road_project(json: &str) -> Result<RoadNetwork, CoreError> {
 
 fn lane(id: i32, solid: bool) -> LaneSpec {
     LaneSpec {
+        user_data: vec![],
+        level: false,
         tapers: vec![],
         width_controls: vec![],
         seam_width: None,

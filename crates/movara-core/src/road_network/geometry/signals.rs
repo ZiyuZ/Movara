@@ -382,3 +382,38 @@ fn collect_downstream(lanes: &[DirectedLane], entrances: &[usize]) -> Vec<usize>
     }
     exits.into_iter().collect()
 }
+
+/// A separate installation never changes which lanes the signal governs.
+pub(super) fn physical_pose(
+    signal: &SignalSpec,
+    road: &RoadSpec,
+    roads: &BTreeMap<&str, &RoadSpec>,
+) -> Result<(Vec3, f64, f64), CoreError> {
+    use crate::road_layout::SignalPosition;
+    let facing = if signal.orientation == "-" { PI } else { 0. };
+    let (target, s, t, z, h) = match &signal.details.physical {
+        Some(SignalPosition::Inertial { x, y, z, hdg, .. }) => {
+            let base = road_marker(road, signal.s, signal.t, 0., 0.)?.0;
+            return Ok((Vec3::new(*x, *y, *z), normalize_angle(*hdg), *z - base.z));
+        }
+        Some(SignalPosition::Road {
+            road: target,
+            s,
+            t,
+            z_offset,
+            h_offset,
+            ..
+        }) => (
+            *roads
+                .get(target.as_str())
+                .ok_or_else(|| map_error(format!("Missing signal support road {target}")))?,
+            *s,
+            *t,
+            *z_offset,
+            *h_offset,
+        ),
+        None => (road, signal.s, signal.t, signal.z_offset, signal.h_offset),
+    };
+    let (position, heading) = road_marker(target, s, t, z, h + facing)?;
+    Ok((position, heading, z))
+}

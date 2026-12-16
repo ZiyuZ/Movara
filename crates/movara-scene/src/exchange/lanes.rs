@@ -94,9 +94,13 @@ impl Xml {
                         }
                     }
                     self.lane(l);
+                    if side == "center" {
+                        self.attributes(&l.user_data);
+                    }
                 }
                 self.end();
             }
+            self.attributes(&s.user_data);
             self.end();
         }
         self.end();
@@ -106,6 +110,7 @@ impl Xml {
         self.start("lane");
         self.attr("id", l.id);
         self.attr("type", &l.lane_type);
+        self.attr("level", if l.level { "true" } else { "false" });
         if let Some(direction) = l.direction {
             use movara_core::LaneDirection;
             self.attr(
@@ -186,6 +191,9 @@ impl Xml {
             self.attr("sOffset", rule.s_offset);
             self.attr("value", &rule.value);
             self.end();
+        }
+        if l.id != 0 {
+            self.attributes(&l.user_data);
         }
         self.end();
     }

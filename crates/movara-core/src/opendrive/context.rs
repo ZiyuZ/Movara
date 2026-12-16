@@ -53,7 +53,29 @@ pub(super) fn map(root: Node<'_, '_>, header: Node<'_, '_>) -> Result<MapContext
         })
         .collect::<Result<Vec<_>, CoreError>>()?;
     check_ids("controller", controllers.iter().map(|v| v.id.as_str()))?;
+    let junction_groups = children(root, "junctionGroup")
+        .map(|g| {
+            let kind = identifier(g, "type")?;
+            if !matches!(
+                kind.as_str(),
+                "roundabout" | "unknown" | "complexJunction" | "highwayInterchange"
+            ) {
+                return Err(xml_error(g, "unknown junction group type"));
+            }
+            Ok(JunctionGroup {
+                id: identifier(g, "id")?,
+                kind,
+                name: g.attribute("name").map(str::to_owned),
+                members: children(g, "junctionReference")
+                    .map(|m| identifier(m, "junction"))
+                    .collect::<Result<_, _>>()?,
+            })
+        })
+        .collect::<Result<_, CoreError>>()?;
     Ok(MapContext {
+        user_data: attributes(header),
+        stations: rail::stations(root)?,
+        junction_groups,
         geo_reference,
         offset,
         controllers,
@@ -122,6 +144,8 @@ pub(super) fn junction(node: Node<'_, '_>) -> Result<JunctionContext, CoreError>
         .map(|n| Ok([identifier(n, "high")?, identifier(n, "low")?]))
         .collect::<Result<_, CoreError>>()?;
     Ok(JunctionContext {
+        surfaces: infrastructure::surfaces(node)?,
+        user_data: attributes(node),
         span,
         paths,
         priorities,
@@ -138,7 +162,38 @@ pub(super) fn signal(node: Node<'_, '_>) -> Result<SignalDetails, CoreError> {
         }
         Ok(value)
     };
+    let physical = match (
+        optional_child(node, "positionRoad")?,
+        optional_child(node, "positionInertial")?,
+    ) {
+        (None, None) => None,
+        (Some(_), Some(_)) => {
+            return Err(xml_error(node, "signal has conflicting physical anchors"));
+        }
+        (Some(n), None) => Some(SignalPosition::Road {
+            road: identifier(n, "roadId")?,
+            s: number(n, "s")?,
+            t: number(n, "t")?,
+            z_offset: number(n, "zOffset")?,
+            h_offset: number(n, "hOffset")?,
+            pitch: angle(n, "pitch")?,
+            roll: angle(n, "roll")?,
+        }),
+        (None, Some(n)) => Some(SignalPosition::Inertial {
+            x: number(n, "x")?,
+            y: number(n, "y")?,
+            z: number(n, "z")?,
+            hdg: number(n, "hdg")?,
+            pitch: angle(n, "pitch")?,
+            roll: angle(n, "roll")?,
+        }),
+    };
     Ok(SignalDetails {
+        boards: boards::panels(node)?,
+        message_boards: boards::messages(node)?,
+        rules: sign_rules::parse(node)?,
+        physical,
+        user_data: attributes(node),
         country_revision: node.attribute("countryRevision").map(str::to_owned),
         text: node.attribute("text").map(str::to_owned),
         width: dimension("width")?,
@@ -146,20 +201,24 @@ pub(super) fn signal(node: Node<'_, '_>) -> Result<SignalDetails, CoreError> {
         height: dimension("height")?,
         pitch: optional("pitch")?,
         roll: optional("roll")?,
-        references: children(node, "reference")
-            .map(|r| {
-                Ok(DeviceReference {
-                    id: identifier(r, "elementId")?,
-                    element: match attr(r, "elementType")? {
-                        "signal" => DeviceKind::Signal,
-                        "object" => DeviceKind::Object,
-                        _ => return Err(xml_error(r, "expected an object or signal reference")),
-                    },
-                    role: r.attribute("type").map(str::to_owned),
-                })
-            })
-            .collect::<Result<_, CoreError>>()?,
+        references: references(node)?,
     })
+}
+
+pub(super) fn references(node: Node<'_, '_>) -> Result<Vec<DeviceReference>, CoreError> {
+    children(node, "reference")
+        .map(|r| {
+            Ok(DeviceReference {
+                id: identifier(r, "elementId")?,
+                element: match attr(r, "elementType")? {
+                    "signal" => DeviceKind::Signal,
+                    "object" => DeviceKind::Object,
+                    _ => return Err(xml_error(r, "expected an object or signal reference")),
+                },
+                role: r.attribute("type").map(str::to_owned),
+            })
+        })
+        .collect()
 }
 
 // Some sources renumber a stop line but retain its old ID on the light. Require
@@ -238,4 +297,50 @@ pub(super) fn reconcile_stop_lines(roads: &mut [RoadSpec], warnings: &mut Vec<St
             road.signals[i].details.references[j].id = line.id.clone();
         }
     }
+}
+
+fn angle(n: Node<'_, '_>, key: &str) -> Result<Option<f64>, CoreError> {
+    n.attribute(key).map(|_| number(n, key)).transpose()
+}
+
+pub(super) fn attribute(n: Node<'_, '_>) -> Option<UserAttribute> {
+    let parent = n.parent_element()?;
+    if !matches!(
+        parent.tag_name().name(),
+        "header"
+            | "road"
+            | "laneSection"
+            | "center"
+            | "lane"
+            | "junction"
+            | "signal"
+            | "signalReference"
+            | "staticBoard"
+            | "vmsBoard"
+            | "sign"
+            | "object"
+    ) || n
+        .children()
+        .any(|c| c.is_text() && c.text().is_some_and(|s| !s.trim().is_empty()))
+        || n.attributes()
+            .any(|a| a.namespace().is_some() || !matches!(a.name(), "code" | "value"))
+    {
+        return None;
+    }
+    let records = n
+        .children()
+        .filter(Node::is_element)
+        .map(SourceRecord::read)
+        .collect::<Option<Vec<_>>>()?;
+    let code = n
+        .attribute("code")
+        .or_else(|| records.first().map(SourceRecord::tag))?;
+    Some(UserAttribute {
+        code: code.into(),
+        value: n.attribute("value").map(str::to_owned),
+        records,
+    })
+}
+pub(super) fn attributes(n: Node<'_, '_>) -> Vec<UserAttribute> {
+    children(n, "userData").filter_map(attribute).collect()
 }

@@ -3,8 +3,22 @@
 use crate::error::CoreError;
 use crate::math::Vec3;
 mod context;
+mod source_record;
+pub use source_record::{SourceChild, SourceRecord};
+mod boards;
+mod infrastructure;
+mod objects;
+mod rail;
+mod sign_rules;
+pub use boards::*;
+pub use infrastructure::*;
+pub use objects::*;
+pub use rail::*;
+pub use sign_rules::*;
 mod curve;
+mod lateral;
 mod layers;
+pub use lateral::*;
 mod properties;
 pub use context::*;
 pub(crate) use curve::{LaneDistances, LanePath, RoadAxis};
@@ -121,6 +135,8 @@ pub enum RoadSpeed {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RoadType {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub country: Option<String>,
     pub s: f64,
     pub kind: String,
     pub speed: Option<RoadSpeed>,
@@ -129,6 +145,8 @@ pub struct RoadType {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LaneSpec {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub user_data: Vec<UserAttribute>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tapers: Vec<LaneTaper>,
     /// Section-local target widths over the original imported polynomials.
@@ -139,6 +157,8 @@ pub struct LaneSpec {
     pub seam_width: Option<f64>,
     pub id: i32,
     pub lane_type: String,
+    #[serde(default)]
+    pub level: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direction: Option<LaneDirection>,
     pub widths: Vec<CubicPoly>,
@@ -227,6 +247,8 @@ impl LaneSpec {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LaneSection {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub user_data: Vec<UserAttribute>,
     /// Explicit termination is available on temporary sections only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub length: Option<f64>,
@@ -278,6 +300,8 @@ pub struct SignalSpec {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SignalReferenceSpec {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub user_data: Vec<UserAttribute>,
     pub id: String,
     pub s: f64,
     pub t: f64,
@@ -305,6 +329,7 @@ pub enum PavementKind {
 pub enum OutlinePoint {
     /// A local analytic segment, retained separately from point-based outlines.
     CurveLocal {
+        id: Option<u64>,
         u: f64,
         v: f64,
         z: f64,
@@ -314,12 +339,14 @@ pub enum OutlinePoint {
         kind: PlanGeometryKind,
     },
     Local {
+        id: Option<u64>,
         u: f64,
         v: f64,
         z: f64,
         height: f64,
     },
     Road {
+        id: Option<u64>,
         s: f64,
         t: f64,
         dz: f64,
@@ -355,7 +382,9 @@ pub struct RoadObjectSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crossing_owner: Option<CrossingOwner>,
     pub pavement: Option<PavementKind>,
-    pub outlines: Vec<Vec<OutlinePoint>>,
+    pub outlines: Vec<ObjectOutline>,
+    #[serde(default, skip_serializing_if = "ObjectDetails::is_empty")]
+    pub details: ObjectDetails,
     pub id: String,
     pub name: String,
     pub object_type: String,
@@ -399,6 +428,12 @@ impl RoadTangent {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RoadSpec {
+    #[serde(default, skip_serializing_if = "Infrastructure::is_empty")]
+    pub infrastructure: Infrastructure,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub railroad: Option<Railroad>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub user_data: Vec<UserAttribute>,
     /// Local street axes are split by the scene compiler before building the network.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub auto_junctions: bool,
@@ -435,6 +470,8 @@ pub struct RoadSpec {
     pub elevations: Vec<CubicPoly>,
     /// Bank in radians, positive when the left road edge is higher.
     pub bank_angles: Vec<CubicPoly>,
+    #[serde(default, skip_serializing_if = "LateralSurface::is_flat")]
+    pub lateral_surface: LateralSurface,
     pub lane_offsets: Vec<CubicPoly>,
     pub lane_sections: Vec<LaneSection>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -588,7 +625,12 @@ impl RoadLayout {
     /// Check ordering before using binary search or sampling a saved or edited layout.
     pub fn validate_parameters(&self) -> Result<(), CoreError> {
         self.validate_device_references()?;
+        self.validate_infrastructure()?;
+        self.validate_railroad()?;
         for road in &self.roads {
+            for o in &road.objects {
+                o.validate_details(road)?;
+            }
             let id = &road.id;
             if !road.tangents.is_empty() && (!road.auto_junctions || road.control_points.is_empty())
             {
@@ -650,6 +692,7 @@ impl RoadLayout {
                     "invalid geometry or profile on road {id}"
                 )));
             }
+            road.lateral_surface.validate(road)?;
             if !ordered(road.types.iter().map(|t| t.s)) || road.types.iter().any(|t| {
                 t.s >= road.length
                     || matches!(t.speed,Some(RoadSpeed::LimitMps(v)) if !v.is_finite() || v < 0.)

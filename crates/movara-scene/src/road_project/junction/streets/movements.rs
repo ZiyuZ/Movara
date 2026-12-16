@@ -81,6 +81,7 @@ fn direction_arrow(road: &mut RoadSpec, inbound: i32, allowed: [bool; 3]) -> Res
             id: format!("guide:{}:{inbound}", road.id),
             name: "Direction arrow".into(),
             outlines: vec![],
+            details: Default::default(),
             object_type: "roadMark".into(),
             pavement: Some(kind),
             s,

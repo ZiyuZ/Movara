@@ -1,7 +1,7 @@
 //! Cut an imported through street only in the resolved layout. Its original
 //! axis, lane IDs, markings and existing junctions remain authored data.
 use super::*;
-use movara_core::road_layout::{LaneSpec, OutlinePoint, RoadMarkSpec};
+use movara_core::road_layout::{LaneSpec, RoadMarkSpec};
 use std::collections::BTreeMap;
 
 /// The automatic junction solver uses plan-view lines and minor arcs, with
@@ -28,6 +28,7 @@ pub fn can_intersect_import(road: &RoadSpec) -> bool {
     };
     !road.auto_junctions
         && road.junction_id.is_none()
+        && road.lateral_surface.is_flat()
         && road.right_hand_traffic
         && !road.reference_controls.is_empty()
         && road
@@ -110,16 +111,18 @@ pub(super) fn bounds(r: &RoadSpec) -> [(f64, f64); 2] {
 
 pub(super) fn check_clear(r: &RoadSpec, reserved: &[(f64, f64)]) -> Result<(), CoreError> {
     for &(a, b) in reserved {
+        if r.infrastructure.intersects(a, b) {
+            return Err(invalid(format!(
+                "Road {}: junction or cut at {a}..{b} m would divide a structure, object reference or external surface",
+                r.id
+            )));
+        }
         let inside = |s: f64| s > a && s < b;
         if r.signals.iter().any(|o| inside(o.s))
             || r.signal_references.iter().any(|o| inside(o.s))
             || r.objects.iter().any(|o| {
-                let half = (o.length * o.hdg.cos().abs() + o.width * o.hdg.sin().abs()) * 0.5;
-                (o.s + half > a && o.s - half < b)
-                    || o.outlines
-                        .iter()
-                        .flatten()
-                        .any(|v| matches!(v, OutlinePoint::Road{s,..} if inside(*s)))
+                let (lo, hi) = o.attachment_span();
+                hi > a && lo < b
             })
         {
             return Err(invalid(format!(
@@ -172,6 +175,8 @@ pub(super) fn slice(part: &mut RoadSpec, start: f64, end: f64, source: &RoadSpec
         .get(index + 1)
         .map_or(source.length, |s| s.s);
     part.reference_controls.clear();
+    part.infrastructure
+        .retain_segment(start, end, end == source.length);
     // Eligibility guarantees identically zero elevation, bank and offset.
     part.elevations.clear();
     part.bank_angles.clear();
@@ -187,11 +192,7 @@ pub(super) fn slice(part: &mut RoadSpec, start: f64, end: f64, source: &RoadSpec
         keep
     });
     for o in &mut part.objects {
-        for v in o.outlines.iter_mut().flatten() {
-            if let OutlinePoint::Road { s, .. } = v {
-                *s -= start;
-            }
-        }
+        o.rebase_road_positions(start);
     }
     let s = &mut part.lane_sections[0];
     for l in s.center.iter_mut().chain(&mut s.left).chain(&mut s.right) {
@@ -351,6 +352,39 @@ pub(super) fn rebind_crossings(
             "Road {road}: the junction would cut through a crossing at {a}–{b} m"
         )))
     };
+    for station in &mut layout.context.stations {
+        for platform in &mut station.platforms {
+            for seg in &mut platform.segments {
+                if let Some((id, start)) = piece(&seg.road, seg.start, seg.end).map_err(|_| {
+                    invalid(format!(
+                        "Move the junction clear of station {} platform {} on road {}",
+                        station.id, platform.id, seg.road
+                    ))
+                })? {
+                    seg.road.clone_from(id);
+                    seg.start -= start;
+                    seg.end -= start;
+                }
+            }
+        }
+    }
+    for (signal_id, anchor) in layout
+        .roads
+        .iter_mut()
+        .flat_map(|r| &mut r.signals)
+        .flat_map(|s| s.physical_anchors_mut())
+    {
+        if let movara_core::road_layout::SignalPosition::Road { road, s, .. } = anchor
+            && let Some((id, start)) = piece(road, *s, *s).map_err(|_| {
+                invalid(format!(
+                    "Move the junction clear of signal {signal_id} on road {road} at {s} m"
+                ))
+            })?
+        {
+            road.clone_from(id);
+            *s -= start;
+        }
+    }
     for j in &mut layout.junctions {
         if let Some(v) = &mut j.context.span
             && let Some((id, start)) = piece(&v.main_road, v.start, v.end)?

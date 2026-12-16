@@ -15,6 +15,8 @@ pub(crate) struct RoadAxis {
     shifts: Vec<ReferenceControl>,
     elevations: Vec<CubicPoly>,
     bank_angles: Vec<CubicPoly>,
+    #[serde(default, skip_serializing_if = "LateralSurface::is_flat")]
+    lateral_surface: LateralSurface,
 }
 
 impl From<&RoadSpec> for RoadAxis {
@@ -26,6 +28,7 @@ impl From<&RoadSpec> for RoadAxis {
             shifts: road.active_shifts().to_vec(),
             elevations: road.elevations.clone(),
             bank_angles: road.bank_angles.clone(),
+            lateral_surface: road.lateral_surface.clone(),
         }
     }
 }
@@ -37,6 +40,7 @@ struct AxisRef<'a> {
     shifts: &'a [ReferenceControl],
     elevations: &'a [CubicPoly],
     bank_angles: &'a [CubicPoly],
+    lateral_surface: &'a LateralSurface,
 }
 
 struct AxisPoint {
@@ -386,6 +390,10 @@ pub(crate) struct LanePath {
     section_end: f64,
     // Both profiles use absolute road stations, including on reverse lanes.
     offsets: Vec<CubicPoly>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    level_spans: Vec<Vec<[CubicPoly; 2]>>,
+    #[serde(default)]
+    level: bool,
     widths: Vec<CubicPoly>,
 }
 
@@ -397,6 +405,7 @@ struct LaneOffset {
     second: f64,
     height: f64,
     slope: f64,
+    roll: f64,
 }
 impl LanePath {
     pub fn compile(
@@ -473,9 +482,14 @@ impl LanePath {
         knots.dedup();
         let mut offsets = Vec::with_capacity(knots.len());
         let mut blended = Vec::new();
+        let mut level_spans = vec![];
+        let flatten = !road.bank_angles.is_empty() || !road.lateral_surface.is_flat();
         for s0 in knots {
             let mut combined = coefficients(&road.lane_offsets, s0);
+            let poly = |[a, b, c, d]: [f64; 4]| CubicPoly { s0, a, b, c, d };
+            let mut span = 0;
             for lane in lanes {
+                let from = combined;
                 let weight = lane_id.signum() as f64 * if lane.id == lane_id { 0.5 } else { 1. };
                 // Compare in the same coordinate system used to create the knots.
                 let active = lane.widths.partition_point(|p| section.s + p.s0 <= s0);
@@ -489,6 +503,13 @@ impl LanePath {
                     .zip(coefficients(std::slice::from_ref(p), local))
                 {
                     *c += weight * w
+                }
+                if flatten && lane.level {
+                    if span == level_spans.len() {
+                        level_spans.push(Vec::new());
+                    }
+                    level_spans[span].push([poly(from), poly(combined)]);
+                    span += 1;
                 }
             }
             if !shift.is_empty() {
@@ -512,6 +533,8 @@ impl LanePath {
             section_start: section.s,
             section_end: end,
             properties: lanes[index].properties.clone(),
+            level_spans,
+            level: lanes[index].level,
             offsets,
             widths: if !blended.is_empty() {
                 blended
@@ -557,6 +580,7 @@ impl LanePath {
                     .iter()
                     .map(|p| self.section_start + p.s_offset),
             )
+            .chain(axis.lateral_surface.stations())
             .chain(axis.shifts.iter().map(|p| p.s))
             .chain(
                 axis.elevations
@@ -586,30 +610,73 @@ impl LanePath {
             shifts: &axis.shifts,
             elevations: &axis.elevations,
             bank_angles: &axis.bank_angles,
+            lateral_surface: &axis.lateral_surface,
         };
         self.on_axis(reference, s, forward, before)
     }
 
-    fn offset(&self, point: &AxisPoint, s: f64, profile_s: f64) -> Result<LaneOffset, CoreError> {
+    fn offset(
+        &self,
+        point: &AxisPoint,
+        surface: &LateralSurface,
+        s: f64,
+        profile_s: f64,
+    ) -> Result<LaneOffset, CoreError> {
         let offset = active_poly(&self.offsets, profile_s)
             .ok_or_else(|| map_error("Missing lane offset profile"))?;
-        let t = offset.eval(s);
-        let dt = offset.deriv(s);
-        let ddt = 2. * offset.c + 6. * offset.d * (s - offset.s0);
         let (sin, cos) = point.bank.sin_cos();
         let rate = point.bank_rate;
+        let sample = |p: &CubicPoly| {
+            let t = p.eval(s);
+            let dt = p.deriv(s);
+            let ddt = 2. * p.c + 6. * p.d * (s - p.s0);
+            let h = surface.sample(s, profile_s, t, dt, ddt);
+            // Excess over the horizontal plane. A level lane retains the
+            // height and horizontal displacement at its inner boundary.
+            LaneOffset {
+                d: t * (cos - 1.) - h.h * sin,
+                lateral: dt * (cos - 1.) - h.ds * sin - (t * sin + h.h * cos) * rate,
+                second: (ddt - t * rate * rate - 2. * h.ds * rate - h.h * point.bank_second) * cos
+                    - (h.dss + 2. * dt * rate + t * point.bank_second - h.h * rate * rate) * sin
+                    - ddt,
+                height: t * sin + h.h * cos,
+                slope: dt * sin + h.ds * cos + (t * cos - h.h * sin) * rate,
+                roll: point.bank + h.dt.atan(),
+            }
+        };
+        let mut value = sample(offset);
+        value.d += offset.eval(s);
+        value.lateral += offset.deriv(s);
+        value.second += 2. * offset.c + 6. * offset.d * (s - offset.s0);
+        value.slope += point.slope;
+        for span in &self.level_spans {
+            let count = span.partition_point(|p| p[0].s0 <= profile_s);
+            if count == 0 {
+                continue;
+            }
+            let [a, b] = span[count - 1].each_ref().map(sample);
+            value.d += a.d - b.d;
+            value.lateral += a.lateral - b.lateral;
+            value.second += a.second - b.second;
+            value.slope += a.slope - b.slope;
+            value.height += a.height - b.height;
+        }
         let (h, dh) = self
             .properties
             .height_and_rate(s - self.section_start, profile_s - self.section_start)
-            .map_or((0., 0.), |(v, rate)| (0.5 * (v.inner + v.outer), rate));
-        Ok(LaneOffset {
-            d: t * cos - h * sin,
-            lateral: dt * cos - dh * sin - (t * sin + h * cos) * rate,
-            second: (ddt - t * rate * rate - 2. * dh * rate - h * point.bank_second) * cos
-                - (2. * dt * rate + t * point.bank_second - h * rate * rate) * sin,
-            height: t * sin + h * cos,
-            slope: point.slope + dt * sin + dh * cos + (t * cos - h * sin) * rate,
-        })
+            .map_or((0., 0.), |(v, r)| (0.5 * (v.inner + v.outer), r));
+        if self.level {
+            value.roll = 0.;
+            value.height += h;
+            value.slope += dh;
+        } else {
+            value.d -= h * sin;
+            value.lateral -= dh * sin + h * cos * rate;
+            value.second -= (2. * dh * rate + h * point.bank_second) * cos - h * rate * rate * sin;
+            value.height += h * cos;
+            value.slope += dh * cos - h * sin * rate;
+        }
+        Ok(value)
     }
 
     fn on_axis(
@@ -632,7 +699,8 @@ impl LanePath {
             second,
             height,
             slope,
-        } = self.offset(&point, s, profile_s)?;
+            roll,
+        } = self.offset(&point, reference.lateral_surface, s, profile_s)?;
         let width = active_poly(&self.widths, profile_s).map_or(0., |p| p.eval(s));
         // In the moving tangent/normal frame, (axis + d N)' = (speed - d θ') T + d' N.
         let along = point.speed - d * point.omega;
@@ -665,7 +733,7 @@ impl LanePath {
             position,
             heading,
             pitch,
-            roll: direction * point.bank,
+            roll: direction * roll,
             width: width.max(0.),
             curvature,
         })
@@ -692,6 +760,7 @@ impl RoadSpec {
             shifts: self.active_shifts(),
             elevations: &self.elevations,
             bank_angles: &self.bank_angles,
+            lateral_surface: &self.lateral_surface,
         }
     }
     /// Evaluate a line, arc, clothoid or parametric cubic at a road station.

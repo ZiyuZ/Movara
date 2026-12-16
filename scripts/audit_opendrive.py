@@ -15,6 +15,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import xmlschema
+from opendrive_checks import missing_records, semantic_issues
 
 
 def invoke(cli, *args):
@@ -55,6 +56,7 @@ def audit(cli, schema, source, temp):
     row = {"file": str(source), "stage": "import"}
     if source.suffix == ".xodr":
         row["input_xsd_errors"] = schema_issues(schema, source)
+        row["input_semantic_issues"] = list(semantic_issues(source))
     try:
         if source.suffix == ".xodr":
             invoke(cli, project, "import", source)
@@ -75,6 +77,12 @@ def audit(cli, schema, source, temp):
                 "cross_paths",
                 "temporary_layers",
                 "signal_controllers",
+                "object_references",
+                "road_structures",
+                "surface_files",
+                "object_repeats",
+                "railroad_switches",
+                "rail_stations",
             )
         }
         if report["temporary_layers"]:
@@ -88,8 +96,10 @@ def audit(cli, schema, source, temp):
         )["warnings"]
         row["stage"] = "output_xsd"
         issues = schema_issues(schema, output)
+        row["output_semantic_issues"] = list(semantic_issues(output))
         if source.suffix == ".xodr":
             before, after = inventory(source), inventory(output)
+            row["output_semantic_issues"].extend(missing_records(before, after))
             row["paths_absent_from_export"] = {
                 name: count for name, count in before.items() if name not in after
             }
@@ -115,6 +125,11 @@ def main():
         type=Path,
         nargs="+",
         help="XODR directories, XODR files or Movara projects",
+    )
+    parser.add_argument(
+        "--strict-semantics",
+        action="store_true",
+        help="Also fail when independent checks find unresolved output issues",
     )
     args = parser.parse_args()
     samples = set()
@@ -144,14 +159,27 @@ def main():
         print(f"{row['stage']:22} {source.name}", file=sys.stderr)
     summary = dict(Counter(row["stage"] for row in rows))
     errors = sum("roadworks_error" in row for row in rows)
+    counts = {
+        side: sum(len(r.get(f"{side}_semantic_issues", [])) for r in rows)
+        for side in ("input", "output")
+    }
     json.dump(
-        {"stages": summary, "roadworks_errors": errors, "samples": rows},
+        {
+            "stages": summary,
+            "roadworks_errors": errors,
+            "semantic_issues": counts,
+            "samples": rows,
+        },
         sys.stdout,
         indent=2,
         ensure_ascii=False,
     )
     print()
-    return int(summary.get("passed", 0) != len(rows) or errors != 0)
+    return int(
+        summary.get("passed", 0) != len(rows)
+        or errors != 0
+        or (args.strict_semantics and counts["output"] > 0)
+    )
 
 
 if __name__ == "__main__":

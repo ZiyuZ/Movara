@@ -133,6 +133,7 @@ pub(super) fn select_sections(r: &mut RoadSpec, layer: &LaneLayer) -> Result<Vec
             (base, base_end)
         };
         active.push(LaneSection {
+            user_data: center.user_data.clone(),
             s: start,
             length: None,
             center: center

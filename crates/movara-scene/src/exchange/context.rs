@@ -18,6 +18,7 @@ impl Xml {
             self.attr("hdg", v.heading);
             self.end();
         }
+        self.attributes(&context.user_data);
     }
     pub(super) fn finish(self, context: &MapContext) -> String {
         let mut xml = self.0.end_document();
@@ -93,5 +94,90 @@ impl Xml {
             }
             self.end();
         }
+    }
+}
+impl Xml {
+    pub(super) fn attributes(&mut self, values: &[UserAttribute]) {
+        for v in values {
+            self.start("userData");
+            self.attr("code", &v.code);
+            if let Some(value) = &v.value {
+                self.attr("value", value);
+            }
+            for record in &v.records {
+                self.start(record.tag());
+                for (k, v) in record.attributes() {
+                    self.attr(k, v);
+                }
+                for child in record.children() {
+                    self.start(child.tag());
+                    for (k, v) in child.attributes() {
+                        self.attr(k, v);
+                    }
+                    self.end();
+                }
+                self.end();
+            }
+            self.end();
+        }
+    }
+    pub(super) fn junction_groups(&mut self, context: &MapContext) {
+        for group in &context.junction_groups {
+            self.start("junctionGroup");
+            self.attr("id", &group.id);
+            self.attr("type", &group.kind);
+            if let Some(name) = &group.name {
+                self.attr("name", name);
+            }
+            for id in &group.members {
+                self.start("junctionReference");
+                self.attr("junction", id);
+                self.end();
+            }
+            self.end();
+        }
+    }
+    pub(super) fn signal_position(&mut self, p: &SignalPosition) {
+        let (pitch, roll) = match p {
+            SignalPosition::Inertial {
+                x,
+                y,
+                z,
+                hdg,
+                pitch,
+                roll,
+            } => {
+                self.start("positionInertial");
+                self.attr("x", x);
+                self.attr("y", y);
+                self.attr("z", z);
+                self.attr("hdg", hdg);
+                (pitch, roll)
+            }
+            SignalPosition::Road {
+                road,
+                s,
+                t,
+                z_offset,
+                h_offset,
+                pitch,
+                roll,
+            } => {
+                self.start("positionRoad");
+                self.attr("roadId", road);
+                self.attr("s", s);
+                self.attr("t", t);
+                self.attr("zOffset", z_offset);
+                self.attr("hOffset", h_offset);
+                (pitch, roll)
+            }
+        };
+        if let Some(p) = pitch {
+            self.attr("pitch", p);
+        }
+        if let Some(r) = roll {
+            self.attr("roll", r);
+        }
+        self.end();
     }
 }

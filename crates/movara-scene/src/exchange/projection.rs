@@ -43,6 +43,21 @@ impl Ids {
         };
         for r in &mut layout.roads {
             rename(&mut r.id, &self.roads);
+            if let Some(rail) = &mut r.railroad {
+                for sw in &mut rail.switches {
+                    rename(&mut sw.main.road, &self.roads);
+                    rename(&mut sw.side.road, &self.roads);
+                }
+            }
+            for (_, anchor) in r
+                .signals
+                .iter_mut()
+                .flat_map(SignalSpec::physical_anchors_mut)
+            {
+                if let SignalPosition::Road { road, .. } = anchor {
+                    rename(road, &self.roads);
+                }
+            }
             if let Some(j) = &mut r.junction_id {
                 rename(j, &self.junctions)
             }
@@ -54,6 +69,16 @@ impl Ids {
                         LinkElementType::Junction => &self.junctions,
                     },
                 );
+            }
+        }
+        for station in &mut layout.context.stations {
+            for seg in station.platforms.iter_mut().flat_map(|p| &mut p.segments) {
+                rename(&mut seg.road, &self.roads);
+            }
+        }
+        for group in &mut layout.context.junction_groups {
+            for id in &mut group.members {
+                rename(id, &self.junctions);
             }
         }
         for j in &mut layout.junctions {

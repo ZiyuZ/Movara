@@ -359,6 +359,20 @@ fn full_town_import_reopens_without_source_and_matches_the_original_network() {
     assert_eq!(reread.layout.junctions.len(), 9);
     assert!(reread.layout.context.geo_reference.is_some());
     assert_eq!(reread.layout.context.controllers.len(), 16);
+    assert!(reread.source_only.is_empty());
+    let count = |tag: &str| {
+        reread
+            .layout
+            .roads
+            .iter()
+            .flat_map(|r| &r.lane_sections)
+            .flat_map(|s| s.left.iter().chain(&s.right))
+            .flat_map(|l| &l.user_data)
+            .flat_map(|u| &u.records)
+            .filter(|v| v.tag() == tag)
+            .count()
+    };
+    assert_eq!(count("vectorLane"), 1880);
     assert_eq!(
         reread
             .layout
@@ -407,7 +421,7 @@ fn full_town_import_reopens_without_source_and_matches_the_original_network() {
         .iter()
         .flat_map(|r| r["objects"].as_array().unwrap())
         .flat_map(|o| o["outlines"].as_array().unwrap())
-        .map(|outline| outline.as_array().unwrap().len())
+        .map(|outline| outline["points"].as_array().unwrap().len())
         .sum();
     assert_eq!(corners, 219);
     assert_eq!(

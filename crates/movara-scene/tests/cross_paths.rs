@@ -76,3 +76,37 @@ fn branch_before_crossing_relocates_the_named_landing_in_the_resolved_layout()
     assert_eq!(p.layout().junctions[0].context.paths[0].start.road, "main");
     Ok(())
 }
+
+#[test]
+fn curb_reference_must_reach_an_adjacent_walking_strip_to_be_rebound() -> Result<(), CoreError> {
+    let curb = WALK.replace(
+        r#"<lane id="-2" type="walking">"#,
+        r#"<lane id="-2" type="curb"><width sOffset="0" a="0.15" b="0" c="0" d="0"/></lane>
+           <lane id="-3" type="walking">"#,
+    );
+    let project = RoadProject::from_xodr("Curb", curb.clone())?;
+    let start = &project.layout().junctions[0].context.paths[0].start.links[0];
+    assert_eq!((start.from, start.station), (-3, 60.));
+    assert!(
+        project
+            .import_warnings()
+            .iter()
+            .any(|w| w.contains("curb lane -2"))
+    );
+    let back = RoadProject::from_xodr("Reopened", project.export_xodr()?.xml)?;
+    assert!(back.import_warnings().is_empty());
+    assert_eq!(
+        back.layout().junctions[0].context.paths[0].start.links[0].from,
+        -3
+    );
+    assert_eq!(back.compile()?.unwrap().crosswalks.len(), 1);
+    for bad in [
+        curb.replace("x=\"58.5\"", "x=\"70\""),
+        curb.replace("y=\"-4.5\"", "y=\"-2\""),
+        curb.replace("y=\"-4.5\"", "y=\"-40\""),
+    ] {
+        let err = RoadProject::from_xodr("Missed curb", bad).unwrap_err();
+        assert!(err.to_string().contains("no unique walking landing"));
+    }
+    Ok(())
+}

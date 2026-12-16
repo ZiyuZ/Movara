@@ -279,6 +279,16 @@ fn resolve_streets<'a>(
     let mut imported = vec![];
     let mut seams = Vec::new();
     let mut tails = std::collections::BTreeMap::new();
+    // A side track joins partner switches as one road. Splitting that road would
+    // lose this relationship even if neither contact lies inside the cut.
+    let mut tracks = std::collections::BTreeSet::new();
+    for road in &layout.roads {
+        if let Some(rail) = &road.railroad {
+            for sw in &rail.switches {
+                tracks.extend([&road.id, &sw.main.road, &sw.side.road]);
+            }
+        }
+    }
     for source in &layout.roads {
         if !source.auto_junctions && !can_intersect_import(source) {
             if !source.reference_controls.is_empty() {
@@ -294,6 +304,12 @@ fn resolve_streets<'a>(
             continue;
         }
         let [lo, hi] = trims[axis].map(|d| d.unwrap_or(0.));
+        if tracks.contains(&source.id) && (!cuts.is_empty() || lo > 0. || hi > 0.) {
+            return Err(invalid(format!(
+                "Road {} is attached to a railroad switch. Keep its track intact",
+                source.id
+            )));
+        }
         if source.length - lo - hi < 0.1 {
             return Err(invalid(
                 "Road too short for the corner. Move an endpoint farther away",

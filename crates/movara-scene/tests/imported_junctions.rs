@@ -278,3 +278,93 @@ fn section_links_and_local_station_records_survive_a_new_junction() -> Result<()
     }
     Ok(())
 }
+
+#[test]
+fn a_branch_must_clear_the_whole_guard_rail_and_rebase_its_repeat() -> Result<(), CoreError> {
+    let xml=simple_xml().replace("</road>",r#"<objects><object id="rail" type="barrier" zOffset="0" s="70" t="4">
+    <repeat s="70" length="60" distance="0" tStart="4" tEnd="5" heightStart="1" heightEnd="1" zOffsetStart="0" zOffsetEnd="0"/>
+    </object></objects></road>"#);
+    let mut p = RoadProject::from_xodr("Guard rail", xml)?;
+    let before = p.clone();
+    assert!(add(&mut p, [0., -60.], [0., 0.]).is_err());
+    assert_eq!(p, before);
+    add(&mut p, [-65., -60.], [-65., 0.])?;
+    let layout = p.resolved_layout()?;
+    let tail = layout.roads.iter().find(|r| r.id == "base@1").unwrap();
+    let rail = tail.objects.iter().find(|o| o.id == "rail").unwrap();
+    assert_eq!(rail.s, rail.details.repeats[0].s);
+    assert!((rail.s + tail.geometries[0].x + 30.).abs() < 1e-6);
+    p.export_xodr()?;
+    Ok(())
+}
+
+#[test]
+fn station_interval_follows_the_retained_piece_or_rejects_a_cut() -> Result<(), CoreError> {
+    let xml = simple_xml().replace(
+        "</OpenDRIVE>",
+        r#"<station name="Tram" id="12"><platform id="1">
+      <segment roadId="base" sStart="80" sEnd="120" side="right"/>
+    </platform></station></OpenDRIVE>"#,
+    );
+    let mut p = RoadProject::from_xodr("Platform", xml)?;
+    let before = p.clone();
+    let e = add(&mut p, [0., -60.], [0., 0.]).unwrap_err();
+    assert!(e.to_string().contains("platform"), "{e}");
+    assert_eq!(p, before);
+    add(&mut p, [-65., -60.], [-65., 0.])?;
+    let layout = p.resolved_layout()?;
+    let seg = &layout.context.stations[0].platforms[0].segments[0];
+    let tail = layout.roads.iter().find(|r| r.id == seg.road).unwrap();
+    assert_eq!(tail.id, "base@1");
+    assert!((seg.start + tail.geometries[0].x + 20.).abs() < 1e-6);
+    assert!((seg.end - seg.start - 40.).abs() < 1e-6);
+    p.export_xodr()?;
+    p.transact(p.base(), ProjectAction::Undo)?;
+    assert_eq!(p.layout(), before.layout());
+    Ok(())
+}
+
+#[test]
+fn automatic_junction_cannot_sever_an_existing_switch_track() -> Result<(), CoreError> {
+    let xml = simple_xml().replace(
+        "</road>",
+        r#"<railroad><switch id="one" position="straight" name="North">
+      <mainTrack id="base" s="0" dir="+"/><sideTrack id="spur" s="0" dir="+"/>
+    </switch></railroad></road>
+    <road id="spur" length="40" junction="-1">
+      <planView><geometry s="0" x="-100" y="0" hdg="1" length="40"><line/></geometry></planView>
+      <lanes><laneSection s="0"><center><lane id="0" type="none"/></center>
+        <right><lane id="-1" type="rail"><width sOffset="0" a="3" b="0" c="0" d="0"/></lane></right>
+      </laneSection></lanes><railroad/>
+    </road>"#,
+    );
+    let mut p = RoadProject::from_xodr("Mixed", xml)?;
+    let before = p.clone();
+    let e = add(&mut p, [0., -60.], [0., 0.]).unwrap_err();
+    assert!(e.to_string().contains("railroad switch"), "{e}");
+    assert_eq!(p, before);
+    Ok(())
+}
+
+#[test]
+fn a_tunnel_and_surface_follow_the_retained_segment_without_duplication() -> Result<(), CoreError> {
+    let xml=simple_xml().replace("</road>",r#"<objects><tunnel id="T1" s="80" length="60" type="standard" lighting="0.6" daylight="0.2"/></objects>
+    <surface><CRG file="pavement.crg" sStart="75" sEnd="140" orientation="same" mode="attached" purpose="elevation" zScale="1.3"/></surface></road>"#);
+    let mut p = RoadProject::from_xodr("Tunnel", xml)?;
+    let before = p.clone();
+    assert!(add(&mut p, [0., -60.], [0., 0.]).is_err());
+    assert_eq!(p, before);
+    add(&mut p, [-65., -60.], [-65., 0.])?;
+    let layout = p.resolved_layout()?;
+    let mut parts = layout.roads.iter().filter(|r| !r.infrastructure.is_empty());
+    let tail = parts.next().unwrap();
+    assert!(parts.next().is_none());
+    assert_eq!(tail.id, "base@1");
+    let shift = tail.geometries[0].x;
+    assert!((tail.infrastructure.structures[0].s + shift + 20.).abs() < 1e-6);
+    let surface = &tail.infrastructure.surfaces[0];
+    assert!((surface.start + shift + 25.).abs() < 1e-6);
+    assert!((surface.end + shift - 40.).abs() < 1e-6);
+    p.export_xodr()?;
+    Ok(())
+}

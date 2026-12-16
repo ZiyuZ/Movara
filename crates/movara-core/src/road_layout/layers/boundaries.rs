@@ -64,6 +64,7 @@ impl RoadSpec {
             let section = &base[idx];
             let source_end = base.get(idx + 1).map_or(self.length, |s| s.s);
             parts.push(LaneSection {
+                user_data: section.user_data.clone(),
                 s: start,
                 length: None,
                 center: section

@@ -1,5 +1,5 @@
-//! Resolve an out-of-range cross-path station only when one crossing end
-//! lies inside the named walking strip. Never search unrelated roads.
+//! Recover stale landing references only on the named road, with evidence
+//! from a single crossing endpoint and the adjoining walking strip.
 use super::*;
 use std::collections::BTreeMap;
 
@@ -24,28 +24,23 @@ pub(super) fn reconcile(
             for end in [&mut path.start, &mut path.end] {
                 let road = get(&end.road)?;
                 for link in &mut end.links {
-                    if (0.0..=road.length).contains(&link.station) {
-                        continue;
-                    }
                     let old = link.station;
-                    let mut matches = vec![];
-                    for s in [0., crossing.length] {
-                        let i = if s == 0. {
-                            0
-                        } else {
-                            crossing.lane_sections.len() - 1
-                        };
-                        let at = crossing.eval_lane_center(i, link.to, s)?.position;
-                        candidates(road, link.from, at, &mut matches)?;
-                    }
-                    if let [s] = matches.as_slice() {
-                        link.station = *s;
-                        warnings.push(format!("Junction {} cross path {} on road {} lane {}: replaced out-of-range station {old} m with the unique crossing endpoint projection {s:.3} m",junction.id,path.id,road.id,link.from));
-                    } else {
+                    let Some(matches) = recover(road, link, crossing)? else {
+                        continue;
+                    };
+                    let [(lane, station)] = matches.as_slice() else {
                         return Err(map_error(format!(
-                            "junction {} cross path {}: station {old} m outside road {} lane {}, no unique walking landing",
+                            "junction {} cross path {}: road {} lane {} at {old} m has no unique walking landing",
                             junction.id, path.id, road.id, link.from
                         )));
+                    };
+                    if *lane != link.from {
+                        warnings.push(format!("Junction {} cross path {} on road {}: replaced curb lane {} with adjacent walking lane {} at {station:.3} m using the crossing endpoint",junction.id,path.id,road.id,link.from,lane));
+                        link.from = *lane;
+                    }
+                    if *station != old {
+                        warnings.push(format!("Junction {} cross path {} on road {} lane {}: replaced out-of-range station {old} m with the unique crossing endpoint projection {station:.3} m",junction.id,path.id,road.id,link.from));
+                        link.station = *station;
                     }
                 }
             }
@@ -54,11 +49,69 @@ pub(super) fn reconcile(
     Ok(())
 }
 
+fn recover(
+    road: &RoadSpec,
+    link: &CrossPathLink,
+    crossing: &RoadSpec,
+) -> Result<Option<Vec<(i32, f64)>>, CoreError> {
+    let mut matches = vec![];
+    let endpoint = |s| {
+        let i = if s == 0. {
+            0
+        } else {
+            crossing.lane_sections.len() - 1
+        };
+        crossing.eval_lane_center(i, link.to, s)
+    };
+    let station = link.station;
+    if !(0.0..=road.length).contains(&station) {
+        for s in [0., crossing.length] {
+            candidates(road, link.from, endpoint(s)?.position, &mut matches)?;
+        }
+        return Ok(Some(matches));
+    }
+
+    let Some(i) = road
+        .lane_sections
+        .partition_point(|v| v.s <= station)
+        .checked_sub(1)
+    else {
+        return Ok(None);
+    };
+    let current = &road.lane_sections[i];
+    let lanes = || current.left.iter().chain(&current.right);
+    if !lanes().any(|l| l.id == link.from && l.lane_type == "curb") {
+        return Ok(None);
+    }
+
+    // Some maps link a crossing to a curb. Check the unique adjoining
+    // walking strip at the declared station, regardless of road direction.
+    for lane in lanes().filter(|lane| {
+        lane.id.abs_diff(link.from) == 1
+            && matches!(lane.lane_type.as_str(), "walking" | "sidewalk")
+    }) {
+        let target = road.eval_lane_center(i, lane.id, station)?;
+        let (sin, cos) = target.heading.sin_cos();
+        for s in [0., crossing.length] {
+            let at = endpoint(s)?;
+            let dx = at.position.x - target.position.x;
+            let dy = at.position.y - target.position.y;
+            if (dx * cos + dy * sin).abs() <= at.width * 0.5
+                && (dx * sin - dy * cos).abs() <= target.width * 0.5
+                && (at.position.z - target.position.z).abs() <= 0.75
+            {
+                matches.push((lane.id, station));
+            }
+        }
+    }
+    Ok(Some(matches))
+}
+
 fn candidates(
     road: &RoadSpec,
     lane: i32,
     at: crate::Vec3,
-    out: &mut Vec<f64>,
+    out: &mut Vec<(i32, f64)>,
 ) -> Result<(), CoreError> {
     for (i, section) in road.lane_sections.iter().enumerate() {
         let lanes = || section.left.iter().chain(&section.right);
@@ -96,9 +149,11 @@ fn candidates(
                 }
                 let s = (lo + hi) * 0.5;
                 if distance(s)? <= sample(s)?.width * 0.5
-                    && out.last().is_none_or(|last| (last - s).abs() > 1e-5)
+                    && out.last().is_none_or(|(last_id, last)| {
+                        *last_id != strip.id || (last - s).abs() > 1e-5
+                    })
                 {
-                    out.push(s);
+                    out.push((strip.id, s));
                 }
             }
         }

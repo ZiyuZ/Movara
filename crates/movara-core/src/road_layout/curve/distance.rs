@@ -91,6 +91,7 @@ impl LaneDistances {
                 .map(|g| g.s)
                 .chain(road.active_shifts().iter().map(|p| p.s))
                 .chain(path.offsets.iter().map(|p| p.s0))
+                .chain(road.lateral_surface.stations())
                 .chain(road.bank_angles.iter().map(|p| p.s0))
                 .filter(|&s| s > path.section_start + eps && s < path.section_end - eps),
         );
@@ -100,7 +101,7 @@ impl LaneDistances {
         let mut table = Self(Vec::new());
         let rate = |s| {
             let p = road.axis().evaluate(s)?;
-            let offset = path.offset(&p, s, s)?;
+            let offset = path.offset(&p, &road.lateral_surface, s, s)?;
             Ok((p.speed - offset.d * p.omega).hypot(offset.lateral))
         };
         for pair in knots.windows(2) {

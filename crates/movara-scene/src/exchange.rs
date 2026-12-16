@@ -3,9 +3,14 @@ use crate::{RoadProject, invalid};
 use movara_core::{CoreError, RoadNetwork, road_layout::*};
 use xmlwriter::{Indent, Options, XmlWriter};
 mod context;
+mod infrastructure;
 mod lanes;
+mod lateral;
+mod objects;
 mod projection;
+mod rail;
 mod roadside;
+mod sign_rules;
 
 #[derive(Debug)]
 pub struct OpenDriveExport {
@@ -34,6 +39,23 @@ impl RoadProject {
                 }
                 warnings.push(format!("Source-only element <{tag}> omitted ({n})"));
             }
+        }
+        // Preserve unresolved bindings in the source project. A static file must not point at an absent controller.
+        for j in &mut layout.junctions {
+            j.context.controllers.retain(|binding| {
+                let found = layout
+                    .context
+                    .controllers
+                    .iter()
+                    .any(|c| c.id == binding.id);
+                if !found {
+                    warnings.push(format!(
+                        "Junction {}: omitted unresolved controller binding {} from export",
+                        j.id, binding.id
+                    ));
+                }
+                found
+            });
         }
         let ids = projection::Ids::new(&layout);
         let omitted = projection::normalize_pavement(&mut layout);
@@ -73,6 +95,14 @@ impl RoadProject {
         {
             warnings.push("Pavement objects retain placement. Movara stencil semantics may require reassignment.".into());
         }
+        if layout
+            .roads
+            .iter()
+            .flat_map(|r| &r.objects)
+            .any(|o| o.details.surface.as_ref().is_some_and(|s| s.file.is_some()))
+        {
+            warnings.push("Object CRG references retain their paths. Supply the external surface files alongside the map.".into());
+        }
         for (r, original) in layout.roads.iter().zip(&resolved.roads) {
             let source_id = build
                 .spans
@@ -100,6 +130,8 @@ impl RoadProject {
             }
             x.junction(j);
         }
+        x.junction_groups(&layout.context);
+        x.stations(&layout.context);
         x.end();
         let xml = x.finish(&layout.context);
         let restored = Self::from_xodr("export", xml.clone())?;
@@ -115,9 +147,71 @@ impl RoadProject {
             ));
         }
         for (expected, actual) in layout.roads.iter().zip(&restored.layout().roads) {
+            if expected.signal_references != actual.signal_references
+                || expected.user_data != actual.user_data
+                || expected.types != actual.types
+                || expected
+                    .signals
+                    .iter()
+                    .map(|s| &s.details)
+                    .ne(actual.signals.iter().map(|s| &s.details))
+            {
+                return Err(invalid(format!(
+                    "Road or signal metadata changed during export of road {}",
+                    expected.id
+                )));
+            }
+            if expected.lateral_surface != actual.lateral_surface {
+                return Err(invalid(format!(
+                    "Lateral surface changed during export of road {}",
+                    expected.id
+                )));
+            }
+            if expected.objects.len() != actual.objects.len()
+                || expected.objects.iter().zip(&actual.objects).any(|(a, b)| {
+                    a.id != b.id || a.details != b.details || a.outlines != b.outlines
+                })
+            {
+                return Err(invalid(format!(
+                    "Object details changed during export of road {}",
+                    expected.id
+                )));
+            }
+            if expected.infrastructure != actual.infrastructure {
+                return Err(invalid(format!(
+                    "Structure, object reference or surface changed during export of road {}",
+                    expected.id
+                )));
+            }
+            if expected.railroad != actual.railroad {
+                return Err(invalid(format!(
+                    "Railroad contacts changed during export of road {}",
+                    expected.id
+                )));
+            }
             if expected.temporary_lanes != actual.temporary_lanes {
                 return Err(invalid(format!(
                     "Temporary layer changed during export of road {}",
+                    expected.id
+                )));
+            }
+            let metadata = |s: &movara_core::road_layout::LaneSection| {
+                (
+                    s.user_data.clone(),
+                    s.center
+                        .as_ref()
+                        .map(|c| c.user_data.clone())
+                        .unwrap_or_default(),
+                )
+            };
+            if expected
+                .lane_sections
+                .iter()
+                .map(metadata)
+                .ne(actual.lane_sections.iter().map(metadata))
+            {
+                return Err(invalid(format!(
+                    "Lane section metadata changed during export of road {}",
                     expected.id
                 )));
             }
@@ -132,7 +226,9 @@ impl RoadProject {
                             l.successors.clone(),
                             l.road_works,
                             l.direction,
+                            l.level,
                             l.properties.clone(),
+                            l.user_data.clone(),
                         )
                     })
                     .collect::<Vec<_>>()
@@ -251,6 +347,9 @@ impl Xml {
             self.start("type");
             self.attr("s", t.s);
             self.attr("type", &t.kind);
+            if let Some(code) = &t.country {
+                self.attr("country", code);
+            }
             if let Some(speed) = t.speed {
                 self.start("speed");
                 match speed {
@@ -273,13 +372,12 @@ impl Xml {
             self.polys("elevation", "s", &r.elevations);
             self.end();
         }
-        if !r.bank_angles.is_empty() {
-            self.start("lateralProfile");
-            self.polys("superelevation", "s", &r.bank_angles);
-            self.end();
-        }
+        self.lateral(r);
         self.lanes(r, source_id)?;
         self.roadside(r);
+        self.surfaces(&r.infrastructure.surfaces);
+        self.railroad(r);
+        self.attributes(&r.user_data);
         self.end();
         Ok(())
     }
@@ -389,6 +487,8 @@ impl Xml {
             self.end();
         }
         self.junction_context(&j.context);
+        self.surfaces(&j.context.surfaces);
+        self.attributes(&j.context.user_data);
         self.end();
     }
 }

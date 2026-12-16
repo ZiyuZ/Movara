@@ -123,6 +123,11 @@ pub enum LayoutEdit {
         id: String,
         set: RoadObjectSettings,
     },
+    SignalPosition {
+        road: String,
+        id: String,
+        position: Option<movara_core::road_layout::SignalPosition>,
+    },
     Signal {
         road: String,
         id: String,

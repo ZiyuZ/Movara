@@ -424,10 +424,12 @@ impl RoadNetwork {
             }
             for signal in road.signals.iter().filter(|s| !s.invalidated) {
                 let offset = signal.h_offset + if signal.orientation == "-" { PI } else { 0.0 };
-                let (position, heading) =
+                let (_, logical_heading) =
                     road_marker(road, signal.s, signal.t, signal.z_offset, offset)?;
+                let (position, heading, mount_height) =
+                    signals::physical_pose(signal, road, &roads)?;
                 let signal_group = is_vehicle_traffic_light(signal).then(|| {
-                    let (sin, cos) = heading.sin_cos();
+                    let (sin, cos) = logical_heading.sin_cos();
                     signal_group_for_direction(cos, sin)
                 });
                 let lane_indices = signal_lanes(signal.s, &signal.orientation, &signal.validity);
@@ -442,7 +444,7 @@ impl RoadNetwork {
                     position,
                     heading,
                     dynamic: signal.dynamic,
-                    z_offset: signal.z_offset,
+                    z_offset: mount_height,
                     signal_group,
                 });
             }
@@ -932,11 +934,11 @@ fn road_marker(
     yaw: f64,
 ) -> Result<(Vec3, f64), CoreError> {
     let reference = road.eval_reference_line(s)?;
-    let normal = reference.lateral_axis();
+    let (lateral, rise) = road.surface_offset(s, t, reference.roll)?;
     let position = Vec3::new(
-        reference.position.x + t * normal.x,
-        reference.position.y + t * normal.y,
-        reference.position.z + t * normal.z + z,
+        reference.position.x - reference.heading.sin() * lateral,
+        reference.position.y + reference.heading.cos() * lateral,
+        reference.position.z + rise + z,
     );
     let heading = reference.heading + yaw;
     if ![position.x, position.y, position.z, heading]
@@ -1241,7 +1243,14 @@ pub(super) fn curve_approach_speed_with_decel(
 /// flashing warning beacons (`1000008`), pedestrian/auxiliary signals (`1000002`,
 /// `1000007`, `1000011`, `1000013`), and single-light warning fixtures.
 fn is_vehicle_traffic_light(signal: &SignalSpec) -> bool {
-    if signal.invalidated || !signal.dynamic {
+    if signal.invalidated
+        || !signal.dynamic
+        || !signal.details.message_boards.is_empty()
+        || !signal.details.boards.is_empty()
+        || (!signal.details.rules.is_empty() && !signal.details.rules.iter().any(|rule|
+            matches!(rule,crate::road_layout::SignRule::Priority{class:Some(c)} if c=="trafficLight")
+        ))
+    {
         return false;
     }
     let kind = signal.signal_type.trim();
@@ -1260,6 +1269,27 @@ fn is_vehicle_traffic_light(signal: &SignalSpec) -> bool {
 
 // Numeric codes follow the German catalog, also used by the bundled countryless maps.
 fn traffic_sign(signal: &SignalSpec) -> Result<Option<TrafficSign>, CoreError> {
+    use crate::road_layout::SignRule;
+    if !signal.dynamic && !signal.details.rules.is_empty() {
+        // Only an unqualified, single rule applies to all participants.
+        return match signal.details.rules.as_slice() {
+            [SignRule::Priority { class: Some(c) }] if c == "stop" => Ok(Some(TrafficSign::Stop)),
+            [SignRule::Priority { class: Some(c) }] if c == "yield" => Ok(Some(TrafficSign::Yield)),
+            [
+                SignRule::Speed {
+                    class: Some(c),
+                    value,
+                    unit,
+                },
+            ] if c == "maximum" => speed_sign(
+                &signal.id,
+                value.or(signal.value),
+                unit.as_deref().or(signal.unit.as_deref()),
+            )
+            .map(Some),
+            _ => Ok(None),
+        };
+    }
     if !matches!(
         signal.country.to_ascii_uppercase().as_str(),
         "" | "DE" | "DEU" | "OPENDRIVE"
@@ -1272,26 +1302,28 @@ fn traffic_sign(signal: &SignalSpec) -> Result<Option<TrafficSign>, CoreError> {
     Ok(match signal.signal_type.as_str() {
         "205" => Some(TrafficSign::Yield),
         "206" => Some(TrafficSign::Stop),
-        "274" => {
-            let Some(value) = signal.value.filter(|v| *v > 0.0) else {
-                return Err(map_error(format!(
-                    "signal {} needs a positive speed",
-                    signal.id
-                )));
-            };
-            let mps = match signal.unit.as_deref() {
-                Some("km/h") => value / 3.6,
-                Some("mph") => value * 0.44704,
-                Some("m/s") => value,
-                _ => {
-                    return Err(map_error(format!(
-                        "signal {} needs a supported speed unit",
-                        signal.id
-                    )));
-                }
-            };
-            Some(TrafficSign::SpeedLimit { mps })
-        }
+        "274" => Some(speed_sign(
+            &signal.id,
+            signal.value,
+            signal.unit.as_deref(),
+        )?),
         _ => None,
     })
+}
+
+fn speed_sign(id: &str, value: Option<f64>, unit: Option<&str>) -> Result<TrafficSign, CoreError> {
+    let value = value
+        .filter(|v| v.is_finite() && *v > 0.)
+        .ok_or_else(|| map_error(format!("signal {id} needs a positive speed")))?;
+    let mps = match unit {
+        Some("km/h") => value / 3.6,
+        Some("mph") => value * 0.44704,
+        Some("m/s") => value,
+        _ => {
+            return Err(map_error(format!(
+                "signal {id} needs a supported speed unit"
+            )));
+        }
+    };
+    Ok(TrafficSign::SpeedLimit { mps })
 }

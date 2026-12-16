@@ -10,14 +10,20 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::CoreError;
 
+mod boards;
 mod borders;
 mod connections;
 mod context;
+mod infrastructure;
 mod landings;
+mod lateral;
 mod layers;
 mod markings;
+mod objects;
 mod plan;
 mod properties;
+mod rail;
+mod sign_rules;
 use crate::road_layout::*;
 
 /// File metadata is separate from the editable road layout.
@@ -78,8 +84,26 @@ pub fn parse_xodr(xml: &str) -> Result<OpenDriveMap, CoreError> {
     if dangling != 0 {
         source_only.insert("laneLink".into(), dangling);
     }
+    for road in &roads {
+        for signal in &road.signals {
+            if signal.details.rules.len() > 1 {
+                warnings.push(format!("Road {} signal {}: compound rules retained for exchange. No unconditional traffic sign is applied",road.id,signal.id));
+            }
+            if !signal.details.message_boards.is_empty() || !signal.details.boards.is_empty() {
+                warnings.push(format!("Road {} signal {}: board layout retained. Individual panels and message content require an experiment control plan",road.id,signal.id));
+            }
+        }
+    }
+    if roads.iter().any(|r| {
+        !r.infrastructure.surfaces.is_empty()
+            || r.objects.iter().any(|o| o.details.surface.is_some())
+    }) || junctions.iter().any(|j| !j.context.surfaces.is_empty())
+    {
+        warnings.push("OpenCRG references retained. External surface files are not sampled for elevation or friction".to_owned());
+    }
     let mut skipped = 0;
     for road in &mut roads {
+        lateral::reconcile(road, &mut warnings);
         road.split_work_zone_contacts(&mut warnings)?;
         layers::contacts::reconcile(road, &mut warnings)?;
         skipped += layers::remove_empty_marks(&mut road.lane_sections, road.length);
@@ -90,8 +114,24 @@ pub fn parse_xodr(xml: &str) -> Result<OpenDriveMap, CoreError> {
     if skipped > 0 {
         source_only.insert("roadMark".into(), skipped);
     }
+    let mut identified = 0usize;
+    let mut moved = 0usize;
     for node in root.descendants().filter(Node::is_element) {
         let tag = node.tag_name().name();
+        if matches!(tag, "repeat" | "material" | "surface" | "border")
+            && node.ancestors().any(|n| n.has_tag_name("object"))
+        {
+            continue;
+        }
+        if matches!(tag, "objects" | "planView")
+            && node
+                .parent_element()
+                .is_some_and(|p| p.has_tag_name("junction"))
+            && node.children().any(|n| n.is_element())
+        {
+            *source_only.entry(tag.to_owned()).or_default() += 1;
+            continue;
+        }
         let unused_border = tag == "border"
             && !node.parent_element().is_some_and(|lane| {
                 lane.has_tag_name("lane") && children(lane, "width").next().is_none()
@@ -103,28 +143,58 @@ pub fn parse_xodr(xml: &str) -> Result<OpenDriveMap, CoreError> {
         if lane_property {
             continue;
         }
+        if tag == "userData"
+            && node.attributes().len() == 0
+            && !node
+                .children()
+                .any(|c| c.is_element() || c.text().is_some_and(|v| !v.trim().is_empty()))
+        {
+            continue;
+        }
+        if tag == "userData" && context::attribute(node).is_some() {
+            moved += usize::from(
+                node.parent_element()
+                    .is_some_and(|p| p.has_tag_name("lane") && p.attribute("id") == Some("0")),
+            );
+            identified += usize::from(node.attribute("code").is_none());
+            continue;
+        }
+        if tag == "surface"
+            && node
+                .parent_element()
+                .is_some_and(|p| p.has_tag_name("road") || p.has_tag_name("junction"))
+            && node
+                .children()
+                .filter(Node::is_element)
+                .all(|n| n.has_tag_name("CRG") || n.has_tag_name("userData"))
+        {
+            continue;
+        }
         if unused_border
             || matches!(
                 tag,
                 "userData"
-                    | "shape"
                     | "access"
                     | "material"
                     | "height"
                     | "surface"
-                    | "railroad"
-                    | "junctionGroup"
-                    | "station"
                     | "include"
                     | "repeat"
-                    | "positionRoad"
-                    | "positionInertial"
-                    | "semantics"
                     | "board"
+                    | "signalGroup"
+                    | "elevationGrid"
+                    | "boundary"
+                    | "dataQuality"
             )
         {
             *source_only.entry(tag.to_owned()).or_default() += 1;
         }
+    }
+    if moved > 0 {
+        warnings.push(format!("Moved {moved} legacy center lane userData blocks to their center group for OpenDRIVE 1.9"));
+    }
+    if identified > 0 {
+        warnings.push(format!("Assigned the source element name as userData code to {identified} legacy extension blocks"));
     }
     let context = context::map(root, header)?;
     for j in &junctions {
@@ -426,6 +496,8 @@ fn parse_lane(node: Node<'_, '_>) -> Result<LaneSpec, CoreError> {
         });
     }
     Ok(LaneSpec {
+        user_data: context::attributes(node),
+        level: layers::flag(node, "level")?,
         properties: properties::parse(node)?,
         tapers: vec![],
         width_controls: vec![],
@@ -479,7 +551,8 @@ fn parse_section(node: Node<'_, '_>, offset: bool, length: f64) -> Result<LaneSe
         if children(lane, "border").next().is_some() {
             return Err(xml_error(lane, "center lane cannot have a border"));
         }
-        let spec = parse_lane(lane)?;
+        let mut spec = parse_lane(lane)?;
+        spec.user_data.extend(context::attributes(center));
         if spec.id != 0 {
             return Err(xml_error(lane, "center lane ID must be 0"));
         }
@@ -488,6 +561,7 @@ fn parse_section(node: Node<'_, '_>, offset: bool, length: f64) -> Result<LaneSe
         None
     };
     Ok(LaneSection {
+        user_data: context::attributes(node),
         length: node
             .attribute("length")
             .map(|_| number(node, "length"))
@@ -521,25 +595,36 @@ fn signal_orientation(node: Node<'_, '_>) -> Result<String, CoreError> {
 }
 
 fn parse_signal(node: Node<'_, '_>) -> Result<SignalSpec, CoreError> {
+    let board = node.has_tag_name("sign");
+    if board
+        && node
+            .children()
+            .any(|n| n.has_tag_name("staticBoard") || n.has_tag_name("vmsBoard"))
+    {
+        return Err(xml_error(node, "A board sign cannot contain another board"));
+    }
     let dynamic = match attr(node, "dynamic")? {
         "yes" => true,
         "no" => false,
         _ => return Err(xml_error(node, "signal dynamic must be yes or no")),
     };
+    let details = context::signal(node)?;
+    let stop_line = matches!(details.rules.as_slice(),[SignRule::Priority{class:Some(class)}] if class=="stopLine");
     Ok(SignalSpec {
-        details: context::signal(node)?,
+        details,
         dependencies: context::targets(node, "dependency", "id")?,
         temporary: layers::flag(node, "temporary")?,
         invalidated: layers::flag(node, "invalidated")?,
         approach: None,
         stop_line: !dynamic
-            && node.attribute("type") == Some("roadMark")
-            && node.attribute("name") == Some("StopLine"),
+            && (stop_line
+                || (node.attribute("type") == Some("roadMark")
+                    && node.attribute("name") == Some("StopLine"))),
         id: identifier(node, "id")?,
         name: node.attribute("name").unwrap_or_default().to_owned(),
-        s: number(node, "s")?,
-        t: number(node, "t")?,
-        z_offset: number(node, "zOffset")?,
+        s: if board { 0. } else { number(node, "s")? },
+        t: if board { 0. } else { number(node, "t")? },
+        z_offset: if board { 0. } else { number(node, "zOffset")? },
         h_offset: optional_number(node, "hOffset")?,
         orientation: signal_orientation(node)?,
         dynamic,
@@ -552,89 +637,6 @@ fn parse_signal(node: Node<'_, '_>) -> Result<SignalSpec, CoreError> {
             .transpose()?,
         unit: node.attribute("unit").map(str::to_owned),
         validity: signal_validity(node)?,
-    })
-}
-
-fn parse_object(node: Node<'_, '_>) -> Result<RoadObjectSpec, CoreError> {
-    // Resolve exporter labels once. Native drafts set the enum directly.
-    let pavement = match node.attribute("name").unwrap_or_default() {
-        "StopLine" => Some(PavementKind::StopLine),
-        "Stencil_STOP" => Some(PavementKind::StopText),
-        "Stencil_ArrowType4L" => Some(PavementKind::ArrowLeft),
-        "Stencil_ArrowType4R" => Some(PavementKind::ArrowRight),
-        other if other.starts_with("Stencil_") => Some(PavementKind::OtherStencil),
-        _ => None,
-    };
-    let mut outlines = Vec::new();
-    for outline in children(node, "outline")
-        .chain(children(node, "outlines").flat_map(|group| children(group, "outline")))
-    {
-        let mut points = Vec::new();
-        for point in outline.children().filter(Node::is_element) {
-            let p = match point.tag_name().name() {
-                "curveLocal" => {
-                    let kind = geometry_kind(geometry_primitive(point)?)?;
-                    let length = number(point, "length")?;
-                    if length <= 0. || matches!(kind, PlanGeometryKind::Spiral { .. }) {
-                        return Err(xml_error(point, "invalid local outline curve"));
-                    }
-                    OutlinePoint::CurveLocal {
-                        u: number(point, "u")?,
-                        v: number(point, "v")?,
-                        z: number(point, "z")?,
-                        height: number(point, "height")?,
-                        hdg: number(point, "hdg")?,
-                        length,
-                        kind,
-                    }
-                }
-                "cornerLocal" => OutlinePoint::Local {
-                    u: number(point, "u")?,
-                    v: number(point, "v")?,
-                    z: number(point, "z")?,
-                    height: optional_number(point, "height")?,
-                },
-                "cornerRoad" => OutlinePoint::Road {
-                    s: number(point, "s")?,
-                    t: number(point, "t")?,
-                    dz: number(point, "dz")?,
-                    height: optional_number(point, "height")?,
-                },
-                _ => continue,
-            };
-            points.push(p);
-        }
-        outlines.push(points);
-    }
-    let radius = node
-        .attribute("radius")
-        .map(|_| number(node, "radius"))
-        .transpose()?;
-    if radius
-        .is_some_and(|r| r <= 0. || node.has_attribute("length") || node.has_attribute("width"))
-    {
-        return Err(xml_error(
-            node,
-            "object radius must be positive and separate from length and width",
-        ));
-    }
-    Ok(RoadObjectSpec {
-        temporary: layers::flag(node, "temporary")?,
-        invalidated: layers::flag(node, "invalidated")?,
-        radius,
-        crossing_owner: None,
-        outlines,
-        pavement,
-        id: identifier(node, "id")?,
-        name: node.attribute("name").unwrap_or_default().to_owned(),
-        object_type: node.attribute("type").unwrap_or("none").to_owned(),
-        s: number(node, "s")?,
-        t: number(node, "t")?,
-        z_offset: number(node, "zOffset")?,
-        hdg: optional_number(node, "hdg")?,
-        length: optional_number(node, "length")?,
-        width: optional_number(node, "width")?,
-        height: optional_number(node, "height")?,
     })
 }
 
@@ -684,6 +686,10 @@ fn parse_road(
             },
         };
         types.push(RoadType {
+            country: item
+                .attribute("country")
+                .filter(|v| !v.is_empty())
+                .map(str::to_owned),
             s,
             kind: identifier(item, "type")?,
             speed,
@@ -745,6 +751,7 @@ fn parse_road(
         .flat_map(|group| children(group, "signalReference"))
         .map(|reference| {
             Ok(SignalReferenceSpec {
+                user_data: context::attributes(reference),
                 id: identifier(reference, "id")?,
                 s: number(reference, "s")?,
                 t: number(reference, "t")?,
@@ -756,9 +763,12 @@ fn parse_road(
     let objects = optional_child(node, "objects")?
         .into_iter()
         .flat_map(|group| children(group, "object"))
-        .map(parse_object)
+        .map(objects::parse)
         .collect::<Result<_, _>>()?;
     Ok(RoadSpec {
+        infrastructure: infrastructure::parse(node)?,
+        railroad: rail::railroad(node)?,
+        user_data: context::attributes(node),
         auto_junctions: false,
         roundabout: false,
         junction_crosswalk_width: None,
@@ -776,6 +786,7 @@ fn parse_road(
         successor,
         geometries,
         elevations,
+        lateral_surface: lateral::parse(node)?,
         bank_angles: match optional_child(node, "lateralProfile")? {
             Some(profile) => parse_polys(profile, "superelevation", "s")?,
             None => Vec::new(),

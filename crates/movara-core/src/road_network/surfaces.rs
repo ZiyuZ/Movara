@@ -36,6 +36,7 @@ struct Station {
     local: f64,
     normal: Vec3,
     up: Vec3,
+    flat: Vec3,
     curvature: f64,
     center_offset: f64,
 }
@@ -93,6 +94,12 @@ impl RoadNetwork {
             let n = (peak * span / 5_f64.to_radians()).ceil().clamp(1., 4096.) as usize;
             offsets.extend((1..n).map(|i| from - start + span * i as f64 / n as f64));
         }
+        offsets.extend(
+            road.lateral_surface
+                .stations()
+                .into_iter()
+                .map(|s| s - start),
+        );
         offsets.extend(road.geometries.iter().map(|g| g.s - start));
         offsets.extend(
             road.elevations
@@ -134,13 +141,17 @@ impl RoadNetwork {
                 curvature: sample.curvature * sample.roll.cos(),
                 center_offset: offset,
                 normal: sample.lateral_axis(),
+                flat: Vec3::new(-sample.heading.sin(), sample.heading.cos(), 0.),
                 up: Vec3::new(
                     sample.heading.sin() * sample.roll.sin(),
                     -sample.heading.cos() * sample.roll.sin(),
                     sample.roll.cos(),
                 ),
             };
-            center.push(station.shift(sample.position, offset)?);
+            center.push(station.raised(
+                station.shift(sample.position, offset)?,
+                road.lateral_surface.height(s, offset),
+            ));
             stations.push(station);
         }
         let key = |lane: &LaneSpec| LaneKey {
@@ -154,18 +165,18 @@ impl RoadNetwork {
         }
         let shifted = !road.active_shifts().is_empty();
         for side in [&section.left, &section.right] {
-            let mut lateral =
-                shifted.then(|| stations.iter().map(|p| p.center_offset).collect::<Vec<_>>());
+            let mut lateral = stations.iter().map(|p| p.center_offset).collect::<Vec<_>>();
             let mut inner = center.clone();
             for lane in side {
                 let mut outer = Vec::with_capacity(stations.len());
                 for (j, (station, &point)) in stations.iter().zip(&inner).enumerate() {
                     let width = lane.width_at(&road.id, station.local)?;
                     let delta = f64::from(lane.id.signum()) * width;
-                    if let Some(t) = &mut lateral {
-                        t[j] += delta;
+                    let t = lateral[j];
+                    lateral[j] += delta;
+                    if shifted {
                         // An inner boundary reverses at the centre of curvature.
-                        if t[j] * station.curvature >= 1. {
+                        if lateral[j] * station.curvature >= 1. {
                             return Err(map_error(format!(
                                 "Road {}: the bend folds lane {} near s={:.2} m. Reduce the displacement",
                                 road.id,
@@ -174,15 +185,33 @@ impl RoadNetwork {
                             )));
                         }
                     }
-                    let edge = station.shift(point, delta)?;
+                    let edge = if lane.level {
+                        Vec3::new(
+                            point.x + station.flat.x * delta,
+                            point.y + station.flat.y * delta,
+                            point.z,
+                        )
+                    } else {
+                        let s = start + station.local;
+                        station.raised(
+                            station.shift(point, delta)?,
+                            road.lateral_surface.height(s, lateral[j])
+                                - road.lateral_surface.height(s, t),
+                        )
+                    };
                     outer.push(edge);
                 }
                 // Neighbouring lanes refer to the same unraised road plane.
                 let next = outer.clone();
                 for ((station, a), b) in stations.iter().zip(&mut inner).zip(&mut outer) {
                     if let Some(h) = lane.properties.height_at(station.local) {
-                        *a = station.raised(*a, h.inner);
-                        *b = station.raised(*b, h.outer);
+                        if lane.level {
+                            a.z += h.inner;
+                            b.z += h.outer;
+                        } else {
+                            *a = station.raised(*a, h.inner);
+                            *b = station.raised(*b, h.outer);
+                        }
                     }
                     self.include_bound(*a);
                     self.include_bound(*b);

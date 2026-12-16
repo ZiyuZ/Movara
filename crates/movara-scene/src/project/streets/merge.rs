@@ -18,6 +18,7 @@ fn road_limits(r: &RoadSpec) -> Vec<RoadType> {
         types.insert(
             0,
             RoadType {
+                country: None,
                 s: 0.,
                 kind: "town".into(),
                 speed: None,
@@ -258,7 +259,7 @@ pub(in crate::project) fn merge(
         }
         result
             .types
-            .dedup_by(|x, y| x.kind == y.kind && x.speed == y.speed);
+            .dedup_by(|x, y| x.kind == y.kind && x.speed == y.speed && x.country == y.country);
     }
     let lanes = &mut result.lane_sections[0];
     let all = |r: &RoadSpec| {

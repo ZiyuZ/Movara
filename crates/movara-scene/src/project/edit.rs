@@ -38,6 +38,22 @@ impl LayoutEdit {
                 let set = set.apply(&mut layout.roads[i], &id)?;
                 undo.push(Self::RoadObject { road, id, set });
             }
+            Self::SignalPosition {
+                road,
+                id,
+                mut position,
+            } => {
+                let i = index(&road)?;
+                let signal = layout.roads[i]
+                    .signals
+                    .iter_mut()
+                    .find(|s| s.id == id && s.approach.is_none() && !s.invalidated)
+                    .ok_or_else(|| {
+                        invalid(format!("Unknown independent signal {id} on road {road}"))
+                    })?;
+                std::mem::swap(&mut signal.details.physical, &mut position);
+                undo.push(Self::SignalPosition { road, id, position });
+            }
             Self::Signal { road, id, set } => {
                 let i = index(&road)?;
                 let set = set.apply(&mut layout.roads[i], &id)?;

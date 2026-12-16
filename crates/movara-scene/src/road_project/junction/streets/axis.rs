@@ -26,9 +26,11 @@ pub(crate) fn validate_axis(r: &RoadSpec) -> Result<[(f64, f64); 2], CoreError> 
         || !standard(&s.right, -1)
         || !r.right_hand_traffic
         || !r.bank_angles.is_empty()
+        || !r.lateral_surface.is_flat()
         || !r.lane_offsets.is_empty()
         || !r.signals.is_empty()
         || !r.signal_references.is_empty()
+        || !r.infrastructure.is_empty()
         || r.junction_id.is_some()
         || r.predecessor.is_some()
         || r.successor.is_some()
