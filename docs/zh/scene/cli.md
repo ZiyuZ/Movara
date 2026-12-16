@@ -14,7 +14,7 @@ cli=.cache/target/debug/movara-scene
 "$cli" .local/town.movara.json validate
 ```
 
-`inspect` 输出完整工程。内部 `layout` 保留道路、车道、路口、标线、信号、对象轮廓和横坡参数。`source` 保存原始 XML、版本与 SHA-256，编译读取 `layout` 和路口控制设置 `controls`，重开时校验原文摘要。导入报告中的 `source_only` 统计部分仅存于原文的元素，例如没有有效长度的标线和无法解释的厂商扩展。`import_warnings` 记录导入时的修正及缺少定义的控制器。横坡参与车道、路面、标线和设施定位。对象轮廓保存在工程中，过街区域仍使用矩形近似。
+`inspect` 输出完整工程。内部 `layout` 保留道路、车道、路口、标线、信号、对象轮廓和横坡参数。`source` 保存原始 XML、版本与 SHA-256，编译读取 `layout` 和路口控制设置 `controls`，重开时校验原文摘要。导入报告中的 `source_only` 统计部分仅存于原文的元素，例如没有有效长度的标线和无法解释的厂商扩展。`import_warnings` 记录导入时的修正及缺少定义的控制器。横坡参与车道、路面、标线和设施定位。过街路径按步行带或横道轮廓编译，详见[路面与设施](road-model.md#路面与设施)。
 
 `apply` 从标准输入接收操作数组。每个批次占用一个撤销步骤。预览、校验和失败的操作保留原文件及其历史。删除最后一条道路后，引用关系完整且没有路口的工程可恢复为空白草稿。
 
@@ -80,6 +80,22 @@ JSON
 ```
 
 `position` 也可传入 `{"kind":"inertial","x":65,"y":-4,"z":5,"hdg":0}`。两种位置均可附带 `pitch` 和 `roll`。长度单位为米，角度单位为弧度。编译时使用位置与航向，俯仰和侧倾随工程及交换文件保存。
+
+### 核对标志生效条件
+
+`evaluate-signs` 读取试跑条件，返回各标志对汽车和自行车的生效规则。它使用工程当前修订，保留原文件。以下示例中 46 号牌在下雨时对自行车生效，汽车享有豁免。放晴后两者均无此限制。
+
+```sh
+project=.local/signs.movara.json
+"$cli" "$project" import crates/movara-scene/tests/fixtures/structures.xodr
+echo '{"weather":"Rain","elapsed_s":0}' | "$cli" "$project" evaluate-signs
+echo '{"weather":"Clear","elapsed_s":0}' | "$cli" "$project" evaluate-signs
+```
+
+- `weather` 使用天气预设。降雨或降雪强度大于零时满足相应条件。雾按能见距离小于 `calendar.fog_below_m` 判断，默认 100 米是试跑参数。
+- `calendar.week_start_s` 是试跑起点距周一零点的秒数，默认零。加上 `elapsed_s` 得到当前实验时刻。运行结果独立于主机时区和日期。
+- `calendar.windows` 以带时间条件的标志 ID 为键。例如 `{"A":[{"days":[7],"start_s":79200,"end_s":7200}]}` 表示 A 每周日 22 时起至周一 2 时前生效。日期为 1 至 7，省略或空列表表示每天。起止分别包含和排除，跨午夜按起始日判断。多个区间取并集。
+- 时间附牌的单个数值无法确定完整的每周起止时段。缺少实验时段的标志返回 `needs_window: true`，对应限制保持未激活。未知标志、非法时段或对普通标志设置时段会返回错误。
 
 ### 校验施工车道层
 

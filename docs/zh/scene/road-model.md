@@ -65,7 +65,7 @@ Movara 用车道内外缘的高度点表示路缘坡道，沿程线性插值。�
 
 ### 路口与设备引用
 
-[虚拟路口](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.9.0/specification/12_junctions/12_07_virtual_junctions.html)可以记录主路上的一段范围。[步行跨接](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.9.0/specification/12_junctions/12_05_cross_paths.html)连接两处指定的步行落点。主路保持连续，过街连接按两个落点之间的直线编译。插入支路后，路口范围及两端落点随所属路段更新。切口侵入过街范围时拒绝修改。包含机动车连接的虚拟路口仍需单独建模。
+[虚拟路口](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.9.0/specification/12_junctions/12_07_virtual_junctions.html)可以记录主路上的一段范围。[步行跨接](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.9.0/specification/12_junctions/12_05_cross_paths.html)连接两处指定的步行落点。主路保持连续。指定过街道路时，编译器沿其步行带生成路径，跟随车道段接续与编号变化。两个方向共用路径几何，反向通行时倒序采样。只有同一条步行带上有唯一的同层投影时才修正偏离的落点，并记录原里程、新里程和偏差。插入支路后，路口范围及两端落点随所属路段更新。切口侵入过街范围时拒绝修改。包含机动车连接的虚拟路口仍需单独建模。
 
 道路上的信号实体、其他道路的信号引用、[信号依赖](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.9.0/specification/14_signals/14_03_signal_dependency.html)和[控制器](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.9.0/specification/14_signals/14_06_controllers.html)按身份关联。路口的控制器绑定与优先关系随工程保存。缺少控制器定义时报告绑定位置。控制器指向不存在的信号时校验失败。实验相位与实时灯色由运行会话管理。
 
@@ -73,11 +73,17 @@ Movara 用车道内外缘的高度点表示路缘坡道，沿程线性插值。�
 
 [信号安装位置](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.9.0/specification/14_signals/14_09_signal_positioning.html)与管制位置分别保存。管制位置确定适用车道和道路里程。实体可以跟随管制位置、安装在另一条道路上或使用惯性坐标。道路切段时分别迁移两处锚点，独立引用保持各自的位置。实体锚点落入拟删除的范围时，整次修改失败。
 
-单一、无附加条件的停车、让行和最高限速规则按 `semantics` 编译。没有显式语义时按已识别的地区目录解释。复合规则和附加条件成组保存。对雨天限速等带条件的标志，导入报告提示其适用条件，运行时避免直接施加全天候限制。修改标志时同时校验目录编号和显式规则，无法保持一致时拒绝修改。
+停车、让行、最高限速和解除限速优先使用[标志语义](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.9.0/specification/14_signals/14_08_signal_semantics.html)。缺少显式语义时按已识别的地区目录解释。限速值仅见于主规则时，编辑只更新该值。目录与主规则都有限速时，需先核对单位和值再同步更新。停车和让行类型的切换要求已知目录编号。编辑保留附加条件、单位与顺序。
+
+运行会话按汽车和自行车分别计算规则。限制对象由 `supplementaryProhibits` 指定，豁免对象由 `supplementaryAllows` 指定。雨、雪、雾满足其中一项即可，主体、天气和时段需同时符合。限速沿同一道路上具有唯一前驱的同向接续车道传播。道路边界或汇流处结束继承，解除限速标志恢复路网限速。多个主规则或暂时无法判断的附加条件保留用于交换，避免将有条件的主规则错误地施加给全部参与者。时段配置见[核对标志生效条件](cli.md#核对标志生效条件)。
 
 静态板上的各个标志拥有独立编号和局部坐标。可变信息板记录显示区域、尺寸和索引。板面内容与切换时间由实验控制方案确定。导入板面不会增加路口灯组或给每个子标志各生成一个实体。
 
 ### 路面与设施
+
+导入道路接入支路时，按路口实际占用的里程检查高程、横坡、横向形状和车道偏移。两路在同一高度的平台可以平交。路口以外的坡道和异形路面保留原有形状，切段后按新里程重算多项式和插值断面。连接道采用统一高度，路口范围内的活动坡面需先调整为平台。
+
+横道有轮廓时，按对象局部坐标或道路坐标构造边界，保留曲线、内孔及实际落点。行人沿可容纳身体的通道绕开内孔，无法通过的狭口保持断开。无轮廓时才按对象尺寸生成矩形。内孔只说明此处不可通行，独立等待区及分段放行需要另外的步行落点与控制关系。
 
 横向形状按道路里程分段，在同一横向位置插值。分带路面按各带的起点、宽度与坡度求高程。车道、标线和附属设施共用路面采样。仅有一条从起点开始的全零形状记录时，横向附加高度为零。存在真实坡面时检查整个路宽，包括两处控制断面之间的局部扩宽。
 
