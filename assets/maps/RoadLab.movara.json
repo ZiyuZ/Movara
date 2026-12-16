@@ -93,8 +93,6 @@
                   "sway": []
                 }
               ],
-              "predecessor_id": null,
-              "successor_id": null,
               "speeds": []
             },
             "left": [
@@ -111,8 +109,6 @@
                   }
                 ],
                 "road_marks": [],
-                "predecessor_id": null,
-                "successor_id": null,
                 "speeds": []
               }
             ],
@@ -145,8 +141,6 @@
                     "sway": []
                   }
                 ],
-                "predecessor_id": null,
-                "successor_id": null,
                 "speeds": []
               },
               {
@@ -162,8 +156,6 @@
                   }
                 ],
                 "road_marks": [],
-                "predecessor_id": null,
-                "successor_id": null,
                 "speeds": []
               }
             ]
@@ -220,8 +212,6 @@
                   "sway": []
                 }
               ],
-              "predecessor_id": null,
-              "successor_id": null,
               "speeds": []
             },
             "left": [
@@ -253,8 +243,6 @@
                     "sway": []
                   }
                 ],
-                "predecessor_id": null,
-                "successor_id": null,
                 "speeds": []
               },
               {
@@ -270,8 +258,6 @@
                   }
                 ],
                 "road_marks": [],
-                "predecessor_id": null,
-                "successor_id": null,
                 "speeds": []
               }
             ],
@@ -304,8 +290,6 @@
                     "sway": []
                   }
                 ],
-                "predecessor_id": null,
-                "successor_id": null,
                 "speeds": []
               },
               {
@@ -321,8 +305,6 @@
                   }
                 ],
                 "road_marks": [],
-                "predecessor_id": null,
-                "successor_id": null,
                 "speeds": []
               }
             ]
@@ -379,8 +361,6 @@
                   "sway": []
                 }
               ],
-              "predecessor_id": null,
-              "successor_id": null,
               "speeds": []
             },
             "left": [
@@ -412,8 +392,6 @@
                     "sway": []
                   }
                 ],
-                "predecessor_id": null,
-                "successor_id": null,
                 "speeds": []
               },
               {
@@ -429,8 +407,6 @@
                   }
                 ],
                 "road_marks": [],
-                "predecessor_id": null,
-                "successor_id": null,
                 "speeds": []
               }
             ],
@@ -463,8 +439,6 @@
                     "sway": []
                   }
                 ],
-                "predecessor_id": null,
-                "successor_id": null,
                 "speeds": []
               },
               {
@@ -480,8 +454,6 @@
                   }
                 ],
                 "road_marks": [],
-                "predecessor_id": null,
-                "successor_id": null,
                 "speeds": []
               }
             ]
@@ -538,8 +510,6 @@
                   "sway": []
                 }
               ],
-              "predecessor_id": null,
-              "successor_id": null,
               "speeds": []
             },
             "left": [
@@ -571,8 +541,6 @@
                     "sway": []
                   }
                 ],
-                "predecessor_id": null,
-                "successor_id": null,
                 "speeds": []
               },
               {
@@ -588,8 +556,6 @@
                   }
                 ],
                 "road_marks": [],
-                "predecessor_id": null,
-                "successor_id": null,
                 "speeds": []
               }
             ],
@@ -622,8 +588,6 @@
                     "sway": []
                   }
                 ],
-                "predecessor_id": null,
-                "successor_id": null,
                 "speeds": []
               },
               {
@@ -639,8 +603,6 @@
                   }
                 ],
                 "road_marks": [],
-                "predecessor_id": null,
-                "successor_id": null,
                 "speeds": []
               }
             ]
@@ -697,8 +659,6 @@
                   "sway": []
                 }
               ],
-              "predecessor_id": null,
-              "successor_id": null,
               "speeds": []
             },
             "left": [
@@ -730,8 +690,6 @@
                     "sway": []
                   }
                 ],
-                "predecessor_id": null,
-                "successor_id": null,
                 "speeds": []
               },
               {
@@ -747,8 +705,6 @@
                   }
                 ],
                 "road_marks": [],
-                "predecessor_id": null,
-                "successor_id": null,
                 "speeds": []
               }
             ],
@@ -781,8 +737,6 @@
                     "sway": []
                   }
                 ],
-                "predecessor_id": null,
-                "successor_id": null,
                 "speeds": []
               },
               {
@@ -798,8 +752,6 @@
                   }
                 ],
                 "road_marks": [],
-                "predecessor_id": null,
-                "successor_id": null,
                 "speeds": []
               }
             ]
@@ -878,8 +830,6 @@
                   "sway": []
                 }
               ],
-              "predecessor_id": null,
-              "successor_id": null,
               "speeds": []
             },
             "left": [
@@ -911,8 +861,6 @@
                     "sway": []
                   }
                 ],
-                "predecessor_id": null,
-                "successor_id": null,
                 "speeds": []
               },
               {
@@ -928,8 +876,6 @@
                   }
                 ],
                 "road_marks": [],
-                "predecessor_id": null,
-                "successor_id": null,
                 "speeds": []
               }
             ],
@@ -962,8 +908,6 @@
                     "sway": []
                   }
                 ],
-                "predecessor_id": null,
-                "successor_id": null,
                 "speeds": []
               },
               {
@@ -979,8 +923,6 @@
                   }
                 ],
                 "road_marks": [],
-                "predecessor_id": null,
-                "successor_id": null,
                 "speeds": []
               }
             ]

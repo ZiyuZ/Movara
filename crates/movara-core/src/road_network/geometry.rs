@@ -94,6 +94,13 @@ impl RoadNetwork {
             conflict_graph: ConflictGraph::default(),
         };
         let mut indices = BTreeMap::new();
+        let invalidated: BTreeSet<_> = map
+            .roads
+            .iter()
+            .flat_map(|r| &r.signals)
+            .filter(|s| s.invalidated)
+            .map(|s| s.id.as_str())
+            .collect();
         let mut references = BTreeMap::<&str, Vec<super::SignalReference>>::new();
         for (road_index, road) in map.roads.iter().enumerate() {
             if road.lane_sections.is_empty() {
@@ -245,7 +252,7 @@ impl RoadNetwork {
                     }
                 }
             }
-            for object in &road.objects {
+            for object in road.objects.iter().filter(|o| !o.invalidated) {
                 if let Some(kind) = object.pavement {
                     let (center, heading) =
                         road_marker(road, object.s, object.t, object.z_offset, object.hdg)?;
@@ -289,7 +296,7 @@ impl RoadNetwork {
             for object in road
                 .objects
                 .iter()
-                .filter(|object| object.object_type == "crosswalk")
+                .filter(|object| !object.invalidated && object.object_type == "crosswalk")
             {
                 positive_parameter("crosswalk.length", object.length)?;
                 positive_parameter("crosswalk.width", object.width)?;
@@ -368,7 +375,11 @@ impl RoadNetwork {
                     .map(|lane| lane.index)
                     .collect::<Vec<_>>()
             };
-            for reference in &road.signal_references {
+            for reference in road
+                .signal_references
+                .iter()
+                .filter(|s| !invalidated.contains(s.id.as_str()))
+            {
                 let s = checked_station(reference.s, 0., road.length)?;
                 references
                     .entry(&reference.id)
@@ -387,7 +398,7 @@ impl RoadNetwork {
                         ),
                     });
             }
-            for signal in &road.signals {
+            for signal in road.signals.iter().filter(|s| !s.invalidated) {
                 let offset = signal.h_offset + if signal.orientation == "-" { PI } else { 0.0 };
                 let (position, heading) =
                     road_marker(road, signal.s, signal.t, signal.z_offset, offset)?;
@@ -1055,10 +1066,12 @@ fn sidewalk_links(
         let road = roads[key.road_id.as_str()];
         let lane = lane_at(road, key.section_index, key.lane_id)?;
         for (end, id, link) in [
-            (false, lane.predecessor_id, &road.predecessor),
-            (true, lane.successor_id, &road.successor),
-        ] {
-            let Some(id) = id else { continue };
+            (false, &lane.predecessors.permanent, &road.predecessor),
+            (true, &lane.successors.permanent, &road.successor),
+        ]
+        .into_iter()
+        .flat_map(|(end, ids, road)| ids.iter().map(move |&id| (end, id, road)))
+        {
             let Some((other, section, contact)) =
                 linked_section(roads, road, key.section_index, end, link.as_ref())?
             else {
@@ -1164,10 +1177,12 @@ fn lane_edges(
         let forward = travels_forward(road, spec.id);
         // Read both ends to honor declarations present on only one side of a connection.
         for (at_end, link_id, road_link) in [
-            (false, spec.predecessor_id, &road.predecessor),
-            (true, spec.successor_id, &road.successor),
-        ] {
-            let Some(link_id) = link_id else { continue };
+            (false, &spec.predecessors.permanent, &road.predecessor),
+            (true, &spec.successors.permanent, &road.successor),
+        ]
+        .into_iter()
+        .flat_map(|(end, ids, road)| ids.iter().map(move |&id| (end, id, road)))
+        {
             let is_exit = at_end == forward;
             let Some((target, target_section, target_contact)) =
                 linked_section(roads, road, section, at_end, road_link.as_ref())?
@@ -1214,6 +1229,21 @@ fn lane_edges(
                         junction.id, connection.connecting_road
                     ))
                 })?;
+            let touches = |road: &RoadSpec, contact: ContactPoint| {
+                let link = match contact {
+                    ContactPoint::Start => &road.predecessor,
+                    ContactPoint::End => &road.successor,
+                };
+                link.as_ref().is_some_and(|l| {
+                    l.element_type == LinkElementType::Junction && l.element_id == junction.id
+                })
+            };
+            if junction.direct && !touches(connecting, connection.contact_point) {
+                return Err(map_error(format!(
+                    "linked road {} does not meet direct junction {} at its declared contact",
+                    connecting.id, junction.id
+                )));
+            }
             let entry = section_at(connecting, connection.contact_point);
             for link in &connection.lane_links {
                 if link.from == 0 || link.to == 0 {
@@ -1232,6 +1262,12 @@ fn lane_edges(
                 let source = lane_at(incoming, exit, link.from)?;
                 if !is_travel_lane(source) {
                     continue;
+                }
+                if junction.direct && !touches(incoming, exit_contact) {
+                    return Err(map_error(format!(
+                        "incoming road {} does not lead to direct junction {}",
+                        incoming.id, junction.id
+                    )));
                 }
                 if travels_forward(connecting, link.to)
                     != (connection.contact_point == ContactPoint::Start)
@@ -1262,6 +1298,20 @@ fn lane_edges(
             };
             let a = *indices.get(from).ok_or_else(bad)?;
             let b = *indices.get(via).ok_or_else(bad)?;
+            if j.direct {
+                if !j.connections.iter().any(|c| {
+                    c.incoming_road == from.road_id
+                        && c.connecting_road == via.road_id
+                        && c.lane_links
+                            .iter()
+                            .any(|l| l.from == from.lane_id && l.to == via.lane_id)
+                }) || !edges.contains(&(a, b))
+                {
+                    return Err(bad());
+                }
+                blocked.insert((a, b));
+                continue;
+            }
             // Exterior pairs are resolved after the entire graph is connected.
             if !lanes[a].is_junction_lane && !lanes[b].is_junction_lane {
                 continue;
@@ -1358,7 +1408,7 @@ pub(super) fn curve_approach_speed_with_decel(
 /// flashing warning beacons (`1000008`), pedestrian/auxiliary signals (`1000002`,
 /// `1000007`, `1000011`, `1000013`), and single-light warning fixtures.
 fn is_vehicle_traffic_light(signal: &SignalSpec) -> bool {
-    if !signal.dynamic {
+    if signal.invalidated || !signal.dynamic {
         return false;
     }
     let kind = signal.signal_type.trim();

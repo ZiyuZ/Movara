@@ -250,6 +250,7 @@ fn resolve_streets<'a>(
         }
         nodes.push((
             JunctionSpec {
+                direct: false,
                 blocked_entries: Default::default(),
                 signal_heading: bisector.rem_euclid(FRAC_PI_2) - FRAC_PI_4,
                 id,

@@ -13,8 +13,8 @@ pub(crate) fn validate_axis(r: &RoadSpec) -> Result<[(f64, f64); 2], CoreError> 
                 let walk = i + 1 == lanes.len() && section::has_walk(lanes);
                 l.id == sign * (i as i32 + 1)
                     && l.lane_type == if walk { "sidewalk" } else { "driving" }
-                    && l.predecessor_id.is_none()
-                    && l.successor_id.is_none()
+                    && l.predecessors.is_empty()
+                    && l.successors.is_empty()
                     && (walk || paint(l))
             })
     };

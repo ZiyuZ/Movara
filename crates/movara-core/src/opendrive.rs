@@ -1,4 +1,4 @@
-//! Pure-Rust ASAM OpenDRIVE (`.xodr`, 1.4–1.8) importer.
+//! Pure-Rust ASAM OpenDRIVE (`.xodr`, 1.4–1.9) importer.
 //!
 //! Coordinate convention: OpenDRIVE native right-handed Z-up (`+X` east, `+Y` north, `+Z` up),
 //! matching `movara-core` with zero axis swapping.
@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::CoreError;
 
 mod borders;
+mod layers;
 mod markings;
 use crate::road_layout::*;
 
@@ -40,13 +41,13 @@ pub fn parse_xodr(xml: &str) -> Result<OpenDriveMap, CoreError> {
     let header = required_child(root, "header")?;
     let rev_major = scalar(header, "revMajor")?;
     let rev_minor = scalar(header, "revMinor")?;
-    if rev_major != 1 || !(4..=8).contains(&rev_minor) {
+    if rev_major != 1 || !(4..=9).contains(&rev_minor) {
         return Err(xml_error(
             header,
             format!("unsupported OpenDRIVE revision {rev_major}.{rev_minor}"),
         ));
     }
-    let roads = children(root, "road")
+    let mut roads = children(root, "road")
         .map(parse_road)
         .collect::<Result<Vec<_>, _>>()?;
     let junctions = children(root, "junction")
@@ -58,6 +59,16 @@ pub fn parse_xodr(xml: &str) -> Result<OpenDriveMap, CoreError> {
         junctions.iter().map(|junction| junction.id.as_str()),
     )?;
     let mut source_only = std::collections::BTreeMap::new();
+    let mut skipped = 0;
+    for road in &mut roads {
+        skipped += layers::remove_empty_marks(&mut road.lane_sections, road.length);
+        if let Some(temp) = &mut road.temporary_lanes {
+            skipped += layers::remove_empty_marks(&mut temp.lane_sections, road.length);
+        }
+    }
+    if skipped > 0 {
+        source_only.insert("roadMark".into(), skipped);
+    }
     for node in root.descendants().filter(Node::is_element) {
         let tag = node.tag_name().name();
         let unused_border = tag == "border"
@@ -82,6 +93,9 @@ pub fn parse_xodr(xml: &str) -> Result<OpenDriveMap, CoreError> {
                     | "station"
                     | "include"
                     | "repeat"
+                    | "semantics"
+                    | "dependency"
+                    | "board"
             )
         {
             *source_only.entry(tag.to_owned()).or_default() += 1;
@@ -202,7 +216,7 @@ fn parse_road_link(node: Node<'_, '_>) -> Result<RoadLinkTarget, CoreError> {
     })
 }
 
-fn parse_geometry(node: Node<'_, '_>) -> Result<PlanGeometry, CoreError> {
+fn geometry_kind(node: Node<'_, '_>) -> Result<PlanGeometryKind, CoreError> {
     let mut primitives = node.children().filter(Node::is_element).filter(|child| {
         !matches!(
             child.tag_name().name(),
@@ -246,6 +260,11 @@ fn parse_geometry(node: Node<'_, '_>) -> Result<PlanGeometry, CoreError> {
             ));
         }
     };
+    Ok(kind)
+}
+
+fn parse_geometry(node: Node<'_, '_>) -> Result<PlanGeometry, CoreError> {
+    let kind = geometry_kind(node)?;
     let s = number(node, "s")?;
     let length = number(node, "length")?;
     if s < 0.0 || length <= 0.0 || !(s + length).is_finite() {
@@ -281,6 +300,11 @@ fn parse_polys(
         })
         .collect::<Result<Vec<_>, CoreError>>()?;
     polys.sort_by(|a, b| a.s0.total_cmp(&b.s0));
+    // Some ASAM examples repeat the identical offset at a section seam.
+    // Distinct records at one station remain an error.
+    if tag == "laneOffset" {
+        polys.dedup();
+    }
     if polys.first().is_some_and(|poly| poly.s0 < 0.0)
         || polys.windows(2).any(|pair| pair[0].s0 >= pair[1].s0)
     {
@@ -324,14 +348,6 @@ fn parse_lane(node: Node<'_, '_>) -> Result<LaneSpec, CoreError> {
         return Err(xml_error(node, "first lane width must start at offset 0"));
     }
     let link = optional_child(node, "link")?;
-    let lane_link = |tag| -> Result<_, CoreError> {
-        match link {
-            Some(link) => optional_child(link, tag)?
-                .map(|part| scalar(part, "id"))
-                .transpose(),
-            None => Ok(None),
-        }
-    };
     let mut speeds = Vec::new();
     for speed in children(node, "speed") {
         let s_offset = optional_number(speed, "sOffset")?;
@@ -358,8 +374,9 @@ fn parse_lane(node: Node<'_, '_>) -> Result<LaneSpec, CoreError> {
         lane_type,
         widths,
         road_marks: markings::parse_marks(node)?,
-        predecessor_id: lane_link("predecessor")?,
-        successor_id: lane_link("successor")?,
+        predecessors: layers::links(link, "predecessor")?,
+        road_works: layers::flag(node, "roadWorks")?,
+        successors: layers::links(link, "successor")?,
         speeds,
     })
 }
@@ -402,6 +419,10 @@ fn parse_section(node: Node<'_, '_>, offset: bool, length: f64) -> Result<LaneSe
         None
     };
     Ok(LaneSection {
+        length: node
+            .attribute("length")
+            .map(|_| number(node, "length"))
+            .transpose()?,
         s: number(node, "s")?,
         center,
         left: side("left", true)?,
@@ -437,6 +458,8 @@ fn parse_signal(node: Node<'_, '_>) -> Result<SignalSpec, CoreError> {
         _ => return Err(xml_error(node, "signal dynamic must be yes or no")),
     };
     Ok(SignalSpec {
+        temporary: layers::flag(node, "temporary")?,
+        invalidated: layers::flag(node, "invalidated")?,
         approach: None,
         stop_line: !dynamic
             && node.attribute("type") == Some("roadMark")
@@ -478,6 +501,22 @@ fn parse_object(node: Node<'_, '_>) -> Result<RoadObjectSpec, CoreError> {
         let mut points = Vec::new();
         for point in outline.children().filter(Node::is_element) {
             let p = match point.tag_name().name() {
+                "curveLocal" => {
+                    let kind = geometry_kind(point)?;
+                    let length = number(point, "length")?;
+                    if length <= 0. || matches!(kind, PlanGeometryKind::Spiral { .. }) {
+                        return Err(xml_error(point, "invalid local outline curve"));
+                    }
+                    OutlinePoint::CurveLocal {
+                        u: number(point, "u")?,
+                        v: number(point, "v")?,
+                        z: number(point, "z")?,
+                        height: number(point, "height")?,
+                        hdg: number(point, "hdg")?,
+                        length,
+                        kind,
+                    }
+                }
                 "cornerLocal" => OutlinePoint::Local {
                     u: number(point, "u")?,
                     v: number(point, "v")?,
@@ -496,7 +535,22 @@ fn parse_object(node: Node<'_, '_>) -> Result<RoadObjectSpec, CoreError> {
         }
         outlines.push(points);
     }
+    let radius = node
+        .attribute("radius")
+        .map(|_| number(node, "radius"))
+        .transpose()?;
+    if radius
+        .is_some_and(|r| r <= 0. || node.has_attribute("length") || node.has_attribute("width"))
+    {
+        return Err(xml_error(
+            node,
+            "object radius must be positive and separate from length and width",
+        ));
+    }
     Ok(RoadObjectSpec {
+        temporary: layers::flag(node, "temporary")?,
+        invalidated: layers::flag(node, "invalidated")?,
+        radius,
         crossing_owner: None,
         outlines,
         pavement,
@@ -588,33 +642,11 @@ fn parse_road(node: Node<'_, '_>) -> Result<RoadSpec, CoreError> {
         Some(profile) => parse_polys(profile, "elevation", "s")?,
         None => Vec::new(),
     };
-    let lanes = required_child(node, "lanes")?;
-    let lane_offsets = parse_polys(lanes, "laneOffset", "s")?;
-    let mut sections = children(lanes, "laneSection")
-        .map(|n| number(n, "s").map(|s| (s, n)))
-        .collect::<Result<Vec<_>, _>>()?;
-    sections.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let lane_sections = sections
-        .iter()
-        .enumerate()
-        .map(|(i, &(s, node))| {
-            let end = sections.get(i + 1).map_or(length, |next| next.0);
-            parse_section(node, !lane_offsets.is_empty(), end - s)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    if !lane_sections
-        .first()
-        .is_some_and(|section| section.s == 0.0)
-        || lane_sections
-            .last()
-            .is_some_and(|section| section.s >= length)
-        || lane_sections.windows(2).any(|pair| pair[0].s >= pair[1].s)
-    {
-        return Err(xml_error(
-            lanes,
-            "lane sections must start at 0 and increase within the road",
-        ));
-    }
+    let (permanent, temporary_lanes) = layers::parse(node, length)?;
+    let LaneLayer {
+        lane_offsets,
+        lane_sections,
+    } = permanent;
     let signals = optional_child(node, "signals")?
         .into_iter()
         .flat_map(|group| children(group, "signal"))
@@ -662,6 +694,7 @@ fn parse_road(node: Node<'_, '_>) -> Result<RoadSpec, CoreError> {
         },
         lane_offsets,
         lane_sections,
+        temporary_lanes,
         signals,
         signal_references,
         objects,
@@ -669,17 +702,40 @@ fn parse_road(node: Node<'_, '_>) -> Result<RoadSpec, CoreError> {
 }
 
 fn parse_junction(node: Node<'_, '_>) -> Result<JunctionSpec, CoreError> {
+    let direct = match node.attribute("type") {
+        None | Some("default") => false,
+        Some("direct") => true,
+        _ => return Err(xml_error(node, "unsupported junction type")),
+    };
     let connections = children(node, "connection")
         .map(|part| {
             Ok(JunctionConnection {
                 visits: [0; 2],
                 id: identifier(part, "id")?,
                 incoming_road: identifier(part, "incomingRoad")?,
-                connecting_road: identifier(part, "connectingRoad")?,
+                connecting_road: identifier(
+                    part,
+                    if direct {
+                        "linkedRoad"
+                    } else {
+                        "connectingRoad"
+                    },
+                )?,
                 contact_point: contact_point(part, attr(part, "contactPoint")?)?,
                 lane_links: children(part, "laneLink")
                     .map(|link| {
+                        let overlap_zone = link
+                            .attribute("overlapZone")
+                            .map(|_| number(link, "overlapZone"))
+                            .transpose()?;
+                        if overlap_zone.is_some_and(|x| !direct || x < 0.) {
+                            return Err(xml_error(
+                                link,
+                                "expected a nonnegative direct junction overlap",
+                            ));
+                        }
                         Ok(JunctionLaneLink {
+                            overlap_zone,
                             from: scalar(link, "from")?,
                             to: scalar(link, "to")?,
                         })
@@ -689,6 +745,7 @@ fn parse_junction(node: Node<'_, '_>) -> Result<JunctionSpec, CoreError> {
         })
         .collect::<Result<_, CoreError>>()?;
     Ok(JunctionSpec {
+        direct,
         blocked_entries: Default::default(),
         signal_heading: 0.,
         id: identifier(node, "id")?,

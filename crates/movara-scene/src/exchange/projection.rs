@@ -86,7 +86,12 @@ fn endpoint(r: &RoadSpec, at: ContactPoint, id: i32) -> Option<&LaneSpec> {
 pub(super) fn normalize_pavement(layout: &mut RoadLayout) -> usize {
     let roads: BTreeMap<_, _> = layout.roads.iter().map(|r| (&r.id, r)).collect();
     let mut omitted = 0;
-    for c in layout.junctions.iter_mut().flat_map(|j| &mut j.connections) {
+    for c in layout
+        .junctions
+        .iter_mut()
+        .filter(|j| !j.direct)
+        .flat_map(|j| &mut j.connections)
+    {
         let incoming = roads[&c.incoming_road];
         let via = roads[&c.connecting_road];
         let start = c.contact_point == ContactPoint::Start;
@@ -111,15 +116,15 @@ pub(super) fn normalize_pavement(layout: &mut RoadLayout) -> usize {
                 return true;
             };
             let physical = if start {
-                to.predecessor_id
+                &to.predecessors.permanent
             } else {
-                to.successor_id
+                &to.successors.permanent
             };
             let forward = |r: &RoadSpec, id: i32| (id < 0) == r.right_hand_traffic;
             let inbound = forward(incoming, link.from) == (at == ContactPoint::End)
                 && forward(via, link.to) == start;
             let redundant = !inbound
-                && physical == Some(link.from)
+                && physical.contains(&link.from)
                 && from.lane_type == to.lane_type
                 && matches!(to.lane_type.as_str(), "sidewalk" | "shoulder");
             omitted += usize::from(redundant);

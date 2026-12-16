@@ -1,11 +1,23 @@
 use super::*;
 impl Xml {
+    fn status(&mut self, temporary: bool, invalidated: bool) {
+        if temporary {
+            self.attr("temporary", "true")
+        }
+        if invalidated {
+            self.attr("invalidated", "true")
+        }
+    }
     pub(super) fn roadside(&mut self, r: &RoadSpec) {
         if !r.objects.is_empty() {
             self.start("objects");
             for o in &r.objects {
                 self.start("object");
                 self.attr("id", &o.id);
+                self.status(o.temporary, o.invalidated);
+                if let Some(radius) = o.radius {
+                    self.attr("radius", radius)
+                }
                 self.attr("name", &o.name);
                 self.attr(
                     "type",
@@ -24,7 +36,7 @@ impl Xml {
                     ("width", o.width),
                     ("height", o.height),
                 ] {
-                    if k != "length" || v != 0. {
+                    if !matches!(k, "width" | "length") || o.length != 0. || o.width != 0. {
                         self.attr(k, v)
                     }
                 }
@@ -35,6 +47,28 @@ impl Xml {
                         self.attr("id", index);
                         for point in outline {
                             match *point {
+                                OutlinePoint::CurveLocal {
+                                    u,
+                                    v,
+                                    z,
+                                    height,
+                                    hdg,
+                                    length,
+                                    kind,
+                                } => {
+                                    self.start("curveLocal");
+                                    for (key, value) in [
+                                        ("u", u),
+                                        ("v", v),
+                                        ("z", z),
+                                        ("height", height),
+                                        ("hdg", hdg),
+                                        ("length", length),
+                                    ] {
+                                        self.attr(key, value)
+                                    }
+                                    self.primitive(kind);
+                                }
                                 OutlinePoint::Local { u, v, z, height } => {
                                     self.start("cornerLocal");
                                     self.attr("u", u);
@@ -66,6 +100,7 @@ impl Xml {
         self.start("signals");
         for s in &r.signals {
             self.start("signal");
+            self.status(s.temporary, s.invalidated);
             self.attr("id", &s.id);
             self.attr("name", &s.name);
             self.attr("type", &s.signal_type);

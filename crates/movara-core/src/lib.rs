@@ -52,8 +52,8 @@ pub use opendrive::{OpenDriveMap, parse_xodr, parse_xodr_file};
 pub use opendrive_session::OpenDriveSession;
 pub use road_layout::{
     ContactPoint, CubicPoly, CurveSample3D, JunctionConnection, JunctionLaneLink, JunctionSpec,
-    LaneSection, LaneSpec, LinkElementType, PlanGeometry, PlanGeometryKind, RoadLayout,
-    RoadLinkTarget, RoadObjectSpec, RoadSpec, SignalSpec,
+    LaneLayer, LaneLinks, LaneSection, LaneSpec, LinkElementType, PlanGeometry, PlanGeometryKind,
+    RoadLayout, RoadLinkTarget, RoadObjectSpec, RoadSpec, SignalSpec,
 };
 pub use road_network::{
     AgentAction, BrakeConfig, Crosswalk3D, DirectedLane, LaneChange, LaneKey, LongitudinalStep,

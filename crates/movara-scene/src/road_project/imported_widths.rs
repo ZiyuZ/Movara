@@ -32,8 +32,8 @@ pub fn width_seams(road: &RoadSpec) -> Vec<WidthSeam> {
                     continue;
                 }
                 let Some(next) = to.iter().find(|n| {
-                    Some(n.id) == l.successor_id
-                        && n.predecessor_id == Some(l.id)
+                    Some(n.id) == l.successors.unique()
+                        && n.predecessors.unique() == Some(l.id)
                         && n.lane_type == l.lane_type
                 }) else {
                     continue;
@@ -46,10 +46,10 @@ pub fn width_seams(road: &RoadSpec) -> Vec<WidthSeam> {
                     || (base.a - width).abs() > 1e-5
                     || from
                         .iter()
-                        .any(|v| v.id != l.id && v.successor_id == Some(next.id))
+                        .any(|v| v.id != l.id && v.successors.permanent.contains(&next.id))
                     || to
                         .iter()
-                        .any(|v| v.id != next.id && v.predecessor_id == Some(l.id))
+                        .any(|v| v.id != next.id && v.predecessors.permanent.contains(&l.id))
                 {
                     continue;
                 }

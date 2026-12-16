@@ -2,16 +2,44 @@ use super::*;
 
 impl Xml {
     pub(super) fn lanes(&mut self, r: &RoadSpec, source_id: &str) -> Result<(), CoreError> {
+        self.layer(
+            &r.lane_sections,
+            &r.lane_offsets,
+            r.length,
+            source_id,
+            false,
+        )?;
+        if let Some(layer) = &r.temporary_lanes {
+            self.layer(
+                &layer.lane_sections,
+                &layer.lane_offsets,
+                r.length,
+                source_id,
+                true,
+            )?;
+        }
+        Ok(())
+    }
+    fn layer(
+        &mut self,
+        sections: &[LaneSection],
+        offsets: &[CubicPoly],
+        length: f64,
+        source_id: &str,
+        temporary: bool,
+    ) -> Result<(), CoreError> {
         self.start("lanes");
-        self.polys("laneOffset", "s", &r.lane_offsets);
-        for (index, s) in r.lane_sections.iter().enumerate() {
-            let end = r
-                .lane_sections
-                .get(index + 1)
-                .map_or(r.length, |next| next.s)
-                - s.s;
+        self.attr("layer", if temporary { "temporary" } else { "permanent" });
+        self.polys("laneOffset", "s", offsets);
+        for (index, s) in sections.iter().enumerate() {
+            let end = s
+                .length
+                .unwrap_or_else(|| sections.get(index + 1).map_or(length, |next| next.s) - s.s);
             self.start("laneSection");
             self.attr("s", s.s);
+            if let Some(len) = s.length {
+                self.attr("length", len)
+            }
             for (side, lanes) in [
                 ("left", s.left.as_slice()),
                 ("center", s.center.as_slice()),
@@ -47,8 +75,8 @@ impl Xml {
                             source_id
                         )));
                     }
-                    for (station, link) in [(0., l.predecessor_id), (end, l.successor_id)] {
-                        if link.is_some()
+                    for (station, link) in [(0., &l.predecessors), (end, &l.successors)] {
+                        if !link.is_empty()
                             && l.widths
                                 .iter()
                                 .rev()
@@ -74,16 +102,25 @@ impl Xml {
         self.start("lane");
         self.attr("id", l.id);
         self.attr("type", &l.lane_type);
-        if l.predecessor_id.is_some() || l.successor_id.is_some() {
+        if l.road_works {
+            self.attr("roadWorks", "true")
+        }
+        if !l.predecessors.is_empty() || !l.successors.is_empty() {
             self.start("link");
-            for (tag, id) in [
-                ("predecessor", l.predecessor_id),
-                ("successor", l.successor_id),
+            for (tag, links) in [
+                ("predecessor", &l.predecessors),
+                ("successor", &l.successors),
             ] {
-                if let Some(id) = id {
-                    self.start(tag);
-                    self.attr("id", id);
-                    self.end();
+                for (layer, ids) in [
+                    ("permanent", &links.permanent),
+                    ("temporary", &links.temporary),
+                ] {
+                    for id in ids {
+                        self.start(tag);
+                        self.attr("id", id);
+                        self.attr("layer", layer);
+                        self.end();
+                    }
                 }
             }
             self.end();

@@ -105,7 +105,9 @@ impl Road {
             elevations,
             bank_angles: vec![],
             lane_offsets: vec![],
+            temporary_lanes: None,
             lane_sections: vec![LaneSection {
+                length: None,
                 s: 0.0,
                 center: Some(lane(0, true)),
                 left: (1..=self.reverse)
@@ -156,6 +158,9 @@ pub fn straight_street(
 
 fn street_crossing(id: String, s: f64, width: f64) -> movara_core::RoadObjectSpec {
     movara_core::RoadObjectSpec {
+        temporary: false,
+        invalidated: false,
+        radius: None,
         crossing_owner: None,
         id,
         name: "Crosswalk".into(),
@@ -388,8 +393,9 @@ fn lane(id: i32, solid: bool) -> LaneSpec {
             lines: vec![],
             sway: vec![],
         }],
-        predecessor_id: None,
-        successor_id: None,
+        predecessors: Default::default(),
+        successors: Default::default(),
+        road_works: false,
         speeds: Vec::new(),
     }
 }

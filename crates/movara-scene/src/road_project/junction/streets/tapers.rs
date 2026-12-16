@@ -209,11 +209,11 @@ pub(super) fn link_ends(a: &mut RoadSpec, front: bool, b: &mut RoadSpec, back: b
             };
             Some(other[j].id)
         };
-        let connect = |lane: &mut movara_core::road_layout::LaneSpec, start: bool, id| {
+        let connect = |lane: &mut movara_core::road_layout::LaneSpec, start: bool, id: i32| {
             if start {
-                lane.predecessor_id = Some(id);
+                lane.predecessors = (id).into();
             } else {
-                lane.successor_id = Some(id);
+                lane.successors = (id).into();
             }
         };
         let (n, m) = (

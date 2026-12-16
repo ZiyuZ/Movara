@@ -54,12 +54,15 @@ fn drawing_links_changes_real_routes_and_keeps_walking_space() -> Result<(), Cor
             (
                 road.predecessor.as_ref().unwrap(),
                 0.,
-                road.lane_sections[0].right[0].predecessor_id.unwrap(),
+                road.lane_sections[0].right[0]
+                    .predecessors
+                    .unique()
+                    .unwrap(),
             ),
             (
                 road.successor.as_ref().unwrap(),
                 road.length,
-                road.lane_sections[0].right[0].successor_id.unwrap(),
+                road.lane_sections[0].right[0].successors.unique().unwrap(),
             ),
         ] {
             let other = resolved

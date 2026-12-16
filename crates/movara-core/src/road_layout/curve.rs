@@ -370,7 +370,7 @@ impl LaneTaper {
 }
 
 // Rebase the polynomial at a new origin without changing its derivatives.
-fn coefficients(polys: &[CubicPoly], s: f64) -> [f64; 4] {
+pub(super) fn coefficients(polys: &[CubicPoly], s: f64) -> [f64; 4] {
     active_poly(polys, s).map_or([0.; 4], |p| {
         [p.eval(s), p.deriv(s), p.c + 3. * p.d * (s - p.s0), p.d]
     })

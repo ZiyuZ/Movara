@@ -74,6 +74,9 @@ fn direction_arrow(road: &mut RoadSpec, inbound: i32, allowed: [bool; 3]) -> Res
         }
         let reference = road.eval_reference_line(s)?;
         road.objects.push(RoadObjectSpec {
+            temporary: false,
+            invalidated: false,
+            radius: None,
             crossing_owner: None,
             id: format!("guide:{}:{inbound}", road.id),
             name: "Direction arrow".into(),

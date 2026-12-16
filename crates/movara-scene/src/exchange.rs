@@ -52,7 +52,7 @@ impl RoadProject {
         x.start("OpenDRIVE");
         x.start("header");
         x.attr("revMajor", 1);
-        x.attr("revMinor", 8);
+        x.attr("revMinor", 9);
         x.attr("name", &layout.name);
         if let Some(xml) = self.source_xodr() {
             let doc = roxmltree::Document::parse(xml).map_err(invalid)?;
@@ -120,6 +120,34 @@ impl RoadProject {
         x.end();
         let xml = x.0.end_document();
         let restored = Self::from_xodr("export", xml.clone())?;
+        for (expected, actual) in layout.roads.iter().zip(&restored.layout().roads) {
+            if expected.temporary_lanes != actual.temporary_lanes {
+                return Err(invalid(format!(
+                    "Temporary layer changed during export of road {}",
+                    expected.id
+                )));
+            }
+            let links = |road: &RoadSpec| {
+                road.lane_sections
+                    .iter()
+                    .flat_map(|s| s.left.iter().chain(&s.right))
+                    .map(|l| {
+                        (
+                            l.id,
+                            l.predecessors.clone(),
+                            l.successors.clone(),
+                            l.road_works,
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            };
+            if links(expected) != links(actual) {
+                return Err(invalid(format!(
+                    "Lane contacts changed during export of road {}",
+                    expected.id
+                )));
+            }
+        }
         let other = restored
             .compile()?
             .ok_or_else(|| invalid("Empty road network after export"))?;
@@ -270,7 +298,11 @@ impl Xml {
         ] {
             self.attr(k, v)
         }
-        match g.kind {
+        self.primitive(g.kind);
+        self.end();
+    }
+    fn primitive(&mut self, kind: PlanGeometryKind) {
+        match kind {
             PlanGeometryKind::Line => self.start("line"),
             PlanGeometryKind::Arc { curvature } => {
                 self.start("arc");
@@ -319,22 +351,34 @@ impl Xml {
             }
         }
         self.end();
-        self.end();
     }
     fn junction(&mut self, j: &JunctionSpec) {
         self.start("junction");
         self.attr("name", &j.name);
         self.attr("id", &j.id);
+        if j.direct {
+            self.attr("type", "direct")
+        }
         for c in &j.connections {
             self.start("connection");
             self.attr("id", &c.id);
             self.attr("incomingRoad", &c.incoming_road);
-            self.attr("connectingRoad", &c.connecting_road);
+            self.attr(
+                if j.direct {
+                    "linkedRoad"
+                } else {
+                    "connectingRoad"
+                },
+                &c.connecting_road,
+            );
             self.attr("contactPoint", contact(c.contact_point));
             for l in &c.lane_links {
                 self.start("laneLink");
                 self.attr("from", l.from);
                 self.attr("to", l.to);
+                if let Some(m) = l.overlap_zone {
+                    self.attr("overlapZone", m)
+                }
                 self.end();
             }
             self.end();

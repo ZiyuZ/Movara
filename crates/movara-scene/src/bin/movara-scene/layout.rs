@@ -41,6 +41,8 @@ fn report(project: &RoadProject, build: &SceneBuild) -> Result<Value> {
         "roads":roads.len(),
         "connectors":resolved.roads.iter().filter(|r|r.junction_id.is_some()).count(),
         "junctions":resolved.junctions.len(),
+        "temporary_layers":roads.iter().filter(|r|r.temporary_lanes.is_some()).count(),
+        "direct_junctions":resolved.junctions.iter().filter(|j|j.direct).count(),
         "lane_links":resolved.junctions.iter().flat_map(|j|&j.connections).map(|c|c.lane_links.len()).sum::<usize>(),
         "lane_joins":joins.len(),
         "discontinuities":discontinuities,
@@ -97,12 +99,24 @@ pub(super) fn run(
             let result = project.export_xodr()?;
             write_bytes(dest, result.xml.as_bytes())?;
             Ok(
-                json!({"output":dest,"base":base_token(&project)?,"profile":"OpenDRIVE 1.8 static","warnings":result.warnings}),
+                json!({"output":dest,"base":base_token(&project)?,"profile":"OpenDRIVE 1.9 static","warnings":result.warnings}),
             )
         }
         "inspect" => {
             project.compile()?;
             Ok(json!({"project":project,"base":base_token(&project)?}))
+        }
+        "validate-roadworks" => {
+            let build = project.build()?;
+            let layout = build.resolved(&project)?;
+            if !layout.roads.iter().any(|r| r.temporary_lanes.is_some()) {
+                return Err("No temporary lane layer".into());
+            }
+            let active = layout.with_temporary_lanes()?;
+            let net = movara_core::RoadNetwork::from_layout(&active, 2.5)?;
+            Ok(
+                json!({"base":base_token(&project)?,"driving_lanes":net.driving_lanes.len(),"sidewalks":net.sidewalks.len(),"lane_joins":net.lane_joins()?.len(),"lane_sections":active.roads.iter().map(|r|r.lane_sections.len()).sum::<usize>()}),
+            )
         }
         "validate" => report(&project, &project.build()?),
         "review-lanes" => {

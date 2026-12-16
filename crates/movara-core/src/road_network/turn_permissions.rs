@@ -14,7 +14,7 @@ impl RoadNetwork {
         for j in map
             .junctions
             .iter()
-            .filter(|j| !j.blocked_entries.is_empty())
+            .filter(|j| !j.direct && !j.blocked_entries.is_empty())
         {
             let mut rules = BTreeMap::<usize, BTreeSet<usize>>::new();
             for [a, b] in &j.blocked_entries {

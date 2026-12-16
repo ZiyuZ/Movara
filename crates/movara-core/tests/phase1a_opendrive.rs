@@ -1,4 +1,4 @@
-//! Phase 1A-1 acceptance tests for pure-Rust OpenDRIVE (1.4–1.8) parsing,
+//! Phase 1A-1 acceptance tests for pure-Rust OpenDRIVE (1.4–1.9) parsing,
 //! 3D elevation/pitch evaluation, directed lane topology, and open-boundary traffic flow.
 
 use std::f64::consts::FRAC_PI_2;
@@ -173,7 +173,9 @@ fn real_roadrunner_local_maps_parse_and_simulate() {
             .descendants()
             .filter(|n| n.has_tag_name("roadMark"))
             .count();
-        assert_eq!(net.road_markings.len(), source_count, "{name}");
+        // Records beginning at the section end have no painted interval.
+        let empty = xodr.source_only.get("roadMark").copied().unwrap_or(0);
+        assert_eq!(net.road_markings.len() + empty, source_count, "{name}");
         for surface in &net.road_surfaces {
             assert_eq!(surface.junction_id.is_some(), surface.is_junction_lane);
             if let Some(lane) = net

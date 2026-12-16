@@ -55,7 +55,7 @@ pub(super) fn normalize(
             let [a, b, c, d] = std::array::from_fn(|n| sign * (o[n] - i[n]));
             let p = CubicPoly { s0, a, b, c, d };
             let end = knots.get(k + 1).copied().unwrap_or(length);
-            if end <= s0 || !ordered(p, end) {
+            if end <= s0 || !crate::road_layout::nonnegative(p, end) {
                 return Err(xml_error(
                     group,
                     format!("invalid border order for lane {} at offset {s0}", lane.id),
@@ -66,26 +66,4 @@ pub(super) fn normalize(
         inner = outer;
     }
     Ok(())
-}
-
-// Check both one-sided endpoints and every interior extremum. A sampled
-// centerline can miss a short overlap between independent cubic borders.
-fn ordered(p: CubicPoly, end: f64) -> bool {
-    let valid = |s| {
-        let width = p.eval(s);
-        width.is_finite() && width >= -1e-9
-    };
-    if !valid(p.s0) || !valid(end) {
-        return false;
-    }
-    let check = |ds: f64| ds <= 0. || ds >= end - p.s0 || valid(p.s0 + ds);
-    if p.d == 0. {
-        return p.c == 0. || check(-p.b / (2. * p.c));
-    }
-    let disc = p.c * p.c - 3. * p.d * p.b;
-    if disc <= 0. {
-        return true;
-    }
-    let q = -p.c - disc.sqrt().copysign(p.c);
-    check(q / (3. * p.d)) && check(p.b / q)
 }

@@ -164,12 +164,12 @@ fn seams_require_a_unique_reciprocal_link_and_matching_widths() -> Result<(), Co
     let mut road = project()?.layout().roads[0].clone();
     let seams = |road: &movara_core::road_layout::RoadSpec| movara_scene::width_seams(road).len();
     assert_eq!(seams(&road), 1);
-    road.lane_sections[1].right[0].predecessor_id = None;
+    road.lane_sections[1].right[0].predecessors = Default::default();
     assert_eq!(seams(&road), 0);
-    road.lane_sections[1].right[0].predecessor_id = Some(-1);
-    road.lane_sections[1].right[1].predecessor_id = Some(-1);
+    road.lane_sections[1].right[0].predecessors = (-1).into();
+    road.lane_sections[1].right[1].predecessors = (-1).into();
     assert_eq!(seams(&road), 0);
-    road.lane_sections[1].right[1].predecessor_id = None;
+    road.lane_sections[1].right[1].predecessors = Default::default();
     road.lane_sections[1].right[0].widths[0].a += 0.2;
     assert_eq!(seams(&road), 0);
     Ok(())

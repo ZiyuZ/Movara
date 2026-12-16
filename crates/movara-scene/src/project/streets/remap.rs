@@ -44,9 +44,9 @@ pub(super) fn collect_movements(
                 link: StreetLink {
                     visits: c.visits,
                     from: axis(&c.incoming_road),
-                    lane: lane.predecessor_id.unwrap(),
+                    lane: lane.predecessors.unique().unwrap(),
                     to: axis(&r.successor.as_ref().unwrap().element_id),
-                    target: lane.successor_id.unwrap(),
+                    target: lane.successors.unique().unwrap(),
                 },
                 junction: j.id.clone(),
                 id: c.id.clone(),

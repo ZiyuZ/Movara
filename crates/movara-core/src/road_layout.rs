@@ -3,7 +3,9 @@
 use crate::error::CoreError;
 use crate::math::Vec3;
 mod curve;
+mod layers;
 pub(crate) use curve::{LaneDistances, LanePath, RoadAxis};
+pub use layers::{LaneLayer, LaneLinks};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -134,8 +136,12 @@ pub struct LaneSpec {
     pub widths: Vec<CubicPoly>,
     #[serde(default)]
     pub road_marks: Vec<RoadMarkSpec>,
-    pub predecessor_id: Option<i32>,
-    pub successor_id: Option<i32>,
+    #[serde(default, skip_serializing_if = "LaneLinks::is_empty")]
+    pub predecessors: LaneLinks,
+    #[serde(default, skip_serializing_if = "LaneLinks::is_empty")]
+    pub successors: LaneLinks,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub road_works: bool,
     pub speeds: Vec<LaneSpeed>,
 }
 
@@ -173,6 +179,9 @@ impl LaneSpec {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LaneSection {
+    /// Explicit termination is available on temporary sections only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub length: Option<f64>,
     pub s: f64,
     #[serde(default)]
     pub center: Option<LaneSpec>,
@@ -185,6 +194,10 @@ pub struct LaneSection {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SignalSpec {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub temporary: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub invalidated: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approach: Option<ApproachKey>,
     pub stop_line: bool,
@@ -238,6 +251,16 @@ pub enum PavementKind {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum OutlinePoint {
+    /// A local analytic segment, retained separately from point-based outlines.
+    CurveLocal {
+        u: f64,
+        v: f64,
+        z: f64,
+        height: f64,
+        length: f64,
+        hdg: f64,
+        kind: PlanGeometryKind,
+    },
     Local {
         u: f64,
         v: f64,
@@ -271,6 +294,12 @@ pub enum CrossingOwner {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RoadObjectSpec {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub temporary: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub invalidated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radius: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crossing_owner: Option<CrossingOwner>,
     pub pavement: Option<PavementKind>,
@@ -356,20 +385,24 @@ pub struct RoadSpec {
     pub bank_angles: Vec<CubicPoly>,
     pub lane_offsets: Vec<CubicPoly>,
     pub lane_sections: Vec<LaneSection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temporary_lanes: Option<LaneLayer>,
     pub signals: Vec<SignalSpec>,
     #[serde(default)]
     pub signal_references: Vec<SignalReferenceSpec>,
     pub objects: Vec<RoadObjectSpec>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct JunctionLaneLink {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlap_zone: Option<f64>,
     pub from: i32,
     pub to: i32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct JunctionConnection {
     /// Ordinals of the incoming and outgoing passes at a generated crossing.
@@ -385,6 +418,9 @@ pub struct JunctionConnection {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct JunctionSpec {
+    /// Direct connections lead to an exterior road without a connector.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub direct: bool,
     /// Disabled directed edges at connector entrances or downstream forks.
     /// A pair of exterior lanes restricts only that approach-to-exit movement.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
@@ -489,18 +525,18 @@ pub(crate) fn active_poly(polys: &[CubicPoly], s: f64) -> Option<&CubicPoly> {
     count.checked_sub(1).map(|index| &polys[index])
 }
 
+fn ordered(mut stations: impl Iterator<Item = f64>) -> bool {
+    let mut last = -1.;
+    stations.all(|s| {
+        let valid = s.is_finite() && s >= 0. && s > last;
+        last = s;
+        valid
+    })
+}
+
 impl RoadLayout {
     /// Check ordering before using binary search or sampling a saved or edited layout.
     pub fn validate_parameters(&self) -> Result<(), CoreError> {
-        fn ordered(mut stations: impl Iterator<Item = f64>) -> bool {
-            let mut last = -1.;
-            stations.all(|s| {
-                let valid = s.is_finite() && s >= 0. && s > last;
-                last = s;
-                valid
-            })
-        }
-
         for road in &self.roads {
             let id = &road.id;
             if !road.tangents.is_empty() && (!road.auto_junctions || road.control_points.is_empty())
@@ -571,47 +607,30 @@ impl RoadLayout {
                     "invalid road type or speed on road {id}"
                 )));
             }
-            let sections = &road.lane_sections;
-            if sections.first().is_none_or(|s| s.s != 0.)
-                || !ordered(sections.iter().map(|s| s.s))
-                || sections.last().is_some_and(|s| s.s >= road.length)
-            {
-                return Err(map_error(format!("invalid lane sections on road {id}")));
-            }
-            for (i, section) in sections.iter().enumerate() {
-                if section.center.as_ref().is_some_and(|l| l.id != 0)
-                    || section.left.iter().any(|l| l.id <= 0)
-                    || section.right.iter().any(|l| l.id >= 0)
-                    || section.left.windows(2).any(|p| p[0].id >= p[1].id)
-                    || section.right.windows(2).any(|p| p[0].id <= p[1].id)
-                {
-                    return Err(map_error(format!(
-                        "invalid lane IDs on road {id} section {i}"
-                    )));
-                }
-                let length = sections.get(i + 1).map_or(road.length, |s| s.s) - section.s;
-                for lane in section
-                    .left
-                    .iter()
-                    .chain(&section.right)
-                    .chain(&section.center)
-                {
-                    if !ordered(lane.widths.iter().map(|p| p.s0))
-                        || !ordered(lane.road_marks.iter().map(|m| m.s_offset))
-                        || !ordered(lane.speeds.iter().map(|s| s.s_offset))
-                        || lane
-                            .speeds
-                            .iter()
-                            .any(|s| !s.mps.is_finite() || s.mps < 0. || s.s_offset >= length)
-                    {
-                        return Err(map_error(format!(
-                            "invalid width, marking or speed on road {id} section {i} lane {}",
-                            lane.id
-                        )));
-                    }
-                }
-            }
+            layers::validate(road)?;
         }
         Ok(())
     }
+}
+
+// Check both one-sided endpoints and every interior extremum. A sampled
+// centerline can miss a short overlap between independent cubic borders.
+pub(crate) fn nonnegative(p: CubicPoly, end: f64) -> bool {
+    let valid = |s| {
+        let width = p.eval(s);
+        width.is_finite() && width >= -1e-9
+    };
+    if !valid(p.s0) || !valid(end) {
+        return false;
+    }
+    let check = |ds: f64| ds <= 0. || ds >= end - p.s0 || valid(p.s0 + ds);
+    if p.d == 0. {
+        return p.c == 0. || check(-p.b / (2. * p.c));
+    }
+    let disc = p.c * p.c - 3. * p.d * p.b;
+    if disc <= 0. {
+        return true;
+    }
+    let q = -p.c - disc.sqrt().copysign(p.c);
+    check(q / (3. * p.d)) && check(p.b / q)
 }

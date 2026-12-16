@@ -108,7 +108,11 @@ fn record_connection(
         incoming_road: from.id.clone(),
         connecting_road: connector.id.clone(),
         contact_point: ContactPoint::Start,
-        lane_links: vec![JunctionLaneLink { from: src, to: -1 }],
+        lane_links: vec![JunctionLaneLink {
+            overlap_zone: None,
+            from: src,
+            to: -1,
+        }],
     });
     roads.push(connector);
 }
@@ -155,6 +159,8 @@ fn control(road: &mut RoadSpec, control: Control, start: bool) {
     let count = count as i32;
     let width = WIDTH * f64::from(count);
     road.signals.push(SignalSpec {
+        temporary: false,
+        invalidated: false,
         approach: None,
         stop_line: false,
         id: format!("{}{}:stop", road.id, suffix),
@@ -173,6 +179,9 @@ fn control(road: &mut RoadSpec, control: Control, start: bool) {
         validity: vec![if side > 0. { (1, count) } else { (-count, -1) }],
     });
     road.objects.push(RoadObjectSpec {
+        temporary: false,
+        invalidated: false,
+        radius: None,
         crossing_owner: None,
         outlines: vec![],
         id: format!("{}{}:line", road.id, suffix),
@@ -294,8 +303,8 @@ fn connection_road(
     let length = geometries.iter().map(|g| g.length).sum();
     let mut path = lane(-1, false);
     path.road_marks.clear();
-    path.predecessor_id = Some(src);
-    path.successor_id = Some(dst);
+    path.predecessors = (src).into();
+    path.successors = (dst).into();
     let link = |road: &RoadSpec, start: bool| {
         Some(RoadLinkTarget {
             element_type: LinkElementType::Road,
@@ -334,7 +343,9 @@ fn connection_road(
             c: 0.,
             d: 0.,
         }],
+        temporary_lanes: None,
         lane_sections: vec![LaneSection {
+            length: None,
             s: 0.,
             center: None,
             left: vec![],

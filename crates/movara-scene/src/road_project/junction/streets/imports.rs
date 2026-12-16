@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 /// The automatic junction solver uses plan-view lines and minor arcs, with
 /// driving lanes numbered from the centre and optional shoulders and sidewalks.
 pub fn can_intersect_import(road: &RoadSpec) -> bool {
-    if road.lane_sections.is_empty() {
+    if road.temporary_lanes.is_some() || road.lane_sections.is_empty() {
         return false;
     }
     let supported = |side: &[LaneSpec]| {
@@ -196,10 +196,10 @@ pub(super) fn slice(part: &mut RoadSpec, start: f64, end: f64, source: &RoadSpec
     let s = &mut part.lane_sections[0];
     for l in s.center.iter_mut().chain(&mut s.left).chain(&mut s.right) {
         if start > origin {
-            l.predecessor_id = None;
+            l.predecessors = Default::default();
         }
         if end < limit {
-            l.successor_id = None;
+            l.successors = Default::default();
         }
         let (start, end) = (start - origin, end - origin);
         let first = l
@@ -233,6 +233,12 @@ pub(super) fn rebind(
         .collect::<BTreeMap<_, _>>();
     for j in &mut layout.junctions {
         for c in &mut j.connections {
+            if j.direct
+                && c.contact_point == ContactPoint::End
+                && let Some(new) = tails.get(&c.connecting_road)
+            {
+                c.connecting_road.clone_from(new);
+            }
             if let Some(new) = tails.get(&c.incoming_road) {
                 // Sidewalks are bidirectional. A negative sidewalk lane can
                 // connect at the start even on a right-hand traffic road.

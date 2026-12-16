@@ -200,9 +200,9 @@ fn link_lanes(
                 continue;
             }
             if start {
-                lane.predecessor_id = Some(dst);
+                lane.predecessors = (dst).into();
             } else {
-                lane.successor_id = Some(dst);
+                lane.successors = (dst).into();
             }
         }
     }
@@ -257,9 +257,9 @@ pub(super) fn connect_imports(
                             != section::counts(incoming).iter().sum::<usize>()
                         || lanes.clone().any(|l| {
                             if back {
-                                l.predecessor_id.is_some()
+                                !l.predecessors.is_empty()
                             } else {
-                                l.successor_id.is_some()
+                                !l.successors.is_empty()
                             }
                         })
                     {

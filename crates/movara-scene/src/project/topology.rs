@@ -246,8 +246,8 @@ impl SceneTopology {
                         .ok_or_else(fail)
                 };
                 let dst = &r.successor.as_ref().unwrap().element_id;
-                let from = contact(&c.incoming_road, lane.predecessor_id, true)?;
-                let to = contact(dst, lane.successor_id, false)?;
+                let from = contact(&c.incoming_road, lane.predecessors.unique(), true)?;
+                let to = contact(dst, lane.successors.unique(), false)?;
                 let via = if lane.lane_type == "driving" {
                     Some(
                         *driving

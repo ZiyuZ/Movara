@@ -265,7 +265,9 @@ fn section_links_and_local_station_records_survive_a_new_junction() -> Result<()
             layout.roads[i].id
         );
         assert_eq!(
-            layout.roads[i].lane_sections[0].right[0].successor_id,
+            layout.roads[i].lane_sections[0].right[0]
+                .successors
+                .unique(),
             Some(-1)
         );
         assert_eq!(build.network.unwrap().entry_lanes.len(), 3);

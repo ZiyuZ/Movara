@@ -22,6 +22,11 @@ pub(super) fn apply(
                 "Use entry permissions and lane links on imported junctions",
             ));
         }
+        if layout.junctions[i].direct && !settings.links.is_empty() {
+            return Err(invalid(
+                "Direct junctions need a linked road, not an extra connector",
+            ));
+        }
         let layout = layout.to_mut();
         let mut extra = Vec::new();
         for link in &settings.links {
@@ -125,6 +130,43 @@ pub fn imported_movements(
                 blocked.insert([a, b]);
             }
         }
+    }
+    if junction.direct {
+        // A direct junction has no intermediate road. Never follow the linked
+        // road to its next junction when looking up the actual exit.
+        let mut seen = BTreeSet::new();
+        for c in &junction.connections {
+            for link in &c.lane_links {
+                for from in lanes
+                    .iter()
+                    .filter(|l| l.key.road_id == c.incoming_road && l.key.lane_id == link.from)
+                {
+                    for to in from.successors.iter().copied().chain(
+                        restricted
+                            .iter()
+                            .filter(|e| e[0] == from.index)
+                            .map(|e| e[1]),
+                    ) {
+                        let target = &lanes[to];
+                        let gate = [from.index, to];
+                        if target.key.road_id == c.connecting_road
+                            && target.key.lane_id == link.to
+                            && seen.insert(gate)
+                        {
+                            paths.push(ImportedMovement {
+                                from: from.index,
+                                via: vec![],
+                                to,
+                                gate,
+                                allowed: !restricted.contains(&gate),
+                                manual: false,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        return Ok(paths);
     }
     let connectors = junction
         .connections

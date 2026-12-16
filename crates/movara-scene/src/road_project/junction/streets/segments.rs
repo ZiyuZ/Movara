@@ -46,6 +46,9 @@ pub(crate) fn segment(
         .iter()
         .filter(|w| w.s >= start && w.s <= end)
         .map(|w| RoadObjectSpec {
+            temporary: false,
+            invalidated: false,
+            radius: None,
             s: w.s - start,
             ..w.clone()
         })

@@ -130,10 +130,10 @@ fn link_segments(from: &mut RoadSpec, to: &mut RoadSpec) -> Result<(), CoreError
         contact_point: Some(ContactPoint::End),
     });
     for lane in before.left.iter_mut().chain(&mut before.right) {
-        lane.successor_id = Some(lane.id);
+        lane.successors = (lane.id).into();
     }
     for lane in after.left.iter_mut().chain(&mut after.right) {
-        lane.predecessor_id = Some(lane.id);
+        lane.predecessors = (lane.id).into();
     }
     Ok(())
 }
@@ -197,6 +197,7 @@ pub(in crate::road_project) fn grid(
             });
         }
         junctions.push(JunctionSpec {
+            direct: false,
             blocked_entries: Default::default(),
             signal_heading: 0.,
             id: junction,
