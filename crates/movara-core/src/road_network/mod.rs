@@ -22,8 +22,10 @@ mod walking;
 pub use navigation::{SidewalkPosition, WalkExit, WalkLeg, WalkRoute};
 pub use walking::PedestrianModel;
 mod scenario;
+mod sign_conditions;
 mod signs;
 pub(crate) use pedestrians::sudden_cross_priority;
+pub use sign_conditions::{ConditionalSign, SignCalendar, SignWindow, SignalIndications};
 mod impacts;
 mod native;
 mod traffic;
@@ -244,10 +246,19 @@ impl DirectedLane {
     }
 }
 
-/// 3D crosswalk rectangle derived from OpenDRIVE `<object type="crosswalk">`.
+/// A traversable strip across the carriageway or a simple painted rectangle.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Crosswalk3D {
-    /// Right and left sidewalk on the owning piece, in reference-line order.
+    /// Explicit road-object rings in world coordinates, with implicit closing edges.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contours: Vec<Vec<Vec3>>,
+    /// Ordered three-dimensional samples of the crossing strip, before lateral passing offsets.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub centerline: Vec<Vec3>,
+    /// Explicit landing stations on the linked sidewalks, distinct from the strip endpoints.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub landing_points: Option<[Vec3; 2]>,
+    /// Sidewalk indices, ordered from the start to the end of the crossing.
     pub landings: Option<[usize; 2]>,
     pub owner: Option<crate::road_layout::CrossingOwner>,
     pub signal_junction_id: Option<u64>,
@@ -297,6 +308,8 @@ pub struct SignalMarker3D {
     pub z_offset: f64,
     #[serde(default)]
     pub sign: Option<TrafficSign>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conditional: Option<ConditionalSign>,
     /// Indices into RoadNetwork::driving_lanes at the signal station.
     #[serde(default)]
     pub lane_indices: Vec<usize>,
@@ -325,6 +338,7 @@ pub enum TrafficSign {
     Stop,
     Yield,
     SpeedLimit { mps: f64 },
+    EndSpeedLimit,
 }
 
 /// A signalized junction and its incoming/outgoing lane indices, ordered by signal group.
@@ -741,6 +755,8 @@ pub struct OpenWorldTraffic {
     tm_crossings: Vec<bool>,
     curve_limits: Vec<Vec<f64>>,
     lane_signs: Vec<signs::LaneSigns>,
+    sign_variants: sign_conditions::SignVariants,
+    sign_calendar: SignCalendar,
     config: TrafficFlowConfig,
     traffic_model_params: TrafficModelParams,
     signals: JunctionSignalController,
@@ -888,7 +904,8 @@ impl OpenWorldTraffic {
             }
         }
         let lane_permissions = lane_permissions::LanePermissions::build(&network)?;
-        let lane_signs = signs::LaneSigns::build(&network)?;
+        let mut lane_signs = signs::LaneSigns::build(&network)?;
+        let sign_variants = sign_conditions::SignVariants::new(&network, &mut lane_signs);
         let mut curve_limits = Vec::with_capacity(network.driving_lanes.len());
         let mut cyclist_curve_limits = Vec::with_capacity(network.driving_lanes.len());
         for lane in &network.driving_lanes {
@@ -1025,6 +1042,8 @@ impl OpenWorldTraffic {
             network,
             curve_limits,
             lane_signs,
+            sign_variants,
+            sign_calendar: SignCalendar::default(),
             config,
             traffic_model_params: config.traffic_model.default_params(),
             signals,
@@ -1267,6 +1286,7 @@ impl OpenWorldTraffic {
     pub fn set_environment(&mut self, environment: EnvironmentState) -> Result<(), CoreError> {
         environment.validate()?;
         self.environment = environment;
+        self.refresh_signs();
         Ok(())
     }
 

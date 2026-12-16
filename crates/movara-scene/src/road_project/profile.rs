@@ -1,6 +1,8 @@
 //! Vertical alignment along the plan-view reference line. Controls are
 //! station (m), elevation (m), and grade (%) in reference direction.
 use super::{CoreError, CubicPoly, RoadSpec, invalid};
+mod surface;
+pub(crate) use surface::{check_level_cut, slice_import};
 
 pub fn vertical_profile(r: &RoadSpec) -> Vec<[f64; 3]> {
     let mut result = vec![sample(r, 0.)];
@@ -98,9 +100,13 @@ pub(crate) fn validate(r: &RoadSpec) -> Result<(), CoreError> {
 }
 
 pub(crate) fn slice(r: &RoadSpec, start: f64, end: f64) -> Vec<CubicPoly> {
+    slice_polys(&r.elevations, start, end)
+}
+
+fn slice_polys(polys: &[CubicPoly], start: f64, end: f64) -> Vec<CubicPoly> {
     let mut out = vec![];
-    for (i, p) in r.elevations.iter().enumerate() {
-        if p.s0 >= end || r.elevations.get(i + 1).is_some_and(|p| p.s0 <= start) {
+    for (i, p) in polys.iter().enumerate() {
+        if p.s0 >= end || polys.get(i + 1).is_some_and(|p| p.s0 <= start) {
             continue;
         }
         let at = start.max(p.s0);
@@ -121,6 +127,12 @@ pub(crate) fn range(r: &RoadSpec, lo: f64, hi: f64) -> [f64; 2] {
     let mut max = f64::NEG_INFINITY;
     if r.elevations.is_empty() {
         return [0., 0.];
+    }
+    // Imported profiles may begin after station zero. Until the first
+    // record the reference height is zero, including on overpasses.
+    if r.elevations[0].s0 > lo.max(0.) {
+        min = 0.;
+        max = 0.;
     }
     for (i, p) in r.elevations.iter().enumerate() {
         let start = p.s0.max(lo);

@@ -1,7 +1,8 @@
 //! A pedestrian crossing is an edge between two named walking areas. The
-//! crossing road supplies the width, not a third spawnable sidewalk.
+//! crossing road supplies its own geometry without becoming a third sidewalk.
 use super::*;
 use crate::road_layout::{CrossPathLink, JunctionSpec};
+use crate::road_network::WalkingPath;
 
 pub(super) fn crossing_roads(layout: &RoadLayout) -> BTreeSet<&str> {
     layout
@@ -70,30 +71,26 @@ pub(super) fn compile(
         check_span(j, roads)?;
         for path in &j.context.paths {
             let crossing = road(&path.crossing_road)?;
+            let axis = RoadAxis::from(crossing);
             let [start, end] = [road(&path.start.road)?, road(&path.end.road)?];
             if crossing.junction_id.as_deref() != Some(&j.id)
-                || crossing.lane_sections.len() != 1
                 || path.start.links.is_empty()
                 || path.start.links.len() != path.end.links.len()
             {
                 return Err(map_error(format!(
-                    "cross path {} needs a single crossing section with paired ends in junction {}",
+                    "cross path {} needs paired ends in junction {}",
                     path.id, j.id
                 )));
             }
             let mut seen = BTreeSet::new();
             for a in &path.start.links {
-                let Some(b) = path.end.links.iter().find(|v| v.to == a.to) else {
+                let (mut line, width, last) = sample_crossing(crossing, &axis, a.to)?;
+                let Some(b) = path.end.links.iter().find(|v| v.to == last) else {
                     return Err(map_error(format!("unpaired end of cross path {}", path.id)));
                 };
-                if !seen.insert(a.to)
-                    || !matches!(
-                        lane_at(crossing, 0, a.to)?.lane_type.as_str(),
-                        "walking" | "sidewalk"
-                    )
-                {
+                if !seen.insert(last) {
                     return Err(map_error(format!(
-                        "expected distinct walking lanes on cross path {}",
+                        "multiple paths reach the same end of cross path {}",
                         path.id
                     )));
                 }
@@ -110,25 +107,41 @@ pub(super) fn compile(
                 }
                 let (i, u) = landing(network, start, a)?;
                 let (k, v) = landing(network, end, b)?;
-                let (dx, dy) = (v.x - u.x, v.y - u.y);
-                let length = dx.hypot(dy);
-                let width = crossing
-                    .eval_lane_center(0, a.to, crossing.length / 2.)?
-                    .width;
-                if i == k || length <= 0. || !width.is_finite() || width <= 0. {
+                if i == k {
                     return Err(map_error(format!(
-                        "invalid dimensions or landings of cross path {}",
+                        "cross path {} must have distinct landings",
                         path.id
                     )));
                 }
-                let heading = dy.atan2(dx);
+                // Crossing roads can be authored in either reference direction.
+                // Both named landings determine the order of the entire sampled strip.
+                let distance = |a: Vec3, b: Vec3| (a.x - b.x).hypot(a.y - b.y).hypot(a.z - b.z);
+                let (first, last) = (line[0], line[line.len() - 1]);
+                let direct = distance(first, u) + distance(last, v);
+                let reversed = distance(first, v) + distance(last, u);
+                if (direct - reversed).abs() < 1e-6 {
+                    return Err(map_error(format!(
+                        "ambiguous landing order for cross path {}",
+                        path.id
+                    )));
+                }
+                if reversed < direct {
+                    line.reverse();
+                }
+                let strip = WalkingPath::new(&line)?;
+                let length = strip.length();
+                let middle = strip.pose(length * 0.5, 1.)?;
+                let heading = middle.yaw;
                 network.crosswalks.push(Crosswalk3D {
+                    centerline: strip.points,
+                    landing_points: Some([u, v]),
+                    contours: vec![],
                     landings: Some([i, k]),
                     owner: None,
                     signal_junction_id: None,
                     signal_group: signal_group_for_direction(heading.cos(), heading.sin()),
                     id: format!("crossPath:{}:{}:{}", j.id, path.id, a.to),
-                    center: Vec3::new((u.x + v.x) / 2., (u.y + v.y) / 2., (u.z + v.z) / 2.),
+                    center: middle.position,
                     heading,
                     length,
                     width,
@@ -137,4 +150,81 @@ pub(super) fn compile(
         }
     }
     Ok(())
+}
+
+/// Keep profile breakpoints and sample the lane axis directly so the route
+/// remains curved even when road surfaces are requested at a coarse resolution.
+fn sample_crossing(
+    road: &RoadSpec,
+    axis: &RoadAxis,
+    mut id: i32,
+) -> Result<(Vec<Vec3>, f64, i32), CoreError> {
+    let mut line: Vec<Vec3> = vec![];
+    let mut width = f64::INFINITY;
+    for (i, section) in road.lane_sections.iter().enumerate() {
+        let lane = lane_at(road, i, id)?;
+        if !matches!(lane.lane_type.as_str(), "walking" | "sidewalk") {
+            return Err(map_error(format!(
+                "expected walking lane {id} on crossing road {} section {i}",
+                road.id
+            )));
+        }
+        let next = road.lane_sections.get(i + 1);
+        let end = next.map_or(road.length, |s| s.s);
+        let path = LanePath::compile(road, 0, i, id)?;
+        let mut knots = path.breakpoints(axis);
+        knots.push(end);
+        let mut start = section.s;
+        for stop in knots {
+            let pieces = ((stop - start) / 0.25).ceil().max(1.) as usize;
+            line.try_reserve(pieces)
+                .map_err(|e| map_error(format!("crossing road {}: {e}", road.id)))?;
+            for k in 0..=pieces {
+                let s = if k == pieces {
+                    stop
+                } else {
+                    start + (stop - start) * (k as f64 / pieces as f64)
+                };
+                let sample = path.evaluate(axis, s, true)?;
+                width = width.min(sample.width);
+                let p = sample.position;
+                if let Some(q) = line.last().copied() {
+                    let gap = (q.x - p.x).hypot(q.y - p.y).hypot(q.z - p.z);
+                    if gap < 1e-7 {
+                        continue;
+                    }
+                    if k == 0 && gap > 1e-3 {
+                        return Err(map_error(format!(
+                            "disconnected cross path on road {} lane {id} at s={s}",
+                            road.id
+                        )));
+                    }
+                }
+                line.push(p);
+            }
+            start = stop;
+        }
+        if next.is_some() {
+            let [to] = lane.successors.permanent.as_slice() else {
+                return Err(map_error(format!(
+                    "crossing road {} section {i} lane {id} requires one walking successor",
+                    road.id
+                )));
+            };
+            if lane_at(road, i + 1, *to)?.predecessors.permanent.as_slice() != [id] {
+                return Err(map_error(format!(
+                    "crossing road {} needs a reciprocal walking link at s={end}",
+                    road.id
+                )));
+            }
+            id = *to;
+        }
+    }
+    if line.len() < 2 || width <= 0. || !width.is_finite() {
+        return Err(map_error(format!(
+            "invalid crossing strip on road {}",
+            road.id
+        )));
+    }
+    Ok((line, width, id))
 }

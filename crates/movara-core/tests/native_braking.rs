@@ -421,6 +421,7 @@ fn real_signal_marker_controls_perception_without_an_invisible_fallback() {
         heading: 0.,
         dynamic: true,
         sign: None,
+        conditional: None,
         lane_indices: vec![0],
         road_s: length - 6.,
         references: vec![],

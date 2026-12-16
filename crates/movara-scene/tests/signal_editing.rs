@@ -370,15 +370,24 @@ fn explicit_rules_survive_catalog_edits_and_qualified_signs_stay_conditional()
     assert_eq!(net.signals[4].sign, None);
     let out = p.export_xodr()?;
     assert!(out.xml.contains("priority type=\"yield\""));
-    let edited = p.clone();
-    assert!(
-        p.transact(
+    let edited = p.layout().clone();
+    let mut expected = net.signals[4].conditional.unwrap();
+    expected.sign = TrafficSign::SpeedLimit { mps: 65. * 0.44704 };
+    let modified = p
+        .transact(
             p.base(),
-            ProjectAction::Apply(vec![edit("46", serde_json::json!({"value":65}))])
-        )
-        .is_err()
+            ProjectAction::Apply(vec![edit("46", serde_json::json!({"value":65}))]),
+        )?
+        .unwrap();
+    assert_eq!(modified.signals[4].sign, None);
+    assert_eq!(modified.signals[4].conditional, Some(expected));
+    let reopened = RoadProject::from_xodr("Rules", p.export_xodr()?.xml)?;
+    assert_eq!(
+        reopened.compile()?.unwrap().signals[4].conditional,
+        Some(expected)
     );
-    assert_eq!(p, edited);
+    p.transact(p.base(), ProjectAction::Undo)?;
+    assert_eq!(p.layout(), &edited);
     p.transact(p.base(), ProjectAction::Undo)?;
     assert_eq!(p.layout(), &before);
     let foreign = RoadProject::from_xodr("Rules", xml.replace("country=\"DE\"", "country=\"XX\""))?;
@@ -403,7 +412,7 @@ fn board_faces_keep_local_offsets_links_and_display_areas() -> Result<(), CoreEr
         restored
             .warnings
             .iter()
-            .any(|w| w.contains("compound rules"))
+            .all(|w| !w.contains("compound rules"))
     );
     assert!(restored.warnings.iter().any(|w| w.contains("OpenCRG")));
     let panels = &restored.layout.roads[0].signals[5].details;
@@ -429,5 +438,67 @@ fn board_faces_keep_local_offsets_links_and_display_areas() -> Result<(), CoreEr
                 .is_err()
         );
     }
+    Ok(())
+}
+
+#[test]
+fn edit_semantic_only_speed_and_weather_priority_without_adding_catalog_values()
+-> Result<(), CoreError> {
+    let xml = include_str!("fixtures/structures.xodr")
+        .replace(r#"value="20" unit="mph" country="DE""#, r#"country="XX""#)
+        .replacen(
+            r#"<priority type="stop"/>"#,
+            r#"<priority type="stop"/><supplementaryEnvironment type="snow"/>"#,
+            1,
+        );
+    let mut p = RoadProject::from_xodr("Rules", xml)?;
+    let before = p.layout().clone();
+    p.transact(
+        p.base(),
+        ProjectAction::Apply(vec![
+            edit("46", serde_json::json!({"value":35})),
+            edit("43", serde_json::json!({"priority":"yield"})),
+        ]),
+    )?;
+    let out = RoadProject::from_xodr("Reopened", p.export_xodr()?.xml)?;
+    let s = &out.layout().roads[0].signals[4];
+    assert_eq!((s.value, s.unit.as_ref()), (None, None));
+    let net = out.compile()?.unwrap();
+    let speed = net.signals[4].conditional.unwrap();
+    assert!(speed.rain && !speed.cars && speed.bicycles);
+    assert_eq!(speed.sign, TrafficSign::SpeedLimit { mps: 35. * 0.44704 });
+    let priority = net.signals[1].conditional.unwrap();
+    assert!(priority.snow);
+    assert_eq!(priority.sign, TrafficSign::Yield);
+    p.transact(p.base(), ProjectAction::Undo)?;
+    assert_eq!(p.layout(), &before);
+    Ok(())
+}
+
+#[test]
+fn a_condition_without_an_executable_rule_is_reported_instead_of_asking_for_a_schedule()
+-> Result<(), CoreError> {
+    let xml = include_str!("fixtures/structures.xodr")
+        .replace(
+            r#"<speed type="maximum" value="20" unit="mph"/>"#,
+            r#"<warning/>"#,
+        )
+        .replace(
+            r#"<supplementaryEnvironment type="rain"/>"#,
+            r#"<supplementaryTime type="time" value="1"/>"#,
+        );
+    let source = parse_xodr(&xml)?;
+    assert!(
+        source
+            .warnings
+            .iter()
+            .any(|s| s.contains("signal 46: compound rules"))
+    );
+    assert!(
+        !source
+            .warnings
+            .iter()
+            .any(|s| s.contains("supply trial windows"))
+    );
     Ok(())
 }

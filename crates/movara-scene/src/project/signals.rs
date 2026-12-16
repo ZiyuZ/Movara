@@ -77,41 +77,60 @@ impl SignalSettings {
         let mut undo = Self::default();
         use movara_core::road_layout::SignRule;
         if self.value.is_some() || self.priority.is_some() {
-            if signal.dynamic
-                || !matches!(
-                    signal.country.to_ascii_uppercase().as_str(),
-                    "" | "DE" | "DEU" | "OPENDRIVE"
-                )
-            {
+            let known_catalog = matches!(
+                signal.country.to_ascii_uppercase().as_str(),
+                "" | "DE" | "DEU" | "OPENDRIVE"
+            );
+            if signal.dynamic || (self.priority.is_some() && !known_catalog) {
                 return Err(invalid(format!("Unsupported sign catalog for signal {id}")));
             }
+            // The catalog and the first semantic rule describe the same face.
+            // Supplementary plates retain their original order and values.
+            let rules = &mut signal.details.rules;
+            if rules.iter().skip(1).any(|r| {
+                !matches!(
+                    r,
+                    SignRule::Time { .. }
+                        | SignRule::Environment { .. }
+                        | SignRule::Allows { .. }
+                        | SignRule::Prohibits { .. }
+                        | SignRule::Distance { .. }
+                        | SignRule::Explanatory
+                )
+            }) {
+                return Err(invalid(format!("Signal {id} has multiple primary rules")));
+            }
             if let Some(value) = self.value {
-                if signal.signal_type != "274" || value <= 0. || signal.value.is_none() {
-                    return Err(invalid("Choose a speed limit sign and a positive limit"));
+                if value <= 0. {
+                    return Err(invalid("Choose a positive speed limit"));
                 }
-                match signal.details.rules.as_mut_slice() {
-                    [] => {}
-                    [
-                        SignRule::Speed {
-                            class: Some(c),
-                            value: v,
-                            unit: u,
-                        },
-                    ] if c == "maximum"
-                        && (u.is_none() || u == &signal.unit)
-                        && (v.is_none() || v == &signal.value) =>
+                let explicit = match rules.first_mut() {
+                    None if known_catalog && signal.signal_type == "274" => None,
+                    Some(SignRule::Speed {
+                        class: Some(c),
+                        value: v,
+                        unit: u,
+                    }) if c == "maximum"
+                        && (signal.value.is_none()
+                            || ((u.is_none() || signal.unit.is_none() || u == &signal.unit)
+                                && (v.is_none() || v == &signal.value))) =>
                     {
-                        if v.is_some() {
-                            *v = Some(value)
-                        }
+                        v.as_mut()
                     }
                     _ => {
                         return Err(invalid(
-                            "Edit the sign conditions and catalog speed together",
+                            "Choose a maximum speed sign with consistent catalog and semantic values",
                         ));
                     }
+                };
+                // A semantic-only limit must stay semantic-only after edit and undo.
+                undo.value = signal.value.or(explicit.as_deref().copied());
+                if undo.value.is_none() {
+                    return Err(invalid("Speed sign has no original limit"));
                 }
-                undo.value = signal.value.replace(value);
+                for target in signal.value.iter_mut().chain(explicit) {
+                    *target = value;
+                }
             }
             if let Some(control) = self.priority {
                 undo.priority = Some(match signal.signal_type.as_str() {
@@ -119,9 +138,9 @@ impl SignalSettings {
                     "206" => ApproachControl::Stop,
                     _ => return Err(invalid("Choose a stop or yield sign")),
                 });
-                match signal.details.rules.as_mut_slice() {
-                    [] => {}
-                    [SignRule::Priority { class: Some(c) }]
+                match rules.first_mut() {
+                    None => {}
+                    Some(SignRule::Priority { class: Some(c) })
                         if matches!(
                             (c.as_str(), signal.signal_type.as_str()),
                             ("stop", "206") | ("yield", "205")
@@ -133,7 +152,11 @@ impl SignalSettings {
                         }
                         .into();
                     }
-                    _ => return Err(invalid("Edit the sign conditions and priority together")),
+                    _ => {
+                        return Err(invalid(
+                            "The catalog and semantic priority must agree before editing",
+                        ));
+                    }
                 }
                 signal.signal_type = match control {
                     ApproachControl::Stop => "206",

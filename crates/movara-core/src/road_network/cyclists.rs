@@ -298,7 +298,7 @@ impl OpenWorldTraffic {
             let mut candidate = spawn_vehicle(
                 &self.network,
                 &self.curve_limits,
-                &self.lane_signs,
+                self.rules_for(true),
                 self.config,
                 *next_id,
                 index,

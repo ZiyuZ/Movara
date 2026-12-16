@@ -1,6 +1,7 @@
 //! Road topology, pose sampling, and the curvature-based speed envelope.
 
 mod cross_paths;
+mod crosswalk;
 mod links;
 mod signals;
 use links::lane_edges;
@@ -322,6 +323,14 @@ impl RoadNetwork {
                 .iter()
                 .filter(|object| !object.invalidated && object.object_type == "crosswalk")
             {
+                if !object.outlines.is_empty() {
+                    let crossing = crosswalk::compile(road, object)?;
+                    for &p in crossing.contours.iter().flatten() {
+                        network.include_bound(p);
+                    }
+                    network.crosswalks.push(crossing);
+                    continue;
+                }
                 positive_parameter("crosswalk.length", object.length)?;
                 positive_parameter("crosswalk.width", object.width)?;
                 let (center, heading) =
@@ -365,6 +374,9 @@ impl RoadNetwork {
                     None
                 };
                 network.crosswalks.push(Crosswalk3D {
+                    centerline: vec![],
+                    contours: vec![],
+                    landing_points: None,
                     landings,
                     owner: object.crossing_owner.clone(),
                     signal_junction_id: None,
@@ -433,9 +445,11 @@ impl RoadNetwork {
                     signal_group_for_direction(cos, sin)
                 });
                 let lane_indices = signal_lanes(signal.s, &signal.orientation, &signal.validity);
+                let (sign, conditional) = signal.compiled_sign()?;
                 network.signals.push(SignalMarker3D {
                     stop_line: signal.stop_line,
-                    sign: traffic_sign(signal)?,
+                    sign,
+                    conditional,
                     lane_indices,
                     references: Vec::new(),
                     road_s: signal.s,
@@ -1268,11 +1282,30 @@ fn is_vehicle_traffic_light(signal: &SignalSpec) -> bool {
 }
 
 // Numeric codes follow the German catalog, also used by the bundled countryless maps.
+impl SignalSpec {
+    /// Import diagnostics and live rules must agree on which faces can be applied.
+    pub(crate) fn compiled_sign(
+        &self,
+    ) -> Result<(Option<TrafficSign>, Option<super::ConditionalSign>), CoreError> {
+        let sign = traffic_sign(self)?;
+        if !self.dynamic && self.details.rules.len() > 1 {
+            let conditional =
+                sign.and_then(|s| super::ConditionalSign::compile(s, &self.details.rules[1..]));
+            Ok((None, conditional))
+        } else {
+            Ok((sign, None))
+        }
+    }
+}
+
 fn traffic_sign(signal: &SignalSpec) -> Result<Option<TrafficSign>, CoreError> {
     use crate::road_layout::SignRule;
     if !signal.dynamic && !signal.details.rules.is_empty() {
-        // Only an unqualified, single rule applies to all participants.
-        return match signal.details.rules.as_slice() {
+        // The remaining elements must all qualify this rule.
+        return match &signal.details.rules[..1] {
+            [SignRule::Speed { class: Some(c), .. }] if c == "maximumEnd" => {
+                Ok(Some(TrafficSign::EndSpeedLimit))
+            }
             [SignRule::Priority { class: Some(c) }] if c == "stop" => Ok(Some(TrafficSign::Stop)),
             [SignRule::Priority { class: Some(c) }] if c == "yield" => Ok(Some(TrafficSign::Yield)),
             [
@@ -1302,6 +1335,7 @@ fn traffic_sign(signal: &SignalSpec) -> Result<Option<TrafficSign>, CoreError> {
     Ok(match signal.signal_type.as_str() {
         "205" => Some(TrafficSign::Yield),
         "206" => Some(TrafficSign::Stop),
+        "278" => Some(TrafficSign::EndSpeedLimit),
         "274" => Some(speed_sign(
             &signal.id,
             signal.value,

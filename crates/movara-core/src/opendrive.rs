@@ -87,7 +87,17 @@ pub fn parse_xodr(xml: &str) -> Result<OpenDriveMap, CoreError> {
     for road in &roads {
         for signal in &road.signals {
             if signal.details.rules.len() > 1 {
-                warnings.push(format!("Road {} signal {}: compound rules retained for exchange. No unconditional traffic sign is applied",road.id,signal.id));
+                match signal.compiled_sign()?.1 {
+                    Some(c) if c.timed => warnings.push(format!(
+                        "Road {} signal {}: supply trial windows for the time-qualified sign",
+                        road.id, signal.id
+                    )),
+                    None => warnings.push(format!(
+                        "Road {} signal {}: compound rules retained for exchange. No unconditional traffic sign is applied",
+                        road.id, signal.id
+                    )),
+                    _ => {}
+                }
             }
             if !signal.details.message_boards.is_empty() || !signal.details.boards.is_empty() {
                 warnings.push(format!("Road {} signal {}: board layout retained. Individual panels and message content require an experiment control plan",road.id,signal.id));

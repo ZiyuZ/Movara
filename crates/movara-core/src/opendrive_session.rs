@@ -84,6 +84,15 @@ impl OpenDriveSession {
         }
     }
 
+    pub fn set_sign_calendar(
+        &mut self,
+        calendar: crate::road_network::SignCalendar,
+    ) -> Result<CommandResult, CoreError> {
+        self.traffic.set_sign_calendar(calendar)?;
+        self.traffic.refresh_initial_traffic_speeds()?;
+        Ok(self.publish())
+    }
+
     pub fn set_environment(
         &mut self,
         environment: EnvironmentState,

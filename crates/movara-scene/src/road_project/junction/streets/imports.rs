@@ -28,7 +28,6 @@ pub fn can_intersect_import(road: &RoadSpec) -> bool {
     };
     !road.auto_junctions
         && road.junction_id.is_none()
-        && road.lateral_surface.is_flat()
         && road.right_hand_traffic
         && !road.reference_controls.is_empty()
         && road
@@ -42,12 +41,6 @@ pub fn can_intersect_import(road: &RoadSpec) -> bool {
                 PlanGeometryKind::Line | PlanGeometryKind::Arc { .. }
             ) && curvature(*g).abs() * g.length < std::f64::consts::PI
         })
-        && road
-            .bank_angles
-            .iter()
-            .chain(&road.elevations)
-            .chain(&road.lane_offsets)
-            .all(|p| p.a == 0. && p.b == 0. && p.c == 0. && p.d == 0.)
         && road.lane_sections.iter().all(|s| {
             s.left
                 .iter()
@@ -111,6 +104,7 @@ pub(super) fn bounds(r: &RoadSpec) -> [(f64, f64); 2] {
 
 pub(super) fn check_clear(r: &RoadSpec, reserved: &[(f64, f64)]) -> Result<(), CoreError> {
     for &(a, b) in reserved {
+        profile::check_level_cut(r, a, b)?;
         if r.infrastructure.intersects(a, b) {
             return Err(invalid(format!(
                 "Road {}: junction or cut at {a}..{b} m would divide a structure, object reference or external surface",
@@ -177,17 +171,18 @@ pub(super) fn slice(part: &mut RoadSpec, start: f64, end: f64, source: &RoadSpec
     part.reference_controls.clear();
     part.infrastructure
         .retain_segment(start, end, end == source.length);
-    // Eligibility guarantees identically zero elevation, bank and offset.
-    part.elevations.clear();
-    part.bank_angles.clear();
-    part.lane_offsets.clear();
+    profile::slice_import(part, source, start, end);
+    // Point attachments at a retained lane-section seam are owned by
+    // the next piece, consistent with section::index_at at that station.
+    let owns =
+        |s: f64| s >= start && (s < end || s == end && (end != limit || end == source.length));
     part.signals.retain_mut(|o| {
-        let keep = o.s >= start && o.s <= end;
+        let keep = owns(o.s);
         o.s -= start;
         keep
     });
     part.signal_references.retain_mut(|o| {
-        let keep = o.s >= start && o.s <= end;
+        let keep = owns(o.s);
         o.s -= start;
         keep
     });

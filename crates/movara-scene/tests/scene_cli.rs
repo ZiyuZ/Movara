@@ -694,3 +694,34 @@ fn review_lane_counts_and_downstream_rules_before_writing_a_project() {
     assert_eq!(output["turn_adjustments"][0]["previous"]["lane"], -1);
     assert_eq!(output["turn_adjustments"][0]["current"]["lane"], -3);
 }
+
+#[test]
+fn evaluate_rules_against_trial_conditions_without_editing_the_project() {
+    let path =
+        std::env::temp_dir().join(format!("movara-rules-{}.movara.json", std::process::id()));
+    let file = path.to_str().unwrap();
+    let input = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/structures.xodr"
+    );
+    invoke(file, &["import", input], Value::Null, true);
+    let before = fs::read(&path).unwrap();
+    let read = |weather: &str| invoke(file, &["evaluate-signs"], json!({"weather":weather}), true);
+    let dry = read("Clear");
+    let wet = read("Rain");
+    let sign = |v: &Value| {
+        v["signals"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["id"] == "46")
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(sign(&dry)["bicycle"], Value::Null);
+    assert_eq!(sign(&wet)["car"], Value::Null);
+    assert_eq!(sign(&wet)["bicycle"]["kind"], "speed_limit");
+    assert_eq!(wet["base"], dry["base"]);
+    assert_eq!(fs::read(&path).unwrap(), before);
+    fs::remove_file(path).unwrap();
+}

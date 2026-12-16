@@ -117,6 +117,32 @@ pub(super) fn run(
             project.compile()?;
             Ok(json!({"project":project,"base":base_token(&project)?}))
         }
+        "evaluate-signs" => {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Query {
+                weather: String,
+                #[serde(default)]
+                calendar: movara_core::road_network::SignCalendar,
+                #[serde(default)]
+                elapsed_s: f64,
+            }
+            let query: Query = serde_json::from_reader(io::stdin().lock())?;
+            if !query.elapsed_s.is_finite() || query.elapsed_s < 0. {
+                return Err("Expected nonnegative elapsed_s".into());
+            }
+            let env = movara_core::EnvironmentState::from_presets(&query.weather, "Noon")?;
+            let net = project.compile()?.ok_or("No road network")?;
+            query.calendar.validate(&net)?;
+            let signals=net.signals.iter().filter(|s|s.sign.is_some()||s.conditional.is_some()).map(|s|{
+                let rule=|bike|s.effective_sign(&env,&query.calendar,query.elapsed_s,bike);
+                let needs_window=s.conditional.is_some_and(|c| c.timed) && !query.calendar.windows.contains_key(&s.id);
+                json!({"id":s.id,"car":rule(false),"bicycle":rule(true),"needs_window":needs_window,"conditional":s.conditional})
+            }).collect::<Vec<_>>();
+            Ok(
+                json!({"base":base_token(&project)?,"signals":signals,"elapsed_s":query.elapsed_s,"weather":query.weather}),
+            )
+        }
         "validate-roadworks" => {
             let build = project.build()?;
             let layout = build.resolved(&project)?;

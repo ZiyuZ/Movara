@@ -115,6 +115,7 @@ impl OpenWorldTraffic {
         self.event_engine = engine;
         let stats = stats?;
         self.event_time = next;
+        self.refresh_signs();
         self.scenario_events = events;
         Ok(stats)
     }
@@ -410,6 +411,7 @@ impl EventWorld for OpenWorldTraffic {
     }
     fn apply_weather(&mut self, state: EnvironmentState, patch: Option<SurfacePatch>) {
         self.environment = state;
+        self.refresh_signs();
         self.surface_patches.extend(patch);
     }
     fn apply_signal(&mut self, junction: u64, mode: JunctionSignalOverride) -> bool {

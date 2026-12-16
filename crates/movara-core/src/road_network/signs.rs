@@ -33,7 +33,8 @@ impl LaneSigns {
     pub fn build(net: &RoadNetwork) -> Result<Vec<Self>, CoreError> {
         let mut lanes = vec![Self::default(); net.driving_lanes.len()];
         for (index, signal) in net.signals.iter().enumerate() {
-            if signal.sign.is_none() && signal.signal_group.is_none() {
+            let rule = signal.sign.or_else(|| signal.conditional.map(|c| c.sign));
+            if rule.is_none() && signal.signal_group.is_none() {
                 continue;
             }
             for (id, road_s) in signal.placements() {
@@ -41,7 +42,7 @@ impl LaneSigns {
                     map_error(format!("signal {} references unknown lane {id}", signal.id))
                 })?;
                 let station = lane.lane_station(road_s)?;
-                if let Some(sign) = signal.sign {
+                if let Some(sign) = rule {
                     lanes[id].markers.push(Marker {
                         index,
                         station,
@@ -111,6 +112,16 @@ impl LaneSigns {
                 .sort_by(|a, b| a.station.total_cmp(&b.station).then(a.index.cmp(&b.index)));
             signs.markers.dedup_by_key(|m| (m.index, m.station));
         }
+        Self::select(net, &mut lanes, |_| true);
+        Ok(lanes)
+    }
+
+    pub(super) fn select(net: &RoadNetwork, lanes: &mut [Self], enabled: impl Fn(usize) -> bool) {
+        for lane in &mut *lanes {
+            lane.markers.retain(|m| enabled(m.index));
+            lane.inherited_limit = None;
+            lane.yield_on_entry = false;
+        }
         // A sign belongs to the incoming road. Conflicts inside an explicitly
         // connected junction belong to its connector, often well past the sign.
         // Inherit only priority, never the obligation to stop a second time.
@@ -154,7 +165,6 @@ impl LaneSigns {
                 lanes[lane.index].inherited_limit = lanes[*prev].posted_limit(upstream.length);
             }
         }
-        Ok(lanes)
     }
 
     fn posted_limit(&self, s: f64) -> Option<f64> {
@@ -162,10 +172,11 @@ impl LaneSigns {
             .iter()
             .rev()
             .find_map(|marker| match marker.sign {
-                TrafficSign::SpeedLimit { mps } if marker.station <= s => Some(mps),
+                TrafficSign::SpeedLimit { mps } if marker.station <= s => Some(Some(mps)),
+                TrafficSign::EndSpeedLimit if marker.station <= s => Some(None),
                 _ => None,
             })
-            .or(self.inherited_limit)
+            .unwrap_or(self.inherited_limit)
     }
 
     pub fn limit_at(&self, lane: &DirectedLane, s: f64) -> f64 {
@@ -190,6 +201,9 @@ impl LaneSigns {
             let distance = marker.station - s;
             let (target, ahead) = match marker.sign {
                 TrafficSign::SpeedLimit { mps } if distance > 0.0 => (mps, distance),
+                TrafficSign::EndSpeedLimit if distance > 0. => {
+                    (lane.speed_limit_at(marker.station), distance)
+                }
                 TrafficSign::FlashingYellow if distance >= -WARNING_RANGE => {
                     (WARNING_SPEED, (distance - WARNING_RANGE).max(0.0))
                 }
@@ -213,7 +227,7 @@ impl LaneSigns {
             let minimum = match marker.sign {
                 TrafficSign::Stop | TrafficSign::Yield => 10. / 3.6,
                 TrafficSign::SpeedLimit { mps } => car.tm_cruise(mps, offset),
-                TrafficSign::FlashingYellow => continue,
+                TrafficSign::FlashingYellow | TrafficSign::EndSpeedLimit => continue,
             };
             cap = cap.min(landmark_speed(target, minimum, marker.station - s));
         }

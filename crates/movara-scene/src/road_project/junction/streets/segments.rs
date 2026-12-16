@@ -41,18 +41,24 @@ pub(crate) fn segment(
     part.geometries = clipped(source, start, end);
     part.elevations = profile::slice(source, start, end);
     part.length = end - start;
-    part.objects = source
-        .objects
-        .iter()
-        .filter(|w| w.s >= start && w.s <= end)
-        .map(|w| RoadObjectSpec {
-            temporary: false,
-            invalidated: false,
-            radius: None,
-            s: w.s - start,
-            ..w.clone()
-        })
-        .collect();
+    let at_section = |s| source.lane_sections.iter().skip(1).any(|v| v.s == s);
+    let seam_start = at_section(start);
+    let seam_end = at_section(end);
+    part.objects.retain_mut(|object| {
+        if object.s < start || object.s > end {
+            return false;
+        }
+        // A section seam has no gap. A point at the seam belongs to the
+        // following piece, unless its geometry extends into the first one.
+        if (seam_start && object.s == start) || (seam_end && object.s == end) {
+            let before = object.attachment_span().0 < object.s;
+            if before != (object.s == end) {
+                return false;
+            }
+        }
+        object.s -= start;
+        true
+    });
     // A record active before the cut becomes the first record of the new piece.
     let first = part
         .types

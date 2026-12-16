@@ -109,7 +109,7 @@ impl WalkGraph {
                     entry,
                     landing,
                     exit: WalkExit::Crosswalk(id),
-                    length: crossing.path.length(),
+                    length: crossing.path_from(entry.sidewalk).length(),
                 });
             }
         }

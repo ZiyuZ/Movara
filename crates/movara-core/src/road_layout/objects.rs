@@ -148,6 +148,15 @@ impl OutlinePoint {
 }
 
 impl RoadObjectSpec {
+    pub(crate) fn orient_local(&self, heading: f64, x: f64, y: f64, z: f64) -> Vec3 {
+        let (sr, cr) = self.details.roll.unwrap_or(0.).sin_cos();
+        let (sp, cp) = self.details.pitch.unwrap_or(0.).sin_cos();
+        let (sh, ch) = heading.sin_cos();
+        let (y, z) = (cr * y - sr * z, sr * y + cr * z);
+        let (x, z) = (cp * x + sp * z, cp * z - sp * x);
+        Vec3::new(ch * x - sh * y, sh * x + ch * y, z)
+    }
+
     pub fn has_independent_placement(&self) -> bool {
         self.crossing_owner.is_none()
             && self.radius.is_none()
@@ -197,12 +206,94 @@ impl RoadObjectSpec {
                 include(s);
             }
         }
-        for v in self.outlines.iter().flat_map(|p| &p.points) {
-            if let OutlinePoint::Road { s, .. } = v {
-                include(*s);
-            }
+        // Outline-only objects can reach beyond the station of their anchor.
+        // Project local offsets in the road tangent frame used at the anchor.
+        for point in self.outlines.iter().flat_map(|p| &p.points) {
+            self.include_outline(point, &mut include);
         }
         (lo, hi)
+    }
+
+    fn include_outline(&self, point: &OutlinePoint, include: &mut impl FnMut(f64)) {
+        let station = |u, v, z| self.s + self.orient_local(self.hdg, u, v, z).x;
+        match *point {
+            OutlinePoint::Road { s, .. } => include(s),
+            OutlinePoint::Local { u, v, z, .. } => include(station(u, v, z)),
+            OutlinePoint::CurveLocal {
+                u,
+                v,
+                z,
+                length,
+                hdg,
+                kind,
+                ..
+            } => {
+                let (sn, cs) = hdg.sin_cos();
+                let at = |x: f64, y: f64| station(u + cs * x - sn * y, v + sn * x + cs * y, z);
+                match kind {
+                    PlanGeometryKind::Line => {
+                        include(at(0., 0.));
+                        include(at(length, 0.));
+                    }
+                    PlanGeometryKind::ParamPoly3 {
+                        a_u,
+                        b_u,
+                        c_u,
+                        d_u,
+                        a_v,
+                        b_v,
+                        c_v,
+                        d_v,
+                        arc_length_range,
+                    } => {
+                        // The cubic lies inside the hull of its Bézier controls.
+                        let r = if arc_length_range { length } else { 1. };
+                        let controls = |a: f64, b: f64, c: f64, d: f64| {
+                            [
+                                a,
+                                a + b * r / 3.,
+                                a + r * (2. * b + c * r) / 3.,
+                                a + r * (b + r * (c + r * d)),
+                            ]
+                        };
+                        for (x, y) in controls(a_u, b_u, c_u, d_u)
+                            .into_iter()
+                            .zip(controls(a_v, b_v, c_v, d_v))
+                        {
+                            include(at(x, y));
+                        }
+                    }
+                    PlanGeometryKind::Arc { curvature: k } => {
+                        // The extrema of the projected arc occur at its endpoints
+                        // or where the projected tangent vanishes.
+                        let theta = k * length;
+                        let a = self.orient_local(self.hdg, cs, sn, 0.).x;
+                        let b = self.orient_local(self.hdg, -sn, cs, 0.).x;
+                        let origin = at(0., 0.);
+                        include(origin);
+                        if theta.abs() < 1e-10 {
+                            include(at(length, 0.));
+                            return;
+                        }
+                        let value =
+                            |t: f64| origin + (a * t.sin() + 2. * b * (t * 0.5).sin().powi(2)) / k;
+                        include(value(theta));
+                        let start = 0f64.min(theta);
+                        let first =
+                            start + ((-a).atan2(b) - start).rem_euclid(std::f64::consts::PI);
+                        for t in [first, first + std::f64::consts::PI] {
+                            if t <= theta.max(0.) {
+                                include(value(t));
+                            }
+                        }
+                    }
+                    PlanGeometryKind::Spiral { .. } => {
+                        include(at(0., 0.) - length);
+                        include(at(0., 0.) + length);
+                    }
+                }
+            }
+        }
     }
 
     pub(super) fn validate_details(&self, road: &RoadSpec) -> Result<(), CoreError> {

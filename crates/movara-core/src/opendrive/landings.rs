@@ -39,7 +39,12 @@ pub(super) fn reconcile(
                         link.from = *lane;
                     }
                     if *station != old {
-                        warnings.push(format!("Junction {} cross path {} on road {} lane {}: replaced out-of-range station {old} m with the unique crossing endpoint projection {station:.3} m",junction.id,path.id,road.id,link.from));
+                        let reason = if (0.0..=road.length).contains(&old) {
+                            "displaced"
+                        } else {
+                            "out-of-range"
+                        };
+                        warnings.push(format!("Junction {} cross path {} on road {} lane {}: replaced {reason} station {old} m with the unique crossing endpoint projection {station:.3} m",junction.id,path.id,road.id,link.from));
                         link.station = *station;
                     }
                 }
@@ -55,18 +60,28 @@ fn recover(
     crossing: &RoadSpec,
 ) -> Result<Option<Vec<(i32, f64)>>, CoreError> {
     let mut matches = vec![];
-    let endpoint = |s| {
-        let i = if s == 0. {
-            0
-        } else {
-            crossing.lane_sections.len() - 1
-        };
-        crossing.eval_lane_center(i, link.to, s)
+    // An intervening lane section can renumber the crossing strip.
+    // Do not probe a lane ID that only exists at the opposite end.
+    let Some(last) = crossing.lane_sections.len().checked_sub(1) else {
+        return Err(map_error(format!(
+            "crossing road {} has no sections",
+            crossing.id
+        )));
     };
+    let ends = [(0, 0.), (last, crossing.length)]
+        .into_iter()
+        .filter(|(i, _)| {
+            let section = &crossing.lane_sections[*i];
+            section.left.iter().chain(&section.right).any(|lane| {
+                lane.id == link.to && matches!(lane.lane_type.as_str(), "walking" | "sidewalk")
+            })
+        })
+        .map(|(i, s)| Ok((s, crossing.eval_lane_center(i, link.to, s)?)))
+        .collect::<Result<Vec<_>, CoreError>>()?;
     let station = link.station;
     if !(0.0..=road.length).contains(&station) {
-        for s in [0., crossing.length] {
-            candidates(road, link.from, endpoint(s)?.position, &mut matches)?;
+        for (_, at) in &ends {
+            candidates(road, link.from, at.position, &mut matches)?;
         }
         return Ok(Some(matches));
     }
@@ -80,6 +95,26 @@ fn recover(
     };
     let current = &road.lane_sections[i];
     let lanes = || current.left.iter().chain(&current.right);
+    // A station can still be in range after a road is shortened or reversed.
+    // Preserve attachment to either the road reference or the crossing strip.
+    // Only reproject when neither can reach the declared landing.
+    if lanes().any(|l| l.id == link.from && matches!(l.lane_type.as_str(), "walking" | "sidewalk"))
+    {
+        let target = road.eval_lane_center(i, link.from, station)?;
+        let near = |p: crate::Vec3, width: f64| {
+            (p.x - target.position.x).hypot(p.y - target.position.y) <= (target.width + width) * 0.5
+                && (p.z - target.position.z).abs() <= 0.75
+        };
+        for (s, at) in &ends {
+            if near(at.position, at.width) || near(crossing.eval_reference_line(*s)?.position, 0.) {
+                return Ok(None);
+            }
+        }
+        for (_, at) in &ends {
+            candidates(road, link.from, at.position, &mut matches)?;
+        }
+        return Ok(Some(matches));
+    }
     if !lanes().any(|l| l.id == link.from && l.lane_type == "curb") {
         return Ok(None);
     }
@@ -92,8 +127,7 @@ fn recover(
     }) {
         let target = road.eval_lane_center(i, lane.id, station)?;
         let (sin, cos) = target.heading.sin_cos();
-        for s in [0., crossing.length] {
-            let at = endpoint(s)?;
+        for (_, at) in &ends {
             let dx = at.position.x - target.position.x;
             let dy = at.position.y - target.position.y;
             if (dx * cos + dy * sin).abs() <= at.width * 0.5
@@ -148,7 +182,9 @@ fn candidates(
                     }
                 }
                 let s = (lo + hi) * 0.5;
-                if distance(s)? <= sample(s)?.width * 0.5
+                let landing = sample(s)?;
+                if distance(s)? <= landing.width * 0.5
+                    && (landing.position.z - at.z).abs() <= 0.75
                     && out.last().is_none_or(|(last_id, last)| {
                         *last_id != strip.id || (last - s).abs() > 1e-5
                     })
