@@ -2,6 +2,7 @@
 //! and derive the extra geometry again whenever an approach changes.
 use super::*;
 use crate::project::JunctionSettings;
+use crate::road_project::profile::blend;
 use movara_core::{CurveSample3D, RoadNetwork};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -86,22 +87,6 @@ fn endpoint<'a>(
     ))
 }
 
-// The connector axis follows the lane centre. Interpolate height with
-// travel-direction grades, and bank with zero rates at the contacts.
-fn blend(length: f64, a: f64, end: f64, b: f64, out: f64) -> Vec<CubicPoly> {
-    if [a, end, b, out].iter().all(|v| *v == 0.) {
-        return Vec::new();
-    }
-    let slope = (end - a) / length;
-    vec![CubicPoly {
-        s0: 0.,
-        a,
-        b,
-        c: (3. * slope - 2. * b - out) / length,
-        d: (b + out - 2. * slope) / length.powi(2),
-    }]
-}
-
 /// Physical lane indices for one path, including every intermediate section.
 pub struct ImportedMovement {
     pub from: usize,
@@ -123,6 +108,7 @@ pub fn imported_movements(
     let mut paths = Vec::new();
     let lanes = &net.driving_lanes;
     let mut blocked = BTreeSet::new();
+    let mut restricted = BTreeSet::new();
     if !junction.blocked_entries.is_empty() {
         let indices = lanes
             .iter()
@@ -132,7 +118,11 @@ pub fn imported_movements(
             let (Some(&a), Some(&b)) = (indices.get(from), indices.get(via)) else {
                 return Err(invalid("Unknown blocked junction entry"));
             };
-            blocked.insert([a, b]);
+            if !lanes[a].is_junction_lane && !lanes[b].is_junction_lane {
+                restricted.insert([a, b]);
+            } else {
+                blocked.insert([a, b]);
+            }
         }
     }
     let connectors = junction
@@ -194,13 +184,15 @@ pub fn imported_movements(
             .edges()
             .skip(1)
             .find(|e| uses[e] == 1 && lanes[e[0]].successors.len() > 1);
-        m.allowed = closed.is_none();
+        m.allowed = closed.is_none() && !restricted.contains(&[m.from, m.to]);
         if let Some(edge) = closed {
             m.gate = edge;
-        } else if uses[&m.gate] > 1
-            && let Some(edge) = unique
-        {
-            m.gate = edge;
+        } else if uses[&m.gate] > 1 || !m.allowed {
+            m.gate = if m.allowed {
+                unique.unwrap_or([m.from, m.to])
+            } else {
+                [m.from, m.to]
+            };
         }
     }
     let mut seen = BTreeSet::new();

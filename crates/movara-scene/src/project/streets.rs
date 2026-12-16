@@ -9,6 +9,7 @@ pub(super) use merge::merge;
 
 fn open(r: &RoadSpec) -> bool {
     r.auto_junctions
+        && !r.roundabout
         && (r.control_points.is_empty() || r.control_points.first() != r.control_points.last())
 }
 fn point(r: &RoadSpec, s: f64) -> Result<[f64; 2], CoreError> {
@@ -21,6 +22,9 @@ pub(super) fn linked_endpoints(
 ) -> Result<Vec<LayoutEdit>, CoreError> {
     // Reuse the requested coordinates exactly. Sampling the new line or arc
     // would introduce roundoff into the neighbour's stored control points.
+    if let LayoutEdit::StreetProfile { id, points } = edit {
+        return linked_profiles(layout, id, points);
+    }
     let (id, start, end, count) = match edit {
         LayoutEdit::Street {
             id,
@@ -78,6 +82,47 @@ pub(super) fn linked_endpoints(
         edits.push(move_ends(r, start, end)?);
     }
     Ok(edits)
+}
+
+// A grade belongs to the reference direction, so reverse its sign for
+// head-to-head and tail-to-tail joins. Only move ends already at this level.
+fn linked_profiles(
+    layout: &RoadLayout,
+    id: &str,
+    points: &[[f64; 3]],
+) -> Result<Vec<LayoutEdit>, CoreError> {
+    use crate::road_project::profile;
+    let Some(source) = layout.roads.iter().find(|r| r.id == id && open(r)) else {
+        return Ok(vec![]);
+    };
+    let mut updated = source.clone();
+    profile::set(&mut updated, points.to_vec())?;
+    let mut result = Vec::new();
+    for r in layout.roads.iter().filter(|r| r.id != id && open(r)) {
+        let mut controls = crate::vertical_profile(r);
+        let mut changed = false;
+        for s in [0., source.length] {
+            let [_, z, g] = profile::sample(source, s);
+            let [_, h, k] = profile::sample(&updated, s);
+            if (h - z).abs() < 1e-9 && (k - g).abs() < 1e-9 {
+                continue;
+            }
+            for i in [0, controls.len() - 1] {
+                let [t, height, _] = controls[i];
+                if (height - z).abs() < 1e-6 && near(point(source, s)?, point(r, t)?) {
+                    controls[i] = [t, h, if (s == 0.) == (t == 0.) { -k } else { k }];
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            result.push(LayoutEdit::StreetProfile {
+                id: r.id.clone(),
+                points: controls,
+            });
+        }
+    }
+    Ok(result)
 }
 
 fn move_ends(
@@ -420,6 +465,7 @@ pub(super) fn replace<const N: usize>(
         let mut links = BTreeSet::new();
         let mut endpoints = BTreeMap::new();
         let mut yielding_road = None;
+        let mut inlets = BTreeMap::new();
         for old in before.iter().filter(|m| &m.junction == key) {
             let new = after
                 .iter()
@@ -431,6 +477,10 @@ pub(super) fn replace<const N: usize>(
             {
                 return Err(conflict());
             }
+            inlets.insert(
+                (&old.link.from, old.link.visits[0], old.link.lane.signum()),
+                (&new.link.from, new.link.visits[0], new.link.lane.signum()),
+            );
             if let Some(JunctionControl::Yield { road }) = &settings.control
                 && &old.link.from == road
                 && yielding_road
@@ -491,6 +541,24 @@ pub(super) fn replace<const N: usize>(
                             Some(JunctionControl::Yield { .. }) => Some(JunctionControl::Yield {
                                 road: yielding_road.ok_or_else(conflict)?.clone(),
                             }),
+                            Some(JunctionControl::Approaches { signs }) => {
+                                Some(JunctionControl::Approaches {
+                                    signs: signs
+                                        .iter()
+                                        .map(|s| {
+                                            let &(road, visit, side) = inlets
+                                                .get(&(&s.road, s.visit, s.side))
+                                                .ok_or_else(conflict)?;
+                                            Ok(ApproachSign {
+                                                road: road.clone(),
+                                                visit,
+                                                side,
+                                                sign: s.sign.clone(),
+                                            })
+                                        })
+                                        .collect::<Result<_, CoreError>>()?,
+                                })
+                            }
                             other => other.clone(),
                         },
                         geometry: settings.geometry,

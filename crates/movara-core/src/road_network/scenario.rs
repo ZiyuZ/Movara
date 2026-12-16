@@ -72,7 +72,10 @@ impl OpenWorldTraffic {
             if let Some(next) = action.next_lane_index {
                 let lane = &self.network.driving_lanes[car.lane_index];
                 if car.lane_change.is_some()
-                    || !self.network.motor_successors(lane).any(|i| i == next)
+                    || !self
+                        .network
+                        .usable_successors(lane, false, car.approach)
+                        .any(|i| i == next)
                 {
                     return Err(parameter_error(
                         "next_lane_index",
@@ -551,6 +554,7 @@ impl EventWorld for OpenWorldTraffic {
     }
     fn hazard_pose_ahead(&self, distance: f64) -> Option<Pose3> {
         let (mut index, station) = self.scenario_ego_lane()?;
+        let mut approach = self.vehicles.first().and_then(|v| v.approach);
         let mut target = station + distance;
         let mut visited = std::collections::BTreeSet::new();
         while visited.insert(index) {
@@ -559,11 +563,12 @@ impl EventWorld for OpenWorldTraffic {
                 return self.network.sample_lane_pose(index, target).ok();
             }
             target -= lane.length;
-            let mut successors = self.network.usable_successors(lane, false);
+            let mut successors = self.network.usable_successors(lane, false, approach);
             let next = successors.next()?;
             if successors.next().is_some() {
                 return None;
             }
+            approach = self.network.next_approach(approach, index, next);
             index = next;
         }
         None

@@ -15,6 +15,7 @@ mod lane_change;
 mod lane_permissions;
 mod navigation;
 mod pedestrians;
+mod turn_permissions;
 mod walk_area;
 mod walking;
 pub use navigation::{SidewalkPosition, WalkExit, WalkLeg, WalkRoute};
@@ -336,6 +337,9 @@ pub struct RoadNetwork {
     pub bounds_min: Vec3,
     pub bounds_max: Vec3,
     pub driving_lanes: Vec<DirectedLane>,
+    /// Approach, current lane, next lane. Keep a single physical lane after merges.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    restricted_turns: std::collections::BTreeSet<[usize; 3]>,
     axes: Vec<crate::road_layout::RoadAxis>,
     #[serde(default)]
     pub road_surfaces: Vec<RoadSurface>,
@@ -369,12 +373,19 @@ impl RoadNetwork {
         &'a self,
         lane: &'a DirectedLane,
         cyclist: bool,
+        approach: Option<usize>,
     ) -> impl Iterator<Item = usize> + Clone + 'a {
         // A zero-speed lane can host a parked actor but cannot carry through
         // traffic. An approach without a drivable successor ends the trip.
         let permitted = move |next: usize| {
             let target = &self.driving_lanes[next];
-            (!cyclist || target.merge_into.is_none()) && target.can_traverse_from(0.)
+            (!cyclist || target.merge_into.is_none())
+                && target.can_traverse_from(0.)
+                && !self.restricted_turns.contains(&[
+                    approach.unwrap_or(lane.index),
+                    lane.index,
+                    next,
+                ])
         };
         let dedicated = cyclist
             && lane
@@ -417,7 +428,7 @@ impl RoadNetwork {
         &'a self,
         lane: &'a DirectedLane,
     ) -> impl Iterator<Item = usize> + 'a {
-        self.usable_successors(lane, false)
+        self.usable_successors(lane, false, None)
     }
 
     pub fn conflict_graph(&self) -> &ConflictGraph {
@@ -572,6 +583,8 @@ pub struct NetworkVehicle {
     departure_delay_s: Option<f64>,
     #[serde(default, skip_serializing)]
     planned_successor: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    approach: Option<usize>,
     #[serde(default)]
     perceived_accel_timer: f64,
     #[serde(default)]
@@ -1255,6 +1268,7 @@ impl OpenWorldTraffic {
             .first_mut()
             .ok_or_else(|| ego_transition_error("no ego vehicle"))?;
         if let Some((lane, s, pose)) = takeover {
+            ego.approach = None;
             ego.lane_index = lane;
             ego.pose = pose;
             ego.s_along_lane = s;

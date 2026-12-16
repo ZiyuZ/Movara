@@ -933,7 +933,9 @@ impl OpenWorldTraffic {
                 }
             };
             let mut curve_speed = curve_limit(lane.index, vehicle.s_along_lane, 0.0);
-            let successors = self.network.usable_successors(lane, is_cyclist);
+            let successors = self
+                .network
+                .usable_successors(lane, is_cyclist, vehicle.approach);
             if remaining < CURVE_LOOKAHEAD_M {
                 for next in successors.clone() {
                     curve_speed = curve_speed.min(curve_limit(next, 0.0, remaining));
@@ -1599,7 +1601,9 @@ impl OpenWorldTraffic {
                 if s < lane.length {
                     break;
                 }
-                let successors = self.network.usable_successors(lane, is_cyclist);
+                let successors = self
+                    .network
+                    .usable_successors(lane, is_cyclist, vehicle.approach);
                 let total_count = successors.clone().count();
                 if total_count == 0 {
                     if lane.merge_into.is_some() {
@@ -1677,6 +1681,9 @@ impl OpenWorldTraffic {
                     ));
                 }
                 path.push((vehicle.lane_index, lane_start_s, lane.length));
+                vehicle.approach =
+                    self.network
+                        .next_approach(vehicle.approach, vehicle.lane_index, next);
                 vehicle.lane_index = next;
                 vehicle.planned_successor = None;
                 vehicle.tm_advance_route(next);
@@ -2152,7 +2159,9 @@ impl OpenWorldTraffic {
         {
             return false;
         }
-        let mut successors = self.network.usable_successors(lane, vehicle.is_cyclist());
+        let mut successors =
+            self.network
+                .usable_successors(lane, vehicle.is_cyclist(), vehicle.approach);
         let Some(first) = successors.next() else {
             return false;
         };
@@ -2442,12 +2451,13 @@ fn lookahead_turn(network: &RoadNetwork, vehicle: &NetworkVehicle) -> Result<f64
     } else {
         vehicle.pose.yaw
     };
+    let mut approach = vehicle.approach;
     for _ in 0..network.driving_lanes.len() {
         let lane = &network.driving_lanes[index];
         let remaining = lane.length - station;
         let ahead = network.sample_lane_pose(index, (station + distance).min(lane.length))?;
         let turn = normalize_angle(ahead.yaw - heading);
-        let successors = network.usable_successors(lane, is_cyclist);
+        let successors = network.usable_successors(lane, is_cyclist, approach);
         if turn.abs() > TURN_SIGNAL_ANGLE
             || remaining > distance
             || successors.clone().next().is_none()
@@ -2471,6 +2481,7 @@ fn lookahead_turn(network: &RoadNetwork, vehicle: &NetworkVehicle) -> Result<f64
             if turn.abs() > TURN_SIGNAL_ANGLE {
                 return Ok(turn);
             }
+            approach = network.next_approach(approach, index, next);
             (index, station) = (next, 0.0);
             continue;
         }
@@ -2576,6 +2587,7 @@ pub(super) fn spawn_vehicle(
         stop_hold: None,
         departure_delay_s: None,
         planned_successor: None,
+        approach: None,
         perceived_accel_timer: driver_profile.reaction_delay_s,
         held_accel: 0.0,
         positive_accel: 0.0,

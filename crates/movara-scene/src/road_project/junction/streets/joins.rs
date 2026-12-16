@@ -59,6 +59,13 @@ impl Join {
             ));
         }
         if self.trim == 0. {
+            let endpoint =
+                |r: &RoadSpec, start| profile::sample(r, if start { 0. } else { r.length });
+            let [_, z, g] = endpoint(&roads[a], front);
+            let [_, h, k] = endpoint(&roads[b], back);
+            if (z - h).abs() > 1e-6 || (g - if front == back { -k } else { k }).abs() > 1e-5 {
+                return Err(invalid("Match elevation and grade at the shared end"));
+            }
             if a != b {
                 let [first, second] = roads.get_disjoint_mut([a, b]).unwrap();
                 section::blend_join(first, front, second, back)?;
@@ -99,6 +106,13 @@ impl Join {
         bend.auto_junctions = false;
         bend.length = geometries.iter().map(|g| g.length).sum();
         bend.geometries = geometries;
+        bend.elevations = profile::blend(
+            bend.length,
+            p.position.z,
+            q.position.z,
+            if front { p.pitch.tan() } else { -p.pitch.tan() },
+            if back { -q.pitch.tan() } else { q.pitch.tan() },
+        );
         let s = &mut bend.lane_sections[0];
         for (i, side) in [&mut s.right, &mut s.left].into_iter().enumerate() {
             lanes[i].push(walks[i]);

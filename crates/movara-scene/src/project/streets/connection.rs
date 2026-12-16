@@ -54,6 +54,7 @@ impl RoadProject {
             Some(p) => crate::curved_street(id, start, p, end, crossing)?,
             None => crate::straight_street(id, start, end, crossing)?,
         };
+        let mut levels = [None; 2];
         let mut ends: [Option<End>; 2] = [None, None];
 
         for other in self.layout.roads.iter().filter(|r| open(r)) {
@@ -67,6 +68,8 @@ impl RoadProject {
                 };
                 crate::road_project::validate_axis(other)?;
                 let flip = (side == 0) == (at == 0.);
+                let [_, z, g] = crate::road_project::profile::sample(other, at);
+                levels[side] = Some((z, if flip { -g } else { g }));
                 let mut widths = section::profile(other, at);
                 let mut sidewalks = section::sidewalks(other, at);
                 if flip {
@@ -90,6 +93,17 @@ impl RoadProject {
                     return Err(invalid("Select a free road end to connect"));
                 }
             }
+        }
+        // Continue a free end at its existing grade, or blend between two fixed ends.
+        if levels.iter().flatten().any(|&(z, g)| z != 0. || g != 0.) {
+            let length = road.length;
+            let ((a, b), (c, d)) = match levels {
+                [Some(start), Some(end)] => (start, end),
+                [Some((z, g)), None] => ((z, g), (z + length * g / 100., g)),
+                [None, Some((z, g))] => ((z - length * g / 100., g), (z, g)),
+                _ => unreachable!(),
+            };
+            road.elevations = crate::road_project::profile::blend(length, a, c, b / 100., d / 100.);
         }
         if let Some(n) = target
             && ends[1].is_none()
@@ -160,6 +174,14 @@ impl RoadProject {
                             crate::straight_street(next, p, q, crossing)?
                         }
                     };
+                    if stages > 1 && !road.elevations.is_empty() {
+                        let from = if k == 1 { 0. } else { s - free / stages as f64 };
+                        part.elevations = crate::road_project::profile::slice(
+                            &road,
+                            from,
+                            if k == stages { road.length } else { s },
+                        );
+                    }
                     let mut next = b.widths.clone();
                     for (v, old) in next.iter_mut().zip(&prev) {
                         let count = v.len().clamp(old.len().saturating_sub(1), old.len() + 1);

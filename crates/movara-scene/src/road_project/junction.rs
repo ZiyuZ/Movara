@@ -307,6 +307,7 @@ fn connection_road(
     };
     RoadSpec {
         auto_junctions: false,
+        roundabout: false,
         junction_crosswalk_width: None,
         control_points: vec![],
         corner_radii: vec![],

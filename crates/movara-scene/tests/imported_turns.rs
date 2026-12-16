@@ -337,3 +337,89 @@ fn elevated_offset_link_matches_the_terminal_sections() -> Result<(), CoreError>
     }
     Ok(())
 }
+
+#[test]
+fn merged_inlets_keep_independent_exits_on_a_shared_lane() -> Result<(), CoreError> {
+    // Both lanes of A feed the same section of C, then fork into B.
+    let xml=include_str!("fixtures/connector_fork.xodr")
+        .replacen("</right>",r#"<lane id="-2" type="driving"><width sOffset="0" a="3.5" b="0" c="0" d="0"/></lane></right>"#,1)
+        .replace("</connection>",r#"<laneLink from="-2" to="-1"/></connection>"#);
+    let mut p = RoadProject::from_xodr("Merge and fork", xml)?;
+    let initial = p.compile()?.unwrap();
+    let moves = |p: &RoadProject, net: &movara_core::RoadNetwork| {
+        let j = &p.layout().junctions[0];
+        movara_scene::imported_movements(net, j, j)
+    };
+    let paths = moves(&p, &initial)?;
+    assert_eq!(paths.len(), 4);
+    let closed = &paths[0];
+    let other = paths
+        .iter()
+        .find(|m| m.from != closed.from && m.to == closed.to)
+        .unwrap();
+    let open = paths
+        .iter()
+        .find(|m| m.from == closed.from && m.to != closed.to)
+        .unwrap();
+    assert_eq!(closed.via, other.via);
+    let edit = |m: &movara_scene::ImportedMovement, allowed| {
+        assert_eq!(m.gate, [m.from, m.to]);
+        ProjectAction::Apply(vec![LayoutEdit::ImportedTurn {
+            id: "J".into(),
+            from: initial.driving_lanes[m.from].key.clone(),
+            via: initial.driving_lanes[m.to].key.clone(),
+            allowed,
+        }])
+    };
+    let changed = p.transact(p.base(), edit(closed, false))?.unwrap();
+    assert_eq!(changed.driving_lanes, initial.driving_lanes);
+    let current = moves(&p, &changed)?;
+    assert_eq!(current.iter().filter(|m| !m.allowed).count(), 1);
+    assert_eq!(
+        current.iter().find(|m| !m.allowed).unwrap().gate,
+        closed.gate
+    );
+    assert!(p.transact(p.base(), edit(open, false)).is_err());
+    let route = |m: &movara_scene::ImportedMovement| {
+        let mut path = m.via.clone();
+        path.push(m.to);
+        path
+    };
+    for selected in [open, other] {
+        let mut net = changed.clone();
+        net.entry_lanes = vec![selected.from];
+        let mut world = OpenWorldTraffic::new_with_clear_junctions(
+            net,
+            TrafficFlowConfig {
+                traffic_model: movara_core::TrafficModelPreset::CarlaTm,
+                target_vehicle_count: 1,
+                target_cyclist_count: Some(0),
+                target_pedestrian_count: Some(0),
+                ..Default::default()
+            },
+            42,
+        )?;
+        let car = world.vehicles()[0].id;
+        if selected.from == closed.from {
+            assert!(world.set_tm_route(car, &route(closed)).is_err());
+        }
+        world.set_tm_route(car, &route(selected))?;
+        let mut reached = false;
+        for _ in 0..3000 {
+            world.step(0.02)?;
+            let lane = world.tm_vehicle(car)?.lane_index;
+            if lane == selected.via[0] && selected.from == closed.from {
+                assert!(world.set_tm_route(car, &route(closed)[1..]).is_err());
+            }
+            if lane == selected.to {
+                reached = true;
+                break;
+            }
+        }
+        assert!(reached);
+    }
+    let mut p: RoadProject = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+    assert_eq!(p.compile()?.unwrap(), changed);
+    assert_eq!(p.transact(p.base(), edit(closed, true))?.unwrap(), initial);
+    Ok(())
+}

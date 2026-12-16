@@ -2,10 +2,11 @@
 mod changes;
 mod project;
 pub use project::{
-    JunctionControl, JunctionGeometry, LayoutEdit, ProjectAction, ProjectRevision, RoadProject,
-    RoadSettings, StreetLink,
+    ApproachControl, ApproachSign, JunctionControl, JunctionGeometry, LayoutEdit, ProjectAction,
+    ProjectRevision, RoadProject, RoadSettings, StreetLink,
 };
 mod road_project;
+pub use road_project::profile::vertical_profile;
 mod sight;
 pub use changes::draft_changes;
 pub use road_project::{

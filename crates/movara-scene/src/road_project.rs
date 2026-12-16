@@ -1,6 +1,7 @@
 //! Version 1 stores reference lines in core XY metres.
 mod alignment;
 mod bezier;
+pub(crate) mod profile;
 pub(crate) use bezier::insert_smooth;
 mod path;
 pub(crate) mod section;
@@ -83,6 +84,7 @@ impl Road {
         let id = self.id;
         RoadSpec {
             auto_junctions: false,
+            roundabout: false,
             junction_crosswalk_width: None,
             control_points: vec![],
             corner_radii: vec![],

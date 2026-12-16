@@ -77,6 +77,14 @@ fn reverse(r: &mut RoadSpec, reverse_geometry: bool) -> Result<(), CoreError> {
         }
         r.geometries = reversed;
     }
+    if !r.elevations.is_empty() {
+        let pts = crate::vertical_profile(r)
+            .into_iter()
+            .rev()
+            .map(|[s, z, g]| [r.length - s, z, -g])
+            .collect();
+        crate::road_project::profile::set(r, pts)?;
+    }
     r.control_points.reverse();
     r.corner_radii.reverse();
     r.types = road_limits(r);
@@ -203,6 +211,7 @@ pub(in crate::project) fn merge(
     if trim == 0. {
         section::blend_join(&mut a, false, &mut b, true)?;
     }
+    crate::road_project::profile::join(&mut result, &a, &b, trim)?;
     let offset = result.length - b.length;
     let mut walks = section::manual_points(&a);
 

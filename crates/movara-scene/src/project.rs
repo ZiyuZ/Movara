@@ -1,4 +1,5 @@
 //! A saved project owns the layout. Original files are retained for provenance only.
+pub(crate) mod roundabout;
 mod streets;
 use crate::{invalid, road_project::section};
 use movara_core::road_layout::{LaneSpeed, ReferenceControl, RoadSpec, RoadTangent, RoadType};
@@ -92,7 +93,29 @@ pub struct RoadSettings {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum ApproachControl {
+    Stop,
+    Yield,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ApproachSign {
+    pub road: String,
+    #[serde(default)]
+    pub visit: usize,
+    /// Sign of the incoming lane ID in reference direction.
+    pub side: i32,
+    pub sign: ApproachControl,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum JunctionControl {
+    Uncontrolled,
+    Approaches {
+        signs: Vec<ApproachSign>,
+    },
     Signals,
     AllStop,
     /// All incoming lanes of this source road give way to the other road.
@@ -166,6 +189,24 @@ pub(crate) struct JunctionSettings {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum LayoutEdit {
+    CreateRoundabout {
+        center: [f64; 2],
+        radius: f64,
+        width: f64,
+        arms: usize,
+        rotation: f64,
+        length: f64,
+        crossing: bool,
+    },
+    ResizeRoundabout {
+        id: String,
+        radius: f64,
+        width: f64,
+    },
+    StreetProfile {
+        id: String,
+        points: Vec<[f64; 3]>,
+    },
     DrawCurve {
         id: i64,
         start: [f64; 2],
@@ -293,8 +334,15 @@ pub enum LayoutEdit {
         id: String,
         crossing: bool,
     },
+    // Preserve cubic coefficients exactly through repeated undo and redo.
+    StreetElevations {
+        id: String,
+        elevations: Vec<movara_core::road_layout::CubicPoly>,
+    },
     // History stores the exact primitive so undo never has to refit an arc.
     StreetGeometry {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        elevations: Option<Vec<movara_core::road_layout::CubicPoly>>,
         id: String,
         geometries: Vec<movara_core::PlanGeometry>,
         #[serde(default)]
@@ -691,6 +739,57 @@ impl LayoutEdit {
             }
         }
         match self.clone() {
+            Self::CreateRoundabout {
+                center,
+                radius,
+                width,
+                arms,
+                rotation,
+                length,
+                crossing,
+            } => {
+                let first = layout
+                    .roads
+                    .iter()
+                    .filter_map(|r| r.id.parse::<i64>().ok())
+                    .max()
+                    .unwrap_or(0)
+                    .max(0)
+                    .checked_add(1)
+                    .ok_or_else(|| invalid("No available road ID"))?;
+                for road in roundabout::create(
+                    first, center, radius, width, arms, rotation, length, crossing,
+                )? {
+                    Self::AddRoad {
+                        road: Box::new(road),
+                        index: None,
+                    }
+                    .apply(layout, controls, undo)?;
+                }
+            }
+            Self::ResizeRoundabout { id, radius, width } => {
+                for change in roundabout::resize(layout, &id, radius, width)? {
+                    change.apply(layout, controls, undo)?;
+                }
+            }
+            Self::StreetProfile { id, points } => {
+                let at = index(&id)?;
+                let r = &mut layout.roads[at];
+                let elevations = r.elevations.clone();
+                crate::road_project::profile::set(r, points)?;
+                undo.push(Self::StreetElevations { id, elevations });
+            }
+            Self::StreetElevations { id, elevations } => {
+                let at = index(&id)?;
+                let road = &mut layout.roads[at];
+                if !road.auto_junctions {
+                    return Err(invalid("Choose a drawn street for the vertical profile"));
+                }
+                undo.push(Self::StreetElevations {
+                    id,
+                    elevations: std::mem::replace(&mut road.elevations, elevations),
+                });
+            }
             Self::InsertStreetPoint { id, station } => {
                 let road = &layout.roads[index(&id)?];
                 if road.reference_controls.is_empty() {
@@ -889,6 +988,7 @@ impl LayoutEdit {
                 let geometries =
                     crate::road_project::editable_geometry(&points, &radii, &tangents)?;
                 Self::StreetGeometry {
+                    elevations: None,
                     id,
                     geometries,
                     tangents: if tangents.iter().all(Option::is_none) {
@@ -943,6 +1043,7 @@ impl LayoutEdit {
                     crate::road_project::extend_street(&mut road, start)?;
                 }
                 Self::StreetGeometry {
+                    elevations: None,
                     id,
                     points: vec![],
                     radii: vec![],
@@ -1137,6 +1238,7 @@ impl LayoutEdit {
                     crate::road_project::extend_street(&mut next, point)?;
                 }
                 Self::StreetGeometry {
+                    elevations: None,
                     auto_width: if crossing {
                         Some(
                             layout.roads[index(&id)?]
@@ -1155,6 +1257,7 @@ impl LayoutEdit {
                 .apply(layout, controls, undo)?
             }
             Self::StreetGeometry {
+                elevations,
                 id,
                 points,
                 radii,
@@ -1170,12 +1273,25 @@ impl LayoutEdit {
                 let last = geometries
                     .last()
                     .ok_or_else(|| invalid("Missing street geometry"))?;
-                r.length = last.s + last.length;
+                let length = last.s + last.length;
+                let previous_profile = r.elevations.clone();
+                if let Some(saved) = elevations {
+                    r.elevations = saved;
+                } else if !r.elevations.is_empty() && length != r.length {
+                    let mut controls = crate::vertical_profile(r);
+                    for p in &mut controls {
+                        p[0] *= length / r.length;
+                    }
+                    r.length = length;
+                    crate::road_project::profile::set(r, controls)?;
+                }
+                r.length = length;
                 let old = std::mem::replace(&mut r.geometries, geometries);
                 let previous = r.junction_crosswalk_width;
                 let manual = section::manual_points(r);
                 section::set_crossings(r, auto_width, &manual)?;
                 undo.push(Self::StreetGeometry {
+                    elevations: Some(previous_profile),
                     id,
                     geometries: old,
                     points: std::mem::replace(&mut r.control_points, points),

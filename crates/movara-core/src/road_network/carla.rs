@@ -85,10 +85,11 @@ impl OpenWorldTraffic {
                 "cannot replace route during a lane change",
             ));
         }
+        let mut approach = car.approach;
         for &next in route {
             if !self
                 .network
-                .usable_successors(&self.network.driving_lanes[lane], false)
+                .usable_successors(&self.network.driving_lanes[lane], false, approach)
                 .any(|j| j == next)
             {
                 return Err(parameter_error(
@@ -96,6 +97,7 @@ impl OpenWorldTraffic {
                     format!("lane {next} is not reachable from {lane}"),
                 ));
             }
+            approach = self.network.next_approach(approach, lane, next);
             lane = next;
         }
         let driver = car.tm.get_or_insert_default();
@@ -312,10 +314,12 @@ pub(super) fn plan(
             tm.route.clear();
             tm.manual = 0;
         }
+        let mut approach = car.approach;
         let mut last = lane;
         let mut distance = lane.length - car.s_along_lane;
         let horizon = (car.speed * if car.speed > 60.0 / 3.6 { 4.0 } else { 2.0 }).max(15.0);
         for &index in &tm.route {
+            approach = network.next_approach(approach, last.index, index);
             last = &network.driving_lanes[index];
             distance += last.length;
             if distance >= horizon {
@@ -323,7 +327,7 @@ pub(super) fn plan(
             }
         }
         while distance < horizon && tm.route.len() < 64 {
-            let options = network.usable_successors(last, false);
+            let options = network.usable_successors(last, false, approach);
             let count = options.clone().count();
             if count == 0 {
                 break;
@@ -343,6 +347,7 @@ pub(super) fn plan(
                     .unwrap()
             };
             tm.route.push_back(index);
+            approach = network.next_approach(approach, last.index, index);
             last = &network.driving_lanes[index];
             distance += last.length;
         }

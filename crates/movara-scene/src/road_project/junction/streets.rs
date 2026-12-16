@@ -9,7 +9,7 @@ mod joins;
 mod movements;
 mod tapers;
 use super::*;
-use crate::road_project::{section, street_crossing};
+use crate::road_project::{profile, section, street_crossing};
 use intersection::{crossings, curvature, strips};
 pub use intersection::{source_station, station as street_station};
 use movara_core::road_layout::RoadLayout;
@@ -33,7 +33,9 @@ struct Arm<'a> {
 }
 
 fn closed(road: &RoadSpec) -> bool {
-    road.control_points.len() >= 4 && road.control_points.first() == road.control_points.last()
+    road.roundabout
+        || road.control_points.len() >= 4
+            && road.control_points.first() == road.control_points.last()
 }
 
 pub(crate) fn validate_axis(r: &RoadSpec) -> Result<[(f64, f64); 2], CoreError> {
@@ -59,7 +61,6 @@ pub(crate) fn validate_axis(r: &RoadSpec) -> Result<[(f64, f64); 2], CoreError> 
         || !standard(&s.left, 1)
         || !standard(&s.right, -1)
         || !r.right_hand_traffic
-        || !r.elevations.is_empty()
         || !r.bank_angles.is_empty()
         || !r.lane_offsets.is_empty()
         || !r.signals.is_empty()
@@ -88,6 +89,10 @@ pub(crate) fn validate_axis(r: &RoadSpec) -> Result<[(f64, f64); 2], CoreError> 
             return Err(invalid("Match both widths at the loop seam"));
         }
     }
+    if r.roundabout {
+        crate::project::roundabout::validate(r)?;
+    }
+    profile::validate(r)?;
     tapers::validate(r)?;
     let guided = !r.control_points.is_empty();
     if guided || !r.corner_radii.is_empty() || !r.tangents.is_empty() {
@@ -213,6 +218,7 @@ pub(crate) fn segment(
 ) -> Result<RoadSpec, CoreError> {
     let mut part = source.clone();
     part.auto_junctions = false;
+    part.roundabout = false;
     part.junction_crosswalk_width = None;
     part.control_points.clear();
     part.corner_radii.clear();
@@ -221,6 +227,7 @@ pub(crate) fn segment(
         part.id = format!("{}@{index}", source.id);
     }
     part.geometries = clipped(source, start, end);
+    part.elevations = profile::slice(source, start, end);
     part.length = end - start;
     part.objects = source
         .objects
@@ -481,8 +488,17 @@ fn resolve_streets<'a>(
             for (ordinal, [s, t]) in hits.into_iter().enumerate() {
                 let x = a.eval_reference_line(s)?.heading;
                 let y = b.eval_reference_line(t)?.heading;
+                if profile::separate(a, b, s, t, x - y)? {
+                    continue;
+                }
                 let end_a = s == 0. || s == a.length;
                 let end_b = t == 0. || t == b.length;
+                let ring = a.roundabout || b.roundabout;
+                if ring && (a.roundabout && !end_b || b.roundabout && !end_a) {
+                    return Err(invalid(
+                        "End the approach on the roundabout instead of crossing the island",
+                    ));
+                }
                 if (end_a && closed(a)) || (end_b && closed(b)) {
                     return Err(invalid("Move the junction away from the loop seam"));
                 }
@@ -553,6 +569,14 @@ fn resolve_streets<'a>(
                         "Bend too tight for this junction. Increase the radius or move the intersection",
                     ));
                 }
+                for (road, station) in [(a, s), (b, t)] {
+                    let [lo, hi] = profile::range(road, station - setback, station + setback);
+                    if hi - lo > 1e-6 {
+                        return Err(invalid(
+                            "Keep the entire junction level or separate the streets vertically",
+                        ));
+                    }
+                }
                 let junction = nodes.len();
                 nodes.push((
                     JunctionSpec {
@@ -564,6 +588,7 @@ fn resolve_streets<'a>(
                     },
                     Vec::new(),
                     end_a || end_b,
+                    ring,
                     if a.auto_junctions {
                         a.junction_crosswalk_width
                     } else {
@@ -715,7 +740,7 @@ fn resolve_streets<'a>(
                 let Some(junction) = cut.junction else {
                     continue;
                 };
-                let (node, arms, tee, width) = &mut nodes[junction];
+                let (node, arms, tee, ring, width) = &mut nodes[junction];
                 let branch = cut.at == 0. || cut.at == source.length;
                 let automatic = if source.auto_junctions {
                     source.junction_crosswalk_width
@@ -747,7 +772,20 @@ fn resolve_streets<'a>(
                     Some(JunctionControl::Yield { road }) => {
                         (road == &source.id).then_some(Control::Yield)
                     }
+                    Some(JunctionControl::Uncontrolled) => None,
+                    Some(JunctionControl::Approaches { signs }) => signs
+                        .iter()
+                        .find(|s| {
+                            s.road == source.id
+                                && s.visit == cut.visit
+                                && s.side == if at_start { 1 } else { -1 }
+                        })
+                        .map(|s| match s.sign {
+                            crate::ApproachControl::Stop => Control::Stop,
+                            crate::ApproachControl::Yield => Control::Yield,
+                        }),
                     Some(JunctionControl::AllStop) => Some(Control::Stop),
+                    None if *ring => branch.then_some(Control::Yield),
                     None if *tee => branch.then_some(Control::Stop),
                     None | Some(JunctionControl::Signals) => Some(Control::Light),
                 };
@@ -812,8 +850,26 @@ fn resolve_streets<'a>(
     }
     joins::connect_imports(&axes, &ends, &imported, &mut resolved.roads)?;
     let mut links = vec![];
-    for (mut node, mut arms, _, _) in nodes {
+    for (mut node, mut arms, _, _, _) in nodes {
         let settings = controls.get(&node.id);
+        if let Some(crate::JunctionControl::Approaches { signs }) =
+            settings.and_then(|s| s.control.as_ref())
+        {
+            let mut unique = std::collections::BTreeSet::new();
+            for sign in signs {
+                if !unique.insert((&sign.road, sign.visit, sign.side))
+                    || !arms.iter().any(|a| {
+                        a.source.id == sign.road
+                            && a.visit == sign.visit
+                            && a.inbound == sign.side
+                            && section::counts(&resolved.roads[a.road])[usize::from(a.inbound > 0)]
+                                > 0
+                    })
+                {
+                    return Err(invalid("Choose one sign per incoming approach"));
+                }
+            }
+        }
         if let Some(crate::JunctionControl::Yield { road }) =
             settings.and_then(|s| s.control.as_ref())
         {
@@ -836,6 +892,16 @@ fn resolve_streets<'a>(
             &mut links,
         )?;
         resolved.junctions.push(node);
+    }
+    // The central island has no public sidewalk. Remove its construction
+    // offset after the seam is connected, before the walking graph is built.
+    for r in &mut resolved.roads {
+        if axes
+            .iter()
+            .any(|a| a.roundabout && a.id == r.id.split('@').next().unwrap())
+        {
+            r.lane_sections[0].left.clear();
+        }
     }
     resolved.roads.extend(links);
     Ok(Cow::Owned(resolved))
@@ -889,19 +955,16 @@ pub(crate) fn check_explicit(
             let (s, c) = g.hdg.sin_cos();
             let local = |p: movara_core::Vec3| {
                 let (x, y) = (p.x - g.x, p.y - g.y);
-                [x * c + y * s, y * c - x * s, p.z]
+                let u = x * c + y * s;
+                [u, y * c - x * s, p.z]
             };
             let edge_hits = |a: movara_core::Vec3, b: movara_core::Vec3, seam: f64| {
                 let (a, b) = (local(a), local(b));
                 let (mut lo, mut hi) = (0_f64, 1_f64);
                 // Contact along the boundary of a tangent continuation has zero area.
-                for (i, (min, max)) in [
-                    (seam, g.length - seam),
-                    (-half_width, half_width),
-                    (-4.99, 4.99),
-                ]
-                .into_iter()
-                .enumerate()
+                for (i, (min, max)) in [(seam, g.length - seam), (-half_width, half_width)]
+                    .into_iter()
+                    .enumerate()
                 {
                     let d = b[i] - a[i];
                     if d.abs() < 1e-10 {
@@ -914,7 +977,15 @@ pub(crate) fn check_explicit(
                         hi = hi.min(u.max(v));
                     }
                 }
-                lo <= hi
+                if lo > hi {
+                    return false;
+                }
+                let station = |t: f64| (g.s + a[0] + t * (b[0] - a[0])).clamp(0., road.length);
+                let height = |t: f64| a[2] + t * (b[2] - a[2]);
+                let (x, y) = (station(lo), station(hi));
+                let [low, high] = profile::range(road, x.min(y), x.max(y));
+                let (u, v) = (height(lo), height(hi));
+                (low - u.max(v)).max(u.min(v) - high) < profile::CLEARANCE - 1e-6
             };
             for surface in network
                 .road_surfaces

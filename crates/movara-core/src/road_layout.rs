@@ -298,6 +298,9 @@ pub struct RoadSpec {
     /// Local street axes are split by the scene compiler before building the network.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub auto_junctions: bool,
+    /// A circular, one-way reference line with priority over its radial approaches.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub roundabout: bool,
     /// Width of crossings generated at junction arms. Mid-block crossings are explicit objects.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub junction_crosswalk_width: Option<f64>,
@@ -360,6 +363,7 @@ pub struct JunctionConnection {
 #[serde(deny_unknown_fields)]
 pub struct JunctionSpec {
     /// Disabled directed edges at connector entrances or downstream forks.
+    /// A pair of exterior lanes restricts only that approach-to-exit movement.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub blocked_entries: std::collections::BTreeSet<[crate::LaneKey; 2]>,
     pub id: String,

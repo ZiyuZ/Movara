@@ -50,7 +50,7 @@ fn arc_strips(road: &RoadSpec, g: PlanGeometry) -> Result<Vec<(PlanGeometry, f64
         let half = span * 0.5 * (1. + k * (section::span(road)));
         result.push((
             PlanGeometry {
-                s: 0.,
+                s: g.s + (i as f64 + 0.5) * span - half,
                 x: m.position.x - half * m.heading.cos(),
                 y: m.position.y - half * m.heading.sin(),
                 hdg: m.heading,
@@ -186,7 +186,11 @@ pub(super) fn crossings(a: &RoadSpec, b: &RoadSpec) -> Result<Vec<[f64; 2]>, Cor
     if hits.is_empty() && a.auto_junctions && b.auto_junctions {
         let aa = strips(a)?;
         let bb = strips(b)?;
-        if aa.iter().any(|x| bb.iter().any(|y| overlap(x, y))) {
+        let za = profile::range(a, 0., a.length);
+        let zb = profile::range(b, 0., b.length);
+        if (za[0] - zb[1]).max(zb[0] - za[1]) < profile::CLEARANCE - 1e-6
+            && aa.iter().any(|x| bb.iter().any(|y| overlap(x, y)))
+        {
             return Err(invalid(
                 "Separate overlapping streets or snap the endpoint to the road axis for a T-junction",
             ));
@@ -212,7 +216,9 @@ fn validated(
             continue;
         }
         let angle = a.eval_reference_line(*s)?.heading - b.eval_reference_line(*t)?.heading;
-        if angle.sin().abs() < 45_f64.to_radians().sin() - 1e-8 {
+        if angle.sin().abs() < 45_f64.to_radians().sin() - 1e-8
+            && !profile::separate(a, b, *s, *t, angle)?
+        {
             return Err(invalid("Cross streets at an angle of at least 45°"));
         }
     }

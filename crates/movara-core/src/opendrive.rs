@@ -616,6 +616,7 @@ fn parse_road(node: Node<'_, '_>) -> Result<RoadSpec, CoreError> {
         .collect::<Result<_, _>>()?;
     Ok(RoadSpec {
         auto_junctions: false,
+        roundabout: false,
         junction_crosswalk_width: None,
         control_points: vec![],
         corner_radii: vec![],

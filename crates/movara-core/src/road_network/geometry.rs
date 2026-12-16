@@ -73,6 +73,7 @@ impl RoadNetwork {
             bounds_min: Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY),
             bounds_max: Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY),
             driving_lanes: Vec::new(),
+            restricted_turns: Default::default(),
             axes: map.roads.iter().map(RoadAxis::from).collect(),
             road_surfaces: Vec::new(),
             road_markings: Vec::new(),
@@ -645,6 +646,7 @@ impl RoadNetwork {
                 network.exit_lanes.push(lane.index);
             }
         }
+        network.compile_turn_permissions(map, &indices)?;
         network.conflict_graph = ConflictGraph::build(&network.driving_lanes);
         network.validate_sidewalks()?;
         Ok(network)
@@ -1561,6 +1563,10 @@ fn lane_edges(
             };
             let a = *indices.get(from).ok_or_else(bad)?;
             let b = *indices.get(via).ok_or_else(bad)?;
+            // Exterior pairs are resolved after the entire graph is connected.
+            if !lanes[a].is_junction_lane && !lanes[b].is_junction_lane {
+                continue;
+            }
             let connector = |id: &str| {
                 roads[id].junction_id.as_ref() == Some(&j.id)
                     && j.connections.iter().any(|c| c.connecting_road == id)

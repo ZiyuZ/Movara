@@ -222,6 +222,9 @@ pub(super) fn connect(
     for (a, b) in arms.iter().zip(arms.iter().cycle().skip(1)) {
         let from = &roads[a.road];
         let to = &roads[b.road];
+        if a.source.roundabout && a.inbound > 0 || b.source.roundabout && b.inbound < 0 {
+            continue;
+        }
         let (Some(src), Some(dst)) = (curb(from, a.inbound), curb(to, -b.inbound)) else {
             continue;
         };
@@ -237,6 +240,8 @@ pub(super) fn connect(
         } else {
             connector(&junction.id, from, src.id, to, dst.id)?
         };
+        let z = profile::sample(a.source, a.station)[1];
+        link.elevations = profile::blend(link.length, z, z, 0., 0.);
         link.name = "Sidewalk corner".into();
         link.lane_sections[0].right[0].lane_type = "sidewalk".into();
         connector_width(
@@ -336,6 +341,8 @@ pub(super) fn connect(
                         add_connection(junction, out, from, src, to, dst)?;
                     }
                     let link = out.last_mut().unwrap();
+                    let z = profile::sample(a.source, a.station)[1];
+                    link.elevations = profile::blend(link.length, z, z, 0., 0.);
                     let width = |arm: &Arm, id: i32| {
                         let cross = &arm.source.lane_sections[0];
                         let side = if id > 0 { &cross.left } else { &cross.right };
