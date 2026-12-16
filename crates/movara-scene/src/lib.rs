@@ -1,5 +1,9 @@
 //! Source adapters and portable Movara road data. No rendering or simulation loop.
+mod boundary;
+pub use boundary::{BoundaryInterval, BoundaryKey, BoundaryRole};
 mod changes;
+mod exchange;
+pub use exchange::OpenDriveExport;
 mod project;
 pub use project::{
     ApproachControl, ApproachLayout, ApproachSign, ArmBinding, JunctionControl, JunctionGeometry,
@@ -10,6 +14,7 @@ pub use project::{
 mod road_project;
 pub use road_project::profile::vertical_profile;
 mod sight;
+mod taper_check;
 pub use changes::draft_changes;
 pub use road_project::{
     FitReport, ImportedMovement, WidthSeam, can_intersect_import, compile_road_project,
@@ -17,6 +22,7 @@ pub use road_project::{
     straight_street, street_station, width_seams,
 };
 pub use sight::sight_line;
+pub use taper_check::TaperCheck;
 
 use movara_core::{CoreError, RoadNetwork, parse_xodr_file};
 use serde::Deserialize;

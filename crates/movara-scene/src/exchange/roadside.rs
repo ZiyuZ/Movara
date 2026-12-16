@@ -1,0 +1,108 @@
+use super::*;
+impl Xml {
+    pub(super) fn roadside(&mut self, r: &RoadSpec) {
+        if !r.objects.is_empty() {
+            self.start("objects");
+            for o in &r.objects {
+                self.start("object");
+                self.attr("id", &o.id);
+                self.attr("name", &o.name);
+                self.attr(
+                    "type",
+                    if o.object_type == "-1" {
+                        "none"
+                    } else {
+                        &o.object_type
+                    },
+                );
+                for (k, v) in [
+                    ("s", o.s),
+                    ("t", o.t),
+                    ("zOffset", o.z_offset),
+                    ("hdg", o.hdg),
+                    ("length", o.length),
+                    ("width", o.width),
+                    ("height", o.height),
+                ] {
+                    if k != "length" || v != 0. {
+                        self.attr(k, v)
+                    }
+                }
+                if !o.outlines.is_empty() {
+                    self.start("outlines");
+                    for (index, outline) in o.outlines.iter().enumerate() {
+                        self.start("outline");
+                        self.attr("id", index);
+                        for point in outline {
+                            match *point {
+                                OutlinePoint::Local { u, v, z, height } => {
+                                    self.start("cornerLocal");
+                                    self.attr("u", u);
+                                    self.attr("v", v);
+                                    self.attr("z", z);
+                                    self.attr("height", height)
+                                }
+                                OutlinePoint::Road { s, t, dz, height } => {
+                                    self.start("cornerRoad");
+                                    self.attr("s", s);
+                                    self.attr("t", t);
+                                    self.attr("dz", dz);
+                                    self.attr("height", height)
+                                }
+                            }
+                            self.end();
+                        }
+                        self.end();
+                    }
+                    self.end();
+                }
+                self.end();
+            }
+            self.end();
+        }
+        if r.signals.is_empty() && r.signal_references.is_empty() {
+            return;
+        }
+        self.start("signals");
+        for s in &r.signals {
+            self.start("signal");
+            self.attr("id", &s.id);
+            self.attr("name", &s.name);
+            self.attr("type", &s.signal_type);
+            self.attr("subtype", &s.subtype);
+            self.attr("country", &s.country);
+            self.attr("s", s.s);
+            self.attr("t", s.t);
+            self.attr("zOffset", s.z_offset);
+            self.attr("hOffset", s.h_offset);
+            self.attr("dynamic", if s.dynamic { "yes" } else { "no" });
+            self.attr("orientation", &s.orientation);
+            if let Some(value) = s.value {
+                self.attr("value", value)
+            }
+            if let Some(unit) = &s.unit {
+                self.attr("unit", unit)
+            }
+            self.validity(&s.validity);
+            self.end();
+        }
+        for s in &r.signal_references {
+            self.start("signalReference");
+            self.attr("id", &s.id);
+            self.attr("s", s.s);
+            self.attr("t", s.t);
+            self.attr("orientation", &s.orientation);
+            self.validity(&s.validity);
+            self.end();
+        }
+        self.end();
+    }
+    fn validity(&mut self, ranges: &[(i32, i32)]) {
+        for &(from, to) in ranges {
+            self.start("validity");
+            self.attr("fromLane", from);
+            self.attr("toLane", to);
+            self.end();
+        }
+    }
+}

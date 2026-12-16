@@ -89,6 +89,17 @@ pub(super) fn run(
         return Err("Project base mismatch. Read the current revision and retry.".into());
     }
     match command {
+        "export-xodr" => {
+            let dest = output.ok_or("Expected --output")?;
+            if dest.extension().is_none_or(|ext| ext != "xodr") {
+                return Err("Expected a new .xodr file".into());
+            }
+            let result = project.export_xodr()?;
+            write_bytes(dest, result.xml.as_bytes())?;
+            Ok(
+                json!({"output":dest,"base":base_token(&project)?,"profile":"OpenDRIVE 1.8 static","warnings":result.warnings}),
+            )
+        }
         "inspect" => {
             project.compile()?;
             Ok(json!({"project":project,"base":base_token(&project)?}))

@@ -8,13 +8,14 @@ pub(super) struct Movement {
     from: Point,
     to: Point,
 }
-fn movements(layout: &RoadLayout) -> Result<Vec<Movement>, CoreError> {
-    automatic_movements(layout, &BTreeMap::new())
+fn movements(layout: &RoadLayout, ids: &JunctionIds) -> Result<Vec<Movement>, CoreError> {
+    automatic_movements(layout, &BTreeMap::new(), ids)
 }
 
 pub(super) fn automatic_movements(
     layout: &RoadLayout,
     settings: &BTreeMap<String, JunctionSettings>,
+    ids: &JunctionIds,
 ) -> Result<Vec<Movement>, CoreError> {
     // Keep the actual junction geometry, including per-approach clearances.
     let mut automatic = settings.clone();
@@ -23,7 +24,7 @@ pub(super) fn automatic_movements(
         s.prohibited.clear();
     }
     let mut spans = BTreeMap::new();
-    let resolved = crate::road_project::resolve_with_spans(layout, &automatic, &mut spans)?;
+    let resolved = crate::road_project::resolve_with_spans(layout, &automatic, ids, &mut spans)?;
     collect_movements(layout, &resolved, &spans)
 }
 
@@ -61,13 +62,15 @@ pub(in crate::project) fn replace<const N: usize>(
     layout: &mut RoadLayout,
     controls: &mut BTreeMap<String, JunctionSettings>,
     undo: &mut Vec<LayoutEdit>,
+    junction_ids: &mut JunctionIds,
     indices: &[usize],
     roads: [RoadSpec; N],
 ) -> Result<(), CoreError> {
+    junction_ids.refresh(layout, false)?;
     let before = if controls.is_empty() {
         vec![]
     } else {
-        movements(layout)?
+        movements(layout, junction_ids)?
     };
     let at = indices[0] - indices.iter().filter(|&&i| i < indices[0]).count();
     let ids: Vec<_> = indices
@@ -75,19 +78,20 @@ pub(in crate::project) fn replace<const N: usize>(
         .map(|&i| layout.roads[i].id.clone())
         .collect();
     for id in ids {
-        LayoutEdit::RemoveRoad { id }.apply(layout, controls, undo)?;
+        LayoutEdit::RemoveRoad { id }.apply(layout, controls, undo, junction_ids)?;
     }
     for (n, r) in roads.into_iter().enumerate() {
         LayoutEdit::AddRoad {
             road: Box::new(r),
             index: Some(at + n),
         }
-        .apply(layout, controls, undo)?;
+        .apply(layout, controls, undo, junction_ids)?;
     }
+    junction_ids.refresh(layout, true)?;
     if controls.is_empty() {
         return Ok(());
     }
-    let after = movements(layout)?;
+    let after = movements(layout, junction_ids)?;
     let mut mapped = BTreeMap::new();
     let conflict = || invalid("Cannot preserve junction settings here. Choose a different point");
     for (key, settings) in controls.iter() {
@@ -236,35 +240,35 @@ pub(in crate::project) fn replace<const N: usize>(
                 id: id.clone(),
                 control: next.control,
             }
-            .apply(layout, controls, undo)?;
+            .apply(layout, controls, undo, junction_ids)?;
         }
         if old.approaches != next.approaches {
             LayoutEdit::JunctionApproaches {
                 id: id.clone(),
                 approaches: next.approaches,
             }
-            .apply(layout, controls, undo)?;
+            .apply(layout, controls, undo, junction_ids)?;
         }
         if old.geometry != next.geometry {
             LayoutEdit::JunctionGeometry {
                 id: id.clone(),
                 geometry: next.geometry,
             }
-            .apply(layout, controls, undo)?;
+            .apply(layout, controls, undo, junction_ids)?;
         }
         if old.links != next.links {
             LayoutEdit::JunctionLinks {
                 id: id.clone(),
                 links: next.links,
             }
-            .apply(layout, controls, undo)?;
+            .apply(layout, controls, undo, junction_ids)?;
         }
         if old.prohibited != next.prohibited {
             LayoutEdit::JunctionTurns {
                 id,
                 prohibited: next.prohibited,
             }
-            .apply(layout, controls, undo)?;
+            .apply(layout, controls, undo, junction_ids)?;
         }
     }
     Ok(())

@@ -343,6 +343,39 @@ fn full_town_import_reopens_without_source_and_matches_the_original_network() {
         assert_eq!(report[key], count, "{key}");
     }
     assert_eq!(report["source_only"]["controller"], 32);
+    let exported = dir.join("exchange.xodr");
+    let export = ["export-xodr", "--output", exported.to_str().unwrap()];
+    let receipt = invoke(dest, &export, Value::Null, true);
+    assert!(
+        receipt["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m.as_str().unwrap().contains("<controller>"))
+    );
+    let reread = movara_core::parse_xodr_file(&exported).unwrap();
+    assert_eq!(reread.layout.roads.len(), 108);
+    assert_eq!(reread.layout.junctions.len(), 9);
+    assert_eq!(reread.source_only["geoReference"], 1);
+    // Outgoing sidewalk/shoulder links are already encoded by the road lane links.
+    assert_eq!(
+        reread
+            .layout
+            .junctions
+            .iter()
+            .flat_map(|j| &j.connections)
+            .map(|c| c.lane_links.len())
+            .sum::<usize>(),
+        123
+    );
+    assert_eq!(
+        movara_scene::load_network(&exported)
+            .unwrap()
+            .sidewalk_links,
+        original.sidewalk_links
+    );
+    invoke(dest, &export, Value::Null, false);
+    fs::remove_file(exported).unwrap();
     let restored = movara_scene::load_network(&file).unwrap();
     assert_eq!(original, restored);
     let project: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();

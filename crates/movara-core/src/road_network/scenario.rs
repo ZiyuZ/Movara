@@ -220,6 +220,7 @@ impl OpenWorldTraffic {
                 if dest.is_junction_lane
                     || dest.bicycle_only
                     || !dest.can_traverse_from(station)
+                    || !self.lane_permissions.can_spawn(lane, station)
                     || station > dest.length - clearance * 0.5
                     || self.network.lane_conflicts(lane).iter().any(|zone| {
                         station + clearance * 0.5 >= zone.my_s_enter

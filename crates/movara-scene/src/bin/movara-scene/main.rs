@@ -13,7 +13,7 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-const HELP: &str = "Usage: movara-scene PROJECT.movara.json blank | import SOURCE.xodr | import-polyline POINTS.json TOLERANCE_M | lane-station ROAD SECTION LANE METRES | lane-at-road ROAD SECTION LANE ROAD_S | init | inspect | validate [--svg NEW.svg] | junctions | sight X Y Z X Y Z | station ROAD_ID METRES | apply (--dry-run [--svg NEW.svg] | --output NEW.movara.json [--expect-preview TOKEN])
+const HELP: &str = "Usage: movara-scene PROJECT.movara.json blank | check-tapers ROAD --wuhan DESIGN_KMH | export-xodr --output NEW.xodr | import SOURCE.xodr | import-polyline POINTS.json TOLERANCE_M | lane-station ROAD SECTION LANE METRES | lane-at-road ROAD SECTION LANE ROAD_S | init | inspect | validate [--svg NEW.svg] | junctions | sight X Y Z X Y Z | station ROAD_ID METRES | apply (--dry-run [--svg NEW.svg] | --output NEW.movara.json [--expect-preview TOKEN])
 blank creates an empty parametric project. import converts an OpenDRIVE road network.
 Parametric projects support topology, motor-path and review-lanes (JSON input on stdin for path and review), clone --output NEW.movara.json and apply | undo | redo (--dry-run | --output NEW.movara.json [--expect-preview TOKEN]). Append --expect-base TOKEN to check the input.
 init creates a new grid. Both init and apply read a JSON array on stdin. Example for apply:
@@ -71,7 +71,7 @@ fn run(args: &[String]) -> Result<Value> {
     };
     let path = Path::new(path);
     let (options, base) = match (command.as_str(), options) {
-        ("apply" | "undo" | "redo" | "clone", [other @ .., flag, token])
+        ("apply" | "undo" | "redo" | "clone" | "export-xodr", [other @ .., flag, token])
             if flag == "--expect-base" =>
         {
             (other, Some(token.as_str()))
@@ -94,6 +94,15 @@ fn run(args: &[String]) -> Result<Value> {
         _ => (options, None),
     };
     let output = match (command.as_str(), options) {
+        ("check-tapers", [road, profile, kmh]) if profile == "--wuhan" => {
+            companion(path)?;
+            let p: movara_scene::RoadProject = serde_json::from_slice(&fs::read(path)?)?;
+            let speed = kmh.parse()?;
+            let checks = p.check_wuhan_tapers(road, speed)?;
+            return Ok(
+                json!({"profile":"DB 4201/T 702-2024 C.2.8.2","design_kmh":speed,"road":road,"tapers":checks}),
+            );
+        }
         ("blank", []) => {
             companion(path)?;
             return layout::create(path, movara_scene::RoadProject::blank(String::new()));
@@ -156,7 +165,9 @@ fn run(args: &[String]) -> Result<Value> {
         ("init", []) => Some(path),
         ("inspect" | "validate" | "topology" | "motor-path" | "review-lanes", []) => None,
         ("apply" | "undo" | "redo", [flag]) if flag == "--dry-run" => None,
-        ("apply" | "undo" | "redo" | "clone", [flag, dest]) if flag == "--output" => {
+        ("apply" | "undo" | "redo" | "clone" | "export-xodr", [flag, dest])
+            if flag == "--output" =>
+        {
             Some(Path::new(dest))
         }
         _ => return Err(HELP.into()),
@@ -182,7 +193,13 @@ fn run(args: &[String]) -> Result<Value> {
         if base.is_some()
             || matches!(
                 command.as_str(),
-                "undo" | "redo" | "clone" | "topology" | "motor-path" | "review-lanes"
+                "undo"
+                    | "redo"
+                    | "clone"
+                    | "export-xodr"
+                    | "topology"
+                    | "motor-path"
+                    | "review-lanes"
             )
         {
             return Err("This operation requires a parametric road project".into());

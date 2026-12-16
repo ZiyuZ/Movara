@@ -37,13 +37,8 @@ pub(super) fn validate(road: &RoadSpec) -> Result<(), CoreError> {
                         "Lengthen the transition and keep both ends inside the street",
                     ));
                 }
-                let merging = (t.tip > t.wide) == (l.id < 0);
-                if merging
-                    && t.mode != TaperMode::Shared
-                    && !merge_window_open(inner, t.wide, l.id.signum())
-                {
-                    return Err(invalid("Use a broken divider for an advance merge"));
-                }
+                // The compiled centerlines and directional lane-change rules
+                // determine usable merge windows after cuts and trimming.
             }
         }
         // Consecutive sections can remove several outer lanes. Every
@@ -66,19 +61,6 @@ pub(super) fn validate(road: &RoadSpec) -> Result<(), CoreError> {
         }
     }
     Ok(())
-}
-
-fn merge_window_open(inner: &movara_core::road_layout::LaneSpec, wide: f64, sign: i32) -> bool {
-    let other = wide + 20. * f64::from(sign);
-    let (lo, hi) = (wide.min(other), wide.max(other));
-    inner.road_marks.iter().enumerate().all(|(i, m)| {
-        m.s_offset >= hi
-            || inner
-                .road_marks
-                .get(i + 1)
-                .is_some_and(|n| n.s_offset <= lo)
-            || m.lane_change == "both"
-    })
 }
 
 pub(super) fn add_cuts(
@@ -152,17 +134,6 @@ pub(super) fn shape(
                 .iter()
                 .find(|t| start == t.wide.min(t.tip) && end == t.wide.max(t.tip))
             else {
-                for t in &tapers {
-                    if (t.tip > t.wide) == (side[i].id < 0)
-                        && t.mode != TaperMode::Shared
-                        && (start == t.wide || end == t.wide)
-                        && part.length + 1e-7 < 20.
-                    {
-                        return Err(invalid(
-                            "Leave at least 20 m before the transition for lane changes",
-                        ));
-                    }
-                }
                 if narrow {
                     curbs[usize::from(side[i].id > 0)] = Some((i as i32, original as i32));
                     section::remove_outer(side, i);

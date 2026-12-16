@@ -13,6 +13,7 @@ mod surfaces;
 pub use surfaces::{RoadMarking, RoadSurface};
 mod lane_change;
 mod lane_permissions;
+pub use lane_permissions::MergeWindow;
 mod navigation;
 mod pedestrians;
 mod turn_permissions;
@@ -818,6 +819,7 @@ impl OpenWorldTraffic {
                 candidates.push((priority, index));
             }
         }
+        let lane_permissions = lane_permissions::LanePermissions::build(&network)?;
         let lane_signs = signs::LaneSigns::build(&network)?;
         let mut curve_limits = Vec::with_capacity(network.driving_lanes.len());
         let mut cyclist_curve_limits = Vec::with_capacity(network.driving_lanes.len());
@@ -868,7 +870,7 @@ impl OpenWorldTraffic {
                     s,
                 )?;
                 let lane = &network.driving_lanes[lane_index];
-                if (lane.merge_into.is_none() || lane.length - s > lane_change::MERGE_RESERVE_M)
+                if lane_permissions.can_spawn(lane.index, s)
                     && (lane.speed_limit_at(s) == 0. || lane.can_traverse_from(s))
                     && spawn_is_clear(config, &candidate, vehicles.iter())
                 {
@@ -944,7 +946,7 @@ impl OpenWorldTraffic {
             event_engine: crate::EventEngine::new(seed),
             event_time: 0.0,
             scenario_events: Vec::new(),
-            lane_permissions: lane_permissions::LanePermissions::build(&network)?,
+            lane_permissions,
             tm_crossings: carla::crossing_lanes(&network),
             signal_samples: visibility::signal_samples(&network)?,
             network,

@@ -27,6 +27,11 @@ pub enum TurnAdjustment {
         previous: StreetLink,
         current: StreetLink,
     },
+    RestrictionRemapped {
+        junction: String,
+        previous: StreetLink,
+        current: StreetLink,
+    },
     AutomaticConnection {
         junction: String,
         link: StreetLink,
@@ -152,8 +157,12 @@ impl RoadProject {
     pub fn build(&self) -> Result<SceneBuild, CoreError> {
         self.validate_metadata()?;
         let mut spans = BTreeMap::new();
-        let resolved =
-            crate::road_project::resolve_with_spans(&self.layout, &self.controls, &mut spans)?;
+        let resolved = crate::road_project::resolve_with_spans(
+            &self.layout,
+            &self.controls,
+            &self.junction_ids,
+            &mut spans,
+        )?;
         for id in self.controls.keys() {
             if !resolved.junctions.iter().any(|j| &j.id == id) {
                 return Err(invalid(format!("Unknown junction {id}")));
@@ -188,21 +197,27 @@ impl RoadProject {
             .revision
             .checked_add(1)
             .ok_or_else(|| invalid("Project revision overflow"))?;
-        let edits = match &action {
-            ProjectAction::Apply(edits) => edits,
+        let (edits, restore_ids) = match &action {
+            ProjectAction::Apply(edits) => (edits.as_slice(), None),
             ProjectAction::Undo => self
                 .history
                 .undo
                 .last()
-                .ok_or_else(|| invalid("Nothing to undo"))?,
+                .ok_or_else(|| invalid("Nothing to undo"))?
+                .parts(),
             ProjectAction::Redo => self
                 .history
                 .redo
                 .last()
-                .ok_or_else(|| invalid("Nothing to redo"))?,
+                .ok_or_else(|| invalid("Nothing to redo"))?
+                .parts(),
         };
         if edits.is_empty() {
             return Err(invalid("Expected at least one edit"));
+        }
+        let mut junction_ids = self.junction_ids.clone();
+        if junction_ids.is_empty() && restore_ids.is_none() {
+            junction_ids.refresh(&self.layout, false)?;
         }
         let mut layout = self.layout.clone();
         let mut controls = self.controls.clone();
@@ -211,18 +226,23 @@ impl RoadProject {
             // Only reshaping moves a shared endpoint. Extensions, deletions and
             // exact geometry records in the history have their own semantics.
             let linked = streets::linked_endpoints(edit, &layout)?;
-            edit.apply(&mut layout, &mut controls, &mut inverse)
+            edit.apply(&mut layout, &mut controls, &mut inverse, &mut junction_ids)
                 .map_err(|e| invalid(format!("edit {i}: {e}")))?;
             for neighbor in linked {
-                neighbor.apply(&mut layout, &mut controls, &mut inverse)?;
+                neighbor.apply(&mut layout, &mut controls, &mut inverse, &mut junction_ids)?;
             }
+        }
+        if let Some(saved) = restore_ids {
+            junction_ids.restore(saved);
+        } else if layout.roads != self.layout.roads {
+            junction_ids.refresh(&layout, false)?;
         }
         // Only the final cross sections of a batch define its approaches.
         // Undo and redo already carry the exact previous movement settings.
         let adjustments = if matches!(action, ProjectAction::Apply(_))
             && edits.iter().any(LayoutEdit::changes_lane_count)
         {
-            streets::reconcile_turns(self, &layout, &mut controls, &mut inverse)?
+            streets::reconcile_turns(self, &layout, &mut controls, &mut inverse, &junction_ids)?
         } else {
             Vec::new()
         };
@@ -231,7 +251,8 @@ impl RoadProject {
         }
         // Removing a crossing also removes its override. Restore both on undo.
         let mut spans = BTreeMap::new();
-        let resolved = crate::road_project::resolve_with_spans(&layout, &controls, &mut spans)?;
+        let resolved =
+            crate::road_project::resolve_with_spans(&layout, &controls, &junction_ids, &mut spans)?;
         if !controls.is_empty() {
             let mut stale = Vec::new();
             for id in controls.keys() {
@@ -299,6 +320,14 @@ impl RoadProject {
         )?;
         build.turn_adjustments = adjustments;
         inverse.reverse();
+        let inverse = if self.junction_ids == junction_ids {
+            HistoryEntry::Edits(inverse)
+        } else {
+            HistoryEntry::Tracked {
+                edits: inverse,
+                junction_ids: self.junction_ids.inverse(&junction_ids),
+            }
+        };
         match action {
             ProjectAction::Apply(_) => {
                 self.history.undo.push(inverse);
@@ -313,6 +342,7 @@ impl RoadProject {
                 self.history.undo.push(inverse);
             }
         }
+        self.junction_ids = junction_ids;
         self.layout = layout;
         self.controls = controls;
         self.revision = revision;

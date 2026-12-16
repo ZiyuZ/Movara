@@ -163,11 +163,14 @@ pub(super) fn restriction_target<'a>(
     replacement(old, after).filter(|m| !existing.contains(&m.id))
 }
 
+pub(super) const DUPLICATE_MOVEMENT: &str = "Two rules use this movement";
+
 pub(in crate::project) fn reconcile_turns(
     source: &RoadProject,
     layout: &RoadLayout,
     controls: &mut BTreeMap<String, JunctionSettings>,
     undo: &mut Vec<LayoutEdit>,
+    junction_ids: &crate::project::JunctionIds,
 ) -> Result<Vec<TurnAdjustment>, CoreError> {
     let mut changes = vec![];
     let affected = |id: &String, s: &JunctionSettings| {
@@ -180,22 +183,13 @@ pub(in crate::project) fn reconcile_turns(
     if !controls.iter().any(|(id, s)| affected(id, s)) {
         return Ok(changes);
     }
-    let after = automatic_movements(layout, controls)?;
-    let mut before = None;
+    let after = automatic_movements(layout, controls, junction_ids)?;
+    let before = automatic_movements(&source.layout, &source.controls, &source.junction_ids)?;
     for (id, settings) in controls.iter_mut().filter(|(k, s)| affected(k, s)) {
         let original = &source.controls[id];
         if settings.prohibited == original.prohibited {
             let mut updated = BTreeSet::new();
             for key in &settings.prohibited {
-                if !key.ends_with(":Right")
-                    || after.iter().any(|m| &m.junction == id && &m.id == key)
-                {
-                    updated.insert(key.clone());
-                    continue;
-                }
-                if before.is_none() {
-                    before = Some(automatic_movements(&source.layout, &source.controls)?);
-                }
                 let error = || {
                     invalid(format!(
                         "Review restricted movement {key} at junction {id} before changing lanes"
@@ -203,7 +197,6 @@ pub(in crate::project) fn reconcile_turns(
                 };
                 let old = before
                     .iter()
-                    .flatten()
                     .find(|m| &m.junction == id && &m.id == key)
                     .ok_or_else(error)?;
                 let next =
@@ -211,11 +204,26 @@ pub(in crate::project) fn reconcile_turns(
                 if !updated.insert(next.id.clone()) {
                     return Err(error());
                 }
-                changes.push(TurnAdjustment::RightTurnRestriction {
-                    junction: id.clone(),
-                    previous: old.link.clone(),
-                    current: next.link.clone(),
-                });
+                // Keys name a maneuver, not its physical destination. A wider
+                // exit can move a restriction even when its key did not change.
+                if old.link != next.link {
+                    let junction = id.clone();
+                    let previous = old.link.clone();
+                    let current = next.link.clone();
+                    changes.push(if key.ends_with(":Right") {
+                        TurnAdjustment::RightTurnRestriction {
+                            junction,
+                            previous,
+                            current,
+                        }
+                    } else {
+                        TurnAdjustment::RestrictionRemapped {
+                            junction,
+                            previous,
+                            current,
+                        }
+                    });
+                }
             }
             if updated != settings.prohibited {
                 undo.push(LayoutEdit::JunctionTurns {
@@ -226,16 +234,21 @@ pub(in crate::project) fn reconcile_turns(
         }
         if settings.links == original.links {
             let previous = settings.links.clone();
-            settings
-                .links
-                .retain(|link| !after.iter().any(|m| &m.junction == id && &m.link == link));
+            for m in after.iter().filter(|m| &m.junction == id) {
+                if !settings.links.remove(&m.link) {
+                    continue;
+                }
+                // The same turn may have just inherited a curb restriction.
+                // Coalescing it would silently close a manual connection.
+                if settings.prohibited.contains(&m.id) {
+                    return Err(invalid(DUPLICATE_MOVEMENT));
+                }
+                changes.push(TurnAdjustment::AutomaticConnection {
+                    junction: id.clone(),
+                    link: m.link.clone(),
+                });
+            }
             if settings.links != previous {
-                changes.extend(previous.difference(&settings.links).map(|link| {
-                    TurnAdjustment::AutomaticConnection {
-                        junction: id.clone(),
-                        link: link.clone(),
-                    }
-                }));
                 undo.push(LayoutEdit::JunctionLinks {
                     id: id.clone(),
                     links: previous,

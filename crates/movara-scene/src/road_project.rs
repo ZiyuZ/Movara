@@ -21,7 +21,7 @@ pub use junction::streets::{
     ImportedMovement, can_intersect_import, imported_movements, source_station, street_station,
 };
 pub(crate) use junction::streets::{
-    check_explicit, resolve, resolve_with_spans, segment, validate_axis,
+    JunctionDelta, JunctionIds, check_explicit, resolve, resolve_with_spans, segment, validate_axis,
 };
 use junction::validate_turns;
 use movara_core::contact::footprints_overlap;

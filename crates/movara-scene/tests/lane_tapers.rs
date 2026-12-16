@@ -699,8 +699,10 @@ fn merge_clearance_uses_local_width_and_the_approach_marking() -> Result<(), Cor
     let spec = json!({"kind":"street_lane_count","road":"1","side":-1,"start":100,"end":114,"count":1,"mode":"inner"});
     let net = change(&mut p, json!([spec]))?;
     check_seams(&net)?;
+    // One solid patch still leaves usable upstream and downstream strips.
+    change(&mut p, json!([solid(82, 86)]))?;
     let accepted = p.clone();
-    assert!(change(&mut p, json!([solid(82, 86)])).is_err());
+    assert!(change(&mut p, json!([solid(60, 92)])).is_err());
     assert_eq!(accepted, p);
     Ok(())
 }

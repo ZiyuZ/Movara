@@ -1,7 +1,10 @@
 //! A saved project owns the layout. Original files are retained for provenance only.
 pub(crate) mod roundabout;
 mod streets;
-use crate::{invalid, road_project::section};
+use crate::{
+    invalid,
+    road_project::{JunctionDelta, JunctionIds, section},
+};
 use movara_core::road_layout::{LaneSpeed, ReferenceControl, RoadSpec, RoadTangent, RoadType};
 use movara_core::{CoreError, RoadLayout, RoadNetwork, parse_xodr};
 use serde::{Deserialize, Serialize};
@@ -31,8 +34,31 @@ pub enum ProjectAction {
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct History {
-    undo: Vec<Vec<LayoutEdit>>,
-    redo: Vec<Vec<LayoutEdit>>,
+    undo: Vec<HistoryEntry>,
+    redo: Vec<HistoryEntry>,
+}
+
+// Restoring deleted sites cannot be inferred from the inverse path alone.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum HistoryEntry {
+    Edits(Vec<LayoutEdit>),
+    Tracked {
+        edits: Vec<LayoutEdit>,
+        junction_ids: JunctionDelta,
+    },
+}
+
+impl HistoryEntry {
+    fn parts(&self) -> (&[LayoutEdit], Option<&JunctionDelta>) {
+        match self {
+            Self::Edits(edits) => (edits, None),
+            Self::Tracked {
+                edits,
+                junction_ids,
+            } => (edits, Some(junction_ids)),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -46,6 +72,8 @@ pub struct RoadProject {
     layout: RoadLayout,
     source: Option<Arc<SourceDocument>>,
     history: History,
+    #[serde(default, skip_serializing_if = "JunctionIds::is_empty")]
+    junction_ids: JunctionIds,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     controls: BTreeMap<String, JunctionSettings>,
 }
@@ -138,6 +166,7 @@ impl RoadProject {
             revision: 0,
             cloned_from: None,
             history: History::default(),
+            junction_ids: JunctionIds::default(),
             controls: BTreeMap::new(),
             layout: RoadLayout {
                 name,
@@ -203,7 +232,7 @@ impl RoadProject {
 
     /// Physical approaches and connectors derived from this revision.
     pub fn resolved_layout(&self) -> Result<std::borrow::Cow<'_, RoadLayout>, CoreError> {
-        crate::road_project::resolve(&self.layout, &self.controls)
+        crate::road_project::resolve(&self.layout, &self.controls, &self.junction_ids)
     }
 
     pub fn junction_approaches(&self, id: &str) -> &[ApproachLayout] {
@@ -244,8 +273,16 @@ impl RoadProject {
             cloned_from: Some(self.base()),
             layout: self.layout.clone(),
             controls: self.controls.clone(),
+            junction_ids: self.junction_ids.clone(),
             source: self.source.clone(),
             ..Self::blank(String::new())
+        }
+    }
+
+    pub(crate) fn source_xodr(&self) -> Option<&str> {
+        match self.source.as_deref()? {
+            SourceDocument::OpenDrive { xml, .. } => Some(xml),
+            SourceDocument::Polyline { .. } => None,
         }
     }
 

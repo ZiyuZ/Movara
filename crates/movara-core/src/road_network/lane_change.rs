@@ -9,8 +9,12 @@ use super::geometry::blend_point;
 use super::traffic::{LaneOccupants, Occupant, red_or_yellow};
 use super::{DirectedLane, LaneChange, NetworkVehicle, OpenWorldTraffic, RoadNetwork};
 
-const MIN_CHANGE_ROOM_M: f64 = 12.0;
-pub(super) const MERGE_RESERVE_M: f64 = MIN_CHANGE_ROOM_M + 1.0;
+// Driver model clearances at launch, measured independently on each
+// centerline. They are simulation parameters, not road design minima.
+pub(super) const MIN_CHANGE_ROOM_M: f64 = 12.0;
+pub(super) const TARGET_ROOM_M: f64 = 7.0;
+pub(super) const MERGE_BUFFER_M: f64 = 1.0;
+const MERGE_RESERVE_M: f64 = MIN_CHANGE_ROOM_M + MERGE_BUFFER_M;
 const SIGNAL_LEAD_S: f64 = 0.35;
 pub(super) const COOLDOWN_S: f64 = 3.5;
 const STOPPED_S: f64 = 4.0;
@@ -442,14 +446,15 @@ impl OpenWorldTraffic {
                 && adjacent.clone().any(|target| {
                     let target_s = lane.parallel_station(target, station);
                     !target.bicycle_only
-                        && target.length - target_s >= 7.0
+                        && target.length - target_s >= TARGET_ROOM_M
                         && !target.is_junction_lane
                         && target.can_traverse_from(target_s)
                         && !is_approach(target)
                         && self.network.motor_successors(target).next().is_some()
                         && self.may_change_lane(vehicle, target.index, horizon)
                 });
-        if dropping {
+        // Explicit advance merges use the last permitted window in the motion planner.
+        if dropping && lane.merge_into.is_none() {
             vehicle.lc2013.merge_stop = Some((remaining - MERGE_RESERVE_M).max(0.0));
         }
         if vehicle.lane_change_cooldown_s > 0.0
@@ -586,6 +591,32 @@ impl OpenWorldTraffic {
             station + vehicle.lc2013.merge_range(true, length + params.min_gap_m) + speed * dt;
         let mut best = None;
         for target in adjacent {
+            // A steady stream can otherwise starve a stopped merge queue.
+            // Make room for its front vehicle only, when a comfortable
+            // stop is still possible. The joining driver checks both gaps
+            // independently. A sampled driver cannot see the wait timer.
+            if target.merge_into == Some(lane.index)
+                && view.is_none()
+                && let Some(&(id, s, _)) = occupants[target.index]
+                    .iter()
+                    .max_by(|a, b| a.1.total_cmp(&b.1))
+                && let Some(joining) = self.vehicle_by_id(id)
+                && joining.stopped_s > 0.
+                && joining.lane_change.is_none()
+                && joining.accident.is_none()
+                && joining.tm_lane_changes()
+                && self.may_change_lane(joining, lane.index, horizon)
+            {
+                let ahead = target.parallel_station(lane, s) - station;
+                let clearance =
+                    0.5 * (length + joining.dimensions(self.config).0) + params.min_gap_m;
+                let room = ahead - clearance;
+                if room >= speed * speed / (2. * params.comfort_decel * grip)
+                    && here.ahead.is_none_or(|(_, next, _)| next - station > ahead)
+                {
+                    vehicle.lc2013.merge_stop = Some(room);
+                }
+            }
             // Follow the selected path through a taper. A second lateral
             // manoeuvre here would reserve a third lane while the two
             // converging paths are already sharing pavement.
@@ -676,7 +707,7 @@ impl OpenWorldTraffic {
             }
             if !self.may_change_lane(vehicle, target.index, horizon)
                 || !target.can_traverse_from(target_s)
-                || target.length - target_s < 7.0
+                || target.length - target_s < TARGET_ROOM_M
                 || matches!(drop, Some(LaneDrop::Adjacent(_)))
                 || (target.successors.is_empty() && !lane.successors.is_empty())
                 || (is_approach(lane) && !is_approach(target))

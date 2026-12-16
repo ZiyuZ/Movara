@@ -7,6 +7,7 @@ impl LayoutEdit {
         layout: &mut RoadLayout,
         controls: &mut BTreeMap<String, JunctionSettings>,
         undo: &mut Vec<Self>,
+        junction_ids: &mut JunctionIds,
     ) -> Result<(), CoreError> {
         let index = |id: &str| {
             layout
@@ -58,12 +59,12 @@ impl LayoutEdit {
                         road: Box::new(road),
                         index: None,
                     }
-                    .apply(layout, controls, undo)?;
+                    .apply(layout, controls, undo, junction_ids)?;
                 }
             }
             Self::ResizeRoundabout { id, radius, width } => {
                 for change in roundabout::resize(layout, &id, radius, width)? {
-                    change.apply(layout, controls, undo)?;
+                    change.apply(layout, controls, undo, junction_ids)?;
                 }
             }
             Self::StreetProfile { id, points } => {
@@ -87,7 +88,12 @@ impl LayoutEdit {
             Self::InsertStreetPoint { id, station } => {
                 let road = &layout.roads[index(&id)?];
                 if road.reference_controls.is_empty() {
-                    streets::insert_point(road, station)?.apply(layout, controls, undo)?;
+                    streets::insert_point(road, station)?.apply(
+                        layout,
+                        controls,
+                        undo,
+                        junction_ids,
+                    )?;
                 } else {
                     // Quintic displacement curves have zero slope at every knot.
                     // A new knot preserves the shape only on a constant offset.
@@ -121,12 +127,16 @@ impl LayoutEdit {
                         id,
                         controls: points,
                     }
-                    .apply(layout, controls, undo)?;
+                    .apply(layout, controls, undo, junction_ids)?;
                 }
             }
             Self::DetachStreetEnd { id, start, point } => {
-                streets::detach(layout, &layout.roads[index(&id)?], start, point)?
-                    .apply(layout, controls, undo)?;
+                streets::detach(layout, &layout.roads[index(&id)?], start, point)?.apply(
+                    layout,
+                    controls,
+                    undo,
+                    junction_ids,
+                )?;
             }
             Self::SplitStreet {
                 id,
@@ -135,12 +145,12 @@ impl LayoutEdit {
             } => {
                 let i = index(&id)?;
                 let parts = streets::split(&layout.roads[i], station, new_id)?;
-                streets::replace(layout, controls, undo, &[i], parts)?;
+                streets::replace(layout, controls, undo, junction_ids, &[i], parts)?;
             }
             Self::MergeStreets { id, other } => {
                 let (i, j) = (index(&id)?, index(&other)?);
                 let merged = streets::merge(&layout.roads[i], &layout.roads[j])?;
-                streets::replace(layout, controls, undo, &[i, j], [merged])?;
+                streets::replace(layout, controls, undo, junction_ids, &[i, j], [merged])?;
             }
             Self::DrawCurve {
                 id,
@@ -152,7 +162,7 @@ impl LayoutEdit {
                 road: Box::new(crate::curved_street(id, start, through, end, crossing)?),
                 index: None,
             }
-            .apply(layout, controls, undo)?,
+            .apply(layout, controls, undo, junction_ids)?,
             Self::JunctionControl { id, control } => {
                 let settings = controls.entry(id.clone()).or_default();
                 let previous = std::mem::replace(&mut settings.control, control);
@@ -249,7 +259,7 @@ impl LayoutEdit {
                     id,
                     controls: points,
                 }
-                .apply(layout, controls, undo)?;
+                .apply(layout, controls, undo, junction_ids)?;
             }
             Self::ReferenceControls {
                 id,
@@ -316,7 +326,7 @@ impl LayoutEdit {
                     },
                     auto_width: road.junction_crosswalk_width,
                 }
-                .apply(layout, controls, undo)?
+                .apply(layout, controls, undo, junction_ids)?
             }
             Self::PrependStreet { id, start } | Self::ExtendStreet { id, end: start } => {
                 let front = matches!(self, Self::PrependStreet { .. });
@@ -344,7 +354,7 @@ impl LayoutEdit {
                         radii,
                         tangents,
                     }
-                    .apply(layout, controls, undo);
+                    .apply(layout, controls, undo, junction_ids);
                 }
                 if !road.auto_junctions {
                     return Err(invalid("Only drawn streets can be extended"));
@@ -363,7 +373,7 @@ impl LayoutEdit {
                     auto_width: road.junction_crosswalk_width,
                     geometries: road.geometries,
                 }
-                .apply(layout, controls, undo)?
+                .apply(layout, controls, undo, junction_ids)?
             }
             Self::StreetLanes {
                 id,
@@ -553,7 +563,7 @@ impl LayoutEdit {
                     crossings: section::manual_points(r),
                     id,
                 }
-                .apply(layout, controls, undo)?
+                .apply(layout, controls, undo, junction_ids)?
             }
             Self::Street {
                 id,
@@ -589,7 +599,7 @@ impl LayoutEdit {
                     radii: vec![],
                     tangents: vec![],
                 }
-                .apply(layout, controls, undo)?
+                .apply(layout, controls, undo, junction_ids)?
             }
             Self::StreetGeometry {
                 elevations,

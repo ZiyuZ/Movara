@@ -473,7 +473,8 @@ impl OpenWorldTraffic {
                         break;
                     }
                     let s = next_station - clearance;
-                    if !lane.can_traverse_from(s) {
+                    if !lane.can_traverse_from(s) || !self.lane_permissions.can_spawn(lane.index, s)
+                    {
                         continue;
                     }
                     if self
@@ -1094,7 +1095,7 @@ impl OpenWorldTraffic {
                 .filter(|(other, ..)| *other < gap)
                 .map_or((gap, leader_speed, lead_id), |(g, v, _, id)| (g, v, id));
             let nearest_gap = nearest.0;
-            let free_distance = (nearest_gap - FOLLOW_CLEARANCE_M).max(0.0);
+            let mut free_distance = (nearest_gap - FOLLOW_CLEARANCE_M).max(0.0);
             let rtor = rtor_thresholds(signals.config(), profile);
             let rtor_permitted = view.is_none()
                 && self.right_turn_on_red_permitted(
@@ -1199,11 +1200,19 @@ impl OpenWorldTraffic {
                 consider_stop(0.0, StopReason::DepartureDelay);
             }
             consider_stop(signal_distance, line_reason);
-            if lane.merge_into.is_some() && vehicle.lane_change.is_none() {
-                consider_stop(
-                    (lane.length - station - super::lane_change::MERGE_RESERVE_M).max(0.),
-                    StopReason::LaneChange,
-                );
+            if let Some(window) = self.lane_permissions.final_window(lane.index) {
+                let limit = if vehicle.lane_change.is_some() {
+                    self.lane_permissions
+                        .change_end(lane.index, station)
+                        .unwrap_or(station)
+                } else {
+                    // Drivers can stop slightly short of their aim. Aim inside
+                    // the opening and cap travel at the last legal launch,
+                    // even when only one launch station fits.
+                    free_distance = free_distance.min((window.last_start - station).max(0.));
+                    window.wait_at()
+                };
+                consider_stop((limit - station).max(0.), StopReason::LaneChange);
             }
             if let Some(distance) = vehicle.lc2013.merge_stop {
                 consider_stop(distance, StopReason::LaneChange);

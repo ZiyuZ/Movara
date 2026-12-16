@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::CoreError;
 
+mod borders;
 mod markings;
 use crate::road_layout::*;
 
@@ -59,25 +60,30 @@ pub fn parse_xodr(xml: &str) -> Result<OpenDriveMap, CoreError> {
     let mut source_only = std::collections::BTreeMap::new();
     for node in root.descendants().filter(Node::is_element) {
         let tag = node.tag_name().name();
-        if matches!(
-            tag,
-            "geoReference"
-                | "offset"
-                | "userData"
-                | "controller"
-                | "control"
-                | "shape"
-                | "access"
-                | "material"
-                | "height"
-                | "border"
-                | "surface"
-                | "railroad"
-                | "junctionGroup"
-                | "station"
-                | "include"
-                | "repeat"
-        ) {
+        let unused_border = tag == "border"
+            && !node.parent_element().is_some_and(|lane| {
+                lane.has_tag_name("lane") && children(lane, "width").next().is_none()
+            });
+        if unused_border
+            || matches!(
+                tag,
+                "geoReference"
+                    | "offset"
+                    | "userData"
+                    | "controller"
+                    | "control"
+                    | "shape"
+                    | "access"
+                    | "material"
+                    | "height"
+                    | "surface"
+                    | "railroad"
+                    | "junctionGroup"
+                    | "station"
+                    | "include"
+                    | "repeat"
+            )
+        {
             *source_only.entry(tag.to_owned()).or_default() += 1;
         }
     }
@@ -302,16 +308,17 @@ fn speed_mps(node: Node<'_, '_>) -> Result<f64, CoreError> {
 
 fn parse_lane(node: Node<'_, '_>) -> Result<LaneSpec, CoreError> {
     let id = scalar(node, "id")?;
-    let lane_type = identifier(node, "type")?;
+    let lane_type = if id == 0 && !node.has_attribute("type") {
+        "none".to_owned()
+    } else {
+        identifier(node, "type")?
+    };
     let widths = parse_polys(node, "width", "sOffset")?;
     if widths.is_empty()
-        && (children(node, "border").next().is_some()
-            || matches!(lane_type.as_str(), "driving" | "bidirectional" | "sidewalk"))
+        && children(node, "border").next().is_none()
+        && matches!(lane_type.as_str(), "driving" | "bidirectional" | "sidewalk")
     {
-        return Err(xml_error(
-            node,
-            "lane requires width records; border-only lanes are unsupported",
-        ));
+        return Err(xml_error(node, "lane requires width or border records"));
     }
     if widths.first().is_some_and(|width| width.s0 != 0.0) {
         return Err(xml_error(node, "first lane width must start at offset 0"));
@@ -357,7 +364,7 @@ fn parse_lane(node: Node<'_, '_>) -> Result<LaneSpec, CoreError> {
     })
 }
 
-fn parse_section(node: Node<'_, '_>) -> Result<LaneSection, CoreError> {
+fn parse_section(node: Node<'_, '_>, offset: bool, length: f64) -> Result<LaneSection, CoreError> {
     let side = |name, left| -> Result<Vec<LaneSpec>, CoreError> {
         let mut lanes = if let Some(group) = optional_child(node, name)? {
             children(group, "lane")
@@ -376,10 +383,16 @@ fn parse_section(node: Node<'_, '_>) -> Result<LaneSection, CoreError> {
         if lanes.windows(2).any(|pair| pair[0].id == pair[1].id) {
             return Err(xml_error(node, format!("duplicate lane ID on {name} side")));
         }
+        if let Some(group) = optional_child(node, name)? {
+            borders::normalize(group, &mut lanes, offset, length)?;
+        }
         Ok(lanes)
     };
     let center = if let Some(center) = optional_child(node, "center")? {
         let lane = required_child(center, "lane")?;
+        if children(lane, "border").next().is_some() {
+            return Err(xml_error(lane, "center lane cannot have a border"));
+        }
         let spec = parse_lane(lane)?;
         if spec.id != 0 {
             return Err(xml_error(lane, "center lane ID must be 0"));
@@ -577,10 +590,18 @@ fn parse_road(node: Node<'_, '_>) -> Result<RoadSpec, CoreError> {
     };
     let lanes = required_child(node, "lanes")?;
     let lane_offsets = parse_polys(lanes, "laneOffset", "s")?;
-    let mut lane_sections = children(lanes, "laneSection")
-        .map(parse_section)
+    let mut sections = children(lanes, "laneSection")
+        .map(|n| number(n, "s").map(|s| (s, n)))
         .collect::<Result<Vec<_>, _>>()?;
-    lane_sections.sort_by(|a, b| a.s.total_cmp(&b.s));
+    sections.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let lane_sections = sections
+        .iter()
+        .enumerate()
+        .map(|(i, &(s, node))| {
+            let end = sections.get(i + 1).map_or(length, |next| next.0);
+            parse_section(node, !lane_offsets.is_empty(), end - s)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     if !lane_sections
         .first()
         .is_some_and(|section| section.s == 0.0)

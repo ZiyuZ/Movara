@@ -1,4 +1,6 @@
 //! Compile local street axes without replacing the editable source roads.
+mod identity;
+pub(crate) use identity::{JunctionDelta, JunctionIds};
 mod imported_links;
 pub use imported_links::{ImportedMovement, imported_movements};
 mod imports;
@@ -65,22 +67,24 @@ fn closed(road: &RoadSpec) -> bool {
 pub(crate) fn resolve<'a>(
     layout: &'a RoadLayout,
     controls: &std::collections::BTreeMap<String, crate::project::JunctionSettings>,
+    ids: &JunctionIds,
 ) -> Result<Cow<'a, RoadLayout>, CoreError> {
-    resolve_with_spans(layout, controls, &mut Default::default())
+    resolve_with_spans(layout, controls, ids, &mut Default::default())
 }
 
 pub(crate) fn resolve_with_spans<'a>(
     layout: &'a RoadLayout,
     controls: &std::collections::BTreeMap<String, crate::project::JunctionSettings>,
+    ids: &JunctionIds,
     spans: &mut std::collections::BTreeMap<String, crate::RoadSpan>,
 ) -> Result<Cow<'a, RoadLayout>, CoreError> {
     let mut input = Cow::Borrowed(layout);
     crate::road_project::imported_widths::apply(&mut input)?;
     imported_links::apply(&mut input, controls)?;
     match input {
-        Cow::Borrowed(source) => resolve_streets(source, controls, spans),
+        Cow::Borrowed(source) => resolve_streets(source, controls, ids, spans),
         Cow::Owned(source) => Ok(Cow::Owned(
-            resolve_streets(&source, controls, spans)?.into_owned(),
+            resolve_streets(&source, controls, ids, spans)?.into_owned(),
         )),
     }
 }
@@ -88,6 +92,7 @@ pub(crate) fn resolve_with_spans<'a>(
 fn resolve_streets<'a>(
     layout: &'a RoadLayout,
     controls: &std::collections::BTreeMap<String, crate::project::JunctionSettings>,
+    ids: &JunctionIds,
     spans: &mut std::collections::BTreeMap<String, crate::RoadSpan>,
 ) -> Result<Cow<'a, RoadLayout>, CoreError> {
     for r in &layout.roads {
@@ -99,6 +104,7 @@ fn resolve_streets<'a>(
         }
     }
     if !layout.roads.iter().any(|r| r.auto_junctions) {
+        ids.validate(0)?;
         return Ok(Cow::Borrowed(layout));
     }
     layout.validate_parameters()?;
@@ -112,16 +118,6 @@ fn resolve_streets<'a>(
     let mut joins = vec![];
     let mut trims = vec![[None; 2]; axes.len()];
     let mut ends = vec![[usize::MAX; 2]; axes.len()];
-    let bounds = axes
-        .iter()
-        .map(|r| {
-            if r.auto_junctions {
-                validate_axis(r)
-            } else {
-                Ok(imports::bounds(r))
-            }
-        })
-        .collect::<Result<Vec<_>, _>>()?;
     for (i, a) in axes.iter().enumerate() {
         if a.auto_junctions && closed(a) {
             joins.push(joins::Join {
@@ -130,157 +126,147 @@ fn resolve_streets<'a>(
                 trim: 0.,
             });
         }
-        for (j, b) in axes[..=i].iter().enumerate() {
-            if !a.auto_junctions && !b.auto_junctions {
+    }
+    for hit in identity::contacts(&axes)? {
+        let identity::Contact {
+            i,
+            j,
+            s,
+            t,
+            x,
+            y,
+            end_a,
+            end_b,
+            ..
+        } = hit;
+        let (a, b) = (axes[i], axes[j]);
+        let ring = a.roundabout || b.roundabout;
+        if ring && (a.roundabout && !end_b || b.roundabout && !end_a) {
+            return Err(invalid(
+                "End the approach on the roundabout instead of crossing the island",
+            ));
+        }
+        if (end_a && closed(a)) || (end_b && closed(b)) {
+            return Err(invalid("Move the junction away from the loop seam"));
+        }
+        if !a.auto_junctions && end_a || !b.auto_junctions && end_b {
+            if end_a && end_b {
                 continue;
             }
-            if bounds[i]
-                .into_iter()
-                .zip(bounds[j])
-                .any(|((lo, hi), (start, end))| hi < start || end < lo)
-            {
-                continue;
-            }
-            let hits = if i == j {
-                intersection::self_crossings(a)?
-            } else {
-                crossings(a, b)?
+            return Err(invalid(
+                "Connect a branch to the interior of the imported road",
+            ));
+        }
+        if end_a && end_b {
+            let a_end = joins::End {
+                axis: i,
+                side: usize::from(s > 0.),
             };
-            for (ordinal, [s, t]) in hits.into_iter().enumerate() {
-                let x = a.eval_reference_line(s)?.heading;
-                let y = b.eval_reference_line(t)?.heading;
-                if profile::separate(a, b, s, t, x - y)? {
-                    continue;
-                }
-                let end_a = s == 0. || s == a.length;
-                let end_b = t == 0. || t == b.length;
-                let ring = a.roundabout || b.roundabout;
-                if ring && (a.roundabout && !end_b || b.roundabout && !end_a) {
+            let b_end = joins::End {
+                axis: j,
+                side: usize::from(t > 0.),
+            };
+            let join = joins::Join::new(
+                a_end,
+                b_end,
+                x,
+                y,
+                section::bend_radius(a, s).max(section::bend_radius(b, t)),
+            )?;
+            for e in [a_end, b_end] {
+                if trims[e.axis][e.side].replace(join.trim).is_some() {
                     return Err(invalid(
-                        "End the approach on the roundabout instead of crossing the island",
+                        "Only two roads can meet end to end. Use a through street for a junction",
                     ));
                 }
-                if (end_a && closed(a)) || (end_b && closed(b)) {
-                    return Err(invalid("Move the junction away from the loop seam"));
-                }
-                if !a.auto_junctions && end_a || !b.auto_junctions && end_b {
-                    if end_a && end_b {
-                        continue;
-                    }
-                    return Err(invalid(
-                        "Connect a branch to the interior of the imported road",
-                    ));
-                }
-                if end_a && end_b {
-                    let a_end = joins::End {
-                        axis: i,
-                        side: usize::from(s > 0.),
-                    };
-                    let b_end = joins::End {
-                        axis: j,
-                        side: usize::from(t > 0.),
-                    };
-                    let join = joins::Join::new(
-                        a_end,
-                        b_end,
-                        x,
-                        y,
-                        section::bend_radius(a, s).max(section::bend_radius(b, t)),
-                    )?;
-                    for e in [a_end, b_end] {
-                        if trims[e.axis][e.side].replace(join.trim).is_some() {
-                            return Err(invalid(
-                                "Only two roads can meet end to end. Use a through street for a junction",
-                            ));
-                        }
-                    }
-                    joins.push(join);
-                    continue;
-                }
-                let angle = (x - y).sin().abs().min(1.).asin();
-                let width = section::clearance_span(a, s).max(section::clearance_span(b, t));
-                let suffix = if ordinal == 0 {
-                    String::new()
-                } else {
-                    format!(":{ordinal}")
-                };
-                let id = format!("auto:{}+{}{suffix}", b.id, a.id);
-                let geometry = controls
-                    .get(&id)
-                    .and_then(|c| c.geometry)
-                    .unwrap_or_default();
-                geometry.validate()?;
-                use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
-                let bisector = x + (y - x).rem_euclid(PI) / 2.;
-                let settings = controls.get(&id);
-                let mut seen = std::collections::BTreeSet::new();
-                for item in settings.into_iter().flat_map(|s| &s.approaches) {
-                    item.geometry.validate()?;
-                    if !seen.insert((&item.road, item.visit, item.side))
-                        || item.crossing.is_some_and(|w| !(0.5..=12.).contains(&w))
-                    {
-                        return Err(invalid(
-                            "Use one layout per approach and a crosswalk width of 0.5 to 12 m",
-                        ));
-                    }
-                }
-                let junction = nodes.len();
-                for (k, at, visit) in [(i, s, 0), (j, t, usize::from(i == j))] {
-                    let r = axes[k];
-                    let mut setback = [0.; 2];
-                    for (index, side) in [-1, 1].into_iter().enumerate() {
-                        if side < 0 && at == 0. || side > 0 && at == r.length {
-                            continue;
-                        }
-                        let local = approach_layout(settings, &r.id, visit, side);
-                        let clearance = local.map_or(geometry.clearance, |a| a.geometry.clearance);
-                        let d = (clearance + width) / (angle / 2.).tan();
-                        setback[index] = d;
-                        let far = at + f64::from(side) * d;
-                        if clipped(r, at.min(far), at.max(far))
-                            .iter()
-                            .map(|g| curvature(*g).abs() * g.length)
-                            .sum::<f64>()
-                            >= angle * 0.4
-                        {
-                            return Err(invalid(
-                                "Bend too tight for this junction. Increase the radius or move the intersection",
-                            ));
-                        }
-                    }
-                    let [lo, hi] = profile::range(r, at - setback[0], at + setback[1]);
-                    if hi - lo > 1e-6 {
-                        return Err(invalid(
-                            "Keep the entire junction level or separate the streets vertically",
-                        ));
-                    }
-                    cuts[k].push(Cut {
-                        visit,
-                        at,
-                        setback,
-                        junction: Some(junction),
-                    });
-                }
-                nodes.push((
-                    JunctionSpec {
-                        blocked_entries: Default::default(),
-                        signal_heading: bisector.rem_euclid(FRAC_PI_2) - FRAC_PI_4,
-                        id,
-                        name: format!("Junction {} + {}{suffix}", b.id, a.id),
-                        connections: vec![],
-                    },
-                    Vec::new(),
-                    end_a || end_b,
-                    ring,
-                    if a.auto_junctions {
-                        a.junction_crosswalk_width
-                    } else {
-                        b.junction_crosswalk_width
-                    },
+            }
+            joins.push(join);
+            continue;
+        }
+        let angle = (x - y).sin().abs().min(1.).asin();
+        let width = section::clearance_span(a, s).max(section::clearance_span(b, t));
+        let ordinal = ids.number(&hit.key(&axes), &hit)?;
+        let suffix = if ordinal == 0 {
+            String::new()
+        } else {
+            format!(":{ordinal}")
+        };
+        let id = format!("auto:{}+{}{suffix}", b.id, a.id);
+        let geometry = controls
+            .get(&id)
+            .and_then(|c| c.geometry)
+            .unwrap_or_default();
+        geometry.validate()?;
+        use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
+        let bisector = x + (y - x).rem_euclid(PI) / 2.;
+        let settings = controls.get(&id);
+        let mut seen = std::collections::BTreeSet::new();
+        for item in settings.into_iter().flat_map(|s| &s.approaches) {
+            item.geometry.validate()?;
+            if !seen.insert((&item.road, item.visit, item.side))
+                || item.crossing.is_some_and(|w| !(0.5..=12.).contains(&w))
+            {
+                return Err(invalid(
+                    "Use one layout per approach and a crosswalk width of 0.5 to 12 m",
                 ));
             }
         }
+        let junction = nodes.len();
+        for (k, at, visit) in [(i, s, 0), (j, t, usize::from(i == j))] {
+            let r = axes[k];
+            let mut setback = [0.; 2];
+            for (index, side) in [-1, 1].into_iter().enumerate() {
+                if side < 0 && at == 0. || side > 0 && at == r.length {
+                    continue;
+                }
+                let local = approach_layout(settings, &r.id, visit, side);
+                let clearance = local.map_or(geometry.clearance, |a| a.geometry.clearance);
+                let d = (clearance + width) / (angle / 2.).tan();
+                setback[index] = d;
+                let far = at + f64::from(side) * d;
+                if clipped(r, at.min(far), at.max(far))
+                    .iter()
+                    .map(|g| curvature(*g).abs() * g.length)
+                    .sum::<f64>()
+                    >= angle * 0.4
+                {
+                    return Err(invalid(
+                        "Bend too tight for this junction. Increase the radius or move the intersection",
+                    ));
+                }
+            }
+            let [lo, hi] = profile::range(r, at - setback[0], at + setback[1]);
+            if hi - lo > 1e-6 {
+                return Err(invalid(
+                    "Keep the entire junction level or separate the streets vertically",
+                ));
+            }
+            cuts[k].push(Cut {
+                visit,
+                at,
+                setback,
+                junction: Some(junction),
+            });
+        }
+        nodes.push((
+            JunctionSpec {
+                blocked_entries: Default::default(),
+                signal_heading: bisector.rem_euclid(FRAC_PI_2) - FRAC_PI_4,
+                id,
+                name: format!("Junction {} + {}{suffix}", b.id, a.id),
+                connections: vec![],
+            },
+            Vec::new(),
+            end_a || end_b,
+            ring,
+            if a.auto_junctions {
+                a.junction_crosswalk_width
+            } else {
+                b.junction_crosswalk_width
+            },
+        ));
     }
+    ids.validate(nodes.len())?;
     let mut resolved = RoadLayout {
         name: layout.name.clone(),
         roads: vec![],

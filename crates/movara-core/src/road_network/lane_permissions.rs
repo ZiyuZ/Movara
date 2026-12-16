@@ -1,5 +1,6 @@
 //! Directional crossing rules for adjacent lanes. Keep the geometric neighbours
 //! intact: cars can see one another across a boundary they cannot cross.
+use super::lane_change::{MERGE_BUFFER_M, MIN_CHANGE_ROOM_M, TARGET_ROOM_M};
 use super::{DirectedLane, NetworkVehicle, OpenWorldTraffic, RoadNetwork, map_error};
 use crate::error::CoreError;
 use std::collections::BTreeMap;
@@ -13,7 +14,44 @@ struct Restriction {
 
 /// Indexed once per world, including worlds restored from compiled scene packages.
 #[derive(Debug, Clone)]
-pub(super) struct LanePermissions(Vec<Vec<Restriction>>);
+pub(super) struct LanePermissions {
+    restrictions: Vec<Vec<Restriction>>,
+    merges: BTreeMap<usize, Vec<MergeWindow>>,
+}
+
+/// Source centerline metres in driving order. The first and last starts
+/// include the model's minimum longitudinal reservation for a lane change.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct MergeWindow {
+    pub target: usize,
+    pub first_start: f64,
+    pub last_start: f64,
+    pub end: f64,
+}
+
+impl MergeWindow {
+    /// Earliest target station reachable under the static reservation.
+    /// Project the completed movement, not the point where it started.
+    pub fn arrival(&self, net: &RoadNetwork, source: usize, station: f64) -> Option<f64> {
+        let start = station.max(self.first_start);
+        (start <= self.last_start).then(|| {
+            net.driving_lanes[source].parallel_station(
+                &net.driving_lanes[self.target],
+                (start + MIN_CHANGE_ROOM_M).min(self.end),
+            )
+        })
+    }
+
+    pub(super) fn wait_at(&self) -> f64 {
+        (self.last_start - MERGE_BUFFER_M).max(self.first_start + MERGE_BUFFER_M)
+    }
+}
+
+impl RoadNetwork {
+    pub fn merge_windows(&self) -> Result<BTreeMap<usize, Vec<MergeWindow>>, CoreError> {
+        Ok(LanePermissions::build(self)?.merges)
+    }
+}
 
 impl LanePermissions {
     pub(super) fn build(network: &RoadNetwork) -> Result<Self, CoreError> {
@@ -68,7 +106,109 @@ impl LanePermissions {
                 }
             }
         }
-        Ok(Self(rules))
+        let mut merges = BTreeMap::new();
+        for lane in &network.driving_lanes {
+            let Some(next) = lane.merge_into else {
+                continue;
+            };
+            let target = &network.driving_lanes[next];
+            let windows = Self::windows(lane, target, &rules[lane.index]);
+            if windows.is_empty() {
+                return Err(map_error(format!(
+                    "No permitted advance merge from {:?} to {:?}. Leave a continuous opening with at least {MIN_CHANGE_ROOM_M} m of source lane and {TARGET_ROOM_M} m of target lane at launch",
+                    lane.key, target.key
+                )));
+            }
+            merges.insert(lane.index, windows);
+        }
+        Ok(Self {
+            restrictions: rules,
+            merges,
+        })
+    }
+
+    fn windows(
+        lane: &DirectedLane,
+        target: &DirectedLane,
+        rules: &[Restriction],
+    ) -> Vec<MergeWindow> {
+        if lane.taper_lane.is_some()
+            || target.taper_lane.is_some()
+            || target.merge_into.is_some()
+            || target.bicycle_only
+            || !target.can_traverse_from(target.length)
+            || target.length < TARGET_ROOM_M
+        {
+            return vec![];
+        }
+        // A closed upstream portion does not prevent entering the open
+        // suffix. The runtime tests can_traverse_from at the launch station.
+        let mut first = 0.;
+        if !target.can_traverse_from(0.) {
+            let Some(&(open, _)) = target
+                .speed_changes
+                .iter()
+                .rev()
+                .take_while(|(_, speed)| *speed > 0.)
+                .last()
+            else {
+                return vec![];
+            };
+            first = target.parallel_station(lane, open);
+            if target.road_s_direction < 0. {
+                first = first.next_up();
+            }
+        }
+        let latest = target.parallel_station(lane, target.length - TARGET_ROOM_M);
+        let origin = lane.distances.road_start();
+        let forward = lane.road_s_direction > 0.;
+        let at = |offset| lane.distances.lane_s(origin + offset, forward);
+        // Subtract the union of blocked [start, end) intervals. The closed
+        // endpoint changes sides for reverse travel. Stay one representable
+        // distance clear of it, including at overlapping marking boundaries.
+        let mut blocked: Vec<_> = rules
+            .iter()
+            .filter(|r| r.target == target.index)
+            .map(|r| {
+                if forward {
+                    (at(r.start).next_down(), at(r.end))
+                } else {
+                    (at(r.end), at(r.start).next_up())
+                }
+            })
+            .collect();
+        blocked.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut windows = vec![];
+        for (end, after) in blocked.into_iter().chain([(lane.length, lane.length)]) {
+            let last = (end - MIN_CHANGE_ROOM_M).min(latest);
+            if first <= last {
+                windows.push(MergeWindow {
+                    target: target.index,
+                    first_start: first,
+                    last_start: last,
+                    end,
+                });
+            }
+            first = first.max(after);
+        }
+        windows
+    }
+
+    pub(super) fn final_window(&self, lane: usize) -> Option<&MergeWindow> {
+        self.merges.get(&lane)?.last()
+    }
+
+    pub(super) fn change_end(&self, lane: usize, station: f64) -> Option<f64> {
+        self.merges
+            .get(&lane)?
+            .iter()
+            .find(|w| w.first_start <= station && station <= w.end)
+            .map(|w| w.end)
+    }
+
+    pub(super) fn can_spawn(&self, lane: usize, station: f64) -> bool {
+        self.final_window(lane)
+            .is_none_or(|w| station <= w.wait_at().min(w.last_start))
     }
 
     /// Test the whole proposed sweep, including the indicator lead time.
@@ -78,7 +218,7 @@ impl LanePermissions {
         let a = lane.road_at(station) - origin;
         let b = lane.road_at((station + travel).min(lane.length)) - origin;
         let (start, end) = (a.min(b), a.max(b));
-        !self.0[lane.index]
+        !self.restrictions[lane.index]
             .iter()
             .any(|rule| rule.target == target && end >= rule.start && start < rule.end)
     }
@@ -92,7 +232,24 @@ impl OpenWorldTraffic {
         horizon: f64,
     ) -> bool {
         let lane = &self.network.driving_lanes[car.lane_index];
-        if self.lane_permissions.0[lane.index].is_empty() {
+        if let Some(windows) = self.lane_permissions.merges.get(&lane.index) {
+            let Some(window) = windows.iter().find(|w| {
+                w.target == target
+                    && car.s_along_lane >= w.first_start
+                    && car.s_along_lane <= w.last_start
+            }) else {
+                return false;
+            };
+            // In the last opening, longitudinal planning already enforces
+            // a stop before the next forbidden stripe. Earlier openings
+            // and native actuators still require the full predicted sweep.
+            if window.end == windows.last().unwrap().end
+                && self.traffic_model() != crate::TrafficModelPreset::MovaraNative
+            {
+                return true;
+            }
+        }
+        if self.lane_permissions.restrictions[lane.index].is_empty() {
             return true;
         }
         // Reserve enough longitudinal space for acceleration during signalling

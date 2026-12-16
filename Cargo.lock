@@ -155,10 +155,12 @@ name = "movara-scene"
 version = "0.1.0"
 dependencies = [
  "movara-core",
+ "roxmltree",
  "serde",
  "serde_json",
  "sha2",
  "uuid",
+ "xmlwriter",
 ]
 
 [[package]]
@@ -447,6 +449,12 @@ checksum = "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e"
 dependencies = [
  "unicode-ident",
 ]
+
+[[package]]
+name = "xmlwriter"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "zmij"

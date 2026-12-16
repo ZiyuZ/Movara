@@ -1,0 +1,130 @@
+//! Project IDs and bidirectional pavement onto the interchange representation.
+use super::*;
+use std::collections::{BTreeMap, BTreeSet};
+
+type Names = BTreeMap<String, String>;
+
+fn numeric<'a>(ids: impl Iterator<Item = &'a str> + Clone) -> Names {
+    let reserved: BTreeSet<_> = ids.clone().filter_map(|s| s.parse::<u32>().ok()).collect();
+    let mut free = (0..=u32::MAX).filter(|i| !reserved.contains(i));
+    ids.filter(|s| {
+        s.parse::<u32>().is_err() || s.starts_with('+') || s.len() > 1 && s.starts_with('0')
+    })
+    .map(|s| (s.to_owned(), free.next().unwrap().to_string()))
+    .collect()
+}
+
+pub(super) struct Ids {
+    roads: Names,
+    junctions: Names,
+}
+impl Ids {
+    pub fn new(layout: &RoadLayout) -> Self {
+        Self {
+            roads: numeric(layout.roads.iter().map(|r| r.id.as_str())),
+            junctions: numeric(layout.junctions.iter().map(|j| j.id.as_str())),
+        }
+    }
+    pub fn changed(&self) -> bool {
+        !self.roads.is_empty() || !self.junctions.is_empty()
+    }
+    pub fn inverse(self) -> Self {
+        let invert = |names: Names| names.into_iter().map(|(a, b)| (b, a)).collect();
+        Self {
+            roads: invert(self.roads),
+            junctions: invert(self.junctions),
+        }
+    }
+    pub fn apply(&self, layout: &mut RoadLayout) {
+        let rename = |s: &mut String, map: &Names| {
+            if let Some(new) = map.get(s) {
+                s.clone_from(new)
+            }
+        };
+        for r in &mut layout.roads {
+            rename(&mut r.id, &self.roads);
+            if let Some(j) = &mut r.junction_id {
+                rename(j, &self.junctions)
+            }
+            for link in r.predecessor.iter_mut().chain(&mut r.successor) {
+                rename(
+                    &mut link.element_id,
+                    match link.element_type {
+                        LinkElementType::Road => &self.roads,
+                        LinkElementType::Junction => &self.junctions,
+                    },
+                );
+            }
+        }
+        for j in &mut layout.junctions {
+            rename(&mut j.id, &self.junctions);
+            let connections = numeric(j.connections.iter().map(|c| c.id.as_str()));
+            for c in &mut j.connections {
+                rename(&mut c.id, &connections);
+                rename(&mut c.incoming_road, &self.roads);
+                rename(&mut c.connecting_road, &self.roads);
+            }
+        }
+    }
+}
+
+fn endpoint(r: &RoadSpec, at: ContactPoint, id: i32) -> Option<&LaneSpec> {
+    let section = match at {
+        ContactPoint::Start => r.lane_sections.first(),
+        ContactPoint::End => r.lane_sections.last(),
+    }?;
+    section
+        .left
+        .iter()
+        .chain(&section.right)
+        .find(|l| l.id == id)
+}
+
+// Older maps also declare outgoing pavement as incoming junction movements.
+// Keep the physical lane predecessor/successor. Never remove a unique link,
+// a vehicle path or an edge used only by the junction connectivity record.
+pub(super) fn normalize_pavement(layout: &mut RoadLayout) -> usize {
+    let roads: BTreeMap<_, _> = layout.roads.iter().map(|r| (&r.id, r)).collect();
+    let mut omitted = 0;
+    for c in layout.junctions.iter_mut().flat_map(|j| &mut j.connections) {
+        let incoming = roads[&c.incoming_road];
+        let via = roads[&c.connecting_road];
+        let start = c.contact_point == ContactPoint::Start;
+        let Some(back) = (if start {
+            &via.predecessor
+        } else {
+            &via.successor
+        }) else {
+            continue;
+        };
+        if back.element_type != LinkElementType::Road || back.element_id != incoming.id {
+            continue;
+        }
+        let Some(at) = back.contact_point else {
+            continue;
+        };
+        c.lane_links.retain(|link| {
+            let (Some(from), Some(to)) = (
+                endpoint(incoming, at, link.from),
+                endpoint(via, c.contact_point, link.to),
+            ) else {
+                return true;
+            };
+            let physical = if start {
+                to.predecessor_id
+            } else {
+                to.successor_id
+            };
+            let forward = |r: &RoadSpec, id: i32| (id < 0) == r.right_hand_traffic;
+            let inbound = forward(incoming, link.from) == (at == ContactPoint::End)
+                && forward(via, link.to) == start;
+            let redundant = !inbound
+                && physical == Some(link.from)
+                && from.lane_type == to.lane_type
+                && matches!(to.lane_type.as_str(), "sidewalk" | "shoulder");
+            omitted += usize::from(redundant);
+            !redundant
+        });
+    }
+    omitted
+}

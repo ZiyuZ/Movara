@@ -1,0 +1,344 @@
+//! Static exchange from the current compiled revision. Never replay the source XML.
+use crate::{RoadProject, invalid};
+use movara_core::{CoreError, RoadNetwork, road_layout::*};
+use xmlwriter::{Indent, Options, XmlWriter};
+mod lanes;
+mod projection;
+mod roadside;
+
+#[derive(Debug)]
+pub struct OpenDriveExport {
+    pub xml: String,
+    /// Details retained by the project, outside the static exchange profile.
+    pub warnings: Vec<String>,
+}
+
+impl RoadProject {
+    /// Export the editable layout after junction resolution. Verify connectivity
+    /// by importing the generated document before handing it to the caller.
+    pub fn export_xodr(&self) -> Result<OpenDriveExport, CoreError> {
+        let build = self.build()?;
+        let resolved = build.resolved(self)?;
+        let mut layout = resolved.clone();
+        let net = build
+            .network
+            .as_ref()
+            .ok_or_else(|| invalid("Cannot export an empty road project"))?;
+        let mut warnings = Vec::new();
+        if let Some(only) = self.source_only() {
+            warnings.push("Imported XML is regenerated from modeled fields only. Unmodeled attributes and extensions are omitted.".into());
+            for (tag, n) in only {
+                if tag == "geoReference" {
+                    continue;
+                }
+                warnings.push(format!("Source-only element <{tag}> omitted ({n})"));
+            }
+        }
+        let ids = projection::Ids::new(&layout);
+        let omitted = projection::normalize_pavement(&mut layout);
+        if omitted > 0 {
+            warnings.push(format!("Kept physical sidewalk and shoulder links. Omitted {omitted} duplicate outgoing lane links from junction entries."));
+        }
+        // Some independent readers only recognize decimal road and junction IDs.
+        if ids.changed() {
+            warnings.push("Generated numeric road and junction identifiers for exchange.".into());
+        }
+        ids.apply(&mut layout);
+        let mut x = Xml(XmlWriter::new(Options {
+            indent: Indent::Spaces(2),
+            ..Default::default()
+        }));
+        x.0.write_declaration();
+        x.start("OpenDRIVE");
+        x.start("header");
+        x.attr("revMajor", 1);
+        x.attr("revMinor", 8);
+        x.attr("name", &layout.name);
+        if let Some(xml) = self.source_xodr() {
+            let doc = roxmltree::Document::parse(xml).map_err(invalid)?;
+            if let Some(geo) = doc
+                .root_element()
+                .children()
+                .find(|n| n.has_tag_name("header"))
+                .and_then(|h| h.children().find(|n| n.has_tag_name("geoReference")))
+            {
+                x.start("geoReference");
+                // Only the coordinate reference is inherited. No stale road data is copied.
+                let text: String = geo
+                    .children()
+                    .filter(|n| n.is_text())
+                    .filter_map(|n| n.text())
+                    .collect();
+                x.0.set_preserve_whitespaces(true);
+                x.0.write_text(&text.replace('&', "&amp;").replace('>', "&gt;"));
+                x.end();
+                x.0.set_preserve_whitespaces(false);
+            }
+        }
+        x.end();
+        if layout
+            .roads
+            .iter()
+            .flat_map(|r| &r.objects)
+            .any(|o| o.object_type == "-1")
+        {
+            warnings.push("Legacy object type -1 mapped to none".into());
+        }
+        if layout
+            .roads
+            .iter()
+            .flat_map(|r| &r.objects)
+            .any(|o| o.pavement.is_some())
+        {
+            warnings.push("Pavement objects retain placement. Movara stencil semantics may require reassignment.".into());
+        }
+        for (r, original) in layout.roads.iter().zip(&resolved.roads) {
+            let source_id = build
+                .spans
+                .get(&original.id)
+                .map_or(&original.id, |s| &s.road);
+            if r.reference_controls
+                .iter()
+                .any(|p| p.dx != 0. || p.dy != 0.)
+            {
+                return Err(invalid(format!(
+                    "Road {} has a reference deformation that is not baked into planView",
+                    source_id
+                )));
+            }
+            x.road(r, source_id)?;
+        }
+        for (j, original) in layout.junctions.iter().zip(&resolved.junctions) {
+            if !j.blocked_entries.is_empty() {
+                return Err(invalid(format!(
+                    "Junction {} contains blocked entries outside the static export profile",
+                    original.id
+                )));
+            }
+            x.junction(j);
+        }
+        x.end();
+        let xml = x.0.end_document();
+        let restored = Self::from_xodr("export", xml.clone())?;
+        let other = restored
+            .compile()?
+            .ok_or_else(|| invalid("Empty road network after export"))?;
+        if ids.changed() {
+            // Check in both namespaces. First compile what another reader will
+            // see. Then restore the project's names for a strict comparison.
+            let mut original_names = restored.layout().clone();
+            ids.inverse().apply(&mut original_names);
+            check_network(net, &RoadNetwork::from_layout(&original_names, 2.5)?)?;
+        } else {
+            check_network(net, &other)?;
+        }
+        Ok(OpenDriveExport { xml, warnings })
+    }
+}
+
+fn check_network(a: &RoadNetwork, b: &RoadNetwork) -> Result<(), CoreError> {
+    if a.driving_lanes.len() != b.driving_lanes.len()
+        || a.driving_lanes.iter().zip(&b.driving_lanes).any(|(x, y)| {
+            x.key != y.key
+                || x.successors != y.successors
+                || x.merge_into != y.merge_into
+                || x.speed_limit != y.speed_limit
+                || x.speed_changes != y.speed_changes
+                || x.polyline != y.polyline
+                || x.widths != y.widths
+        })
+        || a.sidewalk_keys != b.sidewalk_keys
+        || a.sidewalk_links != b.sidewalk_links
+        || a.road_surfaces != b.road_surfaces
+        || a.road_markings != b.road_markings
+    {
+        return Err(invalid(
+            "Road geometry or connectivity changed on OpenDRIVE reimport",
+        ));
+    }
+    Ok(())
+}
+
+struct Xml(XmlWriter);
+fn contact(c: ContactPoint) -> &'static str {
+    match c {
+        ContactPoint::Start => "start",
+        ContactPoint::End => "end",
+    }
+}
+impl Xml {
+    fn start(&mut self, name: &str) {
+        self.0.start_element(name)
+    }
+    fn end(&mut self) {
+        self.0.end_element()
+    }
+    fn attr(&mut self, key: &str, value: impl std::fmt::Display) {
+        // xmlwriter escapes the delimiter only. Preserve whitespace through XML normalization.
+        let mut v = value.to_string();
+        if v.contains(['&', '<', '\n', '\r', '\t']) {
+            v = v
+                .replace('&', "&amp;")
+                .replace('<', "&lt;")
+                .replace('\n', "&#10;")
+                .replace('\r', "&#13;")
+                .replace('\t', "&#9;");
+        }
+        self.0.write_attribute(key, &v);
+    }
+    fn polys(&mut self, name: &str, offset: &str, polys: &[CubicPoly]) {
+        for p in polys {
+            self.start(name);
+            self.attr(offset, p.s0);
+            for (k, v) in [("a", p.a), ("b", p.b), ("c", p.c), ("d", p.d)] {
+                self.attr(k, v)
+            }
+            self.end();
+        }
+    }
+    fn road(&mut self, r: &RoadSpec, source_id: &str) -> Result<(), CoreError> {
+        self.start("road");
+        self.attr("name", &r.name);
+        self.attr("length", r.length);
+        self.attr("id", &r.id);
+        self.attr("junction", r.junction_id.as_deref().unwrap_or("-1"));
+        self.attr("rule", if r.right_hand_traffic { "RHT" } else { "LHT" });
+        if r.predecessor.is_some() || r.successor.is_some() {
+            self.start("link");
+            for (tag, link) in [("predecessor", &r.predecessor), ("successor", &r.successor)] {
+                let Some(link) = link else { continue };
+                self.start(tag);
+                self.attr(
+                    "elementType",
+                    match link.element_type {
+                        LinkElementType::Road => "road",
+                        LinkElementType::Junction => "junction",
+                    },
+                );
+                self.attr("elementId", &link.element_id);
+                if let Some(point) = link.contact_point {
+                    self.attr("contactPoint", contact(point))
+                }
+                self.end();
+            }
+            self.end();
+        }
+        for t in &r.types {
+            self.start("type");
+            self.attr("s", t.s);
+            self.attr("type", &t.kind);
+            if let Some(speed) = t.speed {
+                self.start("speed");
+                match speed {
+                    RoadSpeed::LimitMps(mps) => self.attr("max", mps),
+                    RoadSpeed::Unlimited => self.attr("max", "no limit"),
+                    RoadSpeed::Undefined => self.attr("max", "undefined"),
+                }
+                self.attr("unit", "m/s");
+                self.end();
+            }
+            self.end();
+        }
+        self.start("planView");
+        for g in &r.geometries {
+            self.geometry(g)
+        }
+        self.end();
+        if !r.elevations.is_empty() {
+            self.start("elevationProfile");
+            self.polys("elevation", "s", &r.elevations);
+            self.end();
+        }
+        if !r.bank_angles.is_empty() {
+            self.start("lateralProfile");
+            self.polys("superelevation", "s", &r.bank_angles);
+            self.end();
+        }
+        self.lanes(r, source_id)?;
+        self.roadside(r);
+        self.end();
+        Ok(())
+    }
+    fn geometry(&mut self, g: &PlanGeometry) {
+        self.start("geometry");
+        for (k, v) in [
+            ("s", g.s),
+            ("x", g.x),
+            ("y", g.y),
+            ("hdg", g.hdg),
+            ("length", g.length),
+        ] {
+            self.attr(k, v)
+        }
+        match g.kind {
+            PlanGeometryKind::Line => self.start("line"),
+            PlanGeometryKind::Arc { curvature } => {
+                self.start("arc");
+                self.attr("curvature", curvature)
+            }
+            PlanGeometryKind::Spiral {
+                curv_start,
+                curv_end,
+            } => {
+                self.start("spiral");
+                self.attr("curvStart", curv_start);
+                self.attr("curvEnd", curv_end)
+            }
+            PlanGeometryKind::ParamPoly3 {
+                a_u,
+                b_u,
+                c_u,
+                d_u,
+                a_v,
+                b_v,
+                c_v,
+                d_v,
+                arc_length_range,
+            } => {
+                self.start("paramPoly3");
+                for (k, v) in [
+                    ("aU", a_u),
+                    ("bU", b_u),
+                    ("cU", c_u),
+                    ("dU", d_u),
+                    ("aV", a_v),
+                    ("bV", b_v),
+                    ("cV", c_v),
+                    ("dV", d_v),
+                ] {
+                    self.attr(k, v)
+                }
+                self.attr(
+                    "pRange",
+                    if arc_length_range {
+                        "arcLength"
+                    } else {
+                        "normalized"
+                    },
+                );
+            }
+        }
+        self.end();
+        self.end();
+    }
+    fn junction(&mut self, j: &JunctionSpec) {
+        self.start("junction");
+        self.attr("name", &j.name);
+        self.attr("id", &j.id);
+        for c in &j.connections {
+            self.start("connection");
+            self.attr("id", &c.id);
+            self.attr("incomingRoad", &c.incoming_road);
+            self.attr("connectingRoad", &c.connecting_road);
+            self.attr("contactPoint", contact(c.contact_point));
+            for l in &c.lane_links {
+                self.start("laneLink");
+                self.attr("from", l.from);
+                self.attr("to", l.to);
+                self.end();
+            }
+            self.end();
+        }
+        self.end();
+    }
+}

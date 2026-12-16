@@ -59,6 +59,9 @@ pub struct MovementBinding {
 #[derive(Debug, Default, Serialize)]
 pub struct SceneTopology {
     pub intervals: Vec<LaneInterval>,
+    pub boundaries: Vec<crate::BoundaryInterval>,
+    /// Indexed by physical source lane. All distances follow its centerline.
+    pub merge_windows: BTreeMap<usize, Vec<movara_core::road_network::MergeWindow>>,
     pub imported: BTreeMap<String, Vec<crate::ImportedMovement>>,
     pub arms: BTreeMap<String, Vec<ArmBinding>>,
     pub movements: BTreeMap<String, Vec<MovementBinding>>,
@@ -145,6 +148,7 @@ impl SceneTopology {
     ) -> Result<Self, CoreError> {
         let mut out = Self::default();
         let Some(net) = net else { return Ok(out) };
+        out.merge_windows = net.merge_windows()?;
         for (original, j) in source.junctions.iter().zip(&layout.junctions) {
             out.imported
                 .insert(j.id.clone(), crate::imported_movements(net, j, original)?);
@@ -274,6 +278,7 @@ impl SceneTopology {
                 });
             }
         }
+        out.boundaries = crate::boundary::boundaries(&out.intervals, net);
         Ok(out)
     }
 
@@ -301,16 +306,19 @@ impl SceneBuild {
             .network
             .as_ref()
             .ok_or_else(|| invalid("No traffic network"))?;
-        let lanes = |loc: &LaneLocation| -> Result<Vec<usize>, CoreError> {
-            let matches = self
-                .topology
-                .at(loc)
-                .filter_map(|i| i.drive)
-                .filter(|&d| {
-                    let lane = &net.driving_lanes[d];
-                    !lane.bicycle_only && !lane.is_junction_lane
-                })
-                .collect::<Vec<_>>();
+        let lanes = |loc: &LaneLocation| -> Result<Vec<(usize, f64)>, CoreError> {
+            let mut matches = vec![];
+            for d in self.topology.at(loc).filter_map(|i| i.drive) {
+                let lane = &net.driving_lanes[d];
+                if lane.bicycle_only || lane.is_junction_lane {
+                    continue;
+                }
+                let origin = self
+                    .spans
+                    .get(&lane.key.road_id)
+                    .map_or(0., |span| span.start);
+                matches.push((d, lane.lane_station(loc.station - origin)?));
+            }
             if matches.is_empty() {
                 return Err(invalid(format!(
                     "No motor lane {} ({}) at {} m",
@@ -320,40 +328,69 @@ impl SceneBuild {
             Ok(matches)
         };
         let goals = lanes(to)?;
-        let mut queue = std::collections::VecDeque::new();
-        let mut prev = BTreeMap::new();
-        for d in lanes(from)? {
-            let start = (d, None);
-            if goals.contains(&d)
-                && (to.station - from.station) * net.driving_lanes[d].road_s_direction >= 0.
-            {
-                return Ok(Some(vec![d]));
-            }
-            prev.insert(start, None);
-            queue.push_back(start);
+        #[derive(Clone, Copy)]
+        struct Visit {
+            lane: usize,
+            approach: Option<usize>,
+            station: f64,
+            parent: Option<usize>,
         }
-        while let Some(state @ (d, approach)) = queue.pop_front() {
+        let mut visits = vec![];
+        let mut earliest = BTreeMap::new();
+        for (lane, station) in lanes(from)? {
+            earliest.insert((lane, None), station);
+            visits.push(Visit {
+                lane,
+                station,
+                approach: None,
+                parent: None,
+            });
+        }
+        // Breadth first, retaining the actual station after lateral motion.
+        // A real circuit can revisit the same lane further upstream. Keep
+        // parent pointers per visit so that the return leg survives pruning.
+        let mut index = 0;
+        while index < visits.len() {
+            let Visit {
+                lane: d,
+                approach,
+                station,
+                ..
+            } = visits[index];
             let lane = &net.driving_lanes[d];
-            for next in net
-                .motor_successors_from(lane, approach)
-                .chain(lane.merge_into)
-            {
-                if goals.contains(&next) {
-                    let mut path = vec![next];
-                    let mut cursor = Some(state);
-                    while let Some(s) = cursor {
-                        path.push(s.0);
-                        cursor = prev[&s]
-                    }
-                    path.reverse();
-                    return Ok(Some(path));
+            if goals.iter().any(|&(goal, end)| goal == d && station <= end) {
+                let mut path = vec![];
+                let mut cursor = Some(index);
+                while let Some(i) = cursor {
+                    path.push(visits[i].lane);
+                    cursor = visits[i].parent;
                 }
-                let dest = (next, net.next_approach(approach, d, next));
-                if let std::collections::btree_map::Entry::Vacant(e) = prev.entry(dest) {
-                    e.insert(Some(state));
-                    queue.push_back(dest);
+                path.reverse();
+                return Ok(Some(path));
+            }
+            let merge = self.topology.merge_windows.get(&d).and_then(|windows| {
+                windows
+                    .iter()
+                    .find_map(|w| w.arrival(net, d, station).map(|s| (w.target, s)))
+            });
+            for (next, arrival) in net
+                .motor_successors_from(lane, approach)
+                .map(|next| (next, 0.))
+                .chain(merge)
+            {
+                let gate = net.next_approach(approach, d, next);
+                let best = earliest.entry((next, gate)).or_insert(f64::INFINITY);
+                if arrival < *best {
+                    *best = arrival;
+                    visits.push(Visit {
+                        lane: next,
+                        approach: gate,
+                        station: arrival,
+                        parent: Some(index),
+                    });
                 }
             }
+            index += 1;
         }
         Ok(None)
     }
