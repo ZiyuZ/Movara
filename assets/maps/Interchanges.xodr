@@ -1,0 +1,2905 @@
+<OpenDRIVE>
+  <header revMajor="1" revMinor="9" name="Interchange Circuit" />
+  <road name="Expressway E 1" length="175" id="10" junction="-1" rule="RHT">
+    <link>
+      <successor elementType="junction" elementId="1000" />
+    </link>
+    <type s="0" type="motorway">
+      <speed max="90" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="-975" y="-2" hdg="0" length="175">
+        <line />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-2" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-3" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Diamond viaduct E" length="600" id="11" junction="-1" rule="RHT">
+    <link>
+      <predecessor elementType="junction" elementId="1000" />
+      <successor elementType="junction" elementId="1001" />
+    </link>
+    <type s="0" type="motorway">
+      <speed max="90" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="-800" y="-2" hdg="0" length="600">
+        <line />
+      </geometry>
+    </planView>
+    <elevationProfile>
+      <elevation s="0" a="0" b="0" c="0" d="0" />
+      <elevation s="70" a="0" b="0" c="0.000540166205" d="-0.00000189532" />
+      <elevation s="260" a="6.5" b="0" c="0" d="0" />
+      <elevation s="340" a="6.5" b="0" c="-0.000540166205" d="0.00000189532" />
+      <elevation s="530" a="0" b="0" c="0" d="0" />
+    </elevationProfile>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-2" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-3" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="40" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="560" type="none" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+    <objects>
+      <bridge id="711" name="Diamond interchange" s="276" length="48" type="concrete" />
+    </objects>
+  </road>
+  <road name="Expressway E 3" length="394.8" id="12" junction="-1" rule="RHT">
+    <link>
+      <predecessor elementType="junction" elementId="1001" />
+      <successor elementType="junction" elementId="1002" />
+    </link>
+    <type s="0" type="motorway">
+      <speed max="90" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="-200" y="-2" hdg="0" length="394.8">
+        <line />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-2" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-3" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Expressway E 4" length="254" id="13" junction="-1" rule="RHT">
+    <link>
+      <predecessor elementType="junction" elementId="1002" />
+      <successor elementType="junction" elementId="1003" />
+    </link>
+    <type s="0" type="motorway">
+      <speed max="90" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="194.8" y="-2" hdg="0" length="254">
+        <line />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-2" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-3" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="47" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="236" type="none" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Expressway E 5" length="102.4" id="14" junction="-1" rule="RHT">
+    <link>
+      <predecessor elementType="junction" elementId="1003" />
+      <successor elementType="junction" elementId="1004" />
+    </link>
+    <type s="0" type="motorway">
+      <speed max="90" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="448.8" y="-2" hdg="0" length="102.4">
+        <line />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-2" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-3" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Expressway E 6" length="254" id="15" junction="-1" rule="RHT">
+    <link>
+      <predecessor elementType="junction" elementId="1004" />
+      <successor elementType="junction" elementId="1005" />
+    </link>
+    <type s="0" type="motorway">
+      <speed max="90" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="551.2" y="-2" hdg="0" length="254">
+        <line />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-2" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-3" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="18" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="207" type="none" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Expressway E 7" length="169.8" id="16" junction="-1" rule="RHT">
+    <link>
+      <predecessor elementType="junction" elementId="1005" />
+    </link>
+    <type s="0" type="motorway">
+      <speed max="90" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="805.2" y="-2" hdg="0" length="169.8">
+        <line />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-2" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-3" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Northway N 1" length="184.8" id="30" junction="-1" rule="RHT">
+    <link>
+      <successor elementType="junction" elementId="1010" />
+    </link>
+    <type s="0" type="motorway">
+      <speed max="90" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="502" y="-490" hdg="1.5707963267949" length="184.8">
+        <line />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-2" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-3" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Northway N 2" length="254" id="31" junction="-1" rule="RHT">
+    <link>
+      <predecessor elementType="junction" elementId="1010" />
+      <successor elementType="junction" elementId="1011" />
+    </link>
+    <type s="0" type="motorway">
+      <speed max="90" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="502" y="-305.2" hdg="1.5707963267949" length="254">
+        <line />
+      </geometry>
+    </planView>
+    <elevationProfile>
+      <elevation s="0" a="0" b="0" c="0" d="0" />
+      <elevation s="50" a="0" b="0" c="0.0006295196281" d="-0.000002384544" />
+      <elevation s="226" a="6.5" b="0" c="0" d="0" />
+    </elevationProfile>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-2" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-3" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="47" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="236" type="none" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Clover viaduct N" length="102.4" id="32" junction="-1" rule="RHT">
+    <link>
+      <predecessor elementType="junction" elementId="1011" />
+      <successor elementType="junction" elementId="1012" />
+    </link>
+    <type s="0" type="motorway">
+      <speed max="90" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="502" y="-51.2" hdg="1.5707963267949" length="102.4">
+        <line />
+      </geometry>
+    </planView>
+    <elevationProfile>
+      <elevation s="0" a="6.5" b="0" c="0" d="0" />
+    </elevationProfile>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-2" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-3" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+    <objects>
+      <bridge id="732" name="Cloverleaf interchange" s="27.2" length="48" type="concrete" />
+    </objects>
+  </road>
+  <road name="Northway N 4" length="254" id="33" junction="-1" rule="RHT">
+    <link>
+      <predecessor elementType="junction" elementId="1012" />
+      <successor elementType="junction" elementId="1013" />
+    </link>
+    <type s="0" type="motorway">
+      <speed max="90" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="502" y="51.2" hdg="1.5707963267949" length="254">
+        <line />
+      </geometry>
+    </planView>
+    <elevationProfile>
+      <elevation s="0" a="6.5" b="0" c="0" d="0" />
+      <elevation s="28" a="6.5" b="0" c="-0.0006295196281" d="0.000002384544" />
+      <elevation s="204" a="0" b="0" c="0" d="0" />
+    </elevationProfile>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-2" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-3" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="18" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="207" type="none" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Northway N 5" length="710.7070600388498" id="34" junction="-1" rule="RHT">
+    <link>
+      <predecessor elementType="junction" elementId="1013" />
+      <successor elementType="junction" elementId="1202" />
+    </link>
+    <type s="0" type="motorway">
+      <speed max="90" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="502" y="305.2" hdg="1.5707963267949" length="349.8">
+        <line />
+      </geometry>
+      <geometry s="349.8" x="502" y="655" hdg="1.5707963267949" length="230.9070600388498">
+        <arc curvature="0.0068027210884" />
+      </geometry>
+      <geometry s="580.7070600388498" x="355" y="802" hdg="3.1415926535898" length="130">
+        <line />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-2" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-3" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Expressway W 1" length="169.8" id="20" junction="-1" rule="RHT">
+    <link>
+      <successor elementType="junction" elementId="1020" />
+    </link>
+    <type s="0" type="motorway">
+      <speed max="90" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="975" y="2" hdg="3.1415926535898" length="169.8">
+        <line />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-2" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-3" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Expressway W 2" length="254" id="21" junction="-1" rule="RHT">
+    <link>
+      <predecessor elementType="junction" elementId="1020" />
+      <successor elementType="junction" elementId="1021" />
+    </link>
+    <type s="0" type="motorway">
+      <speed max="90" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="805.2" y="2" hdg="3.1415926535898" length="254">
+        <line />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-2" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-3" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="47" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="236" type="none" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Expressway W 3" length="102.4" id="22" junction="-1" rule="RHT">
+    <link>
+      <predecessor elementType="junction" elementId="1021" />
+      <successor elementType="junction" elementId="1022" />
+    </link>
+    <type s="0" type="motorway">
+      <speed max="90" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="551.2" y="2" hdg="3.1415926535898" length="102.4">
+        <line />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-2" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-3" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Expressway W 4" length="254" id="23" junction="-1" rule="RHT">
+    <link>
+      <predecessor elementType="junction" elementId="1022" />
+      <successor elementType="junction" elementId="1023" />
+    </link>
+    <type s="0" type="motorway">
+      <speed max="90" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="448.8" y="2" hdg="3.1415926535898" length="254">
+        <line />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-2" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-3" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="18" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="207" type="none" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Expressway W 5" length="394.8" id="24" junction="-1" rule="RHT">
+    <link>
+      <predecessor elementType="junction" elementId="1023" />
+      <successor elementType="junction" elementId="1024" />
+    </link>
+    <type s="0" type="motorway">
+      <speed max="90" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="194.8" y="2" hdg="3.1415926535898" length="394.8">
+        <line />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-2" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-3" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Diamond viaduct W" length="600" id="25" junction="-1" rule="RHT">
+    <link>
+      <predecessor elementType="junction" elementId="1024" />
+      <successor elementType="junction" elementId="1025" />
+    </link>
+    <type s="0" type="motorway">
+      <speed max="90" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="-200" y="2" hdg="3.1415926535898" length="600">
+        <line />
+      </geometry>
+    </planView>
+    <elevationProfile>
+      <elevation s="0" a="0" b="0" c="0" d="0" />
+      <elevation s="70" a="0" b="0" c="0.000540166205" d="-0.00000189532" />
+      <elevation s="260" a="6.5" b="0" c="0" d="0" />
+      <elevation s="340" a="6.5" b="0" c="-0.000540166205" d="0.00000189532" />
+      <elevation s="530" a="0" b="0" c="0" d="0" />
+    </elevationProfile>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-2" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-3" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="40" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="560" type="none" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+    <objects>
+      <bridge id="725" name="Diamond interchange" s="276" length="48" type="concrete" />
+    </objects>
+  </road>
+  <road name="Expressway W 7" length="175" id="26" junction="-1" rule="RHT">
+    <link>
+      <predecessor elementType="junction" elementId="1025" />
+    </link>
+    <type s="0" type="motorway">
+      <speed max="90" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="-800" y="2" hdg="3.1415926535898" length="175">
+        <line />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-2" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-3" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Northway S 1" length="627.4238747316703" id="40" junction="-1" rule="RHT">
+    <link>
+      <predecessor elementType="junction" elementId="1201" />
+      <successor elementType="junction" elementId="1030" />
+    </link>
+    <type s="0" type="motorway">
+      <speed max="90" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="302" y="798" hdg="6.2831853071796" length="53">
+        <line />
+      </geometry>
+      <geometry s="53" x="355" y="798" hdg="6.2831853071796" length="224.6238747316702">
+        <arc curvature="-0.006993006993" />
+      </geometry>
+      <geometry s="277.6238747316702" x="498" y="655" hdg="4.7123889803847" length="349.8">
+        <line />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-2" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-3" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="36" type="solid" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Northway S 2" length="254" id="41" junction="-1" rule="RHT">
+    <link>
+      <predecessor elementType="junction" elementId="1030" />
+      <successor elementType="junction" elementId="1031" />
+    </link>
+    <type s="0" type="motorway">
+      <speed max="90" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="498" y="305.2" hdg="4.7123889803847" length="254">
+        <line />
+      </geometry>
+    </planView>
+    <elevationProfile>
+      <elevation s="0" a="0" b="0" c="0" d="0" />
+      <elevation s="50" a="0" b="0" c="0.0006295196281" d="-0.000002384544" />
+      <elevation s="226" a="6.5" b="0" c="0" d="0" />
+    </elevationProfile>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-2" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-3" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="47" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="236" type="none" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Clover viaduct S" length="102.4" id="42" junction="-1" rule="RHT">
+    <link>
+      <predecessor elementType="junction" elementId="1031" />
+      <successor elementType="junction" elementId="1032" />
+    </link>
+    <type s="0" type="motorway">
+      <speed max="90" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="498" y="51.2" hdg="4.7123889803847" length="102.4">
+        <line />
+      </geometry>
+    </planView>
+    <elevationProfile>
+      <elevation s="0" a="6.5" b="0" c="0" d="0" />
+    </elevationProfile>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-2" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-3" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+    <objects>
+      <bridge id="742" name="Cloverleaf interchange" s="27.2" length="48" type="concrete" />
+    </objects>
+  </road>
+  <road name="Northway S 4" length="254" id="43" junction="-1" rule="RHT">
+    <link>
+      <predecessor elementType="junction" elementId="1032" />
+      <successor elementType="junction" elementId="1033" />
+    </link>
+    <type s="0" type="motorway">
+      <speed max="90" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="498" y="-51.2" hdg="4.7123889803847" length="254">
+        <line />
+      </geometry>
+    </planView>
+    <elevationProfile>
+      <elevation s="0" a="6.5" b="0" c="0" d="0" />
+      <elevation s="28" a="6.5" b="0" c="-0.0006295196281" d="0.000002384544" />
+      <elevation s="204" a="0" b="0" c="0" d="0" />
+    </elevationProfile>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-2" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-3" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="18" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="207" type="none" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Northway S 5" length="184.8" id="44" junction="-1" rule="RHT">
+    <link>
+      <predecessor elementType="junction" elementId="1033" />
+    </link>
+    <type s="0" type="motorway">
+      <speed max="90" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="498" y="-305.2" hdg="4.7123889803847" length="184.8">
+        <line />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-2" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-3" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Loop E–N" length="197.920337176157" id="201" junction="-1" rule="RHT">
+    <link>
+      <predecessor elementType="junction" elementId="1004" />
+      <successor elementType="junction" elementId="1011" />
+    </link>
+    <type s="0" type="rural">
+      <speed max="35" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="551.2" y="-9.2" hdg="0" length="65.9734457253857">
+        <arc curvature="-0.0238095238095" />
+      </geometry>
+      <geometry s="65.9734457253857" x="593.2" y="-51.2" hdg="-1.5707963267949" length="65.9734457253857">
+        <arc curvature="-0.0238095238095" />
+      </geometry>
+      <geometry s="131.9468914507713" x="551.2" y="-93.2" hdg="-3.1415926535898" length="65.9734457253857">
+        <arc curvature="-0.0238095238095" />
+      </geometry>
+    </planView>
+    <elevationProfile>
+      <elevation s="0" a="0" b="0" c="0" d="0" />
+      <elevation s="20" a="0" b="0" c="0.0007819130945" d="-0.0000033008757" />
+      <elevation s="177.920337176157" a="6.5" b="0" c="0" d="0" />
+    </elevationProfile>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="18" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="179.920337176157" type="none" weight="standard" color="white" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Outer E–S" length="464.9557127312894" id="211" junction="-1" rule="RHT">
+    <link>
+      <predecessor elementType="junction" elementId="1002" />
+      <successor elementType="junction" elementId="1033" />
+    </link>
+    <type s="0" type="rural">
+      <speed max="60" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="194.8" y="-9.2" hdg="0" length="464.9557127312894">
+        <arc curvature="-0.0033783783784" />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="47" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="417.9557127312894" type="none" weight="standard" color="white" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Loop N–W" length="197.920337176157" id="202" junction="-1" rule="RHT">
+    <link>
+      <predecessor elementType="junction" elementId="1012" />
+      <successor elementType="junction" elementId="1021" />
+    </link>
+    <type s="0" type="rural">
+      <speed max="35" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="509.2" y="51.2" hdg="1.5707963267949" length="65.9734457253857">
+        <arc curvature="-0.0238095238095" />
+      </geometry>
+      <geometry s="65.9734457253857" x="551.2" y="93.2" hdg="0" length="65.9734457253857">
+        <arc curvature="-0.0238095238095" />
+      </geometry>
+      <geometry s="131.9468914507713" x="593.2" y="51.2" hdg="-1.5707963267949" length="65.9734457253857">
+        <arc curvature="-0.0238095238095" />
+      </geometry>
+    </planView>
+    <elevationProfile>
+      <elevation s="0" a="6.5" b="0" c="0" d="0" />
+      <elevation s="20" a="6.5" b="0" c="-0.0007819130945" d="0.0000033008757" />
+      <elevation s="177.920337176157" a="0" b="0" c="0" d="0" />
+    </elevationProfile>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="18" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="179.920337176157" type="none" weight="standard" color="white" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Outer N–E" length="464.9557127312894" id="212" junction="-1" rule="RHT">
+    <link>
+      <predecessor elementType="junction" elementId="1010" />
+      <successor elementType="junction" elementId="1005" />
+    </link>
+    <type s="0" type="rural">
+      <speed max="60" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="509.2" y="-305.2" hdg="1.5707963267949" length="464.9557127312894">
+        <arc curvature="-0.0033783783784" />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="47" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="417.9557127312894" type="none" weight="standard" color="white" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Loop W–S" length="197.920337176157" id="203" junction="-1" rule="RHT">
+    <link>
+      <predecessor elementType="junction" elementId="1022" />
+      <successor elementType="junction" elementId="1031" />
+    </link>
+    <type s="0" type="rural">
+      <speed max="35" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="448.8" y="9.2" hdg="3.1415926535898" length="65.9734457253857">
+        <arc curvature="-0.0238095238095" />
+      </geometry>
+      <geometry s="65.9734457253857" x="406.8" y="51.2" hdg="1.5707963267949" length="65.9734457253857">
+        <arc curvature="-0.0238095238095" />
+      </geometry>
+      <geometry s="131.9468914507713" x="448.8" y="93.2" hdg="0" length="65.9734457253857">
+        <arc curvature="-0.0238095238095" />
+      </geometry>
+    </planView>
+    <elevationProfile>
+      <elevation s="0" a="0" b="0" c="0" d="0" />
+      <elevation s="20" a="0" b="0" c="0.0007819130945" d="-0.0000033008757" />
+      <elevation s="177.920337176157" a="6.5" b="0" c="0" d="0" />
+    </elevationProfile>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="18" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="179.920337176157" type="none" weight="standard" color="white" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Outer W–N" length="464.9557127312894" id="213" junction="-1" rule="RHT">
+    <link>
+      <predecessor elementType="junction" elementId="1020" />
+      <successor elementType="junction" elementId="1013" />
+    </link>
+    <type s="0" type="rural">
+      <speed max="60" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="805.2" y="9.2" hdg="3.1415926535898" length="464.9557127312894">
+        <arc curvature="-0.0033783783784" />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="47" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="417.9557127312894" type="none" weight="standard" color="white" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Loop S–E" length="197.920337176157" id="204" junction="-1" rule="RHT">
+    <link>
+      <predecessor elementType="junction" elementId="1032" />
+      <successor elementType="junction" elementId="1003" />
+    </link>
+    <type s="0" type="rural">
+      <speed max="35" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="490.8" y="-51.2" hdg="4.7123889803847" length="65.9734457253857">
+        <arc curvature="-0.0238095238095" />
+      </geometry>
+      <geometry s="65.9734457253857" x="448.8" y="-93.2" hdg="3.1415926535898" length="65.9734457253857">
+        <arc curvature="-0.0238095238095" />
+      </geometry>
+      <geometry s="131.9468914507713" x="406.8" y="-51.2" hdg="1.5707963267949" length="65.9734457253857">
+        <arc curvature="-0.0238095238095" />
+      </geometry>
+    </planView>
+    <elevationProfile>
+      <elevation s="0" a="6.5" b="0" c="0" d="0" />
+      <elevation s="20" a="6.5" b="0" c="-0.0007819130945" d="0.0000033008757" />
+      <elevation s="177.920337176157" a="0" b="0" c="0" d="0" />
+    </elevationProfile>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="18" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="179.920337176157" type="none" weight="standard" color="white" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Outer S–W" length="464.9557127312894" id="214" junction="-1" rule="RHT">
+    <link>
+      <predecessor elementType="junction" elementId="1030" />
+      <successor elementType="junction" elementId="1023" />
+    </link>
+    <type s="0" type="rural">
+      <speed max="60" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="490.8" y="305.2" hdg="4.7123889803847" length="464.9557127312894">
+        <arc curvature="-0.0033783783784" />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="47" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="417.9557127312894" type="none" weight="standard" color="white" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Parkway South N" length="368" id="50" junction="-1" rule="RHT">
+    <link>
+      <successor elementType="junction" elementId="501" />
+    </link>
+    <type s="0" type="rural">
+      <speed max="60" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="-498" y="-490" hdg="1.5707963267949" length="368">
+        <line />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-2" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-3" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Parkway South S" length="368" id="54" junction="-1" rule="RHT">
+    <link>
+      <predecessor elementType="junction" elementId="501" />
+    </link>
+    <type s="0" type="rural">
+      <speed max="60" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="-502" y="-122" hdg="-1.5707963267949" length="368">
+        <line />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-2" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-3" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Parkway underpass N" length="116" id="51" junction="-1" rule="RHT">
+    <link>
+      <predecessor elementType="junction" elementId="501" />
+      <successor elementType="junction" elementId="502" />
+    </link>
+    <type s="0" type="rural">
+      <speed max="60" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="-498" y="-58" hdg="1.5707963267949" length="116">
+        <line />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-2" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-3" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Parkway underpass S" length="116" id="53" junction="-1" rule="RHT">
+    <link>
+      <predecessor elementType="junction" elementId="502" />
+      <successor elementType="junction" elementId="501" />
+    </link>
+    <type s="0" type="rural">
+      <speed max="60" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="-502" y="58" hdg="-1.5707963267949" length="116">
+        <line />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-2" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-3" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Parkway North N" length="1163.6238747316702" id="52" junction="-1" rule="RHT">
+    <link>
+      <predecessor elementType="junction" elementId="502" />
+      <successor elementType="junction" elementId="1200" />
+    </link>
+    <type s="0" type="rural">
+      <speed max="70" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="-498" y="122" hdg="1.5707963267949" length="533">
+        <line />
+      </geometry>
+      <geometry s="533" x="-497.9999999999999" y="655" hdg="1.5707963267949" length="224.6238747316702">
+        <arc curvature="-0.006993006993" />
+      </geometry>
+      <geometry s="757.6238747316702" x="-354.9999999999999" y="798" hdg="0" length="406">
+        <line />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-2" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-3" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Parkway North S" length="893.9070600388497" id="55" junction="-1" rule="RHT">
+    <link>
+      <predecessor elementType="junction" elementId="1203" />
+      <successor elementType="junction" elementId="502" />
+    </link>
+    <type s="0" type="rural">
+      <speed max="70" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="-225" y="802" hdg="3.1415926535898" length="130">
+        <line />
+      </geometry>
+      <geometry s="130" x="-355" y="802" hdg="3.1415926535898" length="230.9070600388498">
+        <arc curvature="0.0068027210884" />
+      </geometry>
+      <geometry s="360.9070600388498" x="-502" y="655" hdg="4.7123889803847" length="533">
+        <line />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-2" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-3" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="40" type="solid" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Diamond exit E" length="285.8855332644255" id="61" junction="-1" rule="RHT">
+    <link>
+      <predecessor elementType="junction" elementId="1000" />
+      <successor elementType="junction" elementId="501" />
+    </link>
+    <type s="0" type="rural">
+      <speed max="55" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="-800" y="-9.2" hdg="0" length="127.9427666322128">
+        <arc curvature="-0.0051161388854" />
+      </geometry>
+      <geometry s="127.9427666322128" x="-681" y="-49.6" hdg="-0.654572963478" length="127.9427666322128">
+        <arc curvature="0.0051161388854" />
+      </geometry>
+      <geometry s="255.8855332644255" x="-562" y="-90" hdg="0" length="30">
+        <line />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="40" type="solid" weight="standard" color="white" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+    <objects>
+      <object id="661" type="roadMark" name="StopLine" s="284.8855332644255" t="-1.8" zOffset="0" hdg="1.5707963267949" length="3.6" width="0.35" />
+    </objects>
+    <signals>
+      <signal s="284.8855332644255" t="-4.4" id="561" name="Ramp stop" type="206" subtype="-1" country="DE" orientation="+" zOffset="2" dynamic="no">
+        <validity fromLane="-1" toLane="-1" />
+        <reference elementType="object" elementId="661" type="stopLine" />
+        <semantics>
+          <priority type="stop" />
+        </semantics>
+      </signal>
+    </signals>
+  </road>
+  <road name="Diamond entry E" length="285.8855332644255" id="62" junction="-1" rule="RHT">
+    <link>
+      <predecessor elementType="junction" elementId="501" />
+      <successor elementType="junction" elementId="1001" />
+    </link>
+    <type s="0" type="rural">
+      <speed max="55" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="-468" y="-90" hdg="0" length="30">
+        <line />
+      </geometry>
+      <geometry s="30" x="-438" y="-90" hdg="0" length="127.9427666322128">
+        <arc curvature="0.0051161388854" />
+      </geometry>
+      <geometry s="157.9427666322127" x="-319" y="-49.6" hdg="0.654572963478" length="127.9427666322128">
+        <arc curvature="-0.0051161388854" />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="245.8855332644255" type="none" weight="standard" color="white" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Diamond south turn 1" length="64" id="71" junction="501" rule="RHT">
+    <link>
+      <predecessor elementType="road" elementId="50" contactPoint="end" />
+      <successor elementType="road" elementId="51" contactPoint="start" />
+    </link>
+    <type s="0" type="rural">
+      <speed max="60" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="-490.8" y="-122" hdg="1.5707963267949" length="64">
+        <line />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none" />
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <link>
+              <predecessor id="-3" />
+              <successor id="-3" />
+            </link>
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Diamond south turn 2" length="64" id="72" junction="501" rule="RHT">
+    <link>
+      <predecessor elementType="road" elementId="53" contactPoint="end" />
+      <successor elementType="road" elementId="54" contactPoint="start" />
+    </link>
+    <type s="0" type="rural">
+      <speed max="60" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="-509.2" y="-58" hdg="-1.5707963267949" length="64">
+        <line />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none" />
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <link>
+              <predecessor id="-3" />
+              <successor id="-3" />
+            </link>
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Diamond south turn 3" length="45.0141562509236" id="73" junction="501" rule="RHT">
+    <link>
+      <predecessor elementType="road" elementId="61" contactPoint="end" />
+      <successor elementType="road" elementId="54" contactPoint="start" />
+    </link>
+    <type s="0" type="rural">
+      <speed max="30" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="-532" y="-90" hdg="0" length="35.8141562509236">
+        <arc curvature="-0.0438596491228" />
+      </geometry>
+      <geometry s="35.8141562509236" x="-509.2" y="-112.8" hdg="-1.5707963267949" length="9.2">
+        <line />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none" />
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <link>
+              <predecessor id="-1" />
+              <successor id="-3" />
+            </link>
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Diamond south turn 4" length="52.2654824574367" id="74" junction="501" rule="RHT">
+    <link>
+      <predecessor elementType="road" elementId="61" contactPoint="end" />
+      <successor elementType="road" elementId="51" contactPoint="start" />
+    </link>
+    <type s="0" type="rural">
+      <speed max="30" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="-532" y="-90" hdg="0" length="2">
+        <line />
+      </geometry>
+      <geometry s="2" x="-530" y="-90" hdg="0" length="50.2654824574367">
+        <arc curvature="0.03125" />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none" />
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <link>
+              <predecessor id="-1" />
+              <successor id="-1" />
+            </link>
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Diamond south turn 5" length="45.0141562509236" id="75" junction="501" rule="RHT">
+    <link>
+      <predecessor elementType="road" elementId="50" contactPoint="end" />
+      <successor elementType="road" elementId="62" contactPoint="start" />
+    </link>
+    <type s="0" type="rural">
+      <speed max="30" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="-490.8" y="-122" hdg="1.5707963267949" length="9.2">
+        <line />
+      </geometry>
+      <geometry s="9.2" x="-490.8" y="-112.8" hdg="1.5707963267949" length="35.8141562509236">
+        <arc curvature="-0.0438596491228" />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none" />
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <link>
+              <predecessor id="-3" />
+              <successor id="-1" />
+            </link>
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Diamond south turn 6" length="52.2654824574367" id="76" junction="501" rule="RHT">
+    <link>
+      <predecessor elementType="road" elementId="53" contactPoint="end" />
+      <successor elementType="road" elementId="62" contactPoint="start" />
+    </link>
+    <type s="0" type="rural">
+      <speed max="30" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="-502" y="-58" hdg="-1.5707963267949" length="50.2654824574367">
+        <arc curvature="0.03125" />
+      </geometry>
+      <geometry s="50.2654824574367" x="-470" y="-90" hdg="0" length="2">
+        <line />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none" />
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <link>
+              <predecessor id="-1" />
+              <successor id="-1" />
+            </link>
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Diamond south turn 7" length="64" id="101" junction="501" rule="RHT">
+    <link>
+      <predecessor elementType="road" elementId="50" contactPoint="end" />
+      <successor elementType="road" elementId="51" contactPoint="start" />
+    </link>
+    <type s="0" type="rural">
+      <speed max="60" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="-498" y="-122" hdg="1.5707963267949" length="64">
+        <line />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none" />
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <link>
+              <predecessor id="-1" />
+              <successor id="-1" />
+            </link>
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Diamond south turn 8" length="64" id="102" junction="501" rule="RHT">
+    <link>
+      <predecessor elementType="road" elementId="50" contactPoint="end" />
+      <successor elementType="road" elementId="51" contactPoint="start" />
+    </link>
+    <type s="0" type="rural">
+      <speed max="60" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="-494.4" y="-122" hdg="1.5707963267949" length="64">
+        <line />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none" />
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <link>
+              <predecessor id="-2" />
+              <successor id="-2" />
+            </link>
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Diamond south turn 9" length="64" id="103" junction="501" rule="RHT">
+    <link>
+      <predecessor elementType="road" elementId="53" contactPoint="end" />
+      <successor elementType="road" elementId="54" contactPoint="start" />
+    </link>
+    <type s="0" type="rural">
+      <speed max="60" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="-502" y="-58" hdg="-1.5707963267949" length="64">
+        <line />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none" />
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <link>
+              <predecessor id="-1" />
+              <successor id="-1" />
+            </link>
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Diamond south turn 10" length="64" id="104" junction="501" rule="RHT">
+    <link>
+      <predecessor elementType="road" elementId="53" contactPoint="end" />
+      <successor elementType="road" elementId="54" contactPoint="start" />
+    </link>
+    <type s="0" type="rural">
+      <speed max="60" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="-505.6" y="-58" hdg="-1.5707963267949" length="64">
+        <line />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none" />
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <link>
+              <predecessor id="-2" />
+              <successor id="-2" />
+            </link>
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Diamond exit W" length="285.8855332644255" id="63" junction="-1" rule="RHT">
+    <link>
+      <predecessor elementType="junction" elementId="1024" />
+      <successor elementType="junction" elementId="502" />
+    </link>
+    <type s="0" type="rural">
+      <speed max="55" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="-200" y="9.2" hdg="3.1415926535898" length="127.9427666322128">
+        <arc curvature="-0.0051161388854" />
+      </geometry>
+      <geometry s="127.9427666322128" x="-319" y="49.6" hdg="2.4870196901118" length="127.9427666322128">
+        <arc curvature="0.0051161388854" />
+      </geometry>
+      <geometry s="255.8855332644255" x="-438" y="90.0000000000001" hdg="3.1415926535898" length="30">
+        <line />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="40" type="solid" weight="standard" color="white" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+    <objects>
+      <object id="663" type="roadMark" name="StopLine" s="284.8855332644255" t="-1.8" zOffset="0" hdg="1.5707963267949" length="3.6" width="0.35" />
+    </objects>
+    <signals>
+      <signal s="284.8855332644255" t="-4.4" id="563" name="Ramp stop" type="206" subtype="-1" country="DE" orientation="+" zOffset="2" dynamic="no">
+        <validity fromLane="-1" toLane="-1" />
+        <reference elementType="object" elementId="663" type="stopLine" />
+        <semantics>
+          <priority type="stop" />
+        </semantics>
+      </signal>
+    </signals>
+  </road>
+  <road name="Diamond entry W" length="285.8855332644255" id="64" junction="-1" rule="RHT">
+    <link>
+      <predecessor elementType="junction" elementId="502" />
+      <successor elementType="junction" elementId="1025" />
+    </link>
+    <type s="0" type="rural">
+      <speed max="55" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="-532" y="90" hdg="3.1415926535898" length="30">
+        <line />
+      </geometry>
+      <geometry s="30" x="-562" y="90" hdg="3.1415926535898" length="127.9427666322128">
+        <arc curvature="0.0051161388854" />
+      </geometry>
+      <geometry s="157.9427666322127" x="-681" y="49.6" hdg="3.7961656170678" length="127.9427666322128">
+        <arc curvature="-0.0051161388854" />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="245.8855332644255" type="none" weight="standard" color="white" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Diamond north turn 1" length="64" id="77" junction="502" rule="RHT">
+    <link>
+      <predecessor elementType="road" elementId="55" contactPoint="end" />
+      <successor elementType="road" elementId="53" contactPoint="start" />
+    </link>
+    <type s="0" type="rural">
+      <speed max="60" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="-509.2" y="122" hdg="4.7123889803847" length="64">
+        <line />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none" />
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <link>
+              <predecessor id="-3" />
+              <successor id="-3" />
+            </link>
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Diamond north turn 2" length="64" id="78" junction="502" rule="RHT">
+    <link>
+      <predecessor elementType="road" elementId="51" contactPoint="end" />
+      <successor elementType="road" elementId="52" contactPoint="start" />
+    </link>
+    <type s="0" type="rural">
+      <speed max="60" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="-490.8" y="58" hdg="1.5707963267949" length="64">
+        <line />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none" />
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <link>
+              <predecessor id="-3" />
+              <successor id="-3" />
+            </link>
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Diamond north turn 3" length="45.0141562509236" id="79" junction="502" rule="RHT">
+    <link>
+      <predecessor elementType="road" elementId="63" contactPoint="end" />
+      <successor elementType="road" elementId="52" contactPoint="start" />
+    </link>
+    <type s="0" type="rural">
+      <speed max="30" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="-468" y="90" hdg="3.1415926535898" length="35.8141562509236">
+        <arc curvature="-0.0438596491228" />
+      </geometry>
+      <geometry s="35.8141562509236" x="-490.8" y="112.8" hdg="1.5707963267949" length="9.2">
+        <line />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none" />
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <link>
+              <predecessor id="-1" />
+              <successor id="-3" />
+            </link>
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Diamond north turn 4" length="52.2654824574367" id="80" junction="502" rule="RHT">
+    <link>
+      <predecessor elementType="road" elementId="63" contactPoint="end" />
+      <successor elementType="road" elementId="53" contactPoint="start" />
+    </link>
+    <type s="0" type="rural">
+      <speed max="30" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="-468" y="90" hdg="3.1415926535898" length="2">
+        <line />
+      </geometry>
+      <geometry s="2" x="-470" y="90" hdg="3.1415926535898" length="50.2654824574367">
+        <arc curvature="0.03125" />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none" />
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <link>
+              <predecessor id="-1" />
+              <successor id="-1" />
+            </link>
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Diamond north turn 5" length="45.0141562509236" id="81" junction="502" rule="RHT">
+    <link>
+      <predecessor elementType="road" elementId="55" contactPoint="end" />
+      <successor elementType="road" elementId="64" contactPoint="start" />
+    </link>
+    <type s="0" type="rural">
+      <speed max="30" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="-509.2" y="122" hdg="4.7123889803847" length="9.2">
+        <line />
+      </geometry>
+      <geometry s="9.2" x="-509.2" y="112.8" hdg="4.7123889803847" length="35.8141562509236">
+        <arc curvature="-0.0438596491228" />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none" />
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <link>
+              <predecessor id="-3" />
+              <successor id="-1" />
+            </link>
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Diamond north turn 6" length="52.2654824574367" id="82" junction="502" rule="RHT">
+    <link>
+      <predecessor elementType="road" elementId="51" contactPoint="end" />
+      <successor elementType="road" elementId="64" contactPoint="start" />
+    </link>
+    <type s="0" type="rural">
+      <speed max="30" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="-498" y="58" hdg="1.5707963267949" length="50.2654824574367">
+        <arc curvature="0.03125" />
+      </geometry>
+      <geometry s="50.2654824574367" x="-530" y="90" hdg="3.1415926535898" length="2">
+        <line />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none" />
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <link>
+              <predecessor id="-1" />
+              <successor id="-1" />
+            </link>
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Diamond north turn 7" length="64" id="105" junction="502" rule="RHT">
+    <link>
+      <predecessor elementType="road" elementId="55" contactPoint="end" />
+      <successor elementType="road" elementId="53" contactPoint="start" />
+    </link>
+    <type s="0" type="rural">
+      <speed max="60" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="-502" y="122" hdg="4.7123889803847" length="64">
+        <line />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none" />
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <link>
+              <predecessor id="-1" />
+              <successor id="-1" />
+            </link>
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Diamond north turn 8" length="64" id="106" junction="502" rule="RHT">
+    <link>
+      <predecessor elementType="road" elementId="55" contactPoint="end" />
+      <successor elementType="road" elementId="53" contactPoint="start" />
+    </link>
+    <type s="0" type="rural">
+      <speed max="60" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="-505.6" y="122" hdg="4.7123889803847" length="64">
+        <line />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none" />
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <link>
+              <predecessor id="-2" />
+              <successor id="-2" />
+            </link>
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Diamond north turn 9" length="64" id="107" junction="502" rule="RHT">
+    <link>
+      <predecessor elementType="road" elementId="51" contactPoint="end" />
+      <successor elementType="road" elementId="52" contactPoint="start" />
+    </link>
+    <type s="0" type="rural">
+      <speed max="60" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="-498" y="58" hdg="1.5707963267949" length="64">
+        <line />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none" />
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <link>
+              <predecessor id="-1" />
+              <successor id="-1" />
+            </link>
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Diamond north turn 10" length="64" id="108" junction="502" rule="RHT">
+    <link>
+      <predecessor elementType="road" elementId="51" contactPoint="end" />
+      <successor elementType="road" elementId="52" contactPoint="start" />
+    </link>
+    <type s="0" type="rural">
+      <speed max="60" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="-494.4" y="58" hdg="1.5707963267949" length="64">
+        <line />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none" />
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <link>
+              <predecessor id="-2" />
+              <successor id="-2" />
+            </link>
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Northern link E" length="251" id="90" junction="-1" rule="RHT">
+    <link>
+      <predecessor elementType="junction" elementId="1200" />
+      <successor elementType="junction" elementId="1201" />
+    </link>
+    <type s="0" type="motorway">
+      <speed max="80" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="51" y="798" hdg="0" length="251">
+        <line />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-2" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-3" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="18" type="solid" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Northern link W" length="450" id="91" junction="-1" rule="RHT">
+    <link>
+      <predecessor elementType="junction" elementId="1202" />
+      <successor elementType="junction" elementId="1203" />
+    </link>
+    <type s="0" type="motorway">
+      <speed max="80" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="225" y="802" hdg="3.1415926535898" length="450">
+        <line />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-2" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+          </lane>
+          <lane id="-3" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="40" type="solid" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Northern spur N" length="195" id="92" junction="-1" rule="RHT">
+    <link>
+      <predecessor elementType="junction" elementId="1204" />
+    </link>
+    <type s="0" type="rural">
+      <speed max="65" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="5" y="1029.2" hdg="1.5707963267949" length="195">
+        <line />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="35" type="solid" weight="standard" color="white" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Northern spur S" length="195" id="93" junction="-1" rule="RHT">
+    <link>
+      <successor elementType="junction" elementId="1205" />
+    </link>
+    <type s="0" type="rural">
+      <speed max="65" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="-5" y="1224.2" hdg="-1.5707963267949" length="195">
+        <line />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Trumpet loop E–N" length="501.1698930976957" id="301" junction="-1" rule="RHT">
+    <link>
+      <predecessor elementType="junction" elementId="1200" />
+      <successor elementType="junction" elementId="1204" />
+    </link>
+    <type s="0" type="rural">
+      <speed max="35" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="51" y="790.8" hdg="0" length="72.2566310325652">
+        <arc curvature="-0.0217391304348" />
+      </geometry>
+      <geometry s="72.2566310325652" x="97" y="744.8" hdg="-1.5707963267949" length="72.2566310325652">
+        <arc curvature="-0.0217391304348" />
+      </geometry>
+      <geometry s="144.5132620651305" x="51" y="698.8" hdg="-3.1415926535898" length="72.2566310325652">
+        <arc curvature="-0.0217391304348" />
+      </geometry>
+      <geometry s="216.7698930976957" x="5" y="744.8" hdg="-4.7123889803847" length="284.4">
+        <line />
+      </geometry>
+    </planView>
+    <elevationProfile>
+      <elevation s="0" a="0" b="0" c="0" d="0" />
+      <elevation s="18" a="0" b="0" c="0.0005590116656" d="-0.0000019953668" />
+      <elevation s="204.7698930976957" a="6.5" b="0" c="0" d="0" />
+      <elevation s="303.9698930976957" a="6.5" b="0" c="-0.000741195735" d="0.0000030464272" />
+      <elevation s="466.1698930976957" a="0" b="0" c="0" d="0" />
+    </elevationProfile>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="18" type="solid" weight="standard" color="white" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+    <objects>
+      <bridge id="1001" name="Trumpet interchange" s="247.9698930976957" length="48" type="concrete" />
+    </objects>
+  </road>
+  <road name="Trumpet flyover S–E" length="650.1446083961358" id="302" junction="-1" rule="RHT">
+    <link>
+      <predecessor elementType="junction" elementId="1205" />
+      <successor elementType="junction" elementId="1201" />
+    </link>
+    <type s="0" type="rural">
+      <speed max="45" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="-5" y="1029.2" hdg="-1.5707963267949" length="284.4">
+        <line />
+      </geometry>
+      <geometry s="284.4" x="-5" y="744.8000000000001" hdg="-1.5707963267949" length="87.9645943005142">
+        <arc curvature="0.0178571428571" />
+      </geometry>
+      <geometry s="372.3645943005142" x="51" y="688.8000000000001" hdg="0" length="138.8900070478108">
+        <arc curvature="0.005558204482" />
+      </geometry>
+      <geometry s="511.254601348325" x="176.5" y="739.8000000000001" hdg="0.7719790596759" length="138.8900070478108">
+        <arc curvature="-0.005558204482" />
+      </geometry>
+    </planView>
+    <elevationProfile>
+      <elevation s="0" a="0" b="0" c="0" d="0" />
+      <elevation s="35" a="0" b="0" c="0.000741195735" d="-0.0000030464272" />
+      <elevation s="197.2" a="6.5" b="0" c="0" d="0" />
+      <elevation s="284.4" a="6.5" b="0" c="-0.000402892562" d="0.0000012208866" />
+      <elevation s="504.4" a="0" b="0" c="0" d="0" />
+    </elevationProfile>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="35" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="614.1446083961358" type="none" weight="standard" color="white" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+    <objects>
+      <bridge id="1002" name="Trumpet interchange" s="205.2" length="48" type="concrete" />
+    </objects>
+  </road>
+  <road name="Trumpet outer W–N" length="345.5751918948773" id="303" junction="-1" rule="RHT">
+    <link>
+      <predecessor elementType="junction" elementId="1202" />
+      <successor elementType="junction" elementId="1204" />
+    </link>
+    <type s="0" type="rural">
+      <speed max="60" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="225" y="809.2" hdg="3.1415926535898" length="345.5751918948773">
+        <arc curvature="-0.0045454545455" />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="40" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="310.5751918948773" type="none" weight="standard" color="white" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <road name="Trumpet outer S–W" length="345.5751918948773" id="304" junction="-1" rule="RHT">
+    <link>
+      <predecessor elementType="junction" elementId="1205" />
+      <successor elementType="junction" elementId="1203" />
+    </link>
+    <type s="0" type="rural">
+      <speed max="60" unit="km/h" />
+    </type>
+    <planView>
+      <geometry s="0" x="-5" y="1029.2" hdg="-1.5707963267949" length="345.5751918948773">
+        <arc curvature="-0.0045454545455" />
+      </geometry>
+    </planView>
+    <lanes layer="permanent">
+      <laneSection s="0">
+        <center>
+          <lane id="0" type="none">
+            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="35" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="305.5751918948773" type="none" weight="standard" color="white" width="0.15" />
+          </lane>
+        </center>
+        <right>
+          <lane id="-1" type="driving">
+            <width sOffset="0" a="3.6" b="0" c="0" d="0" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+  <junction id="1000" name="Diamond E exit 61" type="direct">
+    <connection id="0" incomingRoad="10" contactPoint="start" linkedRoad="11">
+      <laneLink from="-1" to="-1" />
+      <laneLink from="-2" to="-2" />
+      <laneLink from="-3" to="-3" overlapZone="40" />
+    </connection>
+    <connection id="1" incomingRoad="10" contactPoint="start" linkedRoad="61">
+      <laneLink from="-3" to="-1" overlapZone="40" />
+    </connection>
+  </junction>
+  <junction id="1001" name="Diamond E merge 62" type="direct">
+    <connection id="0" incomingRoad="11" contactPoint="start" linkedRoad="12">
+      <laneLink from="-1" to="-1" />
+      <laneLink from="-2" to="-2" />
+      <laneLink from="-3" to="-3" overlapZone="40" />
+    </connection>
+    <connection id="1" incomingRoad="62" contactPoint="start" linkedRoad="12">
+      <laneLink from="-1" to="-3" overlapZone="40" />
+    </connection>
+  </junction>
+  <junction id="1002" name="Clover E exit 211" type="direct">
+    <connection id="0" incomingRoad="12" contactPoint="start" linkedRoad="13">
+      <laneLink from="-1" to="-1" />
+      <laneLink from="-2" to="-2" />
+      <laneLink from="-3" to="-3" overlapZone="47" />
+    </connection>
+    <connection id="1" incomingRoad="12" contactPoint="start" linkedRoad="211">
+      <laneLink from="-3" to="-1" overlapZone="47" />
+    </connection>
+  </junction>
+  <junction id="1003" name="Clover E merge 204" type="direct">
+    <connection id="0" incomingRoad="13" contactPoint="start" linkedRoad="14">
+      <laneLink from="-1" to="-1" />
+      <laneLink from="-2" to="-2" />
+      <laneLink from="-3" to="-3" overlapZone="18" />
+    </connection>
+    <connection id="1" incomingRoad="204" contactPoint="start" linkedRoad="14">
+      <laneLink from="-1" to="-3" overlapZone="18" />
+    </connection>
+  </junction>
+  <junction id="1004" name="Clover E exit 201" type="direct">
+    <connection id="0" incomingRoad="14" contactPoint="start" linkedRoad="15">
+      <laneLink from="-1" to="-1" />
+      <laneLink from="-2" to="-2" />
+      <laneLink from="-3" to="-3" overlapZone="18" />
+    </connection>
+    <connection id="1" incomingRoad="14" contactPoint="start" linkedRoad="201">
+      <laneLink from="-3" to="-1" overlapZone="18" />
+    </connection>
+  </junction>
+  <junction id="1005" name="Clover E merge 212" type="direct">
+    <connection id="0" incomingRoad="15" contactPoint="start" linkedRoad="16">
+      <laneLink from="-1" to="-1" />
+      <laneLink from="-2" to="-2" />
+      <laneLink from="-3" to="-3" overlapZone="47" />
+    </connection>
+    <connection id="1" incomingRoad="212" contactPoint="start" linkedRoad="16">
+      <laneLink from="-1" to="-3" overlapZone="47" />
+    </connection>
+  </junction>
+  <junction id="1010" name="Clover N exit 212" type="direct">
+    <connection id="0" incomingRoad="30" contactPoint="start" linkedRoad="31">
+      <laneLink from="-1" to="-1" />
+      <laneLink from="-2" to="-2" />
+      <laneLink from="-3" to="-3" overlapZone="47" />
+    </connection>
+    <connection id="1" incomingRoad="30" contactPoint="start" linkedRoad="212">
+      <laneLink from="-3" to="-1" overlapZone="47" />
+    </connection>
+  </junction>
+  <junction id="1011" name="Clover N merge 201" type="direct">
+    <connection id="0" incomingRoad="31" contactPoint="start" linkedRoad="32">
+      <laneLink from="-1" to="-1" />
+      <laneLink from="-2" to="-2" />
+      <laneLink from="-3" to="-3" overlapZone="18" />
+    </connection>
+    <connection id="1" incomingRoad="201" contactPoint="start" linkedRoad="32">
+      <laneLink from="-1" to="-3" overlapZone="18" />
+    </connection>
+  </junction>
+  <junction id="1012" name="Clover N exit 202" type="direct">
+    <connection id="0" incomingRoad="32" contactPoint="start" linkedRoad="33">
+      <laneLink from="-1" to="-1" />
+      <laneLink from="-2" to="-2" />
+      <laneLink from="-3" to="-3" overlapZone="18" />
+    </connection>
+    <connection id="1" incomingRoad="32" contactPoint="start" linkedRoad="202">
+      <laneLink from="-3" to="-1" overlapZone="18" />
+    </connection>
+  </junction>
+  <junction id="1013" name="Clover N merge 213" type="direct">
+    <connection id="0" incomingRoad="33" contactPoint="start" linkedRoad="34">
+      <laneLink from="-1" to="-1" />
+      <laneLink from="-2" to="-2" />
+      <laneLink from="-3" to="-3" overlapZone="47" />
+    </connection>
+    <connection id="1" incomingRoad="213" contactPoint="start" linkedRoad="34">
+      <laneLink from="-1" to="-3" overlapZone="47" />
+    </connection>
+  </junction>
+  <junction id="1020" name="Clover W exit 213" type="direct">
+    <connection id="0" incomingRoad="20" contactPoint="start" linkedRoad="21">
+      <laneLink from="-1" to="-1" />
+      <laneLink from="-2" to="-2" />
+      <laneLink from="-3" to="-3" overlapZone="47" />
+    </connection>
+    <connection id="1" incomingRoad="20" contactPoint="start" linkedRoad="213">
+      <laneLink from="-3" to="-1" overlapZone="47" />
+    </connection>
+  </junction>
+  <junction id="1021" name="Clover W merge 202" type="direct">
+    <connection id="0" incomingRoad="21" contactPoint="start" linkedRoad="22">
+      <laneLink from="-1" to="-1" />
+      <laneLink from="-2" to="-2" />
+      <laneLink from="-3" to="-3" overlapZone="18" />
+    </connection>
+    <connection id="1" incomingRoad="202" contactPoint="start" linkedRoad="22">
+      <laneLink from="-1" to="-3" overlapZone="18" />
+    </connection>
+  </junction>
+  <junction id="1022" name="Clover W exit 203" type="direct">
+    <connection id="0" incomingRoad="22" contactPoint="start" linkedRoad="23">
+      <laneLink from="-1" to="-1" />
+      <laneLink from="-2" to="-2" />
+      <laneLink from="-3" to="-3" overlapZone="18" />
+    </connection>
+    <connection id="1" incomingRoad="22" contactPoint="start" linkedRoad="203">
+      <laneLink from="-3" to="-1" overlapZone="18" />
+    </connection>
+  </junction>
+  <junction id="1023" name="Clover W merge 214" type="direct">
+    <connection id="0" incomingRoad="23" contactPoint="start" linkedRoad="24">
+      <laneLink from="-1" to="-1" />
+      <laneLink from="-2" to="-2" />
+      <laneLink from="-3" to="-3" overlapZone="47" />
+    </connection>
+    <connection id="1" incomingRoad="214" contactPoint="start" linkedRoad="24">
+      <laneLink from="-1" to="-3" overlapZone="47" />
+    </connection>
+  </junction>
+  <junction id="1024" name="Diamond W exit 63" type="direct">
+    <connection id="0" incomingRoad="24" contactPoint="start" linkedRoad="25">
+      <laneLink from="-1" to="-1" />
+      <laneLink from="-2" to="-2" />
+      <laneLink from="-3" to="-3" overlapZone="40" />
+    </connection>
+    <connection id="1" incomingRoad="24" contactPoint="start" linkedRoad="63">
+      <laneLink from="-3" to="-1" overlapZone="40" />
+    </connection>
+  </junction>
+  <junction id="1025" name="Diamond W merge 64" type="direct">
+    <connection id="0" incomingRoad="25" contactPoint="start" linkedRoad="26">
+      <laneLink from="-1" to="-1" />
+      <laneLink from="-2" to="-2" />
+      <laneLink from="-3" to="-3" overlapZone="40" />
+    </connection>
+    <connection id="1" incomingRoad="64" contactPoint="start" linkedRoad="26">
+      <laneLink from="-1" to="-3" overlapZone="40" />
+    </connection>
+  </junction>
+  <junction id="1030" name="Clover S exit 214" type="direct">
+    <connection id="0" incomingRoad="40" contactPoint="start" linkedRoad="41">
+      <laneLink from="-1" to="-1" />
+      <laneLink from="-2" to="-2" />
+      <laneLink from="-3" to="-3" overlapZone="47" />
+    </connection>
+    <connection id="1" incomingRoad="40" contactPoint="start" linkedRoad="214">
+      <laneLink from="-3" to="-1" overlapZone="47" />
+    </connection>
+  </junction>
+  <junction id="1031" name="Clover S merge 203" type="direct">
+    <connection id="0" incomingRoad="41" contactPoint="start" linkedRoad="42">
+      <laneLink from="-1" to="-1" />
+      <laneLink from="-2" to="-2" />
+      <laneLink from="-3" to="-3" overlapZone="18" />
+    </connection>
+    <connection id="1" incomingRoad="203" contactPoint="start" linkedRoad="42">
+      <laneLink from="-1" to="-3" overlapZone="18" />
+    </connection>
+  </junction>
+  <junction id="1032" name="Clover S exit 204" type="direct">
+    <connection id="0" incomingRoad="42" contactPoint="start" linkedRoad="43">
+      <laneLink from="-1" to="-1" />
+      <laneLink from="-2" to="-2" />
+      <laneLink from="-3" to="-3" overlapZone="18" />
+    </connection>
+    <connection id="1" incomingRoad="42" contactPoint="start" linkedRoad="204">
+      <laneLink from="-3" to="-1" overlapZone="18" />
+    </connection>
+  </junction>
+  <junction id="1033" name="Clover S merge 211" type="direct">
+    <connection id="0" incomingRoad="43" contactPoint="start" linkedRoad="44">
+      <laneLink from="-1" to="-1" />
+      <laneLink from="-2" to="-2" />
+      <laneLink from="-3" to="-3" overlapZone="47" />
+    </connection>
+    <connection id="1" incomingRoad="211" contactPoint="start" linkedRoad="44">
+      <laneLink from="-1" to="-3" overlapZone="47" />
+    </connection>
+  </junction>
+  <junction id="501" name="Diamond south" type="default">
+    <connection id="0" incomingRoad="50" contactPoint="start" connectingRoad="71">
+      <laneLink from="-3" to="-1" />
+    </connection>
+    <connection id="1" incomingRoad="53" contactPoint="start" connectingRoad="72">
+      <laneLink from="-3" to="-1" />
+    </connection>
+    <connection id="2" incomingRoad="61" contactPoint="start" connectingRoad="73">
+      <laneLink from="-1" to="-1" />
+    </connection>
+    <connection id="3" incomingRoad="61" contactPoint="start" connectingRoad="74">
+      <laneLink from="-1" to="-1" />
+    </connection>
+    <connection id="4" incomingRoad="50" contactPoint="start" connectingRoad="75">
+      <laneLink from="-3" to="-1" />
+    </connection>
+    <connection id="5" incomingRoad="53" contactPoint="start" connectingRoad="76">
+      <laneLink from="-1" to="-1" />
+    </connection>
+    <connection id="6" incomingRoad="50" contactPoint="start" connectingRoad="101">
+      <laneLink from="-1" to="-1" />
+    </connection>
+    <connection id="7" incomingRoad="50" contactPoint="start" connectingRoad="102">
+      <laneLink from="-2" to="-1" />
+    </connection>
+    <connection id="8" incomingRoad="53" contactPoint="start" connectingRoad="103">
+      <laneLink from="-1" to="-1" />
+    </connection>
+    <connection id="9" incomingRoad="53" contactPoint="start" connectingRoad="104">
+      <laneLink from="-2" to="-1" />
+    </connection>
+    <priority high="50" low="61" />
+    <priority high="53" low="61" />
+  </junction>
+  <junction id="502" name="Diamond north" type="default">
+    <connection id="0" incomingRoad="55" contactPoint="start" connectingRoad="77">
+      <laneLink from="-3" to="-1" />
+    </connection>
+    <connection id="1" incomingRoad="51" contactPoint="start" connectingRoad="78">
+      <laneLink from="-3" to="-1" />
+    </connection>
+    <connection id="2" incomingRoad="63" contactPoint="start" connectingRoad="79">
+      <laneLink from="-1" to="-1" />
+    </connection>
+    <connection id="3" incomingRoad="63" contactPoint="start" connectingRoad="80">
+      <laneLink from="-1" to="-1" />
+    </connection>
+    <connection id="4" incomingRoad="55" contactPoint="start" connectingRoad="81">
+      <laneLink from="-3" to="-1" />
+    </connection>
+    <connection id="5" incomingRoad="51" contactPoint="start" connectingRoad="82">
+      <laneLink from="-1" to="-1" />
+    </connection>
+    <connection id="6" incomingRoad="55" contactPoint="start" connectingRoad="105">
+      <laneLink from="-1" to="-1" />
+    </connection>
+    <connection id="7" incomingRoad="55" contactPoint="start" connectingRoad="106">
+      <laneLink from="-2" to="-1" />
+    </connection>
+    <connection id="8" incomingRoad="51" contactPoint="start" connectingRoad="107">
+      <laneLink from="-1" to="-1" />
+    </connection>
+    <connection id="9" incomingRoad="51" contactPoint="start" connectingRoad="108">
+      <laneLink from="-2" to="-1" />
+    </connection>
+    <priority high="55" low="63" />
+    <priority high="51" low="63" />
+  </junction>
+  <junction id="1200" name="Trumpet exit 301" type="direct">
+    <connection id="0" incomingRoad="52" contactPoint="start" linkedRoad="90">
+      <laneLink from="-1" to="-1" />
+      <laneLink from="-2" to="-2" />
+      <laneLink from="-3" to="-3" overlapZone="18" />
+    </connection>
+    <connection id="1" incomingRoad="52" contactPoint="start" linkedRoad="301">
+      <laneLink from="-3" to="-1" overlapZone="18" />
+    </connection>
+  </junction>
+  <junction id="1201" name="Trumpet merge 302" type="direct">
+    <connection id="0" incomingRoad="90" contactPoint="start" linkedRoad="40">
+      <laneLink from="-1" to="-1" />
+      <laneLink from="-2" to="-2" />
+      <laneLink from="-3" to="-3" overlapZone="36" />
+    </connection>
+    <connection id="1" incomingRoad="302" contactPoint="start" linkedRoad="40">
+      <laneLink from="-1" to="-3" overlapZone="36" />
+    </connection>
+  </junction>
+  <junction id="1202" name="Trumpet exit 303" type="direct">
+    <connection id="0" incomingRoad="34" contactPoint="start" linkedRoad="91">
+      <laneLink from="-1" to="-1" />
+      <laneLink from="-2" to="-2" />
+      <laneLink from="-3" to="-3" overlapZone="40" />
+    </connection>
+    <connection id="1" incomingRoad="34" contactPoint="start" linkedRoad="303">
+      <laneLink from="-3" to="-1" overlapZone="40" />
+    </connection>
+  </junction>
+  <junction id="1203" name="Trumpet merge 304" type="direct">
+    <connection id="0" incomingRoad="91" contactPoint="start" linkedRoad="55">
+      <laneLink from="-1" to="-1" />
+      <laneLink from="-2" to="-2" />
+      <laneLink from="-3" to="-3" overlapZone="40" />
+    </connection>
+    <connection id="1" incomingRoad="304" contactPoint="start" linkedRoad="55">
+      <laneLink from="-1" to="-3" overlapZone="40" />
+    </connection>
+  </junction>
+  <junction id="1204" name="Trumpet north merge" type="direct">
+    <connection id="0" incomingRoad="301" contactPoint="start" linkedRoad="92">
+      <laneLink from="-1" to="-1" overlapZone="35" />
+    </connection>
+    <connection id="1" incomingRoad="303" contactPoint="start" linkedRoad="92">
+      <laneLink from="-1" to="-1" overlapZone="35" />
+    </connection>
+  </junction>
+  <junction id="1205" name="Trumpet south fork" type="direct">
+    <connection id="0" incomingRoad="93" contactPoint="start" linkedRoad="302">
+      <laneLink from="-1" to="-1" overlapZone="35" />
+    </connection>
+    <connection id="1" incomingRoad="93" contactPoint="start" linkedRoad="304">
+      <laneLink from="-1" to="-1" overlapZone="35" />
+    </connection>
+  </junction>
+</OpenDRIVE>

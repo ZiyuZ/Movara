@@ -119,9 +119,12 @@ just test-python
 cargo build --locked -p movara-scene --bin movara-scene
 uv run scripts/audit_opendrive.py --strict-semantics --schema "$ODR/xsd_schema_files/OpenDRIVE_Core.xsd" \
   "$ODR/examples_and_use-cases" assets/maps/Town10HD_Opt/Town10HD_Opt.xodr \
-  assets/maps/RoadLab.movara.json crates/movara-scene/tests/fixtures/{signals,walking,direct_fork,structures}.xodr \
+  assets/maps/RoadLab.movara.json assets/maps/Interchanges.xodr \
+  crates/movara-scene/tests/fixtures/{signals,walking,direct_fork,structures}.xodr \
   > .cache/opendrive-audit.json
 ```
+
+[三互通环线](workbench.md#三互通环线)的路网由 `uv run --no-project python scripts/generate_interchanges.py` 生成。该命令会覆盖 `assets/maps/Interchanges.xodr`。修改生成器后运行 `cargo test --locked -p movara-scene --test interchanges`，核对接缝、路线、桥面高差与交通试跑。再用上面的命令检查交换结果。
 
 `stage` 指出失败阶段。导入时也会编译工程。`passed` 表示工程通过校验、导出、同库回读和输出 XSD 检查。原始文件的 `input_xsd_errors` 单独列出，旧版本输入可能不符合 1.9 结构。施工层校验失败单独计入 `roadworks_errors`。主流程或施工校验失败时进程退出码为 1。
 

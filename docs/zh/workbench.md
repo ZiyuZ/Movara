@@ -60,7 +60,7 @@ Movara 以本地工程为中心，面向道路场景制作、微观交通仿真�
 
 工作台与三维渲染原型仅在本地开发环境提供。具备 `workbench/prototype.just` 时，在仓库根目录执行 `just workbench`，打开 `http://localhost:4173/`。开发环境与自动化测试见[开发指南](development.md#工作台开发与桌面联调)。以下步骤使用参数化道路工程和独立平面地图。后续各节描述完整工作台的设计。
 
-1. 从首页或 **File → Example projects** 打开示例。选择 **Harbor Avenue** 体验多车道道路、路口和横道编辑，选择 **Town10 HD** 查看导入的城市路网，选择 **School Street** 查看分时限速与过街路径，选择 **Junction study** 查看改造后的路口，选择 **Road lab** 对比环岛和立体交叉，选择 **Willow Circle** 体验双车道环岛与渐变。也可以用 **Import Project** 选择 OpenDRIVE 的 `.xodr` 或 Movara v2 的 `.movara.json` 文件。右侧 **Source-only elements** 统计仅在源文件中保留的元素。
+1. 从首页或 **File → Example projects** 打开示例。选择 **Harbor Avenue** 体验多车道道路、路口和横道编辑，选择 **Town10 HD** 查看导入的城市路网，选择 **School Street** 查看分时限速与过街路径，选择 **Junction study** 查看改造后的路口，选择 **Road lab** 对比环岛和立体交叉，选择 **Willow Circle** 体验双车道环岛与渐变，选择 **Interchange Circuit** 试跑[三互通环线](#三互通环线)。也可以用 **Import Project** 选择 OpenDRIVE 的 `.xodr` 或 Movara v2 的 `.movara.json` 文件。右侧 **Source-only elements** 统计仅在源文件中保留的元素。
 2. 在平面图上滚轮缩放、拖动平移。单击路面，或在 **Explorer** 中双击道路定位。右侧 **Inspector** 随整路、车道或设施选择切换。更改字段后移开焦点或按 `Enter` 提交，按 `Esc` 放弃本次输入。`Ctrl+Z` 和 `Ctrl+Y` 分别撤销和重做。
 3. 在标题栏选择 **Traffic**。先完成或取消当前区间操作。工作台创建暂停的试跑，已有选择时保留当前镜头。右上角可播放、选择倍率、单步推进 20 毫秒或重置。默认示例用橙色标记行人，用绿色线显示规划路线。**Set destination** 暂停试跑并高亮人行道表面。单击可达位置后继续播放。落点距两侧路缘至少 0.35 米。右侧可对照行人平面位置与目标坐标。过街中需先走到人行道。**Focus route** 显示整条路线，`F` 显示全图。
 4. 返回 **Scene** 结束试跑，恢复原先的编辑范围和相机位置。**Save Project** 下载含编辑历史的工程。**File → Clone Project** 将当前场景复制到具有新身份和独立历史的工程。切换前先下载需要保留的原工程。每个标签页单独运行，刷新或断开连接会释放内存中的工程。
@@ -222,6 +222,20 @@ Movara 以本地工程为中心，面向道路场景制作、微观交通仿真�
 选择 **Roundabout**，用 **Circulating lanes** 选择一至三条车道，设置支路数量、中心岛半径、支路长度、旋转角和横道。移动指针预览，在地图上单击放置圆心。按 `Esc` 或右击取消。选中环道后可调整车道数、中心岛半径和车道宽度。选中入口后可编辑转向及让行规则。
 
 绘制道路时，**Auto level** 沿用相接端点的高程和纵坡。**Overpass** 和 **Underpass** 分别从正 6 米和负 6 米开始绘制，适合直接跨过地面道路。平面图在重叠处优先选取上层路面，按住 `Alt` 单击车道内部可选取下层。
+
+### 三互通环线
+
+打开 **File → Example projects → Interchange Circuit**，或导入[三互通环线](../../assets/maps/Interchanges.xodr)。东西主线与环线各方向均有三条机动车道。双向环线串联三座互通，北端另接一条双向支路。示例只设置机动车交通。
+
+| 位置 | 布局 | 观察重点 |
+| --- | --- | --- |
+| 西侧 | 菱形互通 | 东西主线上跨。两条出口匝道各设停车标志和停止线，匝道端部与南北道路平交 |
+| 东侧 | 苜蓿叶形互通 | 南北主线上跨。左转走四条环形匝道，右转走外围匝道。主线外侧车道先合流再分流 |
+| 北侧 | 喇叭形互通 | 北侧支路通过四条匝道与环线互通。道路 301 从道路 52 分出，绕行后从上方跨回道路 52 |
+
+在 **Scene** 按 `Esc` 清除选择，使用右侧 **Bridges** 定位。桥梁按同名、相邻且高程接近的桥面合并显示。单击重叠处的车道选择上层，按住 `Alt` 单击选择下层。按 `F` 返回全图。切换到 **Traffic** 后也能在播放时定位，桥下车辆随桥面覆盖范围暂时隐去。
+
+图中的三座互通对应 26 处分合流和 2 处平交。右侧的 28 是 OpenDRIVE 路口记录数。三处跨越的路面高差均为 6.5 米。车道连接采用外侧车道与匝道的共用区段，未单设加减速车道。布局参考 TxDOT 的[四肢互通](https://www.txdot.gov/content/txdotoms/us/en/manuals/des/rdw/chapter-15-grade-separations-and-interchanges-/15-3-types-of-interchanges/15-3-2-four-leg-interchanges.html)与[三肢互通](https://www.txdot.gov/manuals/des/rdw/chapter-15-grade-separations-and-interchanges-/15-3-types-of-interchanges/15-3-1-three-leg-interchanges.html)。尺寸和限速用于仿真测试，未按地区工程规范验算。
 
 ### 调整纵断面
 
