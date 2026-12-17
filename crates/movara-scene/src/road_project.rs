@@ -8,7 +8,7 @@ pub(crate) mod section;
 pub(crate) use path::{editable_geometry, path_geometry};
 mod fit;
 pub use fit::{FitReport, curved_street};
-pub(crate) use fit::{extend_street, fit_street, prepend_street};
+pub(crate) use fit::{extend_street, fit_extension, fit_street, prepend_street};
 mod authoring;
 mod imported_widths;
 pub use imported_widths::{WidthSeam, width_seams};
@@ -368,7 +368,7 @@ pub fn compile_road_project(json: &str) -> Result<RoadNetwork, CoreError> {
     Ok(network)
 }
 
-fn lane(id: i32, solid: bool) -> LaneSpec {
+pub(crate) fn lane(id: i32, solid: bool) -> LaneSpec {
     LaneSpec {
         user_data: vec![],
         level: false,

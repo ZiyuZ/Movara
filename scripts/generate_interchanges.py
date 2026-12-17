@@ -182,48 +182,55 @@ def road(
         element(strip, "width", sOffset=0, a=WIDTH, b=0, c=0, d=0)
         return strip
 
-    def shoulder(side, lid, width):
+    def shoulder(side, lid, width, end=None, start_s=0, finish=None):
         strip = element(side, "lane", id=lid, type="shoulder")
-        # Return the shoulders to the kerb at signalized terminals.
-        taper = 18
-        if jin in (501, 502):
-            element(
-                strip,
-                "width",
-                sOffset=0,
-                a=0,
-                b=0,
-                c=3 * width / taper**2,
-                d=-2 * width / taper**3,
-            )
+        if start_s:
+            element(strip, "width", sOffset=0, a=width, b=0, c=0, d=0)
+        span = (finish or length) - start_s
+        delta = 0 if end is None else end - width
         element(
             strip,
             "width",
-            sOffset=taper if jin in (501, 502) else 0,
+            sOffset=start_s,
             a=width,
             b=0,
-            c=0,
-            d=0,
+            c=3 * delta / span**2,
+            d=-2 * delta / span**3,
         )
-        if jout in (501, 502):
-            element(
-                strip,
-                "width",
-                sOffset=length - taper,
-                a=width,
-                b=0,
-                c=-3 * width / taper**2,
-                d=2 * width / taper**3,
-            )
+        if finish:
+            element(strip, "width", sOffset=finish, a=end, b=0, c=0, d=0)
 
     if not via:
         shoulder(element(ls, "left"), 1, 0.75 if n == 3 else 1.0)
+    elif any(k > 0 for _, k in parts):
+        # Carry the back edge of the one-way ramp up to the cross street.
+        if parts[0][1] == 0:
+            shoulder(element(ls, "left"), 1, 1.0, 0, start_s=4, finish=7)
+        else:
+            shoulder(
+                element(ls, "left"), 1, 0, 1.0, start_s=length - 7, finish=length - 4
+            )
     element(element(ls, "center"), "lane", id=0, type="none")
     right = element(ls, "right")
     for j in range(1, n + 1):
         lane(right, -j)
     if not via:
         shoulder(right, -n - 1, 2.5 if n == 3 else 1.75)
+    elif any(k < 0 for _, k in parts):
+        mark(right[0], 0, "solid")
+        # The outside of each right turn carries the shoulder around the corner.
+        shoulder(
+            right,
+            -2,
+            1.75 if via[1][1] == -1 else 2.5,
+            1.75 if via[2][1] == -1 else 2.5,
+        )
+    elif via[1][1] == via[2][1] == -3:
+        # The opposite corner borders the back of a one-way ramp.
+        if heading > 0:
+            shoulder(right, -2, 0, 2.5, start_s=length / 2, finish=length / 2 + 1)
+        else:
+            shoulder(right, -2, 2.5, 0, start_s=length / 2 - 1, finish=length / 2)
     if bridge or (not via and jout in (501, 502)):
         objects = element(r, "objects")
     if bridge is not None:
@@ -255,7 +262,7 @@ def road(
             element(r, "signals"),
             "signal",
             s=length - 1,
-            t=-n * WIDTH - 0.6,
+            t=-n * WIDTH - (2.5 if n == 3 else 1.75) - 0.6,
             id=500 + i,
             name="Terminal signal",
             type="1000001",
@@ -358,7 +365,10 @@ def mark_carriageway(r, openings):
             return 0 if begin else 26
         if not outer:
             return 0
-        return min(length * 0.4, max(32, openings.get((r, begin, "right"), 0) + 8))
+        gap = openings.get((r, begin, "right"), 0)
+        # Reserve an approach before the merge opening, even on short links.
+        lead = 18 if begin else 50
+        return max(gap, min(length * 0.4, max(32, gap + lead)))
 
     for strip in lanes[:-1]:
         a, b = (
@@ -547,8 +557,17 @@ def shift(run, rise):
 
 def diamond():
     # West side of the circuit and the two diamond ramp terminals.
+    # A minor arm crosses only the carriageway and a small curb return.
+    # The cross street crosses a single lane, not another six-lane road.
+    reach = WIDTH + 7.4
+    across = OUT + reach
+    low, high = -90 - reach, -90 + reach
     for idx, (a, b, j, k) in enumerate(
-        [(-490, -122, None, 501), (-58, 58, 501, 502), (122, NORTH - BEND, 502, 1200)]
+        [
+            (-490, low, None, 501),
+            (high, -high, 501, 502),
+            (-low, NORTH - BEND, 502, 1200),
+        ]
     ):
         for north in (True, False):
             name = ["Parkway South", "Parkway underpass", "Parkway North"][idx] + (
@@ -628,7 +647,7 @@ def diamond():
             q,
             (-300, -OUT),
             0,
-            list(reversed(curves)) + [(30, 0)],
+            list(reversed(curves)) + [(62 - across, 0)],
             east,
             j,
             speed=55,
@@ -638,9 +657,9 @@ def diamond():
             "Diamond entry " + label,
             D,
             q,
-            (32, -90),
+            (across, -90),
             0,
-            [(30, 0)] + curves,
+            [(62 - across, 0)] + curves,
             j,
             east + 1,
             speed=55,
@@ -650,19 +669,31 @@ def diamond():
         # Separate turn paths preserve the cross street's inner and outer lanes.
         for index, (src, dst, start, h, parts) in enumerate(
             [
-                ((s, -3), (outn, -3), (OUT, -122), PI / 2, [(64, 0)]),
-                ((n, -3), (outs, -3), (-OUT, -58), -PI / 2, [(64, 0)]),
-                ((a, -1), (outs, -3), (-32, -90), 0, [arc(32 - OUT), (OUT, 0)]),
-                ((a, -1), (outn, -1), (-32, -90), 0, [(HALF, 0), arc(32, PI / 2)]),
-                ((s, -3), (b, -1), (OUT, -122), PI / 2, [(OUT, 0), arc(32 - OUT)]),
-                ((n, -1), (b, -1), (-HALF, -58), -PI / 2, [arc(32, PI / 2), (HALF, 0)]),
+                ((s, -3), (outn, -3), (OUT, low), PI / 2, [(2 * reach, 0)]),
+                ((n, -3), (outs, -3), (-OUT, high), -PI / 2, [(2 * reach, 0)]),
+                ((a, -1), (outs, -3), (-across, -90), 0, [arc(reach)]),
+                (
+                    (a, -1),
+                    (outn, -1),
+                    (-across, -90),
+                    0,
+                    [(OUT + HALF, 0), arc(reach, PI / 2)],
+                ),
+                ((s, -3), (b, -1), (OUT, low), PI / 2, [arc(reach)]),
+                (
+                    (n, -1),
+                    (b, -1),
+                    (-HALF, high),
+                    -PI / 2,
+                    [arc(reach, PI / 2), (OUT + HALF, 0)],
+                ),
                 *[
                     (
                         (src, -m),
                         (dst, -m),
-                        (sign * (HALF + (m - 1) * WIDTH), -90 - 32 * sign),
+                        (sign * (HALF + (m - 1) * WIDTH), -90 - reach * sign),
                         sign * PI / 2,
-                        [(64, 0)],
+                        [(2 * reach, 0)],
                     )
                     for sign, src, dst in [(1, s, outn), (-1, n, outs)]
                     for m in (1, 2)

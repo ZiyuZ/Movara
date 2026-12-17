@@ -59,6 +59,65 @@ impl LayoutEdit {
                 let set = set.apply(&mut layout.roads[i], &id)?;
                 undo.push(Self::Signal { road, id, set });
             }
+            Self::TerminalRadius { id, radius } => terminal::resize(layout, &id, radius, undo)?,
+            Self::CreateRamp { id, merge, radius } => {
+                let at = index(&id)?;
+                let first = carriageway::next_id(layout)?;
+                let jid = layout
+                    .junctions
+                    .iter()
+                    .filter_map(|j| j.id.parse::<u64>().ok())
+                    .max()
+                    .unwrap_or(0)
+                    .checked_add(1)
+                    .ok_or_else(|| invalid("No available junction ID"))?
+                    .to_string();
+                let mut road = layout.roads[at].clone();
+                let (through, ramp, junction) =
+                    ramp::create(&mut road, first, jid.clone(), merge, radius)?;
+                undo.push(Self::AddRoad {
+                    road: Box::new(std::mem::replace(&mut layout.roads[at], road)),
+                    index: Some(at),
+                });
+                undo.push(Self::RemoveRoad { id });
+                for new in [through, ramp] {
+                    Self::AddRoad {
+                        road: Box::new(new),
+                        index: None,
+                    }
+                    .apply(layout, controls, undo, junction_ids)?;
+                }
+                Self::JunctionRecord {
+                    id: jid,
+                    index: layout.junctions.len(),
+                    record: Some(Box::new(junction)),
+                }
+                .apply(layout, controls, undo, junction_ids)?;
+            }
+            Self::CreateHighway {
+                start,
+                end,
+                lanes,
+                width,
+                median,
+                shoulder,
+            } => {
+                for road in carriageway::highway(
+                    carriageway::next_id(layout)?,
+                    start,
+                    end,
+                    lanes,
+                    width,
+                    median,
+                    shoulder,
+                )? {
+                    Self::AddRoad {
+                        road: Box::new(road),
+                        index: None,
+                    }
+                    .apply(layout, controls, undo, junction_ids)?;
+                }
+            }
             Self::CreateRoundabout {
                 center,
                 radius,
@@ -69,15 +128,7 @@ impl LayoutEdit {
                 length,
                 crossing,
             } => {
-                let first = layout
-                    .roads
-                    .iter()
-                    .filter_map(|r| r.id.parse::<i64>().ok())
-                    .max()
-                    .unwrap_or(0)
-                    .max(0)
-                    .checked_add(1)
-                    .ok_or_else(|| invalid("No available road ID"))?;
+                let first = carriageway::next_id(layout)?;
                 for road in roundabout::create(
                     first, center, radius, width, arms, lanes, rotation, length, crossing,
                 )? {
@@ -382,7 +433,24 @@ impl LayoutEdit {
                     .apply(layout, controls, undo, junction_ids);
                 }
                 if !road.auto_junctions {
-                    return Err(invalid("Only drawn streets can be extended"));
+                    let at = index(&id)?;
+                    let mut next = carriageway::extend(
+                        &mut road,
+                        carriageway::next_id(layout)?,
+                        front,
+                        start,
+                    )?;
+                    undo.push(Self::AddRoad {
+                        road: Box::new(std::mem::replace(&mut layout.roads[at], road)),
+                        index: Some(at),
+                    });
+                    undo.push(Self::RemoveRoad { id });
+                    carriageway::join_destination(layout, &mut next, front, undo)?;
+                    return Self::AddRoad {
+                        road: Box::new(next),
+                        index: None,
+                    }
+                    .apply(layout, controls, undo, junction_ids);
                 }
                 if front {
                     crate::road_project::prepend_street(&mut road, start)?;

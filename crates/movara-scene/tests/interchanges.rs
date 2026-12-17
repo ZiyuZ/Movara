@@ -2,7 +2,7 @@
 use movara_core::{
     CoreError, OpenWorldTraffic, RoadNetwork, TrafficFlowConfig, TrafficModelPreset,
 };
-use movara_scene::RoadProject;
+use movara_scene::{LayoutEdit, ProjectAction, RoadProject};
 const SOURCE: &str = include_str!("../../../assets/maps/Interchanges.xodr");
 
 fn project() -> Result<RoadProject, CoreError> {
@@ -79,20 +79,7 @@ fn contacts_are_continuous_and_levels_stay_disconnected_after_exchange() -> Resu
                 lane(&net, id, strip);
             }
         }
-        for l in &net.driving_lanes {
-            for &idx in &l.successors {
-                let next = &net.driving_lanes[idx];
-                let a = l.polyline.last().unwrap();
-                let b = next.polyline.first().unwrap();
-                assert!(
-                    (a.x - b.x).hypot(a.y - b.y) < 1e-5 && (a.z - b.z).abs() < 1e-5,
-                    "{:?} -> {:?}: {a:?} != {b:?}",
-                    l.key,
-                    next.key
-                );
-                assert!(next.predecessors.contains(&l.index));
-            }
-        }
+        check_contacts(&net);
         // Reference stations of the three bridge decks and the carriageways beneath them.
         for (top, bottom, x, y) in [
             (11, 51, -500., 0.),
@@ -175,7 +162,7 @@ fn paint_leaves_every_branch_open_but_protects_the_adjacent_divider() -> Result<
                 .iter()
                 .filter(|s| s.kind == "shoulder")
                 .count(),
-            100
+            112
         );
         let openings = net
             .road_markings
@@ -198,6 +185,9 @@ fn paint_leaves_every_branch_open_but_protects_the_adjacent_divider() -> Result<
                                 >= m.spec.s_offset + m.length - 1e-6
                     })
                     .unwrap_or_else(|| panic!("unprotected branch on {road}"));
+                if m.spec.s_offset > 0.0 && (road == "90" || road == "91") {
+                    assert!(m.spec.s_offset - next.spec.s_offset > 35.);
+                }
                 assert_eq!(next.spec.kind, "solid");
                 assert_eq!(next.spec.lane_change, "none");
             }
@@ -239,6 +229,10 @@ fn trace(net: &RoadNetwork, itinerary: &[i32]) -> Result<(), CoreError> {
             )
         })
         .collect::<Vec<_>>();
+    drive(net, &route)
+}
+
+fn drive(net: &RoadNetwork, route: &[usize]) -> Result<(), CoreError> {
     assert!(net.entry_lanes.contains(&route[0]));
     assert!(net.exit_lanes.contains(route.last().unwrap()));
     let mut map = net.clone();
@@ -263,12 +257,12 @@ fn trace(net: &RoadNetwork, itinerary: &[i32]) -> Result<(), CoreError> {
         };
         assert!(v.accident_contact_id().is_none());
         if let Some(id) = who {
-            assert_eq!(v.id, id, "respawned before completing {itinerary:?}");
+            assert_eq!(v.id, id, "respawned before completing {route:?}");
             if v.lane_index != route[index] {
                 index += 1;
                 assert_eq!(
                     v.lane_index, route[index],
-                    "deviated on {itinerary:?} at {index}"
+                    "deviated on {route:?} at {index}"
                 );
             }
             if index == route.len() - 1 && v.s_along_lane > 20. {
@@ -280,7 +274,7 @@ fn trace(net: &RoadNetwork, itinerary: &[i32]) -> Result<(), CoreError> {
             world.set_tm_route(v.id, &route[1..])?;
         }
     }
-    panic!("stalled on {itinerary:?} at {index}");
+    panic!("stalled on {route:?} at {index}");
 }
 #[test]
 fn drive_all_ramps_and_both_mainline_directions() -> Result<(), CoreError> {
@@ -342,6 +336,220 @@ fn simultaneous_traffic_on_both_levels() -> Result<(), CoreError> {
             assert!(roads.contains(id), "{traffic_model:?} did not reach {id}");
         }
         assert!(world.total_despawned() > 0);
+    }
+    Ok(())
+}
+
+fn check_contacts(net: &RoadNetwork) {
+    for l in &net.driving_lanes {
+        for &idx in &l.successors {
+            let next = &net.driving_lanes[idx];
+            let a = l.polyline.last().unwrap();
+            let b = next.polyline.first().unwrap();
+            assert!(
+                (a.x - b.x).hypot(a.y - b.y) < 1e-5 && (a.z - b.z).abs() < 1e-5,
+                "{:?} -> {:?}: {a:?} != {b:?}",
+                l.key,
+                next.key
+            );
+            assert!(next.predecessors.contains(&l.index));
+        }
+    }
+}
+
+#[test]
+fn terminal_resize_moves_cuts_signals_and_turns_together() -> Result<(), CoreError> {
+    let mut p = project()?;
+    for id in ["501", "502"] {
+        let [radius, min, max] = p.terminal_radius(id).expect("editable terminal");
+        assert!((radius - 11.).abs() < 1e-5);
+        let original = p.layout().clone();
+        let action = |radius| {
+            ProjectAction::Apply(vec![LayoutEdit::TerminalRadius {
+                id: id.into(),
+                radius,
+            }])
+        };
+        assert!(p.transact(p.base(), action(min - 0.1)).is_err());
+        assert!(p.layout() == &original);
+        for r in [min, 17.5, max] {
+            let net = p.transact(p.base(), action(r))?.unwrap();
+            check_contacts(&net);
+            assert_eq!(net.signalized_junctions.len(), 2);
+            for road in &p.layout().roads {
+                for signal in &road.signals {
+                    assert!((signal.s + 1. - road.length).abs() < 1e-6);
+                }
+            }
+            let copy = RoadProject::from_xodr("Edited", p.export_xodr()?.xml)?;
+            check_contacts(&copy.compile()?.unwrap());
+            assert!((copy.terminal_radius(id).unwrap()[0] - r).abs() < 1e-5);
+            p.transact(p.base(), ProjectAction::Undo)?;
+            assert!(p.layout() == &original);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn extend_mainline_preserves_old_stations_and_road_links() -> Result<(), CoreError> {
+    let mut p = project()?;
+    let original = p.layout().clone();
+    let edit = LayoutEdit::PrependStreet {
+        id: "10".into(),
+        start: [-1110., -22.],
+    };
+    let net = p
+        .transact(p.base(), ProjectAction::Apply(vec![edit.clone()]))?
+        .unwrap();
+    check_contacts(&net);
+    let new = p.layout().roads.last().unwrap();
+    assert_eq!(new.lane_sections[0].right.len(), 4);
+    assert_eq!(new.lane_sections[0].right[3].lane_type, "shoulder");
+    assert_eq!(new.successor.as_ref().unwrap().element_id, "10");
+    assert!(
+        p.transact(p.base(), ProjectAction::Apply(vec![edit]))
+            .is_err()
+    );
+    let reopened: RoadProject = serde_json::from_slice(&serde_json::to_vec(&p).unwrap()).unwrap();
+    check_contacts(&reopened.compile()?.unwrap());
+    let exchanged = RoadProject::from_xodr("Extended", reopened.export_xodr()?.xml)?;
+    check_contacts(&exchanged.compile()?.unwrap());
+    p.transact(p.base(), ProjectAction::Undo)?;
+    assert!(p.layout() == &original);
+    p.transact(p.base(), ProjectAction::Redo)?;
+    check_contacts(&p.compile()?.unwrap());
+    Ok(())
+}
+
+#[test]
+fn author_both_ramps_and_drive_all_branches_after_exchange() -> Result<(), CoreError> {
+    let mut p = RoadProject::blank("Highway".into());
+    p.transact(
+        p.base(),
+        ProjectAction::Apply(vec![LayoutEdit::CreateHighway {
+            start: [0., 0.],
+            end: [200., 90.],
+            lanes: 3,
+            width: 3.6,
+            median: 4.,
+            shoulder: 2.5,
+        }]),
+    )?;
+    let original = p.layout().clone();
+    p.transact(
+        p.base(),
+        ProjectAction::Apply(vec![
+            LayoutEdit::CreateRamp {
+                id: "1".into(),
+                merge: true,
+                radius: 160.,
+            },
+            LayoutEdit::CreateRamp {
+                id: "1".into(),
+                merge: false,
+                radius: 240.,
+            },
+        ]),
+    )?;
+    let reopened = RoadProject::from_xodr("Copy", p.export_xodr()?.xml)?;
+    for scene in [&p, &reopened] {
+        let net = scene.compile()?.unwrap();
+        check_contacts(&net);
+        assert_eq!(
+            net.pavement_marks
+                .iter()
+                .filter(|m| m.kind == movara_core::road_layout::PavementKind::Gore)
+                .count(),
+            2
+        );
+        let outer = &net.driving_lanes[lane(&net, 1, -3)];
+        assert_eq!(outer.predecessors.len(), 2);
+        assert_eq!(outer.successors.len(), 2);
+        for src in [3, 4] {
+            for dst in [5, 6] {
+                let a = lane(&net, src, if src == 3 { -3 } else { -1 });
+                let b = lane(&net, dst, if dst == 5 { -3 } else { -1 });
+                assert!(outer.predecessors.contains(&a));
+                assert!(outer.successors.contains(&b));
+                drive(&net, &[a, outer.index, b])?;
+            }
+        }
+    }
+    p.transact(p.base(), ProjectAction::Undo)?;
+    assert!(p.layout() == &original);
+    p.transact(p.base(), ProjectAction::Redo)?;
+    check_contacts(&p.compile()?.unwrap());
+    Ok(())
+}
+
+#[test]
+fn free_end_snap_links_the_gap_and_undo_restores_both_ends() -> Result<(), CoreError> {
+    let mut p = RoadProject::blank("Gap".into());
+    let create = |x| LayoutEdit::CreateHighway {
+        start: [x, 0.],
+        end: [x + 120., 0.],
+        lanes: 2,
+        width: 3.5,
+        median: 4.,
+        shoulder: 2.0,
+    };
+    p.transact(
+        p.base(),
+        ProjectAction::Apply(vec![create(0.), create(200.)]),
+    )?;
+    let old = p.layout().clone();
+    let net = p
+        .transact(
+            p.base(),
+            ProjectAction::Apply(vec![LayoutEdit::ExtendStreet {
+                id: "1".into(),
+                end: [200., -2.],
+            }]),
+        )?
+        .unwrap();
+    check_contacts(&net);
+    for strip in [-1, -2] {
+        let middle = &net.driving_lanes[lane(&net, 5, strip)];
+        assert_eq!(middle.predecessors, [lane(&net, 1, strip)]);
+        assert_eq!(middle.successors, [lane(&net, 3, strip)]);
+    }
+    p.transact(p.base(), ProjectAction::Undo)?;
+    assert!(p.layout() == &old);
+    Ok(())
+}
+
+#[test]
+fn asymmetric_arterial_only_reserves_the_crossing_width_on_each_axis() -> Result<(), CoreError> {
+    let mut p = RoadProject::blank("Side street".into());
+    let mut edits = vec![];
+    for (id, start, end) in [(1, [-100., 0.], [100., 0.]), (2, [0., -100.], [0., 100.])] {
+        edits.push(LayoutEdit::AddRoad {
+            index: None,
+            road: Box::new(movara_scene::straight_street(id, start, end, true)?),
+        });
+    }
+    edits.push(LayoutEdit::StreetLanes {
+        id: "1".into(),
+        forward: 3,
+        reverse: 3,
+    });
+    let compiled = p.transact_build(p.base(), ProjectAction::Apply(edits))?;
+    for (id, width) in [("1", 3.5), ("2", 10.5)] {
+        let mut lengths = compiled
+            .spans
+            .values()
+            .filter(|span| span.road == id && !span.bend)
+            .map(|span| span.end - span.start)
+            .collect::<Vec<_>>();
+        lengths.sort_by(f64::total_cmp);
+        assert_eq!(lengths.len(), 2);
+        for length in lengths {
+            assert!(
+                (length - (100. - 6. - width)).abs() < 1e-6,
+                "{id}: {length}"
+            );
+        }
     }
     Ok(())
 }

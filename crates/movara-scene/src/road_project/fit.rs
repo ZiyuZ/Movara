@@ -167,14 +167,31 @@ pub(crate) fn fit_street(
 
 /// Continue the last tangent to a new endpoint with a line or a minor arc.
 pub(crate) fn extend_street(road: &mut RoadSpec, end: Point) -> Result<(), CoreError> {
-    let a = road.eval_reference_line(road.length)?;
-    let g = tangent([a.position.x, a.position.y], a.heading, end, road.length)?;
+    let g = fit_extension(road, false, end)?;
     road.length += g.length;
     road.geometries.push(g);
     Ok(())
 }
 
 pub(crate) fn prepend_street(road: &mut RoadSpec, start: Point) -> Result<(), CoreError> {
+    let head = fit_extension(road, true, start)?;
+    for part in &mut road.geometries {
+        part.s += head.length;
+    }
+    road.length += head.length;
+    road.geometries.insert(0, head);
+    Ok(())
+}
+
+pub(crate) fn fit_extension(
+    road: &RoadSpec,
+    front: bool,
+    start: Point,
+) -> Result<PlanGeometry, CoreError> {
+    if !front {
+        let a = road.eval_reference_line(road.length)?;
+        return tangent([a.position.x, a.position.y], a.heading, start, road.length);
+    }
     let first = road
         .geometries
         .first()
@@ -194,12 +211,7 @@ pub(crate) fn prepend_street(road: &mut RoadSpec, start: Point) -> Result<(), Co
             curvature: -curvature,
         };
     }
-    for part in &mut road.geometries {
-        part.s += head.length;
-    }
-    road.length += head.length;
-    road.geometries.insert(0, head);
-    Ok(())
+    Ok(head)
 }
 
 fn tangent(a: Point, heading: f64, end: Point, station: f64) -> Result<PlanGeometry, CoreError> {

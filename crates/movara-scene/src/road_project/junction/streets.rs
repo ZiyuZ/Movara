@@ -184,7 +184,8 @@ fn resolve_streets<'a>(
             continue;
         }
         let angle = (x - y).sin().abs().min(1.).asin();
-        let width = section::clearance_span(a, s).max(section::clearance_span(b, t));
+        let wa = section::clearance_span(a, s);
+        let wb = section::clearance_span(b, t);
         let ordinal = ids.number(&hit.key(&axes), &hit)?;
         let suffix = if ordinal == 0 {
             String::new()
@@ -212,7 +213,7 @@ fn resolve_streets<'a>(
             }
         }
         let junction = nodes.len();
-        for (k, at, visit) in [(i, s, 0), (j, t, usize::from(i == j))] {
+        for (k, at, visit, own, cross) in [(i, s, 0, wa, wb), (j, t, usize::from(i == j), wb, wa)] {
             let r = axes[k];
             let mut setback = [0.; 2];
             for (index, side) in [-1, 1].into_iter().enumerate() {
@@ -221,7 +222,9 @@ fn resolve_streets<'a>(
                 }
                 let local = approach_layout(settings, &r.id, visit, side);
                 let clearance = local.map_or(geometry.clearance, |a| a.geometry.clearance);
-                let d = (clearance + width) / (angle / 2.).tan();
+                // Project the other road's edge onto this approach. At 90°
+                // the mainline needs only the side street's width plus the return.
+                let d = (cross + own * angle.cos()) / angle.sin() + clearance / (angle / 2.).tan();
                 setback[index] = d;
                 let far = at + f64::from(side) * d;
                 if clipped(r, at.min(far), at.max(far))

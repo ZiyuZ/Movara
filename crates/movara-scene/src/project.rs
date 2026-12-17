@@ -324,8 +324,11 @@ impl RoadProject {
         Ok(())
     }
 }
+mod carriageway;
 mod edit;
 mod paint;
+mod ramp;
 mod removal;
+mod terminal;
 #[cfg(test)]
 mod tests;

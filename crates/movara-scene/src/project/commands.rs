@@ -133,6 +133,23 @@ pub enum LayoutEdit {
         id: String,
         set: SignalSettings,
     },
+    TerminalRadius {
+        id: String,
+        radius: f64,
+    },
+    CreateRamp {
+        id: String,
+        merge: bool,
+        radius: f64,
+    },
+    CreateHighway {
+        start: [f64; 2],
+        end: [f64; 2],
+        lanes: usize,
+        width: f64,
+        median: f64,
+        shoulder: f64,
+    },
     CreateRoundabout {
         center: [f64; 2],
         radius: f64,

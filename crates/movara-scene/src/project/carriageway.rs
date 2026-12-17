@@ -1,0 +1,323 @@
+//! Explicit carriageways keep their stationing when extended. Link a fresh
+//! section so source objects, profiles and junction records stay in place.
+use super::*;
+use movara_core::road_layout::{
+    ContactPoint, CubicPoly, LinkElementType, RoadLinkTarget, RoadSpeed,
+};
+
+pub(super) fn next_id(layout: &RoadLayout) -> Result<i64, CoreError> {
+    layout
+        .roads
+        .iter()
+        .filter_map(|r| r.id.parse::<i64>().ok())
+        .max()
+        .unwrap_or(0)
+        .max(0)
+        .checked_add(1)
+        .ok_or_else(|| invalid("No available road ID"))
+}
+
+fn constant(a: f64) -> CubicPoly {
+    CubicPoly {
+        s0: 0.,
+        a,
+        b: 0.,
+        c: 0.,
+        d: 0.,
+    }
+}
+
+pub(super) fn highway(
+    first: i64,
+    start: [f64; 2],
+    end: [f64; 2],
+    lanes: usize,
+    width: f64,
+    median: f64,
+    shoulder: f64,
+) -> Result<Vec<RoadSpec>, CoreError> {
+    let dx = end[0] - start[0];
+    let dy = end[1] - start[1];
+    let length = dx.hypot(dy);
+    if !(1. ..=5000.).contains(&length)
+        || !(1..=6).contains(&lanes)
+        || !(2.5..=5.).contains(&width)
+        || !(1.5..=30.).contains(&median)
+        || !(0.25..=6.).contains(&shoulder)
+    {
+        return Err(invalid("Invalid divided road dimensions"));
+    }
+    let second = first
+        .checked_add(1)
+        .ok_or_else(|| invalid("No available road ID"))?;
+    [(first, start, end, 1.), (second, end, start, -1.)]
+        .into_iter()
+        .map(|(id, a, b, sign)| {
+            let offset = sign * median / 2. / length;
+            let shift = |p: [f64; 2]| [p[0] + dy * offset, p[1] - dx * offset];
+            carriageway(id, shift(a), shift(b), lanes, width, shoulder)
+        })
+        .collect()
+}
+
+pub(super) fn carriageway(
+    id: i64,
+    start: [f64; 2],
+    end: [f64; 2],
+    lanes: usize,
+    width: f64,
+    shoulder: f64,
+) -> Result<RoadSpec, CoreError> {
+    let mut road = crate::straight_street(id, start, end, false)?;
+    road.auto_junctions = false;
+    road.reference_controls = import_controls(&road);
+    road.types = vec![RoadType {
+        country: None,
+        s: 0.,
+        kind: "motorway".into(),
+        speed: Some(RoadSpeed::LimitMps(25.)),
+    }];
+    let sec = &mut road.lane_sections[0];
+    let strip = |id, w| {
+        let mut lane = crate::road_project::lane(id, true);
+        lane.lane_type = "shoulder".into();
+        lane.widths = vec![constant(w)];
+        lane.road_marks.clear();
+        lane
+    };
+    sec.center = Some(crate::road_project::lane(0, true));
+    sec.left = vec![strip(1, 0.75)];
+    sec.right = (1..=lanes)
+        .map(|n| {
+            let mut lane = crate::road_project::lane(-(n as i32), n == lanes);
+            lane.widths = vec![constant(width)];
+            lane
+        })
+        .collect();
+    sec.right.push(strip(-(lanes as i32) - 1, shoulder));
+    Ok(road)
+}
+
+// Retain all records sharing the active station (for example access rules).
+fn active<T>(records: &mut Vec<T>, at: f64, offset: fn(&mut T) -> &mut f64) {
+    let mut latest = None;
+    for r in &mut *records {
+        let s = *offset(r);
+        if s <= at {
+            latest = Some(s);
+        }
+    }
+    records.retain_mut(|r| {
+        let s = offset(r);
+        let keep = Some(*s) == latest;
+        *s = 0.;
+        keep
+    });
+}
+
+pub(super) fn extend(
+    old: &mut RoadSpec,
+    id: i64,
+    front: bool,
+    point: [f64; 2],
+) -> Result<RoadSpec, CoreError> {
+    if old.junction_id.is_some()
+        || if front {
+            old.predecessor.is_some()
+        } else {
+            old.successor.is_some()
+        }
+    {
+        return Err(invalid("Road endpoint is already connected"));
+    }
+    let station = if front { 0. } else { old.length };
+    let pose = old.eval_reference_line(station)?;
+    let endpoint = [pose.position.x, pose.position.y];
+    let mut road = crate::straight_street(id, endpoint, point, false)?;
+    road.auto_junctions = false;
+    road.right_hand_traffic = old.right_hand_traffic;
+    let mut geometry = crate::road_project::fit_extension(old, front, point)?;
+    geometry.s = 0.;
+    road.length = geometry.length;
+    road.geometries = vec![geometry];
+    road.reference_controls = import_controls(&road);
+    let grade = -pose.pitch.tan();
+    let z = pose.position.z - if front { road.length * grade } else { 0. };
+    road.elevations = vec![CubicPoly {
+        b: grade,
+        ..constant(z)
+    }];
+    road.bank_angles = vec![constant(pose.roll)];
+    road.lane_offsets = old
+        .lane_offsets
+        .iter()
+        .rev()
+        .find(|p| p.s0 <= station)
+        .map(|p| constant(p.eval(station)))
+        .into_iter()
+        .collect();
+    road.types = old.types.clone();
+    active(&mut road.types, station, |v| &mut v.s);
+    let index = if front {
+        0
+    } else {
+        old.lane_sections
+            .len()
+            .checked_sub(1)
+            .ok_or_else(|| invalid("Missing lane section"))?
+    };
+    let mut sec = old
+        .lane_sections
+        .get(index)
+        .ok_or_else(|| invalid("Missing lane section"))?
+        .clone();
+    let local = station - sec.s;
+    sec.s = 0.;
+    sec.length = None;
+    for lane in sec
+        .left
+        .iter_mut()
+        .chain(&mut sec.right)
+        .chain(&mut sec.center)
+    {
+        lane.predecessors = Default::default();
+        lane.successors = Default::default();
+        if lane.id != 0 {
+            let width = old.eval_lane_center(index, lane.id, station)?.width;
+            lane.widths = vec![constant(width)];
+            lane.width_controls.clear();
+            lane.seam_width = None;
+            lane.tapers.clear();
+        }
+        active(&mut lane.speeds, local, |v| &mut v.s_offset);
+        active(&mut lane.road_marks, local, |v| &mut v.s_offset);
+        for mark in &mut lane.road_marks {
+            mark.lines.clear();
+            mark.sway.clear();
+            mark.type_name = None;
+            mark.type_width = None;
+        }
+        let p = &mut lane.properties;
+        active(&mut p.access, local, |v| &mut v.s_offset);
+        active(&mut p.materials, local, |v| &mut v.s_offset);
+        active(&mut p.heights, local, |v| &mut v.s_offset);
+        active(&mut p.rules, local, |v| &mut v.s_offset);
+    }
+    road.lane_sections = vec![sec];
+    link(old, front, &mut road, !front);
+    Ok(road)
+}
+
+fn link(a: &mut RoadSpec, front: bool, b: &mut RoadSpec, other: bool) {
+    let (a_id, b_id) = (a.id.clone(), b.id.clone());
+    for (road, start, to, at_start) in [(a, front, b_id, other), (b, other, a_id, front)] {
+        let target = Some(RoadLinkTarget {
+            element_type: LinkElementType::Road,
+            element_id: to,
+            contact_point: Some(if at_start {
+                ContactPoint::Start
+            } else {
+                ContactPoint::End
+            }),
+        });
+        let sec = if start {
+            road.predecessor = target;
+            road.lane_sections.first_mut()
+        } else {
+            road.successor = target;
+            road.lane_sections.last_mut()
+        }
+        .expect("validated section");
+        for lane in sec.left.iter_mut().chain(&mut sec.right) {
+            let id = if start == at_start { -lane.id } else { lane.id };
+            if start {
+                lane.predecessors = id.into();
+            } else {
+                lane.successors = id.into();
+            }
+        }
+    }
+}
+
+/// An exact endpoint snap between two explicit roads needs persistent links.
+/// Connections to automatic streets are instead resolved when they are cut.
+pub(super) fn join_destination(
+    layout: &mut RoadLayout,
+    road: &mut RoadSpec,
+    front: bool,
+    undo: &mut Vec<LayoutEdit>,
+) -> Result<(), CoreError> {
+    let s = if front { 0. } else { road.length };
+    let p = road.eval_reference_line(s)?;
+    let mut destination = None;
+    for (i, target) in layout.roads.iter().enumerate() {
+        if target.auto_junctions || target.junction_id.is_some() {
+            continue;
+        }
+        for (other, t) in [(true, 0.), (false, target.length)] {
+            let q = target.eval_reference_line(t)?;
+            if (p.position.x - q.position.x).hypot(p.position.y - q.position.y) > 1e-6
+                || (p.position.z - q.position.z).abs() >= 4.99
+            {
+                continue;
+            }
+            if destination.is_some()
+                || if other {
+                    target.predecessor.is_some()
+                } else {
+                    target.successor.is_some()
+                }
+            {
+                return Err(invalid("This imported endpoint is already connected"));
+            }
+            let section = if other {
+                0
+            } else {
+                target.lane_sections.len() - 1
+            };
+            let dest = &target.lane_sections[section];
+            let source = &road.lane_sections[0];
+            let mismatch = || {
+                invalid("Align the new street with the imported lane centres, widths and heading")
+            };
+            if source.left.len() + source.right.len() != dest.left.len() + dest.right.len()
+                || road.right_hand_traffic != target.right_hand_traffic
+            {
+                return Err(mismatch());
+            }
+            for l in source.left.iter().chain(&source.right) {
+                let id = if front == other { -l.id } else { l.id };
+                let lane = dest
+                    .left
+                    .iter()
+                    .chain(&dest.right)
+                    .find(|v| v.id == id && v.lane_type == l.lane_type)
+                    .ok_or_else(mismatch)?;
+                let a = road.eval_lane_center(0, l.id, s)?;
+                let b = target.eval_lane_center(section, lane.id, t)?;
+                let gap = (a.position.x - b.position.x)
+                    .hypot(a.position.y - b.position.y)
+                    .hypot(a.position.z - b.position.z);
+                if gap > 0.02
+                    || (a.width - b.width).abs() > 0.02
+                    || (a.heading - b.heading).cos() < 0.99999
+                {
+                    return Err(mismatch());
+                }
+            }
+            destination = Some((i, other));
+        }
+    }
+    if let Some((i, other)) = destination {
+        let target = &mut layout.roads[i];
+        undo.push(LayoutEdit::AddRoad {
+            road: Box::new(target.clone()),
+            index: Some(i),
+        });
+        undo.push(LayoutEdit::RemoveRoad {
+            id: target.id.clone(),
+        });
+        link(road, front, target, other);
+    }
+    Ok(())
+}
