@@ -42,6 +42,58 @@ def rotate(q, x, y):
     return [(x, y), (-y, x), (-x, -y), (y, -x)][q % 4]
 
 
+def chevrons(objects, road_id, length, curvature, exit_side, shared):
+    """Project paint into the gap between the straight edge and a tangent circular ramp."""
+    assert curvature < 0
+    radius = -1 / curvature
+
+    def station(d):
+        return d if exit_side else length - d
+
+    # At ramp station d, the straight edge lies at transverse offset
+    # (R - lane width) / cos(d/R) - R in the ramp's Frenet frame.
+    def gap(d):
+        return (radius - WIDTH) / math.cos(d / radius) - radius
+
+    start = max(shared, radius * math.acos((radius - WIDTH) / (radius + 0.65)))
+    end = radius * math.acos((radius - WIDTH) / (radius + 3.1))
+    count = max(3, round((end - start) / 2.15))
+    mid = (start + end) / 2
+    obj = element(
+        objects,
+        "object",
+        id=2000 + road_id * 2 + int(exit_side),
+        type="roadMark",
+        name="Gore",
+        s=station(mid),
+        t=gap(mid) / 2,
+        zOffset=0,
+        hdg=0,
+        length=end - start,
+        width=gap(end),
+    )
+    # OpenDRIVE orders pavement objects before the bridge record.
+    objects.remove(obj)
+    objects.insert(0, obj)
+    outlines = element(obj, "outlines")
+    for i in range(count):
+        d = start + (end - start) * (i + 0.5) / count
+        depth = min(0.95, gap(d) * 0.38)
+        points = [
+            (d, 0.08),
+            (d - depth, gap(d - depth) / 2),
+            (d, gap(d) - 0.08),
+            (d + 0.36, gap(d + 0.36) - 0.08),
+            (d - depth + 0.36, gap(d - depth + 0.36) / 2),
+            (d + 0.36, 0.08),
+        ]
+        outline = element(outlines, "outline", id=i, closed="true", outer="true")
+        for j, (u, v) in enumerate(points):
+            element(
+                outline, "cornerRoad", id=i * 6 + j, s=station(u), t=v, dz=0, height=0
+            )
+
+
 def road(
     i,
     name,
@@ -57,8 +109,6 @@ def road(
     speed=50,
     bridge=None,
     profile=(),
-    overlap=(0, 0),
-    stop=False,
     via=None,
 ):
     length = sum(distance for distance, k in parts)
@@ -123,25 +173,6 @@ def road(
             )
     ls = element(element(r, "lanes", layer="permanent"), "laneSection", s=0)
 
-    def mark(strip, s, kind, color="white"):
-        element(
-            strip,
-            "roadMark",
-            sOffset=s,
-            type=kind,
-            weight="standard",
-            color=color,
-            width=0.15,
-        )
-
-    def edge(strip, windows):
-        a, b = windows
-        if a:
-            mark(strip, 0, "none")
-        mark(strip, a, "solid")
-        if b:
-            mark(strip, length - b, "none")
-
     def lane(side, lid):
         strip = element(side, "lane", id=lid, type="driving")
         if via:
@@ -151,26 +182,54 @@ def road(
         element(strip, "width", sOffset=0, a=WIDTH, b=0, c=0, d=0)
         return strip
 
-    center = element(element(ls, "center"), "lane", id=0, type="none")
-    if n == 3:
-        mark(center, 0, "solid", "yellow")
-    elif not via:
-        edge(center, overlap)
+    def shoulder(side, lid, width):
+        strip = element(side, "lane", id=lid, type="shoulder")
+        # Return the shoulders to the kerb at signalized terminals.
+        taper = 18
+        if jin in (501, 502):
+            element(
+                strip,
+                "width",
+                sOffset=0,
+                a=0,
+                b=0,
+                c=3 * width / taper**2,
+                d=-2 * width / taper**3,
+            )
+        element(
+            strip,
+            "width",
+            sOffset=taper if jin in (501, 502) else 0,
+            a=width,
+            b=0,
+            c=0,
+            d=0,
+        )
+        if jout in (501, 502):
+            element(
+                strip,
+                "width",
+                sOffset=length - taper,
+                a=width,
+                b=0,
+                c=-3 * width / taper**2,
+                d=2 * width / taper**3,
+            )
+
+    if not via:
+        shoulder(element(ls, "left"), 1, 0.75 if n == 3 else 1.0)
+    element(element(ls, "center"), "lane", id=0, type="none")
     right = element(ls, "right")
     for j in range(1, n + 1):
-        strip = lane(right, -j)
-        if via:
-            continue
-        if j < n:
-            mark(strip, 0, "broken")
-        elif n == 3:
-            edge(strip, overlap)
-        else:
-            mark(strip, 0, "solid")
+        lane(right, -j)
+    if not via:
+        shoulder(right, -n - 1, 2.5 if n == 3 else 1.75)
+    if bridge or (not via and jout in (501, 502)):
+        objects = element(r, "objects")
     if bridge is not None:
         site, station = bridge
         element(
-            element(r, "objects"),
+            objects,
             "bridge",
             id=700 + i,
             name=site + " interchange",
@@ -178,39 +237,139 @@ def road(
             length=48,
             type="concrete",
         )
-    if stop:
+    if not via and jout in (501, 502):
         element(
-            element(r, "objects"),
+            objects,
             "object",
             id=600 + i,
             type="roadMark",
             name="StopLine",
             s=length - 1,
-            t=-WIDTH / 2,
+            t=-n * WIDTH / 2,
             zOffset=0,
             hdg=PI / 2,
-            length=WIDTH,
+            length=n * WIDTH,
             width=0.35,
         )
         sig = element(
             element(r, "signals"),
             "signal",
             s=length - 1,
-            t=-4.4,
+            t=-n * WIDTH - 0.6,
             id=500 + i,
-            name="Ramp stop",
-            type="206",
+            name="Terminal signal",
+            type="1000001",
             subtype="-1",
-            country="DE",
+            country="CN",
             orientation="+",
             zOffset=2,
-            dynamic="no",
+            dynamic="yes",
         )
-        element(sig, "validity", fromLane=-1, toLane=-1)
+        element(sig, "validity", fromLane=-n, toLane=-1)
         element(
             sig, "reference", elementType="object", elementId=600 + i, type="stopLine"
         )
-        element(element(sig, "semantics"), "priority", type="stop")
+
+
+def mark(strip, s, kind, color="white"):
+    element(
+        strip,
+        "roadMark",
+        sOffset=s,
+        type=kind,
+        weight="standard",
+        color=color,
+        laneChange="none" if kind == "solid" else "both",
+        width=0.15,
+    )
+
+
+def mark_branches():
+    """Derive every opening from the actual fork/merge. All carriageways run in increasing s."""
+    openings = {}
+    for junction in junctions.values():
+        if junction.get("type") != "direct":
+            continue
+        links = junction.findall("connection")
+        split = links[0].get("incomingRoad") == links[1].get("incomingRoad")
+        flank = "linkedRoad" if split else "incomingRoad"
+        arms = [roads[int(link.attrib[flank])] for link in links]
+
+        def curvature(r, split=split):
+            part = r.findall("planView/geometry")[0 if split else -1]
+            arc = part.find("arc")
+            return float(arc.attrib["curvature"]) if arc is not None else 0.0
+
+        # The outside arm curves clockwise away from its straight neighbour.
+        ramp, through = sorted(arms, key=curvature)
+        assert curvature(ramp) < 0 and curvature(through) == 0
+        radius = -1 / curvature(ramp)
+        d = math.sqrt(WIDTH * (2 * radius - WIDTH))
+        turn = radius * math.acos(1 - WIDTH / radius)
+        openings[through, split, "right"] = d
+        openings[ramp, split, "left"] = turn
+        objects = ramp.find("objects")
+        if objects is None:
+            objects = element(ramp, "objects")
+        chevrons(
+            objects,
+            int(ramp.attrib["id"]),
+            float(ramp.attrib["length"]),
+            curvature(ramp),
+            split,
+            turn,
+        )
+
+    for r in roads.values():
+        if r.get("junction") != "-1":
+            continue
+        mark_carriageway(r, openings)
+
+
+def mark_carriageway(r, openings):
+    length = float(r.attrib["length"])
+
+    def edge(strip, side, color="white"):
+        a, b = (openings.get((r, begin, side), 0.0) for begin in (True, False))
+        assert a + b < length
+        if a:
+            mark(strip, 0, "none")
+        mark(strip, a, "solid", color)
+        if b:
+            mark(strip, length - b, "none")
+
+    lanes = r.findall("lanes/laneSection/right/lane[@type='driving']")
+    edge(
+        r.find("lanes/laneSection/center/lane"),
+        "left",
+        "yellow" if len(lanes) > 1 else "white",
+    )
+    edge(lanes[-1], "right")
+    if len(lanes) == 1:
+        return
+
+    # Protect the divider inside the outer through lane. Do not close
+    # the entry itself or block the entire weaving section.
+    def protection(begin, outer):
+        link = r.find("link/" + ("predecessor" if begin else "successor"))
+        if link is None:
+            return 0
+        if junctions[int(link.attrib["elementId"])].get("type") == "default":
+            return 0 if begin else 26
+        if not outer:
+            return 0
+        return min(length * 0.4, max(32, openings.get((r, begin, "right"), 0) + 8))
+
+    for strip in lanes[:-1]:
+        a, b = (
+            protection(True, strip == lanes[-2]),
+            protection(False, strip == lanes[-2]),
+        )
+        if a:
+            mark(strip, 0, "solid")
+        mark(strip, a, "broken")
+        if b:
+            mark(strip, length - b, "solid")
 
 
 def arc(radius, angle=-PI / 2):
@@ -272,7 +431,7 @@ def mainlines():
         )
         limit = 975 if q % 2 == 0 else 490
         events.sort()
-        cuts = [(-limit, None, 0, 0)]
+        cuts = [(-limit, None)]
         for index, (x, ramp, shared) in enumerate(events):
             j = 1000 + q * 10 + index
             title = (
@@ -282,11 +441,9 @@ def mainlines():
                 + (" exit " if ramp > 0 else " merge ")
                 + str(abs(ramp))
             )
-            cuts.append((x, j, ramp, shared))
+            cuts.append((x, j))
             branch(j, title, base + index, base + index + 1, ramp, shared)
-        for i, ((a, j, rin, si), (b, k, rout, so)) in enumerate(
-            pairwise(cuts + [(limit, None, 0, 0)])
-        ):
+        for i, ((a, j), (b, k)) in enumerate(pairwise(cuts + [(limit, None)])):
             length = b - a
             name = "Expressway " + label + " " + str(i + 1)
             profile = []
@@ -327,10 +484,6 @@ def mainlines():
                 heading = PI / 2
                 origin, xy = 0, (-NORTH + HALF, FORK)
                 parts = [(TANGENT - FORK, 0), arc(BEND - HALF), (NORTH - BEND + b, 0)]
-                si, rin = (
-                    36,
-                    302,
-                )  # The merge from the trumpet opens the leading 36 m of edge marking.
             road(
                 base + i,
                 name,
@@ -345,7 +498,6 @@ def mainlines():
                 speed=90,
                 profile=profile,
                 bridge=bridge,
-                overlap=(si if rin > 0 else 0, so if rout < 0 else 0),
             )
 
 
@@ -371,7 +523,6 @@ def cloverleaf():
             node((q + 1) % 4, 1),
             speed=35,
             profile=[(0, z), (20, z), (length - 20, HEIGHT - z), (length, HEIGHT - z)],
-            overlap=(18, 18),
         )
         road(
             211 + q,
@@ -384,7 +535,6 @@ def cloverleaf():
             node(q, 0),
             node((q - 1) % 4, 3),
             speed=60,
-            overlap=(47, 47),
         )
 
 
@@ -436,7 +586,6 @@ def diamond():
                         j,
                         n=3,
                         speed=70,
-                        overlap=(40, 0),
                     )
             elif north:
                 road(
@@ -483,8 +632,6 @@ def diamond():
             east,
             j,
             speed=55,
-            overlap=(40, 0),
-            stop=True,
         )
         road(
             b,
@@ -497,7 +644,6 @@ def diamond():
             j,
             east + 1,
             speed=55,
-            overlap=(0, 40),
         )
         s, n, outs, outn = (50, 53, 54, 51) if q == 0 else (55, 51, 52, 53)
         terminal = "Diamond " + ("south" if q == 0 else "north")
@@ -538,8 +684,6 @@ def diamond():
                 speed=30 if 2 <= index < 6 else 60,
             )
             connection(j, terminal, src[0], i, [(src[1], -1, 0)], False)
-        for major in [s, n]:
-            element(junctions[j], "priority", high=major, low=a)
 
 
 def trumpet():
@@ -569,7 +713,6 @@ def trumpet():
         1201,
         n=3,
         speed=80,
-        overlap=(18, 0),
     )
     road(
         91,
@@ -583,7 +726,6 @@ def trumpet():
         1203,
         n=3,
         speed=80,
-        overlap=(40, 0),
     )
     road(
         92,
@@ -596,7 +738,6 @@ def trumpet():
         1204,
         None,
         speed=65,
-        overlap=(35, 0),
     )
     road(
         93,
@@ -635,7 +776,6 @@ def trumpet():
             (circle + rise + apex - 35, 0),
             (circle + rise + apex, 0),
         ],
-        overlap=(18, 0),
     )
     bend = RING + 2 * STEM
     road(
@@ -657,7 +797,6 @@ def trumpet():
             (apex + rise, HEIGHT),
             (apex + rise + 220, 0),
         ],
-        overlap=(35, 36),
     )
     road(
         303,
@@ -670,7 +809,6 @@ def trumpet():
         1202,
         1204,
         speed=60,
-        overlap=(40, 35),
     )
     road(
         304,
@@ -683,7 +821,6 @@ def trumpet():
         1205,
         1203,
         speed=60,
-        overlap=(35, 40),
     )
 
 
@@ -692,6 +829,20 @@ if __name__ == "__main__":
     cloverleaf()
     diamond()
     trumpet()
+    mark_branches()
+    for jid, junction in junctions.items():
+        if junction.get("type") != "default":
+            continue
+        control = element(root, "controller", id=jid, name=junction.attrib["name"])
+        incoming = {
+            int(c.attrib["incomingRoad"]) for c in junction.findall("connection")
+        }
+        for rid in sorted(incoming):
+            for signal in roads[rid].findall("signals/signal"):
+                element(
+                    control, "control", signalId=signal.attrib["id"], type="vehicle"
+                )
+        element(junction, "controller", id=jid, type="vehicle")
     root.extend(junctions.values())
     ET.indent(root)
     path = Path(__file__).resolve().parents[1] / "assets/maps/Interchanges.xodr"

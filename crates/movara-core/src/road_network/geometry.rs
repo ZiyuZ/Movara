@@ -3,6 +3,7 @@
 mod cross_paths;
 mod crosswalk;
 mod links;
+mod outlines;
 mod signals;
 use links::lane_edges;
 use std::collections::{BTreeMap, BTreeSet};
@@ -284,7 +285,8 @@ impl RoadNetwork {
                     let mut lane_index = None;
                     if !matches!(
                         kind,
-                        crate::road_layout::PavementKind::StopLine
+                        crate::road_layout::PavementKind::Gore
+                            | crate::road_layout::PavementKind::StopLine
                             | crate::road_layout::PavementKind::YieldLine
                     ) {
                         let section = road
@@ -305,7 +307,28 @@ impl RoadNetwork {
                             }
                         }
                     }
+                    let contours = if kind == crate::road_layout::PavementKind::Gore {
+                        let rings = outlines::project(road, object)?;
+                        if rings.is_empty()
+                            || rings
+                                .iter()
+                                .zip(&object.outlines)
+                                .any(|(r, o)| r.len() < 3 || o.closed == Some(false))
+                        {
+                            return Err(map_error(format!(
+                                "Road {} gore {} needs closed paint outlines",
+                                road.id, object.id
+                            )));
+                        }
+                        for &p in rings.iter().flatten() {
+                            network.include_bound(p);
+                        }
+                        rings
+                    } else {
+                        Vec::new()
+                    };
                     network.pavement_marks.push(super::PavementMark {
+                        contours,
                         kind,
                         lane_index,
                         road_s: object.s,

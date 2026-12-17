@@ -14,23 +14,32 @@
     </planView>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="0.75" b="0" c="0" d="0" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" laneChange="none" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
           </lane>
           <lane id="-2" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="143" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
           </lane>
           <lane id="-3" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+          </lane>
+          <lane id="-4" type="shoulder">
+            <width sOffset="0" a="2.5" b="0" c="0" d="0" />
           </lane>
         </right>
       </laneSection>
@@ -58,25 +67,35 @@
     </elevationProfile>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="0.75" b="0" c="0" d="0" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" laneChange="none" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
           </lane>
           <lane id="-2" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="45.3410134723221" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="554.6589865276779" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
           </lane>
           <lane id="-3" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="40" type="solid" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="560" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="37.3410134723221" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="562.6589865276779" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
+          </lane>
+          <lane id="-4" type="shoulder">
+            <width sOffset="0" a="2.5" b="0" c="0" d="0" />
           </lane>
         </right>
       </laneSection>
@@ -100,23 +119,33 @@
     </planView>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="0.75" b="0" c="0" d="0" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" laneChange="none" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
           </lane>
           <lane id="-2" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="32" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="362.8" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
           </lane>
           <lane id="-3" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+          </lane>
+          <lane id="-4" type="shoulder">
+            <width sOffset="0" a="2.5" b="0" c="0" d="0" />
           </lane>
         </right>
       </laneSection>
@@ -137,25 +166,35 @@
     </planView>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="0.75" b="0" c="0" d="0" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" laneChange="none" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
           </lane>
           <lane id="-2" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="54.0243413856881" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="222" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
           </lane>
           <lane id="-3" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="47" type="solid" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="236" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="46.0243413856881" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="236.9870637454817" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
+          </lane>
+          <lane id="-4" type="shoulder">
+            <width sOffset="0" a="2.5" b="0" c="0" d="0" />
           </lane>
         </right>
       </laneSection>
@@ -176,23 +215,33 @@
     </planView>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="0.75" b="0" c="0" d="0" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" laneChange="none" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
           </lane>
           <lane id="-2" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="32" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="70.4" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
           </lane>
           <lane id="-3" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+          </lane>
+          <lane id="-4" type="shoulder">
+            <width sOffset="0" a="2.5" b="0" c="0" d="0" />
           </lane>
         </right>
       </laneSection>
@@ -213,25 +262,35 @@
     </planView>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="0.75" b="0" c="0" d="0" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" laneChange="none" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
           </lane>
           <lane id="-2" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="32" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="199.9756586143119" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
           </lane>
           <lane id="-3" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="18" type="solid" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="207" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="17.0129362545183" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="207.9756586143119" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
+          </lane>
+          <lane id="-4" type="shoulder">
+            <width sOffset="0" a="2.5" b="0" c="0" d="0" />
           </lane>
         </right>
       </laneSection>
@@ -251,23 +310,32 @@
     </planView>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="0.75" b="0" c="0" d="0" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" laneChange="none" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
           </lane>
           <lane id="-2" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="32" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
           </lane>
           <lane id="-3" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+          </lane>
+          <lane id="-4" type="shoulder">
+            <width sOffset="0" a="2.5" b="0" c="0" d="0" />
           </lane>
         </right>
       </laneSection>
@@ -287,23 +355,32 @@
     </planView>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="0.75" b="0" c="0" d="0" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" laneChange="none" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
           </lane>
           <lane id="-2" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="152.8" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
           </lane>
           <lane id="-3" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+          </lane>
+          <lane id="-4" type="shoulder">
+            <width sOffset="0" a="2.5" b="0" c="0" d="0" />
           </lane>
         </right>
       </laneSection>
@@ -329,25 +406,35 @@
     </elevationProfile>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="0.75" b="0" c="0" d="0" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" laneChange="none" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
           </lane>
           <lane id="-2" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="54.0243413856881" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="222" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
           </lane>
           <lane id="-3" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="47" type="solid" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="236" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="46.0243413856881" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="236.9870637454817" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
+          </lane>
+          <lane id="-4" type="shoulder">
+            <width sOffset="0" a="2.5" b="0" c="0" d="0" />
           </lane>
         </right>
       </laneSection>
@@ -371,23 +458,33 @@
     </elevationProfile>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="0.75" b="0" c="0" d="0" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" laneChange="none" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
           </lane>
           <lane id="-2" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="32" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="70.4" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
           </lane>
           <lane id="-3" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+          </lane>
+          <lane id="-4" type="shoulder">
+            <width sOffset="0" a="2.5" b="0" c="0" d="0" />
           </lane>
         </right>
       </laneSection>
@@ -416,25 +513,35 @@
     </elevationProfile>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="0.75" b="0" c="0" d="0" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" laneChange="none" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
           </lane>
           <lane id="-2" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="32" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="199.9756586143119" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
           </lane>
           <lane id="-3" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="18" type="solid" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="207" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="17.0129362545183" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="207.9756586143119" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
+          </lane>
+          <lane id="-4" type="shoulder">
+            <width sOffset="0" a="2.5" b="0" c="0" d="0" />
           </lane>
         </right>
       </laneSection>
@@ -461,23 +568,33 @@
     </planView>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="0.75" b="0" c="0" d="0" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" laneChange="none" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
           </lane>
           <lane id="-2" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="32" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="678.7070600388498" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
           </lane>
           <lane id="-3" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+          </lane>
+          <lane id="-4" type="shoulder">
+            <width sOffset="0" a="2.5" b="0" c="0" d="0" />
           </lane>
         </right>
       </laneSection>
@@ -497,23 +614,32 @@
     </planView>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="0.75" b="0" c="0" d="0" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" laneChange="none" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
           </lane>
           <lane id="-2" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="137.8" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
           </lane>
           <lane id="-3" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+          </lane>
+          <lane id="-4" type="shoulder">
+            <width sOffset="0" a="2.5" b="0" c="0" d="0" />
           </lane>
         </right>
       </laneSection>
@@ -534,25 +660,35 @@
     </planView>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="0.75" b="0" c="0" d="0" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" laneChange="none" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
           </lane>
           <lane id="-2" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="54.0243413856881" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="222" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
           </lane>
           <lane id="-3" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="47" type="solid" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="236" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="46.0243413856881" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="236.9870637454817" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
+          </lane>
+          <lane id="-4" type="shoulder">
+            <width sOffset="0" a="2.5" b="0" c="0" d="0" />
           </lane>
         </right>
       </laneSection>
@@ -573,23 +709,33 @@
     </planView>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="0.75" b="0" c="0" d="0" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" laneChange="none" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
           </lane>
           <lane id="-2" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="32" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="70.4" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
           </lane>
           <lane id="-3" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+          </lane>
+          <lane id="-4" type="shoulder">
+            <width sOffset="0" a="2.5" b="0" c="0" d="0" />
           </lane>
         </right>
       </laneSection>
@@ -610,25 +756,35 @@
     </planView>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="0.75" b="0" c="0" d="0" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" laneChange="none" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
           </lane>
           <lane id="-2" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="32" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="199.9756586143119" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
           </lane>
           <lane id="-3" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="18" type="solid" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="207" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="17.0129362545183" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="207.9756586143119" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
+          </lane>
+          <lane id="-4" type="shoulder">
+            <width sOffset="0" a="2.5" b="0" c="0" d="0" />
           </lane>
         </right>
       </laneSection>
@@ -649,23 +805,33 @@
     </planView>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="0.75" b="0" c="0" d="0" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" laneChange="none" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
           </lane>
           <lane id="-2" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="32" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="362.8" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
           </lane>
           <lane id="-3" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+          </lane>
+          <lane id="-4" type="shoulder">
+            <width sOffset="0" a="2.5" b="0" c="0" d="0" />
           </lane>
         </right>
       </laneSection>
@@ -693,25 +859,35 @@
     </elevationProfile>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="0.75" b="0" c="0" d="0" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" laneChange="none" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
           </lane>
           <lane id="-2" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="45.3410134723221" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="554.6589865276779" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
           </lane>
           <lane id="-3" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="40" type="solid" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="560" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="37.3410134723221" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="562.6589865276779" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
+          </lane>
+          <lane id="-4" type="shoulder">
+            <width sOffset="0" a="2.5" b="0" c="0" d="0" />
           </lane>
         </right>
       </laneSection>
@@ -734,23 +910,32 @@
     </planView>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="0.75" b="0" c="0" d="0" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" laneChange="none" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
           </lane>
           <lane id="-2" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="32" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
           </lane>
           <lane id="-3" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+          </lane>
+          <lane id="-4" type="shoulder">
+            <width sOffset="0" a="2.5" b="0" c="0" d="0" />
           </lane>
         </right>
       </laneSection>
@@ -777,24 +962,33 @@
     </planView>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="0.75" b="0" c="0" d="0" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" laneChange="none" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
           </lane>
           <lane id="-2" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="32" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="595.4238747316703" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
           </lane>
           <lane id="-3" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="36" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+          </lane>
+          <lane id="-4" type="shoulder">
+            <width sOffset="0" a="2.5" b="0" c="0" d="0" />
           </lane>
         </right>
       </laneSection>
@@ -820,25 +1014,35 @@
     </elevationProfile>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="0.75" b="0" c="0" d="0" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" laneChange="none" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
           </lane>
           <lane id="-2" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="54.0243413856881" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="222" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
           </lane>
           <lane id="-3" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="47" type="solid" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="236" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="46.0243413856881" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="236.9870637454817" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
+          </lane>
+          <lane id="-4" type="shoulder">
+            <width sOffset="0" a="2.5" b="0" c="0" d="0" />
           </lane>
         </right>
       </laneSection>
@@ -862,23 +1066,33 @@
     </elevationProfile>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="0.75" b="0" c="0" d="0" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" laneChange="none" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
           </lane>
           <lane id="-2" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="32" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="70.4" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
           </lane>
           <lane id="-3" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+          </lane>
+          <lane id="-4" type="shoulder">
+            <width sOffset="0" a="2.5" b="0" c="0" d="0" />
           </lane>
         </right>
       </laneSection>
@@ -907,25 +1121,35 @@
     </elevationProfile>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="0.75" b="0" c="0" d="0" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" laneChange="none" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
           </lane>
           <lane id="-2" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="32" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="199.9756586143119" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
           </lane>
           <lane id="-3" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="18" type="solid" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="207" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="17.0129362545183" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="207.9756586143119" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
+          </lane>
+          <lane id="-4" type="shoulder">
+            <width sOffset="0" a="2.5" b="0" c="0" d="0" />
           </lane>
         </right>
       </laneSection>
@@ -945,23 +1169,32 @@
     </planView>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="0.75" b="0" c="0" d="0" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" laneChange="none" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
           </lane>
           <lane id="-2" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="32" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
           </lane>
           <lane id="-3" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+          </lane>
+          <lane id="-4" type="shoulder">
+            <width sOffset="0" a="2.5" b="0" c="0" d="0" />
           </lane>
         </right>
       </laneSection>
@@ -993,21 +1226,87 @@
     </elevationProfile>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="1" b="0" c="0" d="0" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="18" type="solid" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="179.920337176157" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="17.5163223600112" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="180.4040148161458" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+          </lane>
+          <lane id="-2" type="shoulder">
+            <width sOffset="0" a="1.75" b="0" c="0" d="0" />
           </lane>
         </right>
       </laneSection>
     </lanes>
+    <objects>
+      <object id="2402" type="roadMark" name="Gore" s="176.872282557486" t="0.8919814483945" zOffset="0" hdg="0" length="4.277689412347" width="3.1">
+        <outlines>
+          <outline id="0" closed="true" outer="true">
+            <cornerRoad id="0" s="178.2981790282683" t="0.08" dz="0" height="0" />
+            <cornerRoad id="1" s="178.6816158029969" t="0.4068313125578" dz="0" height="0" />
+            <cornerRoad id="2" s="178.2981790282683" t="0.9290441440225" dz="0" height="0" />
+            <cornerRoad id="3" s="177.9381790282683" t="1.1174048342827" dz="0" height="0" />
+            <cornerRoad id="4" s="178.3216158029969" t="0.4984738681074" dz="0" height="0" />
+            <cornerRoad id="5" s="177.9381790282683" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="1" closed="true" outer="true">
+            <cornerRoad id="6" s="176.872282557486" t="0.08" dz="0" height="0" />
+            <cornerRoad id="7" s="177.5501884582658" t="0.7029269864803" dz="0" height="0" />
+            <cornerRoad id="8" s="176.872282557486" t="1.7039628967889" dz="0" height="0" />
+            <cornerRoad id="9" s="176.512282557486" t="1.9121341888835" dz="0" height="0" />
+            <cornerRoad id="10" s="177.1901884582658" t="0.8022079664769" dz="0" height="0" />
+            <cornerRoad id="11" s="176.512282557486" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="2" closed="true" outer="true">
+            <cornerRoad id="12" s="175.4463860867036" t="0.08" dz="0" height="0" />
+            <cornerRoad id="13" s="176.3963860867036" t="1.0301321063976" dz="0" height="0" />
+            <cornerRoad id="14" s="175.4463860867036" t="2.5597089209738" dz="0" height="0" />
+            <cornerRoad id="15" s="175.0863860867036" t="2.7893343478671" dz="0" height="0" />
+            <cornerRoad id="16" s="176.0363860867036" t="1.1377007331757" dz="0" height="0" />
+            <cornerRoad id="17" s="175.0863860867036" t="0.08" dz="0" height="0" />
+          </outline>
+        </outlines>
+      </object>
+      <object id="2403" type="roadMark" name="Gore" s="21.048054618671" t="0.8919814483945" zOffset="0" hdg="0" length="4.277689412347" width="3.1">
+        <outlines>
+          <outline id="0" closed="true" outer="true">
+            <cornerRoad id="0" s="19.6221581478887" t="0.08" dz="0" height="0" />
+            <cornerRoad id="1" s="19.2387213731601" t="0.4068313125578" dz="0" height="0" />
+            <cornerRoad id="2" s="19.6221581478887" t="0.9290441440225" dz="0" height="0" />
+            <cornerRoad id="3" s="19.9821581478887" t="1.1174048342827" dz="0" height="0" />
+            <cornerRoad id="4" s="19.5987213731601" t="0.4984738681074" dz="0" height="0" />
+            <cornerRoad id="5" s="19.9821581478887" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="1" closed="true" outer="true">
+            <cornerRoad id="6" s="21.048054618671" t="0.08" dz="0" height="0" />
+            <cornerRoad id="7" s="20.3701487178912" t="0.7029269864803" dz="0" height="0" />
+            <cornerRoad id="8" s="21.048054618671" t="1.7039628967889" dz="0" height="0" />
+            <cornerRoad id="9" s="21.408054618671" t="1.9121341888835" dz="0" height="0" />
+            <cornerRoad id="10" s="20.7301487178912" t="0.8022079664769" dz="0" height="0" />
+            <cornerRoad id="11" s="21.408054618671" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="2" closed="true" outer="true">
+            <cornerRoad id="12" s="22.4739510894534" t="0.08" dz="0" height="0" />
+            <cornerRoad id="13" s="21.5239510894534" t="1.0301321063976" dz="0" height="0" />
+            <cornerRoad id="14" s="22.4739510894534" t="2.5597089209738" dz="0" height="0" />
+            <cornerRoad id="15" s="22.8339510894534" t="2.7893343478671" dz="0" height="0" />
+            <cornerRoad id="16" s="21.8839510894534" t="1.1377007331757" dz="0" height="0" />
+            <cornerRoad id="17" s="22.8339510894534" t="0.08" dz="0" height="0" />
+          </outline>
+        </outlines>
+      </object>
+    </objects>
   </road>
   <road name="Outer E–S" length="464.9557127312894" id="211" junction="-1" rule="RHT">
     <link>
@@ -1024,21 +1323,135 @@
     </planView>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="1" b="0" c="0" d="0" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="47" type="solid" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="417.9557127312894" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="46.2118390221284" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="418.743873709161" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+          </lane>
+          <lane id="-2" type="shoulder">
+            <width sOffset="0" a="1.75" b="0" c="0" d="0" />
           </lane>
         </right>
       </laneSection>
     </lanes>
+    <objects>
+      <object id="2422" type="roadMark" name="Gore" s="408.4884825261265" t="0.901222354615" zOffset="0" hdg="0" length="12.6049116049961" width="3.1">
+        <outlines>
+          <outline id="0" closed="true" outer="true">
+            <cornerRoad id="0" s="413.7405290282082" t="0.08" dz="0" height="0" />
+            <cornerRoad id="1" s="414.0567334247218" t="0.3884387575404" dz="0" height="0" />
+            <cornerRoad id="2" s="413.7405290282082" t="0.7521168329304" dz="0" height="0" />
+            <cornerRoad id="3" s="413.3805290282082" t="0.815444593821" dz="0" height="0" />
+            <cornerRoad id="4" s="413.6967334247218" t="0.4198980180453" dz="0" height="0" />
+            <cornerRoad id="5" s="413.3805290282082" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="1" closed="true" outer="true">
+            <cornerRoad id="6" s="411.6397104273756" t="0.08" dz="0" height="0" />
+            <cornerRoad id="7" s="412.098849963048" t="0.5623473207265" dz="0" height="0" />
+            <cornerRoad id="8" s="411.6397104273756" t="1.12826193598" dz="0" height="0" />
+            <cornerRoad id="9" s="411.2797104273756" t="1.1943182686576" dz="0" height="0" />
+            <cornerRoad id="10" s="411.738849963048" t="0.5950765932257" dz="0" height="0" />
+            <cornerRoad id="11" s="411.2797104273756" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="2" closed="true" outer="true">
+            <cornerRoad id="12" s="409.5388918265429" t="0.08" dz="0" height="0" />
+            <cornerRoad id="13" s="410.1470329538965" t="0.742608268515" dz="0" height="0" />
+            <cornerRoad id="14" s="409.5388918265429" t="1.5203713877727" dz="0" height="0" />
+            <cornerRoad id="15" s="409.1788918265429" t="1.5891735968772" dz="0" height="0" />
+            <cornerRoad id="16" s="409.7870329538965" t="0.7766110249668" dz="0" height="0" />
+            <cornerRoad id="17" s="409.1788918265429" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="3" closed="true" outer="true">
+            <cornerRoad id="18" s="407.4380732257102" t="0.08" dz="0" height="0" />
+            <cornerRoad id="19" s="408.2013214819797" t="0.9291942166782" dz="0" height="0" />
+            <cornerRoad id="20" s="407.4380732257102" t="1.9285480428145" dz="0" height="0" />
+            <cornerRoad id="21" s="407.0780732257102" t="2.0001142092556" dz="0" height="0" />
+            <cornerRoad id="22" s="407.8413214819797" t="0.9644741429938" dz="0" height="0" />
+            <cornerRoad id="23" s="407.0780732257102" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="4" closed="true" outer="true">
+            <cornerRoad id="24" s="405.3372546248775" t="0.08" dz="0" height="0" />
+            <cornerRoad id="25" s="406.2617563641645" t="1.122078156646" dz="0" height="0" />
+            <cornerRoad id="26" s="405.3372546248775" t="2.352899313913" dz="0" height="0" />
+            <cornerRoad id="27" s="404.9772546248775" t="2.4272483066839" dz="0" height="0" />
+            <cornerRoad id="28" s="405.9017563641644" t="1.1586391496221" dz="0" height="0" />
+            <cornerRoad id="29" s="404.9772546248775" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="5" closed="true" outer="true">
+            <cornerRoad id="30" s="403.2364360240448" t="0.08" dz="0" height="0" />
+            <cornerRoad id="31" s="404.1864360240448" t="1.336127064923" dz="0" height="0" />
+            <cornerRoad id="32" s="403.2364360240448" t="2.7935372424981" dz="0" height="0" />
+            <cornerRoad id="33" s="402.8764360240448" t="2.8706887310627" dz="0" height="0" />
+            <cornerRoad id="34" s="403.8264360240448" t="1.3740679144059" dz="0" height="0" />
+            <cornerRoad id="35" s="402.8764360240448" t="0.08" dz="0" height="0" />
+          </outline>
+        </outlines>
+      </object>
+      <object id="2423" type="roadMark" name="Gore" s="56.4672302051629" t="0.901222354615" zOffset="0" hdg="0" length="12.6049116049961" width="3.1">
+        <outlines>
+          <outline id="0" closed="true" outer="true">
+            <cornerRoad id="0" s="51.2151837030811" t="0.08" dz="0" height="0" />
+            <cornerRoad id="1" s="50.8989793065676" t="0.3884387575404" dz="0" height="0" />
+            <cornerRoad id="2" s="51.2151837030811" t="0.7521168329304" dz="0" height="0" />
+            <cornerRoad id="3" s="51.5751837030811" t="0.815444593821" dz="0" height="0" />
+            <cornerRoad id="4" s="51.2589793065676" t="0.4198980180453" dz="0" height="0" />
+            <cornerRoad id="5" s="51.5751837030811" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="1" closed="true" outer="true">
+            <cornerRoad id="6" s="53.3160023039138" t="0.08" dz="0" height="0" />
+            <cornerRoad id="7" s="52.8568627682414" t="0.5623473207265" dz="0" height="0" />
+            <cornerRoad id="8" s="53.3160023039138" t="1.12826193598" dz="0" height="0" />
+            <cornerRoad id="9" s="53.6760023039138" t="1.1943182686576" dz="0" height="0" />
+            <cornerRoad id="10" s="53.2168627682414" t="0.5950765932257" dz="0" height="0" />
+            <cornerRoad id="11" s="53.6760023039138" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="2" closed="true" outer="true">
+            <cornerRoad id="12" s="55.4168209047465" t="0.08" dz="0" height="0" />
+            <cornerRoad id="13" s="54.8086797773929" t="0.742608268515" dz="0" height="0" />
+            <cornerRoad id="14" s="55.4168209047465" t="1.5203713877727" dz="0" height="0" />
+            <cornerRoad id="15" s="55.7768209047465" t="1.5891735968772" dz="0" height="0" />
+            <cornerRoad id="16" s="55.1686797773929" t="0.7766110249668" dz="0" height="0" />
+            <cornerRoad id="17" s="55.7768209047465" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="3" closed="true" outer="true">
+            <cornerRoad id="18" s="57.5176395055792" t="0.08" dz="0" height="0" />
+            <cornerRoad id="19" s="56.7543912493097" t="0.9291942166782" dz="0" height="0" />
+            <cornerRoad id="20" s="57.5176395055792" t="1.9285480428145" dz="0" height="0" />
+            <cornerRoad id="21" s="57.8776395055792" t="2.0001142092556" dz="0" height="0" />
+            <cornerRoad id="22" s="57.1143912493097" t="0.9644741429938" dz="0" height="0" />
+            <cornerRoad id="23" s="57.8776395055792" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="4" closed="true" outer="true">
+            <cornerRoad id="24" s="59.6184581064119" t="0.08" dz="0" height="0" />
+            <cornerRoad id="25" s="58.6939563671249" t="1.122078156646" dz="0" height="0" />
+            <cornerRoad id="26" s="59.6184581064119" t="2.352899313913" dz="0" height="0" />
+            <cornerRoad id="27" s="59.9784581064119" t="2.4272483066839" dz="0" height="0" />
+            <cornerRoad id="28" s="59.0539563671249" t="1.1586391496221" dz="0" height="0" />
+            <cornerRoad id="29" s="59.9784581064119" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="5" closed="true" outer="true">
+            <cornerRoad id="30" s="61.7192767072446" t="0.08" dz="0" height="0" />
+            <cornerRoad id="31" s="60.7692767072446" t="1.336127064923" dz="0" height="0" />
+            <cornerRoad id="32" s="61.7192767072446" t="2.7935372424981" dz="0" height="0" />
+            <cornerRoad id="33" s="62.0792767072446" t="2.8706887310627" dz="0" height="0" />
+            <cornerRoad id="34" s="61.1292767072446" t="1.3740679144059" dz="0" height="0" />
+            <cornerRoad id="35" s="62.0792767072446" t="0.08" dz="0" height="0" />
+          </outline>
+        </outlines>
+      </object>
+    </objects>
   </road>
   <road name="Loop N–W" length="197.920337176157" id="202" junction="-1" rule="RHT">
     <link>
@@ -1066,21 +1479,87 @@
     </elevationProfile>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="1" b="0" c="0" d="0" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="18" type="solid" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="179.920337176157" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="17.5163223600112" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="180.4040148161458" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+          </lane>
+          <lane id="-2" type="shoulder">
+            <width sOffset="0" a="1.75" b="0" c="0" d="0" />
           </lane>
         </right>
       </laneSection>
     </lanes>
+    <objects>
+      <object id="2404" type="roadMark" name="Gore" s="176.872282557486" t="0.8919814483945" zOffset="0" hdg="0" length="4.277689412347" width="3.1">
+        <outlines>
+          <outline id="0" closed="true" outer="true">
+            <cornerRoad id="0" s="178.2981790282683" t="0.08" dz="0" height="0" />
+            <cornerRoad id="1" s="178.6816158029969" t="0.4068313125578" dz="0" height="0" />
+            <cornerRoad id="2" s="178.2981790282683" t="0.9290441440225" dz="0" height="0" />
+            <cornerRoad id="3" s="177.9381790282683" t="1.1174048342827" dz="0" height="0" />
+            <cornerRoad id="4" s="178.3216158029969" t="0.4984738681074" dz="0" height="0" />
+            <cornerRoad id="5" s="177.9381790282683" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="1" closed="true" outer="true">
+            <cornerRoad id="6" s="176.872282557486" t="0.08" dz="0" height="0" />
+            <cornerRoad id="7" s="177.5501884582658" t="0.7029269864803" dz="0" height="0" />
+            <cornerRoad id="8" s="176.872282557486" t="1.7039628967889" dz="0" height="0" />
+            <cornerRoad id="9" s="176.512282557486" t="1.9121341888835" dz="0" height="0" />
+            <cornerRoad id="10" s="177.1901884582658" t="0.8022079664769" dz="0" height="0" />
+            <cornerRoad id="11" s="176.512282557486" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="2" closed="true" outer="true">
+            <cornerRoad id="12" s="175.4463860867036" t="0.08" dz="0" height="0" />
+            <cornerRoad id="13" s="176.3963860867036" t="1.0301321063976" dz="0" height="0" />
+            <cornerRoad id="14" s="175.4463860867036" t="2.5597089209738" dz="0" height="0" />
+            <cornerRoad id="15" s="175.0863860867036" t="2.7893343478671" dz="0" height="0" />
+            <cornerRoad id="16" s="176.0363860867036" t="1.1377007331757" dz="0" height="0" />
+            <cornerRoad id="17" s="175.0863860867036" t="0.08" dz="0" height="0" />
+          </outline>
+        </outlines>
+      </object>
+      <object id="2405" type="roadMark" name="Gore" s="21.048054618671" t="0.8919814483945" zOffset="0" hdg="0" length="4.277689412347" width="3.1">
+        <outlines>
+          <outline id="0" closed="true" outer="true">
+            <cornerRoad id="0" s="19.6221581478887" t="0.08" dz="0" height="0" />
+            <cornerRoad id="1" s="19.2387213731601" t="0.4068313125578" dz="0" height="0" />
+            <cornerRoad id="2" s="19.6221581478887" t="0.9290441440225" dz="0" height="0" />
+            <cornerRoad id="3" s="19.9821581478887" t="1.1174048342827" dz="0" height="0" />
+            <cornerRoad id="4" s="19.5987213731601" t="0.4984738681074" dz="0" height="0" />
+            <cornerRoad id="5" s="19.9821581478887" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="1" closed="true" outer="true">
+            <cornerRoad id="6" s="21.048054618671" t="0.08" dz="0" height="0" />
+            <cornerRoad id="7" s="20.3701487178912" t="0.7029269864803" dz="0" height="0" />
+            <cornerRoad id="8" s="21.048054618671" t="1.7039628967889" dz="0" height="0" />
+            <cornerRoad id="9" s="21.408054618671" t="1.9121341888835" dz="0" height="0" />
+            <cornerRoad id="10" s="20.7301487178912" t="0.8022079664769" dz="0" height="0" />
+            <cornerRoad id="11" s="21.408054618671" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="2" closed="true" outer="true">
+            <cornerRoad id="12" s="22.4739510894534" t="0.08" dz="0" height="0" />
+            <cornerRoad id="13" s="21.5239510894534" t="1.0301321063976" dz="0" height="0" />
+            <cornerRoad id="14" s="22.4739510894534" t="2.5597089209738" dz="0" height="0" />
+            <cornerRoad id="15" s="22.8339510894534" t="2.7893343478671" dz="0" height="0" />
+            <cornerRoad id="16" s="21.8839510894534" t="1.1377007331757" dz="0" height="0" />
+            <cornerRoad id="17" s="22.8339510894534" t="0.08" dz="0" height="0" />
+          </outline>
+        </outlines>
+      </object>
+    </objects>
   </road>
   <road name="Outer N–E" length="464.9557127312894" id="212" junction="-1" rule="RHT">
     <link>
@@ -1097,21 +1576,135 @@
     </planView>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="1" b="0" c="0" d="0" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="47" type="solid" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="417.9557127312894" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="46.2118390221284" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="418.743873709161" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+          </lane>
+          <lane id="-2" type="shoulder">
+            <width sOffset="0" a="1.75" b="0" c="0" d="0" />
           </lane>
         </right>
       </laneSection>
     </lanes>
+    <objects>
+      <object id="2425" type="roadMark" name="Gore" s="56.4672302051629" t="0.901222354615" zOffset="0" hdg="0" length="12.6049116049961" width="3.1">
+        <outlines>
+          <outline id="0" closed="true" outer="true">
+            <cornerRoad id="0" s="51.2151837030811" t="0.08" dz="0" height="0" />
+            <cornerRoad id="1" s="50.8989793065676" t="0.3884387575404" dz="0" height="0" />
+            <cornerRoad id="2" s="51.2151837030811" t="0.7521168329304" dz="0" height="0" />
+            <cornerRoad id="3" s="51.5751837030811" t="0.815444593821" dz="0" height="0" />
+            <cornerRoad id="4" s="51.2589793065676" t="0.4198980180453" dz="0" height="0" />
+            <cornerRoad id="5" s="51.5751837030811" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="1" closed="true" outer="true">
+            <cornerRoad id="6" s="53.3160023039138" t="0.08" dz="0" height="0" />
+            <cornerRoad id="7" s="52.8568627682414" t="0.5623473207265" dz="0" height="0" />
+            <cornerRoad id="8" s="53.3160023039138" t="1.12826193598" dz="0" height="0" />
+            <cornerRoad id="9" s="53.6760023039138" t="1.1943182686576" dz="0" height="0" />
+            <cornerRoad id="10" s="53.2168627682414" t="0.5950765932257" dz="0" height="0" />
+            <cornerRoad id="11" s="53.6760023039138" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="2" closed="true" outer="true">
+            <cornerRoad id="12" s="55.4168209047465" t="0.08" dz="0" height="0" />
+            <cornerRoad id="13" s="54.8086797773929" t="0.742608268515" dz="0" height="0" />
+            <cornerRoad id="14" s="55.4168209047465" t="1.5203713877727" dz="0" height="0" />
+            <cornerRoad id="15" s="55.7768209047465" t="1.5891735968772" dz="0" height="0" />
+            <cornerRoad id="16" s="55.1686797773929" t="0.7766110249668" dz="0" height="0" />
+            <cornerRoad id="17" s="55.7768209047465" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="3" closed="true" outer="true">
+            <cornerRoad id="18" s="57.5176395055792" t="0.08" dz="0" height="0" />
+            <cornerRoad id="19" s="56.7543912493097" t="0.9291942166782" dz="0" height="0" />
+            <cornerRoad id="20" s="57.5176395055792" t="1.9285480428145" dz="0" height="0" />
+            <cornerRoad id="21" s="57.8776395055792" t="2.0001142092556" dz="0" height="0" />
+            <cornerRoad id="22" s="57.1143912493097" t="0.9644741429938" dz="0" height="0" />
+            <cornerRoad id="23" s="57.8776395055792" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="4" closed="true" outer="true">
+            <cornerRoad id="24" s="59.6184581064119" t="0.08" dz="0" height="0" />
+            <cornerRoad id="25" s="58.6939563671249" t="1.122078156646" dz="0" height="0" />
+            <cornerRoad id="26" s="59.6184581064119" t="2.352899313913" dz="0" height="0" />
+            <cornerRoad id="27" s="59.9784581064119" t="2.4272483066839" dz="0" height="0" />
+            <cornerRoad id="28" s="59.0539563671249" t="1.1586391496221" dz="0" height="0" />
+            <cornerRoad id="29" s="59.9784581064119" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="5" closed="true" outer="true">
+            <cornerRoad id="30" s="61.7192767072446" t="0.08" dz="0" height="0" />
+            <cornerRoad id="31" s="60.7692767072446" t="1.336127064923" dz="0" height="0" />
+            <cornerRoad id="32" s="61.7192767072446" t="2.7935372424981" dz="0" height="0" />
+            <cornerRoad id="33" s="62.0792767072446" t="2.8706887310627" dz="0" height="0" />
+            <cornerRoad id="34" s="61.1292767072446" t="1.3740679144059" dz="0" height="0" />
+            <cornerRoad id="35" s="62.0792767072446" t="0.08" dz="0" height="0" />
+          </outline>
+        </outlines>
+      </object>
+      <object id="2424" type="roadMark" name="Gore" s="408.4884825261265" t="0.901222354615" zOffset="0" hdg="0" length="12.6049116049961" width="3.1">
+        <outlines>
+          <outline id="0" closed="true" outer="true">
+            <cornerRoad id="0" s="413.7405290282082" t="0.08" dz="0" height="0" />
+            <cornerRoad id="1" s="414.0567334247218" t="0.3884387575404" dz="0" height="0" />
+            <cornerRoad id="2" s="413.7405290282082" t="0.7521168329304" dz="0" height="0" />
+            <cornerRoad id="3" s="413.3805290282082" t="0.815444593821" dz="0" height="0" />
+            <cornerRoad id="4" s="413.6967334247218" t="0.4198980180453" dz="0" height="0" />
+            <cornerRoad id="5" s="413.3805290282082" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="1" closed="true" outer="true">
+            <cornerRoad id="6" s="411.6397104273756" t="0.08" dz="0" height="0" />
+            <cornerRoad id="7" s="412.098849963048" t="0.5623473207265" dz="0" height="0" />
+            <cornerRoad id="8" s="411.6397104273756" t="1.12826193598" dz="0" height="0" />
+            <cornerRoad id="9" s="411.2797104273756" t="1.1943182686576" dz="0" height="0" />
+            <cornerRoad id="10" s="411.738849963048" t="0.5950765932257" dz="0" height="0" />
+            <cornerRoad id="11" s="411.2797104273756" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="2" closed="true" outer="true">
+            <cornerRoad id="12" s="409.5388918265429" t="0.08" dz="0" height="0" />
+            <cornerRoad id="13" s="410.1470329538965" t="0.742608268515" dz="0" height="0" />
+            <cornerRoad id="14" s="409.5388918265429" t="1.5203713877727" dz="0" height="0" />
+            <cornerRoad id="15" s="409.1788918265429" t="1.5891735968772" dz="0" height="0" />
+            <cornerRoad id="16" s="409.7870329538965" t="0.7766110249668" dz="0" height="0" />
+            <cornerRoad id="17" s="409.1788918265429" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="3" closed="true" outer="true">
+            <cornerRoad id="18" s="407.4380732257102" t="0.08" dz="0" height="0" />
+            <cornerRoad id="19" s="408.2013214819797" t="0.9291942166782" dz="0" height="0" />
+            <cornerRoad id="20" s="407.4380732257102" t="1.9285480428145" dz="0" height="0" />
+            <cornerRoad id="21" s="407.0780732257102" t="2.0001142092556" dz="0" height="0" />
+            <cornerRoad id="22" s="407.8413214819797" t="0.9644741429938" dz="0" height="0" />
+            <cornerRoad id="23" s="407.0780732257102" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="4" closed="true" outer="true">
+            <cornerRoad id="24" s="405.3372546248775" t="0.08" dz="0" height="0" />
+            <cornerRoad id="25" s="406.2617563641645" t="1.122078156646" dz="0" height="0" />
+            <cornerRoad id="26" s="405.3372546248775" t="2.352899313913" dz="0" height="0" />
+            <cornerRoad id="27" s="404.9772546248775" t="2.4272483066839" dz="0" height="0" />
+            <cornerRoad id="28" s="405.9017563641644" t="1.1586391496221" dz="0" height="0" />
+            <cornerRoad id="29" s="404.9772546248775" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="5" closed="true" outer="true">
+            <cornerRoad id="30" s="403.2364360240448" t="0.08" dz="0" height="0" />
+            <cornerRoad id="31" s="404.1864360240448" t="1.336127064923" dz="0" height="0" />
+            <cornerRoad id="32" s="403.2364360240448" t="2.7935372424981" dz="0" height="0" />
+            <cornerRoad id="33" s="402.8764360240448" t="2.8706887310627" dz="0" height="0" />
+            <cornerRoad id="34" s="403.8264360240448" t="1.3740679144059" dz="0" height="0" />
+            <cornerRoad id="35" s="402.8764360240448" t="0.08" dz="0" height="0" />
+          </outline>
+        </outlines>
+      </object>
+    </objects>
   </road>
   <road name="Loop W–S" length="197.920337176157" id="203" junction="-1" rule="RHT">
     <link>
@@ -1139,21 +1732,87 @@
     </elevationProfile>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="1" b="0" c="0" d="0" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="18" type="solid" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="179.920337176157" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="17.5163223600112" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="180.4040148161458" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+          </lane>
+          <lane id="-2" type="shoulder">
+            <width sOffset="0" a="1.75" b="0" c="0" d="0" />
           </lane>
         </right>
       </laneSection>
     </lanes>
+    <objects>
+      <object id="2406" type="roadMark" name="Gore" s="176.872282557486" t="0.8919814483945" zOffset="0" hdg="0" length="4.277689412347" width="3.1">
+        <outlines>
+          <outline id="0" closed="true" outer="true">
+            <cornerRoad id="0" s="178.2981790282683" t="0.08" dz="0" height="0" />
+            <cornerRoad id="1" s="178.6816158029969" t="0.4068313125578" dz="0" height="0" />
+            <cornerRoad id="2" s="178.2981790282683" t="0.9290441440225" dz="0" height="0" />
+            <cornerRoad id="3" s="177.9381790282683" t="1.1174048342827" dz="0" height="0" />
+            <cornerRoad id="4" s="178.3216158029969" t="0.4984738681074" dz="0" height="0" />
+            <cornerRoad id="5" s="177.9381790282683" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="1" closed="true" outer="true">
+            <cornerRoad id="6" s="176.872282557486" t="0.08" dz="0" height="0" />
+            <cornerRoad id="7" s="177.5501884582658" t="0.7029269864803" dz="0" height="0" />
+            <cornerRoad id="8" s="176.872282557486" t="1.7039628967889" dz="0" height="0" />
+            <cornerRoad id="9" s="176.512282557486" t="1.9121341888835" dz="0" height="0" />
+            <cornerRoad id="10" s="177.1901884582658" t="0.8022079664769" dz="0" height="0" />
+            <cornerRoad id="11" s="176.512282557486" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="2" closed="true" outer="true">
+            <cornerRoad id="12" s="175.4463860867036" t="0.08" dz="0" height="0" />
+            <cornerRoad id="13" s="176.3963860867036" t="1.0301321063976" dz="0" height="0" />
+            <cornerRoad id="14" s="175.4463860867036" t="2.5597089209738" dz="0" height="0" />
+            <cornerRoad id="15" s="175.0863860867036" t="2.7893343478671" dz="0" height="0" />
+            <cornerRoad id="16" s="176.0363860867036" t="1.1377007331757" dz="0" height="0" />
+            <cornerRoad id="17" s="175.0863860867036" t="0.08" dz="0" height="0" />
+          </outline>
+        </outlines>
+      </object>
+      <object id="2407" type="roadMark" name="Gore" s="21.048054618671" t="0.8919814483945" zOffset="0" hdg="0" length="4.277689412347" width="3.1">
+        <outlines>
+          <outline id="0" closed="true" outer="true">
+            <cornerRoad id="0" s="19.6221581478887" t="0.08" dz="0" height="0" />
+            <cornerRoad id="1" s="19.2387213731601" t="0.4068313125578" dz="0" height="0" />
+            <cornerRoad id="2" s="19.6221581478887" t="0.9290441440225" dz="0" height="0" />
+            <cornerRoad id="3" s="19.9821581478887" t="1.1174048342827" dz="0" height="0" />
+            <cornerRoad id="4" s="19.5987213731601" t="0.4984738681074" dz="0" height="0" />
+            <cornerRoad id="5" s="19.9821581478887" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="1" closed="true" outer="true">
+            <cornerRoad id="6" s="21.048054618671" t="0.08" dz="0" height="0" />
+            <cornerRoad id="7" s="20.3701487178912" t="0.7029269864803" dz="0" height="0" />
+            <cornerRoad id="8" s="21.048054618671" t="1.7039628967889" dz="0" height="0" />
+            <cornerRoad id="9" s="21.408054618671" t="1.9121341888835" dz="0" height="0" />
+            <cornerRoad id="10" s="20.7301487178912" t="0.8022079664769" dz="0" height="0" />
+            <cornerRoad id="11" s="21.408054618671" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="2" closed="true" outer="true">
+            <cornerRoad id="12" s="22.4739510894534" t="0.08" dz="0" height="0" />
+            <cornerRoad id="13" s="21.5239510894534" t="1.0301321063976" dz="0" height="0" />
+            <cornerRoad id="14" s="22.4739510894534" t="2.5597089209738" dz="0" height="0" />
+            <cornerRoad id="15" s="22.8339510894534" t="2.7893343478671" dz="0" height="0" />
+            <cornerRoad id="16" s="21.8839510894534" t="1.1377007331757" dz="0" height="0" />
+            <cornerRoad id="17" s="22.8339510894534" t="0.08" dz="0" height="0" />
+          </outline>
+        </outlines>
+      </object>
+    </objects>
   </road>
   <road name="Outer W–N" length="464.9557127312894" id="213" junction="-1" rule="RHT">
     <link>
@@ -1170,21 +1829,135 @@
     </planView>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="1" b="0" c="0" d="0" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="47" type="solid" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="417.9557127312894" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="46.2118390221284" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="418.743873709161" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+          </lane>
+          <lane id="-2" type="shoulder">
+            <width sOffset="0" a="1.75" b="0" c="0" d="0" />
           </lane>
         </right>
       </laneSection>
     </lanes>
+    <objects>
+      <object id="2427" type="roadMark" name="Gore" s="56.4672302051629" t="0.901222354615" zOffset="0" hdg="0" length="12.6049116049961" width="3.1">
+        <outlines>
+          <outline id="0" closed="true" outer="true">
+            <cornerRoad id="0" s="51.2151837030811" t="0.08" dz="0" height="0" />
+            <cornerRoad id="1" s="50.8989793065676" t="0.3884387575404" dz="0" height="0" />
+            <cornerRoad id="2" s="51.2151837030811" t="0.7521168329304" dz="0" height="0" />
+            <cornerRoad id="3" s="51.5751837030811" t="0.815444593821" dz="0" height="0" />
+            <cornerRoad id="4" s="51.2589793065676" t="0.4198980180453" dz="0" height="0" />
+            <cornerRoad id="5" s="51.5751837030811" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="1" closed="true" outer="true">
+            <cornerRoad id="6" s="53.3160023039138" t="0.08" dz="0" height="0" />
+            <cornerRoad id="7" s="52.8568627682414" t="0.5623473207265" dz="0" height="0" />
+            <cornerRoad id="8" s="53.3160023039138" t="1.12826193598" dz="0" height="0" />
+            <cornerRoad id="9" s="53.6760023039138" t="1.1943182686576" dz="0" height="0" />
+            <cornerRoad id="10" s="53.2168627682414" t="0.5950765932257" dz="0" height="0" />
+            <cornerRoad id="11" s="53.6760023039138" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="2" closed="true" outer="true">
+            <cornerRoad id="12" s="55.4168209047465" t="0.08" dz="0" height="0" />
+            <cornerRoad id="13" s="54.8086797773929" t="0.742608268515" dz="0" height="0" />
+            <cornerRoad id="14" s="55.4168209047465" t="1.5203713877727" dz="0" height="0" />
+            <cornerRoad id="15" s="55.7768209047465" t="1.5891735968772" dz="0" height="0" />
+            <cornerRoad id="16" s="55.1686797773929" t="0.7766110249668" dz="0" height="0" />
+            <cornerRoad id="17" s="55.7768209047465" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="3" closed="true" outer="true">
+            <cornerRoad id="18" s="57.5176395055792" t="0.08" dz="0" height="0" />
+            <cornerRoad id="19" s="56.7543912493097" t="0.9291942166782" dz="0" height="0" />
+            <cornerRoad id="20" s="57.5176395055792" t="1.9285480428145" dz="0" height="0" />
+            <cornerRoad id="21" s="57.8776395055792" t="2.0001142092556" dz="0" height="0" />
+            <cornerRoad id="22" s="57.1143912493097" t="0.9644741429938" dz="0" height="0" />
+            <cornerRoad id="23" s="57.8776395055792" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="4" closed="true" outer="true">
+            <cornerRoad id="24" s="59.6184581064119" t="0.08" dz="0" height="0" />
+            <cornerRoad id="25" s="58.6939563671249" t="1.122078156646" dz="0" height="0" />
+            <cornerRoad id="26" s="59.6184581064119" t="2.352899313913" dz="0" height="0" />
+            <cornerRoad id="27" s="59.9784581064119" t="2.4272483066839" dz="0" height="0" />
+            <cornerRoad id="28" s="59.0539563671249" t="1.1586391496221" dz="0" height="0" />
+            <cornerRoad id="29" s="59.9784581064119" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="5" closed="true" outer="true">
+            <cornerRoad id="30" s="61.7192767072446" t="0.08" dz="0" height="0" />
+            <cornerRoad id="31" s="60.7692767072446" t="1.336127064923" dz="0" height="0" />
+            <cornerRoad id="32" s="61.7192767072446" t="2.7935372424981" dz="0" height="0" />
+            <cornerRoad id="33" s="62.0792767072446" t="2.8706887310627" dz="0" height="0" />
+            <cornerRoad id="34" s="61.1292767072446" t="1.3740679144059" dz="0" height="0" />
+            <cornerRoad id="35" s="62.0792767072446" t="0.08" dz="0" height="0" />
+          </outline>
+        </outlines>
+      </object>
+      <object id="2426" type="roadMark" name="Gore" s="408.4884825261265" t="0.901222354615" zOffset="0" hdg="0" length="12.6049116049961" width="3.1">
+        <outlines>
+          <outline id="0" closed="true" outer="true">
+            <cornerRoad id="0" s="413.7405290282082" t="0.08" dz="0" height="0" />
+            <cornerRoad id="1" s="414.0567334247218" t="0.3884387575404" dz="0" height="0" />
+            <cornerRoad id="2" s="413.7405290282082" t="0.7521168329304" dz="0" height="0" />
+            <cornerRoad id="3" s="413.3805290282082" t="0.815444593821" dz="0" height="0" />
+            <cornerRoad id="4" s="413.6967334247218" t="0.4198980180453" dz="0" height="0" />
+            <cornerRoad id="5" s="413.3805290282082" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="1" closed="true" outer="true">
+            <cornerRoad id="6" s="411.6397104273756" t="0.08" dz="0" height="0" />
+            <cornerRoad id="7" s="412.098849963048" t="0.5623473207265" dz="0" height="0" />
+            <cornerRoad id="8" s="411.6397104273756" t="1.12826193598" dz="0" height="0" />
+            <cornerRoad id="9" s="411.2797104273756" t="1.1943182686576" dz="0" height="0" />
+            <cornerRoad id="10" s="411.738849963048" t="0.5950765932257" dz="0" height="0" />
+            <cornerRoad id="11" s="411.2797104273756" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="2" closed="true" outer="true">
+            <cornerRoad id="12" s="409.5388918265429" t="0.08" dz="0" height="0" />
+            <cornerRoad id="13" s="410.1470329538965" t="0.742608268515" dz="0" height="0" />
+            <cornerRoad id="14" s="409.5388918265429" t="1.5203713877727" dz="0" height="0" />
+            <cornerRoad id="15" s="409.1788918265429" t="1.5891735968772" dz="0" height="0" />
+            <cornerRoad id="16" s="409.7870329538965" t="0.7766110249668" dz="0" height="0" />
+            <cornerRoad id="17" s="409.1788918265429" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="3" closed="true" outer="true">
+            <cornerRoad id="18" s="407.4380732257102" t="0.08" dz="0" height="0" />
+            <cornerRoad id="19" s="408.2013214819797" t="0.9291942166782" dz="0" height="0" />
+            <cornerRoad id="20" s="407.4380732257102" t="1.9285480428145" dz="0" height="0" />
+            <cornerRoad id="21" s="407.0780732257102" t="2.0001142092556" dz="0" height="0" />
+            <cornerRoad id="22" s="407.8413214819797" t="0.9644741429938" dz="0" height="0" />
+            <cornerRoad id="23" s="407.0780732257102" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="4" closed="true" outer="true">
+            <cornerRoad id="24" s="405.3372546248775" t="0.08" dz="0" height="0" />
+            <cornerRoad id="25" s="406.2617563641645" t="1.122078156646" dz="0" height="0" />
+            <cornerRoad id="26" s="405.3372546248775" t="2.352899313913" dz="0" height="0" />
+            <cornerRoad id="27" s="404.9772546248775" t="2.4272483066839" dz="0" height="0" />
+            <cornerRoad id="28" s="405.9017563641644" t="1.1586391496221" dz="0" height="0" />
+            <cornerRoad id="29" s="404.9772546248775" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="5" closed="true" outer="true">
+            <cornerRoad id="30" s="403.2364360240448" t="0.08" dz="0" height="0" />
+            <cornerRoad id="31" s="404.1864360240448" t="1.336127064923" dz="0" height="0" />
+            <cornerRoad id="32" s="403.2364360240448" t="2.7935372424981" dz="0" height="0" />
+            <cornerRoad id="33" s="402.8764360240448" t="2.8706887310627" dz="0" height="0" />
+            <cornerRoad id="34" s="403.8264360240448" t="1.3740679144059" dz="0" height="0" />
+            <cornerRoad id="35" s="402.8764360240448" t="0.08" dz="0" height="0" />
+          </outline>
+        </outlines>
+      </object>
+    </objects>
   </road>
   <road name="Loop S–E" length="197.920337176157" id="204" junction="-1" rule="RHT">
     <link>
@@ -1212,21 +1985,87 @@
     </elevationProfile>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="1" b="0" c="0" d="0" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="18" type="solid" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="179.920337176157" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="17.5163223600112" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="180.4040148161458" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+          </lane>
+          <lane id="-2" type="shoulder">
+            <width sOffset="0" a="1.75" b="0" c="0" d="0" />
           </lane>
         </right>
       </laneSection>
     </lanes>
+    <objects>
+      <object id="2409" type="roadMark" name="Gore" s="21.048054618671" t="0.8919814483945" zOffset="0" hdg="0" length="4.277689412347" width="3.1">
+        <outlines>
+          <outline id="0" closed="true" outer="true">
+            <cornerRoad id="0" s="19.6221581478887" t="0.08" dz="0" height="0" />
+            <cornerRoad id="1" s="19.2387213731601" t="0.4068313125578" dz="0" height="0" />
+            <cornerRoad id="2" s="19.6221581478887" t="0.9290441440225" dz="0" height="0" />
+            <cornerRoad id="3" s="19.9821581478887" t="1.1174048342827" dz="0" height="0" />
+            <cornerRoad id="4" s="19.5987213731601" t="0.4984738681074" dz="0" height="0" />
+            <cornerRoad id="5" s="19.9821581478887" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="1" closed="true" outer="true">
+            <cornerRoad id="6" s="21.048054618671" t="0.08" dz="0" height="0" />
+            <cornerRoad id="7" s="20.3701487178912" t="0.7029269864803" dz="0" height="0" />
+            <cornerRoad id="8" s="21.048054618671" t="1.7039628967889" dz="0" height="0" />
+            <cornerRoad id="9" s="21.408054618671" t="1.9121341888835" dz="0" height="0" />
+            <cornerRoad id="10" s="20.7301487178912" t="0.8022079664769" dz="0" height="0" />
+            <cornerRoad id="11" s="21.408054618671" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="2" closed="true" outer="true">
+            <cornerRoad id="12" s="22.4739510894534" t="0.08" dz="0" height="0" />
+            <cornerRoad id="13" s="21.5239510894534" t="1.0301321063976" dz="0" height="0" />
+            <cornerRoad id="14" s="22.4739510894534" t="2.5597089209738" dz="0" height="0" />
+            <cornerRoad id="15" s="22.8339510894534" t="2.7893343478671" dz="0" height="0" />
+            <cornerRoad id="16" s="21.8839510894534" t="1.1377007331757" dz="0" height="0" />
+            <cornerRoad id="17" s="22.8339510894534" t="0.08" dz="0" height="0" />
+          </outline>
+        </outlines>
+      </object>
+      <object id="2408" type="roadMark" name="Gore" s="176.872282557486" t="0.8919814483945" zOffset="0" hdg="0" length="4.277689412347" width="3.1">
+        <outlines>
+          <outline id="0" closed="true" outer="true">
+            <cornerRoad id="0" s="178.2981790282683" t="0.08" dz="0" height="0" />
+            <cornerRoad id="1" s="178.6816158029969" t="0.4068313125578" dz="0" height="0" />
+            <cornerRoad id="2" s="178.2981790282683" t="0.9290441440225" dz="0" height="0" />
+            <cornerRoad id="3" s="177.9381790282683" t="1.1174048342827" dz="0" height="0" />
+            <cornerRoad id="4" s="178.3216158029969" t="0.4984738681074" dz="0" height="0" />
+            <cornerRoad id="5" s="177.9381790282683" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="1" closed="true" outer="true">
+            <cornerRoad id="6" s="176.872282557486" t="0.08" dz="0" height="0" />
+            <cornerRoad id="7" s="177.5501884582658" t="0.7029269864803" dz="0" height="0" />
+            <cornerRoad id="8" s="176.872282557486" t="1.7039628967889" dz="0" height="0" />
+            <cornerRoad id="9" s="176.512282557486" t="1.9121341888835" dz="0" height="0" />
+            <cornerRoad id="10" s="177.1901884582658" t="0.8022079664769" dz="0" height="0" />
+            <cornerRoad id="11" s="176.512282557486" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="2" closed="true" outer="true">
+            <cornerRoad id="12" s="175.4463860867036" t="0.08" dz="0" height="0" />
+            <cornerRoad id="13" s="176.3963860867036" t="1.0301321063976" dz="0" height="0" />
+            <cornerRoad id="14" s="175.4463860867036" t="2.5597089209738" dz="0" height="0" />
+            <cornerRoad id="15" s="175.0863860867036" t="2.7893343478671" dz="0" height="0" />
+            <cornerRoad id="16" s="176.0363860867036" t="1.1377007331757" dz="0" height="0" />
+            <cornerRoad id="17" s="175.0863860867036" t="0.08" dz="0" height="0" />
+          </outline>
+        </outlines>
+      </object>
+    </objects>
   </road>
   <road name="Outer S–W" length="464.9557127312894" id="214" junction="-1" rule="RHT">
     <link>
@@ -1243,21 +2082,135 @@
     </planView>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="1" b="0" c="0" d="0" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="47" type="solid" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="417.9557127312894" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="46.2118390221284" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="418.743873709161" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+          </lane>
+          <lane id="-2" type="shoulder">
+            <width sOffset="0" a="1.75" b="0" c="0" d="0" />
           </lane>
         </right>
       </laneSection>
     </lanes>
+    <objects>
+      <object id="2429" type="roadMark" name="Gore" s="56.4672302051629" t="0.901222354615" zOffset="0" hdg="0" length="12.6049116049961" width="3.1">
+        <outlines>
+          <outline id="0" closed="true" outer="true">
+            <cornerRoad id="0" s="51.2151837030811" t="0.08" dz="0" height="0" />
+            <cornerRoad id="1" s="50.8989793065676" t="0.3884387575404" dz="0" height="0" />
+            <cornerRoad id="2" s="51.2151837030811" t="0.7521168329304" dz="0" height="0" />
+            <cornerRoad id="3" s="51.5751837030811" t="0.815444593821" dz="0" height="0" />
+            <cornerRoad id="4" s="51.2589793065676" t="0.4198980180453" dz="0" height="0" />
+            <cornerRoad id="5" s="51.5751837030811" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="1" closed="true" outer="true">
+            <cornerRoad id="6" s="53.3160023039138" t="0.08" dz="0" height="0" />
+            <cornerRoad id="7" s="52.8568627682414" t="0.5623473207265" dz="0" height="0" />
+            <cornerRoad id="8" s="53.3160023039138" t="1.12826193598" dz="0" height="0" />
+            <cornerRoad id="9" s="53.6760023039138" t="1.1943182686576" dz="0" height="0" />
+            <cornerRoad id="10" s="53.2168627682414" t="0.5950765932257" dz="0" height="0" />
+            <cornerRoad id="11" s="53.6760023039138" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="2" closed="true" outer="true">
+            <cornerRoad id="12" s="55.4168209047465" t="0.08" dz="0" height="0" />
+            <cornerRoad id="13" s="54.8086797773929" t="0.742608268515" dz="0" height="0" />
+            <cornerRoad id="14" s="55.4168209047465" t="1.5203713877727" dz="0" height="0" />
+            <cornerRoad id="15" s="55.7768209047465" t="1.5891735968772" dz="0" height="0" />
+            <cornerRoad id="16" s="55.1686797773929" t="0.7766110249668" dz="0" height="0" />
+            <cornerRoad id="17" s="55.7768209047465" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="3" closed="true" outer="true">
+            <cornerRoad id="18" s="57.5176395055792" t="0.08" dz="0" height="0" />
+            <cornerRoad id="19" s="56.7543912493097" t="0.9291942166782" dz="0" height="0" />
+            <cornerRoad id="20" s="57.5176395055792" t="1.9285480428145" dz="0" height="0" />
+            <cornerRoad id="21" s="57.8776395055792" t="2.0001142092556" dz="0" height="0" />
+            <cornerRoad id="22" s="57.1143912493097" t="0.9644741429938" dz="0" height="0" />
+            <cornerRoad id="23" s="57.8776395055792" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="4" closed="true" outer="true">
+            <cornerRoad id="24" s="59.6184581064119" t="0.08" dz="0" height="0" />
+            <cornerRoad id="25" s="58.6939563671249" t="1.122078156646" dz="0" height="0" />
+            <cornerRoad id="26" s="59.6184581064119" t="2.352899313913" dz="0" height="0" />
+            <cornerRoad id="27" s="59.9784581064119" t="2.4272483066839" dz="0" height="0" />
+            <cornerRoad id="28" s="59.0539563671249" t="1.1586391496221" dz="0" height="0" />
+            <cornerRoad id="29" s="59.9784581064119" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="5" closed="true" outer="true">
+            <cornerRoad id="30" s="61.7192767072446" t="0.08" dz="0" height="0" />
+            <cornerRoad id="31" s="60.7692767072446" t="1.336127064923" dz="0" height="0" />
+            <cornerRoad id="32" s="61.7192767072446" t="2.7935372424981" dz="0" height="0" />
+            <cornerRoad id="33" s="62.0792767072446" t="2.8706887310627" dz="0" height="0" />
+            <cornerRoad id="34" s="61.1292767072446" t="1.3740679144059" dz="0" height="0" />
+            <cornerRoad id="35" s="62.0792767072446" t="0.08" dz="0" height="0" />
+          </outline>
+        </outlines>
+      </object>
+      <object id="2428" type="roadMark" name="Gore" s="408.4884825261265" t="0.901222354615" zOffset="0" hdg="0" length="12.6049116049961" width="3.1">
+        <outlines>
+          <outline id="0" closed="true" outer="true">
+            <cornerRoad id="0" s="413.7405290282082" t="0.08" dz="0" height="0" />
+            <cornerRoad id="1" s="414.0567334247218" t="0.3884387575404" dz="0" height="0" />
+            <cornerRoad id="2" s="413.7405290282082" t="0.7521168329304" dz="0" height="0" />
+            <cornerRoad id="3" s="413.3805290282082" t="0.815444593821" dz="0" height="0" />
+            <cornerRoad id="4" s="413.6967334247218" t="0.4198980180453" dz="0" height="0" />
+            <cornerRoad id="5" s="413.3805290282082" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="1" closed="true" outer="true">
+            <cornerRoad id="6" s="411.6397104273756" t="0.08" dz="0" height="0" />
+            <cornerRoad id="7" s="412.098849963048" t="0.5623473207265" dz="0" height="0" />
+            <cornerRoad id="8" s="411.6397104273756" t="1.12826193598" dz="0" height="0" />
+            <cornerRoad id="9" s="411.2797104273756" t="1.1943182686576" dz="0" height="0" />
+            <cornerRoad id="10" s="411.738849963048" t="0.5950765932257" dz="0" height="0" />
+            <cornerRoad id="11" s="411.2797104273756" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="2" closed="true" outer="true">
+            <cornerRoad id="12" s="409.5388918265429" t="0.08" dz="0" height="0" />
+            <cornerRoad id="13" s="410.1470329538965" t="0.742608268515" dz="0" height="0" />
+            <cornerRoad id="14" s="409.5388918265429" t="1.5203713877727" dz="0" height="0" />
+            <cornerRoad id="15" s="409.1788918265429" t="1.5891735968772" dz="0" height="0" />
+            <cornerRoad id="16" s="409.7870329538965" t="0.7766110249668" dz="0" height="0" />
+            <cornerRoad id="17" s="409.1788918265429" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="3" closed="true" outer="true">
+            <cornerRoad id="18" s="407.4380732257102" t="0.08" dz="0" height="0" />
+            <cornerRoad id="19" s="408.2013214819797" t="0.9291942166782" dz="0" height="0" />
+            <cornerRoad id="20" s="407.4380732257102" t="1.9285480428145" dz="0" height="0" />
+            <cornerRoad id="21" s="407.0780732257102" t="2.0001142092556" dz="0" height="0" />
+            <cornerRoad id="22" s="407.8413214819797" t="0.9644741429938" dz="0" height="0" />
+            <cornerRoad id="23" s="407.0780732257102" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="4" closed="true" outer="true">
+            <cornerRoad id="24" s="405.3372546248775" t="0.08" dz="0" height="0" />
+            <cornerRoad id="25" s="406.2617563641645" t="1.122078156646" dz="0" height="0" />
+            <cornerRoad id="26" s="405.3372546248775" t="2.352899313913" dz="0" height="0" />
+            <cornerRoad id="27" s="404.9772546248775" t="2.4272483066839" dz="0" height="0" />
+            <cornerRoad id="28" s="405.9017563641644" t="1.1586391496221" dz="0" height="0" />
+            <cornerRoad id="29" s="404.9772546248775" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="5" closed="true" outer="true">
+            <cornerRoad id="30" s="403.2364360240448" t="0.08" dz="0" height="0" />
+            <cornerRoad id="31" s="404.1864360240448" t="1.336127064923" dz="0" height="0" />
+            <cornerRoad id="32" s="403.2364360240448" t="2.7935372424981" dz="0" height="0" />
+            <cornerRoad id="33" s="402.8764360240448" t="2.8706887310627" dz="0" height="0" />
+            <cornerRoad id="34" s="403.8264360240448" t="1.3740679144059" dz="0" height="0" />
+            <cornerRoad id="35" s="402.8764360240448" t="0.08" dz="0" height="0" />
+          </outline>
+        </outlines>
+      </object>
+    </objects>
   </road>
   <road name="Parkway South N" length="368" id="50" junction="-1" rule="RHT">
     <link>
@@ -1273,27 +2226,48 @@
     </planView>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="0.75" b="0" c="0" d="0" />
+            <width sOffset="350" a="0.75" b="0" c="-0.0069444444444" d="0.0002572016461" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" laneChange="none" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="342" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
           </lane>
           <lane id="-2" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="342" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
           </lane>
           <lane id="-3" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+          </lane>
+          <lane id="-4" type="shoulder">
+            <width sOffset="0" a="2.5" b="0" c="0" d="0" />
+            <width sOffset="350" a="2.5" b="0" c="-0.0231481481481" d="0.0008573388203" />
           </lane>
         </right>
       </laneSection>
     </lanes>
+    <objects>
+      <object id="650" type="roadMark" name="StopLine" s="367" t="-5.4" zOffset="0" hdg="1.5707963267949" length="10.8" width="0.35" />
+    </objects>
+    <signals>
+      <signal s="367" t="-11.4" id="550" name="Terminal signal" type="1000001" subtype="-1" country="CN" orientation="+" zOffset="2" dynamic="yes">
+        <validity fromLane="-3" toLane="-1" />
+        <reference elementType="object" elementId="650" type="stopLine" />
+      </signal>
+    </signals>
   </road>
   <road name="Parkway South S" length="368" id="54" junction="-1" rule="RHT">
     <link>
@@ -1309,23 +2283,33 @@
     </planView>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="0" b="0" c="0.0069444444444" d="-0.0002572016461" />
+            <width sOffset="18" a="0.75" b="0" c="0" d="0" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" laneChange="none" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
           </lane>
           <lane id="-2" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
           </lane>
           <lane id="-3" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+          </lane>
+          <lane id="-4" type="shoulder">
+            <width sOffset="0" a="0" b="0" c="0.0231481481481" d="-0.0008573388203" />
+            <width sOffset="18" a="2.5" b="0" c="0" d="0" />
           </lane>
         </right>
       </laneSection>
@@ -1346,27 +2330,50 @@
     </planView>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="0" b="0" c="0.0069444444444" d="-0.0002572016461" />
+            <width sOffset="18" a="0.75" b="0" c="0" d="0" />
+            <width sOffset="98" a="0.75" b="0" c="-0.0069444444444" d="0.0002572016461" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" laneChange="none" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="90" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
           </lane>
           <lane id="-2" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="90" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
           </lane>
           <lane id="-3" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+          </lane>
+          <lane id="-4" type="shoulder">
+            <width sOffset="0" a="0" b="0" c="0.0231481481481" d="-0.0008573388203" />
+            <width sOffset="18" a="2.5" b="0" c="0" d="0" />
+            <width sOffset="98" a="2.5" b="0" c="-0.0231481481481" d="0.0008573388203" />
           </lane>
         </right>
       </laneSection>
     </lanes>
+    <objects>
+      <object id="651" type="roadMark" name="StopLine" s="115" t="-5.4" zOffset="0" hdg="1.5707963267949" length="10.8" width="0.35" />
+    </objects>
+    <signals>
+      <signal s="115" t="-11.4" id="551" name="Terminal signal" type="1000001" subtype="-1" country="CN" orientation="+" zOffset="2" dynamic="yes">
+        <validity fromLane="-3" toLane="-1" />
+        <reference elementType="object" elementId="651" type="stopLine" />
+      </signal>
+    </signals>
   </road>
   <road name="Parkway underpass S" length="116" id="53" junction="-1" rule="RHT">
     <link>
@@ -1383,27 +2390,50 @@
     </planView>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="0" b="0" c="0.0069444444444" d="-0.0002572016461" />
+            <width sOffset="18" a="0.75" b="0" c="0" d="0" />
+            <width sOffset="98" a="0.75" b="0" c="-0.0069444444444" d="0.0002572016461" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" laneChange="none" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="90" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
           </lane>
           <lane id="-2" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="90" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
           </lane>
           <lane id="-3" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+          </lane>
+          <lane id="-4" type="shoulder">
+            <width sOffset="0" a="0" b="0" c="0.0231481481481" d="-0.0008573388203" />
+            <width sOffset="18" a="2.5" b="0" c="0" d="0" />
+            <width sOffset="98" a="2.5" b="0" c="-0.0231481481481" d="0.0008573388203" />
           </lane>
         </right>
       </laneSection>
     </lanes>
+    <objects>
+      <object id="653" type="roadMark" name="StopLine" s="115" t="-5.4" zOffset="0" hdg="1.5707963267949" length="10.8" width="0.35" />
+    </objects>
+    <signals>
+      <signal s="115" t="-11.4" id="553" name="Terminal signal" type="1000001" subtype="-1" country="CN" orientation="+" zOffset="2" dynamic="yes">
+        <validity fromLane="-3" toLane="-1" />
+        <reference elementType="object" elementId="653" type="stopLine" />
+      </signal>
+    </signals>
   </road>
   <road name="Parkway North N" length="1163.6238747316702" id="52" junction="-1" rule="RHT">
     <link>
@@ -1426,23 +2456,34 @@
     </planView>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="0" b="0" c="0.0069444444444" d="-0.0002572016461" />
+            <width sOffset="18" a="0.75" b="0" c="0" d="0" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" laneChange="none" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
           </lane>
           <lane id="-2" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="1131.6238747316702" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
           </lane>
           <lane id="-3" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+          </lane>
+          <lane id="-4" type="shoulder">
+            <width sOffset="0" a="0" b="0" c="0.0231481481481" d="-0.0008573388203" />
+            <width sOffset="18" a="2.5" b="0" c="0" d="0" />
           </lane>
         </right>
       </laneSection>
@@ -1469,28 +2510,49 @@
     </planView>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="0.75" b="0" c="0" d="0" />
+            <width sOffset="875.9070600388497" a="0.75" b="0" c="-0.0069444444444" d="0.0002572016461" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" laneChange="none" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="867.9070600388497" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
           </lane>
           <lane id="-2" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="32" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="867.9070600388497" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
           </lane>
           <lane id="-3" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="40" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+          </lane>
+          <lane id="-4" type="shoulder">
+            <width sOffset="0" a="2.5" b="0" c="0" d="0" />
+            <width sOffset="875.9070600388497" a="2.5" b="0" c="-0.0231481481481" d="0.0008573388203" />
           </lane>
         </right>
       </laneSection>
     </lanes>
+    <objects>
+      <object id="655" type="roadMark" name="StopLine" s="892.9070600388497" t="-5.4" zOffset="0" hdg="1.5707963267949" length="10.8" width="0.35" />
+    </objects>
+    <signals>
+      <signal s="892.9070600388497" t="-11.4" id="555" name="Terminal signal" type="1000001" subtype="-1" country="CN" orientation="+" zOffset="2" dynamic="yes">
+        <validity fromLane="-3" toLane="-1" />
+        <reference elementType="object" elementId="655" type="stopLine" />
+      </signal>
+    </signals>
   </road>
   <road name="Diamond exit E" length="285.8855332644255" id="61" junction="-1" rule="RHT">
     <link>
@@ -1513,30 +2575,81 @@
     </planView>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="1" b="0" c="0" d="0" />
+            <width sOffset="267.8855332644255" a="1" b="0" c="-0.0092592592593" d="0.0003429355281" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="40" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="37.5719660282821" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+          </lane>
+          <lane id="-2" type="shoulder">
+            <width sOffset="0" a="1.75" b="0" c="0" d="0" />
+            <width sOffset="267.8855332644255" a="1.75" b="0" c="-0.0162037037037" d="0.0006001371742" />
           </lane>
         </right>
       </laneSection>
     </lanes>
     <objects>
+      <object id="2123" type="roadMark" name="Gore" s="45.8435931267217" t="0.9004168661763" zOffset="0" hdg="0" length="10.1539227145386" width="3.1">
+        <outlines>
+          <outline id="0" closed="true" outer="true">
+            <cornerRoad id="0" s="41.7820240409063" t="0.08" dz="0" height="0" />
+            <cornerRoad id="1" s="41.4519916249409" t="0.3984254553709" dz="0" height="0" />
+            <cornerRoad id="2" s="41.7820240409063" t="0.7885063578037" dz="0" height="0" />
+            <cornerRoad id="3" s="42.1420240409063" t="0.8673667305236" dz="0" height="0" />
+            <cornerRoad id="4" s="41.8119916249409" t="0.4375215638519" dz="0" height="0" />
+            <cornerRoad id="5" s="42.1420240409063" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="1" closed="true" outer="true">
+            <cornerRoad id="6" s="43.812808583814" t="0.08" dz="0" height="0" />
+            <cornerRoad id="7" s="43.3100897785576" t="0.6041373613185" dz="0" height="0" />
+            <cornerRoad id="8" s="43.812808583814" t="1.2429442243589" dz="0" height="0" />
+            <cornerRoad id="9" s="44.172808583814" t="1.3259425270611" dz="0" height="0" />
+            <cornerRoad id="10" s="43.6700897785576" t="0.6451221761251" dz="0" height="0" />
+            <cornerRoad id="11" s="44.172808583814" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="2" closed="true" outer="true">
+            <cornerRoad id="12" s="45.8435931267217" t="0.08" dz="0" height="0" />
+            <cornerRoad id="13" s="45.1592763084277" t="0.8185810032204" dz="0" height="0" />
+            <cornerRoad id="14" s="45.8435931267217" t="1.7208337323527" dz="0" height="0" />
+            <cornerRoad id="15" s="46.2035931267217" t="1.8080175859543" dz="0" height="0" />
+            <cornerRoad id="16" s="45.5192763084277" t="0.8614649815247" dz="0" height="0" />
+            <cornerRoad id="17" s="46.2035931267217" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="3" closed="true" outer="true">
+            <cornerRoad id="18" s="47.8743776696295" t="0.08" dz="0" height="0" />
+            <cornerRoad id="19" s="46.9994467726839" t="1.041704611648" dz="0" height="0" />
+            <cornerRoad id="20" s="47.8743776696295" t="2.2224497288042" dz="0" height="0" />
+            <cornerRoad id="21" s="48.2343776696295" t="2.3138694459971" dz="0" height="0" />
+            <cornerRoad id="22" s="47.3594467726839" t="1.0864988211958" dz="0" height="0" />
+            <cornerRoad id="23" s="48.2343776696295" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="4" closed="true" outer="true">
+            <cornerRoad id="24" s="49.9051622125372" t="0.08" dz="0" height="0" />
+            <cornerRoad id="25" s="48.9551622125372" t="1.2895914949103" dz="0" height="0" />
+            <cornerRoad id="26" s="49.9051622125372" t="2.7480824123863" dz="0" height="0" />
+            <cornerRoad id="27" s="50.2651622125372" t="2.843791070571" dz="0" height="0" />
+            <cornerRoad id="28" s="49.3151622125372" t="1.3364392487723" dz="0" height="0" />
+            <cornerRoad id="29" s="50.2651622125372" t="0.08" dz="0" height="0" />
+          </outline>
+        </outlines>
+      </object>
       <object id="661" type="roadMark" name="StopLine" s="284.8855332644255" t="-1.8" zOffset="0" hdg="1.5707963267949" length="3.6" width="0.35" />
     </objects>
     <signals>
-      <signal s="284.8855332644255" t="-4.4" id="561" name="Ramp stop" type="206" subtype="-1" country="DE" orientation="+" zOffset="2" dynamic="no">
+      <signal s="284.8855332644255" t="-4.2" id="561" name="Terminal signal" type="1000001" subtype="-1" country="CN" orientation="+" zOffset="2" dynamic="yes">
         <validity fromLane="-1" toLane="-1" />
         <reference elementType="object" elementId="661" type="stopLine" />
-        <semantics>
-          <priority type="stop" />
-        </semantics>
       </signal>
     </signals>
   </road>
@@ -1561,20 +2674,76 @@
     </planView>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="0" b="0" c="0.0092592592593" d="-0.0003429355281" />
+            <width sOffset="18" a="1" b="0" c="0" d="0" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="245.8855332644255" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="248.3135672361434" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+          </lane>
+          <lane id="-2" type="shoulder">
+            <width sOffset="0" a="0" b="0" c="0.0162037037037" d="-0.0006001371742" />
+            <width sOffset="18" a="1.75" b="0" c="0" d="0" />
           </lane>
         </right>
       </laneSection>
     </lanes>
+    <objects>
+      <object id="2124" type="roadMark" name="Gore" s="240.0419401377037" t="0.9004168661763" zOffset="0" hdg="0" length="10.1539227145386" width="3.1">
+        <outlines>
+          <outline id="0" closed="true" outer="true">
+            <cornerRoad id="0" s="244.1035092235192" t="0.08" dz="0" height="0" />
+            <cornerRoad id="1" s="244.4335416394846" t="0.3984254553709" dz="0" height="0" />
+            <cornerRoad id="2" s="244.1035092235192" t="0.7885063578037" dz="0" height="0" />
+            <cornerRoad id="3" s="243.7435092235192" t="0.8673667305236" dz="0" height="0" />
+            <cornerRoad id="4" s="244.0735416394846" t="0.4375215638519" dz="0" height="0" />
+            <cornerRoad id="5" s="243.7435092235192" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="1" closed="true" outer="true">
+            <cornerRoad id="6" s="242.0727246806115" t="0.08" dz="0" height="0" />
+            <cornerRoad id="7" s="242.5754434858679" t="0.6041373613185" dz="0" height="0" />
+            <cornerRoad id="8" s="242.0727246806115" t="1.2429442243589" dz="0" height="0" />
+            <cornerRoad id="9" s="241.7127246806114" t="1.3259425270611" dz="0" height="0" />
+            <cornerRoad id="10" s="242.2154434858678" t="0.6451221761251" dz="0" height="0" />
+            <cornerRoad id="11" s="241.7127246806114" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="2" closed="true" outer="true">
+            <cornerRoad id="12" s="240.0419401377037" t="0.08" dz="0" height="0" />
+            <cornerRoad id="13" s="240.7262569559977" t="0.8185810032204" dz="0" height="0" />
+            <cornerRoad id="14" s="240.0419401377037" t="1.7208337323527" dz="0" height="0" />
+            <cornerRoad id="15" s="239.6819401377037" t="1.8080175859543" dz="0" height="0" />
+            <cornerRoad id="16" s="240.3662569559977" t="0.8614649815247" dz="0" height="0" />
+            <cornerRoad id="17" s="239.6819401377037" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="3" closed="true" outer="true">
+            <cornerRoad id="18" s="238.011155594796" t="0.08" dz="0" height="0" />
+            <cornerRoad id="19" s="238.8860864917416" t="1.041704611648" dz="0" height="0" />
+            <cornerRoad id="20" s="238.011155594796" t="2.2224497288042" dz="0" height="0" />
+            <cornerRoad id="21" s="237.651155594796" t="2.3138694459971" dz="0" height="0" />
+            <cornerRoad id="22" s="238.5260864917416" t="1.0864988211958" dz="0" height="0" />
+            <cornerRoad id="23" s="237.651155594796" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="4" closed="true" outer="true">
+            <cornerRoad id="24" s="235.9803710518883" t="0.08" dz="0" height="0" />
+            <cornerRoad id="25" s="236.9303710518883" t="1.2895914949103" dz="0" height="0" />
+            <cornerRoad id="26" s="235.9803710518883" t="2.7480824123863" dz="0" height="0" />
+            <cornerRoad id="27" s="235.6203710518883" t="2.843791070571" dz="0" height="0" />
+            <cornerRoad id="28" s="236.5703710518883" t="1.3364392487723" dz="0" height="0" />
+            <cornerRoad id="29" s="235.6203710518883" t="0.08" dz="0" height="0" />
+          </outline>
+        </outlines>
+      </object>
+    </objects>
   </road>
   <road name="Diamond south turn 1" length="64" id="71" junction="501" rule="RHT">
     <link>
@@ -1909,30 +3078,81 @@
     </planView>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="1" b="0" c="0" d="0" />
+            <width sOffset="267.8855332644255" a="1" b="0" c="-0.0092592592593" d="0.0003429355281" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="40" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="37.5719660282821" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+          </lane>
+          <lane id="-2" type="shoulder">
+            <width sOffset="0" a="1.75" b="0" c="0" d="0" />
+            <width sOffset="267.8855332644255" a="1.75" b="0" c="-0.0162037037037" d="0.0006001371742" />
           </lane>
         </right>
       </laneSection>
     </lanes>
     <objects>
+      <object id="2127" type="roadMark" name="Gore" s="45.8435931267217" t="0.9004168661763" zOffset="0" hdg="0" length="10.1539227145386" width="3.1">
+        <outlines>
+          <outline id="0" closed="true" outer="true">
+            <cornerRoad id="0" s="41.7820240409063" t="0.08" dz="0" height="0" />
+            <cornerRoad id="1" s="41.4519916249409" t="0.3984254553709" dz="0" height="0" />
+            <cornerRoad id="2" s="41.7820240409063" t="0.7885063578037" dz="0" height="0" />
+            <cornerRoad id="3" s="42.1420240409063" t="0.8673667305236" dz="0" height="0" />
+            <cornerRoad id="4" s="41.8119916249409" t="0.4375215638519" dz="0" height="0" />
+            <cornerRoad id="5" s="42.1420240409063" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="1" closed="true" outer="true">
+            <cornerRoad id="6" s="43.812808583814" t="0.08" dz="0" height="0" />
+            <cornerRoad id="7" s="43.3100897785576" t="0.6041373613185" dz="0" height="0" />
+            <cornerRoad id="8" s="43.812808583814" t="1.2429442243589" dz="0" height="0" />
+            <cornerRoad id="9" s="44.172808583814" t="1.3259425270611" dz="0" height="0" />
+            <cornerRoad id="10" s="43.6700897785576" t="0.6451221761251" dz="0" height="0" />
+            <cornerRoad id="11" s="44.172808583814" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="2" closed="true" outer="true">
+            <cornerRoad id="12" s="45.8435931267217" t="0.08" dz="0" height="0" />
+            <cornerRoad id="13" s="45.1592763084277" t="0.8185810032204" dz="0" height="0" />
+            <cornerRoad id="14" s="45.8435931267217" t="1.7208337323527" dz="0" height="0" />
+            <cornerRoad id="15" s="46.2035931267217" t="1.8080175859543" dz="0" height="0" />
+            <cornerRoad id="16" s="45.5192763084277" t="0.8614649815247" dz="0" height="0" />
+            <cornerRoad id="17" s="46.2035931267217" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="3" closed="true" outer="true">
+            <cornerRoad id="18" s="47.8743776696295" t="0.08" dz="0" height="0" />
+            <cornerRoad id="19" s="46.9994467726839" t="1.041704611648" dz="0" height="0" />
+            <cornerRoad id="20" s="47.8743776696295" t="2.2224497288042" dz="0" height="0" />
+            <cornerRoad id="21" s="48.2343776696295" t="2.3138694459971" dz="0" height="0" />
+            <cornerRoad id="22" s="47.3594467726839" t="1.0864988211958" dz="0" height="0" />
+            <cornerRoad id="23" s="48.2343776696295" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="4" closed="true" outer="true">
+            <cornerRoad id="24" s="49.9051622125372" t="0.08" dz="0" height="0" />
+            <cornerRoad id="25" s="48.9551622125372" t="1.2895914949103" dz="0" height="0" />
+            <cornerRoad id="26" s="49.9051622125372" t="2.7480824123863" dz="0" height="0" />
+            <cornerRoad id="27" s="50.2651622125372" t="2.843791070571" dz="0" height="0" />
+            <cornerRoad id="28" s="49.3151622125372" t="1.3364392487723" dz="0" height="0" />
+            <cornerRoad id="29" s="50.2651622125372" t="0.08" dz="0" height="0" />
+          </outline>
+        </outlines>
+      </object>
       <object id="663" type="roadMark" name="StopLine" s="284.8855332644255" t="-1.8" zOffset="0" hdg="1.5707963267949" length="3.6" width="0.35" />
     </objects>
     <signals>
-      <signal s="284.8855332644255" t="-4.4" id="563" name="Ramp stop" type="206" subtype="-1" country="DE" orientation="+" zOffset="2" dynamic="no">
+      <signal s="284.8855332644255" t="-4.2" id="563" name="Terminal signal" type="1000001" subtype="-1" country="CN" orientation="+" zOffset="2" dynamic="yes">
         <validity fromLane="-1" toLane="-1" />
         <reference elementType="object" elementId="663" type="stopLine" />
-        <semantics>
-          <priority type="stop" />
-        </semantics>
       </signal>
     </signals>
   </road>
@@ -1957,20 +3177,76 @@
     </planView>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="0" b="0" c="0.0092592592593" d="-0.0003429355281" />
+            <width sOffset="18" a="1" b="0" c="0" d="0" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="245.8855332644255" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="248.3135672361434" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+          </lane>
+          <lane id="-2" type="shoulder">
+            <width sOffset="0" a="0" b="0" c="0.0162037037037" d="-0.0006001371742" />
+            <width sOffset="18" a="1.75" b="0" c="0" d="0" />
           </lane>
         </right>
       </laneSection>
     </lanes>
+    <objects>
+      <object id="2128" type="roadMark" name="Gore" s="240.0419401377037" t="0.9004168661763" zOffset="0" hdg="0" length="10.1539227145386" width="3.1">
+        <outlines>
+          <outline id="0" closed="true" outer="true">
+            <cornerRoad id="0" s="244.1035092235192" t="0.08" dz="0" height="0" />
+            <cornerRoad id="1" s="244.4335416394846" t="0.3984254553709" dz="0" height="0" />
+            <cornerRoad id="2" s="244.1035092235192" t="0.7885063578037" dz="0" height="0" />
+            <cornerRoad id="3" s="243.7435092235192" t="0.8673667305236" dz="0" height="0" />
+            <cornerRoad id="4" s="244.0735416394846" t="0.4375215638519" dz="0" height="0" />
+            <cornerRoad id="5" s="243.7435092235192" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="1" closed="true" outer="true">
+            <cornerRoad id="6" s="242.0727246806115" t="0.08" dz="0" height="0" />
+            <cornerRoad id="7" s="242.5754434858679" t="0.6041373613185" dz="0" height="0" />
+            <cornerRoad id="8" s="242.0727246806115" t="1.2429442243589" dz="0" height="0" />
+            <cornerRoad id="9" s="241.7127246806114" t="1.3259425270611" dz="0" height="0" />
+            <cornerRoad id="10" s="242.2154434858678" t="0.6451221761251" dz="0" height="0" />
+            <cornerRoad id="11" s="241.7127246806114" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="2" closed="true" outer="true">
+            <cornerRoad id="12" s="240.0419401377037" t="0.08" dz="0" height="0" />
+            <cornerRoad id="13" s="240.7262569559977" t="0.8185810032204" dz="0" height="0" />
+            <cornerRoad id="14" s="240.0419401377037" t="1.7208337323527" dz="0" height="0" />
+            <cornerRoad id="15" s="239.6819401377037" t="1.8080175859543" dz="0" height="0" />
+            <cornerRoad id="16" s="240.3662569559977" t="0.8614649815247" dz="0" height="0" />
+            <cornerRoad id="17" s="239.6819401377037" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="3" closed="true" outer="true">
+            <cornerRoad id="18" s="238.011155594796" t="0.08" dz="0" height="0" />
+            <cornerRoad id="19" s="238.8860864917416" t="1.041704611648" dz="0" height="0" />
+            <cornerRoad id="20" s="238.011155594796" t="2.2224497288042" dz="0" height="0" />
+            <cornerRoad id="21" s="237.651155594796" t="2.3138694459971" dz="0" height="0" />
+            <cornerRoad id="22" s="238.5260864917416" t="1.0864988211958" dz="0" height="0" />
+            <cornerRoad id="23" s="237.651155594796" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="4" closed="true" outer="true">
+            <cornerRoad id="24" s="235.9803710518883" t="0.08" dz="0" height="0" />
+            <cornerRoad id="25" s="236.9303710518883" t="1.2895914949103" dz="0" height="0" />
+            <cornerRoad id="26" s="235.9803710518883" t="2.7480824123863" dz="0" height="0" />
+            <cornerRoad id="27" s="235.6203710518883" t="2.843791070571" dz="0" height="0" />
+            <cornerRoad id="28" s="236.5703710518883" t="1.3364392487723" dz="0" height="0" />
+            <cornerRoad id="29" s="235.6203710518883" t="0.08" dz="0" height="0" />
+          </outline>
+        </outlines>
+      </object>
+    </objects>
   </road>
   <road name="Diamond north turn 1" length="64" id="77" junction="502" rule="RHT">
     <link>
@@ -2299,24 +3575,35 @@
     </planView>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="0.75" b="0" c="0" d="0" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" laneChange="none" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
           </lane>
           <lane id="-2" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="32" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="207.1890749499914" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
           </lane>
           <lane id="-3" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="18" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="17.8392824967748" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="215.1890749499914" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
+          </lane>
+          <lane id="-4" type="shoulder">
+            <width sOffset="0" a="2.5" b="0" c="0" d="0" />
           </lane>
         </right>
       </laneSection>
@@ -2337,24 +3624,35 @@
     </planView>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="0.75" b="0" c="0" d="0" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="yellow" laneChange="none" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
           </lane>
           <lane id="-2" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="broken" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="47.6363469555932" type="broken" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="402.3636530444068" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
           </lane>
           <lane id="-3" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="40" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="39.6363469555932" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="410.3636530444068" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
+          </lane>
+          <lane id="-4" type="shoulder">
+            <width sOffset="0" a="2.5" b="0" c="0" d="0" />
           </lane>
         </right>
       </laneSection>
@@ -2374,16 +3672,23 @@
     </planView>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="1" b="0" c="0" d="0" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="35" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+          </lane>
+          <lane id="-2" type="shoulder">
+            <width sOffset="0" a="1.75" b="0" c="0" d="0" />
           </lane>
         </right>
       </laneSection>
@@ -2403,15 +3708,23 @@
     </planView>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="1" b="0" c="0" d="0" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+          </lane>
+          <lane id="-2" type="shoulder">
+            <width sOffset="0" a="1.75" b="0" c="0" d="0" />
           </lane>
         </right>
       </laneSection>
@@ -2448,21 +3761,58 @@
     </elevationProfile>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="1" b="0" c="0" d="0" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="18" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="18.3197295141524" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="461.5335461421025" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
+          </lane>
+          <lane id="-2" type="shoulder">
+            <width sOffset="0" a="1.75" b="0" c="0" d="0" />
           </lane>
         </right>
       </laneSection>
     </lanes>
     <objects>
+      <object id="2603" type="roadMark" name="Gore" s="22.05028582488" t="0.8928959357758" zOffset="0" hdg="0" length="4.5251888364316" width="3.1">
+        <outlines>
+          <outline id="0" closed="true" outer="true">
+            <cornerRoad id="0" s="20.5418895460694" t="0.08" dz="0" height="0" />
+            <cornerRoad id="1" s="20.1581109068528" t="0.4122598917595" dz="0" height="0" />
+            <cornerRoad id="2" s="20.5418895460694" t="0.9299437874122" dz="0" height="0" />
+            <cornerRoad id="3" s="20.9018895460694" t="1.1082158975594" dz="0" height="0" />
+            <cornerRoad id="4" s="20.5181109068528" t="0.4991586057295" dz="0" height="0" />
+            <cornerRoad id="5" s="20.9018895460694" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="1" closed="true" outer="true">
+            <cornerRoad id="6" s="22.05028582488" t="0.08" dz="0" height="0" />
+            <cornerRoad id="7" s="21.3716849136903" t="0.7136455746286" dz="0" height="0" />
+            <cornerRoad id="8" s="22.05028582488" t="1.7057918715516" dz="0" height="0" />
+            <cornerRoad id="9" s="22.41028582488" t="1.9024481519002" dz="0" height="0" />
+            <cornerRoad id="10" s="21.7316849136903" t="0.807756839538" dz="0" height="0" />
+            <cornerRoad id="11" s="22.41028582488" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="2" closed="true" outer="true">
+            <cornerRoad id="12" s="23.5586821036905" t="0.08" dz="0" height="0" />
+            <cornerRoad id="13" s="22.6086821036905" t="1.0463907797543" dz="0" height="0" />
+            <cornerRoad id="14" s="23.5586821036905" t="2.5608534374056" dz="0" height="0" />
+            <cornerRoad id="15" s="23.9186821036905" t="2.7773028788129" dz="0" height="0" />
+            <cornerRoad id="16" s="22.9686821036905" t="1.1482952421757" dz="0" height="0" />
+            <cornerRoad id="17" s="23.9186821036905" t="0.08" dz="0" height="0" />
+          </outline>
+        </outlines>
+      </object>
       <bridge id="1001" name="Trumpet interchange" s="247.9698930976957" length="48" type="concrete" />
     </objects>
   </road>
@@ -2497,22 +3847,74 @@
     </elevationProfile>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="1" b="0" c="0" d="0" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="35" type="solid" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="614.1446083961358" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="614.0929017341573" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="39.6363469555932" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+          </lane>
+          <lane id="-2" type="shoulder">
+            <width sOffset="0" a="1.75" b="0" c="0" d="0" />
           </lane>
         </right>
       </laneSection>
     </lanes>
     <objects>
+      <object id="2604" type="roadMark" name="Gore" s="606.1721266626357" t="0.9002125636831" zOffset="0" hdg="0" length="9.7201313236204" width="3.1">
+        <outlines>
+          <outline id="0" closed="true" outer="true">
+            <cornerRoad id="0" s="610.0601791920839" t="0.08" dz="0" height="0" />
+            <cornerRoad id="1" s="610.3901625576664" t="0.3967954655938" dz="0" height="0" />
+            <cornerRoad id="2" s="610.0601791920839" t="0.7883772778487" dz="0" height="0" />
+            <cornerRoad id="3" s="609.7001791920839" t="0.8707313958568" dz="0" height="0" />
+            <cornerRoad id="4" s="610.0301625576665" t="0.4376067014464" dz="0" height="0" />
+            <cornerRoad id="5" s="609.7001791920839" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="1" closed="true" outer="true">
+            <cornerRoad id="6" s="608.1161529273598" t="0.08" dz="0" height="0" />
+            <cornerRoad id="7" s="608.6187494217003" t="0.6014691761333" dz="0" height="0" />
+            <cornerRoad id="8" s="608.1161529273598" t="1.2426223535276" dz="0" height="0" />
+            <cornerRoad id="9" s="607.7561529273598" t="1.3293171600005" dz="0" height="0" />
+            <cornerRoad id="10" s="608.2587494217004" t="0.6442529413558" dz="0" height="0" />
+            <cornerRoad id="11" s="607.7561529273598" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="2" closed="true" outer="true">
+            <cornerRoad id="12" s="606.1721266626357" t="0.08" dz="0" height="0" />
+            <cornerRoad id="13" s="606.8562882110349" t="0.8147835345515" dz="0" height="0" />
+            <cornerRoad id="14" s="606.1721266626357" t="1.7204251273662" dz="0" height="0" />
+            <cornerRoad id="15" s="605.8121266626358" t="1.811514708637" dz="0" height="0" />
+            <cornerRoad id="16" s="606.4962882110349" t="0.8595518181028" dz="0" height="0" />
+            <cornerRoad id="17" s="605.8121266626358" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="3" closed="true" outer="true">
+            <cornerRoad id="18" s="604.2281003979117" t="0.08" dz="0" height="0" />
+            <cornerRoad id="19" s="605.1028924891635" t="1.0366854088845" dz="0" height="0" />
+            <cornerRoad id="20" s="604.2281003979117" t="2.2220844506627" dz="0" height="0" />
+            <cornerRoad id="21" s="603.8681003979117" t="2.3176259926443" dz="0" height="0" />
+            <cornerRoad id="22" s="604.7428924891635" t="1.0834508720428" dz="0" height="0" />
+            <cornerRoad id="23" s="603.8681003979117" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="4" closed="true" outer="true">
+            <cornerRoad id="24" s="602.2840741331876" t="0.08" dz="0" height="0" />
+            <cornerRoad id="25" s="603.2340741331876" t="1.28395698547" dz="0" height="0" />
+            <cornerRoad id="26" s="602.2840741331876" t="2.7479161090341" dz="0" height="0" />
+            <cornerRoad id="27" s="601.9240741331877" t="2.8479699876153" dz="0" height="0" />
+            <cornerRoad id="28" s="602.8740741331876" t="1.3328775144628" dz="0" height="0" />
+            <cornerRoad id="29" s="601.9240741331877" t="0.08" dz="0" height="0" />
+          </outline>
+        </outlines>
+      </object>
       <bridge id="1002" name="Trumpet interchange" s="205.2" length="48" type="concrete" />
     </objects>
   </road>
@@ -2531,21 +3933,119 @@
     </planView>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="1" b="0" c="0" d="0" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="40" type="solid" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="310.5751918948773" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="39.853970324481" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="305.7212215703963" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+          </lane>
+          <lane id="-2" type="shoulder">
+            <width sOffset="0" a="1.75" b="0" c="0" d="0" />
           </lane>
         </right>
       </laneSection>
     </lanes>
+    <objects>
+      <object id="2606" type="roadMark" name="Gore" s="296.9241088036881" t="0.900680971726" zOffset="0" hdg="0" length="10.803435018181" width="3.1">
+        <outlines>
+          <outline id="0" closed="true" outer="true">
+            <cornerRoad id="0" s="301.2454828109605" t="0.08" dz="0" height="0" />
+            <cornerRoad id="1" s="301.5755786649453" t="0.4006236789713" dz="0" height="0" />
+            <cornerRoad id="2" s="301.2454828109605" t="0.7886732999599" dz="0" height="0" />
+            <cornerRoad id="3" s="300.8854828109605" t="0.8628217010764" dz="0" height="0" />
+            <cornerRoad id="4" s="301.2155786649453" t="0.4374040867051" dz="0" height="0" />
+            <cornerRoad id="5" s="300.8854828109605" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="1" closed="true" outer="true">
+            <cornerRoad id="6" s="299.0847958073243" t="0.08" dz="0" height="0" />
+            <cornerRoad id="7" s="299.5876727655207" t="0.607731924767" dz="0" height="0" />
+            <cornerRoad id="8" s="299.0847958073243" t="1.2433604163063" dz="0" height="0" />
+            <cornerRoad id="9" s="298.7247958073243" t="1.321376940357" dz="0" height="0" />
+            <cornerRoad id="10" s="299.2276727655207" t="0.6462883209904" dz="0" height="0" />
+            <cornerRoad id="11" s="298.7247958073243" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="2" closed="true" outer="true">
+            <cornerRoad id="12" s="296.9241088036881" t="0.08" dz="0" height="0" />
+            <cornerRoad id="13" s="297.6086263421998" t="0.8236953995079" dz="0" height="0" />
+            <cornerRoad id="14" s="296.9241088036881" t="1.721361943452" dz="0" height="0" />
+            <cornerRoad id="15" s="296.5641088036881" t="1.8032863157891" dz="0" height="0" />
+            <cornerRoad id="16" s="297.2486263421999" t="0.8640363557856" dz="0" height="0" />
+            <cornerRoad id="17" s="296.5641088036881" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="3" closed="true" outer="true">
+            <cornerRoad id="18" s="294.7634218000519" t="0.08" dz="0" height="0" />
+            <cornerRoad id="19" s="295.6385320837708" t="1.0484639620971" dz="0" height="0" />
+            <cornerRoad id="20" s="294.7634218000519" t="2.2229217992604" dz="0" height="0" />
+            <cornerRoad id="21" s="294.4034218000519" t="2.3087959505088" dz="0" height="0" />
+            <cornerRoad id="22" s="295.2785320837709" t="1.0905985803808" dz="0" height="0" />
+            <cornerRoad id="23" s="294.4034218000519" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="4" closed="true" outer="true">
+            <cornerRoad id="24" s="292.6027347964157" t="0.08" dz="0" height="0" />
+            <cornerRoad id="25" s="293.5527347964157" t="1.2971760823871" dz="0" height="0" />
+            <cornerRoad id="26" s="292.6027347964157" t="2.7482972702638" dz="0" height="0" />
+            <cornerRoad id="27" s="292.2427347964157" t="2.8381653900645" dz="0" height="0" />
+            <cornerRoad id="28" s="293.1927347964157" t="1.3412293231154" dz="0" height="0" />
+            <cornerRoad id="29" s="292.2427347964157" t="0.08" dz="0" height="0" />
+          </outline>
+        </outlines>
+      </object>
+      <object id="2607" type="roadMark" name="Gore" s="48.6510830911892" t="0.900680971726" zOffset="0" hdg="0" length="10.803435018181" width="3.1">
+        <outlines>
+          <outline id="0" closed="true" outer="true">
+            <cornerRoad id="0" s="44.3297090839168" t="0.08" dz="0" height="0" />
+            <cornerRoad id="1" s="43.9996132299321" t="0.4006236789713" dz="0" height="0" />
+            <cornerRoad id="2" s="44.3297090839168" t="0.7886732999599" dz="0" height="0" />
+            <cornerRoad id="3" s="44.6897090839168" t="0.8628217010764" dz="0" height="0" />
+            <cornerRoad id="4" s="44.3596132299321" t="0.4374040867051" dz="0" height="0" />
+            <cornerRoad id="5" s="44.6897090839168" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="1" closed="true" outer="true">
+            <cornerRoad id="6" s="46.490396087553" t="0.08" dz="0" height="0" />
+            <cornerRoad id="7" s="45.9875191293566" t="0.607731924767" dz="0" height="0" />
+            <cornerRoad id="8" s="46.490396087553" t="1.2433604163063" dz="0" height="0" />
+            <cornerRoad id="9" s="46.850396087553" t="1.321376940357" dz="0" height="0" />
+            <cornerRoad id="10" s="46.3475191293566" t="0.6462883209904" dz="0" height="0" />
+            <cornerRoad id="11" s="46.850396087553" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="2" closed="true" outer="true">
+            <cornerRoad id="12" s="48.6510830911892" t="0.08" dz="0" height="0" />
+            <cornerRoad id="13" s="47.9665655526775" t="0.8236953995079" dz="0" height="0" />
+            <cornerRoad id="14" s="48.6510830911892" t="1.721361943452" dz="0" height="0" />
+            <cornerRoad id="15" s="49.0110830911892" t="1.8032863157891" dz="0" height="0" />
+            <cornerRoad id="16" s="48.3265655526775" t="0.8640363557856" dz="0" height="0" />
+            <cornerRoad id="17" s="49.0110830911892" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="3" closed="true" outer="true">
+            <cornerRoad id="18" s="50.8117700948254" t="0.08" dz="0" height="0" />
+            <cornerRoad id="19" s="49.9366598111065" t="1.0484639620971" dz="0" height="0" />
+            <cornerRoad id="20" s="50.8117700948254" t="2.2229217992604" dz="0" height="0" />
+            <cornerRoad id="21" s="51.1717700948254" t="2.3087959505088" dz="0" height="0" />
+            <cornerRoad id="22" s="50.2966598111065" t="1.0905985803808" dz="0" height="0" />
+            <cornerRoad id="23" s="51.1717700948254" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="4" closed="true" outer="true">
+            <cornerRoad id="24" s="52.9724570984616" t="0.08" dz="0" height="0" />
+            <cornerRoad id="25" s="52.0224570984616" t="1.2971760823871" dz="0" height="0" />
+            <cornerRoad id="26" s="52.9724570984616" t="2.7482972702638" dz="0" height="0" />
+            <cornerRoad id="27" s="53.3324570984616" t="2.8381653900645" dz="0" height="0" />
+            <cornerRoad id="28" s="52.3824570984616" t="1.3412293231154" dz="0" height="0" />
+            <cornerRoad id="29" s="53.3324570984616" t="0.08" dz="0" height="0" />
+          </outline>
+        </outlines>
+      </object>
+    </objects>
   </road>
   <road name="Trumpet outer S–W" length="345.5751918948773" id="304" junction="-1" rule="RHT">
     <link>
@@ -2562,22 +4062,130 @@
     </planView>
     <lanes layer="permanent">
       <laneSection s="0">
+        <left>
+          <lane id="1" type="shoulder">
+            <width sOffset="0" a="1" b="0" c="0" d="0" />
+          </lane>
+        </left>
         <center>
           <lane id="0" type="none">
-            <roadMark sOffset="0" type="none" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="35" type="solid" weight="standard" color="white" width="0.15" />
-            <roadMark sOffset="305.5751918948773" type="none" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
+            <roadMark sOffset="39.853970324481" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+            <roadMark sOffset="305.7212215703963" type="none" weight="standard" color="white" laneChange="both" width="0.15" />
           </lane>
         </center>
         <right>
           <lane id="-1" type="driving">
             <width sOffset="0" a="3.6" b="0" c="0" d="0" />
-            <roadMark sOffset="0" type="solid" weight="standard" color="white" width="0.15" />
+            <roadMark sOffset="0" type="solid" weight="standard" color="white" laneChange="none" width="0.15" />
+          </lane>
+          <lane id="-2" type="shoulder">
+            <width sOffset="0" a="1.75" b="0" c="0" d="0" />
           </lane>
         </right>
       </laneSection>
     </lanes>
+    <objects>
+      <object id="2609" type="roadMark" name="Gore" s="48.6510830911892" t="0.900680971726" zOffset="0" hdg="0" length="10.803435018181" width="3.1">
+        <outlines>
+          <outline id="0" closed="true" outer="true">
+            <cornerRoad id="0" s="44.3297090839168" t="0.08" dz="0" height="0" />
+            <cornerRoad id="1" s="43.9996132299321" t="0.4006236789713" dz="0" height="0" />
+            <cornerRoad id="2" s="44.3297090839168" t="0.7886732999599" dz="0" height="0" />
+            <cornerRoad id="3" s="44.6897090839168" t="0.8628217010764" dz="0" height="0" />
+            <cornerRoad id="4" s="44.3596132299321" t="0.4374040867051" dz="0" height="0" />
+            <cornerRoad id="5" s="44.6897090839168" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="1" closed="true" outer="true">
+            <cornerRoad id="6" s="46.490396087553" t="0.08" dz="0" height="0" />
+            <cornerRoad id="7" s="45.9875191293566" t="0.607731924767" dz="0" height="0" />
+            <cornerRoad id="8" s="46.490396087553" t="1.2433604163063" dz="0" height="0" />
+            <cornerRoad id="9" s="46.850396087553" t="1.321376940357" dz="0" height="0" />
+            <cornerRoad id="10" s="46.3475191293566" t="0.6462883209904" dz="0" height="0" />
+            <cornerRoad id="11" s="46.850396087553" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="2" closed="true" outer="true">
+            <cornerRoad id="12" s="48.6510830911892" t="0.08" dz="0" height="0" />
+            <cornerRoad id="13" s="47.9665655526775" t="0.8236953995079" dz="0" height="0" />
+            <cornerRoad id="14" s="48.6510830911892" t="1.721361943452" dz="0" height="0" />
+            <cornerRoad id="15" s="49.0110830911892" t="1.8032863157891" dz="0" height="0" />
+            <cornerRoad id="16" s="48.3265655526775" t="0.8640363557856" dz="0" height="0" />
+            <cornerRoad id="17" s="49.0110830911892" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="3" closed="true" outer="true">
+            <cornerRoad id="18" s="50.8117700948254" t="0.08" dz="0" height="0" />
+            <cornerRoad id="19" s="49.9366598111065" t="1.0484639620971" dz="0" height="0" />
+            <cornerRoad id="20" s="50.8117700948254" t="2.2229217992604" dz="0" height="0" />
+            <cornerRoad id="21" s="51.1717700948254" t="2.3087959505088" dz="0" height="0" />
+            <cornerRoad id="22" s="50.2966598111065" t="1.0905985803808" dz="0" height="0" />
+            <cornerRoad id="23" s="51.1717700948254" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="4" closed="true" outer="true">
+            <cornerRoad id="24" s="52.9724570984616" t="0.08" dz="0" height="0" />
+            <cornerRoad id="25" s="52.0224570984616" t="1.2971760823871" dz="0" height="0" />
+            <cornerRoad id="26" s="52.9724570984616" t="2.7482972702638" dz="0" height="0" />
+            <cornerRoad id="27" s="53.3324570984616" t="2.8381653900645" dz="0" height="0" />
+            <cornerRoad id="28" s="52.3824570984616" t="1.3412293231154" dz="0" height="0" />
+            <cornerRoad id="29" s="53.3324570984616" t="0.08" dz="0" height="0" />
+          </outline>
+        </outlines>
+      </object>
+      <object id="2608" type="roadMark" name="Gore" s="296.9241088036881" t="0.900680971726" zOffset="0" hdg="0" length="10.803435018181" width="3.1">
+        <outlines>
+          <outline id="0" closed="true" outer="true">
+            <cornerRoad id="0" s="301.2454828109605" t="0.08" dz="0" height="0" />
+            <cornerRoad id="1" s="301.5755786649453" t="0.4006236789713" dz="0" height="0" />
+            <cornerRoad id="2" s="301.2454828109605" t="0.7886732999599" dz="0" height="0" />
+            <cornerRoad id="3" s="300.8854828109605" t="0.8628217010764" dz="0" height="0" />
+            <cornerRoad id="4" s="301.2155786649453" t="0.4374040867051" dz="0" height="0" />
+            <cornerRoad id="5" s="300.8854828109605" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="1" closed="true" outer="true">
+            <cornerRoad id="6" s="299.0847958073243" t="0.08" dz="0" height="0" />
+            <cornerRoad id="7" s="299.5876727655207" t="0.607731924767" dz="0" height="0" />
+            <cornerRoad id="8" s="299.0847958073243" t="1.2433604163063" dz="0" height="0" />
+            <cornerRoad id="9" s="298.7247958073243" t="1.321376940357" dz="0" height="0" />
+            <cornerRoad id="10" s="299.2276727655207" t="0.6462883209904" dz="0" height="0" />
+            <cornerRoad id="11" s="298.7247958073243" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="2" closed="true" outer="true">
+            <cornerRoad id="12" s="296.9241088036881" t="0.08" dz="0" height="0" />
+            <cornerRoad id="13" s="297.6086263421998" t="0.8236953995079" dz="0" height="0" />
+            <cornerRoad id="14" s="296.9241088036881" t="1.721361943452" dz="0" height="0" />
+            <cornerRoad id="15" s="296.5641088036881" t="1.8032863157891" dz="0" height="0" />
+            <cornerRoad id="16" s="297.2486263421999" t="0.8640363557856" dz="0" height="0" />
+            <cornerRoad id="17" s="296.5641088036881" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="3" closed="true" outer="true">
+            <cornerRoad id="18" s="294.7634218000519" t="0.08" dz="0" height="0" />
+            <cornerRoad id="19" s="295.6385320837708" t="1.0484639620971" dz="0" height="0" />
+            <cornerRoad id="20" s="294.7634218000519" t="2.2229217992604" dz="0" height="0" />
+            <cornerRoad id="21" s="294.4034218000519" t="2.3087959505088" dz="0" height="0" />
+            <cornerRoad id="22" s="295.2785320837709" t="1.0905985803808" dz="0" height="0" />
+            <cornerRoad id="23" s="294.4034218000519" t="0.08" dz="0" height="0" />
+          </outline>
+          <outline id="4" closed="true" outer="true">
+            <cornerRoad id="24" s="292.6027347964157" t="0.08" dz="0" height="0" />
+            <cornerRoad id="25" s="293.5527347964157" t="1.2971760823871" dz="0" height="0" />
+            <cornerRoad id="26" s="292.6027347964157" t="2.7482972702638" dz="0" height="0" />
+            <cornerRoad id="27" s="292.2427347964157" t="2.8381653900645" dz="0" height="0" />
+            <cornerRoad id="28" s="293.1927347964157" t="1.3412293231154" dz="0" height="0" />
+            <cornerRoad id="29" s="292.2427347964157" t="0.08" dz="0" height="0" />
+          </outline>
+        </outlines>
+      </object>
+    </objects>
   </road>
+  <controller id="501" name="Diamond south">
+    <control signalId="550" type="vehicle" />
+    <control signalId="553" type="vehicle" />
+    <control signalId="561" type="vehicle" />
+  </controller>
+  <controller id="502" name="Diamond north">
+    <control signalId="551" type="vehicle" />
+    <control signalId="555" type="vehicle" />
+    <control signalId="563" type="vehicle" />
+  </controller>
   <junction id="1000" name="Diamond E exit 61" type="direct">
     <connection id="0" incomingRoad="10" contactPoint="start" linkedRoad="11">
       <laneLink from="-1" to="-1" />
@@ -2809,8 +4417,7 @@
     <connection id="9" incomingRoad="53" contactPoint="start" connectingRoad="104">
       <laneLink from="-2" to="-1" />
     </connection>
-    <priority high="50" low="61" />
-    <priority high="53" low="61" />
+    <controller id="501" type="vehicle" />
   </junction>
   <junction id="502" name="Diamond north" type="default">
     <connection id="0" incomingRoad="55" contactPoint="start" connectingRoad="77">
@@ -2843,8 +4450,7 @@
     <connection id="9" incomingRoad="51" contactPoint="start" connectingRoad="108">
       <laneLink from="-2" to="-1" />
     </connection>
-    <priority high="55" low="63" />
-    <priority high="51" low="63" />
+    <controller id="502" type="vehicle" />
   </junction>
   <junction id="1200" name="Trumpet exit 301" type="direct">
     <connection id="0" incomingRoad="52" contactPoint="start" linkedRoad="90">

@@ -273,6 +273,9 @@ pub struct Crosswalk3D {
 /// Painted symbols exported as road objects, independent of right-of-way rules.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PavementMark {
+    /// Closed paint polygons, expressed in world coordinates.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contours: Vec<Vec<Vec3>>,
     pub kind: crate::road_layout::PavementKind,
     #[serde(default)]
     pub lane_index: Option<usize>,

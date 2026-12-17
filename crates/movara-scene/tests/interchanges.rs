@@ -44,14 +44,28 @@ fn contacts_are_continuous_and_levels_stay_disconnected_after_exchange() -> Resu
                 .iter()
                 .filter(|m| m.kind == movara_core::road_layout::PavementKind::StopLine)
                 .count(),
-            2
+            6
         );
-        for exit in [61, 63] {
+        assert_eq!(net.signalized_junctions.len(), 2);
+        assert_eq!(layout.context.controllers.len(), 2);
+        assert!(
+            layout
+                .junctions
+                .iter()
+                .filter(|j| !j.direct)
+                .all(|j| j.context.controllers.len() == 1)
+        );
+        for j in &net.signalized_junctions {
+            assert_eq!(j.ns_entrances.len() + j.ew_entrances.len(), 7);
+            assert!(!j.ns_entrances.is_empty() && !j.ew_entrances.is_empty());
+        }
+        assert_eq!(net.signals.len(), 6);
+        for exit in [50, 51, 53, 55, 61, 63] {
             let idx = lane(&net, exit, -1);
             assert!(
                 net.signals
                     .iter()
-                    .any(|s| s.sign.is_some() && s.lane_indices.contains(&idx))
+                    .any(|s| s.dynamic && s.lane_indices.contains(&idx))
             );
         }
         for id in (10..=16)
@@ -133,6 +147,77 @@ fn contacts_are_continuous_and_levels_stay_disconnected_after_exchange() -> Resu
                         net.lane_conflicts(over.index)
                     );
                 }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn paint_leaves_every_branch_open_but_protects_the_adjacent_divider() -> Result<(), CoreError> {
+    let source = project()?;
+    let exported = RoadProject::from_xodr("Reopened", source.export_xodr()?.xml)?;
+    for scene in [&source, &exported] {
+        let net = scene.compile()?.unwrap();
+        let gores = net
+            .pavement_marks
+            .iter()
+            .filter(|m| m.kind == movara_core::road_layout::PavementKind::Gore)
+            .collect::<Vec<_>>();
+        assert_eq!(gores.len(), 26);
+        for paint in gores {
+            assert!(paint.lane_index.is_none());
+            assert!(paint.contours.len() >= 3);
+            assert!(paint.contours.iter().all(|ring| ring.len() == 6));
+        }
+        assert_eq!(
+            net.road_surfaces
+                .iter()
+                .filter(|s| s.kind == "shoulder")
+                .count(),
+            100
+        );
+        let openings = net
+            .road_markings
+            .iter()
+            .filter(|m| m.spec.kind == "none")
+            .collect::<Vec<_>>();
+        assert_eq!(openings.len(), 52);
+        for m in openings {
+            assert!(m.length > 15. && m.length < 50.);
+            let road = &m.key.road_id;
+            if m.key.lane_id == -3 {
+                let next = net
+                    .road_markings
+                    .iter()
+                    .find(|other| {
+                        other.key.road_id == *road
+                            && other.key.lane_id == -2
+                            && other.spec.s_offset <= m.spec.s_offset
+                            && other.spec.s_offset + other.length
+                                >= m.spec.s_offset + m.length - 1e-6
+                    })
+                    .unwrap_or_else(|| panic!("unprotected branch on {road}"));
+                assert_eq!(next.spec.kind, "solid");
+                assert_eq!(next.spec.lane_change, "none");
+            }
+        }
+        // The two northern entrances were once painted shut while their lanes were connected.
+        for (through, ramp, target) in [(91, 304, 55), (90, 302, 40)] {
+            let dest = lane(&net, target, -3);
+            for (id, strip, edge) in [(through, -3, -3), (ramp, -1, 0)] {
+                assert!(
+                    net.driving_lanes[lane(&net, id, strip)]
+                        .successors
+                        .contains(&dest)
+                );
+                let last = net
+                    .road_markings
+                    .iter()
+                    .filter(|m| m.key.road_id == id.to_string() && m.key.lane_id == edge)
+                    .max_by(|a, b| a.spec.s_offset.total_cmp(&b.spec.s_offset))
+                    .unwrap();
+                assert_eq!(last.spec.kind, "none");
             }
         }
     }

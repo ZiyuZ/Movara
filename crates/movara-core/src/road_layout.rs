@@ -312,6 +312,8 @@ pub struct SignalReferenceSpec {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PavementKind {
+    /// Individual painted stripes in the neutral area of a fork or merge.
+    Gore,
     StopLine,
     YieldLine,
     StopText,

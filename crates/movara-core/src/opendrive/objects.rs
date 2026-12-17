@@ -160,15 +160,6 @@ fn details(n: Node<'_, '_>) -> Result<ObjectDetails, CoreError> {
     })
 }
 pub(super) fn parse(node: Node<'_, '_>) -> Result<RoadObjectSpec, CoreError> {
-    // Resolve exporter labels once. Native drafts set the enum directly.
-    let pavement = match node.attribute("name").unwrap_or_default() {
-        "StopLine" => Some(PavementKind::StopLine),
-        "Stencil_STOP" => Some(PavementKind::StopText),
-        "Stencil_ArrowType4L" => Some(PavementKind::ArrowLeft),
-        "Stencil_ArrowType4R" => Some(PavementKind::ArrowRight),
-        other if other.starts_with("Stencil_") => Some(PavementKind::OtherStencil),
-        _ => None,
-    };
     let mut outlines = Vec::new();
     for outline in children(node, "outline")
         .chain(children(node, "outlines").flat_map(|group| children(group, "outline")))
@@ -221,6 +212,18 @@ pub(super) fn parse(node: Node<'_, '_>) -> Result<RoadObjectSpec, CoreError> {
             markings: markings(outline)?,
         });
     }
+    // Resolve exporter labels once. Native drafts set the enum directly.
+    let pavement = match node.attribute("name").unwrap_or_default() {
+        "Gore" if node.attribute("type") == Some("roadMark") && !outlines.is_empty() => {
+            Some(PavementKind::Gore)
+        }
+        "StopLine" => Some(PavementKind::StopLine),
+        "Stencil_STOP" => Some(PavementKind::StopText),
+        "Stencil_ArrowType4L" => Some(PavementKind::ArrowLeft),
+        "Stencil_ArrowType4R" => Some(PavementKind::ArrowRight),
+        other if other.starts_with("Stencil_") => Some(PavementKind::OtherStencil),
+        _ => None,
+    };
     let radius = node
         .attribute("radius")
         .map(|_| number(node, "radius"))
