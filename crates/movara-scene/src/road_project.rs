@@ -96,6 +96,7 @@ impl Road {
             corner_radii: vec![],
             tangents: vec![],
             reference_controls: vec![],
+            reference_base: vec![],
             id: id.to_string(),
             name: format!("Road {id}"),
             length: geometry.length,

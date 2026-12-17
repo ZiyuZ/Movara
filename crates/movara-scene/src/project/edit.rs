@@ -163,7 +163,7 @@ impl LayoutEdit {
             }
             Self::InsertStreetPoint { id, station } => {
                 let road = &layout.roads[index(&id)?];
-                if road.reference_controls.is_empty() {
+                if !road.has_reference() {
                     streets::insert_point(road, station)?.apply(
                         layout,
                         controls,
@@ -171,39 +171,13 @@ impl LayoutEdit {
                         junction_ids,
                     )?;
                 } else {
-                    // Quintic displacement curves have zero slope at every knot.
-                    // A new knot preserves the shape only on a constant offset.
-                    let mut points = road.reference_controls.clone();
-                    let i = points.partition_point(|p| p.s < station);
-                    let zero = ReferenceControl {
-                        s: 0.,
-                        dx: 0.,
-                        dy: 0.,
-                    };
-                    let a = i.checked_sub(1).map_or(zero, |j| points[j]);
-                    let b = points.get(i).copied().unwrap_or(ReferenceControl {
-                        s: road.length,
-                        ..zero
+                    let at = index(&id)?;
+                    undo.push(Self::AddRoad {
+                        road: Box::new(road.clone()),
+                        index: Some(at),
                     });
-                    if !station.is_finite()
-                        || station - a.s < 1. - 1e-7
-                        || b.s - station < 1. - 1e-7
-                    {
-                        return Err(invalid(
-                            "Leave at least 1 m between reference points and endpoints",
-                        ));
-                    }
-                    if a.dx != b.dx || a.dy != b.dy {
-                        return Err(invalid(
-                            "Insert on a section with constant displacement or reset the neighbouring controls",
-                        ));
-                    }
-                    points.insert(i, ReferenceControl { s: station, ..a });
-                    Self::ReferenceControls {
-                        id,
-                        controls: points,
-                    }
-                    .apply(layout, controls, undo, junction_ids)?;
+                    undo.push(Self::RemoveRoad { id });
+                    reference::insert(&mut layout.roads[at], station)?;
                 }
             }
             Self::DetachStreetEnd { id, start, point } => {
@@ -325,6 +299,22 @@ impl LayoutEdit {
                     prohibited: previous,
                 })
             }
+            Self::ResetReferenceLine { id } => {
+                let at = index(&id)?;
+                let r = &mut layout.roads[at];
+                if !r.has_reference() {
+                    return Err(invalid("Select an imported reference point"));
+                }
+                undo.push(Self::AddRoad {
+                    road: Box::new(r.clone()),
+                    index: Some(at),
+                });
+                undo.push(Self::RemoveRoad { id });
+                if !r.reference_base.is_empty() {
+                    r.geometries = std::mem::take(&mut r.reference_base);
+                }
+                r.reference_controls = import_controls(r);
+            }
             Self::RemoveReferencePoint { id, index: at } => {
                 let mut points = layout.roads[index(&id)?].reference_controls.clone();
                 if at >= points.len() {
@@ -343,34 +333,29 @@ impl LayoutEdit {
             } => {
                 let at = index(&id)?;
                 let r = &mut layout.roads[at];
-                if r.reference_controls.is_empty() || points.is_empty() {
-                    return Err(invalid(
-                        "Keep at least one control point on an imported road",
-                    ));
-                }
-                undo.push(Self::ReferenceControls {
-                    id,
-                    controls: std::mem::replace(&mut r.reference_controls, points),
+                undo.push(Self::AddRoad {
+                    road: Box::new(r.clone()),
+                    index: Some(at),
                 });
+                undo.push(Self::RemoveRoad { id });
+                reference::rebuild(r, points)?;
             }
             Self::MoveReferencePoint {
                 id,
                 index: point,
                 offset: [dx, dy],
             } => {
-                let at = index(&id)?;
-                let road = &mut layout.roads[at];
-                let p = road.reference_controls.get_mut(point).ok_or_else(|| {
+                let mut points = layout.roads[index(&id)?].reference_controls.clone();
+                let p = points.get_mut(point).ok_or_else(|| {
                     invalid(format!("Unknown reference point {point} on road {id}"))
                 })?;
-                let offset = [p.dx, p.dy];
                 p.dx = dx;
                 p.dy = dy;
-                undo.push(Self::MoveReferencePoint {
+                Self::ReferenceControls {
                     id,
-                    index: point,
-                    offset,
-                })
+                    controls: points,
+                }
+                .apply(layout, controls, undo, junction_ids)?;
             }
             Self::StreetPath {
                 id,
@@ -583,7 +568,7 @@ impl LayoutEdit {
             } => {
                 let at = index(&road)?;
                 let r = &mut layout.roads[at];
-                if r.auto_junctions || r.reference_controls.is_empty() {
+                if r.auto_junctions || !r.has_reference() {
                     return Err(invalid("Choose an imported lane section"));
                 }
                 let s = r

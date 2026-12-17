@@ -108,16 +108,6 @@ impl RoadProject {
                 .spans
                 .get(&original.id)
                 .map_or(&original.id, |s| &s.road);
-            if let Some(control) = r
-                .reference_controls
-                .iter()
-                .find(|p| p.dx != 0. || p.dy != 0.)
-            {
-                return Err(invalid(format!(
-                    "Road {source_id} has a reference deformation at s={} m. Its quintic displacement cannot be encoded exactly as a cubic planView while preserving road stations. Reset the control or save the Movara project.",
-                    control.s
-                )));
-            }
             x.road(r, source_id)?;
         }
         x.controllers(&layout.context);
@@ -271,6 +261,7 @@ fn check_network(a: &RoadNetwork, b: &RoadNetwork) -> Result<(), CoreError> {
         || a.sidewalk_links != b.sidewalk_links
         || a.road_surfaces != b.road_surfaces
         || a.road_markings != b.road_markings
+        || a.junction_corners != b.junction_corners
     {
         return Err(invalid(
             "Road geometry or connectivity changed on OpenDRIVE reimport",

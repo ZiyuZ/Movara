@@ -786,6 +786,7 @@ fn parse_road(
         corner_radii: vec![],
         tangents: vec![],
         reference_controls: vec![],
+        reference_base: vec![],
         id,
         name: node.attribute("name").unwrap_or_default().to_owned(),
         length,

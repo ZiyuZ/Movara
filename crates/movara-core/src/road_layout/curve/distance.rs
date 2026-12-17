@@ -89,7 +89,6 @@ impl LaneDistances {
             road.geometries
                 .iter()
                 .map(|g| g.s)
-                .chain(road.active_shifts().iter().map(|p| p.s))
                 .chain(path.offsets.iter().map(|p| p.s0))
                 .chain(road.lateral_surface.stations())
                 .chain(road.bank_angles.iter().map(|p| p.s0))

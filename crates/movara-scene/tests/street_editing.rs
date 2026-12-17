@@ -213,14 +213,15 @@ fn add_and_remove_imported_controls_preserves_the_original_curve() -> Result<(),
         json!([{"kind":"move_reference_point","id":"1","index":0,"offset":[0,1]}]),
     )?;
     let moved = p.clone();
-    assert!(
-        apply(
-            &mut p,
-            json!([{"kind":"insert_street_point","id":"1","station":14}])
-        )
-        .is_err()
-    );
-    assert_eq!(p, moved);
+    apply(
+        &mut p,
+        json!([{"kind":"insert_street_point","id":"1","station":14}]),
+    )?;
+    let r = &p.layout().roads[0];
+    assert_eq!(r.reference_controls.len(), 3);
+    assert_eq!(r.geometries, moved.layout().roads[0].geometries);
+    p.transact(p.base(), ProjectAction::Undo)?;
+    assert_eq!(p.layout(), moved.layout());
     apply(
         &mut p,
         json!([{"kind":"remove_reference_point","id":"1","index":0}]),

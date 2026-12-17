@@ -294,7 +294,7 @@ fn resolve_streets<'a>(
     }
     for source in &layout.roads {
         if !source.auto_junctions && !can_intersect_import(source) {
-            if !source.reference_controls.is_empty() {
+            if source.has_reference() {
                 imported.push([resolved.roads.len(); 2]);
             }
             resolved.roads.push(source.clone());

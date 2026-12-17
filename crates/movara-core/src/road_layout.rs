@@ -458,6 +458,9 @@ pub struct RoadSpec {
     /// Interior controls on explicit roads. The endpoints keep their existing connections.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reference_controls: Vec<ReferenceControl>,
+    /// Unedited plan used to locate/reset anchors after a spline rebuild.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reference_base: Vec<PlanGeometry>,
     pub id: String,
     pub name: String,
     pub length: f64,
@@ -640,7 +643,7 @@ impl RoadLayout {
                     "Road {id} needs an editable path for tangent handles"
                 )));
             }
-            if !road.reference_controls.is_empty() {
+            if road.has_reference() {
                 if road.auto_junctions || !road.control_points.is_empty() {
                     return Err(map_error(format!(
                         "road {id} has conflicting reference controls"
@@ -657,15 +660,14 @@ impl RoadLayout {
                 };
                 for &p in road.reference_controls.iter().chain([&end]) {
                     let span = p.s - prev.s;
-                    // Quintic interpolation peaks at 1.875 times the average rate.
                     if !span.is_finite()
                         || span <= 0.
                         || !p.dx.is_finite()
                         || !p.dy.is_finite()
-                        || (p.dx - prev.dx).hypot(p.dy - prev.dy) > span * 0.4
+                        || (road.reference_base.is_empty() && (p.dx != 0. || p.dy != 0.))
                     {
                         return Err(map_error(format!(
-                            "Road {id}: invalid reference controls near s={:.2} m. Keep adjacent shifts within 40% of their station spacing",
+                            "Road {id}: invalid reference controls near s={:.2} m",
                             p.s
                         )));
                     }

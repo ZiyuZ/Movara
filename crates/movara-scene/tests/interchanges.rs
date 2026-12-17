@@ -80,6 +80,7 @@ fn contacts_are_continuous_and_levels_stay_disconnected_after_exchange() -> Resu
             }
         }
         check_contacts(&net);
+        check_terminal_corners(&net);
         // Reference stations of the three bridge decks and the carriageways beneath them.
         for (top, bottom, x, y) in [
             (11, 51, -500., 0.),
@@ -340,6 +341,27 @@ fn simultaneous_traffic_on_both_levels() -> Result<(), CoreError> {
     Ok(())
 }
 
+fn check_terminal_corners(net: &RoadNetwork) {
+    for id in ["501", "502"] {
+        let corners = &net.junction_corners[id];
+        assert_eq!(corners.len(), 4);
+        assert_eq!(corners.iter().filter(|c| c.edge_line.is_some()).count(), 2);
+        for c in corners {
+            assert!(c.edge.len() > 16);
+            assert_eq!(c.edge.len(), c.shoulder.len());
+            let mut last: Option<f64> = None;
+            for (p, q) in c.edge.iter().zip(&c.shoulder) {
+                let width = (q.x - p.x).hypot(q.y - p.y);
+                assert!(width > 0.5 && width < 3., "{id}: {width}");
+                if let Some(w) = last {
+                    assert!((width - w).abs() < 0.2);
+                }
+                last = Some(width);
+            }
+        }
+    }
+}
+
 fn check_contacts(net: &RoadNetwork) {
     for l in &net.driving_lanes {
         for &idx in &l.successors {
@@ -375,6 +397,7 @@ fn terminal_resize_moves_cuts_signals_and_turns_together() -> Result<(), CoreErr
         for r in [min, 17.5, max] {
             let net = p.transact(p.base(), action(r))?.unwrap();
             check_contacts(&net);
+            check_terminal_corners(&net);
             assert_eq!(net.signalized_junctions.len(), 2);
             for road in &p.layout().roads {
                 for signal in &road.signals {
@@ -550,6 +573,127 @@ fn asymmetric_arterial_only_reserves_the_crossing_width_on_each_axis() -> Result
                 "{id}: {length}"
             );
         }
+    }
+    let edits = ["1", "2"]
+        .into_iter()
+        .map(|id| LayoutEdit::StreetWalks {
+            id: id.into(),
+            left: false,
+            right: false,
+        })
+        .collect();
+    let net = p.transact(p.base(), ProjectAction::Apply(edits))?.unwrap();
+    let corners = net.junction_corners.values().next().unwrap();
+    assert_eq!(corners.len(), 4);
+    for c in corners {
+        assert!(c.edge.len() > 16);
+        assert_eq!(c.edge, c.shoulder);
+    }
+    Ok(())
+}
+
+#[test]
+fn ramp_anchors_define_the_actual_curve_and_keep_both_contacts() -> Result<(), CoreError> {
+    fn ramp(p: &RoadProject) -> &movara_core::road_layout::RoadSpec {
+        p.layout().roads.iter().find(|r| r.id == "62").unwrap()
+    }
+    let mut p = project()?;
+    let original = ramp(&p).clone();
+    let remove = |index| {
+        ProjectAction::Apply(vec![LayoutEdit::RemoveReferencePoint {
+            id: "62".into(),
+            index,
+        }])
+    };
+    for index in (1..original.reference_controls.len()).rev() {
+        p.transact(p.base(), remove(index))?;
+    }
+    let single = ramp(&p).clone();
+    assert_eq!(single.reference_controls.len(), 1);
+    assert_eq!(single.geometries.len(), 2);
+    let y =
+        |r: &movara_core::road_layout::RoadSpec, s| r.eval_reference_line(s).unwrap().position.y;
+    assert!((y(&single, 90.) - y(&original, 90.)).abs() > 0.1);
+    let s = single.reference_controls[0].s;
+    let net = p
+        .transact(
+            p.base(),
+            ProjectAction::Apply(vec![LayoutEdit::MoveReferencePoint {
+                id: "62".into(),
+                index: 0,
+                offset: [88., 7.],
+            }]),
+        )?
+        .unwrap();
+    check_contacts(&net);
+    check_terminal_corners(&net);
+    let moved = ramp(&p).clone();
+    assert!(
+        (moved.eval_reference_line(s)?.position.x
+            - single.eval_reference_line(s)?.position.x
+            - 88.)
+            .abs()
+            < 1e-6
+    );
+    assert!((y(&moved, s) - y(&single, s) - 7.).abs() < 1e-6);
+    let copy = RoadProject::from_xodr("Edited", p.export_xodr()?.xml)?;
+    check_contacts(&copy.compile()?.unwrap());
+    let net = p
+        .transact(
+            p.base(),
+            ProjectAction::Apply(vec![LayoutEdit::TerminalRadius {
+                id: "501".into(),
+                radius: 15.,
+            }]),
+        )?
+        .unwrap();
+    check_contacts(&net);
+    check_terminal_corners(&net);
+    let after = ramp(&p);
+    assert_eq!(after.reference_controls.len(), 1);
+    let anchor = after
+        .eval_reference_line(after.reference_controls[0].s)?
+        .position;
+    let prev = moved.eval_reference_line(s)?.position;
+    assert!((anchor.x - prev.x).hypot(anchor.y - prev.y) < 1e-6);
+    p.transact(p.base(), ProjectAction::Undo)?;
+    assert_eq!(ramp(&p), &moved);
+    p.transact(p.base(), remove(0))?;
+    assert!(ramp(&p).has_reference());
+    assert!(ramp(&p).reference_controls.is_empty());
+    assert_eq!(ramp(&p).geometries.len(), 1);
+    for r in [&single, &moved, ramp(&copy), ramp(&p)] {
+        for s in [0., r.length] {
+            let a = original.eval_reference_line(s)?;
+            let b = r.eval_reference_line(s)?;
+            assert!((a.position.x - b.position.x).hypot(a.position.y - b.position.y) < 1e-6);
+            assert!((a.heading - b.heading).sin().abs() < 1e-6);
+        }
+        let mut x = f64::NEG_INFINITY;
+        for i in 0..=500 {
+            let t = r.length * i as f64 / 500.;
+            let a = r.eval_reference_line(t)?;
+            assert!(a.position.x > x);
+            x = a.position.x;
+        }
+    }
+    for i in 0..=500 {
+        let t = moved.length * i as f64 / 500.;
+        assert!((y(ramp(&copy), t) - y(&moved, t)).abs() < 1e-6);
+    }
+    let empty = ramp(&p).clone();
+    p.transact(
+        p.base(),
+        ProjectAction::Apply(vec![LayoutEdit::InsertStreetPoint {
+            id: "62".into(),
+            station: 98.,
+        }]),
+    )?;
+    assert_eq!(ramp(&p).reference_controls.len(), 1);
+    assert_eq!(ramp(&p).geometries, empty.geometries);
+    for expected in [&empty, &moved, &single] {
+        p.transact(p.base(), ProjectAction::Undo)?;
+        assert_eq!(ramp(&p), expected);
     }
     Ok(())
 }

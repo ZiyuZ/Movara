@@ -84,6 +84,7 @@ impl RoadNetwork {
             restricted_turns: Default::default(),
             axes: map.roads.iter().map(RoadAxis::from).collect(),
             road_surfaces: Vec::new(),
+            junction_corners: BTreeMap::new(),
             road_markings: Vec::new(),
             entry_lanes: Vec::new(),
             exit_lanes: Vec::new(),
@@ -156,7 +157,12 @@ impl RoadNetwork {
                 if left.is_some() || right.is_some() {
                     intervals = intervals.max(24.);
                 }
-                if !road.active_shifts().is_empty() {
+                if road.geometries.iter().any(|g| {
+                    matches!(
+                        g.kind,
+                        crate::road_layout::PlanGeometryKind::ParamPoly3 { .. }
+                    )
+                }) {
                     intervals = intervals.max((length / 0.5).ceil()).max(12.);
                 }
                 if intervals >= usize::MAX as f64 {
@@ -753,6 +759,7 @@ impl RoadNetwork {
                 network.exit_lanes.push(lane.index);
             }
         }
+        network.compile_corners(map)?;
         network.compile_turn_permissions(map, &indices)?;
         network.conflict_graph = ConflictGraph::build(&network.driving_lanes);
         network.validate_sidewalks()?;

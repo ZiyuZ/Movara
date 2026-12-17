@@ -1,4 +1,5 @@
 //! A saved project owns the layout. Original files are retained for provenance only.
+mod reference;
 pub(crate) mod roundabout;
 mod streets;
 use crate::{
@@ -127,9 +128,8 @@ mod vertical;
 pub use build::{RoadSpan, SceneBuild, TurnAdjustment};
 pub use topology::*;
 pub use vertical::ProfileGuide;
-// Choose stations once when converting the interchange document to an editable project.
-// Keep well-separated primitive seams. Split long spans and give single spans a midpoint.
-fn import_controls(road: &RoadSpec) -> Vec<ReferenceControl> {
+/// Select initial anchors at well-separated primitive seams and subdivide long spans.
+pub fn import_controls(road: &RoadSpec) -> Vec<ReferenceControl> {
     let mut result = Vec::new();
     let mut start = 0.;
     for end in road

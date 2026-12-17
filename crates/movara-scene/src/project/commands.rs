@@ -203,6 +203,9 @@ pub enum LayoutEdit {
         id: String,
         prohibited: BTreeSet<String>,
     },
+    ResetReferenceLine {
+        id: String,
+    },
     RemoveReferencePoint {
         id: String,
         index: usize,

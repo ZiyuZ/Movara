@@ -16,7 +16,7 @@ pub struct WidthSeam {
 
 pub fn width_seams(road: &RoadSpec) -> Vec<WidthSeam> {
     let mut seams = vec![];
-    if road.auto_junctions || road.reference_controls.is_empty() {
+    if road.auto_junctions || !road.has_reference() {
         return seams;
     }
     for (section, pair) in road.lane_sections.windows(2).enumerate() {
@@ -81,6 +81,7 @@ pub(super) fn apply(layout: &mut Cow<'_, RoadLayout>) -> Result<(), CoreError> {
     for road in &mut layout.to_mut().roads {
         let seams = width_seams(road);
         let mut end = road.length;
+        let editable = road.has_reference();
         for (index, section) in road.lane_sections.iter_mut().enumerate().rev() {
             let length = end - section.s;
             end = section.s;
@@ -103,7 +104,7 @@ pub(super) fn apply(layout: &mut Cow<'_, RoadLayout>) -> Result<(), CoreError> {
                 if lane.width_controls.is_empty() && start.is_none() && stop.is_none() {
                     continue;
                 }
-                if road.reference_controls.is_empty()
+                if !editable
                     || road.auto_junctions
                     || !matches!(lane.lane_type.as_str(), "driving" | "sidewalk")
                     || lane.widths.first().is_none_or(|p| p.s0 != 0.)

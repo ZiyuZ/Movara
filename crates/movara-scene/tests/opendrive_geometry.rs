@@ -108,8 +108,7 @@ fn correcting_an_approach_requires_both_a_station_and_a_consistent_junction_cont
 }
 
 #[test]
-fn an_unrepresentable_shift_never_exports_the_original_curve_in_its_place() -> Result<(), CoreError>
-{
+fn edited_spline_round_trips_and_reset_restores_the_original_primitive() -> Result<(), CoreError> {
     use movara_scene::{LayoutEdit, ProjectAction};
     let mut p = RoadProject::from_xodr("Line", single(80., "<line/>"))?;
     let change = |dy| {
@@ -120,11 +119,14 @@ fn an_unrepresentable_shift_never_exports_the_original_curve_in_its_place() -> R
         }])
     };
     p.transact(p.base(), change(1.))?;
-    let error = p.export_xodr().unwrap_err().to_string();
-    assert!(
-        error.contains("s=40") && error.contains("quintic"),
-        "{error}"
-    );
+    let xml = p.export_xodr()?.xml;
+    assert!(xml.contains("<paramPoly3"));
+    let copy = RoadProject::from_xodr("Edited", xml)?;
+    for i in 0..=80 {
+        let a = p.layout().roads[0].eval_reference_line(i as f64)?;
+        let b = copy.layout().roads[0].eval_reference_line(i as f64)?;
+        assert!((a.position.x - b.position.x).hypot(a.position.y - b.position.y) < 1e-7);
+    }
     p.transact(p.base(), change(0.))?;
     assert!(p.export_xodr()?.xml.contains("<line"));
     Ok(())

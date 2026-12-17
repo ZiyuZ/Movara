@@ -11,8 +11,6 @@ pub(crate) struct RoadAxis {
     pub id: String,
     length: f64,
     geometries: Vec<PlanGeometry>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    shifts: Vec<ReferenceControl>,
     elevations: Vec<CubicPoly>,
     bank_angles: Vec<CubicPoly>,
     #[serde(default, skip_serializing_if = "LateralSurface::is_flat")]
@@ -25,7 +23,6 @@ impl From<&RoadSpec> for RoadAxis {
             id: road.id.clone(),
             length: road.length,
             geometries: road.geometries.clone(),
-            shifts: road.active_shifts().to_vec(),
             elevations: road.elevations.clone(),
             bank_angles: road.bank_angles.clone(),
             lateral_surface: road.lateral_surface.clone(),
@@ -37,7 +34,6 @@ struct AxisRef<'a> {
     id: &'a str,
     length: f64,
     geometries: &'a [PlanGeometry],
-    shifts: &'a [ReferenceControl],
     elevations: &'a [CubicPoly],
     bank_angles: &'a [CubicPoly],
     lateral_surface: &'a LateralSurface,
@@ -210,7 +206,7 @@ impl AxisRef<'_> {
             )));
         }
 
-        let mut point = AxisPoint {
+        let point = AxisPoint {
             position,
             heading,
             slope,
@@ -222,83 +218,10 @@ impl AxisRef<'_> {
             omega,
             omega_rate,
         };
-        if !self.shifts.is_empty() && s > 0. && s < self.length {
-            let i = self.shifts.partition_point(|p| p.s <= s);
-            let zero = ReferenceControl {
-                s: 0.,
-                dx: 0.,
-                dy: 0.,
-            };
-            let a = if i == 0 { zero } else { self.shifts[i - 1] };
-            let b = self.shifts.get(i).copied().unwrap_or(ReferenceControl {
-                s: self.length,
-                ..zero
-            });
-            if a.dx != 0. || a.dy != 0. || b.dx != 0. || b.dy != 0. {
-                point.shift(*geometry, s, a, b)?;
-            }
-        }
         Ok(point)
     }
 }
 
-impl AxisPoint {
-    // Add a C2 displacement to the analytic primitive. Derivatives are with respect
-    // to the original station so all road-relative profiles remain valid.
-    fn shift(
-        &mut self,
-        g: PlanGeometry,
-        s: f64,
-        a: ReferenceControl,
-        b: ReferenceControl,
-    ) -> Result<(), CoreError> {
-        let span = b.s - a.s;
-        let t = (s - a.s) / span;
-        let w = t.powi(3) * (10. + t * (-15. + 6. * t));
-        let dw = 30. * t.powi(2) * (1. - t).powi(2) / span;
-        let ddw = 60. * t * (1. - t) * (1. - 2. * t) / span.powi(2);
-        let dddw = 60. * (1. - 6. * t + 6. * t.powi(2)) / span.powi(3);
-        let (dx, dy) = (b.dx - a.dx, b.dy - a.dy);
-        self.position.x += a.dx + w * dx;
-        self.position.y += a.dy + w * dy;
-        let (sin, cos) = self.heading.sin_cos();
-        let (vx, vy) = (self.speed * cos + dw * dx, self.speed * sin + dw * dy);
-        let normal = self.speed * self.omega;
-        let ax = self.speed_rate * cos - normal * sin + ddw * dx;
-        let ay = self.speed_rate * sin + normal * cos + ddw * dy;
-        // The third derivative is needed for curvature on offset lanes.
-        let (jx, jy) = match g.kind {
-            PlanGeometryKind::ParamPoly3 {
-                d_u,
-                d_v,
-                arc_length_range,
-                ..
-            } => {
-                let (sn, cs) = g.hdg.sin_cos();
-                let k = if arc_length_range {
-                    6.
-                } else {
-                    6. / g.length.powi(3)
-                };
-                (k * (cs * d_u - sn * d_v), k * (sn * d_u + cs * d_v))
-            }
-            _ => (
-                -self.omega.powi(2) * cos - self.omega_rate * sin,
-                -self.omega.powi(2) * sin + self.omega_rate * cos,
-            ),
-        };
-        self.speed = vx.hypot(vy);
-        if vx * cos + vy * sin <= 1e-9 || !self.speed.is_finite() {
-            return Err(map_error(format!("Reference line folds at s={s}")));
-        }
-        self.heading = vy.atan2(vx);
-        self.speed_rate = (vx * ax + vy * ay) / self.speed;
-        self.omega = (vx * ay - vy * ax) / self.speed.powi(2);
-        self.omega_rate = (vx * (jy + dddw * dy) - vy * (jx + dddw * dx)) / self.speed.powi(2)
-            - 2. * self.omega * self.speed_rate / self.speed;
-        Ok(())
-    }
-}
 // Positive abscissae and weights. The other eight nodes are their reflections.
 const GAUSS_LEGENDRE_16: [(f64, f64); 8] = [
     (0.095_012_509_837_637_44, 0.189_450_610_455_068_5),
@@ -581,7 +504,6 @@ impl LanePath {
                     .map(|p| self.section_start + p.s_offset),
             )
             .chain(axis.lateral_surface.stations())
-            .chain(axis.shifts.iter().map(|p| p.s))
             .chain(
                 axis.elevations
                     .iter()
@@ -607,7 +529,6 @@ impl LanePath {
             id: &axis.id,
             length: axis.length,
             geometries: &axis.geometries,
-            shifts: &axis.shifts,
             elevations: &axis.elevations,
             bank_angles: &axis.bank_angles,
             lateral_surface: &axis.lateral_surface,
@@ -741,23 +662,16 @@ impl LanePath {
 }
 
 impl RoadSpec {
-    pub(crate) fn active_shifts(&self) -> &[ReferenceControl] {
-        if self
-            .reference_controls
-            .iter()
-            .any(|p| p.dx != 0. || p.dy != 0.)
-        {
-            &self.reference_controls
-        } else {
-            &[]
-        }
+    /// An explicit reference line stays editable even after its last interior point is removed.
+    pub fn has_reference(&self) -> bool {
+        !self.reference_controls.is_empty() || !self.reference_base.is_empty()
     }
+
     fn axis(&self) -> AxisRef<'_> {
         AxisRef {
             id: &self.id,
             length: self.length,
             geometries: &self.geometries,
-            shifts: self.active_shifts(),
             elevations: &self.elevations,
             bank_angles: &self.bank_angles,
             lateral_surface: &self.lateral_surface,

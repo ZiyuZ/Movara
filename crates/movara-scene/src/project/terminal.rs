@@ -53,6 +53,7 @@ fn limits(layout: &RoadLayout, id: &str) -> Option<[f64; 3]> {
             continue;
         };
         if r.auto_junctions
+            || (!matches!(p, Part::Approach(_)) && !r.reference_base.is_empty())
             || r.lane_sections.len() != 1
             || r.temporary_lanes.is_some()
             || !r.lane_offsets.is_empty()
@@ -61,9 +62,6 @@ fn limits(layout: &RoadLayout, id: &str) -> Option<[f64; 3]> {
             || r.types.len() > 1
             || !r.signal_references.is_empty()
             || !r.infrastructure.is_empty()
-            || r.reference_controls
-                .iter()
-                .any(|c| c.dx != 0. || c.dy != 0.)
         {
             return None;
         }
@@ -87,12 +85,30 @@ fn limits(layout: &RoadLayout, id: &str) -> Option<[f64; 3]> {
         }
         match p {
             Part::Approach(front) => {
-                let g = if front {
-                    r.geometries.first()?
+                let source = if r.reference_base.is_empty() {
+                    &r.geometries
                 } else {
-                    r.geometries.last()?
+                    &r.reference_base
                 };
+                let g = if front {
+                    source.first()?
+                } else {
+                    source.last()?
+                };
+                if !r.reference_base.is_empty() || r.reference_controls != import_controls(r) {
+                    let free = if front {
+                        r.reference_controls.first().map(|p| p.s)
+                    } else {
+                        r.reference_controls.last().map(|p| r.length - p.s)
+                    };
+                    if let Some(space) = free {
+                        remaining = remaining.min(space - 1.);
+                    }
+                }
                 if g.kind != Kind::Line
+                    || source
+                        .iter()
+                        .any(|g| !matches!(g.kind, Kind::Line | Kind::Arc { .. }))
                     || r.junction_id.is_some()
                     || r.objects.iter().any(|o| {
                         !matches!(
@@ -167,6 +183,25 @@ pub(super) fn resize(
             index: Some(i),
         });
         undo.push(LayoutEdit::RemoveRoad { id: r.id.clone() });
+        // Move the cut on the original approach, then fit the edited
+        // anchors again. Their positions stay fixed in world space.
+        let reshaped = !r.reference_base.is_empty();
+        let anchors = if let Part::Approach(front) = p
+            && (reshaped || r.reference_controls != import_controls(r))
+        {
+            let mut points = r.reference_controls.clone();
+            if front {
+                for point in &mut points {
+                    point.s -= d;
+                }
+            }
+            if reshaped {
+                r.geometries = std::mem::take(&mut r.reference_base);
+            }
+            Some(points)
+        } else {
+            None
+        };
         let old = r.length;
         let mut g = r.geometries[0];
         let offset = match p {
@@ -274,6 +309,13 @@ pub(super) fn resize(
             }
         }
         r.reference_controls = import_controls(r);
+        if let Some(points) = anchors {
+            if reshaped {
+                reference::rebuild(r, points)?;
+            } else {
+                r.reference_controls = points;
+            }
+        }
     }
     Ok(())
 }

@@ -936,14 +936,17 @@ fn xodr_import_creates_controls_and_preserves_every_original_primitive() {
     };
     let net = p.transact(p.base(), change(2.)).unwrap().unwrap();
     let moved = p.layout().roads.iter().find(|r| r.id == "1").unwrap();
-    assert_eq!(road.geometries, moved.geometries);
+    assert_eq!(road.geometries, moved.reference_base);
+    assert_ne!(road.geometries, moved.geometries);
     assert_eq!(road.lane_sections, moved.lane_sections);
     assert_eq!(original.junctions, p.layout().junctions);
     for s in [0., road.length] {
-        assert_eq!(
-            road.eval_reference_line(s).unwrap(),
-            moved.eval_reference_line(s).unwrap()
-        );
+        let a = road.eval_reference_line(s).unwrap();
+        let b = moved.eval_reference_line(s).unwrap();
+        close(a.position.x, b.position.x);
+        close(a.position.y, b.position.y);
+        close(a.heading.cos(), b.heading.cos());
+        close(a.heading.sin(), b.heading.sin());
     }
     let sample = |r: &movara_core::road_layout::RoadSpec| r.eval_reference_line(station).unwrap();
     close(sample(moved).position.y - sample(road).position.y, 2.);

@@ -29,7 +29,7 @@ pub fn can_intersect_import(road: &RoadSpec) -> bool {
     !road.auto_junctions
         && road.junction_id.is_none()
         && road.right_hand_traffic
-        && !road.reference_controls.is_empty()
+        && road.has_reference()
         && road
             .reference_controls
             .iter()
@@ -169,6 +169,7 @@ pub(super) fn slice(part: &mut RoadSpec, start: f64, end: f64, source: &RoadSpec
         .get(index + 1)
         .map_or(source.length, |s| s.s);
     part.reference_controls.clear();
+    part.reference_base.clear();
     part.infrastructure
         .retain_segment(start, end, end == source.length);
     profile::slice_import(part, source, start, end);

@@ -23,8 +23,9 @@ cli=.cache/target/debug/movara-scene
 | `roads` | 字符串 `id`、`set` | 修改 `name` 或整体替换道路类型与限速分段 `types` |
 | `street` | 字符串 `id`、坐标对 `start` 与 `end`、可选坐标对 `through`、可选端点数组 `extensions`、布尔值 `crossing` | 整体替换参考线和横道设置。首段有途经点时创建圆弧，省略时使用直线。后续端点依次相切连接。保留名称及限速记录 |
 | `move_reference_point` | 字符串 `id`、从零开始的 `index`、米制坐标对 `offset` | 设置[导入控制点](authoring.md#导入道路的控制点)相对原始位置的 XY 偏移。`[0,0]` 恢复原位 |
-| `insert_street_point` | 字符串 `id`、参考线里程 `station`（米） | 在自绘道路直段、含贝塞尔段的开放路径或导入道路偏移恒定的区间插入控制点 |
-| `remove_reference_point` | 字符串 `id`、从零开始的 `index` | 删除导入道路的内部控制点 |
+| `insert_street_point` | 字符串 `id`、参考线里程 `station`（米） | 在自绘道路直段、含贝塞尔段的开放路径或导入道路的当前参考线上插入控制点 |
+| `remove_reference_point` | 字符串 `id`、从零开始的 `index` | 删除导入道路的内部控制点并重新求解曲线 |
+| `reset_reference_line` | 字符串 `id` | 恢复原始参考线和初始控制点 |
 | `split_street` | 字符串 `id`、里程 `station`（米）、正整数字符串 `new_id` | [拆分自绘道路](authoring.md#插点拆分与合并)，终点侧使用新编号 |
 | `merge_streets` | 字符串 `id`、`other` | 合并两条共享端点的道路，沿用 `id` 的方向 |
 | `detach_street_end` | 字符串 `id`、布尔值 `start`、米制坐标对 `point` | 单独移动共享端点。`start` 为真时移动起点，为假时移动终点 |
@@ -123,7 +124,7 @@ echo '{"weather":"Clear","elapsed_s":0}' | "$cli" "$project" evaluate-signs
 | 路网与设施 | 物理路段、普通路口、直接路口和带步行跨接的虚拟路口、路口组、永久与临时车道层、多前驱与多后继、坐标参考和地图偏移 |
 | 信号 | 实体安装位置、逻辑位置、适用车道、标志规则、静态板与可变信息板、依赖、引用、控制器和有效的路口绑定 |
 | 对象 | 重复、轮廓与边框、材质、骨架、停车位、对象引用、桥隧、道岔、站台和外部路面引用。文件资源需要单独交付 |
-| 明确拒绝 | 空工程、未固化的参考线变形、依赖 Movara 专用路径的渐变、零宽端点上的车道连接、依赖内部封闭边的路口 |
+| 明确拒绝 | 空工程、依赖 Movara 专用路径的渐变、零宽端点上的车道连接、依赖内部封闭边的路口 |
 | 仅工程保留 | 控制点、覆盖来源、修订、实验状态、未建模属性、实验配时与未识别的厂商扩展。源文件以 `source` 保存。警告列出已统计的未交换元素，未穷举全部属性 |
 
 `validate` 分别统计 `object_repeats`、`object_references`、`road_structures`、`surface_files`、`railroad_switches` 和 `rail_stations`。`surface_files` 统计道路及路口引用次数。缺少控制器定义时工程保留绑定，导出时省略悬空引用并在 `warnings` 中标明路口与控制器。

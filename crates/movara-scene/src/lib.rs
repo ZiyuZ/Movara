@@ -10,7 +10,7 @@ pub use project::{
     JunctionControl, JunctionGeometry, LaneInterval, LaneLocation, LanePort, LaneReview,
     LayoutEdit, MovementBinding, ProfileGuide, ProjectAction, ProjectRevision, RoadObjectSettings,
     RoadProject, RoadSettings, RoadSpan, RuleProposal, RuleStatus, SceneBuild, SceneTopology,
-    SignalBinding, SignalSettings, StreetLink, TurnAdjustment,
+    SignalBinding, SignalSettings, StreetLink, TurnAdjustment, import_controls,
 };
 mod road_project;
 pub use road_project::profile::vertical_profile;

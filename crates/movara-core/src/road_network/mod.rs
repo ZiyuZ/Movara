@@ -9,6 +9,8 @@ mod geometry;
 pub use geometry::DEFAULT_SPEED_LIMIT_MPS;
 mod joins;
 pub use joins::LaneJoin;
+mod corners;
+pub use corners::JunctionCorner;
 mod surfaces;
 pub use surfaces::{RoadMarking, RoadSurface};
 mod lane_change;
@@ -392,6 +394,8 @@ pub struct RoadNetwork {
     axes: Vec<crate::road_layout::RoadAxis>,
     #[serde(default)]
     pub road_surfaces: Vec<RoadSurface>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub junction_corners: std::collections::BTreeMap<String, Vec<JunctionCorner>>,
     #[serde(default)]
     pub road_markings: Vec<RoadMarking>,
     /// Open-boundary entry lanes have no predecessors and do not start at a junction.
