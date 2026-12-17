@@ -45,6 +45,7 @@ impl RoadNetwork {
         let mut junction_ids = BTreeMap::new();
         for road in &map.roads {
             if road.auto_junctions
+                || road.ramp_anchor.is_some()
                 || road
                     .lane_sections
                     .iter()

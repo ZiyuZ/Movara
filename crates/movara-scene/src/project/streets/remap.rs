@@ -36,6 +36,9 @@ pub(super) fn collect_movements(
     let roads: BTreeMap<_, _> = resolved.roads.iter().map(|r| (&r.id, r)).collect();
     let mut result = vec![];
     for j in &resolved.junctions[layout.junctions.len()..] {
+        if j.direct {
+            continue;
+        }
         for c in &j.connections {
             let r = roads[&c.connecting_road];
             let lane = &r.lane_sections[0].right[0];

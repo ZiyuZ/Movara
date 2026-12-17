@@ -170,6 +170,15 @@ pub(super) fn slice(part: &mut RoadSpec, start: f64, end: f64, source: &RoadSpec
         .map_or(source.length, |s| s.s);
     part.reference_controls.clear();
     part.reference_base.clear();
+    if let Some(anchor) = &part.ramp_anchor
+        && if anchor.merge {
+            end < source.length
+        } else {
+            start > 0.
+        }
+    {
+        part.ramp_anchor = None;
+    }
     part.infrastructure
         .retain_segment(start, end, end == source.length);
     profile::slice_import(part, source, start, end);

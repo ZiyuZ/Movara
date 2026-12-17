@@ -137,10 +137,24 @@ pub enum LayoutEdit {
         id: String,
         radius: f64,
     },
+    PlaceRamp {
+        id: String,
+        station: f64,
+        merge: bool,
+        radius: f64,
+        angle: f64,
+    },
     CreateRamp {
         id: String,
         merge: bool,
         radius: f64,
+    },
+    PairCarriageways {
+        id: String,
+        opposite: Option<String>,
+    },
+    DividedRoads {
+        groups: Vec<movara_core::road_layout::DividedRoad>,
     },
     CreateHighway {
         start: [f64; 2],

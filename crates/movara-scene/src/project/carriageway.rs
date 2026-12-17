@@ -122,6 +122,7 @@ pub(super) fn extend(
     point: [f64; 2],
 ) -> Result<RoadSpec, CoreError> {
     if old.junction_id.is_some()
+        || old.ramp_anchor.as_ref().is_some_and(|a| a.merge != front)
         || if front {
             old.predecessor.is_some()
         } else {
@@ -262,6 +263,10 @@ pub(super) fn join_destination(
                 continue;
             }
             if destination.is_some()
+                || target
+                    .ramp_anchor
+                    .as_ref()
+                    .is_some_and(|a| a.merge != other)
                 || if other {
                     target.predecessor.is_some()
                 } else {

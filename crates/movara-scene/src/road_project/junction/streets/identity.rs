@@ -13,6 +13,8 @@ pub(super) struct Contact {
     pub y: f64,
     pub end_a: bool,
     pub end_b: bool,
+    pub(super) median_offset: f64,
+    pub(super) divided: Option<(usize, f64, f64)>,
     anchor: Anchor,
 }
 
@@ -22,8 +24,9 @@ impl Contact {
     }
 }
 
-pub(super) fn contacts(axes: &[&RoadSpec]) -> Result<Vec<Contact>, CoreError> {
+pub(super) fn contacts(layout: &RoadLayout, axes: &[&RoadSpec]) -> Result<Vec<Contact>, CoreError> {
     let mut result = vec![];
+    let divided = divided::axes(layout, axes)?;
     let bounds = axes
         .iter()
         .map(|r| {
@@ -44,6 +47,51 @@ pub(super) fn contacts(axes: &[&RoadSpec]) -> Result<Vec<Contact>, CoreError> {
                 .zip(bounds[j])
                 .any(|((lo, hi), (start, end))| hi < start || end < lo)
             {
+                continue;
+            }
+            // Evaluate a divided road once, on its median. Physical lane
+            // contacts are expanded only after the logical junction exists.
+            let (i, a, j, b) = if divided.contains_key(&i) {
+                (j, *b, i, *a)
+            } else {
+                (i, *a, j, *b)
+            };
+            if let Some(member) = divided.get(&j) {
+                let axis = match member {
+                    divided::Member::Forward(axis) => axis,
+                    divided::Member::Reverse => continue,
+                    divided::Member::UnpairedGeometry => {
+                        for [s, t] in crossings(a, b)? {
+                            let angle = a.eval_reference_line(s)?.heading
+                                - b.eval_reference_line(t)?.heading;
+                            if !profile::separate(a, b, s, t, angle)? {
+                                return Err(invalid(
+                                    "Align both carriageways and their elevations at the crossing",
+                                ));
+                            }
+                        }
+                        continue;
+                    }
+                };
+                for (ordinal, hit) in axis.crossings(a, b, axes)?.into_iter().enumerate() {
+                    result.push(Contact {
+                        i,
+                        j,
+                        s: hit.at,
+                        t: hit.station,
+                        x: hit.heading,
+                        y: axis.heading,
+                        end_a: hit.at == 0. || hit.at == a.length,
+                        end_b: false,
+                        median_offset: hit.median_offset,
+                        divided: Some((axis.reverse, hit.other, axis.half)),
+                        anchor: Anchor {
+                            ordinal,
+                            number: ordinal,
+                            xy: hit.xy,
+                        },
+                    });
+                }
                 continue;
             }
             let hits = if i == j {
@@ -69,6 +117,8 @@ pub(super) fn contacts(axes: &[&RoadSpec]) -> Result<Vec<Contact>, CoreError> {
                     y,
                     end_a,
                     end_b,
+                    median_offset: 0.,
+                    divided: None,
                     anchor: Anchor {
                         ordinal,
                         number: ordinal,
@@ -189,7 +239,7 @@ impl JunctionIds {
                 .iter()
                 .filter(|r| r.auto_junctions || can_intersect_import(r))
                 .collect();
-            for hit in contacts(&axes)? {
+            for hit in contacts(layout, &axes)? {
                 // Two road ends make a continuous seam without a junction.
                 if !(hit.end_a && hit.end_b) {
                     groups.entry(hit.key(&axes)).or_default().push(hit.anchor);

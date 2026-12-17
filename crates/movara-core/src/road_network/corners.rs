@@ -53,6 +53,9 @@ fn mouth(
     let normal = unit(heading + PI / 2.);
     let mut ends = vec![];
     for strip in strips {
+        if strip.kind == "sidewalk" {
+            continue;
+        }
         if !matches!(
             strip.kind.as_str(),
             "driving" | "bidirectional" | "shoulder"
@@ -193,6 +196,8 @@ impl RoadNetwork {
         layout: &RoadLayout,
     ) -> Result<(), crate::error::CoreError> {
         let mut surfaces = BTreeMap::new();
+        let mut shoulders = std::collections::BTreeSet::new();
+        let mut walks = std::collections::BTreeSet::new();
         for s in &self.road_surfaces {
             surfaces
                 .entry((s.key.road_id.as_str(), s.key.section_index))
@@ -229,6 +234,14 @@ impl RoadNetwork {
                 } else {
                     road.lane_sections.len() - 1
                 };
+                if let Some(s) = surfaces.get(&(road.id.as_str(), i)) {
+                    if s.iter().any(|strip| strip.kind == "sidewalk") {
+                        walks.insert(link.element_id.as_str());
+                    }
+                    if s.iter().any(|strip| strip.kind == "shoulder") {
+                        shoulders.insert(link.element_id.as_str());
+                    }
+                }
                 let h = road
                     .eval_reference_line(if start { 0. } else { road.length })?
                     .heading
@@ -243,6 +256,12 @@ impl RoadNetwork {
             }
         }
         for j in layout.junctions.iter().filter(|j| !j.direct) {
+            // A sidewalk-only street network already has an explicit curb
+            // envelope. At a mixed intersection taper the highway shoulder
+            // into the curb at the end of the local street.
+            if walks.contains(j.id.as_str()) && !shoulders.contains(j.id.as_str()) {
+                continue;
+            }
             let Some(ends) = mouths
                 .remove(j.id.as_str())
                 .and_then(|v| v.into_iter().collect::<Option<Vec<_>>>())

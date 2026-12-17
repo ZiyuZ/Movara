@@ -331,6 +331,7 @@ fn connection_road(
         tangents: vec![],
         reference_controls: vec![],
         reference_base: vec![],
+        ramp_anchor: None,
         id: format!("{}:{src}>{}:{dst}", from.id, to.id),
         name: "Connector".into(),
         length,

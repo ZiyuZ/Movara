@@ -34,6 +34,26 @@ pub struct RoadLayout {
     pub name: String,
     pub roads: Vec<RoadSpec>,
     pub junctions: Vec<JunctionSpec>,
+    /// Authoring groups. Members retain their own road-relative coordinates.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub divided_roads: Vec<DividedRoad>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DividedRoad {
+    pub forward: String,
+    pub reverse: String,
+    pub median: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RampAnchor {
+    pub road: String,
+    pub station: f64,
+    pub merge: bool,
+    pub radius: f64,
 }
 
 pub(crate) const STATION_TOLERANCE: f64 = 1e-4;
@@ -430,6 +450,9 @@ impl RoadTangent {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RoadSpec {
+    /// A tangent ramp attaches to an authored station, never a generated fragment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ramp_anchor: Option<RampAnchor>,
     #[serde(default, skip_serializing_if = "Infrastructure::is_empty")]
     pub infrastructure: Infrastructure,
     #[serde(default, skip_serializing_if = "Option::is_none")]

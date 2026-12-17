@@ -157,6 +157,7 @@ impl RoadProject {
 
     pub fn build(&self) -> Result<SceneBuild, CoreError> {
         self.validate_metadata()?;
+        corridor::validate(&self.layout)?;
         let mut spans = BTreeMap::new();
         let resolved = crate::road_project::resolve_with_spans(
             &self.layout,
@@ -233,9 +234,13 @@ impl RoadProject {
                 neighbor.apply(&mut layout, &mut controls, &mut inverse, &mut junction_ids)?;
             }
         }
+        corridor::prune(&mut layout, &mut inverse);
+        corridor::validate(&layout)?;
         if let Some(saved) = restore_ids {
             junction_ids.restore(saved);
-        } else if layout.roads != self.layout.roads {
+        } else if layout.roads != self.layout.roads
+            || layout.divided_roads != self.layout.divided_roads
+        {
             junction_ids.refresh(&layout, false)?;
         }
         // Only the final cross sections of a batch define its approaches.

@@ -30,6 +30,10 @@ cli=.cache/target/debug/movara-scene
 | `merge_streets` | 字符串 `id`、`other` | 合并两条共享端点的道路，沿用 `id` 的方向 |
 | `detach_street_end` | 字符串 `id`、布尔值 `start`、米制坐标对 `point` | 单独移动共享端点。`start` 为真时移动起点，为假时移动终点 |
 | `street_profile` | 自绘道路 `id`、`points` | 用 `[里程,高程,纵坡百分比]` 数组替换[纵断面](authoring.md#纵断面与立体交叉)。首尾里程分别为 0 和道路长度，空数组恢复零高程 |
+| `create_highway` | `start`、`end`、`lanes`、`width`、`median`、`shoulder` | 沿分隔带中心线创建[分隔式道路](authoring.md#分隔式道路与中段匝道)。每向 1 至 6 条机动车道，车道宽 2.5 至 5 米，中央间距 1.5 至 30 米，外侧路肩宽 0.25 至 6 米 |
+| `pair_carriageways` | 字符串 `id`、`opposite` | 配对起终点对齐的对向直线车行道。传入 `opposite: null` 解除配对 |
+| `place_ramp` | `id`、`station`、`merge`、`radius`、`angle` | 在指定车行道的中段里程添加匝道。布尔值 `merge` 为真时汇入，为假时分流。半径 80 至 500 米，圆心角 0.1 至 1.57 弧度，弧长应容纳导流区 |
+| `create_ramp` | `id`、`merge`、`radius` | 从自由端添加 180 米直通段和匝道。汇入使用起点，分流使用终点。半径 80 至 500 米 |
 | `create_roundabout` | `center`、`radius`、`width`、`arms`、`lanes`、`rotation`、`length`、`crossing` | 创建[环岛](authoring.md#环岛)。圆心为平面坐标对，半径、车道宽和支路长以米计。支路数为 3 至 6，环道车道数为 1 至 3，默认 1。首条支路方位角自 X 轴逆时针计，单位为度。布尔值控制支路横道 |
 | `resize_roundabout` | 环道 `id`、`radius`、`width` | 调整中心岛半径和环道宽度，并更新支路接入端 |
 | `street_path` | 字符串 `id`、平面坐标对数组 `points`、可选的 `radii` 和 `tangents` | 用至少两个[连续控制点](authoring.md#连续控制点与端点连接)替换该路参考线，保留横道设置。`radii` 按内部点排列，以米为单位。示例 `[12,null]` 指定第一处半径为 12 米，第二处自动倒圆。省略时全部自动计算。点列以首点结尾时闭合道路，半径数组从首角开始，重复点省略。提供 `tangents` 时每个点对应一项，首尾为 `null`。例如 `[null,[0,20,30],null]` 指定中点沿 X 轴正向，入侧手柄长 20 米，出侧长 30 米。单侧模式在三项后追加入侧、出侧引导角，单位为弧度。例如 `[0,20,30,0.2,0]` 仅改变入侧引导方向。该点对应的半径须为空 |

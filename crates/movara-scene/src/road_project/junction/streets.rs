@@ -1,5 +1,7 @@
 //! Compile local street axes without replacing the editable source roads.
+mod divided;
 mod identity;
+mod ramps;
 pub(crate) use identity::{JunctionDelta, JunctionIds};
 mod imported_links;
 pub use imported_links::{ImportedMovement, imported_movements};
@@ -103,7 +105,11 @@ fn resolve_streets<'a>(
             );
         }
     }
-    if !layout.roads.iter().any(|r| r.auto_junctions) {
+    if !layout
+        .roads
+        .iter()
+        .any(|r| r.auto_junctions || r.ramp_anchor.is_some())
+    {
         ids.validate(0)?;
         return Ok(Cow::Borrowed(layout));
     }
@@ -114,6 +120,7 @@ fn resolve_streets<'a>(
         .filter(|r| r.auto_junctions || can_intersect_import(r))
         .collect();
     let mut cuts = vec![Vec::new(); axes.len()];
+    ramps::cuts(layout, &axes, &mut cuts)?;
     let mut nodes = Vec::new();
     let mut joins = vec![];
     let mut trims = vec![[None; 2]; axes.len()];
@@ -127,7 +134,7 @@ fn resolve_streets<'a>(
             });
         }
     }
-    for hit in identity::contacts(&axes)? {
+    for hit in identity::contacts(layout, &axes)? {
         let identity::Contact {
             i,
             j,
@@ -185,7 +192,11 @@ fn resolve_streets<'a>(
         }
         let angle = (x - y).sin().abs().min(1.).asin();
         let wa = section::clearance_span(a, s);
-        let wb = section::clearance_span(b, t);
+        let wb = if let Some((k, other, half)) = hit.divided {
+            half + section::clearance_span(b, t).max(section::clearance_span(axes[k], other))
+        } else {
+            section::clearance_span(b, t)
+        };
         let ordinal = ids.number(&hit.key(&axes), &hit)?;
         let suffix = if ordinal == 0 {
             String::new()
@@ -213,7 +224,11 @@ fn resolve_streets<'a>(
             }
         }
         let junction = nodes.len();
-        for (k, at, visit, own, cross) in [(i, s, 0, wa, wb), (j, t, usize::from(i == j), wb, wa)] {
+        let mut approaches = vec![(i, s, 0, wa, wb), (j, t, usize::from(i == j), wb, wa)];
+        if let Some((k, other, _)) = hit.divided {
+            approaches.push((k, other, 0, wb, wa));
+        }
+        for (k, at, visit, own, cross) in approaches {
             let r = axes[k];
             let mut setback = [0.; 2];
             for (index, side) in [-1, 1].into_iter().enumerate() {
@@ -224,7 +239,10 @@ fn resolve_streets<'a>(
                 let clearance = local.map_or(geometry.clearance, |a| a.geometry.clearance);
                 // Project the other road's edge onto this approach. At 90°
                 // the mainline needs only the side street's width plus the return.
-                let d = (cross + own * angle.cos()) / angle.sin() + clearance / (angle / 2.).tan();
+                let shift = if k == i { hit.median_offset } else { 0. };
+                let d = (cross + own * angle.cos()) / angle.sin()
+                    + clearance / (angle / 2.).tan()
+                    + f64::from(side) * shift;
                 setback[index] = d;
                 let far = at + f64::from(side) * d;
                 if clipped(r, at.min(far), at.max(far))
@@ -273,6 +291,7 @@ fn resolve_streets<'a>(
     }
     ids.validate(nodes.len())?;
     let mut resolved = RoadLayout {
+        divided_roads: vec![],
         context: layout.context.clone(),
         name: layout.name.clone(),
         roads: vec![],
@@ -584,6 +603,7 @@ fn resolve_streets<'a>(
             spans.insert(bend.id.clone(), span);
         }
     }
+    ramps::connect(&mut resolved, spans)?;
     joins::connect_imports(&axes, &ends, &imported, &mut resolved.roads)?;
     let mut links = vec![];
     for (mut node, mut arms, _, _, _) in nodes {

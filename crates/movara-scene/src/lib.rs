@@ -5,6 +5,7 @@ mod changes;
 mod exchange;
 pub use exchange::OpenDriveExport;
 mod project;
+pub use project::ramp::{RampGuide, ramp_guide};
 pub use project::{
     AccessMovement, AccessPreview, ApproachControl, ApproachLayout, ApproachSign, ArmBinding,
     JunctionControl, JunctionGeometry, LaneInterval, LaneLocation, LanePort, LaneReview,

@@ -56,9 +56,21 @@ pub(super) fn delete(
     if found != ids.len() {
         return Err(invalid("Unknown road in selection"));
     }
-    // Only a dedicated junction road can disappear as a dependency. A linked
-    // road in a direct junction is an independent road, never a connector.
+    // Station-anchored ramps depend on the host. Other roads linked at a
+    // direct junction have independent lifetimes.
     let mut ids = ids.clone();
+    ids.extend(
+        layout
+            .roads
+            .iter()
+            .filter(|r| {
+                r.ramp_anchor
+                    .as_ref()
+                    .is_some_and(|a| ids.contains(&a.road))
+            })
+            .map(|r| r.id.clone())
+            .collect::<Vec<_>>(),
+    );
     let by_id = layout
         .roads
         .iter()

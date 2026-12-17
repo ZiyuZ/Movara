@@ -262,7 +262,9 @@ pub(super) fn connect(
             let src = a.inbound * rank;
             let mut allowed = [false; 3];
             for (j, b) in arms.iter().enumerate() {
-                if i == j {
+                // Distinct physical carriageways may face the same arm.
+                // Returning on the opposite carriageway is not a normal turn.
+                if i == j || (b.bearing - a.bearing).cos() > 1. - 1e-6 {
                     continue;
                 }
                 let from = &roads[a.road];

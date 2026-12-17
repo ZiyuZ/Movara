@@ -1,4 +1,4 @@
-//! Add a direct merge or fork at a free carriageway end. The outer lane
+//! Add a direct merge or fork at a station or free carriageway end. The outer lane
 //! remains open to both movements until the two pavement edges separate.
 use super::*;
 use movara_core::road_layout::{
@@ -24,11 +24,18 @@ fn edge(length: f64, opening: f64, merge: bool) -> Vec<RoadMarkSpec> {
     }
 }
 
+const GORE_WIDTH: f64 = 3.1;
+
+/// Project the far tip of the painted gore onto the mainline.
+pub(crate) fn gore_reach(radius: f64, width: f64) -> f64 {
+    ((radius + GORE_WIDTH).powi(2) - (radius - width).powi(2)).sqrt()
+}
+
 fn gore(ramp: &mut RoadSpec, r: f64, w: f64, merge: bool) {
     let station = |d: f64| if merge { ramp.length - d } else { d };
     let gap = |d: f64| (r - w) / (d / r).cos() - r;
     let start = r * ((r - w) / (r + 0.65)).acos();
-    let end = r * ((r - w) / (r + 3.1)).acos();
+    let end = r * ((r - w) / (r + GORE_WIDTH)).acos();
     let mid = (start + end) / 2.;
     let count = (((end - start) / 2.15).round() as u64).max(3);
     let outlines = (0..count)
@@ -138,7 +145,113 @@ pub(super) fn create(
             y + sign * through_length * sin,
         ],
     )?;
-    let sec = &mut through.lane_sections[0];
+    let id = first
+        .checked_add(1)
+        .ok_or_else(|| invalid("No available road ID"))?;
+    let mut ramp = branch(old, s, id, merge, r, 0.55)?;
+    let junction = connect(old, &mut through, &mut ramp, j, merge, r)?;
+    Ok((through, ramp, junction))
+}
+
+/// Inner edge of the outermost through lane. Both the preview and placement
+/// use this frame, including the imported road's constant lateral offset.
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct RampGuide {
+    pub x: f64,
+    pub y: f64,
+    pub heading: f64,
+    pub width: f64,
+}
+
+pub fn ramp_guide(main: &RoadSpec) -> Result<Option<RampGuide>, CoreError> {
+    if !crate::can_intersect_import(main)
+        || main.ramp_anchor.is_some()
+        || main.lane_sections.len() != 1
+        || main.geometries.len() != 1
+        || main.geometries[0].kind != PlanGeometryKind::Line
+    {
+        return Ok(None);
+    }
+    let sec = &main.lane_sections[0];
+    let n = sec
+        .right
+        .iter()
+        .take_while(|l| l.lane_type == "driving")
+        .count();
+    let constant = |p: &movara_core::road_layout::CubicPoly| p.b == 0. && p.c == 0. && p.d == 0.;
+    if n == 0
+        || sec
+            .left
+            .iter()
+            .chain(&sec.right[n..])
+            .any(|l| l.lane_type != "shoulder")
+        || sec.right[..n]
+            .iter()
+            .any(|l| l.widths.len() != 1 || !constant(&l.widths[0]))
+        || main.lane_offsets.len() > 1
+        || !main.lane_offsets.iter().all(constant)
+        || main.bank_angles.iter().any(|p| p.a != 0. || !constant(p))
+    {
+        return Ok(None);
+    }
+    let lane = main.eval_lane_center(0, -(n as i32), 0.)?;
+    if !(2.5..=5.).contains(&lane.width) {
+        return Ok(None);
+    }
+    let heading = main.geometries[0].hdg;
+    Ok(Some(RampGuide {
+        x: lane.position.x - heading.sin() * lane.width * 0.5,
+        y: lane.position.y + heading.cos() * lane.width * 0.5,
+        heading,
+        width: lane.width,
+    }))
+}
+
+pub(super) fn place(
+    main: &RoadSpec,
+    id: i64,
+    station: f64,
+    merge: bool,
+    radius: f64,
+    angle: f64,
+) -> Result<RoadSpec, CoreError> {
+    if ramp_guide(main)?.is_none()
+        || !(80.0..=500.).contains(&radius)
+        || !(0.1..=1.57).contains(&angle)
+        || !(0.0..main.length).contains(&station)
+    {
+        return Err(invalid(
+            "Choose a straight one-way carriageway and a ramp radius of 80 to 500 m",
+        ));
+    }
+    let mut ramp = branch(main, station, id, merge, radius, angle)?;
+    ramp.ramp_anchor = Some(movara_core::road_layout::RampAnchor {
+        road: main.id.clone(),
+        station,
+        merge,
+        radius,
+    });
+    ramp.name = format!(
+        "{} ramp · R{}",
+        if merge { "Entrance" } else { "Exit" },
+        main.id
+    );
+    Ok(ramp)
+}
+
+fn branch(
+    main: &RoadSpec,
+    s: f64,
+    id: i64,
+    merge: bool,
+    r: f64,
+    angle: f64,
+) -> Result<RoadSpec, CoreError> {
+    let p = main.eval_reference_line(s)?;
+    let (sin, cos) = p.heading.sin_cos();
+    let (x, y) = (p.position.x, p.position.y);
+    let error = || invalid("Choose a free end of a divided right-hand carriageway");
+    let sec = &main.lane_sections[crate::road_project::section::index_at(main, s)];
     let n = sec
         .right
         .iter()
@@ -151,34 +264,25 @@ pub(super) fn create(
     {
         return Err(error());
     }
-    let w = sec.right[n - 1].widths[0].a;
+    let lane = main.eval_lane_center(
+        crate::road_project::section::index_at(main, s),
+        -(n as i32),
+        s,
+    )?;
+    let w = lane.width;
     if !(2.5..=5.).contains(&w) {
         return Err(error());
     }
-    let t = through.lane_offsets.first().map_or(0., |v| v.a)
-        - sec.right[..n - 1]
-            .iter()
-            .map(|l| l.widths[0].a)
-            .sum::<f64>();
+    if angle < ((r - w) / (r + GORE_WIDTH)).acos() + 0.01 {
+        return Err(invalid("Pull farther along the road to clear the gore"));
+    }
+    let t = (lane.position.y - y) * cos - (lane.position.x - x) * sin + w / 2.;
     let a = x - t * sin;
     let b = y + t * cos;
-    let gap = (w * (2. * r - w)).sqrt();
     let shared = r * (1. - w / r).acos();
-    sec.right[n - 1].road_marks = edge(through.length, gap, merge);
-    if n > 1 {
-        let run = gap + if merge { 50. } else { 18. };
-        sec.right[n - 2].road_marks = if merge {
-            vec![paint(0., "broken"), paint(through.length - run, "solid")]
-        } else {
-            vec![paint(0., "solid"), paint(run, "broken")]
-        };
-    }
-    let second = first
-        .checked_add(1)
-        .ok_or_else(|| invalid("No available road ID"))?;
     let mut ramp =
-        carriageway::carriageway(second, [a, b], [a + cos * 100., b + sin * 100.], 1, w, 1.75)?;
-    let angle = 0.55_f64;
+        carriageway::carriageway(id, [a, b], [a + cos * 100., b + sin * 100.], 1, w, 1.75)?;
+
     let h = p.heading + angle;
     let g = &mut ramp.geometries[0];
     g.x = if merge {
@@ -195,7 +299,13 @@ pub(super) fn create(
     g.length = r * angle;
     g.kind = PlanGeometryKind::Arc { curvature: -1. / r };
     ramp.length = g.length;
-    ramp.elevations = through.elevations.clone();
+    ramp.elevations = vec![movara_core::road_layout::CubicPoly {
+        s0: 0.,
+        a: p.position.z,
+        b: -p.pitch.tan(),
+        c: 0.,
+        d: 0.,
+    }];
     if merge {
         ramp.elevations[0].a = p.position.z + ramp.length * p.pitch.tan();
     }
@@ -204,9 +314,68 @@ pub(super) fn create(
     ramp.lane_sections[0].center.as_mut().unwrap().road_marks = edge(ramp.length, shared, merge);
     ramp.reference_controls = import_controls(&ramp);
     gore(&mut ramp, r, w, merge);
+    Ok(ramp)
+}
+
+pub(crate) fn connect(
+    old: &mut RoadSpec,
+    through: &mut RoadSpec,
+    ramp: &mut RoadSpec,
+    j: String,
+    merge: bool,
+    r: f64,
+) -> Result<JunctionSpec, CoreError> {
+    let sec = &mut through.lane_sections[0];
+    let n = sec
+        .right
+        .iter()
+        .take_while(|l| l.lane_type == "driving")
+        .count();
+    if n == 0 {
+        return Err(invalid("A ramp needs an outer driving lane"));
+    }
+    let w = ramp
+        .lane_sections
+        .first()
+        .and_then(|section| section.right.first())
+        .filter(|l| l.id == -1 && l.lane_type == "driving")
+        .and_then(|l| l.widths.first())
+        .map(|w| w.a)
+        .filter(|w| (2.5..=5.).contains(w))
+        .ok_or_else(|| invalid("A ramp needs an outer driving lane"))?;
+    let gap = (w * (2. * r - w)).sqrt();
+    let shared = r * (1. - w / r).acos();
+    let run = gap + if merge { 50. } else { 18. };
+    if through.length <= run || old.length < 3. {
+        return Err(invalid(
+            "Move the ramp away from the road end or adjacent junction",
+        ));
+    }
+    // Replace only the opening and the adjacent solid run, preserving distant paint.
+    let protect = |marks: &mut Vec<RoadMarkSpec>, d: f64, kind: &str| {
+        if merge {
+            let at = through.length - d;
+            marks.retain(|m| m.s_offset < at);
+            marks.push(paint(at, kind));
+        } else {
+            let mut resume = marks
+                .iter()
+                .rev()
+                .find(|m| m.s_offset <= d)
+                .cloned()
+                .unwrap_or_else(|| paint(d, "none"));
+            resume.s_offset = d;
+            marks.retain(|m| m.s_offset > d);
+            marks.splice(..0, [paint(0., kind), resume]);
+        }
+    };
+    protect(&mut sec.right[n - 1].road_marks, gap, "none");
+    if n > 1 {
+        protect(&mut sec.right[n - 2].road_marks, run, "solid");
+    }
     attach(old, merge, &j);
-    attach(&mut through, !merge, &j);
-    attach(&mut ramp, !merge, &j);
+    attach(through, !merge, &j);
+    attach(ramp, !merge, &j);
     let outer = -(n as i32);
     let connection = |branch: bool, road: &RoadSpec| {
         let (src, dst) = if merge { (road, &*old) } else { (&*old, road) };
@@ -235,7 +404,7 @@ pub(super) fn create(
         id: j,
         name: if merge { "Merge" } else { "Diverge" }.into(),
         signal_heading: 0.,
-        connections: vec![connection(false, &through), connection(true, &ramp)],
+        connections: vec![connection(false, through), connection(true, ramp)],
     };
-    Ok((through, ramp, junction))
+    Ok(junction)
 }

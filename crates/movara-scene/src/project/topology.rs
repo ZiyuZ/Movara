@@ -64,6 +64,9 @@ pub struct SceneTopology {
     pub merge_windows: BTreeMap<usize, Vec<movara_core::road_network::MergeWindow>>,
     pub imported: BTreeMap<String, Vec<crate::ImportedMovement>>,
     pub arms: BTreeMap<String, Vec<ArmBinding>>,
+    /// Approach groups in road space. Each leg can own an incoming and
+    /// outgoing carriageway with different lane and source identifiers.
+    pub legs: BTreeMap<String, Vec<Vec<usize>>>,
     pub movements: BTreeMap<String, Vec<MovementBinding>>,
 }
 
@@ -153,6 +156,15 @@ impl SceneTopology {
             out.imported
                 .insert(j.id.clone(), crate::imported_movements(net, j, original)?);
         }
+        for j in layout
+            .junctions
+            .iter()
+            .skip(source.junctions.len())
+            .filter(|j| j.direct)
+        {
+            out.imported
+                .insert(j.id.clone(), crate::imported_movements(net, j, j)?);
+        }
         let roads: BTreeMap<_, _> = layout.roads.iter().map(|r| (&r.id, r)).collect();
         let driving: BTreeMap<_, _> = net
             .driving_lanes
@@ -228,6 +240,21 @@ impl SceneTopology {
                 }
             }
             out.intervals.push(interval);
+        }
+        for (id, arms) in &out.arms {
+            let mut legs = BTreeMap::new();
+            for (index, arm) in arms.iter().enumerate() {
+                let k = &arm.key;
+                let (road, side) = source
+                    .divided_roads
+                    .iter()
+                    .find(|c| c.reverse == k.road)
+                    .map_or((&k.road, k.side), |c| (&c.forward, -k.side));
+                legs.entry((road, k.visit, side))
+                    .or_insert_with(Vec::new)
+                    .push(index);
+            }
+            out.legs.insert(id.clone(), legs.into_values().collect());
         }
         for j in layout
             .junctions

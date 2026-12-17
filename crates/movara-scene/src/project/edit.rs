@@ -60,6 +60,28 @@ impl LayoutEdit {
                 undo.push(Self::Signal { road, id, set });
             }
             Self::TerminalRadius { id, radius } => terminal::resize(layout, &id, radius, undo)?,
+            Self::PlaceRamp {
+                id,
+                station,
+                merge,
+                radius,
+                angle,
+            } => {
+                let mut road = ramp::place(
+                    &layout.roads[index(&id)?],
+                    carriageway::next_id(layout)?,
+                    station,
+                    merge,
+                    radius,
+                    angle,
+                )?;
+                carriageway::join_destination(layout, &mut road, merge, undo)?;
+                Self::AddRoad {
+                    road: Box::new(road),
+                    index: None,
+                }
+                .apply(layout, controls, undo, junction_ids)?;
+            }
             Self::CreateRamp { id, merge, radius } => {
                 let at = index(&id)?;
                 let first = carriageway::next_id(layout)?;
@@ -94,6 +116,12 @@ impl LayoutEdit {
                 }
                 .apply(layout, controls, undo, junction_ids)?;
             }
+            Self::PairCarriageways { id, opposite } => {
+                corridor::pair(layout, &id, opposite.as_deref(), undo)?
+            }
+            Self::DividedRoads { groups } => undo.push(Self::DividedRoads {
+                groups: std::mem::replace(&mut layout.divided_roads, groups),
+            }),
             Self::CreateHighway {
                 start,
                 end,
@@ -102,21 +130,25 @@ impl LayoutEdit {
                 median,
                 shoulder,
             } => {
-                for road in carriageway::highway(
-                    carriageway::next_id(layout)?,
-                    start,
-                    end,
-                    lanes,
-                    width,
-                    median,
-                    shoulder,
-                )? {
+                let first = carriageway::next_id(layout)?;
+                for road in carriageway::highway(first, start, end, lanes, width, median, shoulder)?
+                {
                     Self::AddRoad {
                         road: Box::new(road),
                         index: None,
                     }
                     .apply(layout, controls, undo, junction_ids)?;
                 }
+                undo.push(Self::DividedRoads {
+                    groups: layout.divided_roads.clone(),
+                });
+                layout
+                    .divided_roads
+                    .push(movara_core::road_layout::DividedRoad {
+                        forward: first.to_string(),
+                        reverse: (first + 1).to_string(),
+                        median,
+                    });
             }
             Self::CreateRoundabout {
                 center,

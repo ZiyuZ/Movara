@@ -202,6 +202,7 @@ impl RoadProject {
         for road in &mut map.layout.roads {
             road.reference_controls = import_controls(road);
         }
+        map.layout.divided_roads = corridor::recognize(&map.layout);
         Ok(Self {
             layout: map.layout,
             source: Some(Arc::new(SourceDocument::OpenDrive {
@@ -325,9 +326,10 @@ impl RoadProject {
     }
 }
 mod carriageway;
+mod corridor;
 mod edit;
 mod paint;
-mod ramp;
+pub(crate) mod ramp;
 mod removal;
 mod terminal;
 #[cfg(test)]

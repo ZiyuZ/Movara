@@ -223,6 +223,7 @@ pub fn parse_xodr(xml: &str) -> Result<OpenDriveMap, CoreError> {
         rev_major,
         rev_minor,
         layout: RoadLayout {
+            divided_roads: vec![],
             context,
             name: header.attribute("name").unwrap_or_default().to_owned(),
             roads,
@@ -787,6 +788,7 @@ fn parse_road(
         tangents: vec![],
         reference_controls: vec![],
         reference_base: vec![],
+        ramp_anchor: None,
         id,
         name: node.attribute("name").unwrap_or_default().to_owned(),
         length,

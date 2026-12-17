@@ -697,3 +697,311 @@ fn ramp_anchors_define_the_actual_curve_and_keep_both_contacts() -> Result<(), C
     }
     Ok(())
 }
+
+#[test]
+fn one_crossing_for_both_carriageways() -> Result<(), CoreError> {
+    let mut p = project()?;
+    assert!(
+        p.layout()
+            .divided_roads
+            .iter()
+            .any(|d| d.forward == "12" && d.reverse == "24")
+    );
+    let old = p.layout().clone();
+    let edit = LayoutEdit::AddRoad {
+        road: Box::new(movara_scene::straight_street(
+            9999,
+            [0., -100.],
+            [0., 100.],
+            true,
+        )?),
+        index: None,
+    };
+    let b = p.transact_build(p.base(), ProjectAction::Apply(vec![edit]))?;
+    let resolved = b.resolved(&p)?;
+    assert_eq!(resolved.junctions.len(), old.junctions.len() + 1);
+    assert_eq!(b.network.as_ref().unwrap().signalized_junctions.len(), 3);
+    let (id, legs) = b.topology.legs.iter().next().unwrap();
+    assert_eq!(legs.len(), 4);
+    assert_eq!(b.network.as_ref().unwrap().junction_corners[id].len(), 4);
+    assert_eq!(b.topology.movements[id].len(), 16);
+    check_contacts(b.network.as_ref().unwrap());
+    let copy = RoadProject::from_xodr("Edited", p.export_xodr()?.xml)?;
+    check_contacts(&copy.compile()?.unwrap());
+    p.transact(p.base(), ProjectAction::Undo)?;
+    assert_eq!(&old, p.layout());
+    Ok(())
+}
+
+#[test]
+fn ramps_attach_without_splitting_authored_mainline() -> Result<(), CoreError> {
+    let mut p = project()?;
+    let old = p.layout().clone();
+    for (station, merge) in [(110., false), (290., true)] {
+        let b = p.transact_build(
+            p.base(),
+            ProjectAction::Apply(vec![LayoutEdit::PlaceRamp {
+                id: "12".into(),
+                station,
+                merge,
+                radius: 160.,
+                angle: 0.56,
+            }]),
+        )?;
+        let ramp = p.layout().roads.last().unwrap();
+        let owner = &ramp.ramp_anchor.as_ref().unwrap().road;
+        assert_eq!(owner, "12");
+        let resolved = b.resolved(&p)?;
+        let j = resolved
+            .junctions
+            .iter()
+            .find(|j| j.id == format!("ramp:{}", ramp.id))
+            .unwrap();
+        assert!(j.direct);
+        assert_eq!(j.connections[0].lane_links.len(), 3);
+        assert_eq!(j.connections[1].lane_links.len(), 1);
+        assert_eq!(&p.layout().roads[..old.roads.len()], old.roads.as_slice());
+        check_contacts(b.network.as_ref().unwrap());
+        let copy = RoadProject::from_xodr("Edited", p.export_xodr()?.xml)?;
+        check_contacts(&copy.compile()?.unwrap());
+    }
+    let ids = p
+        .layout()
+        .roads
+        .iter()
+        .skip(old.roads.len())
+        .map(|r| r.id.clone())
+        .collect();
+    p.transact(
+        p.base(),
+        ProjectAction::Apply(vec![LayoutEdit::DeleteRoads { ids }]),
+    )?;
+    assert_eq!(&old, p.layout());
+    p.transact(p.base(), ProjectAction::Undo)?;
+    assert_eq!(p.layout().roads.len(), old.roads.len() + 2);
+    Ok(())
+}
+
+#[test]
+fn median_is_a_single_axis_for_street_ends_skew_crossings_and_ramps() -> Result<(), CoreError> {
+    let mut p = RoadProject::blank("Corridor".into());
+    let highway = LayoutEdit::CreateHighway {
+        start: [-300., 0.],
+        end: [300., 0.],
+        lanes: 3,
+        width: 3.6,
+        median: 4.,
+        shoulder: 2.5,
+    };
+    let add = |a, b| -> Result<_, CoreError> {
+        Ok(LayoutEdit::AddRoad {
+            road: Box::new(movara_scene::straight_street(55, a, b, true)?),
+            index: None,
+        })
+    };
+    p.transact(p.base(), ProjectAction::Apply(vec![highway]))?;
+    let saved = p.layout().clone();
+    p.transact(p.base(), ProjectAction::Undo)?;
+    assert!(p.layout().divided_roads.is_empty());
+    p.transact(p.base(), ProjectAction::Redo)?;
+    assert_eq!(p.layout(), &saved);
+    for (a, b, legs) in [
+        ([0., -120.], [0., -2.], 3),
+        ([0., -120.], [0., 2.], 3),
+        ([0., 0.], [0., 120.], 3),
+        ([0., 2.], [0., 120.], 3),
+        ([-35., -120.], [35., 120.], 4),
+    ] {
+        let b = p.transact_build(p.base(), ProjectAction::Apply(vec![add(a, b)?]))?;
+        assert_eq!(b.topology.legs.len(), 1);
+        assert_eq!(b.topology.legs.values().next().unwrap().len(), legs);
+        check_contacts(b.network.as_ref().unwrap());
+        p.transact(p.base(), ProjectAction::Undo)?;
+    }
+    let ramp = |station, merge| LayoutEdit::PlaceRamp {
+        id: "1".into(),
+        station,
+        merge,
+        radius: 170.,
+        angle: 0.6,
+    };
+    // 90 m allows each ramp separately, but their painted tips overlap.
+    let conflict = p
+        .transact(
+            p.base(),
+            ProjectAction::Apply(vec![ramp(95., false), ramp(185., true)]),
+        )
+        .unwrap_err();
+    assert!(conflict.to_string().contains("gore areas"));
+    assert_eq!(p.layout(), &saved);
+    // The solid protection lines can meet if both gore areas fit.
+    p.transact(
+        p.base(),
+        ProjectAction::Apply(vec![ramp(95., false), ramp(200., true)]),
+    )?;
+    p.transact(p.base(), ProjectAction::Undo)?;
+    let b = p.transact_build(
+        p.base(),
+        ProjectAction::Apply(vec![
+            ramp(95., false),
+            ramp(490., true),
+            add([0., -120.], [0., 120.])?,
+        ]),
+    )?;
+    let net = b.network.as_ref().unwrap();
+    check_contacts(net);
+    assert_eq!(b.topology.legs.values().next().unwrap().len(), 4);
+    assert_eq!(net.signalized_junctions.len(), 1);
+    let copy: RoadProject = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+    assert_eq!(copy.layout(), p.layout());
+    check_contacts(&copy.compile()?.unwrap());
+    let exported = RoadProject::from_xodr("Mixed", copy.export_xodr()?.xml)?;
+    check_contacts(&exported.compile()?.unwrap());
+    Ok(())
+}
+
+#[test]
+fn stopping_anywhere_on_a_wide_median_keeps_the_same_curb() -> Result<(), CoreError> {
+    let mut p = RoadProject::blank("Wide median".into());
+    p.transact(
+        p.base(),
+        ProjectAction::Apply(vec![LayoutEdit::CreateHighway {
+            start: [-300., 0.],
+            end: [300., 0.],
+            lanes: 3,
+            width: 3.6,
+            median: 30.,
+            shoulder: 2.5,
+        }]),
+    )?;
+    let mut curb = None;
+    for y in [-15., 0., 15.] {
+        let b = p.transact_build(
+            p.base(),
+            ProjectAction::Apply(vec![LayoutEdit::AddRoad {
+                road: Box::new(movara_scene::straight_street(
+                    55,
+                    [0., -120.],
+                    [0., y],
+                    true,
+                )?),
+                index: None,
+            }]),
+        )?;
+        let end = b.spans.values().find(|s| s.road == "55").unwrap().end;
+        assert!((end - *curb.get_or_insert(end)).abs() < 1e-6);
+        check_contacts(b.network.as_ref().unwrap());
+        p.transact(p.base(), ProjectAction::Undo)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn ramp_snaps_to_a_compatible_free_endpoint_and_undo_releases_it() -> Result<(), CoreError> {
+    let mut p = RoadProject::blank("Tangent".into());
+    let angle = 0.55_f64;
+    let (sn, cs) = angle.sin_cos();
+    let x = -100. + 160. * sn + 2. * sn;
+    let y = -9.2 + 160. * (cs - 1.) + 2. * cs;
+    p.transact(
+        p.base(),
+        ProjectAction::Apply(vec![
+            LayoutEdit::CreateHighway {
+                start: [-300., 0.],
+                end: [300., 0.],
+                lanes: 3,
+                width: 3.6,
+                median: 4.,
+                shoulder: 2.5,
+            },
+            LayoutEdit::CreateHighway {
+                start: [x, y],
+                end: [x + 100. * cs, y - 100. * sn],
+                lanes: 1,
+                width: 3.6,
+                median: 4.,
+                shoulder: 1.75,
+            },
+        ]),
+    )?;
+    let original = p.layout().clone();
+    let b = p.transact_build(
+        p.base(),
+        ProjectAction::Apply(vec![LayoutEdit::PlaceRamp {
+            id: "1".into(),
+            station: 200.,
+            merge: false,
+            radius: 160.,
+            angle,
+        }]),
+    )?;
+    let net = b.network.as_ref().unwrap();
+    assert_eq!(
+        net.driving_lanes[lane(net, 5, -1)].successors,
+        vec![lane(net, 3, -1)]
+    );
+    check_contacts(net);
+    p.transact(p.base(), ProjectAction::Undo)?;
+    assert_eq!(p.layout(), &original);
+    Ok(())
+}
+
+#[test]
+fn explicit_pairing_keeps_lane_identity_and_deletion_restores_on_undo() -> Result<(), CoreError> {
+    let mut p = project()?;
+    let original = p.layout().clone();
+    let pair = |other: Option<&str>| {
+        ProjectAction::Apply(vec![LayoutEdit::PairCarriageways {
+            id: "24".into(),
+            opposite: other.map(str::to_owned),
+        }])
+    };
+    p.transact(p.base(), pair(None))?;
+    assert!(
+        p.carriageway_pairs()
+            .iter()
+            .any(|g| g.forward == "12" && g.reverse == "24")
+    );
+    assert!(p.transact(p.base(), pair(Some("62"))).is_err());
+    p.transact(p.base(), pair(Some("12")))?;
+    assert_eq!(p.layout().roads, original.roads);
+    p.transact(p.base(), ProjectAction::Undo)?;
+    p.transact(p.base(), ProjectAction::Undo)?;
+    assert_eq!(p.layout(), &original);
+
+    let mut p = RoadProject::blank("Delete".into());
+    p.transact(
+        p.base(),
+        ProjectAction::Apply(vec![
+            LayoutEdit::CreateHighway {
+                start: [0., 0.],
+                end: [300., 0.],
+                lanes: 3,
+                width: 3.6,
+                median: 4.,
+                shoulder: 2.5,
+            },
+            LayoutEdit::PlaceRamp {
+                id: "1".into(),
+                station: 100.,
+                merge: false,
+                radius: 160.,
+                angle: 0.55,
+            },
+        ]),
+    )?;
+    let old = p.layout().clone();
+    p.transact(
+        p.base(),
+        ProjectAction::Apply(vec![LayoutEdit::DeleteRoads {
+            ids: ["1".to_owned()].into_iter().collect(),
+        }]),
+    )?;
+    assert_eq!(p.layout().roads.len(), 1);
+    assert_eq!(p.layout().roads[0].id, "2");
+    assert!(p.layout().divided_roads.is_empty());
+    p.transact(p.base(), ProjectAction::Undo)?;
+    assert_eq!(p.layout(), &old);
+    check_contacts(&p.compile()?.unwrap());
+    Ok(())
+}

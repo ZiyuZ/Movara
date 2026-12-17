@@ -97,6 +97,7 @@ impl Road {
             tangents: vec![],
             reference_controls: vec![],
             reference_base: vec![],
+            ramp_anchor: None,
             id: id.to_string(),
             name: format!("Road {id}"),
             length: geometry.length,
@@ -346,6 +347,7 @@ pub fn compile_road_project(json: &str) -> Result<RoadNetwork, CoreError> {
         project.grid,
     )?;
     let map = RoadLayout {
+        divided_roads: vec![],
         context: Default::default(),
         name: "Road project".into(),
         roads,
