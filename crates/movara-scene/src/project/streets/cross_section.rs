@@ -92,7 +92,11 @@ pub(in crate::project) fn resize(
     start: usize,
     counts: [usize; 2],
 ) -> Result<(), CoreError> {
-    check_counts(counts)?;
+    if layout.roads[start].roundabout {
+        crate::project::roundabout::check_counts(counts)?;
+    } else {
+        check_counts(counts)?;
+    }
     for (i, flip) in chain(layout, start)? {
         let next = if flip { [counts[1], counts[0]] } else { counts };
         let old = section::counts(&layout.roads[i]);
@@ -112,6 +116,13 @@ pub(in crate::project) fn resize(
         });
         undo.push(LayoutEdit::RemoveRoad { id: id.clone() });
         section::resize(road, next);
+        if road.roundabout && old[0] > 0 && next[0] > old[0] {
+            let lanes = &mut road.lane_sections[0].right;
+            let outer = lanes[old[0] - 1].widths.clone();
+            for lane in &mut lanes[old[0]..next[0]] {
+                lane.widths.clone_from(&outer);
+            }
+        }
     }
     Ok(())
 }

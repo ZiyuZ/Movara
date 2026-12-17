@@ -22,8 +22,8 @@ fn circle([x, y]: [f64; 2], radius: f64, angle: f64) -> Vec<PlanGeometry> {
         .collect()
 }
 
-fn dimensions(radius: f64, width: f64) -> Result<(), CoreError> {
-    if !(10.0..=500.).contains(&radius) || !(2.5..=8.).contains(&width) {
+fn dimensions(radius: f64, width: Option<f64>) -> Result<(), CoreError> {
+    if !(10.0..=500.).contains(&radius) || width.is_some_and(|w| !(2.5..=8.).contains(&w)) {
         return Err(invalid(
             "Use an island radius of 10–500 m and a lane width of 2.5–8 m",
         ));
@@ -31,9 +31,25 @@ fn dimensions(radius: f64, width: f64) -> Result<(), CoreError> {
     Ok(())
 }
 
+// A pasted count expands into lane records, sampled surfaces and junction
+// movements. Bound that allocation before constructing the section.
+pub(super) fn check_counts([forward, reverse]: [usize; 2]) -> Result<(), CoreError> {
+    if forward == 0 || reverse != 0 {
+        return Err(invalid(
+            "A circular road needs at least one circulating lane and no opposing lanes",
+        ));
+    }
+    if forward > 256 {
+        return Err(invalid(
+            "Too many lanes to generate a circular road in one operation",
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn validate(r: &RoadSpec) -> Result<(), CoreError> {
-    if !matches!(section::counts(r), [1..=3, 0])
-        || r.geometries.len() != 4
+    check_counts(section::counts(r))?;
+    if r.geometries.len() != 4
         || !r.control_points.is_empty()
         || r.junction_crosswalk_width.is_some()
         || !r.objects.is_empty()
@@ -48,11 +64,11 @@ pub(crate) fn validate(r: &RoadSpec) -> Result<(), CoreError> {
             .any(|p| p.a != 0. || p.b != 0. || p.c != 0. || p.d != 0.)
     {
         return Err(invalid(
-            "Keep the roundabout level with one to three continuous lanes and place crossings on the approaches",
+            "Keep the circular road level with continuous lanes and place crossings on the approaches",
         ));
     }
     let radius = r.length / (2. * PI);
-    dimensions(radius, r.lane_sections[0].right[0].widths[0].a)?;
+    dimensions(radius, None)?;
     if !r.geometries.iter().all(|g|matches!(g.kind,PlanGeometryKind::Arc{curvature} if (curvature*radius-1.).abs()<1e-9 && (g.length/radius-FRAC_PI_2).abs()<1e-9)){
         return Err(invalid("Use the island radius to edit the roundabout"));
     }
@@ -67,10 +83,8 @@ pub(super) fn circular_road(
     lanes: usize,
     start: f64,
 ) -> Result<RoadSpec, CoreError> {
-    dimensions(radius, width)?;
-    if !(1..=3).contains(&lanes) {
-        return Err(invalid("Use one to three circulating lanes"));
-    }
+    dimensions(radius, Some(width))?;
+    check_counts([lanes, 0])?;
     let mut ring = crate::straight_street(first, [0., 0.], [10., 0.], false)?;
     ring.roundabout = true;
     ring.name = format!("Circular road {first}");
@@ -259,7 +273,8 @@ pub(super) fn create(
             .checked_add(i as i64 + 1)
             .ok_or_else(|| invalid("No available road ID"))?;
         let mut arm = crate::straight_street(id, at(radius + length), at(radius), crossing)?;
-        section::resize(&mut arm, [lanes, lanes]);
+        // Approach streets have their own cross section and independent lane counts.
+        section::resize(&mut arm, [lanes.min(4); 2]);
         roads.push(arm);
     }
     Ok(roads)
@@ -269,24 +284,27 @@ pub(super) fn resize(
     layout: &RoadLayout,
     id: &str,
     radius: f64,
-    width: f64,
+    width: Option<f64>,
 ) -> Result<Vec<LayoutEdit>, CoreError> {
-    dimensions(radius, width)?;
     let ring = layout
         .roads
         .iter()
         .find(|r| r.id == id && r.roundabout)
         .ok_or_else(|| invalid("Select a roundabout"))?;
+    dimensions(radius, width)?;
     let g = ring.geometries[0];
     let old = ring.length / (2. * PI);
     let center = [g.x - old * g.hdg.sin(), g.y + old * g.hdg.cos()];
-    let mut edits: Vec<_> = (1..=section::counts(ring)[0] as i32)
-        .map(|i| LayoutEdit::LaneWidths {
-            road: id.into(),
-            lane: -i,
-            points: vec![[0., width]],
-        })
-        .collect();
+    let mut edits = Vec::new();
+    if let Some(width) = width {
+        for i in 1..=section::counts(ring)[0] as i32 {
+            edits.push(LayoutEdit::LaneWidths {
+                road: id.into(),
+                lane: -i,
+                points: vec![[0., width]],
+            });
+        }
+    }
     if (radius - old).abs() < 1e-9 {
         return Ok(edits);
     }

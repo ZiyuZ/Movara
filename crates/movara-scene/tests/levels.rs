@@ -67,7 +67,7 @@ fn roundabout() -> Result<(), CoreError> {
             vec![LayoutEdit::ResizeRoundabout {
                 id: "1".into(),
                 radius: radius + 4.,
-                width: 5.,
+                width: Some(5.),
             }],
         )?;
         assert_eq!(resized.exit_lanes.len(), arms);
@@ -686,5 +686,104 @@ fn small_circle_fits_returns_and_keeps_speed_changes_at_world_positions() -> Res
             );
         }
     }
+    Ok(())
+}
+
+#[test]
+fn circular_lane_count_is_independent_of_branch_count_and_width() -> Result<(), CoreError> {
+    let mut p = RoadProject::blank("Wide circle".into());
+    let create = |lanes| LayoutEdit::CreateCircle {
+        center: [0., 0.],
+        radius: 52.,
+        width: 3.8,
+        lanes,
+    };
+    for n in [0, usize::MAX] {
+        assert!(apply(&mut p, vec![create(n)]).is_err());
+    }
+    let net = apply(&mut p, vec![create(8)])?;
+    assert_eq!(net.driving_lanes.len(), 8);
+    for (id, sign) in [(2, 1.), (3, -1.)] {
+        let road = movara_scene::straight_street(id, [0., sign * 220.], [0., sign * 52.], true)?;
+        apply(
+            &mut p,
+            vec![LayoutEdit::AddRoad {
+                road: Box::new(road),
+                index: None,
+            }],
+        )?;
+    }
+    let resize = |forward| LayoutEdit::StreetLanes {
+        id: "1".into(),
+        forward,
+        reverse: 0,
+    };
+    let original = p.layout().clone();
+    for n in [5, 10, 1] {
+        let net = apply(&mut p, vec![resize(n)])?;
+        let lanes = &p.layout().roads[0].lane_sections[0].right;
+        assert_eq!(lanes.len(), n + 1);
+        assert_eq!(lanes[n].lane_type, "sidewalk");
+        assert!(lanes[..n].iter().all(|l| l.widths[0].a == 3.8));
+        assert_eq!(net.entry_lanes.len(), 2);
+        assert_eq!(net.exit_lanes.len(), 2);
+        assert!(
+            net.driving_lanes
+                .iter()
+                .all(|l| !l.successors.is_empty() || net.exit_lanes.contains(&l.index))
+        );
+        let copy = RoadProject::from_xodr("Wide", p.export_xodr()?.xml)?;
+        assert_eq!(
+            copy.compile()?.unwrap().driving_lanes.len(),
+            net.driving_lanes.len()
+        );
+        p.transact(p.base(), ProjectAction::Undo)?;
+        assert_eq!(p.layout(), &original);
+    }
+    Ok(())
+}
+
+#[test]
+fn changing_circle_radius_preserves_individual_lane_widths() -> Result<(), CoreError> {
+    let mut p = RoadProject::blank("Mixed widths".into());
+    apply(
+        &mut p,
+        vec![
+            LayoutEdit::CreateCircle {
+                center: [0., 0.],
+                radius: 40.,
+                width: 3.4,
+                lanes: 4,
+            },
+            LayoutEdit::LaneWidths {
+                road: "1".into(),
+                lane: -4,
+                points: vec![[0., 4.1]],
+            },
+        ],
+    )?;
+    let old = p.layout().clone();
+    apply(
+        &mut p,
+        vec![
+            LayoutEdit::ResizeRoundabout {
+                id: "1".into(),
+                radius: 55.,
+                width: None,
+            },
+            LayoutEdit::StreetLanes {
+                id: "1".into(),
+                forward: 5,
+                reverse: 0,
+            },
+        ],
+    )?;
+    let lanes = &p.layout().roads[0].lane_sections[0].right;
+    assert_eq!(
+        lanes[..5].iter().map(|l| l.widths[0].a).collect::<Vec<_>>(),
+        [3.4, 3.4, 3.4, 4.1, 4.1]
+    );
+    p.transact(p.base(), ProjectAction::Undo)?;
+    assert_eq!(p.layout(), &old);
     Ok(())
 }

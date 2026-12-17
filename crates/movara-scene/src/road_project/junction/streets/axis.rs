@@ -8,7 +8,7 @@ pub(crate) fn validate_axis(r: &RoadSpec) -> Result<[(f64, f64); 2], CoreError> 
                 .all(|w| w[0].s_offset < w[1].s_offset && w[1].s_offset < r.length)
     };
     let standard = |lanes: &[movara_core::road_layout::LaneSpec], sign: i32| {
-        lanes.len() <= 4 + usize::from(section::has_walk(lanes))
+        (r.roundabout || lanes.len() <= 4 + usize::from(section::has_walk(lanes)))
             && lanes.iter().enumerate().all(|(i, l)| {
                 let walk = i + 1 == lanes.len() && section::has_walk(lanes);
                 l.id == sign * (i as i32 + 1)

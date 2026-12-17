@@ -185,7 +185,8 @@ pub enum LayoutEdit {
     ResizeRoundabout {
         id: String,
         radius: f64,
-        width: f64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        width: Option<f64>,
     },
     StreetProfile {
         id: String,

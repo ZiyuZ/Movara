@@ -59,7 +59,7 @@ fn each_circulating_lane_can_reach_all_matching_exits() -> Result<(), CoreError>
             vec![LayoutEdit::ResizeRoundabout {
                 id: "1".into(),
                 radius: 64.,
-                width: 4.25,
+                width: Some(4.25),
             }],
         )?;
         assert_eq!(updated.network.unwrap().entry_lanes.len(), lanes * 4);
@@ -426,7 +426,7 @@ fn resize_moves_the_radial_end_of_a_curved_approach_only() -> Result<(), CoreErr
         vec![LayoutEdit::ResizeRoundabout {
             id: "1".into(),
             radius: 54.,
-            width: 4.,
+            width: Some(4.),
         }],
     )?;
     let r = &p.layout().roads[1];

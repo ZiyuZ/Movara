@@ -34,9 +34,9 @@ cli=.cache/target/debug/movara-scene
 | `pair_carriageways` | 字符串 `id`、`opposite` | 配对起终点对齐的对向直线车行道。传入 `opposite: null` 解除配对 |
 | `place_ramp` | `id`、`station`、`merge`、`radius`、`angle` | 在指定车行道的中段里程添加匝道。布尔值 `merge` 为真时汇入，为假时分流。半径 80 至 500 米，圆心角 0.1 至 1.57 弧度，弧长应容纳导流区 |
 | `create_ramp` | `id`、`merge`、`radius` | 从自由端添加 180 米直通段和匝道。汇入使用起点，分流使用终点。半径 80 至 500 米 |
-| `create_circle` | `center`、`radius`、`width`、`lanes` | 创建[圆形道路](authoring.md#环岛)，圆心为平面坐标对，内缘半径 10 至 500 米，车道宽 2.5 至 8 米，车道数 1 至 3，默认 1。后续绘制支路时将起点或终点放到内缘圆周 |
-| `create_roundabout` | `center`、`radius`、`width`、`arms`、`lanes`、`rotation`、`length`、`crossing` | 批量生成带等距支路的[环岛](authoring.md#环岛)。圆心为平面坐标对，半径、车道宽和支路长以米计。支路数为 3 至 6，环道车道数为 1 至 3，默认 1。首条支路方位角自 X 轴逆时针计，单位为度。布尔值控制支路横道 |
-| `resize_roundabout` | 环道 `id`、`radius`、`width` | 调整中心岛半径和环道宽度，并更新支路接入端 |
+| `create_circle` | `center`、`radius`、`width`、`lanes` | 创建[圆形道路](authoring.md#环岛)，圆心为平面坐标对，内缘半径 10 至 500 米，车道宽 2.5 至 8 米，车道数为正整数，默认 1。为控制生成时的内存用量，单条环道最多生成 256 条车道。后续绘制支路时将起点或终点放到内缘圆周 |
+| `create_roundabout` | `center`、`radius`、`width`、`arms`、`lanes`、`rotation`、`length`、`crossing` | 批量生成带等距支路的[环岛](authoring.md#环岛)。圆心为平面坐标对，半径、车道宽和支路长以米计。支路数为 3 至 6，环道车道数与 `create_circle` 相同。自动生成的支路每方向取环道车道数，最多 4 条。首条支路方位角自 X 轴逆时针计，单位为度。布尔值控制支路横道 |
+| `resize_roundabout` | 环道 `id`、`radius`、可选 `width` | 调整中心岛半径并更新支路接入端。省略 `width` 保留各车道原宽，填写后统一设置各车道宽度 |
 | `street_path` | 字符串 `id`、平面坐标对数组 `points`、可选的 `radii` 和 `tangents` | 用至少两个[连续控制点](authoring.md#连续控制点与端点连接)替换该路参考线，保留横道设置。`radii` 按内部点排列，以米为单位。示例 `[12,null]` 指定第一处半径为 12 米，第二处自动倒圆。省略时全部自动计算。点列以首点结尾时闭合道路，半径数组从首角开始，重复点省略。提供 `tangents` 时每个点对应一项，首尾为 `null`。例如 `[null,[0,20,30],null]` 指定中点沿 X 轴正向，入侧手柄长 20 米，出侧长 30 米。单侧模式在三项后追加入侧、出侧引导角，单位为弧度。例如 `[0,20,30,0.2,0]` 仅改变入侧引导方向。该点对应的半径须为空 |
 | `prepend_street` | 字符串 `id`、新起点 `start` | 从起点向外[相切续画](authoring.md#相切续画)。已有自动圆角控制点时在首部插入一点并重算圆角 |
 | `extend_street` | 字符串 `id`、新终点 `end` | 从末端相切续画。已有自动圆角控制点时在尾部追加一点并重算圆角 |
@@ -51,7 +51,7 @@ cli=.cache/target/debug/movara-scene
 | `street_tapers` | 字符串 `road`、带符号的 `lane`、数组 `tapers` | 按参考线顺序替换指定车道的[渐变段](authoring.md#车道渐变与分合流)。例如 `[{"wide":60,"tip":100,"mode":"shared"},{"wide":180,"tip":140,"mode":"inner"}]`。里程单位为米。`mode` 取 `shared`、`inner` 或 `outer`。空数组移除全部渐变 |
 | `imported_lane_widths` | 字符串 `road`、车道段索引 `section`、带符号的 `lane`、`points` | 用 `[段内里程,目标宽度]` 数组替换[导入车道的局部宽度](authoring.md#导入车道的局部宽度)控制点。空数组清除该段的局部控制点，保留共享宽度 |
 | `imported_seam_width` | 字符串 `road`、车道段索引 `section`、带符号的 `lane`、`width` | 调整该段与下一段共享的接缝宽度，按参考线顺序定位。宽度为 1 至 12 米，`null` 恢复导入值 |
-| `street_lanes` | 字符串 `id`、整数 `forward` 和 `reverse` | 设置[正向和反向车道数](authoring.md#自绘道路横断面)，各为 0 至 4，合计至少 1 条。与共享端点的自绘道路联动 |
+| `street_lanes` | 字符串 `id`、整数 `forward` 和 `reverse` | 设置[正向和反向车道数](authoring.md#自绘道路横断面)，普通道路各为 0 至 4，合计至少 1 条，与共享端点的自绘道路联动。圆形道路的正向车道数与 `create_circle` 相同，反向为 0 |
 | `street_walks` | 字符串 `id`、布尔值 `left` 和 `right` | 按参考线方向分别添加或移除两侧人行道 |
 | `street_sidewalks` | 字符串 `id`、数值 `left` 和 `right` | 按参考线方向设置左右人行道宽度，单位为米，各为 1 至 12。与共享端点的自绘道路联动 |
 | `lane_widths` | 字符串 `road`、带符号的 `lane`、`points` | 用 `[里程,宽度]` 数组替换自绘机动车道或人行道的[宽度曲线](authoring.md#车道变宽与横道)，单位为米 |
