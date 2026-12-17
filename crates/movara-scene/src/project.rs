@@ -123,8 +123,10 @@ mod access;
 pub use access::{AccessMovement, AccessPreview};
 mod build;
 mod topology;
+mod vertical;
 pub use build::{RoadSpan, SceneBuild, TurnAdjustment};
 pub use topology::*;
+pub use vertical::ProfileGuide;
 // Choose stations once when converting the interchange document to an editable project.
 // Keep well-separated primitive seams. Split long spans and give single spans a midpoint.
 fn import_controls(road: &RoadSpec) -> Vec<ReferenceControl> {

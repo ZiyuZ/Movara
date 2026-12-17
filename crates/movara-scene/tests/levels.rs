@@ -500,3 +500,74 @@ fn road_lab_switches_between_bridge_intersection_and_underpass() -> Result<(), C
     );
     Ok(())
 }
+
+#[test]
+fn local_grade_between_a_crossing_and_a_branch_preserves_the_level_areas() -> Result<(), CoreError>
+{
+    let mut scene = cross()?;
+    let branch = scene.draw_street([100., 94.], None, [0., 94.], true, [1, 1])?;
+    apply(&mut scene, vec![branch])?;
+    let before = scene.layout().clone();
+    let build = scene.build()?;
+    let main = &before.roads[1];
+    let guide = build.topology.profile_guide(main).unwrap();
+    let arm = build.topology.profile_guide(&before.roads[2]).unwrap();
+    assert_eq!(guide.levels.len(), 2);
+    assert_eq!(arm.levels.len(), 1);
+    assert_eq!(arm.levels[0][1], before.roads[2].length);
+    assert_eq!(guide.points.len(), 6);
+    assert!(main.elevations.is_empty());
+    let [[a, b], [c, d]] = guide.levels[..] else {
+        unreachable!()
+    };
+    assert!(a < 140. && b > 140. && c < 234. && d > 234.);
+    let mut points = guide.points;
+    let mid = (b + c) / 2.;
+    points.insert(3, [mid, 2., 1.]);
+    let network = apply(&mut scene, vec![profile(points)])?;
+    assert_eq!(network.junction_centers.len(), 2);
+    let curve = &scene.layout().roads[1];
+    for s in [a, 140., b, c, 234., d] {
+        let p = curve.eval_reference_line(s)?;
+        assert!(p.position.z.abs() < 1e-8 && p.pitch.abs() < 1e-8);
+    }
+    assert!((curve.eval_reference_line(mid)?.position.z - 2.).abs() < 1e-9);
+    scene.transact(scene.base(), ProjectAction::Undo)?;
+    assert_eq!(&before, scene.layout());
+    Ok(())
+}
+
+#[test]
+fn imported_alignment_keeps_connected_contact_and_reopens_exactly() -> Result<(), CoreError> {
+    let mut scene =
+        RoadProject::from_xodr("Fork", include_str!("fixtures/direct_fork.xodr").into())?;
+    let before = scene.layout().clone();
+    let build = scene.build()?;
+    let guide = build.topology.profile_guide(&before.roads[0]).unwrap();
+    assert_eq!(guide.fixed, [false, true]);
+    let edit = |last| LayoutEdit::StreetProfile {
+        id: "1".to_string(),
+        points: vec![[0., 1., 0.], [60., 2., -1.], last],
+    };
+    for end in [[120., 0., 2.], [120., 3., 0.]] {
+        assert!(
+            apply(&mut scene, vec![edit(end)])
+                .unwrap_err()
+                .to_string()
+                .contains("linked road ends")
+        );
+        assert_eq!(scene.layout(), &before);
+    }
+    apply(&mut scene, vec![edit([120., 0., 0.])])?;
+    let changed = scene.layout().clone();
+    let exported = RoadProject::from_xodr("Edited fork", scene.export_xodr()?.xml)?;
+    let sample = exported.layout().roads[0].eval_reference_line(60.)?;
+    assert!((sample.position.z - 2.).abs() < 1e-9);
+    let mut scene: RoadProject =
+        serde_json::from_str(&serde_json::to_string(&scene).unwrap()).unwrap();
+    scene.transact(scene.base(), ProjectAction::Undo)?;
+    assert_eq!(scene.layout(), &before);
+    scene.transact(scene.base(), ProjectAction::Redo)?;
+    assert_eq!(scene.layout(), &changed);
+    Ok(())
+}

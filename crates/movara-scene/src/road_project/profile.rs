@@ -43,12 +43,9 @@ pub(crate) fn blend(length: f64, a: f64, end: f64, b: f64, out: f64) -> Vec<Cubi
 }
 
 pub(crate) fn set(r: &mut RoadSpec, mut pts: Vec<[f64; 3]>) -> Result<(), CoreError> {
-    if !r.auto_junctions {
-        return Err(invalid("Choose a drawn street for the vertical profile"));
-    }
+    check_editable(r)?;
     if pts.is_empty() {
-        r.elevations.clear();
-        return Ok(());
+        return replace(r, Vec::new());
     }
     if pts.len() < 2
         || pts[0][0] != 0.
@@ -60,7 +57,7 @@ pub(crate) fn set(r: &mut RoadSpec, mut pts: Vec<[f64; 3]>) -> Result<(), CoreEr
         ));
     }
     pts.last_mut().unwrap()[0] = r.length;
-    r.elevations = pts
+    let elevations = pts
         .windows(2)
         .map(|pair| {
             let [s0, a, g] = pair[0];
@@ -68,13 +65,55 @@ pub(crate) fn set(r: &mut RoadSpec, mut pts: Vec<[f64; 3]>) -> Result<(), CoreEr
             if end - s0 < 1e-6 {
                 return Err(invalid("Keep elevation points in increasing station order"));
             }
+            // Leave unaffected source cubics bit-for-bit intact, including
+            // imported polynomials whose endpoint samples have roundoff.
+            if let Ok(i) = r.elevations.binary_search_by(|p| p.s0.total_cmp(&s0))
+                && r.elevations.get(i + 1).map_or(r.length, |p| p.s0) == end
+                && sample(r, s0) == pair[0]
+                && sample(r, end) == pair[1]
+            {
+                return Ok(r.elevations[i]);
+            }
             Ok(CubicPoly {
                 s0,
                 ..hermite(end - s0, a, z, g / 100., out / 100.)
             })
         })
         .collect::<Result<_, _>>()?;
-    validate(r)
+    replace(r, elevations)
+}
+
+fn check_editable(r: &RoadSpec) -> Result<(), CoreError> {
+    if r.roundabout || r.junction_id.is_some() {
+        return Err(invalid("Edit the approach road outside the junction"));
+    }
+    // A discontinuity cannot be represented by a single height and slope
+    // per station. Never smooth an imported break as a side effect.
+    if !r.auto_junctions {
+        validate(r)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn replace(r: &mut RoadSpec, elevations: Vec<CubicPoly>) -> Result<(), CoreError> {
+    check_editable(r)?;
+    let before = [sample(r, 0.), sample(r, r.length)];
+    r.elevations = elevations;
+    validate(r)?;
+    for (link, [s, z, g]) in [r.predecessor.as_ref(), r.successor.as_ref()]
+        .into_iter()
+        .zip(before)
+    {
+        if link.is_some() {
+            let [_, h, k] = sample(r, s);
+            if (h - z).abs() > 1e-7 || (k - g).abs() > 1e-7 {
+                return Err(invalid(
+                    "Keep elevation and grade at linked road ends. Add an interior point instead",
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn validate(r: &RoadSpec) -> Result<(), CoreError> {

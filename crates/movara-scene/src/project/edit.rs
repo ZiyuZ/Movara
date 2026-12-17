@@ -103,12 +103,11 @@ impl LayoutEdit {
             Self::StreetElevations { id, elevations } => {
                 let at = index(&id)?;
                 let road = &mut layout.roads[at];
-                if !road.auto_junctions {
-                    return Err(invalid("Choose a drawn street for the vertical profile"));
-                }
+                let previous = road.elevations.clone();
+                crate::road_project::profile::replace(road, elevations)?;
                 undo.push(Self::StreetElevations {
                     id,
-                    elevations: std::mem::replace(&mut road.elevations, elevations),
+                    elevations: previous,
                 });
             }
             Self::InsertStreetPoint { id, station } => {

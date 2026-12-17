@@ -191,3 +191,29 @@ fn a_section_seam_owns_its_device_once_and_preserves_object_flags() -> Result<()
     assert_eq!(main().flat_map(|r| &r.signal_references).count(), 1);
     Ok(())
 }
+
+#[test]
+fn changing_one_imported_grade_keeps_distant_polynomials_and_surface() -> Result<(), CoreError> {
+    let mut p = RoadProject::from_xodr("Surface", fixture(SHAPE, GRADES))?;
+    let original = p.layout().clone();
+    let mut points = p
+        .build()?
+        .topology
+        .profile_guide(&original.roads[0])
+        .unwrap()
+        .points;
+    points.insert(1, [40., 0.7, 1.25]);
+    let edit = LayoutEdit::StreetProfile {
+        id: "1".to_string(),
+        points,
+    };
+    p.transact(p.base(), ProjectAction::Apply(vec![edit]))?;
+    let changed = &p.layout().roads[0];
+    assert_eq!(changed.elevations[2..], original.roads[0].elevations[1..]);
+    assert_eq!(changed.lateral_surface, original.roads[0].lateral_surface);
+    assert_eq!(changed.lane_offsets, original.roads[0].lane_offsets);
+    near(changed.eval_reference_line(40.)?.position.z, 0.7);
+    p.transact(p.base(), ProjectAction::Undo)?;
+    assert_eq!(p.layout(), &original);
+    Ok(())
+}
