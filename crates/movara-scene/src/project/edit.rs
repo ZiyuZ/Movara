@@ -150,6 +150,26 @@ impl LayoutEdit {
                         median,
                     });
             }
+            Self::CreateCircle {
+                center,
+                radius,
+                width,
+                lanes,
+            } => {
+                let road = roundabout::circular_road(
+                    carriageway::next_id(layout)?,
+                    center,
+                    radius,
+                    width,
+                    lanes,
+                    0.,
+                )?;
+                Self::AddRoad {
+                    road: Box::new(road),
+                    index: None,
+                }
+                .apply(layout, controls, undo, junction_ids)?;
+            }
             Self::CreateRoundabout {
                 center,
                 radius,

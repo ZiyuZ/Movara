@@ -134,7 +134,16 @@ fn resolve_streets<'a>(
             });
         }
     }
-    for hit in identity::contacts(layout, &axes)? {
+    let contacts = identity::contacts(layout, &axes)?;
+    let mut entries = vec![Vec::new(); axes.len()];
+    for hit in &contacts {
+        for (k, s) in [(hit.i, hit.s), (hit.j, hit.t)] {
+            if axes[k].roundabout {
+                entries[k].push(s);
+            }
+        }
+    }
+    for hit in contacts {
         let identity::Contact {
             i,
             j,
@@ -236,13 +245,27 @@ fn resolve_streets<'a>(
                     continue;
                 }
                 let local = approach_layout(settings, &r.id, visit, side);
-                let clearance = local.map_or(geometry.clearance, |a| a.geometry.clearance);
+                let edge = (cross + own * angle.cos()) / angle.sin();
+                let clearance = if r.roundabout
+                    && local.is_none()
+                    && settings.is_none_or(|s| s.geometry.is_none())
+                {
+                    crate::project::roundabout::clearance(
+                        r.length,
+                        &entries[k],
+                        at,
+                        side,
+                        angle,
+                        edge,
+                        geometry.clearance,
+                    )
+                } else {
+                    local.map_or(geometry.clearance, |a| a.geometry.clearance)
+                };
                 // Project the other road's edge onto this approach. At 90°
                 // the mainline needs only the side street's width plus the return.
                 let shift = if k == i { hit.median_offset } else { 0. };
-                let d = (cross + own * angle.cos()) / angle.sin()
-                    + clearance / (angle / 2.).tan()
-                    + f64::from(side) * shift;
+                let d = edge + clearance / (angle / 2.).tan() + f64::from(side) * shift;
                 setback[index] = d;
                 let far = at + f64::from(side) * d;
                 if clipped(r, at.min(far), at.max(far))
@@ -416,7 +439,20 @@ fn resolve_streets<'a>(
                 .into_iter()
                 .flatten()
                 .any(|c| c.junction.is_none());
-            if has_transition && (prev.is_none() || next.is_none()) {
+            if source.roundabout {
+                // The seam joins two halves of one continuous stretch.
+                // Reserve a metre per end for the circulation lane.
+                let minimum = if prev.is_none() || next.is_none() {
+                    1.
+                } else {
+                    2.
+                };
+                if end - start < minimum - 1e-7 {
+                    return Err(invalid(
+                        "Move the circular road entrances apart or increase the radius",
+                    ));
+                }
+            } else if has_transition && (prev.is_none() || next.is_none()) {
                 if end - start < 3. - 1e-7 {
                     return Err(invalid(
                         "Leave 3 m of clear road at the end of a transition",

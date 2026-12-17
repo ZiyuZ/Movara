@@ -59,6 +59,178 @@ pub(crate) fn validate(r: &RoadSpec) -> Result<(), CoreError> {
     Ok(())
 }
 
+pub(super) fn circular_road(
+    first: i64,
+    center: [f64; 2],
+    radius: f64,
+    width: f64,
+    lanes: usize,
+    start: f64,
+) -> Result<RoadSpec, CoreError> {
+    dimensions(radius, width)?;
+    if !(1..=3).contains(&lanes) {
+        return Err(invalid("Use one to three circulating lanes"));
+    }
+    let mut ring = crate::straight_street(first, [0., 0.], [10., 0.], false)?;
+    ring.roundabout = true;
+    ring.name = format!("Circular road {first}");
+    ring.geometries = circle(center, radius, start);
+    ring.length = 2. * PI * radius;
+    section::initialise(&mut ring, [vec![width; lanes], vec![]]);
+    Ok(ring)
+}
+
+// Rebase piecewise lane rules without moving their changes around the circle.
+// The active step at the new seam continues from station zero.
+fn rotate_steps<T: Clone + PartialEq>(
+    values: &mut Vec<T>,
+    at: fn(&mut T) -> &mut f64,
+    shift: f64,
+    length: f64,
+) {
+    if values.is_empty() {
+        return;
+    }
+    let pivot = values
+        .iter_mut()
+        .position(|v| *at(v) >= shift - 1e-7)
+        .unwrap_or(0);
+    values.rotate_left(pivot);
+    for value in values.iter_mut() {
+        let s = at(value);
+        *s = (*s - shift).rem_euclid(length);
+        if *s < 1e-7 || length - *s < 1e-7 {
+            *s = 0.;
+        }
+    }
+    if *at(&mut values[0]) > 0. {
+        let mut active = values.last().unwrap().clone();
+        *at(&mut active) = 0.;
+        values.insert(0, active);
+    }
+    values.dedup_by(|next, prev| {
+        let mut copy = next.clone();
+        *at(&mut copy) = *at(prev);
+        copy == *prev
+    });
+}
+
+fn rebase(ring: &mut RoadSpec, shift: f64) {
+    let length = ring.length;
+    rotate_steps(&mut ring.types, |t| &mut t.s, shift, length);
+    for section in &mut ring.lane_sections {
+        for l in section
+            .center
+            .iter_mut()
+            .chain(&mut section.left)
+            .chain(&mut section.right)
+        {
+            rotate_steps(&mut l.speeds, |s| &mut s.s_offset, shift, length);
+            rotate_steps(&mut l.road_marks, |s| &mut s.s_offset, shift, length);
+            rotate_steps(&mut l.properties.access, |s| &mut s.s_offset, shift, length);
+            rotate_steps(&mut l.properties.rules, |s| &mut s.s_offset, shift, length);
+            rotate_steps(
+                &mut l.properties.materials,
+                |s| &mut s.s_offset,
+                shift,
+                length,
+            );
+        }
+    }
+}
+
+/// Share the available arc between neighbouring returns. Explicit settings
+/// bypass this fit and are checked against the same geometric limits.
+pub(crate) fn clearance(
+    length: f64,
+    entries: &[f64],
+    station: f64,
+    side: i32,
+    angle: f64,
+    edge: f64,
+    requested: f64,
+) -> f64 {
+    let radius = length / (2. * PI);
+    let gap = entries
+        .iter()
+        .filter(|&&s| s != station)
+        .map(|&s| ((s - station) * f64::from(side)).rem_euclid(length))
+        .fold(length, f64::min);
+    let limit = (gap * 0.5 - 1.).min(radius * angle * 0.4 - 1e-5);
+    requested.min(((limit - edge) * (angle * 0.5).tan()).max(2.))
+}
+
+// A circle has no physical ends. Keep its station origin in a clear gap
+// between branches so an attachment can also use the original seam.
+pub(super) fn clear_seams(
+    layout: &mut RoadLayout,
+    undo: &mut Vec<LayoutEdit>,
+) -> Result<(), CoreError> {
+    if !layout.roads.iter().any(|r| r.roundabout) {
+        return Ok(());
+    }
+    let mut ends = Vec::new();
+    for road in layout
+        .roads
+        .iter()
+        .filter(|r| r.auto_junctions && !r.roundabout)
+    {
+        for s in [0., road.length] {
+            ends.push(road.eval_reference_line(s)?.position);
+        }
+    }
+    for (index, ring) in layout
+        .roads
+        .iter_mut()
+        .enumerate()
+        .filter(|(_, r)| r.roundabout)
+    {
+        let Some(g) = ring.geometries.first() else {
+            return Err(invalid("Select a roundabout"));
+        };
+        let radius = ring.length / (2. * PI);
+        let center = [g.x - radius * g.hdg.sin(), g.y + radius * g.hdg.cos()];
+        let start = g.hdg - FRAC_PI_2;
+        let mut angles = ends
+            .iter()
+            .filter_map(|p| {
+                let (x, y) = (p.x - center[0], p.y - center[1]);
+                ((x.hypot(y) - radius).abs() < 1e-5 && p.z.abs() < 1e-5)
+                    .then(|| (y.atan2(x) - start).rem_euclid(2. * PI))
+            })
+            .collect::<Vec<_>>();
+        if angles.is_empty() {
+            continue;
+        }
+        angles.sort_by(f64::total_cmp);
+        let nearest = angles[0].min(2. * PI - angles[angles.len() - 1]);
+        // The junction solver bounds the angular sweep of a corner to
+        // 40% of the crossing angle (at most a right angle).
+        if nearest * radius >= FRAC_PI_2 * 0.4 * radius + 1. {
+            continue;
+        }
+        angles.push(angles[0] + 2. * PI);
+        let gap = angles
+            .windows(2)
+            .max_by(|a, b| (a[1] - a[0]).total_cmp(&(b[1] - b[0])))
+            .unwrap();
+        if nearest >= (gap[1] - gap[0]) * 0.5 - 1e-7 {
+            continue;
+        }
+        undo.push(LayoutEdit::AddRoad {
+            road: Box::new(ring.clone()),
+            index: Some(index),
+        });
+        undo.push(LayoutEdit::RemoveRoad {
+            id: ring.id.clone(),
+        });
+        let turn = ((gap[0] + gap[1]) * 0.5).rem_euclid(2. * PI);
+        rebase(ring, turn * radius);
+        ring.geometries = circle(center, radius, (start + turn).rem_euclid(2. * PI));
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn create(
     first: i64,
@@ -71,23 +243,14 @@ pub(super) fn create(
     length: f64,
     crossing: bool,
 ) -> Result<Vec<RoadSpec>, CoreError> {
-    dimensions(radius, width)?;
-    if !(1..=3).contains(&lanes) {
-        return Err(invalid("Use one to three circulating lanes"));
-    }
     if !(3..=6).contains(&arms) || !rotation.is_finite() || length <= 0. {
         return Err(invalid(
             "Choose 3–6 approaches with a positive length and a finite angle",
         ));
     }
-    let mut ring = crate::straight_street(first, [0., 0.], [10., 0.], false)?;
-    ring.roundabout = true;
-    ring.name = format!("Roundabout {first}");
     let half = PI / arms as f64;
     let start = rotation.to_radians().rem_euclid(2. * PI);
-    ring.geometries = circle(center, radius, start - half);
-    ring.length = 2. * PI * radius;
-    section::initialise(&mut ring, [vec![width; lanes], vec![]]);
+    let ring = circular_road(first, center, radius, width, lanes, start - half)?;
     let mut roads = vec![ring];
     for i in 0..arms {
         let a = start + 2. * half * i as f64;

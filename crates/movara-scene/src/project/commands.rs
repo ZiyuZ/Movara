@@ -164,6 +164,13 @@ pub enum LayoutEdit {
         median: f64,
         shoulder: f64,
     },
+    CreateCircle {
+        center: [f64; 2],
+        radius: f64,
+        width: f64,
+        #[serde(default = "one_lane")]
+        lanes: usize,
+    },
     CreateRoundabout {
         center: [f64; 2],
         radius: f64,

@@ -571,3 +571,120 @@ fn imported_alignment_keeps_connected_contact_and_reopens_exactly() -> Result<()
     assert_eq!(scene.layout(), &changed);
     Ok(())
 }
+
+#[test]
+fn free_circle_accepts_irregular_approaches_including_the_seam() -> Result<(), CoreError> {
+    let mut p = RoadProject::blank("Free circle".into());
+    let net = apply(
+        &mut p,
+        vec![LayoutEdit::CreateCircle {
+            center: [0., 0.],
+            radius: 40.,
+            width: 4.,
+            lanes: 1,
+        }],
+    )?;
+    assert_eq!(p.layout().roads.len(), 1);
+    assert!(net.driving_lanes.iter().all(|l| !l.successors.is_empty()));
+    for (i, degrees) in [0_f64, 87., 208., 278.].into_iter().enumerate() {
+        let (sn, cs) = degrees.to_radians().sin_cos();
+        let (mut a, mut b) = ([40. * cs, 40. * sn], [140. * cs, 140. * sn]);
+        if i % 2 == 0 {
+            std::mem::swap(&mut a, &mut b);
+        }
+        let before = p.layout().clone();
+        let net = apply(
+            &mut p,
+            vec![LayoutEdit::AddRoad {
+                road: Box::new(movara_scene::straight_street(i as i64 + 2, a, b, true)?),
+                index: None,
+            }],
+        )?;
+        assert_eq!(
+            net.signals
+                .iter()
+                .filter(|s| s.sign == Some(TrafficSign::Yield))
+                .count(),
+            i + 1
+        );
+        assert_eq!(net.entry_lanes.len(), i + 1);
+        let after = p.layout().clone();
+        p.transact(p.base(), ProjectAction::Undo)?;
+        assert_eq!(p.layout(), &before);
+        p.transact(p.base(), ProjectAction::Redo)?;
+        assert_eq!(p.layout(), &after);
+    }
+    let copy = RoadProject::from_xodr("Circle", p.export_xodr()?.xml)?;
+    assert_eq!(copy.compile()?.unwrap().entry_lanes.len(), 4);
+    Ok(())
+}
+
+#[test]
+fn small_circle_fits_returns_and_keeps_speed_changes_at_world_positions() -> Result<(), CoreError> {
+    use movara_core::road_layout::LaneSpeed;
+    let mut p = RoadProject::blank("Small circle".into());
+    let radius = 16.;
+    apply(
+        &mut p,
+        vec![
+            LayoutEdit::CreateCircle {
+                center: [0., 0.],
+                radius,
+                width: 4.,
+                lanes: 1,
+            },
+            LayoutEdit::LaneSpeeds {
+                road: "1".into(),
+                section: 0,
+                lane: -1,
+                speeds: vec![
+                    LaneSpeed {
+                        s_offset: 0.,
+                        mps: 8.,
+                    },
+                    LaneSpeed {
+                        s_offset: 22.,
+                        mps: 6.,
+                    },
+                    LaneSpeed {
+                        s_offset: 60.,
+                        mps: 9.,
+                    },
+                ],
+            },
+        ],
+    )?;
+    for (i, angle) in [0_f64, 92., 201., 275.].into_iter().enumerate() {
+        let (sn, cs) = angle.to_radians().sin_cos();
+        let start = [radius * cs, radius * sn];
+        let (sn, cs) = (angle + 10.).to_radians().sin_cos();
+        let end = [start[0] + 100. * cs, start[1] + 100. * sn];
+        let net = apply(
+            &mut p,
+            vec![LayoutEdit::AddRoad {
+                road: Box::new(movara_scene::straight_street(
+                    2 + i as i64,
+                    start,
+                    end,
+                    true,
+                )?),
+                index: None,
+            }],
+        )?;
+        assert_eq!(net.entry_lanes.len(), i + 1);
+        let ring = &p.layout().roads[0];
+        for speed in &ring.lane_sections[0].right[0].speeds {
+            if speed.s_offset == 0. {
+                continue;
+            }
+            let q = ring.eval_reference_line(speed.s_offset)?.position;
+            let s = q.y.atan2(q.x).rem_euclid(std::f64::consts::TAU) * radius;
+            assert!(
+                [0., 22., 60., ring.length]
+                    .iter()
+                    .any(|&v| (v - s).abs() < 1e-6)
+            );
+        }
+    }
+    Ok(())
+}

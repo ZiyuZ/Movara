@@ -234,6 +234,9 @@ impl RoadProject {
                 neighbor.apply(&mut layout, &mut controls, &mut inverse, &mut junction_ids)?;
             }
         }
+        if matches!(action, ProjectAction::Apply(_)) {
+            roundabout::clear_seams(&mut layout, &mut inverse)?;
+        }
         corridor::prune(&mut layout, &mut inverse);
         corridor::validate(&layout)?;
         if let Some(saved) = restore_ids {
