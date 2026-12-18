@@ -206,7 +206,7 @@ fn pedestrian_runs_before_the_green_expires() {
 }
 
 #[test]
-fn pedestrian_runs_when_a_vehicle_approaches_from_the_side() {
+fn pedestrian_avoids_an_approaching_vehicle_then_clears_the_crossing() {
     let config = TrafficFlowConfig {
         target_vehicle_count: 1,
         ..Default::default()
@@ -233,12 +233,11 @@ fn pedestrian_runs_when_a_vehicle_approaches_from_the_side() {
                 world.step(DT).unwrap();
                 assert_separated(&world);
             }
-            assert!(
-                world
-                    .pedestrians()
-                    .iter()
-                    .any(|ped| ped.id == id && ped.running && ped.speed >= 2.4)
-            );
+            // The car would reach the crossing before the walker could
+            // clear its far side. Keep out of its swept path while moving.
+            let observed = world.pedestrians().iter().find(|p| p.id == id).unwrap();
+            assert!((observed.pose.position.y - y).abs() > 1.25);
+            assert!(observed.running);
             world
                 .sync_ego_pose(Pose3::planar(x - 4.0, y, 0.0), Vec3::ZERO)
                 .unwrap();
@@ -521,6 +520,15 @@ fn native_vehicle_negotiates_an_unsignalized_crossing_and_resumes() {
             .pedestrians()
             .iter()
             .any(|p| matches!(p.behavior, PedestrianBehaviorState::Crossing { .. }));
+        let step = car.longitudinal_step.unwrap();
+        if step.stop_reason == Some(movara_core::road_network::StopReason::Pedestrian) {
+            assert!(
+                world
+                    .pedestrians()
+                    .iter()
+                    .any(|p| Some(p.id) == step.stop_id)
+            );
+        }
         early |= waiting
             && !crossing
             && car.longitudinal_step.unwrap().stop_reason
@@ -712,6 +720,30 @@ fn town10_walker_follows_a_multiblock_route_to_the_selected_position() {
         .max_by_key(|(_, route)| route.legs.len())
         .unwrap();
     assert!(route.legs.iter().any(|l| l.exit == WalkExit::Join));
+    // Check the independent XY destination API across real sidewalk seams.
+    let mut xy = world.clone();
+    let points = &xy.network().sidewalks[goal.sidewalk];
+    let point = points[points.len() / 2].xy();
+    let (itinerary, line) = xy.set_pedestrian_point(id, goal.sidewalk, point).unwrap();
+    assert_eq!(line.last().unwrap().xy(), point);
+    assert!(itinerary.legs.iter().any(|l| l.exit == WalkExit::Join));
+    for _ in 0..20000 {
+        let before = xy.pedestrians()[0].pose.position;
+        xy.step(0.05).unwrap();
+        let walker = &xy.pedestrians()[0];
+        let after = walker.pose.position;
+        assert!(
+            (after.x - before.x)
+                .hypot(after.y - before.y)
+                .hypot(after.z - before.z)
+                < 0.16
+        );
+        if walker.has_arrived() {
+            break;
+        }
+    }
+    assert!(xy.pedestrians()[0].has_arrived());
+    assert_eq!(xy.pedestrians()[0].pose.position.xy(), point);
     let mut visited = vec![start.sidewalk];
     let mut crossed = Vec::new();
     world.set_pedestrian_destination(id, Some(goal)).unwrap();
@@ -763,4 +795,55 @@ fn town10_walker_follows_a_multiblock_route_to_the_selected_position() {
             })
             .collect::<Vec<_>>()
     );
+}
+
+#[test]
+fn walking_preview_and_motion_use_the_same_directed_landing() {
+    let mut world = OpenWorldTraffic::new(
+        crossing_network(false),
+        TrafficFlowConfig {
+            target_vehicle_count: 0,
+            target_cyclist_count: Some(0),
+            target_pedestrian_count: Some(1),
+            pedestrian_model: PedestrianModel::MovaraNative,
+            ..Default::default()
+        },
+        42,
+    )
+    .unwrap();
+    let p = &world.pedestrians()[0];
+    let id = p.id;
+    let dest = 1 - p.sidewalk_index;
+    let start = p.pose.position;
+    let target = world.network().sidewalks[dest][0].y;
+    let (_, points) = world
+        .set_pedestrian_point(id, dest, movara_core::Vec2::new(39., target))
+        .unwrap();
+    let dir = (target - start.y).signum();
+    let strip_x = 60. + dir * 0.46;
+    let crossing = points
+        .windows(2)
+        .find(|w| (w[1].y - w[0].y) * dir > 4.)
+        .unwrap();
+    assert!((crossing[0].x - strip_x).abs() < 1e-6);
+    assert!((crossing[1].x - strip_x).abs() < 1e-6);
+    // A detour to the sidewalk's graph node makes a spurious triangle.
+    assert!(!points.iter().any(|p| (p.x - 60.).abs() < 1e-6));
+    let mut entered = false;
+    for _ in 0..1800 {
+        let before = world.pedestrians()[0].pose.position;
+        world.step(DT).unwrap();
+        let p = &world.pedestrians()[0];
+        let pos = p.pose.position;
+        assert!((pos.x - before.x).hypot(pos.y - before.y) < 0.07);
+        if matches!(p.behavior, PedestrianBehaviorState::Crossing { .. }) {
+            entered = true;
+            assert!((pos.x - strip_x).abs() < 1e-6);
+            assert!((pos.y - before.y) * dir >= -1e-6);
+        }
+        if p.has_arrived() {
+            break;
+        }
+    }
+    assert!(entered && world.pedestrians()[0].has_arrived());
 }

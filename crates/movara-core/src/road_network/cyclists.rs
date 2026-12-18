@@ -159,6 +159,7 @@ impl OpenWorldTraffic {
                 let station = path.length() * fraction;
                 let pose = path.pose(station, 1.0)?;
                 let bike = NetworkPedestrian {
+                    planned: None,
                     accident: None,
                     id: *next_id,
                     pose,
@@ -300,7 +301,7 @@ impl OpenWorldTraffic {
                 &self.curve_limits,
                 self.rules_for(true),
                 self.config,
-                *next_id,
+                (*next_id, DriverProfile::default()),
                 index,
                 station,
             )?;

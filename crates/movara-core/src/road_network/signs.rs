@@ -83,7 +83,16 @@ impl LaneSigns {
                         continue;
                     }
                     let edge = s - mark.width * 0.5 / normal;
-                    if lane.signal_group.is_some() {
+                    // After serving STOP the driver may still have to queue
+                    // for a conflicting movement. Hold at the painted line
+                    // instead of advancing into the pedestrian crossing.
+                    if lane.signal_group.is_some()
+                        || signs.markers.iter().any(|marker| {
+                            matches!(marker.sign, TrafficSign::Yield | TrafficSign::Stop)
+                                && (marker.station - s).abs() <= 1e-6
+                                && lane.length - s <= CROSS_LANE_RANGE_M
+                        })
+                    {
                         signs.stop_edge = Some(signs.stop_edge.map_or(edge, |old| old.max(edge)));
                     }
                     for marker in &mut signs.markers {

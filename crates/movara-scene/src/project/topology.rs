@@ -336,8 +336,8 @@ impl SceneTopology {
 }
 
 impl SceneBuild {
-    /// Fewest directed segments, following the same approach gates as traffic.
-    /// Includes required advance merges but no discretionary lane changes.
+    /// Resolve authored positions and use the simulation's motor planner,
+    /// including legal changes between parallel lanes and approach gates.
     pub fn motor_path(
         &self,
         from: &LaneLocation,
@@ -368,71 +368,8 @@ impl SceneBuild {
             }
             Ok(matches)
         };
-        let goals = lanes(to)?;
-        #[derive(Clone, Copy)]
-        struct Visit {
-            lane: usize,
-            approach: Option<usize>,
-            station: f64,
-            parent: Option<usize>,
-        }
-        let mut visits = vec![];
-        let mut earliest = BTreeMap::new();
-        for (lane, station) in lanes(from)? {
-            earliest.insert((lane, None), station);
-            visits.push(Visit {
-                lane,
-                station,
-                approach: None,
-                parent: None,
-            });
-        }
-        // Breadth first, retaining the actual station after lateral motion.
-        // A real circuit can revisit the same lane further upstream. Keep
-        // parent pointers per visit so that the return leg survives pruning.
-        let mut index = 0;
-        while index < visits.len() {
-            let Visit {
-                lane: d,
-                approach,
-                station,
-                ..
-            } = visits[index];
-            let lane = &net.driving_lanes[d];
-            if goals.iter().any(|&(goal, end)| goal == d && station <= end) {
-                let mut path = vec![];
-                let mut cursor = Some(index);
-                while let Some(i) = cursor {
-                    path.push(visits[i].lane);
-                    cursor = visits[i].parent;
-                }
-                path.reverse();
-                return Ok(Some(path));
-            }
-            let merge = self.topology.merge_windows.get(&d).and_then(|windows| {
-                windows
-                    .iter()
-                    .find_map(|w| w.arrival(net, d, station).map(|s| (w.target, s)))
-            });
-            for (next, arrival) in net
-                .motor_successors_from(lane, approach)
-                .map(|next| (next, 0.))
-                .chain(merge)
-            {
-                let gate = net.next_approach(approach, d, next);
-                let best = earliest.entry((next, gate)).or_insert(f64::INFINITY);
-                if arrival < *best {
-                    *best = arrival;
-                    visits.push(Visit {
-                        lane: next,
-                        approach: gate,
-                        station: arrival,
-                        parent: Some(index),
-                    });
-                }
-            }
-            index += 1;
-        }
-        Ok(None)
+        Ok(net
+            .motor_route_between(&lanes(from)?, &lanes(to)?)?
+            .map(|r| r.lanes))
     }
 }

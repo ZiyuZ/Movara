@@ -15,14 +15,20 @@ mod surfaces;
 pub use surfaces::{RoadMarking, RoadSurface};
 mod lane_change;
 mod lane_permissions;
+mod lateral;
 pub use lane_permissions::MergeWindow;
+pub mod demand;
+pub mod population;
+use population::Population;
 mod navigation;
+mod routing;
+pub use routing::{MotorRoute, MotorTrip, RoutePolicy, TripEvent};
 mod pedestrians;
 mod turn_permissions;
 mod walk_area;
 mod walking;
 pub use navigation::{SidewalkPosition, WalkExit, WalkLeg, WalkRoute};
-pub use walking::PedestrianModel;
+pub use walking::{PedestrianModel, PedestrianPace};
 mod scenario;
 mod sign_conditions;
 mod signs;
@@ -30,7 +36,10 @@ pub(crate) use pedestrians::sudden_cross_priority;
 pub use sign_conditions::{ConditionalSign, SignCalendar, SignWindow, SignalIndications};
 mod impacts;
 mod native;
+mod spatial;
 mod traffic;
+mod waiting;
+pub use waiting::{WaitCause, WaitStep, WaitTrace};
 mod visibility;
 pub use impacts::NativeImpact;
 pub use native::{NativeConfig, NativeObservation, NativeStep};
@@ -55,9 +64,7 @@ use crate::signal_control::{
     ApproachDirection, JunctionSignalController, JunctionSignalOverride, JunctionSignalSnapshot,
     JunctionTiming, SignalControllerConfig,
 };
-use crate::traffic_model::{
-    DriverProfile, TrafficModelParams, TrafficModelPreset, sample_driver_profile,
-};
+use crate::traffic_model::{DriverProfile, TrafficModelParams, TrafficModelPreset};
 
 pub use geometry::are_vertically_separated;
 use geometry::{curve_speed_limits, positive_parameter, validate_speed_limit};
@@ -223,15 +230,26 @@ impl DirectedLane {
     }
 
     fn can_traverse_as(&self, s: f64, cyclist: bool) -> bool {
+        self.can_traverse_interval(s, self.length, cyclist)
+    }
+
+    fn permits_motor_interval(&self, start: f64, end: f64) -> bool {
+        !self.bicycle_only && self.can_traverse_interval(start, end, false)
+    }
+
+    fn can_traverse_interval(&self, s: f64, end: f64, cyclist: bool) -> bool {
         !self.path.zero_width()
             && (self.path.properties.access.is_empty()
                 || self.path.properties.permits(
                     if cyclist { "bicycle" } else { "passengerCar" },
                     self.road_at(s) - self.path.section_start,
-                    self.road_at(self.length) - self.path.section_start,
+                    self.road_at(end) - self.path.section_start,
                 ))
             && self.speed_limit_at(s) > 0.
-            && !self.speed_changes.iter().any(|&(at, v)| at >= s && v == 0.)
+            && !self
+                .speed_changes
+                .iter()
+                .any(|&(at, v)| at >= s && at <= end && v == 0.)
     }
 
     pub fn validate_speeds(&self) -> Result<(), CoreError> {
@@ -549,6 +567,10 @@ pub struct TrafficFlowConfig {
     pub pedestrian_model: PedestrianModel,
     #[serde(default)]
     pub target_pedestrian_count: Option<usize>,
+    /// Spread walkers across sidewalks and let them choose whether to cross.
+    /// By default scenarios start near crossings and take the first one.
+    #[serde(default)]
+    pub ambient_pedestrians: bool,
     #[serde(default)]
     pub native: NativeConfig,
 }
@@ -571,6 +593,7 @@ impl Default for TrafficFlowConfig {
             target_cyclist_count: None,
             pedestrian_model: PedestrianModel::default(),
             target_pedestrian_count: None,
+            ambient_pedestrians: false,
             native: NativeConfig::default(),
         }
     }
@@ -595,6 +618,7 @@ pub enum StopReason {
     JunctionQueue,
     SharedLane,
     BlockedExit,
+    MergeCourtesy,
     DepartureDelay,
     Pedestrian,
     Conflict,
@@ -625,6 +649,8 @@ pub struct LongitudinalStep {
     pub leader_id: Option<u64>,
     pub leader_gap_m: Option<f64>,
     pub stop_reason: Option<StopReason>,
+    /// Observed entity imposing the nearest stop constraint, when identifiable.
+    pub stop_id: Option<u64>,
     pub stop_distance_m: Option<f64>,
     /// Model proposal for real leaders, before virtual stop constraints.
     pub following_speed: f64,
@@ -647,6 +673,8 @@ pub struct LongitudinalStep {
 /// Lightweight deterministic road-following vehicle managed by [`OpenWorldTraffic`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NetworkVehicle {
+    #[serde(default)]
+    pub planned: Option<usize>,
     pub id: u64,
     #[serde(default = "background_vehicle_kind")]
     pub kind: EntityKind,
@@ -661,13 +689,23 @@ pub struct NetworkVehicle {
     #[serde(default)]
     pub lane_change_cooldown_s: f64,
     #[serde(default, skip_serializing)]
-    stopped_s: f64,
+    /// Consecutive simulation seconds below 0.15 m/s.
+    pub stopped_s: f64,
+    /// Equivalent queue time including slow progress between stops.
+    #[serde(skip)]
+    queue_time_s: f64,
     #[serde(default, skip_serializing)]
     stop_hold: Option<(usize, f64)>,
     #[serde(default, skip_serializing)]
     departure_delay_s: Option<f64>,
     #[serde(default, skip_serializing)]
     planned_successor: Option<usize>,
+    #[serde(default, skip_serializing)]
+    junction_grant: Option<usize>,
+    #[serde(skip)]
+    lateral: Option<lateral::Excursion>,
+    #[serde(default, skip_serializing)]
+    request_since: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     approach: Option<usize>,
     #[serde(default)]
@@ -689,6 +727,8 @@ pub struct NetworkVehicle {
     pub longitudinal_step: Option<LongitudinalStep>,
     #[serde(skip)]
     tm: Option<Box<carla::Driver>>,
+    #[serde(skip)]
+    trip: Option<Box<MotorTrip>>,
     #[serde(default, skip_serializing)]
     yielding_time: f64,
     #[serde(default)]
@@ -722,6 +762,8 @@ fn background_vehicle_kind() -> EntityKind {
 /// A pedestrian walking a sidewalk or traversing a marked crosswalk.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct NetworkPedestrian {
+    #[serde(default)]
+    pub planned: Option<usize>,
     #[serde(skip)]
     accident: Option<crate::entity::ContactId>,
     pub id: u64,
@@ -776,6 +818,7 @@ pub struct OpenWorldTraffic {
     hazards: Vec<RoadHazard>,
     rng: DeterministicRng,
     cyclist_rng: DeterministicRng,
+    driver_mix: crate::traffic_model::DriverMix,
     dawdle_seed: u64,
     next_entity_id: u64,
     vehicles: Vec<NetworkVehicle>,
@@ -793,6 +836,11 @@ pub struct OpenWorldTraffic {
     ego_synced: bool,
     next_impact_id: u64,
     last_impacts: Vec<NativeImpact>,
+    trip_events: Vec<TripEvent>,
+    streams: Vec<demand::Stream>,
+    regulate: bool,
+    walk_streams: Vec<population::WalkStream>,
+    demand_hz: u32,
     native_drivers: std::collections::BTreeMap<u64, native::Driver>,
     signal_samples: Vec<Vec<Vec3>>,
     entry_rng: DeterministicRng,
@@ -820,7 +868,15 @@ impl OpenWorldTraffic {
         config: TrafficFlowConfig,
         seed: u64,
     ) -> Result<Self, CoreError> {
-        Self::seed_traffic(network, config, seed, false)
+        Self::seed_traffic(
+            network,
+            config,
+            seed,
+            false,
+            vec![],
+            &Population::default(),
+            &[],
+        )
     }
 
     /// Keep conflict zones clear at trial start. Vehicles enter connectors
@@ -830,7 +886,27 @@ impl OpenWorldTraffic {
         config: TrafficFlowConfig,
         seed: u64,
     ) -> Result<Self, CoreError> {
-        let mut traffic = Self::seed_traffic(network, config, seed, true)?;
+        Self::new_with_population(
+            network,
+            config,
+            seed,
+            vec![],
+            &Population::default(),
+            (vec![], 50),
+        )
+    }
+
+    pub fn new_with_population(
+        network: RoadNetwork,
+        config: TrafficFlowConfig,
+        seed: u64,
+        classes: Vec<crate::traffic_model::DriverClass>,
+        population: &Population,
+        (flows, hz): (Vec<demand::Flow>, u32),
+    ) -> Result<Self, CoreError> {
+        let mut traffic =
+            Self::seed_traffic(network, config, seed, true, classes, population, &flows)?;
+        traffic.configure_demand(flows, hz)?;
         traffic.refresh_initial_traffic_speeds()?;
         Ok(traffic)
     }
@@ -840,7 +916,12 @@ impl OpenWorldTraffic {
         config: TrafficFlowConfig,
         seed: u64,
         clear_junctions: bool,
+        classes: Vec<crate::traffic_model::DriverClass>,
+        population: &Population,
+        flows: &[demand::Flow],
     ) -> Result<Self, CoreError> {
+        crate::traffic_model::validate_driver_classes(&classes)?;
+        let driver_mix = crate::traffic_model::DriverMix { classes, seed };
         for (field, value) in [
             ("min_spawn_clearance_m", config.min_spawn_clearance_m),
             ("cruise_speed_mps", config.cruise_speed_mps),
@@ -936,19 +1017,85 @@ impl OpenWorldTraffic {
                 candidates[start..end].rotate_left(offset);
             }
         }
+        // Keep the first insertion slot clear for authored entry streams.
+        let entries: std::collections::BTreeSet<_> = flows.iter().map(|f| f.entry).collect();
+        let due: std::collections::BTreeSet<_> = flows
+            .iter()
+            .filter(|f| f.start_s == 0)
+            .map(|f| f.entry)
+            .collect();
         for &(_, lane_index) in &candidates {
             if clear_junctions && network.driving_lanes[lane_index].is_junction_lane {
                 continue;
             }
             let length = network.driving_lanes[lane_index].length;
             let s = (0.5 * clearance).min(0.5 * length);
-            positions.push((lane_index, s));
+            let s = if entries.contains(&lane_index) {
+                s + clearance
+            } else {
+                s
+            };
+            if s < length {
+                positions.push((lane_index, s));
+            }
+        }
+        population.validate()?;
+        let sidewalks = walking::connect_sidewalks(&network)?;
+        let mut reserved = Vec::new();
+        for (i, w) in population
+            .walkers
+            .iter()
+            .enumerate()
+            .filter(|(_, w)| w.schedule.is_none())
+        {
+            let person = w.start.place(&network, &sidewalks, 0, i)?;
+            if reserved
+                .iter()
+                .any(|other| person.overlaps_user(person.pose, other))
+            {
+                return Err(map_error("Pedestrian starting points overlap"));
+            }
+            reserved.push(person);
         }
         let mut vehicles = Vec::new();
-        while vehicles.len() < config.target_vehicle_count && !positions.is_empty() {
+        for (i, item) in population.vehicles.iter().enumerate() {
+            let (lane, s) = item.start.motor_position(&network)?;
+            let mut car = spawn_vehicle(
+                &network,
+                &curve_limits,
+                &lane_signs,
+                config,
+                driver_mix.assign(i as u64 + 1, config.heterogeneity),
+                lane,
+                s,
+            )?;
+            if !lane_permissions.can_spawn(lane, s)
+                || !spawn_is_clear(config, &car, vehicles.iter())
+                || network.has_oncoming_traffic(lane, |opposite| {
+                    vehicles.iter().any(|v| v.lane_index == opposite)
+                })
+                || reserved
+                    .iter()
+                    .any(|p| p.overlaps_vehicle(p.pose, &car, config))
+            {
+                return Err(map_error("Vehicle starting point is blocked"));
+            }
+            car.planned = Some(i);
+            car.speed = item.speed_mps;
+            vehicles.push(car);
+        }
+        let initial_target = if population.regulate {
+            config
+                .target_vehicle_count
+                .saturating_sub(due.len())
+                .max(vehicles.len())
+        } else {
+            config.target_vehicle_count.saturating_add(vehicles.len())
+        };
+        while vehicles.len() < initial_target && !positions.is_empty() {
             let mut next_positions = Vec::new();
             for (lane_index, s) in positions {
-                if vehicles.len() == config.target_vehicle_count {
+                if vehicles.len() == initial_target {
                     break;
                 }
                 let id = vehicles.len() as u64 + 1;
@@ -957,7 +1104,7 @@ impl OpenWorldTraffic {
                     &curve_limits,
                     &lane_signs,
                     config,
-                    id,
+                    driver_mix.assign(id, config.heterogeneity),
                     lane_index,
                     s,
                 )?;
@@ -970,6 +1117,9 @@ impl OpenWorldTraffic {
                             .any(|v: &NetworkVehicle| v.lane_index == opposite)
                     })
                     && spawn_is_clear(config, &candidate, vehicles.iter())
+                    && !reserved
+                        .iter()
+                        .any(|p| p.overlaps_vehicle(p.pose, &candidate, config))
                 {
                     vehicles.push(candidate);
                 }
@@ -981,19 +1131,24 @@ impl OpenWorldTraffic {
             positions = next_positions;
         }
         let total_spawned = vehicles.len() as u64;
-        let sidewalks = walking::connect_sidewalks(&network)?;
         let pedestrian_crossings = network
             .crosswalks
             .iter()
             .map(|crosswalk| connect_crosswalk(crosswalk, &sidewalks))
             .collect::<Result<Vec<_>, _>>()?;
         let mut next_entity_id = total_spawned + 1;
+        for person in &mut reserved {
+            person.id = next_entity_id;
+            next_entity_id += 1;
+        }
         let pedestrians = spawn_pedestrians(
             &sidewalks,
             &pedestrian_crossings,
             seed,
             &mut next_entity_id,
             config.target_pedestrian_count,
+            config.ambient_pedestrians,
+            reserved,
         )?;
         if network.conflict_graph.lane_count() != lane_count {
             network.conflict_graph = ConflictGraph::build(&network.driving_lanes);
@@ -1063,6 +1218,7 @@ impl OpenWorldTraffic {
             hazards: Vec::new(),
             rng,
             cyclist_rng: DeterministicRng::from_seed_and_entity(seed, u64::MAX - 2),
+            driver_mix,
             dawdle_seed: DeterministicRng::from_seed_and_entity(seed, u64::MAX - 3).next_u64(),
             next_entity_id,
             vehicles,
@@ -1080,6 +1236,11 @@ impl OpenWorldTraffic {
             ego_synced: false,
             next_impact_id: 1,
             last_impacts: Vec::new(),
+            trip_events: Vec::new(),
+            streams: Vec::new(),
+            regulate: population.regulate,
+            walk_streams: vec![],
+            demand_hz: 50,
             native_drivers: Default::default(),
             entry_rng: DeterministicRng::from_seed_and_entity(seed, u64::MAX - 4),
             ego_contact: None,
@@ -1103,6 +1264,7 @@ impl OpenWorldTraffic {
             &traffic.pedestrians,
         )?;
         traffic.next_entity_id = next_id;
+        traffic.bind_population(population)?;
         Ok(traffic)
     }
 
@@ -1385,11 +1547,13 @@ impl OpenWorldTraffic {
             ego.positive_accel = 0.0;
             ego.yielding_time = 0.0;
             ego.stopped_s = 0.0;
+            ego.queue_time_s = 0.0;
             ego.stop_hold = None;
             ego.departure_delay_s = None;
             ego.planned_successor = None;
         }
         if enabled {
+            ego.trip = None;
             ego.lane_change = None;
             ego.brake_light = false;
             ego.left_blinker = false;
@@ -1466,7 +1630,10 @@ impl OpenWorldTraffic {
                 vehicle.brake_fraction = 0.0;
                 vehicle.tm = None;
                 vehicle.lc2013 = Default::default();
-                vehicle.planned_successor = None;
+                if preset == TrafficModelPreset::CarlaTm {
+                    vehicle.trip = None;
+                }
+                vehicle.planned_successor = vehicle.trip.as_ref().and_then(|t| t.next());
                 vehicle.perceived_accel_timer = 0.0;
             }
             self.config.traffic_model = preset;
@@ -1525,7 +1692,7 @@ impl OpenWorldTraffic {
         if heterogeneity != self.config.heterogeneity {
             self.config.heterogeneity = heterogeneity;
             for vehicle in &mut self.vehicles {
-                vehicle.driver_profile = sample_driver_profile(vehicle.id, heterogeneity);
+                vehicle.driver_profile = self.driver_mix.assign(vehicle.id, heterogeneity).1;
                 vehicle.perceived_accel_timer = vehicle.driver_profile.reaction_delay_s;
                 vehicle.held_accel = 0.0;
             }

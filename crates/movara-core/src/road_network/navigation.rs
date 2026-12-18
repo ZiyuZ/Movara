@@ -39,7 +39,10 @@ pub(super) struct Journey {
     legs: Arc<[WalkLeg]>,
     index: usize,
     pub arrived: bool,
+    pub obstacle: Option<u64>,
+    pub blocked: bool,
     pub surface: Option<super::walk_area::SurfaceRoute>,
+    pub surfaces: Arc<[Option<super::walk_area::SurfaceRoute>]>,
 }
 
 impl Journey {
@@ -48,6 +51,7 @@ impl Journey {
     }
     pub fn advance(&mut self) -> WalkLeg {
         self.index += 1;
+        self.surface = self.surfaces.get(self.index).cloned().flatten();
         self.current()
     }
 }
@@ -118,9 +122,21 @@ impl WalkGraph {
 
     // Each Dijkstra state is a landing, not an entire sidewalk. This preserves
     // multiple choices on one path and allows both directions from any station.
-    fn route(&self, from: SidewalkPosition, to: SidewalkPosition) -> Result<WalkRoute, CoreError> {
+    // Carry the chosen geometry with each predecessor. Replaying geometry
+    // after search can choose a different landing or do the same detour twice.
+    pub(super) fn search<T: Default>(
+        &self,
+        from: SidewalkPosition,
+        to: SidewalkPosition,
+        mut evaluate: impl FnMut(
+            Option<(SidewalkPosition, WalkExit)>,
+            WalkLeg,
+        ) -> Result<(f64, T), CoreError>,
+    ) -> Result<Option<(WalkRoute, Vec<T>)>, CoreError> {
         let start = self.links.len();
         let mut distance = vec![f64::INFINITY; start + 1];
+        let mut parts = Vec::new();
+        parts.resize_with(start + 1, T::default);
         let mut previous = vec![start; start];
         distance[start] = 0.;
         let mut queue = BinaryHeap::from([Reverse((0_u64, start))]);
@@ -139,31 +155,52 @@ impl WalkGraph {
             } else {
                 self.links[i].landing
             };
+            let arrival = self.links.get(i).map(|link| (link.entry, link.exit));
             if here.sidewalk == to.sidewalk {
-                let total = cost + (here.s - to.s).abs();
+                let (length, part) = evaluate(
+                    arrival,
+                    WalkLeg {
+                        from: here,
+                        to_s: to.s,
+                        exit: WalkExit::Destination,
+                    },
+                )?;
+                let total = cost + length;
                 if total < best {
                     best = total;
                     last = i;
+                    parts[start] = part;
                 }
             }
             for &j in &self.outgoing[here.sidewalk] {
                 let link = self.links[j];
-                let next = cost + (here.s - link.entry.s).abs() + link.length;
-                if next < distance[j] {
+                let lower = cost + link.length;
+                if lower >= best || lower >= distance[j] {
+                    continue;
+                }
+                let (length, part) = evaluate(
+                    arrival,
+                    WalkLeg {
+                        from: here,
+                        to_s: link.entry.s,
+                        exit: link.exit,
+                    },
+                )?;
+                let next = cost + length + link.length;
+                if next < best && next < distance[j] {
                     distance[j] = next;
                     previous[j] = i;
+                    parts[j] = part;
                     // Nonnegative finite f64 values have the same order as their bits.
                     queue.push(Reverse((next.to_bits(), j)));
                 }
             }
         }
         if !best.is_finite() {
-            return Err(parameter_error(
-                "destination",
-                "No connected pedestrian route",
-            ));
+            return Ok(None);
         }
         let mut legs = Vec::new();
+        let mut geometry = vec![std::mem::take(&mut parts[start])];
         let mut end = to.s;
         let mut exit = WalkExit::Destination;
         while last != start {
@@ -175,6 +212,7 @@ impl WalkGraph {
             });
             end = link.entry.s;
             exit = link.exit;
+            geometry.push(std::mem::take(&mut parts[last]));
             last = previous[last];
         }
         legs.push(WalkLeg {
@@ -183,10 +221,14 @@ impl WalkGraph {
             exit,
         });
         legs.reverse();
-        Ok(WalkRoute {
-            distance_m: best,
-            legs,
-        })
+        geometry.reverse();
+        Ok(Some((
+            WalkRoute {
+                distance_m: best,
+                legs,
+            },
+            geometry,
+        )))
     }
 }
 
@@ -225,7 +267,10 @@ impl OpenWorldTraffic {
                 ));
             }
         }
-        self.walk_graph.route(from, to)
+        self.walk_graph
+            .search(from, to, |_, leg| Ok(((leg.from.s - leg.to_s).abs(), ())))?
+            .map(|(route, _)| route)
+            .ok_or_else(|| parameter_error("destination", "No connected pedestrian route"))
     }
 
     /// Assign a destination while on the sidewalk. None restores free walking.
@@ -236,7 +281,7 @@ impl OpenWorldTraffic {
     ) -> Result<(), CoreError> {
         let (index, from) = self.walk_start(id)?;
         let route = to.map(|to| self.pedestrian_route(from, to)).transpose()?;
-        self.assign_walk(index, route, None);
+        self.assign_walk(index, route, Vec::new());
         Ok(())
     }
 
@@ -270,18 +315,32 @@ impl OpenWorldTraffic {
         &mut self,
         index: usize,
         route: Option<WalkRoute>,
-        surface: Option<super::walk_area::SurfaceRoute>,
+        surfaces: Vec<Option<super::walk_area::SurfaceRoute>>,
     ) {
-        let p = &mut self.pedestrians[index];
+        let obstacle = self.hazards.last().map(|h| h.id);
+        Self::install_walk(&mut self.pedestrians[index], route, surfaces, obstacle)
+    }
+
+    pub(super) fn install_walk(
+        p: &mut NetworkPedestrian,
+        route: Option<WalkRoute>,
+        surfaces: Vec<Option<super::walk_area::SurfaceRoute>>,
+        obstacle: Option<u64>,
+    ) {
         p.behavior = PedestrianBehaviorState::SidewalkWalk {
             waypoint_index: p.sidewalk_index,
         };
         p.walk.turn_s = 0.;
+        p.walk.next_crossing = None;
+        p.walk.bypass = None;
         p.walk.journey = route.map(|r| Journey {
             legs: r.legs.into(),
             index: 0,
             arrived: false,
-            surface,
+            obstacle,
+            blocked: false,
+            surface: surfaces.first().cloned().flatten(),
+            surfaces: surfaces.into(),
         });
     }
 }

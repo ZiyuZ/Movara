@@ -3,6 +3,10 @@ use movara_scene::{LayoutEdit, ProjectAction, RoadProject};
 use serde_json::json;
 
 fn promenade(crossing: bool) -> OpenWorldTraffic {
+    walkway(if crossing { &[45] } else { &[] })
+}
+
+fn walkway(crossings: &[i32]) -> OpenWorldTraffic {
     let mut p = RoadProject::blank("Promenade".into());
     let edits = p
         .draw_connection([0., 0.], None, [90., 0.], false, [1, 1], None)
@@ -15,10 +19,11 @@ fn promenade(crossing: bool) -> OpenWorldTraffic {
             points: vec![[0., 6.]],
         })
         .into();
-    if crossing {
+    if !crossings.is_empty() {
+        let markings = crossings.iter().map(|x| [*x, 3]).collect::<Vec<_>>();
         edits.push(
             serde_json::from_value(
-                json!({"kind":"street_crosswalks","id":"1","crossings":[[45,3]],"auto_width":null}),
+                json!({"kind":"street_crosswalks","id":"1","crossings":markings,"auto_width":null}),
             )
             .unwrap(),
         );
@@ -283,10 +288,156 @@ fn bypass_a_rotated_obstacle_and_ignore_the_level_above() {
         );
         let trail = walk(world);
         if z == 0. {
-            assert!(trail.iter().all(|q| (q.x - 15.).hypot(q.y - y) > 1.0));
+            let (sin, cos) = 0.7_f64.sin_cos();
+            for q in &trail {
+                let (x, y) = (q.x - 15., q.y - y);
+                let a = ((x * cos + y * sin).abs() - 0.55).max(0.);
+                let b = ((y * cos - x * sin).abs() - 0.425).max(0.);
+                assert!(a.hypot(b) >= 0.35);
+            }
         } else {
             assert!(trail.iter().all(|q| q.y == y));
         }
         assert_eq!(trail.last().unwrap().xy(), Vec2::new(20., y));
     }
+}
+
+#[test]
+fn reroute_between_staggered_barriers_and_resume_after_a_closure() {
+    use movara_core::HazardKind;
+    let mut sim = promenade(false);
+    let p = &sim.pedestrians()[0];
+    let (id, path, sign) = (p.id, p.sidewalk_index, p.pose.position.y.signum());
+    sim.set_pedestrian_point(id, path, Vec2::new(10., sign * 6.5))
+        .unwrap();
+    walk(&mut sim);
+    let goal = Vec2::new(29., sign * 6.5);
+    sim.set_pedestrian_point(id, path, goal).unwrap();
+    let mut closed = sim.clone();
+    let barrier = |world: &mut OpenWorldTraffic, x, ys: &[f64]| {
+        for &y in ys {
+            world
+                .spawn_road_hazard(
+                    HazardKind::FallenCargo,
+                    Vec3::new(x, sign * y, 0.),
+                    std::f64::consts::FRAC_PI_2,
+                )
+                .unwrap();
+        }
+    };
+    barrier(&mut sim, 16., &[4.5, 6.2, 7.2]);
+    barrier(&mut sim, 22., &[5.8, 7.4, 8.6]);
+    let mut before = sim.clone();
+    before.set_pedestrian_point(id, path, goal).unwrap();
+    for world in [&mut sim, &mut before] {
+        let trail = walk(world);
+        for q in &trail {
+            let y = q.y * sign;
+            assert!((3.85..=9.15).contains(&y));
+            if (q.x - 16.).abs() < 0.65 {
+                assert!(y >= 8.45)
+            }
+            if (q.x - 22.).abs() < 0.65 {
+                assert!(y <= 4.55)
+            }
+        }
+        assert_eq!(trail.last().unwrap().xy(), goal);
+    }
+    barrier(&mut closed, 16., &[4.5, 6.2, 7.9, 8.8]);
+    assert!(closed.set_pedestrian_point(id, path, goal).is_err());
+    for _ in 0..500 {
+        closed.step(0.02).unwrap();
+    }
+    assert!(closed.pedestrians()[0].pose.position.x < 15.);
+    closed.clear_road_hazards();
+    assert_eq!(walk(&mut closed).last().unwrap().xy(), goal);
+}
+
+#[test]
+fn route_around_obstructions_on_both_sides_of_the_crossing() {
+    use movara_core::HazardKind;
+    let mut sim = promenade(true);
+    let p = &sim.pedestrians()[0];
+    let (id, path, side) = (p.id, p.sidewalk_index, p.pose.position.y.signum());
+    sim.set_pedestrian_point(id, path, Vec2::new(12., side * 6.5))
+        .unwrap();
+    walk(&mut sim);
+    let goal = Vec2::new(70., -side * 6.5);
+    for (x, sign) in [(30., side), (58., -side)] {
+        for y in [4.5, 6.2, 7.2] {
+            sim.spawn_road_hazard(
+                HazardKind::FallenCargo,
+                Vec3::new(x, y * sign, 0.),
+                std::f64::consts::FRAC_PI_2,
+            )
+            .unwrap();
+        }
+    }
+    let (route, line) = sim.set_pedestrian_point(id, 1 - path, goal).unwrap();
+    let actual = walk(&mut sim);
+    for points in [&line, &actual] {
+        for (x, sign) in [(30., side), (58., -side)] {
+            assert!(
+                points
+                    .iter()
+                    .any(|p| (p.x - x).abs() < 1.5 && p.y * sign >= 8.45)
+            );
+        }
+    }
+    let distance = actual
+        .windows(2)
+        .map(|w| (w[0].x - w[1].x).hypot(w[0].y - w[1].y))
+        .sum::<f64>();
+    assert!(
+        (distance - route.distance_m).abs() < 0.1,
+        "{distance} vs {}",
+        route.distance_m
+    );
+    assert_eq!(actual.last().unwrap().xy(), goal);
+}
+
+#[test]
+fn a_closed_sidewalk_uses_two_other_crossings_and_returns_to_the_destination_side() {
+    let mut sim = walkway(&[25, 65]);
+    let walker = &sim.pedestrians()[0];
+    let (id, path, side) = (
+        walker.id,
+        walker.sidewalk_index,
+        walker.pose.position.y.signum(),
+    );
+    sim.set_pedestrian_point(id, path, Vec2::new(12., side * 6.5))
+        .unwrap();
+    walk(&mut sim);
+    let goal = Vec2::new(76., side * 6.5);
+    let (direct, _) = sim.set_pedestrian_point(id, path, goal).unwrap();
+    assert_eq!(direct.legs.len(), 1);
+    for _ in 0..50 {
+        sim.step(0.02).unwrap();
+    }
+    for y in [4.5, 6.2, 7.9, 8.8] {
+        sim.spawn_road_hazard(
+            movara_core::HazardKind::FallenCargo,
+            Vec3::new(45., side * y, 0.),
+            std::f64::consts::FRAC_PI_2,
+        )
+        .unwrap();
+    }
+    let (plan, line) = sim.clone().set_pedestrian_point(id, path, goal).unwrap();
+    assert_eq!(
+        plan.legs
+            .iter()
+            .filter(|l| matches!(l.exit, WalkExit::Crosswalk(_)))
+            .count(),
+        2
+    );
+    assert!(line.iter().any(|p| p.y * side < -3.5));
+    let actual = walk(&mut sim);
+    for x in [25., 65.] {
+        assert!(
+            actual
+                .iter()
+                .any(|p| p.y.abs() < 0.2 && (p.x - x).abs() < 1.5)
+        );
+    }
+    assert_eq!(actual.last().unwrap().xy(), goal);
 }

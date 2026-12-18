@@ -16,12 +16,44 @@ pub enum PedestrianModel {
     MovaraNative,
 }
 
+/// A live instruction changes desired pace, independently of route and signals.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PedestrianPace {
+    #[default]
+    Auto,
+    Walk,
+    Run,
+    Hold,
+}
+
+impl PedestrianPace {
+    pub fn from_speed(mps: f64) -> Result<Self, CoreError> {
+        if !(0.0..=12.).contains(&mps) {
+            return Err(map_error("Choose a pedestrian speed between 0 and 12 m/s"));
+        }
+        Ok(if mps == 0. {
+            Self::Hold
+        } else if mps < 2. {
+            Self::Walk
+        } else {
+            Self::Run
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Walker {
+    pub instruction: PedestrianPace,
+    pub target_mps: Option<f64>,
+    pub crossing_shift: f64,
+    pub crossing_side_mps: f64,
+    pub bypass: Option<super::walk_area::Bypass>,
+    pub next_crossing: Option<(usize, f64, bool)>,
     pub journey: Option<super::navigation::Journey>,
     pub pace: f64,
     // Rotate through declared exits on repeated visits without touching traffic RNG.
     pub branch: u64,
+    pub roaming: Option<crate::DeterministicRng>,
     // Distance still to walk before considering the crossing just left.
     pub last_crossing: Option<(u32, f64)>,
     pub turn_s: f64,
@@ -31,9 +63,16 @@ impl Default for Walker {
     fn default() -> Self {
         Self {
             journey: None,
+            instruction: PedestrianPace::Auto,
+            target_mps: None,
+            crossing_shift: 0.,
+            crossing_side_mps: 0.,
+            next_crossing: None,
+            bypass: None,
             last_crossing: None,
             pace: 1.35,
             branch: 0,
+            roaming: None,
             turn_s: 0.0,
             enter_delay_s: 0.0,
         }
@@ -142,6 +181,10 @@ pub(super) fn connect_sidewalks(network: &RoadNetwork) -> Result<Vec<WalkingPath
     for (i, points) in network.sidewalks.iter().enumerate() {
         let mut path = WalkingPath::new(points)?;
         let width = network.sidewalk_widths[i];
+        path.surface = network
+            .road_surfaces
+            .iter()
+            .position(|s| s.kind == "sidewalk" && s.key == network.sidewalk_keys[i]);
         path.offset = ((width - 0.8) * 0.5).clamp(0.0, 0.43);
         for (s, dir) in [(0.0, 1.0), (path.length(), -1.0)] {
             let pose = path.pose(s, dir)?;
@@ -197,6 +240,37 @@ pub(super) fn connect_sidewalks(network: &RoadNetwork) -> Result<Vec<WalkingPath
 }
 
 impl OpenWorldTraffic {
+    pub fn set_pedestrian_pace(&mut self, id: u64, pace: PedestrianPace) -> Result<(), CoreError> {
+        self.set_walk_target(id, pace, None)
+    }
+    fn set_walk_target(
+        &mut self,
+        id: u64,
+        pace: PedestrianPace,
+        speed: Option<f64>,
+    ) -> Result<(), CoreError> {
+        let p = self
+            .pedestrians
+            .iter_mut()
+            .find(|p| p.id == id)
+            .ok_or_else(|| map_error("Unknown pedestrian"))?;
+        if p.accident_contact_id().is_some()
+            || matches!(p.behavior, PedestrianBehaviorState::SuddenCross { .. })
+        {
+            return Err(map_error("Pedestrian pace is controlled by an event"));
+        }
+        p.walk.instruction = pace;
+        p.walk.target_mps = speed;
+        if pace == PedestrianPace::Hold {
+            p.speed = 0.;
+        }
+        Ok(())
+    }
+    /// Desired free speed. The walking model still handles acceleration and obstacles.
+    pub fn set_pedestrian_speed(&mut self, id: u64, target_mps: f64) -> Result<(), CoreError> {
+        let pace = PedestrianPace::from_speed(target_mps)?;
+        self.set_walk_target(id, pace, Some(target_mps))
+    }
     pub fn pedestrian_model(&self) -> PedestrianModel {
         self.config.pedestrian_model
     }
@@ -205,10 +279,17 @@ impl OpenWorldTraffic {
         self.config.pedestrian_model = model;
     }
 
-    pub(super) fn walk_speed(&self, p: &NetworkPedestrian, free: f64, dt: f64) -> f64 {
+    pub(super) fn walk_speed(
+        &self,
+        p: &NetworkPedestrian,
+        free: f64,
+        dt: f64,
+        group: &[usize],
+    ) -> f64 {
         let mut gap = f64::INFINITY;
         let mut leader = 0.0;
-        for other in &self.pedestrians {
+        for &i in group {
+            let other = &self.pedestrians[i];
             if other.id == p.id {
                 continue;
             }
@@ -227,7 +308,11 @@ impl OpenWorldTraffic {
                     PedestrianBehaviorState::Crossing {
                         crosswalk_id: b, ..
                     },
-                ) if a == b && p.sidewalk_index == other.sidewalk_index => {
+                ) if a == b
+                    && p.sidewalk_index == other.sidewalk_index
+                    && (p.walk.crossing_shift - other.walk.crossing_shift).abs()
+                        < 2. * NetworkPedestrian::RADIUS =>
+                {
                     other.s_along_path - p.s_along_path
                 }
                 _ => continue,

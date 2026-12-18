@@ -100,9 +100,16 @@ impl OpenWorldTraffic {
             approach = self.network.next_approach(approach, lane, next);
             lane = next;
         }
+        self.install_tm_route(id, route)
+    }
+
+    pub(super) fn install_tm_route(&mut self, id: u64, route: &[usize]) -> Result<(), CoreError> {
+        let i = self.tm_actor_index(id)?;
+        let car = &mut self.vehicles[i];
         let driver = car.tm.get_or_insert_default();
         driver.route = route.iter().copied().collect();
         driver.manual = route.len();
+        car.trip = None;
         car.planned_successor = route.first().copied();
         Ok(())
     }
@@ -305,6 +312,11 @@ pub(super) fn plan(
     let mut heads = BTreeMap::<u64, (f64, u64)>::new();
     for car in cars.iter_mut().filter(|car| !car.is_cyclist()) {
         let lane = &network.driving_lanes[car.lane_index];
+        if car.planned_change(network).is_some() {
+            // The current lane's turn queue cannot carry over to the new approach.
+            car.tm.get_or_insert_default().arrival = None;
+            continue;
+        }
         let tm = car.tm.get_or_insert_default();
         if tm
             .route

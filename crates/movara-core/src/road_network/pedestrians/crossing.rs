@@ -102,6 +102,23 @@ pub(in crate::road_network) fn connect_crosswalk(
                 Vec3::new(p.x + sin * offset * sign, p.y - cos * offset * sign, p.z)
             })
             .collect::<Vec<_>>();
+        // The graph attaches at a centerline station. Stop the approach
+        // on the walking band facing the curb, with room for one body
+        // before the paint. Do not double back to the graph node.
+        let trim = |landing: Vec3, edge: Vec3, sidewalk: usize| {
+            let d = (edge.x - landing.x).hypot(edge.y - landing.y);
+            let inset = sidewalks[sidewalk]
+                .offset
+                .min((d - super::NetworkPedestrian::RADIUS).max(0.));
+            if inset > 0. {
+                blend_point(landing, edge, inset / d)
+            } else {
+                landing
+            }
+        };
+        let last = line.len() - 1;
+        line[0] = trim(line[0], line[1], a);
+        line[last] = trim(line[last], line[last - 1], b);
         if sign < 0. {
             line.reverse();
         }
@@ -112,6 +129,7 @@ pub(in crate::road_network) fn connect_crosswalk(
         directed: [directed(1.)?, directed(-1.)?],
         path: crossing_line(path)?,
         headings: ends,
+        half_width: crosswalk.width * 0.5,
         offset,
         group: crosswalk.signal_group,
         junction_id: crosswalk.signal_junction_id,

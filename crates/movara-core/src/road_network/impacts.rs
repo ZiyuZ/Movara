@@ -38,6 +38,7 @@ pub(super) struct DrivenPath {
     pub motion: braking::Motion,
     pub segments: Vec<(usize, f64, f64)>,
     pub change: Option<LaneChange>,
+    pub lateral: Option<super::lateral::Excursion>,
 }
 
 impl DrivenPath {
@@ -74,7 +75,11 @@ impl DrivenPath {
         if let Some(change) = change {
             change.pose(network, station, change.progress, self.motion.at(t).speed)
         } else {
-            network.sample_lane_pose(lane, station)
+            let mut pose = network.sample_lane_pose(lane, station)?;
+            if let Some(path) = self.lateral.filter(|p| p.active(lane, station)) {
+                path.apply(&mut pose, station);
+            }
+            Ok(pose)
         }
     }
 
@@ -623,6 +628,7 @@ mod tests {
         let path = DrivenPath {
             motion,
             segments: vec![(0, 0., 9.)],
+            lateral: None,
             change: None,
         };
         let samples = path.samples(&world.network, &start, 1.2, 2.).unwrap();

@@ -37,6 +37,12 @@ impl Precipitation {
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct EnvironmentState {
+    #[serde(default)]
+    pub wind_intensity: f64,
+    #[serde(default)]
+    pub puddle_cover: f64,
+    #[serde(default)]
+    pub fog_start_m: f64,
     pub sun_elevation_deg: f64,
     pub sun_azimuth_deg: f64,
     pub precipitation: Precipitation,
@@ -57,6 +63,10 @@ impl Default for EnvironmentState {
 }
 
 impl EnvironmentState {
+    /// Use the same transition as scenario events, including mixed precipitation.
+    pub fn interpolate(self, to: Self, fraction: f64) -> Self {
+        crate::events::blend_environment(self, to, fraction.clamp(0., 1.))
+    }
     pub const SUN_NOON: (f64, f64) = (56.0, 35.0);
     pub const SUN_MORNING: (f64, f64) = (22.0, -68.0);
     pub const SUN_GOLDEN: (f64, f64) = (13.0, 118.0);
@@ -65,6 +75,9 @@ impl EnvironmentState {
 
     pub const fn clear() -> Self {
         Self {
+            wind_intensity: 0.,
+            puddle_cover: 0.,
+            fog_start_m: 0.,
             sun_elevation_deg: Self::SUN_NOON.0,
             sun_azimuth_deg: Self::SUN_NOON.1,
             precipitation: Precipitation::None,
@@ -87,6 +100,8 @@ impl EnvironmentState {
 
     pub const fn rain() -> Self {
         Self {
+            wind_intensity: 0.35,
+            puddle_cover: 0.4,
             precipitation: Precipitation::Rain { intensity: 0.7 },
             fog_visibility_m: 350.0,
             cloud_cover: 0.85,
@@ -98,6 +113,7 @@ impl EnvironmentState {
 
     pub const fn snow() -> Self {
         Self {
+            wind_intensity: 0.2,
             precipitation: Precipitation::Snow { intensity: 0.7 },
             fog_visibility_m: 160.0,
             cloud_cover: 0.90,
@@ -109,6 +125,7 @@ impl EnvironmentState {
 
     pub const fn sandstorm() -> Self {
         Self {
+            wind_intensity: 0.85,
             precipitation: Precipitation::Sandstorm { intensity: 0.85 },
             fog_visibility_m: 85.0,
             cloud_cover: 0.85,
@@ -164,6 +181,9 @@ impl EnvironmentState {
             _ => 0.0,
         };
         Self {
+            wind_intensity: 0.,
+            puddle_cover: 0.,
+            fog_start_m: 0.,
             sun_elevation_deg,
             sun_azimuth_deg,
             precipitation,
@@ -206,6 +226,8 @@ impl EnvironmentState {
             | Precipitation::Sandstorm { intensity } => intensity,
         };
         for (field, value) in [
+            ("wind_intensity", self.wind_intensity),
+            ("puddle_cover", self.puddle_cover),
             ("road_wetness", self.road_wetness),
             ("snow_cover", self.snow_cover),
             ("sand_cover", self.sand_cover),
@@ -228,6 +250,11 @@ impl EnvironmentState {
             self.fog_visibility_m.is_finite() && self.fog_visibility_m > 0.0,
             "fog_visibility_m",
             "must be finite and positive",
+        )?;
+        require(
+            self.fog_start_m.is_finite() && self.fog_start_m >= 0.,
+            "fog_start_m",
+            "expected a nonnegative distance",
         )?;
         validate_friction(self.global_friction_scale, "global_friction_scale")
     }

@@ -2,6 +2,7 @@
 mod reference;
 pub(crate) mod roundabout;
 mod streets;
+pub mod traffic;
 use crate::{
     invalid,
     road_project::{JunctionDelta, JunctionIds, section},
@@ -73,6 +74,8 @@ pub struct RoadProject {
     layout: RoadLayout,
     source: Option<Arc<SourceDocument>>,
     history: History,
+    #[serde(default, skip_serializing_if = "traffic::PlanHistory::is_default")]
+    traffic: traffic::PlanHistory,
     #[serde(default, skip_serializing_if = "JunctionIds::is_empty")]
     junction_ids: JunctionIds,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -174,6 +177,7 @@ impl RoadProject {
             revision: 0,
             cloned_from: None,
             history: History::default(),
+            traffic: Default::default(),
             junction_ids: JunctionIds::default(),
             controls: BTreeMap::new(),
             layout: RoadLayout {
@@ -281,6 +285,7 @@ impl RoadProject {
     pub fn clone_project(&self) -> Self {
         Self {
             cloned_from: Some(self.base()),
+            traffic: self.traffic.fork(),
             layout: self.layout.clone(),
             controls: self.controls.clone(),
             junction_ids: self.junction_ids.clone(),
@@ -304,6 +309,7 @@ impl RoadProject {
     }
 
     fn validate_metadata(&self) -> Result<(), CoreError> {
+        self.traffic.validate()?;
         if self.project_id.is_nil()
             || self.cloned_from.is_some_and(|origin| {
                 origin.project_id.is_nil() || origin.project_id == self.project_id

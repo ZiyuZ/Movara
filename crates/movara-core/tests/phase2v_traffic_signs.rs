@@ -43,6 +43,34 @@ const MODELS: [TrafficModelPreset; 4] = [
 ];
 
 #[test]
+fn native_entry_can_stop_at_a_sign_just_inside_the_network() {
+    let mut sim = flow(
+        road(
+            1,
+            0.,
+            0.,
+            0.,
+            r#"<signal id="s" type="206" s="5.2" t="0" zOffset="0" dynamic="no" orientation="+"/>"#,
+        ),
+        0,
+        TrafficModelPreset::MovaraNative,
+    );
+    let entry = sim.network().entry_lanes[0];
+    sim.try_enter_vehicle(entry).unwrap().unwrap();
+    let mut stopped = false;
+    for _ in 0..500 {
+        sim.step(0.02).unwrap();
+        let car = &sim.vehicles()[0];
+        stopped |= car.speed < 0.05 && (2.4..=3.05).contains(&car.s_along_lane);
+        if car.s_along_lane > 6. {
+            assert!(stopped, "car crossed the stop sign without stopping");
+            return;
+        }
+    }
+    panic!("entry did not resume after yielding");
+}
+
+#[test]
 fn stop_once_before_line_then_resume_for_each_model() {
     for model in MODELS {
         let mut sim = single(

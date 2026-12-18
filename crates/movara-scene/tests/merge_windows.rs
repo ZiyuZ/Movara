@@ -48,6 +48,30 @@ fn build(p: &mut RoadProject, edits: Vec<LayoutEdit>) -> Result<SceneBuild, Core
 }
 
 #[test]
+fn position_queries_use_the_same_change_permissions_as_traffic() -> Result<(), CoreError> {
+    let b = project(3)?.build()?;
+    for side in [-1, 1] {
+        let pos = |rank, s| at(side * rank, if side < 0 { s } else { 240. - s });
+        let path = b.motor_path(&pos(1, 40.), &pos(3, 90.))?.unwrap();
+        let net = b.network.as_ref().unwrap();
+        assert_eq!(path.len(), 3);
+        let entry = path[0];
+        let route = net
+            .motor_routes_from(entry, 40.)?
+            .into_iter()
+            .find(|r| r.exit == path[2])
+            .unwrap();
+        assert_eq!(route.lanes, path);
+        assert!(b.motor_path(&pos(1, 40.), &pos(3, 63.))?.is_none());
+        assert!(b.motor_path(&pos(1, 40.), &pos(1, 39.))?.is_none());
+    }
+    let b = build(&mut project(2)?, vec![solid(25., 145.)])?;
+    assert!(b.motor_path(&at(-1, 30.), &at(-2, 150.))?.is_none());
+    assert!(b.motor_path(&at(-1, 30.), &at(-2, 170.))?.is_some());
+    Ok(())
+}
+
+#[test]
 fn no_upstream_teleport_or_late_launch_on_either_side() -> Result<(), CoreError> {
     for side in [-1, 1] {
         for mode in ["inner", "outer"] {

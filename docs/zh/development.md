@@ -41,7 +41,7 @@
 
 工作台入口负责组装标题栏、工作区、状态栏与浮层。会话、选择、绘制和仿真时钟各自管理状态。命令层负责把菜单、快捷键和面板操作交给同一组工程动作。资源树按场景建立索引，属性面板按所选对象分派检查器。平面视口独立处理相机、指针手势、命中与绘制，工具预览和提交共享几何计算。涉及通行与几何约束的操作由 Rust 校验。
 
-工作台表单使用共享控件。可拖动的数值使用 `NumberField`，单选下拉列表使用 `SelectField`，试跑时间使用 24 小时制的 `TimeField`。面板通过 `PanelScroll` 统一滚动。工程对话框与命令面板使用 `Modal` 管理焦点。输入法组字时保留键盘事件，按 `Esc` 依次处理当前编辑、弹层、临时平移与绘制工具。新增控件时在 `workbench/tests/fields.spec.ts` 验证中英文、主题、窄窗口、键盘操作和取消后的工程状态。
+工作台表单使用共享控件。两到三个固定的互斥选项优先使用 `ChoiceField`，直接显示选项和当前选择。较长或随工程变化的列表使用 `SelectField`。可拖动的数值使用 `NumberField`，复选框使用 `CheckField`，仿真时刻使用 24 小时制的 `TimeField`。悬停提示使用工作台的 `data-tooltip` 或 `iconTip`。面板通过 `PanelScroll` 统一滚动。工程对话框与命令面板使用 `Modal` 管理焦点。输入法组字时保留键盘事件，按 `Esc` 依次处理当前编辑、弹层、临时平移与绘制工具。新增控件时在 `workbench/tests/fields.spec.ts` 验证中英文、主题、窄窗口、键盘操作和取消后的工程状态。
 
 圆形道路、分隔式道路和手动匝道共用 `useRoadPlacement`，以工程坐标保存起点。修改环道、路口和端部匝道的几何时，宿主通过 `preview_edit` 在当前工程的副本上执行编辑，返回相对当前修订的地图变化。视口合并预览，工程保留原来的修订和撤销历史。切换对象、取消输入或收到新修订后丢弃过期响应。
 
@@ -50,6 +50,12 @@
 ```sh
 ./node_modules/.bin/playwright install chromium
 bun run test
+```
+
+在仓库根目录复测港湾大道的持续发车负载。以下命令使用 120 名行人、18 辆背景车和固定种子生成的车流，每 25 个仿真秒报告一次在场车数、平均单步耗时和实际倍速。计时包含仿真与快照序列化。浏览器端另测快照到达间隔与绘制间隔。
+
+```bash
+RAYON_NUM_THREADS=8 cargo test --locked --manifest-path workbench/host/Cargo.toml --bin movara-workbench harbor_playback_budget -- --ignored --nocapture
 ```
 
 React 负责面板与交互。高频帧直接更新渲染缓冲。平面地图独立绘制，透视与驾驶视图共用一个三维引擎。优先验证 WebGPU，WebGL2 按支持范围验收功能，单独报告性能。页面内独立运行的示例另行验证 WASM。

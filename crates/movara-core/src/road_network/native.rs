@@ -95,10 +95,12 @@ impl NetworkVehicle {
 pub(super) struct Frame {
     pub time: Option<f64>,
     cars: Vec<(usize, Occupant)>,
-    pub pedestrians: Vec<NetworkPedestrian>,
+    pub merge_requests: Vec<super::lane_change::MergeRequest>,
+    pub pedestrians: Vec<Arc<NetworkPedestrian>>,
     pub hazards: Vec<RoadHazard>,
     pub ego: Option<NetworkVehicle>,
     red: BTreeSet<usize>,
+    pub nearby: Vec<super::lateral::Body>,
     pub lane_views: Vec<super::lane_change::LaneView>,
     /// Last real sample for temporarily obscured actors, in sensor time.
     pub(super) remembered: BTreeMap<u64, f64>,
@@ -116,8 +118,7 @@ impl Frame {
         &mut self,
         previous: &Frame,
         world: &OpenWorldTraffic,
-        car: &NetworkVehicle,
-        config: PerceptionConfig,
+        vision: &super::visibility::Vision<'_>,
     ) -> Result<(), CoreError> {
         const MEMORY_S: f64 = 0.5;
         let Some(time) = previous.time else {
@@ -150,13 +151,13 @@ impl Frame {
             }
             let mut point = world.network.sample_lane_pose(lane, predicted)?.position;
             point.z += 0.8 * world.config.vehicle_height;
-            if !world.can_observe(car, point, Some(id), config) && retain(id) {
+            if !vision.can_observe(point, Some(id)) && retain(id) {
                 self.cars.push((lane, (id, predicted, speed)));
             }
         }
         for old in &previous.pedestrians {
             if !self.pedestrians.iter().any(|p| p.id == old.id)
-                && !world.observes_pedestrian(car, old, config).visible
+                && !vision.observes_pedestrian(old).visible
                 && retain(old.id)
             {
                 if let crate::PedestrianBehaviorState::WaitingAtCrosswalk { crosswalk_id } =
@@ -170,7 +171,7 @@ impl Frame {
         }
         for old in &previous.hazards {
             if !self.hazards.iter().any(|h| h.id == old.id)
-                && !world.observes_hazard(car, old, config).visible
+                && !vision.observes_hazard(old).visible
                 && retain(old.id)
             {
                 self.hazards.push(old.clone());
@@ -179,7 +180,7 @@ impl Frame {
         if let Some(old) = &previous.ego
             && self.ego.is_none()
             && !self.cars.iter().any(|(_, other)| other.0 == old.id)
-            && !world.observes_vehicle(car, old, config).visible
+            && !vision.observes_vehicle(old).visible
             && retain(old.id)
         {
             self.ego = Some(old.clone());
@@ -187,15 +188,45 @@ impl Frame {
         Ok(())
     }
 
-    // Constant-speed prediction stays on the observed lane. A hidden driver's
-    // route, acceleration and lane changes are never read to fill in gaps.
+    #[cfg(test)]
     pub fn occupants(&self, world: &OpenWorldTraffic) -> Vec<Vec<Occupant>> {
-        let age = world.event_time - self.time.unwrap_or(world.event_time);
-        let mut lanes = vec![Vec::new(); world.network.driving_lanes.len()];
-        for &(lane, (id, s, speed)) in &self.cars {
-            lanes[lane].push((id, s + age * speed, speed));
+        let mut scratch = LaneScratch::default();
+        scratch.project(self, world);
+        scratch.lanes
+    }
+}
+
+// A worker reuses its lane storage across drivers. Only lanes touched by
+// the previous sample need clearing. Each driver still sees its own frame.
+#[derive(Default)]
+pub(super) struct LaneScratch {
+    lanes: Vec<Vec<Occupant>>,
+    touched: Vec<usize>,
+}
+
+impl LaneScratch {
+    pub fn project(&mut self, frame: &Frame, world: &OpenWorldTraffic) -> &[Vec<Occupant>] {
+        for i in self.touched.drain(..) {
+            self.lanes[i].clear();
         }
-        lanes
+        self.lanes
+            .resize_with(world.network.driving_lanes.len(), Vec::new);
+        // Extrapolate along the observed lane only. Hidden route choices
+        // and acceleration are unavailable to the observer.
+        let age = world.event_time - frame.time.unwrap_or(world.event_time);
+        for &(lane, (id, s, speed)) in &frame.cars {
+            let row = &mut self.lanes[lane];
+            if row.is_empty() {
+                self.touched.push(lane);
+            }
+            row.push((id, s + age * speed, speed));
+        }
+        &self.lanes
+    }
+
+    pub fn take(&mut self) -> Vec<Vec<Occupant>> {
+        self.touched.clear();
+        std::mem::take(&mut self.lanes)
     }
 }
 
@@ -205,7 +236,8 @@ pub(super) struct Driver {
     next_sample: f64,
     pending: VecDeque<Arc<Frame>>,
     pub frame: Arc<Frame>,
-    records: BTreeMap<u64, NativeObservation>,
+    roster: Arc<[u64]>,
+    records: Arc<Vec<NativeObservation>>,
     sequence: u64,
     episode: Option<BrakeEpisode>,
     emergency: Option<(StopReason, u64)>,
@@ -356,47 +388,56 @@ impl Driver {
         self.custom.unwrap_or(world.config.native)
     }
 
+    #[cfg(test)]
     pub fn observe(
         &mut self,
         world: &OpenWorldTraffic,
         car: &NetworkVehicle,
     ) -> Result<(), CoreError> {
-        let config = self.config(world).perception;
+        self.observe_near(world, car, &super::spatial::Neighborhood::new(world))
+    }
+    pub fn observe_near(
+        &mut self,
+        world: &OpenWorldTraffic,
+        car: &NetworkVehicle,
+        near: &super::spatial::Neighborhood,
+    ) -> Result<(), CoreError> {
+        let mut config = self.config(world).perception;
+        if car.driver_profile.class.is_some() && self.custom.is_none() {
+            config.reaction_delay_s = car.driver_profile.reaction_delay_s;
+        }
         let now = world.event_time;
         let sampling = now + 1e-10 >= self.next_sample;
         let mut frame = Frame {
             time: Some(now),
             ..Frame::default()
         };
-        let mut previous = std::mem::take(&mut self.records);
+        let vision = super::visibility::Vision::indexed(world, car, config, near);
+        let mut sightings = Vec::with_capacity(vision.vehicles.len());
         let mut track = |id, sight: super::visibility::Sight| {
-            let visible = sight.visible;
-            let mut row = previous.remove(&id).unwrap_or(NativeObservation {
-                id,
-                ..Default::default()
-            });
-            row.visible = visible;
-            row.occluder_id = sight.occluder_id;
-            row.remembered = false;
-            row.available = false;
-            if visible {
-                row.first_visible_s.get_or_insert(now);
-                if sampling {
-                    row.first_detected_s.get_or_insert(now);
-                }
+            if sight.visible || sight.occluder_id.is_some() {
+                sightings.push((id, sight));
             }
-            self.records.insert(id, row);
-            sampling && visible
+            sampling && sight.visible
         };
-        for other in world.road_users().filter(|v| v.id != car.id) {
-            if !track(other.id, world.observes_vehicle(car, other, config)) {
+        for &i in &vision.vehicles {
+            let other = world.road_user_at(i);
+            if other.id == car.id || !track(other.id, vision.observes_index(i)) {
                 continue;
             }
+            frame
+                .nearby
+                .push(super::lateral::Body::observed(other, world.config));
             if world.ego_external_physics && other.id == world.vehicles[0].id {
                 frame.ego = Some(other.clone());
             } else {
                 let occupant = (other.id, other.s_along_lane, other.speed);
                 frame.cars.push((other.lane_index, occupant));
+                if (other.left_blinker || other.right_blinker)
+                    && let Some(request) = world.merge_request(other, car.lane_index)
+                {
+                    frame.merge_requests.push(request);
+                }
                 if let Some(change) = other.lane_change {
                     frame.cars.push((
                         change.target_lane,
@@ -409,14 +450,19 @@ impl Driver {
                 }
             }
         }
-        for other in world.pedestrians.iter().chain(&world.sidewalk_cyclists) {
-            if track(other.id, world.observes_pedestrian(car, other, config)) {
+        let range = config.range_m.min(world.environment.fog_visibility_m);
+        for i in near.walkers.ordered(car.pose.position, range) {
+            let other = &near.people[i];
+            if track(other.id, vision.observes_pedestrian(other)) {
                 // A crossing indication is sampled with the visible waiting
                 // pedestrian, so its later change cannot leak into an old frame.
                 if let crate::PedestrianBehaviorState::WaitingAtCrosswalk { crosswalk_id } =
                     other.behavior
                     && let Some(crossing) = &world.pedestrian_crossings[crosswalk_id as usize]
                     && crossing.color(&world.signals) == crate::SignalColor::Green
+                    // A visible queue on the crossing prevents entry from
+                    // either curb. Already crossing people always take priority.
+                    && !frame.nearby.iter().any(|b| b.speed<0.15 && crossing.occupied_by(*b))
                 {
                     frame.crossing_permitted.insert(crosswalk_id);
                 }
@@ -424,12 +470,12 @@ impl Driver {
             }
         }
         for other in &world.hazards {
-            if track(other.id, world.observes_hazard(car, other, config)) {
+            if track(other.id, vision.observes_hazard(other)) {
                 frame.hazards.push(other.clone());
             }
         }
         if sampling {
-            frame.lane_views = world.sample_lane_views(car, config)?;
+            frame.lane_views = world.sample_lane_views(car, config, &vision)?;
             let lane = &world.network.driving_lanes[car.lane_index];
             let lanes = [
                 Some(lane.index),
@@ -440,6 +486,12 @@ impl Driver {
                 .into_iter()
                 .flatten()
                 .chain(lane.successors.iter().copied())
+                .chain(
+                    world
+                        .approach_sections(car)
+                        .skip(1)
+                        .map(|(section, _)| section.index),
+                )
             {
                 let target = &world.network.driving_lanes[i];
                 if target.signal_junction_id.is_none() {
@@ -447,14 +499,14 @@ impl Driver {
                 }
                 if world.signal_samples[i]
                     .iter()
-                    .any(|&point| world.can_observe(car, point, None, config))
+                    .any(|&point| vision.can_observe(point, None))
                     && red_or_yellow(target, &world.signals)
                 {
                     frame.red.insert(i);
                 }
             }
             let previous = self.pending.back().unwrap_or(&self.frame);
-            frame.remember(previous, world, car, config)?;
+            frame.remember(previous, world, &vision)?;
             self.pending.push_back(Arc::new(frame));
             let period = config.sample_period_s;
             self.next_sample = if period > 1e-10 {
@@ -472,21 +524,56 @@ impl Driver {
         {
             self.frame = self.pending.pop_front().unwrap();
         }
-        let f = &self.frame;
-        for id in f
-            .cars
-            .iter()
-            .map(|(_, v)| v.0)
-            .chain(f.ego.iter().map(|v| v.id))
-            .chain(f.pedestrians.iter().map(|v| v.id))
-            .chain(f.hazards.iter().map(|v| v.id))
-        {
-            if let Some(row) = self.records.get_mut(&id) {
-                row.available = true;
-                row.remembered = f.remembered.contains_key(&id);
-            }
-        }
+        self.update_tracks(near.ids.clone(), sightings, now, sampling);
         Ok(())
+    }
+
+    // A distant, never-seen actor has no per-driver state. Keep first detection
+    // times across temporary loss of sight, but forget actors that have left.
+    fn update_tracks(
+        &mut self,
+        roster: Arc<[u64]>,
+        mut sightings: Vec<(u64, super::visibility::Sight)>,
+        now: f64,
+        sampling: bool,
+    ) {
+        sightings.sort_unstable_by_key(|&(id, _)| id);
+        let mut old = self.records.iter().peekable();
+        let mut rows = Vec::with_capacity(self.records.len().max(sightings.len()));
+        let hidden = |r: &&NativeObservation| {
+            r.first_visible_s.is_some() && roster.binary_search(&r.id).is_ok()
+        };
+        let lost = |r: &NativeObservation| NativeObservation {
+            visible: false,
+            occluder_id: None,
+            ..*r
+        };
+        for (id, sight) in sightings {
+            while let Some(r) = old.next_if(|r| r.id < id) {
+                if hidden(&r) {
+                    rows.push(lost(r));
+                }
+            }
+            let mut row = old
+                .next_if(|r| r.id == id)
+                .copied()
+                .unwrap_or(NativeObservation {
+                    id,
+                    ..Default::default()
+                });
+            row.visible = sight.visible;
+            row.occluder_id = sight.occluder_id;
+            if sight.visible {
+                row.first_visible_s.get_or_insert(now);
+                if sampling {
+                    row.first_detected_s.get_or_insert(now);
+                }
+            }
+            rows.push(row);
+        }
+        rows.extend(old.filter(hidden).map(lost));
+        self.records = Arc::new(rows);
+        self.roster = roster;
     }
 }
 
@@ -548,7 +635,41 @@ impl OpenWorldTraffic {
     ) -> Result<Vec<NativeObservation>, CoreError> {
         Ok(self
             .native_driver(vehicle_id)?
-            .map(|d| d.records.values().copied().collect())
+            .map(|d| {
+                // Materialize the full diagnostic table only on request.
+                let mut tracks = d.records.iter().peekable();
+                let mut rows: Vec<_> = d
+                    .roster
+                    .iter()
+                    .copied()
+                    .filter(|&id| id != vehicle_id)
+                    .map(|id| {
+                        tracks
+                            .next_if(|r| r.id == id)
+                            .copied()
+                            .unwrap_or(NativeObservation {
+                                id,
+                                ..Default::default()
+                            })
+                    })
+                    .collect();
+                let f = &d.frame;
+                for id in f
+                    .cars
+                    .iter()
+                    .map(|(_, v)| v.0)
+                    .chain(f.ego.iter().map(|v| v.id))
+                    .chain(f.pedestrians.iter().map(|v| v.id))
+                    .chain(f.hazards.iter().map(|v| v.id))
+                {
+                    if let Ok(i) = rows.binary_search_by_key(&id, |r| r.id) {
+                        let row = &mut rows[i];
+                        row.available = true;
+                        row.remembered = f.remembered.contains_key(&id);
+                    }
+                }
+                rows
+            })
             .unwrap_or_default())
     }
 

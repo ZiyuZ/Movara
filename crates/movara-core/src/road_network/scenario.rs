@@ -70,6 +70,12 @@ impl OpenWorldTraffic {
                     )
                 })?;
             if let Some(next) = action.next_lane_index {
+                if car.trip.is_some() {
+                    return Err(parameter_error(
+                        "next_lane_index",
+                        "cannot override an assigned trip",
+                    ));
+                }
                 let lane = &self.network.driving_lanes[car.lane_index];
                 if car.lane_change.is_some()
                     || !self
@@ -235,7 +241,8 @@ impl OpenWorldTraffic {
                     &self.curve_limits,
                     &self.lane_signs,
                     self.config,
-                    self.next_entity_id,
+                    self.driver_mix
+                        .assign(self.next_entity_id, self.config.heterogeneity),
                     lane,
                     station,
                 )
@@ -330,6 +337,7 @@ impl OpenWorldTraffic {
                     && event.target.filter.accepts(ego.pose, pose.position)
                 {
                     let mut p = NetworkPedestrian {
+                        planned: None,
                         accident: None,
                         id: self.next_entity_id,
                         pose,

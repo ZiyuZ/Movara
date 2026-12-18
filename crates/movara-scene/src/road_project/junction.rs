@@ -261,7 +261,9 @@ fn tangent_path(
         let incoming = along - outgoing * delta.cos();
         let tangent = incoming.min(outgoing);
         let r = tangent / (0.5 * delta.abs()).tan();
-        if !r.is_finite() || r <= WIDTH / 2. {
+        // Both walking and driving connectors follow their own centreline.
+        // A positive inside radius is required at the widest end.
+        if !r.is_finite() || r <= a.width.max(b.width) / 2. + 1e-8 {
             return Err(invalid(format!(
                 "Junction {id} has insufficient turning clearance"
             )));

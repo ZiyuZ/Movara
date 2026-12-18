@@ -595,3 +595,108 @@ fn brake_ids_and_single_car_tuning_survive_policy_changes_without_old_decisions(
         }
     }
 }
+
+#[test]
+fn native_vehicle_can_give_a_roadside_cone_space_without_leaving_its_lane() {
+    for side in [-1., 1.] {
+        let mut world = experiment(25., ideal());
+        world.clear_road_hazards();
+        let origin = world.vehicles()[0].pose.position;
+        let mut pos = origin;
+        pos.x += 26.;
+        pos.y += side * 1.37;
+        world.spawn_road_hazard(HazardKind::Cone, pos, 0.).unwrap();
+        let mut clearance = false;
+        for _ in 0..250 {
+            world.step(0.02).unwrap();
+            let v = &world.vehicles()[0];
+            let lateral = (v.pose.position.y - origin.y) * side;
+            assert!(lateral <= 1e-6 && lateral >= -0.8);
+            if (v.pose.position.x - pos.x).abs() < 0.5 {
+                assert!(lateral < -0.18, "insufficient lateral clearance {lateral}");
+                clearance = true;
+            }
+            assert!(world.native_impacts().is_empty());
+        }
+        assert!(clearance);
+        near(world.vehicles()[0].pose.position.y, origin.y);
+    }
+}
+
+#[test]
+fn update_the_return_path_for_a_second_obstacle_without_a_steering_jump() {
+    for side in [-1., 1.] {
+        let mut world = experiment(25., ideal());
+        world.clear_road_hazards();
+        let origin = world.vehicles()[0].pose.position;
+        let cone = |x, y| Vec3::new(origin.x + x, origin.y + y, origin.z);
+        world
+            .spawn_road_hazard(HazardKind::Cone, cone(26., 1.37), 0.)
+            .unwrap();
+        let mut cleared = [false; 2];
+        for tick in 0..390 {
+            let prev = world.vehicles()[0].pose;
+            if tick == 80 {
+                assert!(prev.position.y < origin.y - 0.18);
+                world
+                    .spawn_road_hazard(HazardKind::Cone, cone(49., side * 1.31), 0.)
+                    .unwrap();
+            }
+            world.step(0.02).unwrap();
+            let v = &world.vehicles()[0];
+            let y = v.pose.position.y - origin.y;
+            let x = v.pose.position.x - origin.x;
+            assert!(
+                (v.pose.yaw - prev.yaw).abs() < 0.01 && y.abs() < 0.8,
+                "{tick} {x} {y}"
+            );
+            assert!(world.native_impacts().is_empty());
+            for (i, (station, sign)) in [(26., 1.), (49., side)].into_iter().enumerate() {
+                if (x - station).abs() < 0.2 {
+                    assert!(y * sign < -0.18, "{i} {x} {y} {side}");
+                    cleared[i] = true;
+                }
+            }
+        }
+        assert_eq!(cleared, [true, true]);
+        near(world.vehicles()[0].pose.position.y, origin.y);
+    }
+}
+
+#[test]
+fn a_blocked_return_requires_braking_and_the_stopped_car_cannot_slide() {
+    let mut world = experiment(25., ideal());
+    world.clear_road_hazards();
+    let origin = world.vehicles()[0].pose.position;
+    let mut cone = origin;
+    cone.x += 26.;
+    cone.y += 1.37;
+    world.spawn_road_hazard(HazardKind::Cone, cone, 0.).unwrap();
+    for _ in 0..65 {
+        world.step(0.02).unwrap();
+    }
+    assert!(world.vehicles()[0].pose.position.y < origin.y - 0.18);
+    let mut cargo = origin;
+    cargo.x += 42.;
+    let id = world
+        .spawn_road_hazard(HazardKind::FallenCargo, cargo, 0.)
+        .unwrap();
+    let mut held = None;
+    for _ in 0..350 {
+        world.step(0.02).unwrap();
+        let v = &world.vehicles()[0];
+        assert!(world.native_impacts().is_empty());
+        if v.speed == 0. {
+            assert_eq!(v.longitudinal_step.unwrap().stop_id, Some(id));
+            assert!(v.pose.position.x < cargo.x - 3.);
+            assert_eq!(v.pose, *held.get_or_insert(v.pose));
+        }
+    }
+    assert!(held.is_some());
+    world.clear_road_hazards();
+    for _ in 0..350 {
+        world.step(0.02).unwrap();
+    }
+    assert!(world.vehicles()[0].pose.position.x > cargo.x + 5.);
+    near(world.vehicles()[0].pose.position.y, origin.y);
+}

@@ -26,6 +26,41 @@ fn rear_lookback(limit: f64, speed: f64, age: f64, horizon: f64, headway: f64) -
     limit * age + (limit * headway).max((limit - speed).max(0.) * horizon)
 }
 
+// Express upstream stations on the target axis. Visit the closest path
+// first so a shared predecessor or a roundabout is only examined once.
+fn approaches<'a>(
+    network: &'a RoadNetwork,
+    target: &DirectedLane,
+    range: f64,
+) -> Vec<(&'a DirectedLane, f64)> {
+    use std::{
+        cmp::Reverse,
+        collections::{BTreeSet, BinaryHeap},
+    };
+    let mut pending = BinaryHeap::from([Reverse((0u64, target.index))]);
+    let mut seen = BTreeSet::new();
+    let mut result = vec![];
+    while let Some(Reverse((bits, id))) = pending.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        let lane = &network.driving_lanes[id];
+        let offset = f64::from_bits(bits) + if id == target.index { 0. } else { lane.length };
+        if id != target.index {
+            result.push((lane, offset));
+        }
+        if offset < range {
+            for &previous in &lane.predecessors {
+                pending.push(Reverse((offset.to_bits(), previous)));
+            }
+        }
+    }
+    result
+}
+
+mod courtesy;
+pub(super) use courtesy::MergeRequest;
+
 /// Contiguous sight distance on a neighboring lane, measured at sample time.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct LaneView {
@@ -39,21 +74,30 @@ impl OpenWorldTraffic {
         &self,
         car: &NetworkVehicle,
         config: super::PerceptionConfig,
+        vision: &super::visibility::Vision<'_>,
     ) -> Result<Vec<LaneView>, CoreError> {
         let lane = &self.network.driving_lanes[car.lane_index];
         let mut views = Vec::new();
         if car.lane_change.is_some() || car.lane_change_cooldown_s > MAX_VIEW_AGE_S {
             return Ok(views);
         }
+        // An assigned trip can only use the planned side until a review.
+        // Keep both sides when a new decision can still use this sample.
+        let planned = car.planned_change(&self.network);
+        let committed =
+            car.motor_trip().is_some() && !car.review_due(self.event_time + MAX_VIEW_AGE_S + 1e-9);
         for index in [lane.left_adjacent_lane, lane.right_adjacent_lane]
             .into_iter()
             .flatten()
         {
+            if committed && planned != Some(index) {
+                continue;
+            }
             let target = &self.network.driving_lanes[index];
             let station = lane.parallel_station(target, car.s_along_lane);
             // Test the near side of a car, as in observes_vehicle. Stop at the
             // first blind interval even if the road becomes visible again.
-            let visible = |s| -> Result<bool, CoreError> {
+            let visible = |index, s| -> Result<bool, CoreError> {
                 let pose = self.network.sample_lane_pose(index, s)?;
                 let (sin, cos) = pose.yaw.sin_cos();
                 let mut point = pose.position;
@@ -63,9 +107,9 @@ impl OpenWorldTraffic {
                 point.x -= side * sin;
                 point.y += side * cos;
                 point.z += 0.8 * self.config.vehicle_height;
-                Ok(self.can_observe(car, point, None, config))
+                Ok(vision.sees_lane(point))
             };
-            if !visible(station)? {
+            if !visible(index, station)? {
                 continue;
             }
             // Bound the scan by the maneuver envelope. A reused frame must
@@ -93,16 +137,37 @@ impl OpenWorldTraffic {
                 for step in 1..=steps {
                     let s = (station + direction * PROBE_STEP_M * f64::from(step))
                         .clamp(0., target.length);
-                    if s == end || !visible(s)? {
+                    if s == end || !visible(index, s)? {
                         break;
                     }
                     end = s;
                 }
                 Ok(end)
             };
+            let mut behind = scan(-1., rear)?;
+            if !target.predecessors.is_empty()
+                && behind == 0.
+                && car.planned_change(&self.network) == Some(index)
+                && rear > station
+            {
+                // A section boundary is not a blind spot. Probe every approach
+                // that could feed a follower into this short target lane.
+                behind = station - rear;
+                for (previous, offset) in approaches(&self.network, target, rear - station) {
+                    let mut at = previous.length;
+                    while at > 0. && at - offset > behind {
+                        let next = (at - PROBE_STEP_M).max(0.);
+                        if !visible(previous.index, next)? {
+                            behind = behind.max(at - offset);
+                            break;
+                        }
+                        at = next;
+                    }
+                }
+            }
             views.push(LaneView {
                 lane: index,
-                rear: scan(-1., rear)?,
+                rear: behind,
                 front: scan(1., front)?,
             });
         }
@@ -295,6 +360,11 @@ impl Neighbors {
         if target.predecessors.is_empty() {
             rear = rear.max(0.);
         }
+        if vehicle.planned_change(&world.network) == Some(target.index) {
+            // The longitudinal controller keeps the vehicle inside both
+            // lane ends until the lane change has physically completed.
+            front = front.min(target.length);
+        }
         view.rear <= rear && view.front >= front
     }
 
@@ -333,24 +403,17 @@ impl Neighbors {
         at: f64,
     ) -> Self {
         let mut gap = Self::at(&occupants[target.index], vehicle_id, at);
-        let mut lane = target;
-        let mut offset = 0.;
-        while gap.behind.is_none() && at + offset < 60. {
-            let [previous] = lane.predecessors.as_slice() else {
-                break;
-            };
-            let upstream = &network.driving_lanes[*previous];
-            if upstream.is_junction_lane
-                || upstream.successors.len() != 1
-                || upstream.index == target.index
-            {
-                break;
+        if !target.predecessors.is_empty() && gap.behind.is_none() && at < 60. {
+            for (upstream, offset) in approaches(network, target, 60. - at) {
+                if let Some((id, s, v)) =
+                    Self::at(&occupants[upstream.index], vehicle_id, f64::INFINITY).behind
+                    && gap
+                        .behind
+                        .is_none_or(|(_, previous, _)| s - offset > previous)
+                {
+                    gap.behind = Some((id, s - offset, v));
+                }
             }
-            offset += upstream.length;
-            gap.behind = Self::at(&occupants[*previous], vehicle_id, f64::INFINITY)
-                .behind
-                .map(|(id, s, v)| (id, s - offset, v));
-            lane = upstream;
         }
         gap
     }
@@ -372,6 +435,60 @@ impl OpenWorldTraffic {
         params.comfort_decel * self.effective_friction_at(car.pose.position)
     }
 
+    // A trip specifies which lane to reach. Within a continuous legal opening
+    // the driver decides when to start looking for a gap. Do not pass up an
+    // earlier opening across a solid line, or postpone an explicit merge.
+    fn prepare_trip_change(
+        &self,
+        car: &NetworkVehicle,
+        occupants: &LaneOccupants,
+        target: usize,
+        horizon: f64,
+    ) -> bool {
+        let lane = &self.network.driving_lanes[car.lane_index];
+        let path = car.motor_trip().unwrap().remaining();
+        let window = self.lane_permissions.deadline(&self.network, path).unwrap();
+        let s = car.s_along_lane;
+        if lane.merge_into.is_some()
+            || s < window.first_start
+            || !lane.permits_motor_interval(s, window.last_start.max(s))
+        {
+            return true;
+        }
+        // Estimate approach speed even when starting from rest. Reserve
+        // signalling, gap search, and the cooldown before each extra shift.
+        let profile = car.driver_profile;
+        let approach = car
+            .speed
+            .max(self.config.cruise_speed_mps.min(lane.speed_limit_at(s)));
+        let shifts = path
+            .windows(2)
+            .take_while(|pair| {
+                self.lane_permissions
+                    .openings(pair[0], pair[1])
+                    .next()
+                    .is_some()
+            })
+            .count();
+        let lookahead = horizon
+            + profile.reaction_delay_s
+            + 4. * profile.headway_scale
+            + (shifts.saturating_sub(1) as f64) * (COOLDOWN_S + horizon);
+        let prepare = (approach * lookahead).max(2. * MIN_CHANGE_ROOM_M);
+        if window.last_start - s <= prepare {
+            return true;
+        }
+        // Only the driver's own view can bring the decision forward.
+        let other = &self.network.driving_lanes[target];
+        [(lane.index, s), (target, lane.parallel_station(other, s))]
+            .into_iter()
+            .any(|(index, at)| {
+                Neighbors::at(&occupants[index], car.id, at)
+                    .ahead
+                    .is_some_and(|(_, pos, speed)| speed < 0.5 * approach && pos - at <= prepare)
+            })
+    }
+
     pub(super) fn plan_lane_change(
         &self,
         vehicle: &mut NetworkVehicle,
@@ -379,6 +496,7 @@ impl OpenWorldTraffic {
         signals: &JunctionSignalController,
         view: Option<&super::native::Frame>,
         dt: f64,
+        requested: Option<usize>,
     ) -> Result<(), CoreError> {
         let params = driver_parameters(self.traffic_model_params(), vehicle.driver_profile);
         let grip = self.effective_friction_at(vehicle.pose.position);
@@ -393,7 +511,7 @@ impl OpenWorldTraffic {
         } else {
             vehicle.lc2013.approach(vehicle.speed, dt);
         }
-        if vehicle.is_cyclist() || vehicle.lane_change.is_some() {
+        if vehicle.is_cyclist() || vehicle.lane_change.is_some() || vehicle.lateral.is_some() {
             return Ok(());
         }
         let adjacent = [lane.left_adjacent_lane, lane.right_adjacent_lane];
@@ -414,7 +532,8 @@ impl OpenWorldTraffic {
                 .any(|&index| self.network.driving_lanes[index].is_junction_lane)
         };
 
-        if vehicle.planned_successor.is_none()
+        if requested.is_none()
+            && vehicle.planned_successor.is_none()
             && (25.0..=60.0).contains(&remaining)
             && adjacent
                 .clone()
@@ -463,6 +582,12 @@ impl OpenWorldTraffic {
         {
             return Ok(());
         }
+        if view.is_some()
+            && let Some(target) = vehicle.planned_change(&self.network)
+            && !self.prepare_trip_change(vehicle, occupants, target, horizon)
+        {
+            return Ok(());
+        }
         let carla_tm = self.traffic_model() == crate::TrafficModelPreset::CarlaTm;
         let (politeness_scale, threshold_scale) = if carla_tm {
             // Preserve the CarlaTm calibration at its default aggression of 1.4.
@@ -474,7 +599,10 @@ impl OpenWorldTraffic {
         let threshold = threshold * (threshold_scale / params.lane_change_aggression);
         // During a mandatory merge the longitudinal planner already stops
         // short of both lane ends while lateral motion completes.
-        if !dropping && remaining < speed * (duration + SIGNAL_LEAD_S) + 7.0 {
+        if !dropping
+            && vehicle.planned_change(&self.network).is_none()
+            && remaining < speed * (duration + SIGNAL_LEAD_S) + 7.0
+        {
             return Ok(());
         }
         let here = Neighbors::at(&occupants[lane.index], vehicle.id, station);
@@ -705,12 +833,14 @@ impl OpenWorldTraffic {
                     }
                 }
             }
-            if !self.may_change_lane(vehicle, target.index, horizon)
+            if requested.is_some_and(|i| i != target.index)
+                || !self.may_change_lane(vehicle, target.index, horizon)
                 || !target.can_traverse_from(target_s)
                 || target.length - target_s < TARGET_ROOM_M
-                || matches!(drop, Some(LaneDrop::Adjacent(_)))
-                || (target.successors.is_empty() && !lane.successors.is_empty())
-                || (is_approach(lane) && !is_approach(target))
+                || (vehicle.planned_change(&self.network) != Some(target.index)
+                    && (matches!(drop, Some(LaneDrop::Adjacent(_)))
+                        || (target.successors.is_empty() && !lane.successors.is_empty())
+                        || (is_approach(lane) && !is_approach(target))))
             {
                 continue;
             }
@@ -722,7 +852,8 @@ impl OpenWorldTraffic {
                 && matches!(drop, Some(LaneDrop::Current(end))
                     if end - station - speed * dt < vehicle.lc2013.merge_range(
                         lane.left_adjacent_lane == Some(target.index), length + params.min_gap_m));
-            let required = lane.merge_into == Some(target.index)
+            let required = requested == Some(target.index)
+                || lane.merge_into == Some(target.index)
                 || merge
                 || vehicle.planned_successor.is_some_and(|index| {
                     !lane.successors.contains(&index) && target.successors.contains(&index)
@@ -864,14 +995,20 @@ impl OpenWorldTraffic {
             }
         }
         if let Some((_, _, target_lane)) = best {
-            vehicle.lc2013 = LaneChangeMemory::default();
-            vehicle.lane_change = Some(LaneChange {
+            let change = LaneChange {
                 source_lane: lane.index,
                 target_lane,
                 progress: 0.0,
                 duration_s: duration,
                 signal_lead_s: SIGNAL_LEAD_S,
-            });
+            };
+            if let Some(frame) = view
+                && self.pedestrian_blocks_change(vehicle, change, frame, params.max_accel)?
+            {
+                return Ok(());
+            }
+            vehicle.lc2013 = LaneChangeMemory::default();
+            vehicle.lane_change = Some(change);
         }
         Ok(())
     }

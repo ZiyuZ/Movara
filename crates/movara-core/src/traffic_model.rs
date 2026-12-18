@@ -19,6 +19,8 @@ pub enum DriverStyle {
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct DriverProfile {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class: Option<usize>,
     pub style: DriverStyle,
     pub speed_scale: f64,
     pub headway_scale: f64,
@@ -29,6 +31,7 @@ pub struct DriverProfile {
 impl Default for DriverProfile {
     fn default() -> Self {
         Self {
+            class: None,
             style: DriverStyle::Standard,
             speed_scale: 1.0,
             headway_scale: 1.0,
@@ -62,6 +65,7 @@ pub fn sample_driver_profile(vehicle_id: u64, heterogeneity: f64) -> DriverProfi
         )
     };
     DriverProfile {
+        class: None,
         style,
         speed_scale: 1.0 + (speed - 1.0) * heterogeneity,
         headway_scale: 1.0 + (headway - 1.0) * heterogeneity,
@@ -634,5 +638,93 @@ mod tests {
         };
         assert!(speed(1.0) > speed(3.5));
         assert!(speed(3.5) > speed(8.0));
+    }
+}
+
+/// A population shares a model and road rules. Each driver keeps one sample
+/// for its lifetime, independent of route choices and admission retries.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DriverClass {
+    pub name: String,
+    pub share: f64,
+    pub style: DriverStyle,
+    pub speed_scale: f64,
+    pub headway_scale: f64,
+    pub accel_scale: f64,
+    pub reaction_delay_s: f64,
+    pub variation: f64,
+}
+pub fn validate_driver_classes(classes: &[DriverClass]) -> Result<(), CoreError> {
+    if classes.is_empty() {
+        return Ok(());
+    }
+    let mut names = std::collections::BTreeSet::new();
+    let mut sum = 0.;
+    for c in classes {
+        if c.name.trim().is_empty()
+            || !names.insert(c.name.trim())
+            || !(0.0..=1.).contains(&c.share)
+            || !(0.0..=0.9).contains(&c.variation)
+            || !(0.0..=3.).contains(&c.reaction_delay_s)
+            || [c.speed_scale, c.headway_scale, c.accel_scale]
+                .iter()
+                .any(|v| !(0.1..=4.).contains(v))
+        {
+            return Err(crate::road_layout::parameter_error(
+                "drivers",
+                "Invalid driver type or duplicate name",
+            ));
+        }
+        sum += c.share;
+    }
+    if (sum - 1.).abs() > 1e-7 {
+        return Err(crate::road_layout::parameter_error(
+            "drivers",
+            "Driver shares must total 100%",
+        ));
+    }
+    Ok(())
+}
+#[derive(Debug, Clone)]
+pub(crate) struct DriverMix {
+    pub classes: Vec<DriverClass>,
+    pub seed: u64,
+}
+impl DriverMix {
+    pub fn assign(&self, id: u64, heterogeneity: f64) -> (u64, DriverProfile) {
+        if self.classes.is_empty() {
+            return (id, sample_driver_profile(id, heterogeneity));
+        }
+        let mut rng = DeterministicRng::from_seed_and_entity(self.seed ^ 0x445249564552, id);
+        let mut draw = rng.next_f64();
+        let (i, c) = self
+            .classes
+            .iter()
+            .enumerate()
+            .find(|(_, c)| {
+                draw -= c.share;
+                draw < 0.
+            })
+            .unwrap_or_else(|| {
+                self.classes
+                    .iter()
+                    .enumerate()
+                    .rfind(|(_, c)| c.share > 0.)
+                    .unwrap()
+            });
+        let mut sample =
+            |center: f64| center * (1. + c.variation * (rng.next_f64() - rng.next_f64()));
+        (
+            id,
+            DriverProfile {
+                class: Some(i),
+                style: c.style,
+                speed_scale: sample(c.speed_scale),
+                headway_scale: sample(c.headway_scale),
+                accel_scale: sample(c.accel_scale),
+                reaction_delay_s: sample(c.reaction_delay_s),
+            },
+        )
     }
 }

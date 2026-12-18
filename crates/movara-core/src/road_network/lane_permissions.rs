@@ -16,6 +16,9 @@ struct Restriction {
 #[derive(Debug, Clone)]
 pub(super) struct LanePermissions {
     restrictions: Vec<Vec<Restriction>>,
+    changes: Vec<Vec<MergeWindow>>,
+    exit: Vec<bool>,
+    pub(super) guidance: std::sync::Arc<super::routing::Guidance>,
     merges: BTreeMap<usize, Vec<MergeWindow>>,
 }
 
@@ -30,6 +33,8 @@ pub struct MergeWindow {
 }
 
 impl MergeWindow {
+    pub const MIN_TRAVEL_M: f64 = MIN_CHANGE_ROOM_M;
+
     /// Earliest target station reachable under the static reservation.
     /// Project the completed movement, not the point where it started.
     pub fn arrival(&self, net: &RoadNetwork, source: usize, station: f64) -> Option<f64> {
@@ -48,6 +53,11 @@ impl MergeWindow {
 }
 
 impl RoadNetwork {
+    /// Legal change intervals per source lane, in driving order.
+    pub fn lane_change_windows(&self) -> Result<Vec<Vec<MergeWindow>>, CoreError> {
+        Ok(LanePermissions::build(self)?.changes)
+    }
+
     pub fn merge_windows(&self) -> Result<BTreeMap<usize, Vec<MergeWindow>>, CoreError> {
         Ok(LanePermissions::build(self)?.merges)
     }
@@ -121,7 +131,37 @@ impl LanePermissions {
             }
             merges.insert(lane.index, windows);
         }
+        let mut changes = vec![vec![]; network.driving_lanes.len()];
+        for lane in &network.driving_lanes {
+            if lane.is_junction_lane || lane.bicycle_only {
+                continue;
+            }
+            for next in [lane.left_adjacent_lane, lane.right_adjacent_lane]
+                .into_iter()
+                .flatten()
+            {
+                let target = &network.driving_lanes[next];
+                if target.is_junction_lane
+                    || target.road_s_direction != lane.road_s_direction
+                    || target.key.road_id != lane.key.road_id
+                    || target.key.section_index != lane.key.section_index
+                    || lane.merge_into.is_some_and(|m| m != next)
+                {
+                    continue;
+                }
+                changes[lane.index].extend(Self::windows(lane, target, &rules[lane.index]));
+            }
+        }
+        let mut exit = vec![false; network.driving_lanes.len()];
+        for &id in &network.exit_lanes {
+            *exit
+                .get_mut(id)
+                .ok_or_else(|| map_error("Invalid motor exit lane"))? = true;
+        }
         Ok(Self {
+            exit,
+            guidance: Default::default(),
+            changes,
             restrictions: rules,
             merges,
         })
@@ -192,6 +232,98 @@ impl LanePermissions {
             first = first.max(after);
         }
         windows
+    }
+
+    pub(super) fn is_exit(&self, lane: usize) -> bool {
+        self.exit[lane]
+    }
+
+    pub(super) fn openings(
+        &self,
+        from: usize,
+        to: usize,
+    ) -> impl DoubleEndedIterator<Item = &MergeWindow> {
+        self.changes[from].iter().filter(move |w| w.target == to)
+    }
+
+    /// Reserve the next change before setting a deadline for this one.
+    /// A driver may take an earlier gap, but must not exhaust a later opening.
+    pub(super) fn deadline(&self, net: &RoadNetwork, path: &[usize]) -> Option<MergeWindow> {
+        let (&source, rest) = path.split_first()?;
+        let &target = rest.first()?;
+        let mut window = self.openings(source, target).next_back()?.clone();
+        if let Some(next) = self.deadline(net, rest) {
+            let limit = net.driving_lanes[target]
+                .parallel_station(&net.driving_lanes[source], next.last_start);
+            window = self
+                .openings(source, target)
+                .rev()
+                .find(|w| w.first_start + MIN_CHANGE_ROOM_M <= limit + 1e-7)?
+                .clone();
+            window.end = window.end.min(limit);
+            window.last_start = window.last_start.min(limit - MIN_CHANGE_ROOM_M);
+        }
+        Some(window)
+    }
+
+    /// Stagger queues for opposing shifts at adjacent exits. Waiting
+    /// abreast at both final launch points leaves no way to exchange lanes.
+    /// This changes the braking aim only, never the permitted interval.
+    pub(super) fn planned_wait(
+        &self,
+        net: &RoadNetwork,
+        path: &[usize],
+        window: &MergeWindow,
+        spacing: f64,
+    ) -> f64 {
+        let wait = window.wait_at().min(window.last_start);
+        let source = path[0];
+        let lane = &net.driving_lanes[source];
+        if !self.is_exit(source) || !self.is_exit(window.target) {
+            return wait;
+        }
+        let Some(reverse) = self.openings(window.target, source).next_back() else {
+            return wait;
+        };
+        let other = net.driving_lanes[window.target]
+            .parallel_station(lane, reverse.wait_at().min(reverse.last_start));
+        let last = self.openings(source, window.target).next_back().unwrap();
+        if (other - last.wait_at().min(last.last_start)).abs() >= spacing {
+            return wait;
+        }
+        // Each additional shift needs room for both staggered queues.
+        // The physical deadline still bounds the aim on short openings.
+        let slot = spacing + MERGE_BUFFER_M;
+        let extra = path[1..]
+            .windows(2)
+            .take_while(|p| self.openings(p[0], p[1]).next().is_some())
+            .count();
+        let left = usize::from(lane.left_adjacent_lane == Some(window.target));
+        (other - (2 * extra + left) as f64 * slot)
+            .max(window.first_start + MERGE_BUFFER_M)
+            .min(wait)
+    }
+
+    /// Look across short connectors before entering a section with a
+    /// mandatory change. A missed gap must still leave braking distance.
+    pub(super) fn distance_to_change(
+        &self,
+        net: &RoadNetwork,
+        path: &[usize],
+        station: f64,
+        spacing: f64,
+    ) -> Option<f64> {
+        let mut distance = -station;
+        for (i, &lane) in path.iter().enumerate() {
+            if let Some(w) = self.deadline(net, &path[i..]) {
+                return Some((distance + self.planned_wait(net, &path[i..], &w, spacing)).max(0.));
+            }
+            distance += net.driving_lanes[lane].length;
+            if distance > 120. {
+                break;
+            }
+        }
+        None
     }
 
     pub(super) fn final_window(&self, lane: usize) -> Option<&MergeWindow> {

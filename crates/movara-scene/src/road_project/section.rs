@@ -132,7 +132,8 @@ pub(crate) fn set_walk(side: &mut Vec<LaneSpec>, sign: i32, enabled: bool) {
 }
 
 pub(crate) fn sidewalks(road: &RoadSpec, at: f64) -> [f64; 2] {
-    let s = &road.lane_sections[0];
+    let s = &road.lane_sections[index_at(road, at)];
+    let at = at - s.s;
     [&s.right, &s.left].map(|side| {
         side.last()
             .filter(|l| l.lane_type == "sidewalk")
@@ -147,6 +148,12 @@ pub(crate) fn index_at(road: &RoadSpec, s: f64) -> usize {
 }
 
 pub(crate) fn clearance_span(road: &RoadSpec, s: f64) -> f64 {
+    let [right, left] = clearance_sides(road, s);
+    right.max(left)
+}
+
+/// Distances from the road axis, in order of negative then positive lateral offset.
+pub(crate) fn clearance_sides(road: &RoadSpec, s: f64) -> [f64; 2] {
     let section = &road.lane_sections[index_at(road, s)];
     let s = s - section.s;
     // Existing clearance includes a standard two-metre walk. Reserve any
@@ -163,7 +170,7 @@ pub(crate) fn clearance_span(road: &RoadSpec, s: f64) -> f64 {
             })
             .sum::<f64>()
     };
-    reach(&section.left).max(reach(&section.right))
+    [reach(&section.right), reach(&section.left)]
 }
 
 pub(crate) fn profile(road: &RoadSpec, at: f64) -> [Vec<f64>; 2] {

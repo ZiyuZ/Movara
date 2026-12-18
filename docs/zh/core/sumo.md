@@ -134,11 +134,18 @@ Krauss 和三种 IDM 预设在非路口路段采用 [LC2013 的战略前视](htt
 
 ## 复现
 
-在仓库根目录执行以下命令即可使用已提交的参考数据，查看各组最大误差。
+[SUMO 官方回归测试](https://sumo.dlr.de/docs/Developer/Tests.html)用预先保存的输出检查软件行为。[逐车轨迹输出](https://sumo.dlr.de/docs/Simulation/Output/FCDOutput.html)可记录每个仿真步的位置和速度。Movara 使用本仓库定义的工况，调用指定版本的原生程序生成比较基准。这组数据用于验证实现之间的差异。行为标定还需要实测数据。
 
-```sh
-cargo test -p movara-core --test sumo_reference --test sumo_lane_change -- --nocapture
-```
+在仓库根目录选择一条命令。
+
+| 命令 | 数据与用途 |
+| --- | --- |
+| `just verify-sumo` | 读取已提交的参考数据，核对 Rust 运行结果。无需安装 SUMO |
+| `just verify-sumo-native` | 用 uv 隔离运行 SUMO、TraCI 和 sumolib 1.24.0。在 `.cache/sumo-check.*` 生成新轨迹，逐文件核对后运行前一项。终端输出本次参考目录，原数据保持不变 |
+
+先看原生输出能否重现，再看 Movara 的误差。原生数据出现差异时，按输出路径检查对应 CSV。双车的 `road` 行依次给出最大位置和速度误差。绿灯队列的 `Queue maximum errors` 依次给出起步时刻、通过时刻和车头时距的最大误差，单位为秒。高负荷汇入的 `High load MAE` 分别统计 90 秒通过量、末车完成时间和最长等待时间的平均绝对误差。不同工况分别规定容差。
+
+### 维护仓库参考数据
 
 以下命令在 Linux 隔离环境中重新生成[固定需求记录](../../../crates/movara-core/tests/sumo/generate_flow.py)、[绿灯与急刹记录](../../../crates/movara-core/tests/sumo/generate_interactions.py)、[内核轨迹](../../../crates/movara-core/tests/sumo/longitudinal.csv)、[路网轨迹](../../../crates/movara-core/tests/sumo/road.csv)和[四组换道事件文件](../../../crates/movara-core/tests/sumo/generate_lanes.py)。[生成脚本](../../../crates/movara-core/tests/sumo/generate.py) 核对二进制版本并将临时路网写入仓库缓存。
 

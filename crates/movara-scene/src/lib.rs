@@ -6,6 +6,10 @@ mod exchange;
 pub use exchange::OpenDriveExport;
 mod project;
 pub use project::ramp::{RampGuide, ramp_guide};
+pub use project::traffic::{
+    DriverSettings, GeneratorSettings, PlanEnvironment, PlannedFlow, TrafficPlan, TrafficPlans,
+    WeatherPreset,
+};
 pub use project::{
     AccessMovement, AccessPreview, ApproachControl, ApproachLayout, ApproachSign, ArmBinding,
     JunctionControl, JunctionGeometry, LaneInterval, LaneLocation, LanePort, LaneReview,
@@ -231,7 +235,7 @@ mod tests {
             serde_json::json!({"format":"movara.scene","version":1,"network":key}).to_string(),
         )
         .unwrap();
-        let mut original = load_network(&source).unwrap();
+        let original = load_network(&source).unwrap();
         fs::remove_file(source).unwrap();
         let loaded = load_network(&manifest).unwrap();
         assert_eq!(loaded, original);
@@ -242,11 +246,14 @@ mod tests {
         assert!(decode(&serde_json::to_vec(&json).unwrap()).is_err());
         json.as_object_mut().unwrap().remove("road_markings");
         json.as_object_mut().unwrap().remove("road_surfaces");
-        original.road_markings.clear();
-        original.road_surfaces.clear();
+        // Surface geometry participates in walking. Keep the unmodified
+        // source network for the behavioral round trip below.
+        let mut stripped = original.clone();
+        stripped.road_markings.clear();
+        stripped.road_surfaces.clear();
         assert_eq!(
             decode(&serde_json::to_vec(&json).unwrap()).unwrap(),
-            original
+            stripped
         );
         fs::remove_file(manifest).unwrap();
         fs::remove_file(dir.join(format!("{key}.json"))).unwrap();

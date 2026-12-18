@@ -1,17 +1,26 @@
 //! Point destinations on a sampled sidewalk. The graph chooses which surface
-//! to enter. On the final surface the walker moves in XY, including across it.
-use super::{
-    NetworkPedestrian, OpenWorldTraffic, RoadSurface, SidewalkPosition, WalkRoute, WalkingPath,
-};
-use crate::{
-    CoreError, Vec2, Vec3,
-    road_layout::{map_error, parameter_error},
-};
+//! to enter. On each surface the walker moves in XY, including across it.
+use super::{NetworkPedestrian, OpenWorldTraffic, RoadSurface, WalkingPath};
+use crate::{CoreError, Vec2, Vec3, road_layout::map_error};
 use std::sync::Arc;
+mod detour;
+mod itinerary;
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Bypass {
+    // Hazards are append-only until cleared and IDs are never reused.
+    obstacle: u64,
+    sidewalk: usize,
+    goal: Vec3,
+    via: Arc<[Vec3]>,
+    next: usize,
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct SurfaceRoute {
     surface: usize,
+    blocked: bool,
+    reanchor: bool,
     points: Arc<[Vec3]>,
     next: usize,
 }
@@ -47,7 +56,7 @@ pub(super) fn segment_clearance2(a: Vec2, b: Vec2, u: Vec2, v: Vec2) -> f64 {
 impl WalkingPath {
     // Stations remain useful for topological routing and subsequent commands.
     // They do not determine the physical pose of a point-targeted walker.
-    fn station_at(&self, p: Vec2) -> f64 {
+    pub(super) fn station_at(&self, p: Vec2) -> f64 {
         let mut best = f64::INFINITY;
         let mut station = 0.;
         for (i, w) in self.points.windows(2).enumerate() {
@@ -75,7 +84,7 @@ fn triangle(p: Vec2, a: Vec3, b: Vec3, c: Vec3) -> Option<Vec3> {
 }
 
 impl RoadSurface {
-    fn ground(&self, p: Vec2) -> Option<Vec3> {
+    pub(super) fn ground(&self, p: Vec2) -> Option<Vec3> {
         self.inner_boundary
             .windows(2)
             .zip(self.outer_boundary.windows(2))
@@ -86,7 +95,7 @@ impl RoadSurface {
 
     // Distance between the whole swept segment and each curb, including
     // the inside of a bend or a short narrowing between the two endpoints.
-    fn clear_step(&self, a: Vec2, b: Vec2) -> bool {
+    pub(super) fn clear_step(&self, a: Vec2, b: Vec2) -> bool {
         [&self.inner_boundary, &self.outer_boundary]
             .into_iter()
             .all(|edge| {
@@ -145,167 +154,174 @@ impl RoadSurface {
     }
 }
 
-impl NetworkPedestrian {
-    /// Exact physical destination, when the task specifies a surface point.
-    pub fn destination_point(&self) -> Option<Vec3> {
-        self.walk
-            .journey
-            .as_ref()?
-            .surface
-            .as_ref()?
-            .points
-            .last()
-            .copied()
-    }
-}
-
 impl OpenWorldTraffic {
-    /// Assign a world-space point on a specific sidewalk. Invalid targets
-    /// leave the previous task intact. The returned preview includes crossings.
-    pub fn set_pedestrian_point(
-        &mut self,
-        id: u64,
-        sidewalk: usize,
-        point: Vec2,
-    ) -> Result<(WalkRoute, Vec<Vec3>), CoreError> {
-        point.validate_finite("destination")?;
-        let (index, from) = self.walk_start(id)?;
-        let key = self
-            .network
-            .sidewalk_keys
-            .get(sidewalk)
-            .ok_or_else(|| parameter_error("sidewalk", "Unknown sidewalk"))?;
-        let (surface, area) = self
-            .network
-            .road_surfaces
-            .iter()
-            .enumerate()
-            .find(|(_, s)| s.key == *key && s.kind == "sidewalk")
-            .ok_or_else(|| map_error("Missing sidewalk surface"))?;
-        let goal = area
-            .ground(point)
-            .ok_or_else(|| parameter_error("destination", "Choose a point inside the sidewalk"))?;
-        let pose = crate::Pose3 {
-            position: goal,
-            ..crate::Pose3::planar(point.x, point.y, 0.)
+    pub(super) fn walk_obstructed(&self, a: Vec3, b: Vec3) -> bool {
+        detour::blocked(&self.hazards, a, b)
+    }
+
+    /// Keep a chosen side around a group of obstacles until the last
+    /// corner is passed. For an impassable strip, wait for a geometry change.
+    fn bypass_target(
+        &self,
+        p: &mut NetworkPedestrian,
+        area: &RoadSurface,
+        goal: Vec3,
+    ) -> Option<Vec3> {
+        let Some(obstacle) = self.hazards.last().map(|h| h.id) else {
+            p.walk.bypass = None;
+            return Some(goal);
         };
-        if self.hazards.iter().any(|h| {
-            h.overlaps(
-                pose,
-                self.pedestrians[index].footprint(),
-                NetworkPedestrian::HEIGHT,
-            )
-        }) {
-            return Err(parameter_error(
-                "destination",
-                "Destination is blocked by an obstacle",
-            ));
+        let pos = p.pose.position;
+        if let Some(route) = &mut p.walk.bypass
+            && route.obstacle == obstacle
+            && route.sidewalk == p.sidewalk_index
+        {
+            if route.via.is_empty() && route.goal == goal {
+                return None;
+            }
+            while route.next < route.via.len()
+                && delta(pos.xy(), route.via[route.next].xy()).length() < 1e-5
+            {
+                route.next += 1;
+            }
+            if let Some(&via) = route.via.get(route.next)
+                && !detour::blocked(&self.hazards, pos, via)
+                && area.clear_step(pos.xy(), via.xy())
+            {
+                return Some(via);
+            }
         }
-        if !area.clear_step(point, point) {
-            return Err(parameter_error(
-                "destination",
-                "Keep at least 0.35 m from the curb",
-            ));
+        p.walk.bypass = None;
+        if !detour::blocked(&self.hazards, pos, goal) {
+            return Some(goal);
         }
-        let path = &self.sidewalks[sidewalk];
-        let to = SidewalkPosition {
-            sidewalk,
-            s: path.station_at(point),
-        };
-        let mut route = self.pedestrian_route(from, to)?;
-        let (last, prior) = route.legs.split_last().unwrap();
-        let start = if prior.is_empty() {
-            self.pedestrians[index].pose.position
+        let points = detour::plan(area, vec![pos, goal], &self.hazards).unwrap_or_default();
+        let via = if points.is_empty() {
+            &[][..]
         } else {
-            path.pose(last.from.s, 1.)?.position
+            &points[1..points.len() - 1]
         };
-        let points = area.route_across(path, start, goal)?;
-        route.distance_m -= (last.to_s - last.from.s).abs();
-        route.distance_m += points
-            .windows(2)
-            .map(|w| delta(w[0].xy(), w[1].xy()).length().hypot(w[1].z - w[0].z))
-            .sum::<f64>();
-        let mut line = self.walking_line(prior)?;
-        line.extend_from_slice(&points);
-        line.dedup();
-        self.assign_walk(
-            index,
-            Some(route.clone()),
-            Some(SurfaceRoute {
-                surface,
-                points: points.into(),
-                next: usize::from(prior.is_empty()),
-            }),
-        );
-        Ok((route, line))
+        p.walk.bypass = Some(Bypass {
+            obstacle,
+            sidewalk: p.sidewalk_index,
+            goal,
+            via: via.into(),
+            next: 0,
+        });
+        via.first().copied()
     }
 
     // A clear tangent around the nearest obstruction provides a temporary heading.
     // Use the same side of travel for a symmetric encounter. Reserve actual
     // steps in the usual swept-body pass, including against other surfaces.
-    fn passing_target(
+    pub(super) fn passing_target(
         &self,
-        person: &NetworkPedestrian,
+        person: &mut NetworkPedestrian,
         area: &RoadSurface,
         goal: Vec3,
     ) -> Option<Vec3> {
+        let goal = self.bypass_target(person, area, goal)?;
         let pos = person.pose.position.xy();
         let v = delta(goal.xy(), pos);
         let length = v.length();
-        let walkers = self
-            .pedestrians
-            .iter()
-            .filter(|other| {
-                other.id != person.id
-                    && other.sidewalk_index == person.sidewalk_index
-                    && (other.pose.position.z - person.pose.position.z).abs()
-                        < NetworkPedestrian::HEIGHT
-            })
-            .map(|other| (other.pose.position, NetworkPedestrian::RADIUS));
-        // Use a circumscribed circle to steer around rotated obstacles. The
-        // final contact test still uses their actual rectangular footprint.
-        let hazards = self
-            .hazards
-            .iter()
-            .filter(|h| {
-                h.kind.is_blocking()
-                    && !super::are_vertically_separated(
-                        person.pose.position.z,
-                        NetworkPedestrian::HEIGHT,
-                        h.pose.position.z,
-                        h.height,
-                    )
-            })
-            .map(|h| (h.pose.position, 0.5 * h.width.hypot(h.length)));
+        let walkers = self.pedestrians.iter().filter(|other| {
+            other.id != person.id
+                && other.sidewalk_index == person.sidewalk_index
+                && (other.pose.position.z - person.pose.position.z).abs()
+                    < NetworkPedestrian::HEIGHT
+        });
         let blocker = walkers
-            .chain(hazards)
-            .filter_map(|(center, radius)| {
+            .filter_map(|other| {
+                let center = other.pose.position;
                 let q = delta(center.xy(), pos);
-                let clearance = radius + NetworkPedestrian::RADIUS + 0.12;
+                let clearance = 2. * NetworkPedestrian::RADIUS + 0.12;
                 let forward = v.dot(q);
                 (forward > 0.
                     && forward <= length * (length + clearance)
                     && q.length_squared() < (clearance + 2.2).powi(2)
                     && cross(v, q).abs() < length * clearance)
-                    .then_some((q, clearance))
+                    .then_some((q, clearance, other))
             })
-            .min_by(|(a, r), (b, t)| (a.length() - r).total_cmp(&(b.length() - t)));
-        let Some((q, clearance)) = blocker else {
+            .min_by(|(a, r, _), (b, t, _)| (a.length() - r).total_cmp(&(b.length() - t)));
+        let Some((q, clearance, other)) = blocker else {
             return Some(goal);
         };
-        if delta(v, q).length() < clearance - 0.12 {
+        let opposing = other.direction != person.direction;
+        // At a dead end an oncoming walker may cover the turnaround point.
+        // Pass them, but keep the queue in order at a shared crossing.
+        let passing = opposing
+            && matches!(
+                other.behavior,
+                crate::PedestrianBehaviorState::SidewalkWalk { .. }
+            )
+            && !matches!(person.walk.next_crossing, Some((_, _, true)));
+        if !passing && delta(v, q).length() < clearance - 0.12 {
             return (q.length() > clearance + 0.35).then_some(goal);
         }
-        let side = if cross(v, q) < -1e-7 { 1. } else { -1. };
+        // Opposing walkers can both aim at the same curb. The bearing to
+        // that shared goal flips while they sidestep. Use the sidewalk
+        // tangent to keep the passing side stable through the encounter.
+        let side = if opposing && q.length() < 1.5 {
+            let path = &self.sidewalks[person.sidewalk_index];
+            let (sin, cos) = path
+                .pose(person.s_along_path, person.direction)
+                .ok()?
+                .yaw
+                .sin_cos();
+            if q.y * cos - q.x * sin < -NetworkPedestrian::RADIUS {
+                1.
+            } else {
+                -1.
+            }
+        } else if cross(v, q) < -1e-7 {
+            1.
+        } else {
+            -1.
+        };
         let angle = (clearance / q.length()).min(1.).asin();
         for sign in [side, -side] {
             let (sin, cos) = (q.y.atan2(q.x) + sign * angle).sin_cos();
-            let probe = Vec2::new(pos.x + cos * q.length(), pos.y + sin * q.length());
-            if let Some(target) = area.ground(probe)
-                && area.clear_step(pos, probe)
-                && area.clear_step(probe, goal.xy())
-            {
-                return Some(target);
+            // A full tangent may run past the kerb. Shorten the probe on
+            // the chosen side before trying the other one. Taking turns
+            // reversing into the same space traps both walkers at a landing.
+            let close = opposing && q.length() < 1.5;
+            if close && sign != side && v.x * cos + v.y * sin < 0. {
+                continue;
+            }
+            let scales: &[f64] = if close {
+                &[1., 0.5, 0.25, 0.125, 0.0625]
+            } else {
+                &[1.]
+            };
+            for &scale in scales {
+                let reach = q.length() * scale;
+                let probe = Vec2::new(pos.x + cos * reach, pos.y + sin * reach);
+                if let Some(target) = area.ground(probe)
+                    && area.clear_step(pos, probe)
+                    && area.clear_step(probe, goal.xy())
+                    && !detour::blocked(&self.hazards, person.pose.position, target)
+                    && !detour::blocked(&self.hazards, target, goal)
+                {
+                    return Some(target);
+                }
+            }
+        }
+        if opposing && q.length() < 1.5 {
+            return None;
+        }
+        // At an end or a tight bend a full tangent can leave the surface.
+        // Try a shorter step normal to the line between walkers. Its distance
+        // from the other walker increases throughout the step.
+        if q.length() <= clearance + 0.35 {
+            for sign in [side, -side] {
+                let d = sign * 0.28 / q.length().max(1e-6);
+                let probe = Vec2::new(pos.x - q.y * d, pos.y + q.x * d);
+                if let Some(target) = area.ground(probe)
+                    && area.clear_step(pos, probe)
+                    && !detour::blocked(&self.hazards, person.pose.position, target)
+                {
+                    return Some(target);
+                }
             }
         }
         // Approach a narrow bottleneck, then wait for a gap.
@@ -316,31 +332,52 @@ impl OpenWorldTraffic {
         &self,
         p: &mut NetworkPedestrian,
         dt: f64,
-    ) -> Result<(), CoreError> {
-        let plan = p.walk.journey.as_ref().unwrap().surface.as_ref().unwrap();
+    ) -> Result<bool, CoreError> {
+        let plan = p.walk.journey.as_mut().unwrap().surface.as_mut().unwrap();
+        if plan.reanchor && plan.points[0] != p.pose.position {
+            let area = &self.network.road_surfaces[plan.surface];
+            let sidewalk = &self.sidewalks[p.sidewalk_index];
+            let goal = *plan.points.last().unwrap();
+            let base = area.route_across(sidewalk, p.pose.position, goal)?;
+            let revised = detour::plan(area, base, &self.hazards);
+            plan.blocked = revised.is_none();
+            if let Some(points) = revised {
+                plan.points = points.into();
+                plan.next = 1;
+            }
+            p.walk.bypass = None;
+        }
+        plan.reanchor = false;
+        if plan.blocked {
+            p.speed = 0.;
+            return Ok(false);
+        }
         let waypoint = plan.points[plan.next];
-        let goal = if plan.next == 0 {
+        let surface = plan.surface;
+        let at_seam = self.network.road_surfaces[surface]
+            .ground(p.pose.position.xy())
+            .is_none();
+        let goal = if at_seam {
             waypoint
         } else {
-            let Some(goal) =
-                self.passing_target(p, &self.network.road_surfaces[plan.surface], waypoint)
+            let Some(goal) = self.passing_target(p, &self.network.road_surfaces[surface], waypoint)
             else {
                 p.speed = 0.;
-                return Ok(());
+                return Ok(false);
             };
             goal
         };
         let pos = p.pose.position;
         let v = delta(goal.xy(), pos.xy());
         let d = v.length();
-        let speed = self
-            .pedestrian_model()
-            .speed(p.speed, p.walk.pace, f64::INFINITY, 0., dt);
+        let speed =
+            self.pedestrian_model()
+                .speed(p.speed, p.preferred_pace(), f64::INFINITY, 0., dt);
         let travel = speed * dt;
         let distance = d.hypot(goal.z - pos.z);
         let next = if distance <= travel {
             goal
-        } else if plan.next == 0 {
+        } else if at_seam {
             // While stepping through a seam the trailing foot can still be
             // on the previous surface. Reach the shared entrance first.
             super::geometry::blend_point(pos, goal, travel / distance)
@@ -349,7 +386,7 @@ impl OpenWorldTraffic {
                 pos.x + v.x * travel / distance,
                 pos.y + v.y * travel / distance,
             );
-            self.network.road_surfaces[plan.surface]
+            self.network.road_surfaces[surface]
                 .ground(xy)
                 .ok_or_else(|| map_error("Walking step outside sidewalk"))?
         };
@@ -372,12 +409,11 @@ impl OpenWorldTraffic {
             let journey = p.walk.journey.as_mut().unwrap();
             let plan = journey.surface.as_mut().unwrap();
             if plan.next + 1 == plan.points.len() {
-                p.speed = 0.;
-                journey.arrived = true;
+                return Ok(true);
             } else {
                 plan.next += 1;
             }
         }
-        Ok(())
+        Ok(false)
     }
 }

@@ -488,7 +488,11 @@ pub(crate) fn intensity(precip: Precipitation) -> f64 {
     }
 }
 
-fn blend_environment(from: EnvironmentState, to: EnvironmentState, t: f64) -> EnvironmentState {
+pub(crate) fn blend_environment(
+    from: EnvironmentState,
+    to: EnvironmentState,
+    t: f64,
+) -> EnvironmentState {
     if t >= 1.0 {
         return to;
     }
@@ -517,7 +521,11 @@ fn blend_environment(from: EnvironmentState, to: EnvironmentState, t: f64) -> En
     EnvironmentState {
         precipitation,
         sun_elevation_deg: mix(from.sun_elevation_deg, to.sun_elevation_deg),
-        sun_azimuth_deg: mix(from.sun_azimuth_deg, to.sun_azimuth_deg),
+        sun_azimuth_deg: from.sun_azimuth_deg
+            + ((to.sun_azimuth_deg - from.sun_azimuth_deg + 180.).rem_euclid(360.) - 180.) * t,
+        wind_intensity: mix(from.wind_intensity, to.wind_intensity),
+        puddle_cover: mix(from.puddle_cover, to.puddle_cover),
+        fog_start_m: mix(from.fog_start_m, to.fog_start_m),
         fog_visibility_m: mix(from.fog_visibility_m, to.fog_visibility_m),
         cloud_cover: mix(from.cloud_cover, to.cloud_cover),
         road_wetness: mix(from.road_wetness, to.road_wetness),

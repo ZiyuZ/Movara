@@ -19,6 +19,26 @@ check:
 test:
     cargo test --workspace --locked
 
+verify-sumo:
+    cargo test --locked -p movara-core --test sumo_reference --test sumo_lane_change -- --nocapture --test-threads=1
+
+verify-sumo-native:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir -p .cache
+    folder=$(mktemp -d .cache/sumo-check.XXXXXXXX)
+    echo "Native SUMO output in $folder"
+    source_dir=crates/movara-core/tests/sumo
+    mkdir -p "$folder/$source_dir" "$folder/.cache"
+    cp "$source_dir"/generate*.py "$folder/$source_dir"
+    uv run --no-project --python 3.12 --with eclipse-sumo==1.24.0 --with traci==1.24.0 --with sumolib==1.24.0 \
+        bash -e -c 'for script in "$@"; do python "$script"; done' _ "$folder/$source_dir"/generate*.py
+    for reference in "$source_dir"/*.csv; do
+        cmp "$reference" "$folder/$reference"
+        echo "Matched $reference"
+    done
+    just verify-sumo
+
 verify-traffic:
     cargo test --locked -p movara-scene compiled_network_preserves_traffic_decisions
     cargo test --locked -p movara-core --test carla_reference --test sumo_reference --test sumo_lane_change -- --nocapture --test-threads=1

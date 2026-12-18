@@ -387,11 +387,25 @@ fn merged_inlets_keep_independent_exits_on_a_shared_lane() -> Result<(), CoreErr
         }
     };
     assert_eq!(build.topology.imported["J"].len(), 4);
+    // One gate is closed, but a driver starting far enough upstream can
+    // change lanes before the junction or after taking the other exit.
+    let bypass = build.motor_path(&at(closed.from), &at(closed.to))?.unwrap();
+    let mut before = vec![closed.from, other.from];
+    before.extend(&other.via);
+    before.push(other.to);
+    let mut after = vec![open.from];
+    after.extend(&open.via);
+    after.extend([open.to, closed.to]);
     assert!(
-        build
-            .motor_path(&at(closed.from), &at(closed.to))?
-            .is_none()
+        bypass == before || bypass == after,
+        "illegal movement {bypass:?}"
     );
+    // With only five metres on either side neither change fits.
+    let mut approach = at(closed.from);
+    let mut departure = at(closed.to);
+    approach.station = 55.;
+    departure.station = 5.;
+    assert!(build.motor_path(&approach, &departure)?.is_none());
     for m in [open, other] {
         let mut expected = vec![m.from];
         expected.extend(&m.via);

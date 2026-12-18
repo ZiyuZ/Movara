@@ -200,11 +200,11 @@ fn resolve_streets<'a>(
             continue;
         }
         let angle = (x - y).sin().abs().min(1.).asin();
-        let wa = section::clearance_span(a, s);
+        let wa = section::clearance_sides(a, s);
         let wb = if let Some((k, other, half)) = hit.divided {
-            half + section::clearance_span(b, t).max(section::clearance_span(axes[k], other))
+            [half + section::clearance_span(b, t).max(section::clearance_span(axes[k], other)); 2]
         } else {
-            section::clearance_span(b, t)
+            section::clearance_sides(b, t)
         };
         let ordinal = ids.number(&hit.key(&axes), &hit)?;
         let suffix = if ordinal == 0 {
@@ -239,13 +239,31 @@ fn resolve_streets<'a>(
         }
         for (k, at, visit, own, cross) in approaches {
             let r = axes[k];
+            // A wider walk tapering into a narrower corner needs space for
+            // its excess width along this arm as well as across the junction.
+            let walks = section::sidewalks(r, at);
+            let reserve = (walks[0].max(walks[1]) - 2.).max(0.);
             let mut setback = [0.; 2];
             for (index, side) in [-1, 1].into_iter().enumerate() {
                 if side < 0 && at == 0. || side > 0 && at == r.length {
                     continue;
                 }
                 let local = approach_layout(settings, &r.id, visit, side);
-                let edge = (cross + own * angle.cos()) / angle.sin();
+                // Project each arm onto the facing edge of the intersecting road.
+                // At a skew junction the nearest corner on our own cross section
+                // depends on the signed headings, including on a self-crossing.
+                let delta = if k == i && visit == 0 {
+                    x - y
+                } else if k == j {
+                    y - x
+                } else {
+                    // The second carriageway runs against the median axis.
+                    y + PI - x
+                };
+                let lateral = f64::from(side) * delta.sin();
+                let facing = cross[usize::from(lateral > 0.)];
+                let own_edge = own[usize::from(lateral * delta.cos() < 0.)];
+                let edge = (facing + own_edge * delta.cos().abs()) / angle.sin();
                 let clearance = if r.roundabout
                     && local.is_none()
                     && settings.is_none_or(|s| s.geometry.is_none())
@@ -265,7 +283,7 @@ fn resolve_streets<'a>(
                 // Project the other road's edge onto this approach. At 90°
                 // the mainline needs only the side street's width plus the return.
                 let shift = if k == i { hit.median_offset } else { 0. };
-                let d = edge + clearance / (angle / 2.).tan() + f64::from(side) * shift;
+                let d = edge + (clearance + reserve) / (angle / 2.).tan() + f64::from(side) * shift;
                 setback[index] = d;
                 let far = at + f64::from(side) * d;
                 if clipped(r, at.min(far), at.max(far))

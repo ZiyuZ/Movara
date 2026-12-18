@@ -57,9 +57,30 @@ fn torso(pedestrian: &NetworkPedestrian) -> Vec3 {
     point
 }
 
+/// Body geometry is constant across all observers during one simulation step.
+pub(super) struct SightBox {
+    id: u64,
+    pose: Pose3,
+    dims: (f64, f64, f64),
+    axes: (f64, f64),
+    radius: f64,
+}
+
+impl SightBox {
+    pub(super) fn vehicle(world: &OpenWorldTraffic, v: &NetworkVehicle) -> Self {
+        let dims = v.dimensions(world.config);
+        Self {
+            id: v.id,
+            pose: v.pose,
+            dims,
+            axes: v.pose.yaw.sin_cos(),
+            radius: 0.5 * (dims.0 * dims.0 + dims.1 * dims.1).sqrt() + 1e-8,
+        }
+    }
+}
+
 /// Closest point in the horizontal footprint of a yaw-aligned box.
-fn closest_xy(pose: Pose3, length: f64, width: f64, point: Vec3) -> Vec3 {
-    let (sin, cos) = pose.yaw.sin_cos();
+fn closest_xy(pose: Pose3, length: f64, width: f64, point: Vec3, (sin, cos): (f64, f64)) -> Vec3 {
     let dx = point.x - pose.position.x;
     let dy = point.y - pose.position.y;
     let x = (dx * cos + dy * sin).clamp(-0.5 * length, 0.5 * length);
@@ -124,110 +145,243 @@ impl OpenWorldTraffic {
         point.z += 0.8 * driver.dimensions(self.config).2;
         point
     }
+}
 
-    pub(super) fn can_observe(
-        &self,
-        driver: &NetworkVehicle,
-        target: Vec3,
-        target_id: Option<u64>,
-        config: PerceptionConfig,
-    ) -> bool {
-        self.visible_sample(driver, target, target_id, self.eye(driver), config)
-            .visible
+/// Bucket blockers once per eye. The enclosing circle conservatively spans
+/// every bearing touching the body. Exact tests still use the oriented box.
+const SECTORS: usize = 64;
+
+// Project onto a diamond. Bearing increases monotonically along the four
+// sides and wraps at +x, so tangent rays bound a contiguous set of bins.
+fn sector(x: f64, y: f64) -> usize {
+    let scale = x.abs() + y.abs();
+    if scale == 0. {
+        return 0;
     }
+    let t = x / scale;
+    let position = if y >= 0. { 1. - t } else { 3. + t };
+    (position * (SECTORS as f64 / 4.)) as usize % SECTORS
+}
 
-    pub(super) fn observes_pedestrian(
-        &self,
-        driver: &NetworkVehicle,
-        target: &NetworkPedestrian,
+pub(super) struct Vision<'a> {
+    world: &'a OpenWorldTraffic,
+    driver: &'a NetworkVehicle,
+    config: PerceptionConfig,
+    eye: Vec3,
+    range: f64,
+    pub vehicles: Vec<usize>,
+    heads: [usize; SECTORS],
+    axes: (f64, f64),
+    boxes: std::sync::Arc<[SightBox]>,
+    links: Vec<(usize, usize)>,
+}
+
+impl<'a> Vision<'a> {
+    #[cfg(test)]
+    fn new(
+        world: &'a OpenWorldTraffic,
+        driver: &'a NetworkVehicle,
         config: PerceptionConfig,
-    ) -> Sight {
-        self.visible_sample(
+    ) -> Self {
+        Self::indexed(
+            world,
             driver,
-            torso(target),
-            Some(target.id),
-            self.eye(driver),
             config,
+            &super::spatial::Neighborhood::new(world),
         )
     }
-
-    pub(super) fn observes_vehicle(
-        &self,
-        driver: &NetworkVehicle,
-        target: &NetworkVehicle,
+    pub(super) fn indexed(
+        world: &'a OpenWorldTraffic,
+        driver: &'a NetworkVehicle,
         config: PerceptionConfig,
-    ) -> Sight {
-        if driver.id == target.id {
+        near: &super::spatial::Neighborhood,
+    ) -> Self {
+        let eye = world.eye(driver);
+        let range = config.range_m.min(world.environment.fog_visibility_m) + 1e-9;
+        let (length, width, _) = driver.dimensions(world.config);
+        let mut heads = [usize::MAX; SECTORS];
+
+        let vehicles = near
+            .vehicles
+            .ordered(eye, range + (length + width) * 0.5 + near.radius);
+        let mut links = Vec::with_capacity(vehicles.len() * 3);
+        for &body in &vehicles {
+            if body >= world.vehicles.len() {
+                continue;
+            }
+            let v = &near.boxes[body];
+            if v.id == driver.id {
+                continue;
+            }
+            let radius = v.radius;
+            let dx = v.pose.position.x - eye.x;
+            let dy = v.pose.position.y - eye.y;
+            let distance2 = dx * dx + dy * dy;
+            let limit = range + (length + width) * 0.5 + radius;
+            if distance2 > limit * limit {
+                continue;
+            }
+            let (start, count) = if distance2 <= radius * radius {
+                (0, SECTORS)
+            } else {
+                // Tangents to the enclosing circle, in clockwise and
+                // counterclockwise order. Its radius exceeds half the box diagonal.
+                let k = radius / (distance2 - radius * radius).sqrt();
+                let first = sector(dx + dy * k, dy - dx * k);
+                let last = sector(dx - dy * k, dy + dx * k);
+                (first, 1 + (last + SECTORS - first) % SECTORS)
+            };
+            for i in start..start + count {
+                let head = &mut heads[i % SECTORS];
+                links.push((body, *head));
+                *head = links.len() - 1;
+            }
+        }
+        Self {
+            world,
+            driver,
+            config,
+            eye,
+            range,
+            heads,
+            axes: driver.pose.yaw.sin_cos(),
+            boxes: near.boxes.clone(),
+            vehicles,
+            links,
+        }
+    }
+
+    pub(super) fn can_observe(&self, target: Vec3, target_id: Option<u64>) -> bool {
+        self.visible_sample(target, target_id, self.eye).visible
+    }
+
+    pub(super) fn observes_pedestrian(&self, target: &NetworkPedestrian) -> Sight {
+        self.visible_sample(torso(target), Some(target.id), self.eye)
+    }
+
+    pub(super) fn observes_vehicle(&self, target: &NetworkVehicle) -> Sight {
+        if self.driver.id == target.id {
             return Sight::default();
         }
         self.observes_body(
-            driver,
             target.pose,
-            target.dimensions(self.config),
+            target.dimensions(self.world.config),
             target.id,
-            config,
+            target.pose.yaw.sin_cos(),
         )
     }
 
-    pub(super) fn observes_hazard(
-        &self,
-        driver: &NetworkVehicle,
-        target: &RoadHazard,
-        config: PerceptionConfig,
-    ) -> Sight {
+    pub(super) fn observes_index(&self, index: usize) -> Sight {
+        let target = &self.boxes[index];
+        self.observes_body(target.pose, target.dims, target.id, target.axes)
+    }
+
+    pub(super) fn observes_hazard(&self, target: &RoadHazard) -> Sight {
         self.observes_body(
-            driver,
             target.pose,
             (target.length, target.width, target.height),
             target.id,
-            config,
+            target.pose.yaw.sin_cos(),
         )
     }
 
     fn observes_body(
         &self,
-        driver: &NetworkVehicle,
         pose: Pose3,
         (length, width, height): (f64, f64, f64),
         id: u64,
-        config: PerceptionConfig,
+        axes: (f64, f64),
     ) -> Sight {
         // Range is bumper-to-bumper on a straight lane. Keep the eye inside
         // the car for occlusion and bearing, including targets at its flank.
-        let mut sample = closest_xy(pose, length, width, driver.pose.position);
-        sample.z += 0.8 * height;
-        let (l, w, h) = driver.dimensions(self.config);
-        let mut origin = closest_xy(driver.pose, l, w, sample);
-        origin.z = sample.z.clamp(origin.z, origin.z + h);
-        self.visible_sample(driver, sample, Some(id), origin, config)
-    }
-
-    fn visible_sample(
-        &self,
-        driver: &NetworkVehicle,
-        target: Vec3,
-        target_id: Option<u64>,
-        origin: Vec3,
-        config: PerceptionConfig,
-    ) -> Sight {
-        let range = config.range_m.min(self.environment.fog_visibility_m);
-        let distance = (target.x - origin.x)
-            .hypot(target.y - origin.y)
-            .hypot(target.z - origin.z);
-        if !distance.is_finite() || distance > range + 1e-9 {
+        let (l, w, h) = self.driver.dimensions(self.world.config);
+        let limit = self.range + 0.5 * (l + w + length + width);
+        let dx = self.eye.x - pose.position.x;
+        let dy = self.eye.y - pose.position.y;
+        if dx * dx + dy * dy > limit * limit {
             return Sight::default();
         }
-        let eye = self.eye(driver);
-        if config.fov_rad < TAU {
-            let (sin, cos) = driver.pose.yaw.sin_cos();
+        let mut sample = closest_xy(pose, length, width, self.driver.pose.position, axes);
+        sample.z += 0.8 * height;
+        let mut origin = closest_xy(self.driver.pose, l, w, sample, self.axes);
+        origin.z = sample.z.clamp(origin.z, origin.z + h);
+        self.lane_sight(sample, Some(id), origin)
+    }
+
+    pub(super) fn sees_lane(&self, target: Vec3) -> bool {
+        self.lane_sight(target, None, self.eye).visible
+    }
+
+    // A close follower in the current lane can hide an empty adjacent
+    // lane from the central eye. Check the same mirror ray for both the
+    // coverage probe and actual vehicles. Range and FOV still apply.
+    fn lane_sight(&self, target: Vec3, id: Option<u64>, origin: Vec3) -> Sight {
+        let direct = self.visible_sample(target, id, origin);
+        if direct.occluder_id.is_none() || self.driver.planned_change(&self.world.network).is_none()
+        {
+            return direct;
+        }
+        let (sin, cos) = self.axes;
+        let dx = target.x - self.eye.x;
+        let dy = target.y - self.eye.y;
+        let side = dy * cos - dx * sin;
+        let half = self.driver.dimensions(self.world.config).1 * 0.5;
+        if dx * cos + dy * sin >= 0. || side.abs() <= half {
+            return direct;
+        }
+        let mut mirror = self.eye;
+        mirror.x -= sin * half * side.signum();
+        mirror.y += cos * half * side.signum();
+        // Angular buckets are relative to the central eye. A translated
+        // ray must check the nearby bodies along its own line of sight.
+        let blocked = self.vehicles.iter().any(|&i| {
+            let b = &self.boxes[i];
+            b.id != self.driver.id
+                && Some(b.id) != id
+                && box_entry(mirror, target, b.pose, b.dims, b.axes).is_some()
+        });
+        if blocked {
+            direct
+        } else {
+            Sight {
+                visible: true,
+                occluder_id: None,
+            }
+        }
+    }
+
+    fn visible_sample(&self, target: Vec3, target_id: Option<u64>, origin: Vec3) -> Sight {
+        let dx = target.x - origin.x;
+        let dy = target.y - origin.y;
+        let dz = target.z - origin.z;
+        let distance2 = dx * dx + dy * dy + dz * dz;
+        if !distance2.is_finite() || distance2 > self.range * self.range {
+            return Sight::default();
+        }
+        let eye = self.eye;
+        if self.config.fov_rad < TAU {
+            let (sin, cos) = self.axes;
             let dx = target.x - eye.x;
             let dy = target.y - eye.y;
             let angle = (dy * cos - dx * sin).atan2(dx * cos + dy * sin);
-            if (dx != 0.0 || dy != 0.0) && angle.abs() > config.fov_rad * 0.5 + 1e-12 {
+            if (dx != 0.0 || dy != 0.0) && angle.abs() > self.config.fov_rad * 0.5 + 1e-12 {
                 return Sight::default();
             }
         }
-        let mut hits = self.occluders(driver.id, eye, target, target_id);
+        let mut slot = self.heads[sector(target.x - eye.x, target.y - eye.y)];
+        let mut hits = std::iter::from_fn(|| {
+            while let Some(&(index, next)) = self.links.get(slot) {
+                let vehicle = &self.boxes[index];
+                slot = next;
+                if Some(vehicle.id) != target_id
+                    && let Some(t) =
+                        box_entry(eye, target, vehicle.pose, vehicle.dims, vehicle.axes)
+                {
+                    return Some((t, vehicle.id));
+                }
+            }
+            None
+        });
         // Coverage probes only need a yes/no answer. Actor diagnostics also
         // identify the nearest blocker, with a stable tie-break for equal depth.
         let occluder_id = if target_id.is_some() {
@@ -241,7 +395,8 @@ impl OpenWorldTraffic {
             occluder_id,
         }
     }
-
+}
+impl OpenWorldTraffic {
     /// Return the first motor vehicle blocking the sightline to a pedestrian.
     /// Both IDs must refer to current actors. A clear segment returns `None`.
     pub fn pedestrian_occluder_by_id(
@@ -301,6 +456,16 @@ fn segment_entry(
     pose: Pose3,
     (length, width, height): (f64, f64, f64),
 ) -> Option<f64> {
+    box_entry(from, to, pose, (length, width, height), pose.yaw.sin_cos())
+}
+
+fn box_entry(
+    from: Vec3,
+    to: Vec3,
+    pose: Pose3,
+    (length, width, height): (f64, f64, f64),
+    (sin, cos): (f64, f64),
+) -> Option<f64> {
     // Reject distant traffic before rotating into the vehicle frame.
     let radius = 0.5 * (length + width);
     if pose.position.x < from.x.min(to.x) - radius
@@ -310,7 +475,13 @@ fn segment_entry(
     {
         return None;
     }
-    let (sin, cos) = pose.yaw.sin_cos();
+    // Most rays in a shared bin still miss this particular body.
+    let dx = to.x - from.x;
+    let dy = to.y - from.y;
+    let cross = (pose.position.x - from.x) * dy - (pose.position.y - from.y) * dx;
+    if cross * cross > radius * radius * (dx * dx + dy * dy) {
+        return None;
+    }
     let local = |point: Vec3| {
         let x = point.x - pose.position.x;
         let y = point.y - pose.position.y;
@@ -374,6 +545,42 @@ mod tests {
     }
 
     #[test]
+    fn indexed_visibility_matches_all_blockers_across_bearings_and_levels() {
+        let mut world = street();
+        world.vehicles[0].pose.position = Vec3::new(-16., 16., 0.);
+        let center = world.vehicles[0].pose.position;
+        for i in 0..80 {
+            let mut v = world.vehicles[1].clone();
+            v.id = 1000 + i;
+            let a = i as f64 * TAU / 80.;
+            let d = if i % 3 == 0 { 14. } else { 40. };
+            v.pose.position = Vec3::new(
+                center.x + d * a.cos(),
+                center.y + d * a.sin(),
+                (i % 4) as f64,
+            );
+            v.pose.yaw = a * 3.5;
+            world.vehicles.push(v);
+        }
+        let driver = &world.vehicles[0];
+        let vision = Vision::new(&world, driver, PerceptionConfig::default());
+        let eye = world.eye(driver);
+        for i in 0..1024 {
+            let a = i as f64 * TAU / 1024.;
+            let target = Vec3::new(eye.x + 75. * a.cos(), eye.y + 75. * a.sin(), (i % 8) as f64);
+            let expected = world
+                .occluders(driver.id, eye, target, Some(9999))
+                .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
+                .map(|(_, id)| id);
+            assert_eq!(
+                vision.visible_sample(target, Some(9999), eye).occluder_id,
+                expected,
+                "ray {i}"
+            );
+        }
+    }
+
+    #[test]
     fn finite_limits_and_nonnegative_timing() {
         let c = PerceptionConfig::default();
         c.validate().unwrap();
@@ -420,21 +627,21 @@ mod tests {
         world.vehicles[1].pose.position.x =
             driver.pose.position.x + world.config.vehicle_length + 6.0;
         assert!(
-            world
-                .observes_vehicle(&driver, &world.vehicles[1], config)
+            Vision::new(&world, &driver, config)
+                .observes_vehicle(&world.vehicles[1])
                 .visible
         );
         world.vehicles[1].pose.position.x += 0.001;
         assert!(
-            !world
-                .observes_vehicle(&driver, &world.vehicles[1], config)
+            !Vision::new(&world, &driver, config)
+                .observes_vehicle(&world.vehicles[1])
                 .visible
         );
         world.vehicles[1].pose.position.x -= 0.002;
         world.environment.fog_visibility_m = 5.99;
         assert!(
-            !world
-                .observes_vehicle(&driver, &world.vehicles[1], config)
+            !Vision::new(&world, &driver, config)
+                .observes_vehicle(&world.vehicles[1])
                 .visible
         );
         world.vehicles.truncate(1);
@@ -444,20 +651,20 @@ mod tests {
             .spawn_hazard_ahead_of_ego(HazardKind::FallenCargo, offset + 6.0)
             .unwrap();
         assert!(
-            !world
-                .observes_hazard(&driver, &world.hazards[0], config)
+            !Vision::new(&world, &driver, config)
+                .observes_hazard(&world.hazards[0])
                 .visible
         );
         world.environment.fog_visibility_m = 6.0;
         assert!(
-            world
-                .observes_hazard(&driver, &world.hazards[0], config)
+            Vision::new(&world, &driver, config)
+                .observes_hazard(&world.hazards[0])
                 .visible
         );
         world.hazards[0].pose.position.z = 6.0;
         assert!(
-            !world
-                .observes_hazard(&driver, &world.hazards[0], config)
+            !Vision::new(&world, &driver, config)
+                .observes_hazard(&world.hazards[0])
                 .visible
         );
     }
@@ -472,14 +679,14 @@ mod tests {
             fov_rad: FRAC_PI_2,
             ..wide
         };
-        assert!(world.can_observe(driver, Vec3::new(4.0, 5.0, 20.0), None, narrow));
-        assert!(world.can_observe(driver, Vec3::new(-5.0, 5.0, 1.2), None, narrow));
-        assert!(!world.can_observe(driver, Vec3::new(6.0, 5.0, 1.2), None, narrow));
+        assert!(Vision::new(&world, driver, narrow).can_observe(Vec3::new(4.0, 5.0, 20.0), None));
+        assert!(Vision::new(&world, driver, narrow).can_observe(Vec3::new(-5.0, 5.0, 1.2), None));
+        assert!(!Vision::new(&world, driver, narrow).can_observe(Vec3::new(6.0, 5.0, 1.2), None));
         let rear = Vec3::new(0.0, -2.0, 1.2);
-        assert!(!world.can_observe(driver, rear, None, narrow));
-        assert!(world.can_observe(driver, rear, None, wide));
+        assert!(!Vision::new(&world, driver, narrow).can_observe(rear, None));
+        assert!(Vision::new(&world, driver, wide).can_observe(rear, None));
         let alongside = Vec3::new(0.1, 1.0, 1.2);
-        assert!(world.can_observe(driver, alongside, None, narrow));
+        assert!(Vision::new(&world, driver, narrow).can_observe(alongside, None));
     }
 
     #[test]
@@ -494,11 +701,15 @@ mod tests {
         let near = driver.pose.position.x + world.config.vehicle_length + 0.01;
         world.vehicles[1].pose.position.x = near;
         let target = &world.vehicles[1];
-        assert!(world.observes_vehicle(&driver, target, config).visible);
+        assert!(
+            Vision::new(&world, &driver, config)
+                .observes_vehicle(target)
+                .visible
+        );
         let point = world.eye(target);
         let wide = PerceptionConfig::default();
-        assert!(!world.can_observe(&driver, point, None, wide));
-        assert!(world.can_observe(&driver, point, Some(target.id), wide));
+        assert!(!Vision::new(&world, &driver, wide).can_observe(point, None));
+        assert!(Vision::new(&world, &driver, wide).can_observe(point, Some(target.id)));
     }
 
     #[test]
@@ -510,41 +721,45 @@ mod tests {
         world
             .spawn_hazard_ahead_of_ego(HazardKind::Cone, 22.0)
             .unwrap();
-        assert!(!world.observes_vehicle(&driver, &driver, config).visible);
         assert!(
-            world
-                .observes_vehicle(&driver, &world.vehicles[1], config)
+            !Vision::new(&world, &driver, config)
+                .observes_vehicle(&driver)
                 .visible
         );
         assert!(
-            !world
-                .observes_vehicle(&driver, &world.vehicles[2], config)
+            Vision::new(&world, &driver, config)
+                .observes_vehicle(&world.vehicles[1])
                 .visible
         );
         assert!(
-            !world
-                .observes_hazard(&driver, &world.hazards[0], config)
+            !Vision::new(&world, &driver, config)
+                .observes_vehicle(&world.vehicles[2])
                 .visible
         );
         assert!(
-            !world
-                .observes_pedestrian(&driver, &world.pedestrians[0], config)
+            !Vision::new(&world, &driver, config)
+                .observes_hazard(&world.hazards[0])
+                .visible
+        );
+        assert!(
+            !Vision::new(&world, &driver, config)
+                .observes_pedestrian(&world.pedestrians[0])
                 .visible
         );
         world.vehicles[1].pose.position.z = 5.0;
         assert!(
-            world
-                .observes_vehicle(&driver, &world.vehicles[2], config)
+            Vision::new(&world, &driver, config)
+                .observes_vehicle(&world.vehicles[2])
                 .visible
         );
         assert!(
-            world
-                .observes_hazard(&driver, &world.hazards[0], config)
+            Vision::new(&world, &driver, config)
+                .observes_hazard(&world.hazards[0])
                 .visible
         );
         assert!(
-            world
-                .observes_pedestrian(&driver, &world.pedestrians[0], config)
+            Vision::new(&world, &driver, config)
+                .observes_pedestrian(&world.pedestrians[0])
                 .visible
         );
     }
