@@ -69,7 +69,7 @@ impl RoadNetwork {
 impl LanePermissions {
     pub(crate) fn build(network: &RoadNetwork) -> Result<Self, CoreError> {
         let mut sections = BTreeMap::new();
-        for mark in &network.road_markings {
+        for mark in &network.view.road_markings {
             match mark.spec.lane_change.as_str() {
                 "both" => continue,
                 "increase" | "decrease" | "none" => (),

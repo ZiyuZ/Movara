@@ -127,18 +127,20 @@ impl World {
     /// of this world instead of rebuilding the network for every car.
     pub fn vehicle_exits(&self, id: u64) -> Result<Vec<usize>, CoreError> {
         let car = self
+            .traffic
             .vehicles
             .iter()
             .find(|car| car.id == id)
             .ok_or_else(|| parameter_error("vehicle_id", "Unknown vehicle"))?;
         Ok(self
+            .map
             .network
             .search_routes(
                 (car.lane_index, car.approach),
                 car.s_along_lane,
                 None,
                 &Delays::default(),
-                &self.lane_permissions,
+                &self.map.lane_permissions,
                 |_| true,
             )
             .into_iter()
@@ -268,7 +270,7 @@ pub enum TripEvent {
 
 impl World {
     pub fn trip_events(&self) -> &[TripEvent] {
-        &self.trip_events
+        &self.traffic.trip_events
     }
     pub(super) fn record_exit(
         &self,
@@ -289,7 +291,7 @@ impl World {
             vehicle: car.id,
             exit: car.lane_index,
             policy: trip.policy,
-            seconds: self.event_time + dt - trip.assigned_at,
+            seconds: self.scenario.event_time + dt - trip.assigned_at,
             changes: trip.changes,
         });
         Ok(())
@@ -304,16 +306,17 @@ impl World {
         policy: RoutePolicy,
     ) -> Result<(), CoreError> {
         let car = self
+            .traffic
             .vehicles
             .iter()
-            .skip(usize::from(self.ego_external_physics))
+            .filter(|v| !self.ego.drives(v.id))
             .find(|v| v.id == id)
             .ok_or_else(|| parameter_error("vehicle_id", "expected an automatic motor vehicle"))?;
         if car.lane_change.is_some()
             || path.first() != Some(&car.lane_index)
             || !path
                 .last()
-                .is_some_and(|i| self.network.exit_lanes.contains(i))
+                .is_some_and(|i| self.map.network.exit_lanes.contains(i))
         {
             return Err(parameter_error(
                 "trip",
@@ -325,15 +328,16 @@ impl World {
         for pair in path.windows(2) {
             let (a, b) = (pair[0], pair[1]);
             if let Some((_, arrival, _)) =
-                change_segment(&self.network, &self.lane_permissions, a, b, station)
+                change_segment(&self.map.network, &self.map.lane_permissions, a, b, station)
             {
                 station = arrival;
                 continue;
             }
             station = 0.;
             if !self
+                .map
                 .network
-                .motor_successors_from(&self.network.driving_lanes[a], approach)
+                .motor_successors_from(&self.map.network.driving_lanes[a], approach)
                 .any(|i| i == b)
             {
                 return Err(parameter_error(
@@ -341,7 +345,7 @@ impl World {
                     "disconnected or prohibited movement",
                 ));
             }
-            approach = self.network.next_approach(approach, a, b);
+            approach = self.map.network.next_approach(approach, a, b);
         }
         if self.config.traffic_model == TrafficModelPreset::CarlaTm {
             if policy != RoutePolicy::Fixed {
@@ -349,18 +353,23 @@ impl World {
             }
             self.install_carla_tm_route(id, &path[1..])?;
         }
-        let car = self.vehicles.iter_mut().find(|v| v.id == id).unwrap();
+        let car = self
+            .traffic
+            .vehicles
+            .iter_mut()
+            .find(|v| v.id == id)
+            .unwrap();
         car.planned_successor = path.get(1).copied();
         car.trip = Some(Box::new(MotorTrip {
             policy,
             path: Arc::from(path),
             cursor: 0,
-            review_at: self.event_time,
+            review_at: self.scenario.event_time,
             changes: 0,
             saved_s: 0.,
             pending_gain: 0.,
             pending: None,
-            assigned_at: self.event_time,
+            assigned_at: self.scenario.event_time,
             changed: false,
         }));
         Ok(())
@@ -373,17 +382,17 @@ impl World {
         car: &mut Vehicle,
         costs: &Delays,
     ) -> Option<(MotorRoute, f64)> {
-        if !car.review_due(self.event_time) {
+        if !car.review_due(self.scenario.event_time) {
             return None;
         }
         let length = car.dimensions(self.config).0;
-        let required = car.planned_change(&self.network);
+        let required = car.planned_change(&self.map.network);
         let trip = car.trip.as_mut().unwrap();
-        trip.review_at = self.event_time + 4. + (car.id % 7) as f64 * 0.4;
+        trip.review_at = self.scenario.event_time + 4. + (car.id % 7) as f64 * 0.4;
         if required.is_some() && car.stopped_s < 12. {
             return None;
         }
-        let net = &self.network;
+        let net = &self.map.network;
         let lane = &net.driving_lanes[car.lane_index];
         let s = car.s_along_lane;
         let line = self.signal_stop(lane, length);
@@ -403,7 +412,7 @@ impl World {
             let until_turn = (remaining - (car.speed * 2.).max(8.)) / car.speed;
             trip.review_at = trip
                 .review_at
-                .min(self.event_time + (until_turn - 0.5).max(1.));
+                .min(self.scenario.event_time + (until_turn - 0.5).max(1.));
         }
         if costs.0.is_empty() || committed && !(junction && car.stopped_s >= 3. && car.speed < 0.15)
         {
@@ -427,7 +436,7 @@ impl World {
         } else {
             0.
         };
-        let old = costs.cost(net, &self.lane_permissions, current, s) + delay;
+        let old = costs.cost(net, &self.map.lane_permissions, current, s) + delay;
         let bound = old - (old * 0.10).max(5.);
         // Seed all legal first moves in the same search. Price the swept
         // target gap and carry the projected completion station forward.
@@ -437,12 +446,13 @@ impl World {
                 s,
                 Some((exit, net.driving_lanes[exit].length)),
                 costs,
-                &self.lane_permissions,
+                &self.map.lane_permissions,
                 |next| {
                     !committed
                         && required.is_none()
                         && car.lane_change_cooldown_s <= 0.
                         && self
+                            .map
                             .lane_permissions
                             .openings(lane.index, next)
                             .any(|w| w.first_start <= s && s <= w.last_start)
@@ -465,7 +475,7 @@ impl World {
         trip.cursor = 0;
         trip.changed = true;
         trip.saved_s = gain;
-        trip.review_at = self.event_time + 15.;
+        trip.review_at = self.scenario.event_time + 15.;
         car.planned_successor = trip.next();
         None
     }

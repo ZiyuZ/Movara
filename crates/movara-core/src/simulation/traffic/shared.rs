@@ -19,18 +19,19 @@ impl World {
     ) -> BTreeMap<u64, f64> {
         let mut requests = Vec::new();
         for car in planned {
-            let lane = &self.network.driving_lanes[car.lane_index];
+            let lane = &self.map.network.driving_lanes[car.lane_index];
             if lane.opposing_lane.is_some()
                 || !lane
                     .successors
                     .iter()
-                    .any(|&i| self.network.driving_lanes[i].opposing_lane.is_some())
+                    .any(|&i| self.map.network.driving_lanes[i].opposing_lane.is_some())
             {
                 continue;
             }
-            let mut exits = self
-                .network
-                .usable_successors(lane, car.is_cyclist(), car.approach);
+            let mut exits =
+                self.map
+                    .network
+                    .usable_successors(lane, car.is_cyclist(), car.approach);
             let Some(entrance) = car
                 .planned_successor
                 .filter(|i| exits.clone().any(|next| next == *i))
@@ -38,19 +39,20 @@ impl World {
             else {
                 continue;
             };
-            let Some(opposing) = self.network.driving_lanes[entrance].opposing_lane else {
+            let Some(opposing) = self.map.network.driving_lanes[entrance].opposing_lane else {
                 continue;
             };
             let length = car.dimensions(self.config).0;
             // The return path can run along the approach before the lane narrows.
             // Leave the entire geometric overlap free, including the vehicle body.
             let hold = self
-                .network
+                .map
+                .conflict_graph
                 .lane_conflicts(lane.index)
                 .iter()
                 .filter(|z| {
                     z.other_lane == opposing
-                        || self.network.driving_lanes[opposing]
+                        || self.map.network.driving_lanes[opposing]
                             .successors
                             .contains(&z.other_lane)
                 })
@@ -58,7 +60,7 @@ impl World {
                 .fold(lane.length - 0.5 * length - SIGNAL_STOP_MARGIN, f64::min)
                 .max(0.);
             let committed = car.s_along_lane > hold + 1e-5;
-            let braking = self.traffic_model_params.comfort_decel
+            let braking = self.traffic.traffic_model_params.comfort_decel
                 * self.effective_friction_at(car.pose.position);
             let range = CROSS_LANE_RANGE_M + car.speed.powi(2) / (2. * braking);
             let front = !occupants[lane.index]
@@ -80,16 +82,16 @@ impl World {
         }
         let mut stops = BTreeMap::new();
         for r in &requests {
-            let occupied = self.network.has_oncoming_traffic(r.entrance, |other| {
+            let occupied = self.map.network.has_oncoming_traffic(r.entrance, |other| {
                 if !occupants[other].is_empty() {
                     return true;
                 }
                 // Keep the gate closed until the rear has cleared the far end.
-                let exiting = self.network.driving_lanes[other]
+                let exiting = self.map.network.driving_lanes[other]
                     .successors
                     .iter()
                     .any(|&i| {
-                        self.network.driving_lanes[i].opposing_lane.is_none()
+                        self.map.network.driving_lanes[i].opposing_lane.is_none()
                             && occupants[i].iter().any(|&(id, s, _)| {
                                 id != r.id
                                     && s < 0.5 * self.config.vehicle_length + FOLLOW_CLEARANCE_M

@@ -63,9 +63,9 @@ fn report(project: &RoadProject, build: &SceneBuild) -> Result<Value> {
         "source_fit":project.source_fit(),
         "network_compiled":network.is_some(),
         "driving_lanes":network.map_or(0,|n|n.driving_lanes.len()),
-        "sidewalks":network.map_or(0,|n|n.sidewalks.len()),
+        "sidewalks":network.map_or(0,|n|n.view.sidewalks.len()),
         "sidewalk_links":network.map_or(0,|n|n.sidewalk_links.len()),
-        "crosswalks":network.map_or(0,|n|n.crosswalks.len()),
+        "crosswalks":network.map_or(0,|n|n.view.crosswalks.len()),
     }))
 }
 
@@ -134,7 +134,7 @@ pub(super) fn run(
             let env = movara_core::EnvironmentState::from_presets(&query.weather, "Noon")?;
             let net = project.compile()?.ok_or("No road network")?;
             query.calendar.validate(&net)?;
-            let signals=net.signals.iter().filter(|s|s.sign.is_some()||s.conditional.is_some()).map(|s|{
+            let signals=net.view.signals.iter().filter(|s|s.sign.is_some()||s.conditional.is_some()).map(|s|{
                 let rule=|bike|s.effective_sign(&env,&query.calendar,query.elapsed_s,bike);
                 let needs_window=s.conditional.is_some_and(|c| c.timed) && !query.calendar.windows.contains_key(&s.id);
                 json!({"id":s.id,"car":rule(false),"bicycle":rule(true),"needs_window":needs_window,"conditional":s.conditional})
@@ -152,7 +152,7 @@ pub(super) fn run(
             let active = layout.with_temporary_lanes()?;
             let net = movara_core::RoadNetwork::from_layout(&active, 2.5)?;
             Ok(
-                json!({"base":base_token(&project)?,"driving_lanes":net.driving_lanes.len(),"sidewalks":net.sidewalks.len(),"lane_joins":net.lane_joins()?.len(),"lane_sections":active.roads.iter().map(|r|r.lane_sections.len()).sum::<usize>()}),
+                json!({"base":base_token(&project)?,"driving_lanes":net.driving_lanes.len(),"sidewalks":net.view.sidewalks.len(),"lane_joins":net.lane_joins()?.len(),"lane_sections":active.roads.iter().map(|r|r.lane_sections.len()).sum::<usize>()}),
             )
         }
         "validate" => report(&project, &project.build()?),

@@ -16,7 +16,7 @@ impl World {
         &'a self,
         car: &Vehicle,
     ) -> impl Iterator<Item = (&'a DirectedLane, f64)> {
-        let lanes = &self.network.driving_lanes;
+        let lanes = &self.map.network.driving_lanes;
         let horizon = (car.speed * 2. + car.speed.powi(2) / 4. + 8.).max(32.);
         let mut lane = &lanes[car.lane_index];
         let mut offset = 0.;
@@ -44,7 +44,7 @@ impl World {
         occupied: &LaneOccupants,
         signals: &JunctionSignalController,
     ) -> BTreeMap<u64, Hold> {
-        let lanes = &self.network.driving_lanes;
+        let lanes = &self.map.network.driving_lanes;
         let mut pending = Vec::new();
         let mut grants = BTreeMap::new();
         let mut holds = BTreeMap::new();
@@ -63,6 +63,7 @@ impl World {
             for (section, start) in self.approach_sections(c) {
                 offset = start;
                 approach = self
+                    .map
                     .network
                     .next_approach(approach, lane.index, section.index);
                 lane = section;
@@ -81,7 +82,7 @@ impl World {
                 c.request_since = None;
                 continue;
             }
-            let options = self.network.usable_successors(lane, false, approach);
+            let options = self.map.network.usable_successors(lane, false, approach);
             let mut turn = if hops == 0 {
                 c.planned_successor
             } else {
@@ -93,7 +94,7 @@ impl World {
                 let count = options.clone().count();
                 if count > 0 {
                     let mut rng = DeterministicRng::from_seed_and_entity(
-                        self.dawdle_seed ^ lane.index as u64,
+                        self.traffic.dawdle_seed ^ lane.index as u64,
                         c.id,
                     );
                     turn = options
@@ -116,7 +117,7 @@ impl World {
             let distance = stop - c.s_along_lane;
             let red = red_or_yellow(lane, signals);
             let committed = distance < -0.3;
-            let yields = self.lane_signs[next].must_yield(0., lanes[next].length);
+            let yields = self.signals.lane_signs[next].must_yield(0., lanes[next].length);
             // A yield approach can request a gap before the priority stream
             // comes into range. Recheck while a comfortable stop is possible.
             if committed
@@ -135,13 +136,13 @@ impl World {
                 continue;
             }
 
-            let must_stop = self.lane_signs[lane.index]
+            let must_stop = self.signals.lane_signs[lane.index]
                 .stop(c.s_along_lane - offset, 0.5 * length, c.served_stop())
                 .is_some();
             if must_stop {
                 continue;
             }
-            let since = *c.request_since.get_or_insert(self.event_time);
+            let since = *c.request_since.get_or_insert(self.scenario.event_time);
             let eta = distance.max(0.) / c.speed.max(2.);
             if eta > 3.0 && distance > 10. {
                 continue;
@@ -156,48 +157,54 @@ impl World {
         }
         pending.sort_by_key(|r| r.0);
         for ((red, _, _, id), i, arm, next, stop) in pending {
-            let conflict = self.network.lane_conflicts(next).iter().find_map(|zone| {
-                let other = zone.other_lane;
-                // A signed merge uses the live gap at its yield point so a
-                // circulating stream is not held by an entering vehicle.
-                // For a crossing, priority orders competing requests, but it
-                // cannot preempt a car already committed to the shared area.
-                let signed_priority = self.lane_signs[next]
-                    .must_yield(zone.my_s_enter, zone.my_s_exit)
-                    != self.lane_signs[other].must_yield(zone.other_s_enter, zone.other_s_exit);
-                // When a merge has its own approach lane the two streams
-                // can progress in parallel. Once inside, shared-exit headway
-                // controls following along the common downstream pavement.
-                if zone.kind == ConflictKind::Merging && zone.my_s_enter > CROSS_LANE_RANGE_M {
-                    return None;
-                }
-                // Reserve the entrance neighborhood only. Long connectors
-                // may cross several independent queues farther downstream.
-                let approach = |index: usize| {
-                    (lanes[index].speed_limit.max(5.) * 2.5).min(2. * CROSS_LANE_RANGE_M)
-                };
-                if !lanes[other].is_junction_lane
-                    || (signed_priority && zone.kind != ConflictKind::Crossing)
-                    || zone.my_s_enter > approach(next)
-                {
-                    return None;
-                }
-                // An occupied conflict takes precedence over a pending grant.
-                occupied[other]
-                    .iter()
-                    .find(|&&(_, s, speed)| {
-                        s <= zone.other_s_exit + 0.5
-                            && (zone.other_s_enter <= approach(other)
-                                || s + speed * 2.5 + 0.5 >= zone.other_s_enter)
-                    })
-                    .map(|r| r.0)
-                    .or_else(|| {
-                        grants
-                            .get(&other)
-                            .copied()
-                            .filter(|_| zone.other_s_enter <= approach(other))
-                    })
-            });
+            let conflict = self
+                .map
+                .conflict_graph
+                .lane_conflicts(next)
+                .iter()
+                .find_map(|zone| {
+                    let other = zone.other_lane;
+                    // A signed merge uses the live gap at its yield point so a
+                    // circulating stream is not held by an entering vehicle.
+                    // For a crossing, priority orders competing requests, but it
+                    // cannot preempt a car already committed to the shared area.
+                    let signed_priority = self.signals.lane_signs[next]
+                        .must_yield(zone.my_s_enter, zone.my_s_exit)
+                        != self.signals.lane_signs[other]
+                            .must_yield(zone.other_s_enter, zone.other_s_exit);
+                    // When a merge has its own approach lane the two streams
+                    // can progress in parallel. Once inside, shared-exit headway
+                    // controls following along the common downstream pavement.
+                    if zone.kind == ConflictKind::Merging && zone.my_s_enter > CROSS_LANE_RANGE_M {
+                        return None;
+                    }
+                    // Reserve the entrance neighborhood only. Long connectors
+                    // may cross several independent queues farther downstream.
+                    let approach = |index: usize| {
+                        (lanes[index].speed_limit.max(5.) * 2.5).min(2. * CROSS_LANE_RANGE_M)
+                    };
+                    if !lanes[other].is_junction_lane
+                        || (signed_priority && zone.kind != ConflictKind::Crossing)
+                        || zone.my_s_enter > approach(next)
+                    {
+                        return None;
+                    }
+                    // An occupied conflict takes precedence over a pending grant.
+                    occupied[other]
+                        .iter()
+                        .find(|&&(_, s, speed)| {
+                            s <= zone.other_s_exit + 0.5
+                                && (zone.other_s_enter <= approach(other)
+                                    || s + speed * 2.5 + 0.5 >= zone.other_s_enter)
+                        })
+                        .map(|r| r.0)
+                        .or_else(|| {
+                            grants
+                                .get(&other)
+                                .copied()
+                                .filter(|_| zone.other_s_enter <= approach(other))
+                        })
+                });
             let exit = self.junction_exit_from(&cars[i], arm, next, occupied);
             let exit_open = exit == Exit::Clear;
             if conflict.is_some() || !exit_open {

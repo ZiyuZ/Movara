@@ -36,7 +36,7 @@ impl World {
         entrance: usize,
         occupants: &LaneOccupants,
     ) -> Exit {
-        let net = &self.network;
+        let net = &self.map.network;
         let lanes = &net.driving_lanes;
         if !lanes[entrance].is_junction_lane {
             return Exit::Clear;
@@ -44,7 +44,7 @@ impl World {
         // Stations are measured at body centres. To clear the connector
         // the whole arriving car and its standstill gap must fit before
         // the rear bumper of the queue, even across short section seams.
-        let gap = self.traffic_model_params.min_gap_m;
+        let gap = self.traffic.traffic_model_params.min_gap_m;
         let needed = car.dimensions(self.config).0 + gap;
         let blocked = |index: usize, offset: f64, required: f64| {
             occupants[index]
@@ -126,7 +126,7 @@ impl World {
     // the junction. Count each arriving vehicle once on the final
     // connector. Shared connectors need positive evidence of the exit.
     fn committed_space(&self, exit: usize, occupants: &LaneOccupants) -> f64 {
-        let lanes = &self.network.driving_lanes;
+        let lanes = &self.map.network.driving_lanes;
         let mut reserved = 0.;
         for &i in &lanes[exit].predecessors {
             if !lanes[i].is_junction_lane {
@@ -141,8 +141,8 @@ impl World {
                 }
                 if lanes[i].successors.as_slice() == [exit] || other.planned_successor == Some(exit)
                 {
-                    reserved +=
-                        other.dimensions(self.config).0 + self.traffic_model_params.min_gap_m;
+                    reserved += other.dimensions(self.config).0
+                        + self.traffic.traffic_model_params.min_gap_m;
                 }
             }
         }

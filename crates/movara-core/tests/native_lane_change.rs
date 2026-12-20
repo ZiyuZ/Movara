@@ -131,7 +131,12 @@ fn rear_occlusion_clears_only_after_the_next_sample_arrives() {
             ..Default::default()
         },
     );
-    world.set_ego_external_physics(true).unwrap();
+    world
+        .set_ego_control_mode(
+            world.ego_entity_id().unwrap(),
+            movara_core::ControlMode::ExternalPhysics,
+        )
+        .unwrap();
     let mut pose = world.vehicles()[1].pose;
     pose.position.x -= 8.;
     world.sync_ego_pose(pose, Vec3::ZERO).unwrap();

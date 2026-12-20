@@ -23,7 +23,7 @@ impl World {
             || car.lateral.is_some()
             || car.accident.is_some()
             || car.lane_change_cooldown_s > 0.
-            || car.planned_change(&self.network) != Some(target)
+            || car.planned_change(&self.map.network) != Some(target)
         {
             return None;
         }
@@ -31,7 +31,7 @@ impl World {
         if step.stop_reason != Some(StopReason::LaneChange) || step.stop_distance_m? > 0.6 {
             return None;
         }
-        let lane = &self.network.driving_lanes[car.lane_index];
+        let lane = &self.map.network.driving_lanes[car.lane_index];
         let horizon = maneuver(car.driver_profile.style).2 + SIGNAL_LEAD_S;
         if !self.may_change_lane(car, target, horizon) {
             return None;
@@ -39,7 +39,8 @@ impl World {
         Some(MergeRequest {
             vehicle: car.id,
             target,
-            station: lane.parallel_station(&self.network.driving_lanes[target], car.s_along_lane),
+            station: lane
+                .parallel_station(&self.map.network.driving_lanes[target], car.s_along_lane),
             length: car.dimensions(self.config).0,
         })
     }
@@ -54,8 +55,8 @@ impl World {
         if car.speed > 4.
             || car.lane_change.is_some()
             || car.lateral.is_some()
-            || car.planned_change(&self.network).is_some()
-            || self.event_time - frame.time? > MAX_VIEW_AGE_S
+            || car.planned_change(&self.map.network).is_some()
+            || self.scenario.event_time - frame.time? > MAX_VIEW_AGE_S
         {
             return None;
         }

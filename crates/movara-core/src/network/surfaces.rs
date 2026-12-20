@@ -218,7 +218,7 @@ impl RoadNetwork {
                 }
                 self.sample_marks(lane, &key(lane), start, &stations, &outer)?;
                 if !lane.widths.is_empty() {
-                    self.road_surfaces.push(RoadSurface {
+                    self.view.road_surfaces.push(RoadSurface {
                         key: key(lane),
                         kind: if lane.lane_type == "walking" {
                             "sidewalk".into()
@@ -265,7 +265,7 @@ impl RoadNetwork {
                 polyline.push(point);
                 stations.push(start + sample.local);
             }
-            self.road_markings.push(RoadMarking {
+            self.view.road_markings.push(RoadMarking {
                 key: key.clone(),
                 spec: spec.clone(),
                 length: samples[last].local - spec.s_offset,

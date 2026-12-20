@@ -13,7 +13,7 @@
 | 辅助脚本 | `scripts/` | 路网检查、样例生成与独立单元测试 |
 | Python 接口 | `python/README.md` | 暂停开发，待核心与运行接口稳定后重接 |
 
-仓库根目录下维护唯一的 `Cargo.toml` Workspace，所有 Rust crate 共享同一份 `Cargo.lock` 与 `.cache/target` 构建目录。仿真使用 `RoadNetwork`、`World` 和 `Session`。核心和服务器均可独立于 Python 运行。
+仓库根目录下维护唯一的 `Cargo.toml` Workspace，所有 Rust crate 共享同一份 `Cargo.lock` 与 `.cache/target` 构建目录。仿真由 `RoadNetwork` 构建[共享地图](core/core.md#共享地图与世界状态) `CompiledMap`，每个 `World` 独立推进，`Session` 管理时钟与命令。核心和服务器均可独立于 Python 运行。
 
 ### 目录约定
 

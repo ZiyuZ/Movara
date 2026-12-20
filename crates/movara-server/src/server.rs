@@ -141,6 +141,11 @@ impl ServerState {
     fn handle(&mut self, request: ClientMessage) -> Result<ServerMessage, CoreError> {
         let session = &mut self.session;
         match request {
+            ClientMessage::GetNetworkView => {
+                return Ok(ServerMessage::NetworkView {
+                    view: session.traffic().network().view.clone(),
+                });
+            }
             ClientMessage::GetMap => {
                 return Ok(ServerMessage::Map {
                     network: session.traffic().network().clone(),
@@ -190,7 +195,10 @@ impl ServerState {
                 message: "Hello is only allowed as the first message".into(),
                 halted: false,
             }),
-            ClientMessage::GetMap | ClientMessage::GetSnapshot | ClientMessage::Reset => {
+            ClientMessage::GetNetworkView
+            | ClientMessage::GetMap
+            | ClientMessage::GetSnapshot
+            | ClientMessage::Reset => {
                 unreachable!()
             }
         }
@@ -223,7 +231,10 @@ impl ServerState {
 
     fn respond(&mut self, role: ClientRole, request: ClientMessage) -> ServerMessage {
         if role == ClientRole::Observer
-            && !matches!(request, ClientMessage::GetMap | ClientMessage::GetSnapshot)
+            && !matches!(
+                request,
+                ClientMessage::GetNetworkView | ClientMessage::GetMap | ClientMessage::GetSnapshot
+            )
         {
             return match &self.mode {
                 RunMode::Faulted(reason) => halted_error("ServerHalted", reason.clone()),

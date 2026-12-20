@@ -1,0 +1,353 @@
+use super::*;
+impl World {
+    pub fn new(network: RoadNetwork, config: WorldConfig, seed: u64) -> Result<Self, CoreError> {
+        Self::from_compiled_map(Arc::new(CompiledMap::new(network)?), config, seed)
+    }
+    pub fn from_compiled_map(
+        map: Arc<CompiledMap>,
+        config: WorldConfig,
+        seed: u64,
+    ) -> Result<Self, CoreError> {
+        let mut world = Self::seed_traffic(
+            map,
+            config,
+            seed,
+            false,
+            vec![],
+            &Population::default(),
+            &[],
+        )?;
+        world.refresh_initial_traffic_speeds()?;
+        Ok(world)
+    }
+
+    /// Start at road-limited cruise even in dense traffic. Useful for
+    /// comparing responses to identical, potentially infeasible initial states.
+    pub fn new_at_cruise(
+        network: RoadNetwork,
+        config: WorldConfig,
+        seed: u64,
+    ) -> Result<Self, CoreError> {
+        Self::seed_traffic(
+            Arc::new(CompiledMap::new(network)?),
+            config,
+            seed,
+            false,
+            vec![],
+            &Population::default(),
+            &[],
+        )
+    }
+
+    /// Keep conflict zones clear at trial start. Vehicles enter connectors
+    /// through the ordinary lane and signal rules after the first tick.
+    pub fn new_with_clear_junctions(
+        network: RoadNetwork,
+        config: WorldConfig,
+        seed: u64,
+    ) -> Result<Self, CoreError> {
+        Self::new_with_population(
+            network,
+            config,
+            seed,
+            vec![],
+            &Population::default(),
+            (vec![], 50),
+        )
+    }
+
+    pub fn new_with_population(
+        network: RoadNetwork,
+        config: WorldConfig,
+        seed: u64,
+        classes: Vec<crate::simulation::models::DriverClass>,
+        population: &Population,
+        (flows, hz): (Vec<demand::Flow>, u32),
+    ) -> Result<Self, CoreError> {
+        Self::from_compiled_map_with_population(
+            Arc::new(CompiledMap::new(network)?),
+            config,
+            seed,
+            classes,
+            population,
+            (flows, hz),
+        )
+    }
+    /// Seed agents and scheduled demand independently on shared immutable map data.
+    pub fn from_compiled_map_with_population(
+        map: Arc<CompiledMap>,
+        config: WorldConfig,
+        seed: u64,
+        classes: Vec<crate::simulation::models::DriverClass>,
+        population: &Population,
+        (flows, hz): (Vec<demand::Flow>, u32),
+    ) -> Result<Self, CoreError> {
+        let mut world = Self::seed_traffic(map, config, seed, true, classes, population, &flows)?;
+        world.configure_demand(flows, hz)?;
+        world.refresh_initial_traffic_speeds()?;
+        Ok(world)
+    }
+
+    fn seed_traffic(
+        map: Arc<CompiledMap>,
+        config: WorldConfig,
+        seed: u64,
+        clear_junctions: bool,
+        classes: Vec<crate::simulation::models::DriverClass>,
+        population: &Population,
+        flows: &[demand::Flow],
+    ) -> Result<Self, CoreError> {
+        crate::simulation::models::validate_driver_classes(&classes)?;
+        let driver_mix = crate::simulation::models::DriverMix { classes, seed };
+        for (field, value) in [
+            ("min_spawn_clearance_m", config.min_spawn_clearance_m),
+            ("cruise_speed_mps", config.cruise_speed_mps),
+            ("vehicle_length", config.vehicle_length),
+            ("vehicle_width", config.vehicle_width),
+            ("vehicle_height", config.vehicle_height),
+        ] {
+            positive_parameter(field, value)?;
+        }
+        config.native_driver.validate()?;
+        validate_heterogeneity(config.heterogeneity)?;
+
+        let network = &map.network;
+        let lane_permissions = &map.lane_permissions;
+        let mut candidates: Vec<_> = map
+            .candidates
+            .iter()
+            .copied()
+            .filter(|&(_, index)| network.driving_lanes[index].length >= config.vehicle_length)
+            .collect();
+        let mut rng = DeterministicRng::from_seed_and_entity(seed, 0);
+
+        let mut positions = Vec::new();
+        let clearance = config
+            .min_spawn_clearance_m
+            .max(config.vehicle_length + FOLLOW_MARGIN_M);
+        let half_length = config.vehicle_length * 0.5;
+        // Seed different lanes before adding a second vehicle to any one lane.
+        for priority in 0..=2 {
+            let start = candidates.partition_point(|&(rank, _)| rank < priority);
+            let end = candidates.partition_point(|&(rank, _)| rank <= priority);
+            if start != end {
+                let offset = (rng.next_u64() % (end - start) as u64) as usize;
+                candidates[start..end].rotate_left(offset);
+            }
+        }
+        // Keep the first insertion slot clear for authored entry streams.
+        let entries: std::collections::BTreeSet<_> = flows.iter().map(|f| f.entry).collect();
+        let due: std::collections::BTreeSet<_> = flows
+            .iter()
+            .filter(|f| f.start_s == 0)
+            .map(|f| f.entry)
+            .collect();
+        for &(_, lane_index) in &candidates {
+            if clear_junctions && network.driving_lanes[lane_index].is_junction_lane {
+                continue;
+            }
+            let length = network.driving_lanes[lane_index].length;
+            let s = (0.5 * clearance).min(0.5 * length);
+            let s = if entries.contains(&lane_index) {
+                s + clearance
+            } else {
+                s
+            };
+            if s < length {
+                positions.push((lane_index, s));
+            }
+        }
+        population.validate()?;
+
+        let mut reserved = Vec::new();
+        for (i, w) in population
+            .walkers
+            .iter()
+            .enumerate()
+            .filter(|(_, w)| w.schedule.is_none())
+        {
+            let person = w.start.place(network, &map.sidewalks, 0, i)?;
+            if reserved
+                .iter()
+                .any(|other| person.overlaps_user(person.pose, other))
+            {
+                return Err(map_error("Pedestrian starting points overlap"));
+            }
+            reserved.push(person);
+        }
+        let mut vehicles = Vec::new();
+        for (i, item) in population.vehicles.iter().enumerate() {
+            let (lane, s) = item.start.motor_position(network)?;
+            let mut car = spawn_vehicle(
+                network,
+                &map.curve_limits,
+                &map.lane_signs,
+                config,
+                driver_mix.assign(i as u64 + 1, config.heterogeneity),
+                lane,
+                s,
+            )?;
+            if !lane_permissions.can_spawn(lane, s)
+                || !spawn_is_clear(config, &car, vehicles.iter())
+                || network.has_oncoming_traffic(lane, |opposite| {
+                    vehicles.iter().any(|v| v.lane_index == opposite)
+                })
+                || reserved
+                    .iter()
+                    .any(|p| p.overlaps_vehicle(p.pose, &car, config))
+            {
+                return Err(map_error("Vehicle starting point is blocked"));
+            }
+            car.planned = Some(i);
+            car.speed = item.speed_mps;
+            vehicles.push(car);
+        }
+        let initial_target = if population.regulate {
+            config
+                .target_vehicle_count
+                .saturating_sub(due.len())
+                .max(vehicles.len())
+        } else {
+            config.target_vehicle_count.saturating_add(vehicles.len())
+        };
+        while vehicles.len() < initial_target && !positions.is_empty() {
+            let mut next_positions = Vec::new();
+            for (lane_index, s) in positions {
+                if vehicles.len() == initial_target {
+                    break;
+                }
+                let id = vehicles.len() as u64 + 1;
+                let candidate = spawn_vehicle(
+                    network,
+                    &map.curve_limits,
+                    &map.lane_signs,
+                    config,
+                    driver_mix.assign(id, config.heterogeneity),
+                    lane_index,
+                    s,
+                )?;
+                let lane = &network.driving_lanes[lane_index];
+                if lane_permissions.can_spawn(lane.index, s)
+                    && (lane.speed_limit_at(s) == 0. || lane.can_traverse_from(s))
+                    && !network.has_oncoming_traffic(lane.index, |opposite| {
+                        vehicles.iter().any(|v: &Vehicle| v.lane_index == opposite)
+                    })
+                    && spawn_is_clear(config, &candidate, vehicles.iter())
+                    && !reserved
+                        .iter()
+                        .any(|p| p.overlaps_vehicle(p.pose, &candidate, config))
+                {
+                    vehicles.push(candidate);
+                }
+                let next = s + clearance;
+                if next > s && next <= network.driving_lanes[lane_index].length - half_length {
+                    next_positions.push((lane_index, next));
+                }
+            }
+            positions = next_positions;
+        }
+        let total_spawned = vehicles.len() as u64;
+        let mut next_entity_id = total_spawned + 1;
+        for person in &mut reserved {
+            person.id = next_entity_id;
+            next_entity_id += 1;
+        }
+        let pedestrians = spawn_pedestrians(
+            &map.sidewalks,
+            &map.pedestrian_crossings,
+            seed,
+            &mut next_entity_id,
+            config.target_pedestrian_count,
+            config.ambient_pedestrians,
+            reserved,
+        )?;
+        let signals = JunctionSignalController::new_with_elevation(
+            network.signalized_junctions.iter().map(|junction| {
+                (
+                    junction.junction_id,
+                    junction.center.x,
+                    junction.center.y,
+                    junction.center.z,
+                )
+            }),
+        );
+        let cyclist_spawn_slots =
+            cyclists::spawn_slots(network, seed, config.target_cyclist_count.is_some());
+        let cyclist_target = config
+            .target_cyclist_count
+            .unwrap_or_else(|| cyclists::automatic_count(network, &cyclist_spawn_slots));
+        let mut world = Self {
+            config,
+            next_entity_id,
+            ego: EgoState::new(vehicles.first().map(|v| EntityId(v.id))),
+            signals: SignalState {
+                controller: signals,
+                sign_calendar: SignCalendar::default(),
+                lane_signs: map.lane_signs.clone(),
+                sign_variants: map.sign_variants.clone(),
+            },
+            environment: EnvironmentRuntime {
+                state: EnvironmentState::default(),
+                surface_patches: Vec::new(),
+                hazards: Vec::new(),
+            },
+            scenario: ScenarioState {
+                event_engine: crate::EventEngine::new(seed),
+                event_time: 0.0,
+                scenario_events: Vec::new(),
+            },
+            contacts: ContactState {
+                next_impact_id: 1,
+                last_impacts: Vec::new(),
+                ego_contact: None,
+                cleared_contact_ids: HashSet::new(),
+            },
+            pedestrians: PedestrianState {
+                walkers: pedestrians,
+                sidewalk_cyclists: Vec::new(),
+                walk_streams: vec![],
+            },
+            demand: DemandState {
+                streams: Vec::new(),
+                regulate: population.regulate,
+                demand_hz: 50,
+            },
+            traffic: TrafficState {
+                traffic_model_params: config.traffic_model.default_params(),
+                rng,
+                cyclist_rng: DeterministicRng::from_seed_and_entity(seed, u64::MAX - 2),
+                driver_mix,
+                dawdle_seed: DeterministicRng::from_seed_and_entity(seed, u64::MAX - 3).next_u64(),
+                vehicles,
+                cyclists: Vec::new(),
+                cyclist_spawn_slots,
+                cyclist_target,
+                trip_events: Vec::new(),
+                native_drivers: Default::default(),
+                entry_rng: DeterministicRng::from_seed_and_entity(seed, u64::MAX - 4),
+                total_spawned,
+                total_despawned: 0,
+            },
+            map,
+        };
+        let mut next_id = world.next_entity_id;
+        world.pedestrians.sidewalk_cyclists = world.spawn_sidewalk_cyclists(&mut next_id)?;
+        let road_cyclist_floor = if config.target_cyclist_count.is_none() {
+            world.traffic.cyclist_target.min(3)
+        } else {
+            0
+        };
+        world.traffic.cyclist_target = (world.traffic.cyclist_target
+            - world.pedestrians.sidewalk_cyclists.len())
+        .max(road_cyclist_floor);
+        world.traffic.cyclists = world.replenish_cyclists(
+            &mut next_id,
+            &world.traffic.vehicles,
+            Vec::new(),
+            &world.pedestrians.walkers,
+        )?;
+        world.next_entity_id = next_id;
+        world.bind_population(population)?;
+        Ok(world)
+    }
+}

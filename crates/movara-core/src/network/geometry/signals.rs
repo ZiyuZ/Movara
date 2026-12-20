@@ -35,7 +35,7 @@ impl RoadNetwork {
                 .and_then(|id| ids.get(id))
                 .copied()
         };
-        for surface in &mut self.road_surfaces {
+        for surface in &mut self.view.road_surfaces {
             surface.junction_id = junction_for(&surface.key);
         }
         let mut centers = BTreeMap::<u64, (Vec3, usize)>::new();
@@ -48,7 +48,7 @@ impl RoadNetwork {
                 *count += 1;
             }
         }
-        self.junction_centers = centers
+        self.view.junction_centers = centers
             .into_iter()
             .map(|(id, (sum, count))| {
                 let n = count as f64;
@@ -170,7 +170,7 @@ impl RoadNetwork {
             entry.center.y += end.y;
             entry.center.z += end.z;
         }
-        for light in &mut self.signals {
+        for light in &mut self.view.signals {
             if light.signal_group.is_some()
                 && let Some(lane) = light.lane_indices.first().map(|&i| &lanes[i])
                 && let Some(id) = lane.signal_junction_id
@@ -271,7 +271,7 @@ impl RoadNetwork {
             .iter()
             .map(|j| (j.junction_id, j))
             .collect();
-        for crosswalk in &mut self.crosswalks {
+        for crosswalk in &mut self.view.crosswalks {
             let junction = match &crosswalk.owner {
                 Some(CrossingOwner::Midblock) => None,
                 Some(CrossingOwner::Approach(key)) => {

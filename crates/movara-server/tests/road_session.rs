@@ -1,6 +1,7 @@
 //! Shared road network session tests for `movara-server`.
 
 use std::net::TcpStream;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use movara_core::*;
@@ -52,9 +53,9 @@ fn network() -> RoadNetwork {
     RoadNetwork::from_xodr(&map, 2.5).unwrap()
 }
 
-fn world() -> World {
-    World::new(
-        network(),
+fn world(map: Arc<CompiledMap>) -> World {
+    World::from_compiled_map(
+        map,
         WorldConfig {
             target_vehicle_count: 3,
             target_pedestrian_count: Some(4),
@@ -73,7 +74,7 @@ fn start(realtime: bool) -> RunningServer {
             realtime,
             ..Default::default()
         },
-        world(),
+        world(Arc::new(CompiledMap::new(network()).unwrap())),
     )
     .unwrap()
 }
@@ -109,12 +110,34 @@ fn independent_worlds_and_tcp_reset_replay_full_snapshots() {
     let initial = snapshot(&mut client);
     assert!(!initial.entities.is_empty());
     let mut first_run = Vec::new();
+    let map = Arc::new(CompiledMap::new(network()).unwrap());
+    let entity_id = initial.entities[1].id;
     for run in 0..2 {
-        let mut local = Session::new(world());
+        let mut local = Session::new(world(map.clone()));
+        assert!(Arc::ptr_eq(&map, local.traffic().compiled_map()));
         assert_eq!(local.snapshot(), initial);
         assert_eq!(snapshot(&mut client), initial);
         for tick in 0..160 {
             let command = match tick {
+                1 => Some(Command::SetEgoControlMode {
+                    entity_id,
+                    mode: ControlMode::ExternalControl,
+                }),
+                2 => Some(Command::SetEgoControl {
+                    entity_id,
+                    control: EgoControl {
+                        throttle: 0.6,
+                        steer: 0.12,
+                        ..Default::default()
+                    },
+                }),
+                10 => Some(Command::SetEgoControl {
+                    entity_id,
+                    control: EgoControl {
+                        brake: 1.,
+                        ..Default::default()
+                    },
+                }),
                 12 => Some(Command::SetEnvironment {
                     environment: EnvironmentState::from_presets("Rain", "Morning").unwrap(),
                 }),
@@ -137,6 +160,20 @@ fn independent_worlds_and_tcp_reset_replay_full_snapshots() {
             }
             assert_eq!(step(&mut client), local.step(0.02).unwrap());
             let frame = snapshot(&mut client);
+            if tick == 9 || tick == 159 {
+                let car = frame.entities.iter().find(|v| v.id == entity_id).unwrap();
+                assert_eq!(car.kind, EntityKind::EgoVehicle);
+                assert_eq!(car.control_mode, ControlMode::ExternalControl);
+                if tick == 9 {
+                    assert!(
+                        car.steering_angle > 0.
+                            && car.angular_velocity.z > 0.
+                            && car.speed > initial.entities[1].speed
+                    );
+                } else {
+                    assert!(car.brake_light && car.speed == 0.);
+                }
+            }
             assert_eq!(frame, local.snapshot(), "TCP and local tick {tick}");
             if run == 0 {
                 first_run.push(frame);
@@ -162,6 +199,9 @@ fn controllers_serialize_steps_and_observers_cannot_mutate() {
     let mut b = connect_client(addr, "B", ClientRole::Controller);
     let mut observer = connect_client(addr, "watch", ClientRole::Observer);
     let before = snapshot(&mut observer);
+    assert!(
+        matches!(request(&mut observer,Request::GetNetworkView),Reply::NetworkView{view} if view==network().view)
+    );
     assert!(
         matches!(request(&mut observer,Request::GetMap),Reply::Map{network:net} if net==network())
     );

@@ -200,6 +200,7 @@ impl World {
             return Err(parameter_error("hz", "expected a positive tick rate"));
         }
         if self
+            .pedestrians
             .walk_streams
             .iter()
             .any(|s| u64::from(s.schedule().rate.get()) > 3600 * u64::from(hz))
@@ -214,9 +215,9 @@ impl World {
         {
             return Err(parameter_error("demand", "CARLA TM requires a fixed route"));
         }
-        let net = &self.network;
+        let net = &self.map.network;
         let mut by_entry = BTreeMap::new();
-        self.streams = flows
+        self.demand.streams = flows
             .into_iter()
             .map(|f| {
                 if f.rate == 0 || u64::from(f.rate) > 3600 * u64::from(hz) {
@@ -227,7 +228,7 @@ impl World {
                 }
                 let options = match by_entry.entry((f.entry, f.policy)) {
                     std::collections::btree_map::Entry::Vacant(slot) => slot.insert(
-                        net.routes_with_permissions(f.entry, &self.lane_permissions)?
+                        net.routes_with_permissions(f.entry, &self.map.lane_permissions)?
                             .into_iter()
                             .map(|r| (r.exit, r))
                             .collect::<BTreeMap<_, _>>(),
@@ -250,20 +251,11 @@ impl World {
                 })
             })
             .collect::<Result<_>>()?;
-        self.lane_permissions.guidance =
-            std::sync::Arc::new(crate::network::guidance::Guidance::new(
-                net,
-                &self.lane_permissions,
-                self.streams
-                    .iter()
-                    .filter(|s| s.flow.policy == RoutePolicy::Adaptive)
-                    .map(|s| s.flow.exit),
-            ));
-        self.demand_hz = hz;
+        self.demand.demand_hz = hz;
         Ok(())
     }
     pub fn demand(&self) -> &[Stream] {
-        &self.streams
+        &self.demand.streams
     }
 }
 
@@ -335,6 +327,7 @@ impl World {
     /// uses the same safety checks and entry order as regular departures.
     pub fn request_vehicle(&mut self, index: usize, tick: u64) -> Result<()> {
         let stream = self
+            .demand
             .streams
             .get_mut(index)
             .ok_or_else(|| parameter_error("demand", "Unknown flow"))?;
@@ -349,7 +342,7 @@ impl World {
     }
     pub fn admit_demand(&mut self, tick: u64) -> Result<Vec<Admission>> {
         self.admit_walkers(tick)?;
-        let streams = &self.streams;
+        let streams = &self.demand.streams;
         if self.traffic_model() == TrafficModelPreset::CarlaTm
             && streams.iter().any(|s| s.flow.policy != RoutePolicy::Fixed)
         {
@@ -375,17 +368,17 @@ impl World {
         let mut admissions = Vec::new();
         for (entry, (index, _, requested_at)) in heads {
             if let Some(id) = self.try_enter_vehicle(entry)? {
-                let path = self.streams[index].route.lanes.clone();
-                self.assign_trip(id, &path, self.streams[index].flow.policy)?;
+                let path = self.demand.streams[index].route.lanes.clone();
+                self.assign_trip(id, &path, self.demand.streams[index].flow.policy)?;
                 if self.traffic_model() == TrafficModelPreset::MovaraNative {
-                    let car = self.vehicles.last().unwrap();
+                    let car = self.traffic.vehicles.last().unwrap();
                     debug_assert_eq!(car.id, id);
                     let params = super::lane_change::driver_parameters(
                         self.traffic_model_params(),
                         car.driver_profile,
                     );
-                    if let Some(distance) = self.lane_permissions.distance_to_change(
-                        &self.network,
+                    if let Some(distance) = self.map.lane_permissions.distance_to_change(
+                        &self.map.network,
                         &path,
                         0.,
                         self.config.vehicle_length + params.min_gap_m,
@@ -393,10 +386,10 @@ impl World {
                         let braking =
                             params.comfort_decel * self.effective_friction_at(car.pose.position);
                         let speed = car.speed.min((2. * braking * distance).sqrt());
-                        self.vehicles.last_mut().unwrap().speed = speed;
+                        self.traffic.vehicles.last_mut().unwrap().speed = speed;
                     }
                 }
-                let stream = &mut self.streams[index];
+                let stream = &mut self.demand.streams[index];
                 if requested_at.is_some() {
                     stream.extra.pop_front();
                     stream.extra_admitted += 1;

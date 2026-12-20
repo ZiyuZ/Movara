@@ -197,9 +197,9 @@ mod opendrive19 {
         assert_eq!(r.objects[1].radius, Some(0.1));
         assert!(r.signals[0].temporary && r.signals[1].invalidated);
         let net = RoadNetwork::from_layout(&back, 2.5)?;
-        assert_eq!(net.signals.len(), 1);
-        assert!(net.crosswalks.is_empty());
-        assert_eq!(net.signals[0].id, "6");
+        assert_eq!(net.view.signals.len(), 1);
+        assert!(net.view.crosswalks.is_empty());
+        assert_eq!(net.view.signals[0].id, "6");
         Ok(())
     }
 
@@ -219,7 +219,7 @@ mod opendrive19 {
         ));
         let p = RoadProject::from_xodr("Stripe", xml)?;
         assert_eq!(p.source_only().unwrap()["roadMark"], 1);
-        assert_eq!(p.compile()?.unwrap().road_markings.len(), 1);
+        assert_eq!(p.compile()?.unwrap().view.road_markings.len(), 1);
         let export = p.export_xodr()?;
         assert!(export.warnings.iter().any(|s| s.contains("<roadMark>")));
         let back = parse_xodr(&export.xml)?;

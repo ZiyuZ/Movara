@@ -35,10 +35,6 @@ impl ConflictGraph {
         self.lanes.get(lane_index).map_or(&[], Vec::as_slice)
     }
 
-    pub(crate) fn lane_count(&self) -> usize {
-        self.lanes.len()
-    }
-
     pub(crate) fn build(lanes: &[DirectedLane]) -> Self {
         let mut result = Self {
             lanes: vec![Vec::new(); lanes.len()],

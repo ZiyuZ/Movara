@@ -54,10 +54,14 @@ pub enum Command {
     CancelScenarioEvent {
         event_id: String,
     },
-    /// Select rule-based cruise or external physics.
+    /// Select an active motor vehicle and its control mode.
     SetEgoControlMode {
         entity_id: EntityId,
         mode: ControlMode,
+    },
+    SetEgoControl {
+        entity_id: EntityId,
+        control: crate::EgoControl,
     },
     /// Sync pose and velocities from external physics (requires `ExternalPhysics` mode).
     SyncExternalPose {
@@ -149,6 +153,8 @@ pub struct WorldSnapshot {
     pub entities: Vec<EntitySnapshot>,
     /// Active accident contacts ordered by ascending [`crate::ContactId`].
     pub active_contacts: Vec<ActiveContact>,
+    /// Contact onsets during the last completed step, including resolved contacts.
+    pub impacts: Vec<crate::ContactImpact>,
     #[serde(default)]
     pub environment: EnvironmentState,
     #[serde(default)]

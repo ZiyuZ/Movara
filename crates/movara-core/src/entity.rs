@@ -31,6 +31,8 @@ pub(crate) const CYCLIST_MAX_SPEED: f64 = 7.5;
 pub enum ControlMode {
     /// Driven by built-in `movara-core` rules and kinematic models.
     CoreRuleCruise,
+    /// The core integrates normalized driver input.
+    ExternalControl,
     /// Pose and velocity are synced from external physics (ego vehicle only).
     ExternalPhysics,
 }

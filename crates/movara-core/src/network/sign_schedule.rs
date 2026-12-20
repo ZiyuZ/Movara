@@ -71,6 +71,7 @@ impl SignCalendar {
         }
         for (id, windows) in &self.windows {
             if !net
+                .view
                 .signals
                 .iter()
                 .any(|s| s.id == *id && s.conditional.as_ref().is_some_and(|c| c.timed))

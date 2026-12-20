@@ -1,7 +1,7 @@
 //! Resolve physical contact after all native motion proposals are available.
 use std::collections::BTreeMap;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::{LaneChange, Pedestrian, RoadNetwork, Vehicle, World, braking, lane_velocity};
 use crate::contact::PoseSample;
@@ -16,7 +16,7 @@ const PATH_ERROR_M: f64 = 1e-5;
 
 /// One contact onset. Positions are body centres projected onto the road.
 /// Velocities are world-frame values immediately before any simultaneous stops.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ContactImpact {
     pub id: ContactId,
     pub time_s: f64,
@@ -166,7 +166,7 @@ struct Body {
     can_stop: bool,
     velocity: Vec3,
     motion: Option<braking::Motion>,
-    changing_lane: bool,
+    sampled_velocity: bool,
     stop: Option<(ContactId, f64, Vec3)>,
 }
 
@@ -201,7 +201,7 @@ impl Body {
             can_stop: false,
             velocity,
             motion: None,
-            changing_lane: false,
+            sampled_velocity: false,
             stop: None,
         }
     }
@@ -217,8 +217,8 @@ impl Body {
     }
 
     fn velocity_at(&self, t: f64) -> Vec3 {
-        if self.changing_lane {
-            // Lane station speed omits lateral movement. Take the incoming
+        if self.sampled_velocity {
+            // Lane station speed omits steering and lateral movement. Take the incoming
             // derivative of the actual interpolated trajectory.
             let s = &self.sweep.samples;
             let i = s.partition_point(|p| p.t < t).clamp(1, s.len() - 1);
@@ -245,7 +245,7 @@ impl Body {
         self.sweep.samples[1] = PoseSample { t: dt, pose };
         self.velocity = Vec3::ZERO;
         self.motion = None;
-        self.changing_lane = false;
+        self.sampled_velocity = false;
         self.can_stop = false;
     }
 
@@ -421,7 +421,7 @@ fn resolve(bodies: &mut [Body], dt: f64, time_s: f64, next_id: u64) -> Vec<Conta
 impl World {
     /// Contacts that began during the most recent simulation step.
     pub fn impacts(&self) -> &[ContactImpact] {
-        &self.last_impacts
+        &self.contacts.last_impacts
     }
 
     pub(super) fn resolve_impacts(
@@ -431,45 +431,54 @@ impl World {
         pedestrians: &mut [Pedestrian],
         paths: &BTreeMap<u64, DrivenPath>,
         dt: f64,
+        mut controlled: Vec<PoseSample>,
     ) -> Result<Vec<ContactImpact>, CoreError> {
         let mut bodies = Vec::with_capacity(
-            vehicles.len() + cyclists.len() + pedestrians.len() + self.hazards.len(),
+            vehicles.len() + cyclists.len() + pedestrians.len() + self.environment.hazards.len(),
         );
-        let external = self.ego_external_physics.then(|| self.vehicles[0].id);
+        let external = self.ego.external_id();
         for car in vehicles.iter().chain(cyclists.iter()) {
             let start = self.vehicle_by_id(car.id).expect("missing initial vehicle");
             let (length, width, height) = car.dimensions(self.config);
             let footprint = Footprint::Rectangle { length, width };
             let path = paths.get(&car.id);
             let ego = Some(car.id) == external;
-            let samples = if let Some(path) = path {
-                path.samples(&self.network, start, footprint.bounding_radius(), dt)?
+            let driving = ego && self.ego.mode == crate::ControlMode::ExternalControl;
+            let samples = if driving {
+                std::mem::take(&mut controlled)
+            } else if let Some(path) = path {
+                path.samples(&self.map.network, start, footprint.bounding_radius(), dt)?
             } else {
                 let from = if ego {
-                    self.ego_sweep.map_or(start.pose, |s| s.0)
+                    self.ego.sweep.map_or(start.pose, |s| s.0)
                 } else {
                     start.pose
                 };
                 linear_samples(from, car.pose, dt)
             };
             let mut body = Body::new(car.id, footprint, height, samples);
-            body.native_motor = !ego && !car.is_cyclist();
+            body.native_motor = driving
+                || (!ego
+                    && !car.is_cyclist()
+                    && self.traffic_model() == crate::TrafficModelPreset::MovaraNative);
             body.external = ego;
-            body.released_from_ego = self.cleared_contact_ids.contains(&car.id);
-            body.can_stop = !ego && start.accident.is_none();
+            body.released_from_ego = self.contacts.cleared_contact_ids.contains(&car.id);
+            body.can_stop = (!ego || driving) && start.accident.is_none();
             if ego {
                 body.velocity = self
-                    .ego_sweep
+                    .ego
+                    .sweep
                     .map_or_else(|| lane_velocity(car.pose, car.speed), |s| s.1);
             }
             body.motion = path.map(|p| p.motion);
-            body.changing_lane = path.is_some_and(|p| p.change.is_some());
+            body.sampled_velocity = driving || path.is_some_and(|p| p.change.is_some());
             bodies.push(body);
         }
         let walkers: BTreeMap<_, _> = self
             .pedestrians
+            .walkers
             .iter()
-            .chain(&self.sidewalk_cyclists)
+            .chain(&self.pedestrians.sidewalk_cyclists)
             .map(|p| (p.id, p))
             .collect();
         for p in pedestrians.iter() {
@@ -480,18 +489,31 @@ impl World {
                 p.height(),
                 linear_samples(start.pose, p.pose, dt),
             );
+            body.released_from_ego = self.contacts.cleared_contact_ids.contains(&p.id);
             body.can_stop = start.accident.is_none();
             bodies.push(body);
         }
-        for h in self.hazards.iter().filter(|h| h.kind.is_blocking()) {
-            bodies.push(Body::new(
+        for h in self
+            .environment
+            .hazards
+            .iter()
+            .filter(|h| h.kind.is_blocking())
+        {
+            let mut hazard = Body::new(
                 h.id,
                 h.footprint(),
                 h.height,
                 linear_samples(h.pose, h.pose, dt),
-            ));
+            );
+            hazard.released_from_ego = self.contacts.cleared_contact_ids.contains(&h.id);
+            bodies.push(hazard);
         }
-        let impacts = resolve(&mut bodies, dt, self.event_time, self.next_impact_id);
+        let impacts = resolve(
+            &mut bodies,
+            dt,
+            self.scenario.event_time,
+            self.contacts.next_impact_id,
+        );
         if impacts.is_empty() {
             return Ok(impacts);
         }
@@ -507,26 +529,32 @@ impl World {
                 continue;
             };
             let start = self.vehicle_by_id(car.id).unwrap();
-            if let Some(path) = paths.get(&car.id) {
+            if self.ego.drives(car.id) {
+                if let Some((lane, s)) = self.map.surface_near(pose.position) {
+                    car.lane_index = lane;
+                    car.s_along_lane = s;
+                }
+                car.brake_light = true;
+            } else if let Some(path) = paths.get(&car.id) {
                 let (lane, s, change) = path.station(start, t);
                 car.lane_index = lane;
-                car.s_along_lane = s.min(self.network.driving_lanes[lane].length);
+                car.s_along_lane = s.min(self.map.network.driving_lanes[lane].length);
                 car.lane_change = change;
                 if let Some(change) = change
                     && change.progress >= 1. - 1e-9
                 {
                     car.lane_index = change.target_lane;
-                    car.s_along_lane = change.target_station(&self.network, car.s_along_lane);
+                    car.s_along_lane = change.target_station(&self.map.network, car.s_along_lane);
                     car.lane_change = None;
                 }
                 let sample = path.motion.at(t);
-                car.apply_brake_sample(sample, self.event_time);
+                car.apply_brake_sample(sample, self.scenario.event_time);
             } else if start.lane_index == car.lane_index {
                 car.s_along_lane =
                     start.s_along_lane + (car.s_along_lane - start.s_along_lane) * (t / dt);
             } else {
                 let remaining =
-                    self.network.driving_lanes[start.lane_index].length - start.s_along_lane;
+                    self.map.network.driving_lanes[start.lane_index].length - start.s_along_lane;
                 let travel = (remaining + car.s_along_lane) * (t / dt);
                 if travel < remaining {
                     car.lane_index = start.lane_index;
@@ -540,7 +568,7 @@ impl World {
             } else {
                 Vec3::ZERO
             };
-            let impact = &impacts[(id.0 - self.next_impact_id) as usize];
+            let impact = &impacts[(id.0 - self.contacts.next_impact_id) as usize];
             let other = if impact.first == car.id {
                 impact.second
             } else {

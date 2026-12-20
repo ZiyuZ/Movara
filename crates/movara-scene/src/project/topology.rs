@@ -117,7 +117,7 @@ impl ArmBinding {
         crossing: Option<usize>,
     ) -> Self {
         let pedestrian_signal = crossing.and_then(|idx| {
-            let c = &net.crosswalks[idx];
+            let c = &net.view.crosswalks[idx];
             Some(SignalBinding {
                 controller: c.signal_junction_id?,
                 group: c.signal_group,
@@ -178,6 +178,7 @@ impl SceneTopology {
             .map(|(i, k)| (k, i))
             .collect();
         let crossings: BTreeMap<_, _> = net
+            .view
             .crosswalks
             .iter()
             .enumerate()
@@ -187,7 +188,7 @@ impl SceneTopology {
             })
             .collect();
         let mut contacts = BTreeMap::new();
-        for s in &net.road_surfaces {
+        for s in &net.view.road_surfaces {
             let k = &s.key;
             let road = roads[&k.road_id];
             let span = spans.get(&k.road_id);

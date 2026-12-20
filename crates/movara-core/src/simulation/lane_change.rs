@@ -75,16 +75,16 @@ impl World {
         config: super::PerceptionConfig,
         vision: &super::visibility::Vision<'_>,
     ) -> Result<Vec<LaneView>, CoreError> {
-        let lane = &self.network.driving_lanes[car.lane_index];
+        let lane = &self.map.network.driving_lanes[car.lane_index];
         let mut views = Vec::new();
         if car.lane_change.is_some() || car.lane_change_cooldown_s > MAX_VIEW_AGE_S {
             return Ok(views);
         }
         // An assigned trip can only use the planned side until a review.
         // Keep both sides when a new decision can still use this sample.
-        let planned = car.planned_change(&self.network);
-        let committed =
-            car.motor_trip().is_some() && !car.review_due(self.event_time + MAX_VIEW_AGE_S + 1e-9);
+        let planned = car.planned_change(&self.map.network);
+        let committed = car.motor_trip().is_some()
+            && !car.review_due(self.scenario.event_time + MAX_VIEW_AGE_S + 1e-9);
         for index in [lane.left_adjacent_lane, lane.right_adjacent_lane]
             .into_iter()
             .flatten()
@@ -92,12 +92,12 @@ impl World {
             if committed && planned != Some(index) {
                 continue;
             }
-            let target = &self.network.driving_lanes[index];
+            let target = &self.map.network.driving_lanes[index];
             let station = lane.parallel_station(target, car.s_along_lane);
             // Test the near side of a car, as in observes_vehicle. Stop at the
             // first blind interval even if the road becomes visible again.
             let visible = |index, s| -> Result<bool, CoreError> {
-                let pose = self.network.sample_lane_pose(index, s)?;
+                let pose = self.map.network.sample_lane_pose(index, s)?;
                 let (sin, cos) = pose.yaw.sin_cos();
                 let mut point = pose.position;
                 let offset =
@@ -146,13 +146,13 @@ impl World {
             let mut behind = scan(-1., rear)?;
             if !target.predecessors.is_empty()
                 && behind == 0.
-                && car.planned_change(&self.network) == Some(index)
+                && car.planned_change(&self.map.network) == Some(index)
                 && rear > station
             {
                 // A section boundary is not a blind spot. Probe every approach
                 // that could feed a follower into this short target lane.
                 behind = station - rear;
-                for (previous, offset) in approaches(&self.network, target, rear - station) {
+                for (previous, offset) in approaches(&self.map.network, target, rear - station) {
                     let mut at = previous.length;
                     while at > 0. && at - offset > behind {
                         let next = (at - PROBE_STEP_M).max(0.);
@@ -307,7 +307,7 @@ impl Neighbors {
         let Some(time) = frame.time else {
             return false;
         };
-        let age = world.event_time - time;
+        let age = world.scenario.event_time - time;
         if age > MAX_VIEW_AGE_S + 1e-9 {
             return false;
         }
@@ -315,7 +315,7 @@ impl Neighbors {
         let Some(view) = frame.lane_views.iter().find(|v| v.lane == target.index) else {
             return false;
         };
-        let s = world.network.driving_lanes[vehicle.lane_index]
+        let s = world.map.network.driving_lanes[vehicle.lane_index]
             .parallel_station(target, vehicle.s_along_lane);
         let speed = vehicle.speed;
         // Outside the observed interval assume a stopped leader and a follower
@@ -359,7 +359,7 @@ impl Neighbors {
         if target.predecessors.is_empty() {
             rear = rear.max(0.);
         }
-        if vehicle.planned_change(&world.network) == Some(target.index) {
+        if vehicle.planned_change(&world.map.network) == Some(target.index) {
             // The longitudinal controller keeps the vehicle inside both
             // lane ends until the lane change has physically completed.
             front = front.min(target.length);
@@ -444,9 +444,13 @@ impl World {
         target: usize,
         horizon: f64,
     ) -> bool {
-        let lane = &self.network.driving_lanes[car.lane_index];
+        let lane = &self.map.network.driving_lanes[car.lane_index];
         let path = car.motor_trip().unwrap().remaining();
-        let window = self.lane_permissions.deadline(&self.network, path).unwrap();
+        let window = self
+            .map
+            .lane_permissions
+            .deadline(&self.map.network, path)
+            .unwrap();
         let s = car.s_along_lane;
         if lane.merge_into.is_some()
             || s < window.first_start
@@ -463,7 +467,8 @@ impl World {
         let shifts = path
             .windows(2)
             .take_while(|pair| {
-                self.lane_permissions
+                self.map
+                    .lane_permissions
                     .openings(pair[0], pair[1])
                     .next()
                     .is_some()
@@ -478,7 +483,7 @@ impl World {
             return true;
         }
         // Only the driver's own view can bring the decision forward.
-        let other = &self.network.driving_lanes[target];
+        let other = &self.map.network.driving_lanes[target];
         [(lane.index, s), (target, lane.parallel_station(other, s))]
             .into_iter()
             .any(|(index, at)| {
@@ -500,7 +505,7 @@ impl World {
         let params = driver_parameters(self.traffic_model_params(), vehicle.driver_profile);
         let grip = self.effective_friction_at(vehicle.pose.position);
         let sumo = self.traffic_model().sumo_driver(params, grip);
-        let lane = &self.network.driving_lanes[vehicle.lane_index];
+        let lane = &self.map.network.driving_lanes[vehicle.lane_index];
         if sumo.is_none()
             || vehicle.is_cyclist()
             || vehicle.lane_change.is_some()
@@ -517,7 +522,7 @@ impl World {
         let adjacent = adjacent
             .into_iter()
             .flatten()
-            .map(|index| &self.network.driving_lanes[index]);
+            .map(|index| &self.map.network.driving_lanes[index]);
         let (politeness, threshold, duration) = maneuver(vehicle.driver_profile.style);
         let station = vehicle.s_along_lane;
         let speed = vehicle.speed;
@@ -528,7 +533,7 @@ impl World {
         let is_approach = |lane: &DirectedLane| {
             lane.successors
                 .iter()
-                .any(|&index| self.network.driving_lanes[index].is_junction_lane)
+                .any(|&index| self.map.network.driving_lanes[index].is_junction_lane)
         };
 
         if requested.is_none()
@@ -542,8 +547,8 @@ impl World {
                 .chain(adjacent.clone().filter(|target| permitted(target)))
                 .flat_map(|lane| lane.successors.iter().copied())
                 .filter(|&index| {
-                    self.network.driving_lanes[index].is_junction_lane
-                        && !self.network.driving_lanes[index].bicycle_only
+                    self.map.network.driving_lanes[index].is_junction_lane
+                        && !self.map.network.driving_lanes[index].bicycle_only
                 })
                 .collect();
             routes.sort_unstable();
@@ -560,7 +565,7 @@ impl World {
             || sumo.is_some()
                 && !lane.is_junction_lane
                 && remaining >= MIN_CHANGE_ROOM_M
-                && self.network.motor_successors(lane).next().is_none()
+                && self.map.network.motor_successors(lane).next().is_none()
                 && adjacent.clone().any(|target| {
                     let target_s = lane.parallel_station(target, station);
                     !target.bicycle_only
@@ -568,7 +573,7 @@ impl World {
                         && !target.is_junction_lane
                         && target.can_traverse_from(target_s)
                         && !is_approach(target)
-                        && self.network.motor_successors(target).next().is_some()
+                        && self.map.network.motor_successors(target).next().is_some()
                         && self.may_change_lane(vehicle, target.index, horizon)
                 });
         // Explicit advance merges use the last permitted window in the motion planner.
@@ -582,7 +587,7 @@ impl World {
             return Ok(());
         }
         if view.is_some()
-            && let Some(target) = vehicle.planned_change(&self.network)
+            && let Some(target) = vehicle.planned_change(&self.map.network)
             && !self.prepare_trip_change(vehicle, occupants, target, horizon)
         {
             return Ok(());
@@ -599,7 +604,7 @@ impl World {
         // During a mandatory merge the longitudinal planner already stops
         // short of both lane ends while lateral motion completes.
         if !dropping
-            && vehicle.planned_change(&self.network).is_none()
+            && vehicle.planned_change(&self.map.network).is_none()
             && remaining < speed * (duration + SIGNAL_LEAD_S) + 7.0
         {
             return Ok(());
@@ -608,7 +613,7 @@ impl World {
         let dimensions = vehicle.dimensions(self.config);
         let length = dimensions.0;
         let desired = |lane: &DirectedLane, car: &Vehicle, s: f64| {
-            let limit = self.lane_signs[lane.index].limit_at(lane, s);
+            let limit = self.signals.lane_signs[lane.index].limit_at(lane, s);
             if carla_tm && !car.is_cyclist() {
                 car.carla_tm_cruise(limit, params.speed_diff_pct)
             } else {
@@ -709,7 +714,7 @@ impl World {
         };
         let hazard_gap = self.hazard_distance(
             view,
-            self.network.sample_lane_pose(lane.index, station)?,
+            self.map.network.sample_lane_pose(lane.index, station)?,
             dimensions,
         );
         let blocked = stalled || hazard_gap <= 30.0;
@@ -756,8 +761,11 @@ impl World {
             }
             let target_s = lane.parallel_station(target, station);
             let projected = (vehicle.id, target_s, speed);
-            let drop =
-                sumo.and_then(|_| self.network.lane_drop(lane.index, target.index, lookahead));
+            let drop = sumo.and_then(|_| {
+                self.map
+                    .network
+                    .lane_drop(lane.index, target.index, lookahead)
+            });
             if let Some(driver) = sumo
                 && let Some(LaneDrop::Adjacent(end)) = drop
                 && !is_approach(lane)
@@ -836,7 +844,7 @@ impl World {
                 || !self.may_change_lane(vehicle, target.index, horizon)
                 || !target.can_traverse_from(target_s)
                 || target.length - target_s < TARGET_ROOM_M
-                || (vehicle.planned_change(&self.network) != Some(target.index)
+                || (vehicle.planned_change(&self.map.network) != Some(target.index)
                     && (matches!(drop, Some(LaneDrop::Adjacent(_)))
                         || (target.successors.is_empty() && !lane.successors.is_empty())
                         || (is_approach(lane) && !is_approach(target))))
@@ -865,12 +873,12 @@ impl World {
             {
                 continue;
             }
-            let target_pose = self.network.sample_lane_pose(target.index, target_s)?;
+            let target_pose = self.map.network.sample_lane_pose(target.index, target_s)?;
             if self.hazard_distance(view, target_pose, dimensions) <= 30.0 {
                 continue;
             }
             let neighbors =
-                Neighbors::target_gap(target, &self.network, occupants, vehicle.id, target_s);
+                Neighbors::target_gap(target, &self.map.network, occupants, vehicle.id, target_s);
             if let Some(frame) = view
                 && !neighbors.observed_gap_safe(
                     target,
@@ -962,7 +970,7 @@ impl World {
                             + 2.0 * (length + params.min_gap_m))
             {
                 let acceptance = 7.0
-                    * (source_cruise / self.lane_signs[lane.index].limit_at(lane, station))
+                    * (source_cruise / self.signals.lane_signs[lane.index].limit_at(lane, station))
                     * speed.max(1.0);
                 let brake = source_cruise
                     * (params.time_headway_s + source_cruise / (2.0 * params.comfort_decel * grip));
@@ -1013,7 +1021,7 @@ impl World {
     }
 
     pub(super) fn vehicle_by_id(&self, id: u64) -> Option<&Vehicle> {
-        [&self.vehicles, &self.cyclists]
+        [&self.traffic.vehicles, &self.traffic.cyclists]
             .into_iter()
             .find_map(|users| {
                 users
@@ -1038,7 +1046,7 @@ impl World {
         pose: Pose3,
         (length, width, height): (f64, f64, f64),
     ) -> (f64, Option<u64>) {
-        view.map_or(&self.hazards, |v| &v.hazards)
+        view.map_or(&self.environment.hazards, |v| &v.hazards)
             .iter()
             .filter_map(|hazard| {
                 hazard
@@ -1086,8 +1094,8 @@ impl LaneChange {
 
 impl World {
     pub(super) fn may_change_lane(&self, car: &Vehicle, target: usize, horizon: f64) -> bool {
-        let lane = &self.network.driving_lanes[car.lane_index];
-        if let Some(windows) = self.lane_permissions.merge_windows(lane.index) {
+        let lane = &self.map.network.driving_lanes[car.lane_index];
+        if let Some(windows) = self.map.lane_permissions.merge_windows(lane.index) {
             let Some(window) = windows.iter().find(|w| {
                 w.target == target
                     && car.s_along_lane >= w.first_start
@@ -1104,7 +1112,7 @@ impl World {
                 return true;
             }
         }
-        if self.lane_permissions.unrestricted(lane.index) {
+        if self.map.lane_permissions.unrestricted(lane.index) {
             return true;
         }
         // Reserve enough longitudinal space for acceleration during signalling
@@ -1113,7 +1121,8 @@ impl World {
             super::lane_change::driver_parameters(self.traffic_model_params(), car.driver_profile)
                 .max_accel;
         let travel = car.speed * horizon + 0.5 * accel * horizon * horizon;
-        self.lane_permissions
+        self.map
+            .lane_permissions
             .allows(lane, target, car.s_along_lane, travel)
     }
 }

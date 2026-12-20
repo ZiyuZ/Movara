@@ -440,7 +440,7 @@ mod road_editing {
         ))
         .unwrap();
         let before = p.compile()?.unwrap();
-        assert!(!before.junction_centers.is_empty());
+        assert!(!before.view.junction_centers.is_empty());
         assert_eq!(p.junction_approaches("auto:2+6")[0].crossing, Some(5.));
         let right = &p.layout().roads[4].lane_sections[0].right;
         assert_eq!([right[2].tapers.len(), right[3].tapers.len()], [2, 2]);

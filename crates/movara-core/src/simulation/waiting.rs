@@ -104,7 +104,7 @@ impl World {
         let gap = if car.is_cyclist() {
             super::cyclists::parameters().min_gap_m
         } else {
-            self.traffic_model_params.min_gap_m
+            self.traffic.traffic_model_params.min_gap_m
         };
         // Compare both bounds in the driver's frame. The raw leader gap
         // includes the spacing the driver wants to preserve when stopped.

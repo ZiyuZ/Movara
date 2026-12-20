@@ -198,14 +198,14 @@ impl RoadNetwork {
         let mut surfaces = BTreeMap::new();
         let mut shoulders = std::collections::BTreeSet::new();
         let mut walks = std::collections::BTreeSet::new();
-        for s in &self.road_surfaces {
+        for s in &self.view.road_surfaces {
             surfaces
                 .entry((s.key.road_id.as_str(), s.key.section_index))
                 .or_insert_with(Vec::new)
                 .push(s);
         }
         let mut marks = BTreeMap::new();
-        for m in &self.road_markings {
+        for m in &self.view.road_markings {
             marks
                 .entry(m.key.road_id.as_str())
                 .or_insert_with(Vec::new)
@@ -270,7 +270,7 @@ impl RoadNetwork {
             };
             let paint = existing.get(j.id.as_str()).map_or(&[][..], Vec::as_slice);
             if let Some(corners) = perimeter(ends, paint) {
-                self.junction_corners.insert(j.id.clone(), corners);
+                self.view.junction_corners.insert(j.id.clone(), corners);
             }
         }
         Ok(())

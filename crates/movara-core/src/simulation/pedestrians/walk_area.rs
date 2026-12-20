@@ -29,13 +29,13 @@ pub(in crate::simulation) struct SurfaceRoute {
 pub(crate) use crate::network::walk::{cross, delta, projection, segment_clearance2};
 impl World {
     pub(in crate::simulation) fn walk_obstructed(&self, a: Vec3, b: Vec3) -> bool {
-        detour::blocked(&self.hazards, a, b)
+        detour::blocked(&self.environment.hazards, a, b)
     }
 
     /// Keep a chosen side around a group of obstacles until the last
     /// corner is passed. For an impassable strip, wait for a geometry change.
     fn bypass_target(&self, p: &mut Pedestrian, area: &RoadSurface, goal: Vec3) -> Option<Vec3> {
-        let Some(obstacle) = self.hazards.last().map(|h| h.id) else {
+        let Some(obstacle) = self.environment.hazards.last().map(|h| h.id) else {
             p.walk.bypass = None;
             return Some(goal);
         };
@@ -53,17 +53,18 @@ impl World {
                 route.next += 1;
             }
             if let Some(&via) = route.via.get(route.next)
-                && !detour::blocked(&self.hazards, pos, via)
+                && !detour::blocked(&self.environment.hazards, pos, via)
                 && area.clear_step(pos.xy(), via.xy())
             {
                 return Some(via);
             }
         }
         p.walk.bypass = None;
-        if !detour::blocked(&self.hazards, pos, goal) {
+        if !detour::blocked(&self.environment.hazards, pos, goal) {
             return Some(goal);
         }
-        let points = detour::plan(area, vec![pos, goal], &self.hazards).unwrap_or_default();
+        let points =
+            detour::plan(area, vec![pos, goal], &self.environment.hazards).unwrap_or_default();
         let via = if points.is_empty() {
             &[][..]
         } else {
@@ -92,7 +93,7 @@ impl World {
         let pos = person.pose.position.xy();
         let v = delta(goal.xy(), pos);
         let length = v.length();
-        let walkers = self.pedestrians.iter().filter(|other| {
+        let walkers = self.pedestrians.walkers.iter().filter(|other| {
             other.id != person.id
                 && other.sidewalk_index == person.sidewalk_index
                 && (other.pose.position.z - person.pose.position.z).abs() < Pedestrian::HEIGHT
@@ -129,7 +130,7 @@ impl World {
         // that shared goal flips while they sidestep. Use the sidewalk
         // tangent to keep the passing side stable through the encounter.
         let side = if opposing && q.length() < 1.5 {
-            let path = &self.sidewalks[person.sidewalk_index];
+            let path = &self.map.sidewalks[person.sidewalk_index];
             let (sin, cos) = path
                 .pose(person.s_along_path, person.direction)
                 .ok()?
@@ -166,8 +167,8 @@ impl World {
                 if let Some(target) = area.ground(probe)
                     && area.clear_step(pos, probe)
                     && area.clear_step(probe, goal.xy())
-                    && !detour::blocked(&self.hazards, person.pose.position, target)
-                    && !detour::blocked(&self.hazards, target, goal)
+                    && !detour::blocked(&self.environment.hazards, person.pose.position, target)
+                    && !detour::blocked(&self.environment.hazards, target, goal)
                 {
                     return Some(target);
                 }
@@ -185,7 +186,7 @@ impl World {
                 let probe = Vec2::new(pos.x - q.y * d, pos.y + q.x * d);
                 if let Some(target) = area.ground(probe)
                     && area.clear_step(pos, probe)
-                    && !detour::blocked(&self.hazards, person.pose.position, target)
+                    && !detour::blocked(&self.environment.hazards, person.pose.position, target)
                 {
                     return Some(target);
                 }
@@ -202,11 +203,11 @@ impl World {
     ) -> Result<bool, CoreError> {
         let plan = p.walk.journey.as_mut().unwrap().surface.as_mut().unwrap();
         if plan.reanchor && plan.points[0] != p.pose.position {
-            let area = &self.network.road_surfaces[plan.surface];
-            let sidewalk = &self.sidewalks[p.sidewalk_index];
+            let area = &self.map.network.view.road_surfaces[plan.surface];
+            let sidewalk = &self.map.sidewalks[p.sidewalk_index];
             let goal = *plan.points.last().unwrap();
             let base = area.route_across(sidewalk, p.pose.position, goal)?;
-            let revised = detour::plan(area, base, &self.hazards);
+            let revised = detour::plan(area, base, &self.environment.hazards);
             plan.blocked = revised.is_none();
             if let Some(points) = revised {
                 plan.points = points.into();
@@ -221,13 +222,14 @@ impl World {
         }
         let waypoint = plan.points[plan.next];
         let surface = plan.surface;
-        let at_seam = self.network.road_surfaces[surface]
+        let at_seam = self.map.network.view.road_surfaces[surface]
             .ground(p.pose.position.xy())
             .is_none();
         let goal = if at_seam {
             waypoint
         } else {
-            let Some(goal) = self.passing_target(p, &self.network.road_surfaces[surface], waypoint)
+            let Some(goal) =
+                self.passing_target(p, &self.map.network.view.road_surfaces[surface], waypoint)
             else {
                 p.speed = 0.;
                 return Ok(false);
@@ -253,12 +255,12 @@ impl World {
                 pos.x + v.x * travel / distance,
                 pos.y + v.y * travel / distance,
             );
-            self.network.road_surfaces[surface]
+            self.map.network.view.road_surfaces[surface]
                 .ground(xy)
                 .ok_or_else(|| map_error("Walking step outside sidewalk"))?
         };
         let moved = delta(next.xy(), pos.xy()).length().hypot(next.z - pos.z);
-        let station = self.sidewalks[p.sidewalk_index].station_at(next.xy());
+        let station = self.map.sidewalks[p.sidewalk_index].station_at(next.xy());
         if let Some((last, remaining)) = p.walk.last_crossing {
             p.walk.last_crossing = (remaining > moved).then_some((last, remaining - moved));
         }

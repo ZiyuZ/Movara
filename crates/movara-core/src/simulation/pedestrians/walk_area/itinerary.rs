@@ -44,12 +44,15 @@ impl World {
         point.validate_finite("destination")?;
         let (index, from) = self.walk_start(id)?;
         let key = self
+            .map
             .network
             .sidewalk_keys
             .get(sidewalk)
             .ok_or_else(|| parameter_error("sidewalk", "Unknown sidewalk"))?;
         let (surface, area) = self
+            .map
             .network
+            .view
             .road_surfaces
             .iter()
             .enumerate()
@@ -62,10 +65,10 @@ impl World {
             position: goal,
             ..crate::Pose3::planar(point.x, point.y, 0.)
         };
-        if self.hazards.iter().any(|h| {
+        if self.environment.hazards.iter().any(|h| {
             h.overlaps(
                 pose,
-                self.pedestrians[index].footprint(),
+                self.pedestrians.walkers[index].footprint(),
                 Pedestrian::HEIGHT,
             )
         }) {
@@ -80,7 +83,7 @@ impl World {
                 "Keep at least 0.35 m from the curb",
             ));
         }
-        let path = &self.sidewalks[sidewalk];
+        let path = &self.map.sidewalks[sidewalk];
         let to = SidewalkPosition {
             sidewalk,
             s: path.station_at(point),
@@ -88,7 +91,7 @@ impl World {
         let planned = self
             .point_route(
                 from,
-                self.pedestrians[index].pose.position,
+                self.pedestrians.walkers[index].pose.position,
                 to,
                 goal,
                 surface,
@@ -107,11 +110,11 @@ impl World {
     ) -> Result<Vec3, CoreError> {
         match exit {
             WalkExit::Destination => Ok(goal),
-            WalkExit::Join => Ok(self.sidewalks[at.sidewalk]
+            WalkExit::Join => Ok(self.map.sidewalks[at.sidewalk]
                 .walk_pose(at.s, if at.s == 0. { -1. } else { 1. })?
                 .position),
             WalkExit::Crosswalk(id) => {
-                let path = self.pedestrian_crossings[id]
+                let path = self.map.pedestrian_crossings[id]
                     .as_ref()
                     .unwrap()
                     .path_from(at.sidewalk);
@@ -135,7 +138,7 @@ impl World {
         surface: usize,
     ) -> Result<Option<PointRoute>, CoreError> {
         let mut no_clearance = false;
-        let candidate = self.walk_graph.search(from, to, |arrival, leg| {
+        let candidate = self.map.walk_graph.search(from, to, |arrival, leg| {
             let start = match arrival {
                 None => pos,
                 Some((at, exit)) => self.walk_exit_point(at, exit, goal, true)?,
@@ -150,7 +153,7 @@ impl World {
                 false,
             )?;
             if let WalkExit::Crosswalk(id) = leg.exit {
-                let path = self.pedestrian_crossings[id]
+                let path = self.map.pedestrian_crossings[id]
                     .as_ref()
                     .unwrap()
                     .path_from(leg.from.sidewalk);
@@ -162,7 +165,7 @@ impl World {
                     return Ok((f64::INFINITY, None));
                 }
             }
-            let path = &self.sidewalks[leg.from.sidewalk];
+            let path = &self.map.sidewalks[leg.from.sidewalk];
             let polygon = if leg.exit == WalkExit::Destination {
                 Some(surface)
             } else {
@@ -171,12 +174,12 @@ impl World {
             let Some(i) = polygon else {
                 return Ok(((leg.to_s - leg.from.s).abs(), None));
             };
-            let area = &self.network.road_surfaces[i];
+            let area = &self.map.network.view.road_surfaces[i];
             let Ok(base) = area.route_across(path, start, end) else {
                 no_clearance = true;
                 return Ok((f64::INFINITY, None));
             };
-            let Some(points) = detour::plan(area, base, &self.hazards) else {
+            let Some(points) = detour::plan(area, base, &self.environment.hazards) else {
                 return Ok((f64::INFINITY, None));
             };
             Ok((
@@ -194,7 +197,7 @@ impl World {
             // Preserve the distinction between disconnected topology, curb
             // clearance and a temporary closure.
             self.pedestrian_route(from, to)?;
-            if no_clearance && self.hazards.is_empty() {
+            if no_clearance && self.environment.hazards.is_empty() {
                 return Err(map_error("No walkable path with enough curb clearance"));
             }
             return Ok(None);
@@ -208,7 +211,7 @@ impl World {
             };
             line.extend_from_slice(&surface.points);
             if let WalkExit::Crosswalk(id) = leg.exit {
-                let path = self.pedestrian_crossings[id]
+                let path = self.map.pedestrian_crossings[id]
                     .as_ref()
                     .unwrap()
                     .path_from(leg.from.sidewalk);
@@ -233,7 +236,7 @@ impl World {
         let Some(last) = j.surfaces.last().and_then(Option::as_ref) else {
             return Ok(true);
         };
-        let obstacle = self.hazards.last().map(|h| h.id);
+        let obstacle = self.environment.hazards.last().map(|h| h.id);
         if j.arrived || j.obstacle == obstacle {
             return Ok(!j.blocked);
         }

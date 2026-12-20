@@ -124,13 +124,13 @@ impl Frame {
         let Some(time) = previous.time else {
             return Ok(());
         };
-        let age = world.event_time - time;
+        let age = world.scenario.event_time - time;
         if age > MEMORY_S + 1e-9 {
             return Ok(());
         }
         let mut retain = |id: u64| {
             let last = *previous.remembered.get(&id).unwrap_or(&time);
-            if world.event_time - last > MEMORY_S + 1e-9 {
+            if world.scenario.event_time - last > MEMORY_S + 1e-9 {
                 return false;
             }
             self.remembered.insert(id, last);
@@ -146,10 +146,14 @@ impl Frame {
                 continue;
             }
             let predicted = station + speed * age;
-            if predicted > world.network.driving_lanes[lane].length {
+            if predicted > world.map.network.driving_lanes[lane].length {
                 continue;
             }
-            let mut point = world.network.sample_lane_pose(lane, predicted)?.position;
+            let mut point = world
+                .map
+                .network
+                .sample_lane_pose(lane, predicted)?
+                .position;
             point.z += 0.8 * world.config.vehicle_height;
             if !vision.can_observe(point, Some(id)) && retain(id) {
                 self.cars.push((lane, (id, predicted, speed)));
@@ -203,10 +207,10 @@ impl LaneScratch {
             self.lanes[i].clear();
         }
         self.lanes
-            .resize_with(world.network.driving_lanes.len(), Vec::new);
+            .resize_with(world.map.network.driving_lanes.len(), Vec::new);
         // Extrapolate along the observed lane only. Hidden route choices
         // and acceleration are unavailable to the observer.
-        let age = world.event_time - frame.time.unwrap_or(world.event_time);
+        let age = world.scenario.event_time - frame.time.unwrap_or(world.scenario.event_time);
         for &(lane, (id, s, speed)) in &frame.cars {
             let row = &mut self.lanes[lane];
             if row.is_empty() {
@@ -332,7 +336,7 @@ impl Driver {
                 self.episode = Some(BrakeEpisode {
                     id: self.sequence,
                     target: target_id,
-                    request_s: world.event_time,
+                    request_s: world.scenario.event_time,
                     brake_s: None,
                     stop_s: None,
                 });
@@ -391,7 +395,7 @@ impl Driver {
         if car.driver_profile.class.is_some() && self.custom.is_none() {
             config.reaction_delay_s = car.driver_profile.reaction_delay_s;
         }
-        let now = world.event_time;
+        let now = world.scenario.event_time;
         let sampling = now + 1e-10 >= self.next_sample;
         let mut frame = Frame {
             time: Some(now),
@@ -413,7 +417,7 @@ impl Driver {
             frame
                 .nearby
                 .push(super::lateral::Body::observed(other, world.config));
-            if world.ego_external_physics && other.id == world.vehicles[0].id {
+            if world.ego.drives(other.id) {
                 frame.ego = Some(other.clone());
             } else {
                 let occupant = (other.id, other.s_along_lane, other.speed);
@@ -428,14 +432,14 @@ impl Driver {
                         change.target_lane,
                         (
                             other.id,
-                            change.target_station(&world.network, other.s_along_lane),
+                            change.target_station(&world.map.network, other.s_along_lane),
                             other.speed,
                         ),
                     ));
                 }
             }
         }
-        let range = config.range_m.min(world.environment.fog_visibility_m);
+        let range = config.range_m.min(world.environment.state.fog_visibility_m);
         for i in near.walkers.ordered(car.pose.position, range) {
             let other = &near.people[i];
             if track(other.id, vision.observes_pedestrian(other)) {
@@ -443,8 +447,8 @@ impl Driver {
                 // pedestrian, so its later change cannot leak into an old frame.
                 if let crate::PedestrianBehaviorState::WaitingAtCrosswalk { crosswalk_id } =
                     other.behavior
-                    && let Some(crossing) = &world.pedestrian_crossings[crosswalk_id as usize]
-                    && crossing.color(&world.signals) == crate::SignalColor::Green
+                    && let Some(crossing) = &world.map.pedestrian_crossings[crosswalk_id as usize]
+                    && crossing.color(&world.signals.controller) == crate::SignalColor::Green
                     // A visible queue on the crossing prevents entry from
                     // either curb. Already crossing people always take priority.
                     && !frame.nearby.iter().any(|b| b.speed<0.15 && crossing.occupied_by(*b))
@@ -454,14 +458,14 @@ impl Driver {
                 frame.pedestrians.push(other.clone());
             }
         }
-        for other in &world.hazards {
+        for other in &world.environment.hazards {
             if track(other.id, vision.observes_hazard(other)) {
                 frame.hazards.push(other.clone());
             }
         }
         if sampling {
             frame.lane_views = world.sample_lane_views(car, config, &vision)?;
-            let lane = &world.network.driving_lanes[car.lane_index];
+            let lane = &world.map.network.driving_lanes[car.lane_index];
             let lanes = [
                 Some(lane.index),
                 lane.left_adjacent_lane,
@@ -478,14 +482,14 @@ impl Driver {
                         .map(|(section, _)| section.index),
                 )
             {
-                let target = &world.network.driving_lanes[i];
+                let target = &world.map.network.driving_lanes[i];
                 if target.signal_junction_id.is_none() {
                     continue;
                 }
-                if world.signal_samples[i]
+                if world.map.signal_samples[i]
                     .iter()
                     .any(|&point| vision.can_observe(point, None))
-                    && red_or_yellow(target, &world.signals)
+                    && red_or_yellow(target, &world.signals.controller)
                 {
                     frame.red.insert(i);
                 }
@@ -565,9 +569,10 @@ impl Driver {
 impl World {
     fn native_driver(&self, id: u64) -> Result<Option<&Driver>, CoreError> {
         if !self
+            .traffic
             .vehicles
             .iter()
-            .skip(usize::from(self.ego_external_physics))
+            .filter(|v| !self.ego.drives(v.id))
             .any(|v| v.id == id)
         {
             return Err(parameter_error(
@@ -575,7 +580,7 @@ impl World {
                 "expected an automatic motor vehicle",
             ));
         }
-        Ok(self.native_drivers.get(&id))
+        Ok(self.traffic.native_drivers.get(&id))
     }
 
     pub fn native_driver_config(
@@ -601,15 +606,18 @@ impl World {
             if config.perception != old.perception {
                 // Apply new sensor settings to the next sample. The last
                 // usable frame, pressure and active maneuver remain valid.
-                d.next_sample = self.event_time;
+                d.next_sample = self.scenario.event_time;
             }
             d.custom = custom;
         };
         if let Some(id) = vehicle_id {
             self.native_driver(id)?;
-            update(self.native_drivers.entry(id).or_default(), Some(config));
+            update(
+                self.traffic.native_drivers.entry(id).or_default(),
+                Some(config),
+            );
         } else {
-            for driver in self.native_drivers.values_mut() {
+            for driver in self.traffic.native_drivers.values_mut() {
                 update(driver, None);
             }
             self.config.native_driver = config;

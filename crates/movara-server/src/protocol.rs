@@ -30,6 +30,7 @@ pub enum ClientMessage {
         role: ClientRole,
     },
     GetMap,
+    GetNetworkView,
     GetSnapshot,
     SubmitCommand {
         command: Command,
@@ -51,6 +52,9 @@ pub enum ServerMessage {
         ego_entity_id: Option<EntityId>,
         paused: bool,
         faulted: Option<String>,
+    },
+    NetworkView {
+        view: movara_core::NetworkView,
     },
     Map {
         network: RoadNetwork,

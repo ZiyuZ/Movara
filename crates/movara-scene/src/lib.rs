@@ -60,7 +60,7 @@ fn decode(bytes: &[u8]) -> Result<RoadNetwork, CoreError> {
         return Err(invalid("invalid network boundaries"));
     }
     network.validate_sidewalks()?;
-    for surface in &network.road_surfaces {
+    for surface in &network.view.road_surfaces {
         if surface.key.lane_id == 0
             || surface.inner_boundary.len() < 2
             || surface.inner_boundary.len() != surface.outer_boundary.len()
@@ -68,7 +68,7 @@ fn decode(bytes: &[u8]) -> Result<RoadNetwork, CoreError> {
             return Err(invalid(format!("invalid road surface {:?}", surface.key)));
         }
     }
-    for mark in &network.road_markings {
+    for mark in &network.view.road_markings {
         if mark.length <= 0.0
             || mark.spec.s_offset < 0.0
             || mark.spec.width < 0.0
@@ -101,10 +101,6 @@ fn decode(bytes: &[u8]) -> Result<RoadNetwork, CoreError> {
                 .chain(&lane.left_adjacent_lane)
                 .chain(&lane.right_adjacent_lane)
                 .any(|&j| j >= n)
-            || network
-                .lane_conflicts(i)
-                .iter()
-                .any(|zone| zone.other_lane >= n)
         {
             return Err(invalid(format!(
                 "invalid geometry or references for lane {i}"

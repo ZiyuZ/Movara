@@ -49,7 +49,7 @@ impl World {
         let motor_model = self.traffic_model();
         let motor_parameters = self.traffic_model_params();
         let mut vehicle = original.clone();
-        let lane = &self.network.driving_lanes[vehicle.lane_index];
+        let lane = &self.map.network.driving_lanes[vehicle.lane_index];
         let is_cyclist = vehicle.is_cyclist();
         let lane_signs = self.rules_for(is_cyclist);
         let (driver, mut scratch) = native.unzip();
@@ -98,8 +98,8 @@ impl World {
                 self.cyclist_curve_speed(index, station, offset)
             } else {
                 curve_approach_speed(
-                    &self.network.driving_lanes[index],
-                    &self.curve_limits[index],
+                    &self.map.network.driving_lanes[index],
+                    &self.map.curve_limits[index],
                     station,
                     offset,
                 )
@@ -107,6 +107,7 @@ impl World {
         };
         let mut curve_speed = curve_limit(lane.index, vehicle.s_along_lane, 0.0);
         let successors = self
+            .map
             .network
             .usable_successors(lane, is_cyclist, vehicle.approach);
         if remaining < CURVE_LOOKAHEAD_M {
@@ -132,7 +133,7 @@ impl World {
             if let Some(change) = vehicle.lane_change {
                 preview(
                     change.target_lane,
-                    change.target_station(&self.network, station),
+                    change.target_station(&self.map.network, station),
                 );
             }
             let mut distance = remaining;
@@ -141,14 +142,14 @@ impl World {
                     break;
                 }
                 preview(next, -distance);
-                distance += self.network.driving_lanes[next].length;
+                distance += self.map.network.driving_lanes[next].length;
             }
         }
         let mut stop = signs.stop(station, length * 0.5, None);
         let mut consider = |index: usize, s: f64| {
             let rules = &lane_signs[index];
             sign_speed =
-                sign_speed.min(rules.speed(&self.network.driving_lanes[index], s, braking));
+                sign_speed.min(rules.speed(&self.map.network.driving_lanes[index], s, braking));
             if let Some(candidate) = rules.stop(s, length * 0.5, None)
                 && stop.is_none_or(|(_, distance)| candidate.1 < distance)
             {
@@ -158,7 +159,7 @@ impl World {
         if let Some(change) = vehicle.lane_change {
             consider(
                 change.target_lane,
-                change.target_station(&self.network, station),
+                change.target_station(&self.map.network, station),
             );
         }
         if remaining < CURVE_LOOKAHEAD_M {
@@ -203,8 +204,8 @@ impl World {
         let (mut gap, mut leader_speed, mut leader_decel, mut lead_id) =
             leader(lane.index, station, cruise);
         let target_leader = vehicle.lane_change.map(|change| {
-            let target = &self.network.driving_lanes[change.target_lane];
-            let at = change.target_station(&self.network, station);
+            let target = &self.map.network.driving_lanes[change.target_lane];
+            let at = change.target_station(&self.map.network, station);
             curve_speed = curve_speed.min(curve_limit(target.index, at, 0.));
             cruise = cruise
                 .min(lane_signs[target.index].limit_at(target, at))
@@ -213,14 +214,14 @@ impl World {
         });
         // A long merge can have two distinct connector IDs over the same
         // strip of pavement. Use the same observation time as normal following.
-        for zone in self.network.lane_conflicts(lane.index) {
+        for zone in self.map.conflict_graph.lane_conflicts(lane.index) {
             if zone.my_s_enter - station > CROSS_LANE_RANGE_M {
                 break;
             }
             if zone.kind != ConflictKind::Merging || zone.my_s_exit < lane.length {
                 continue;
             }
-            let other = &self.network.driving_lanes[zone.other_lane];
+            let other = &self.map.network.driving_lanes[zone.other_lane];
             for &(id, s, v) in &leaders_at_start[zone.other_lane] {
                 if id != vehicle.id
                     && let Some(ahead) = merged_headway(lane, station, other, s, zone)
@@ -292,7 +293,8 @@ impl World {
         }
         let rush_light = model == TrafficModelPreset::CarlaTm
             && red_or_yellow(lane, signals)
-            && vehicle.carla_tm_ignore_light(self.dawdle_seed, parameters.ignore_lights_ratio);
+            && vehicle
+                .carla_tm_ignore_light(self.traffic.dawdle_seed, parameters.ignore_lights_ratio);
         let past_line = model == TrafficModelPreset::CarlaTm
             && original.s_along_lane > self.signal_stop(lane, length) + 1e-6;
         let pass_signal =
@@ -324,7 +326,7 @@ impl World {
         }
         let mut blocker = None;
         if parameters.keep_clear
-            && vehicle.planned_change(&self.network).is_none()
+            && vehicle.planned_change(&self.map.network).is_none()
             && !lane.is_junction_lane
         {
             let mut exits = successors
@@ -369,6 +371,7 @@ impl World {
         }
         let hazard_pose = Pose3 {
             yaw: self
+                .map
                 .network
                 .sample_lane_pose(lane.index, vehicle.s_along_lane)?
                 .yaw,
@@ -395,7 +398,7 @@ impl World {
             self.lane_conflict_distance(
                 original,
                 change.target_lane,
-                change.target_station(&self.network, original.s_along_lane),
+                change.target_station(&self.map.network, original.s_along_lane),
                 observed,
                 false,
             )
@@ -426,30 +429,33 @@ impl World {
         if let Some((distance, _)) = courtesy {
             consider_stop(distance, StopReason::MergeCourtesy);
         }
-        if let Some(target) = vehicle.planned_change(&self.network) {
+        if let Some(target) = vehicle.planned_change(&self.map.network) {
             let path = vehicle.motor_trip().unwrap().remaining();
             let window = self
+                .map
                 .lane_permissions
-                .deadline(&self.network, path)
+                .deadline(&self.map.network, path)
                 .expect("validated lane change");
             let limit = if vehicle.lane_change.is_some() {
-                self.lane_permissions
+                self.map
+                    .lane_permissions
                     .openings(lane.index, target)
                     .find(|w| station >= w.first_start && station <= w.end)
                     .map_or(station, |w| w.end.min(window.end))
             } else {
                 free_distance = free_distance.min((window.last_start - station).max(0.));
-                self.lane_permissions.planned_wait(
-                    &self.network,
+                self.map.lane_permissions.planned_wait(
+                    &self.map.network,
                     path,
                     &window,
                     self.config.vehicle_length + parameters.min_gap_m,
                 )
             };
             consider_stop((limit - station).max(0.), StopReason::LaneChange);
-        } else if let Some(window) = self.lane_permissions.final_window(lane.index) {
+        } else if let Some(window) = self.map.lane_permissions.final_window(lane.index) {
             let limit = if vehicle.lane_change.is_some() {
-                self.lane_permissions
+                self.map
+                    .lane_permissions
                     .change_end(lane.index, station)
                     .unwrap_or(station)
             } else {
@@ -462,10 +468,10 @@ impl World {
             consider_stop((limit - station).max(0.), StopReason::LaneChange);
         }
         if vehicle.lane_change.is_none()
-            && vehicle.planned_change(&self.network).is_none()
+            && vehicle.planned_change(&self.map.network).is_none()
             && let Some(trip) = vehicle.motor_trip()
-            && let Some(distance) = self.lane_permissions.distance_to_change(
-                &self.network,
+            && let Some(distance) = self.map.lane_permissions.distance_to_change(
+                &self.map.network,
                 trip.remaining(),
                 station,
                 self.config.vehicle_length + parameters.min_gap_m,
@@ -504,9 +510,9 @@ impl World {
         consider_stop(hazard_distance, StopReason::Hazard);
         consider_stop(sign_stop, StopReason::Sign);
         if let Some(change) = vehicle.lane_change {
-            let target = &self.network.driving_lanes[change.target_lane];
-            let end =
-                self.signal_stop(target, length) - change.target_station(&self.network, station);
+            let target = &self.map.network.driving_lanes[change.target_lane];
+            let end = self.signal_stop(target, length)
+                - change.target_station(&self.map.network, station);
             consider_stop(
                 end.min(self.signal_stop(lane, length) - station).max(0.),
                 StopReason::LaneChange,
@@ -514,10 +520,7 @@ impl World {
         }
         // The handoff to or from physics control also has to reach the
         // observer through a sample. A pending frame keeps its own ego.
-        let observed_ego = view.map_or_else(
-            || self.ego_external_physics.then(|| &self.vehicles[0]),
-            |f| f.ego.as_ref(),
-        );
+        let observed_ego = view.map_or_else(|| self.external_ego(), |f| f.ego.as_ref());
         if let Some(ego) = observed_ego {
             let preview = SweptObbSafetyFilter {
                 footprint: rect,
@@ -536,7 +539,7 @@ impl World {
                 + 0.5)
                 .min(lane.length);
             if let Some((_, _, distance)) = preview.clip(
-                &self.network,
+                &self.map.network,
                 original,
                 &[(lane.index, vehicle.s_along_lane, end)],
             )? {
@@ -670,9 +673,10 @@ impl World {
         if model == TrafficModelPreset::Krauss {
             // Sample per driver and reaction interval, not per integration
             // tick or position in the update order. Use the tick midpoint.
-            let interval = ((self.event_time + 0.5 * dt) / parameters.time_headway_s) as u64;
-            let seed =
-                DeterministicRng::from_seed_and_entity(self.dawdle_seed, vehicle.id).next_u64();
+            let interval =
+                ((self.scenario.event_time + 0.5 * dt) / parameters.time_headway_s) as u64;
+            let seed = DeterministicRng::from_seed_and_entity(self.traffic.dawdle_seed, vehicle.id)
+                .next_u64();
             let draw = DeterministicRng::from_seed_and_entity(seed, interval).next_f64();
             vehicle.speed = (vehicle.speed
                 - parameters.dawdle * parameters.max_accel.min(vehicle.speed) * dt * draw)
@@ -747,7 +751,7 @@ impl World {
             vehicle.speed = sample.speed;
             step.requested_travel_m = sample.travel_m;
             vehicle.longitudinal_step = Some(step);
-            vehicle.apply_brake_sample(sample, self.event_time);
+            vehicle.apply_brake_sample(sample, self.scenario.event_time);
             (sample.travel_m, Some(trajectory))
         } else {
             let mut requested = (0.5 * original.speed + 0.5 * vehicle.speed) * dt;

@@ -1,6 +1,6 @@
 //! Movara simulation kernel (`movara-core`).
 //!
-//! Pure-Rust, single-world, deterministic traffic & pedestrian simulation core.
+//! Deterministic Rust traffic and pedestrian simulation with shared maps.
 //! Zero GUI, physics engine, or language-binding dependencies.
 pub mod contact;
 pub mod entity;
@@ -33,8 +33,8 @@ pub use events::{
 pub use math::{DeterministicRng, Pose3, Vec2, Vec3};
 pub use network::conflict_graph::{ConflictGraph, ConflictKind, ConflictZone};
 pub use network::{
-    Crosswalk3D, DirectedLane, LaneKey, RoadNetwork, SignalMarker3D, SignalizedJunction,
-    TrafficSign, are_vertically_separated,
+    Crosswalk3D, DirectedLane, LaneKey, NetworkView, RoadNetwork, SignalMarker3D,
+    SignalizedJunction, TrafficSign, are_vertically_separated,
 };
 pub use opendrive::{XodrDocument, parse_xodr, parse_xodr_file};
 pub use road_layout::{
@@ -52,9 +52,10 @@ pub use signal::{
 pub use signal::{SignalColor, SignalGroup, SignalSnapshot};
 pub use simulation::models::{CarlaTmSettings, TrafficModelPreset};
 pub use simulation::{
-    AgentAction, BrakeConfig, ContactImpact, LaneChange, LongitudinalStep, NativeDriverConfig,
-    NativeDriverObservation, NativeDriverStep, Pedestrian, PedestrianModel, PerceptionConfig,
-    SidewalkPosition, TrafficStepStats, Vehicle, WalkExit, WalkLeg, WalkRoute, World, WorldConfig,
+    AgentAction, BrakeConfig, CompiledMap, ContactImpact, EgoControl, LaneChange, LongitudinalStep,
+    NativeDriverConfig, NativeDriverObservation, NativeDriverStep, Pedestrian, PedestrianModel,
+    PerceptionConfig, SidewalkPosition, TrafficStepStats, Vehicle, WalkExit, WalkLeg, WalkRoute,
+    World, WorldConfig,
 };
 
 const _: fn() = || {

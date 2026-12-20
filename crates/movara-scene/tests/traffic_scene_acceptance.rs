@@ -76,6 +76,7 @@ fn yielding_driver_waits_behind_paint_until_the_crossing_is_clear() {
         let along = |p: movara_core::Vec3| if signed == "1" { p.x } else { p.y };
         let across = |p: movara_core::Vec3| if signed == "1" { p.y } else { p.x };
         let stripe = net
+            .view
             .pavement_marks
             .iter()
             .find(|m| m.kind == PavementKind::YieldLine)
@@ -257,13 +258,16 @@ mod levels {
             .find(|&&i| i != entry)
             .unwrap();
         let circulating = net.driving_lanes[through].predecessors[0];
+        net.entry_lanes.push(circulating);
+        let mut world = empty(net)?;
         assert!(
-            net.lane_conflicts(entry)
+            world
+                .compiled_map()
+                .conflict_graph()
+                .lane_conflicts(entry)
                 .iter()
                 .any(|z| z.other_lane == through)
         );
-        net.entry_lanes.push(circulating);
-        let mut world = empty(net)?;
         let entering = world.try_enter_vehicle(branch)?.unwrap();
         let passing = world.try_enter_vehicle(circulating)?.unwrap();
         let mut order = vec![];
@@ -307,20 +311,22 @@ fn signs_follow_the_selected_road_through_split_undo_and_reload() {
         let mut p = crossing(tee);
         let net = apply(&mut p, json!([give_way("2")]));
         let count = if tee { 1 } else { 2 };
-        assert_eq!(net.signals.len(), count);
+        assert_eq!(net.view.signals.len(), count);
         assert_eq!(
-            net.pavement_marks
+            net.view
+                .pavement_marks
                 .iter()
                 .filter(|m| m.kind == PavementKind::YieldLine)
                 .count(),
             count
         );
         assert!(
-            net.pavement_marks
+            net.view
+                .pavement_marks
                 .iter()
                 .all(|m| m.kind != PavementKind::StopLine)
         );
-        assert!(net.signals.iter().all(|s| {
+        assert!(net.view.signals.iter().all(|s| {
             s.sign == Some(TrafficSign::Yield)
                 && s.lane_indices
                     .iter()

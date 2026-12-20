@@ -328,9 +328,9 @@ mod cross_paths {
         for project in [p, restored] {
             let net = project.compile()?.unwrap();
             assert_eq!(net.driving_lanes.len(), 2);
-            assert_eq!(net.crosswalks.len(), 1);
-            assert_eq!(net.sidewalks.len(), 2);
-            let walk = &net.crosswalks[0];
+            assert_eq!(net.view.crosswalks.len(), 1);
+            assert_eq!(net.view.sidewalks.len(), 2);
+            let walk = &net.view.crosswalks[0];
             assert_eq!(walk.width, 3.);
             assert!((walk.length - 9.).abs() < 1e-8);
             let [a, b] = walk.landings.unwrap();
@@ -388,10 +388,10 @@ mod cross_paths {
             .compile()?
             .unwrap();
         assert_eq!(
-            restored.crosswalks[0].centerline,
-            original.crosswalks[0].centerline
+            restored.view.crosswalks[0].centerline,
+            original.view.crosswalks[0].centerline
         );
-        let walk = &restored.crosswalks[0];
+        let walk = &restored.view.crosswalks[0];
         assert!(walk.centerline.len() > 20);
         assert!((walk.length - radius * std::f64::consts::FRAC_PI_2).abs() < 0.01);
         assert!((walk.center.x - 55.5 - radius).abs() < 0.01);

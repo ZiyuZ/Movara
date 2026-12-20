@@ -132,7 +132,7 @@ pub(crate) fn compile(
                 let length = strip.length();
                 let middle = strip.pose(length * 0.5, 1.)?;
                 let heading = middle.yaw;
-                network.crosswalks.push(Crosswalk3D {
+                network.view.crosswalks.push(Crosswalk3D {
                     centerline: strip.points,
                     landing_points: Some([u, v]),
                     contours: vec![],

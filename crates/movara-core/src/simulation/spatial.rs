@@ -7,13 +7,14 @@ fn strip(y: f64) -> i64 {
     (y / STRIP).floor() as i64
 }
 
+#[derive(Debug)]
 pub(super) struct SpatialIndex {
     points: Vec<(Vec3, usize)>,
     rows: Vec<(i64, usize, usize)>,
 }
 
 impl SpatialIndex {
-    fn new(points: impl Iterator<Item = Vec3>) -> Self {
+    pub(super) fn new(points: impl Iterator<Item = Vec3>) -> Self {
         let mut points: Vec<_> = points.enumerate().map(|(i, p)| (p, i)).collect();
         points.sort_unstable_by(|(a, _), (b, _)| {
             strip(a.y)
@@ -71,7 +72,8 @@ impl Neighborhood {
     pub fn new(world: &World) -> Self {
         let mut radius = 0_f64;
         let mut vehicle_speed = 0_f64;
-        let mut boxes = Vec::with_capacity(world.vehicles.len() + world.cyclists.len());
+        let mut boxes =
+            Vec::with_capacity(world.traffic.vehicles.len() + world.traffic.cyclists.len());
         let vehicles = SpatialIndex::new(world.road_users().map(|v| {
             boxes.push(super::visibility::SightBox::vehicle(world, v));
             let (l, w, _) = v.dimensions(world.config);
@@ -83,8 +85,9 @@ impl Neighborhood {
         let walkers = SpatialIndex::new(
             world
                 .pedestrians
+                .walkers
                 .iter()
-                .chain(&world.sidewalk_cyclists)
+                .chain(&world.pedestrians.sidewalk_cyclists)
                 .map(|p| {
                     walk_speed = walk_speed.max(p.speed);
                     p.pose.position
@@ -98,11 +101,12 @@ impl Neighborhood {
             .chain(
                 world
                     .pedestrians
+                    .walkers
                     .iter()
-                    .chain(&world.sidewalk_cyclists)
+                    .chain(&world.pedestrians.sidewalk_cyclists)
                     .map(|p| p.id),
             )
-            .chain(world.hazards.iter().map(|h| h.id))
+            .chain(world.environment.hazards.iter().map(|h| h.id))
             .collect();
         ids.sort_unstable();
         Self {
@@ -111,8 +115,9 @@ impl Neighborhood {
             vehicles,
             people: world
                 .pedestrians
+                .walkers
                 .iter()
-                .chain(&world.sidewalk_cyclists)
+                .chain(&world.pedestrians.sidewalk_cyclists)
                 .cloned()
                 .map(std::sync::Arc::new)
                 .collect(),
@@ -126,10 +131,10 @@ impl Neighborhood {
 
 impl World {
     pub(super) fn road_user_at(&self, i: usize) -> &super::Vehicle {
-        if i < self.vehicles.len() {
-            &self.vehicles[i]
+        if i < self.traffic.vehicles.len() {
+            &self.traffic.vehicles[i]
         } else {
-            &self.cyclists[i - self.vehicles.len()]
+            &self.traffic.cyclists[i - self.traffic.vehicles.len()]
         }
     }
 }

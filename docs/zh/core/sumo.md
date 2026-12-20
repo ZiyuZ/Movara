@@ -1,6 +1,6 @@
 # SUMO 跟驰内核与原生轨迹验证
 
-Movara 在 Rust 中实现了 SUMO 1.24.0 的 Krauss 与 IDM 确定性跟驰计算。[独立内核](../../../crates/movara-core/src/simulation/models/sumo.rs) 支持弹道积分和半隐式欧拉积分。[OpenDRIVE 路网](../../../crates/movara-core/src/simulation/traffic.rs) 使用弹道积分，并叠加驾驶员反应、道路规则、紧急制动和碰撞检查。正常运行和回归测试均可脱离 SUMO。生成参考轨迹时才需要安装上游程序。
+Movara 在 Rust 中实现了 SUMO 1.24.0 的 Krauss 与 IDM 确定性跟驰计算。[独立内核](../../../crates/movara-core/src/simulation/models/sumo.rs) 支持弹道积分和半隐式欧拉积分。[OpenDRIVE 路网](../../../crates/movara-core/src/simulation/traffic/motion.rs) 使用弹道积分，并叠加驾驶员反应、道路规则、紧急制动和碰撞检查。正常运行和回归测试均可脱离 SUMO。生成参考轨迹时才需要安装上游程序。
 
 ## 原生对照结果
 

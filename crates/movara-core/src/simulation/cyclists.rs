@@ -139,12 +139,13 @@ impl World {
         next_id: &mut u64,
     ) -> Result<Vec<Pedestrian>, CoreError> {
         let count = if self.config.target_cyclist_count.is_some() {
-            (self.cyclist_target / 2).min(2)
+            (self.traffic.cyclist_target / 2).min(2)
         } else {
-            usize::from(self.cyclist_target > 0)
+            usize::from(self.traffic.cyclist_target > 0)
         };
         let mut bikes = Vec::new();
         for (index, path) in self
+            .map
             .sidewalks
             .iter()
             .enumerate()
@@ -174,7 +175,7 @@ impl World {
                     walk: Default::default(),
                 };
                 if self.crossing_body_blocked(&bike, pose)
-                    || self.pedestrians.iter().chain(&bikes).any(|other| {
+                    || self.pedestrians.walkers.iter().chain(&bikes).any(|other| {
                         bike.overlaps_user(pose, other)
                             || (other.sidewalk_index == index
                                 && (other.s_along_path - station).abs() < 3.0)
@@ -195,7 +196,7 @@ impl World {
         pedestrians: &[Pedestrian],
         dt: f64,
     ) -> Result<Vec<Pedestrian>, CoreError> {
-        let mut bikes = self.sidewalk_cyclists.clone();
+        let mut bikes = self.pedestrians.sidewalk_cyclists.clone();
         for index in 0..bikes.len() {
             let (earlier, rest) = bikes.split_at_mut(index);
             let (bike, later) = rest.split_first_mut().expect("valid bike index");
@@ -212,7 +213,7 @@ impl World {
                 self.advance_sudden_cross(bike, &others, dt)?;
                 continue;
             }
-            let path = &self.sidewalks[bike.sidewalk_index];
+            let path = &self.map.sidewalks[bike.sidewalk_index];
             let station = bike.s_along_path;
             let mut direction = bike.direction;
             let pace =
@@ -271,8 +272,8 @@ impl World {
 
     pub(super) fn cyclist_curve_speed(&self, index: usize, station: f64, offset: f64) -> f64 {
         curve_approach_speed_with_decel(
-            &self.network.driving_lanes[index],
-            &self.cyclist_curve_limits[index],
+            &self.map.network.driving_lanes[index],
+            &self.map.cyclist_curve_limits[index],
             station,
             offset,
             COMFORT_DECEL,
@@ -290,13 +291,13 @@ impl World {
             length: LENGTH,
             width: WIDTH,
         };
-        for &(index, station) in &self.cyclist_spawn_slots {
-            if cyclists.len() >= self.cyclist_target {
+        for &(index, station) in &self.traffic.cyclist_spawn_slots {
+            if cyclists.len() >= self.traffic.cyclist_target {
                 break;
             }
             let mut candidate = spawn_vehicle(
-                &self.network,
-                &self.curve_limits,
+                &self.map.network,
+                &self.map.curve_limits,
                 self.rules_for(true),
                 self.config,
                 (*next_id, DriverProfile::default()),
@@ -307,11 +308,11 @@ impl World {
             candidate.driver_profile = DriverProfile::default();
             candidate.speed = 0.0;
             candidate.perceived_accel_timer = 0.0;
-            candidate.pose = candidate.lane_pose(&self.network, index, station)?;
+            candidate.pose = candidate.lane_pose(&self.map.network, index, station)?;
             let same_lane_near = |other: &Vehicle| {
                 let minimum = 3.0 + (LENGTH + other.dimensions(self.config).0) / 2.0;
                 other
-                    .occupied_station(&self.network, index)
+                    .occupied_station(&self.map.network, index)
                     .is_some_and(|at| (at - station).abs() < minimum)
             };
             if vehicles.iter().chain(&cyclists).any(same_lane_near)
@@ -330,6 +331,7 @@ impl World {
                     )
                 })
                 || self
+                    .environment
                     .hazards
                     .iter()
                     .any(|hazard| hazard.overlaps(candidate.pose, footprint, HEIGHT))

@@ -148,9 +148,10 @@ impl WalkingPath {
 
 impl RoadNetwork {
     pub fn validate_sidewalks(&self) -> Result<(), CoreError> {
-        if self.sidewalk_keys.len() != self.sidewalks.len()
-            || self.sidewalk_widths.len() != self.sidewalks.len()
+        if self.sidewalk_keys.len() != self.view.sidewalks.len()
+            || self.view.sidewalk_widths.len() != self.view.sidewalks.len()
             || self
+                .view
                 .sidewalk_widths
                 .iter()
                 .any(|w| !w.is_finite() || *w < 0.)
@@ -160,7 +161,8 @@ impl RoadNetwork {
             ));
         }
         let point = |end: crate::simulation::SidewalkEnd| {
-            self.sidewalks
+            self.view
+                .sidewalks
                 .get(end.path)
                 .and_then(|points| {
                     if end.at_end {
@@ -191,10 +193,11 @@ pub(in crate::simulation) fn connect_sidewalks(
     network.validate_sidewalks()?;
     let mut paths = Vec::new();
     let mut ends = BTreeMap::<(i64, i64), Vec<(usize, f64, Pose3)>>::new();
-    for (i, points) in network.sidewalks.iter().enumerate() {
+    for (i, points) in network.view.sidewalks.iter().enumerate() {
         let mut path = WalkingPath::new(points)?;
-        let width = network.sidewalk_widths[i];
+        let width = network.view.sidewalk_widths[i];
         path.surface = network
+            .view
             .road_surfaces
             .iter()
             .position(|s| s.kind == "sidewalk" && s.key == network.sidewalk_keys[i]);
@@ -264,6 +267,7 @@ impl World {
     ) -> Result<(), CoreError> {
         let p = self
             .pedestrians
+            .walkers
             .iter_mut()
             .find(|p| p.id == id)
             .ok_or_else(|| map_error("Unknown pedestrian"))?;
@@ -302,7 +306,7 @@ impl World {
         let mut gap = f64::INFINITY;
         let mut leader = 0.0;
         for &i in group {
-            let other = &self.pedestrians[i];
+            let other = &self.pedestrians.walkers[i];
             if other.id == p.id {
                 continue;
             }

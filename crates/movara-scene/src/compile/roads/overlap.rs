@@ -80,6 +80,7 @@ pub(crate) fn check_explicit(
                 (low - u.max(v)).max(u.min(v) - high) < profile::CLEARANCE - 1e-6
             };
             for surface in network
+                .view
                 .road_surfaces
                 .iter()
                 .filter(|s| explicit.contains(&s.key.road_id))

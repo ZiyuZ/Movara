@@ -10,7 +10,9 @@
 
 | 模块 | 代码位置 | 职责 |
 | --- | --- | --- |
-| 静态路网 | `movara_core::network` | 几何采样、车道权限、冲突图、步行面与信号位置 |
+| 静态路网 | `RoadNetwork` | 有向车道、连通性、通行约束和几何采样 |
+| 显示几何 | `NetworkView` | 路面、街角、标线、步行空间和信号位置 |
+| 运行索引 | `CompiledMap` | 共享路网、冲突图、车道权限、限速、步行图和空间索引 |
 | 动态世界 | `movara_core::simulation::World` | 交通需求、路径选择、车辆与行人运动、感知、接触和事件 |
 | 信号控制 | `movara_core::signal` | 信号状态、相位、控制器和干预 |
 | 独立服务端 | `crates/movara-server` | 无界面命令行入口与局域网多终端托管服务 |
@@ -25,6 +27,32 @@
 当前支持 Rust 进程内无头运行与 TCP 服务器托管。下图描述[目标架构](../platform.md)中运行库与各宿主的关系。
 
 ![核心与运行宿主的目标边界](../figures/core/architecture-overview.svg)
+
+### 共享地图与世界状态
+
+`RoadNetwork.view` 可独立序列化。渲染端通过 [TCP](../python-api/transport.md) 的 `GetNetworkView` 读取几何。需要车道连接和通行关系时使用 `GetMap`。运行时冲突图由 [CompiledMap](../../../crates/movara-core/src/simulation/compiled.rs) 构建，通过 `conflict_graph()` 查询。
+
+同一地图可用于多个独立世界。批量推演先用 `Arc::new(CompiledMap::new(network)?)` 创建共享地图，再用 `World::from_compiled_map(map.clone(), config, seed)` 创建各世界。指定参与者和发车计划时使用 `World::from_compiled_map_with_population`。
+
+[世界状态](../../../crates/movara-core/src/simulation/world/mod.rs)按机动车与骑行、行人、需求、信号、环境、主车、接触和场景事件组织。世界各自维护随机数流、规则生效条件与实体编号。初始标志表共享，条件变化后仅更新本世界的有效规则。[仿真步](../../../crates/movara-core/src/simulation/world/step.rs)先处理事件和驾驶提案，再由[交通推进](../../../crates/movara-core/src/simulation/traffic/step.rs)统一结算运动、接触与出入场。
+
+### 主车驾驶
+
+首辆在场机动车默认成为主车。使用 `SetEgoControlMode` 指定在场机动车的 `entity_id` 和控制模式。主车身份跟随实体编号。规则驾驶的主车离场后，从在场车辆中重新指定。更换外部控制的车辆前先交还当前车辆。
+
+| 模式 | 输入 | 位姿来源 |
+| --- | --- | --- |
+| `CoreRuleCruise` | 驾驶模型和道路规则 | 核心沿车道推进 |
+| `ExternalControl` | `SetEgoControl` | 核心积分驾驶输入并结算碰撞 |
+| `ExternalPhysics` | `SyncExternalPose` | 外部提供位姿和速度，核心记录相邻同步位置间的扫掠 |
+
+`EgoControl` 的油门 `throttle` 和制动 `brake` 取值为 0 到 1，`steer` 为 −1 到 1，正值向左。倒车使用 `reverse`，快照中倒车速度为负。制动优先。输入保持到下一条有效输入或模式切换。非有限值和越界值返回 `InvalidParameter`。
+
+[自行车运动学](../../../crates/movara-core/src/simulation/world/driving.rs)按车身中心积分。轴距取车长的 62%，最大转角为 0.6 弧度，转角变化率上限为每秒 1.6 弧度。局部附着、天气和纵坡影响运动。高程与姿态按同层车道的纵横坡计算。转向灯根据实际转角自动点亮。这些参数用于运动学驾驶，整车动力学标定另行评估。
+
+交还规则驾驶时检查车道通行条件、高差、航向和周边净空。通过后按行驶里程逐渐消除横向偏移。离路、逆向、倒车中或接触锁定时交还失败，返回 `InvalidStateTransition` 并保持原模式。
+
+`ExternalControl` 主车与车辆、行人和阻挡型障碍物共用连续接触检测。碰撞时停在接触位姿，状态为 `AccidentStopped`。快照的 `impacts` 记录最近完成的一步中新发生的接触，`active_contacts` 记录当前主车锁定。用 `ClearContact` 解除锁定，仍重叠的同一对实体在分离后重新检测。
 
 ### 运行形态
 

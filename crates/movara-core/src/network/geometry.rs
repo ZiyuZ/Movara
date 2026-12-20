@@ -11,7 +11,7 @@ use std::f64::consts::PI;
 
 use crate::error::CoreError;
 use crate::math::{Pose3, Vec3, normalize_angle};
-use crate::network::conflict_graph::ConflictGraph;
+
 use crate::road_layout::{
     ContactPoint, CurveSample3D, LaneDistances, LanePath, LaneSpec, LinkElementType, RoadAxis,
     RoadLayout, RoadLinkTarget, RoadSpec, RoadSpeed, RoadType, SignalSpec, checked_station,
@@ -79,26 +79,27 @@ impl RoadNetwork {
         }
         let mut network = Self {
             name: map.name.clone(),
-            bounds_min: Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY),
-            bounds_max: Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY),
+            view: super::NetworkView {
+                bounds_min: Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY),
+                bounds_max: Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY),
+                road_surfaces: Vec::new(),
+                junction_corners: BTreeMap::new(),
+                road_markings: Vec::new(),
+                sidewalks: Vec::new(),
+                sidewalk_widths: Vec::new(),
+                crosswalks: Vec::new(),
+                pavement_marks: Vec::new(),
+                signals: Vec::new(),
+                junction_centers: BTreeMap::new(),
+            },
             driving_lanes: Vec::new(),
             restricted_turns: Default::default(),
             axes: map.roads.iter().map(RoadAxis::from).collect(),
-            road_surfaces: Vec::new(),
-            junction_corners: BTreeMap::new(),
-            road_markings: Vec::new(),
             entry_lanes: Vec::new(),
             exit_lanes: Vec::new(),
-            sidewalks: Vec::new(),
             sidewalk_keys: Vec::new(),
             sidewalk_links: Vec::new(),
-            sidewalk_widths: Vec::new(),
-            crosswalks: Vec::new(),
-            pavement_marks: Vec::new(),
-            signals: Vec::new(),
             signalized_junctions: Vec::new(),
-            junction_centers: BTreeMap::new(),
-            conflict_graph: ConflictGraph::default(),
         };
         let mut indices = BTreeMap::new();
         let crossing_roads = cross_paths::crossing_roads(map);
@@ -279,8 +280,8 @@ impl RoadNetwork {
                                 section_index,
                                 lane_id: lane.id,
                             });
-                            network.sidewalks.push(polyline);
-                            network.sidewalk_widths.push(min_width);
+                            network.view.sidewalks.push(polyline);
+                            network.view.sidewalk_widths.push(min_width);
                         }
                     }
                 }
@@ -334,7 +335,7 @@ impl RoadNetwork {
                     } else {
                         Vec::new()
                     };
-                    network.pavement_marks.push(super::PavementMark {
+                    network.view.pavement_marks.push(super::PavementMark {
                         contours,
                         kind,
                         lane_index,
@@ -358,7 +359,7 @@ impl RoadNetwork {
                     for &p in crossing.contours.iter().flatten() {
                         network.include_bound(p);
                     }
-                    network.crosswalks.push(crossing);
+                    network.view.crosswalks.push(crossing);
                     continue;
                 }
                 positive_parameter("crosswalk.length", object.length)?;
@@ -403,7 +404,7 @@ impl RoadNetwork {
                 } else {
                     None
                 };
-                network.crosswalks.push(Crosswalk3D {
+                network.view.crosswalks.push(Crosswalk3D {
                     centerline: vec![],
                     contours: vec![],
                     landing_points: None,
@@ -476,7 +477,7 @@ impl RoadNetwork {
                 });
                 let lane_indices = signal_lanes(signal.s, &signal.orientation, &signal.validity);
                 let (sign, conditional) = signal.compiled_sign()?;
-                network.signals.push(SignalMarker3D {
+                network.view.signals.push(SignalMarker3D {
                     stop_line: signal.stop_line,
                     sign,
                     conditional,
@@ -493,8 +494,8 @@ impl RoadNetwork {
                 });
             }
         }
-        for index in 0..network.signals.len() {
-            let signal = &mut network.signals[index];
+        for index in 0..network.view.signals.len() {
+            let signal = &mut network.view.signals[index];
             if let Some(list) = references.remove(signal.id.as_str()) {
                 signal.references = list;
             }
@@ -507,14 +508,14 @@ impl RoadNetwork {
                 refs[0].road_id
             )));
         }
-        if !network.bounds_min.x.is_finite() {
+        if !network.view.bounds_min.x.is_finite() {
             for road in &map.roads {
                 for geometry in &road.geometries {
                     network.include_bound(road.eval_reference_line(geometry.s)?.position);
                 }
                 network.include_bound(road.eval_reference_line(road.length)?.position);
             }
-            if !network.bounds_min.x.is_finite() {
+            if !network.view.bounds_min.x.is_finite() {
                 return Err(map_error("road network has no geometry"));
             }
         }
@@ -762,7 +763,7 @@ impl RoadNetwork {
         }
         network.compile_corners(map)?;
         network.compile_turn_permissions(map, &indices)?;
-        network.conflict_graph = ConflictGraph::build(&network.driving_lanes);
+
         network.validate_sidewalks()?;
         Ok(network)
     }
@@ -867,10 +868,12 @@ impl RoadNetwork {
     }
 
     pub(crate) fn include_bound(&mut self, point: Vec3) {
-        let min = self.bounds_min;
-        let max = self.bounds_max;
-        self.bounds_min = Vec3::new(min.x.min(point.x), min.y.min(point.y), min.z.min(point.z));
-        self.bounds_max = Vec3::new(max.x.max(point.x), max.y.max(point.y), max.z.max(point.z));
+        let min = self.view.bounds_min;
+        let max = self.view.bounds_max;
+        self.view.bounds_min =
+            Vec3::new(min.x.min(point.x), min.y.min(point.y), min.z.min(point.z));
+        self.view.bounds_max =
+            Vec3::new(max.x.max(point.x), max.y.max(point.y), max.z.max(point.z));
     }
 }
 

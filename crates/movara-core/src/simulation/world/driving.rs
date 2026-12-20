@@ -1,0 +1,154 @@
+//! Signed bicycle kinematics at the body centre. Integrate into the candidate
+//! vehicle buffer so failed steps never publish a partial driving update.
+use super::*;
+use crate::contact::PoseSample;
+use crate::math::normalize_angle;
+
+const MAX_STEER: f64 = 0.6;
+const STEER_RATE: f64 = 1.6;
+const GRAVITY: f64 = 9.81;
+
+impl World {
+    pub(in crate::simulation) fn drive_ego(
+        &self,
+        vehicles: &mut [Vehicle],
+        dt: f64,
+    ) -> Result<(EgoState, Vec<PoseSample>), CoreError> {
+        let mut state = self.ego.clone();
+        let mut samples = Vec::new();
+        if state.mode != ControlMode::ExternalControl {
+            return Ok((state, samples));
+        }
+        let car = vehicles
+            .iter_mut()
+            .find(|v| state.drives(v.id))
+            .expect("controlled car retained");
+        let input = state.control;
+        let old_velocity = state.velocity;
+        let wheelbase = self.config.vehicle_length * 0.62;
+        let locked = car.accident.is_some() || self.contacts.ego_contact.is_some();
+        samples.push(PoseSample {
+            t: 0.,
+            pose: car.pose,
+        });
+        if locked {
+            car.speed = 0.;
+            car.realized_acceleration = Vec3::ZERO;
+            car.brake_light = true;
+            samples.push(PoseSample {
+                t: dt,
+                pose: car.pose,
+            });
+            return Ok((state, samples));
+        }
+        let mut t = 0.;
+        while t < dt {
+            // Resolve changes of grip and steering inside coarse host steps.
+            // Keep sweep chords short on tight turns and at high speeds.
+            let h = (dt - t).min(0.001).min(0.03 / car.speed.abs().max(1.));
+            if t + h == t {
+                return Err(CoreError::InvalidDt { dt });
+            }
+            let old_speed = car.speed;
+            let grip = self.effective_friction_at(car.pose.position);
+            let turn = input.steer * MAX_STEER;
+            let old_angle = state.steering;
+            state.steering += (turn - old_angle).clamp(-STEER_RATE * h, STEER_RATE * h);
+            let direction = if input.reverse { -1. } else { 1. };
+            let reversing = direction * old_speed < 0.;
+            let slope = GRAVITY * car.pose.pitch.sin();
+            let acceleration = if input.brake > 0. || reversing {
+                let brake = if reversing {
+                    input.brake.max(input.throttle)
+                } else {
+                    input.brake
+                };
+                -old_speed.signum() * (brake * 9. * grip - old_speed.signum() * slope).max(0.)
+            } else {
+                let power = if input.reverse { 2. } else { 3.8 };
+                direction * (power * input.throttle * grip + direction * slope).max(0.)
+                    - 0.0015 * old_speed * old_speed.abs()
+            };
+            let next = old_speed + acceleration * h;
+            let stopped = old_speed * next < 0.;
+            let moving_time = if stopped {
+                -old_speed / acceleration
+            } else {
+                h
+            };
+            car.speed = if stopped || (old_speed == 0. && input.brake > 0.) {
+                0.
+            } else {
+                next
+            };
+            let travel = old_speed.midpoint(car.speed) * moving_time;
+            let k = curvature(
+                old_angle.midpoint(state.steering),
+                wheelbase,
+                old_speed,
+                grip,
+            );
+            let yaw_change = k * travel;
+            let half = yaw_change * 0.5;
+            let chord = if half.abs() < 1e-9 {
+                travel
+            } else {
+                travel * half.sin() / half
+            };
+            // The tracked point lies midway between the two axles.
+            let beta = (k * wheelbase * 0.5).asin();
+            let (sin, cos) = (car.pose.yaw + beta + half).sin_cos();
+            car.pose.position.x += cos * chord;
+            car.pose.position.y += sin * chord;
+            car.pose.yaw = normalize_angle(car.pose.yaw + yaw_change);
+            if let Some((lane, s)) = self.map.surface_near(car.pose.position) {
+                let road = self.network().sample_lane_pose(lane, s)?;
+                let delta = car.pose.yaw - road.yaw;
+                let grade = -road.pitch.tan();
+                let cross = road.roll.tan();
+                let (sy, cy) = road.yaw.sin_cos();
+                let dx = car.pose.position.x - road.position.x;
+                let dy = car.pose.position.y - road.position.y;
+                car.pose.position.z =
+                    road.position.z + (dx * cy + dy * sy) * grade + (dy * cy - dx * sy) * cross;
+                car.pose.pitch = -(grade * delta.cos() + cross * delta.sin()).atan();
+                car.pose.roll = (cross * delta.cos() - grade * delta.sin()).atan();
+                car.lane_index = lane;
+                car.s_along_lane = s;
+            } else {
+                car.pose.pitch = 0.;
+                car.pose.roll = 0.;
+            }
+            state.angular_velocity.z =
+                car.speed * curvature(state.steering, wheelbase, car.speed, grip);
+            t += h;
+            samples.push(PoseSample { t, pose: car.pose });
+        }
+        let k = curvature(
+            state.steering,
+            wheelbase,
+            car.speed,
+            self.effective_friction_at(car.pose.position),
+        );
+        let beta = (k * wheelbase * 0.5).asin();
+        let (sin, cos) = (car.pose.yaw + beta).sin_cos();
+        let vz = car.speed * (car.pose.roll.tan() * beta.sin() - car.pose.pitch.tan() * beta.cos());
+        state.velocity = Vec3::new(car.speed * cos, car.speed * sin, vz);
+        car.realized_acceleration = Vec3::new(
+            (state.velocity.x - old_velocity.x) / dt,
+            (state.velocity.y - old_velocity.y) / dt,
+            (state.velocity.z - old_velocity.z) / dt,
+        );
+        car.brake_light = input.brake > 0.;
+        car.left_blinker = state.steering > 0.08;
+        car.right_blinker = state.steering < -0.08;
+        Ok((state, samples))
+    }
+}
+
+// Limit lateral acceleration to the available surface grip.
+fn curvature(angle: f64, wheelbase: f64, speed: f64, grip: f64) -> f64 {
+    let limit = GRAVITY * grip / speed.powi(2).max(0.01);
+    let slip = (angle.tan() * 0.5).atan();
+    (2. * slip.sin() / wheelbase).clamp(-limit, limit)
+}

@@ -25,11 +25,21 @@ fn sectioned_world(length: f64, merge: bool, head_start: f64, marking: &str, tai
 
 fn place_ego(traffic: &mut World, lane: usize, station: f64) {
     let pose = traffic.network().sample_lane_pose(lane, station).unwrap();
-    traffic.set_ego_external_physics(true).unwrap();
+    traffic
+        .set_ego_control_mode(
+            traffic.ego_entity_id().unwrap(),
+            movara_core::ControlMode::ExternalPhysics,
+        )
+        .unwrap();
     traffic
         .sync_ego_pose(pose, Vec3::new(10.0, 0.0, 0.0))
         .unwrap();
-    traffic.set_ego_external_physics(false).unwrap();
+    traffic
+        .set_ego_control_mode(
+            traffic.ego_entity_id().unwrap(),
+            movara_core::ControlMode::CoreRuleCruise,
+        )
+        .unwrap();
 }
 
 fn free_flow(net: RoadNetwork, target_vehicle_count: usize) -> World {

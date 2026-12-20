@@ -13,7 +13,7 @@ pub(crate) struct PoseSample {
     pub pose: Pose3,
 }
 
-/// Active contact process between two entities (ordered `first < second`).
+/// Active contact process. The controlled vehicle is first for ego contacts.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ActiveContact {
     pub id: ContactId,

@@ -1,7 +1,6 @@
 //! A revisioned road network session shared by in-process and TCP clients.
 use crate::{
-    Command, CommandOutcome, CommandResult, ControlMode, CoreError, EntityId, StepResult, World,
-    WorldSnapshot,
+    Command, CommandOutcome, CommandResult, CoreError, EntityId, StepResult, World, WorldSnapshot,
 };
 
 /// Steps advance the clock. Each successful step or mutation publishes one revision.
@@ -32,7 +31,7 @@ impl Session {
     }
 
     pub fn ego_entity_id(&self) -> Option<EntityId> {
-        self.traffic.vehicles().first().map(|ego| EntityId(ego.id))
+        self.traffic.ego_entity_id()
     }
 
     pub fn snapshot(&self) -> WorldSnapshot {
@@ -46,6 +45,7 @@ impl Session {
             junction_signals: traffic.junction_signals(),
             signal_controller: traffic.signal_controller_config(),
             entities: traffic.entity_snapshots(),
+            impacts: traffic.impacts().to_vec(),
             active_contacts: traffic.ego_contact_record().into_iter().collect(),
             environment: *traffic.environment(),
             hazards: traffic.hazards().to_vec(),
@@ -75,7 +75,7 @@ impl Session {
     }
 
     pub fn submit_command(&mut self, command: Command) -> Result<CommandResult, CoreError> {
-        if let Command::SetEgoControlMode { entity_id, .. }
+        if let Command::SetEgoControl { entity_id, .. }
         | Command::SyncExternalPose { entity_id, .. }
         | Command::ClearContact { entity_id } = &command
             && Some(*entity_id) != self.ego_entity_id()
@@ -131,9 +131,10 @@ impl Session {
                 }
             }
             Command::ClearHazards => traffic.clear_road_hazards(),
-            Command::SetEgoControlMode { mode, .. } => {
-                traffic.set_ego_external_physics(mode == ControlMode::ExternalPhysics)?
+            Command::SetEgoControlMode { entity_id, mode } => {
+                traffic.set_ego_control_mode(entity_id, mode)?
             }
+            Command::SetEgoControl { control, .. } => traffic.set_ego_control(control)?,
             Command::SyncExternalPose {
                 pose,
                 linear_velocity,

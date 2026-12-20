@@ -84,6 +84,33 @@ pub(super) struct Excursion {
     initial: [f64; 3],
 }
 impl Excursion {
+    /// Match the lateral position and yaw at handback, then converge to the
+    /// lane axis with zero residual slope and curvature.
+    pub(super) fn rejoin(
+        lane: usize,
+        start: f64,
+        remaining: f64,
+        current: Pose3,
+        axis: Pose3,
+    ) -> Option<Self> {
+        let (sin, cos) = axis.yaw.sin_cos();
+        let offset = (current.position.y - axis.position.y) * cos
+            - (current.position.x - axis.position.x) * sin;
+        let slope = normalize_angle(current.yaw - axis.yaw).tan();
+        if remaining < 0.1 || offset.abs() + slope.abs() < 1e-7 {
+            return None;
+        }
+        let ramp = (6. + offset.abs() * 4.).min(remaining);
+        Some(Self {
+            lane,
+            start,
+            end: start + 2. * ramp,
+            ramp,
+            offset: 0.,
+            initial: [offset, slope, 0.],
+        })
+    }
+
     pub fn active(&self, lane: usize, s: f64) -> bool {
         self.lane == lane && s < self.end
     }
@@ -128,7 +155,7 @@ impl World {
     ) -> Result<(f64, Option<u64>), CoreError> {
         use crate::{contact::footprints_overlap, entity::Footprint};
         let (length, width, height) = car.dimensions(self.config);
-        let lane = &self.network.driving_lanes[car.lane_index];
+        let lane = &self.map.network.driving_lanes[car.lane_index];
         let horizon = (car.speed * 1.2 + car.speed.powi(2) / 6. + length).clamp(6., 30.);
         let candidate = |b: &&Body| {
             let p = b.pose.position;
@@ -152,10 +179,10 @@ impl World {
             } else {
                 break;
             };
-            if s > self.network.driving_lanes[index].length {
+            if s > self.map.network.driving_lanes[index].length {
                 break;
             }
-            let pose = self.network.sample_lane_pose(index, s)?;
+            let pose = self.map.network.sample_lane_pose(index, s)?;
             if let Some(body) = blockers.clone().find(|b| {
                 footprints_overlap(
                     shape,
@@ -184,7 +211,7 @@ impl World {
     ) -> Result<(f64, Option<u64>), CoreError> {
         let (length, width, height) = car.dimensions(self.config);
         let start = car.s_along_lane;
-        let lane = &self.network.driving_lanes[car.lane_index];
+        let lane = &self.map.network.driving_lanes[car.lane_index];
         let mut stop = (f64::INFINITY, None);
         let mut hazards = frame
             .hazards
@@ -195,7 +222,7 @@ impl World {
             return Ok(stop);
         }
         // Include the straight continuation for distant hazards.
-        let far = self.network.sample_lane_pose(lane.index, path.end)?;
+        let far = self.map.network.sample_lane_pose(lane.index, path.end)?;
         for h in hazards.clone() {
             if let Some(d) = h.stop_distance(far, length, width, height)
                 && d + path.end - start < stop.0
@@ -206,7 +233,7 @@ impl World {
         let samples = ((path.end - start) / 0.3).ceil().max(1.);
         for i in 0..=samples as usize {
             let d = (path.end - start) * i as f64 / samples;
-            let mut pose = self.network.sample_lane_pose(lane.index, start + d)?;
+            let mut pose = self.map.network.sample_lane_pose(lane.index, start + d)?;
             path.apply(&mut pose, start + d);
             for h in hazards.clone() {
                 if h.stop_distance(pose, length, width, height) == Some(0.) {
@@ -222,10 +249,10 @@ impl World {
         car: &Vehicle,
         frame: &Frame,
     ) -> Result<Option<Excursion>, CoreError> {
-        let lane = &self.network.driving_lanes[car.lane_index];
+        let lane = &self.map.network.driving_lanes[car.lane_index];
         let start = car.s_along_lane;
         if car.lane_change.is_some()
-            || car.planned_change(&self.network).is_some()
+            || car.planned_change(&self.map.network).is_some()
             || lane.is_junction_lane
             || lane.taper_lane.is_some()
             || lane.opposing_lane.is_some()
@@ -238,7 +265,7 @@ impl World {
         if lane.length - start < 12. {
             return Ok(None);
         }
-        let reference = self.network.sample_lane_pose(lane.index, start)?;
+        let reference = self.map.network.sample_lane_pose(lane.index, start)?;
         let (sin, cos) = reference.yaw.sin_cos();
         let bodies = frame
             .nearby
@@ -342,7 +369,7 @@ impl World {
             let mut gap = f64::INFINITY;
             for i in 1..=steps {
                 let s = start + (end - start) * i as f64 / steps as f64;
-                let mut pose = self.network.sample_lane_pose(lane.index, s)?;
+                let mut pose = self.map.network.sample_lane_pose(lane.index, s)?;
                 if let Some(path) = candidate {
                     let [y, slope, curvature] = path.state(s);
                     if y.abs() + 0.5 * length * slope.abs() > room + 0.08

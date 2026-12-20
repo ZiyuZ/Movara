@@ -95,6 +95,7 @@ fn junction(
     }));
     let paint = w
         .network()
+        .view
         .pavement_marks
         .iter()
         .find(|m| m.kind == road_layout::PavementKind::StopLine)

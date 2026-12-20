@@ -96,7 +96,12 @@ fn separated(traffic: &World) {
 #[test]
 fn enter_zone_checks_height_and_blends_weather_with_a_local_surface_patch() {
     let mut world = open_world(false, 42);
-    world.set_ego_external_physics(true).unwrap();
+    world
+        .set_ego_control_mode(
+            world.ego_entity_id().unwrap(),
+            movara_core::ControlMode::ExternalPhysics,
+        )
+        .unwrap();
     world
         .sync_ego_pose(
             Pose3 {

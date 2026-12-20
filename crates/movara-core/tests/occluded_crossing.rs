@@ -33,7 +33,12 @@ fn road(blocker_z: Option<f64>) -> World {
     .unwrap();
     if let Some(z) = blocker_z {
         // Park the externally controlled car on the shoulder before tick zero.
-        world.set_ego_external_physics(true).unwrap();
+        world
+            .set_ego_control_mode(
+                world.ego_entity_id().unwrap(),
+                movara_core::ControlMode::ExternalPhysics,
+            )
+            .unwrap();
         let mut pose = Pose3::planar(34.7, -5.25, 0.0);
         pose.position.z = z;
         world.sync_ego_pose(pose, Vec3::ZERO).unwrap();

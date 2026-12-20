@@ -32,7 +32,7 @@ pub(super) struct LaneSigns {
 impl LaneSigns {
     pub fn build(net: &RoadNetwork) -> Result<Vec<Self>, CoreError> {
         let mut lanes = vec![Self::default(); net.driving_lanes.len()];
-        for (index, signal) in net.signals.iter().enumerate() {
+        for (index, signal) in net.view.signals.iter().enumerate() {
             let rule = signal.sign.or_else(|| signal.conditional.map(|c| c.sign));
             if rule.is_none() && signal.signal_group.is_none() {
                 continue;
@@ -54,7 +54,7 @@ impl LaneSigns {
                 }
             }
         }
-        for mark in &net.pavement_marks {
+        for mark in &net.view.pavement_marks {
             if matches!(
                 mark.kind,
                 crate::road_layout::PavementKind::StopLine

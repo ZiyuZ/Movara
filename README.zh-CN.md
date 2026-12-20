@@ -46,7 +46,7 @@ cargo run --locked -p movara-scene -- assets/maps/HarborAvenue.movara.json valid
 cargo run --locked -p movara-server -- --lockstep --scene assets/maps/HarborAvenue.movara.json
 ```
 
-Rust 接口通过 `parse_xodr` 将 OpenDRIVE 解析为 `XodrDocument`。用 `RoadNetwork::from_xodr` 构建路网，或用 `RoadProject::from_xodr` 创建可编辑工程。将路网、`WorldConfig` 和种子传给 `World::new`，再由 `Session` 管理仿真时钟和状态版本。
+Rust 接口通过 `parse_xodr` 将 OpenDRIVE 解析为 `XodrDocument`。用 `RoadNetwork::from_xodr` 构建路网，或用 `RoadProject::from_xodr` 创建可编辑工程。将路网、`WorldConfig` 和种子传给 `World::new`，再由 `Session` 管理仿真时钟和状态版本。批量推演可通过 `World::from_compiled_map` 共享 `Arc<CompiledMap>`。客户端可单独请求路网几何，并使用 [ExternalControl](docs/zh/core/core.md#主车驾驶) 接管指定车辆。
 
 ## 项目文档
 

@@ -27,7 +27,7 @@
 - [工程命令行](../../crates/movara-scene/src/bin/movara-scene/main.rs)负责文件与 JSON 输入输出。[工程层](../../crates/movara-scene/src/project.rs)统一校验批量操作并更新修订和历史。
 - [道路编译器](../../crates/movara-scene/src/compile/mod.rs)和 [OpenDRIVE 入口](../../crates/movara-scene/src/lib.rs)已经能生成同一种 `RoadNetwork`。先保留已验证的几何和连接计算。外部文件解析、单位和坐标转换归入导入环节，运行接口只接收内部数据。
 - [服务启动](../../crates/movara-server/src/main.rs)、[情境构造](../../crates/movara-server/src/scenario.rs)与[服务器状态](../../crates/movara-server/src/server.rs)目前共同承担默认值、覆盖、世界创建与重置。把这些执行规则集中到运行库，允许服务器先监听，再按请求创建工程与会话。
-- 当前唯一的运行模型以 `RoadNetwork` 为输入，由 `World` 推进混合交通，[Session](../../crates/movara-core/src/session.rs) 维护时钟、版本和命令结果。独立服务器在监听前加载路网，多个连接访问同一会话。
+- [运行模型](core/core.md#共享地图与世界状态)将 `RoadNetwork` 编译为可共享的 `CompiledMap`，由各自的 `World` 推进混合交通，[Session](../../crates/movara-core/src/session.rs) 维护时钟、版本和命令结果。独立服务器在监听前加载路网，多个连接访问同一会话。
 
 ## 工程导入与保存
 

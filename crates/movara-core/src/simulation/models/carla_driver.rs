@@ -41,10 +41,11 @@ impl World {
         if self.traffic_model() != TrafficModelPreset::CarlaTm {
             return Err(parameter_error("traffic_model", "CarlaTm required"));
         }
-        self.vehicles
+        self.traffic
+            .vehicles
             .iter()
             .position(|v| v.id == id)
-            .filter(|i| *i != 0 || !self.ego_external_physics)
+            .filter(|_| !self.ego.drives(id))
             .ok_or_else(|| parameter_error("vehicle_id", "expected an automatic motor vehicle"))
     }
 
@@ -70,14 +71,17 @@ impl World {
                 "invalid speed, distance or light probability",
             ));
         }
-        self.vehicles[i].carla_tm.get_or_insert_default().settings = settings;
+        self.traffic.vehicles[i]
+            .carla_tm
+            .get_or_insert_default()
+            .settings = settings;
         Ok(())
     }
 
     /// A route consists of connected *future* directed lane indices, excluding the current lane.
     pub fn set_carla_tm_route(&mut self, id: u64, route: &[usize]) -> Result<(), CoreError> {
         let i = self.carla_tm_actor_index(id)?;
-        let car = &mut self.vehicles[i];
+        let car = &mut self.traffic.vehicles[i];
         let mut lane = car.lane_index;
         if car.lane_change.is_some() {
             return Err(parameter_error(
@@ -88,8 +92,9 @@ impl World {
         let mut approach = car.approach;
         for &next in route {
             if !self
+                .map
                 .network
-                .usable_successors(&self.network.driving_lanes[lane], false, approach)
+                .usable_successors(&self.map.network.driving_lanes[lane], false, approach)
                 .any(|j| j == next)
             {
                 return Err(parameter_error(
@@ -97,7 +102,7 @@ impl World {
                     format!("lane {next} is not reachable from {lane}"),
                 ));
             }
-            approach = self.network.next_approach(approach, lane, next);
+            approach = self.map.network.next_approach(approach, lane, next);
             lane = next;
         }
         self.install_carla_tm_route(id, route)
@@ -109,7 +114,7 @@ impl World {
         route: &[usize],
     ) -> Result<(), CoreError> {
         let i = self.carla_tm_actor_index(id)?;
-        let car = &mut self.vehicles[i];
+        let car = &mut self.traffic.vehicles[i];
         let driver = car.carla_tm.get_or_insert_default();
         driver.route = route.iter().copied().collect();
         driver.manual = route.len();
@@ -230,7 +235,10 @@ impl Vehicle {
 /// Mark only motor paths leading into an unsignalized, same-level crossing.
 /// Walk back over contiguous lane sections so a split connector still queues
 /// at its entrance. The visited bit also terminates loops.
-pub(in crate::simulation) fn crossing_lanes(network: &RoadNetwork) -> Vec<bool> {
+pub(in crate::simulation) fn crossing_lanes(
+    network: &RoadNetwork,
+    graph: &crate::ConflictGraph,
+) -> Vec<bool> {
     let signals: HashSet<_> = network
         .signalized_junctions
         .iter()
@@ -244,7 +252,7 @@ pub(in crate::simulation) fn crossing_lanes(network: &RoadNetwork) -> Vec<bool> 
         let Some(id) = lane.junction_id else { continue };
         if !signals.contains(&id)
             && motor(lane.index)
-            && network.lane_conflicts(lane.index).iter().any(|zone| {
+            && graph.lane_conflicts(lane.index).iter().any(|zone| {
                 zone.kind == crate::ConflictKind::Crossing
                     && lanes[zone.other_lane].junction_id == Some(id)
                     && motor(zone.other_lane)

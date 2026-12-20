@@ -260,9 +260,9 @@ fn check_network(a: &RoadNetwork, b: &RoadNetwork) -> Result<(), CoreError> {
         })
         || a.sidewalk_keys != b.sidewalk_keys
         || a.sidewalk_links != b.sidewalk_links
-        || a.road_surfaces != b.road_surfaces
-        || a.road_markings != b.road_markings
-        || a.junction_corners != b.junction_corners
+        || a.view.road_surfaces != b.view.road_surfaces
+        || a.view.road_markings != b.view.road_markings
+        || a.view.junction_corners != b.view.junction_corners
     {
         return Err(invalid(
             "Road geometry or connectivity changed on OpenDRIVE reimport",

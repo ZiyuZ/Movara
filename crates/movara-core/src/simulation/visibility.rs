@@ -104,6 +104,7 @@ pub(super) struct Sight {
 pub(super) fn signal_samples(network: &super::RoadNetwork) -> Result<Vec<Vec<Vec3>>, CoreError> {
     let mut points = vec![Vec::new(); network.driving_lanes.len()];
     for light in network
+        .view
         .signals
         .iter()
         .filter(|l| l.dynamic && l.signal_group.is_some())
@@ -184,7 +185,7 @@ impl<'a> Vision<'a> {
         near: &super::spatial::Neighborhood,
     ) -> Self {
         let eye = world.eye(driver);
-        let range = config.range_m.min(world.environment.fog_visibility_m) + 1e-9;
+        let range = config.range_m.min(world.environment.state.fog_visibility_m) + 1e-9;
         let (length, width, _) = driver.dimensions(world.config);
         let mut heads = [usize::MAX; SECTORS];
 
@@ -193,7 +194,7 @@ impl<'a> Vision<'a> {
             .ordered(eye, range + (length + width) * 0.5 + near.radius);
         let mut links = Vec::with_capacity(vehicles.len() * 3);
         for &body in &vehicles {
-            if body >= world.vehicles.len() {
+            if body >= world.traffic.vehicles.len() {
                 continue;
             }
             let v = &near.boxes[body];
@@ -304,7 +305,11 @@ impl<'a> Vision<'a> {
     // coverage probe and actual vehicles. Range and FOV still apply.
     fn lane_sight(&self, target: Vec3, id: Option<u64>, origin: Vec3) -> Sight {
         let direct = self.visible_sample(target, id, origin);
-        if direct.occluder_id.is_none() || self.driver.planned_change(&self.world.network).is_none()
+        if direct.occluder_id.is_none()
+            || self
+                .driver
+                .planned_change(&self.world.map.network)
+                .is_none()
         {
             return direct;
         }
@@ -392,12 +397,14 @@ impl World {
         pedestrian_id: u64,
     ) -> Result<Option<u64>, CoreError> {
         let vehicle = self
+            .traffic
             .vehicles
             .iter()
             .find(|v| v.id == vehicle_id)
             .ok_or_else(|| parameter_error("vehicle_id", "expected a motor vehicle"))?;
         let pedestrian = self
             .pedestrians
+            .walkers
             .iter()
             .find(|p| p.id == pedestrian_id)
             .ok_or_else(|| parameter_error("pedestrian_id", "expected a pedestrian"))?;
@@ -426,7 +433,8 @@ impl World {
         target: Vec3,
         target_id: Option<u64>,
     ) -> impl Iterator<Item = (f64, u64)> + '_ {
-        self.vehicles
+        self.traffic
+            .vehicles
             .iter()
             .filter(move |v| v.id != observer_id && Some(v.id) != target_id)
             .filter_map(move |v| {

@@ -77,11 +77,21 @@ fn closed_loop_carla_1_0_straight() {
         };
         if tick == 0.0 {
             world = straight(1);
-            world.set_ego_external_physics(true).unwrap();
+            world
+                .set_ego_control_mode(
+                    world.ego_entity_id().unwrap(),
+                    movara_core::ControlMode::ExternalPhysics,
+                )
+                .unwrap();
             world
                 .sync_ego_pose(Pose3::planar(7.0, -1.75, 0.0), Vec3::ZERO)
                 .unwrap();
-            world.set_ego_external_physics(false).unwrap();
+            world
+                .set_ego_control_mode(
+                    world.ego_entity_id().unwrap(),
+                    movara_core::ControlMode::CoreRuleCruise,
+                )
+                .unwrap();
             peak = 0.0;
             distance = 0.0;
         }
@@ -304,6 +314,7 @@ fn carla_tm_queue_against_town10_arrival_orders() {
                 .replace(r#"junction="-1""#, r#"junction="134""#);
             // The posted sign and the nearest STOP stencil are distinct.
             let reference = town
+                .view
                 .signals
                 .iter()
                 .filter(|s| s.sign == Some(movara_core::TrafficSign::Stop))

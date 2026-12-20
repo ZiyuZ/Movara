@@ -8,7 +8,8 @@
 
 ### 路网会话与测试
 
-- [x] 统一使用 `RoadNetwork`、`World` 和 `Session`。静态路网与动态仿真分模块维护，信号控制归入 `signal`。TCP 协议第 2 版通过 `SubmitCommand` 提交领域命令。
+- [x] 分离 `RoadNetwork.view`、共享运行索引 `CompiledMap` 与各世界的动态状态。静态路网与动态仿真分模块维护，信号控制归入 `signal`。TCP 协议第 2 版通过 `SubmitCommand` 提交领域命令。
+- [x] 接入[主车驾驶](core/core.md#主车驾驶)。核对任意机动车接管、坡面驾驶、接触锁定和交还，按步比对共享地图下的独立会话与 TCP 重置重放。
 - [x] 参数化道路工程统一为 v2。`project` 维护编辑历史，`compile` 构建运行路网。以港湾大道、RoadLab 和 WillowCircle 核对源工程与编译包的逐步快照。
 - [x] 使用随库数据验收独立构造和重置重放、接触边界、遮挡制动、多端并发和断线隔离。MovaraNative 验收红灯停车和让行，IDM 验收红灯右转。
 - [x] 移除旧 Python 绑定与安装步骤，保留独立的脚本测试入口 `just test-scripts`。

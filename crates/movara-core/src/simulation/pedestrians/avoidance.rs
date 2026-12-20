@@ -38,7 +38,9 @@ impl World {
         let pos = p.pose.position;
         let mut next = path.walk_pose(station, dir)?;
         let distance = (stop - from).abs();
-        let area = path.surface.map(|i| &self.network.road_surfaces[i]);
+        let area = path
+            .surface
+            .map(|i| &self.map.network.view.road_surfaces[i]);
         if let Some(area) = area {
             // With obstacles look past their far edge; a short target can
             // fall inside the obstacle and make a passable route look blocked.
@@ -168,7 +170,7 @@ impl World {
             )
             .into_iter()
             .filter_map(|i| {
-                let other = self.pedestrians.get(i)?;
+                let other = self.pedestrians.walkers.get(i)?;
                 let pos = other.pose.position;
                 if other.id == p.id
                     || are_vertically_separated(
@@ -190,9 +192,9 @@ impl World {
             return Ok((pace, 0.));
         }
         let exit = crossing.sidewalks[usize::from(crossing.sidewalks[0].0 == p.sidewalk_index)].0;
-        let landing = self.sidewalks[exit]
+        let landing = self.map.sidewalks[exit]
             .surface
-            .map(|i| &self.network.road_surfaces[i]);
+            .map(|i| &self.map.network.view.road_surfaces[i]);
         let mut best = (f64::INFINITY, (0., 0.));
         // Evaluate a full stride even at rest, then execute only the speed
         // reachable this tick. A stationary walker can see past a bumper.

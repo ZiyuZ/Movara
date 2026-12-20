@@ -1,0 +1,250 @@
+use super::*;
+
+/// Traffic population, vehicle dimensions and behavior for a simulation world.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorldConfig {
+    /// Desired total number of background vehicles kept active in the network.
+    pub target_vehicle_count: usize,
+    /// Minimum longitudinal clearance required before spawning a new vehicle at an entry lane (m).
+    pub min_spawn_clearance_m: f64,
+    /// Nominal cruise speed for spawned vehicles (m/s).
+    pub cruise_speed_mps: f64,
+    /// Vehicle bounding length (m) and width (m).
+    pub vehicle_length: f64,
+    pub vehicle_width: f64,
+    pub vehicle_height: f64,
+    #[serde(default)]
+    pub traffic_model: TrafficModelPreset,
+    /// Strength of per-driver variation in `[0, 1]`.
+    #[serde(default = "default_heterogeneity")]
+    pub heterogeneity: f64,
+    /// Explicit cyclist population; the default derives it from suitable roads.
+    #[serde(default)]
+    pub target_cyclist_count: Option<usize>,
+    #[serde(default)]
+    pub pedestrian_model: PedestrianModel,
+    #[serde(default)]
+    pub target_pedestrian_count: Option<usize>,
+    /// Spread walkers across sidewalks and let them choose whether to cross.
+    /// By default scenarios start near crossings and take the first one.
+    #[serde(default)]
+    pub ambient_pedestrians: bool,
+    #[serde(default)]
+    pub native_driver: NativeDriverConfig,
+}
+
+const fn default_heterogeneity() -> f64 {
+    0.35
+}
+
+impl Default for WorldConfig {
+    fn default() -> Self {
+        Self {
+            target_vehicle_count: 24,
+            min_spawn_clearance_m: 14.0,
+            cruise_speed_mps: 11.0,
+            vehicle_length: 4.4,
+            vehicle_width: 1.9,
+            vehicle_height: 1.5,
+            traffic_model: TrafficModelPreset::default(),
+            heterogeneity: default_heterogeneity(),
+            target_cyclist_count: None,
+            pedestrian_model: PedestrianModel::default(),
+            target_pedestrian_count: None,
+            ambient_pedestrians: false,
+            native_driver: NativeDriverConfig::default(),
+        }
+    }
+}
+
+/// A signalled lateral maneuver. Progress is zero during the indication lead time.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct LaneChange {
+    pub source_lane: usize,
+    pub target_lane: usize,
+    pub progress: f64,
+    pub duration_s: f64,
+    pub(in crate::simulation) signal_lead_s: f64,
+}
+
+/// Nearest virtual stopping point considered at the start of a tick.
+/// Its presence alone does not imply that the vehicle had to slow down.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StopReason {
+    Signal,
+    JunctionQueue,
+    SharedLane,
+    BlockedExit,
+    MergeCourtesy,
+    DepartureDelay,
+    Pedestrian,
+    Conflict,
+    Hazard,
+    Sign,
+    LaneChange,
+    ExternalEgo,
+}
+
+/// One local policy proposal. Acceleration expires after one tick. A supplied
+/// outgoing lane stays selected until the vehicle enters it or the model changes.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentAction {
+    pub vehicle_id: u64,
+    pub acceleration_mps2: f64,
+    pub next_lane_index: Option<usize>,
+}
+
+/// Longitudinal decisions for the last automatic step. Speeds are in m/s.
+/// Compare with [`Vehicle::speed`] for the executed result.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct LongitudinalStep {
+    pub native_driver: Option<NativeDriverStep>,
+    /// Unconstrained proposal, before road, driver and safety limits.
+    pub agent_action: Option<AgentAction>,
+    pub start_speed: f64,
+    pub leader_id: Option<u64>,
+    pub leader_gap_m: Option<f64>,
+    pub stop_reason: Option<StopReason>,
+    /// Observed entity imposing the nearest stop constraint, when identifiable.
+    pub stop_id: Option<u64>,
+    pub stop_distance_m: Option<f64>,
+    /// Model proposal for real leaders, before virtual stop constraints.
+    pub following_speed: f64,
+    /// Proposal including virtual stop constraints, before reaction delays.
+    pub nominal_speed: f64,
+    /// Speed used to request travel after driver and road constraints.
+    pub requested_speed: f64,
+    pub emergency_braking: bool,
+    /// Travel shortened by a leader or stop line before path traversal.
+    pub travel_limited: bool,
+    pub swept_clipped: bool,
+    /// Longitudinal travel before geometric constraints, in metres.
+    pub requested_travel_m: f64,
+    /// Reductions at the stop or leader bound, lane transitions and final sweep.
+    pub travel_limited_m: f64,
+    pub path_limited_m: f64,
+    pub swept_clipped_m: f64,
+}
+
+/// Lightweight deterministic road-following vehicle managed by [`World`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Vehicle {
+    #[serde(default)]
+    pub planned: Option<usize>,
+    pub id: u64,
+    #[serde(default = "background_vehicle_kind")]
+    pub kind: EntityKind,
+    pub lane_index: usize,
+    pub s_along_lane: f64,
+    pub speed: f64,
+    pub pose: Pose3,
+    #[serde(default)]
+    pub driver_profile: DriverProfile,
+    #[serde(default)]
+    pub lane_change: Option<LaneChange>,
+    #[serde(default)]
+    pub lane_change_cooldown_s: f64,
+    #[serde(default, skip_serializing)]
+    /// Consecutive simulation seconds below 0.15 m/s.
+    pub stopped_s: f64,
+    /// Equivalent queue time including slow progress between stops.
+    #[serde(skip)]
+    pub(super) queue_time_s: f64,
+    #[serde(default, skip_serializing)]
+    pub(super) stop_hold: Option<(usize, f64)>,
+    #[serde(default, skip_serializing)]
+    pub(super) departure_delay_s: Option<f64>,
+    #[serde(default, skip_serializing)]
+    pub(super) planned_successor: Option<usize>,
+    #[serde(default, skip_serializing)]
+    pub(super) junction_grant: Option<usize>,
+    #[serde(skip)]
+    pub(super) lateral: Option<lateral::Excursion>,
+    #[serde(default, skip_serializing)]
+    pub(super) request_since: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) approach: Option<usize>,
+    #[serde(default)]
+    pub(super) perceived_accel_timer: f64,
+    #[serde(default)]
+    pub(super) held_accel: f64,
+    #[serde(default)]
+    pub(super) positive_accel: f64,
+    #[serde(skip)]
+    pub(super) lc2013: lane_change::LaneChangeMemory,
+    #[serde(skip)]
+    pub(super) brake_fraction: f64,
+    #[serde(skip)]
+    pub(super) accident: Option<(crate::entity::ContactId, u64)>,
+    /// World-frame velocity change after all movement limits, averaged over the last tick.
+    #[serde(skip)]
+    pub(super) realized_acceleration: Vec3,
+    #[serde(skip)]
+    pub longitudinal_step: Option<LongitudinalStep>,
+    #[serde(skip)]
+    pub(super) carla_tm: Option<Box<carla_driver::Driver>>,
+    #[serde(skip)]
+    pub(super) trip: Option<Box<MotorTrip>>,
+    #[serde(default, skip_serializing)]
+    pub(super) yielding_time: f64,
+    #[serde(default)]
+    pub brake_light: bool,
+    #[serde(default)]
+    pub left_blinker: bool,
+    #[serde(default)]
+    pub right_blinker: bool,
+}
+
+pub(super) fn lane_velocity(pose: Pose3, speed: f64) -> Vec3 {
+    let (sin, cos) = pose.yaw.sin_cos();
+    // Motor traffic advances in horizontal arc length, pedestrians in 3D.
+    Vec3::new(speed * cos, speed * sin, -speed * pose.pitch.tan())
+}
+
+pub(super) fn walking_velocity(pose: Pose3, speed: f64) -> Vec3 {
+    let (sin, cos) = pose.yaw.sin_cos();
+    let (slope, horizontal) = pose.pitch.sin_cos();
+    Vec3::new(
+        speed * horizontal * cos,
+        speed * horizontal * sin,
+        -speed * slope,
+    )
+}
+
+fn background_vehicle_kind() -> EntityKind {
+    EntityKind::BackgroundVehicle
+}
+
+/// A pedestrian walking a sidewalk or traversing a marked crosswalk.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Pedestrian {
+    #[serde(default)]
+    pub planned: Option<usize>,
+    #[serde(skip)]
+    pub(super) accident: Option<crate::entity::ContactId>,
+    pub id: u64,
+    pub pose: Pose3,
+    pub speed: f64,
+    pub behavior: PedestrianBehaviorState,
+    pub running: bool,
+    pub sidewalk_index: usize,
+    pub s_along_path: f64,
+    pub direction: f64,
+    #[serde(skip)]
+    pub(super) sudden_cross: Option<pedestrians::SuddenCrossing>,
+    #[serde(skip)]
+    pub(super) cyclist: bool,
+    #[serde(skip)]
+    pub(super) walk: walking::Walker,
+}
+
+/// Step statistics reported by [`World::step`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct TrafficStepStats {
+    pub active_count: usize,
+    pub spawned_count: usize,
+    pub despawned_count: usize,
+}

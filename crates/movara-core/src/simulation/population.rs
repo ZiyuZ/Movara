@@ -132,6 +132,7 @@ impl Location {
         let sidewalk = self.sidewalk(net)?;
         let xy = self.point();
         let area = net
+            .view
             .road_surfaces
             .iter()
             .find(|s| s.kind == "sidewalk" && s.key == self.key)
@@ -173,7 +174,7 @@ impl World {
         p: &PlannedWalk,
     ) -> Result<Option<(WalkRoute, Vec<Vec3>)>, CoreError> {
         let route = if let Some(dest) = &p.destination {
-            Some(self.set_pedestrian_point(id, dest.sidewalk(&self.network)?, dest.point())?)
+            Some(self.set_pedestrian_point(id, dest.sidewalk(&self.map.network)?, dest.point())?)
         } else {
             None
         };
@@ -190,25 +191,25 @@ impl World {
         p: &PlannedWalk,
     ) -> Result<Option<(WalkRoute, Vec<Vec3>)>, CoreError> {
         let preview = p.start.place(
-            &self.network,
-            &self.sidewalks,
+            &self.map.network,
+            &self.map.sidewalks,
             self.next_entity_id,
             usize::MAX,
         )?;
-        self.pedestrians.push(preview);
+        self.pedestrians.walkers.push(preview);
         let result = self.plan_walk(self.next_entity_id, p);
-        self.pedestrians.pop();
+        self.pedestrians.walkers.pop();
         result
     }
     pub(super) fn bind_population(&mut self, pop: &Population) -> Result<(), CoreError> {
         for (i, c) in pop.vehicles.iter().enumerate() {
             if let Some(exit) = &c.exit {
-                let car = &self.vehicles[i];
-                let path = self.network.route_to_exit(
+                let car = &self.traffic.vehicles[i];
+                let path = self.map.network.route_to_exit(
                     car.lane_index,
                     car.s_along_lane,
                     exit,
-                    &self.lane_permissions,
+                    &self.map.lane_permissions,
                 )?;
                 self.assign_trip(car.id, &path, super::RoutePolicy::Fixed)?;
             }
@@ -216,7 +217,7 @@ impl World {
         for (index, p) in pop.walkers.iter().enumerate() {
             if p.schedule.is_some() {
                 self.preview_walk(p)?;
-                self.walk_streams.push(WalkStream {
+                self.pedestrians.walk_streams.push(WalkStream {
                     index,
                     plan: p.clone(),
                     admitted: 0,
@@ -224,6 +225,7 @@ impl World {
             } else {
                 let id = self
                     .pedestrians
+                    .walkers
                     .iter()
                     .find(|v| v.planned == Some(index))
                     .unwrap()
@@ -234,18 +236,26 @@ impl World {
         Ok(())
     }
     pub fn walking_counts(&self) -> impl Iterator<Item = (usize, u64)> + '_ {
-        self.walk_streams.iter().map(|s| (s.index, s.admitted))
+        self.pedestrians
+            .walk_streams
+            .iter()
+            .map(|s| (s.index, s.admitted))
     }
     pub(super) fn admit_walkers(&mut self, tick: u64) -> Result<(), CoreError> {
-        if self.walk_streams.is_empty() {
+        if self.pedestrians.walk_streams.is_empty() {
             return Ok(());
         }
-        self.pedestrians.retain(|p| {
-            !p.has_arrived() || !self.walk_streams.iter().any(|s| Some(s.index) == p.planned)
+        self.pedestrians.walkers.retain(|p| {
+            !p.has_arrived()
+                || !self
+                    .pedestrians
+                    .walk_streams
+                    .iter()
+                    .any(|s| Some(s.index) == p.planned)
         });
-        let hz = u64::from(self.demand_hz);
-        for i in 0..self.walk_streams.len() {
-            let stream = &self.walk_streams[i];
+        let hz = u64::from(self.demand.demand_hz);
+        for i in 0..self.pedestrians.walk_streams.len() {
+            let stream = &self.pedestrians.walk_streams[i];
             let schedule = stream.schedule();
             let start = u64::from(schedule.start_s) * hz;
             if tick < start
@@ -258,15 +268,17 @@ impl World {
                 continue;
             }
             let id = self.next_entity_id;
-            let mut person =
-                stream
-                    .plan
-                    .start
-                    .place(&self.network, &self.sidewalks, id, stream.index)?;
+            let mut person = stream.plan.start.place(
+                &self.map.network,
+                &self.map.sidewalks,
+                id,
+                stream.index,
+            )?;
             if self
                 .pedestrians
+                .walkers
                 .iter()
-                .chain(&self.sidewalk_cyclists)
+                .chain(&self.pedestrians.sidewalk_cyclists)
                 .any(|other| person.overlaps_user(person.pose, other))
                 || self.crossing_body_blocked(&person, person.pose)
             {
@@ -274,16 +286,16 @@ impl World {
             }
             let plan = stream.plan.clone();
             let mut rng = crate::DeterministicRng::from_seed_and_entity(
-                self.driver_mix.seed ^ 0x7761_6c6b,
+                self.traffic.driver_mix.seed ^ 0x7761_6c6b,
                 id,
             );
             person.walk.pace = rng.next_range_f64(1.2, 1.45);
-            self.pedestrians.push(person);
+            self.pedestrians.walkers.push(person);
             if let Err(e) = self.plan_walk(id, &plan) {
-                self.pedestrians.pop();
+                self.pedestrians.walkers.pop();
                 return Err(e);
             }
-            self.walk_streams[i].admitted += 1;
+            self.pedestrians.walk_streams[i].admitted += 1;
             self.next_entity_id += 1;
         }
         Ok(())

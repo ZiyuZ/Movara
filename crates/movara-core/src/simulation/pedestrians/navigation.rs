@@ -248,7 +248,7 @@ impl Pedestrian {
 
 impl World {
     pub fn sidewalk_length(&self, index: usize) -> Option<f64> {
-        self.sidewalks.get(index).map(WalkingPath::length)
+        self.map.sidewalks.get(index).map(WalkingPath::length)
     }
 
     pub fn pedestrian_route(
@@ -267,7 +267,8 @@ impl World {
                 ));
             }
         }
-        self.walk_graph
+        self.map
+            .walk_graph
             .search(from, to, |_, leg| Ok(((leg.from.s - leg.to_s).abs(), ())))?
             .map(|(route, _)| route)
             .ok_or_else(|| parameter_error("destination", "No connected pedestrian route"))
@@ -291,10 +292,11 @@ impl World {
     ) -> Result<(usize, SidewalkPosition), CoreError> {
         let index = self
             .pedestrians
+            .walkers
             .iter()
             .position(|p| p.id == id)
             .ok_or_else(|| parameter_error("pedestrian", format!("Unknown pedestrian {id}")))?;
-        let p = &self.pedestrians[index];
+        let p = &self.pedestrians.walkers[index];
         if p.accident.is_some()
             || !matches!(
                 p.behavior,
@@ -320,8 +322,13 @@ impl World {
         route: Option<WalkRoute>,
         surfaces: Vec<Option<super::walk_area::SurfaceRoute>>,
     ) {
-        let obstacle = self.hazards.last().map(|h| h.id);
-        Self::install_walk(&mut self.pedestrians[index], route, surfaces, obstacle)
+        let obstacle = self.environment.hazards.last().map(|h| h.id);
+        Self::install_walk(
+            &mut self.pedestrians.walkers[index],
+            route,
+            surfaces,
+            obstacle,
+        )
     }
 
     pub(in crate::simulation) fn install_walk(

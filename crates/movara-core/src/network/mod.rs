@@ -18,7 +18,6 @@ pub use lane_permissions::MergeWindow;
 pub use sign_schedule::{ConditionalSign, SignCalendar, SignWindow};
 pub use surfaces::{RoadMarking, RoadSurface};
 
-use crate::network::conflict_graph::{ConflictGraph, ConflictZone};
 use crate::road_layout::map_error;
 use crate::{ApproachDirection, CoreError, SignalGroup, Vec3};
 use geometry::validate_speed_limit;
@@ -351,33 +350,19 @@ pub struct SidewalkEnd {
     pub path: usize,
     pub at_end: bool,
 }
-
-/// Runtime OpenDRIVE road network ready for simulation and 2D/3D visualization.
+/// Geometry shared by renderers and surface queries, without routing or conflict tables.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RoadNetwork {
-    pub name: String,
+pub struct NetworkView {
     pub bounds_min: Vec3,
     pub bounds_max: Vec3,
-    pub driving_lanes: Vec<DirectedLane>,
-    /// Approach, current lane, next lane. Keep a single physical lane after merges.
-    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
-    restricted_turns: std::collections::BTreeSet<[usize; 3]>,
-    axes: Vec<crate::road_layout::RoadAxis>,
     #[serde(default)]
     pub road_surfaces: Vec<RoadSurface>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub junction_corners: std::collections::BTreeMap<String, Vec<JunctionCorner>>,
     #[serde(default)]
     pub road_markings: Vec<RoadMarking>,
-    /// Open-boundary entry lanes have no predecessors and do not start at a junction.
-    pub entry_lanes: Vec<usize>,
-    /// Open-boundary exit lane indices (`successors.is_empty()`).
-    pub exit_lanes: Vec<usize>,
     /// Sidewalk polylines for 2D visualization and pedestrian grounding.
     pub sidewalks: Vec<Vec<Vec3>>,
-    pub sidewalk_keys: Vec<LaneKey>,
-    /// Undirected connections declared by the source map, ordered and deduplicated.
-    pub sidewalk_links: Vec<[SidewalkEnd; 2]>,
     /// Minimum sampled widths along the sidewalk sections, in metres.
     pub sidewalk_widths: Vec<f64>,
     pub crosswalks: Vec<Crosswalk3D>,
@@ -385,11 +370,28 @@ pub struct RoadNetwork {
     pub pavement_marks: Vec<PavementMark>,
     pub signals: Vec<SignalMarker3D>,
     #[serde(default)]
-    pub signalized_junctions: Vec<SignalizedJunction>,
-    #[serde(default)]
     pub junction_centers: std::collections::BTreeMap<u64, Vec3>,
+}
+
+/// Runtime OpenDRIVE road network ready for simulation and 2D/3D visualization.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RoadNetwork {
+    pub name: String,
+    pub view: NetworkView,
+    pub driving_lanes: Vec<DirectedLane>,
+    /// Approach, current lane, next lane. Keep a single physical lane after merges.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    restricted_turns: std::collections::BTreeSet<[usize; 3]>,
+    axes: Vec<crate::road_layout::RoadAxis>,
+    /// Open-boundary entry lanes have no predecessors and do not start at a junction.
+    pub entry_lanes: Vec<usize>,
+    /// Open-boundary exit lane indices (`successors.is_empty()`).
+    pub exit_lanes: Vec<usize>,
+    pub sidewalk_keys: Vec<LaneKey>,
+    /// Undirected connections declared by the source map, ordered and deduplicated.
+    pub sidewalk_links: Vec<[SidewalkEnd; 2]>,
     #[serde(default)]
-    pub(crate) conflict_graph: ConflictGraph,
+    pub signalized_junctions: Vec<SignalizedJunction>,
 }
 
 impl RoadNetwork {
@@ -488,13 +490,5 @@ impl RoadNetwork {
         lane: &'a DirectedLane,
     ) -> impl Iterator<Item = usize> + 'a {
         self.usable_successors(lane, false, None)
-    }
-
-    pub fn conflict_graph(&self) -> &ConflictGraph {
-        &self.conflict_graph
-    }
-
-    pub fn lane_conflicts(&self, lane_index: usize) -> &[ConflictZone] {
-        self.conflict_graph.lane_conflicts(lane_index)
     }
 }

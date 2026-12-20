@@ -47,6 +47,7 @@ pub struct BoundaryInterval {
 
 pub(crate) fn boundaries(intervals: &[LaneInterval], net: &RoadNetwork) -> Vec<BoundaryInterval> {
     let kinds: BTreeMap<_, _> = net
+        .view
         .road_surfaces
         .iter()
         .map(|s| (&s.key, s.kind.as_str()))
