@@ -22,12 +22,12 @@
 | `movara-server` | 工程和会话的索引、导入任务、连接、请求转发、资源分发和状态订阅 | 组合场景库与运行库。网络连接只持有授权与订阅关系 |
 | 工作台与桌面宿主 | 工具、相机、图层、选取、面板、显示缓存与系统窗口 | 浏览器直接连接服务。Tauri 可随应用启动同一服务并管理窗口和文件选择 |
 
-### 从现有调用链迁移
+### 模块调用关系
 
 - [工程命令行](../../crates/movara-scene/src/bin/movara-scene/main.rs)负责文件与 JSON 输入输出。[工程层](../../crates/movara-scene/src/project.rs)统一校验批量操作并更新修订和历史。
 - [道路编译器](../../crates/movara-scene/src/compile/mod.rs)和 [OpenDRIVE 入口](../../crates/movara-scene/src/lib.rs)已经能生成同一种 `RoadNetwork`。先保留已验证的几何和连接计算。外部文件解析、单位和坐标转换归入导入环节，运行接口只接收内部数据。
-- [服务启动](../../crates/movara-server/src/main.rs)、[情境构造](../../crates/movara-server/src/scenario.rs)与[服务器状态](../../crates/movara-server/src/server.rs)目前共同承担默认值、覆盖、世界创建与重置。把这些执行规则集中到运行库，允许服务器先监听，再按请求创建工程与会话。
-- [运行模型](core/core.md#共享地图与世界状态)将 `RoadNetwork` 编译为可共享的 `CompiledMap`，由各自的 `World` 推进混合交通，[Session](../../crates/movara-core/src/session.rs) 维护时钟、版本和命令结果。独立服务器在监听前加载路网，多个连接访问同一会话。
+- [服务入口](../../crates/movara-server/src/main.rs)负责启动参数。[HTTP 服务](../../crates/movara-server/src/http.rs)管理工程和会话。[情境构造](../../crates/movara-server/src/scenario.rs)使用核心配置创建独立世界。
+- [运行模型](core/core.md#共享地图与世界状态)将 `RoadNetwork` 编译为共享的 `CompiledMap`。[运行任务](../../crates/movara-server/src/runtime.rs)串行执行时钟调度、指令与广播。[Session](../../crates/movara-core/src/session.rs) 维护逻辑时间、状态版本和命令结果。
 
 ## 工程导入与保存
 
@@ -154,29 +154,61 @@ Rust 的 `RoadProject::build` 和 `transact_build` 返回 `SceneBuild`。工作�
 
 ## 世界和会话
 
-**创建**。运行库按显式覆盖、实验配置、默认值的优先顺序解析参数，返回实际生效的种子、步长、交通模型及参数、需求、信号、环境、事件和输入摘要。世界从固定的编译输入创建。每次运行独立持有随机源、主体、信号状态、事件队列、策略记忆和记录。可共享只读路网及空间索引。索引在创建世界前完成校验与构建。
+**创建**。一个已加载工程可以创建多个运行会话。各会话共享只读的 `Arc<CompiledMap>`，独立持有随机源、主体、信号、事件队列与时钟。`project_id` 标识一次加载，`revision` 来自 v3 工程，OpenDRIVE 和场景包从零开始。
 
-**推进**。核心保存逻辑步、时间与状态版本。锁步模式只允许唯一获授权的推进者提交步进。实时模式由运行库按固定步长调度。每个会话串行处理变更。单步以暂停为前提，模式切换在已暂停的逻辑边界完成。控制车辆、触发事件与推进时钟分别授权。显示刷新、观察者加入和快照查询保持世界状态不变。
+**推进**。锁步模式按接收顺序处理多个控制端的步进。实时模式按固定步长调度，错过墙钟节拍时保持物理步长。读取快照和连接窗口保持世界状态不变。
 
-**干预与重置**。命令绑定运行身份，返回实际生效步、状态版本与结果。重置使用已固定的初始输入，不读取最新工程草稿，先结束旧运行记录，再发布新运行的初态。旧运行的延迟命令明确拒绝。主试退出、驾驶端断线与普通观察端退出分别按已声明的实验条件处理。
+**干预与重置**。重置从固定的编译地图和实验配置创建世界，保留 `session_id` 并分配新 `run_id`。在线客户端收到新运行的首帧。给写命令附上 `run_id` 可以防止延迟输入误入下一次运行。
 
 **无头批跑**。批量实验直接由 Rust 运行库加载已准备的核心输入并按逻辑步执行。批跑无需启动网络服务、界面、GPU 或 Python。试跑复用同一创建路径，退出只释放该临时会话。[执行与记录](core/execution.md)定义逻辑步和回放边界。
 
-## 服务接口草案
+## 共享运行服务
 
-下表用于检验操作边界，名称和编码待实现验证。独立服务器和随桌面启动的服务提供同一组操作。服务默认监听本机，局域网接入显式开启。角色与资源访问范围由服务授予。
+[启动命令](development.md#共享仿真服务)默认监听 `127.0.0.1:8765`。协议版本为 3。HTTP 使用 JSON，WebSocket 使用 JSON 文本帧。空载启动时工程和会话列表均为空，`--scene` 会在启动时加载工程并创建一个会话。
 
-| 通道 | 操作 | 主要约定 |
-| --- | --- | --- |
-| HTTP | `POST /projects`、`POST /imports` | 新建空白工程，或提交导入任务。任务可查询进度、取消、取得诊断及完成后的工程引用 |
-| HTTP | `POST /projects/{id}/clone` | 指定源修订与副本名称，返回新工程身份。源修订不可用时明确拒绝 |
-| HTTP | `GET /projects/{id}`、`POST /projects/{id}/edits` | 读取指定修订，按基准修订预览或提交一批编辑。版本冲突时保留本地输入 |
-| HTTP | `POST /projects/{id}/save`、`GET /projects/{id}/export` | 保存指定修订或导出完整工程。区分保存到服务和下载到本机 |
-| HTTP | `GET /scenes/{hash}`、`GET /assets/{hash}` | 按授权读取不可变场景清单和资源，静态几何按修订加载 |
-| HTTP | `POST /sessions`、`GET /sessions/{id}` | 从指定修订和实验输入创建世界，或查询运行身份、生效配置、当前模式和获授权的操作 |
-| WebSocket | 订阅、控制、主体输入、事件与帧 | 加入时先取得完整快照。命令携带请求标识与运行身份，回执关联实际提交版本 |
+| HTTP 路径 | 方法和结果 |
+| --- | --- |
+| `/api/health` | `GET` 返回 `status`、`protocol_version`、`projects` 和 `sessions` 两项计数 |
+| `/api/projects` | `GET` 列出工程。`POST` 加载工程，返回 `project_id`、`revision`、名称和路网统计 |
+| `/api/projects/{id}/network-view` | `GET` 返回可直接绘制的 `NetworkView` |
+| `/api/projects/{id}` | `DELETE` 释放工程与显示缓存，已有会话保留地图引用 |
+| `/api/sessions` | `GET` 列出活跃会话。`POST` 创建会话，返回会话摘要与首帧 `snapshot` |
+| `/api/sessions/{id}` | `GET` 返回摘要与最新快照。`DELETE` 结束会话并断开订阅 |
+| `/api/sessions/{id}/reset` | `POST` 重置会话，返回新运行的首帧 |
 
-高频显示帧采用紧凑二进制数组，渲染器按实体身份更新缓冲。React 管理交互和低频面板。慢观察端可以合并过时显示帧，事件与命令结果按序保留。重连核对会话、运行和场景身份，重新获取当前快照。对结果未知的干预先核对记录，避免重复执行。
+加载时提交 `{"path":"assets/maps/HarborAvenue.movara.json"}`，路径由服务端解析。可用后缀为 `.movara.json`、`.xodr` 和 `.movara.scene`。直接提交内容时，用 `project` 字段传 v3 工程对象或用 `xodr` 字段传 XML 字符串。请求体上限为 64 MiB。
+
+用加载结果中的 `project_id` 创建会话。可选字段 `mode`、`dt` 和 `scenario` 分别覆盖服务端默认推进模式、步长和整份[实验配置](core/scenario_events.md#scenariojson-场景文件集成)。默认锁步，步长 0.02 秒。
+
+```json
+{
+  "project_id": "c1316484-b0d9-4318-9fc7-bdf30a96b9c6",
+  "mode": "realtime",
+  "dt": 0.02,
+  "scenario": { "seed": 73, "environment": { "weather": "Fog", "sun": "Morning" } }
+}
+```
+
+### WebSocket 消息
+
+连接 `ws://127.0.0.1:8765/api/sessions/{session_id}/ws?role=controller`。`observer` 仅可读取，`controller` 可提交控制命令，`critical_driver` 有相同控制权限且断线会冻结会话。角色由连接声明，适用于可信环境。以下示例中每行是一条消息，接管时用实际的 `ego_entity_id` 替换 2。
+
+```jsonl
+{"type":"GetSnapshot"}
+{"type":"SubmitCommand","command":{"SetEgoControlMode":{"entity_id":2,"mode":"ExternalControl"}}}
+{"type":"SubmitCommand","command":{"SetEgoControl":{"entity_id":2,"control":{"throttle":0.4,"brake":0.0,"steer":0.1,"reverse":false}}}}
+{"type":"Step","dt":0.02}
+{"type":"Reset"}
+```
+
+- `Step` 仅用于锁步，省略 `dt` 时采用会话步长。实时会话通过 `{"type":"SetPaused","paused":true}` 暂停，传 `false` 恢复。
+- 连接后立即收到 `Snapshot`。每次推进、暂停状态变更和成功提交[领域命令](../../crates/movara-core/src/schema.rs)都会广播完整快照。命令结果 `result` 带有生效步、版本及执行结果。`GetSnapshot` 和 `Error` 只发给请求端。
+- 请求可附带 UUID 格式的 `request_id`，对应响应携带相同标识。请求若带有过期的 `run_id`，服务端拒绝写操作。`Reset` 广播新运行身份和首帧。
+- 每个连接各有 32 帧的待发送队列。队列满时移除该订阅。普通连接断开只影响自身。关键驾驶端断线或失去订阅时广播 `Faulted`，此时 `faulted` 和 `paused` 均为真。控制端显式重置后恢复。
+
+### 后续扩展
+
+工程克隆、批量编辑、导入进度、保存导出与素材分发属于工程服务的后续范围。高频显示可按实体身份合并过期帧，并单独保留事件和命令回执。重连时需核对会话、运行和场景身份。
 
 ## 一致性验收
 

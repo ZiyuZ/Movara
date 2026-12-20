@@ -1,8 +1,12 @@
-//! `movara-server` library exposing the isomorphic wire protocol and TCP server runtime.
+//! Shared HTTP and WebSocket simulation host.
+mod http;
+mod project;
 pub mod protocol;
+mod runtime;
 mod scenario;
-pub mod server;
+mod ws;
 
-pub use protocol::{ClientMessage, ClientRole, MAX_FRAME_BYTES, PROTOCOL_VERSION, ServerMessage};
+pub use http::{ApiError, Host, SessionRequest};
+pub use project::{ProjectInfo, Source};
+pub use protocol::{ClientMessage, ClientRole, Mode, PROTOCOL_VERSION};
 pub use scenario::ScenarioConfig;
-pub use server::{RunningServer, ServerConfig};

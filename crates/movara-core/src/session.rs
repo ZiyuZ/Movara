@@ -1,4 +1,4 @@
-//! A revisioned road network session shared by in-process and TCP clients.
+//! A revisioned road network session shared by in-process and remote clients.
 use crate::{
     Command, CommandOutcome, CommandResult, CoreError, EntityId, StepResult, World, WorldSnapshot,
 };

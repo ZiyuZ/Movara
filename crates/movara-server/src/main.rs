@@ -1,126 +1,65 @@
-//! Movara standalone simulation server CLI (`127.0.0.1` default).
+use clap::Parser;
+use movara_server::{Host, Mode, SessionRequest, Source};
+use std::{net::SocketAddr, path::PathBuf};
 
-use std::env;
-use std::process::ExitCode;
+/// Host shared Movara projects and simulation sessions.
+#[derive(Parser)]
+struct Options {
+    #[arg(long, default_value = "127.0.0.1:8765")]
+    listen: SocketAddr,
+    /// Preload a project and create its first session.
+    #[arg(long)]
+    scene: Option<PathBuf>,
+    /// Default initial conditions for new sessions.
+    #[arg(long)]
+    scenario: Option<PathBuf>,
+    #[arg(long, conflicts_with = "lockstep")]
+    realtime: bool,
+    #[arg(long)]
+    lockstep: bool,
+    #[arg(long, default_value_t = 0.02)]
+    dt: f64,
+    /// Exact browser origin. Defaults to loopback origins on any port.
+    #[arg(long)]
+    allow_origin: Option<axum::http::HeaderValue>,
+}
 
-use movara_server::{RunningServer, ScenarioConfig, ServerConfig};
-
-fn main() -> ExitCode {
-    let mut config = ServerConfig::default();
-    let mut scene = None;
-    let mut scenario_path = None;
-    let mut explicit_dt = None;
-    let mut explicit_seed = None;
-    let mut explicit_model = None;
-    let mut args = env::args().skip(1);
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--bind" => {
-                let Some(addr) = args.next() else {
-                    eprintln!("error: --bind requires an address argument");
-                    return ExitCode::FAILURE;
-                };
-                config.bind_addr = addr;
-            }
-            "--dt" => {
-                let Some(raw) = args.next() else {
-                    eprintln!("error: --dt requires a numeric argument");
-                    return ExitCode::FAILURE;
-                };
-                match raw.parse::<f64>() {
-                    Ok(dt) => explicit_dt = Some(dt),
-                    Err(err) => {
-                        eprintln!("error: invalid --dt `{raw}`: {err}");
-                        return ExitCode::FAILURE;
-                    }
-                }
-            }
-            "--seed" => {
-                let Some(raw) = args.next() else {
-                    eprintln!("error: --seed requires an integer argument");
-                    return ExitCode::FAILURE;
-                };
-                match raw.parse::<u64>() {
-                    Ok(seed) => explicit_seed = Some(seed),
-                    Err(err) => {
-                        eprintln!("error: invalid --seed `{raw}`: {err}");
-                        return ExitCode::FAILURE;
-                    }
-                }
-            }
-            "--realtime" => config.realtime = true,
-            "--lockstep" => config.realtime = false,
-            "--scene" => {
-                let Some(path) = args.next() else {
-                    eprintln!("error: --scene requires a network input path");
-                    return ExitCode::FAILURE;
-                };
-                scene = Some(std::path::PathBuf::from(path));
-            }
-            "--scenario" => {
-                let Some(path) = args.next() else {
-                    eprintln!("error: --scenario requires a file path");
-                    return ExitCode::FAILURE;
-                };
-                scenario_path = Some(path);
-            }
-            "--traffic-model" => {
-                let Some(model) = args.next() else {
-                    eprintln!("error: --traffic-model requires a preset name");
-                    return ExitCode::FAILURE;
-                };
-                match model.parse() {
-                    Ok(preset) => explicit_model = Some(preset),
-                    Err(err) => {
-                        eprintln!("error: {err}");
-                        return ExitCode::FAILURE;
-                    }
-                }
-            }
-            other => {
-                eprintln!("error: unknown argument `{other}`");
-                return ExitCode::FAILURE;
-            }
-        }
-    }
-
-    let mut scenario = if let Some(path) = scenario_path {
-        match std::fs::File::open(path)
-            .and_then(|file| serde_json::from_reader(file).map_err(std::io::Error::from))
-        {
-            Ok(scenario) => scenario,
-            Err(err) => {
-                eprintln!("error: failed to load scenario: {err}");
-                return ExitCode::FAILURE;
-            }
-        }
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args = Options::parse();
+    let scenario = match args.scenario {
+        Some(path) => serde_json::from_slice(&std::fs::read(path)?)?,
+        None => Default::default(),
+    };
+    let mode = if args.realtime {
+        Mode::Realtime
     } else {
-        ScenarioConfig::default()
+        Mode::Lockstep
     };
-    scenario.dt = explicit_dt.or(scenario.dt);
-    scenario.seed = explicit_seed.or(scenario.seed);
-    scenario.traffic_model = explicit_model.or(scenario.traffic_model);
-    let Some(path) = scene else {
-        eprintln!("error: supply a road network with --scene <path>");
-        return ExitCode::FAILURE;
-    };
-    let network = match movara_scene::load_network(&path) {
-        Ok(network) => network,
-        Err(err) => {
-            eprintln!("error: {err}");
-            return ExitCode::FAILURE;
-        }
-    };
-    match RunningServer::start_with_scenario(config, scenario, network) {
-        Ok(server) => {
-            println!("MOVARA_SERVER_LISTENING {}", server.local_addr());
-            loop {
-                std::thread::sleep(std::time::Duration::from_secs(3600));
-            }
-        }
-        Err(err) => {
-            eprintln!("error: failed to start movara-server: {err}");
-            ExitCode::FAILURE
-        }
+    let host = Host::new(mode, args.dt, scenario)?;
+    let listener = tokio::net::TcpListener::bind(args.listen).await?;
+    if let Some(path) = args.scene {
+        let project = host.load(Source::Path(path)).await?;
+        let frame = host
+            .create(SessionRequest {
+                project_id: project.project_id,
+                scenario: None,
+                mode: None,
+                dt: None,
+            })
+            .await?;
+        println!(
+            "Project {} session {}",
+            project.project_id, frame.info.session_id
+        );
     }
+    println!("Listening on http://{}", listener.local_addr()?);
+    axum::serve(listener, host.router(args.allow_origin))
+        .with_graceful_shutdown(async {
+            tokio::signal::ctrl_c()
+                .await
+                .expect("install Ctrl+C handler");
+        })
+        .await?;
+    Ok(())
 }

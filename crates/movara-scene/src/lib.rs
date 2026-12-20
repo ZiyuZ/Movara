@@ -19,8 +19,7 @@ pub use compile::{
 };
 pub use exchange::XodrExport;
 pub use project::traffic::{
-    DriverSettings, GeneratorSettings, PlanEnvironment, PlannedFlow, TrafficPlan, TrafficPlanSet,
-    WeatherPreset,
+    DriverSettings, GeneratorSettings, PlannedFlow, TrafficPlan, TrafficPlanSet, WeatherPreset,
 };
 pub use project::{
     AccessMovement, AccessPreview, ArmBinding, FitReport, LaneInterval, LaneLocation, LanePort,
@@ -117,15 +116,21 @@ fn decode(bytes: &[u8]) -> Result<RoadNetwork, CoreError> {
 
 /// Read a source map or the semantic portion of a compiled package.
 pub fn load_network(path: &Path) -> Result<RoadNetwork, CoreError> {
+    load_network_revision(path).map(|(_, network)| network)
+}
+
+/// Source revision and compiled geometry. Standalone imports start at revision zero.
+pub fn load_network_revision(path: &Path) -> Result<(u64, RoadNetwork), CoreError> {
     match path.extension().and_then(|s| s.to_str()) {
-        Some("xodr") => RoadNetwork::from_xodr(&parse_xodr_file(path)?, 2.5),
+        Some("xodr") => Ok((0, RoadNetwork::from_xodr(&parse_xodr_file(path)?, 2.5)?)),
         Some("json") if path.to_string_lossy().ends_with(".movara.json") => {
             let project: RoadProject = serde_json::from_slice(&read(path)?).map_err(invalid)?;
             project
                 .compile()?
+                .map(|network| (project.base().revision, network))
                 .ok_or_else(|| invalid("The project contains no roads"))
         }
-        Some("movara") => {
+        Some("scene") if path.to_string_lossy().ends_with(".movara.scene") => {
             let manifest: Manifest = serde_json::from_slice(&read(path)?).map_err(invalid)?;
             if manifest.format != "movara.scene" || manifest.version != 1 {
                 return Err(invalid("unsupported Movara scene version"));
@@ -138,7 +143,7 @@ pub fn load_network(path: &Path) -> Result<RoadNetwork, CoreError> {
             if format!("{:x}", Sha256::digest(&bytes)) != key {
                 return Err(invalid("network checksum mismatch"));
             }
-            decode(&bytes)
+            Ok((0, decode(&bytes)?))
         }
         _ => Err(invalid(format!(
             "unsupported map source: {}",
@@ -172,7 +177,7 @@ fn package_round_trip_rejects_a_corrupted_payload() {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/maps/HarborAvenue.movara.json");
     let dir = std::env::temp_dir().join(format!("movara-{}", uuid::Uuid::new_v4()));
     let key = compile_network(&source, &dir).unwrap();
-    let manifest = dir.join("map.movara");
+    let manifest = dir.join("map.movara.scene");
     fs::write(
         &manifest,
         serde_json::json!({"format":"movara.scene","version":1,"network":key}).to_string(),

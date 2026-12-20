@@ -24,13 +24,13 @@
 
 `WorldConfig.native_driver` 保存 `NativeDriverConfig`。会话通过 `Command::SetNativeDriverConfig` 调整驾驶参数。`World::native_driver_observations` 返回 `NativeDriverObservation`，`LongitudinalStep.native_driver` 记录本步的 `NativeDriverStep`。`World::impacts()` 返回最近一步开始的接触记录 `ContactImpact`。
 
-当前支持 Rust 进程内无头运行与 TCP 服务器托管。下图描述[目标架构](../platform.md)中运行库与各宿主的关系。
+当前支持 Rust 进程内无头运行与 HTTP 与 WebSocket 服务托管。下图描述[目标架构](../platform.md)中运行库与各宿主的关系。
 
 ![核心与运行宿主的目标边界](../figures/core/architecture-overview.svg)
 
 ### 共享地图与世界状态
 
-`RoadNetwork.view` 可独立序列化。渲染端通过 [TCP](../python-api/transport.md) 的 `GetNetworkView` 读取几何。需要车道连接和通行关系时使用 `GetMap`。运行时冲突图由 [CompiledMap](../../../crates/movara-core/src/simulation/compiled.rs) 构建，通过 `conflict_graph()` 查询。
+`RoadNetwork.view` 可独立序列化。渲染端通过[工程接口](../platform.md#共享运行服务)的 `GET /api/projects/{id}/network-view` 读取几何。车道连接和通行关系由核心路网维护。运行时冲突图由 [CompiledMap](../../../crates/movara-core/src/simulation/compiled.rs) 构建，通过 `conflict_graph()` 查询。
 
 同一地图可用于多个独立世界。批量推演先用 `Arc::new(CompiledMap::new(network)?)` 创建共享地图，再用 `World::from_compiled_map(map.clone(), config, seed)` 创建各世界。指定参与者和发车计划时使用 `World::from_compiled_map_with_population`。
 

@@ -12,7 +12,7 @@ Python API 暂停开发。旧绑定与软件包已移除，`python/` 仅保留�
 | [连接与会话](session.md) | 创建本地核心实例、连接远端运行实例与会话生命周期 |
 | [数据与控制](data-and-control.md) | 状态快照、查询、批量动作与命令提交 |
 | [事件与回调](events.md) | 领域事件、Python 回调、定时命令与事故处理 |
-| [通信与绑定](transport.md) | 进程内绑定规划与现有 TCP 协议 |
+| [通信与绑定](transport.md) | 进程内绑定规划与共享运行服务 |
 | [使用示例](examples.md) | 无头批跑、强化学习循环与实时接入示例 |
 
 工程制作与路网编译见[场景制作与编译](../scene/README.md)，Rust 核心架构见[核心设计](../core/core.md)，执行与记录规则见[执行与记录](../core/execution.md)。

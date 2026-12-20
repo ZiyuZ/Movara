@@ -23,7 +23,8 @@ pub use entity::{
     PedestrianBehaviorState,
 };
 pub use environment::{
-    EnvironmentState, HazardKind, Precipitation, RoadHazard, SurfacePatch, SurfacePatchShape,
+    EnvironmentState, HazardKind, Precipitation, RoadHazard, RoadHazardSpec, SurfacePatch,
+    SurfacePatchShape,
 };
 pub use error::CoreError;
 pub use events::{

@@ -26,7 +26,7 @@
 ---
 
 > [!IMPORTANT]
-> Movara is in a platform redesign. The headless core and TCP server run a single road network model. Supply a road project, scene package or OpenDRIVE file when starting the server. See the [workbench design](docs/zh/workbench.md). Architecture, APIs, and data formats are actively evolving. Complete English documentation will be synced for the first release. Active design specifications are currently maintained in Simplified Chinese.
+> Movara is in a platform redesign. The HTTP and WebSocket server hosts multiple road projects and shared simulation sessions. Start empty or preload a project, scene package or OpenDRIVE file. See the [workbench design](docs/zh/workbench.md). Architecture, APIs, and data formats are actively evolving. Complete English documentation will be synced for the first release. Active design specifications are currently maintained in Simplified Chinese.
 
 ## Overview
 
@@ -43,7 +43,9 @@ cargo run --locked -p movara-scene -- assets/maps/HarborAvenue.movara.json valid
 cargo run --locked -p movara-server -- --lockstep --scene assets/maps/HarborAvenue.movara.json
 ```
 
-In Rust, `parse_xodr` reads OpenDRIVE into an `XodrDocument`. Use `RoadNetwork::from_xodr` to build a network or `RoadProject::from_xodr` to create an editable project. Start a simulation with `World::new(network, config, seed)` using a `WorldConfig`. A `Session` tracks the clock and state version. For repeated runs, share an `Arc<CompiledMap>` through `World::from_compiled_map`. Clients can request geometry with `GetNetworkView` and drive a selected vehicle using `ExternalControl`.
+For an empty host, run `cargo run --locked -p movara-server`. Check `http://127.0.0.1:8765/api/health` and list sessions at `/api/sessions`. Use `--realtime` for automatic stepping. See the [HTTP and WebSocket protocol](docs/zh/platform.md#共享运行服务).
+
+In Rust, `parse_xodr` reads OpenDRIVE into an `XodrDocument`. Use `RoadNetwork::from_xodr` to build a network or `RoadProject::from_xodr` to create an editable project. Start a simulation with `World::new(network, config, seed)` using a `WorldConfig`. A `Session` tracks the clock and state version. For repeated runs, share an `Arc<CompiledMap>` through `World::from_compiled_map`. Clients can request geometry with `GET /api/projects/{id}/network-view` and drive a selected vehicle using `ExternalControl`.
 
 ## Repository Layout
 

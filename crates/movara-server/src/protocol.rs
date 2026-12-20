@@ -1,127 +1,92 @@
-//! Wire protocol shared by `movara-server` and its clients.
-//!
-//! Framing: 4-byte big-endian unsigned payload length (`<= MAX_FRAME_BYTES`) followed by
-//! UTF-8 JSON encoding of [`ClientMessage`] or [`ServerMessage`].
+//! JSON protocol. Every published frame includes the run and its complete snapshot.
+use movara_core::{Command, CommandResult, EntityId, WorldSnapshot};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
-use std::io::{self, Read, Write};
+pub const PROTOCOL_VERSION: u32 = 3;
 
-use movara_core::{Command, CommandResult, EntityId, RoadNetwork, StepResult, WorldSnapshot};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
-
-pub const PROTOCOL_VERSION: u32 = 2;
-pub const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
-
-/// Role declared by a client during handshake.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ClientRole {
-    /// Interactive controller.
     Controller,
-    /// Read-only observer.
     Observer,
-    /// Critical driving terminal; unexpected disconnect halts the server immediately.
     CriticalDriver,
 }
 
-/// Request message sent from client to `movara-server`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub enum ClientMessage {
-    Hello {
-        client_name: String,
-        role: ClientRole,
-    },
-    GetMap,
-    GetNetworkView,
-    GetSnapshot,
-    SubmitCommand {
-        command: Command,
-    },
-    Step {
-        dt: Option<f64>,
-    },
-    SetPaused {
-        paused: bool,
-    },
-    Reset,
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+    #[default]
+    Lockstep,
+    Realtime,
 }
 
-/// Response message sent from `movara-server` to client.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub enum ServerMessage {
-    Welcome {
-        protocol_version: u32,
-        ego_entity_id: Option<EntityId>,
-        paused: bool,
-        faulted: Option<String>,
-    },
-    NetworkView {
-        view: movara_core::NetworkView,
-    },
-    Map {
-        network: RoadNetwork,
-    },
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "type", deny_unknown_fields)]
+pub enum ClientMessage {
+    GetSnapshot,
+    Step { dt: Option<f64> },
+    SetPaused { paused: bool },
+    Reset,
+    SubmitCommand { command: Command },
+}
+
+/// Clients can correlate a broadcast with their own request and fence writes
+/// against a previous run when another controller resets the session.
+#[derive(Deserialize, Serialize)]
+pub struct Request {
+    pub request_id: Option<Uuid>,
+    pub run_id: Option<Uuid>,
+    #[serde(flatten)]
+    pub message: ClientMessage,
+}
+
+#[derive(Clone, Serialize)]
+pub struct SessionInfo {
+    pub session_id: Uuid,
+    pub project_id: Uuid,
+    pub run_id: Uuid,
+    pub mode: Mode,
+    pub dt: f64,
+    pub paused: bool,
+    pub faulted: bool,
+    pub ego_entity_id: Option<EntityId>,
+    pub tick: u64,
+    pub sim_time: f64,
+}
+
+#[derive(Serialize)]
+pub struct Frame {
+    #[serde(flatten)]
+    pub info: SessionInfo,
+    pub snapshot: WorldSnapshot,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "type")]
+pub(crate) enum ServerMessage<'a> {
     Snapshot {
-        snapshot: WorldSnapshot,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        request_id: Option<Uuid>,
+        #[serde(flatten)]
+        frame: &'a Frame,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        result: Option<CommandResult>,
     },
-    CommandAck {
-        result: CommandResult,
+    Reset {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        request_id: Option<Uuid>,
+        #[serde(flatten)]
+        frame: &'a Frame,
     },
-    StepAck {
-        result: StepResult,
+    Faulted {
+        #[serde(flatten)]
+        frame: &'a Frame,
+        reason: &'a str,
     },
     Error {
-        code: String,
-        message: String,
-        halted: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        request_id: Option<Uuid>,
+        message: &'a str,
     },
-}
-
-/// Write a single length-prefixed JSON frame.
-pub fn write_frame<W: Write, T: Serialize>(writer: &mut W, message: &T) -> io::Result<()> {
-    let payload = serde_json::to_vec(message)
-        .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))?;
-    if payload.len() > MAX_FRAME_BYTES {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!(
-                "frame length {} exceeds {MAX_FRAME_BYTES} bytes",
-                payload.len()
-            ),
-        ));
-    }
-    writer.write_all(&(payload.len() as u32).to_be_bytes())?;
-    writer.write_all(&payload)?;
-    writer.flush()
-}
-
-/// Read a single length-prefixed JSON frame.
-///
-/// Rejects zero-length or oversized frames and invalid JSON with an explicit `io::Error`.
-pub fn read_frame<R: Read, T: DeserializeOwned>(reader: &mut R) -> io::Result<T> {
-    let mut header = [0; 4];
-    // EOF before a frame is a disconnect. EOF inside a frame is malformed data.
-    reader.read_exact(&mut header[..1])?;
-    reader
-        .read_exact(&mut header[1..])
-        .map_err(truncated_frame)?;
-    let length = u32::from_be_bytes(header) as usize;
-    if length == 0 || length > MAX_FRAME_BYTES {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("invalid frame length {length} bytes"),
-        ));
-    }
-    let mut payload = vec![0; length];
-    reader.read_exact(&mut payload).map_err(truncated_frame)?;
-    serde_json::from_slice(&payload).map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))
-}
-
-fn truncated_frame(err: io::Error) -> io::Error {
-    if matches!(
-        err.kind(),
-        io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset
-    ) {
-        io::Error::new(io::ErrorKind::InvalidData, "truncated frame")
-    } else {
-        err
-    }
 }

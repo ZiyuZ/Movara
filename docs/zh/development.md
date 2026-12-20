@@ -29,6 +29,16 @@
 
 在 Linux 原生文件系统中使用 Bash、Rust stable（2024 edition）、C 链接器、just、uv 和 Python 3.14 或更新版本。检查代码需要 rustfmt 与 Clippy。文档维护使用 rumdl 和 Bun。[工作台](workbench.md)优先在 Windows 浏览器中联调。目标模块与接口见[平台架构](platform.md)。
 
+### 共享仿真服务
+
+在仓库根目录运行 `just run-server`。在另一个终端执行 `curl http://127.0.0.1:8765/api/health`。预加载并实时运行港湾大道可使用以下命令。
+
+```sh
+just run-server --listen 127.0.0.1:8765 --scene assets/maps/HarborAvenue.movara.json --realtime --dt 0.02
+```
+
+默认锁步，可显式指定 `--lockstep`。`--scenario <路径>` 提供新会话的默认[实验初态](core/scenario_events.md#scenariojson-场景文件集成)。Windows 浏览器通过回环地址访问 WSL 中的服务。默认允许来自 `localhost`、`127.0.0.1` 和 `[::1]` 各端口的 HTTP 与 HTTPS 页面。`--allow-origin http://localhost:5173` 将浏览器来源限制为这个确切值，同时作用于 HTTP 和 WebSocket。服务端可读取本机路径，角色由连接声明，部署范围限于可信环境。见[共享运行服务](platform.md#共享运行服务)。
+
 ### 工作台开发与桌面联调
 
 工作台原型位于本地忽略目录 `workbench/`。原型的构建与回归入口独立于主工作区。以下命令适用于已有原型的开发环境。
@@ -80,7 +90,7 @@ just test-scripts
 | `just fmt` | 格式化 Rust 代码 |
 | `just check` | 检查 Rust 格式、全部目标与 Clippy 诊断 |
 | `just verify-traffic` | 检查场景编译等价性、参考模型对照、感知、换道与制动 |
-| `just run-server` | 默认在港湾大道启动锁步服务器。可传 `--lockstep --scene <路径>` 指定其他路网 |
+| `just run-server` | 默认空载启动。传入 `--scene <路径>` 可预加载一个工程和会话 |
 | `cargo test -p movara-scene` | 检查道路编译、场景包和[命令行编辑](scene/cli.md) |
 | `just check-wasm` | 构建核心和场景库，先执行 `rustup target add wasm32-unknown-unknown` |
 | `just diagrams` | 用 Bun 生成设计图 |

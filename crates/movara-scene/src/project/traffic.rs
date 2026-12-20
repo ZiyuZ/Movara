@@ -2,7 +2,8 @@
 use super::RoadProject;
 use crate::invalid;
 use movara_core::{
-    CoreError, JunctionTiming, LaneKey, RoadNetwork, TrafficModelPreset,
+    CoreError, EnvironmentState, JunctionTiming, LaneKey, RoadNetwork, TrafficModelPreset,
+    WorldConfig,
     network::SignCalendar,
     simulation::{RoutePolicy, demand::Flow},
 };
@@ -52,7 +53,7 @@ pub struct DriverSettings {
 }
 impl Default for DriverSettings {
     fn default() -> Self {
-        let c = movara_core::WorldConfig::default();
+        let c = WorldConfig::default();
         Self {
             classes: vec![],
             heterogeneity: c.heterogeneity,
@@ -64,82 +65,9 @@ impl Default for DriverSettings {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct PlanEnvironment {
-    #[serde(default)]
-    pub wind_intensity: f64,
-    #[serde(default)]
-    pub puddle_cover: f64,
-    #[serde(default)]
-    pub fog_start_m: f64,
-    #[serde(default)]
-    pub intensity: Option<f64>,
-    pub sun_elevation_deg: f64,
-    pub sun_azimuth_deg: f64,
-    pub fog_visibility_m: f64,
-    pub cloud_cover: f64,
-    pub road_wetness: f64,
-    pub snow_cover: f64,
-    pub sand_cover: f64,
-}
-impl PlanEnvironment {
-    pub fn preset(weather: &str) -> Result<Self, CoreError> {
-        let e = movara_core::EnvironmentState::from_presets(weather, "Noon")?;
-        Ok(Self {
-            wind_intensity: e.wind_intensity,
-            puddle_cover: e.puddle_cover,
-            fog_start_m: e.fog_start_m,
-            intensity: Some(match e.precipitation {
-                movara_core::Precipitation::None => 0.,
-                movara_core::Precipitation::Rain { intensity }
-                | movara_core::Precipitation::Snow { intensity }
-                | movara_core::Precipitation::Sandstorm { intensity } => intensity,
-            }),
-            sun_elevation_deg: e.sun_elevation_deg,
-            sun_azimuth_deg: e.sun_azimuth_deg,
-            fog_visibility_m: e.fog_visibility_m,
-            cloud_cover: e.cloud_cover,
-            road_wetness: e.road_wetness,
-            snow_cover: e.snow_cover,
-            sand_cover: e.sand_cover,
-        })
-    }
-    pub fn resolve(&self, weather: &str) -> Result<movara_core::EnvironmentState, CoreError> {
-        let e = movara_core::EnvironmentState::from_presets(weather, "Noon")?;
-        let mut state = movara_core::EnvironmentState {
-            wind_intensity: self.wind_intensity,
-            puddle_cover: self.puddle_cover,
-            fog_start_m: self.fog_start_m,
-            precipitation: match self.intensity {
-                None => e.precipitation,
-                Some(0.) => movara_core::Precipitation::None,
-                Some(i) => movara_core::Precipitation::from_weather(weather, i)?,
-            },
-            sun_elevation_deg: self.sun_elevation_deg,
-            sun_azimuth_deg: self.sun_azimuth_deg,
-            fog_visibility_m: self.fog_visibility_m,
-            cloud_cover: self.cloud_cover,
-            road_wetness: self.road_wetness,
-            snow_cover: self.snow_cover,
-            ..e
-        }
-        .with_sand_cover(self.sand_cover)?;
-        // Lighting and visibility edits preserve the calibrated preset grip.
-        if self.road_wetness == e.road_wetness
-            && self.snow_cover == e.snow_cover
-            && self.sand_cover == e.sand_cover
-        {
-            state.global_friction_scale = e.global_friction_scale;
-        }
-        Ok(state)
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct WeatherPreset {
     pub name: String,
-    pub weather: String,
-    pub environment: PlanEnvironment,
+    pub environment: EnvironmentState,
     pub at_s: Option<f64>,
     pub duration_s: f64,
 }
@@ -153,15 +81,13 @@ pub struct TrafficPlan {
     pub presets: Vec<WeatherPreset>,
     #[serde(default)]
     pub drivers: DriverSettings,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub environment: Option<PlanEnvironment>,
+    pub environment: EnvironmentState,
     pub name: String,
     pub cars: usize,
     #[serde(default = "one_pedestrian")]
     pub pedestrians: Option<usize>,
     pub seed: u64,
     pub model: TrafficModelPreset,
-    pub weather: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub calendar: Option<SignCalendar>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -179,12 +105,11 @@ impl Default for TrafficPlan {
             presets: vec![],
             population: Default::default(),
             drivers: Default::default(),
-            environment: None,
+            environment: EnvironmentState::default(),
             cars: 18,
             pedestrians: one_pedestrian(),
             seed: 42,
             model: TrafficModelPreset::MovaraNative,
-            weather: "Clear".into(),
             calendar: None,
             generator: None,
             timings: BTreeMap::new(),
@@ -193,6 +118,18 @@ impl Default for TrafficPlan {
     }
 }
 impl TrafficPlan {
+    pub fn world_config(&self) -> WorldConfig {
+        WorldConfig {
+            target_vehicle_count: self.cars,
+            target_pedestrian_count: self.pedestrians,
+            traffic_model: self.model,
+            heterogeneity: self.drivers.heterogeneity,
+            min_spawn_clearance_m: self.drivers.min_spawn_clearance_m,
+            cruise_speed_mps: self.drivers.cruise_speed_mps,
+            ..WorldConfig::default()
+        }
+    }
+
     pub fn resolve_flows(&self, net: &RoadNetwork) -> Result<Vec<Flow>, CoreError> {
         let lanes: BTreeMap<_, _> = net
             .driving_lanes
@@ -264,21 +201,11 @@ impl TrafficPlanSet {
                 {
                     return Err(invalid("Choose a unique positive weather trigger time"));
                 }
-                cue.environment.resolve(&cue.weather)?;
+                cue.environment.validate()?;
             }
-            if let Some(custom) = &p.environment {
-                custom.resolve(&p.weather)?;
-            } else {
-                movara_core::EnvironmentState::from_presets(&p.weather, "Noon")?;
-            }
+            p.environment.validate()?;
             movara_core::simulation::models::validate_driver_classes(&p.drivers.classes)?;
-            if !(0.0..=1.0).contains(&p.drivers.heterogeneity)
-                || [p.drivers.min_spawn_clearance_m, p.drivers.cruise_speed_mps]
-                    .iter()
-                    .any(|v| !v.is_finite() || *v <= 0.)
-            {
-                return Err(invalid("Invalid driver settings"));
-            }
+            p.world_config().validate()?;
             for (id, t) in &p.timings {
                 id.parse::<u64>().map_err(invalid)?;
                 t.validate()?;

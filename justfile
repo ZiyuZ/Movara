@@ -44,7 +44,7 @@ verify-traffic:
     cargo test --locked -p movara-scene --lib --test traffic_scene_acceptance --test pedestrian_scene_acceptance
     cargo test --locked -p movara-server --test road_session
 
-run-server *args="--lockstep --scene assets/maps/HarborAvenue.movara.json":
+run-server *args:
     cargo run --locked -p movara-server -- {{ args }}
 
 test-scripts:

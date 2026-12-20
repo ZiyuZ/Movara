@@ -2,7 +2,7 @@ use super::*;
 
 /// Traffic population, vehicle dimensions and behavior for a simulation world.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct WorldConfig {
     /// Desired total number of background vehicles kept active in the network.
     pub target_vehicle_count: usize,
@@ -14,28 +14,33 @@ pub struct WorldConfig {
     pub vehicle_length: f64,
     pub vehicle_width: f64,
     pub vehicle_height: f64,
-    #[serde(default)]
     pub traffic_model: TrafficModelPreset,
     /// Strength of per-driver variation in `[0, 1]`.
-    #[serde(default = "default_heterogeneity")]
     pub heterogeneity: f64,
     /// Explicit cyclist population; the default derives it from suitable roads.
-    #[serde(default)]
     pub target_cyclist_count: Option<usize>,
-    #[serde(default)]
     pub pedestrian_model: PedestrianModel,
-    #[serde(default)]
     pub target_pedestrian_count: Option<usize>,
     /// Spread walkers across sidewalks and let them choose whether to cross.
     /// By default scenarios start near crossings and take the first one.
-    #[serde(default)]
     pub ambient_pedestrians: bool,
-    #[serde(default)]
     pub native_driver: NativeDriverConfig,
 }
 
-const fn default_heterogeneity() -> f64 {
-    0.35
+impl WorldConfig {
+    pub fn validate(&self) -> Result<(), CoreError> {
+        for (field, value) in [
+            ("min_spawn_clearance_m", self.min_spawn_clearance_m),
+            ("cruise_speed_mps", self.cruise_speed_mps),
+            ("vehicle_length", self.vehicle_length),
+            ("vehicle_width", self.vehicle_width),
+            ("vehicle_height", self.vehicle_height),
+        ] {
+            positive_parameter(field, value)?;
+        }
+        self.native_driver.validate()?;
+        validate_heterogeneity(self.heterogeneity)
+    }
 }
 
 impl Default for WorldConfig {
@@ -48,7 +53,7 @@ impl Default for WorldConfig {
             vehicle_width: 1.9,
             vehicle_height: 1.5,
             traffic_model: TrafficModelPreset::default(),
-            heterogeneity: default_heterogeneity(),
+            heterogeneity: 0.35,
             target_cyclist_count: None,
             pedestrian_model: PedestrianModel::default(),
             target_pedestrian_count: None,

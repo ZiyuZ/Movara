@@ -99,17 +99,7 @@ impl World {
     ) -> Result<Self, CoreError> {
         crate::simulation::models::validate_driver_classes(&classes)?;
         let driver_mix = crate::simulation::models::DriverMix { classes, seed };
-        for (field, value) in [
-            ("min_spawn_clearance_m", config.min_spawn_clearance_m),
-            ("cruise_speed_mps", config.cruise_speed_mps),
-            ("vehicle_length", config.vehicle_length),
-            ("vehicle_width", config.vehicle_width),
-            ("vehicle_height", config.vehicle_height),
-        ] {
-            positive_parameter(field, value)?;
-        }
-        config.native_driver.validate()?;
-        validate_heterogeneity(config.heterogeneity)?;
+        config.validate()?;
 
         let network = &map.network;
         let lane_permissions = &map.lane_permissions;

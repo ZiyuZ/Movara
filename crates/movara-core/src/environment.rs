@@ -36,6 +36,7 @@ impl Precipitation {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct EnvironmentState {
     #[serde(default)]
     pub wind_intensity: f64,
@@ -218,7 +219,7 @@ impl EnvironmentState {
             })
     }
 
-    pub(crate) fn validate(&self) -> Result<(), CoreError> {
+    pub fn validate(&self) -> Result<(), CoreError> {
         let intensity = match self.precipitation {
             Precipitation::None => 0.0,
             Precipitation::Rain { intensity }
@@ -266,6 +267,15 @@ pub enum HazardKind {
     Debris,
     FallenCargo,
     Pothole,
+}
+
+/// Initial road hazard before the simulation allocates an entity ID.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RoadHazardSpec {
+    pub kind: HazardKind,
+    pub position: Vec3,
+    pub yaw: f64,
 }
 
 impl FromStr for HazardKind {

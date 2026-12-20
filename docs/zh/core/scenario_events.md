@@ -254,15 +254,28 @@ ScenarioEventCompleted {
 
 工程文件决定路网，实验文件决定初始条件。在仓库根目录执行 `just run-server --scene assets/maps/HarborAvenue.movara.json --scenario scenario.json --lockstep`，可在港湾大道加载实验。
 
-服务器按命令行、实验文件、内置默认值的优先级解析 `--seed`、`--dt`、`--traffic-model`。`ScenarioConfig` 接收初始条件，`events` 缺省为空列表。实验名称由宿主管理。
+`ScenarioConfig` 描述初始条件。`seed` 默认取 42，`world` 的缺省字段取自 `WorldConfig::default()`。`signal_controller` 和 `events` 可选。以下文件设定雨天、车辆模型和一处路障。
 
-服务器在接受连接前注册事件、设置信号控制器、应用环境并按声明顺序放置路障。天气参数通过核心计算附着系数，路网车辆按环境重新计算初速。实验顶层、环境、路障和信号控制器中的未知字段会使加载失败。重置恢复启动时的配置、路障和事件，不重新读取磁盘。
+```json
+{
+  "seed": 73,
+  "world": { "traffic_model": "MovaraNative", "target_vehicle_count": 12 },
+  "environment": { "weather": "Rain", "sun": "Morning" },
+  "hazards": [
+    { "kind": "Cone", "position": { "x": 30, "y": 5, "z": 0 }, "yaw": 0 }
+  ]
+}
+```
+
+`environment` 可填天气与日照预设，也可传入完整的 `EnvironmentState`，例如快照的 `environment`。交通方案和天气预设同样使用这一结构。`hazards` 的每项为 `RoadHazardSpec`，位置使用米，偏航角使用弧度。步长和推进模式由服务启动参数或创建会话的请求指定。
+
+服务器创建会话时注册事件、设置信号控制器、应用环境并按声明顺序放置路障。核心校验环境和附着系数，按环境重新计算初速。实验顶层、环境、路障和信号控制器中的未知字段会使加载失败。重置恢复启动时的配置、路障和事件，不重新读取磁盘。
 
 建议在锁步模式下核对初始快照的 `environment`、`signal_controller`、`hazards` 与各路口信号，再检查首次推进的 `dt`。现有快照未包含完整实验清单，复现时还应保存工程输入、实验文件和命令行覆盖项。
 
 ### 事件复现
 
-[路网事件测试](../../../crates/movara-core/tests/scenario_events.rs)覆盖分层区域天气、事件链、车辆切入与行人突穿。[会话测试](../../../crates/movara-server/tests/road_session.rs)核对初始事件和 TCP 命令共用注册表，重置时只恢复启动输入。
+[路网事件测试](../../../crates/movara-core/tests/scenario_events.rs)覆盖分层区域天气、事件链、车辆切入与行人突穿。[会话测试](../../../crates/movara-server/tests/road_session.rs)核对初始事件和 WebSocket 命令共用注册表，重置时只恢复启动输入。
 
 ## 客户端 Debug 面板集成边界
 

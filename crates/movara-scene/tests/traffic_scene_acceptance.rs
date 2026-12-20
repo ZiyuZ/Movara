@@ -376,7 +376,7 @@ fn compiled_network_preserves_traffic_decisions() {
     use movara_scene::{compile_network, load_network};
     use std::{fs, path::Path};
     let dir = std::env::temp_dir().join(format!("movara-{}", uuid::Uuid::new_v4()));
-    let manifest = dir.join("test.movara");
+    let manifest = dir.join("test.movara.scene");
     for name in ["HarborAvenue", "RoadLab", "WillowCircle"] {
         let source = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join(format!("../../assets/maps/{name}.movara.json"));

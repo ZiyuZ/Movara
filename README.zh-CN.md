@@ -29,7 +29,7 @@
 ---
 
 > [!IMPORTANT]
-> Movara 正在重构平台。仿真核心与独立服务端统一使用路网世界。启动服务时需指定道路工程、场景包或 OpenDRIVE 文件。图形工作台处于本地原型验证阶段。架构、接口和数据格式仍在演进。
+> Movara 正在重构平台。仿真核心与独立服务端统一使用路网世界。HTTP 和 WebSocket 服务可空载启动或预加载道路工程、场景包或 OpenDRIVE 文件。多个窗口可以共享同一仿真会话。图形工作台处于本地原型验证阶段。架构、接口和数据格式仍在演进。
 
 ## 项目目标
 
@@ -45,6 +45,8 @@ Movara 面向自主式交通系统研究，支持机动车、非机动车与行�
 cargo run --locked -p movara-scene -- assets/maps/HarborAvenue.movara.json validate
 cargo run --locked -p movara-server -- --lockstep --scene assets/maps/HarborAvenue.movara.json
 ```
+
+运行 `cargo run --locked -p movara-server` 可空载启动。访问 `http://127.0.0.1:8765/api/health` 检查状态，通过 `/api/sessions` 列出会话。自动推进时使用 `--realtime`。参见[共享运行服务](docs/zh/platform.md#共享运行服务)。
 
 Rust 接口通过 `parse_xodr` 将 OpenDRIVE 解析为 `XodrDocument`。用 `RoadNetwork::from_xodr` 构建路网，或用 `RoadProject::from_xodr` 创建可编辑工程。将路网、`WorldConfig` 和种子传给 `World::new`，再由 `Session` 管理仿真时钟和状态版本。批量推演可通过 `World::from_compiled_map` 共享 `Arc<CompiledMap>`。客户端可单独请求路网几何，并使用 [ExternalControl](docs/zh/core/core.md#主车驾驶) 接管指定车辆。
 

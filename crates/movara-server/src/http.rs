@@ -1,0 +1,305 @@
+use crate::{
+    project::{Project, ProjectInfo, Source},
+    protocol::*,
+    runtime::{self, Action, Handle, Snapshot},
+    scenario::ScenarioConfig,
+    ws,
+};
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, Path, Query, State, WebSocketUpgrade},
+    http::{
+        HeaderValue, Method, StatusCode, Uri,
+        header::{CONTENT_TYPE, ORIGIN},
+    },
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::{delete, get, post},
+};
+use serde::Deserialize;
+use serde_json::json;
+use std::{collections::BTreeMap, sync::Arc};
+use tokio::sync::{RwLock, oneshot};
+use tower_http::cors::{AllowOrigin, CorsLayer};
+use uuid::Uuid;
+
+#[derive(Debug)]
+pub struct ApiError(StatusCode, String);
+
+impl ApiError {
+    fn invalid(reason: impl ToString) -> Self {
+        Self(StatusCode::BAD_REQUEST, reason.to_string())
+    }
+    fn missing() -> Self {
+        Self(StatusCode::NOT_FOUND, "Unknown project or session".into())
+    }
+    fn internal(reason: impl ToString) -> Self {
+        Self(StatusCode::INTERNAL_SERVER_ERROR, reason.to_string())
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (self.0, Json(json!({"error":self.1}))).into_response()
+    }
+}
+
+impl std::fmt::Display for ApiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.1)
+    }
+}
+impl std::error::Error for ApiError {}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionRequest {
+    pub project_id: Uuid,
+    pub scenario: Option<ScenarioConfig>,
+    pub mode: Option<Mode>,
+    pub dt: Option<f64>,
+}
+
+#[derive(Default)]
+struct Registry {
+    projects: BTreeMap<Uuid, Project>,
+    sessions: BTreeMap<Uuid, Handle>,
+}
+
+#[derive(Clone)]
+pub struct Host {
+    registry: Arc<RwLock<Registry>>,
+    mode: Mode,
+    dt: f64,
+    scenario: Arc<ScenarioConfig>,
+}
+
+impl Host {
+    pub fn new(mode: Mode, dt: f64, scenario: ScenarioConfig) -> Result<Self, ApiError> {
+        runtime::period(dt).map_err(ApiError::invalid)?;
+        scenario.world.validate().map_err(ApiError::invalid)?;
+        scenario.environment.validate().map_err(ApiError::invalid)?;
+        if let Some(controller) = scenario.signal_controller {
+            controller.validate().map_err(ApiError::invalid)?;
+        }
+        Ok(Self {
+            registry: Default::default(),
+            mode,
+            dt,
+            scenario: Arc::new(scenario),
+        })
+    }
+
+    pub async fn load(&self, source: Source) -> Result<ProjectInfo, ApiError> {
+        let project = tokio::task::spawn_blocking(move || Project::load(source))
+            .await
+            .map_err(ApiError::internal)?
+            .map_err(ApiError::invalid)?;
+        let info = project.info.clone();
+        self.registry
+            .write()
+            .await
+            .projects
+            .insert(info.project_id, project);
+        Ok(info)
+    }
+
+    pub async fn create(&self, request: SessionRequest) -> Result<Snapshot, ApiError> {
+        let id = request.project_id;
+        let map = self
+            .registry
+            .read()
+            .await
+            .projects
+            .get(&id)
+            .ok_or_else(ApiError::missing)?
+            .map
+            .clone();
+        let scenario = request.scenario.unwrap_or_else(|| (*self.scenario).clone());
+        let dt = request.dt.unwrap_or(self.dt);
+        let mode = request.mode.unwrap_or(self.mode);
+        let (handle, first) =
+            tokio::task::spawn_blocking(move || Handle::start(id, map, scenario, mode, dt))
+                .await
+                .map_err(ApiError::internal)?
+                .map_err(ApiError::invalid)?;
+        self.registry
+            .write()
+            .await
+            .sessions
+            .insert(first.info.session_id, handle);
+        Ok(first)
+    }
+
+    async fn session(&self, id: Uuid) -> Result<Handle, ApiError> {
+        self.registry
+            .read()
+            .await
+            .sessions
+            .get(&id)
+            .cloned()
+            .ok_or_else(ApiError::missing)
+    }
+
+    pub fn router(self, allow_origin: Option<HeaderValue>) -> Router {
+        // CORS controls response visibility only. Check Origin on upgrades and writes too.
+        let allowed = move |origin: &HeaderValue| {
+            if let Some(value) = &allow_origin {
+                return value == origin;
+            }
+            origin
+                .to_str()
+                .ok()
+                .and_then(|s| s.parse::<Uri>().ok())
+                .is_some_and(|uri| {
+                    matches!(uri.scheme_str(), Some("http" | "https"))
+                        && matches!(uri.host(), Some("localhost" | "127.0.0.1" | "[::1]"))
+                })
+        };
+        let check = allowed.clone();
+        let cors = CorsLayer::new()
+            .allow_origin(AllowOrigin::predicate(move |value, _| allowed(value)))
+            .allow_methods([Method::GET, Method::POST, Method::DELETE])
+            .allow_headers([CONTENT_TYPE]);
+        Router::new()
+            .route("/api/health", get(health))
+            .route("/api/projects", get(projects).post(load))
+            .route("/api/projects/{id}/network-view", get(view))
+            .route("/api/projects/{id}", delete(unload))
+            .route("/api/sessions", get(sessions).post(create))
+            .route("/api/sessions/{id}", get(get_session).delete(close))
+            .route("/api/sessions/{id}/reset", post(reset))
+            .route("/api/sessions/{id}/ws", get(upgrade))
+            .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
+            .layer(cors)
+            .layer(middleware::from_fn(
+                move |req: axum::extract::Request, next: Next| {
+                    let denied = req.headers().get(ORIGIN).is_some_and(|v| !check(v));
+                    async move {
+                        if denied {
+                            return ApiError(StatusCode::FORBIDDEN, "Origin not allowed".into())
+                                .into_response();
+                        }
+                        next.run(req).await
+                    }
+                },
+            ))
+            .with_state(self)
+    }
+}
+
+async fn health(State(host): State<Host>) -> Json<serde_json::Value> {
+    let reg = host.registry.read().await;
+    Json(
+        json!({"status":"ok","protocol_version":PROTOCOL_VERSION,"projects":reg.projects.len(),"sessions":reg.sessions.len()}),
+    )
+}
+
+async fn projects(State(host): State<Host>) -> Json<Vec<ProjectInfo>> {
+    Json(
+        host.registry
+            .read()
+            .await
+            .projects
+            .values()
+            .map(|p| p.info.clone())
+            .collect(),
+    )
+}
+
+async fn load(
+    State(host): State<Host>,
+    Json(source): Json<Source>,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok((StatusCode::CREATED, Json(host.load(source).await?)))
+}
+
+async fn view(
+    State(host): State<Host>,
+    Path(id): Path<Uuid>,
+) -> Result<impl IntoResponse, ApiError> {
+    let reg = host.registry.read().await;
+    let project = reg.projects.get(&id).ok_or_else(ApiError::missing)?;
+    Ok(([(CONTENT_TYPE, "application/json")], project.view.clone()))
+}
+
+async fn unload(State(host): State<Host>, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
+    host.registry
+        .write()
+        .await
+        .projects
+        .remove(&id)
+        .ok_or_else(ApiError::missing)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn sessions(State(host): State<Host>) -> Json<Vec<SessionInfo>> {
+    Json(
+        host.registry
+            .read()
+            .await
+            .sessions
+            .values()
+            .map(|h| h.frame().info.clone())
+            .collect(),
+    )
+}
+
+async fn create(
+    State(host): State<Host>,
+    Json(request): Json<SessionRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok((StatusCode::CREATED, Json(host.create(request).await?)))
+}
+
+async fn get_session(
+    State(host): State<Host>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Snapshot>, ApiError> {
+    Ok(Json(host.session(id).await?.frame()))
+}
+
+async fn reset(State(host): State<Host>, Path(id): Path<Uuid>) -> Result<Json<Snapshot>, ApiError> {
+    let (reply, rx) = oneshot::channel();
+    host.session(id)
+        .await?
+        .tx
+        .send(Action::Reset(reply))
+        .await
+        .map_err(|_| ApiError::missing())?;
+    Ok(Json(
+        rx.await
+            .map_err(ApiError::internal)?
+            .map_err(ApiError::invalid)?,
+    ))
+}
+
+async fn close(State(host): State<Host>, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
+    let handle = host.session(id).await?;
+    let permit = handle.tx.reserve().await.map_err(|_| ApiError::missing())?;
+    let (reply, rx) = oneshot::channel();
+    host.registry
+        .write()
+        .await
+        .sessions
+        .remove(&id)
+        .ok_or_else(ApiError::missing)?;
+    permit.send(Action::Close(reply));
+    rx.await.map_err(ApiError::internal)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct ClientQuery {
+    role: ClientRole,
+}
+
+async fn upgrade(
+    State(host): State<Host>,
+    Path(id): Path<Uuid>,
+    Query(query): Query<ClientQuery>,
+    ws: WebSocketUpgrade,
+) -> Result<Response, ApiError> {
+    let handle = host.session(id).await?;
+    Ok(ws.on_upgrade(move |socket| ws::serve(socket, handle, query.role)))
+}
