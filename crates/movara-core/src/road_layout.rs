@@ -140,6 +140,7 @@ pub struct LaneSpeed {
     pub mps: f64,
 }
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum RoadSpeed {
     LimitMps(f64),
@@ -147,6 +148,7 @@ pub enum RoadSpeed {
     Unlimited,
 }
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RoadType {
@@ -193,6 +195,7 @@ pub struct LaneTaper {
     pub mode: TaperMode,
 }
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TaperMode {

@@ -1,0 +1,116 @@
+.bar.roadbar {
+    display: flex;
+    justify-content: space-between;
+    overflow-x: auto;
+    scrollbar-width: none;
+    gap: 12px;
+}
+.roadbar > div,
+.roadbar > button {
+    flex-shrink: 0;
+}
+.roadbar .traffic-fields,
+.roadbar .traffic-fields label {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 0;
+    white-space: nowrap;
+    font-size: 11.5px;
+}
+.roadbar .quantity {
+    width: 46px;
+}
+.roadbar [aria-pressed='true'] {
+    background: var(--accent);
+    color: var(--primary);
+}
+.road-fields .property {
+    display: flex;
+    justify-content: space-between;
+    padding: 4px 0;
+}
+.road-fields fieldset {
+    min-width: 0;
+}
+.road-fields fieldset:disabled {
+    opacity: 0.68;
+}
+.road-fields label > [role='switch'] {
+    justify-self: end;
+}
+.road-fields .profile-row {
+    display: grid;
+    grid-template-columns: 1fr 1.2fr 1.2fr;
+    gap: 4px;
+    align-items: center;
+    min-height: 24px;
+    font-size: 11px;
+}
+.road-fields .profile-row label {
+    display: block;
+    min-width: 0;
+    min-height: 0;
+}
+.road-fields .profile-row label > span:first-child {
+    display: none;
+}
+.road-fields .profile-row input {
+    padding: 0 4px;
+}
+.road-fields details {
+    border-block: 1px solid var(--border);
+    margin: 10px 0;
+    padding: 7px 0;
+}
+.road-fields summary {
+    cursor: pointer;
+}
+.plans .tree.issue {
+    white-space: normal;
+    height: auto;
+    text-align: left;
+    min-height: 24px;
+}
+.road-node {
+    width: 12px;
+    height: 12px;
+    background: var(--background);
+    border: 2px solid #009ba5;
+    border-radius: 50%;
+    box-shadow: 0 0 0 1px #ffffffbc;
+    pointer-events: none;
+}
+.road-node.snapped {
+    background: #ffc04a;
+    border-color: #825215;
+    box-shadow: 0 0 0 5px #fcc04a55;
+}
+
+.road-node > span {
+    position: absolute;
+    left: 20px;
+    top: 14px;
+    white-space: nowrap;
+    background: var(--popover);
+    color: var(--popover-foreground);
+    padding: 3px 7px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    font-size: 11px;
+}
+
+.plans .road-fields {
+    padding: 0 10px 8px;
+}
+.plans .road-fields label {
+    grid-template-columns: minmax(0, 1fr) auto;
+}
+.plans .road-fields .quantity {
+    width: 76px;
+}
+.plans .road-fields .tree.issue {
+    padding: 4px 0;
+    font-size: 11px;
+    text-wrap: balance;
+}

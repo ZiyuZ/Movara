@@ -1,6 +1,7 @@
 use crate::{
     project::{Project, ProjectInfo, Source},
     protocol::*,
+    roads,
     runtime::{self, Action, Handle, Snapshot},
     scenario::{InitialState, ScenarioConfig},
     traffic, ws,
@@ -27,6 +28,9 @@ use uuid::Uuid;
 pub struct ApiError(StatusCode, String);
 
 impl ApiError {
+    pub(crate) fn conflict(reason: impl ToString) -> Self {
+        Self(StatusCode::CONFLICT, reason.to_string())
+    }
     pub(crate) fn invalid(reason: impl ToString) -> Self {
         Self(StatusCode::BAD_REQUEST, reason.to_string())
     }
@@ -68,7 +72,7 @@ pub struct SessionRequest {
 
 #[derive(Default)]
 struct Registry {
-    projects: BTreeMap<Uuid, Arc<Project>>,
+    projects: BTreeMap<Uuid, Arc<RwLock<Project>>>,
     sessions: BTreeMap<Uuid, Handle>,
 }
 
@@ -104,11 +108,11 @@ impl Host {
             .write()
             .await
             .projects
-            .insert(info.project_id, Arc::new(project));
+            .insert(info.project_id, Arc::new(RwLock::new(project)));
         Ok(info)
     }
 
-    pub(crate) async fn project(&self, id: Uuid) -> Result<Arc<Project>, ApiError> {
+    pub(crate) async fn project(&self, id: Uuid) -> Result<Arc<RwLock<Project>>, ApiError> {
         self.registry
             .read()
             .await
@@ -121,28 +125,32 @@ impl Host {
     pub async fn create(&self, request: SessionRequest) -> Result<Snapshot, ApiError> {
         let id = request.project_id;
         let project = self.project(id).await?;
-        let map = project.map.clone();
+        let project = project.read().await;
+        let map = project.map()?.clone();
+        let view = project.view.clone();
+        let revision = project.info.revision;
         let scenario = if let Some(custom) = request.scenario {
             custom.validate().map_err(ApiError::invalid)?;
             InitialState::Scenario(Arc::new(custom))
         } else if let (None, Some(default)) = (request.plan_index, &self.scenario) {
             InitialState::Scenario(default.clone())
         } else {
-            let history = project.history.read().await;
-            let plans = history.traffic_plans();
+            let plans = project.traffic().traffic_plans();
             let plan = plans
                 .plans
                 .get(request.plan_index.unwrap_or(plans.active))
                 .ok_or_else(|| ApiError::invalid("Unknown traffic plan"))?;
             InitialState::Plan(Box::new(plan.clone()))
         };
+        drop(project);
         let dt = request.dt.unwrap_or(self.dt);
         let mode = request.mode.unwrap_or(self.mode);
-        let (handle, first) =
-            tokio::task::spawn_blocking(move || Handle::start(id, map, scenario, mode, dt))
-                .await
-                .map_err(ApiError::internal)?
-                .map_err(ApiError::invalid)?;
+        let (handle, first) = tokio::task::spawn_blocking(move || {
+            Handle::start(id, revision, view, map, scenario, mode, dt)
+        })
+        .await
+        .map_err(ApiError::internal)?
+        .map_err(ApiError::invalid)?;
         self.registry
             .write()
             .await
@@ -185,6 +193,14 @@ impl Host {
             .route("/api/health", get(health))
             .route("/api/projects", get(projects).post(load))
             .route("/api/projects/{id}/network-view", get(view))
+            .route("/api/projects/{id}/road-state", get(roads::state))
+            .route("/api/projects/{id}/review/tapers", get(roads::tapers))
+            .route("/api/projects/{id}/review/lanes", post(roads::lanes))
+            .route("/api/projects/{id}/edits", post(roads::edits))
+            .route("/api/projects/{id}/history", post(roads::history))
+            .route("/api/projects/{id}/export/project", get(roads::document))
+            .route("/api/projects/{id}/export/xodr", get(roads::xodr))
+            .route("/api/sessions/{id}/network-view", get(session_view))
             .route(
                 "/api/projects/{id}/traffic-plans",
                 get(traffic::get).put(traffic::put),
@@ -237,15 +253,19 @@ async fn health(State(host): State<Host>) -> Json<HealthResponse> {
 }
 
 async fn projects(State(host): State<Host>) -> Json<Vec<ProjectInfo>> {
-    Json(
-        host.registry
-            .read()
-            .await
-            .projects
-            .values()
-            .map(|p| p.info.clone())
-            .collect(),
-    )
+    let projects: Vec<_> = host
+        .registry
+        .read()
+        .await
+        .projects
+        .values()
+        .cloned()
+        .collect();
+    let mut infos = Vec::with_capacity(projects.len());
+    for project in projects {
+        infos.push(project.read().await.info.clone());
+    }
+    Json(infos)
 }
 
 async fn load(
@@ -259,8 +279,8 @@ async fn view(
     State(host): State<Host>,
     Path(id): Path<Uuid>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let reg = host.registry.read().await;
-    let project = reg.projects.get(&id).ok_or_else(ApiError::missing)?;
+    let project = host.project(id).await?;
+    let project = project.read().await;
     Ok(([(CONTENT_TYPE, "application/json")], project.view.clone()))
 }
 
@@ -357,4 +377,14 @@ async fn upgrade(
 ) -> Result<Response, ApiError> {
     let handle = host.session(id).await?;
     Ok(ws.on_upgrade(move |socket| ws::serve(socket, handle, query.role)))
+}
+
+async fn session_view(
+    State(host): State<Host>,
+    Path(id): Path<Uuid>,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok((
+        [(CONTENT_TYPE, "application/json")],
+        host.session(id).await?.view,
+    ))
 }

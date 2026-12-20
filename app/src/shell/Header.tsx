@@ -1,3 +1,4 @@
+import { RoadBar, RoadFiles } from '@/road/RoadBar'
 import { TrafficBar } from '@/traffic/TrafficBar'
 import { recorder } from '@/store/recorder'
 import { useTranslation } from 'react-i18next'
@@ -71,7 +72,10 @@ function Transport({ data }: { data: WorkspaceData }) {
     const { clock, faulted, role, status, paused } = useUI()
     const [busy, setBusy] = useState(false)
     const start =
-        status === 'idle' && !!data.active && role !== 'observer' && !data.create.isPending
+        status === 'idle' &&
+        !!data.active?.driving_lanes &&
+        role !== 'observer' &&
+        !data.create.isPending
     const reviewing = useUI((s) => s.reviewing)
     const disabled = reviewing || (!start && status !== 'connected') || role === 'observer' || busy
     const actions = [
@@ -153,14 +157,14 @@ function SessionMenu({ data }: { data: WorkspaceData }) {
                 </Trigger>
                 <Content align="start" className="w-64">
                     <Item
-                        disabled={!data.active || data.create.isPending}
+                        disabled={!data.active?.driving_lanes || data.create.isPending}
                         onSelect={() => data.create.mutate('realtime')}
                     >
                         <Play />
                         {t('New realtime session')}
                     </Item>
                     <Item
-                        disabled={!data.active || data.create.isPending}
+                        disabled={!data.active?.driving_lanes || data.create.isPending}
                         onSelect={() => data.create.mutate('lockstep')}
                     >
                         <StepForward />
@@ -283,6 +287,7 @@ export function Header({ data }: { data: WorkspaceData }) {
                             </Button>
                         </Trigger>
                         <Content align="start" className="w-60">
+                            <RoadFiles data={data} />
                             <Item onSelect={() => data.file.current?.click()}>
                                 <FolderOpen />
                                 {t('Open local file…')}
@@ -335,13 +340,13 @@ export function Header({ data }: { data: WorkspaceData }) {
                     <TabsList className="h-full">
                         {modes.map((mode) => {
                             const Icon = icons[mode]
-                            const future = mode === 'road'
+
                             return (
                                 <Hint
                                     key={mode}
                                     label={
-                                        future
-                                            ? t('View only · Editing planned')
+                                        mode === 'road'
+                                            ? t('Road editing')
                                             : mode === 'traffic'
                                               ? t('Traffic planning')
                                               : mode === 'drive'
@@ -398,14 +403,7 @@ export function Header({ data }: { data: WorkspaceData }) {
             {ui.mode === 'traffic' ? (
                 <TrafficBar data={data} />
             ) : editor ? (
-                <div className="bar subbar">
-                    <div className="flex items-center gap-2">
-                        <Route size={15} />
-                        {t('Road network')}
-                        <Separator orientation="vertical" />
-                        <span className="text-muted-foreground">{t('View only')}</span>
-                    </div>
-                </div>
+                <RoadBar data={data} />
             ) : (
                 <div className="bar subbar">
                     <div className="flex items-center gap-1">
@@ -423,7 +421,7 @@ export function Header({ data }: { data: WorkspaceData }) {
                                 <Button
                                     size="xs"
                                     variant="ghost"
-                                    disabled={!data.active || data.create.isPending}
+                                    disabled={!data.active?.driving_lanes || data.create.isPending}
                                     onClick={() => data.create.mutate(defaultClock)}
                                 >
                                     <CirclePlus />

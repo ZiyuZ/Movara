@@ -1,8 +1,14 @@
 import type {
     Frame,
+    TaperReview,
+    RoadState,
+    RoadEdits,
+    RoadUpdate,
+    RoadHistory,
+    XodrExport,
     HistoryRequest,
     TrafficPlansState,
-    TrafficPlanSet,
+    TrafficWrite,
     RoutePreviewRequest,
     RoutePreviewResponse,
     HealthResponse,
@@ -16,6 +22,8 @@ import type {
 
 export const apiBase = new URL('/api/', import.meta.env.VITE_SERVER_URL || window.location.origin)
 
+export class VersionConflict extends Error {}
+
 async function request(
     path: string,
     method = 'GET',
@@ -23,9 +31,11 @@ async function request(
         | Source
         | SessionRequest
         | ResetRequest
-        | TrafficPlanSet
+        | TrafficWrite
         | RoutePreviewRequest
-        | HistoryRequest,
+        | HistoryRequest
+        | RoadEdits
+        | RoadHistory,
 ) {
     const response = await fetch(new URL(path, apiBase), {
         method,
@@ -36,6 +46,7 @@ async function request(
         const detail = response.headers.get('content-type')?.includes('application/json')
             ? (await response.json()).error
             : await response.text()
+        if (response.status === 409) throw new VersionConflict(detail)
         throw new Error(
             detail ||
                 `Server returned ${response.status}${response.statusText ? ' ' + response.statusText : ''}`,
@@ -53,9 +64,11 @@ async function post<T>(
         | Source
         | SessionRequest
         | ResetRequest
-        | TrafficPlanSet
+        | TrafficWrite
         | RoutePreviewRequest
-        | HistoryRequest,
+        | HistoryRequest
+        | RoadEdits
+        | RoadHistory,
 ): Promise<T> {
     return (await request(path, 'POST', input)).json()
 }
@@ -78,13 +91,23 @@ export async function deleteSession(id: string) {
 
 const plansPath = (id: string) => `projects/${id}/traffic-plans`
 export const getTrafficPlans = (id: string) => get<TrafficPlansState>(plansPath(id))
-export async function putTrafficPlans(
-    id: string,
-    plans: TrafficPlanSet,
-): Promise<TrafficPlansState> {
-    return (await request(plansPath(id), 'PUT', plans)).json()
+export async function putTrafficPlans(id: string, input: TrafficWrite): Promise<TrafficPlansState> {
+    return (await request(plansPath(id), 'PUT', input)).json()
 }
-export const moveTrafficHistory = (id: string, redo: boolean) =>
-    post<TrafficPlansState>(plansPath(id) + '/history', { redo })
+export const moveTrafficHistory = (id: string, input: HistoryRequest) =>
+    post<TrafficPlansState>(plansPath(id) + '/history', input)
 export const previewRoute = (id: string, endpoints: RoutePreviewRequest) =>
     post<RoutePreviewResponse>(`projects/${id}/route-preview`, endpoints)
+
+export const getSessionView = (id: string) => get<NetworkView>(`sessions/${id}/network-view`)
+export const roadState = (id: string) => get<RoadState>(`projects/${id}/road-state`)
+export const editRoads = (id: string, body: RoadEdits) =>
+    post<RoadUpdate>(`projects/${id}/edits`, { ...body, preview: false })
+export const roadHistory = (id: string, body: RoadHistory) =>
+    post<RoadUpdate>(`projects/${id}/history`, body)
+export const exportProject = (id: string) =>
+    request(`projects/${id}/export/project`).then((r) => r.blob())
+export const exportXodr = (id: string) => get<XodrExport>(`projects/${id}/export/xodr`)
+
+export const reviewTapers = (id: string, revision: number, speed: number) =>
+    get<TaperReview[]>(`projects/${id}/review/tapers?design_kmh=${speed}&revision=${revision}`)

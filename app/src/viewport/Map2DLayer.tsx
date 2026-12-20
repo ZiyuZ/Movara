@@ -37,8 +37,8 @@ function MapRoads({ layers: [roads, paint] }: Layers) {
     const uniforms = useMemo(() => ({ pixels: { value: height } }), [height])
     return (
         <>
-            <mesh>
-                <bufferGeometry>
+            <mesh name="road-bed">
+                <bufferGeometry onUpdate={g=>g.computeBoundingSphere()}>
                     <bufferAttribute attach="attributes-position" args={[roads.positions, 3]} />
                     <bufferAttribute attach="attributes-color" args={[roads.colors, 3]} />
                 </bufferGeometry>

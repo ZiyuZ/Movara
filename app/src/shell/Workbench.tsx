@@ -1,3 +1,4 @@
+import { RoadInspector, RoadOutline } from '@/road/Panels'
 import { useRef, lazy, Suspense } from 'react'
 import { Group, Panel, Separator, type PanelSize } from 'react-resizable-panels'
 import { useUI } from '@/store/uiStore'
@@ -64,7 +65,9 @@ export function Workbench() {
                             onResize={measure('left')}
                         >
                             <div className="sheet" inert={!outline}>
-                                {mode === 'traffic' && data.active ? (
+                                {mode === 'road' && data.active ? (
+                                    <RoadOutline data={data} />
+                                ) : mode === 'traffic' && data.active ? (
                                     <Suspense fallback={null}>
                                         <TrafficOutline data={data} />
                                     </Suspense>
@@ -84,7 +87,9 @@ export function Workbench() {
                             onResize={measure('right')}
                         >
                             <div className="sheet" inert={!inspector}>
-                                {mode === 'traffic' && data.active ? (
+                                {mode === 'road' && data.active ? (
+                                    <RoadInspector data={data} />
+                                ) : mode === 'traffic' && data.active ? (
                                     <Suspense fallback={null}>
                                         <TrafficInspector data={data} />
                                     </Suspense>

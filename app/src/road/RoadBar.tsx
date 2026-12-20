@@ -1,0 +1,219 @@
+import { useTranslation } from 'react-i18next'
+import {
+    FilePlus2,
+    Download,
+    Undo2,
+    Redo2,
+    MousePointer2,
+    Route,
+    RotateCw,
+    Play,
+    Trash2,
+    Waypoints,
+} from 'lucide-react'
+import { toast } from 'sonner'
+import { DropdownMenuItem as Item, DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
+import { Button } from '@/components/ui/button'
+import { Switch } from '@/components/ui/switch'
+import { Separator } from '@/components/ui/separator'
+import { Hint } from '@/shell/Actions'
+import { report, type WorkspaceData } from '@/shell/useWorkspace'
+import { exportProject, exportXodr } from '@/api/http'
+import { Numeric } from '@/traffic/Fields'
+import '@/traffic/traffic.css'
+import './road.css'
+
+type Props = { data: WorkspaceData }
+export function RoadFiles({ data }: Props) {
+    const { t } = useTranslation()
+    const project = data.active
+    async function download(xml: boolean) {
+        if (!project) return
+        const result = xml ? await exportXodr(project.project_id) : null
+        const blob = result
+            ? new Blob([result.xml], { type: 'application/xml' })
+            : await exportProject(project.project_id)
+        if (result?.warnings.length)
+            toast.warning(t('Export warnings'), { description: result.warnings.join(' ') })
+        const link = document.createElement('a')
+        link.href = URL.createObjectURL(blob)
+        link.download = project.name + (xml ? '.xodr' : '.movara.json')
+        link.click()
+        setTimeout(() => URL.revokeObjectURL(link.href), 10000)
+    }
+    return (
+        <>
+            <Item
+                disabled={data.load.isPending}
+                onSelect={() => data.load.mutate({ blank: { name: t('Untitled') } })}
+            >
+                <FilePlus2 />
+                {t('New project')}
+            </Item>
+            {project?.editable && (
+                <>
+                    <Item
+                        disabled={data.road.pending}
+                        onSelect={() => download(false).catch(report)}
+                    >
+                        <Download />
+                        {t('Export project')}
+                    </Item>
+                    <Item
+                        disabled={!project.driving_lanes || data.road.pending}
+                        onSelect={() => download(true).catch(report)}
+                    >
+                        <Download />
+                        {t('Export OpenDRIVE')}
+                    </Item>
+                    <DropdownMenuSeparator />
+                </>
+            )}
+        </>
+    )
+}
+export function RoadBar({ data }: Props) {
+    const { t } = useTranslation()
+    const { state, submit, pending, tool, setTool, options: o, configure, road, remove } = data.road
+    const blocked = !state?.editable || pending
+    return (
+        <div className="bar subbar roadbar">
+            <div className="flex items-center gap-1">
+                {(
+                    [
+                        ['Undo', Undo2, false],
+                        ['Redo', Redo2, true],
+                    ] as const
+                ).map(([name, Icon, redo]) => (
+                    <Hint key={name} label={t(name) + (redo ? ' · Ctrl+Shift+Z' : ' · Ctrl+Z')}>
+                        <Button
+                            aria-label={t(name)}
+                            variant="ghost"
+                            size="icon-xs"
+                            disabled={blocked || !(redo ? state?.can_redo : state?.can_undo)}
+                            onClick={() => submit(redo)}
+                        >
+                            <Icon />
+                        </Button>
+                    </Hint>
+                ))}
+                <Separator orientation="vertical" />
+                {(
+                    [
+                        ['select', 'Select', MousePointer2, 'V'],
+                        ['draw', 'Draw road', Route, 'R'],
+                        ['ring', 'Roundabout', RotateCw, ''],
+                    ] as const
+                ).map(([kind, label, Icon, key]) => (
+                    <Hint key={kind} label={t(label) + (key ? ' · ' + key : '')}>
+                        <Button
+                            size="xs"
+                            variant="ghost"
+                            disabled={kind !== 'select' && blocked}
+                            aria-pressed={kind === tool}
+                            onClick={() => setTool(kind)}
+                        >
+                            <Icon />
+                            {t(label)}
+                        </Button>
+                    </Hint>
+                ))}
+                {tool === 'select' && (
+                    <Hint label={t('Delete road') + ' · Del'}>
+                        <Button
+                            variant="ghost"
+                            size="icon-xs"
+                            aria-label={t('Delete road')}
+                            disabled={blocked || !road || road.read_only}
+                            onClick={remove}
+                        >
+                            <Trash2 />
+                        </Button>
+                    </Hint>
+                )}
+                {tool === 'split' && (
+                    <span className="text-primary">{t('Pick a split point')}</span>
+                )}
+                {tool === 'taper' && (
+                    <span className="text-primary">{t('Pick start and end on the road')}</span>
+                )}
+                {(tool === 'draw' || tool === 'ring') && (
+                    <>
+                        <Separator orientation="vertical" />
+                        <div className="traffic-fields">
+                            {tool === 'draw' ? (
+                                <>
+                                    <Numeric
+                                        label={t('Left lanes')}
+                                        value={o.left}
+                                        max={4}
+                                        min={o.right ? 0 : 1}
+                                        set={(left) => configure({ ...o, left })}
+                                    />
+                                    <Numeric
+                                        label={t('Right lanes')}
+                                        value={o.right}
+                                        max={4}
+                                        min={o.left ? 0 : 1}
+                                        set={(right) => configure({ ...o, right })}
+                                    />
+                                    <Button
+                                        size="xs"
+                                        variant="ghost"
+                                        aria-pressed={o.curve}
+                                        onClick={() => configure({ ...o, curve: !o.curve })}
+                                    >
+                                        <Waypoints />
+                                        {t('Curve')}
+                                    </Button>
+                                </>
+                            ) : (
+                                <>
+                                    <Numeric
+                                        label={t('Radius')}
+                                        value={o.radius}
+                                        min={10}
+                                        max={500}
+                                        set={(radius) => configure({ ...o, radius })}
+                                        unit="m"
+                                    />
+                                    <Numeric
+                                        label={t('Arms')}
+                                        value={o.arms}
+                                        min={3}
+                                        max={6}
+                                        set={(arms) => configure({ ...o, arms })}
+                                    />
+                                    <Numeric
+                                        label={t('Lanes')}
+                                        value={o.lanes}
+                                        min={1}
+                                        max={256}
+                                        set={(lanes) => configure({ ...o, lanes })}
+                                    />
+                                </>
+                            )}
+                            <label>
+                                {t('Crosswalks')}
+                                <Switch
+                                    size="sm"
+                                    checked={o.crossing}
+                                    onCheckedChange={(crossing) => configure({ ...o, crossing })}
+                                />
+                            </label>
+                        </div>
+                    </>
+                )}
+                {state && !state.editable && <span>{t('View only')}</span>}
+            </div>
+            <Button
+                size="xs"
+                disabled={!data.active?.driving_lanes || pending || data.create.isPending}
+                onClick={() => data.create.mutate({})}
+            >
+                <Play />
+                {t('Run network')}
+            </Button>
+        </div>
+    )
+}

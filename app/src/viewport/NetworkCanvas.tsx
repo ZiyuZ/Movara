@@ -1,3 +1,5 @@
+import { RoadOverlay } from '@/road/Overlay'
+import type { RoadEditor } from '@/road/useRoad'
 import { useLevelTransition } from './transition'
 import { Crossings } from './Crossings'
 import { Preview } from './Preview'
@@ -21,15 +23,20 @@ function Presented({ level, street }: { level: RefObject<boolean>; street: boole
     }, [level, street])
     return null
 }
-function Network({ view, points }: { view: NetworkView; points?: Vec3[] }) {
+function Network({
+    view,
+    points,
+    editor,
+}: {
+    editor?: RoadEditor
+    view: NetworkView
+    points?: Vec3[]
+}) {
     const { pending, presented } = useLevelTransition()
     const street = useCamera((s) => s.street)
-    const center = useMemo(
-        () => toThree(view.bounds_min).lerp(toThree(view.bounds_max), 0.5),
-        [view],
-    )
+    const center = useMemo(() => toThree(view.bounds_min).lerp(toThree(view.bounds_max), 0.5), [])
     const layers = useMemo(() => surfaces(view, center), [view, center])
-    const camera = useMemo(makePerspective, [view])
+    const camera = useMemo(makePerspective, [])
     const [warm, retain] = useState(false)
     useLayoutEffect(() => {
         if (street) retain(true)
@@ -39,6 +46,7 @@ function Network({ view, points }: { view: NetworkView; points?: Vec3[] }) {
     return (
         <>
             <CameraRig perspective={camera} transition={pending} view={view} center={center} />
+            {editor?.state && <RoadOverlay editor={editor} center={center} />}
             <Crossings view={view} center={center} />
             {points?.length ? <Preview points={points} center={center} /> : null}
             <Junctions view={view} center={center} />
@@ -50,7 +58,15 @@ function Network({ view, points }: { view: NetworkView; points?: Vec3[] }) {
         </>
     )
 }
-export default function NetworkCanvas({ view, points }: { view?: NetworkView; points?: Vec3[] }) {
+export default function NetworkCanvas({
+    view,
+    points,
+    editor,
+}: {
+    editor?: RoadEditor
+    view?: NetworkView
+    points?: Vec3[]
+}) {
     const { t } = useTranslation()
     const project = useUI((s) => s.projectId)
     return (
@@ -60,7 +76,7 @@ export default function NetworkCanvas({ view, points }: { view?: NetworkView; po
             onContextMenu={(e) => e.preventDefault()}
             fallback={<p>{t('WebGL 2 is unavailable')}</p>}
         >
-            {view && <Network key={project} view={view} points={points} />}
+            {view && <Network key={project} editor={editor} view={view} points={points} />}
         </Canvas>
     )
 }

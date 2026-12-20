@@ -13,6 +13,7 @@ pub(crate) type Snapshot = Arc<Frame>;
 
 #[derive(Clone)]
 pub(crate) struct Handle {
+    pub view: axum::body::Bytes,
     pub tx: mpsc::Sender<Action>,
     pub latest: watch::Receiver<Snapshot>,
     pub departures: mpsc::UnboundedSender<Uuid>,
@@ -68,6 +69,8 @@ pub(crate) fn period(dt: f64) -> Result<Duration, String> {
 impl Handle {
     pub fn start(
         project_id: Uuid,
+        revision: u64,
+        view: axum::body::Bytes,
         map: Arc<CompiledMap>,
         initial: InitialState,
         mode: Mode,
@@ -78,6 +81,7 @@ impl Handle {
         let info = SessionInfo {
             session_id: Uuid::new_v4(),
             project_id,
+            revision,
             run_id: Uuid::new_v4(),
             dt,
             mode,
@@ -105,6 +109,7 @@ impl Handle {
         tokio::spawn(runtime.run(input, left, interval));
         Ok((
             Self {
+                view,
                 tx,
                 latest: rx,
                 departures,

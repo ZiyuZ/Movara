@@ -255,6 +255,13 @@ impl PlanHistory {
     pub fn plan_history(&self) -> (bool, bool) {
         (!self.undo.is_empty(), !self.redo.is_empty())
     }
+    /// Reconcile references after a map change without creating a traffic edit
+    /// or clearing redo. Historical entries are checked when restored.
+    pub fn reconcile_current(&mut self, next: TrafficPlanSet) -> Result<(), CoreError> {
+        next.validate()?;
+        self.current = next;
+        Ok(())
+    }
     pub fn set_traffic_plans(&mut self, next: TrafficPlanSet) -> Result<(), CoreError> {
         next.validate()?;
         let h = self;
@@ -285,8 +292,11 @@ impl PlanHistory {
 }
 
 impl RoadProject {
-    pub fn into_plan_history(self) -> PlanHistory {
-        self.traffic
+    pub fn traffic_history(&self) -> &PlanHistory {
+        &self.traffic
+    }
+    pub fn traffic_history_mut(&mut self) -> &mut PlanHistory {
+        &mut self.traffic
     }
     pub fn traffic_plans(&self) -> &TrafficPlanSet {
         self.traffic.traffic_plans()

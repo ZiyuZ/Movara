@@ -6,10 +6,15 @@ import { useUI } from '@/store/uiStore'
 import { navigate } from '@/store/camera'
 
 type Edit = (set: TrafficPlanSet) => TrafficPlanSet
-export function useTraffic(id = '', editing: boolean, report: (reason: unknown) => void) {
+export function useTraffic(
+    id = '',
+    editing: boolean,
+    report: (reason: unknown) => void,
+    revision?: number,
+) {
     const cache = useQueryClient()
     const enabled = !!id && editing
-    const key = ['traffic', id]
+    const key = ['traffic', id, revision]
     const query = useQuery({
         queryKey: key,
         queryFn: () => api.getTrafficPlans(id),
@@ -27,7 +32,7 @@ export function useTraffic(id = '', editing: boolean, report: (reason: unknown) 
         select(undefined)
         stage(undefined)
     }
-    useEffect(reset, [id, editing, active])
+    useEffect(reset, [id, editing, active, revision])
     useEffect(() => {
         if (junction != null) reset()
     }, [junction])
@@ -44,8 +49,8 @@ export function useTraffic(id = '', editing: boolean, report: (reason: unknown) 
             const latest = cache.getQueryData<TrafficPlansState>(key)
             if (!latest) throw new Error('No project selected')
             return typeof edit === 'boolean'
-                ? api.moveTrafficHistory(id, edit)
-                : api.putTrafficPlans(id, edit(latest.plans))
+                ? api.moveTrafficHistory(id, { redo: edit, version: latest.version })
+                : api.putTrafficPlans(id, { plans: edit(latest.plans), version: latest.version })
         },
         onSuccess: async (result, edit) => {
             // A tab remount may have started a second read while the write was pending.
@@ -58,7 +63,14 @@ export function useTraffic(id = '', editing: boolean, report: (reason: unknown) 
             )
                 inspect()
         },
-        onError: report,
+        onError(error) {
+            report(error)
+            if (error instanceof api.VersionConflict) {
+                reset()
+                void cache.invalidateQueries({ queryKey: ['projects'] })
+                void cache.invalidateQueries({ queryKey: key })
+            }
+        },
     })
     const save = mutation.mutate
     function update(edit: (p: TrafficPlan) => TrafficPlan, done?: () => void) {
@@ -75,7 +87,7 @@ export function useTraffic(id = '', editing: boolean, report: (reason: unknown) 
         if (showRoute) navigate('fit')
     }, [showRoute])
     const preview = useQuery({
-        queryKey: ['preview', id, flow?.entry, flow?.exit],
+        queryKey: ['preview', id, revision, flow?.entry, flow?.exit],
         enabled: !!flow,
         staleTime: Infinity,
         queryFn: () => {

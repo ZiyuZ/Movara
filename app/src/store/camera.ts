@@ -1,3 +1,4 @@
+import type { Vec3 } from '@/generated'
 import { usePreferences } from './preferences'
 import { create } from 'zustand'
 import { useUI } from './uiStore'
@@ -9,6 +10,8 @@ interface CameraState {
     view: ViewMode
     projection: Projection
     target: Destination | null
+    point?: Vec3
+    distance?: number
     request: number
     street: boolean
 }
@@ -46,10 +49,12 @@ export function setProjection(projection: Projection) {
         target: null,
     }))
 }
-export function navigate(target: Destination) {
+export function navigate(target: Destination, point?: Vec3, distance?: number) {
     useCamera.setState((s) => ({
         view: s.view === 'ortho' ? 'ortho' : 'perspective',
         target,
+        point,
+        distance,
         request: s.request + 1,
     }))
 }

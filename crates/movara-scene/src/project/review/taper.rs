@@ -37,6 +37,7 @@ impl TaperProfile {
     }
 }
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Serialize)]
 pub struct TaperReview {
     pub lane: LaneKey,

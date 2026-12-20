@@ -156,7 +156,7 @@ Rust 的 `RoadProject::build` 和 `transact_build` 返回 `SceneBuild`。工作�
 
 ## 世界和会话
 
-**创建**。一个已加载工程可以创建多个运行会话。各会话共享只读的 `Arc<CompiledMap>`，独立持有随机源、主体、信号、事件队列与时钟。`project_id` 标识一次加载，`revision` 来自 v3 工程，OpenDRIVE 和场景包从零开始。
+**创建**。一个已编译路网的工程可以创建多个运行会话。各会话共享只读的 `Arc<CompiledMap>`，独立持有随机源、主体、信号、事件队列与时钟。`project_id` 标识一次加载，`revision` 来自 v3 工程，OpenDRIVE 和场景包从零开始。
 
 **推进**。锁步模式按接收顺序处理多个控制端的步进。实时模式按固定步长调度，错过墙钟节拍时保持物理步长。读取快照和连接窗口保持世界状态不变。
 
@@ -171,19 +171,35 @@ Rust 的 `RoadProject::build` 和 `transact_build` 返回 `SceneBuild`。工作�
 | HTTP 路径 | 方法和结果 |
 | --- | --- |
 | `/api/health` | `GET` 返回 `status`、`protocol_version`、`projects` 和 `sessions` 两项计数 |
-| `/api/projects` | `GET` 列出工程。`POST` 加载工程，返回 `project_id`、`revision`、名称和路网统计 |
+| `/api/projects` | `GET` 列出工程。`POST` 加载工程，返回 `project_id`、`revision`、`editable`、名称和路网统计 |
 | `/api/projects/{id}/network-view` | `GET` 返回可直接绘制的 `NetworkView` |
-| `/api/projects/{id}/traffic-plans` | `GET` 返回方案集、历史状态、车道端点、信号配时与预设。`PUT` 提交完整的 `TrafficPlanSet` 并返回更新后的状态 |
-| `/api/projects/{id}/traffic-plans/history` | `POST` 提交 `{"redo":false}` 撤销，传 `true` 重做 |
+| `/api/projects/{id}/road-state` | `GET` 返回编辑权限、修订、撤销与重做状态、道路与路口摘要、审查提示 |
+| `/api/projects/{id}/edits` | `POST` 提交 `edits` 数组。传 `preview: true` 返回候选 `NetworkView`，正式提交返回 `{info, state}` |
+| `/api/projects/{id}/history` | `POST` 提交 `{"redo":false}` 撤销道路事务，传 `true` 重做。返回 `{info, state}` |
+| `/api/projects/{id}/review/lanes` | `POST` 提交改变车道数的 `edits`，预检路口连接和转向限制的映射 |
+| `/api/projects/{id}/review/tapers` | `GET` 指定 `design_kmh`，按 DB 4201/T 702-2024 审查渐变段，返回长度与建议值 |
+| `/api/projects/{id}/export/project` | `GET` 返回含历史记录的 v3 工程 JSON |
+| `/api/projects/{id}/export/xodr` | `GET` 返回 OpenDRIVE 1.9 的 `xml` 与 `warnings` |
+| `/api/projects/{id}/traffic-plans` | `GET` 返回 `version`、方案集、历史状态、车道端点、信号配时与预设。`PUT` 原样带回 `version`，用 `plans` 提交完整的 `TrafficPlanSet` |
+| `/api/projects/{id}/traffic-plans/history` | `POST` 提交 `version` 和 `redo`。传 `false` 撤销，传 `true` 重做 |
 | `/api/projects/{id}/route-preview` | `POST` 提交 `entry` 与 `exit` 两个 `LaneKey`，返回 `reachable` 与三维路径点 `points` |
 | `/api/projects/{id}` | `DELETE` 释放工程与显示缓存，已有会话保留地图引用 |
 | `/api/sessions` | `GET` 列出活跃会话。`POST` 创建会话，返回会话摘要与首帧 `snapshot` |
 | `/api/sessions/{id}` | `GET` 返回摘要与最新快照。`DELETE` 结束会话并断开订阅 |
+| `/api/sessions/{id}/network-view` | `GET` 返回该会话创建时固定的路网视图 |
 | `/api/sessions/{id}/reset` | `POST` 提交当前运行身份，如 `{"run_id":"0f037d27-e6a1-4705-a893-20ca2318a892"}`，返回新运行的首帧 |
 
 加载时提交 `{"path":"assets/maps/HarborAvenue.movara.json"}`，路径由服务端解析。可用后缀为 `.movara.json`、`.xodr` 和 `.movara.scene`。直接提交内容时，用 `project` 字段传 v3 工程对象或用 `xodr` 字段传 XML 字符串。请求体上限为 64 MiB。
 
+新建工程时提交 `{"blank":{"name":"Campus"}}`。空工程的道路列表与视图几何为空，可以保存工程，画出可运行路网后再创建会话。v3 工程和 OpenDRIVE 持有可编辑的 `RoadProject`。编译包 `.movara.scene` 提供只读道路视图。
+
+道路编辑、历史操作和审查可携带当前 `revision`，修订冲突返回 HTTP 409。例如提交 `{"revision":0,"edits":[{"kind":"draw_road","start":[-60,0],"end":[60,0],"counts":[1,1],"crossing":true}]}` 绘制第一条道路。`counts` 按参考线正向和反向排列。预览在候选副本上编译。正式事务成功后原子发布新修订、地图索引和视图。运行会话固定使用创建时的修订和地图，重置沿用该修订。要运行修改后的路网，请创建新会话。
+
 工程从 v3 文件继承交通方案及历史，其他来源使用内存中的默认方案。服务端验证起终车道和可达性后更新方案，保持路网修订与编译地图不变。卸载工程时释放方案和历史，源文件保持原样。
+
+交通写入和历史操作共用版本号。例如，撤销请求可写为 `{"version":{"revision":7,"traffic_revision":3},"redo":false}`。`revision` 标识路网修订，`traffic_revision` 标识本次工程加载期间的方案变更。每次成功后使用响应中的新版本。服务端在锁外校验或编译候选结果，发布前复查两项修订。遇到 HTTP 409 时，重新读取最新状态再编辑。
+
+道路变更和道路历史操作会复核各方案的起讫车流、路口配时、指定参与者和标志时间窗。失效引用随新修订一同移除，工程审查显示提示。此操作独立于交通历史，恢复交通历史时按当前路网再次复核。撤销道路操作只还原道路几何和相关道路配置。
 
 用加载结果中的 `project_id` 创建会话。`plan_index` 从零开始，指定要运行的方案。请求中的 `scenario` 优先于方案。两者均省略时，服务端采用启动时显式指定的 `--scenario`，未指定时使用工程当前方案。会话持有创建时的方案副本，按仿真时间调度发车、行人和天气事件。可选字段 `mode`、`dt` 和 `scenario` 分别覆盖服务端默认推进模式、步长和整份[实验配置](core/scenario_events.md#scenariojson-场景文件集成)。默认锁步，步长 0.02 秒。`dt` 必须有限，满足 `0 < dt <= 1` 秒，转换为服务端时钟周期后至少为 1 纳秒。
 

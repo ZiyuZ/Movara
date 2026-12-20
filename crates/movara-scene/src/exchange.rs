@@ -13,7 +13,8 @@ use crate::{RoadProject, invalid};
 use movara_core::{CoreError, RoadNetwork, road_layout::*};
 use xmlwriter::{Indent, Options, XmlWriter};
 
-#[derive(Debug)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[derive(Debug, serde::Serialize)]
 pub struct XodrExport {
     pub xml: String,
     /// Details retained by the project, outside the static exchange profile.

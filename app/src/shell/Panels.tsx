@@ -21,7 +21,6 @@ import {
     Waypoints,
 } from 'lucide-react'
 import { toast } from 'sonner'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
@@ -346,10 +345,6 @@ export function Inspector({ data }: { data: WorkspaceData }) {
                                     label={t('Maximum elevation')}
                                     value={n ? n.bounds_max.z.toFixed(2) + ' m' : '—'}
                                 />
-                                <div className="mt-3 flex justify-between items-center text-muted-foreground">
-                                    {t('Road editing')}
-                                    <Badge variant="secondary">{t('View only')}</Badge>
-                                </div>
                             </section>
                         )}
                         {selected === 'entity' ? (

@@ -1,13 +1,16 @@
 //! Shared HTTP and WebSocket simulation host.
 mod http;
 mod project;
+mod roads;
+pub use roads::{RoadEdits, RoadHistory, RoadUpdate};
 pub mod protocol;
 mod runtime;
 mod scenario;
 mod traffic;
 mod ws;
 pub use traffic::{
-    HistoryRequest, RoutePreviewRequest, RoutePreviewResponse, TrafficLaneOption, TrafficPlansState,
+    HistoryRequest, RoutePreviewRequest, RoutePreviewResponse, TrafficLaneOption,
+    TrafficPlansState, TrafficWrite,
 };
 
 pub use http::{ApiError, HealthResponse, Host, ResetRequest, SessionRequest};

@@ -1,0 +1,150 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useState, useRef } from 'react'
+import { useUI } from '@/store/uiStore'
+import { navigate, selectJunction } from '@/store/camera'
+import type { ProjectInfo, LayoutEdit, RoadSummary } from '@/generated'
+import * as api from '@/api/http'
+
+export type RoadTool = 'select' | 'draw' | 'ring' | 'split' | 'taper'
+export function roadShortcut(e: KeyboardEvent) {
+    if (e.defaultPrevented || e.isComposing || useUI.getState().palette) return false
+    const selector =
+        'input,textarea,select,[contenteditable],[role=combobox][aria-expanded=true],[role=dialog],[role=alertdialog],[role=menu],[role=listbox]'
+    return (
+        !(e.target instanceof Element && e.target.closest(selector)) &&
+        !document.activeElement?.closest(selector)
+    )
+}
+export function useRoad(
+    project: ProjectInfo | undefined,
+    active: boolean,
+    report: (e: unknown) => void,
+) {
+    const cache = useQueryClient()
+    const id = project?.project_id
+    const query = useQuery({
+        queryKey: ['road', id, project?.revision],
+        queryFn: () => api.roadState(id!),
+        enabled: !!id && active,
+        staleTime: Infinity,
+        gcTime: 30_000,
+    })
+    const state = query.data
+    const [tool, setTool] = useState<RoadTool>('select')
+    const [selected, select] = useState<string>()
+    const [options, configure] = useState({
+        left: 1,
+        right: 1,
+        crossing: true,
+        curve: false,
+        to: 2,
+        side: -1,
+        radius: 24,
+        arms: 4,
+        lanes: 1,
+    })
+    const junctionId = useUI((s) => s.junctionId)
+    const junction = state?.junctions.find((j) => j.index === junctionId)
+    const road = junction ? undefined : state?.roads.find((r) => r.id === selected)
+    function pick(r?: RoadSummary, focus = false) {
+        select(r?.id)
+        useUI.setState({ selected: 'project', junctionId: undefined, inspector: true })
+        if (focus && r)
+            navigate('focus', r.path[Math.floor(r.path.length / 2)], Math.max(36, r.length * 1.2))
+    }
+    function junctionAt(index: number, focus = false) {
+        select(undefined)
+        selectJunction(index)
+        if (focus) navigate('focus')
+    }
+    useEffect(() => {
+        select(undefined)
+        setTool('select')
+    }, [active, id])
+    useEffect(() => {
+        if (junctionId !== undefined) select(undefined)
+    }, [junctionId])
+    const locked = useRef(false)
+    const mutation = useMutation({
+        mutationFn: async (action: LayoutEdit[] | boolean) => {
+            if (!state || !id) throw Error('No project selected')
+            const revision = state.revision
+            return typeof action === 'boolean'
+                ? api.roadHistory(id, { redo: action, revision })
+                : api.editRoads(id, { edits: action, preview: false, revision })
+        },
+        onSuccess: async ({ info, state: next }, action) => {
+            const id = info.project_id
+            await cache.cancelQueries({ queryKey: ['projects'] })
+            cache.setQueryData(['road', id, next.revision], next)
+            await cache.fetchQuery({
+                queryKey: ['network', id, next.revision],
+                queryFn: () => api.getNetworkView(info.project_id),
+                staleTime: Infinity,
+            })
+            cache.setQueryData<ProjectInfo[]>(['projects'], (list) =>
+                list?.map((p) => (p.project_id === id && p.revision <= info.revision ? info : p)),
+            )
+            void cache.invalidateQueries({ queryKey: ['traffic', id] })
+            if (useUI.getState().projectId !== id || useUI.getState().mode !== 'road') return
+            const added = next.roads.find((r) => !state?.roads.some((old) => old.id === r.id))
+            if (typeof action !== 'boolean' && added) pick(added)
+            else if (road && !next.roads.some((r) => r.id === road.id)) pick()
+            if (junction && !next.junctions.some((j) => j.id === junction.id)) pick()
+            if (tool === 'split' || tool === 'taper' || tool === 'ring') setTool('select')
+        },
+        onError(e) {
+            report(e)
+            void cache.invalidateQueries({ queryKey: ['projects'] })
+        },
+        onSettled() {
+            locked.current = false
+        },
+    })
+    function submit(action: LayoutEdit[] | boolean) {
+        if (locked.current || !state?.editable) return
+        locked.current = true
+        mutation.mutate(action)
+    }
+    function remove() {
+        if (road && !road.read_only) submit([{ kind: 'delete_selection', ids: [road.id] }])
+    }
+    useEffect(() => {
+        if (!active || !state?.editable) return
+        function key(e: KeyboardEvent) {
+            if (!roadShortcut(e) || e.altKey) return
+            if (e.ctrlKey || e.metaKey) {
+                if (e.key.toLowerCase() === 'z') {
+                    e.preventDefault()
+                    if (e.shiftKey ? state?.can_redo : state?.can_undo) submit(e.shiftKey)
+                }
+                return
+            }
+            if (e.repeat) return
+            if (e.key.toLowerCase() === 'r') setTool('draw')
+            if (e.key.toLowerCase() === 'v') setTool('select')
+            if (e.key === 'Delete' || e.key === 'Backspace') {
+                e.preventDefault()
+                if (tool === 'select') remove()
+            }
+        }
+        window.addEventListener('keydown', key)
+        return () => window.removeEventListener('keydown', key)
+    })
+    return {
+        state,
+        error: query.error,
+        tool,
+        setTool,
+        options,
+        configure,
+        pick,
+        junctionAt,
+        road,
+        junction,
+        submit,
+        remove,
+        pending: mutation.isPending,
+    }
+}
+export type RoadEditor = ReturnType<typeof useRoad>

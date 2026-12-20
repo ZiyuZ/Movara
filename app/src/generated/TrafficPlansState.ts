@@ -4,5 +4,6 @@ import type { JunctionTiming } from "./JunctionTiming";
 import type { TrafficLaneOption } from "./TrafficLaneOption";
 import type { TrafficPlan } from "./TrafficPlan";
 import type { TrafficPlanSet } from "./TrafficPlanSet";
+import type { TrafficVersion } from "./TrafficVersion";
 
-export type TrafficPlansState = { plans: TrafficPlanSet, can_undo: boolean, can_redo: boolean, entries: Array<TrafficLaneOption>, exits: Array<TrafficLaneOption>, timings: { [key in string]: JunctionTiming }, default_timing: JunctionTiming, template: TrafficPlan, weather: { [key in string]: EnvironmentState }, };
+export type TrafficPlansState = { version: TrafficVersion, plans: TrafficPlanSet, can_undo: boolean, can_redo: boolean, entries: Array<TrafficLaneOption>, exits: Array<TrafficLaneOption>, timings: { [key in string]: JunctionTiming }, default_timing: JunctionTiming, template: TrafficPlan, weather: { [key in string]: EnvironmentState }, };

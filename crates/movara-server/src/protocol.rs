@@ -61,6 +61,7 @@ pub struct Request {
 pub struct SessionInfo {
     pub session_id: Uuid,
     pub project_id: Uuid,
+    pub revision: u64,
     pub run_id: Uuid,
     pub mode: Mode,
     pub dt: f64,

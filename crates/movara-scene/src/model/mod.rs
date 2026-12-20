@@ -57,6 +57,7 @@ pub struct ReferenceControl {
 /// Anchor heading (radians), incoming and outgoing lengths (metres).
 /// Independent guides also specify incoming and outgoing bearings (radians).
 /// All directions point along increasing road station.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum RoadTangent {

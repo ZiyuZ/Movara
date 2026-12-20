@@ -25,6 +25,13 @@ function Welcome({ data }: { data: WorkspaceData }) {
         <div className="welcome">
             <div className="flex items-center justify-between mb-6">
                 <h1>{t('Open a project')}</h1>
+                <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => data.load.mutate({ blank: { name: t('Untitled') } })}
+                >
+                    {t('New project')}
+                </Button>
                 <Button size="sm" variant="outline" onClick={() => data.file.current?.click()}>
                     <FolderOpen />
                     {t('Open file')}
@@ -57,7 +64,7 @@ function Welcome({ data }: { data: WorkspaceData }) {
 
 export function Viewport({ data }: { data: WorkspaceData }) {
     const { t } = useTranslation()
-    const { projectId, mode } = useUI()
+    const { projectId, mode, sessionId } = useUI()
     const view = data.network.data
     const busy =
         data.network.isFetching ||
@@ -68,6 +75,7 @@ export function Viewport({ data }: { data: WorkspaceData }) {
         <div className="viewport">
             <Suspense fallback={<div />}>
                 <NetworkCanvas
+                    editor={mode === 'road' ? data.road : undefined}
                     view={view}
                     points={data.traffic.flow ? data.traffic.preview.data?.points : undefined}
                 />
@@ -78,16 +86,28 @@ export function Viewport({ data }: { data: WorkspaceData }) {
                 <p className="overlay">{diagnostic(data.network.error)}</p>
             ) : !projectId ? (
                 <Welcome data={data} />
-            ) : !data.active ? (
+            ) : data.active?.editable &&
+              !data.active.driving_lanes &&
+              mode !== 'road' &&
+              (mode === 'traffic' || !sessionId) ? (
+                <Button
+                    className="absolute top-1/2 left-1/2 -translate-x-1/2"
+                    size="sm"
+                    onClick={() => useUI.getState().switchMode('road')}
+                >
+                    {t('Draw a road first')}
+                    <ArrowUpRight />
+                </Button>
+            ) : !data.active && !view ? (
                 <p className="overlay">{t('Project unavailable on server')}</p>
             ) : null}
-            {view && <ViewTools />}
+            {view && <ViewTools editor={mode === 'road' ? data.road : undefined} />}
             {view && (mode === 'drive' || mode === 'simulate') && <DriveHud data={data} />}
             {view && (mode === 'simulate' || mode === 'drive') && <Collision data={data} compact />}
         </div>
     )
 }
-function ViewTools() {
+function ViewTools({ editor }: { editor?: WorkspaceData['road'] }) {
     const { t } = useTranslation()
     const showScale = usePreferences((s) => s.scale)
     const { view, street, projection } = useCamera()
@@ -165,8 +185,12 @@ function ViewTools() {
                         variant="ghost"
                         size="icon-xs"
                         aria-label={t('Focus selection')}
-                        disabled={entityId === undefined && junctionId === undefined}
-                        onClick={() => navigate('focus')}
+                        disabled={
+                            !editor?.road && entityId === undefined && junctionId === undefined
+                        }
+                        onClick={() =>
+                            editor?.road ? editor.pick(editor.road, true) : navigate('focus')
+                        }
                     >
                         <LocateFixed />
                     </Button>

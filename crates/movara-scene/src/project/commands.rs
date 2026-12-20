@@ -1,5 +1,6 @@
 //! Serializable authoring commands and junction overrides.
 use super::*;
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RoadSettings {
@@ -7,6 +8,7 @@ pub struct RoadSettings {
     pub types: Option<Vec<RoadType>>,
 }
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum LayoutEdit {
@@ -19,16 +21,19 @@ pub enum LayoutEdit {
         counts: [usize; 2],
         target: Option<[usize; 2]>,
     },
+    #[cfg_attr(feature = "ts-export", ts(skip))]
     RoadObject {
         road: String,
         id: String,
         set: RoadObjectSettings,
     },
+    #[cfg_attr(feature = "ts-export", ts(skip))]
     SignalPosition {
         road: String,
         id: String,
         position: Option<movara_core::road_layout::SignalPosition>,
     },
+    #[cfg_attr(feature = "ts-export", ts(skip))]
     Signal {
         road: String,
         id: String,
@@ -101,10 +106,12 @@ pub enum LayoutEdit {
         id: String,
         control: Option<JunctionControl>,
     },
+    #[cfg_attr(feature = "ts-export", ts(skip))]
     JunctionApproaches {
         id: String,
         approaches: Vec<ApproachLayout>,
     },
+    #[cfg_attr(feature = "ts-export", ts(skip))]
     JunctionGeometry {
         id: String,
         geometry: Option<JunctionGeometry>,
@@ -115,6 +122,7 @@ pub enum LayoutEdit {
         via: movara_core::LaneKey,
         allowed: bool,
     },
+    #[cfg_attr(feature = "ts-export", ts(skip))]
     JunctionMovements {
         id: String,
         links: BTreeSet<MovementRule>,
@@ -130,6 +138,7 @@ pub enum LayoutEdit {
         id: String,
         index: usize,
     },
+    #[cfg_attr(feature = "ts-export", ts(skip))]
     ReferenceControls {
         id: String,
         controls: Vec<ReferenceControl>,
@@ -205,6 +214,7 @@ pub enum LayoutEdit {
         count: usize,
         mode: movara_core::road_layout::TaperMode,
     },
+    #[cfg_attr(feature = "ts-export", ts(skip))]
     RoadTapers {
         road: String,
         lane: i32,
@@ -256,12 +266,14 @@ pub enum LayoutEdit {
         id: String,
         set: RoadSettings,
     },
+    #[cfg_attr(feature = "ts-export", ts(skip))]
     LaneAccess {
         road: String,
         section: usize,
         lane: i32,
         access: Vec<movara_core::road_layout::LaneAccess>,
     },
+    #[cfg_attr(feature = "ts-export", ts(skip))]
     LaneSpeeds {
         road: String,
         section: usize,

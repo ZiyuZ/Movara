@@ -48,7 +48,7 @@ export function CameraRig({
             request,
             // A new project starts fitted. Resizing a side panel preserves user navigation.
         }),
-        [view],
+        [],
     )
     const { flat } = state
     const size = useThree((s) => s.size),
@@ -65,7 +65,7 @@ export function CameraRig({
         state.request = request
         const p = state.point.set(0, 0, 0)
         const { entityId, junctionId } = useUI.getState()
-        const destination = useCamera.getState().target
+        const { target: destination, point: requested, distance: range } = useCamera.getState()
         if (!state.first && destination === 'north') {
             c.normalizeRotations()
             c.rotateAzimuthTo(0, true)
@@ -73,18 +73,18 @@ export function CameraRig({
         }
         const focus = !state.first && destination === 'focus'
         const point = focus
-            ? junctionId !== undefined
-                ? view.junction_centers[junctionId]
-                : frameBuffer.latest()?.snapshot.entities.find((e) => e.id === entityId)?.pose
-                      .position
+            ? (requested ??
+              (junctionId !== undefined
+                  ? view.junction_centers[junctionId]
+                  : frameBuffer.latest()?.snapshot.entities.find((e) => e.id === entityId)?.pose
+                        .position))
             : undefined
         if (point) toThree(point, p).sub(center)
         const { bounds_max: a, bounds_min: b } = view
+        if (!point) toThree(a, p).lerp(toThree(b), 0.5).sub(center)
         const gutter = Math.min(0.34, 244 / size.width)
         const distance = point
-            ? junctionId === undefined
-                ? 18
-                : 57
+            ? (range ?? (junctionId === undefined ? 18 : 57))
             : (Math.max((a.x - b.x) / (perspective.aspect * (1 - 2 * gutter)), a.y - b.y, 20) *
                   0.57) /
               tangent

@@ -375,7 +375,7 @@ pub struct SidewalkEnd {
 }
 /// Geometry shared by renderers and surface queries, without routing or conflict tables.
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct NetworkView {
     pub bounds_min: Vec3,
     pub bounds_max: Vec3,

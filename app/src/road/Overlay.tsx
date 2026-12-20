@@ -1,0 +1,485 @@
+import { useTranslation } from 'react-i18next'
+import { useLayoutEffect, useState, useRef, useMemo } from 'react'
+import { useThree } from '@react-three/fiber'
+import { DraftLine } from './DraftLine'
+import { Html } from '@react-three/drei/web/Html.js'
+import { Plane, Raycaster, Vector2, Vector3, ArcCurve } from 'three'
+import { toThree, toMovara } from '@/lib/coords'
+import { roadShortcut, type RoadEditor } from './useRoad'
+import type { RoadSummary, Vec3 } from '@/generated'
+
+type XY = [number, number]
+type Cursor = { point: XY; snapped: boolean; station?: number }
+const xy = (p: Vec3): XY => [p.x, p.y]
+function nearest(road: RoadSummary, x: number, y: number) {
+    let distance = Infinity,
+        station = 0
+    const path = road.path
+    for (let i = 1; i < path.length; i++) {
+        const a = path[i - 1],
+            b = path[i],
+            dx = b.x - a.x,
+            dy = b.y - a.y
+        const t = Math.min(
+            1,
+            Math.max(0, ((x - a.x) * dx + (y - a.y) * dy) / (dx * dx + dy * dy || 1)),
+        )
+        const d = (x - a.x - dx * t) ** 2 + (y - a.y - dy * t) ** 2
+        if (d < distance) {
+            distance = d
+            station = i - 1 + t
+        }
+    }
+    const i = Math.min(path.length - 2, Math.floor(station))
+    const a = path[i],
+        b = path[i + 1]
+    return {
+        distance: Math.sqrt(distance),
+        station: (road.length * station) / (path.length - 1),
+        point: [a.x + (b.x - a.x) * (station - i), a.y + (b.y - a.y) * (station - i)] as XY,
+        z: a.z + (b.z - a.z) * (station - i),
+    }
+}
+// Fit the same three-point circle as DrawRoad. Degenerate picks stay a polyline
+// until the server validates the final transaction.
+function arc(points: Vector3[]) {
+    const [a, b, c] = points
+    const u = b.x - a.x,
+        v = b.z - a.z,
+        w = c.x - a.x,
+        h = c.z - a.z
+    const cross = u * h - v * w
+    if (Math.abs(cross) < 1e-6) return points
+    const x = a.x + ((u * u + v * v) * h - (w * w + h * h) * v) / (2 * cross)
+    const z = a.z + ((w * w + h * h) * u - (u * u + v * v) * w) / (2 * cross)
+    const angle = (p: Vector3) => Math.atan2(p.z - z, p.x - x)
+    const curve = new ArcCurve(x, z, Math.hypot(a.x - x, a.z - z), angle(a), angle(c), cross < 0)
+    return [
+        ...curve.getPoints(64).map((p, i) => new Vector3(p.x, a.y + ((c.y - a.y) * i) / 64, p.y)),
+        ...points.slice(3),
+    ]
+}
+function move(editor: RoadEditor, r: RoadSummary, index: number, p: XY) {
+    const id = r.id
+    if (r.imported) {
+        const [x, y] = r.controls[index],
+            [dx, dy] = r.offsets[index]
+        editor.submit([
+            { kind: 'move_reference_point', id, index, offset: [dx + p[0] - x, dy + p[1] - y] },
+        ])
+    } else {
+        const points = r.controls.slice()
+        points[index] = p
+        if (
+            r.controls.length > 2 &&
+            r.controls[0].every((n, i) => n === r.controls.at(-1)![i]) &&
+            (index === 0 || index === points.length - 1)
+        )
+            points[0] = points[points.length - 1] = p
+        if (r.axis === 'Arc' || (r.axis === 'Line' && points.length > 2)) {
+            const end = r.axis === 'Arc' ? 2 : 1
+            editor.submit([
+                {
+                    kind: 'road',
+                    id,
+                    start: points[0],
+                    through: end === 2 ? points[1] : null,
+                    end: points[end],
+                    extensions: points.slice(end + 1),
+                    crossing: r.crossing,
+                },
+            ])
+            return
+        }
+        editor.submit([{ kind: 'road_path', id, points, radii: r.radii, tangents: r.tangents }])
+    }
+}
+function marker(p: Vector3, key: number, hot: boolean, label?: string) {
+    return (
+        <Html
+            key={key}
+            wrapperClass="pointer-events-none"
+            center
+            position={p}
+            pointerEvents="none"
+            zIndexRange={[2, 1]}
+        >
+            <div className={'road-node' + (hot ? ' snapped' : '')}>
+                {label && <span>{label}</span>}
+            </div>
+        </Html>
+    )
+}
+
+export function RoadOverlay({ editor, center }: { editor: RoadEditor; center: Vector3 }) {
+    const { t } = useTranslation()
+    const canvas = useThree((s) => s.gl.domElement)
+    const get = useThree((s) => s.get)
+    const { state, road, tool, options: o } = editor
+    const current = useRef(editor)
+    current.current = editor
+    const [points, setPoints] = useState<XY[]>([])
+    const [cursor, hover] = useState<Cursor>()
+    const [moving, drag] = useState<number>()
+    const local = (p: XY, z = 0) => toThree({ x: p[0], y: p[1], z }).sub(center)
+    const line = useMemo(() => road?.path.map((p) => toThree(p).sub(center)), [road, center])
+    useLayoutEffect(() => {
+        if (!state) return
+        const { roads, junctions } = state
+        const ray = new Raycaster(),
+            plane = new Plane(new Vector3(0, 1, 0), center.y)
+        const mouse = new Vector2()
+        let pressed: Vector2 | undefined, index: number | undefined
+        let anchors: XY[] = []
+        let elevation = 0
+        let captured: number | undefined
+        function release() {
+            if (captured !== undefined && canvas.hasPointerCapture(captured))
+                canvas.releasePointerCapture(captured)
+            captured = undefined
+        }
+        const clear = () => {
+            release()
+            anchors = []
+            index = undefined
+            pressed = undefined
+            elevation = 0
+            setPoints([])
+            hover(undefined)
+            drag(undefined)
+        }
+        clear()
+        const cancel = () => {
+            clear()
+            current.current.setTool('select')
+        }
+        const pos = (e: PointerEvent) => new Vector2(e.clientX, e.clientY)
+        function locate(e: PointerEvent) {
+            const rect = canvas.getBoundingClientRect(),
+                camera = get().camera
+            mouse.set(
+                (2 * (e.clientX - rect.left)) / rect.width - 1,
+                1 - (2 * (e.clientY - rect.top)) / rect.height,
+            )
+            ray.setFromCamera(mouse, camera)
+            plane.constant = center.y - elevation
+            // Both representations use the same elevated road triangles.
+            const mesh =
+                index === undefined && tool !== 'draw' && tool !== 'ring'
+                    ? get().scene.getObjectByName('road-bed')
+                    : undefined
+            const surface = mesh && ray.intersectObject(mesh, false)[0]?.point
+            const hit = surface ?? ray.ray.intersectPlane(plane, new Vector3())
+            if (!hit) return
+            const { x, y, z } = toMovara(hit.add(center))
+            const px =
+                (2 / (rect.height * camera.projectionMatrix.elements[5])) *
+                ('isOrthographicCamera' in camera ? 1 : ray.ray.origin.distanceTo(hit.sub(center)))
+            return { x, y, px, z: surface ? z : undefined }
+        }
+        function handle(e: PointerEvent) {
+            if (!road || road.read_only || tool !== 'select') return -1
+            const bounds = canvas.getBoundingClientRect()
+            return road.controls.findIndex(([x, y]) => {
+                const v = local([x, y], nearest(road, x, y).z).project(get().camera)
+                return (
+                    Math.hypot(
+                        ((v.x + 1) * bounds.width) / 2 + bounds.left - e.clientX,
+                        ((1 - v.y) * bounds.height) / 2 + bounds.top - e.clientY,
+                    ) < 10
+                )
+            })
+        }
+        function snap({ x, y, px }: { x: number; y: number; px: number }, shift: boolean): Cursor {
+            if ((tool === 'split' || tool === 'taper') && road) {
+                const p = nearest(road, x, y)
+                return { point: p.point, station: p.station, snapped: true }
+            }
+            let limit = Math.min(px * 12, 8),
+                point: XY = [x, y]
+            let snapped = false
+            const test = (q: XY) => {
+                const d = Math.hypot(q[0] - x, q[1] - y)
+                if (d < limit) {
+                    limit = d
+                    point = q
+                    snapped = true
+                }
+            }
+            for (const j of junctions) test(xy(j.center))
+            for (const r of roads) {
+                if (r.read_only || (index !== undefined && road === r)) continue
+                test(xy(r.path[0]))
+                test(xy(r.path[r.path.length - 1]))
+            }
+            if (!snapped && tool !== 'ring')
+                for (const r of roads) {
+                    if (r.read_only || (index !== undefined && road === r)) continue
+                    test(nearest(r, x, y).point)
+                }
+            const anchor = index !== undefined ? road?.controls[index] : anchors.at(-1)
+            if (anchor && (!snapped || shift)) {
+                const [a, b] = anchor
+                if (shift || Math.min(Math.abs(x - a), Math.abs(y - b)) < px * 5) {
+                    point = Math.abs(x - a) > Math.abs(y - b) ? [point[0], b] : [a, point[1]]
+                    snapped = true
+                }
+            }
+            return { point, snapped }
+        }
+        function down(e: PointerEvent) {
+            if (e.button === 2 && (tool !== 'select' || index !== undefined)) {
+                e.stopImmediatePropagation()
+                cancel()
+                return
+            }
+            if (captured !== undefined || e.button !== 0 || current.current.pending) return
+            pressed = pos(e)
+            const i = handle(e)
+            if (i >= 0 && road) {
+                index = i
+                drag(i)
+                elevation = nearest(road, ...road.controls[i]).z
+            }
+            if (tool !== 'select' || index !== undefined) {
+                e.stopImmediatePropagation()
+                canvas.setPointerCapture(e.pointerId)
+                captured = e.pointerId
+            }
+        }
+        function update(e: PointerEvent) {
+            if (captured !== undefined && captured !== e.pointerId) return
+            if (tool === 'select' && index === undefined) {
+                canvas.style.cursor = handle(e) >= 0 ? 'grab' : ''
+                return
+            }
+            const p = locate(e)
+            if (p) hover(snap(p, e.shiftKey))
+        }
+        function up(e: PointerEvent) {
+            if (e.button !== 0 || !pressed || (captured !== undefined && captured !== e.pointerId))
+                return
+            release()
+            const ed = current.current,
+                opts = ed.options
+            const travel = pressed.distanceTo(pos(e))
+            pressed = undefined
+            if (index !== undefined || tool !== 'select') e.stopImmediatePropagation()
+            const hit = locate(e)
+            if (!hit || ed.pending) {
+                clear()
+                return
+            }
+            if (index !== undefined) {
+                if (road && travel > 2) move(ed, road, index, snap(hit, e.shiftKey).point)
+                clear()
+                return
+            }
+            if (travel > 5) return
+            const { point, station } = snap(hit, e.shiftKey)
+            if (tool === 'draw') {
+                if (anchors.length < (opts.curve ? 2 : 1)) {
+                    anchors = [...anchors, point]
+                    setPoints(anchors)
+                    return
+                }
+                ed.submit([
+                    {
+                        kind: 'draw_road',
+                        start: anchors[0],
+                        through: opts.curve ? anchors[1] : null,
+                        end: point,
+                        crossing: opts.crossing,
+                        counts: [opts.right, opts.left],
+                        target: null,
+                    },
+                ])
+                clear()
+            } else if (tool === 'ring') {
+                ed.submit([
+                    {
+                        kind: 'create_roundabout',
+                        center: point,
+                        radius: opts.radius,
+                        width: 3.5,
+                        arms: opts.arms,
+                        lanes: opts.lanes,
+                        length: 50,
+                        rotation: 0,
+                        crossing: opts.crossing,
+                    },
+                ])
+                clear()
+            } else if (tool === 'split' && road && station !== undefined) {
+                let next = 1
+                const ids = new Set(roads.map((r) => r.id))
+                while (ids.has(String(next))) next++
+                ed.submit([{ kind: 'split_road', id: road.id, station, new_id: String(next) }])
+            } else if (tool === 'taper' && road && station !== undefined) {
+                if (!anchors.length) {
+                    anchors = [point]
+                    setPoints(anchors)
+                    return
+                }
+                ed.submit([
+                    {
+                        kind: 'road_lane_count',
+                        road: road.id,
+                        side: opts.side,
+                        start: nearest(road, ...anchors[0]).station,
+                        end: station,
+                        count: opts.to,
+                        mode: 'shared',
+                    },
+                ])
+                clear()
+            } else {
+                const { x, y, px, z } = hit
+                const j = junctions.find(
+                    (j) =>
+                        (z === undefined || Math.abs(z - j.center.z) < 2) &&
+                        Math.hypot(x - j.center.x, y - j.center.y) < Math.max(7, px * 9),
+                )
+                if (j) {
+                    ed.junctionAt(j.index)
+                    return
+                }
+                let best = Infinity,
+                    r: RoadSummary | undefined
+                for (const candidate of roads) {
+                    const sample = nearest(candidate, x, y)
+                    const d = Math.hypot(sample.distance, z === undefined ? 0 : (sample.z - z) * 3)
+                    if (
+                        d < best &&
+                        d <
+                            Math.max(
+                                px * 7,
+                                candidate.width * Math.max(candidate.left, candidate.right) + 1.8,
+                            )
+                    ) {
+                        r = candidate
+                        best = d
+                    }
+                }
+                ed.pick(r)
+            }
+        }
+        const key = (e: KeyboardEvent) => {
+            if (e.key === 'Escape' && roadShortcut(e)) cancel()
+        }
+        const click = (e: MouseEvent) => {
+            if (tool !== 'select') e.stopImmediatePropagation()
+        }
+        canvas.style.cursor = tool === 'select' ? '' : 'crosshair'
+        canvas.addEventListener('pointerdown', down, true)
+        canvas.addEventListener('pointermove', update, true)
+        canvas.addEventListener('pointerup', up, true)
+        canvas.addEventListener('pointercancel', clear)
+        canvas.addEventListener('click', click, true)
+        window.addEventListener('keydown', key)
+        window.addEventListener('blur', clear)
+        return () => {
+            release()
+            canvas.style.cursor = ''
+            canvas.removeEventListener('pointerdown', down, true)
+            canvas.removeEventListener('pointermove', update, true)
+            canvas.removeEventListener('pointerup', up, true)
+            canvas.removeEventListener('pointercancel', clear)
+            canvas.removeEventListener('click', click, true)
+            window.removeEventListener('keydown', key)
+            window.removeEventListener('blur', clear)
+        }
+    }, [canvas, get, center, state, tool, road, o.curve])
+    const prompt =
+        tool === 'ring'
+            ? t('Place center')
+            : tool === 'draw'
+              ? t(
+                    !points.length
+                        ? 'Pick start'
+                        : o.curve && points.length === 1
+                          ? 'Pick curve point'
+                          : 'Pick end',
+                )
+              : undefined
+    const ghost = points.map((p) => local(p))
+    if (cursor && tool === 'draw') ghost.push(local(cursor.point))
+    const draft = ghost.length === 3 ? arc(ghost) : ghost
+    function draw(path: Vector3[], width = 2, color = '#009ba5') {
+        return <DraftLine points={path} width={width} color={color} />
+    }
+    function edge(distance: number) {
+        return draft.map((p, i) => {
+            const dir = draft[Math.min(i + 1, draft.length - 1)]
+                .clone()
+                .sub(draft[Math.max(0, i - 1)])
+                .normalize()
+            return p.clone().add(new Vector3(dir.z * distance, 0, -dir.x * distance))
+        })
+    }
+    const ring = (r: number) =>
+        Array.from({ length: 81 }, (_, i) =>
+            local(cursor!.point).add(
+                new Vector3(r * Math.cos((i * Math.PI) / 40), 0, r * Math.sin((i * Math.PI) / 40)),
+            ),
+        )
+    const handles =
+        road?.controls.map((p, i) =>
+            local(moving === i && cursor ? cursor.point : p, nearest(road, ...p).z),
+        ) ?? []
+    return (
+        <>
+            {tool !== 'draw' && tool !== 'ring' && line && (
+                <>
+                    {draw(line, 3)}
+                    {moving !== undefined &&
+                        handles.length > 0 &&
+                        draw(
+                            road?.imported
+                                ? [line[0], ...handles, line.at(-1)!]
+                                : road?.axis === 'Arc'
+                                  ? arc(handles)
+                                  : handles,
+                            2,
+                            '#f7a920',
+                        )}
+                    {handles.map((p, i) => marker(p, i, i === moving))}
+                </>
+            )}
+            {tool === 'draw' && draft.length > 1 && (
+                <>
+                    {draw(edge(3.5 * o.left))}
+                    {draw(edge(-3.5 * o.right))}
+                    {draw(draft, 1, '#db9514')}
+                </>
+            )}
+            {tool === 'ring' && cursor && (
+                <>
+                    {draw(ring(o.radius))}
+                    {draw(ring(o.radius + 3.5 * o.lanes))}
+                    {Array.from({ length: o.arms }, (_, i) => {
+                        const angle = (i * 2 * Math.PI) / o.arms
+                        const at = (d: number) =>
+                            local(cursor.point).add(
+                                new Vector3(Math.cos(angle) * d, 0, Math.sin(angle) * d),
+                            )
+                        return <group key={i}>{draw([at(o.radius), at(o.radius + 50)])}</group>
+                    })}
+                </>
+            )}
+            {points.map((p, i) => marker(local(p), i, false))}
+            {cursor &&
+                marker(
+                    local(
+                        cursor.point,
+                        road && moving !== undefined
+                            ? nearest(road, ...road.controls[moving]).z
+                            : 0,
+                    ),
+                    -1,
+                    cursor.snapped,
+                    prompt,
+                )}
+        </>
+    )
+}

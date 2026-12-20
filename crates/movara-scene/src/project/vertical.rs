@@ -3,6 +3,7 @@
 use super::*;
 use crate::compile::profile;
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Serialize)]
 pub struct ProfileGuide {
     pub points: Vec<[f64; 3]>,

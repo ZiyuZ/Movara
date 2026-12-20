@@ -1,0 +1,647 @@
+import { useQuery } from '@tanstack/react-query'
+import { reviewTapers } from '@/api/http'
+import { navigate } from '@/store/camera'
+import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { Route, Waypoints, Scissors, Trash2, TriangleAlert, LocateFixed, Plus } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Switch } from '@/components/ui/switch'
+import type { WorkspaceData } from '@/shell/useWorkspace'
+import { Choice, Numeric } from '@/traffic/Fields'
+import { diagnostic } from '@/i18n'
+import type { JunctionSummary, ProfileGuide, RoadSummary } from '@/generated'
+import type { RoadEditor } from './useRoad'
+type Props = { data: WorkspaceData }
+function TaperChecks({ data }: Props) {
+    const { t } = useTranslation()
+    const id = data.active!.project_id,
+        revision = data.road.state!.revision
+    const [enabled, enable] = useState(false)
+    const [speed, setSpeed] = useState(40)
+    const query = useQuery({
+        queryKey: ['tapers', id, revision, speed],
+        queryFn: () => reviewTapers(id, revision, speed),
+        enabled,
+        staleTime: Infinity,
+    })
+    return (
+        <div className="traffic-fields road-fields px-2">
+            <label>
+                {t('Review tapers')}
+                <Switch size="sm" checked={enabled} onCheckedChange={enable} />
+            </label>
+            {enabled && (
+                <>
+                    <small className="text-muted-foreground">DB 4201/T 702-2024 C.2.8.2</small>
+                    <Numeric
+                        label={t('Design speed')}
+                        value={speed}
+                        min={1}
+                        max={300}
+                        unit="km/h"
+                        set={setSpeed}
+                    />
+                    {query.error && <p>{diagnostic(query.error)}</p>}
+                    {query.data?.length === 0 && <small>{t('No lane transitions')}</small>}
+                    {query.data?.map(({ lane, station_span_m, minimum_m, shortfall_m, tip }, i) => (
+                        <Button
+                            key={i}
+                            className="tree issue"
+                            size="xs"
+                            variant="ghost"
+                            onClick={() => {
+                                const road = data.road.state?.roads.find(
+                                    (r) => r.id === lane.road_id,
+                                )
+                                if (!road) return
+                                data.road.setTool('select')
+                                data.road.pick(road)
+                                navigate(
+                                    'focus',
+                                    road.path[
+                                        Math.round((tip / road.length) * (road.path.length - 1))
+                                    ],
+                                    Math.max(45, 2 * station_span_m),
+                                )
+                            }}
+                        >
+                            {!!shortfall_m && <TriangleAlert className="text-amber-500" />}R
+                            {lane.road_id}/{lane.lane_id} · {station_span_m.toFixed(1)} m ·{' '}
+                            {minimum_m === null
+                                ? t('No minimum')
+                                : t('Minimum') + ' ' + minimum_m + ' m'}
+                        </Button>
+                    ))}
+                </>
+            )}
+        </div>
+    )
+}
+export function RoadOutline({ data }: Props) {
+    const { t } = useTranslation()
+    const { state, road, junction, pick, junctionAt, error, setTool } = data.road
+    const [text, search] = useState('')
+    const match = (name: string) => name.toLowerCase().includes(text.toLowerCase().trim())
+    return (
+        <aside>
+            <h2 className="flex gap-2">
+                <span className="truncate">{data.active?.name}</span>
+                <span className="ml-auto font-mono">r{state?.revision}</span>
+            </h2>
+            <div className="px-2 pt-1">
+                <Input
+                    className="h-6 text-xs"
+                    placeholder={t('Search roads and junctions')}
+                    value={text}
+                    onChange={(e) => search(e.target.value)}
+                />
+            </div>
+            {error && <p>{diagnostic(error)}</p>}
+            {state && (
+                <div className="plans flex-1 overflow-auto">
+                    <h4>
+                        {t('Roads')} · {state.roads.length}
+                    </h4>
+                    {state.roads
+                        .filter((r) => match('R' + r.id + ' ' + r.name))
+                        .map((r) => (
+                            <Button
+                                className="tree"
+                                variant="ghost"
+                                size="xs"
+                                key={r.id}
+                                aria-pressed={r.id === road?.id}
+                                onClick={() => {
+                                    setTool('select')
+                                    pick(r, true)
+                                }}
+                            >
+                                <Route />
+                                <span className="truncate">
+                                    R{r.id} · {r.name}
+                                </span>
+                                <code>
+                                    {r.left}+{r.right}
+                                </code>
+                            </Button>
+                        ))}
+                    {!state.roads.length && state.editable && (
+                        <Button
+                            size="xs"
+                            className="ml-2"
+                            variant="ghost"
+                            onClick={() => setTool('draw')}
+                        >
+                            <Plus />
+                            {t('First road')}
+                        </Button>
+                    )}
+                    <h4>
+                        {t('Junctions')} · {state.junctions.length}
+                    </h4>
+                    {state.junctions
+                        .filter((j) => match(j.id + ' ' + t('Junction')))
+                        .map((j) => (
+                            <Button
+                                key={j.id}
+                                className="tree"
+                                variant="ghost"
+                                size="xs"
+                                aria-pressed={j.id === junction?.id}
+                                onClick={() => {
+                                    setTool('select')
+                                    junctionAt(j.index, true)
+                                }}
+                            >
+                                <Waypoints />
+                                <span className="truncate">
+                                    {t('Junction')} {j.id.replace(/^auto:/, '')}
+                                </span>
+                            </Button>
+                        ))}
+                    <h4>
+                        {t('Review')} · {state.warnings.length}
+                    </h4>
+                    {state.warnings.map((w, i) => {
+                        const r = state.roads.find((r) => r.id === w.road),
+                            j = state.junctions.find((j) => j.id === w.junction)
+                        return (
+                            <Button
+                                key={i}
+                                className="tree issue"
+                                size="xs"
+                                variant="ghost"
+                                onClick={() => {
+                                    setTool('select')
+                                    if (j) junctionAt(j.index, true)
+                                    else if (r) pick(r, true)
+                                    else navigate('fit')
+                                }}
+                            >
+                                <TriangleAlert />
+                                {r ? 'R' + r.id + ' · ' : ''}
+                                {t(w.message)}
+                            </Button>
+                        )
+                    })}
+                    {state.editable && !!state.roads.length && <TaperChecks data={data} />}
+                </div>
+            )}
+        </aside>
+    )
+}
+function Profile({
+    road: r,
+    guide: g,
+    editor,
+}: {
+    road: RoadSummary
+    guide: ProfileGuide
+    editor: RoadEditor
+}) {
+    const { t } = useTranslation()
+    const points = g.points
+    const heights = points.flatMap(([s, z, g], i) => [
+        z,
+        z + (g * ((points[i + 1]?.[0] ?? s) - s)) / 300,
+        z - (g * (s - (points[i - 1]?.[0] ?? s))) / 300,
+    ])
+    const min = Math.min(...heights),
+        max = Math.max(...heights)
+    const x = (s: number) => 5 + (190 * s) / r.length
+    const y = (z: number) => 36 - (52 * (z - (min + max) / 2)) / Math.max(max - min, 1)
+    function apply(points: ProfileGuide['points']) {
+        editor.submit([{ kind: 'road_profile', id: r.id, points }])
+    }
+    function update(i: number, k: 1 | 2, v: number) {
+        const next = structuredClone(points)
+        next[i][k] = v
+        apply(next)
+    }
+    const level = (s: number) => g.levels.some(([a, b]) => a - 1e-5 <= s && s <= b + 1e-5)
+    // A new knot must preserve both the value and derivative of the existing Hermite segment.
+    let span = 0,
+        at = 0
+    for (let i = 1; i < points.length; i++) {
+        const start = points[i - 1][0],
+            end = points[i][0]
+        if (end - start > span && !level((start + end) / 2)) {
+            span = end - start
+            at = i
+        }
+    }
+    function insert() {
+        const [s, z, g0] = points[at - 1],
+            [, end, g1] = points[at]
+        const next = points.slice()
+        next.splice(at, 0, [
+            s + span / 2,
+            (z + end) / 2 + (span * (g0 - g1)) / 800,
+            (150 * (end - z)) / span - (g0 + g1) / 4,
+        ])
+        apply(next)
+    }
+    return (
+        <>
+            <h4>
+                {t('Elevation profile')}
+                <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    className="ml-auto"
+                    aria-label={t('Add elevation point')}
+                    disabled={span < 2e-6}
+                    onClick={insert}
+                >
+                    <Plus />
+                </Button>
+            </h4>
+            <svg
+                viewBox="0 0 200 72"
+                className="w-full bg-muted/60"
+                role="img"
+                aria-label={t('Elevation profile')}
+            >
+                {g.levels.map(([a, b]) => (
+                    <rect
+                        key={a}
+                        x={x(a)}
+                        width={x(b) - x(a)}
+                        height="72"
+                        fill="currentColor"
+                        opacity=".07"
+                    />
+                ))}
+                <path
+                    d={points
+                        .map(([s, z, g], i) => {
+                            if (!i) return 'M' + x(s) + ' ' + y(z)
+                            const [start, h, prev] = points[i - 1],
+                                dx = (s - start) / 3
+                            return (
+                                'C' +
+                                [
+                                    x(start + dx),
+                                    y(h + (prev * dx) / 100),
+                                    x(s - dx),
+                                    y(z - (g * dx) / 100),
+                                    x(s),
+                                    y(z),
+                                ].join(' ')
+                            )
+                        })
+                        .join(' ')}
+                    fill="none"
+                    stroke="var(--primary)"
+                    strokeWidth="1.6"
+                />
+                {points.map(([s, z]) => (
+                    <circle key={s} cx={x(s)} cy={y(z)} r={2.7} fill="var(--primary)" />
+                ))}
+            </svg>
+            <div className="profile-row text-muted-foreground">
+                <span>{t('Station')}</span>
+                <span>{t('Height')}</span>
+                <span>{t('Grade')}</span>
+            </div>
+            {points.map(([s, z, grade], i) => {
+                const flat = level(s),
+                    locked =
+                        flat || (i === 0 && g.fixed[0]) || (i === points.length - 1 && g.fixed[1])
+                return (
+                    <div className="profile-row" key={s}>
+                        <small>{s.toFixed(1)} m</small>
+                        {locked ? (
+                            <small>{z.toFixed(2)} m</small>
+                        ) : (
+                            <Numeric
+                                label={t('Height') + ' ' + (i + 1)}
+                                unit="m"
+                                value={+z.toFixed(2)}
+                                min={-1000}
+                                step={0.01}
+                                set={(v) => update(i, 1, v)}
+                            />
+                        )}
+                        {locked ? (
+                            <small>{+grade.toFixed(2)} %</small>
+                        ) : (
+                            <Numeric
+                                label={t('Grade') + ' ' + (i + 1)}
+                                unit="%"
+                                value={+grade.toFixed(2)}
+                                min={-100}
+                                max={100}
+                                step={0.1}
+                                set={(v) => update(i, 2, v)}
+                            />
+                        )}
+                    </div>
+                )
+            })}
+        </>
+    )
+}
+function RoadProperties({ editor, road: r }: { editor: RoadEditor; road: RoadSummary }) {
+    const { t } = useTranslation()
+    const { id } = r
+    const lanes = (forward: number, reverse: number) =>
+        editor.submit([{ kind: 'road_lanes', id, forward, reverse }])
+    const [side, choose] = useState<'left' | 'right'>('right')
+    const [to, count] = useState(2)
+    return (
+        <>
+            <h4>
+                R{id} · {r.length.toFixed(1)} m{' '}
+                <Button
+                    className="ml-auto"
+                    size="icon-xs"
+                    variant="ghost"
+                    aria-label={t('Focus selection')}
+                    onClick={() => editor.pick(r, true)}
+                >
+                    <LocateFixed />
+                </Button>
+            </h4>
+            <fieldset disabled={editor.pending || r.read_only}>
+                <label>
+                    {t('Name')}
+                    <Input
+                        key={r.name}
+                        defaultValue={r.name}
+                        onKeyDown={(e) => {
+                            if (e.key === 'Enter') e.currentTarget.blur()
+                            if (e.key === 'Escape') {
+                                e.currentTarget.value = r.name
+                                e.currentTarget.blur()
+                            }
+                        }}
+                        onBlur={(e) => {
+                            const name = e.target.value.trim()
+                            e.target.value = r.name
+                            if (name && name !== r.name)
+                                editor.submit([{ kind: 'roads', id, set: { name, types: null } }])
+                        }}
+                    />
+                </label>
+                <h4>{t('Cross section')}</h4>
+                <fieldset disabled={r.imported}>
+                    {!r.roundabout && (
+                        <Numeric
+                            label={t('Left lanes')}
+                            max={4}
+                            min={r.right ? 0 : 1}
+                            value={r.left}
+                            set={(n) => lanes(r.right, n)}
+                        />
+                    )}
+                    <Numeric
+                        label={t('Right lanes')}
+                        min={r.left ? 0 : 1}
+                        max={r.roundabout ? 256 : 4}
+                        value={r.right}
+                        set={(n) => lanes(n, r.left)}
+                    />
+                    {!!r.lanes.length && (
+                        <Numeric
+                            label={t('Lane width')}
+                            value={+r.width.toFixed(2)}
+                            unit="m"
+                            step={0.05}
+                            min={1}
+                            max={12}
+                            set={(w) =>
+                                editor.submit(
+                                    r.lanes.map((lane) => ({
+                                        kind: 'lane_widths',
+                                        road: id,
+                                        lane,
+                                        points: [[0, w]],
+                                    })),
+                                )
+                            }
+                        />
+                    )}
+                    {!r.roundabout && (
+                        <>
+                            {r.sidewalks.map((v, i) => (
+                                <label key={i}>
+                                    {t(i ? 'Right sidewalk' : 'Left sidewalk')}
+                                    <Switch
+                                        size="sm"
+                                        checked={v}
+                                        onCheckedChange={(checked) =>
+                                            editor.submit([
+                                                {
+                                                    kind: 'road_walks',
+                                                    id,
+                                                    left: i ? r.sidewalks[0] : checked,
+                                                    right: i ? checked : r.sidewalks[1],
+                                                },
+                                            ])
+                                        }
+                                    />
+                                </label>
+                            ))}
+                            <label>
+                                {t('Crosswalks')}
+                                <Switch
+                                    size="sm"
+                                    checked={r.crossing}
+                                    onCheckedChange={(crossing) =>
+                                        editor.submit([{ kind: 'road_crossing', id, crossing }])
+                                    }
+                                />
+                            </label>
+                        </>
+                    )}
+                </fieldset>
+                {r.speed_mps !== null && (
+                    <div className="property">
+                        {t('Speed limit')}
+                        <small>{Math.round(r.speed_mps * 3.6)} km/h</small>
+                    </div>
+                )}
+                {r.profile && <Profile guide={r.profile} road={r} editor={editor} />}
+                {!r.imported && !r.roundabout && (
+                    <>
+                        <details>
+                            <summary>{t('Lane transition')}</summary>
+                            <div className="flex gap-1">
+                                {(['left', 'right'] as const).map((v) => (
+                                    <Button
+                                        variant="outline"
+                                        size="xs"
+                                        key={v}
+                                        aria-pressed={side === v}
+                                        onClick={() => choose(v)}
+                                    >
+                                        {t(v === 'left' ? 'Left' : 'Right')}
+                                    </Button>
+                                ))}
+                            </div>
+                            <Numeric
+                                label={t('End lanes')}
+                                value={to}
+                                min={1}
+                                max={4}
+                                set={count}
+                            />
+                            <Button
+                                size="xs"
+                                variant="outline"
+                                onClick={() => {
+                                    editor.configure({
+                                        ...editor.options,
+                                        side: side === 'left' ? 1 : -1,
+                                        to,
+                                    })
+                                    editor.setTool('taper')
+                                }}
+                            >
+                                {t('Pick interval')}
+                            </Button>
+                        </details>
+                        <Button size="xs" variant="outline" onClick={() => editor.setTool('split')}>
+                            <Scissors />
+                            {t('Split road')}
+                        </Button>
+                    </>
+                )}
+                <Button
+                    size="xs"
+                    className="text-destructive"
+                    variant="ghost"
+                    onClick={editor.remove}
+                >
+                    <Trash2 />
+                    {t('Delete road')}
+                </Button>
+            </fieldset>
+        </>
+    )
+}
+function JunctionProperties({
+    editor,
+    junction: j,
+}: {
+    editor: RoadEditor
+    junction: JunctionSummary
+}) {
+    const { t } = useTranslation()
+    const options = [
+        'auto',
+        'uncontrolled',
+        'signals',
+        'all_stop',
+        ...j.approaches.map((id) => 'yield:' + id),
+    ]
+    const labels: Record<string, string> = {
+        auto: t('Automatic'),
+        uncontrolled: t('Uncontrolled'),
+        signals: t('Signals'),
+        all_stop: t('All-way stop'),
+        approaches: t('By approach'),
+    }
+    const value =
+        typeof j.control === 'string'
+            ? j.control
+            : j.control && 'yield' in j.control
+              ? 'yield:' + j.control.yield.road
+              : j.control
+                ? 'approaches'
+                : 'auto'
+    if (value === 'approaches') options.push(value)
+    return (
+        <>
+            <h4>
+                {t('Junction')} {j.id.replace(/^auto:/, '')}
+            </h4>
+            <fieldset disabled={j.read_only || editor.pending}>
+                <Choice
+                    label={t('Control')}
+                    choices={options}
+                    value={value}
+                    display={(v) => labels[v] ?? t('Yield') + ' · R' + v.slice(6)}
+                    set={(v) => {
+                        if (v === 'approaches') return
+                        const control =
+                            v === 'auto'
+                                ? null
+                                : v === 'signals' || v === 'uncontrolled' || v === 'all_stop'
+                                  ? v
+                                  : { yield: { road: v.slice(6) } }
+                        editor.submit([{ kind: 'junction_control', id: j.id, control }])
+                    }}
+                />
+            </fieldset>
+            <div className="property">
+                {t('Traffic lights')}
+                <span>{t(j.signalized ? 'Enabled' : 'Disabled')}</span>
+            </div>
+            <div className="property">
+                {t('Allowed turns')}
+                <small>{j.turns}</small>
+            </div>
+            <div className="property">
+                {t('Prohibited turns')}
+                <small>{j.prohibited}</small>
+            </div>
+            <h4>{t('Approaches')}</h4>
+            {j.approaches.map((id) => (
+                <Button
+                    size="xs"
+                    className="tree"
+                    variant="ghost"
+                    key={id}
+                    onClick={() =>
+                        editor.pick(
+                            editor.state?.roads.find((r) => r.id === id),
+                            true,
+                        )
+                    }
+                >
+                    <Route />R{id}
+                </Button>
+            ))}
+        </>
+    )
+}
+export function RoadInspector({ data }: Props) {
+    const { t } = useTranslation()
+    const editor = data.road
+    const { road, junction, state } = editor
+    return (
+        <aside>
+            <h2>{t('Inspector')}</h2>
+            <div className="traffic-fields road-fields flex-1 overflow-auto">
+                {junction ? (
+                    <JunctionProperties junction={junction} editor={editor} />
+                ) : road ? (
+                    <RoadProperties key={road.id} road={road} editor={editor} />
+                ) : (
+                    <>
+                        <h4>{data.active?.name}</h4>
+                        <div className="property">
+                            {t('Roads')}
+                            <small>{state?.roads.length}</small>
+                        </div>
+                        <div className="property">
+                            {t('Junctions')}
+                            <small>{state?.junctions.length}</small>
+                        </div>
+                        <div className="property">
+                            {t('Driving lanes')}
+                            <small>{data.active?.driving_lanes}</small>
+                        </div>
+                        <div className="property">
+                            {t('Crosswalks')}
+                            <small>{data.network.data?.crosswalks.length}</small>
+                        </div>
+                    </>
+                )}
+            </div>
+        </aside>
+    )
+}

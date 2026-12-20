@@ -67,7 +67,7 @@ export function Palette({ data }: { data: WorkspaceData }) {
                 </CommandGroup>
                 {(workspace === 'simulate' || workspace === 'drive') && (
                     <CommandGroup heading={t('Session')}>
-                        {data.active && (
+                        {!!data.active?.driving_lanes && (
                             <CommandItem onSelect={run(() => data.create.mutate('realtime'))}>
                                 <CirclePlus />
                                 {t('New realtime session')}

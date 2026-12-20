@@ -1,3 +1,4 @@
+import { useRoad } from '@/road/useRoad'
 import { useTraffic } from '@/traffic/useTraffic'
 import { usePreferences } from '@/store/preferences'
 import { i18n, diagnostic } from '@/i18n'
@@ -84,14 +85,22 @@ export function useWorkspace() {
         refetchInterval: 5000,
     })
     const active = projects.data?.find((p) => p.project_id === projectId)
-    const traffic = useTraffic(active?.project_id, mode === 'traffic', report)
+    const traffic = useTraffic(
+        active?.driving_lanes ? active.project_id : undefined,
+        mode === 'traffic',
+        report,
+        active?.revision,
+    )
+    const road = useRoad(active, mode === 'road', report)
+    const running = mode === 'simulate' || mode === 'drive' ? sessionId : undefined
     const network = useQuery({
-        queryKey: ['network', projectId, active?.revision],
+        queryKey: running ? ['session-view', running] : ['network', projectId, active?.revision],
         queryFn: () => {
+            if (running) return api.getSessionView(running)
             if (!projectId) throw new Error('No project selected')
             return api.getNetworkView(projectId)
         },
-        enabled: !!active,
+        enabled: !!active || !!running,
         staleTime: Infinity,
         structuralSharing: false,
     })
@@ -101,12 +110,13 @@ export function useWorkspace() {
         onError: report,
         onSuccess(data, source) {
             if ('path' in source) loadedSamples.current.set(source.path, data.project_id)
+            if ('blank' in source) useUI.getState().switchMode('road')
             project(data.project_id)
             void cache.invalidateQueries({ queryKey: ['projects'] })
         },
     })
     const create = useMutation({
-        mutationFn: (clock: Mode | { plan_index: number }) => {
+        mutationFn: (clock: Mode | { plan_index?: number }) => {
             if (!projectId) throw new Error('Open a project first')
             return api.createSession({
                 project_id: projectId,
@@ -117,6 +127,9 @@ export function useWorkspace() {
         onError: report,
         onSuccess(frame, clock) {
             if (useUI.getState().projectId === frame.project_id) {
+                // Reuse only a view compiled for the session's exact road revision.
+                const view = cache.getQueryData(['network', frame.project_id, frame.revision])
+                if (view) cache.setQueryData(['session-view', frame.session_id], view)
                 join(frame.session_id, frame.project_id)
                 if (typeof clock !== 'string') useUI.getState().switchMode('simulate')
             }
@@ -164,6 +177,7 @@ export function useWorkspace() {
         sessions: sessions.data ?? [],
         network,
         traffic,
+        road,
         health,
         create,
         connect,

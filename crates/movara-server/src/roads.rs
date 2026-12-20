@@ -1,0 +1,525 @@
+//! Road transactions compile a candidate before publishing geometry and metadata together.
+use crate::{
+    ApiError, Host, ProjectInfo,
+    project::{Project, empty_view},
+};
+use axum::{
+    Json,
+    extract::{Path, Query, State},
+};
+use movara_core::{
+    RoadNetwork, Vec3,
+    road_layout::{LaneSpec, RoadSpeed},
+};
+use movara_scene::{
+    AuthoredRoad, JunctionControl, LayoutEdit, ProfileGuide, ProjectAction, RoadProject,
+    SceneBuild, TaperProfile, TaperReview, TurnAdjustment, XodrExport, model::RoadTangent,
+};
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, sync::Arc};
+use uuid::Uuid;
+
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[derive(Serialize)]
+enum RoadAxis {
+    Reference,
+    Path,
+    Line,
+    Arc,
+}
+
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[derive(Serialize)]
+pub struct RoadSummary {
+    id: String,
+    name: String,
+    length: f64,
+    path: Vec<Vec3>,
+    axis: RoadAxis,
+    controls: Vec<[f64; 2]>,
+    offsets: Vec<[f64; 2]>,
+    radii: Vec<Option<f64>>,
+    tangents: Vec<Option<RoadTangent>>,
+    left: usize,
+    right: usize,
+    lanes: Vec<i32>,
+    width: f64,
+    sidewalks: [bool; 2],
+    crossing: bool,
+    profile: Option<ProfileGuide>,
+    speed_mps: Option<f64>,
+    imported: bool,
+    read_only: bool,
+    roundabout: bool,
+}
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[derive(Serialize)]
+pub struct JunctionSummary {
+    id: String,
+    index: u64,
+    center: Vec3,
+    control: Option<JunctionControl>,
+    signalized: bool,
+    read_only: bool,
+    approaches: Vec<String>,
+    turns: usize,
+    prohibited: usize,
+}
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[derive(Serialize)]
+pub struct RoadIssue {
+    road: Option<String>,
+    junction: Option<String>,
+    message: String,
+}
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[derive(Serialize)]
+pub struct RoadState {
+    pub editable: bool,
+    pub revision: u64,
+    can_undo: bool,
+    can_redo: bool,
+    roads: Vec<RoadSummary>,
+    junctions: Vec<JunctionSummary>,
+    warnings: Vec<RoadIssue>,
+}
+impl RoadSummary {
+    fn new(r: &AuthoredRoad, b: &SceneBuild) -> Result<Self, ApiError> {
+        let at = |s: f64| {
+            r.eval_reference_line(s)
+                .map(|p| p.position)
+                .map_err(ApiError::invalid)
+        };
+        let n = (r.length / 2.).ceil().clamp(1., 8192.) as usize;
+        let path = (0..=n)
+            .map(|i| at(r.length * (i as f64 / n as f64)))
+            .collect::<Result<Vec<_>, _>>()?;
+        let imported = !r.auto_junctions;
+        // Retain the initial line/arc and every tangent extension as distinct handles.
+        // A three-point arc is not a filleted polyline.
+        let (axis, controls) = if r.roundabout || r.junction_id.is_some() {
+            (RoadAxis::Path, vec![])
+        } else if imported {
+            (
+                RoadAxis::Reference,
+                r.reference_controls
+                    .iter()
+                    .map(|c| at(c.s).map(|p| [p.x, p.y]))
+                    .collect::<Result<_, _>>()?,
+            )
+        } else if r.control_points.is_empty() {
+            let mut points = vec![[path[0].x, path[0].y]];
+            let first = &r.geometries[0];
+            let axis = if matches!(first.kind, movara_core::PlanGeometryKind::Arc { .. }) {
+                let mid = at(first.length / 2.)?;
+                points.push([mid.x, mid.y]);
+                RoadAxis::Arc
+            } else {
+                RoadAxis::Line
+            };
+            for g in &r.geometries {
+                let end = at(g.s + g.length)?;
+                points.push([end.x, end.y]);
+            }
+            (axis, points)
+        } else {
+            (RoadAxis::Path, r.control_points.clone())
+        };
+        let section = r
+            .lane_sections
+            .first()
+            .ok_or_else(|| ApiError::invalid("Missing lane section"))?;
+        let motor: Vec<_> = section
+            .left
+            .iter()
+            .chain(&section.right)
+            .filter(|l| LaneSpec::is_motor_lane_type(&l.lane_type))
+            .collect();
+        let left = motor.iter().filter(|l| l.id > 0).count();
+        let speed_mps = motor
+            .iter()
+            .find_map(|l| l.speeds.first().map(|s| s.mps))
+            .or_else(|| {
+                r.types.iter().find_map(|t| match t.speed {
+                    Some(RoadSpeed::LimitMps(v)) => Some(v),
+                    _ => None,
+                })
+            });
+        Ok(Self {
+            id: r.id.clone(),
+            name: r.name.clone(),
+            length: r.length,
+            path,
+            axis,
+            controls,
+            offsets: r.reference_controls.iter().map(|c| [c.dx, c.dy]).collect(),
+            radii: r.corner_radii.clone(),
+            tangents: r.tangents.clone(),
+            left,
+            right: motor.len() - left,
+            lanes: motor
+                .iter()
+                .filter(|l| l.lane_type == "driving")
+                .map(|l| l.id)
+                .collect(),
+            width: motor
+                .iter()
+                .find_map(|l| l.widths.first().map(|w| w.a))
+                .unwrap_or_default(),
+            sidewalks: [&section.left, &section.right]
+                .map(|ls| ls.iter().any(|l| l.lane_type == "sidewalk")),
+            crossing: r.junction_crosswalk_width.is_some(),
+            profile: b.topology.profile_guide(r),
+            speed_mps,
+            imported,
+            read_only: r.junction_id.is_some(),
+            roundabout: r.roundabout,
+        })
+    }
+}
+impl RoadState {
+    pub fn package(net: &RoadNetwork) -> Self {
+        Self {
+            editable: false,
+            revision: 0,
+            can_undo: false,
+            can_redo: false,
+            roads: vec![],
+            warnings: vec![],
+            junctions: net
+                .view
+                .junction_centers
+                .iter()
+                .map(|(&index, &center)| JunctionSummary {
+                    id: index.to_string(),
+                    index,
+                    center,
+                    control: None,
+                    signalized: net
+                        .signalized_junctions
+                        .iter()
+                        .any(|s| s.junction_id == index),
+                    read_only: true,
+                    approaches: vec![],
+                    turns: 0,
+                    prohibited: 0,
+                })
+                .collect(),
+        }
+    }
+    pub fn from_build(p: &RoadProject, b: &SceneBuild) -> Result<Self, ApiError> {
+        let roads: Vec<_> = p
+            .layout()
+            .roads
+            .iter()
+            .map(|r| RoadSummary::new(r, b))
+            .collect::<Result<_, _>>()?;
+        let mut warnings: Vec<_> = p
+            .import_warnings()
+            .iter()
+            .map(|message| RoadIssue {
+                road: None,
+                junction: None,
+                message: message.clone(),
+            })
+            .collect();
+        let mut junctions = vec![];
+        if let Some(net) = &b.network {
+            let resolved = b.resolved(p).map_err(ApiError::internal)?;
+            // The editor addresses an authored string ID; the view uses compiled numeric IDs.
+            let by_road: BTreeMap<_, _> = resolved
+                .roads
+                .iter()
+                .filter_map(|r| Some((&r.id, r.junction_id.as_ref()?)))
+                .collect();
+            let indices: BTreeMap<_, _> = net
+                .view
+                .road_surfaces
+                .iter()
+                .filter_map(|s| Some((*by_road.get(&s.key.road_id)?, s.junction_id?)))
+                .collect();
+            for j in &resolved.junctions {
+                let id = &j.id;
+                let Some(&index) = indices.get(id) else {
+                    continue;
+                };
+                let Some(&center) = net.view.junction_centers.get(&index) else {
+                    continue;
+                };
+                let links = b.topology.movements.get(id);
+                let mut approaches: Vec<_> = b
+                    .topology
+                    .arms
+                    .get(id)
+                    .into_iter()
+                    .flatten()
+                    .map(|a| a.key.road.clone())
+                    .collect();
+                approaches.sort();
+                approaches.dedup();
+                junctions.push(JunctionSummary {
+                    id: id.clone(),
+                    index,
+                    center,
+                    control: p.junction_control(id),
+                    signalized: net
+                        .signalized_junctions
+                        .iter()
+                        .any(|s| s.junction_id == index),
+                    read_only: approaches.is_empty(),
+                    approaches,
+                    turns: links.map_or(j.connections.len(), |ls| {
+                        ls.iter().filter(|l| l.via.is_some()).count()
+                    }),
+                    prohibited: links.map_or(0, |ls| ls.iter().filter(|l| l.via.is_none()).count()),
+                });
+            }
+            for change in &b.turn_adjustments {
+                let junction = match change {
+                    TurnAdjustment::RightTurnRestriction { junction, .. }
+                    | TurnAdjustment::RestrictionRemapped { junction, .. }
+                    | TurnAdjustment::AutomaticConnection { junction, .. } => junction,
+                };
+                if !warnings
+                    .iter()
+                    .any(|w| w.junction.as_ref() == Some(junction))
+                {
+                    warnings.push(RoadIssue {
+                        junction: Some(junction.clone()),
+                        road: None,
+                        message: "Turn rules adjusted".into(),
+                    });
+                }
+            }
+            for lane in &net.driving_lanes {
+                if roads.len() > 1
+                    && lane.junction_id.is_none()
+                    && lane.predecessors.is_empty()
+                    && lane.successors.is_empty()
+                {
+                    let road = b.source_lane(&lane.key).road_id;
+                    if !warnings.iter().any(|w| w.road.as_ref() == Some(&road)) {
+                        warnings.push(RoadIssue {
+                            road: Some(road),
+                            junction: None,
+                            message: "Isolated lane".into(),
+                        });
+                    }
+                }
+            }
+        }
+        Ok(Self {
+            editable: true,
+            revision: p.base().revision,
+            can_undo: p.can_undo(),
+            can_redo: p.can_redo(),
+            roads,
+            junctions,
+            warnings,
+        })
+    }
+}
+
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RoadEdits {
+    edits: Vec<LayoutEdit>,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    revision: Option<u64>,
+    #[serde(default)]
+    preview: bool,
+}
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RoadHistory {
+    redo: bool,
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    revision: Option<u64>,
+}
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[derive(Serialize)]
+pub struct RoadUpdate {
+    info: ProjectInfo,
+    state: Arc<RoadState>,
+}
+
+pub(crate) async fn state(
+    State(host): State<Host>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Arc<RoadState>>, ApiError> {
+    Ok(Json(host.project(id).await?.read().await.state.clone()))
+}
+#[derive(Deserialize)]
+pub(crate) struct TaperQuery {
+    design_kmh: u16,
+    revision: Option<u64>,
+}
+
+pub(crate) async fn tapers(
+    State(host): State<Host>,
+    Path(id): Path<Uuid>,
+    Query(query): Query<TaperQuery>,
+) -> Result<Json<Vec<TaperReview>>, ApiError> {
+    let project = host.project(id).await?;
+    let p = project.read().await;
+    check_revision(&p, query.revision)?;
+    let doc = p.source()?;
+    let mut checks = vec![];
+    for road in &doc.layout().roads {
+        if road
+            .lane_sections
+            .iter()
+            .any(|s| s.left.iter().chain(&s.right).any(|l| !l.tapers.is_empty()))
+        {
+            checks.extend(
+                doc.review_tapers(&road.id, TaperProfile::Wuhan2024, query.design_kmh)
+                    .map_err(ApiError::invalid)?,
+            );
+        }
+    }
+    Ok(Json(checks))
+}
+pub(crate) async fn lanes(
+    State(host): State<Host>,
+    Path(id): Path<Uuid>,
+    Json(req): Json<RoadEdits>,
+) -> Result<Json<Vec<movara_scene::LaneReview>>, ApiError> {
+    let project = host.project(id).await?;
+    let doc = candidate(&*project.read().await, req.revision)?;
+    tokio::task::spawn_blocking(move || {
+        doc.review_lanes(doc.base(), req.edits)
+            .map(Json)
+            .map_err(ApiError::invalid)
+    })
+    .await
+    .map_err(ApiError::internal)?
+}
+fn candidate(p: &Project, revision: Option<u64>) -> Result<Box<RoadProject>, ApiError> {
+    check_revision(p, revision)?;
+    Ok(Box::new(p.source()?.clone()))
+}
+fn check_revision(p: &Project, revision: Option<u64>) -> Result<(), ApiError> {
+    if revision.is_some_and(|r| r != p.info.revision) {
+        return Err(ApiError::conflict(
+            "Road revision changed. Refresh before editing.",
+        ));
+    }
+    Ok(())
+}
+async fn commit(
+    host: Host,
+    id: Uuid,
+    revision: Option<u64>,
+    action: ProjectAction,
+) -> Result<Json<RoadUpdate>, ApiError> {
+    let project = host.project(id).await?;
+    let (mut doc, version, traffic_revision) = {
+        let guard = project.read().await;
+        (
+            candidate(&guard, revision)?,
+            guard.version(),
+            guard.traffic_revision,
+        )
+    };
+    let next = tokio::task::spawn_blocking(move || {
+        let build = doc
+            .transact_build(doc.base(), action)
+            .map_err(ApiError::invalid)?;
+        let mut next = Project::publish(id, doc, build)?;
+        next.traffic_revision = traffic_revision;
+        let map = next.map.clone();
+        if crate::traffic::repair(map.as_ref(), next.traffic_mut())? {
+            next.traffic_revision += 1;
+            Arc::get_mut(&mut next.state)
+                .ok_or_else(|| ApiError::internal("Road state was shared before publication"))?
+                .warnings
+                .push(RoadIssue {
+                    road: None,
+                    junction: None,
+                    message: "Invalid traffic references removed".into(),
+                });
+        }
+        Ok::<_, ApiError>(next)
+    })
+    .await
+    .map_err(ApiError::internal)??;
+    let mut guard = project.write().await;
+    guard.check_version(version)?;
+    let result = RoadUpdate {
+        info: next.info.clone(),
+        state: next.state.clone(),
+    };
+    let previous = std::mem::replace(&mut *guard, next);
+    drop(guard);
+    drop(previous);
+    Ok(Json(result))
+}
+pub(crate) async fn edits(
+    State(host): State<Host>,
+    Path(id): Path<Uuid>,
+    Json(req): Json<RoadEdits>,
+) -> Result<axum::response::Response, ApiError> {
+    use axum::response::IntoResponse;
+    let action = ProjectAction::Apply(req.edits);
+    if !req.preview {
+        return Ok(commit(host, id, req.revision, action)
+            .await?
+            .into_response());
+    }
+    let project = host.project(id).await?;
+    let mut doc = candidate(&*project.read().await, req.revision)?;
+    tokio::task::spawn_blocking(move || {
+        let net = doc
+            .transact(doc.base(), action)
+            .map_err(ApiError::invalid)?;
+        Ok(Json(
+            net.as_ref()
+                .map(|n| &n.view)
+                .unwrap_or_else(|| empty_view()),
+        )
+        .into_response())
+    })
+    .await
+    .map_err(ApiError::internal)?
+}
+pub(crate) async fn history(
+    State(host): State<Host>,
+    Path(id): Path<Uuid>,
+    Json(req): Json<RoadHistory>,
+) -> Result<Json<RoadUpdate>, ApiError> {
+    commit(
+        host,
+        id,
+        req.revision,
+        if req.redo {
+            ProjectAction::Redo
+        } else {
+            ProjectAction::Undo
+        },
+    )
+    .await
+}
+pub(crate) async fn document(
+    State(host): State<Host>,
+    Path(id): Path<Uuid>,
+) -> Result<axum::response::Response, ApiError> {
+    use axum::response::IntoResponse;
+    let p = host.project(id).await?;
+    let doc = p.read().await.source()?.clone();
+    tokio::task::spawn_blocking(move || Ok(Json(doc).into_response()))
+        .await
+        .map_err(ApiError::internal)?
+}
+pub(crate) async fn xodr(
+    State(host): State<Host>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<XodrExport>, ApiError> {
+    let p = host.project(id).await?;
+    let doc = p.read().await.source()?.clone();
+    tokio::task::spawn_blocking(move || doc.export_xodr().map(Json).map_err(ApiError::invalid))
+        .await
+        .map_err(ApiError::internal)?
+}
