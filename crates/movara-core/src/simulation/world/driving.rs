@@ -26,7 +26,7 @@ impl World {
         let input = state.control;
         let old_velocity = state.velocity;
         let wheelbase = self.config.vehicle_length * 0.62;
-        let locked = car.accident.is_some() || self.contacts.ego_contact.is_some();
+        let locked = car.accident.is_some() || !self.contacts.ego_contacts.is_empty();
         samples.push(PoseSample {
             t: 0.,
             pose: car.pose,

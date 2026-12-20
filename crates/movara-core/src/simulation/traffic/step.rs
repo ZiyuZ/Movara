@@ -56,7 +56,7 @@ impl World {
         drivers.retain(|id, _| vehicles.binary_search_by_key(id, |v| v.id).is_ok());
         self.traffic.native_drivers = drivers;
         self.ego = ego;
-        self.ego.finish_step(self.contacts.ego_contact.is_some());
+        self.ego.finish_step(!self.contacts.ego_contacts.is_empty());
         self.contacts.last_impacts = impacts;
         self.traffic.trip_events = motion.trip_events;
         self.traffic.entry_rng = entry_rng;
@@ -225,10 +225,10 @@ impl World {
             .iter()
             .find(|v| self.ego.entity_id == Some(EntityId(v.id)))
         {
-            if self.contacts.ego_contact.is_none()
-                && let Some(hit) = impacts
-                    .iter()
-                    .find(|h| h.first == ego.id || h.second == ego.id)
+            // The sweep assigns increasing IDs even to simultaneous hits.
+            for hit in impacts
+                .iter()
+                .filter(|h| h.first == ego.id || h.second == ego.id)
             {
                 let other = if hit.first == ego.id {
                     hit.second
@@ -237,7 +237,7 @@ impl World {
                 };
                 let a = hit.first_position;
                 let b = hit.second_position;
-                self.contacts.ego_contact = Some(ActiveContact {
+                self.contacts.ego_contacts.push(ActiveContact {
                     id: hit.id,
                     first: EntityId(ego.id),
                     second: EntityId(other),
@@ -273,20 +273,29 @@ impl World {
                 .environment
                 .hazards
                 .iter()
-                .filter(|hazard| {
-                    (hazard.kind.locks_external_ego()
-                        || self.ego.mode == crate::ControlMode::ExternalControl)
-                        && hazard.overlaps(ego.pose, car_shape, car_height)
-                })
-                .map(|hazard| (hazard.id, hazard.pose.position, self.ego.external()));
+                .filter(|hazard| hazard.overlaps(ego.pose, car_shape, car_height))
+                .map(|hazard| {
+                    (
+                        hazard.id,
+                        hazard.pose.position,
+                        self.ego.mode == crate::ControlMode::ExternalControl
+                            || (self.ego.external() && hazard.kind.locks_external_ego()),
+                    )
+                });
             for (other_id, point, can_trigger) in cars.chain(pedestrians).chain(hazards) {
                 if self.contacts.cleared_contact_ids.contains(&other_id) {
                     still_overlapping.insert(other_id);
-                } else if can_trigger && self.contacts.ego_contact.is_none() {
+                } else if can_trigger
+                    && !self
+                        .contacts
+                        .ego_contacts
+                        .iter()
+                        .any(|c| c.second.0 == other_id)
+                {
                     let a = ego.pose.position;
                     let id = ContactId(self.contacts.next_impact_id);
                     self.contacts.next_impact_id += 1;
-                    self.contacts.ego_contact = Some(ActiveContact {
+                    self.contacts.ego_contacts.push(ActiveContact {
                         id,
                         first: EntityId(ego.id),
                         second: EntityId(other_id),

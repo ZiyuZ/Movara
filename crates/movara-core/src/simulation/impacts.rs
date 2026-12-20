@@ -162,6 +162,7 @@ struct Body {
     max: Vec3,
     native_motor: bool,
     external: bool,
+    is_ego: bool,
     released_from_ego: bool,
     can_stop: bool,
     velocity: Vec3,
@@ -197,6 +198,7 @@ impl Body {
             max,
             native_motor: false,
             external: false,
+            is_ego: false,
             released_from_ego: false,
             can_stop: false,
             velocity,
@@ -250,7 +252,7 @@ impl Body {
     }
 
     fn contact(&self, b: &Self, start: f64) -> Option<f64> {
-        if self.external && b.released_from_ego || b.external && self.released_from_ego {
+        if self.is_ego && b.released_from_ego || b.is_ego && self.released_from_ego {
             return None;
         }
         if !(self.native_motor || b.native_motor)
@@ -462,6 +464,7 @@ impl World {
                     && !car.is_cyclist()
                     && self.traffic_model() == crate::TrafficModelPreset::MovaraNative);
             body.external = ego;
+            body.is_ego = self.ego.entity_id.is_some_and(|id| id.0 == car.id);
             body.released_from_ego = self.contacts.cleared_contact_ids.contains(&car.id);
             body.can_stop = (!ego || driving) && start.accident.is_none();
             if ego {

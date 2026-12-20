@@ -48,7 +48,9 @@ cargo run --locked -p movara-server -- --lockstep --scene assets/maps/HarborAven
 
 运行 `cargo run --locked -p movara-server` 可空载启动。访问 `http://127.0.0.1:8765/api/health` 检查状态，通过 `/api/sessions` 列出会话。自动推进时使用 `--realtime`。参见[共享运行服务](docs/zh/platform.md#共享运行服务)。
 
-Rust 接口通过 `parse_xodr` 将 OpenDRIVE 解析为 `XodrDocument`。用 `RoadNetwork::from_xodr` 构建路网，或用 `RoadProject::from_xodr` 创建可编辑工程。将路网、`WorldConfig` 和种子传给 `World::new`，再由 `Session` 管理仿真时钟和状态版本。批量推演可通过 `World::from_compiled_map` 共享 `Arc<CompiledMap>`。客户端可单独请求路网几何，并使用 [ExternalControl](docs/zh/core/core.md#主车驾驶) 接管指定车辆。
+Rust 接口通过 `parse_xodr` 将 OpenDRIVE 解析为 `XodrDocument`。用 `RoadNetwork::from_xodr` 构建路网，或用 `RoadProject::from_xodr` 创建可编辑工程。将路网、`WorldConfig` 和种子传给 `World::new`，再由 `Session` 管理仿真时钟和状态版本。批量推演可通过 `World::from_compiled_map` 共享 `Arc<CompiledMap>`。客户端用 `GET /api/projects/{id}/network-view` 单独读取路网几何。
+
+通过 `SetEgoControlMode` [接管指定车辆](docs/zh/core/core.md#主车驾驶)。使用 `ExternalControl` 时，核心按 `SetEgoControl` 输入推进，发生接触后停驶。使用 `ExternalPhysics` 时，外部模拟器通过 `SyncExternalPose` 提交位姿和速度。每条 WebSocket 写消息和 HTTP 重置请求都必须携带会话帧中的 `run_id`。重置后使用新首帧中的运行身份。
 
 ## 项目文档
 

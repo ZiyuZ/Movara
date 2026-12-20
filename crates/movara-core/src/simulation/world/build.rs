@@ -289,7 +289,7 @@ impl World {
             contacts: ContactState {
                 next_impact_id: 1,
                 last_impacts: Vec::new(),
-                ego_contact: None,
+                ego_contacts: Vec::new(),
                 cleared_contact_ids: HashSet::new(),
             },
             pedestrians: PedestrianState {

@@ -164,10 +164,14 @@ impl DeterministicRng {
     }
 }
 
-pub(crate) fn validate_dt(dt: f64) -> Result<(), CoreError> {
-    if dt.is_finite() && dt > 0.0 {
+/// Validate the integration budget for one simulation tick, in seconds.
+pub fn validate_dt(dt: f64) -> Result<(), CoreError> {
+    if dt > 0.0 && dt <= 1.0 {
         Ok(())
     } else {
-        Err(CoreError::InvalidDt { dt })
+        Err(CoreError::InvalidParameter {
+            field: "dt".into(),
+            reason: "expected a finite step in (0, 1] seconds".into(),
+        })
     }
 }

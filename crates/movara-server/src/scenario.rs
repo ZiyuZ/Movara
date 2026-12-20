@@ -36,6 +36,19 @@ fn environment<'de, D: Deserializer<'de>>(de: D) -> Result<EnvironmentState, D::
 }
 
 impl ScenarioConfig {
+    /// Check all map-independent inputs before binding a listener or seeding a world.
+    pub fn validate(&self) -> Result<(), CoreError> {
+        self.world.validate()?;
+        self.environment.validate()?;
+        if let Some(controller) = self.signal_controller {
+            controller.validate()?;
+        }
+        for hazard in &self.hazards {
+            hazard.validate()?;
+        }
+        movara_core::EventEngine::default().register(self.events.clone(), 0.)
+    }
+
     pub(crate) fn start(&self, map: Arc<CompiledMap>) -> Result<Session, CoreError> {
         let mut world = World::from_compiled_map(map, self.world, self.seed.unwrap_or(42))?;
         if !self.events.is_empty() {

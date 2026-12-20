@@ -49,7 +49,7 @@ impl World {
                     },
                     motion_status: if let Some((contact_id, _)) = vehicle.accident {
                         MotionStatus::AccidentStopped { contact_id }
-                    } else if let Some(contact) = &self.contacts.ego_contact
+                    } else if let Some(contact) = self.contacts.ego_contacts.first()
                         && contact.first == EntityId(vehicle.id)
                     {
                         MotionStatus::AccidentStopped {
@@ -137,16 +137,9 @@ impl World {
         self.signals.controller.snapshot()
     }
 
-    pub fn ego_contact_active(&self) -> bool {
-        self.contacts.ego_contact.is_some()
-    }
-
-    pub fn ego_contact_other_id(&self) -> Option<u64> {
-        self.contacts.ego_contact.map(|contact| contact.second.0)
-    }
-
-    pub fn ego_contact_record(&self) -> Option<ActiveContact> {
-        self.contacts.ego_contact
+    /// All latched ego contacts in increasing contact ID order.
+    pub fn ego_contacts(&self) -> &[ActiveContact] {
+        &self.contacts.ego_contacts
     }
 
     pub fn environment(&self) -> &EnvironmentState {

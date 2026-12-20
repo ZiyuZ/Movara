@@ -370,17 +370,19 @@ Agent 可以使用 Waypoint 构造局部目标、调整参考位置或查询后�
 
 OpenDRIVE 导入器在 `movara-core` 中采用纯 Rust 实现，将受支持的源几何（直线、圆弧、缓和曲线、旧式 `poly3` 和 `paramPoly3`）、车道属性、高程剖面与路口连接转换为运行时模型，并保留源道路与车道身份以便追溯。导入验收标准见[地图导入验收](../development.md#地图导入验收标准)。
 
-场景包分别保存可通行路径和路面几何。`driving_lanes` 按通行方向组织，供跟车、选路及轨迹分析使用。`road_surfaces` 按道路里程 `s` 递增排列，用同一组断面记录车道内外缘、高程、用途和路口归属。内缘靠近零号车道。车道宽度变化和参考线偏移一并参与采样。
+`RoadNetwork` 保存车道拓扑、出入口、转向限制和步行连接。`RoadNetwork.view` 是可独立读取的 `NetworkView`，包含范围 `bounds_min`、`bounds_max`，路口中心 `junction_centers` 和街角 `junction_corners`，人行道 `sidewalks` 和宽度 `sidewalk_widths`，以及横道 `crosswalks`、信号位置、路面与标线。渲染端可直接读取[工程视图](../platform.md#共享运行服务)。运行时由 `CompiledMap` 根据拓扑构建冲突图、车道权限与步行索引。冲突图通过 `CompiledMap::conflict_graph()` 查询，多个世界共享这些只读数据。
 
-`road_markings` 按道路 ID、车道段序号、带符号的车道 ID 和段内 `sOffset` 定位每条 `roadMark`。零号车道也保留标线。记录包含线型、颜色、宽高、粗细、材料、`laneChange`、子线与横向偏移曲线，以及有效长度、采样里程和三维折线。双线顺序按道路横向坐标解释。`type="none"` 表示无可见标线。通行许可由 `laneChange` 单独指定。
+`RoadNetwork.driving_lanes` 按通行方向组织，供跟车、选路及轨迹分析使用。`view.road_surfaces` 按道路里程 `s` 递增排列，用同一组断面记录车道内外缘、高程、用途和路口归属。内缘靠近零号车道。车道宽度变化和参考线偏移一并参与采样。
+
+`view.road_markings` 按道路 ID、车道段序号、带符号的车道 ID 和段内 `sOffset` 定位每条 `roadMark`。零号车道也保留标线。记录包含线型、颜色、宽高、粗细、材料、`laneChange`、子线与横向偏移曲线，以及有效长度、采样里程和三维折线。双线顺序按道路横向坐标解释。`type="none"` 表示无可见标线。通行许可由 `laneChange` 单独指定。
 
 ### 交通标志与停止线
 
-`signals` 中的每条记录代表一个有效实体。设为 `invalidated` 的信号、指向它的引用以及失效的路面对象和人行横道保留在工程中，编译时跳过。通过 ID 解析 `signalReference`，引用保存在该实体的 `references` 中。每个引用分别记录道路、参考线里程和适用车道。导入器按引用所在车道段解析 [OpenDRIVE 车道有效范围](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.9.0/specification/14_signals/14_02_lane_validity_signals.html)。部分导出器把引用方向写成牌面朝向。为兼容这类数据，引用明确给出 `validity` 时以车道范围为准，省略时按方向选取。找不到对应实体的引用会触发导入错误。
+`view.signals` 中的每条记录代表一个有效实体。设为 `invalidated` 的信号、指向它的引用以及失效的路面对象和人行横道保留在工程中，编译时跳过。通过 ID 解析 `signalReference`，引用保存在该实体的 `references` 中。每个引用分别记录道路、参考线里程和适用车道。导入器按引用所在车道段解析 [OpenDRIVE 车道有效范围](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.9.0/specification/14_signals/14_02_lane_validity_signals.html)。部分导出器把引用方向写成牌面朝向。为兼容这类数据，引用明确给出 `validity` 时以车道范围为准，省略时按方向选取。找不到对应实体的引用会触发导入错误。
 
 停车与让行规则分别识别代码 `206` 和 `205`。支持德国目录、空目录和 `OpenDRIVE` 目录。绘制时保留实体的原始坐标，仿真按各引用的车道里程生效。车道上重复出现的 STOP 路面文字供 CARLA 模型提前减速，同一地点只执行一次停车。
 
-OpenDRIVE 解析时把 `StopLine` 与 `Stencil_*` 转换为 `pavement_marks[].kind`。停止线、STOP 字样、左转、右转和其他模板分别对应 `stop_line`、`stop_text`、`arrow_left`、`arrow_right` 和 `other_stencil`。停车规则与绘制共用该类型。信号记录用 `stop_line` 布尔值标记停止线。停止线按源长度与朝向绘制，线宽接近零时使用 0.4 米。由 `signal` 定义的停止线按入口车道宽度绘制。两种视图都支持 STOP 字样和左右转箭头。停止线本身只表示位置，是否需要停车由牌面、信号相位和路口规则决定。
+OpenDRIVE 解析时把 `StopLine` 与 `Stencil_*` 转换为 `view.pavement_marks[].kind`。停止线、STOP 字样、左转、右转和其他模板分别对应 `stop_line`、`stop_text`、`arrow_left`、`arrow_right` 和 `other_stencil`。停车规则与绘制共用该类型。信号记录用 `stop_line` 布尔值标记停止线。停止线按源长度与朝向绘制，线宽接近零时使用 0.4 米。由 `signal` 定义的停止线按入口车道宽度绘制。两种视图都支持 STOP 字样和左右转箭头。停止线本身只表示位置，是否需要停车由牌面、信号相位和路口规则决定。
 
 ### 换道许可
 

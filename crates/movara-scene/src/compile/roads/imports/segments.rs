@@ -79,6 +79,11 @@ pub(crate) fn segment(
     local.s = 0.;
     part.lane_sections = vec![local];
     let section = &mut part.lane_sections[0];
+    if !source.auto_junctions {
+        for side in [&mut section.left, &mut section.right] {
+            clip_transitions(side, start, end)?;
+        }
+    }
     if source.auto_junctions {
         for l in section
             .center
@@ -128,6 +133,40 @@ pub(crate) fn segment(
         }
     }
     Ok(part)
+}
+
+// Imported widths already describe the paved wedge. Only a piece retaining
+// its zero-width tip also needs the shared travel path and lane reservation.
+fn clip_transitions(
+    side: &mut [crate::model::AuthoredLane],
+    start: f64,
+    end: f64,
+) -> Result<(), CoreError> {
+    for i in 0..side.len() {
+        let Some(mut t) = side[i].taper.take() else {
+            continue;
+        };
+        if i == 0 {
+            return Err(invalid("A lane transition requires an inner lane"));
+        }
+        let widening = t.wide > t.tip;
+        if (widening && start == t.tip) || (!widening && (end - t.tip).abs() <= 1e-7) {
+            (t.wide, t.tip) = if widening {
+                (end - start, 0.)
+            } else {
+                (0., end - start)
+            };
+            side[i].taper = Some(t);
+        } else {
+            use movara_core::road_layout::TaperMode;
+            match t.mode {
+                TaperMode::Shared => (),
+                TaperMode::Inner => side[i].lane_type = "driving".into(),
+                TaperMode::Outer => side[i - 1].lane_type = "driving".into(),
+            }
+        }
+    }
+    Ok(())
 }
 
 // Break longitudinal paint at crossings and at the upstream face of a stop

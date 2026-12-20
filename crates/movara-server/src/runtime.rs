@@ -1,7 +1,7 @@
 //! A single task owns the simulation clock, the world and publication order.
 use crate::{ScenarioConfig, protocol::*};
 use axum::extract::ws::Utf8Bytes;
-use movara_core::{CompiledMap, CoreError, Session};
+use movara_core::{CompiledMap, Session};
 use std::{collections::HashMap, sync::Arc, time::Duration};
 use tokio::{
     sync::{mpsc, oneshot, watch},
@@ -29,8 +29,17 @@ pub(crate) enum Action {
         id: Uuid,
         message: Result<Request, String>,
     },
-    Reset(oneshot::Sender<Result<Snapshot, CoreError>>),
+    Reset {
+        run_id: Uuid,
+        reply: oneshot::Sender<Result<Snapshot, String>>,
+    },
     Close(oneshot::Sender<()>),
+}
+
+#[derive(Clone, Copy)]
+struct ReplyTo {
+    client: Uuid,
+    request_id: Option<Uuid>,
 }
 
 struct Client {
@@ -47,10 +56,12 @@ struct Runtime {
 }
 
 pub(crate) fn period(dt: f64) -> Result<Duration, String> {
-    Duration::try_from_secs_f64(dt)
-        .ok()
-        .filter(|d| !d.is_zero() && Instant::now().checked_add(*d).is_some())
-        .ok_or_else(|| "dt must be a positive representable clock interval".to_owned())
+    movara_core::math::validate_dt(dt).map_err(|e| e.to_string())?;
+    let duration = Duration::from_secs_f64(dt);
+    if duration.is_zero() {
+        return Err("dt rounds to zero on the host clock".into());
+    }
+    Ok(duration)
 }
 
 impl Handle {
@@ -158,8 +169,8 @@ impl Runtime {
                         );
                     }
                 }
-                Some(Action::Reset(reply)) => {
-                    let _ = reply.send(self.reset(None));
+                Some(Action::Reset { run_id, reply }) => {
+                    let _ = reply.send(self.reset(run_id, None));
                 }
             }
             if previous_run != self.info.run_id || (was_paused && !self.info.paused) {
@@ -168,9 +179,9 @@ impl Runtime {
         }
     }
 
-    fn step(&mut self, dt: f64, request_id: Option<Uuid>) {
+    fn step(&mut self, dt: f64, reply: Option<ReplyTo>) {
         match self.session.step(dt) {
-            Ok(_) => self.publish(request_id, None, false),
+            Ok(_) => self.publish(reply, None, false),
             Err(e) => self.fault(&e.to_string()),
         }
     }
@@ -181,64 +192,77 @@ impl Runtime {
         };
         let Request {
             request_id,
-            run_id,
-            message: request,
+            message,
         } = input;
-        if matches!(request, ClientMessage::GetSnapshot) {
-            self.send_snapshot(id, request_id);
-            return Ok(());
-        }
+        let run_id = match &message {
+            ClientMessage::GetSnapshot => {
+                self.send_snapshot(id, request_id);
+                return Ok(());
+            }
+            ClientMessage::Step { run_id, .. }
+            | ClientMessage::SetPaused { run_id, .. }
+            | ClientMessage::Reset { run_id }
+            | ClientMessage::SubmitCommand { run_id, .. } => *run_id,
+        };
         if client.role == ClientRole::Observer {
             return Err("Observer is read-only".into());
         }
-        if run_id.is_some_and(|run| run != self.info.run_id) {
-            return Err("Stale run_id".into());
+        let reply = Some(ReplyTo {
+            client: id,
+            request_id,
+        });
+        if matches!(message, ClientMessage::Reset { .. }) {
+            return self.reset(run_id, reply).map(|_| ());
         }
-        if matches!(request, ClientMessage::Reset) {
-            return self
-                .reset(request_id)
-                .map(|_| ())
-                .map_err(|e| e.to_string());
-        }
+        self.check_run(run_id)?;
         if self.info.faulted {
             return Err("Session faulted. Reset required".into());
         }
-        let result = match request {
-            ClientMessage::Step { dt } => {
+        let result = match message {
+            ClientMessage::Step { dt, .. } => {
                 if self.info.mode != Mode::Lockstep {
                     return Err("Step requires lockstep mode".into());
                 }
                 let dt = dt.unwrap_or(self.info.dt);
                 period(dt)?;
-                self.step(dt, request_id);
+                self.step(dt, reply);
                 return Ok(());
             }
-            ClientMessage::SetPaused { paused } => {
+            ClientMessage::SetPaused { paused, .. } => {
                 if self.info.mode != Mode::Realtime {
                     return Err("SetPaused requires realtime mode".into());
                 }
                 self.info.paused = paused;
                 None
             }
-            ClientMessage::SubmitCommand { command } => Some(
+            ClientMessage::SubmitCommand { command, .. } => Some(
                 self.session
                     .submit_command(command)
                     .map_err(|e| e.to_string())?,
             ),
             _ => unreachable!(),
         };
-        self.publish(request_id, result, false);
+        self.publish(reply, result, false);
         Ok(())
     }
 
-    fn reset(&mut self, request_id: Option<Uuid>) -> Result<Snapshot, CoreError> {
+    fn check_run(&self, expected: Uuid) -> Result<(), String> {
+        if self.info.run_id != expected {
+            return Err("Stale run_id".into());
+        }
+        Ok(())
+    }
+
+    fn reset(&mut self, run_id: Uuid, reply: Option<ReplyTo>) -> Result<Snapshot, String> {
+        self.check_run(run_id)?;
         self.session = self
             .initial
-            .start(self.session.traffic().compiled_map().clone())?;
+            .start(self.session.traffic().compiled_map().clone())
+            .map_err(|e| e.to_string())?;
         self.info.run_id = Uuid::new_v4();
         self.info.paused = self.info.mode == Mode::Lockstep;
         self.info.faulted = false;
-        self.publish(request_id, None, true);
+        self.publish(reply, None, true);
         Ok(self.latest.borrow().clone())
     }
 
@@ -257,7 +281,7 @@ impl Runtime {
 
     fn publish(
         &mut self,
-        request_id: Option<Uuid>,
+        reply: Option<ReplyTo>,
         result: Option<movara_core::CommandResult>,
         reset: bool,
     ) {
@@ -265,19 +289,24 @@ impl Runtime {
         if self.clients.is_empty() {
             return;
         }
-        let message = if reset {
-            ServerMessage::Reset {
-                request_id,
-                frame: &frame,
-            }
-        } else {
-            ServerMessage::Snapshot {
-                request_id,
-                frame: &frame,
-                result,
+        let message = |request_id, result| {
+            if reset {
+                ServerMessage::Reset {
+                    request_id,
+                    frame: &frame,
+                }
+            } else {
+                ServerMessage::Snapshot {
+                    request_id,
+                    frame: &frame,
+                    result,
+                }
             }
         };
-        if self.broadcast(message) {
+        let private = reply
+            .filter(|r| r.request_id.is_some() || result.is_some())
+            .map(|r| (r.client, encode(message(r.request_id, result))));
+        if self.broadcast(message(None, None), private) {
             self.fault("Critical driver output unavailable");
         }
     }
@@ -289,19 +318,30 @@ impl Runtime {
         self.info.faulted = true;
         self.info.paused = true;
         let frame = self.update();
-        self.broadcast(ServerMessage::Faulted {
-            frame: &frame,
-            reason,
-        });
+        self.broadcast(
+            ServerMessage::Faulted {
+                frame: &frame,
+                reason,
+            },
+            None,
+        );
     }
 
     // Never let a blocked socket hold the clock. Drop a lagging subscriber,
     // treating loss of a critical driver's feed just like a disconnect.
-    fn broadcast(&mut self, message: ServerMessage<'_>) -> bool {
+    fn broadcast(
+        &mut self,
+        message: ServerMessage<'_>,
+        private: Option<(Uuid, Utf8Bytes)>,
+    ) -> bool {
         let bytes = encode(message);
         let mut critical_lost = false;
-        self.clients.retain(|_, c| {
-            let sent = c.output.try_send(bytes.clone()).is_ok();
+        self.clients.retain(|id, c| {
+            let outgoing = match &private {
+                Some((sender, receipt)) if sender == id => receipt,
+                _ => &bytes,
+            };
+            let sent = c.output.try_send(outgoing.clone()).is_ok();
             critical_lost |= !sent && c.role == ClientRole::CriticalDriver;
             sent
         });

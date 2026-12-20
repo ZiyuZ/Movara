@@ -189,6 +189,10 @@ pub(super) fn extend(
             lane.width_controls.clear();
             lane.seam_width = None;
             lane.tapers.clear();
+            lane.taper = None;
+            if lane.lane_type == "taper" {
+                lane.lane_type = "driving".into();
+            }
         }
         active(&mut lane.speeds, local, |v| &mut v.s_offset);
         active(&mut lane.road_marks, local, |v| &mut v.s_offset);
@@ -206,7 +210,48 @@ pub(super) fn extend(
     }
     road.lane_sections = vec![sec];
     link(old, front, &mut road, !front);
+    // At the narrow end two travel paths occupy one physical lane. Preserve
+    // their links to that lane without duplicating its width in the extension.
+    let source = &mut old.lane_sections[index];
+    let next = &mut road.lane_sections[0];
+    for (from, to) in [
+        (&mut source.left, &mut next.left),
+        (&mut source.right, &mut next.right),
+    ] {
+        for i in (1..from.len()).rev() {
+            let Some(t) = from[i].taper.filter(|t| (t.tip - local).abs() <= 1e-7) else {
+                continue;
+            };
+            let outer = to.remove(i);
+            let inner = &mut to[i - 1];
+            inner.road_marks = outer.spec.road_marks;
+            if t.mode == movara_core::road_layout::TaperMode::Outer {
+                set_link(inner, !front, from[i].id);
+            }
+            set_link(&mut from[i], front, inner.id);
+            for lane in &mut to[i..] {
+                let original = if front {
+                    &lane.successors
+                } else {
+                    &lane.predecessors
+                };
+                let Some(src) = from.iter_mut().find(|l| Some(l.id) == original.unique()) else {
+                    return Err(invalid("Missing lane at transition endpoint"));
+                };
+                lane.id -= lane.id.signum();
+                set_link(src, front, lane.id);
+            }
+        }
+    }
     Ok(road)
+}
+
+fn set_link(lane: &mut crate::model::AuthoredLane, start: bool, id: i32) {
+    if start {
+        lane.predecessors = id.into();
+    } else {
+        lane.successors = id.into();
+    }
 }
 
 fn link(a: &mut AuthoredRoad, front: bool, b: &mut AuthoredRoad, other: bool) {
@@ -231,11 +276,7 @@ fn link(a: &mut AuthoredRoad, front: bool, b: &mut AuthoredRoad, other: bool) {
         .expect("validated section");
         for lane in sec.left.iter_mut().chain(&mut sec.right) {
             let id = if start == at_start { -lane.id } else { lane.id };
-            if start {
-                lane.predecessors = id.into();
-            } else {
-                lane.successors = id.into();
-            }
+            set_link(lane, start, id);
         }
     }
 }

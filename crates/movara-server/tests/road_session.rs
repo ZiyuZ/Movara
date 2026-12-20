@@ -103,6 +103,7 @@ async fn independent_worlds_and_ws_reset_replay_full_snapshots() {
     let mut client = connect(&url, "controller").await;
     let initial = snapshot(&read(&mut client).await);
     assert_eq!(initial, snapshot(&start));
+    let mut run_id = start["run_id"].clone();
     let mut first_run = Vec::new();
     let network = RoadNetwork::from_xodr(&parse_xodr(XODR).unwrap(), 2.5).unwrap();
     let map = Arc::new(CompiledMap::new(network).unwrap());
@@ -151,7 +152,7 @@ async fn independent_worlds_and_ws_reset_replay_full_snapshots() {
             if let Some(command) = command {
                 let reply = request(
                     &mut client,
-                    json!({"type":"SubmitCommand","command":command}),
+                    json!({"run_id":run_id,"type":"SubmitCommand","command":command}),
                 )
                 .await;
                 assert_eq!(
@@ -160,7 +161,8 @@ async fn independent_worlds_and_ws_reset_replay_full_snapshots() {
                 );
             }
             local.step(0.02).unwrap();
-            let frame = snapshot(&request(&mut client, json!({"type":"Step"})).await);
+            let frame =
+                snapshot(&request(&mut client, json!({"run_id":run_id,"type":"Step"})).await);
             if tick == 9 || tick == 159 {
                 let car = frame.entities.iter().find(|v| v.id == entity_id).unwrap();
                 assert_eq!(car.kind, EntityKind::EgoVehicle);
@@ -184,9 +186,10 @@ async fn independent_worlds_and_ws_reset_replay_full_snapshots() {
         }
 
         assert!(!local.snapshot().hazards.is_empty());
-        let reset = request(&mut client, json!({"type":"Reset"})).await;
+        let reset = request(&mut client, json!({"run_id":run_id,"type":"Reset"})).await;
         assert_eq!(reset["type"], "Reset");
-        assert_ne!(reset["run_id"], start["run_id"]);
+        assert_ne!(reset["run_id"], run_id);
+        run_id = reset["run_id"].clone();
         assert_eq!(snapshot(&reset), initial);
     }
 }
@@ -219,14 +222,8 @@ async fn shared_clock_read_only_isolation_and_critical_driver_recovery() {
         json!({"world":{"cruise_speed_mps":-1}}),
         json!({"signal_controller":{"min_green_s":-1}}),
     ] {
-        assert!(
-            create(invalid)
-                .send()
-                .await
-                .unwrap()
-                .status()
-                .is_client_error()
-        );
+        let response = create(invalid).send().await.unwrap();
+        assert!(response.status().is_client_error());
     }
     let event = |id: &str| {
         json!({
@@ -253,11 +250,12 @@ async fn shared_clock_read_only_isolation_and_critical_driver_recovery() {
     for client in [&mut a, &mut b, &mut observer] {
         assert_eq!(snapshot(&read(client).await), initial);
     }
-    let step = json!({"type":"Step","dt":0.02});
+    let run = &first["run_id"];
+    let step = json!({"type":"Step","dt":0.02,"run_id":run});
     for denied in [
         step.clone(),
-        json!({"type":"Reset"}),
-        json!({"type":"SubmitCommand","command":"ClearHazards"}),
+        json!({"type":"Reset","run_id":run}),
+        json!({"type":"SubmitCommand","command":"ClearHazards","run_id":run}),
     ] {
         assert_eq!(request(&mut observer, denied).await["type"], "Error");
     }
@@ -273,47 +271,45 @@ async fn shared_clock_read_only_isolation_and_critical_driver_recovery() {
         assert_eq!(read(client).await["type"], "Error");
         client.close(None).await.unwrap();
     }
-    let command = |command: Value| json!({"type":"SubmitCommand","command":command});
-    let trigger = |id: &str| command(json!({"TriggerScenarioEventNow":{"event_id":id}}));
-    assert_eq!(
-        request(
-            &mut a,
-            command(json!({"RegisterScenarioEvents":{"events":[event("temporary")]}}))
-        )
-        .await["tick"],
-        2
-    );
+    let command = |run: &Value, command: Value| json!({"type":"SubmitCommand","command":command,"run_id":run});
+    let trigger =
+        |run: &Value, id: &str| command(run, json!({"TriggerScenarioEventNow":{"event_id":id}}));
+    let add = json!({"RegisterScenarioEvents":{"events":[event("temporary")]}});
+    assert_eq!(request(&mut a, command(run, add)).await["tick"], 2);
     let mut driver = connect(&url, "critical_driver").await;
     assert_eq!(read(&mut driver).await["tick"], 2);
     driver.close(None).await.unwrap();
     let fault = read(&mut a).await;
     assert_eq!(fault["type"], "Faulted");
     assert_eq!(request(&mut a, step.clone()).await["type"], "Error");
-    assert_eq!(request(&mut a, trigger("temporary")).await["type"], "Error");
+    assert_eq!(
+        request(&mut a, trigger(run, "temporary")).await["type"],
+        "Error"
+    );
     assert_eq!(
         snapshot(&request(&mut a, json!({"type":"GetSnapshot"})).await),
         snapshot(&fault)
     );
-    let reset = http(c.post(format!("{url}/reset"))).await;
+    let reset = http(c.post(format!("{url}/reset")).json(&json!({"run_id":run}))).await;
     let notice = read(&mut a).await;
     assert_eq!(notice["type"], "Reset");
     assert_eq!(notice["run_id"], reset["run_id"]);
     assert_ne!(notice["run_id"], first["run_id"]);
     assert_eq!(snapshot(&notice), initial);
     let key = uuid::Uuid::new_v4();
-    let stale = request(
-        &mut a,
-        json!({"type":"Step","run_id":first["run_id"],"request_id":key}),
-    )
-    .await;
+    let old_step = json!({"type":"Step","run_id":run,"request_id":key});
+    let stale = request(&mut a, old_step).await;
     assert_eq!(stale["type"], "Error");
     assert_eq!(stale["request_id"], json!(key));
-    assert_eq!(request(&mut a, trigger("temporary")).await["type"], "Error");
     assert_eq!(
-        request(&mut a, trigger("initial")).await["type"],
+        request(&mut a, trigger(&reset["run_id"], "temporary")).await["type"],
+        "Error"
+    );
+    assert_eq!(
+        request(&mut a, trigger(&reset["run_id"], "initial")).await["type"],
         "Snapshot"
     );
-    let next = snapshot(&request(&mut a, step).await);
+    let next = snapshot(&request(&mut a, json!({"type":"Step","run_id":reset["run_id"]})).await);
     assert_eq!(next.tick, 1);
     assert!(next.events.iter().any(
         |e| matches!(e,DomainEvent::ScenarioEventTriggered{event_id,..} if event_id=="initial")
@@ -338,7 +334,7 @@ async fn realtime_clock_runs_without_clients_and_pauses_until_resumed() {
     .await;
     let url = format!("{api}/sessions/{}", first["session_id"].as_str().unwrap());
     let mut client = connect(&url, "controller").await;
-    let pause = |paused: bool| json!({"type":"SetPaused","paused":paused});
+    let pause = |paused: bool| json!({"type":"SetPaused","paused":paused,"run_id":first["run_id"]});
     send(&mut client, pause(true)).await;
     let stopped = timeout(Duration::from_secs(3), async {
         loop {

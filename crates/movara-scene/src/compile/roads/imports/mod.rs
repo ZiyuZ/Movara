@@ -22,7 +22,9 @@ pub fn can_intersect_import(road: &AuthoredRoad) -> bool {
     let supported = |side: &[AuthoredLane]| {
         let mut driving = true;
         for (i, l) in side.iter().enumerate() {
-            if l.id.unsigned_abs() as usize != i + 1 || l.widths.first().is_none_or(|p| p.s0 != 0.)
+            if l.taper.is_some()
+                || l.id.unsigned_abs() as usize != i + 1
+                || l.widths.first().is_none_or(|p| p.s0 != 0.)
             {
                 return false;
             }

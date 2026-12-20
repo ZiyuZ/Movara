@@ -25,18 +25,16 @@ pub enum Mode {
 #[serde(tag = "type", deny_unknown_fields)]
 pub enum ClientMessage {
     GetSnapshot,
-    Step { dt: Option<f64> },
-    SetPaused { paused: bool },
-    Reset,
-    SubmitCommand { command: Command },
+    Step { run_id: Uuid, dt: Option<f64> },
+    SetPaused { run_id: Uuid, paused: bool },
+    Reset { run_id: Uuid },
+    SubmitCommand { run_id: Uuid, command: Command },
 }
 
-/// Clients can correlate a broadcast with their own request and fence writes
-/// against a previous run when another controller resets the session.
+/// Only the sender sees this correlation ID. Writes always name their run.
 #[derive(Deserialize, Serialize)]
 pub struct Request {
     pub request_id: Option<Uuid>,
-    pub run_id: Option<Uuid>,
     #[serde(flatten)]
     pub message: ClientMessage,
 }

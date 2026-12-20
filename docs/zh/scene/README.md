@@ -26,6 +26,10 @@ Rust 组件 [movara-scene](../../../crates/movara-scene/src/lib.rs) 使用核心
 
 ## 工程模型与编译方向
 
+v3 工程将源参数、编辑历史和交通方案保存在工程层。依赖从 `model` 到 `compile` 再到 `project` 与 `exchange` 逐层构建。编译器只读取源模型和核心类型。`movara-core` 从编译后的 `RoadLayout` 构建 `RoadNetwork`，将显示几何归入 `view`，运行索引由 `CompiledMap` 生成。
+
+[交通方案](../../../crates/movara-scene/src/project/traffic.rs)的 `TrafficPlan` 与 `WeatherPreset` 直接使用核心 `EnvironmentState`。`DriverSettings` 从 `WorldConfig::default()` 取得驾驶参数默认值。服务端的 `ScenarioConfig` 同样使用核心配置，初始路障使用 `RoadHazardSpec`。
+
 [工程模型](../../../crates/movara-scene/src/model/mod.rs)使用核心的道路几何和车道规范。`ProjectLayout` 记录源道路、分隔车行道组和路口定义。`AuthoredRoad.spec` 保存道路物理属性和横断面，参考线控制点、曲线手柄、匝道锚点、环岛和自动路口设置保存在同一条源道路上。`AuthoredLane.spec` 保存车道属性，宽度控制点、接缝目标宽度和多段渐变随车道保存。
 
 [编译模块](../../../crates/movara-scene/src/compile/mod.rs)读取模型和路口设置，解析进口、连接道和匝道，按车道渐变端点切段。`RoadProject::resolved_layout()` 返回核心的 `RoadLayout`。每条物理车道最多带一个 `taper`，`shifted_reference` 标记需要检查弯道内侧折叠的参考线。`RoadNetwork::from_layout` 从物理几何构建路网。`SceneBuild.spans` 记录物理路段对应的源道路和里程。

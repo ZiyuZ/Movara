@@ -13,7 +13,7 @@
 | 辅助脚本 | `scripts/` | 路网检查、样例生成与独立单元测试 |
 | Python 接口 | `python/README.md` | 暂停开发，待核心与运行接口稳定后重接 |
 
-仓库根目录下维护唯一的 `Cargo.toml` Workspace，所有 Rust crate 共享同一份 `Cargo.lock` 与 `.cache/target` 构建目录。仿真由 `RoadNetwork` 构建[共享地图](core/core.md#共享地图与世界状态) `CompiledMap`，每个 `World` 独立推进，`Session` 管理时钟与命令。核心和服务器均可独立于 Python 运行。
+仓库根目录下维护唯一的 `Cargo.toml` Workspace，所有 Rust crate 共享同一份 `Cargo.lock` 与 `.cache/target` 构建目录。仿真由 `RoadNetwork` 构建[共享地图](core/core.md#共享地图与世界状态) `CompiledMap`，每个 `World` 独立推进，`Session` 管理时钟与命令。`movara-scene` 通过 `model`、`compile`、`project` 与 `exchange` 分离 v3 工程数据、编译、事务和交换。`movara-server` 使用 Tokio 和 axum 托管共享会话。核心和工程库可独立于网络和 Python 运行。
 
 ### 目录约定
 
@@ -37,7 +37,11 @@
 just run-server --listen 127.0.0.1:8765 --scene assets/maps/HarborAvenue.movara.json --realtime --dt 0.02
 ```
 
-默认锁步，可显式指定 `--lockstep`。`--scenario <路径>` 提供新会话的默认[实验初态](core/scenario_events.md#scenariojson-场景文件集成)。Windows 浏览器通过回环地址访问 WSL 中的服务。默认允许来自 `localhost`、`127.0.0.1` 和 `[::1]` 各端口的 HTTP 与 HTTPS 页面。`--allow-origin http://localhost:5173` 将浏览器来源限制为这个确切值，同时作用于 HTTP 和 WebSocket。服务端可读取本机路径，角色由连接声明，部署范围限于可信环境。见[共享运行服务](platform.md#共享运行服务)。
+默认锁步，可显式指定 `--lockstep`。`--scenario <路径>` 提供新会话的默认[实验初态](core/scenario_events.md#scenariojson-场景文件集成)。服务启动前校验默认初态，创建会话时校验提交的自定义初态。单步 `dt` 取值为 `0 < dt <= 1` 秒，转换为时钟周期后须大于零。
+
+通过 `GET /api/sessions` 获取会话身份和当前 `run_id`，或从 WebSocket 首帧读取。所有 WebSocket 写消息和 `POST /api/sessions/{id}/reset` 的 JSON 请求体都要带当前 `run_id`。重置后使用新首帧中的运行身份。
+
+Windows 浏览器通过回环地址访问 WSL 中的服务。默认允许来自 `localhost`、`127.0.0.1` 和 `[::1]` 各端口的 HTTP 与 HTTPS 页面。`--allow-origin http://localhost:5173` 将浏览器来源限制为这个确切值，同时作用于 HTTP 和 WebSocket。服务端可读取本机路径，角色由连接声明，部署范围限于可信环境。见[共享运行服务](platform.md#共享运行服务)。
 
 ### 工作台开发与桌面联调
 

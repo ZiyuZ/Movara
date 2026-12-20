@@ -62,7 +62,7 @@ b_actual = min(brake_fraction × b_mechanical, b_grip)
 
 轮胎附着限制下，最大纵向力近似为 `mu × mass_kg × g`，除以质量后得到 `mu × g`。同样的轮胎和路面条件下，单独增加质量不一定延长制动距离。制动力上限固定且成为瓶颈时，增加载荷会降低减速度。参见 [Georgia State University 的制动距离推导](https://230nsc1.phy-astr.gsu.edu/hbase/crstp.html)。弯中制动、坡道、热衰退和分轮附着需要单独建模，直线算例不能验证这些工况。
 
-背景车可按车型预先计算 `b_mechanical`。外部接管的主车由控制方提交运动状态，核心避免重复施加制动力。
+背景车可按车型预先计算 `b_mechanical`。`ExternalControl` 主车采用[自行车运动学](motion.md#车辆与转向主体)，核心按 `EgoControl.brake`、附着和坡度计算减速度。`ExternalPhysics` 主车由外部结算制动并提交运动状态。
 
 ## 制动请求与接触判定
 
@@ -76,11 +76,13 @@ b_actual = min(brake_fraction × b_mechanical, b_grip)
 
 `longitudinal_step.native_driver` 中的 `available_distance_m` 为扣除预留距离后的剩余空间。该值非正时 `required_decel_mps2` 为空。跟车时用相对接近速度估算该量。实际请求、当前物理上限、步末实际减速度和步内制动峰值分别记录。红黄灯下越过车道停止位置记为 `crossed_stop_line`，车辆仍按积分轨迹运动。
 
-用车辆编号和 `brake_episode_id` 标识一次制动。中途切换交通模型或主车控制方式会结束当前制动段并清空驾驶员观测，保留车辆的单车配置与编号序列。本次制动的首次请求、实际起效和停车的仿真时刻分别为 `first_brake_request_s`、`brake_start_s`、`stop_time_s`。保持停车时 `holding_stop` 为真，保留原停车时刻。外部控制器也可以在停车后继续发送负加速度请求来保持制动。可归属到具体主体的请求记录 `brake_target_id`。信号灯、外部直接制动等请求可以没有目标编号。
+用车辆编号和 `brake_episode_id` 标识一次制动。中途切换交通模型或主车控制方式会结束当前制动段并清空驾驶员观测，保留车辆的单车配置与编号序列。本次制动的首次请求、实际起效和停车的仿真时刻分别为 `first_brake_request_s`、`brake_start_s`、`stop_time_s`。保持停车时 `holding_stop` 为真，保留原停车时刻。可归属到具体主体的请求记录 `brake_target_id`。信号灯、外部直接制动等请求可以没有目标编号。
 
 `estimated_stop_distance_m` 表示从步初速度与制动压力开始，立即请求紧急制动、路面附着保持不变时的预计行驶距离。它包含剩余建压过程，未计入感知和反应时间。移动前车仍会继续前进，不能单凭这一距离与当前净距判断是否会接触。
 
-[接触检测](../../../../crates/movara-core/src/simulation/impacts.rs)在自动机动车、骑行者、行人和外部主车完成运动提议后统一执行。每对主体至少包含一辆原生自动机动车，阻塞性道路障碍也参与检测。自动车辆按纵向积分和车道路径分段采样，行人、非机动车及外部主车在步初和步末位姿之间插值。按时间先后处理接触，对相差不超过 1 微秒的接触先统一记录入射速度，再冻结涉及的仿真主体，继续检查余下时段的二次接触。核心不改写外部主车位姿。
+[接触检测](../../../../crates/movara-core/src/simulation/impacts.rs)使用机动车、骑行者、行人及阻挡型道路障碍物的轮廓。自动车辆按纵向积分和车道路径采样，`ExternalControl` 使用自行车模型的子步轨迹，`ExternalPhysics` 使用同步位姿间的扫掠。核心按时间处理接触，对相差不超过 1 微秒的接触先统一记录入射速度，再冻结涉及的核心驱动主体，并继续检查余下时段的二次接触。外部物理主车的位姿由外部维护。
+
+`World::ego_contacts()` 和快照 `active_contacts` 按 ID 升序保留主车的全部活动接触。`ClearContact` 一次解除这些接触关联的停驶锁。对应的主体对在几何分离后恢复检测。交还规则驾驶前需解除接触，并留出平滑回正所需的车道长度。
 
 `impacts()` 返回最近一步新发生的接触，包括双方中心位置、接触前速度向量和相对速度。事故停驶后车辆继续占用道路，速度突变不计入制动峰值。这里只模拟[首次接触与停止](motion.md#首次接触与停止)，碰撞后的形变、反弹与伤害程度不在模型范围内。
 

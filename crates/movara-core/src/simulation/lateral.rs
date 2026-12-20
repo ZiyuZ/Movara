@@ -92,23 +92,28 @@ impl Excursion {
         remaining: f64,
         current: Pose3,
         axis: Pose3,
-    ) -> Option<Self> {
+    ) -> Result<Option<Self>, CoreError> {
         let (sin, cos) = axis.yaw.sin_cos();
         let offset = (current.position.y - axis.position.y) * cos
             - (current.position.x - axis.position.x) * sin;
         let slope = normalize_angle(current.yaw - axis.yaw).tan();
-        if remaining < 0.1 || offset.abs() + slope.abs() < 1e-7 {
-            return None;
+        if offset.abs() + slope.abs() < 1e-7 {
+            return Ok(None);
+        }
+        if remaining < 0.1 {
+            return Err(super::ego_transition_error(
+                "insufficient lane length for a smooth handback",
+            ));
         }
         let ramp = (6. + offset.abs() * 4.).min(remaining);
-        Some(Self {
+        Ok(Some(Self {
             lane,
             start,
             end: start + 2. * ramp,
             ramp,
             offset: 0.,
             initial: [offset, slope, 0.],
-        })
+        }))
     }
 
     pub fn active(&self, lane: usize, s: f64) -> bool {

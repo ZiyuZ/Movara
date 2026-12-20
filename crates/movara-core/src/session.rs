@@ -46,7 +46,7 @@ impl Session {
             signal_controller: traffic.signal_controller_config(),
             entities: traffic.entity_snapshots(),
             impacts: traffic.impacts().to_vec(),
-            active_contacts: traffic.ego_contact_record().into_iter().collect(),
+            active_contacts: traffic.ego_contacts().to_vec(),
             environment: *traffic.environment(),
             hazards: traffic.hazards().to_vec(),
         }

@@ -278,6 +278,14 @@ pub struct RoadHazardSpec {
     pub yaw: f64,
 }
 
+impl RoadHazardSpec {
+    pub fn validate(&self) -> Result<(), CoreError> {
+        self.position.validate_finite("hazard.position")?;
+        ensure_finite("hazard.yaw", self.yaw)?;
+        Ok(())
+    }
+}
+
 impl FromStr for HazardKind {
     type Err = CoreError;
 
@@ -328,8 +336,12 @@ impl RoadHazard {
         position: Vec3,
         yaw: f64,
     ) -> Result<Self, CoreError> {
-        position.validate_finite("hazard.position")?;
-        ensure_finite("hazard.yaw", yaw)?;
+        RoadHazardSpec {
+            kind,
+            position,
+            yaw,
+        }
+        .validate()?;
         let pose = Pose3 {
             position,
             ..Pose3::planar(position.x, position.y, yaw)

@@ -72,7 +72,7 @@ impl World {
         if self.ego_index().is_none() {
             self.ego = EgoState::new(self.traffic.vehicles.first().map(|v| EntityId(v.id)));
             self.contacts.cleared_contact_ids.clear();
-            self.contacts.ego_contact = None;
+            self.contacts.ego_contacts.clear();
         }
     }
     pub fn set_ego_control(&mut self, control: EgoControl) -> Result<(), CoreError> {
@@ -118,7 +118,8 @@ impl World {
         if !switching && mode == self.ego.mode {
             return Ok(());
         }
-        if self.contacts.ego_contact.is_some() || self.traffic.vehicles[index].accident.is_some() {
+        if !self.contacts.ego_contacts.is_empty() || self.traffic.vehicles[index].accident.is_some()
+        {
             return Err(ego_transition_error(
                 "clear the active contact before takeover",
             ));
@@ -140,15 +141,16 @@ impl World {
         }
         let ego = &mut self.traffic.vehicles[index];
         if let Some((lane, s, pose)) = takeover {
-            ego.approach = None;
-            ego.lane_index = lane;
-            ego.lateral = lateral::Excursion::rejoin(
+            let rejoin = lateral::Excursion::rejoin(
                 lane,
                 s,
                 self.map.network.driving_lanes[lane].length - s,
                 ego.pose,
                 pose,
-            );
+            )?;
+            ego.approach = None;
+            ego.lane_index = lane;
+            ego.lateral = rejoin;
             ego.pose = pose;
             if let Some(path) = ego.lateral {
                 path.apply(&mut ego.pose, s);
@@ -218,19 +220,28 @@ impl World {
         Ok(())
     }
 
-    /// Explicitly clear an active ego contact lock.
+    /// Release all ego locks. A still overlapping pair must first separate.
     pub fn clear_ego_contact(&mut self) -> Result<(), CoreError> {
-        let Some(contact) = self.contacts.ego_contact.take() else {
+        let contacts = &mut self.contacts;
+        if contacts.ego_contacts.is_empty() {
             return Err(ego_transition_error("no active ego contact"));
+        }
+        contacts
+            .cleared_contact_ids
+            .extend(contacts.ego_contacts.iter().map(|c| c.second.0));
+        let released = |id| {
+            contacts
+                .ego_contacts
+                .binary_search_by_key(&id, |c| c.id)
+                .is_ok()
         };
-        self.contacts.cleared_contact_ids.insert(contact.second.0);
         for car in self
             .traffic
             .vehicles
             .iter_mut()
             .chain(&mut self.traffic.cyclists)
         {
-            if car.accident.is_some_and(|(id, _)| id == contact.id) {
+            if car.accident.is_some_and(|(id, _)| released(id)) {
                 car.accident = None;
             }
         }
@@ -240,10 +251,11 @@ impl World {
             .iter_mut()
             .chain(&mut self.pedestrians.sidewalk_cyclists)
         {
-            if p.accident == Some(contact.id) {
+            if p.accident.is_some_and(released) {
                 p.accident = None;
             }
         }
+        contacts.ego_contacts.clear();
         Ok(())
     }
 }

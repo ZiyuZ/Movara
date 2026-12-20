@@ -120,7 +120,7 @@ fn braking_distance_and_contact_speed_match_continuous_motion() {
             near(hit.time_s, request + (12. - expected) / limit);
             near(step.peak_decel_mps2, limit);
             assert!(step.stop_time_s.is_none());
-            assert_eq!(world.ego_contact_record().unwrap().id, hit.id);
+            assert_eq!(world.ego_contacts()[0].id, hit.id);
             let before = world.vehicles()[0].pose;
             world.step(dt).unwrap();
             assert!(world.impacts().is_empty());

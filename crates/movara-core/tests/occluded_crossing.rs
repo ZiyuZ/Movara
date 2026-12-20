@@ -94,7 +94,7 @@ fn run_crossing(layer: Option<f64>) -> Vec<Frame> {
                 other.pose
             ));
         }
-        assert!(world.ego_contact_other_id().is_none());
+        assert!(world.ego_contacts().is_empty());
         if world
             .scenario_events()
             .iter()

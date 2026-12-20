@@ -45,7 +45,9 @@ cargo run --locked -p movara-server -- --lockstep --scene assets/maps/HarborAven
 
 For an empty host, run `cargo run --locked -p movara-server`. Check `http://127.0.0.1:8765/api/health` and list sessions at `/api/sessions`. Use `--realtime` for automatic stepping. See the [HTTP and WebSocket protocol](docs/zh/platform.md#共享运行服务).
 
-In Rust, `parse_xodr` reads OpenDRIVE into an `XodrDocument`. Use `RoadNetwork::from_xodr` to build a network or `RoadProject::from_xodr` to create an editable project. Start a simulation with `World::new(network, config, seed)` using a `WorldConfig`. A `Session` tracks the clock and state version. For repeated runs, share an `Arc<CompiledMap>` through `World::from_compiled_map`. Clients can request geometry with `GET /api/projects/{id}/network-view` and drive a selected vehicle using `ExternalControl`.
+In Rust, `parse_xodr` reads OpenDRIVE into an `XodrDocument`. Use `RoadNetwork::from_xodr` to build a network or `RoadProject::from_xodr` to create an editable project. Start a simulation with `World::new(network, config, seed)` using a `WorldConfig`. A `Session` tracks the clock and state version. For repeated runs, share an `Arc<CompiledMap>` through `World::from_compiled_map`. Clients can request geometry with `GET /api/projects/{id}/network-view`.
+
+Use `SetEgoControlMode` to take over a vehicle. In `ExternalControl`, the core integrates `SetEgoControl` inputs and stops the vehicle on contact. In `ExternalPhysics`, the external simulator sends poses and velocities through `SyncExternalPose`. Include the current `run_id` from the session frame in every WebSocket write and HTTP reset. Read the new ID from the reset frame before sending more commands.
 
 ## Repository Layout
 
@@ -53,7 +55,7 @@ In Rust, `parse_xodr` reads OpenDRIVE into an `XodrDocument`. Use `RoadNetwork::
 | --- | --- |
 | `crates/movara-core` | Simulation core, road network, agent logic, and contact detection |
 | [`crates/movara-scene`](docs/zh/scene/README.md) | Scene authoring CLI, road compilation and network loading |
-| `crates/movara-server` | Standalone headless runner and LAN session host |
+| `crates/movara-server` | Shared HTTP and WebSocket host for projects and simulation sessions |
 | `scripts/` | Standalone scene and OpenDRIVE tools |
 | [`python/`](python/README.md) | Placeholder for the Python API, paused until the core and session interfaces stabilize |
 | `docs/` | Requirements, architecture, roadmap, and diagrams (`zh/` & `en/`) |

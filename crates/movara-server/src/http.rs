@@ -77,11 +77,7 @@ pub struct Host {
 impl Host {
     pub fn new(mode: Mode, dt: f64, scenario: ScenarioConfig) -> Result<Self, ApiError> {
         runtime::period(dt).map_err(ApiError::invalid)?;
-        scenario.world.validate().map_err(ApiError::invalid)?;
-        scenario.environment.validate().map_err(ApiError::invalid)?;
-        if let Some(controller) = scenario.signal_controller {
-            controller.validate().map_err(ApiError::invalid)?;
-        }
+        scenario.validate().map_err(ApiError::invalid)?;
         Ok(Self {
             registry: Default::default(),
             mode,
@@ -115,7 +111,13 @@ impl Host {
             .ok_or_else(ApiError::missing)?
             .map
             .clone();
-        let scenario = request.scenario.unwrap_or_else(|| (*self.scenario).clone());
+        let scenario = match request.scenario {
+            Some(custom) => {
+                custom.validate().map_err(ApiError::invalid)?;
+                custom
+            }
+            None => (*self.scenario).clone(),
+        };
         let dt = request.dt.unwrap_or(self.dt);
         let mode = request.mode.unwrap_or(self.mode);
         let (handle, first) =
@@ -259,12 +261,25 @@ async fn get_session(
     Ok(Json(host.session(id).await?.frame()))
 }
 
-async fn reset(State(host): State<Host>, Path(id): Path<Uuid>) -> Result<Json<Snapshot>, ApiError> {
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ResetRequest {
+    run_id: Uuid,
+}
+
+async fn reset(
+    State(host): State<Host>,
+    Path(id): Path<Uuid>,
+    Json(request): Json<ResetRequest>,
+) -> Result<Json<Snapshot>, ApiError> {
     let (reply, rx) = oneshot::channel();
     host.session(id)
         .await?
         .tx
-        .send(Action::Reset(reply))
+        .send(Action::Reset {
+            run_id: request.run_id,
+            reply,
+        })
         .await
         .map_err(|_| ApiError::missing())?;
     Ok(Json(

@@ -77,14 +77,13 @@ impl World {
         for hazard in &self.environment.hazards {
             self.contacts.cleared_contact_ids.remove(&hazard.id);
         }
-        if self.contacts.ego_contact.is_some_and(|contact| {
-            self.environment
+        self.contacts.ego_contacts.retain(|contact| {
+            !self
+                .environment
                 .hazards
                 .iter()
-                .any(|hazard| hazard.id == contact.second.0)
-        }) {
-            self.contacts.ego_contact = None;
-        }
+                .any(|h| h.id == contact.second.0)
+        });
         for car in &mut self.traffic.vehicles {
             if car
                 .accident

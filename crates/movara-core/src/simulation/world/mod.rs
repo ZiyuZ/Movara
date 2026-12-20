@@ -50,7 +50,7 @@ pub(super) struct ScenarioState {
 pub(super) struct ContactState {
     pub(super) next_impact_id: u64,
     pub(super) last_impacts: Vec<ContactImpact>,
-    pub(super) ego_contact: Option<ActiveContact>,
+    pub(super) ego_contacts: Vec<ActiveContact>,
     pub(super) cleared_contact_ids: HashSet<u64>,
 }
 #[derive(Debug, Clone)]

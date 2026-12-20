@@ -4,6 +4,8 @@
 
 ## 三个独立操作
 
+以下为工作台与服务协作的目标流程。当前可调用的端点见[共享运行服务](#共享运行服务)。
+
 1. **启动服务**。Rust 服务可以在没有工程、地图或仿真世界时接受连接。普通启动打开空白工作台。通过实验邀请加入已有会话时，直接取得该会话允许读取的场景和状态。
 2. **准备工程**。新建产生可保存的空白草稿。导入将外部输入转为内部数据，完成适用的路网编译与素材处理，生成可打开的工程修订。编辑、保存和空间查询均可脱离仿真运行。
 3. **启动实验**。试跑或正式运行时，使用明确的工程修订、情境和参数创建世界。加载相机、打开第二个窗口或刷新页面都不创建世界，也不推进时间。
@@ -12,15 +14,15 @@
 
 ## Rust 组件
 
-以下按职责安排目标包。工程编辑和数值计算均可由 Rust 直接调用。浏览器、Tauri 和 Python 都是可选入口。
+Rust 工作区由三个包组成。核心和工程库可直接用于无头计算，网络连接由服务端管理。
 
 | 组件 | 持有的数据与操作 | 依赖边界 |
 | --- | --- | --- |
-| `movara-core` | 内部路网、运行所需空间数据、世界、逻辑时钟、命令、运动、接触与事件 | 同步推进。输入为内存数据，输出为执行结果和已提交快照 |
-| `movara-scene` | 工程读写、外部格式导入、资源、编辑事务、几何与路网编译 | 使用核心的路网和几何类型。工程命令行直接调用此库 |
-| `movara-runtime`（新增） | 解析生效配置、创建世界、运行身份、控制授权、调度、重置和记录 | 接收已编译的核心输入，依赖核心。无头批跑可直接调用 |
-| `movara-server` | 工程和会话的索引、导入任务、连接、请求转发、资源分发和状态订阅 | 组合场景库与运行库。网络连接只持有授权与订阅关系 |
-| 工作台与桌面宿主 | 工具、相机、图层、选取、面板、显示缓存与系统窗口 | 浏览器直接连接服务。Tauri 可随应用启动同一服务并管理窗口和文件选择 |
+| `movara-core` | 物理路网 `RoadNetwork`、静态索引 `CompiledMap`、动态世界 `World` 和逻辑会话 `Session` | 同步推进，提供命令、快照和接触记录 |
+| `movara-scene` | v3 工程、几何编译、编辑事务和格式交换 | `model` 保存编辑数据，`compile` 生成核心 `RoadLayout`，`project` 和 `exchange` 使用编译结果 |
+| `movara-server` | 工程与会话注册、初态校验、时钟、运行身份和状态订阅 | 使用 Tokio 调度会话，使用 axum 提供 HTTP 与 WebSocket 接口 |
+
+[世界的八组状态](core/core.md#共享地图与世界状态)分别管理车流、行人、需求、信号、环境、主车、接触和事件。`ExternalControl` 由核心按驾驶输入推进，`ExternalPhysics` 由外部同步运动状态。[工程事务](scene/README.md#工程模型与编译方向)用 `LayoutEdit` 接收公开命令，`HistoryOp` 仅供内部恢复历史。
 
 ### 模块调用关系
 
@@ -158,9 +160,9 @@ Rust 的 `RoadProject::build` 和 `transact_build` 返回 `SceneBuild`。工作�
 
 **推进**。锁步模式按接收顺序处理多个控制端的步进。实时模式按固定步长调度，错过墙钟节拍时保持物理步长。读取快照和连接窗口保持世界状态不变。
 
-**干预与重置**。重置从固定的编译地图和实验配置创建世界，保留 `session_id` 并分配新 `run_id`。在线客户端收到新运行的首帧。给写命令附上 `run_id` 可以防止延迟输入误入下一次运行。
+**干预与重置**。重置从固定的编译地图和实验配置创建世界，保留 `session_id` 并分配新 `run_id`。在线客户端收到新运行的首帧。每条 WebSocket 写消息和 HTTP 重置请求都必须携带当前 `run_id`。会话任务在执行前核对运行身份，拒绝遗漏或过期的写入。
 
-**无头批跑**。批量实验直接由 Rust 运行库加载已准备的核心输入并按逻辑步执行。批跑无需启动网络服务、界面、GPU 或 Python。试跑复用同一创建路径，退出只释放该临时会话。[执行与记录](core/execution.md)定义逻辑步和回放边界。
+**无头批跑**。批量实验直接由 Rust 调用方构造 `World` 和 `Session`并按逻辑步执行。批跑无需启动网络服务、界面、GPU 或 Python。试跑复用同一创建路径，退出只释放该临时会话。[执行与记录](core/execution.md)定义逻辑步和回放边界。
 
 ## 共享运行服务
 
@@ -174,11 +176,11 @@ Rust 的 `RoadProject::build` 和 `transact_build` 返回 `SceneBuild`。工作�
 | `/api/projects/{id}` | `DELETE` 释放工程与显示缓存，已有会话保留地图引用 |
 | `/api/sessions` | `GET` 列出活跃会话。`POST` 创建会话，返回会话摘要与首帧 `snapshot` |
 | `/api/sessions/{id}` | `GET` 返回摘要与最新快照。`DELETE` 结束会话并断开订阅 |
-| `/api/sessions/{id}/reset` | `POST` 重置会话，返回新运行的首帧 |
+| `/api/sessions/{id}/reset` | `POST` 提交当前运行身份，如 `{"run_id":"0f037d27-e6a1-4705-a893-20ca2318a892"}`，返回新运行的首帧 |
 
 加载时提交 `{"path":"assets/maps/HarborAvenue.movara.json"}`，路径由服务端解析。可用后缀为 `.movara.json`、`.xodr` 和 `.movara.scene`。直接提交内容时，用 `project` 字段传 v3 工程对象或用 `xodr` 字段传 XML 字符串。请求体上限为 64 MiB。
 
-用加载结果中的 `project_id` 创建会话。可选字段 `mode`、`dt` 和 `scenario` 分别覆盖服务端默认推进模式、步长和整份[实验配置](core/scenario_events.md#scenariojson-场景文件集成)。默认锁步，步长 0.02 秒。
+用加载结果中的 `project_id` 创建会话。可选字段 `mode`、`dt` 和 `scenario` 分别覆盖服务端默认推进模式、步长和整份[实验配置](core/scenario_events.md#scenariojson-场景文件集成)。默认锁步，步长 0.02 秒。`dt` 必须有限，满足 `0 < dt <= 1` 秒，转换为服务端时钟周期后至少为 1 纳秒。
 
 ```json
 {
@@ -191,19 +193,20 @@ Rust 的 `RoadProject::build` 和 `transact_build` 返回 `SceneBuild`。工作�
 
 ### WebSocket 消息
 
-连接 `ws://127.0.0.1:8765/api/sessions/{session_id}/ws?role=controller`。`observer` 仅可读取，`controller` 可提交控制命令，`critical_driver` 有相同控制权限且断线会冻结会话。角色由连接声明，适用于可信环境。以下示例中每行是一条消息，接管时用实际的 `ego_entity_id` 替换 2。
+连接 `ws://127.0.0.1:8765/api/sessions/{session_id}/ws?role=controller`。`observer` 仅可读取，`controller` 可提交控制命令，`critical_driver` 有相同控制权限且断线会冻结会话。角色由连接声明，适用于可信环境。以下示例中每行是一条消息，使用锁步会话首帧的 `run_id` 和 `ego_entity_id` 替换示例中的 UUID 和车辆编号 2。
 
 ```jsonl
 {"type":"GetSnapshot"}
-{"type":"SubmitCommand","command":{"SetEgoControlMode":{"entity_id":2,"mode":"ExternalControl"}}}
-{"type":"SubmitCommand","command":{"SetEgoControl":{"entity_id":2,"control":{"throttle":0.4,"brake":0.0,"steer":0.1,"reverse":false}}}}
-{"type":"Step","dt":0.02}
-{"type":"Reset"}
+{"type":"SubmitCommand","run_id":"0f037d27-e6a1-4705-a893-20ca2318a892","command":{"SetEgoControlMode":{"entity_id":2,"mode":"ExternalControl"}}}
+{"type":"SubmitCommand","run_id":"0f037d27-e6a1-4705-a893-20ca2318a892","command":{"SetEgoControl":{"entity_id":2,"control":{"throttle":0.4,"brake":0.0,"steer":0.1,"reverse":false}}}}
+{"type":"Step","run_id":"0f037d27-e6a1-4705-a893-20ca2318a892","dt":0.02}
+{"type":"Reset","run_id":"0f037d27-e6a1-4705-a893-20ca2318a892"}
 ```
 
-- `Step` 仅用于锁步，省略 `dt` 时采用会话步长。实时会话通过 `{"type":"SetPaused","paused":true}` 暂停，传 `false` 恢复。
-- 连接后立即收到 `Snapshot`。每次推进、暂停状态变更和成功提交[领域命令](../../crates/movara-core/src/schema.rs)都会广播完整快照。命令结果 `result` 带有生效步、版本及执行结果。`GetSnapshot` 和 `Error` 只发给请求端。
-- 请求可附带 UUID 格式的 `request_id`，对应响应携带相同标识。请求若带有过期的 `run_id`，服务端拒绝写操作。`Reset` 广播新运行身份和首帧。
+- `Step` 仅用于锁步，省略 `dt` 时采用会话步长。实时会话通过 `{"type":"SetPaused","run_id":"0f037d27-e6a1-4705-a893-20ca2318a892","paused":true}` 暂停，传 `false` 恢复。
+- 连接后立即收到 `Snapshot`。每次推进、暂停状态变更和成功提交[领域命令](../../crates/movara-core/src/schema.rs)都会广播完整快照。只有发起端收到命令结果 `result`，包含生效步、版本及执行结果。`GetSnapshot` 和 `Error` 只发给请求端。
+- `GetSnapshot` 无需 `run_id`。`Step`、`SetPaused`、`Reset` 和 `SubmitCommand` 必须带当前 `run_id`。`Reset` 广播新运行身份和首帧。并发重置同一运行时，只有第一条成功，其他请求的运行身份随即过期。
+- 每条请求可附带独立的 UUID `request_id`。服务只向发起端回传该标识。其他订阅者收到的快照和重置通知仅包含共享状态。
 - 每个连接各有 32 帧的待发送队列。队列满时移除该订阅。普通连接断开只影响自身。关键驾驶端断线或失去订阅时广播 `Faulted`，此时 `faulted` 和 `paused` 均为真。控制端显式重置后恢复。
 
 ### 后续扩展

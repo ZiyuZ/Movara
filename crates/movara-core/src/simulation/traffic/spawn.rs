@@ -5,26 +5,28 @@ impl World {
         if self.scenario.event_time > 0.0 {
             return Ok(());
         }
+        let synced = self.ego.mode == crate::ControlMode::ExternalPhysics;
         let mut order: Vec<_> = self
             .traffic
             .vehicles
             .iter()
             .enumerate()
-            .filter(|(_, v)| !self.ego.drives(v.id))
+            .filter(|(_, v)| !synced || !self.ego.drives(v.id))
             .map(|(index, car)| (index, car.lane_index, car.s_along_lane))
             .collect();
         // External physics updates the pose but not its stored lane station.
         // An off-road pose may have no usable lane projection.
-        if self.ego.external()
-            && let Ok((lane, station, _)) = self.automatic_takeover_pose()
-        {
+        if synced && let Ok((lane, station, _)) = self.automatic_takeover_pose() {
             order.push((self.ego_index().unwrap(), lane, station));
         }
         order.sort_by(|a, b| b.2.total_cmp(&a.2));
         let mut ahead = vec![None; self.map.network.driving_lanes.len()];
         let mut initial = vec![Vec::new(); self.map.network.driving_lanes.len()];
         if self.traffic_model() == TrafficModelPreset::MovaraNative {
-            for other in self.road_users().filter(|v| !self.ego.drives(v.id)) {
+            for other in self
+                .road_users()
+                .filter(|v| !synced || !self.ego.drives(v.id))
+            {
                 occupy(&self.map.network, &mut initial, other);
             }
         }
