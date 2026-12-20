@@ -1,5 +1,22 @@
 //! Road-relative width controls and pedestrian crossings for local roads.
+mod transitions;
 use super::*;
+pub(crate) use transitions::{
+    append_tapers, blend_width, slice_tapers, transition, walk_transition,
+};
+pub(crate) fn oriented_profile(
+    road: &AuthoredRoad,
+    at: f64,
+    flip: bool,
+) -> ([Vec<f64>; 2], [f64; 2]) {
+    let mut lanes = profile(road, at);
+    let mut walks = sidewalks(road, at);
+    if flip {
+        lanes.reverse();
+        walks.reverse();
+    }
+    (lanes, walks)
+}
 
 pub(crate) fn widths(points: &[[f64; 2]], length: f64) -> Result<Vec<CubicPoly>, CoreError> {
     if points.first().is_none_or(|p| p[0] != 0.)
@@ -36,7 +53,7 @@ pub(crate) fn controls(polys: &[CubicPoly]) -> Vec<[f64; 2]> {
 }
 
 pub(crate) fn set_crossings(
-    road: &mut RoadSpec,
+    road: &mut AuthoredRoad,
     auto_width: Option<f64>,
     points: &[[f64; 2]],
 ) -> Result<(), CoreError> {
@@ -56,12 +73,12 @@ pub(crate) fn set_crossings(
     road.objects = walks;
     Ok(())
 }
-pub(crate) fn manual_points(road: &RoadSpec) -> Vec<[f64; 2]> {
+pub(crate) fn manual_points(road: &AuthoredRoad) -> Vec<[f64; 2]> {
     road.objects.iter().map(|w| [w.s, w.width]).collect()
 }
 
 // Imported cross sections can include shoulders or omit either sidewalk.
-pub(crate) fn counts(road: &RoadSpec) -> [usize; 2] {
+pub(crate) fn counts(road: &AuthoredRoad) -> [usize; 2] {
     let s = &road.lane_sections[0];
     [&s.right, &s.left].map(|side| {
         side.iter()
@@ -70,21 +87,24 @@ pub(crate) fn counts(road: &RoadSpec) -> [usize; 2] {
     })
 }
 
-pub(crate) fn has_taper(road: &RoadSpec) -> bool {
+pub(crate) fn has_taper(road: &AuthoredRoad) -> bool {
     let s = &road.lane_sections[0];
-    s.left.iter().chain(&s.right).any(|l| !l.tapers.is_empty())
+    s.left
+        .iter()
+        .chain(&s.right)
+        .any(|l| l.taper.is_some() || !l.tapers.is_empty())
 }
 
-pub(crate) fn nominal_width(lane: &LaneSpec, s: f64) -> f64 {
+pub(crate) fn nominal_width(lane: &AuthoredLane, s: f64) -> f64 {
     let polys = &lane.widths;
     polys[polys.partition_point(|p| p.s0 <= s) - 1].eval(s)
 }
 
-pub(crate) fn width_at(lane: &LaneSpec, s: f64) -> f64 {
+pub(crate) fn width_at(lane: &AuthoredLane, s: f64) -> f64 {
     nominal_width(lane, s) * width_factor(lane, s)
 }
 
-pub(crate) fn width_factor(lane: &LaneSpec, s: f64) -> f64 {
+pub(crate) fn width_factor(lane: &AuthoredLane, s: f64) -> f64 {
     // Between alternating transitions either neighbour gives the same width.
     let i = lane.tapers.partition_point(|t| t.wide.max(t.tip) < s);
     if let Some(t) = lane.tapers.get(i).or_else(|| lane.tapers.last()) {
@@ -94,7 +114,7 @@ pub(crate) fn width_factor(lane: &LaneSpec, s: f64) -> f64 {
     1.
 }
 
-pub(crate) fn carriageway(lanes: &[LaneSpec], s: f64) -> f64 {
+pub(crate) fn carriageway(lanes: &[AuthoredLane], s: f64) -> f64 {
     lanes
         .iter()
         .filter(|l| l.lane_type == "driving")
@@ -103,19 +123,19 @@ pub(crate) fn carriageway(lanes: &[LaneSpec], s: f64) -> f64 {
 }
 
 // Both arrays use the same order as counts: right (forward), left (reverse).
-pub(crate) fn has_walk(side: &[LaneSpec]) -> bool {
+pub(crate) fn has_walk(side: &[AuthoredLane]) -> bool {
     side.last().is_some_and(|l| l.lane_type == "sidewalk")
 }
 
-pub(crate) fn remove_outer(side: &mut Vec<LaneSpec>, i: usize) {
+pub(crate) fn remove_outer(side: &mut Vec<AuthoredLane>, i: usize) {
     let outer = side.remove(i);
-    side[i - 1].road_marks = outer.road_marks;
+    side[i - 1].road_marks = outer.spec.road_marks;
     if let Some(walk) = side.get_mut(i) {
-        walk.id = outer.id;
+        walk.id = outer.spec.id;
     }
 }
 
-pub(crate) fn set_walk(side: &mut Vec<LaneSpec>, sign: i32, enabled: bool) {
+pub(crate) fn set_walk(side: &mut Vec<AuthoredLane>, sign: i32, enabled: bool) {
     match (has_walk(side), enabled) {
         (true, false) => {
             side.pop();
@@ -131,7 +151,7 @@ pub(crate) fn set_walk(side: &mut Vec<LaneSpec>, sign: i32, enabled: bool) {
     }
 }
 
-pub(crate) fn sidewalks(road: &RoadSpec, at: f64) -> [f64; 2] {
+pub(crate) fn sidewalks(road: &AuthoredRoad, at: f64) -> [f64; 2] {
     let s = &road.lane_sections[index_at(road, at)];
     let at = at - s.s;
     [&s.right, &s.left].map(|side| {
@@ -141,24 +161,24 @@ pub(crate) fn sidewalks(road: &RoadSpec, at: f64) -> [f64; 2] {
     })
 }
 
-pub(crate) fn index_at(road: &RoadSpec, s: f64) -> usize {
+pub(crate) fn index_at(road: &AuthoredRoad, s: f64) -> usize {
     road.lane_sections
         .partition_point(|c| c.s <= s)
         .saturating_sub(1)
 }
 
-pub(crate) fn clearance_span(road: &RoadSpec, s: f64) -> f64 {
+pub(crate) fn clearance_span(road: &AuthoredRoad, s: f64) -> f64 {
     let [right, left] = clearance_sides(road, s);
     right.max(left)
 }
 
 /// Distances from the road axis, in order of negative then positive lateral offset.
-pub(crate) fn clearance_sides(road: &RoadSpec, s: f64) -> [f64; 2] {
+pub(crate) fn clearance_sides(road: &AuthoredRoad, s: f64) -> [f64; 2] {
     let section = &road.lane_sections[index_at(road, s)];
     let s = s - section.s;
     // Existing clearance includes a standard two-metre walk. Reserve any
     // additional width so the inside edge can follow the corner.
-    let reach = |side: &[LaneSpec]| {
+    let reach = |side: &[AuthoredLane]| {
         side.iter()
             .map(|l| {
                 let width = width_at(l, s);
@@ -173,7 +193,7 @@ pub(crate) fn clearance_sides(road: &RoadSpec, s: f64) -> [f64; 2] {
     [reach(&section.right), reach(&section.left)]
 }
 
-pub(crate) fn profile(road: &RoadSpec, at: f64) -> [Vec<f64>; 2] {
+pub(crate) fn profile(road: &AuthoredRoad, at: f64) -> [Vec<f64>; 2] {
     let section = &road.lane_sections[0];
     [&section.right, &section.left].map(|side| {
         side.iter()
@@ -185,7 +205,7 @@ pub(crate) fn profile(road: &RoadSpec, at: f64) -> [Vec<f64>; 2] {
 }
 
 // Only used to initialise a new continuation or a generated bend.
-pub(crate) fn initialise(road: &mut RoadSpec, profile: [Vec<f64>; 2]) {
+pub(crate) fn initialise(road: &mut AuthoredRoad, profile: [Vec<f64>; 2]) {
     resize(road, [profile[0].len(), profile[1].len()]);
     let section = &mut road.lane_sections[0];
     for (lanes, widths) in [&mut section.right, &mut section.left]
@@ -198,11 +218,11 @@ pub(crate) fn initialise(road: &mut RoadSpec, profile: [Vec<f64>; 2]) {
     }
 }
 
-pub(crate) fn bend_radius(road: &RoadSpec, s: f64) -> f64 {
+pub(crate) fn bend_radius(road: &AuthoredRoad, s: f64) -> f64 {
     6.5 + clearance_span(road, s)
 }
 
-pub(crate) fn resize(road: &mut RoadSpec, [forward, reverse]: [usize; 2]) {
+pub(crate) fn resize(road: &mut AuthoredRoad, [forward, reverse]: [usize; 2]) {
     let was_one_way = counts(road).contains(&0);
     let one_way = forward == 0 || reverse == 0;
     let s = &mut road.lane_sections[0];
@@ -211,7 +231,7 @@ pub(crate) fn resize(road: &mut RoadSpec, [forward, reverse]: [usize; 2]) {
     if was_one_way != one_way
         && let Some(center) = s.center.as_mut()
     {
-        let default_marks = |curb| lane(if curb { 1 } else { 0 }, true).road_marks;
+        let default_marks = |curb| lane(if curb { 1 } else { 0 }, true).spec.road_marks;
         if center.road_marks == default_marks(was_one_way) {
             center.road_marks = default_marks(one_way);
         }
@@ -231,7 +251,7 @@ pub(crate) fn resize(road: &mut RoadSpec, [forward, reverse]: [usize; 2]) {
         }
         if old > 0 && old < n {
             let former = &mut lanes[old - 1];
-            former.road_marks = lane(former.id, false).road_marks;
+            former.road_marks = lane(former.id, false).spec.road_marks;
         }
         if let (Some(curb), Some(marks)) = (lanes.last_mut(), marks) {
             curb.road_marks = marks;
@@ -246,12 +266,12 @@ pub(crate) fn resize(road: &mut RoadSpec, [forward, reverse]: [usize; 2]) {
 // Join two pieces without overwriting either authored width. Only borrow
 // flat intervals next to the seam, keeping nearby width controls intact.
 pub(crate) fn blend_join(
-    a: &mut RoadSpec,
+    a: &mut AuthoredRoad,
     a_start: bool,
-    b: &mut RoadSpec,
+    b: &mut AuthoredRoad,
     b_start: bool,
 ) -> Result<(), CoreError> {
-    fn oriented(r: &mut RoadSpec, reverse: bool) -> [&mut Vec<LaneSpec>; 2] {
+    fn oriented(r: &mut AuthoredRoad, reverse: bool) -> [&mut Vec<AuthoredLane>; 2] {
         let s = &mut r.lane_sections[0];
         if reverse {
             [&mut s.left, &mut s.right]
@@ -263,7 +283,7 @@ pub(crate) fn blend_join(
     for (left, right) in oriented(a, a_start).into_iter().zip(oriented(b, !b_start)) {
         // At a terminal tip the disappearing lane has no cross-section.
         // Match the adjacent sidewalk to the sidewalk on the next road.
-        let active = |at: f64| move |l: &&mut LaneSpec| width_at(l, at) > 0.;
+        let active = |at: f64| move |l: &&mut AuthoredLane| width_at(l, at) > 0.;
         let x_lanes = left
             .iter_mut()
             .filter(active(if a_start { 0. } else { la }));
@@ -277,7 +297,7 @@ pub(crate) fn blend_join(
                 continue;
             }
             let distance = (3. * (u - v).abs()).max(3.);
-            let available = |lane: &LaneSpec, len: f64, front: bool| {
+            let available = |lane: &AuthoredLane, len: f64, front: bool| {
                 let w = &lane.widths;
                 let free = if front {
                     if w[0].c != 0. || w[0].d != 0. {
@@ -317,7 +337,7 @@ pub(crate) fn blend_join(
     Ok(())
 }
 
-pub(crate) fn span(road: &RoadSpec) -> f64 {
+pub(crate) fn span(road: &AuthoredRoad) -> f64 {
     road.lane_sections
         .iter()
         .flat_map(|s| [&s.left, &s.right])
@@ -329,15 +349,18 @@ pub(crate) fn span(road: &RoadSpec) -> f64 {
         .fold(0., f64::max)
 }
 
-pub(crate) fn finish_walks(part: &mut RoadSpec) -> Result<(), CoreError> {
+pub(crate) fn finish_walks(part: &mut AuthoredRoad) -> Result<(), CoreError> {
     part.objects.sort_by(|a, b| a.s.total_cmp(&b.s));
     let mut edge = 0.;
     for walk in part
+        .spec
         .objects
         .iter_mut()
         .filter(|w| w.object_type == "crosswalk")
     {
-        if walk.s - walk.width / 2. < edge - 1e-7 || walk.s + walk.width / 2. > part.length + 1e-7 {
+        if walk.s - walk.width / 2. < edge - 1e-7
+            || walk.s + walk.width / 2. > part.spec.length + 1e-7
+        {
             return Err(invalid(
                 "Move crosswalks apart and keep them inside the road",
             ));
@@ -345,7 +368,7 @@ pub(crate) fn finish_walks(part: &mut RoadSpec) -> Result<(), CoreError> {
         walk.crossing_owner
             .get_or_insert(movara_core::road_layout::CrossingOwner::Midblock);
         edge = walk.s + walk.width / 2. + 1.;
-        let section = &part.lane_sections[0];
+        let section = &part.spec.lane_sections[0];
         let left = carriageway(&section.left, walk.s);
         let right = carriageway(&section.right, walk.s);
         walk.length = left + right;

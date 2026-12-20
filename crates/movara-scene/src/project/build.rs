@@ -1,21 +1,6 @@
 //! Commit authoring state only after the complete candidate has compiled.
 use super::*;
 use movara_core::LaneKey;
-use std::borrow::Cow;
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct RoadSpan {
-    pub road: String,
-    pub first_section: usize,
-    pub start: f64,
-    pub end: f64,
-    /// A generated corner belongs to its first road at one endpoint.
-    pub bend: bool,
-    pub(crate) reversed: bool,
-    pub(crate) approaches: [Option<movara_core::road_layout::ApproachKey>; 2],
-    // (compiled, authored) driving lane counts at a narrowed curb.
-    pub(crate) curbs: [Option<(i32, i32)>; 2],
-}
 
 /// Derived changes to existing turn rules in one accepted cross-section edit.
 /// These reference source roads, never compiler-generated lane indices.
@@ -38,69 +23,10 @@ pub enum TurnAdjustment {
     },
 }
 
-impl RoadSpan {
-    pub(crate) fn straight(road: String, start: f64, end: f64) -> Self {
-        Self {
-            road,
-            first_section: 0,
-            start,
-            end,
-            bend: false,
-            reversed: false,
-            approaches: [None, None],
-            curbs: [None; 2],
-        }
-    }
-    /// A corner shares the owner's endpoint and curb identities. The other
-    /// end of that owner may touch a junction, which the corner never does.
-    pub(crate) fn corner(&self, reversed: bool) -> Self {
-        let station = if reversed { self.start } else { self.end };
-        Self {
-            road: self.road.clone(),
-            first_section: self.first_section,
-            start: station,
-            end: station,
-            bend: true,
-            reversed,
-            curbs: self.curbs,
-            approaches: [None, None],
-        }
-    }
-
-    pub fn station(&self, local: f64) -> f64 {
-        if self.bend {
-            self.start
-        } else {
-            self.start + local
-        }
-    }
-    pub(super) fn origin(&self, key: &LaneKey, mark: bool) -> LaneKey {
-        let mut id = if self.reversed {
-            -key.lane_id
-        } else {
-            key.lane_id
-        };
-        if let Some((active, original)) = self.curbs[usize::from(id > 0)] {
-            // The sidewalk and the curb marking belong to different lanes.
-            let rank = active + i32::from(!mark);
-            if id.unsigned_abs() == rank as u32 {
-                id = id.signum() * (original + i32::from(!mark));
-            }
-        }
-        LaneKey {
-            opposite: key.opposite,
-            road_id: self.road.clone(),
-            section_index: self.first_section + key.section_index,
-            lane_id: id,
-        }
-    }
-}
-
-/// Immutable derivatives of one project revision. Unmodified imported
-/// layouts share the authored layout. Generated pieces record exact stations.
+/// Immutable derivatives of one project revision. Generated pieces record exact stations.
 pub struct SceneBuild {
     pub base: ProjectRevision,
-    resolved: Option<RoadLayout>,
+    resolved: movara_core::RoadLayout,
     pub spans: BTreeMap<String, RoadSpan>,
     pub turn_adjustments: Vec<TurnAdjustment>,
     pub topology: SceneTopology,
@@ -122,16 +48,12 @@ impl SceneBuild {
     }
     fn new(
         base: ProjectRevision,
-        source: &RoadLayout,
-        resolved: Cow<'_, RoadLayout>,
+        source: &ProjectLayout,
+        resolved: movara_core::RoadLayout,
         spans: BTreeMap<String, RoadSpan>,
         network: Option<RoadNetwork>,
     ) -> Result<Self, CoreError> {
         let topology = SceneTopology::new(source, &resolved, &spans, network.as_ref())?;
-        let resolved = match resolved {
-            Cow::Owned(r) => Some(r),
-            Cow::Borrowed(_) => None,
-        };
         Ok(Self {
             topology,
             base,
@@ -141,11 +63,11 @@ impl SceneBuild {
             network,
         })
     }
-    pub fn resolved<'a>(&'a self, source: &'a RoadProject) -> Result<&'a RoadLayout, CoreError> {
+    pub fn resolved(&self, source: &RoadProject) -> Result<&movara_core::RoadLayout, CoreError> {
         if source.base() != self.base {
             return Err(invalid("Build and project revisions differ"));
         }
-        Ok(self.resolved.as_ref().unwrap_or(source.layout()))
+        Ok(&self.resolved)
     }
 }
 
@@ -199,31 +121,44 @@ impl RoadProject {
             .revision
             .checked_add(1)
             .ok_or_else(|| invalid("Project revision overflow"))?;
-        let (edits, restore_ids) = match &action {
+        let (edits, restore) = match &action {
             ProjectAction::Apply(edits) => (edits.as_slice(), None),
-            ProjectAction::Undo => self
-                .history
-                .undo
-                .last()
-                .ok_or_else(|| invalid("Nothing to undo"))?
-                .parts(),
-            ProjectAction::Redo => self
-                .history
-                .redo
-                .last()
-                .ok_or_else(|| invalid("Nothing to redo"))?
-                .parts(),
+            ProjectAction::Undo => (
+                &[][..],
+                Some(
+                    self.history
+                        .undo
+                        .last()
+                        .ok_or_else(|| invalid("Nothing to undo"))?,
+                ),
+            ),
+            ProjectAction::Redo => (
+                &[][..],
+                Some(
+                    self.history
+                        .redo
+                        .last()
+                        .ok_or_else(|| invalid("Nothing to redo"))?,
+                ),
+            ),
         };
-        if edits.is_empty() {
+        if edits.is_empty() && restore.is_none_or(|entry| entry.edits.is_empty()) {
             return Err(invalid("Expected at least one edit"));
         }
+        let restore_ids = restore.and_then(|entry| entry.junction_ids.as_ref());
         let mut junction_ids = self.junction_ids.clone();
         if junction_ids.is_empty() && restore_ids.is_none() {
             junction_ids.refresh(&self.layout, false)?;
         }
         let mut layout = self.layout.clone();
         let mut controls = self.controls.clone();
-        let mut inverse = Vec::with_capacity(edits.len());
+        let mut inverse = Inverse::default();
+        if let Some(entry) = restore {
+            for op in &entry.edits {
+                op.apply(&mut layout, &mut controls, &mut inverse, &mut junction_ids)?;
+            }
+        }
+
         for (i, edit) in edits.iter().enumerate() {
             // Only reshaping moves a shared endpoint. Extensions, deletions and
             // exact geometry records in the history have their own semantics.
@@ -328,15 +263,7 @@ impl RoadProject {
             network,
         )?;
         build.turn_adjustments = adjustments;
-        inverse.reverse();
-        let inverse = if self.junction_ids == junction_ids {
-            HistoryEntry::Edits(inverse)
-        } else {
-            HistoryEntry::Tracked {
-                edits: inverse,
-                junction_ids: self.junction_ids.inverse(&junction_ids),
-            }
-        };
+        let inverse = inverse.finish(&self.junction_ids, &junction_ids);
         match action {
             ProjectAction::Apply(_) => {
                 self.history.undo.push(inverse);
@@ -360,8 +287,8 @@ impl RoadProject {
 }
 
 fn compile_layout(
-    layout: &RoadLayout,
-    resolved: &RoadLayout,
+    layout: &ProjectLayout,
+    resolved: &movara_core::RoadLayout,
 ) -> Result<Option<RoadNetwork>, CoreError> {
     if layout.roads.is_empty() && layout.junctions.is_empty() {
         return Ok(None);

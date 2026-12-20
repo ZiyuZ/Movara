@@ -94,7 +94,7 @@ fn span(s: f64, length: f64, a: XY, b: XY, u: XY, v: XY) -> Result<PlanGeometry,
     })
 }
 
-fn original(road: &RoadSpec) -> RoadSpec {
+fn original(road: &AuthoredRoad) -> AuthoredRoad {
     let mut source = road.clone();
     source.reference_controls.clear();
     if !source.reference_base.is_empty() {
@@ -103,7 +103,7 @@ fn original(road: &RoadSpec) -> RoadSpec {
     source
 }
 
-pub(super) fn insert(r: &mut RoadSpec, station: f64) -> Result<(), CoreError> {
+pub(super) fn insert(r: &mut AuthoredRoad, station: f64) -> Result<(), CoreError> {
     let i = r.reference_controls.partition_point(|p| p.s < station);
     let lo = if i == 0 {
         0.
@@ -129,7 +129,10 @@ pub(super) fn insert(r: &mut RoadSpec, station: f64) -> Result<(), CoreError> {
     Ok(())
 }
 
-pub(super) fn rebuild(r: &mut RoadSpec, controls: Vec<ReferenceControl>) -> Result<(), CoreError> {
+pub(super) fn rebuild(
+    r: &mut AuthoredRoad,
+    controls: Vec<ReferenceControl>,
+) -> Result<(), CoreError> {
     if !r.has_reference() {
         return Err(invalid("Select an imported reference point"));
     }
@@ -195,9 +198,9 @@ pub(super) fn rebuild(r: &mut RoadSpec, controls: Vec<ReferenceControl>) -> Resu
     r.reference_controls = controls;
     if unchanged {
         r.reference_base.clear();
-        r.geometries = source.geometries;
+        r.spec.geometries = source.spec.geometries;
     } else {
-        r.reference_base = source.geometries;
+        r.reference_base = source.spec.geometries;
         r.geometries = parts;
     }
     Ok(())

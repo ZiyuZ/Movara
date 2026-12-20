@@ -64,11 +64,11 @@ Movara 以本地工程为中心，面向道路场景制作、微观交通仿真�
 
 工作台与三维渲染原型仅在本地开发环境提供。具备 `workbench/prototype.just` 时，使用本地原型的 `workbench` 任务，打开 `http://localhost:4173/`。开发环境与自动化测试见[开发指南](development.md#工作台开发与桌面联调)。以下步骤使用参数化道路工程和独立平面地图。后续各节描述完整工作台的设计。
 
-1. 从首页或 **File → Example projects** 打开示例。选择 **Harbor Avenue** 体验多车道道路、路口和横道编辑，选择 **Town10 HD** 查看导入的城市路网，选择 **School Street** 查看分时限速与过街路径，选择 **Junction study** 查看改造后的路口，选择 **Road lab** 对比环岛和立体交叉，选择 **Willow Circle** 体验双车道环岛与渐变，选择 **Interchange Circuit** 仿真[三互通环线](#三互通环线)。也可以用 **Import Project** 选择 OpenDRIVE 的 `.xodr` 或 Movara v2 的 `.movara.json` 文件。右侧 **Source-only elements** 统计仅在源文件中保留的元素。
+1. 从首页或 **File → Example projects** 打开示例。选择 **Harbor Avenue** 体验多车道道路、路口和横道编辑，选择 **Town10 HD** 查看导入的城市路网，选择 **School Street** 查看分时限速与过街路径，选择 **Junction study** 查看改造后的路口，选择 **Road lab** 对比环岛和立体交叉，选择 **Willow Circle** 体验双车道环岛与渐变，选择 **Interchange Circuit** 仿真[三互通环线](#三互通环线)。也可以用 **Import Project** 选择 OpenDRIVE 的 `.xodr` 或工作台支持的 `.movara.json` 文件。右侧 **Source-only elements** 统计仅在源文件中保留的元素。
 2. 在平面图上滚轮缩放、拖动平移。单击路面，或在 **Explorer** 中双击道路定位。右侧 **Inspector** 随整路、车道或设施选择切换。更改字段后移开焦点或按 `Enter` 提交，按 `Esc` 放弃本次输入。`Ctrl+Z` 和 `Ctrl+Y` 分别撤销和重做。
 3. 选择 **Traffic**，从左栏新建车流，或在顶部选择 **Random flows** 生成预览。选择 **Apply flows** 把预览写入当前方案。进入 **Simulation** 检查启动配置，点击 **Start simulation** 创建仿真。右上角可播放、选择倍率、单步推进 20 毫秒或重置。默认示例用橙色标记行人，用绿色线显示规划路线。选中行人后，**Set destination** 暂停仿真并高亮人行道表面。单击可达位置后继续播放。落点距两侧路缘至少 0.35 米。右侧可对照行人平面位置与目标坐标。过街中需先走到人行道。**Focus route** 显示整条路线，`F` 显示全图。
 4. 返回 **Scene** 暂停仿真，恢复原先的编辑范围和相机位置。场景未修改时，再次进入 **Simulation** 可[继续仿真](#仿真与返回)。**Save Project** 下载含编辑历史的工程。**File → Clone Project** 将当前场景复制到具有新身份和独立历史的工程。有未保存修改时，关闭、替换或克隆工程会请求确认。按 `Esc` 或选择 **Cancel** 保留当前工程，先下载需要保留的原工程。每个标签页单独运行，刷新或断开连接会释放内存中的工程。
-5. 选择 **File → Export OpenDRIVE** 检查本次交换的范围和警告，确认后下载 OpenDRIVE 1.9 静态路网。用 **Road lab** 可验证导出与重新导入。**Willow Circle** 和 **Harbor Avenue** 使用专用渐变路径，目前会提示无法导出的道路和车道。导出不改变当前工程及其保存状态。详见[静态路网导出](scene/cli.md#静态路网导出)。
+5. 选择 **File → Export OpenDRIVE** 检查本次交换的范围和警告，确认后下载 OpenDRIVE 1.9 静态路网。最新工程格式的导出与回读可通过场景命令行验证。**Willow Circle** 和 **Harbor Avenue** 的专用渐变路径依赖 Movara 扩展。导出不改变当前工程及其保存状态。详见[静态路网导出](scene/cli.md#静态路网导出)。
 
 导入直接路口后，在 **Junctions** 中双击路口可定位到分合流处。选中进口车道后，勾选或取消对应出口即可调整通行权限，每个进口至少保留一个出口。直接路口的连线沿入口和出口车道显示。取消通行的设置保存在 Movara 工程中。
 

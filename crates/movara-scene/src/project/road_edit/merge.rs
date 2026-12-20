@@ -12,7 +12,7 @@ fn reverse_steps<T>(values: &mut [T], length: f64, station: impl Fn(&mut T) -> &
     values.reverse();
 }
 
-fn road_limits(r: &RoadSpec) -> Vec<RoadType> {
+fn road_limits(r: &AuthoredRoad) -> Vec<RoadType> {
     let mut types = r.types.clone();
     if types.first().is_none_or(|t| t.s > 0.) {
         types.insert(
@@ -30,17 +30,21 @@ fn road_limits(r: &RoadSpec) -> Vec<RoadType> {
 
 // A lane override cannot revert to inheritance inside a single lane section.
 // Where the old boundary disappears, preserve all effective speed changes.
-fn complete_limits(r: &mut RoadSpec) -> Result<(), CoreError> {
+fn complete_limits(r: &mut AuthoredRoad) -> Result<(), CoreError> {
     use movara_core::road_layout::RoadSpeed;
     let types = road_limits(r);
-    let lanes = &mut r.lane_sections[0];
+    let lanes = &mut r.spec.lane_sections[0];
     for lane in lanes
         .left
         .iter_mut()
         .chain(&mut lanes.right)
         .filter(|l| l.lane_type == "driving")
     {
-        let end = lane.speeds.first().map_or(r.length, |v| v.s_offset);
+        let end = lane
+            .spec
+            .speeds
+            .first()
+            .map_or(r.spec.length, |v| v.s_offset);
         let mut limits = vec![];
         for t in types.iter().take_while(|t| t.s < end) {
             let mps = match t.speed {
@@ -57,7 +61,7 @@ fn complete_limits(r: &mut RoadSpec) -> Result<(), CoreError> {
     Ok(())
 }
 
-fn reverse(r: &mut RoadSpec, reverse_geometry: bool) -> Result<(), CoreError> {
+fn reverse(r: &mut AuthoredRoad, reverse_geometry: bool) -> Result<(), CoreError> {
     if reverse_geometry {
         let mut reversed = Vec::new();
         for &g in r.geometries.iter().rev() {
@@ -92,7 +96,7 @@ fn reverse(r: &mut RoadSpec, reverse_geometry: bool) -> Result<(), CoreError> {
     }
     r.corner_radii.reverse();
     r.types = road_limits(r);
-    reverse_steps(&mut r.types, r.length, |t| &mut t.s);
+    reverse_steps(&mut r.spec.types, r.spec.length, |t| &mut t.s);
     let walks = r
         .objects
         .iter()
@@ -100,43 +104,43 @@ fn reverse(r: &mut RoadSpec, reverse_geometry: bool) -> Result<(), CoreError> {
         .map(|w| [r.length - w.s, w.width])
         .collect::<Vec<_>>();
     section::set_crossings(r, r.junction_crosswalk_width, &walks)?;
-    let section = &mut r.lane_sections[0];
+    let section = &mut r.spec.lane_sections[0];
     for l in section
         .center
         .iter_mut()
         .chain(&mut section.left)
         .chain(&mut section.right)
     {
-        reverse_steps(&mut l.road_marks, r.length, |m| &mut m.s_offset);
+        reverse_steps(&mut l.spec.road_marks, r.spec.length, |m| &mut m.s_offset);
     }
     std::mem::swap(&mut section.left, &mut section.right);
     for lane in section.left.iter_mut().chain(&mut section.right) {
         lane.id = -lane.id;
         lane.tapers.reverse();
         for t in &mut lane.tapers {
-            t.tip = r.length - t.tip;
-            t.wide = r.length - t.wide;
+            t.tip = r.spec.length - t.tip;
+            t.wide = r.spec.length - t.wide;
         }
 
-        reverse_steps(&mut lane.speeds, r.length, |v| &mut v.s_offset);
+        reverse_steps(&mut lane.spec.speeds, r.spec.length, |v| &mut v.s_offset);
         let mut pts = section::controls(&lane.widths);
         pts.reverse();
         for p in &mut pts {
-            p[0] = r.length - p[0];
+            p[0] = r.spec.length - p[0];
         }
         if pts[0][0] > 1e-7 {
             pts.insert(0, [0., pts[0][1]]);
         }
         pts[0][0] = 0.;
-        lane.widths = section::widths(&pts, r.length)?;
+        lane.spec.widths = section::widths(&pts, r.spec.length)?;
     }
     Ok(())
 }
 
 pub(in crate::project) fn merge(
-    selected: &RoadSpec,
-    other: &RoadSpec,
-) -> Result<RoadSpec, CoreError> {
+    selected: &AuthoredRoad,
+    other: &AuthoredRoad,
+) -> Result<AuthoredRoad, CoreError> {
     if selected.id == other.id || !open(selected) || !open(other) {
         return Err(invalid("Merge two open roads at a shared endpoint"));
     }
@@ -173,7 +177,7 @@ pub(in crate::project) fn merge(
         return Err(invalid("Choose roads sharing exactly one endpoint"));
     }
     let flip = near(a0, b0) || near(a1, b1);
-    let needs_limits = |r: &RoadSpec| {
+    let needs_limits = |r: &AuthoredRoad| {
         let s = &r.lane_sections[0];
         s.left
             .iter()
@@ -259,8 +263,8 @@ pub(in crate::project) fn merge(
             .types
             .dedup_by(|x, y| x.kind == y.kind && x.speed == y.speed && x.country == y.country);
     }
-    let lanes = &mut result.lane_sections[0];
-    let all = |r: &RoadSpec| {
+    let lanes = &mut result.spec.lane_sections[0];
+    let all = |r: &AuthoredRoad| {
         let section = &r.lane_sections[0];
         section
             .center
@@ -295,7 +299,7 @@ pub(in crate::project) fn merge(
         crate::project::paint::coalesce(&mut l.road_marks);
     }
     for dst in lanes.left.iter_mut().chain(&mut lanes.right) {
-        let side = |r: &RoadSpec| {
+        let side = |r: &AuthoredRoad| {
             let s = &r.lane_sections[0];
             let lanes = if dst.id > 0 { &s.left } else { &s.right };
             lanes[dst.id.unsigned_abs() as usize - 1].clone()
@@ -315,48 +319,55 @@ pub(in crate::project) fn merge(
         dst.speeds.clear();
         if keep.contains(&dst.id) {
             dst.speeds.extend(
-                x.speeds
+                x.spec
+                    .speeds
                     .into_iter()
                     .filter(|v| v.s_offset < a.length - trim),
             );
             let first = y
+                .spec
                 .speeds
                 .partition_point(|v| v.s_offset <= trim)
                 .saturating_sub(1);
-            for mut v in y.speeds.into_iter().skip(first) {
+            for mut v in y.spec.speeds.into_iter().skip(first) {
                 v.s_offset = offset + v.s_offset.max(trim);
                 dst.speeds.push(v);
             }
             dst.speeds.dedup_by(|x, y| x.mps == y.mps);
         }
-        let mut widths = section::controls(&x.widths);
+        let mut widths = section::controls(&x.spec.widths);
         widths.retain(|p| p[0] <= a.length - trim);
-        if trim > 0. && (widths.last().unwrap()[1] - y.widths[0].a).abs() > 1e-7 {
+        if trim > 0. && (widths.last().unwrap()[1] - y.spec.widths[0].a).abs() > 1e-7 {
             let end = a.length - trim;
             if end - widths.last().unwrap()[0] >= 0.1 {
                 widths.push([end, widths.last().unwrap()[1]]);
             }
-            widths.push([offset + trim, y.widths[0].a]);
+            widths.push([offset + trim, y.spec.widths[0].a]);
         }
-        if y.widths.len() > 1 {
+        if y.spec.widths.len() > 1 {
             let at = offset + trim;
             if at - widths.last().unwrap()[0] >= 0.1 {
-                widths.push([at, y.widths[0].a]);
+                widths.push([at, y.spec.widths[0].a]);
             }
             widths.extend(
-                y.widths
+                y.spec
+                    .widths
                     .iter()
                     .skip(1)
                     .filter(|w| w.s0 > trim)
                     .map(|w| [offset + w.s0, w.a]),
             );
         }
-        dst.widths = section::widths(&widths, result.length)?;
+        dst.widths = section::widths(&widths, result.spec.length)?;
     }
     Ok(result)
 }
 
-fn join_controls(a: &RoadSpec, b: &RoadSpec, result: &mut RoadSpec) -> Result<f64, CoreError> {
+fn join_controls(
+    a: &AuthoredRoad,
+    b: &AuthoredRoad,
+    result: &mut AuthoredRoad,
+) -> Result<f64, CoreError> {
     let mut points = a.control_points.clone();
     let p = points[points.len() - 2];
     let q = *points.last().unwrap();

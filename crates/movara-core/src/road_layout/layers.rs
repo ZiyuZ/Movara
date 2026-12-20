@@ -80,6 +80,29 @@ pub(super) fn validate(road: &RoadSpec) -> Result<(), CoreError> {
                     "invalid length on road {id} section {i}"
                 )));
             }
+            for side in [&section.left, &section.right] {
+                for (rank, lane) in side.iter().enumerate() {
+                    if let Some(t) = lane.taper
+                        && (rank == 0
+                            || temp
+                            || sections.len() != 1
+                            || !t.wide.is_finite()
+                            || !t.tip.is_finite()
+                            || t.wide.min(t.tip) != 0.
+                            || (t.wide.max(t.tip) - length).abs() > 1e-7
+                            || (t.mode == TaperMode::Inner) != (lane.lane_type == "taper")
+                            || (t.mode == TaperMode::Outer)
+                                != (side[rank - 1].lane_type == "taper")
+                            || lane.width_at(id, t.tip)? > 1e-7
+                            || lane.width_at(id, t.wide)? <= 0.)
+                    {
+                        return Err(map_error(format!(
+                            "invalid lane transition on road {id} lane {}",
+                            lane.id
+                        )));
+                    }
+                }
+            }
             for lane in section
                 .left
                 .iter()
@@ -197,7 +220,7 @@ impl RoadLayout {
     /// Each lane group selects its own layer. When an untouched group spans
     /// a boundary, retain its exact lateral profiles on both sides.
     pub fn with_temporary_lanes(&self) -> Result<Self, CoreError> {
-        self.validate_parameters()?;
+        self.validate_geometry()?;
         let mut result = self.clone();
         let mut selected = std::collections::BTreeMap::new();
         for road in &mut result.roads {
@@ -259,7 +282,7 @@ impl RoadLayout {
         for road in &mut result.roads {
             selection::transitions(road, &selected[&road.id])?;
         }
-        result.validate_parameters()?;
+        result.validate_geometry()?;
         Ok(result)
     }
 }

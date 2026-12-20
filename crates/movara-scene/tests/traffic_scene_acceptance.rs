@@ -1,6 +1,6 @@
 use movara_core::TrafficSign;
 use movara_core::{RoadNetwork, World, WorldConfig, road_layout::PavementKind};
-use movara_scene::{JunctionControl, LayoutEdit, ProjectAction, RoadProject, straight_road};
+use movara_scene::{JunctionControl, LayoutEdit, ProjectAction, RoadProject};
 use serde_json::{Value, json};
 
 fn apply(p: &mut RoadProject, edits: Value) -> RoadNetwork {
@@ -14,17 +14,21 @@ fn apply(p: &mut RoadProject, edits: Value) -> RoadNetwork {
 fn crossing(tee: bool) -> RoadProject {
     let mut p = RoadProject::blank("Yield".into());
     let roads = [
-        straight_road(1, [-80., 0.], [80., 0.], true).unwrap(),
-        straight_road(2, [0., -80.], [0., if tee { 0. } else { 80. }], true).unwrap(),
+        ([-80., 0.], [80., 0.]),
+        ([0., -80.], [0., if tee { 0. } else { 80. }]),
     ];
     p.transact(
         p.base(),
         ProjectAction::Apply(
             roads
                 .into_iter()
-                .map(|road| LayoutEdit::AddRoad {
-                    road: Box::new(road),
-                    index: None,
+                .map(|(start, end)| LayoutEdit::DrawRoad {
+                    start,
+                    through: None,
+                    end,
+                    crossing: true,
+                    counts: [1, 1],
+                    target: None,
                 })
                 .collect(),
         ),
@@ -172,7 +176,14 @@ mod levels {
     fn cross() -> Result<RoadProject, CoreError> {
         let mut p = RoadProject::blank("Overpass".into());
         for (a, b) in [([-140., 0.], [140., 0.]), ([0., -140.], [0., 140.])] {
-            let add = p.draw_road(a, None, b, true, [1, 1])?;
+            let add = LayoutEdit::DrawRoad {
+                start: a,
+                through: None,
+                end: b,
+                crossing: true,
+                counts: [1, 1],
+                target: None,
+            };
             apply(&mut p, vec![add])?;
         }
         Ok(p)

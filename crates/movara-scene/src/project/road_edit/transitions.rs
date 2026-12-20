@@ -1,44 +1,9 @@
 //! Author changes in the number of lanes along one continuous reference line.
 //! The compiler alone assigns physical IDs to individual wedges and flats.
 use super::*;
-use movara_core::road_layout::{LaneSpec, LaneTaper, TaperMode};
-
-fn gap(mode: TaperMode) -> f64 {
-    if mode == TaperMode::Shared { 10. } else { 20. }
-}
-
-/// Opposite sides sharing the same stage count use exactly the same cuts.
-pub(super) fn append(
-    lanes: &mut [LaneSpec],
-    [from, to]: [usize; 2],
-    [start, end]: [f64; 2],
-    stages: usize,
-    mode: TaperMode,
-) {
-    let spacing = gap(mode);
-    let step = ((end - start).abs() + spacing) / stages as f64;
-    let direction = (end - start).signum();
-    for i in 0..from.abs_diff(to) {
-        let a = start + direction * (i as f64 * step);
-        let b = if i + 1 == stages {
-            end
-        } else {
-            start + direction * ((i + 1) as f64 * step - spacing)
-        };
-        let (index, wide, tip) = if from < to {
-            (from + i, b, a)
-        } else {
-            (from - i - 1, a, b)
-        };
-        let lane = &mut lanes[index];
-        lane.tapers.push(LaneTaper { wide, tip, mode });
-        lane.tapers
-            .sort_by(|a, b| a.wide.min(a.tip).total_cmp(&b.wide.min(b.tip)));
-    }
-}
-
+use movara_core::road_layout::TaperMode;
 pub(in crate::project) fn change_count(
-    road: &mut RoadSpec,
+    road: &mut AuthoredRoad,
     sign: i32,
     range: [f64; 2],
     to: usize,
@@ -81,6 +46,6 @@ pub(in crate::project) fn change_count(
     };
     // Validation uses the width at each wide end. A bus bay elsewhere on
     // this road must not constrain the length of this transition.
-    append(lanes, [from, to], range, stages, mode);
+    section::append_tapers(lanes, [from, to], range, stages, mode);
     Ok(())
 }

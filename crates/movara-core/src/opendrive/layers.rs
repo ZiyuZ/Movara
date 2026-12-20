@@ -141,3 +141,59 @@ pub(super) fn remove_empty_marks(sections: &mut [LaneSection], length: f64) -> u
     }
     count
 }
+
+// A taper tip shares a physical path with the neighbouring lane. Its
+// traversal links cannot be ordinary lane links at the zero-width endpoint.
+pub(super) fn read_transition(node: Node<'_, '_>, lane: &mut LaneSpec) -> Result<(), CoreError> {
+    let mut records =
+        children(node, "userData").filter(|n| n.attribute("code") == Some("movara.transition"));
+    let Some(ext) = records.next() else {
+        return Ok(());
+    };
+    if records.next().is_some() || lane.id == 0 {
+        return Err(xml_error(ext, "expected one transition on a side lane"));
+    }
+    let reserved = optional_child(ext, "reserved")?.is_some();
+    if reserved {
+        if lane.lane_type != "restricted" {
+            return Err(xml_error(ext, "reserved path requires a restricted lane"));
+        }
+        lane.lane_type = "taper".into();
+    }
+    if let Some(t) = optional_child(ext, "taper")? {
+        let wide = number(t, "wide")?;
+        let tip = number(t, "tip")?;
+        let mode = match attr(t, "mode")? {
+            "shared" => TaperMode::Shared,
+            "inner" => TaperMode::Inner,
+            "outer" => TaperMode::Outer,
+            _ => return Err(xml_error(t, "invalid transition mode")),
+        };
+        if wide.min(tip) != 0.
+            || wide == tip
+            || (mode == TaperMode::Inner) != reserved
+            || (!reserved && lane.lane_type != "driving")
+        {
+            return Err(xml_error(t, "invalid transition endpoints or lane role"));
+        }
+        lane.taper = Some(LaneTaper { wide, tip, mode });
+    }
+    let mut has_links = false;
+    for (name, slot) in [
+        ("predecessor", &mut lane.predecessors),
+        ("successor", &mut lane.successors),
+    ] {
+        let extra = links(Some(ext), name)?;
+        if !extra.is_empty() {
+            if !slot.is_empty() {
+                return Err(xml_error(ext, "conflicting transition links"));
+            }
+            *slot = extra;
+            has_links = true;
+        }
+    }
+    if !reserved && lane.taper.is_none() && !has_links {
+        return Err(xml_error(ext, "empty transition record"));
+    }
+    Ok(())
+}

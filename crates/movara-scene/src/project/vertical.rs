@@ -13,7 +13,7 @@ pub struct ProfileGuide {
 impl SceneTopology {
     /// Split the curve at level contacts for editing. Generating a guide never
     /// writes these extra knots to the source or changes the undo stack.
-    pub fn profile_guide(&self, road: &RoadSpec) -> Option<ProfileGuide> {
+    pub fn profile_guide(&self, road: &AuthoredRoad) -> Option<ProfileGuide> {
         if road.roundabout || road.junction_id.is_some() || profile::validate(road).is_err() {
             return None;
         }

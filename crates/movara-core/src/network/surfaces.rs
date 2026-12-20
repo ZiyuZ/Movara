@@ -163,7 +163,7 @@ impl RoadNetwork {
         if let Some(lane) = &section.center {
             self.sample_marks(lane, &key(lane), start, &stations, &center)?;
         }
-        let shifted = !road.reference_base.is_empty();
+        let shifted = road.shifted_reference;
         for side in [&section.left, &section.right] {
             let mut lateral = stations.iter().map(|p| p.center_offset).collect::<Vec<_>>();
             let mut inner = center.clone();

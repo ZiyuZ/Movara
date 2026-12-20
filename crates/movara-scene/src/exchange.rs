@@ -58,6 +58,15 @@ impl RoadProject {
                 found
             });
         }
+        if layout
+            .roads
+            .iter()
+            .flat_map(|r| &r.lane_sections)
+            .flat_map(|s| s.left.iter().chain(&s.right))
+            .any(|l| l.taper.is_some())
+        {
+            warnings.push("Movara transition paths and zero-width tip contacts use movara.transition userData. Other readers see pavement widths and restricted lanes only.".into());
+        }
         let ids = projection::Ids::new(&layout);
         let omitted = projection::normalize_pavement(&mut layout);
         if omitted > 0 {
@@ -104,12 +113,13 @@ impl RoadProject {
         {
             warnings.push("Object CRG references retain their paths. Supply the external surface files alongside the map.".into());
         }
+        let tips = projection::TransitionTips::new(&layout);
         for (r, original) in layout.roads.iter().zip(&resolved.roads) {
             let source_id = build
                 .spans
                 .get(&original.id)
                 .map_or(&original.id, |s| &s.road);
-            x.road(r, source_id)?;
+            x.road(r, source_id, &tips)?;
         }
         x.controllers(&layout.context);
         for (j, original) in layout.junctions.iter().zip(&resolved.junctions) {
@@ -126,18 +136,21 @@ impl RoadProject {
         x.end();
         let xml = x.finish(&layout.context);
         let restored = Self::from_xodr("export", xml.clone())?;
-        if layout.context != restored.layout().context
-            || layout.junctions.iter().map(|j| &j.context).ne(restored
-                .layout()
+        let restored_build = restored.build()?;
+        let restored_layout = restored_build.resolved(&restored)?;
+        if layout.roads.len() != restored_layout.roads.len()
+            || layout.context != restored_layout.context
+            || layout
                 .junctions
                 .iter()
-                .map(|j| &j.context))
+                .map(|j| &j.context)
+                .ne(restored_layout.junctions.iter().map(|j| &j.context))
         {
             return Err(invalid(
                 "Map, junction or signal controller context changed during exchange",
             ));
         }
-        for (expected, actual) in layout.roads.iter().zip(&restored.layout().roads) {
+        for (expected, actual) in layout.roads.iter().zip(&restored_layout.roads) {
             if expected.signal_references != actual.signal_references
                 || expected.user_data != actual.user_data
                 || expected.types != actual.types
@@ -213,6 +226,8 @@ impl RoadProject {
                     .map(|l| {
                         (
                             l.id,
+                            l.lane_type.clone(),
+                            l.taper,
                             l.predecessors.clone(),
                             l.successors.clone(),
                             l.road_works,
@@ -231,17 +246,18 @@ impl RoadProject {
                 )));
             }
         }
-        let other = restored
-            .compile()?
+        let other = restored_build
+            .network
+            .as_ref()
             .ok_or_else(|| invalid("Empty road network after export"))?;
         if ids.changed() {
             // Check in both namespaces. First compile what another reader will
             // see. Then restore the project's names for a strict comparison.
-            let mut original_names = restored.layout().clone();
+            let mut original_names = restored_layout.clone();
             ids.inverse().apply(&mut original_names);
             check_network(net, &RoadNetwork::from_layout(&original_names, 2.5)?)?;
         } else {
-            check_network(net, &other)?;
+            check_network(net, other)?;
         }
         Ok(XodrExport { xml, warnings })
     }
@@ -308,7 +324,12 @@ impl Xml {
             self.end();
         }
     }
-    fn road(&mut self, r: &RoadSpec, source_id: &str) -> Result<(), CoreError> {
+    fn road(
+        &mut self,
+        r: &RoadSpec,
+        source_id: &str,
+        tips: &projection::TransitionTips,
+    ) -> Result<(), CoreError> {
         self.start("road");
         self.attr("name", &r.name);
         self.attr("length", r.length);
@@ -365,7 +386,7 @@ impl Xml {
             self.end();
         }
         self.lateral(r);
-        self.lanes(r, source_id)?;
+        self.lanes(r, source_id, tips)?;
         self.roadside(r);
         self.surfaces(&r.infrastructure.surfaces);
         self.railroad(r);

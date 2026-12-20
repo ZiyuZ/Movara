@@ -1,19 +1,19 @@
 use super::*;
 
 impl Xml {
-    pub(super) fn lanes(&mut self, r: &RoadSpec, source_id: &str) -> Result<(), CoreError> {
-        self.layer(
-            &r.lane_sections,
-            &r.lane_offsets,
-            r.length,
-            source_id,
-            false,
-        )?;
+    pub(super) fn lanes(
+        &mut self,
+        r: &RoadSpec,
+        source_id: &str,
+        tips: &projection::TransitionTips,
+    ) -> Result<(), CoreError> {
+        self.layer(&r.lane_sections, &r.lane_offsets, r, tips, source_id, false)?;
         if let Some(layer) = &r.temporary_lanes {
             self.layer(
                 &layer.lane_sections,
                 &layer.lane_offsets,
-                r.length,
+                r,
+                tips,
                 source_id,
                 true,
             )?;
@@ -24,7 +24,8 @@ impl Xml {
         &mut self,
         sections: &[LaneSection],
         offsets: &[CubicPoly],
-        length: f64,
+        road: &RoadSpec,
+        tips: &projection::TransitionTips,
         source_id: &str,
         temporary: bool,
     ) -> Result<(), CoreError> {
@@ -32,9 +33,9 @@ impl Xml {
         self.attr("layer", if temporary { "temporary" } else { "permanent" });
         self.polys("laneOffset", "s", offsets);
         for (index, s) in sections.iter().enumerate() {
-            let end = s
-                .length
-                .unwrap_or_else(|| sections.get(index + 1).map_or(length, |next| next.s) - s.s);
+            let end = s.length.unwrap_or_else(|| {
+                sections.get(index + 1).map_or(road.length, |next| next.s) - s.s
+            });
             self.start("laneSection");
             self.attr("s", s.s);
             if let Some(len) = s.length {
@@ -61,12 +62,6 @@ impl Xml {
                     } else {
                         &lanes[i]
                     };
-                    if !l.tapers.is_empty() || l.lane_type == "taper" {
-                        return Err(invalid(format!(
-                            "Road {} lane {} uses a Movara taper path that cannot be encoded as a zero-width lane link",
-                            source_id, l.id
-                        )));
-                    }
                     if l.id != 0 && l.id.unsigned_abs() as usize > lanes.len() {
                         return Err(invalid(format!(
                             "Road {source_id} section {index} at s={}: nonconsecutive lane ID {} ({})",
@@ -81,6 +76,7 @@ impl Xml {
                     }
                     for (station, link) in [(0., &l.predecessors), (end, &l.successors)] {
                         if !link.is_empty()
+                            && !l.taper.is_some_and(|t| (t.tip - station).abs() < 1e-7)
                             && l.widths
                                 .iter()
                                 .rev()
@@ -93,7 +89,11 @@ impl Xml {
                             )));
                         }
                     }
-                    self.lane(l);
+                    let prev =
+                        index == 0 && tips.touches(road.predecessor.as_ref(), &l.predecessors);
+                    let next = index + 1 == sections.len()
+                        && tips.touches(road.successor.as_ref(), &l.successors);
+                    self.lane(l, prev, next);
                     if side == "center" {
                         self.attributes(&l.user_data);
                     }
@@ -106,10 +106,11 @@ impl Xml {
         self.end();
         Ok(())
     }
-    fn lane(&mut self, l: &LaneSpec) {
+    fn lane(&mut self, l: &LaneSpec, prev: bool, next: bool) {
         self.start("lane");
         self.attr("id", l.id);
-        self.attr("type", &l.lane_type);
+        let reserved = l.lane_type == "taper";
+        self.attr("type", if reserved { "restricted" } else { &l.lane_type });
         self.attr("level", if l.level { "true" } else { "false" });
         if let Some(direction) = l.direction {
             use movara_core::LaneDirection;
@@ -125,24 +126,14 @@ impl Xml {
         if l.road_works {
             self.attr("roadWorks", "true")
         }
-        if !l.predecessors.is_empty() || !l.successors.is_empty() {
+        let empty = LaneLinks::default();
+        let prev = prev || l.taper.is_some_and(|t| t.tip == 0.);
+        let next = next || l.taper.is_some_and(|t| t.tip != 0.);
+        let before = if prev { &empty } else { &l.predecessors };
+        let after = if next { &empty } else { &l.successors };
+        if !before.is_empty() || !after.is_empty() {
             self.start("link");
-            for (tag, links) in [
-                ("predecessor", &l.predecessors),
-                ("successor", &l.successors),
-            ] {
-                for (layer, ids) in [
-                    ("permanent", &links.permanent),
-                    ("temporary", &links.temporary),
-                ] {
-                    for id in ids {
-                        self.start(tag);
-                        self.attr("id", id);
-                        self.attr("layer", layer);
-                        self.end();
-                    }
-                }
-            }
+            self.links(before, after);
             self.end();
         }
         self.polys("width", "sOffset", &l.widths);
@@ -194,8 +185,50 @@ impl Xml {
         }
         if l.id != 0 {
             self.attributes(&l.user_data);
+            if reserved || prev || next {
+                self.start("userData");
+                self.attr("code", "movara.transition");
+                if reserved {
+                    self.start("reserved");
+                    self.end();
+                }
+                if let Some(t) = l.taper {
+                    self.start("taper");
+                    self.attr("wide", t.wide);
+                    self.attr("tip", t.tip);
+                    self.attr(
+                        "mode",
+                        match t.mode {
+                            TaperMode::Shared => "shared",
+                            TaperMode::Inner => "inner",
+                            TaperMode::Outer => "outer",
+                        },
+                    );
+                    self.end();
+                }
+                self.links(
+                    if prev { &l.predecessors } else { &empty },
+                    if next { &l.successors } else { &empty },
+                );
+                self.end();
+            }
         }
         self.end();
+    }
+    fn links(&mut self, predecessors: &LaneLinks, successors: &LaneLinks) {
+        for (tag, links) in [("predecessor", predecessors), ("successor", successors)] {
+            for (layer, ids) in [
+                ("permanent", &links.permanent),
+                ("temporary", &links.temporary),
+            ] {
+                for id in ids {
+                    self.start(tag);
+                    self.attr("id", id);
+                    self.attr("layer", layer);
+                    self.end();
+                }
+            }
+        }
     }
     fn mark(&mut self, m: &RoadMarkSpec) {
         self.start("roadMark");

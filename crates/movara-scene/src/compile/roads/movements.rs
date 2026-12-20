@@ -32,7 +32,11 @@ fn through(a: &Arm, b: &Arm, offset: f64) -> Vec<PlanGeometry> {
 
 // Search upstream from the stop line. A short approach or crosswalk
 // can leave too little room to paint an arrow without obscuring other marks.
-fn direction_arrow(road: &mut RoadSpec, inbound: i32, allowed: [bool; 3]) -> Result<(), CoreError> {
+fn direction_arrow(
+    road: &mut AuthoredRoad,
+    inbound: i32,
+    allowed: [bool; 3],
+) -> Result<(), CoreError> {
     use movara_core::road_layout::PavementKind::*;
     let kind = match allowed {
         [true, false, false] => ArrowLeft,
@@ -73,12 +77,12 @@ fn direction_arrow(road: &mut RoadSpec, inbound: i32, allowed: [bool; 3]) -> Res
             continue;
         }
         let reference = road.eval_reference_line(s)?;
-        road.objects.push(RoadObjectSpec {
+        road.spec.objects.push(RoadObjectSpec {
             temporary: false,
             invalidated: false,
             radius: None,
             crossing_owner: None,
-            id: format!("guide:{}:{inbound}", road.id),
+            id: format!("guide:{}:{inbound}", road.spec.id),
             name: "Direction arrow".into(),
             outlines: vec![],
             details: Default::default(),
@@ -100,12 +104,12 @@ fn direction_arrow(road: &mut RoadSpec, inbound: i32, allowed: [bool; 3]) -> Res
 
 // The connector reference follows the centre of each path. Interpolate the
 // pavement width with zero end slopes and keep that path centred.
-pub(super) fn connector_width(link: &mut RoadSpec, from: f64, to: f64) -> Result<(), CoreError> {
-    let widths = if (from - to).abs() < 1e-8 {
-        section::widths(&[[0., from]], link.length)?
-    } else {
-        section::widths(&[[0., from], [link.length, to]], link.length)?
-    };
+pub(super) fn connector_width(
+    link: &mut AuthoredRoad,
+    from: f64,
+    to: f64,
+) -> Result<(), CoreError> {
+    let widths = section::blend_width(from, to, [0., link.length], link.length)?;
     link.lane_offsets = widths
         .iter()
         .map(|p| CubicPoly {
@@ -121,7 +125,7 @@ pub(super) fn connector_width(link: &mut RoadSpec, from: f64, to: f64) -> Result
 }
 
 // Preserve intervening shoulders when following the through sidewalk.
-fn offset(road: &RoadSpec, id: i32, inbound: i32) -> f64 {
+fn offset(road: &AuthoredRoad, id: i32, inbound: i32) -> f64 {
     let at = if inbound > 0 { 0. } else { road.length };
     let cross = &road.lane_sections[0];
     let side = if id > 0 { &cross.left } else { &cross.right };
@@ -133,7 +137,7 @@ fn offset(road: &RoadSpec, id: i32, inbound: i32) -> f64 {
         + section::nominal_width(&side[i], at) * 0.5
 }
 
-fn curb(road: &RoadSpec, sign: i32) -> Option<&movara_core::road_layout::LaneSpec> {
+fn curb(road: &AuthoredRoad, sign: i32) -> Option<&crate::model::AuthoredLane> {
     let cross = &road.lane_sections[0];
     if sign > 0 { &cross.left } else { &cross.right }
         .last()
@@ -143,13 +147,13 @@ fn curb(road: &RoadSpec, sign: i32) -> Option<&movara_core::road_layout::LaneSpe
 fn straight_path(
     a: &Arm,
     b: &Arm,
-    from: &RoadSpec,
+    from: &AuthoredRoad,
     src: i32,
-    to: &RoadSpec,
+    to: &AuthoredRoad,
     dst: i32,
 ) -> Result<Vec<PlanGeometry>, CoreError> {
     if !a.source.auto_junctions {
-        let varying = |side: &[movara_core::road_layout::LaneSpec]| {
+        let varying = |side: &[crate::model::AuthoredLane]| {
             side.iter().take(src.unsigned_abs() as usize).any(|l| {
                 l.widths.len() > 1 || l.widths.iter().any(|w| w.b != 0. || w.c != 0. || w.d != 0.)
             })
@@ -169,9 +173,9 @@ fn straight_path(
 // A through movement that changes lateral position needs a path tangent
 // to both lane centres. Reuse the same cubic-to-arc fit as the road editor.
 fn shifted(
-    from: &RoadSpec,
+    from: &AuthoredRoad,
     src: i32,
-    to: &RoadSpec,
+    to: &AuthoredRoad,
     dst: i32,
 ) -> Result<Vec<PlanGeometry>, CoreError> {
     let a = from.eval_lane_center(0, src, if src < 0 { from.length } else { 0. })?;
@@ -209,10 +213,10 @@ pub(super) fn tangent_curve(
 
 pub(super) fn connect(
     junction: &mut JunctionSpec,
-    roads: &mut [RoadSpec],
+    roads: &mut [AuthoredRoad],
     arms: &mut [Arm],
-    settings: Option<&crate::project::JunctionSettings>,
-    out: &mut Vec<RoadSpec>,
+    settings: Option<&crate::model::JunctionSettings>,
+    out: &mut Vec<AuthoredRoad>,
 ) -> Result<(), CoreError> {
     // Bearings point away from the node. In right-hand traffic the next arm
     // counterclockwise shares the curb with the inbound lane of this arm.
@@ -330,7 +334,7 @@ pub(super) fn connect(
                 for target in 1..=outgoing as i32 {
                     let dst = -b.inbound * target;
                     let custom = !links.is_empty()
-                        && links.remove(&crate::MovementRule {
+                        && links.remove(&crate::model::MovementRule {
                             visits: [a.visit, b.visit],
                             from: a.source.id.clone(),
                             lane: src,

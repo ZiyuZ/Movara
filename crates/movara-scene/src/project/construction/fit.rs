@@ -90,7 +90,12 @@ fn arc(
     ))
 }
 
-fn road(id: i64, points: &[Point], g: PlanGeometry, crossing: bool) -> Result<RoadSpec, CoreError> {
+fn road(
+    id: i64,
+    points: &[Point],
+    g: PlanGeometry,
+    crossing: bool,
+) -> Result<AuthoredRoad, CoreError> {
     let mut road = straight_road(id, points[0], points[points.len() - 1], crossing)?;
     road.geometries = vec![g];
     road.length = g.length;
@@ -104,7 +109,7 @@ pub fn curved_road(
     through: Point,
     end: Point,
     crossing: bool,
-) -> Result<RoadSpec, CoreError> {
+) -> Result<AuthoredRoad, CoreError> {
     let points = [start, through, end];
     let (length, heading, local) = frame(&points)?;
     let (g, _) = arc(&points, &local, length, heading)?;
@@ -114,7 +119,7 @@ pub fn curved_road(
 pub(crate) fn fit_road(
     points: &[Point],
     tolerance_m: f64,
-) -> Result<(RoadSpec, FitReport), CoreError> {
+) -> Result<(AuthoredRoad, FitReport), CoreError> {
     if !tolerance_m.is_finite() || tolerance_m < 0. {
         return Err(invalid("Expected a non-negative fit tolerance in metres"));
     }
@@ -161,14 +166,14 @@ pub(crate) fn fit_road(
 }
 
 /// Continue the last tangent to a new endpoint with a line or a minor arc.
-pub(crate) fn extend_road(road: &mut RoadSpec, end: Point) -> Result<(), CoreError> {
+pub(crate) fn extend_road(road: &mut AuthoredRoad, end: Point) -> Result<(), CoreError> {
     let g = fit_extension(road, false, end)?;
     road.length += g.length;
     road.geometries.push(g);
     Ok(())
 }
 
-pub(crate) fn prepend_road(road: &mut RoadSpec, start: Point) -> Result<(), CoreError> {
+pub(crate) fn prepend_road(road: &mut AuthoredRoad, start: Point) -> Result<(), CoreError> {
     let head = fit_extension(road, true, start)?;
     for part in &mut road.geometries {
         part.s += head.length;
@@ -179,7 +184,7 @@ pub(crate) fn prepend_road(road: &mut RoadSpec, start: Point) -> Result<(), Core
 }
 
 pub(crate) fn fit_extension(
-    road: &RoadSpec,
+    road: &AuthoredRoad,
     front: bool,
     start: Point,
 ) -> Result<PlanGeometry, CoreError> {

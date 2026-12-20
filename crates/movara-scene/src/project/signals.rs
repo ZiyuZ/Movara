@@ -16,12 +16,18 @@ pub struct SignalSettings {
 }
 
 impl SignalSettings {
-    pub(super) fn apply(self, road: &mut RoadSpec, id: &str) -> Result<Self, CoreError> {
+    pub(super) fn apply(self, road: &mut AuthoredRoad, id: &str) -> Result<Self, CoreError> {
         let signal = road
+            .spec
             .signals
             .iter_mut()
             .find(|s| s.id == id && !s.invalidated)
-            .ok_or_else(|| invalid(format!("Unknown active signal {id} on road {}", road.id)))?;
+            .ok_or_else(|| {
+                invalid(format!(
+                    "Unknown active signal {id} on road {}",
+                    road.spec.id
+                ))
+            })?;
         if signal.approach.is_some() {
             return Err(invalid("Edit the junction approach that owns this signal"));
         }
@@ -35,7 +41,10 @@ impl SignalSettings {
                 "Signal {id} needs finite placement or sign settings"
             )));
         }
-        if self.s.is_some_and(|s| !(0.0..=road.length).contains(&s)) {
+        if self
+            .s
+            .is_some_and(|s| !(0.0..=road.spec.length).contains(&s))
+        {
             return Err(invalid(format!(
                 "Signal {id} must be within road {} (0 to {} m)",
                 road.id, road.length
@@ -44,7 +53,7 @@ impl SignalSettings {
         if let Some(s) = self.s
             && !signal.validity.is_empty()
         {
-            let sections = &road.lane_sections;
+            let sections = &road.spec.lane_sections;
             let index = sections.partition_point(|section| section.s <= s);
             let section = index
                 .checked_sub(1)
@@ -194,8 +203,8 @@ pub struct RoadObjectSettings {
 }
 
 impl RoadObjectSettings {
-    pub(super) fn apply(self, road: &mut RoadSpec, id: &str) -> Result<Self, CoreError> {
-        let mut objects = road.objects.iter_mut().filter(|o| o.id == id);
+    pub(super) fn apply(self, road: &mut AuthoredRoad, id: &str) -> Result<Self, CoreError> {
+        let mut objects = road.spec.objects.iter_mut().filter(|o| o.id == id);
         let Some(o) = objects.next() else {
             return Err(invalid(format!("Unknown object {id} on road {}", road.id)));
         };
@@ -211,7 +220,9 @@ impl RoadObjectSettings {
             )));
         }
         if self == Self::default()
-            || self.s.is_some_and(|v| !(0.0..=road.length).contains(&v))
+            || self
+                .s
+                .is_some_and(|v| !(0.0..=road.spec.length).contains(&v))
             || [self.t, self.z_offset, self.hdg]
                 .into_iter()
                 .flatten()

@@ -69,7 +69,7 @@
 
 Movara 用车道内外缘的高度点表示路缘坡道，沿程线性插值。相邻车道分别相对道路表面抬高。切段时在斜坡上补入切点高度，把仍有效的限制和材质移到新段起点。在临时层只改一侧时，另一侧继续使用永久层对应区间的参数。
 
-[地图坐标参考](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.9.0/specification/08_coordinate_systems/08_05_geo_referencing.html)保存在 `RoadLayout.context`。路网编译使用工程局部坐标。对齐外部资源时用 `MapOffset.world` 先绕竖轴旋转再平移，逆变换用 `MapOffset.local`。投影定义随文件交换，经纬度投影转换由调用者处理。
+[地图坐标参考](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.9.0/specification/08_coordinate_systems/08_05_geo_referencing.html)保存在 `ProjectLayout.context`，编译时写入 `RoadLayout.context`。路网编译使用工程局部坐标。对齐外部资源时用 `MapOffset.world` 先绕竖轴旋转再平移，逆变换用 `MapOffset.local`。投影定义随文件交换，经纬度投影转换由调用者处理。
 
 ### 路口与设备引用
 

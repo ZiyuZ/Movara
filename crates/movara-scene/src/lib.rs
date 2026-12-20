@@ -2,27 +2,32 @@
 mod boundary;
 mod compile;
 mod exchange;
+pub mod model;
 mod project;
+pub use compile::construction::straight_road;
+pub use model::{
+    ApproachControl, ApproachLayout, ApproachSign, AuthoredLane, AuthoredRoad, AuthoredSection,
+    JunctionControl, JunctionGeometry, MovementRule, ProjectLayout, RoadSpan,
+};
 
 pub use boundary::{BoundaryInterval, BoundaryKey, BoundaryRole};
 pub use compile::profile::vertical_profile;
+pub use compile::ramp::{RampGuide, ramp_guide};
 pub use compile::{
     ImportedMovement, WidthSeam, can_intersect_import, imported_movements, road_station,
     source_station, width_seams,
 };
 pub use exchange::XodrExport;
-pub use project::ramp::{RampGuide, ramp_guide};
 pub use project::traffic::{
     DriverSettings, GeneratorSettings, PlanEnvironment, PlannedFlow, TrafficPlan, TrafficPlanSet,
     WeatherPreset,
 };
 pub use project::{
-    AccessMovement, AccessPreview, ApproachControl, ApproachLayout, ApproachSign, ArmBinding,
-    FitReport, JunctionControl, JunctionGeometry, LaneInterval, LaneLocation, LanePort, LaneReview,
-    LayoutEdit, MovementBinding, MovementRule, ProfileGuide, ProjectAction, ProjectRevision,
-    RoadObjectSettings, RoadProject, RoadSettings, RoadSpan, RuleProposal, RuleStatus, SceneBuild,
+    AccessMovement, AccessPreview, ArmBinding, FitReport, LaneInterval, LaneLocation, LanePort,
+    LaneReview, LayoutEdit, MovementBinding, ProfileGuide, ProjectAction, ProjectRevision,
+    RoadObjectSettings, RoadProject, RoadSettings, RuleProposal, RuleStatus, SceneBuild,
     SceneTopology, SignalBinding, SignalSettings, TaperProfile, TaperReview, TurnAdjustment,
-    curved_road, initial_controls, straight_road,
+    curved_road, initial_controls,
 };
 
 use movara_core::{CoreError, RoadNetwork, parse_xodr_file};

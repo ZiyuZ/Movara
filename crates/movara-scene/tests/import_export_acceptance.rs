@@ -55,7 +55,7 @@ mod opendrive19 {
         let saved = serde_json::to_string(&project).unwrap();
         let p: RoadProject = serde_json::from_str(&saved).unwrap();
         assert_eq!(p.compile()?.unwrap().driving_lanes.len(), 3);
-        let active = p.layout().with_temporary_lanes()?;
+        let active = p.resolved_layout()?.with_temporary_lanes()?;
         let r = &active.roads[0];
         assert_eq!(r.lane_sections.len(), 4);
         assert!(r.lane_sections[2].right[0].road_works);
@@ -451,7 +451,7 @@ mod object_exchange {
 
 mod road_exchange {
     use movara_core::{CoreError, parse_xodr};
-    use movara_scene::{BoundaryRole, LayoutEdit, ProjectAction, RoadProject, straight_road};
+    use movara_scene::{BoundaryRole, LayoutEdit, ProjectAction, RoadProject};
     use serde_json::json;
     const BORDER: &str = r#"<OpenDRIVE>
 <header revMajor="1" revMinor="8" name="West &amp; East"><geoReference><![CDATA[+proj=tmerc +lat_0=0]]></geoReference></header>
@@ -542,18 +542,19 @@ mod road_exchange {
     fn automatic_junction_exports_real_connectors_and_xml_attributes() -> Result<(), CoreError> {
         let name = "A & B <C> \"D\"\nE";
         let mut p = RoadProject::blank(name.into());
-        let roads = [
-            straight_road(1, [-100., 0.], [100., 0.], true)?,
-            straight_road(2, [0., -100.], [0., 100.], true)?,
-        ];
+        let roads = [([-100., 0.], [100., 0.]), ([0., -100.], [0., 100.])];
         p.transact(
             p.base(),
             ProjectAction::Apply(
                 roads
                     .into_iter()
-                    .map(|road| LayoutEdit::AddRoad {
-                        road: Box::new(road),
-                        index: None,
+                    .map(|(start, end)| LayoutEdit::DrawRoad {
+                        start,
+                        through: None,
+                        end,
+                        crossing: true,
+                        counts: [1, 1],
+                        target: None,
                     })
                     .collect(),
             ),

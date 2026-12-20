@@ -5,7 +5,7 @@ use movara_core::road_layout::{
     ContactPoint, CubicPoly, LinkElementType, RoadLinkTarget, RoadSpeed,
 };
 
-pub(super) fn next_id(layout: &RoadLayout) -> Result<i64, CoreError> {
+pub(super) fn next_id(layout: &ProjectLayout) -> Result<i64, CoreError> {
     layout
         .roads
         .iter()
@@ -35,7 +35,7 @@ pub(super) fn highway(
     width: f64,
     median: f64,
     shoulder: f64,
-) -> Result<Vec<RoadSpec>, CoreError> {
+) -> Result<Vec<AuthoredRoad>, CoreError> {
     let dx = end[0] - start[0];
     let dy = end[1] - start[1];
     let length = dx.hypot(dy);
@@ -67,7 +67,7 @@ pub(super) fn carriageway(
     lanes: usize,
     width: f64,
     shoulder: f64,
-) -> Result<RoadSpec, CoreError> {
+) -> Result<AuthoredRoad, CoreError> {
     let mut road = crate::straight_road(id, start, end, false)?;
     road.auto_junctions = false;
     road.reference_controls = initial_controls(&road);
@@ -79,17 +79,17 @@ pub(super) fn carriageway(
     }];
     let sec = &mut road.lane_sections[0];
     let strip = |id, w| {
-        let mut lane = crate::project::construction::lane(id, true);
+        let mut lane = crate::compile::construction::lane(id, true);
         lane.lane_type = "shoulder".into();
         lane.widths = vec![constant(w)];
         lane.road_marks.clear();
         lane
     };
-    sec.center = Some(crate::project::construction::lane(0, true));
+    sec.center = Some(crate::compile::construction::lane(0, true));
     sec.left = vec![strip(1, 0.75)];
     sec.right = (1..=lanes)
         .map(|n| {
-            let mut lane = crate::project::construction::lane(-(n as i32), n == lanes);
+            let mut lane = crate::compile::construction::lane(-(n as i32), n == lanes);
             lane.widths = vec![constant(width)];
             lane
         })
@@ -116,11 +116,11 @@ fn active<T>(records: &mut Vec<T>, at: f64, offset: fn(&mut T) -> &mut f64) {
 }
 
 pub(super) fn extend(
-    old: &mut RoadSpec,
+    old: &mut AuthoredRoad,
     id: i64,
     front: bool,
     point: [f64; 2],
-) -> Result<RoadSpec, CoreError> {
+) -> Result<AuthoredRoad, CoreError> {
     if old.junction_id.is_some()
         || old.ramp_anchor.as_ref().is_some_and(|a| a.merge != front)
         || if front {
@@ -209,7 +209,7 @@ pub(super) fn extend(
     Ok(road)
 }
 
-fn link(a: &mut RoadSpec, front: bool, b: &mut RoadSpec, other: bool) {
+fn link(a: &mut AuthoredRoad, front: bool, b: &mut AuthoredRoad, other: bool) {
     let (a_id, b_id) = (a.id.clone(), b.id.clone());
     for (road, start, to, at_start) in [(a, front, b_id, other), (b, other, a_id, front)] {
         let target = Some(RoadLinkTarget {
@@ -243,10 +243,10 @@ fn link(a: &mut RoadSpec, front: bool, b: &mut RoadSpec, other: bool) {
 /// An exact endpoint snap between two explicit roads needs persistent links.
 /// Connections to automatic roads are instead resolved when they are cut.
 pub(super) fn join_destination(
-    layout: &mut RoadLayout,
-    road: &mut RoadSpec,
+    layout: &mut ProjectLayout,
+    road: &mut AuthoredRoad,
     front: bool,
-    undo: &mut Vec<LayoutEdit>,
+    undo: &mut Inverse,
 ) -> Result<(), CoreError> {
     let s = if front { 0. } else { road.length };
     let p = road.eval_reference_line(s)?;
@@ -314,11 +314,11 @@ pub(super) fn join_destination(
     }
     if let Some((i, other)) = destination {
         let target = &mut layout.roads[i];
-        undo.push(LayoutEdit::AddRoad {
+        undo.push(HistoryOp::AddRoad {
             road: Box::new(target.clone()),
             index: Some(i),
         });
-        undo.push(LayoutEdit::RemoveRoad {
+        undo.push(HistoryOp::RemoveRoad {
             id: target.id.clone(),
         });
         link(road, front, target, other);

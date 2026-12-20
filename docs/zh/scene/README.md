@@ -24,9 +24,15 @@ Rust 组件 [movara-scene](../../../crates/movara-scene/src/lib.rs) 使用核心
 | [仿真核心](../core/core.md) | 运行路网、逻辑时钟、动态主体、规则执行与记录 | 每个会话绑定具体路网，交通控制通过运行命令进入 |
 | [实验接口规划](../python-api/README.md) | 创建或连接会话，控制实验、采集和比较结果 | 明确记录使用的输入与运行参数 |
 
-命令行通过 [RoadProject](../../../crates/movara-scene/src/project.rs) 提交 `ProjectAction`。工程层维护定义、修订与撤销记录，[编译模块](../../../crates/movara-scene/src/compile/mod.rs)将定义转换为运行路网。详见[工程编辑与 Agent 接口](authoring.md)。
+## 工程模型与编译方向
 
-[道路构造器](../../../crates/movara-scene/src/project/construction/mod.rs)提供 `straight_road` 和 `curved_road`。导入时通过 `initial_controls` 选取参考线控制点。`LayoutEdit::JunctionMovements` 使用 `MovementRule` 描述车道间的手动连接。[车道预检与渐变审查](../../../crates/movara-scene/src/project/review/mod.rs)分别返回 `LaneReview` 和 `TaperReview`。
+[工程模型](../../../crates/movara-scene/src/model/mod.rs)使用核心的道路几何和车道规范。`ProjectLayout` 记录源道路、分隔车行道组和路口定义。`AuthoredRoad.spec` 保存道路物理属性和横断面，参考线控制点、曲线手柄、匝道锚点、环岛和自动路口设置保存在同一条源道路上。`AuthoredLane.spec` 保存车道属性，宽度控制点、接缝目标宽度和多段渐变随车道保存。
+
+[编译模块](../../../crates/movara-scene/src/compile/mod.rs)读取模型和路口设置，解析进口、连接道和匝道，按车道渐变端点切段。`RoadProject::resolved_layout()` 返回核心的 `RoadLayout`。每条物理车道最多带一个 `taper`，`shifted_reference` 标记需要检查弯道内侧折叠的参考线。`RoadNetwork::from_layout` 从物理几何构建路网。`SceneBuild.spans` 记录物理路段对应的源道路和里程。
+
+[工程事务](../../../crates/movara-scene/src/project/build.rs)通过 `ProjectAction::Apply` 接收一批公开的 [LayoutEdit](../../../crates/movara-scene/src/project/commands.rs) 命令。事务在候选工程上依次应用命令，整批编译成功后更新修订与历史。撤销和重做由私有的 [HistoryOp](../../../crates/movara-scene/src/project/history.rs) 恢复几何、道路顺序、路口记录和标线等数据。交换模块从指定修订的编译结果生成 OpenDRIVE。详见[工程编辑与 Agent 接口](authoring.md)。
+
+[直线构造器](../../../crates/movara-scene/src/compile/construction.rs)提供 `straight_road`，[曲线拟合](../../../crates/movara-scene/src/project/construction/fit.rs)提供 `curved_road`。导入时通过 `initial_controls` 选取参考线控制点。`LayoutEdit::JunctionMovements` 使用 `MovementRule` 描述车道间的手动连接。[车道预检与渐变审查](../../../crates/movara-scene/src/project/review/mod.rs)分别返回 `LaneReview` 和 `TaperReview`。
 
 `RoadProject::traffic_plans()` 返回 `TrafficPlanSet`，其中 `plans` 保存方案，`active` 指向当前方案。`RoadProject::export_xodr()` 返回 `XodrExport`，包含 XML 和导出警告。
 
@@ -36,7 +42,7 @@ Rust 组件 [movara-scene](../../../crates/movara-scene/src/lib.rs) 使用核心
 
 | 数据 | 内容 | 身份与生命周期 |
 | --- | --- | --- |
-| 参数化道路工程 | 参考曲线、断面、车道、连接、设施及可选来源记录 | v2 `*.movara.json`。单文件保存，可独立重开和编译 |
+| 参数化道路工程 | 参考曲线、断面、车道、连接、设施及可选来源记录 | v3 `*.movara.json`。单文件保存，可独立重开和编译 |
 | 外部地图 | OpenDRIVE 路网 | 支持直接编译和[导入参数化工程](cli.md)。导入时保留原始 XML，外部模型与贴图另行管理 |
 | 编译路网 | 车道、连接、横断面、设施和运行查询所需数据 | 从特定输入生成。序列化结果的 SHA-256 标识路网内容 |
 | 场景包 | `scene.movara` 清单及其引用的编译数据 | 读取时校验清单、路网摘要和引用，保留原始依赖 |
@@ -52,7 +58,7 @@ Rust 组件 [movara-scene](../../../crates/movara-scene/src/lib.rs) 使用核心
 ## 编译与试跑的目标流程
 
 1. 确定输入修订。编辑器可直接提交未保存的草稿。批量工具读取指定文件，客户端从库内取得所需资源。
-2. 选择输入路径。参数化工程保存 `RoadLayout`，通过 `RoadNetwork::from_layout` 编译。`load_network` 也可读取 OpenDRIVE 或校验场景包中的路网。
+2. 选择输入路径。参数化工程保存 `ProjectLayout`，编译为 `RoadLayout` 后通过 `RoadNetwork::from_layout` 编译。`load_network` 也可读取 OpenDRIVE 或校验场景包中的路网。
 3. 构建运行数据。内存试跑可直接使用 `RoadNetwork`。需要持久化时，`compile_network` 校验序列化往返结果并写入按摘要命名的路网文件。场景包清单和三维产物由导入流程组织。
 4. 按实验需要加载当前修订的接触与遮挡几何。透视视图和驾驶视图另行装配外观。道路、建筑或模型加载失败时应标明失败阶段。请求的修订已经变化时，丢弃旧结果。
 5. 由会话管理方启动试跑。退出试跑释放临时会话，原工程仍可继续编辑。实验中临时封道、切换灯色等操作遵循[运行事件](../core/scenario_events.md)的时间语义。

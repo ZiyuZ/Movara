@@ -2,7 +2,7 @@
 use super::*;
 
 // Return true for a join that reverses the road's reference direction.
-fn reversed_join(ends: [Point; 2], other: &RoadSpec) -> Result<Option<bool>, CoreError> {
+fn reversed_join(ends: [Point; 2], other: &AuthoredRoad) -> Result<Option<bool>, CoreError> {
     let a = point(other, 0.)?;
     let b = point(other, other.length)?;
     Ok(if near(a, ends[0]) || near(b, ends[1]) {
@@ -25,7 +25,7 @@ pub(super) fn check_counts(counts: [usize; 2]) -> Result<(), CoreError> {
 
 // A shared end has a one-to-one correspondence of lanes. Follow only
 // these ends, never intersecting axes, and swap directions at a reversed join.
-fn chain(layout: &RoadLayout, start: usize) -> Result<BTreeMap<usize, bool>, CoreError> {
+fn chain(layout: &ProjectLayout, start: usize) -> Result<BTreeMap<usize, bool>, CoreError> {
     if !layout.roads[start].auto_junctions {
         return Err(invalid("Choose a drawn road"));
     }
@@ -55,8 +55,8 @@ fn chain(layout: &RoadLayout, start: usize) -> Result<BTreeMap<usize, bool>, Cor
 }
 
 pub(in crate::project) fn sidewalks(
-    layout: &mut RoadLayout,
-    undo: &mut Vec<LayoutEdit>,
+    layout: &mut ProjectLayout,
+    undo: &mut Inverse,
     start: usize,
     widths: [f64; 2],
 ) -> Result<(), CoreError> {
@@ -66,7 +66,7 @@ pub(in crate::project) fn sidewalks(
     let linked = chain(layout, start)?;
     for (i, flip) in linked {
         let r = &mut layout.roads[i];
-        let cross = &mut r.lane_sections[0];
+        let cross = &mut r.spec.lane_sections[0];
         let mut widths = widths;
         if flip {
             widths.reverse();
@@ -76,24 +76,24 @@ pub(in crate::project) fn sidewalks(
                 continue;
             };
             undo.push(LayoutEdit::LaneWidths {
-                road: r.id.clone(),
+                road: r.spec.id.clone(),
                 lane: lane.id,
                 points: section::controls(&lane.widths),
             });
-            lane.widths = section::widths(&[[0., width]], r.length)?;
+            lane.spec.widths = section::widths(&[[0., width]], r.spec.length)?;
         }
     }
     Ok(())
 }
 
 pub(in crate::project) fn resize(
-    layout: &mut RoadLayout,
-    undo: &mut Vec<LayoutEdit>,
+    layout: &mut ProjectLayout,
+    undo: &mut Inverse,
     start: usize,
     counts: [usize; 2],
 ) -> Result<(), CoreError> {
     if layout.roads[start].roundabout {
-        crate::project::roundabout::check_counts(counts)?;
+        crate::compile::roundabout::check_counts(counts)?;
     } else {
         check_counts(counts)?;
     }
@@ -110,11 +110,11 @@ pub(in crate::project) fn resize(
             ));
         }
         let id = road.id.clone();
-        undo.push(LayoutEdit::AddRoad {
+        undo.push(HistoryOp::AddRoad {
             road: Box::new(road.clone()),
             index: Some(i),
         });
-        undo.push(LayoutEdit::RemoveRoad { id: id.clone() });
+        undo.push(HistoryOp::RemoveRoad { id: id.clone() });
         section::resize(road, next);
         if road.roundabout && old[0] > 0 && next[0] > old[0] {
             let lanes = &mut road.lane_sections[0].right;
@@ -178,9 +178,9 @@ pub(in crate::project) const DUPLICATE_MOVEMENT: &str = "Two rules use this move
 
 pub(in crate::project) fn reconcile_turns(
     source: &RoadProject,
-    layout: &RoadLayout,
+    layout: &ProjectLayout,
     controls: &mut BTreeMap<String, JunctionSettings>,
-    undo: &mut Vec<LayoutEdit>,
+    undo: &mut Inverse,
     junction_ids: &crate::project::JunctionIds,
 ) -> Result<Vec<TurnAdjustment>, CoreError> {
     let mut changes = vec![];

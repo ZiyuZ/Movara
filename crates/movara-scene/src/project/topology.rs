@@ -73,7 +73,7 @@ pub struct SceneTopology {
 impl LaneInterval {
     fn from_surface(
         s: &movara_core::network::RoadSurface,
-        road: &RoadSpec,
+        road: &movara_core::RoadSpec,
         span: Option<&RoadSpan>,
         drive: Option<usize>,
         walk: Option<usize>,
@@ -112,7 +112,7 @@ impl ArmBinding {
     fn new(
         key: &ApproachKey,
         at: f64,
-        road: &RoadSpec,
+        road: &movara_core::RoadSpec,
         net: &RoadNetwork,
         crossing: Option<usize>,
     ) -> Self {
@@ -144,8 +144,8 @@ impl ArmBinding {
 
 impl SceneTopology {
     pub(super) fn new(
-        source: &RoadLayout,
-        layout: &RoadLayout,
+        source: &ProjectLayout,
+        layout: &movara_core::RoadLayout,
         spans: &BTreeMap<String, RoadSpan>,
         net: Option<&RoadNetwork>,
     ) -> Result<Self, CoreError> {

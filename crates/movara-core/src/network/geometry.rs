@@ -40,25 +40,10 @@ impl RoadNetwork {
     ///   `<connection><laneLink>` topology.
     pub fn from_layout(map: &RoadLayout, sample_step_m: f64) -> Result<Self, CoreError> {
         positive_parameter("sample_step_m", sample_step_m)?;
-        map.validate_parameters()?;
+        map.validate_geometry()?;
         let mut roads = BTreeMap::new();
         let mut junction_ids = BTreeMap::new();
         for road in &map.roads {
-            if road.auto_junctions
-                || road.ramp_anchor.is_some()
-                || road
-                    .lane_sections
-                    .iter()
-                    .flat_map(|s| s.left.iter().chain(&s.right))
-                    .any(|l| {
-                        !l.width_controls.is_empty() || l.seam_width.is_some() || l.tapers.len() > 1
-                    })
-            {
-                return Err(map_error(format!(
-                    "Resolve road {} in the scene compiler before building the network",
-                    road.id
-                )));
-            }
             if roads.insert(road.id.as_str(), road).is_some() {
                 return Err(map_error(format!("duplicate road ID {}", road.id)));
             }
@@ -152,7 +137,7 @@ impl RoadNetwork {
                 }
                 let mut intervals = (length / sample_step_m).ceil().max(1.0);
                 let taper_lane = |lanes: &[crate::road_layout::LaneSpec]| {
-                    lanes.iter().find(|l| !l.tapers.is_empty()).map(|l| l.id)
+                    lanes.iter().find(|l| l.taper.is_some()).map(|l| l.id)
                 };
                 let left = taper_lane(&section.left);
                 let right = taper_lane(&section.right);
@@ -645,7 +630,7 @@ impl RoadNetwork {
                 let Some((i, t)) = side
                     .iter()
                     .enumerate()
-                    .find_map(|(i, l)| l.tapers.first().map(|t| (i, t)))
+                    .find_map(|(i, l)| l.taper.as_ref().map(|t| (i, t)))
                 else {
                     continue;
                 };

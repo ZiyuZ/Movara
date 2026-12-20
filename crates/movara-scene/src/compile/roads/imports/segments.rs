@@ -1,6 +1,6 @@
 use crate::compile::roads::*;
 pub(in crate::compile::roads) fn clipped(
-    source: &RoadSpec,
+    source: &AuthoredRoad,
     start: f64,
     end: f64,
 ) -> Vec<PlanGeometry> {
@@ -27,11 +27,11 @@ pub(in crate::compile::roads) fn clipped(
 }
 
 pub(crate) fn segment(
-    source: &RoadSpec,
+    source: &AuthoredRoad,
     index: usize,
     start: f64,
     end: f64,
-) -> Result<RoadSpec, CoreError> {
+) -> Result<AuthoredRoad, CoreError> {
     let mut part = source.clone();
     part.auto_junctions = false;
     part.roundabout = false;
@@ -132,9 +132,9 @@ pub(crate) fn segment(
 
 // Break longitudinal paint at crossings and at the upstream face of a stop
 // bar. Only the incoming carriageway reaches that bar. Keep curb lines intact.
-pub(in crate::compile::roads) fn trim_dividers(road: &mut RoadSpec, first_object: usize) {
-    let section = &mut road.lane_sections[0];
-    let dividers = |side: &[movara_core::road_layout::LaneSpec]| {
+pub(in crate::compile::roads) fn trim_dividers(road: &mut AuthoredRoad, first_object: usize) {
+    let section = &mut road.spec.lane_sections[0];
+    let dividers = |side: &[crate::model::AuthoredLane]| {
         side.iter()
             .take_while(|l| matches!(l.lane_type.as_str(), "driving" | "taper"))
             .count()
@@ -148,12 +148,12 @@ pub(in crate::compile::roads) fn trim_dividers(road: &mut RoadSpec, first_object
         .chain(&mut section.left[..left])
         .chain(&mut section.right[..right])
     {
-        let marks = &mut lane.road_marks;
+        let marks = &mut lane.spec.road_marks;
         if marks.is_empty() {
             continue;
         }
         let mut gaps: Vec<(f64, f64)> = Vec::new();
-        for o in &road.objects[first_object..] {
+        for o in &road.spec.objects[first_object..] {
             let (start, end) = if o.object_type == "crosswalk" {
                 let half = o.width * 0.5 + 0.5;
                 (o.s - half, o.s + half)
@@ -163,17 +163,17 @@ pub(in crate::compile::roads) fn trim_dividers(road: &mut RoadSpec, first_object
                     movara_core::road_layout::PavementKind::StopLine
                         | movara_core::road_layout::PavementKind::YieldLine
                 )
-            ) && f64::from(lane.id) * o.t >= 0.
+            ) && f64::from(lane.spec.id) * o.t >= 0.
             {
                 if o.t > 0. {
                     (0., o.s + o.width * 0.5)
                 } else {
-                    (o.s - o.width * 0.5, road.length)
+                    (o.s - o.width * 0.5, road.spec.length)
                 }
             } else {
                 continue;
             };
-            gaps.push((start.max(0.), end.min(road.length)));
+            gaps.push((start.max(0.), end.min(road.spec.length)));
         }
         if gaps.is_empty() {
             continue;
@@ -187,7 +187,7 @@ pub(in crate::compile::roads) fn trim_dividers(road: &mut RoadSpec, first_object
         stations.sort_by(f64::total_cmp);
         stations.dedup();
         for at in stations {
-            if at >= road.length - 1e-8 {
+            if at >= road.spec.length - 1e-8 {
                 continue;
             }
             let Some(i) = source.partition_point(|m| m.s_offset <= at).checked_sub(1) else {
@@ -208,7 +208,7 @@ pub(in crate::compile::roads) fn trim_dividers(road: &mut RoadSpec, first_object
 
 // The two stop lines delimit the portion available for mid-block crossings.
 pub(in crate::compile::roads) fn check_approach_space(
-    part: &RoadSpec,
+    part: &AuthoredRoad,
     first_signal: usize,
     first_object: usize,
 ) -> Result<(), CoreError> {
@@ -245,7 +245,7 @@ pub(in crate::compile::roads) fn check_approach_space(
 }
 
 pub(in crate::compile::roads) fn attach(
-    part: &mut RoadSpec,
+    part: &mut AuthoredRoad,
     at_start: bool,
     approach: &movara_core::road_layout::ApproachKey,
     walk: Option<f64>,
@@ -257,11 +257,11 @@ pub(in crate::compile::roads) fn attach(
         element_id: junction.into(),
         contact_point: None,
     });
-    let station = |d: f64| if at_start { d } else { part.length - d };
+    let station = |d: f64| if at_start { d } else { part.spec.length - d };
     if at_start {
-        part.predecessor = link
+        part.spec.predecessor = link
     } else {
-        part.successor = link
+        part.spec.successor = link
     }
     if let Some(width) = walk {
         let mut crossing = road_crossing(

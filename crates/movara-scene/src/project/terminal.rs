@@ -13,7 +13,7 @@ enum Part {
     Turn,
 }
 
-fn part(r: &RoadSpec, id: &str) -> Option<Part> {
+fn part(r: &AuthoredRoad, id: &str) -> Option<Part> {
     if r.junction_id.as_deref() == Some(id) {
         return Some(
             if r.geometries
@@ -42,7 +42,7 @@ impl RoadProject {
         limits(self.layout(), id)
     }
 }
-fn limits(layout: &RoadLayout, id: &str) -> Option<[f64; 3]> {
+fn limits(layout: &ProjectLayout, id: &str) -> Option<[f64; 3]> {
     layout.junctions.iter().find(|j| j.id == id && !j.direct)?;
     let mut radius = f64::INFINITY;
     let mut remaining = f64::INFINITY;
@@ -163,10 +163,10 @@ fn limits(layout: &RoadLayout, id: &str) -> Option<[f64; 3]> {
 }
 
 pub(super) fn resize(
-    layout: &mut RoadLayout,
+    layout: &mut ProjectLayout,
     id: &str,
     radius: f64,
-    undo: &mut Vec<LayoutEdit>,
+    undo: &mut Inverse,
 ) -> Result<(), CoreError> {
     let [current, min, max] = limits(layout, id)
         .ok_or_else(|| invalid("Select an orthogonal junction with tangent turns"))?;
@@ -178,11 +178,11 @@ pub(super) fn resize(
         let Some(p) = part(r, id) else {
             continue;
         };
-        undo.push(LayoutEdit::AddRoad {
+        undo.push(HistoryOp::AddRoad {
             road: Box::new(r.clone()),
             index: Some(i),
         });
-        undo.push(LayoutEdit::RemoveRoad { id: r.id.clone() });
+        undo.push(HistoryOp::RemoveRoad { id: r.id.clone() });
         // Move the cut on the original approach, then fit the edited
         // anchors again. Their positions stay fixed in world space.
         let reshaped = !r.reference_base.is_empty();
@@ -250,26 +250,26 @@ pub(super) fn resize(
             station += g.length;
         }
         r.length = station;
-        let section = &mut r.lane_sections[0];
+        let section = &mut r.spec.lane_sections[0];
         for l in section
             .left
             .iter_mut()
             .chain(&mut section.right)
             .chain(&mut section.center)
         {
-            for w in &mut l.widths {
+            for w in &mut l.spec.widths {
                 if matches!(p, Part::Through) && w.s0 > 0. {
                     w.s0 += d;
                 }
                 if matches!(p, Part::Turn) {
                     // A shoulder on the straight portion stays attached to its mouth.
-                    if l.id > 0 && r.geometries.len() > 1 {
-                        if w.s0 > 0. && r.geometries.last().unwrap().kind == Kind::Line {
+                    if l.spec.id > 0 && r.spec.geometries.len() > 1 {
+                        if w.s0 > 0. && r.spec.geometries.last().unwrap().kind == Kind::Line {
                             w.s0 += station - old;
                         }
                         continue;
                     }
-                    let factor = old / r.length;
+                    let factor = old / r.spec.length;
                     w.s0 /= factor;
                     w.b *= factor;
                     w.c *= factor.powi(2);

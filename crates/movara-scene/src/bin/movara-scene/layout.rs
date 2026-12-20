@@ -31,7 +31,7 @@ fn report(project: &RoadProject, build: &SceneBuild) -> Result<Value> {
         })
         .collect();
     Ok(json!({
-        "version":2,
+        "version":RoadProject::FORMAT_VERSION,
         "project_id":project.base().project_id,
         "revision":project.base().revision,
         "base":base_token(project)?,

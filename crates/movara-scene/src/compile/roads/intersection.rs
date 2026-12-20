@@ -25,7 +25,7 @@ pub fn road_station(g: PlanGeometry, x: f64, y: f64) -> f64 {
 
 // Conservative strips are used only for rejecting near misses and protecting
 // imported roads. Clipping, fitting and junction construction use actual arcs.
-pub(super) fn strips(road: &RoadSpec) -> Result<Vec<(PlanGeometry, f64)>, CoreError> {
+pub(super) fn strips(road: &AuthoredRoad) -> Result<Vec<(PlanGeometry, f64)>, CoreError> {
     let mut result = Vec::new();
     for &g in &road.geometries {
         let k = curvature(g).abs();
@@ -38,7 +38,7 @@ pub(super) fn strips(road: &RoadSpec) -> Result<Vec<(PlanGeometry, f64)>, CoreEr
     Ok(result)
 }
 
-fn arc_strips(road: &RoadSpec, g: PlanGeometry) -> Result<Vec<(PlanGeometry, f64)>, CoreError> {
+fn arc_strips(road: &AuthoredRoad, g: PlanGeometry) -> Result<Vec<(PlanGeometry, f64)>, CoreError> {
     let k = curvature(g).abs();
     let step = (0.08 / k).sqrt().min(0.05 / k);
     let count = (g.length / step).ceil().max(1.) as usize;
@@ -141,7 +141,7 @@ pub(in crate::compile) fn pose(g: PlanGeometry, t: f64) -> (f64, f64, f64) {
 }
 
 /// Recover a cut's station on the full authored axis.
-pub fn source_station(road: &RoadSpec, x: f64, y: f64) -> Result<f64, CoreError> {
+pub fn source_station(road: &AuthoredRoad, x: f64, y: f64) -> Result<f64, CoreError> {
     for &g in &road.geometries {
         let t = road_station(g, x, y).clamp(0., g.length);
         let (px, py, _) = pose(g, t);
@@ -152,7 +152,7 @@ pub fn source_station(road: &RoadSpec, x: f64, y: f64) -> Result<f64, CoreError>
     Err(invalid("Point is not on the authored road"))
 }
 
-pub(super) fn self_crossings(road: &RoadSpec) -> Result<Vec<[f64; 2]>, CoreError> {
+pub(super) fn self_crossings(road: &AuthoredRoad) -> Result<Vec<[f64; 2]>, CoreError> {
     let mut hits = vec![];
     for (i, &g) in road.geometries.iter().enumerate() {
         for &prev in &road.geometries[..i.saturating_sub(1)] {
@@ -166,7 +166,7 @@ pub(super) fn self_crossings(road: &RoadSpec) -> Result<Vec<[f64; 2]>, CoreError
     validated(road, road, hits)
 }
 
-pub(super) fn crossings(a: &RoadSpec, b: &RoadSpec) -> Result<Vec<[f64; 2]>, CoreError> {
+pub(super) fn crossings(a: &AuthoredRoad, b: &AuthoredRoad) -> Result<Vec<[f64; 2]>, CoreError> {
     let mut hits = Vec::new();
     for &ga in &a.geometries {
         for &gb in &b.geometries {
@@ -200,8 +200,8 @@ pub(super) fn crossings(a: &RoadSpec, b: &RoadSpec) -> Result<Vec<[f64; 2]>, Cor
 }
 
 fn validated(
-    a: &RoadSpec,
-    b: &RoadSpec,
+    a: &AuthoredRoad,
+    b: &AuthoredRoad,
     mut hits: Vec<[f64; 2]>,
 ) -> Result<Vec<[f64; 2]>, CoreError> {
     for [s, t] in &mut hits {

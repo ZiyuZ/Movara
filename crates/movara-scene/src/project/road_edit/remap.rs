@@ -8,12 +8,12 @@ pub(in crate::project) struct Movement {
     from: Point,
     to: Point,
 }
-fn movements(layout: &RoadLayout, ids: &JunctionIds) -> Result<Vec<Movement>, CoreError> {
+fn movements(layout: &ProjectLayout, ids: &JunctionIds) -> Result<Vec<Movement>, CoreError> {
     automatic_movements(layout, &BTreeMap::new(), ids)
 }
 
 pub(in crate::project) fn automatic_movements(
-    layout: &RoadLayout,
+    layout: &ProjectLayout,
     settings: &BTreeMap<String, JunctionSettings>,
     ids: &JunctionIds,
 ) -> Result<Vec<Movement>, CoreError> {
@@ -29,8 +29,8 @@ pub(in crate::project) fn automatic_movements(
 }
 
 pub(in crate::project) fn collect_movements(
-    layout: &RoadLayout,
-    resolved: &RoadLayout,
+    layout: &ProjectLayout,
+    resolved: &movara_core::RoadLayout,
     spans: &BTreeMap<String, RoadSpan>,
 ) -> Result<Vec<Movement>, CoreError> {
     let roads: BTreeMap<_, _> = resolved.roads.iter().map(|r| (&r.id, r)).collect();
@@ -62,12 +62,12 @@ pub(in crate::project) fn collect_movements(
 }
 
 pub(in crate::project) fn replace<const N: usize>(
-    layout: &mut RoadLayout,
+    layout: &mut ProjectLayout,
     controls: &mut BTreeMap<String, JunctionSettings>,
-    undo: &mut Vec<LayoutEdit>,
+    undo: &mut Inverse,
     junction_ids: &mut JunctionIds,
     indices: &[usize],
-    roads: [RoadSpec; N],
+    roads: [AuthoredRoad; N],
 ) -> Result<(), CoreError> {
     junction_ids.refresh(layout, false)?;
     let before = if controls.is_empty() {
@@ -81,10 +81,10 @@ pub(in crate::project) fn replace<const N: usize>(
         .map(|&i| layout.roads[i].id.clone())
         .collect();
     for id in ids {
-        LayoutEdit::RemoveRoad { id }.apply(layout, controls, undo, junction_ids)?;
+        HistoryOp::RemoveRoad { id }.apply(layout, controls, undo, junction_ids)?;
     }
     for (n, r) in roads.into_iter().enumerate() {
-        LayoutEdit::AddRoad {
+        HistoryOp::AddRoad {
             road: Box::new(r),
             index: Some(at + n),
         }

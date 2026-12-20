@@ -3,31 +3,19 @@
 use super::*;
 use movara_core::road_layout::RoadMarkSpec as Mark;
 pub(super) fn apply(
-    road: &mut RoadSpec,
+    road: &mut AuthoredRoad,
     lane: i32,
     change: &LayoutEdit,
 ) -> Result<Vec<Mark>, CoreError> {
-    if !road.auto_junctions {
-        return Err(invalid("Choose a boundary on a drawn road"));
-    }
-    let s = &mut road.lane_sections[0];
-    let side = if lane > 0 { &mut s.left } else { &mut s.right };
-    let divider = lane != 0
-        && (lane.unsigned_abs() as usize) < side.len() - usize::from(section::has_walk(side));
-    let marks = &mut s
-        .center
-        .iter_mut()
-        .chain(side)
-        .find(|l| l.id == lane && (lane == 0 || l.lane_type == "driving"))
-        .ok_or_else(|| invalid("Choose a centre line or driving lane boundary"))?
-        .road_marks;
+    let length = road.length;
+    let (marks, divider) = boundary(road, lane)?;
     let (start, end, pattern, color, width) = match change {
         LayoutEdit::RoadMarking {
             pattern,
             color,
             width,
             ..
-        } => (0., road.length, pattern, color, *width),
+        } => (0., length, pattern, color, *width),
         LayoutEdit::RoadMarkingRange {
             start,
             end,
@@ -36,9 +24,6 @@ pub(super) fn apply(
             width,
             ..
         } => (*start, *end, pattern, color, *width),
-        LayoutEdit::BoundaryMarks {
-            marks: original, ..
-        } => return Ok(std::mem::replace(marks, original.clone())),
         _ => unreachable!(),
     };
     if !matches!(pattern.as_str(), "solid" | "broken" | "solid solid")
@@ -49,7 +34,7 @@ pub(super) fn apply(
             "Use solid, broken or double solid paint in white or yellow, 0.05 to 0.5 m wide",
         ));
     }
-    if !(0. ..road.length).contains(&start) || !(start + 0.05..=road.length).contains(&end) {
+    if !(0. ..length).contains(&start) || !(start + 0.05..=length).contains(&end) {
         return Err(invalid("Choose two distinct stations inside the boundary"));
     }
     let mut mark = marks
@@ -69,7 +54,7 @@ pub(super) fn apply(
     let original = std::mem::take(marks);
     marks.extend(original.iter().filter(|m| m.s_offset < start).cloned());
     marks.push(mark);
-    if end < road.length {
+    if end < length {
         let mut after = original[original.partition_point(|m| m.s_offset <= end) - 1].clone();
         after.s_offset = end;
         marks.push(after);
@@ -84,4 +69,25 @@ pub(super) fn coalesce(marks: &mut Vec<Mark>) {
         style.s_offset = prev.s_offset;
         style == *prev
     });
+}
+
+pub(super) fn boundary(
+    road: &mut AuthoredRoad,
+    lane: i32,
+) -> Result<(&mut Vec<Mark>, bool), CoreError> {
+    if !road.auto_junctions {
+        return Err(invalid("Choose a boundary on a drawn road"));
+    }
+    let s = &mut road.spec.lane_sections[0];
+    let side = if lane > 0 { &mut s.left } else { &mut s.right };
+    let divider = lane != 0
+        && (lane.unsigned_abs() as usize) < side.len() - usize::from(section::has_walk(side));
+    let marks = &mut s
+        .center
+        .iter_mut()
+        .chain(side)
+        .find(|l| l.id == lane && (lane == 0 || l.lane_type == "driving"))
+        .ok_or_else(|| invalid("Choose a centre line or driving lane boundary"))?
+        .road_marks;
+    Ok((marks, divider))
 }

@@ -14,7 +14,7 @@ pub struct WidthSeam {
     pub width: Option<f64>,
 }
 
-pub fn width_seams(road: &RoadSpec) -> Vec<WidthSeam> {
+pub fn width_seams(road: &AuthoredRoad) -> Vec<WidthSeam> {
     let mut seams = vec![];
     if road.auto_junctions || !road.has_reference() {
         return seams;
@@ -67,7 +67,7 @@ pub fn width_seams(road: &RoadSpec) -> Vec<WidthSeam> {
     seams
 }
 
-pub(super) fn apply(layout: &mut Cow<'_, RoadLayout>) -> Result<(), CoreError> {
+pub(super) fn apply(layout: &mut Cow<'_, ProjectLayout>) -> Result<(), CoreError> {
     if !layout
         .roads
         .iter()
@@ -77,12 +77,12 @@ pub(super) fn apply(layout: &mut Cow<'_, RoadLayout>) -> Result<(), CoreError> {
     {
         return Ok(());
     }
-    layout.validate_parameters()?;
+    layout.validate_authoring()?;
     for road in &mut layout.to_mut().roads {
         let seams = width_seams(road);
         let mut end = road.length;
         let editable = road.has_reference();
-        for (index, section) in road.lane_sections.iter_mut().enumerate().rev() {
+        for (index, section) in road.spec.lane_sections.iter_mut().enumerate().rev() {
             let length = end - section.s;
             end = section.s;
             for lane in section.left.iter_mut().chain(&mut section.right) {
@@ -122,7 +122,7 @@ pub(super) fn apply(layout: &mut Cow<'_, RoadLayout>) -> Result<(), CoreError> {
 }
 
 fn adjusted(
-    lane: &LaneSpec,
+    lane: &AuthoredLane,
     length: f64,
     start: Option<f64>,
     stop: Option<f64>,

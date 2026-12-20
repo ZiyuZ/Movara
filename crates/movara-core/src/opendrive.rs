@@ -161,6 +161,14 @@ pub fn parse_xodr(xml: &str) -> Result<XodrDocument, CoreError> {
         {
             continue;
         }
+        if tag == "userData"
+            && node.attribute("code") == Some("movara.transition")
+            && node
+                .parent_element()
+                .is_some_and(|n| n.has_tag_name("lane"))
+        {
+            continue;
+        }
         if tag == "userData" && context::attribute(node).is_some() {
             moved += usize::from(
                 node.parent_element()
@@ -223,7 +231,6 @@ pub fn parse_xodr(xml: &str) -> Result<XodrDocument, CoreError> {
         rev_major,
         rev_minor,
         layout: RoadLayout {
-            divided_roads: vec![],
             context,
             name: header.attribute("name").unwrap_or_default().to_owned(),
             roads,
@@ -506,13 +513,11 @@ fn parse_lane(node: Node<'_, '_>) -> Result<LaneSpec, CoreError> {
             mps: speed_mps(speed)?,
         });
     }
-    Ok(LaneSpec {
+    let mut lane = LaneSpec {
         user_data: context::attributes(node),
         level: layers::flag(node, "level")?,
         properties: properties::parse(node)?,
-        tapers: vec![],
-        width_controls: vec![],
-        seam_width: None,
+        taper: None,
         id,
         lane_type,
         direction: match node.attribute("direction") {
@@ -530,7 +535,9 @@ fn parse_lane(node: Node<'_, '_>) -> Result<LaneSpec, CoreError> {
         road_works: layers::flag(node, "roadWorks")?,
         successors: layers::links(link, "successor")?,
         speeds,
-    })
+    };
+    layers::read_transition(node, &mut lane)?;
+    Ok(lane)
 }
 
 fn parse_section(node: Node<'_, '_>, offset: bool, length: f64) -> Result<LaneSection, CoreError> {
@@ -780,15 +787,7 @@ fn parse_road(
         infrastructure: infrastructure::parse(node)?,
         railroad: rail::railroad(node)?,
         user_data: context::attributes(node),
-        auto_junctions: false,
-        roundabout: false,
-        junction_crosswalk_width: None,
-        control_points: vec![],
-        corner_radii: vec![],
-        tangents: vec![],
-        reference_controls: vec![],
-        reference_base: vec![],
-        ramp_anchor: None,
+        shifted_reference: false,
         id,
         name: node.attribute("name").unwrap_or_default().to_owned(),
         length,

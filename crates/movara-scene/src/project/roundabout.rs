@@ -22,59 +22,7 @@ fn circle([x, y]: [f64; 2], radius: f64, angle: f64) -> Vec<PlanGeometry> {
         .collect()
 }
 
-fn dimensions(radius: f64, width: Option<f64>) -> Result<(), CoreError> {
-    if !(10.0..=500.).contains(&radius) || width.is_some_and(|w| !(2.5..=8.).contains(&w)) {
-        return Err(invalid(
-            "Use an island radius of 10–500 m and a lane width of 2.5–8 m",
-        ));
-    }
-    Ok(())
-}
-
-// A pasted count expands into lane records, sampled surfaces and junction
-// movements. Bound that allocation before constructing the section.
-pub(super) fn check_counts([forward, reverse]: [usize; 2]) -> Result<(), CoreError> {
-    if forward == 0 || reverse != 0 {
-        return Err(invalid(
-            "A circular road needs at least one circulating lane and no opposing lanes",
-        ));
-    }
-    if forward > 256 {
-        return Err(invalid(
-            "Too many lanes to generate a circular road in one operation",
-        ));
-    }
-    Ok(())
-}
-
-pub(crate) fn validate(r: &RoadSpec) -> Result<(), CoreError> {
-    check_counts(section::counts(r))?;
-    if r.geometries.len() != 4
-        || !r.control_points.is_empty()
-        || r.junction_crosswalk_width.is_some()
-        || !r.objects.is_empty()
-        || r.lane_sections[0]
-            .right
-            .iter()
-            .filter(|l| l.lane_type == "driving")
-            .any(|l| l.widths.len() != 1 || !(2.5..=8.).contains(&l.widths[0].a))
-        || section::has_taper(r)
-        || r.elevations
-            .iter()
-            .any(|p| p.a != 0. || p.b != 0. || p.c != 0. || p.d != 0.)
-    {
-        return Err(invalid(
-            "Keep the circular road level with continuous lanes and place crossings on the approaches",
-        ));
-    }
-    let radius = r.length / (2. * PI);
-    dimensions(radius, None)?;
-    if !r.geometries.iter().all(|g|matches!(g.kind,PlanGeometryKind::Arc{curvature} if (curvature*radius-1.).abs()<1e-9 && (g.length/radius-FRAC_PI_2).abs()<1e-9)){
-        return Err(invalid("Use the island radius to edit the roundabout"));
-    }
-    Ok(())
-}
-
+use crate::compile::roundabout::{check_counts, dimensions};
 pub(super) fn circular_road(
     first: i64,
     center: [f64; 2],
@@ -82,7 +30,7 @@ pub(super) fn circular_road(
     width: f64,
     lanes: usize,
     start: f64,
-) -> Result<RoadSpec, CoreError> {
+) -> Result<AuthoredRoad, CoreError> {
     dimensions(radius, Some(width))?;
     check_counts([lanes, 0])?;
     let mut ring = crate::straight_road(first, [0., 0.], [10., 0.], false)?;
@@ -129,7 +77,7 @@ fn rotate_steps<T: Clone + PartialEq>(
     });
 }
 
-fn rebase(ring: &mut RoadSpec, shift: f64) {
+fn rebase(ring: &mut AuthoredRoad, shift: f64) {
     let length = ring.length;
     rotate_steps(&mut ring.types, |t| &mut t.s, shift, length);
     for section in &mut ring.lane_sections {
@@ -153,33 +101,9 @@ fn rebase(ring: &mut RoadSpec, shift: f64) {
     }
 }
 
-/// Share the available arc between neighbouring returns. Explicit settings
-/// bypass this fit and are checked against the same geometric limits.
-pub(crate) fn clearance(
-    length: f64,
-    entries: &[f64],
-    station: f64,
-    side: i32,
-    angle: f64,
-    edge: f64,
-    requested: f64,
-) -> f64 {
-    let radius = length / (2. * PI);
-    let gap = entries
-        .iter()
-        .filter(|&&s| s != station)
-        .map(|&s| ((s - station) * f64::from(side)).rem_euclid(length))
-        .fold(length, f64::min);
-    let limit = (gap * 0.5 - 1.).min(radius * angle * 0.4 - 1e-5);
-    requested.min(((limit - edge) * (angle * 0.5).tan()).max(2.))
-}
-
 // A circle has no physical ends. Keep its station origin in a clear gap
 // between branches so an attachment can also use the original seam.
-pub(super) fn clear_seams(
-    layout: &mut RoadLayout,
-    undo: &mut Vec<LayoutEdit>,
-) -> Result<(), CoreError> {
+pub(super) fn clear_seams(layout: &mut ProjectLayout, undo: &mut Inverse) -> Result<(), CoreError> {
     if !layout.roads.iter().any(|r| r.roundabout) {
         return Ok(());
     }
@@ -231,11 +155,11 @@ pub(super) fn clear_seams(
         if nearest >= (gap[1] - gap[0]) * 0.5 - 1e-7 {
             continue;
         }
-        undo.push(LayoutEdit::AddRoad {
+        undo.push(HistoryOp::AddRoad {
             road: Box::new(ring.clone()),
             index: Some(index),
         });
-        undo.push(LayoutEdit::RemoveRoad {
+        undo.push(HistoryOp::RemoveRoad {
             id: ring.id.clone(),
         });
         let turn = ((gap[0] + gap[1]) * 0.5).rem_euclid(2. * PI);
@@ -256,7 +180,7 @@ pub(super) fn create(
     rotation: f64,
     length: f64,
     crossing: bool,
-) -> Result<Vec<RoadSpec>, CoreError> {
+) -> Result<Vec<AuthoredRoad>, CoreError> {
     if !(3..=6).contains(&arms) || !rotation.is_finite() || length <= 0. {
         return Err(invalid(
             "Choose 3–6 approaches with a positive length and a finite angle",
@@ -281,11 +205,11 @@ pub(super) fn create(
 }
 
 pub(super) fn resize(
-    layout: &RoadLayout,
+    layout: &ProjectLayout,
     id: &str,
     radius: f64,
     width: Option<f64>,
-) -> Result<Vec<LayoutEdit>, CoreError> {
+) -> Result<Vec<HistoryOp>, CoreError> {
     let ring = layout
         .roads
         .iter()
@@ -298,17 +222,20 @@ pub(super) fn resize(
     let mut edits = Vec::new();
     if let Some(width) = width {
         for i in 1..=section::counts(ring)[0] as i32 {
-            edits.push(LayoutEdit::LaneWidths {
-                road: id.into(),
-                lane: -i,
-                points: vec![[0., width]],
-            });
+            edits.push(
+                LayoutEdit::LaneWidths {
+                    road: id.into(),
+                    lane: -i,
+                    points: vec![[0., width]],
+                }
+                .into(),
+            );
         }
     }
     if (radius - old).abs() < 1e-9 {
         return Ok(edits);
     }
-    edits.push(LayoutEdit::RoadGeometry {
+    edits.push(HistoryOp::RoadGeometry {
         elevations: None,
         id: id.into(),
         points: vec![],
@@ -330,7 +257,7 @@ pub(super) fn resize(
         };
         let (start, end) = (shifted(0.)?, shifted(r.length)?);
         if start.is_some() || end.is_some() {
-            edits.push(road_edit::move_ends(r, start, end)?);
+            edits.push(road_edit::move_ends(r, start, end)?.into());
         }
     }
     Ok(edits)

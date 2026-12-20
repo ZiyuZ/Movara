@@ -19,12 +19,15 @@ pub(super) struct Contact {
 }
 
 impl Contact {
-    pub(super) fn key(&self, axes: &[&RoadSpec]) -> String {
+    pub(super) fn key(&self, axes: &[&AuthoredRoad]) -> String {
         format!("auto:{}+{}", axes[self.j].id, axes[self.i].id)
     }
 }
 
-pub(super) fn contacts(layout: &RoadLayout, axes: &[&RoadSpec]) -> Result<Vec<Contact>, CoreError> {
+pub(super) fn contacts(
+    layout: &ProjectLayout,
+    axes: &[&AuthoredRoad],
+) -> Result<Vec<Contact>, CoreError> {
     let mut result = vec![];
     let divided = axis::divided_axes(layout, axes)?;
     let bounds = axes
@@ -228,12 +231,12 @@ impl JunctionIds {
 
     pub(crate) fn refresh(
         &mut self,
-        layout: &RoadLayout,
+        layout: &ProjectLayout,
         structural: bool,
     ) -> Result<(), CoreError> {
         let mut groups = BTreeMap::<String, Vec<Anchor>>::new();
         if layout.roads.iter().any(|r| r.auto_junctions) {
-            layout.validate_parameters()?;
+            layout.validate_authoring()?;
             let axes: Vec<_> = layout
                 .roads
                 .iter()

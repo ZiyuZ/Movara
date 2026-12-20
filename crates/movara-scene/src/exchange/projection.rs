@@ -173,3 +173,36 @@ pub(super) fn normalize_pavement(layout: &mut RoadLayout) -> usize {
     }
     omitted
 }
+
+// Both directions of a contact at zero width belong to the extension,
+// including the link on the adjacent, full-width road.
+pub(super) struct TransitionTips<'a>(BTreeSet<(&'a str, bool, i32)>);
+impl<'a> TransitionTips<'a> {
+    pub fn new(layout: &'a RoadLayout) -> Self {
+        let mut tips = BTreeSet::new();
+        for road in &layout.roads {
+            for section in &road.lane_sections {
+                for lane in section.left.iter().chain(&section.right) {
+                    if let Some(t) = lane.taper {
+                        tips.insert((road.id.as_str(), t.tip == 0., lane.id));
+                    }
+                }
+            }
+        }
+        Self(tips)
+    }
+    pub fn touches(&self, target: Option<&RoadLinkTarget>, links: &LaneLinks) -> bool {
+        let Some(RoadLinkTarget {
+            element_type: LinkElementType::Road,
+            element_id,
+            contact_point: Some(at),
+        }) = target
+        else {
+            return false;
+        };
+        links.permanent.iter().any(|id| {
+            self.0
+                .contains(&(element_id.as_str(), *at == ContactPoint::Start, *id))
+        })
+    }
+}

@@ -3,21 +3,23 @@
 mod links;
 mod segments;
 
+use crate::model::AuthoredLane;
+
 use super::*;
 pub(super) use links::apply;
 pub use links::{ImportedMovement, imported_movements};
-use movara_core::road_layout::{LaneSpec, RoadMarkSpec};
+use movara_core::road_layout::RoadMarkSpec;
 pub(crate) use segments::segment;
 pub(super) use segments::{attach, check_approach_space, clipped, trim_dividers};
 use std::collections::BTreeMap;
 
 /// The automatic junction solver uses plan-view lines and minor arcs, with
 /// driving lanes numbered from the centre and optional shoulders and sidewalks.
-pub fn can_intersect_import(road: &RoadSpec) -> bool {
+pub fn can_intersect_import(road: &AuthoredRoad) -> bool {
     if road.temporary_lanes.is_some() || road.lane_sections.is_empty() {
         return false;
     }
-    let supported = |side: &[LaneSpec]| {
+    let supported = |side: &[AuthoredLane]| {
         let mut driving = true;
         for (i, l) in side.iter().enumerate() {
             if l.id.unsigned_abs() as usize != i + 1 || l.widths.first().is_none_or(|p| p.s0 != 0.)
@@ -61,7 +63,7 @@ pub fn can_intersect_import(road: &RoadSpec) -> bool {
 // Preserve the original section-local widths, paint and lane IDs. The two
 // sides of a section seam retain their own explicit lane links.
 pub(super) fn add_seams(
-    source: &RoadSpec,
+    source: &AuthoredRoad,
     cuts: &mut Vec<Cut>,
     reserved: &mut Vec<(f64, f64)>,
 ) -> Result<(), CoreError> {
@@ -82,7 +84,7 @@ pub(super) fn add_seams(
     }
     Ok(())
 }
-pub(super) fn link_seam(roads: &mut [RoadSpec], i: usize) {
+pub(super) fn link_seam(roads: &mut [AuthoredRoad], i: usize) {
     let (before, after) = roads.split_at_mut(i);
     let (a, b) = (&mut before[i - 1], &mut after[0]);
     a.successor = Some(RoadLinkTarget {
@@ -97,7 +99,7 @@ pub(super) fn link_seam(roads: &mut [RoadSpec], i: usize) {
     });
 }
 
-pub(super) fn bounds(r: &RoadSpec) -> [(f64, f64); 2] {
+pub(super) fn bounds(r: &AuthoredRoad) -> [(f64, f64); 2] {
     let mut result = [(f64::INFINITY, f64::NEG_INFINITY); 2];
     for g in &r.geometries {
         let margin = g.length + section::span(r);
@@ -109,7 +111,7 @@ pub(super) fn bounds(r: &RoadSpec) -> [(f64, f64); 2] {
     result
 }
 
-pub(super) fn check_clear(r: &RoadSpec, reserved: &[(f64, f64)]) -> Result<(), CoreError> {
+pub(super) fn check_clear(r: &AuthoredRoad, reserved: &[(f64, f64)]) -> Result<(), CoreError> {
     for &(a, b) in reserved {
         profile::check_level_cut(r, a, b)?;
         if r.infrastructure.intersects(a, b) {
@@ -168,7 +170,7 @@ pub(super) fn paint_from(mut mark: RoadMarkSpec, at: f64) -> RoadMarkSpec {
     mark
 }
 
-pub(super) fn slice(part: &mut RoadSpec, start: f64, end: f64, source: &RoadSpec) {
+pub(super) fn slice(part: &mut AuthoredRoad, start: f64, end: f64, source: &AuthoredRoad) {
     let index = section::index_at(source, start);
     let origin = source.lane_sections[index].s;
     let limit = source
@@ -233,7 +235,7 @@ pub(super) fn slice(part: &mut RoadSpec, start: f64, end: f64, source: &RoadSpec
 // The first piece retains the original ID. Move references to the original
 // end, including explicit restrictions, to the last piece.
 pub(super) fn rebind(
-    layout: &mut RoadLayout,
+    layout: &mut ProjectLayout,
     tails: &BTreeMap<String, String>,
 ) -> Result<(), CoreError> {
     if tails.is_empty() {
@@ -312,7 +314,10 @@ pub(super) fn rebind(
             .collect();
     }
     for r in &mut layout.roads {
-        for link in [&mut r.predecessor, &mut r.successor].into_iter().flatten() {
+        for link in [&mut r.spec.predecessor, &mut r.spec.successor]
+            .into_iter()
+            .flatten()
+        {
             if link.element_type == LinkElementType::Road
                 && link.contact_point == Some(ContactPoint::End)
                 && let Some(new) = tails.get(&link.element_id)
@@ -324,13 +329,13 @@ pub(super) fn rebind(
     Ok(())
 }
 
-pub(super) fn finish_walks(part: &mut RoadSpec, first_object: usize) {
-    let cross = &part.lane_sections[0];
-    for o in &mut part.objects[first_object..] {
+pub(super) fn finish_walks(part: &mut AuthoredRoad, first_object: usize) {
+    let cross = &part.spec.lane_sections[0];
+    for o in &mut part.spec.objects[first_object..] {
         if o.object_type != "crosswalk" {
             continue;
         }
-        let extent = |side: &[LaneSpec]| {
+        let extent = |side: &[AuthoredLane]| {
             side.iter()
                 .take_while(|l| l.lane_type != "sidewalk")
                 .map(|l| section::nominal_width(l, o.s))
@@ -345,8 +350,8 @@ pub(super) fn finish_walks(part: &mut RoadSpec, first_object: usize) {
 // Resolve every station against the same split map used by the viewport.
 // A new vehicle junction cannot consume an existing pedestrian crossing.
 pub(super) fn rebind_crossings(
-    layout: &mut RoadLayout,
-    spans: &BTreeMap<String, crate::RoadSpan>,
+    layout: &mut ProjectLayout,
+    spans: &BTreeMap<String, crate::model::RoadSpan>,
 ) -> Result<(), CoreError> {
     let piece = |road: &str, a: f64, b: f64| -> Result<Option<(&String, f64)>, CoreError> {
         if !spans.contains_key(road) {

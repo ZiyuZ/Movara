@@ -9,6 +9,8 @@ mod movements;
 mod overlap;
 mod tapers;
 
+use crate::model::{AuthoredRoad, AuthoredSection, ProjectLayout};
+
 pub(crate) use axis::validate_axis;
 pub(crate) use identity::{JunctionDelta, JunctionIds};
 pub(crate) use imports::segment;
@@ -17,9 +19,9 @@ pub(in crate::compile) use intersection::pose;
 pub use intersection::{road_station, source_station};
 pub(crate) use overlap::check_explicit;
 
+use crate::compile::construction::{WIDTH, lane, road_crossing};
 use crate::compile::{profile, section};
 use crate::invalid;
-use crate::project::construction::{WIDTH, lane, road_crossing};
 use connectors::{
     Control, add_connection, branch_lanes, connection_road, connector, control, record_connection,
     tangent_path,
@@ -27,11 +29,10 @@ use connectors::{
 use imports::{attach, check_approach_space, clipped, trim_dividers};
 use intersection::{crossings, curvature, strips};
 use movara_core::CoreError;
-use movara_core::road_layout::RoadLayout;
+
 use movara_core::road_layout::{
-    ContactPoint, CubicPoly, JunctionConnection, JunctionLaneLink, JunctionSpec, LaneSection,
-    LinkElementType, PlanGeometry, PlanGeometryKind, RoadLinkTarget, RoadObjectSpec, RoadSpec,
-    SignalSpec,
+    ContactPoint, CubicPoly, JunctionConnection, JunctionLaneLink, JunctionSpec, LinkElementType,
+    PlanGeometry, PlanGeometryKind, RoadLinkTarget, RoadObjectSpec, SignalSpec,
 };
 use std::borrow::Cow;
 use std::f64::consts::FRAC_PI_2;
@@ -45,7 +46,7 @@ struct Cut {
 }
 
 struct Arm<'a> {
-    source: &'a RoadSpec,
+    source: &'a AuthoredRoad,
     visit: usize,
     station: f64,
     road: usize,
@@ -54,58 +55,55 @@ struct Arm<'a> {
 }
 
 fn approach_layout<'a>(
-    settings: Option<&'a crate::project::JunctionSettings>,
+    settings: Option<&'a crate::model::JunctionSettings>,
     road: &str,
     visit: usize,
     side: i32,
-) -> Option<&'a crate::ApproachLayout> {
+) -> Option<&'a crate::model::ApproachLayout> {
     settings?
         .approaches
         .iter()
         .find(|a| a.road == road && a.visit == visit && a.side == side)
 }
-fn closed(road: &RoadSpec) -> bool {
+fn closed(road: &AuthoredRoad) -> bool {
     road.roundabout
         || road.control_points.len() >= 4
             && road.control_points.first() == road.control_points.last()
 }
 
-pub(crate) fn resolve<'a>(
-    layout: &'a RoadLayout,
-    controls: &std::collections::BTreeMap<String, crate::project::JunctionSettings>,
+pub(crate) fn resolve(
+    layout: &ProjectLayout,
+    controls: &std::collections::BTreeMap<String, crate::model::JunctionSettings>,
     ids: &JunctionIds,
-) -> Result<Cow<'a, RoadLayout>, CoreError> {
+) -> Result<movara_core::RoadLayout, CoreError> {
     resolve_with_spans(layout, controls, ids, &mut Default::default())
 }
 
-pub(crate) fn resolve_with_spans<'a>(
-    layout: &'a RoadLayout,
-    controls: &std::collections::BTreeMap<String, crate::project::JunctionSettings>,
+pub(crate) fn resolve_with_spans(
+    layout: &ProjectLayout,
+    controls: &std::collections::BTreeMap<String, crate::model::JunctionSettings>,
     ids: &JunctionIds,
-    spans: &mut std::collections::BTreeMap<String, crate::RoadSpan>,
-) -> Result<Cow<'a, RoadLayout>, CoreError> {
+    spans: &mut std::collections::BTreeMap<String, crate::model::RoadSpan>,
+) -> Result<movara_core::RoadLayout, CoreError> {
     let mut input = Cow::Borrowed(layout);
     crate::compile::imported_widths::apply(&mut input)?;
     imports::apply(&mut input, controls)?;
-    match input {
-        Cow::Borrowed(source) => resolve_roads(source, controls, ids, spans),
-        Cow::Owned(source) => Ok(Cow::Owned(
-            resolve_roads(&source, controls, ids, spans)?.into_owned(),
-        )),
-    }
+    let resolved = resolve_roads(input, controls, ids, spans)?;
+    Ok(resolved.into_geometry())
 }
 
-fn resolve_roads<'a>(
-    layout: &'a RoadLayout,
-    controls: &std::collections::BTreeMap<String, crate::project::JunctionSettings>,
+fn resolve_roads(
+    input: Cow<'_, ProjectLayout>,
+    controls: &std::collections::BTreeMap<String, crate::model::JunctionSettings>,
     ids: &JunctionIds,
-    spans: &mut std::collections::BTreeMap<String, crate::RoadSpan>,
-) -> Result<Cow<'a, RoadLayout>, CoreError> {
+    spans: &mut std::collections::BTreeMap<String, crate::model::RoadSpan>,
+) -> Result<ProjectLayout, CoreError> {
+    let layout = input.as_ref();
     for r in &layout.roads {
         if r.auto_junctions || can_intersect_import(r) {
             spans.insert(
                 r.id.clone(),
-                crate::RoadSpan::straight(r.id.clone(), 0., r.length),
+                crate::model::RoadSpan::straight(r.id.clone(), 0., r.length),
             );
         }
     }
@@ -115,9 +113,10 @@ fn resolve_roads<'a>(
         .any(|r| r.auto_junctions || r.ramp_anchor.is_some())
     {
         ids.validate(0)?;
-        return Ok(Cow::Borrowed(layout));
+        layout.validate_controls()?;
+        return Ok(input.into_owned());
     }
-    layout.validate_parameters()?;
+    layout.validate_authoring()?;
     let axes: Vec<_> = layout
         .roads
         .iter()
@@ -272,7 +271,7 @@ fn resolve_roads<'a>(
                     && local.is_none()
                     && settings.is_none_or(|s| s.geometry.is_none())
                 {
-                    crate::project::roundabout::clearance(
+                    crate::compile::roundabout::clearance(
                         r.length,
                         &entries[k],
                         at,
@@ -335,7 +334,7 @@ fn resolve_roads<'a>(
         ));
     }
     ids.validate(nodes.len())?;
-    let mut resolved = RoadLayout {
+    let mut resolved = ProjectLayout {
         divided_roads: vec![],
         context: layout.context.clone(),
         name: layout.name.clone(),
@@ -436,7 +435,7 @@ fn resolve_roads<'a>(
             ends[axis][1] = resolved.roads.len();
             spans.insert(
                 road.id.clone(),
-                crate::RoadSpan::straight(source.id.clone(), lo, source.length - hi),
+                crate::model::RoadSpan::straight(source.id.clone(), lo, source.length - hi),
             );
             resolved.roads.push(road);
             continue;
@@ -490,7 +489,7 @@ fn resolve_roads<'a>(
                 )));
             }
             let mut part = segment(source, index, start, end)?;
-            let mut span = crate::RoadSpan::straight(source.id.clone(), start, end);
+            let mut span = crate::model::RoadSpan::straight(source.id.clone(), start, end);
             span.first_section = section::index_at(source, start);
             if source.auto_junctions {
                 tapers::shape(&mut part, start, end, &mut span.curbs)?;
@@ -562,7 +561,7 @@ fn resolve_roads<'a>(
                     automatic,
                     geometry.crossing_offset,
                 );
-                use crate::JunctionControl;
+                use crate::model::JunctionControl;
                 let setting = controls.get(&node.id).and_then(|s| s.control.as_ref());
                 let kind = match setting {
                     Some(JunctionControl::Yield { road }) => {
@@ -577,8 +576,8 @@ fn resolve_roads<'a>(
                                 && s.side == if at_start { 1 } else { -1 }
                         })
                         .map(|s| match s.sign {
-                            crate::ApproachControl::Stop => Control::Stop,
-                            crate::ApproachControl::Yield => Control::Yield,
+                            crate::model::ApproachControl::Stop => Control::Stop,
+                            crate::model::ApproachControl::Yield => Control::Yield,
                         }),
                     Some(JunctionControl::AllStop) => Some(Control::Stop),
                     None if *ring => branch.then_some(Control::Yield),
@@ -600,11 +599,11 @@ fn resolve_roads<'a>(
                         part.length - setback
                     };
                     part.objects.last_mut().unwrap().s = s;
-                    let signal = part.signals.last_mut().unwrap();
+                    let signal = part.spec.signals.last_mut().unwrap();
                     signal.s = s;
                     signal.approach = Some(key);
-                    let line = part.objects.last_mut().unwrap();
-                    let cross = &part.lane_sections[0];
+                    let line = part.spec.objects.last_mut().unwrap();
+                    let cross = &part.spec.lane_sections[0];
                     let lanes = if at_start { &cross.left } else { &cross.right };
                     let side = if at_start { 1. } else { -1. };
                     line.length = section::carriageway(lanes, line.s);
@@ -677,7 +676,7 @@ fn resolve_roads<'a>(
         {
             return Err(invalid("Unknown approach in junction layout"));
         }
-        if let Some(crate::JunctionControl::Approaches { signs }) =
+        if let Some(crate::model::JunctionControl::Approaches { signs }) =
             settings.and_then(|s| s.control.as_ref())
         {
             let mut unique = std::collections::BTreeSet::new();
@@ -695,7 +694,7 @@ fn resolve_roads<'a>(
                 }
             }
         }
-        if let Some(crate::JunctionControl::Yield { road }) =
+        if let Some(crate::model::JunctionControl::Yield { road }) =
             settings.and_then(|s| s.control.as_ref())
         {
             let has_inlet = |a: &Arm<'_>| {
@@ -729,5 +728,5 @@ fn resolve_roads<'a>(
         }
     }
     resolved.roads.extend(links);
-    Ok(Cow::Owned(resolved))
+    Ok(resolved)
 }

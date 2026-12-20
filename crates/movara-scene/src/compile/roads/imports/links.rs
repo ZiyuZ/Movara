@@ -2,12 +2,12 @@
 //! and derive the extra geometry again whenever an approach changes.
 use crate::compile::profile::blend;
 use crate::compile::roads::*;
-use crate::project::JunctionSettings;
+use crate::model::JunctionSettings;
 use movara_core::{CurveSample3D, RoadNetwork};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(in crate::compile::roads) fn apply(
-    layout: &mut Cow<'_, RoadLayout>,
+    layout: &mut Cow<'_, ProjectLayout>,
     controls: &BTreeMap<String, JunctionSettings>,
 ) -> Result<(), CoreError> {
     for (id, settings) in controls {
@@ -58,11 +58,11 @@ pub(in crate::compile::roads) fn apply(
 // The lane ID belongs to the section touching this junction. Earlier
 // sections may have different widths, lane IDs and even lane counts.
 fn endpoint<'a>(
-    roads: &'a [RoadSpec],
+    roads: &'a [AuthoredRoad],
     id: &str,
     lane: i32,
     end: bool,
-) -> Result<(&'a RoadSpec, CurveSample3D), CoreError> {
+) -> Result<(&'a AuthoredRoad, CurveSample3D), CoreError> {
     let r = roads
         .iter()
         .find(|r| {

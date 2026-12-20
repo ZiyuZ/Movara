@@ -2,10 +2,10 @@
 //! station (m), elevation (m), and grade (%) in reference direction.
 mod surface;
 
-use super::{CoreError, CubicPoly, RoadSpec, invalid};
+use super::{AuthoredRoad, CoreError, CubicPoly, invalid};
 pub(crate) use surface::{check_level_cut, slice_import};
 
-pub fn vertical_profile(r: &RoadSpec) -> Vec<[f64; 3]> {
+pub fn vertical_profile(r: &AuthoredRoad) -> Vec<[f64; 3]> {
     let mut result = vec![sample(r, 0.)];
     result.extend(
         r.elevations
@@ -17,7 +17,7 @@ pub fn vertical_profile(r: &RoadSpec) -> Vec<[f64; 3]> {
     result
 }
 
-pub(crate) fn sample(r: &RoadSpec, s: f64) -> [f64; 3] {
+pub(crate) fn sample(r: &AuthoredRoad, s: f64) -> [f64; 3] {
     match r.elevations.iter().rev().find(|p| p.s0 <= s) {
         Some(p) => [s, p.eval(s), p.deriv(s) * 100.],
         None => [s, 0., 0.],
@@ -43,7 +43,7 @@ pub(crate) fn blend(length: f64, a: f64, end: f64, b: f64, out: f64) -> Vec<Cubi
     }
 }
 
-pub(crate) fn set(r: &mut RoadSpec, mut pts: Vec<[f64; 3]>) -> Result<(), CoreError> {
+pub(crate) fn set(r: &mut AuthoredRoad, mut pts: Vec<[f64; 3]>) -> Result<(), CoreError> {
     check_editable(r)?;
     if pts.is_empty() {
         return replace(r, Vec::new());
@@ -84,7 +84,7 @@ pub(crate) fn set(r: &mut RoadSpec, mut pts: Vec<[f64; 3]>) -> Result<(), CoreEr
     replace(r, elevations)
 }
 
-fn check_editable(r: &RoadSpec) -> Result<(), CoreError> {
+fn check_editable(r: &AuthoredRoad) -> Result<(), CoreError> {
     if r.roundabout || r.junction_id.is_some() {
         return Err(invalid("Edit the approach road outside the junction"));
     }
@@ -96,7 +96,7 @@ fn check_editable(r: &RoadSpec) -> Result<(), CoreError> {
     Ok(())
 }
 
-pub(crate) fn replace(r: &mut RoadSpec, elevations: Vec<CubicPoly>) -> Result<(), CoreError> {
+pub(crate) fn replace(r: &mut AuthoredRoad, elevations: Vec<CubicPoly>) -> Result<(), CoreError> {
     check_editable(r)?;
     let before = [sample(r, 0.), sample(r, r.length)];
     r.elevations = elevations;
@@ -117,7 +117,7 @@ pub(crate) fn replace(r: &mut RoadSpec, elevations: Vec<CubicPoly>) -> Result<()
     Ok(())
 }
 
-pub(crate) fn validate(r: &RoadSpec) -> Result<(), CoreError> {
+pub(crate) fn validate(r: &AuthoredRoad) -> Result<(), CoreError> {
     let mut previous: Option<&CubicPoly> = None;
     for p in &r.elevations {
         if p.s0 >= r.length
@@ -139,7 +139,7 @@ pub(crate) fn validate(r: &RoadSpec) -> Result<(), CoreError> {
     Ok(())
 }
 
-pub(crate) fn slice(r: &RoadSpec, start: f64, end: f64) -> Vec<CubicPoly> {
+pub(crate) fn slice(r: &AuthoredRoad, start: f64, end: f64) -> Vec<CubicPoly> {
     slice_polys(&r.elevations, start, end)
 }
 
@@ -162,7 +162,7 @@ fn slice_polys(polys: &[CubicPoly], start: f64, end: f64) -> Vec<CubicPoly> {
 }
 
 // A cubic's extrema occur at an end or a real root of its derivative.
-pub(crate) fn range(r: &RoadSpec, lo: f64, hi: f64) -> [f64; 2] {
+pub(crate) fn range(r: &AuthoredRoad, lo: f64, hi: f64) -> [f64; 2] {
     let mut min = f64::INFINITY;
     let mut max = f64::NEG_INFINITY;
     if r.elevations.is_empty() {
@@ -207,8 +207,8 @@ pub(crate) fn range(r: &RoadSpec, lo: f64, hi: f64) -> [f64; 2] {
 
 pub(crate) const CLEARANCE: f64 = 5.;
 pub(crate) fn separate(
-    a: &RoadSpec,
-    b: &RoadSpec,
+    a: &AuthoredRoad,
+    b: &AuthoredRoad,
     s: f64,
     t: f64,
     angle: f64,
@@ -218,7 +218,7 @@ pub(crate) fn separate(
         return Ok(false);
     }
     // Bound the full projected carriageways, including shoulders and walks.
-    let reach = |r: &RoadSpec, other: &RoadSpec| {
+    let reach = |r: &AuthoredRoad, other: &AuthoredRoad| {
         (super::section::span(other) + super::section::span(r) * angle.cos().abs())
             / angle.sin().abs().max(1e-8)
     };
@@ -239,9 +239,9 @@ pub(crate) fn separate(
 }
 
 pub(crate) fn join(
-    r: &mut RoadSpec,
-    a: &RoadSpec,
-    b: &RoadSpec,
+    r: &mut AuthoredRoad,
+    a: &AuthoredRoad,
+    b: &AuthoredRoad,
     trim: f64,
 ) -> Result<(), CoreError> {
     if a.elevations.is_empty() && b.elevations.is_empty() {

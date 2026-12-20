@@ -3,10 +3,10 @@ use super::*;
 
 pub(super) fn add_connection(
     junction: &mut JunctionSpec,
-    roads: &mut Vec<RoadSpec>,
-    from: &RoadSpec,
+    roads: &mut Vec<AuthoredRoad>,
+    from: &AuthoredRoad,
     src: i32,
-    to: &RoadSpec,
+    to: &AuthoredRoad,
     dst: i32,
 ) -> Result<(), CoreError> {
     let connector = connector(&junction.id, from, src, to, dst)?;
@@ -16,10 +16,10 @@ pub(super) fn add_connection(
 
 pub(super) fn record_connection(
     junction: &mut JunctionSpec,
-    roads: &mut Vec<RoadSpec>,
-    from: &RoadSpec,
+    roads: &mut Vec<AuthoredRoad>,
+    from: &AuthoredRoad,
     src: i32,
-    connector: RoadSpec,
+    connector: AuthoredRoad,
 ) {
     junction.connections.push(JunctionConnection {
         visits: [0; 2],
@@ -51,7 +51,7 @@ pub(super) enum Control {
     Yield,
 }
 
-pub(super) fn control(road: &mut RoadSpec, control: Control, start: bool) {
+pub(super) fn control(road: &mut AuthoredRoad, control: Control, start: bool) {
     use movara_core::road_layout::PavementKind;
     let section = &road.lane_sections[0];
     let (s, side, lanes, suffix, orientation) = if start {
@@ -77,14 +77,14 @@ pub(super) fn control(road: &mut RoadSpec, control: Control, start: bool) {
     };
     let count = count as i32;
     let width = WIDTH * f64::from(count);
-    road.signals.push(SignalSpec {
+    road.spec.signals.push(SignalSpec {
         details: Default::default(),
         dependencies: vec![],
         temporary: false,
         invalidated: false,
         approach: None,
         stop_line: false,
-        id: format!("{}{}:stop", road.id, suffix),
+        id: format!("{}{}:stop", road.spec.id, suffix),
         name: name.into(),
         s,
         t: side * (width + 0.75),
@@ -99,14 +99,14 @@ pub(super) fn control(road: &mut RoadSpec, control: Control, start: bool) {
         unit: None,
         validity: vec![if side > 0. { (1, count) } else { (-count, -1) }],
     });
-    road.objects.push(RoadObjectSpec {
+    road.spec.objects.push(RoadObjectSpec {
         temporary: false,
         invalidated: false,
         radius: None,
         crossing_owner: None,
         outlines: vec![],
         details: Default::default(),
-        id: format!("{}{}:line", road.id, suffix),
+        id: format!("{}{}:line", road.spec.id, suffix),
         name: line_name.into(),
         pavement: Some(stripe),
         object_type: "roadMark".into(),
@@ -122,11 +122,11 @@ pub(super) fn control(road: &mut RoadSpec, control: Control, start: bool) {
 
 pub(super) fn connector(
     id: &str,
-    from: &RoadSpec,
+    from: &AuthoredRoad,
     src: i32,
-    to: &RoadSpec,
+    to: &AuthoredRoad,
     dst: i32,
-) -> Result<RoadSpec, CoreError> {
+) -> Result<AuthoredRoad, CoreError> {
     let a = from.eval_lane_center(0, src, if src < 0 { from.length } else { 0. })?;
     let b = to.eval_lane_center(0, dst, if dst < 0 { 0. } else { to.length })?;
     Ok(connection_road(
@@ -218,18 +218,18 @@ pub(super) fn tangent_path(
 
 pub(super) fn connection_road(
     id: &str,
-    from: &RoadSpec,
+    from: &AuthoredRoad,
     src: i32,
-    to: &RoadSpec,
+    to: &AuthoredRoad,
     dst: i32,
     geometries: Vec<PlanGeometry>,
-) -> RoadSpec {
+) -> AuthoredRoad {
     let length = geometries.iter().map(|g| g.length).sum();
     let mut path = lane(-1, false);
     path.road_marks.clear();
     path.predecessors = (src).into();
     path.successors = (dst).into();
-    let link = |road: &RoadSpec, start: bool| {
+    let link = |road: &AuthoredRoad, start: bool| {
         Some(RoadLinkTarget {
             element_type: LinkElementType::Road,
             element_id: road.id.clone(),
@@ -240,10 +240,7 @@ pub(super) fn connection_road(
             }),
         })
     };
-    RoadSpec {
-        infrastructure: Default::default(),
-        railroad: None,
-        user_data: vec![],
+    AuthoredRoad {
         auto_junctions: false,
         roundabout: false,
         junction_crosswalk_width: None,
@@ -253,37 +250,44 @@ pub(super) fn connection_road(
         reference_controls: vec![],
         reference_base: vec![],
         ramp_anchor: None,
-        id: format!("{}:{src}>{}:{dst}", from.id, to.id),
-        name: "Connector".into(),
-        length,
-        junction_id: Some(id.into()),
-        right_hand_traffic: true,
-        types: Vec::new(),
-        predecessor: link(from, src > 0),
-        successor: link(to, dst < 0),
-        geometries,
-        elevations: vec![],
-        bank_angles: vec![],
-        lateral_surface: Default::default(),
-        // The path geometry follows the lane centre, not its left boundary.
-        lane_offsets: vec![CubicPoly {
-            s0: 0.,
-            a: WIDTH / 2.,
-            b: 0.,
-            c: 0.,
-            d: 0.,
-        }],
-        temporary_lanes: None,
-        lane_sections: vec![LaneSection {
+        spec: movara_core::RoadSpec {
+            shifted_reference: false,
+
+            infrastructure: Default::default(),
+            railroad: None,
             user_data: vec![],
-            length: None,
-            s: 0.,
-            center: None,
-            left: vec![],
-            right: vec![path],
-        }],
-        signals: vec![],
-        signal_references: vec![],
-        objects: vec![],
+            id: format!("{}:{src}>{}:{dst}", from.id, to.id),
+            name: "Connector".into(),
+            length,
+            junction_id: Some(id.into()),
+            right_hand_traffic: true,
+            types: Vec::new(),
+            predecessor: link(from, src > 0),
+            successor: link(to, dst < 0),
+            geometries,
+            elevations: vec![],
+            bank_angles: vec![],
+            lateral_surface: Default::default(),
+            // The path geometry follows the lane centre, not its left boundary.
+            lane_offsets: vec![CubicPoly {
+                s0: 0.,
+                a: WIDTH / 2.,
+                b: 0.,
+                c: 0.,
+                d: 0.,
+            }],
+            temporary_lanes: None,
+            lane_sections: vec![AuthoredSection {
+                user_data: vec![],
+                length: None,
+                s: 0.,
+                center: None,
+                left: vec![],
+                right: vec![path],
+            }],
+            signals: vec![],
+            signal_references: vec![],
+            objects: vec![],
+        },
     }
 }

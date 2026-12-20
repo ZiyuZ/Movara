@@ -1,6 +1,6 @@
 //! Preview a change against automatic connectivity. Old overrides are stripped
 //! only on the private candidate, so a dangling reference can still be repaired.
-use crate::project::JunctionSettings;
+use crate::model::JunctionSettings;
 use crate::project::road_edit::{cross_section, remap};
 use crate::{
     ArmBinding, LayoutEdit, MovementRule, ProjectAction, ProjectRevision, RoadProject, invalid,

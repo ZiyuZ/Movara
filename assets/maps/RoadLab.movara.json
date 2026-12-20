@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "project_id": "be77d9b3-05af-412c-82e9-f5a523542378",
   "revision": 3,
   "cloned_from": null,
@@ -7,930 +7,1000 @@
     "name": "Road lab",
     "roads": [
       {
-        "auto_junctions": true,
-        "roundabout": true,
-        "id": "1",
-        "name": "Roundabout 1",
-        "length": 201.06192982974676,
-        "junction_id": null,
-        "right_hand_traffic": true,
-        "types": [],
-        "predecessor": null,
-        "successor": null,
-        "geometries": [
-          {
-            "s": 0.0,
-            "x": 22.627416997969522,
-            "y": -22.62741699796952,
-            "hdg": 0.7853981633974483,
-            "length": 50.26548245743669,
-            "kind": {
-              "Arc": {
-                "curvature": 0.03125
+        "spec": {
+          "id": "1",
+          "name": "Roundabout 1",
+          "length": 201.06192982974676,
+          "junction_id": null,
+          "right_hand_traffic": true,
+          "types": [],
+          "predecessor": null,
+          "successor": null,
+          "geometries": [
+            {
+              "s": 0.0,
+              "x": 22.627416997969522,
+              "y": -22.62741699796952,
+              "hdg": 0.7853981633974483,
+              "length": 50.26548245743669,
+              "kind": {
+                "Arc": {
+                  "curvature": 0.03125
+                }
+              }
+            },
+            {
+              "s": 50.26548245743669,
+              "x": 22.627416997969522,
+              "y": 22.62741699796952,
+              "hdg": 2.356194490192345,
+              "length": 50.26548245743669,
+              "kind": {
+                "Arc": {
+                  "curvature": 0.03125
+                }
+              }
+            },
+            {
+              "s": 100.53096491487338,
+              "x": -22.62741699796952,
+              "y": 22.627416997969522,
+              "hdg": 3.9269908169872414,
+              "length": 50.26548245743669,
+              "kind": {
+                "Arc": {
+                  "curvature": 0.03125
+                }
+              }
+            },
+            {
+              "s": 150.79644737231007,
+              "x": -22.627416997969526,
+              "y": -22.62741699796952,
+              "hdg": 5.497787143782138,
+              "length": 50.26548245743669,
+              "kind": {
+                "Arc": {
+                  "curvature": 0.03125
+                }
               }
             }
-          },
-          {
-            "s": 50.26548245743669,
-            "x": 22.627416997969522,
-            "y": 22.62741699796952,
-            "hdg": 2.356194490192345,
-            "length": 50.26548245743669,
-            "kind": {
-              "Arc": {
-                "curvature": 0.03125
-              }
+          ],
+          "elevations": [],
+          "bank_angles": [],
+          "lane_offsets": [],
+          "lane_sections": [
+            {
+              "s": 0.0,
+              "center": {
+                "spec": {
+                  "id": 0,
+                  "lane_type": "none",
+                  "widths": [],
+                  "road_marks": [
+                    {
+                      "s_offset": 0.0,
+                      "kind": "solid",
+                      "color": "white",
+                      "weight": "standard",
+                      "material": "standard",
+                      "width": 0.15,
+                      "height": 0.0,
+                      "lane_change": "none",
+                      "type_name": null,
+                      "type_width": null,
+                      "lines": [],
+                      "sway": []
+                    }
+                  ],
+                  "speeds": []
+                }
+              },
+              "left": [
+                {
+                  "spec": {
+                    "id": 1,
+                    "lane_type": "sidewalk",
+                    "widths": [
+                      {
+                        "s0": 0.0,
+                        "a": 2.0,
+                        "b": 0.0,
+                        "c": 0.0,
+                        "d": 0.0
+                      }
+                    ],
+                    "road_marks": [],
+                    "speeds": []
+                  }
+                }
+              ],
+              "right": [
+                {
+                  "spec": {
+                    "id": -1,
+                    "lane_type": "driving",
+                    "widths": [
+                      {
+                        "s0": 0.0,
+                        "a": 4.5,
+                        "b": 0.0,
+                        "c": 0.0,
+                        "d": 0.0
+                      }
+                    ],
+                    "road_marks": [
+                      {
+                        "s_offset": 0.0,
+                        "kind": "solid",
+                        "color": "white",
+                        "weight": "standard",
+                        "material": "standard",
+                        "width": 0.15,
+                        "height": 0.0,
+                        "lane_change": "none",
+                        "type_name": null,
+                        "type_width": null,
+                        "lines": [],
+                        "sway": []
+                      }
+                    ],
+                    "speeds": []
+                  }
+                },
+                {
+                  "spec": {
+                    "id": -2,
+                    "lane_type": "sidewalk",
+                    "widths": [
+                      {
+                        "s0": 0.0,
+                        "a": 2.0,
+                        "b": 0.0,
+                        "c": 0.0,
+                        "d": 0.0
+                      }
+                    ],
+                    "road_marks": [],
+                    "speeds": []
+                  }
+                }
+              ]
             }
-          },
-          {
-            "s": 100.53096491487338,
-            "x": -22.62741699796952,
-            "y": 22.627416997969522,
-            "hdg": 3.9269908169872414,
-            "length": 50.26548245743669,
-            "kind": {
-              "Arc": {
-                "curvature": 0.03125
-              }
+          ],
+          "signals": [],
+          "signal_references": [],
+          "objects": []
+        },
+        "auto_junctions": true,
+        "roundabout": true
+      },
+      {
+        "spec": {
+          "id": "2",
+          "name": "Road 2",
+          "length": 90.0,
+          "junction_id": null,
+          "right_hand_traffic": true,
+          "types": [],
+          "predecessor": null,
+          "successor": null,
+          "geometries": [
+            {
+              "s": 0.0,
+              "x": 122.0,
+              "y": 0.0,
+              "hdg": 3.141592653589793,
+              "length": 90.0,
+              "kind": "Line"
             }
-          },
-          {
-            "s": 150.79644737231007,
-            "x": -22.627416997969526,
-            "y": -22.62741699796952,
-            "hdg": 5.497787143782138,
-            "length": 50.26548245743669,
-            "kind": {
-              "Arc": {
-                "curvature": 0.03125
-              }
+          ],
+          "elevations": [],
+          "bank_angles": [],
+          "lane_offsets": [],
+          "lane_sections": [
+            {
+              "s": 0.0,
+              "center": {
+                "spec": {
+                  "id": 0,
+                  "lane_type": "none",
+                  "widths": [],
+                  "road_marks": [
+                    {
+                      "s_offset": 0.0,
+                      "kind": "solid",
+                      "color": "yellow",
+                      "weight": "standard",
+                      "material": "standard",
+                      "width": 0.15,
+                      "height": 0.0,
+                      "lane_change": "none",
+                      "type_name": null,
+                      "type_width": null,
+                      "lines": [],
+                      "sway": []
+                    }
+                  ],
+                  "speeds": []
+                }
+              },
+              "left": [
+                {
+                  "spec": {
+                    "id": 1,
+                    "lane_type": "driving",
+                    "widths": [
+                      {
+                        "s0": 0.0,
+                        "a": 3.5,
+                        "b": 0.0,
+                        "c": 0.0,
+                        "d": 0.0
+                      }
+                    ],
+                    "road_marks": [
+                      {
+                        "s_offset": 0.0,
+                        "kind": "solid",
+                        "color": "white",
+                        "weight": "standard",
+                        "material": "standard",
+                        "width": 0.15,
+                        "height": 0.0,
+                        "lane_change": "none",
+                        "type_name": null,
+                        "type_width": null,
+                        "lines": [],
+                        "sway": []
+                      }
+                    ],
+                    "speeds": []
+                  }
+                },
+                {
+                  "spec": {
+                    "id": 2,
+                    "lane_type": "sidewalk",
+                    "widths": [
+                      {
+                        "s0": 0.0,
+                        "a": 2.0,
+                        "b": 0.0,
+                        "c": 0.0,
+                        "d": 0.0
+                      }
+                    ],
+                    "road_marks": [],
+                    "speeds": []
+                  }
+                }
+              ],
+              "right": [
+                {
+                  "spec": {
+                    "id": -1,
+                    "lane_type": "driving",
+                    "widths": [
+                      {
+                        "s0": 0.0,
+                        "a": 3.5,
+                        "b": 0.0,
+                        "c": 0.0,
+                        "d": 0.0
+                      }
+                    ],
+                    "road_marks": [
+                      {
+                        "s_offset": 0.0,
+                        "kind": "solid",
+                        "color": "white",
+                        "weight": "standard",
+                        "material": "standard",
+                        "width": 0.15,
+                        "height": 0.0,
+                        "lane_change": "none",
+                        "type_name": null,
+                        "type_width": null,
+                        "lines": [],
+                        "sway": []
+                      }
+                    ],
+                    "speeds": []
+                  }
+                },
+                {
+                  "spec": {
+                    "id": -2,
+                    "lane_type": "sidewalk",
+                    "widths": [
+                      {
+                        "s0": 0.0,
+                        "a": 2.0,
+                        "b": 0.0,
+                        "c": 0.0,
+                        "d": 0.0
+                      }
+                    ],
+                    "road_marks": [],
+                    "speeds": []
+                  }
+                }
+              ]
             }
-          }
-        ],
-        "elevations": [],
-        "bank_angles": [],
-        "lane_offsets": [],
-        "lane_sections": [
-          {
-            "s": 0.0,
-            "center": {
-              "id": 0,
-              "lane_type": "none",
-              "widths": [],
-              "road_marks": [
-                {
-                  "s_offset": 0.0,
-                  "kind": "solid",
-                  "color": "white",
-                  "weight": "standard",
-                  "material": "standard",
-                  "width": 0.15,
-                  "height": 0.0,
-                  "lane_change": "none",
-                  "type_name": null,
-                  "type_width": null,
-                  "lines": [],
-                  "sway": []
-                }
-              ],
-              "speeds": []
-            },
-            "left": [
-              {
-                "id": 1,
-                "lane_type": "sidewalk",
-                "widths": [
-                  {
-                    "s0": 0.0,
-                    "a": 2.0,
-                    "b": 0.0,
-                    "c": 0.0,
-                    "d": 0.0
-                  }
-                ],
-                "road_marks": [],
-                "speeds": []
-              }
-            ],
-            "right": [
-              {
-                "id": -1,
-                "lane_type": "driving",
-                "widths": [
-                  {
-                    "s0": 0.0,
-                    "a": 4.5,
-                    "b": 0.0,
-                    "c": 0.0,
-                    "d": 0.0
-                  }
-                ],
-                "road_marks": [
-                  {
-                    "s_offset": 0.0,
-                    "kind": "solid",
-                    "color": "white",
-                    "weight": "standard",
-                    "material": "standard",
-                    "width": 0.15,
-                    "height": 0.0,
-                    "lane_change": "none",
-                    "type_name": null,
-                    "type_width": null,
-                    "lines": [],
-                    "sway": []
-                  }
-                ],
-                "speeds": []
-              },
-              {
-                "id": -2,
-                "lane_type": "sidewalk",
-                "widths": [
-                  {
-                    "s0": 0.0,
-                    "a": 2.0,
-                    "b": 0.0,
-                    "c": 0.0,
-                    "d": 0.0
-                  }
-                ],
-                "road_marks": [],
-                "speeds": []
-              }
-            ]
-          }
-        ],
-        "signals": [],
-        "signal_references": [],
-        "objects": []
+          ],
+          "signals": [],
+          "signal_references": [],
+          "objects": []
+        },
+        "auto_junctions": true,
+        "junction_crosswalk_width": 3.0
       },
       {
-        "auto_junctions": true,
-        "junction_crosswalk_width": 3.0,
-        "id": "2",
-        "name": "Road 2",
-        "length": 90.0,
-        "junction_id": null,
-        "right_hand_traffic": true,
-        "types": [],
-        "predecessor": null,
-        "successor": null,
-        "geometries": [
-          {
-            "s": 0.0,
-            "x": 122.0,
-            "y": 0.0,
-            "hdg": 3.141592653589793,
-            "length": 90.0,
-            "kind": "Line"
-          }
-        ],
-        "elevations": [],
-        "bank_angles": [],
-        "lane_offsets": [],
-        "lane_sections": [
-          {
-            "s": 0.0,
-            "center": {
-              "id": 0,
-              "lane_type": "none",
-              "widths": [],
-              "road_marks": [
+        "spec": {
+          "id": "3",
+          "name": "Road 3",
+          "length": 90.0,
+          "junction_id": null,
+          "right_hand_traffic": true,
+          "types": [],
+          "predecessor": null,
+          "successor": null,
+          "geometries": [
+            {
+              "s": 0.0,
+              "x": 7.470345474798855e-15,
+              "y": 122.0,
+              "hdg": -1.5707963267948968,
+              "length": 90.0,
+              "kind": "Line"
+            }
+          ],
+          "elevations": [],
+          "bank_angles": [],
+          "lane_offsets": [],
+          "lane_sections": [
+            {
+              "s": 0.0,
+              "center": {
+                "spec": {
+                  "id": 0,
+                  "lane_type": "none",
+                  "widths": [],
+                  "road_marks": [
+                    {
+                      "s_offset": 0.0,
+                      "kind": "solid",
+                      "color": "yellow",
+                      "weight": "standard",
+                      "material": "standard",
+                      "width": 0.15,
+                      "height": 0.0,
+                      "lane_change": "none",
+                      "type_name": null,
+                      "type_width": null,
+                      "lines": [],
+                      "sway": []
+                    }
+                  ],
+                  "speeds": []
+                }
+              },
+              "left": [
                 {
-                  "s_offset": 0.0,
-                  "kind": "solid",
-                  "color": "yellow",
-                  "weight": "standard",
-                  "material": "standard",
-                  "width": 0.15,
-                  "height": 0.0,
-                  "lane_change": "none",
-                  "type_name": null,
-                  "type_width": null,
-                  "lines": [],
-                  "sway": []
+                  "spec": {
+                    "id": 1,
+                    "lane_type": "driving",
+                    "widths": [
+                      {
+                        "s0": 0.0,
+                        "a": 3.5,
+                        "b": 0.0,
+                        "c": 0.0,
+                        "d": 0.0
+                      }
+                    ],
+                    "road_marks": [
+                      {
+                        "s_offset": 0.0,
+                        "kind": "solid",
+                        "color": "white",
+                        "weight": "standard",
+                        "material": "standard",
+                        "width": 0.15,
+                        "height": 0.0,
+                        "lane_change": "none",
+                        "type_name": null,
+                        "type_width": null,
+                        "lines": [],
+                        "sway": []
+                      }
+                    ],
+                    "speeds": []
+                  }
+                },
+                {
+                  "spec": {
+                    "id": 2,
+                    "lane_type": "sidewalk",
+                    "widths": [
+                      {
+                        "s0": 0.0,
+                        "a": 2.0,
+                        "b": 0.0,
+                        "c": 0.0,
+                        "d": 0.0
+                      }
+                    ],
+                    "road_marks": [],
+                    "speeds": []
+                  }
                 }
               ],
-              "speeds": []
-            },
-            "left": [
-              {
-                "id": 1,
-                "lane_type": "driving",
-                "widths": [
-                  {
-                    "s0": 0.0,
-                    "a": 3.5,
-                    "b": 0.0,
-                    "c": 0.0,
-                    "d": 0.0
+              "right": [
+                {
+                  "spec": {
+                    "id": -1,
+                    "lane_type": "driving",
+                    "widths": [
+                      {
+                        "s0": 0.0,
+                        "a": 3.5,
+                        "b": 0.0,
+                        "c": 0.0,
+                        "d": 0.0
+                      }
+                    ],
+                    "road_marks": [
+                      {
+                        "s_offset": 0.0,
+                        "kind": "solid",
+                        "color": "white",
+                        "weight": "standard",
+                        "material": "standard",
+                        "width": 0.15,
+                        "height": 0.0,
+                        "lane_change": "none",
+                        "type_name": null,
+                        "type_width": null,
+                        "lines": [],
+                        "sway": []
+                      }
+                    ],
+                    "speeds": []
                   }
-                ],
-                "road_marks": [
-                  {
-                    "s_offset": 0.0,
-                    "kind": "solid",
-                    "color": "white",
-                    "weight": "standard",
-                    "material": "standard",
-                    "width": 0.15,
-                    "height": 0.0,
-                    "lane_change": "none",
-                    "type_name": null,
-                    "type_width": null,
-                    "lines": [],
-                    "sway": []
+                },
+                {
+                  "spec": {
+                    "id": -2,
+                    "lane_type": "sidewalk",
+                    "widths": [
+                      {
+                        "s0": 0.0,
+                        "a": 2.0,
+                        "b": 0.0,
+                        "c": 0.0,
+                        "d": 0.0
+                      }
+                    ],
+                    "road_marks": [],
+                    "speeds": []
                   }
-                ],
-                "speeds": []
-              },
-              {
-                "id": 2,
-                "lane_type": "sidewalk",
-                "widths": [
-                  {
-                    "s0": 0.0,
-                    "a": 2.0,
-                    "b": 0.0,
-                    "c": 0.0,
-                    "d": 0.0
-                  }
-                ],
-                "road_marks": [],
-                "speeds": []
-              }
-            ],
-            "right": [
-              {
-                "id": -1,
-                "lane_type": "driving",
-                "widths": [
-                  {
-                    "s0": 0.0,
-                    "a": 3.5,
-                    "b": 0.0,
-                    "c": 0.0,
-                    "d": 0.0
-                  }
-                ],
-                "road_marks": [
-                  {
-                    "s_offset": 0.0,
-                    "kind": "solid",
-                    "color": "white",
-                    "weight": "standard",
-                    "material": "standard",
-                    "width": 0.15,
-                    "height": 0.0,
-                    "lane_change": "none",
-                    "type_name": null,
-                    "type_width": null,
-                    "lines": [],
-                    "sway": []
-                  }
-                ],
-                "speeds": []
-              },
-              {
-                "id": -2,
-                "lane_type": "sidewalk",
-                "widths": [
-                  {
-                    "s0": 0.0,
-                    "a": 2.0,
-                    "b": 0.0,
-                    "c": 0.0,
-                    "d": 0.0
-                  }
-                ],
-                "road_marks": [],
-                "speeds": []
-              }
-            ]
-          }
-        ],
-        "signals": [],
-        "signal_references": [],
-        "objects": []
+                }
+              ]
+            }
+          ],
+          "signals": [],
+          "signal_references": [],
+          "objects": []
+        },
+        "auto_junctions": true,
+        "junction_crosswalk_width": 3.0
       },
       {
-        "auto_junctions": true,
-        "junction_crosswalk_width": 3.0,
-        "id": "3",
-        "name": "Road 3",
-        "length": 90.0,
-        "junction_id": null,
-        "right_hand_traffic": true,
-        "types": [],
-        "predecessor": null,
-        "successor": null,
-        "geometries": [
-          {
-            "s": 0.0,
-            "x": 7.470345474798855e-15,
-            "y": 122.0,
-            "hdg": -1.5707963267948968,
-            "length": 90.0,
-            "kind": "Line"
-          }
-        ],
-        "elevations": [],
-        "bank_angles": [],
-        "lane_offsets": [],
-        "lane_sections": [
-          {
-            "s": 0.0,
-            "center": {
-              "id": 0,
-              "lane_type": "none",
-              "widths": [],
-              "road_marks": [
+        "spec": {
+          "id": "4",
+          "name": "Road 4",
+          "length": 90.0,
+          "junction_id": null,
+          "right_hand_traffic": true,
+          "types": [],
+          "predecessor": null,
+          "successor": null,
+          "geometries": [
+            {
+              "s": 0.0,
+              "x": -122.0,
+              "y": 1.494069094959771e-14,
+              "hdg": -1.2246467991473532e-16,
+              "length": 90.0,
+              "kind": "Line"
+            }
+          ],
+          "elevations": [],
+          "bank_angles": [],
+          "lane_offsets": [],
+          "lane_sections": [
+            {
+              "s": 0.0,
+              "center": {
+                "spec": {
+                  "id": 0,
+                  "lane_type": "none",
+                  "widths": [],
+                  "road_marks": [
+                    {
+                      "s_offset": 0.0,
+                      "kind": "solid",
+                      "color": "yellow",
+                      "weight": "standard",
+                      "material": "standard",
+                      "width": 0.15,
+                      "height": 0.0,
+                      "lane_change": "none",
+                      "type_name": null,
+                      "type_width": null,
+                      "lines": [],
+                      "sway": []
+                    }
+                  ],
+                  "speeds": []
+                }
+              },
+              "left": [
                 {
-                  "s_offset": 0.0,
-                  "kind": "solid",
-                  "color": "yellow",
-                  "weight": "standard",
-                  "material": "standard",
-                  "width": 0.15,
-                  "height": 0.0,
-                  "lane_change": "none",
-                  "type_name": null,
-                  "type_width": null,
-                  "lines": [],
-                  "sway": []
+                  "spec": {
+                    "id": 1,
+                    "lane_type": "driving",
+                    "widths": [
+                      {
+                        "s0": 0.0,
+                        "a": 3.5,
+                        "b": 0.0,
+                        "c": 0.0,
+                        "d": 0.0
+                      }
+                    ],
+                    "road_marks": [
+                      {
+                        "s_offset": 0.0,
+                        "kind": "solid",
+                        "color": "white",
+                        "weight": "standard",
+                        "material": "standard",
+                        "width": 0.15,
+                        "height": 0.0,
+                        "lane_change": "none",
+                        "type_name": null,
+                        "type_width": null,
+                        "lines": [],
+                        "sway": []
+                      }
+                    ],
+                    "speeds": []
+                  }
+                },
+                {
+                  "spec": {
+                    "id": 2,
+                    "lane_type": "sidewalk",
+                    "widths": [
+                      {
+                        "s0": 0.0,
+                        "a": 2.0,
+                        "b": 0.0,
+                        "c": 0.0,
+                        "d": 0.0
+                      }
+                    ],
+                    "road_marks": [],
+                    "speeds": []
+                  }
                 }
               ],
-              "speeds": []
-            },
-            "left": [
-              {
-                "id": 1,
-                "lane_type": "driving",
-                "widths": [
-                  {
-                    "s0": 0.0,
-                    "a": 3.5,
-                    "b": 0.0,
-                    "c": 0.0,
-                    "d": 0.0
+              "right": [
+                {
+                  "spec": {
+                    "id": -1,
+                    "lane_type": "driving",
+                    "widths": [
+                      {
+                        "s0": 0.0,
+                        "a": 3.5,
+                        "b": 0.0,
+                        "c": 0.0,
+                        "d": 0.0
+                      }
+                    ],
+                    "road_marks": [
+                      {
+                        "s_offset": 0.0,
+                        "kind": "solid",
+                        "color": "white",
+                        "weight": "standard",
+                        "material": "standard",
+                        "width": 0.15,
+                        "height": 0.0,
+                        "lane_change": "none",
+                        "type_name": null,
+                        "type_width": null,
+                        "lines": [],
+                        "sway": []
+                      }
+                    ],
+                    "speeds": []
                   }
-                ],
-                "road_marks": [
-                  {
-                    "s_offset": 0.0,
-                    "kind": "solid",
-                    "color": "white",
-                    "weight": "standard",
-                    "material": "standard",
-                    "width": 0.15,
-                    "height": 0.0,
-                    "lane_change": "none",
-                    "type_name": null,
-                    "type_width": null,
-                    "lines": [],
-                    "sway": []
+                },
+                {
+                  "spec": {
+                    "id": -2,
+                    "lane_type": "sidewalk",
+                    "widths": [
+                      {
+                        "s0": 0.0,
+                        "a": 2.0,
+                        "b": 0.0,
+                        "c": 0.0,
+                        "d": 0.0
+                      }
+                    ],
+                    "road_marks": [],
+                    "speeds": []
                   }
-                ],
-                "speeds": []
-              },
-              {
-                "id": 2,
-                "lane_type": "sidewalk",
-                "widths": [
-                  {
-                    "s0": 0.0,
-                    "a": 2.0,
-                    "b": 0.0,
-                    "c": 0.0,
-                    "d": 0.0
-                  }
-                ],
-                "road_marks": [],
-                "speeds": []
-              }
-            ],
-            "right": [
-              {
-                "id": -1,
-                "lane_type": "driving",
-                "widths": [
-                  {
-                    "s0": 0.0,
-                    "a": 3.5,
-                    "b": 0.0,
-                    "c": 0.0,
-                    "d": 0.0
-                  }
-                ],
-                "road_marks": [
-                  {
-                    "s_offset": 0.0,
-                    "kind": "solid",
-                    "color": "white",
-                    "weight": "standard",
-                    "material": "standard",
-                    "width": 0.15,
-                    "height": 0.0,
-                    "lane_change": "none",
-                    "type_name": null,
-                    "type_width": null,
-                    "lines": [],
-                    "sway": []
-                  }
-                ],
-                "speeds": []
-              },
-              {
-                "id": -2,
-                "lane_type": "sidewalk",
-                "widths": [
-                  {
-                    "s0": 0.0,
-                    "a": 2.0,
-                    "b": 0.0,
-                    "c": 0.0,
-                    "d": 0.0
-                  }
-                ],
-                "road_marks": [],
-                "speeds": []
-              }
-            ]
-          }
-        ],
-        "signals": [],
-        "signal_references": [],
-        "objects": []
+                }
+              ]
+            }
+          ],
+          "signals": [],
+          "signal_references": [],
+          "objects": []
+        },
+        "auto_junctions": true,
+        "junction_crosswalk_width": 3.0
       },
       {
-        "auto_junctions": true,
-        "junction_crosswalk_width": 3.0,
-        "id": "4",
-        "name": "Road 4",
-        "length": 90.0,
-        "junction_id": null,
-        "right_hand_traffic": true,
-        "types": [],
-        "predecessor": null,
-        "successor": null,
-        "geometries": [
-          {
-            "s": 0.0,
-            "x": -122.0,
-            "y": 1.494069094959771e-14,
-            "hdg": -1.2246467991473532e-16,
-            "length": 90.0,
-            "kind": "Line"
-          }
-        ],
-        "elevations": [],
-        "bank_angles": [],
-        "lane_offsets": [],
-        "lane_sections": [
-          {
-            "s": 0.0,
-            "center": {
-              "id": 0,
-              "lane_type": "none",
-              "widths": [],
-              "road_marks": [
+        "spec": {
+          "id": "5",
+          "name": "Road 5",
+          "length": 90.0,
+          "junction_id": null,
+          "right_hand_traffic": true,
+          "types": [],
+          "predecessor": null,
+          "successor": null,
+          "geometries": [
+            {
+              "s": 0.0,
+              "x": -2.2411036424396564e-14,
+              "y": -122.0,
+              "hdg": 1.5707963267948963,
+              "length": 90.0,
+              "kind": "Line"
+            }
+          ],
+          "elevations": [],
+          "bank_angles": [],
+          "lane_offsets": [],
+          "lane_sections": [
+            {
+              "s": 0.0,
+              "center": {
+                "spec": {
+                  "id": 0,
+                  "lane_type": "none",
+                  "widths": [],
+                  "road_marks": [
+                    {
+                      "s_offset": 0.0,
+                      "kind": "solid",
+                      "color": "yellow",
+                      "weight": "standard",
+                      "material": "standard",
+                      "width": 0.15,
+                      "height": 0.0,
+                      "lane_change": "none",
+                      "type_name": null,
+                      "type_width": null,
+                      "lines": [],
+                      "sway": []
+                    }
+                  ],
+                  "speeds": []
+                }
+              },
+              "left": [
                 {
-                  "s_offset": 0.0,
-                  "kind": "solid",
-                  "color": "yellow",
-                  "weight": "standard",
-                  "material": "standard",
-                  "width": 0.15,
-                  "height": 0.0,
-                  "lane_change": "none",
-                  "type_name": null,
-                  "type_width": null,
-                  "lines": [],
-                  "sway": []
+                  "spec": {
+                    "id": 1,
+                    "lane_type": "driving",
+                    "widths": [
+                      {
+                        "s0": 0.0,
+                        "a": 3.5,
+                        "b": 0.0,
+                        "c": 0.0,
+                        "d": 0.0
+                      }
+                    ],
+                    "road_marks": [
+                      {
+                        "s_offset": 0.0,
+                        "kind": "solid",
+                        "color": "white",
+                        "weight": "standard",
+                        "material": "standard",
+                        "width": 0.15,
+                        "height": 0.0,
+                        "lane_change": "none",
+                        "type_name": null,
+                        "type_width": null,
+                        "lines": [],
+                        "sway": []
+                      }
+                    ],
+                    "speeds": []
+                  }
+                },
+                {
+                  "spec": {
+                    "id": 2,
+                    "lane_type": "sidewalk",
+                    "widths": [
+                      {
+                        "s0": 0.0,
+                        "a": 2.0,
+                        "b": 0.0,
+                        "c": 0.0,
+                        "d": 0.0
+                      }
+                    ],
+                    "road_marks": [],
+                    "speeds": []
+                  }
                 }
               ],
-              "speeds": []
-            },
-            "left": [
-              {
-                "id": 1,
-                "lane_type": "driving",
-                "widths": [
-                  {
-                    "s0": 0.0,
-                    "a": 3.5,
-                    "b": 0.0,
-                    "c": 0.0,
-                    "d": 0.0
+              "right": [
+                {
+                  "spec": {
+                    "id": -1,
+                    "lane_type": "driving",
+                    "widths": [
+                      {
+                        "s0": 0.0,
+                        "a": 3.5,
+                        "b": 0.0,
+                        "c": 0.0,
+                        "d": 0.0
+                      }
+                    ],
+                    "road_marks": [
+                      {
+                        "s_offset": 0.0,
+                        "kind": "solid",
+                        "color": "white",
+                        "weight": "standard",
+                        "material": "standard",
+                        "width": 0.15,
+                        "height": 0.0,
+                        "lane_change": "none",
+                        "type_name": null,
+                        "type_width": null,
+                        "lines": [],
+                        "sway": []
+                      }
+                    ],
+                    "speeds": []
                   }
-                ],
-                "road_marks": [
-                  {
-                    "s_offset": 0.0,
-                    "kind": "solid",
-                    "color": "white",
-                    "weight": "standard",
-                    "material": "standard",
-                    "width": 0.15,
-                    "height": 0.0,
-                    "lane_change": "none",
-                    "type_name": null,
-                    "type_width": null,
-                    "lines": [],
-                    "sway": []
+                },
+                {
+                  "spec": {
+                    "id": -2,
+                    "lane_type": "sidewalk",
+                    "widths": [
+                      {
+                        "s0": 0.0,
+                        "a": 2.0,
+                        "b": 0.0,
+                        "c": 0.0,
+                        "d": 0.0
+                      }
+                    ],
+                    "road_marks": [],
+                    "speeds": []
                   }
-                ],
-                "speeds": []
-              },
-              {
-                "id": 2,
-                "lane_type": "sidewalk",
-                "widths": [
-                  {
-                    "s0": 0.0,
-                    "a": 2.0,
-                    "b": 0.0,
-                    "c": 0.0,
-                    "d": 0.0
-                  }
-                ],
-                "road_marks": [],
-                "speeds": []
-              }
-            ],
-            "right": [
-              {
-                "id": -1,
-                "lane_type": "driving",
-                "widths": [
-                  {
-                    "s0": 0.0,
-                    "a": 3.5,
-                    "b": 0.0,
-                    "c": 0.0,
-                    "d": 0.0
-                  }
-                ],
-                "road_marks": [
-                  {
-                    "s_offset": 0.0,
-                    "kind": "solid",
-                    "color": "white",
-                    "weight": "standard",
-                    "material": "standard",
-                    "width": 0.15,
-                    "height": 0.0,
-                    "lane_change": "none",
-                    "type_name": null,
-                    "type_width": null,
-                    "lines": [],
-                    "sway": []
-                  }
-                ],
-                "speeds": []
-              },
-              {
-                "id": -2,
-                "lane_type": "sidewalk",
-                "widths": [
-                  {
-                    "s0": 0.0,
-                    "a": 2.0,
-                    "b": 0.0,
-                    "c": 0.0,
-                    "d": 0.0
-                  }
-                ],
-                "road_marks": [],
-                "speeds": []
-              }
-            ]
-          }
-        ],
-        "signals": [],
-        "signal_references": [],
-        "objects": []
+                }
+              ]
+            }
+          ],
+          "signals": [],
+          "signal_references": [],
+          "objects": []
+        },
+        "auto_junctions": true,
+        "junction_crosswalk_width": 3.0
       },
       {
-        "auto_junctions": true,
-        "junction_crosswalk_width": 3.0,
-        "id": "5",
-        "name": "Road 5",
-        "length": 90.0,
-        "junction_id": null,
-        "right_hand_traffic": true,
-        "types": [],
-        "predecessor": null,
-        "successor": null,
-        "geometries": [
-          {
-            "s": 0.0,
-            "x": -2.2411036424396564e-14,
-            "y": -122.0,
-            "hdg": 1.5707963267948963,
-            "length": 90.0,
-            "kind": "Line"
-          }
-        ],
-        "elevations": [],
-        "bank_angles": [],
-        "lane_offsets": [],
-        "lane_sections": [
-          {
-            "s": 0.0,
-            "center": {
-              "id": 0,
-              "lane_type": "none",
-              "widths": [],
-              "road_marks": [
+        "spec": {
+          "id": "6",
+          "name": "Road 6",
+          "length": 280.0,
+          "junction_id": null,
+          "right_hand_traffic": true,
+          "types": [],
+          "predecessor": null,
+          "successor": null,
+          "geometries": [
+            {
+              "s": 0.0,
+              "x": 85.0,
+              "y": -140.0,
+              "hdg": 1.5707963267948966,
+              "length": 280.0,
+              "kind": "Line"
+            }
+          ],
+          "elevations": [
+            {
+              "s0": 0.0,
+              "a": 0.0,
+              "b": 0.0,
+              "c": 0.0018,
+              "d": -1.2e-05
+            },
+            {
+              "s0": 100.0,
+              "a": 6.0,
+              "b": 0.0,
+              "c": 0.0,
+              "d": 0.0
+            },
+            {
+              "s0": 180.0,
+              "a": 6.0,
+              "b": 0.0,
+              "c": -0.0018,
+              "d": 1.2e-05
+            }
+          ],
+          "bank_angles": [],
+          "lane_offsets": [],
+          "lane_sections": [
+            {
+              "s": 0.0,
+              "center": {
+                "spec": {
+                  "id": 0,
+                  "lane_type": "none",
+                  "widths": [],
+                  "road_marks": [
+                    {
+                      "s_offset": 0.0,
+                      "kind": "solid",
+                      "color": "yellow",
+                      "weight": "standard",
+                      "material": "standard",
+                      "width": 0.15,
+                      "height": 0.0,
+                      "lane_change": "none",
+                      "type_name": null,
+                      "type_width": null,
+                      "lines": [],
+                      "sway": []
+                    }
+                  ],
+                  "speeds": []
+                }
+              },
+              "left": [
                 {
-                  "s_offset": 0.0,
-                  "kind": "solid",
-                  "color": "yellow",
-                  "weight": "standard",
-                  "material": "standard",
-                  "width": 0.15,
-                  "height": 0.0,
-                  "lane_change": "none",
-                  "type_name": null,
-                  "type_width": null,
-                  "lines": [],
-                  "sway": []
+                  "spec": {
+                    "id": 1,
+                    "lane_type": "driving",
+                    "widths": [
+                      {
+                        "s0": 0.0,
+                        "a": 3.5,
+                        "b": 0.0,
+                        "c": 0.0,
+                        "d": 0.0
+                      }
+                    ],
+                    "road_marks": [
+                      {
+                        "s_offset": 0.0,
+                        "kind": "solid",
+                        "color": "white",
+                        "weight": "standard",
+                        "material": "standard",
+                        "width": 0.15,
+                        "height": 0.0,
+                        "lane_change": "none",
+                        "type_name": null,
+                        "type_width": null,
+                        "lines": [],
+                        "sway": []
+                      }
+                    ],
+                    "speeds": []
+                  }
+                },
+                {
+                  "spec": {
+                    "id": 2,
+                    "lane_type": "sidewalk",
+                    "widths": [
+                      {
+                        "s0": 0.0,
+                        "a": 2.0,
+                        "b": 0.0,
+                        "c": 0.0,
+                        "d": 0.0
+                      }
+                    ],
+                    "road_marks": [],
+                    "speeds": []
+                  }
                 }
               ],
-              "speeds": []
-            },
-            "left": [
-              {
-                "id": 1,
-                "lane_type": "driving",
-                "widths": [
-                  {
-                    "s0": 0.0,
-                    "a": 3.5,
-                    "b": 0.0,
-                    "c": 0.0,
-                    "d": 0.0
-                  }
-                ],
-                "road_marks": [
-                  {
-                    "s_offset": 0.0,
-                    "kind": "solid",
-                    "color": "white",
-                    "weight": "standard",
-                    "material": "standard",
-                    "width": 0.15,
-                    "height": 0.0,
-                    "lane_change": "none",
-                    "type_name": null,
-                    "type_width": null,
-                    "lines": [],
-                    "sway": []
-                  }
-                ],
-                "speeds": []
-              },
-              {
-                "id": 2,
-                "lane_type": "sidewalk",
-                "widths": [
-                  {
-                    "s0": 0.0,
-                    "a": 2.0,
-                    "b": 0.0,
-                    "c": 0.0,
-                    "d": 0.0
-                  }
-                ],
-                "road_marks": [],
-                "speeds": []
-              }
-            ],
-            "right": [
-              {
-                "id": -1,
-                "lane_type": "driving",
-                "widths": [
-                  {
-                    "s0": 0.0,
-                    "a": 3.5,
-                    "b": 0.0,
-                    "c": 0.0,
-                    "d": 0.0
-                  }
-                ],
-                "road_marks": [
-                  {
-                    "s_offset": 0.0,
-                    "kind": "solid",
-                    "color": "white",
-                    "weight": "standard",
-                    "material": "standard",
-                    "width": 0.15,
-                    "height": 0.0,
-                    "lane_change": "none",
-                    "type_name": null,
-                    "type_width": null,
-                    "lines": [],
-                    "sway": []
-                  }
-                ],
-                "speeds": []
-              },
-              {
-                "id": -2,
-                "lane_type": "sidewalk",
-                "widths": [
-                  {
-                    "s0": 0.0,
-                    "a": 2.0,
-                    "b": 0.0,
-                    "c": 0.0,
-                    "d": 0.0
-                  }
-                ],
-                "road_marks": [],
-                "speeds": []
-              }
-            ]
-          }
-        ],
-        "signals": [],
-        "signal_references": [],
-        "objects": []
-      },
-      {
-        "auto_junctions": true,
-        "junction_crosswalk_width": 3.0,
-        "id": "6",
-        "name": "Road 6",
-        "length": 280.0,
-        "junction_id": null,
-        "right_hand_traffic": true,
-        "types": [],
-        "predecessor": null,
-        "successor": null,
-        "geometries": [
-          {
-            "s": 0.0,
-            "x": 85.0,
-            "y": -140.0,
-            "hdg": 1.5707963267948966,
-            "length": 280.0,
-            "kind": "Line"
-          }
-        ],
-        "elevations": [
-          {
-            "s0": 0.0,
-            "a": 0.0,
-            "b": 0.0,
-            "c": 0.0018,
-            "d": -1.2e-05
-          },
-          {
-            "s0": 100.0,
-            "a": 6.0,
-            "b": 0.0,
-            "c": 0.0,
-            "d": 0.0
-          },
-          {
-            "s0": 180.0,
-            "a": 6.0,
-            "b": 0.0,
-            "c": -0.0018,
-            "d": 1.2e-05
-          }
-        ],
-        "bank_angles": [],
-        "lane_offsets": [],
-        "lane_sections": [
-          {
-            "s": 0.0,
-            "center": {
-              "id": 0,
-              "lane_type": "none",
-              "widths": [],
-              "road_marks": [
+              "right": [
                 {
-                  "s_offset": 0.0,
-                  "kind": "solid",
-                  "color": "yellow",
-                  "weight": "standard",
-                  "material": "standard",
-                  "width": 0.15,
-                  "height": 0.0,
-                  "lane_change": "none",
-                  "type_name": null,
-                  "type_width": null,
-                  "lines": [],
-                  "sway": []
+                  "spec": {
+                    "id": -1,
+                    "lane_type": "driving",
+                    "widths": [
+                      {
+                        "s0": 0.0,
+                        "a": 3.5,
+                        "b": 0.0,
+                        "c": 0.0,
+                        "d": 0.0
+                      }
+                    ],
+                    "road_marks": [
+                      {
+                        "s_offset": 0.0,
+                        "kind": "solid",
+                        "color": "white",
+                        "weight": "standard",
+                        "material": "standard",
+                        "width": 0.15,
+                        "height": 0.0,
+                        "lane_change": "none",
+                        "type_name": null,
+                        "type_width": null,
+                        "lines": [],
+                        "sway": []
+                      }
+                    ],
+                    "speeds": []
+                  }
+                },
+                {
+                  "spec": {
+                    "id": -2,
+                    "lane_type": "sidewalk",
+                    "widths": [
+                      {
+                        "s0": 0.0,
+                        "a": 2.0,
+                        "b": 0.0,
+                        "c": 0.0,
+                        "d": 0.0
+                      }
+                    ],
+                    "road_marks": [],
+                    "speeds": []
+                  }
                 }
-              ],
-              "speeds": []
-            },
-            "left": [
-              {
-                "id": 1,
-                "lane_type": "driving",
-                "widths": [
-                  {
-                    "s0": 0.0,
-                    "a": 3.5,
-                    "b": 0.0,
-                    "c": 0.0,
-                    "d": 0.0
-                  }
-                ],
-                "road_marks": [
-                  {
-                    "s_offset": 0.0,
-                    "kind": "solid",
-                    "color": "white",
-                    "weight": "standard",
-                    "material": "standard",
-                    "width": 0.15,
-                    "height": 0.0,
-                    "lane_change": "none",
-                    "type_name": null,
-                    "type_width": null,
-                    "lines": [],
-                    "sway": []
-                  }
-                ],
-                "speeds": []
-              },
-              {
-                "id": 2,
-                "lane_type": "sidewalk",
-                "widths": [
-                  {
-                    "s0": 0.0,
-                    "a": 2.0,
-                    "b": 0.0,
-                    "c": 0.0,
-                    "d": 0.0
-                  }
-                ],
-                "road_marks": [],
-                "speeds": []
-              }
-            ],
-            "right": [
-              {
-                "id": -1,
-                "lane_type": "driving",
-                "widths": [
-                  {
-                    "s0": 0.0,
-                    "a": 3.5,
-                    "b": 0.0,
-                    "c": 0.0,
-                    "d": 0.0
-                  }
-                ],
-                "road_marks": [
-                  {
-                    "s_offset": 0.0,
-                    "kind": "solid",
-                    "color": "white",
-                    "weight": "standard",
-                    "material": "standard",
-                    "width": 0.15,
-                    "height": 0.0,
-                    "lane_change": "none",
-                    "type_name": null,
-                    "type_width": null,
-                    "lines": [],
-                    "sway": []
-                  }
-                ],
-                "speeds": []
-              },
-              {
-                "id": -2,
-                "lane_type": "sidewalk",
-                "widths": [
-                  {
-                    "s0": 0.0,
-                    "a": 2.0,
-                    "b": 0.0,
-                    "c": 0.0,
-                    "d": 0.0
-                  }
-                ],
-                "road_marks": [],
-                "speeds": []
-              }
-            ]
-          }
-        ],
-        "signals": [],
-        "signal_references": [],
-        "objects": []
+              ]
+            }
+          ],
+          "signals": [],
+          "signal_references": [],
+          "objects": []
+        },
+        "auto_junctions": true,
+        "junction_crosswalk_width": 3.0
       }
     ],
     "junctions": []
@@ -938,41 +1008,47 @@
   "source": null,
   "history": {
     "undo": [
-      [
-        {
-          "kind": "remove_road",
-          "id": "5"
-        },
-        {
-          "kind": "remove_road",
-          "id": "4"
-        },
-        {
-          "kind": "remove_road",
-          "id": "3"
-        },
-        {
-          "kind": "remove_road",
-          "id": "2"
-        },
-        {
-          "kind": "remove_road",
-          "id": "1"
-        }
-      ],
-      [
-        {
-          "kind": "remove_road",
-          "id": "6"
-        }
-      ],
-      [
-        {
-          "kind": "road_elevations",
-          "id": "6",
-          "elevations": []
-        }
-      ]
+      {
+        "edits": [
+          {
+            "kind": "remove_road",
+            "id": "5"
+          },
+          {
+            "kind": "remove_road",
+            "id": "4"
+          },
+          {
+            "kind": "remove_road",
+            "id": "3"
+          },
+          {
+            "kind": "remove_road",
+            "id": "2"
+          },
+          {
+            "kind": "remove_road",
+            "id": "1"
+          }
+        ]
+      },
+      {
+        "edits": [
+          {
+            "kind": "remove_road",
+            "id": "6"
+          }
+        ]
+      },
+      {
+        "edits": [
+          {
+            "kind": "road_elevations",
+            "id": "6",
+            "elevations": []
+          }
+        ]
+      }
     ],
     "redo": []
   }

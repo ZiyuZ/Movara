@@ -1,10 +1,15 @@
 //! Compile parametric roads, lane sections and junctions into network geometry.
 pub(crate) mod bezier;
+pub(crate) mod construction;
 mod imported_widths;
 mod path;
 pub(crate) mod profile;
+pub(crate) mod ramp;
 mod roads;
+pub(crate) mod roundabout;
 pub(crate) mod section;
+
+use crate::model::{AuthoredLane, AuthoredRoad, ProjectLayout, RoadTangent};
 
 pub(crate) use bezier::insert_smooth;
 pub use imported_widths::{WidthSeam, width_seams};
@@ -17,8 +22,6 @@ pub(crate) use roads::{
 };
 
 use super::invalid;
-use crate::project::construction::{WIDTH, lane, road_crossing};
+use crate::compile::construction::{WIDTH, lane, road_crossing};
 use movara_core::CoreError;
-use movara_core::road_layout::{
-    CubicPoly, LaneSpec, PlanGeometry, PlanGeometryKind, RoadLayout, RoadSpec, RoadTangent,
-};
+use movara_core::road_layout::{CubicPoly, PlanGeometry, PlanGeometryKind};

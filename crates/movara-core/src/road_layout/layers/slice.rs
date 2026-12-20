@@ -91,7 +91,7 @@ pub(super) fn lane(
     if start == section.s && end == source_end {
         return Ok(out);
     }
-    if !lane.tapers.is_empty() || !lane.width_controls.is_empty() || lane.seam_width.is_some() {
+    if lane.taper.is_some() {
         return Err(map_error(format!(
             "Resolve editable width controls before splitting lane {} at a work zone",
             lane.id

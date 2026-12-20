@@ -3,30 +3,33 @@ mod access;
 mod build;
 mod carriageway;
 mod commands;
-pub(crate) mod construction;
+mod construction;
 mod corridor;
 mod edit;
+mod history;
 mod paint;
-pub(crate) mod ramp;
+mod ramp;
 mod reference;
 mod removal;
 mod review;
 mod road_edit;
-pub(crate) mod roundabout;
+mod roundabout;
 mod signals;
 mod terminal;
 mod topology;
 pub mod traffic;
 mod vertical;
 
-pub use access::{AccessMovement, AccessPreview};
-pub use build::{RoadSpan, SceneBuild, TurnAdjustment};
-pub(crate) use commands::JunctionSettings;
-pub use commands::{
-    ApproachControl, ApproachLayout, ApproachSign, JunctionControl, JunctionGeometry, LayoutEdit,
-    MovementRule, RoadSettings,
+use history::{HistoryEntry, HistoryOp, Inverse};
+
+use crate::model::{
+    ApproachControl, ApproachLayout, ApproachSign, AuthoredRoad, JunctionControl, JunctionGeometry,
+    JunctionSettings, MovementRule, ProjectLayout, ReferenceControl, RoadSpan, RoadTangent,
 };
-pub use construction::{FitReport, curved_road, straight_road};
+pub use access::{AccessMovement, AccessPreview};
+pub use build::{SceneBuild, TurnAdjustment};
+pub use commands::{LayoutEdit, RoadSettings};
+pub use construction::{FitReport, curved_road};
 pub use review::{LanePort, LaneReview, RuleProposal, RuleStatus, TaperProfile, TaperReview};
 pub use signals::{RoadObjectSettings, SignalSettings};
 pub use topology::{
@@ -38,8 +41,8 @@ use crate::{
     compile::{JunctionDelta, JunctionIds, section},
     invalid,
 };
-use movara_core::road_layout::{LaneSpeed, ReferenceControl, RoadSpec, RoadTangent, RoadType};
-use movara_core::{CoreError, RoadLayout, RoadNetwork, parse_xodr};
+use movara_core::road_layout::{LaneSpeed, RoadType};
+use movara_core::{CoreError, RoadNetwork, parse_xodr};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -70,29 +73,6 @@ struct History {
     redo: Vec<HistoryEntry>,
 }
 
-// Restoring deleted sites cannot be inferred from the inverse path alone.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(untagged, deny_unknown_fields)]
-enum HistoryEntry {
-    Edits(Vec<LayoutEdit>),
-    Tracked {
-        edits: Vec<LayoutEdit>,
-        junction_ids: JunctionDelta,
-    },
-}
-
-impl HistoryEntry {
-    fn parts(&self) -> (&[LayoutEdit], Option<&JunctionDelta>) {
-        match self {
-            Self::Edits(edits) => (edits, None),
-            Self::Tracked {
-                edits,
-                junction_ids,
-            } => (edits, Some(junction_ids)),
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RoadProject {
@@ -100,7 +80,7 @@ pub struct RoadProject {
     project_id: Uuid,
     revision: u64,
     cloned_from: Option<ProjectRevision>,
-    layout: RoadLayout,
+    layout: ProjectLayout,
     source: Option<Arc<SourceDocument>>,
     history: History,
     #[serde(default, skip_serializing_if = "traffic::PlanHistory::is_default")]
@@ -129,7 +109,7 @@ enum SourceDocument {
 }
 
 /// Select initial anchors at well-separated primitive seams and subdivide long spans.
-pub fn initial_controls(road: &RoadSpec) -> Vec<ReferenceControl> {
+pub fn initial_controls(road: &AuthoredRoad) -> Vec<ReferenceControl> {
     let mut result = Vec::new();
     let mut start = 0.;
     for end in road
@@ -167,9 +147,10 @@ pub fn initial_controls(road: &RoadSpec) -> Vec<ReferenceControl> {
 }
 
 impl RoadProject {
+    pub const FORMAT_VERSION: u32 = 3;
     pub fn blank(name: String) -> Self {
         Self {
-            version: 2,
+            version: Self::FORMAT_VERSION,
             project_id: Uuid::new_v4(),
             revision: 0,
             cloned_from: None,
@@ -177,7 +158,7 @@ impl RoadProject {
             traffic: Default::default(),
             junction_ids: JunctionIds::default(),
             controls: BTreeMap::new(),
-            layout: RoadLayout {
+            layout: ProjectLayout {
                 name,
                 ..Default::default()
             },
@@ -200,12 +181,13 @@ impl RoadProject {
         if map.layout.name.trim().is_empty() {
             map.layout.name = name.to_owned();
         }
-        for road in &mut map.layout.roads {
+        let mut layout = ProjectLayout::from(map.layout);
+        for road in &mut layout.roads {
             road.reference_controls = initial_controls(road);
         }
-        map.layout.divided_roads = corridor::recognize(&map.layout);
+        layout.divided_roads = corridor::recognize(&layout);
         Ok(Self {
-            layout: map.layout,
+            layout,
             source: Some(Arc::new(SourceDocument::Xodr {
                 revision: [map.rev_major, map.rev_minor],
                 sha256: format!("{:x}", Sha256::digest(xml.as_bytes())),
@@ -237,12 +219,12 @@ impl RoadProject {
         }
     }
 
-    pub fn layout(&self) -> &RoadLayout {
+    pub fn layout(&self) -> &ProjectLayout {
         &self.layout
     }
 
     /// Physical approaches and connectors derived from this revision.
-    pub fn resolved_layout(&self) -> Result<std::borrow::Cow<'_, RoadLayout>, CoreError> {
+    pub fn resolved_layout(&self) -> Result<movara_core::RoadLayout, CoreError> {
         crate::compile::resolve(&self.layout, &self.controls, &self.junction_ids)
     }
 
@@ -314,7 +296,7 @@ impl RoadProject {
         {
             return Err(invalid("Invalid project identity"));
         }
-        if self.version != 2 {
+        if self.version != Self::FORMAT_VERSION {
             return Err(invalid(format!(
                 "Unsupported road project version {}",
                 self.version

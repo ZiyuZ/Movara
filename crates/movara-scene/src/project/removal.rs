@@ -1,9 +1,14 @@
 //! User-facing deletion differs from replacing a record during a split or undo.
 //! Edit the final set of contacts once, independent of selection order.
 use super::*;
-use movara_core::road_layout::{LaneSection, LinkElementType, RoadLinkTarget};
+use movara_core::road_layout::{LinkElementType, RoadLinkTarget};
+use std::borrow::BorrowMut;
 
-fn clear_lane_links(sections: &mut [LaneSection], length: f64, start: bool) {
+fn clear_lane_links<L: BorrowMut<movara_core::LaneSpec>>(
+    sections: &mut [movara_core::LaneSection<L>],
+    length: f64,
+    start: bool,
+) {
     let last = sections.len().saturating_sub(1);
     let Some(section) = sections.get_mut(if start { 0 } else { last }) else {
         return;
@@ -25,29 +30,29 @@ fn clear_lane_links(sections: &mut [LaneSection], length: f64, start: bool) {
         .chain(&mut section.center)
     {
         if start {
-            l.predecessors = Default::default();
+            l.borrow_mut().predecessors = Default::default();
         } else {
-            l.successors = Default::default();
+            l.borrow_mut().successors = Default::default();
         }
     }
 }
 
-fn disconnect(road: &mut RoadSpec, start: bool) {
+fn disconnect(road: &mut AuthoredRoad, start: bool) {
     if start {
         road.predecessor = None;
     } else {
         road.successor = None;
     }
-    clear_lane_links(&mut road.lane_sections, road.length, start);
-    if let Some(layer) = &mut road.temporary_lanes {
-        clear_lane_links(&mut layer.lane_sections, road.length, start);
+    clear_lane_links(&mut road.spec.lane_sections, road.spec.length, start);
+    if let Some(layer) = &mut road.spec.temporary_lanes {
+        clear_lane_links(&mut layer.lane_sections, road.spec.length, start);
     }
 }
 
 pub(super) fn delete(
-    layout: &mut RoadLayout,
+    layout: &mut ProjectLayout,
     ids: &BTreeSet<String>,
-    undo: &mut Vec<LayoutEdit>,
+    undo: &mut Inverse,
 ) -> Result<(), CoreError> {
     if ids.is_empty() {
         return Err(invalid("Select roads to delete"));
@@ -112,7 +117,7 @@ pub(super) fn delete(
                 j.id
             )));
         }
-        undo.push(LayoutEdit::JunctionRecord {
+        undo.push(HistoryOp::JunctionRecord {
             id: j.id.clone(),
             index: i,
             record: Some(Box::new(j.clone())),
@@ -169,11 +174,11 @@ pub(super) fn delete(
         }
         // Inverse operations are replayed in reverse order, once the deleted
         // roads have already been restored to their original slots.
-        undo.push(LayoutEdit::AddRoad {
+        undo.push(HistoryOp::AddRoad {
             road: Box::new(r.clone()),
             index: Some(i),
         });
-        undo.push(LayoutEdit::RemoveRoad { id: r.id.clone() });
+        undo.push(HistoryOp::RemoveRoad { id: r.id.clone() });
         if start {
             disconnect(r, true);
         }
@@ -183,7 +188,7 @@ pub(super) fn delete(
     }
     for i in (0..layout.roads.len()).rev() {
         if ids.contains(&layout.roads[i].id) {
-            undo.push(LayoutEdit::AddRoad {
+            undo.push(HistoryOp::AddRoad {
                 road: Box::new(layout.roads.remove(i)),
                 index: Some(i),
             });
@@ -191,7 +196,7 @@ pub(super) fn delete(
     }
     // Empty projects skip network compilation but may still contain references.
     if layout.roads.is_empty() {
-        layout.validate_parameters()?;
+        layout.validate_authoring()?;
     }
     Ok(())
 }

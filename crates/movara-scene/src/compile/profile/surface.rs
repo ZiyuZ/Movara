@@ -1,7 +1,7 @@
 //! Preserve original road stations through junction cuts. Longitudinal
 //! polynomials are translated. Shapes instead require interpolation of
 //! transverse cubics, potentially with different t breakpoints on each side.
-use super::{CoreError, CubicPoly, RoadSpec, invalid, slice_polys};
+use super::{AuthoredRoad, CoreError, CubicPoly, invalid, slice_polys};
 use movara_core::road_layout::{LateralSurface, ShapeSection, SurfaceStrip};
 
 fn translated(p: &CubicPoly, t: f64) -> [f64; 4] {
@@ -103,7 +103,7 @@ fn clipped(surface: &LateralSurface, start: f64, end: f64) -> LateralSurface {
     }
 }
 
-pub(crate) fn slice_import(part: &mut RoadSpec, source: &RoadSpec, start: f64, end: f64) {
+pub(crate) fn slice_import(part: &mut AuthoredRoad, source: &AuthoredRoad, start: f64, end: f64) {
     // segment() has already rebased the elevation profile.
     part.bank_angles = slice_polys(&source.bank_angles, start, end);
     part.lane_offsets = slice_polys(&source.lane_offsets, start, end);
@@ -130,7 +130,7 @@ fn neutral(polys: &[CubicPoly], start: f64, end: f64) -> bool {
     })
 }
 
-pub(crate) fn check_level_cut(road: &RoadSpec, start: f64, end: f64) -> Result<(), CoreError> {
+pub(crate) fn check_level_cut(road: &AuthoredRoad, start: f64, end: f64) -> Result<(), CoreError> {
     if start == end {
         return Ok(());
     } // ordinary lane-section seam

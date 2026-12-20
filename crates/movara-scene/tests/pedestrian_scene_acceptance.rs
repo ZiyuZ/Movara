@@ -9,9 +9,14 @@ mod walk_area {
 
     fn walkway(crossings: &[i32]) -> World {
         let mut p = RoadProject::blank("Promenade".into());
-        let edits = p
-            .draw_connection([0., 0.], None, [90., 0.], false, [1, 1], None)
-            .unwrap();
+        let edits = vec![LayoutEdit::DrawRoad {
+            start: [0., 0.],
+            through: None,
+            end: [90., 0.],
+            crossing: false,
+            counts: [1, 1],
+            target: None,
+        }];
         p.transact(p.base(), ProjectAction::Apply(edits)).unwrap();
         let mut edits: Vec<_> = [-2, 2]
             .map(|lane| LayoutEdit::LaneWidths {
@@ -131,9 +136,14 @@ mod walk_area {
     #[test]
     fn narrow_section_prevents_cutting_across_the_outer_curb() {
         let mut p = RoadProject::blank("Two bays".into());
-        let edits = p
-            .draw_connection([0., 0.], None, [90., 0.], false, [1, 1], None)
-            .unwrap();
+        let edits = vec![LayoutEdit::DrawRoad {
+            start: [0., 0.],
+            through: None,
+            end: [90., 0.],
+            crossing: false,
+            counts: [1, 1],
+            target: None,
+        }];
         p.transact(p.base(), ProjectAction::Apply(edits)).unwrap();
         let profile = vec![[0., 6.], [20., 6.], [31., 2.], [59., 2.], [70., 6.]];
         let edits = [-2, 2].map(|lane| LayoutEdit::LaneWidths {

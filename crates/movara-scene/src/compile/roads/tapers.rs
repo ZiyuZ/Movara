@@ -1,9 +1,9 @@
 //! Cut cross sections at both ends of a taper. The curb moves independently
 //! of the paths through the two outermost driving lanes.
 use super::*;
-use movara_core::road_layout::{LaneTaper, TaperMode};
+use movara_core::road_layout::TaperMode;
 
-pub(super) fn validate(road: &RoadSpec) -> Result<(), CoreError> {
+pub(super) fn validate(road: &AuthoredRoad) -> Result<(), CoreError> {
     let section = &road.lane_sections[0];
     for side in [&section.left, &section.right] {
         for (i, l) in side.iter().enumerate() {
@@ -64,7 +64,7 @@ pub(super) fn validate(road: &RoadSpec) -> Result<(), CoreError> {
 }
 
 pub(super) fn add_cuts(
-    road: &RoadSpec,
+    road: &AuthoredRoad,
     cuts: &mut Vec<Cut>,
     reserved: &mut Vec<(f64, f64)>,
 ) -> Result<(), CoreError> {
@@ -115,41 +115,30 @@ pub(super) fn add_cuts(
 }
 
 pub(super) fn shape(
-    part: &mut RoadSpec,
+    part: &mut AuthoredRoad,
     start: f64,
     end: f64,
     curbs: &mut [Option<(i32, i32)>; 2],
 ) -> Result<(), CoreError> {
+    *curbs = section::slice_tapers(part, start, end)?;
     let section = &mut part.lane_sections[0];
     for side in [&mut section.left, &mut section.right] {
-        let original = side.len() - usize::from(section::has_walk(side));
-        for i in (1..original).rev() {
-            let narrow = section::width_factor(&side[i], (end + start) / 2.) == 0.;
-            let tapers = std::mem::take(&mut side[i].tapers);
-            if tapers.is_empty() {
+        for i in 1..side.len() {
+            let Some(local) = side[i].tapers.pop() else {
                 continue;
+            };
+            if !side[i].tapers.is_empty()
+                || local.wide.min(local.tip) != 0.
+                || local.wide.max(local.tip) != end - start
+            {
+                return Err(invalid(
+                    "A compiled transition must span exactly one road segment",
+                ));
             }
-            // Cuts isolate every wedge. Only the local wedge reaches the runtime.
-            let Some(t) = tapers
-                .iter()
-                .find(|t| start == t.wide.min(t.tip) && end == t.wide.max(t.tip))
-            else {
-                if narrow {
-                    curbs[usize::from(side[i].id > 0)] = Some((i as i32, original as i32));
-                    section::remove_outer(side, i);
-                }
-                continue;
-            };
-            let (wide, tip) = (t.wide, t.tip);
-            let local = LaneTaper {
-                wide: wide - start,
-                tip: tip - start,
-                mode: t.mode,
-            };
             side[i].widths = local.scaled_widths(&side[i].widths)?;
-            side[i].tapers.push(local);
+            side[i].taper = Some(local);
             side[i - 1].road_marks.clear();
-            match t.mode {
+            match local.mode {
                 TaperMode::Shared => {}
                 TaperMode::Inner => side[i].lane_type = "taper".into(),
                 TaperMode::Outer => side[i - 1].lane_type = "taper".into(),
@@ -161,15 +150,15 @@ pub(super) fn shape(
 
 // Each end declares its through paths. At a shared merge the two wide
 // lanes both target the same narrow lane. The reverse direction fans out.
-pub(super) fn link(roads: &mut [RoadSpec], index: usize) {
+pub(super) fn link(roads: &mut [AuthoredRoad], index: usize) {
     let (before, after) = roads.split_at_mut(index);
     let a = before.last_mut().unwrap();
     let b = &mut after[0];
     link_ends(a, false, b, true);
 }
 
-pub(super) fn link_ends(a: &mut RoadSpec, front: bool, b: &mut RoadSpec, back: bool) {
-    let target = |road: &RoadSpec, start: bool| RoadLinkTarget {
+pub(super) fn link_ends(a: &mut AuthoredRoad, front: bool, b: &mut AuthoredRoad, back: bool) {
+    let target = |road: &AuthoredRoad, start: bool| RoadLinkTarget {
         element_type: LinkElementType::Road,
         element_id: road.id.clone(),
         contact_point: Some(if start {
@@ -178,7 +167,7 @@ pub(super) fn link_ends(a: &mut RoadSpec, front: bool, b: &mut RoadSpec, back: b
             ContactPoint::End
         }),
     };
-    let slot = |road: &mut RoadSpec, start: bool, link| {
+    let slot = |road: &mut AuthoredRoad, start: bool, link| {
         if start {
             road.predecessor = Some(link);
         } else {
@@ -194,7 +183,7 @@ pub(super) fn link_ends(a: &mut RoadSpec, front: bool, b: &mut RoadSpec, back: b
         sides.reverse();
     }
     for (x, y) in [&mut a.left, &mut a.right].into_iter().zip(sides) {
-        let target = |i: usize, n: usize, other: &[movara_core::road_layout::LaneSpec]| {
+        let target = |i: usize, n: usize, other: &[crate::model::AuthoredLane]| {
             let m = other.len() - usize::from(section::has_walk(other));
             if i == n {
                 return other.get(m).map(|l| l.id);
@@ -209,7 +198,7 @@ pub(super) fn link_ends(a: &mut RoadSpec, front: bool, b: &mut RoadSpec, back: b
             };
             Some(other[j].id)
         };
-        let connect = |lane: &mut movara_core::road_layout::LaneSpec, start: bool, id: i32| {
+        let connect = |lane: &mut crate::model::AuthoredLane, start: bool, id: i32| {
             if start {
                 lane.predecessors = (id).into();
             } else {

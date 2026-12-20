@@ -1,11 +1,13 @@
 //! Operations on editable road axes. A geometric edit and any changes to
 //! related roads or junction rules share the parent project transaction.
 mod connection;
-pub(super) mod cross_section;
 mod merge;
-pub(super) mod remap;
 mod transitions;
 
+pub(super) mod cross_section;
+pub(super) mod remap;
+
+pub(super) use connection::connection;
 pub(super) use cross_section::{reconcile_turns, resize, sidewalks};
 pub(super) use merge::merge;
 pub(super) use remap::replace;
@@ -19,18 +21,21 @@ use remap::{Movement, automatic_movements};
 
 type Point = [f64; 2];
 
-fn open(r: &RoadSpec) -> bool {
+fn open(r: &AuthoredRoad) -> bool {
     r.auto_junctions
         && !r.roundabout
         && (r.control_points.is_empty() || r.control_points.first() != r.control_points.last())
 }
-fn point(r: &RoadSpec, s: f64) -> Result<[f64; 2], CoreError> {
+fn point<L: std::borrow::Borrow<movara_core::LaneSpec>>(
+    r: &movara_core::RoadSpec<L>,
+    s: f64,
+) -> Result<[f64; 2], CoreError> {
     let p = r.eval_reference_line(s)?.position;
     Ok([p.x, p.y])
 }
 pub(super) fn linked_endpoints(
     edit: &LayoutEdit,
-    layout: &RoadLayout,
+    layout: &ProjectLayout,
 ) -> Result<Vec<LayoutEdit>, CoreError> {
     // Reuse the requested coordinates exactly. Sampling the new line or arc
     // would introduce roundoff into the neighbour's stored control points.
@@ -99,7 +104,7 @@ pub(super) fn linked_endpoints(
 // A grade belongs to the reference direction, so reverse its sign for
 // head-to-head and tail-to-tail joins. Only move ends already at this level.
 fn linked_profiles(
-    layout: &RoadLayout,
+    layout: &ProjectLayout,
     id: &str,
     points: &[[f64; 3]],
 ) -> Result<Vec<LayoutEdit>, CoreError> {
@@ -138,7 +143,7 @@ fn linked_profiles(
 }
 
 pub(super) fn move_ends(
-    r: &RoadSpec,
+    r: &AuthoredRoad,
     start: Option<Point>,
     end: Option<Point>,
 ) -> Result<LayoutEdit, CoreError> {
@@ -188,8 +193,8 @@ fn near(a: Point, b: Point) -> bool {
 }
 
 pub(super) fn detach(
-    layout: &RoadLayout,
-    road: &RoadSpec,
+    layout: &ProjectLayout,
+    road: &AuthoredRoad,
     start: bool,
     to: Point,
 ) -> Result<LayoutEdit, CoreError> {
@@ -205,12 +210,12 @@ pub(super) fn detach(
     Err(invalid("Select a shared endpoint on two drawn roads"))
 }
 
-fn guided(r: &RoadSpec) -> bool {
+fn guided(r: &AuthoredRoad) -> bool {
     !r.control_points.is_empty()
         || matches!(r.geometries.as_slice(),[g] if matches!(g.kind,PlanGeometryKind::Line))
 }
 
-fn vertices(r: &RoadSpec) -> Result<Vec<Point>, CoreError> {
+fn vertices(r: &AuthoredRoad) -> Result<Vec<Point>, CoreError> {
     if r.control_points.is_empty() {
         Ok(vec![point(r, 0.)?, point(r, r.length)?])
     } else {
@@ -225,7 +230,7 @@ struct Cut {
     radii: Vec<Option<f64>>,
     index: usize,
 }
-fn inserted(r: &RoadSpec, s: f64) -> Result<Cut, CoreError> {
+fn inserted(r: &AuthoredRoad, s: f64) -> Result<Cut, CoreError> {
     let mut points = vertices(r)?;
     let looped = points.first() == points.last();
     let first = usize::from(!looped);
@@ -282,12 +287,18 @@ fn inserted(r: &RoadSpec, s: f64) -> Result<Cut, CoreError> {
     })
 }
 
-pub(super) fn insert_point(r: &RoadSpec, s: f64) -> Result<LayoutEdit, CoreError> {
+pub(super) fn insert_point(r: &AuthoredRoad, s: f64) -> Result<LayoutEdit, CoreError> {
     if !r.auto_junctions || !guided(r) {
         return Err(invalid("Choose a straight section of a control-point road"));
     }
     if !r.tangents.is_empty() {
-        return crate::compile::insert_smooth(r, s);
+        let (points, tangents) = crate::compile::insert_smooth(r, s)?;
+        return Ok(LayoutEdit::RoadPath {
+            id: r.id.clone(),
+            points,
+            tangents,
+            radii: vec![],
+        });
     }
     let Cut { points, radii, .. } = inserted(r, s)?;
     Ok(LayoutEdit::RoadPath {
@@ -298,7 +309,11 @@ pub(super) fn insert_point(r: &RoadSpec, s: f64) -> Result<LayoutEdit, CoreError
     })
 }
 
-fn set_path(road: &mut RoadSpec, points: &[Point], radii: &[Option<f64>]) -> Result<(), CoreError> {
+fn set_path(
+    road: &mut AuthoredRoad,
+    points: &[Point],
+    radii: &[Option<f64>],
+) -> Result<(), CoreError> {
     road.geometries = path_geometry(points, radii)?;
     road.length = road.geometries.iter().map(|g| g.length).sum();
     road.control_points = if points.len() > 2 {
@@ -314,40 +329,7 @@ fn set_path(road: &mut RoadSpec, points: &[Point], radii: &[Option<f64>]) -> Res
     Ok(())
 }
 
-// A flat narrow piece with no remaining transition owns one fewer lane.
-// Move its curb paint and renumber its sidewalk exactly as in compilation.
-fn split_transitions(part: &mut RoadSpec, start: f64, end: f64) -> Result<(), CoreError> {
-    let cross = &mut part.lane_sections[0];
-    for side in [&mut cross.left, &mut cross.right] {
-        let n = side.len() - usize::from(section::has_walk(side));
-        for i in (1..n).rev() {
-            let lane = &mut side[i];
-            let narrow = section::width_factor(lane, (start + end) / 2.) == 0.;
-            for t in &lane.tapers {
-                let (a, b) = (t.tip.min(t.wide), t.tip.max(t.wide));
-                if a < end && b > start && (a < start || b > end) {
-                    return Err(invalid(
-                        "Split on a constant section outside the lane transition",
-                    ));
-                }
-            }
-            lane.tapers.retain_mut(|t| {
-                if t.tip.max(t.wide) <= start || t.tip.min(t.wide) >= end {
-                    return false;
-                }
-                t.wide -= start;
-                t.tip -= start;
-                true
-            });
-            if narrow && lane.tapers.is_empty() {
-                section::remove_outer(side, i);
-            }
-        }
-    }
-    Ok(())
-}
-
-pub(super) fn split(r: &RoadSpec, s: f64, id: String) -> Result<[RoadSpec; 2], CoreError> {
+pub(super) fn split(r: &AuthoredRoad, s: f64, id: String) -> Result<[AuthoredRoad; 2], CoreError> {
     if !open(r) || !s.is_finite() || s < 1. - 1e-7 || s > r.length - 1. + 1e-7 {
         return Err(invalid(
             "Split an open drawn road at least 1 m from each end",
@@ -369,8 +351,8 @@ pub(super) fn split(r: &RoadSpec, s: f64, id: String) -> Result<[RoadSpec; 2], C
     }
     let mut a = segment(r, 0, 0., s)?;
     let mut b = segment(r, 0, s, r.length)?;
-    split_transitions(&mut a, 0., s)?;
-    split_transitions(&mut b, s, r.length)?;
+    section::slice_tapers(&mut a, 0., s)?;
+    section::slice_tapers(&mut b, s, r.length)?;
     b.id = id;
     if b.name == format!("Road {}", r.id) {
         b.name = format!("Road {}", b.id);

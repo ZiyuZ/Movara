@@ -2,8 +2,8 @@ use super::*;
 /// Explicit topology (e.g. an imported interchange) must never be silently
 /// overwritten or crossed by a disconnected road on the same level.
 pub(crate) fn check_explicit(
-    layout: &RoadLayout,
-    resolved: &RoadLayout,
+    layout: &ProjectLayout,
+    resolved: &movara_core::RoadLayout,
     network: &movara_core::RoadNetwork,
 ) -> Result<(), CoreError> {
     let original = layout

@@ -48,26 +48,6 @@ pub struct RoadLayout {
     pub name: String,
     pub roads: Vec<RoadSpec>,
     pub junctions: Vec<JunctionSpec>,
-    /// Authoring groups. Members retain their own road-relative coordinates.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub divided_roads: Vec<DividedRoad>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DividedRoad {
-    pub forward: String,
-    pub reverse: String,
-    pub median: f64,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RampAnchor {
-    pub road: String,
-    pub station: f64,
-    pub merge: bool,
-    pub radius: f64,
 }
 
 pub(crate) const STATION_TOLERANCE: f64 = 1e-4;
@@ -181,14 +161,8 @@ pub struct RoadType {
 pub struct LaneSpec {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub user_data: Vec<UserAttribute>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub tapers: Vec<LaneTaper>,
-    /// Section-local target widths over the original imported polynomials.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub width_controls: Vec<[f64; 2]>,
-    /// Shared target at the next section in increasing reference order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub seam_width: Option<f64>,
+    pub taper: Option<LaneTaper>,
     pub id: i32,
     pub lane_type: String,
     #[serde(default)]
@@ -236,7 +210,7 @@ pub enum LaneDirection {
 
 impl LaneSpec {
     /// Travel of the primary traversal relative to increasing road station.
-    pub fn forward(&self, road: &RoadSpec) -> bool {
+    pub fn forward<L>(&self, road: &RoadSpec<L>) -> bool {
         ((self.id < 0) == road.right_hand_traffic)
             ^ (self.direction == Some(LaneDirection::Reversed))
     }
@@ -280,7 +254,8 @@ impl LaneSpec {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct LaneSection {
+#[serde(bound(serialize = "L: Serialize", deserialize = "L: Deserialize<'de>"))]
+pub struct LaneSection<L = LaneSpec> {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub user_data: Vec<UserAttribute>,
     /// Explicit termination is available on temporary sections only.
@@ -288,11 +263,11 @@ pub struct LaneSection {
     pub length: Option<f64>,
     pub s: f64,
     #[serde(default)]
-    pub center: Option<LaneSpec>,
+    pub center: Option<L>,
     /// Left lanes (`id > 0`), sorted ascending by `id` (innermost `1` first).
-    pub left: Vec<LaneSpec>,
+    pub left: Vec<L>,
     /// Right lanes (`id < 0`), sorted descending by `id` (innermost `-1` first).
-    pub right: Vec<LaneSpec>,
+    pub right: Vec<L>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -433,71 +408,17 @@ pub struct RoadObjectSpec {
     pub height: f64,
 }
 
-/// A displacement in world XY at a fixed station on the original analytic axis.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ReferenceControl {
-    pub s: f64,
-    pub dx: f64,
-    pub dy: f64,
-}
-
-/// Anchor heading (radians), incoming and outgoing lengths (metres).
-/// Independent guides also specify incoming and outgoing bearings (radians).
-/// All directions point along increasing road station.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum RoadTangent {
-    Linked([f64; 3]),
-    Independent([f64; 5]),
-}
-
-impl RoadTangent {
-    pub fn components(self) -> [f64; 5] {
-        match self {
-            Self::Linked([h, a, b]) => [h, a, b, h, h],
-            Self::Independent(v) => v,
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct RoadSpec {
-    /// A tangent ramp attaches to an authored station, never a generated fragment.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ramp_anchor: Option<RampAnchor>,
+pub struct RoadSpec<L = LaneSpec> {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shifted_reference: bool,
     #[serde(default, skip_serializing_if = "Infrastructure::is_empty")]
     pub infrastructure: Infrastructure,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub railroad: Option<Railroad>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub user_data: Vec<UserAttribute>,
-    /// Local road axes are split by the scene compiler before building the network.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub auto_junctions: bool,
-    /// A circular, one-way reference line with priority over its radial approaches.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub roundabout: bool,
-    /// Width of crossings generated at junction arms. Mid-block crossings are explicit objects.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub junction_crosswalk_width: Option<f64>,
-    /// Editable tangent-intersection points. Repeat the first point to close a loop.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub control_points: Vec<[f64; 2]>,
-    /// Radii in control order, excluding open endpoints or the repeated loop vertex.
-    /// An empty list uses automatic radii throughout.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub corner_radii: Vec<Option<f64>>,
-    /// Optional cubic handles in control point order.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub tangents: Vec<Option<RoadTangent>>,
-    /// Interior controls on explicit roads. The endpoints keep their existing connections.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub reference_controls: Vec<ReferenceControl>,
-    /// Unedited plan used to locate/reset anchors after a spline rebuild.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub reference_base: Vec<PlanGeometry>,
     pub id: String,
     pub name: String,
     pub length: f64,
@@ -515,7 +436,7 @@ pub struct RoadSpec {
     #[serde(default, skip_serializing_if = "LateralSurface::is_flat")]
     pub lateral_surface: LateralSurface,
     pub lane_offsets: Vec<CubicPoly>,
-    pub lane_sections: Vec<LaneSection>,
+    pub lane_sections: Vec<LaneSection<L>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub temporary_lanes: Option<LaneLayer>,
     pub signals: Vec<SignalSpec>,
@@ -665,7 +586,7 @@ fn ordered(mut stations: impl Iterator<Item = f64>) -> bool {
 
 impl RoadLayout {
     /// Check ordering before using binary search or sampling a saved or edited layout.
-    pub fn validate_parameters(&self) -> Result<(), CoreError> {
+    pub fn validate_geometry(&self) -> Result<(), CoreError> {
         self.validate_device_references()?;
         self.validate_infrastructure()?;
         self.validate_railroad()?;
@@ -674,43 +595,6 @@ impl RoadLayout {
                 o.validate_details(road)?;
             }
             let id = &road.id;
-            if !road.tangents.is_empty() && (!road.auto_junctions || road.control_points.is_empty())
-            {
-                return Err(map_error(format!(
-                    "Road {id} needs an editable path for tangent handles"
-                )));
-            }
-            if road.has_reference() {
-                if road.auto_junctions || !road.control_points.is_empty() {
-                    return Err(map_error(format!(
-                        "road {id} has conflicting reference controls"
-                    )));
-                }
-                let mut prev = ReferenceControl {
-                    s: 0.,
-                    dx: 0.,
-                    dy: 0.,
-                };
-                let end = ReferenceControl {
-                    s: road.length,
-                    ..prev
-                };
-                for &p in road.reference_controls.iter().chain([&end]) {
-                    let span = p.s - prev.s;
-                    if !span.is_finite()
-                        || span <= 0.
-                        || !p.dx.is_finite()
-                        || !p.dy.is_finite()
-                        || (road.reference_base.is_empty() && (p.dx != 0. || p.dy != 0.))
-                    {
-                        return Err(map_error(format!(
-                            "Road {id}: invalid reference controls near s={:.2} m",
-                            p.s
-                        )));
-                    }
-                    prev = p;
-                }
-            }
             let mut end = 0.;
             for g in &road.geometries {
                 if !g.length.is_finite() || g.length <= 0. || (g.s - end).abs() > STATION_TOLERANCE

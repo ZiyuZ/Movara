@@ -332,8 +332,8 @@ struct LaneOffset {
     roll: f64,
 }
 impl LanePath {
-    pub fn compile(
-        road: &RoadSpec,
+    pub fn compile<L: std::borrow::Borrow<LaneSpec>>(
+        road: &RoadSpec<L>,
         axis: usize,
         section_index: usize,
         lane_id: i32,
@@ -351,18 +351,20 @@ impl LanePath {
         } else {
             &section.right
         };
-        let index = lanes.iter().position(|l| l.id == lane_id).ok_or_else(|| {
-            parameter_error(
-                "lane_id",
-                format!("Unknown lane {lane_id} on road {}", road.id),
-            )
-        })?;
+        let index = lanes
+            .iter()
+            .position(|l| l.borrow().id == lane_id)
+            .ok_or_else(|| {
+                parameter_error(
+                    "lane_id",
+                    format!("Unknown lane {lane_id} on road {}", road.id),
+                )
+            })?;
         let lanes = &lanes[..=index];
         // The paved wedge ends at the side of the through lane. Its travel
         // path ends at that lane's centre with the same heading and width.
-        let shift = if let Some(&t) = lanes[index].tapers.first()
-            && !road.auto_junctions
-            && lanes[index].lane_type == "driving"
+        let shift = if let Some(&t) = lanes[index].borrow().taper.as_ref()
+            && lanes[index].borrow().lane_type == "driving"
         {
             if index == 0
                 || section.s != 0.
@@ -371,8 +373,8 @@ impl LanePath {
             {
                 return Err(map_error("Invalid lane transition span"));
             }
-            let inner = lanes[index - 1].width_at(&road.id, t.tip)?;
-            let outer = lanes[index].width_at(&road.id, t.wide)?;
+            let inner = lanes[index - 1].borrow().width_at(&road.id, t.tip)?;
+            let outer = lanes[index].borrow().width_at(&road.id, t.wide)?;
             if inner <= 0. || outer <= 0. {
                 return Err(map_error("Invalid lane transition width"));
             }
@@ -382,7 +384,7 @@ impl LanePath {
                 tip: t.wide,
                 ..t
             }
-            .scaled_widths(&lanes[index - 1].widths)?
+            .scaled_widths(&lanes[index - 1].borrow().widths)?
         } else {
             Vec::new()
         };
@@ -395,6 +397,7 @@ impl LanePath {
                 .filter(|s| *s > section.s && *s < end),
         );
         for lane in lanes {
+            let lane = lane.borrow();
             knots.extend(
                 lane.widths
                     .iter()
@@ -413,6 +416,7 @@ impl LanePath {
             let poly = |[a, b, c, d]: [f64; 4]| CubicPoly { s0, a, b, c, d };
             let mut span = 0;
             for lane in lanes {
+                let lane = lane.borrow();
                 let from = combined;
                 let weight = lane_id.signum() as f64 * if lane.id == lane_id { 0.5 } else { 1. };
                 // Compare in the same coordinate system used to create the knots.
@@ -437,7 +441,7 @@ impl LanePath {
                 }
             }
             if !shift.is_empty() {
-                let mut width = coefficients(&lanes[index].widths, s0);
+                let mut width = coefficients(&lanes[index].borrow().widths, s0);
                 for ((c, w), v) in combined
                     .iter_mut()
                     .zip(&mut width)
@@ -456,14 +460,15 @@ impl LanePath {
             axis,
             section_start: section.s,
             section_end: end,
-            properties: lanes[index].properties.clone(),
+            properties: lanes[index].borrow().properties.clone(),
             level_spans,
-            level: lanes[index].level,
+            level: lanes[index].borrow().level,
             offsets,
             widths: if !blended.is_empty() {
                 blended
             } else {
                 lanes[index]
+                    .borrow()
                     .widths
                     .iter()
                     .map(|p| CubicPoly {
@@ -662,12 +667,7 @@ impl LanePath {
     }
 }
 
-impl RoadSpec {
-    /// An explicit reference line stays editable even after its last interior point is removed.
-    pub fn has_reference(&self) -> bool {
-        !self.reference_controls.is_empty() || !self.reference_base.is_empty()
-    }
-
+impl<L: std::borrow::Borrow<LaneSpec>> RoadSpec<L> {
     fn axis(&self) -> AxisRef<'_> {
         AxisRef {
             id: &self.id,
@@ -708,6 +708,7 @@ impl RoadSpec {
             .left
             .iter()
             .chain(&section.right)
+            .map(|lane| lane.borrow())
             .find(|lane| lane.id == lane_id)
             .expect("LanePath::compile validated the lane");
         path.on_axis(self.axis(), s, lane.forward(self), s == end)

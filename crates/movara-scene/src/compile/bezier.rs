@@ -100,7 +100,8 @@ fn shorten(t: &mut RoadTangent, side: usize, length: f64) {
     }
 }
 
-pub(crate) fn insert_smooth(r: &RoadSpec, s: f64) -> Result<crate::LayoutEdit, CoreError> {
+pub(crate) type SmoothPath = (Vec<Point>, Vec<Option<RoadTangent>>);
+pub(crate) fn insert_smooth(r: &AuthoredRoad, s: f64) -> Result<SmoothPath, CoreError> {
     let mut points = r.control_points.clone();
     let mut tangents = r.tangents.clone();
     if points.len() < 2 || tangents.len() != points.len() {
@@ -113,12 +114,7 @@ pub(crate) fn insert_smooth(r: &RoadSpec, s: f64) -> Result<crate::LayoutEdit, C
     if tangents[1..n].iter().any(Option::is_none) {
         let (curves, _) = spans(r, Some(s))?;
         let (points, tangents) = controls(&curves);
-        return Ok(crate::LayoutEdit::RoadPath {
-            id: r.id.clone(),
-            points,
-            tangents,
-            radii: vec![],
-        });
+        return Ok((points, tangents));
     }
     let target = r.eval_reference_line(s)?.position;
     let mut i = 0;
@@ -167,12 +163,7 @@ pub(crate) fn insert_smooth(r: &RoadSpec, s: f64) -> Result<crate::LayoutEdit, C
             ])),
         );
     }
-    Ok(crate::LayoutEdit::RoadPath {
-        id: r.id.clone(),
-        points,
-        tangents,
-        radii: vec![],
-    })
+    Ok((points, tangents))
 }
 
 // Return the minor arc from a to b, with the specified tangent at a or b.
@@ -303,7 +294,7 @@ pub(super) fn record_primitive(g: PlanGeometry, record: &mut impl FnMut(f64, f64
     }
 }
 
-fn spans(r: &RoadSpec, cut: Option<f64>) -> Result<(Vec<Cubic>, usize), CoreError> {
+fn spans(r: &AuthoredRoad, cut: Option<f64>) -> Result<(Vec<Cubic>, usize), CoreError> {
     let mut curves = vec![];
     let mut index = None;
     let mut record = |start: f64, end: f64, curve: Cubic| {
@@ -354,34 +345,34 @@ fn controls(curves: &[Cubic]) -> (Vec<Point>, Vec<Option<RoadTangent>>) {
         .unzip()
 }
 
-fn set_spans(r: &mut RoadSpec, curves: &[Cubic]) -> Result<(), CoreError> {
+fn set_spans(r: &mut AuthoredRoad, curves: &[Cubic]) -> Result<(), CoreError> {
     (r.control_points, r.tangents) = controls(curves);
     r.corner_radii.clear();
     rebuild(r)
 }
-fn rebuild(r: &mut RoadSpec) -> Result<(), CoreError> {
+fn rebuild(r: &mut AuthoredRoad) -> Result<(), CoreError> {
     r.geometries = editable_geometry(&r.control_points, &[], &r.tangents)?;
     let last = r.geometries.last().unwrap();
     r.length = last.s + last.length;
     Ok(())
 }
 pub(crate) fn split_smooth(
-    r: &RoadSpec,
+    r: &AuthoredRoad,
     s: f64,
-    a: &mut RoadSpec,
-    b: &mut RoadSpec,
+    a: &mut AuthoredRoad,
+    b: &mut AuthoredRoad,
 ) -> Result<(), CoreError> {
     let (curves, k) = spans(r, Some(s))?;
     set_spans(a, &curves[..k])?;
     set_spans(b, &curves[k..])
 }
-pub(crate) fn explicit(r: &mut RoadSpec) -> Result<(), CoreError> {
+pub(crate) fn explicit(r: &mut AuthoredRoad) -> Result<(), CoreError> {
     set_spans(r, &spans(r, None)?.0)
 }
 pub(crate) fn join_smooth(
-    a: &RoadSpec,
-    b: &RoadSpec,
-    result: &mut RoadSpec,
+    a: &AuthoredRoad,
+    b: &AuthoredRoad,
+    result: &mut AuthoredRoad,
 ) -> Result<(), CoreError> {
     let [h, incoming, _, _, _] = a.tangents.last().unwrap().unwrap().components();
     let [j, _, outgoing, _, _] = b.tangents[0].unwrap().components();

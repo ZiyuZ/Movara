@@ -1,9 +1,10 @@
 //! Import only unambiguous, matching opposing freeway sections. Later edits use
 //! the stored relationship, never proximity between arbitrary nearby roads.
 use super::*;
-use movara_core::road_layout::{DividedRoad, PlanGeometryKind};
+use crate::model::DividedRoad;
+use movara_core::road_layout::PlanGeometryKind;
 
-fn carriageway(r: &RoadSpec) -> bool {
+fn carriageway(r: &AuthoredRoad) -> bool {
     r.junction_id.is_none()
         && r.right_hand_traffic
         && r.ramp_anchor.is_none()
@@ -16,7 +17,7 @@ fn carriageway(r: &RoadSpec) -> bool {
         })
 }
 
-fn candidates(layout: &RoadLayout, automatic: bool) -> Vec<DividedRoad> {
+fn candidates(layout: &ProjectLayout, automatic: bool) -> Vec<DividedRoad> {
     let used: BTreeSet<_> = layout
         .divided_roads
         .iter()
@@ -73,7 +74,7 @@ impl RoadProject {
     }
 }
 
-pub(super) fn recognize(layout: &RoadLayout) -> Vec<DividedRoad> {
+pub(super) fn recognize(layout: &ProjectLayout) -> Vec<DividedRoad> {
     let mut matches = candidates(layout, true);
     let mut counts = BTreeMap::new();
     for group in &matches {
@@ -86,10 +87,10 @@ pub(super) fn recognize(layout: &RoadLayout) -> Vec<DividedRoad> {
 }
 
 pub(super) fn pair(
-    layout: &mut RoadLayout,
+    layout: &mut ProjectLayout,
     id: &str,
     opposite: Option<&str>,
-    undo: &mut Vec<LayoutEdit>,
+    undo: &mut Inverse,
 ) -> Result<(), CoreError> {
     let mut groups = layout.divided_roads.clone();
     let includes = |g: &DividedRoad, road: &str| g.forward == road || g.reverse == road;
@@ -106,13 +107,13 @@ pub(super) fn pair(
             .ok_or_else(|| invalid("Select a divided road"))?;
         groups.remove(i);
     }
-    undo.push(LayoutEdit::DividedRoads {
+    undo.push(HistoryOp::DividedRoads {
         groups: std::mem::replace(&mut layout.divided_roads, groups),
     });
     Ok(())
 }
 
-pub(super) fn validate(layout: &RoadLayout) -> Result<(), CoreError> {
+pub(super) fn validate(layout: &ProjectLayout) -> Result<(), CoreError> {
     if layout.divided_roads.is_empty() {
         return Ok(());
     }
@@ -135,13 +136,13 @@ pub(super) fn validate(layout: &RoadLayout) -> Result<(), CoreError> {
     Ok(())
 }
 
-pub(super) fn prune(layout: &mut RoadLayout, undo: &mut Vec<LayoutEdit>) {
+pub(super) fn prune(layout: &mut ProjectLayout, undo: &mut Inverse) {
     let ids: BTreeSet<_> = layout.roads.iter().map(|r| &r.id).collect();
     let old = layout.divided_roads.clone();
     layout
         .divided_roads
         .retain(|g| ids.contains(&g.forward) && ids.contains(&g.reverse));
     if old.len() != layout.divided_roads.len() {
-        undo.push(LayoutEdit::DividedRoads { groups: old });
+        undo.push(HistoryOp::DividedRoads { groups: old });
     }
 }

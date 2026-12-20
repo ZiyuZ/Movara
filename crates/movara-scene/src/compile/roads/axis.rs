@@ -2,15 +2,15 @@
 use super::*;
 use std::collections::BTreeMap;
 
-pub(crate) fn validate_axis(r: &RoadSpec) -> Result<[(f64, f64); 2], CoreError> {
+pub(crate) fn validate_axis(r: &AuthoredRoad) -> Result<[(f64, f64); 2], CoreError> {
     let s = &r.lane_sections[0];
-    let paint = |l: &movara_core::road_layout::LaneSpec| {
+    let paint = |l: &crate::model::AuthoredLane| {
         l.road_marks.first().is_some_and(|m| m.s_offset == 0.)
             && l.road_marks
                 .windows(2)
                 .all(|w| w[0].s_offset < w[1].s_offset && w[1].s_offset < r.length)
     };
-    let standard = |lanes: &[movara_core::road_layout::LaneSpec], sign: i32| {
+    let standard = |lanes: &[crate::model::AuthoredLane], sign: i32| {
         (r.roundabout || lanes.len() <= 4 + usize::from(section::has_walk(lanes)))
             && lanes.iter().enumerate().all(|(i, l)| {
                 let walk = i + 1 == lanes.len() && section::has_walk(lanes);
@@ -66,7 +66,7 @@ pub(crate) fn validate_axis(r: &RoadSpec) -> Result<[(f64, f64); 2], CoreError> 
         ));
     }
     if r.roundabout {
-        crate::project::roundabout::validate(r)?;
+        crate::compile::roundabout::validate(r)?;
     }
     profile::validate(r)?;
     tapers::validate(r)?;
@@ -179,8 +179,8 @@ pub(super) enum Member {
 }
 
 pub(super) fn divided_axes(
-    layout: &RoadLayout,
-    roads: &[&RoadSpec],
+    layout: &ProjectLayout,
+    roads: &[&AuthoredRoad],
 ) -> Result<BTreeMap<usize, Member>, CoreError> {
     let mut result = BTreeMap::new();
     let member = |id: &str| roads.iter().position(|r| r.id == id);
@@ -222,9 +222,9 @@ pub(super) fn divided_axes(
 impl Axis {
     pub fn crossings(
         &self,
-        road: &RoadSpec,
-        forward: &RoadSpec,
-        roads: &[&RoadSpec],
+        road: &AuthoredRoad,
+        forward: &AuthoredRoad,
+        roads: &[&AuthoredRoad],
     ) -> Result<Vec<Hit>, CoreError> {
         let reverse = roads[self.reverse];
         let mut median = forward.clone();

@@ -1,10 +1,10 @@
 # 从命令行编辑工程
 
-`movara-scene` 读写 v2 参数化道路工程（`*.movara.json`）。命令从标准输入读取修改，向标准输出写入 JSON。失败时向标准错误写入原因。长度以米为单位。
+`movara-scene` 读写 v3 参数化道路工程（`*.movara.json`）。命令从标准输入读取修改，向标准输出写入 JSON。失败时向标准错误写入原因。长度以米为单位。
 
 ## 参数化道路工程
 
-`blank` 新建 v2 空白草稿。`import` 将 OpenDRIVE 转成内部道路定义并编译检查，成功后才写入新文件。保存的是参数化定义和来源记录，打开时可重新编译。空白草稿的 `network_compiled` 为 `false`，添加道路后才能试跑。以下命令在仓库根目录执行，输出路径需尚未使用。
+`blank` 新建 v3 空白草稿。`import` 将 OpenDRIVE 转成内部道路定义并编译检查，成功后才写入新文件。保存的是参数化定义和来源记录，打开时可重新编译。空白草稿的 `network_compiled` 为 `false`，添加道路后可启动仿真。以下命令在仓库根目录执行，输出路径需尚未使用。
 
 ```sh
 cargo build -p movara-scene --bin movara-scene
@@ -14,7 +14,7 @@ cli=.cache/target/debug/movara-scene
 "$cli" .local/town.movara.json validate
 ```
 
-`inspect` 输出完整工程。内部 `layout` 保留道路、车道、路口、标线、信号、对象轮廓和横坡参数。`source` 保存原始 XML、版本与 SHA-256，编译读取 `layout` 和路口控制设置 `controls`，重开时校验原文摘要。导入报告中的 `source_only` 统计部分仅存于原文的元素，例如没有有效长度的标线和无法解释的厂商扩展。`import_warnings` 记录导入时的修正及缺少定义的控制器。横坡参与车道、路面、标线和设施定位。过街路径按步行带或横道轮廓编译，详见[路面与设施](road-model.md#路面与设施)。
+`inspect` 输出完整工程。道路的物理属性位于 `project.layout.roads[].spec`，永久车道段中的车道用 `spec` 保存宽度多项式与标线。历史栈由工程事务管理。`apply` 只接收公开编辑命令。内部 `layout` 保留道路、车道、路口、标线、信号、对象轮廓和横坡参数。`source` 保存原始 XML、版本与 SHA-256，编译读取 `layout` 和路口控制设置 `controls`，重开时校验原文摘要。导入报告中的 `source_only` 统计部分仅存于原文的元素，例如没有有效长度的标线和无法解释的厂商扩展。`import_warnings` 记录导入时的修正及缺少定义的控制器。横坡参与车道、路面、标线和设施定位。过街路径按步行带或横道轮廓编译，详见[路面与设施](road-model.md#路面与设施)。
 
 `apply` 从标准输入接收操作数组。每个批次占用一个撤销步骤。预览、校验和失败的操作保留原文件及其历史。删除最后一条道路后，引用关系完整且没有路口的工程可恢复为空白草稿。
 
@@ -63,8 +63,8 @@ cli=.cache/target/debug/movara-scene
 | `road_object` | `road`、`id`、`set` | 修改独立矩形对象的 `s`、`t`、`z_offset`、`hdg`（弧度）、`length` 和 `width`，保留对象身份 |
 | `lane_access` | `road`、`section`、`lane`、`access` | 替换该车道段的通行限制。每项含 `s_offset`、布尔值 `allow` 和类别数组 `participants`。从段首按里程严格递增，空数组清除限制 |
 | `lane_speeds` | 字符串 `road`、从零开始的 `section`、带符号的 `lane`、`speeds` | 替换该车道段的限速数组。`s_offset` 沿参考线计量，`mps` 为米每秒。空数组清除车道覆盖 |
-| `add_road` | `road`、可选的 `index` | 添加完整内部道路定义，字段与 `inspect` 的 `project.layout.roads` 中的记录一致。省略位置时追加到末尾 |
-| `remove_road` | 字符串 `id` | 移除道路。批次结束时检查其余道路和路口的引用 |
+| `draw_road` | `start`、`end`、`crossing`、`counts`，可选 `through` 和 `target` | 在当前批次分配道路编号。坐标为平面坐标对，车道数依次为正向和反向。吸附时继承端点横断面，`target` 指定自由端车道数 |
+| `delete_selection` | 字符串数组 `ids` | 一次删除选中的源道路，解除相邻道路和路口中的相关引用 |
 
 `junction_movements` 中每个元素指定进口道路 `from`、进口车道 `lane`、出口道路 `to` 和出口车道 `target`。道路使用源道路编号，车道使用带符号的整数。例如 `{"kind":"junction_movements","id":"auto:1+2","links":[{"from":"1","lane":-2,"to":"1","target":-1}]}` 让道路 1 的正向第二车道也可直行到第一车道。原有自动连接继续生效。导入路口也使用源道路编号。例如在 Town10 HD 的路口 `23`，可添加 `{"from":"6","lane":-1,"to":"7","target":-2}`。自交路口还需用 `visits` 指定进口与出口各自的经过次序。例如 `[0,1]` 表示从第一次经过的进口驶向第二次经过的出口。默认值为 `[0,0]`。
 
@@ -129,8 +129,11 @@ echo '{"weather":"Clear","elapsed_s":0}' | "$cli" "$project" evaluate-signs
 | 路网与设施 | 物理路段、普通路口、直接路口和带步行跨接的虚拟路口、路口组、永久与临时车道层、多前驱与多后继、坐标参考和地图偏移 |
 | 信号 | 实体安装位置、逻辑位置、适用车道、标志规则、静态板与可变信息板、依赖、引用、控制器和有效的路口绑定 |
 | 对象 | 重复、轮廓与边框、材质、骨架、停车位、对象引用、桥隧、道岔、站台和外部路面引用。文件资源需要单独交付 |
-| 明确拒绝 | 空工程、依赖 Movara 专用路径的渐变、零宽端点上的车道连接、依赖内部封闭边的路口 |
+| 渐变 | 标准宽度多项式描述路面。专用通行路径、保留车道和涉及零宽端点的双向连接记录由车道的 `userData` 扩展 `movara.transition` 保存 |
+| 明确拒绝 | 空工程、缺少渐变定义的零宽端点连接、依赖内部封闭边的路口 |
 | 仅工程保留 | 控制点、覆盖来源、修订、实验状态、未建模属性、实验配时与未识别的厂商扩展。源文件以 `source` 保存。警告列出已统计的未交换元素，未穷举全部属性 |
+
+含有专用渐变的工程会在导出时提示扩展依赖。Movara 回读时恢复共享、内侧或外侧通行方式。忽略扩展的读取器可以获得路面宽度和受限车道，通行路径可能不同。保留 `.movara.json` 源工程以继续编辑参数和历史。
 
 `validate` 分别统计 `object_repeats`、`object_references`、`road_structures`、`surface_files`、`railroad_switches` 和 `rail_stations`。`surface_files` 统计道路及路口引用次数。缺少控制器定义时工程保留绑定，导出时省略悬空引用并在 `warnings` 中标明路口与控制器。
 

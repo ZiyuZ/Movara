@@ -126,15 +126,14 @@ mod scene_cli {
         assert_eq!(lane.speed_limit_at(12.), 6.);
         let mut saved = invoke(output, &["inspect"], Value::Null, true)["project"].take();
         assert_eq!(saved["source"]["xml"], xml);
-        assert_eq!(saved["layout"]["roads"][0]["name"], "West approach");
+        assert_eq!(saved["layout"]["roads"][0]["spec"]["name"], "West approach");
         let road = saved["layout"]["roads"][0].clone();
-        let addition = invoke(
+        invoke(
             blank.to_str().unwrap(),
             &["apply", "--dry-run"],
             json!([{"kind":"add_road","road":road}]),
-            true,
+            false,
         );
-        assert_eq!(addition["driving_lanes"], 1);
         let compile = |saved: &Value| {
             serde_json::from_value::<movara_scene::RoadProject>(saved.clone())
                 .unwrap()
@@ -144,7 +143,7 @@ mod scene_cli {
         assert!(compile(&saved).is_err());
         saved["source"] = Value::Null;
         assert_eq!(compile(&saved).unwrap().unwrap(), network);
-        saved["layout"]["roads"][0]["lane_sections"][0]["s"] = json!(1.);
+        saved["layout"]["roads"][0]["spec"]["lane_sections"][0]["s"] = json!(1.);
         assert!(compile(&saved).is_err());
         fs::remove_dir_all(dir).unwrap();
     }
@@ -252,7 +251,7 @@ mod scene_cli {
         let result = invoke(
             &undone,
             &["apply", "--output", &branch],
-            json!([{"kind":"remove_road","id":"north"}]),
+            json!([{"kind":"delete_selection","ids":["north"]}]),
             true,
         );
         assert_eq!(result["can_redo"], false);
@@ -285,7 +284,14 @@ mod road_editing {
     fn grid() -> Result<RoadProject, CoreError> {
         let mut p = RoadProject::blank("Grid".into());
         for (a, b) in [([-100., 0.], [100., 0.]), ([0., -100.], [0., 100.])] {
-            let add = p.draw_road(a, None, b, true, [2, 2])?;
+            let add = LayoutEdit::DrawRoad {
+                start: a,
+                through: None,
+                end: b,
+                crossing: true,
+                counts: [2, 2],
+                target: None,
+            };
             edit(&mut p, vec![add])?;
         }
         Ok(p)
@@ -336,10 +342,17 @@ mod road_editing {
 
     #[test]
     fn split_join_and_insert_keep_the_smooth_alignment() -> Result<(), CoreError> {
-        use movara_core::road_layout::RoadTangent;
+        use movara_scene::model::RoadTangent;
         for mixed in [false, true] {
             let mut p = RoadProject::blank("Smooth".into());
-            let add = p.draw_road([0., 0.], None, [160., 0.], true, [2, 2])?;
+            let add = LayoutEdit::DrawRoad {
+                start: [0., 0.],
+                through: None,
+                end: [160., 0.],
+                crossing: true,
+                counts: [2, 2],
+                target: None,
+            };
             edit(&mut p, vec![add])?;
             let mut points = vec![[0., 0.], [80., 20.], [160., 0.]];
             let mut tangents = vec![None, Some(RoadTangent::Linked([0., 25., 25.])), None];

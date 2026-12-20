@@ -36,24 +36,16 @@ impl Join {
     pub(super) fn build(
         &self,
         ends: &[[usize; 2]],
-        roads: &mut Vec<RoadSpec>,
+        roads: &mut Vec<AuthoredRoad>,
     ) -> Result<(), CoreError> {
         let a = ends[self.a.axis][self.a.side];
         let b = ends[self.b.axis][self.b.side];
         let front = self.a.side == 0;
         let back = self.b.side == 0;
-        let mut lanes = section::profile(&roads[a], if front { 0. } else { roads[a].length });
-        let mut walks = section::sidewalks(&roads[a], if front { 0. } else { roads[a].length });
-        if front {
-            walks.reverse();
-            lanes.reverse();
-        }
-        let mut next = section::profile(&roads[b], if back { 0. } else { roads[b].length });
-        let mut other = section::sidewalks(&roads[b], if back { 0. } else { roads[b].length });
-        if !back {
-            other.reverse();
-            next.reverse();
-        }
+        let (mut lanes, walks) =
+            section::oriented_profile(&roads[a], if front { 0. } else { roads[a].length }, front);
+        let (mut next, other) =
+            section::oriented_profile(&roads[b], if back { 0. } else { roads[b].length }, !back);
         if lanes.iter().zip(&next).any(|(x, y)| x.len() != y.len()) {
             return Err(invalid(
                 "Match lane counts at the shared endpoint before joining",
@@ -61,7 +53,7 @@ impl Join {
         }
         if self.trim == 0. {
             let endpoint =
-                |r: &RoadSpec, start| profile::sample(r, if start { 0. } else { r.length });
+                |r: &AuthoredRoad, start| profile::sample(r, if start { 0. } else { r.length });
             let [_, z, g] = endpoint(&roads[a], front);
             let [_, h, k] = endpoint(&roads[b], back);
             if (z - h).abs() > 1e-6 || (g - if front == back { -k } else { k }).abs() > 1e-5 {
@@ -100,7 +92,7 @@ impl Join {
                 "Insufficient sidewalk clearance. Move the road ends or widen the bend",
             ));
         }
-        let mut bend = crate::straight_road(1, [0., 0.], [10., 0.], false)?;
+        let mut bend = crate::compile::construction::straight_road(1, [0., 0.], [10., 0.], false)?;
         section::initialise(&mut bend, lanes.clone());
         bend.id = id;
         bend.name = "Bend".into();
@@ -114,7 +106,7 @@ impl Join {
             if front { p.pitch.tan() } else { -p.pitch.tan() },
             if back { -q.pitch.tan() } else { q.pitch.tan() },
         );
-        let s = &mut bend.lane_sections[0];
+        let s = &mut bend.spec.lane_sections[0];
         for (i, side) in [&mut s.right, &mut s.left].into_iter().enumerate() {
             if walks[i] == 0. || other[i] == 0. {
                 side.pop();
@@ -122,11 +114,7 @@ impl Join {
             lanes[i].push(walks[i]);
             next[i].push(other[i]);
             for ((l, &x), &y) in side.iter_mut().zip(&lanes[i]).zip(&next[i]) {
-                l.widths = if (x - y).abs() < 1e-7 {
-                    section::widths(&[[0., x]], bend.length)?
-                } else {
-                    section::widths(&[[0., x], [bend.length, y]], bend.length)?
-                };
+                l.widths = section::blend_width(x, y, [0., bend.spec.length], bend.spec.length)?;
             }
         }
         let via = roads.len();
@@ -137,7 +125,7 @@ impl Join {
 }
 
 fn link(
-    roads: &mut [RoadSpec],
+    roads: &mut [AuthoredRoad],
     a: usize,
     front: bool,
     b: usize,
@@ -162,7 +150,7 @@ fn link(
     link_lanes(roads, a, front, b, back, &ids)
 }
 fn link_lanes(
-    roads: &mut [RoadSpec],
+    roads: &mut [AuthoredRoad],
     a: usize,
     front: bool,
     b: usize,
@@ -213,10 +201,10 @@ fn link_lanes(
 // An imported road keeps its original geometry, sections, signals and links.
 // Only a free end with coincident lane centres can accept a direct continuation.
 pub(super) fn connect_imports(
-    axes: &[&RoadSpec],
+    axes: &[&AuthoredRoad],
     ends: &[[usize; 2]],
     imported: &[[usize; 2]],
-    roads: &mut [RoadSpec],
+    roads: &mut [AuthoredRoad],
 ) -> Result<(), CoreError> {
     for (i, axis) in axes.iter().enumerate() {
         if !axis.auto_junctions || closed(axis) {
@@ -307,8 +295,8 @@ pub(super) fn connect_imports(
 }
 
 pub(super) fn ramp_cuts(
-    layout: &RoadLayout,
-    axes: &[&RoadSpec],
+    layout: &ProjectLayout,
+    axes: &[&AuthoredRoad],
     cuts: &mut [Vec<Cut>],
 ) -> Result<(), CoreError> {
     let mut gores = vec![Vec::new(); axes.len()];
@@ -321,7 +309,7 @@ pub(super) fn ramp_cuts(
             .position(|r| r.id == anchor.road)
             .ok_or_else(|| invalid("The ramp needs its original straight carriageway"))?;
         let r = axes[i];
-        let guide = crate::ramp_guide(r)?
+        let guide = crate::compile::ramp::ramp_guide(r)?
             .ok_or_else(|| invalid("The ramp needs its original straight carriageway"))?;
         if ramp.auto_junctions
             || ramp.lane_sections.len() != 1
@@ -334,7 +322,7 @@ pub(super) fn ramp_cuts(
         }
         // Only the physical openings and chevrons need exclusive space.
         // Adjacent solid lane lines may join into one continuous marking.
-        let reach = crate::project::ramp::gore_reach(anchor.radius, guide.width);
+        let reach = crate::compile::ramp::gore_reach(anchor.radius, guide.width);
         let s = anchor.station;
         gores[i].push(if anchor.merge {
             (s - reach, s)
@@ -358,8 +346,8 @@ pub(super) fn ramp_cuts(
 }
 
 pub(super) fn connect_ramps(
-    layout: &mut RoadLayout,
-    spans: &BTreeMap<String, crate::RoadSpan>,
+    layout: &mut ProjectLayout,
+    spans: &BTreeMap<String, crate::model::RoadSpan>,
 ) -> Result<(), CoreError> {
     for i in 0..layout.roads.len() {
         let Some(anchor) = layout.roads[i].ramp_anchor.take() else {
@@ -389,7 +377,7 @@ pub(super) fn connect_ramps(
             (before, after)
         };
         let id = format!("ramp:{}", ramp.id);
-        let j = crate::project::ramp::connect(old, through, ramp, id, anchor.merge, anchor.radius)?;
+        let j = crate::compile::ramp::connect(old, through, ramp, id, anchor.merge, anchor.radius)?;
         let lane = j.connections[1].lane_links[0].clone();
         let join = if anchor.merge { lane.to } else { lane.from };
         let p = old.eval_lane_center(0, join, if anchor.merge { 0. } else { old.length })?;
