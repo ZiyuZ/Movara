@@ -1,3 +1,4 @@
+import { useGamepad } from './gamepad'
 import { diagnostic } from '@/i18n'
 import { create } from 'zustand'
 import { toast } from 'sonner'
@@ -33,7 +34,20 @@ export function keyboard(client: SessionClient) {
     let pending = false
     let queued: EgoControl | undefined
 
+    let raf = 0,
+        reverseHeld = false
+    let reverseSource: 'keyboard' | 'gamepad' | undefined
+    let pad = neutral
+    function stopSampling() {
+        if (raf) cancelAnimationFrame(raf)
+        raf = 0
+        reverseHeld = false
+        if (reverseSource === 'gamepad') reverseSource = undefined
+        pad = neutral
+    }
     function invalidate() {
+        stopSampling()
+        reverseSource = undefined
         epoch++
         keys.clear()
         pending = active = locked = false
@@ -69,6 +83,8 @@ export function keyboard(client: SessionClient) {
     }
     const release = () => {
         keys.clear()
+        stopSampling()
+        reverseSource = undefined
         if (active) send(neutral)
     }
     const blocked = () => {
@@ -98,15 +114,59 @@ export function keyboard(client: SessionClient) {
         if (down) keys.add(e.code)
         else keys.delete(e.code)
         if (e.code === 'KeyR' && !down) return
+        mix(e.code === 'KeyR' ? 'keyboard' : undefined)
+    }
+    function mix(toggle?: 'keyboard' | 'gamepad') {
         const has = (a: string, b: string) => Number(keys.has(a) || keys.has(b))
-        const brake = keys.has('Space') ? 1 : has('KeyS', 'ArrowDown') * 0.7
-        const reverse = useInput.getState().reverse
-        send({
-            reverse: e.code === 'KeyR' ? !reverse : reverse,
-            brake,
-            throttle: brake ? 0 : has('KeyW', 'ArrowUp'),
-            steer: has('KeyA', 'ArrowLeft') - has('KeyD', 'ArrowRight'),
-        })
+        const brake = Math.max(pad.brake, keys.has('Space') ? 1 : has('KeyS', 'ArrowDown') * 0.7)
+        const prev = useInput.getState()
+        if (toggle) reverseSource = reverseSource ? undefined : toggle
+        const reverse = reverseSource !== undefined
+        const throttle = brake ? 0 : Math.max(pad.throttle, has('KeyW', 'ArrowUp'))
+        const steer = has('KeyA', 'ArrowLeft') - has('KeyD', 'ArrowRight') || pad.steer
+        if (
+            prev.reverse !== reverse ||
+            prev.steer !== steer ||
+            prev.throttle !== throttle ||
+            prev.brake !== brake
+        )
+            send({ reverse, steer, throttle, brake })
+    }
+    function sample() {
+        raf = 0
+        const connection = useGamepad.getState().pad
+        if (!connection) return
+        if (blocked() || locked || driver === undefined || !document.hasFocus()) return release()
+        const gp = navigator.getGamepads()[connection.index]
+        if (!gp?.connected || gp.id !== connection.id) {
+            // Browsers may drop a device without delivering gamepaddisconnected.
+            useGamepad.setState({ pad: undefined })
+            return
+        }
+        const x = gp.axes[0] ?? 0,
+            axis = Math.max(0, (Math.abs(x) - 0.12) / 0.88)
+        const button = (i: number) => Math.round((gp.buttons[i]?.value ?? 0) * 100) / 100
+        pad = {
+            ...neutral,
+            steer: (-Math.sign(x) * Math.round(axis * (0.45 + 0.55 * axis) * 100)) / 100,
+            throttle: button(7),
+            brake: button(1) > 0.5 ? 1 : button(6),
+        }
+        const reverse = button(0) > 0.5
+        mix(reverse && !reverseHeld ? 'gamepad' : undefined)
+        reverseHeld = reverse
+        schedule()
+    }
+    function schedule() {
+        if (
+            !raf &&
+            useGamepad.getState().pad &&
+            driver !== undefined &&
+            !locked &&
+            !blocked() &&
+            document.hasFocus()
+        )
+            raf = requestAnimationFrame(sample)
     }
     function sync(f: Frame) {
         const ui = useUI.getState()
@@ -126,11 +186,19 @@ export function keyboard(client: SessionClient) {
         }
         locked = !!f.snapshot.active_contacts.length
         if (locked) release()
+        else schedule()
     }
     const focus = () => {
         if (blocked()) release()
+        else schedule()
     }
     function attach() {
+        const detach = useGamepad.subscribe(() => {
+            stopSampling()
+            if (driver !== undefined && !locked && !blocked()) mix()
+            schedule()
+        })
+        window.addEventListener('focus', schedule)
         const unsubscribe = useUI.subscribe((ui, prev) => {
             if (ui.status !== 'connected' || ui.faulted) {
                 invalidate()
@@ -145,6 +213,7 @@ export function keyboard(client: SessionClient) {
                 ui.sessionId !== prev.sessionId
             )
                 release()
+            schedule()
         })
         document.addEventListener('visibilitychange', focus)
         window.addEventListener('keydown', input)
@@ -156,6 +225,8 @@ export function keyboard(client: SessionClient) {
             release()
             invalidate()
             document.removeEventListener('visibilitychange', focus)
+            detach()
+            window.removeEventListener('focus', schedule)
             unsubscribe()
             window.removeEventListener('keydown', input)
             window.removeEventListener('keyup', input)

@@ -1,4 +1,11 @@
 export const en = {
+    '3D street': '3D street',
+    'Buildings and vegetation': 'Buildings and vegetation',
+    '3D models': '3D models',
+    'Simple geometry': 'Simple geometry',
+    'Gamepad': 'Gamepad',
+    'Disconnected pad': 'Disconnected',
+    'Pad bindings': 'Left stick · Steer    RT · Throttle    LT · Brake    A · Reverse    B · Emergency brake',
     'Arms': 'Arms',
     'Curve': 'Curve',
     'Delete road': 'Delete road',

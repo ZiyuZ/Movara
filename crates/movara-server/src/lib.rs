@@ -1,4 +1,6 @@
 //! Shared HTTP and WebSocket simulation host.
+mod assets;
+pub use assets::AssetManifest;
 mod http;
 mod project;
 mod roads;

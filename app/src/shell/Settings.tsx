@@ -1,3 +1,4 @@
+import { useGamepad } from '@/store/gamepad'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Settings2, Settings as Gear, Monitor, SlidersHorizontal } from 'lucide-react'
@@ -50,6 +51,7 @@ export function Settings() {
     const { t, i18n } = useTranslation()
     const [open, setOpen] = useState(false)
     const preference = useTheme((s) => s.preference)
+    const pad = useGamepad((s) => s.pad)
     const p = usePreferences()
     const role = useUI((s) => s.role)
     const save = usePreferences.setState
@@ -116,6 +118,23 @@ export function Settings() {
                             />
                         </TabsContent>
                         <TabsContent value="view">
+                            <h4>{t('3D street')}</h4>
+                            <label className="setting-row">
+                                {t('Buildings and vegetation')}
+                                <Switch
+                                    checked={p.city}
+                                    onCheckedChange={(city) => save({ city })}
+                                />
+                            </label>
+                            <Choice
+                                label={t('3D models')}
+                                value={p.modelQuality}
+                                options={[
+                                    ['auto', t('Automatic')],
+                                    ['geometry', t('Simple geometry')],
+                                ]}
+                                onChange={(modelQuality) => save({ modelQuality })}
+                            />
                             <h4>{t('Map')}</h4>
                             <label className="setting-row">
                                 {t('Orthographic by default')}
@@ -189,6 +208,10 @@ export function Settings() {
                             {role === 'critical_driver' && (
                                 <p>{t('Disconnecting freezes this session.')}</p>
                             )}
+                            <h4>
+                                {t('Gamepad')} · {pad?.id ?? t('Disconnected pad')}
+                            </h4>
+                            <p>{t('Pad bindings')}</p>
                             <h4>{t('Driving keys')}</h4>
                             <p>
                                 {t(

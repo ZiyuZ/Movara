@@ -10,6 +10,9 @@ struct Options {
     /// Preload a project and create its first session.
     #[arg(long)]
     scene: Option<PathBuf>,
+    /// Optional GLB library root (defaults to .local/assets).
+    #[arg(long, default_value = ".local/assets")]
+    assets_dir: PathBuf,
     /// Default initial conditions for new sessions.
     #[arg(long)]
     scenario: Option<PathBuf>,
@@ -36,7 +39,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         Mode::Lockstep
     };
-    let host = Host::new(mode, args.dt, scenario)?;
+    let host = Host::new(mode, args.dt, scenario)?.with_assets(&args.assets_dir)?;
     let listener = tokio::net::TcpListener::bind(args.listen).await?;
     if let Some(path) = args.scene {
         let project = host.load(Source::Path(path)).await?;

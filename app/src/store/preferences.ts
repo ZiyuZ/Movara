@@ -3,6 +3,8 @@ import { persist } from 'zustand/middleware'
 import type { ClientRole, Mode } from '@/generated'
 
 interface Preferences {
+    city: boolean
+    modelQuality: 'auto' | 'geometry'
     ortho: boolean
     scale: boolean
     clock: Mode
@@ -13,6 +15,8 @@ interface Preferences {
 export const usePreferences = create<Preferences>()(
     persist<Preferences>(
         () => ({
+            city: true,
+            modelQuality: 'auto',
             ortho: true,
             scale: true,
             clock: 'realtime',

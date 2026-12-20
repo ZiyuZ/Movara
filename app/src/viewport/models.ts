@@ -1,0 +1,408 @@
+import {
+    AnimationClip,
+    AnimationMixer,
+    Box3,
+    Group,
+    LoadingManager,
+    Material,
+    Matrix4,
+    MathUtils,
+    Mesh,
+    MeshStandardMaterial,
+    Object3D,
+    Quaternion,
+    Raycaster,
+    SkinnedMesh,
+    Texture,
+    Vector3,
+} from 'three'
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { clone } from 'three/addons/utils/SkeletonUtils.js'
+import { apiBase } from '@/api/http'
+import type { AssetManifest, EntitySnapshot } from '@/generated'
+
+const library = {
+    vehicles: ['audietron', 'toyotaprius', 'bmwgrantourer', 'audia2', 'citroenc3', 'nissanmicra'],
+    two_wheelers: ['roadbike', 'leisurebike'],
+    pedestrians: ['asiaf01_g2', 'asiam01_g2'],
+    animations: ['AS_GEN2_idle', 'AS_male2_WalkCicle0E', 'AS_Girl_runCicle0E'],
+}
+type Category = Exclude<keyof AssetManifest, 'animations'>
+export type BikeFit = { seat: Vector3; hand: Vector3; crank: Vector3 }
+export type Lamps = { height: number; inner: number; outer: number }
+type Template = {
+    lamps?: Lamps
+    scene: Group
+    size: Vector3
+    offset: Vector3
+    angle: number
+    clips: AnimationClip[]
+    bike?: BikeFit
+}
+function release(scene: Object3D, shared = false) {
+    const textures = new Set<Texture>(),
+        materials = new Set<Material>()
+    scene.traverse((o) => {
+        if (o instanceof SkinnedMesh) o.skeleton.dispose()
+        if (shared || !(o instanceof Mesh)) return
+        o.geometry.dispose()
+        for (const mat of Array.isArray(o.material) ? o.material : [o.material]) materials.add(mat)
+    })
+    for (const mat of materials) {
+        for (const t of Object.values(mat)) if (t instanceof Texture) textures.add(t)
+        mat.dispose()
+    }
+    for (const t of textures) {
+        t.dispose()
+        if (t.image instanceof ImageBitmap) t.image.close()
+    }
+}
+async function load(path: string, signal: AbortSignal) {
+    const url = new URL('assets/' + path.split('/').map(encodeURIComponent).join('/'), apiBase)
+    const result = await fetch(url, { signal })
+    if (!result.ok) throw Error('Unavailable model')
+    const manager = new LoadingManager()
+    manager.setURLModifier((uri) => {
+        if (!/^(blob:|data:)/.test(uri)) throw Error('Expected a self-contained GLB')
+        return uri
+    })
+    return new GLTFLoader(manager).parseAsync(await result.arrayBuffer(), '')
+}
+
+const point = new Vector3(),
+    up = new Vector3(0, 1, 0)
+function tail(scene: Group, box: Box3, size: Vector3, path: string) {
+    const height = path.endsWith('audietron.glb')
+        ? 0.632
+        : path.endsWith('bmwgrantourer.glb')
+          ? 0.59
+          : 0.55
+    const ray = new Raycaster()
+    function reach(z: number) {
+        ray.set(
+            new Vector3(box.min.x - 1, box.min.y + size.y * height, box.min.z + size.z * (z + 0.5)),
+            new Vector3(1, 0, 0),
+        )
+        const hit = ray.intersectObject(scene, true)[0]
+        return Math.min(0.095, Math.max(0, (hit ? hit.distance - 1 : 0) / size.x))
+    }
+    return { height, inner: reach(0.25), outer: reach(0.41) }
+}
+function prepare(scene: Group, kind: Category, clips: AnimationClip[], path: string) {
+    scene.updateMatrixWorld(true)
+    // Bounding boxes have no front/back polarity. Measure semantic joints in bind space.
+    const names =
+        kind === 'vehicles'
+            ? ['Wheel_Front_Left', 'Wheel_Rear_Left']
+            : kind === 'two_wheelers'
+              ? ['FrontWheelGeo', 'RearWheelGeo']
+              : ['crl_toeEnd__L', 'crl_foot__L']
+    const [front, back] = names.map((n) => scene.getObjectByName(n))
+    if (!front || !back) return
+    const direction = front.getWorldPosition(new Vector3()).sub(back.getWorldPosition(point))
+    const human = kind === 'pedestrians'
+    const angle = human
+        ? (Math.sign(direction.z) * Math.PI) / 2
+        : Math.atan2(direction.z, direction.x)
+    const box = new Box3().setFromObject(scene, true)
+    const size = box.getSize(new Vector3()),
+        offset = box.getCenter(new Vector3()).negate()
+    offset.y = -box.min.y
+    if (!Number.isFinite(size.length()) || Math.min(size.x, size.y, size.z) <= 0) return
+    if (human) {
+        if (
+            clips.length !== 3 ||
+            clips.some((c) => c.tracks.some((t) => !scene.getObjectByName(t.name.split('.')[0])))
+        )
+            return
+        offset.x = offset.z = 0
+    }
+    scene.traverse((o) => {
+        if (!(o instanceof Mesh)) return
+        o.castShadow = o.receiveShadow = true
+        const mat = o.material
+        if (mat instanceof MeshStandardMaterial) {
+            mat.metalness = Math.min(mat.metalness, human ? 0.05 : 0.43)
+            mat.roughness = Math.max(0.28, mat.roughness)
+            // Keep isolated non-finite imported PBR samples out of the HDR bloom pyramid.
+            mat.onBeforeCompile = (shader) => {
+                shader.fragmentShader = shader.fragmentShader.replace(
+                    '#include <opaque_fragment>',
+                    `if(any(isnan(outgoingLight))||any(isinf(outgoingLight)))outgoingLight=diffuseColor.rgb;
+                    #include <opaque_fragment>`,
+                )
+            }
+            if (/CarPaint/i.test(mat.name) && !mat.map)
+                mat.color.set(
+                    path.includes('toyota')
+                        ? '#8e3732'
+                        : path.includes('bmw')
+                          ? '#253c55'
+                          : '#abb4bb',
+                )
+        }
+    })
+    const anchor = (name: string) =>
+        scene
+            .getObjectByName(name)
+            ?.getWorldPosition(new Vector3())
+            .add(offset)
+            .multiplyScalar(Math.min(1.85 / size.x, 1.065 / size.y))
+    const seat = anchor('Seat'),
+        hand = anchor('HandlerRightSocket'),
+        crank = anchor('PedalsGeo')
+    const bike = seat && hand && crank ? { seat, hand, crank } : undefined
+    if (kind === 'two_wheelers' && !bike) return
+    return {
+        scene,
+        size,
+        offset,
+        angle,
+        clips,
+        bike,
+        lamps: kind === 'vehicles' ? tail(scene, box, size, path) : undefined,
+    }
+}
+
+// Sample the sole in bind pose once. Reusing these vertices avoids recomputing a
+// full animated bounding box, including the thousands of face vertices, every tick.
+const soleCache = new WeakMap<SkinnedMesh['geometry'], number[]>()
+function gait(body: Object3D, clips: AnimationClip[]) {
+    const soles: { mesh: SkinnedMesh; indices: number[] }[] = []
+    const inverse = new Matrix4()
+    body.updateMatrixWorld(true)
+    body.traverse((mesh) => {
+        if (!(mesh instanceof SkinnedMesh)) return
+        let indices = soleCache.get(mesh.geometry)
+        if (!indices) {
+            const samples: number[] = []
+            for (let i = 0; i < mesh.geometry.attributes.position.count; i++) {
+                if (mesh.getVertexPosition(i, point).applyMatrix4(mesh.matrixWorld).y < 0.035)
+                    samples.push(i)
+            }
+            indices = samples.filter((_, i) => i % Math.ceil(samples.length / 60) === 0)
+            soleCache.set(mesh.geometry, indices)
+        }
+        if (indices.length) soles.push({ mesh, indices })
+    })
+    const mixer = new AnimationMixer(body)
+    const actions = clips.map((c) => mixer.clipAction(c).play())
+    return {
+        mixer,
+        update(speed: number, phase: number, time: number) {
+            const moving = MathUtils.smoothstep(speed, 0.01, 0.52),
+                run = MathUtils.smoothstep(speed, 1.9, 3.3)
+            actions[0].weight = 1 - moving
+            actions[1].weight = moving - run
+            actions[2].weight = run
+            actions.forEach((a, i) => {
+                const d = a.getClip().duration
+                a.time = i ? MathUtils.euclideanModulo(phase / (2 * Math.PI), 1) * d : time % d
+            })
+            mixer.update(0)
+            // Refresh the new actor pose, then let SkinnedMesh update its inverse bind matrix.
+            body.parent?.updateWorldMatrix(true, false)
+            body.updateMatrixWorld(true)
+            inverse.copy(body.matrixWorld).invert()
+            let floor = Infinity
+            for (const { mesh, indices } of soles) {
+                for (const i of indices)
+                    floor = Math.min(
+                        floor,
+                        mesh
+                            .getVertexPosition(i, point)
+                            .applyMatrix4(mesh.matrixWorld)
+                            .applyMatrix4(inverse).y,
+                    )
+            }
+            if (Number.isFinite(floor)) body.position.y = -floor
+        },
+    }
+}
+
+function instance(template: Template) {
+    const root = new Group(),
+        basis = new Group(),
+        body = clone(template.scene)
+    const walk = template.clips.length ? gait(body, template.clips) : undefined
+    const wheels: {
+        node: Object3D
+        rest: Quaternion
+        axis: Vector3
+        radius: number
+        front: boolean
+    }[] = []
+    body.traverse((node) => {
+        if (!/^(Wheel_(Front|Rear)_(Left|Right)|(Front|Rear)WheelGeo)$/.test(node.name)) return
+        const axis = new Vector3(0, 0, 1).applyQuaternion(
+            node.getWorldQuaternion(new Quaternion()).invert(),
+        )
+        const radius = node.getWorldPosition(point).y + template.offset.y
+        if (radius > 0.1)
+            wheels.push({
+                node,
+                rest: node.quaternion.clone(),
+                axis,
+                radius,
+                front: node.name.includes('Front'),
+            })
+    })
+    basis.rotation.y = template.angle
+    body.position.copy(template.offset)
+    root.add(basis)
+    basis.add(body)
+    const crank = body.getObjectByName('PedalsGeo')
+    const pedal = crank && {
+        node: crank,
+        rest: crank.quaternion.clone(),
+        axis: new Vector3(0, 0, 1).applyQuaternion(
+            crank.getWorldQuaternion(new Quaternion()).invert(),
+        ),
+    }
+    return { root, body, walk, wheels, template, pedal }
+}
+type Instance = ReturnType<typeof instance>
+const spin = new Quaternion()
+
+export class ModelLibrary {
+    group = new Group()
+    private templates = new Map<string, Template>()
+    private available: Record<Category, string[]> = {
+        vehicles: [],
+        two_wheelers: [],
+        pedestrians: [],
+    }
+    private instances = new Map<number, Instance>()
+    private abort = new AbortController()
+    private requested = new Set<string>()
+    private animationFiles: string[] = []
+    private clips?: Promise<AnimationClip[]>
+    async start() {
+        const response = await fetch(new URL('assets/manifest', apiBase), {
+            signal: this.abort.signal,
+        })
+        if (!response.ok) return
+        const manifest: AssetManifest = await response.json()
+        const paths = (kind: keyof AssetManifest) =>
+            library[kind].flatMap((name) =>
+                manifest[kind].filter((s) => s.endsWith('/' + name + '.glb')).slice(0, 1),
+            )
+        this.animationFiles = paths('animations')
+        if (this.animationFiles.length === 3) this.available.pedestrians = paths('pedestrians')
+        this.available.vehicles = paths('vehicles')
+        this.available.two_wheelers = paths('two_wheelers')
+    }
+    private async motions() {
+        const clips: AnimationClip[] = []
+        for (const path of this.animationFiles) {
+            const gltf = await load(path, this.abort.signal)
+            release(gltf.scene)
+            const clip = gltf.animations[0]
+            if (!clip) return []
+            // Gen2 clips can carry child-sized bone translations. Keep the adult bind lengths.
+            const tracks = clip.tracks.filter((t) => t.name.endsWith('.quaternion'))
+            if (!tracks.length) return []
+            clips.push(new AnimationClip(clip.name, clip.duration, tracks))
+        }
+        return clips
+    }
+    private async request(path: string, kind: Category) {
+        this.requested.add(path)
+        const signal = this.abort.signal
+        const clips = kind === 'pedestrians' ? await (this.clips ??= this.motions()) : []
+        if (signal.aborted) return
+        const { scene } = await load(path, signal)
+        try {
+            const model = !signal.aborted && prepare(scene, kind, clips, path)
+            if (model) this.templates.set(path, model)
+        } finally {
+            if (!this.templates.has(path)) release(scene)
+        }
+    }
+    lamps(id: number) {
+        return this.instances.get(id)?.template.lamps
+    }
+    bikeFit(id: number) {
+        return this.instances.get(id)?.template.bike
+    }
+    begin() {
+        for (const item of this.instances.values()) item.root.visible = false
+    }
+    show(e: EntitySnapshot, pose: Object3D, travel: number, time: number, camera: Vector3) {
+        const human = e.kind === 'Pedestrian',
+            bike = e.kind === 'Cyclist'
+        const category = human ? 'pedestrians' : bike ? 'two_wheelers' : 'vehicles'
+        const files = this.available[category]
+        if (
+            !files.length ||
+            pose.position.distanceToSquared(camera) > (human ? 45 : bike ? 62 : 105) ** 2
+        )
+            return false
+        const key = files[(e.id - 1) % files.length]
+        const template = this.templates.get(key)
+        if (!template) {
+            // Only request a model the first time an actor enters its near field.
+            if (!this.requested.has(key))
+                void this.request(key, category).catch((err) => {
+                    if (!this.abort.signal.aborted)
+                        console.warn('Optional GLB unavailable', key, err)
+                })
+            return false
+        }
+        let item = this.instances.get(e.id)
+        if (item && item.template !== template) {
+            this.remove(e.id, item)
+            item = undefined
+        }
+        if (!item) {
+            item = instance(template)
+            this.instances.set(e.id, item)
+            this.group.add(item.root)
+            item.root.name = key
+            item.root.traverse((o) => {
+                o.userData.actor = e.id
+            })
+        }
+        const { root, wheels, walk } = item
+        root.visible = true
+        root.position.copy(pose.position)
+        root.quaternion.copy(pose.quaternion)
+        const size = template.size
+        if (human) root.scale.setScalar(e.height / size.y)
+        else if ('Rectangle' in e.footprint) {
+            const { length, width } = e.footprint.Rectangle
+            if (bike) root.scale.setScalar(Math.min(length / size.x, 1.065 / size.y))
+            else root.scale.set(length / size.x, e.height / size.y, width / size.z)
+        }
+        for (const w of wheels) {
+            w.node.quaternion
+                .copy(w.rest)
+                .multiply(spin.setFromAxisAngle(w.axis, -travel / (w.radius * root.scale.y)))
+            if (w.front && !bike)
+                w.node.quaternion.premultiply(spin.setFromAxisAngle(up, e.steering_angle))
+        }
+        const pedal = item.pedal
+        if (pedal)
+            pedal.node.quaternion
+                .copy(pedal.rest)
+                .multiply(spin.setFromAxisAngle(pedal.axis, (-travel * 2 * Math.PI) / 3.7))
+        walk?.update(e.speed, travel, time)
+        return true
+    }
+    private remove(id: number, item: Instance) {
+        item.walk?.mixer.stopAllAction()
+        item.walk?.mixer.uncacheRoot(item.body)
+        release(item.body, true)
+        this.group.remove(item.root)
+        this.instances.delete(id)
+    }
+    end() {
+        for (const [id, item] of this.instances) if (!item.root.visible) this.remove(id, item)
+    }
+    dispose() {
+        this.abort.abort()
+        for (const [id, item] of this.instances) this.remove(id, item)
+        for (const model of this.templates.values()) release(model.scene)
+        this.templates.clear()
+    }
+}

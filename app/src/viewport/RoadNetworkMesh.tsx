@@ -1,7 +1,8 @@
 import { frameBuffer } from '@/store/frameBuffer'
 import { useTheme } from '@/store/theme'
 import { useCamera } from '@/store/camera'
-import { useRef } from 'react'
+import { streetTextures } from './textures'
+import { useRef, useEffect, useMemo } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { DoubleSide, type Vector3, type MeshStandardMaterial, Color, MathUtils } from 'three'
 import type { NetworkView } from '@/generated'
@@ -15,6 +16,14 @@ const landscape = new Color('#798b80'),
     day = new Color('#a5b69d'),
     paper = new Color('#edf1f3')
 export function RoadNetworkMesh({ view, center, layers }: MapProps & Layers) {
+    const { lawn, stone } = useMemo(streetTextures, [])
+    useEffect(
+        () => () => {
+            lawn.dispose()
+            stone.dispose()
+        },
+        [lawn, stone],
+    )
     const dark = useTheme((s) => s.theme === 'dark')
     const pavement = useRef<MeshStandardMaterial>(null)
     const water = useRef({ value: 0 })
@@ -52,7 +61,7 @@ export function RoadNetworkMesh({ view, center, layers }: MapProps & Layers) {
                 receiveShadow
             >
                 <planeGeometry args={[12000, 12000]} />
-                <meshStandardMaterial ref={terrain} roughness={1} depthWrite={false} />
+                <meshStandardMaterial ref={terrain} map={lawn} roughness={1} depthWrite={false} />
             </mesh>
             {layers.map(({ positions, colors }, i) => (
                 <mesh key={i} receiveShadow renderOrder={i}>
@@ -65,6 +74,7 @@ export function RoadNetworkMesh({ view, center, layers }: MapProps & Layers) {
                         onBeforeCompile={
                             i === 0
                                 ? (shader) => {
+                                      shader.uniforms.grain = { value: stone }
                                       shader.uniforms.cover = water.current
                                       shader.uniforms.frost = frost.current
                                       shader.vertexShader =
@@ -74,10 +84,14 @@ export function RoadNetworkMesh({ view, center, layers }: MapProps & Layers) {
                                               '#include <begin_vertex>\ngroundXZ=position.xz;',
                                           )
                                       shader.fragmentShader =
-                                          'varying vec2 groundXZ; uniform float cover,frost;\n' +
+                                          'varying vec2 groundXZ; uniform sampler2D grain; uniform float cover,frost;\n' +
                                           shader.fragmentShader.replace(
                                               '#include <roughnessmap_fragment>',
                                               `#include <roughnessmap_fragment>
+                            vec3 sampleGrain=texture2D(grain,groundXZ*.25).rgb;
+                            float grit=(vColor.r>.24?sampleGrain.g:sampleGrain.r)-.5;
+                            diffuseColor.rgb*=1.+grit*(vColor.r>.24?1.45:1.1);
+                            roughnessFactor=clamp(roughnessFactor+(sampleGrain.b-.5)*.23,.08,1.);
                             diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.56,.63,.72),frost*(vColor.r<.1?.64:.88));
                             float pool=0.;
                             if(cover>0. && vColor.r<.1){
@@ -93,6 +107,15 @@ export function RoadNetworkMesh({ view, center, layers }: MapProps & Layers) {
                                 diffuseColor.rgb+=vec3(.105,.14,.18)*pool*grazing*grazing;
                             }`,
                                           )
+                                      shader.fragmentShader = shader.fragmentShader.replace(
+                                          '#include <normal_fragment_maps>',
+                                          `#include <normal_fragment_maps>
+                                      vec3 dx=dFdx(vViewPosition),dy=dFdy(vViewPosition);
+                                      vec3 s=cross(dy,normal),t=cross(normal,dx);
+                                      float det=dot(dx,s);
+                                      vec3 bump=sign(det)*(dFdx(grit)*s+dFdy(grit)*t);
+                                      normal=normalize(normal+bump*.005*(1.-pool)*(1.-frost)/max(1e-6,abs(det)));`,
+                                      )
                                   }
                                 : undefined
                         }

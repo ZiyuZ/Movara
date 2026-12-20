@@ -166,11 +166,13 @@ Rust 的 `RoadProject::build` 和 `transact_build` 返回 `SceneBuild`。工作�
 
 ## 共享运行服务
 
-[启动命令](development.md#共享仿真服务)默认监听 `127.0.0.1:8765`。协议版本为 3。HTTP 使用 JSON，WebSocket 使用 JSON 文本帧。空载启动时工程和会话列表均为空，`--scene` 会在启动时加载工程并创建一个会话。
+[启动命令](development.md#共享仿真服务)默认监听 `127.0.0.1:8765`。协议版本为 3。HTTP 控制接口使用 JSON，WebSocket 使用 JSON 文本帧。空载启动时工程和会话列表均为空，`--scene` 会在启动时加载工程并创建一个会话。
 
 | HTTP 路径 | 方法和结果 |
 | --- | --- |
 | `/api/health` | `GET` 返回 `status`、`protocol_version`、`projects` 和 `sessions` 两项计数 |
+| `/api/assets/manifest` | `GET` 返回 `AssetManifest`，按 `vehicles`、`two_wheelers`、`pedestrians`、`animations` 分组列出 GLB 相对路径 |
+| `/api/assets/{*path}` | `GET` 按清单路径读取 `model/gltf-binary`，浏览器私有缓存有效期一小时 |
 | `/api/projects` | `GET` 列出工程。`POST` 加载工程，返回 `project_id`、`revision`、`editable`、名称和路网统计 |
 | `/api/projects/{id}/network-view` | `GET` 返回可直接绘制的 `NetworkView` |
 | `/api/projects/{id}/road-state` | `GET` 返回编辑权限、修订、撤销与重做状态、道路与路口摘要、审查提示 |
@@ -188,6 +190,8 @@ Rust 的 `RoadProject::build` 和 `transact_build` 返回 `SceneBuild`。工作�
 | `/api/sessions/{id}` | `GET` 返回摘要与最新快照。`DELETE` 结束会话并断开订阅 |
 | `/api/sessions/{id}/network-view` | `GET` 返回该会话创建时固定的路网视图 |
 | `/api/sessions/{id}/reset` | `POST` 提交当前运行身份，如 `{"run_id":"0f037d27-e6a1-4705-a893-20ca2318a892"}`，返回新运行的首帧 |
+
+资产根目录由 `--assets-dir <PATH>` 指定，默认使用服务进程工作目录下的 `.local/assets`。启动时扫描根目录及 `carla/` 下的四类子目录，目录缺失时返回空清单。更新本地文件后重启服务可刷新清单。服务仅流式读取清单内的普通文件，打开时将路径解析限制在资产根目录内。可访问该服务的客户端都能下载清单中的文件，部署时应使用有权向这些客户端分发的资产。
 
 加载时提交 `{"path":"assets/maps/HarborAvenue.movara.json"}`，路径由服务端解析。可用后缀为 `.movara.json`、`.xodr` 和 `.movara.scene`。直接提交内容时，用 `project` 字段传 v3 工程对象或用 `xodr` 字段传 XML 字符串。请求体上限为 64 MiB。
 

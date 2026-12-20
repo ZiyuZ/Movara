@@ -1,7 +1,9 @@
+import { usePreferences } from '@/store/preferences'
+import { ModelLibrary, type BikeFit, type Lamps } from './models'
 import { curbHeight } from './surfaces'
 import { recorder } from '@/store/recorder'
-import { useMemo, useRef, useState } from 'react'
-import { extend, useFrame } from '@react-three/fiber'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { extend, useFrame, type ThreeEvent } from '@react-three/fiber'
 import { VehicleGeometry } from './VehicleGeometry'
 import { Color, DoubleSide, DynamicDrawUsage, InstancedMesh, Object3D, type Vector3 } from 'three'
 import type { EntitySnapshot, RoadHazard } from '@/generated'
@@ -33,8 +35,9 @@ const capacity = {
     trim: 28,
     wheel: 8,
     lamp: 8,
-    limb: 7,
-    head: 2,
+    // A detailed rider has a torso, eight limb segments, head, helmet and two hands.
+    limb: 9,
+    head: 4,
     tire: 2,
     cone: 1,
     rubble: 1,
@@ -235,6 +238,93 @@ class Actors {
             }
         }
     }
+    rearLights(e: EntitySnapshot, blink: boolean, lamps?: Lamps) {
+        if (!lamps || !('Rectangle' in e.footprint)) return
+        const { length: l, width: w } = e.footprint.Rectangle
+        const y = lamps.height * e.height
+        const slope = ((lamps.outer - lamps.inner) * l) / (0.16 * w)
+        for (const side of sides) {
+            const angle = side * Math.atan(slope)
+            if (e.brake_light)
+                this.add(
+                    'lamp',
+                    red,
+                    (-0.5 + lamps.inner) * l + slope * 0.06 * w - 0.018,
+                    y,
+                    side * 0.31 * w,
+                    0.045,
+                    0.05,
+                    0.143 * w,
+                    0,
+                    0,
+                    angle,
+                )
+            if (blink && (side === -1 ? e.left_blinker : e.right_blinker))
+                this.add(
+                    'lamp',
+                    amber,
+                    (-0.5 + lamps.outer) * l - 0.018,
+                    y,
+                    side * 0.41 * w,
+                    0.05,
+                    0.064,
+                    0.096,
+                    0,
+                    0,
+                    angle,
+                )
+        }
+    }
+    rider(e: EntitySnapshot, travel: number, { seat, hand, crank }: BikeFit) {
+        const phase = (travel * 2 * Math.PI) / 3.7,
+            shirt = paints[(e.id + 1) % paints.length]
+        const x = seat.x + 0.065,
+            y = seat.y + 0.025
+        const shoulder = x + 0.286,
+            top = y + 0.4
+        this.add('limb', shirt, (x + shoulder) / 2, (y + top) / 2, 0, 0.264, 0.538, 0.4, 0, -0.62)
+        this.add('head', colors.skin, shoulder + 0.08, top + 0.118, 0, 0.202, 0.254, 0.207)
+        this.add('head', colors.helmet, shoulder + 0.073, top + 0.205, 0, 0.255, 0.15, 0.235)
+        const limb = (
+            x1: number,
+            y1: number,
+            x2: number,
+            y2: number,
+            z: number,
+            r: number,
+            color: Color,
+        ) => {
+            this.add(
+                'limb',
+                color,
+                (x1 + x2) / 2,
+                (y1 + y2) / 2,
+                z,
+                r,
+                Math.hypot(x1 - x2, y1 - y2) + 0.033,
+                r,
+                0,
+                -Math.atan2(x2 - x1, y2 - y1),
+            )
+        }
+        for (const side of sides) {
+            const footX = crank.x + side * 0.179 * Math.cos(phase) - 0.042
+            const footY = crank.y - side * 0.179 * Math.sin(phase) + 0.065
+            const reach = Math.hypot(footX - x, y - footY)
+            const bend = Math.sqrt(Math.max(0, 0.452 ** 2 - reach ** 2 * 0.25))
+            const kneeX = (x + footX) / 2 + (bend * (y - footY)) / reach
+            const kneeY = (y + footY) / 2 + (bend * (footX - x)) / reach
+            limb(x, y, kneeX, kneeY, 0.113 * side, 0.157, dark)
+            limb(kneeX, kneeY, footX, footY, 0.113 * side, 0.11, dark)
+            this.add('trim', tire, footX + 0.044, footY, 0.114 * side, 0.224, 0.09, 0.105)
+            const elbow = shoulder - 0.024,
+                mid = (top + hand.y) / 2 - 0.052,
+                z = side * 0.164
+            limb(shoulder, top, elbow, mid, z, 0.115, shirt)
+            limb(elbow, mid, hand.x, hand.y, z, 0.084, shirt)
+            this.add('head', dark, hand.x, hand.y, side * hand.z, 0.09, 0.1, 0.088)
+        }
+    }
     person(e: EntitySnapshot, phase: number) {
         const bike = e.kind === 'Cyclist'
         const travel = phase
@@ -388,6 +478,21 @@ class Actors {
 }
 
 export function DynamicActors({ center }: { center: Vector3 }) {
+    const quality = usePreferences((s) => s.modelQuality)
+    const running = useUI((s) => s.mode === 'drive' || s.mode === 'simulate')
+    const [models, setModels] = useState<ModelLibrary>()
+    useEffect(() => {
+        if (quality !== 'auto' || !running) {
+            setModels(undefined)
+            return
+        }
+        const library = new ModelLibrary()
+        setModels(library)
+        void library.start().catch(() => {
+            /* Offline or no optional library. */
+        })
+        return () => library.dispose()
+    }, [quality, running])
     const actors = useMemo(() => new Actors(), [])
     const [limit, setLimit] = useState(128)
     const requested = useRef(limit)
@@ -395,12 +500,13 @@ export function DynamicActors({ center }: { center: Vector3 }) {
         () => keys.map((key) => (mesh: InstancedMesh | null) => actors.bind(key, mesh)),
         [actors],
     )
-    useFrame(({ clock }) => {
+    useFrame(({ clock, camera }) => {
         if (!useCamera.getState().street) return
         const mode = useUI.getState().mode
         const sample =
             mode === 'simulate' || mode === 'drive' ? sampleForRender(clock.elapsedTime) : undefined
         for (const m of actors.meshes.values()) m.count = 0
+        models?.begin()
         if (!sample) return
         const { from, to, alpha } = sample
         const { entities, hazards, active_contacts } = to.snapshot
@@ -433,7 +539,12 @@ export function DynamicActors({ center }: { center: Vector3 }) {
             const b = recorder.phase(to, k) ?? e.id
             const start = a === e ? b : (recorder.phase(from, i) ?? b)
             const travel = start + (b - start) * alpha
-            if (e.kind === 'Pedestrian' || e.kind === 'Cyclist') actors.person(e, travel)
+            const detailed = models?.show(e, root, travel, time, camera.position) ?? false
+            if (e.kind === 'Cyclist' || e.kind === 'Pedestrian') {
+                const bike = detailed && models?.bikeFit(e.id)
+                if (bike) actors.rider(e, travel, bike)
+                else if (!detailed) actors.person(e, travel)
+            } else if (detailed) actors.rearLights(e, blink, models?.lamps(e.id))
             else
                 actors.car(
                     e,
@@ -458,6 +569,7 @@ export function DynamicActors({ center }: { center: Vector3 }) {
             }
         }
 
+        models?.end()
         for (const h of hazards) {
             actors.id = 0
             toThree(h.pose.position, root.position).sub(center)
@@ -474,31 +586,51 @@ export function DynamicActors({ center }: { center: Vector3 }) {
             m.boundingSphere = null
         }
     })
-    return keys.map((key, i) => (
-        <instancedMesh
-            key={key}
-            name={key}
-            ref={refs[i]}
-            frustumCulled={false}
-            args={[undefined, undefined, limit * capacity[key]]}
-            castShadow={key !== 'halo' && key !== 'lamp'}
-            onClick={(event) => {
-                const id = actors.ids.get(key)?.[event.instanceId ?? -1]
-                if (!useCamera.getState().street || !id || event.delta > 4) return
-                event.stopPropagation()
-                selectEntity(id)
-            }}
-        >
-            {parts[key]}
-            {key === 'lamp' || key === 'halo' ? (
-                <meshBasicMaterial side={DoubleSide} toneMapped={false} />
-            ) : (
-                <meshStandardMaterial
-                    flatShading={key === 'body' || key === 'cabin'}
-                    roughness={key === 'cabin' ? 0.21 : 0.59}
-                    metalness={key === 'body' ? 0.24 : 0.08}
+    return (
+        <>
+            {models && (
+                <primitive
+                    object={models.group}
+                    dispose={null}
+                    onClick={(event: ThreeEvent<MouseEvent>) => {
+                        if (
+                            !useCamera.getState().street ||
+                            event.delta > 4 ||
+                            !event.object.userData.actor
+                        )
+                            return
+                        event.stopPropagation()
+                        selectEntity(event.object.userData.actor)
+                    }}
                 />
             )}
-        </instancedMesh>
-    ))
+            {keys.map((key, i) => (
+                <instancedMesh
+                    key={key}
+                    name={key}
+                    ref={refs[i]}
+                    frustumCulled={false}
+                    args={[undefined, undefined, limit * capacity[key]]}
+                    castShadow={key !== 'halo' && key !== 'lamp'}
+                    onClick={(event) => {
+                        const id = actors.ids.get(key)?.[event.instanceId ?? -1]
+                        if (!useCamera.getState().street || !id || event.delta > 4) return
+                        event.stopPropagation()
+                        selectEntity(id)
+                    }}
+                >
+                    {parts[key]}
+                    {key === 'lamp' || key === 'halo' ? (
+                        <meshBasicMaterial side={DoubleSide} toneMapped={false} />
+                    ) : (
+                        <meshStandardMaterial
+                            flatShading={key === 'body' || key === 'cabin'}
+                            roughness={key === 'cabin' ? 0.21 : 0.59}
+                            metalness={key === 'body' ? 0.24 : 0.08}
+                        />
+                    )}
+                </instancedMesh>
+            ))}
+        </>
+    )
 }

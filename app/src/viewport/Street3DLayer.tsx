@@ -1,3 +1,5 @@
+import { CityEnvironment } from './CityEnvironment'
+import { usePreferences } from '@/store/preferences'
 import { useLayoutEffect } from 'react'
 import { useThree } from '@react-three/fiber'
 import { PCFShadowMap, type PerspectiveCamera } from 'three'
@@ -14,6 +16,7 @@ export default function Street3DLayer({
     camera,
 }: MapProps & Layers & { active: boolean; camera: PerspectiveCamera }) {
     const gl = useThree((s) => s.gl)
+    const city = usePreferences((s) => s.city)
     useLayoutEffect(() => {
         gl.shadowMap.type = PCFShadowMap
         gl.shadowMap.enabled = active
@@ -25,6 +28,9 @@ export default function Street3DLayer({
         <>
             <group name="street" visible={active}>
                 <RoadNetworkMesh view={view} center={center} layers={layers} />
+                {city && (
+                    <CityEnvironment view={view} center={center} layers={layers} active={active} />
+                )}
                 <TrafficSignals view={view} center={center} />
                 <DynamicActors center={center} />
             </group>

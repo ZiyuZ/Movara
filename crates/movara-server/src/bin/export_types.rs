@@ -34,6 +34,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cfg = Config::default()
         .with_out_dir(&dir)
         .with_large_int("number");
+    movara_server::AssetManifest::export_all(&cfg)?;
     HealthResponse::export_all(&cfg)?;
     movara_server::RoadEdits::export_all(&cfg)?;
     movara_server::RoadHistory::export_all(&cfg)?;

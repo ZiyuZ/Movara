@@ -78,6 +78,7 @@ struct Registry {
 
 #[derive(Clone)]
 pub struct Host {
+    assets: Arc<crate::assets::Library>,
     registry: Arc<RwLock<Registry>>,
     mode: Mode,
     dt: f64,
@@ -85,6 +86,10 @@ pub struct Host {
 }
 
 impl Host {
+    pub fn with_assets(mut self, root: &std::path::Path) -> std::io::Result<Self> {
+        self.assets = Arc::new(crate::assets::Library::scan(root)?);
+        Ok(self)
+    }
     pub fn new(mode: Mode, dt: f64, scenario: Option<ScenarioConfig>) -> Result<Self, ApiError> {
         runtime::period(dt).map_err(ApiError::invalid)?;
         if let Some(config) = &scenario {
@@ -92,6 +97,7 @@ impl Host {
         }
         Ok(Self {
             registry: Default::default(),
+            assets: Default::default(),
             mode,
             dt,
             scenario: scenario.map(Arc::new),
@@ -190,6 +196,7 @@ impl Host {
             .allow_methods([Method::GET, Method::POST, Method::PUT, Method::DELETE])
             .allow_headers([CONTENT_TYPE]);
         Router::new()
+            .merge(crate::assets::routes(self.assets.clone()))
             .route("/api/health", get(health))
             .route("/api/projects", get(projects).post(load))
             .route("/api/projects/{id}/network-view", get(view))

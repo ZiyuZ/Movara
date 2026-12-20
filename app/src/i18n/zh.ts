@@ -1,5 +1,12 @@
 import type { en } from './en'
 export const zh = {
+    '3D street': '三维街景',
+    'Buildings and vegetation': '城市场景（建筑与植被）',
+    '3D models': '三维模型品质',
+    'Simple geometry': '极简几何',
+    'Gamepad': '游戏手柄',
+    'Disconnected pad': '未连接',
+    'Pad bindings': '左摇杆转向 · RT 油门 · LT 制动 · A 切换倒挡 · B 急刹',
     'Arms': '支路数',
     'Curve': '曲线',
     'Delete road': '删除道路',
