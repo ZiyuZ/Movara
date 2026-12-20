@@ -7,11 +7,13 @@ use crate::road_layout::{SignRule, SignUser, parameter_error};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SignWindow {
     /// ISO weekday of the start, Monday=1. An empty list selects every day.
     #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub days: Vec<u8>,
     pub start_s: u32,
     pub end_s: u32,
@@ -38,13 +40,17 @@ impl SignWindow {
     }
 }
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SignCalendar {
     /// Seconds since Monday at 00:00 at the start of the simulation.
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub week_start_s: f64,
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub fog_below_m: f64,
     /// Windows are keyed by source signal ID. No timezone conversion.
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub windows: BTreeMap<String, Vec<SignWindow>>,
 }
 
@@ -99,6 +105,7 @@ impl SignCalendar {
     }
 }
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ConditionalSign {
     pub sign: TrafficSign,

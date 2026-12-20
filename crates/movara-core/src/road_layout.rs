@@ -53,6 +53,7 @@ pub struct RoadLayout {
 pub(crate) const STATION_TOLERANCE: f64 = 1e-4;
 
 /// Cubic polynomial `a + b*ds + c*ds^2 + d*ds^3` valid for `s >= s0`.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CubicPoly {
@@ -318,6 +319,7 @@ pub struct SignalReferenceSpec {
     pub validity: Vec<(i32, i32)>,
 }
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PavementKind {
@@ -366,6 +368,7 @@ pub enum OutlinePoint {
 }
 
 /// Side is -1 before the junction, +1 after.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct ApproachKey {
     pub junction: String,
@@ -374,6 +377,7 @@ pub struct ApproachKey {
     pub side: i32,
 }
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CrossingOwner {
@@ -488,6 +492,7 @@ pub struct JunctionSpec {
 }
 
 /// OpenDRIVE roadMark attributes and ordered stroke definitions. Offsets are in metres.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RoadMarkSpec {
@@ -507,6 +512,7 @@ pub struct RoadMarkSpec {
 }
 
 /// A repeating type/line or a single explicit/line, relative to the parent roadMark.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RoadMarkLine {

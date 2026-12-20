@@ -51,12 +51,16 @@ impl std::fmt::Display for ApiError {
 }
 impl std::error::Error for ApiError {}
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SessionRequest {
     pub project_id: Uuid,
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub scenario: Option<ScenarioConfig>,
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub mode: Option<Mode>,
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub dt: Option<f64>,
 }
 
@@ -190,11 +194,23 @@ impl Host {
     }
 }
 
-async fn health(State(host): State<Host>) -> Json<serde_json::Value> {
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[derive(serde::Serialize)]
+pub struct HealthResponse {
+    pub status: &'static str,
+    pub protocol_version: u32,
+    pub projects: usize,
+    pub sessions: usize,
+}
+
+async fn health(State(host): State<Host>) -> Json<HealthResponse> {
     let reg = host.registry.read().await;
-    Json(
-        json!({"status":"ok","protocol_version":PROTOCOL_VERSION,"projects":reg.projects.len(),"sessions":reg.sessions.len()}),
-    )
+    Json(HealthResponse {
+        status: "ok",
+        protocol_version: PROTOCOL_VERSION,
+        projects: reg.projects.len(),
+        sessions: reg.sessions.len(),
+    })
 }
 
 async fn projects(State(host): State<Host>) -> Json<Vec<ProjectInfo>> {
@@ -261,9 +277,10 @@ async fn get_session(
     Ok(Json(host.session(id).await?.frame()))
 }
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ResetRequest {
+pub struct ResetRequest {
     run_id: Uuid,
 }
 

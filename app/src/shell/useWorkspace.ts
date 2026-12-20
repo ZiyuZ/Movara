@@ -1,0 +1,162 @@
+import { i18n, diagnostic } from '@/i18n'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { toast } from 'sonner'
+import * as api from '@/api/http'
+import { keyboard } from '@/store/driving'
+import { SessionClient } from '@/api/session'
+import type { ClientRole, Mode, Source } from '@/generated'
+import { frameBuffer } from '@/store/frameBuffer'
+import { sessionLink, useUI } from '@/store/uiStore'
+
+export const samples = [
+    { file: 'HarborAvenue', name: 'Harbor Avenue', subtitle: 'Urban grid' },
+    { file: 'RoadLab', name: 'Road Lab', subtitle: 'Lane transitions' },
+    { file: 'WillowCircle', name: 'Willow Circle', subtitle: 'Roundabout' },
+]
+export const roleName = {
+    controller: 'Controller',
+    observer: 'Observer',
+    critical_driver: 'Critical driver',
+}
+const emptyFrame = () => undefined
+export function useFrameInfo(active = true) {
+    return useSyncExternalStore(frameBuffer.subscribe, active ? frameBuffer.read : emptyFrame)
+}
+export function report(reason: unknown) {
+    toast.error(diagnostic(reason))
+}
+export function useWorkspace() {
+    const cache = useQueryClient()
+    const { projectId, sessionId, role, mode, project, join } = useUI()
+    const file = useRef<HTMLInputElement>(null)
+    const [attempt, retry] = useState(0)
+    const { client, driving } = useMemo(() => {
+        const client = new SessionClient({
+            frame(message) {
+                useUI.getState().sync(message)
+                frameBuffer.push(message)
+                driving.sync(message)
+                if (message.type === 'Reset')
+                    void cache.invalidateQueries({ queryKey: ['sessions'] })
+            },
+            error: report,
+            closed() {
+                useUI.setState({ status: 'disconnected' })
+                void cache.invalidateQueries({ queryKey: ['sessions'] })
+            },
+        })
+        const driving = keyboard(client)
+        return { client, driving }
+    }, [cache])
+
+    useEffect(() => {
+        if (!sessionId) return
+        useUI.setState({ status: 'connecting' })
+        client.connect(sessionId, role)
+        const detach = driving.attach()
+        return () => {
+            detach()
+            client.close()
+            frameBuffer.clear()
+        }
+    }, [client, driving, sessionId, role, attempt])
+    useEffect(() => {
+        const url = new URL(location.href)
+        if (sessionId) history.replaceState(null, '', sessionLink(sessionId, role, mode))
+        else if (url.searchParams.has('session')) {
+            url.searchParams.delete('session')
+            history.replaceState(null, '', url)
+        }
+    }, [mode, role, sessionId])
+
+    const health = useQuery({ queryKey: ['health'], queryFn: api.health, refetchInterval: 8000 })
+    const projects = useQuery({
+        queryKey: ['projects'],
+        queryFn: api.projects,
+        refetchInterval: 8000,
+    })
+    const sessions = useQuery({
+        queryKey: ['sessions'],
+        queryFn: api.sessions,
+        refetchInterval: 5000,
+    })
+    const active = projects.data?.find((p) => p.project_id === projectId)
+    const network = useQuery({
+        queryKey: ['network', projectId, active?.revision],
+        queryFn: () => {
+            if (!projectId) throw new Error('No project selected')
+            return api.getNetworkView(projectId)
+        },
+        enabled: !!active,
+        staleTime: Infinity,
+        structuralSharing: false,
+    })
+    const loadedSamples = useRef(new Map<string, string>())
+    const load = useMutation({
+        mutationFn: api.loadProject,
+        onError: report,
+        onSuccess(data, source) {
+            if ('path' in source) loadedSamples.current.set(source.path, data.project_id)
+            project(data.project_id)
+            void cache.invalidateQueries({ queryKey: ['projects'] })
+        },
+    })
+    const create = useMutation({
+        mutationFn: (clock: Mode) => {
+            if (!projectId) throw new Error('Open a project first')
+            return api.createSession({ project_id: projectId, mode: clock })
+        },
+        onError: report,
+        onSuccess(frame) {
+            join(frame.session_id, frame.project_id)
+            void cache.invalidateQueries({ queryKey: ['sessions'] })
+        },
+    })
+    function connect(id: string, nextRole: ClientRole = role) {
+        if (id !== sessionId) join(id, sessions.data?.find((s) => s.session_id === id)?.project_id)
+        else if (nextRole === role) retry((n) => n + 1)
+        useUI.setState({ role: nextRole })
+    }
+    function sample(name: string) {
+        const path = `assets/maps/${name}.movara.json`
+        const id = loadedSamples.current.get(path)
+        if (id && projects.data?.some((p) => p.project_id === id)) project(id)
+        else load.mutate({ path })
+    }
+    async function openLocal(input: File) {
+        const text = await input.text()
+        let source: Source
+        if (input.name.toLowerCase().endsWith('.xodr')) source = { xodr: text }
+        else if (input.name.toLowerCase().endsWith('.movara.json')) {
+            const project = JSON.parse(text)
+            if (!project || typeof project !== 'object' || Array.isArray(project))
+                throw new Error('Expected a Movara project')
+            source = { project }
+        } else throw new Error('Choose a .movara.json or .xodr file')
+        load.mutate(source)
+    }
+    async function copyLink() {
+        if (!sessionId) return
+        if (!navigator.clipboard) throw new Error('Clipboard requires localhost or HTTPS')
+        await navigator.clipboard.writeText(sessionLink(sessionId, 'controller', 'drive'))
+        toast.success(i18n.t('Driving link copied'))
+    }
+    return {
+        client,
+        driving,
+        file,
+        openLocal,
+        sample,
+        load,
+        active,
+        projects: projects.data ?? [],
+        sessions: sessions.data ?? [],
+        network,
+        health,
+        create,
+        connect,
+        copyLink,
+    }
+}
+export type WorkspaceData = ReturnType<typeof useWorkspace>

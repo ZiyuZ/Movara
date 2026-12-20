@@ -10,15 +10,19 @@ use crate::{
     SurfacePatch, Vec2, Vec3,
 };
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ScenarioEvent {
     pub id: String,
     pub trigger: Trigger,
     #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub edge: TriggerEdge,
     #[serde(default = "default_max_fires")]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub max_fires: Option<u32>,
     #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub cooldown_s: f64,
     pub target: TargetSelector,
     pub action: EventAction,
@@ -34,6 +38,7 @@ fn station_tolerance() -> f64 {
     3.0
 }
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TriggerEdge {
     #[default]
@@ -41,6 +46,7 @@ pub enum TriggerEdge {
     Level,
 }
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Trigger {
     Manual,
@@ -52,64 +58,81 @@ pub enum Trigger {
     },
     EnterZone {
         #[serde(default = "ego")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         subject: TargetRole,
         shape: ZoneShape,
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         z_range: Option<(f64, f64)>,
     },
     LeaveZone {
         #[serde(default = "ego")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         subject: TargetRole,
         shape: ZoneShape,
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         z_range: Option<(f64, f64)>,
     },
     ReachRoadStation {
         #[serde(default = "ego")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         subject: TargetRole,
         road_id: String,
         s_m: f64,
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         lane_id: Option<i32>,
         #[serde(default = "station_tolerance")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         tolerance_m: f64,
     },
     NearJunction {
         #[serde(default = "ego")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         subject: TargetRole,
         junction_id: u64,
         radius_m: f64,
     },
     SpeedRange {
         #[serde(default = "ego")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         subject: TargetRole,
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         min_mps: Option<f64>,
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         max_mps: Option<f64>,
     },
     StandstillDuration {
         #[serde(default = "ego")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         subject: TargetRole,
         duration_s: f64,
         speed_threshold_mps: f64,
     },
     TraveledDistance {
         #[serde(default = "ego")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         subject: TargetRole,
         distance_m: f64,
     },
     RelativeDistance {
         #[serde(default = "ego")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         subject: TargetRole,
         other: TargetRole,
         max_distance_m: f64,
         #[serde(default)]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         longitudinal_only: bool,
     },
     TimeToCollision {
         #[serde(default = "ego")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         subject: TargetRole,
         other: TargetRole,
         max_ttc_s: f64,
     },
     TimeHeadway {
         #[serde(default = "ego")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         subject: TargetRole,
         other: TargetRole,
         max_thw_s: f64,
@@ -120,15 +143,20 @@ pub enum Trigger {
         state: SignalColor,
     },
     WeatherMatches {
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         min_precip: Option<f64>,
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         max_visibility_m: Option<f64>,
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         min_road_wetness: Option<f64>,
     },
     AfterEvent {
         event_id: String,
         #[serde(default)]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         phase: EventPhase,
         #[serde(default)]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         delay_s: f64,
     },
     AllOf(Vec<Trigger>),
@@ -136,6 +164,7 @@ pub enum Trigger {
     Not(Box<Trigger>),
 }
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ZoneShape {
     Circle {
@@ -172,6 +201,7 @@ impl ZoneShape {
     }
 }
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EventPhase {
     Triggered,
@@ -180,15 +210,19 @@ pub enum EventPhase {
     Skipped,
 }
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TargetSelector {
     pub role: TargetRole,
     #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub filter: TargetFilter,
     #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub resolution: TargetResolution,
 }
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TargetRole {
     Ego,
@@ -198,6 +232,7 @@ pub enum TargetRole {
     EntityById(EntityId),
     WorldLocation,
 }
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LaneSide {
     Left,
@@ -211,11 +246,15 @@ impl LaneSide {
     }
 }
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct TargetFilter {
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub min_distance_m: Option<f64>,
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub max_distance_m: Option<f64>,
     #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub ahead_only: bool,
 }
 
@@ -228,6 +267,7 @@ impl TargetFilter {
     }
 }
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TargetResolution {
     #[default]
@@ -235,16 +275,21 @@ pub enum TargetResolution {
     ExistingOrSpawn,
 }
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum EventAction {
     SuddenCross {
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         speed_mps: Option<f64>,
         #[serde(default)]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         allow_cyclist: bool,
     },
     CutIn {
         side: LaneSide,
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         target_speed_mps: Option<f64>,
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         post_brake_mps2: Option<f64>,
     },
     HardBrake {
@@ -254,17 +299,21 @@ pub enum EventAction {
     },
     SpawnHazard {
         kind: HazardKind,
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         ahead_distance_m: Option<f64>,
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         pose: Option<Pose3>,
     },
     WeatherTransition {
         target: EnvironmentState,
         transition_s: f64,
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         surface_patch: Option<SurfacePatch>,
     },
     SignalOverride {
         junction_id: u64,
         override_mode: JunctionSignalOverride,
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         duration_s: Option<f64>,
     },
 }

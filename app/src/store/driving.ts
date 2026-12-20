@@ -1,0 +1,164 @@
+import { diagnostic } from '@/i18n'
+import { create } from 'zustand'
+import { toast } from 'sonner'
+import type { SessionClient } from '@/api/session'
+import type { EgoControl, Frame } from '@/generated'
+import { useUI } from './uiStore'
+
+const neutral: EgoControl = { throttle: 0, brake: 0, steer: 0, reverse: false }
+export const useInput = create<EgoControl>(() => neutral)
+const bindings = [
+    'KeyW',
+    'ArrowUp',
+    'KeyS',
+    'ArrowDown',
+    'KeyA',
+    'ArrowLeft',
+    'KeyD',
+    'ArrowRight',
+    'KeyR',
+    'Space',
+]
+const editable =
+    'input,textarea,select,[contenteditable=true],[role=combobox],[role=slider],[role=menu],[role=listbox],[role=dialog]'
+
+// Input is held by the host. Send edges rather than repeating keys or waiting for a rendered frame.
+// A passive second window must never replace another driver's input with its own idle state.
+export function keyboard(client: SessionClient) {
+    const keys = new Set<string>()
+    let driver: number | undefined, run: string | undefined
+    let active = false,
+        locked = false
+    let epoch = 0
+    let pending = false
+    let queued: EgoControl | undefined
+
+    function invalidate() {
+        epoch++
+        keys.clear()
+        pending = active = locked = false
+        queued = driver = run = undefined
+        useInput.setState(neutral)
+    }
+    async function transmit(control: EgoControl) {
+        if (driver === undefined) return
+        if (pending) {
+            queued = control
+            return
+        }
+        const generation = epoch
+        pending = true
+        try {
+            await client.submit({ SetEgoControl: { entity_id: driver, control } })
+        } catch (error) {
+            if (generation === epoch && error instanceof Error && error.message !== 'Stale run_id')
+                toast.error(diagnostic(error), { id: 'drive-input' })
+        } finally {
+            if (generation === epoch) {
+                pending = false
+                const next = queued
+                queued = undefined
+                if (next) void transmit(next)
+            }
+        }
+    }
+    function send(control: EgoControl) {
+        useInput.setState(control)
+        active = control.reverse || !!control.throttle || !!control.brake || !!control.steer
+        void transmit(control)
+    }
+    const release = () => {
+        keys.clear()
+        if (active) send(neutral)
+    }
+    const blocked = () => {
+        const ui = useUI.getState()
+        return (
+            document.hidden ||
+            ui.faulted ||
+            ui.palette ||
+            ui.status !== 'connected' ||
+            ui.role === 'observer' ||
+            (ui.mode !== 'drive' && ui.mode !== 'simulate') ||
+            document.activeElement?.closest(editable)
+        )
+    }
+    function input(e: KeyboardEvent) {
+        if (driver === undefined || !bindings.includes(e.code)) return
+        if (locked || blocked()) {
+            release()
+            return
+        }
+        const down = e.type === 'keydown'
+        if (down && (e.ctrlKey || e.metaKey || e.altKey)) return
+        e.preventDefault()
+        if (e.repeat || keys.has(e.code) === down) return
+        if (down) keys.add(e.code)
+        else keys.delete(e.code)
+        if (e.code === 'KeyR' && !down) return
+        const has = (a: string, b: string) => Number(keys.has(a) || keys.has(b))
+        const brake = keys.has('Space') ? 1 : has('KeyS', 'ArrowDown') * 0.7
+        const reverse = useInput.getState().reverse
+        send({
+            reverse: e.code === 'KeyR' ? !reverse : reverse,
+            brake,
+            throttle: brake ? 0 : has('KeyW', 'ArrowUp'),
+            steer: has('KeyA', 'ArrowLeft') - has('KeyD', 'ArrowRight'),
+        })
+    }
+    function sync(f: Frame) {
+        const ui = useUI.getState()
+        const id = f.ego_entity_id
+        const next =
+            !f.faulted &&
+            ui.role !== 'observer' &&
+            f.session_id === ui.sessionId &&
+            id !== null &&
+            f.snapshot.entities.some((e) => e.id === id && e.control_mode === 'ExternalControl')
+                ? id
+                : undefined
+        if (run !== f.run_id || next !== driver) {
+            invalidate()
+            driver = next
+            run = f.run_id
+        }
+        locked = !!f.snapshot.active_contacts.length
+        if (locked) release()
+    }
+    const focus = () => {
+        if (blocked()) release()
+    }
+    function attach() {
+        const unsubscribe = useUI.subscribe((ui, prev) => {
+            if (ui.status !== 'connected' || ui.faulted) {
+                invalidate()
+                return
+            }
+            if (
+                ui.mode !== prev.mode ||
+                ui.palette ||
+                ui.role !== prev.role ||
+                ui.sessionId !== prev.sessionId
+            )
+                release()
+        })
+        document.addEventListener('visibilitychange', focus)
+        window.addEventListener('keydown', input)
+        window.addEventListener('keyup', input)
+        window.addEventListener('blur', release)
+        window.addEventListener('pagehide', release)
+        window.addEventListener('focusin', focus)
+        return () => {
+            release()
+            invalidate()
+            document.removeEventListener('visibilitychange', focus)
+            unsubscribe()
+            window.removeEventListener('keydown', input)
+            window.removeEventListener('keyup', input)
+            window.removeEventListener('blur', release)
+            window.removeEventListener('pagehide', release)
+            window.removeEventListener('focusin', focus)
+        }
+    }
+    return { sync, attach, release }
+}

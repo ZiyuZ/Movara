@@ -16,6 +16,7 @@ const PATH_ERROR_M: f64 = 1e-5;
 
 /// One contact onset. Positions are body centres projected onto the road.
 /// Velocities are world-frame values immediately before any simultaneous stops.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ContactImpact {
     pub id: ContactId,

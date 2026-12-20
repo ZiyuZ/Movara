@@ -10,6 +10,7 @@ use std::{
 };
 
 /// Matched samples from one cut to the next, counterclockwise about the junction.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct JunctionCorner {
     pub edge: Vec<Vec3>,

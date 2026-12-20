@@ -6,30 +6,39 @@ use movara_core::{
 use serde::{Deserialize, Deserializer};
 use std::sync::Arc;
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ScenarioConfig {
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub seed: Option<u64>,
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub world: WorldConfig,
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable, type = "Partial<import('./SignalControllerConfig').SignalControllerConfig> | null"))]
     pub signal_controller: Option<SignalControllerConfig>,
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub events: Vec<ScenarioEvent>,
+    #[cfg_attr(feature = "ts-export", ts(as = "EnvironmentInput", optional = nullable))]
     #[serde(deserialize_with = "environment")]
     pub environment: EnvironmentState,
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub hazards: Vec<RoadHazardSpec>,
 }
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum EnvironmentInput {
+    Preset { weather: String, sun: String },
+    State(EnvironmentState),
+}
+
 fn environment<'de, D: Deserializer<'de>>(de: D) -> Result<EnvironmentState, D::Error> {
-    #[derive(Deserialize)]
-    #[serde(untagged, deny_unknown_fields)]
-    enum Input {
-        Preset { weather: String, sun: String },
-        State(EnvironmentState),
-    }
-    let state = match Input::deserialize(de)? {
-        Input::Preset { weather, sun } => {
+    let state = match EnvironmentInput::deserialize(de)? {
+        EnvironmentInput::Preset { weather, sun } => {
             EnvironmentState::from_presets(&weather, &sun).map_err(serde::de::Error::custom)?
         }
-        Input::State(state) => state,
+        EnvironmentInput::State(state) => state,
     };
     state.validate().map_err(serde::de::Error::custom)?;
     Ok(state)

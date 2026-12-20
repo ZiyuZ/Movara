@@ -1,0 +1,58 @@
+import { create } from 'zustand'
+import { useUI } from './uiStore'
+
+export type Projection = 'auto' | '2d' | '3d'
+export type ViewMode = 'perspective' | 'ortho' | 'chase' | 'hood'
+type Destination = 'fit' | 'focus'
+interface CameraState {
+    view: ViewMode
+    projection: Projection
+    target: Destination | null
+    request: number
+    street: boolean
+}
+function defaults(): Pick<CameraState, 'view' | 'projection' | 'street'> {
+    switch (useUI.getState().mode) {
+        case 'drive':
+            return { view: 'chase', projection: 'auto', street: false }
+        case 'road':
+        case 'traffic':
+            return { view: 'ortho', projection: '2d', street: false }
+        default:
+            return { view: 'perspective', projection: 'auto', street: false }
+    }
+}
+export const useCamera = create<CameraState>(() => ({
+    ...defaults(),
+    target: null,
+    request: 0,
+}))
+export function changeView(view: ViewMode) {
+    useCamera.setState({ view, target: null })
+}
+export function setProjection(projection: Projection) {
+    useCamera.setState((s) => ({
+        projection,
+        view: projection === '2d' && s.view === 'ortho' ? 'ortho' : 'perspective',
+        target: null,
+        street: projection === '3d' || (projection === 'auto' && s.street),
+    }))
+}
+export function navigate(target: Destination) {
+    useCamera.setState((s) => ({
+        view: s.view === 'ortho' ? 'ortho' : 'perspective',
+        target,
+        request: s.request + 1,
+    }))
+}
+const unsubscribe = useUI.subscribe((ui, prev) => {
+    if (ui.mode !== prev.mode || ui.sessionId !== prev.sessionId || ui.projectId !== prev.projectId)
+        useCamera.setState({ ...defaults(), target: null })
+})
+if (import.meta.hot) import.meta.hot.dispose(unsubscribe)
+export function selectJunction(junctionId: number) {
+    useUI.setState({ selected: 'junction', junctionId, entityId: undefined, inspector: true })
+}
+export function selectEntity(entityId: number) {
+    useUI.setState({ selected: 'entity', entityId, junctionId: undefined, inspector: true })
+}

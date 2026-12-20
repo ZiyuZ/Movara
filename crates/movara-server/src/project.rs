@@ -6,14 +6,18 @@ use serde::{Deserialize, Serialize};
 use std::{path::PathBuf, sync::Arc};
 use uuid::Uuid;
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Source {
     Path(PathBuf),
-    Project(Box<RoadProject>),
+    Project(
+        #[cfg_attr(feature = "ts-export", ts(type = "Record<string, unknown>"))] Box<RoadProject>,
+    ),
     Xodr(String),
 }
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Clone, Serialize)]
 pub struct ProjectInfo {
     pub project_id: Uuid,

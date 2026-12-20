@@ -77,6 +77,7 @@ pub fn sample_driver_profile(vehicle_id: u64, heterogeneity: f64) -> DriverProfi
     }
 }
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum TrafficModelPreset {
     #[default]
@@ -89,6 +90,7 @@ pub enum TrafficModelPreset {
     MovaraNative,
 }
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct TrafficModelParams {
     pub time_headway_s: f64,
@@ -97,17 +99,23 @@ pub struct TrafficModelParams {
     pub comfort_decel: f64,
     pub keep_clear: bool,
     #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub ignore_lights_ratio: f64,
     /// A supplied value replaces the runtime density target. Omission preserves it.
     #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub target_vehicle_count: Option<usize>,
     #[serde(default = "default_dawdle")]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub dawdle: f64,
     #[serde(default = "default_leader_decel_est")]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub leader_decel_est: f64,
     #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub speed_diff_pct: f64,
     #[serde(default = "default_lane_change_aggression")]
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub lane_change_aggression: f64,
 }
 

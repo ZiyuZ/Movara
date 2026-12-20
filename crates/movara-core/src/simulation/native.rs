@@ -10,10 +10,13 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct NativeDriverConfig {
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub braking: BrakeConfig,
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub perception: PerceptionConfig,
 }
 

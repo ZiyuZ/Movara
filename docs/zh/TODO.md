@@ -13,12 +13,12 @@
 
 ### F1 · 统一骨架与 3D/2D 实时模拟驾驶闭环
 
-- [ ] 引入 `ts-rs`，建立从 `movara-core`、`movara-scene`、`movara-server` 公开 DTO 自动生成 `app/src/generated/` TypeScript 类型的流水线。
-- [ ] 初始化根目录 `app/`（`Bun` + `Vite` + `React 19` + `TypeScript` + `Tailwind CSS v4` + `shadcn/ui` + `zustand` + `@tanstack/react-query` + `react-resizable-panels` + `three` + `@react-three/fiber` + `@react-three/drei` + `@react-three/postprocessing`）。
-- [ ] 搭建单一工作台骨架（顶栏模式切换 `Road | Traffic | Simulate | Drive`、左右可折叠大纲与检查器、共享运行状态条、持久中央视口）。
-- [ ] 实现统一 Three.js 视口与相机系统：加载 `NetworkView` 渲染路面、标线、人行道、横道与发光信号灯，支持滚轮驱动的 3D 街景 ↔ 2D 卫星俯视图平滑过渡与正交锁定。
-- [ ] 建立绕开 React 的高频 WebSocket 帧缓冲与 `useFrame` 插值管线，使用 `InstancedMesh` 渲染车辆、骑行者与行人。
-- [ ] 打通 F1 完整闭环：加载 `HarborAvenue` / `RoadLab` / `WillowCircle`、播放/暂停/单步/倍速/重置、点选车辆与路口检查、键盘接管任意主车（`ExternalControl`）与碰撞锁定/恢复、实时切灯与触发行人横穿、双窗口直连同一 `session_id` 验证。
+- [x] 引入 `ts-rs`（可选 `ts-export` 特性与 `just gen-types`），从 `movara-core` 与 `movara-server` 公开 DTO 自动生成 `app/src/generated/` TypeScript 类型。
+- [x] 初始化根目录 `app/`（`Bun` + `Vite` + `React 19` + `TypeScript` + `Tailwind CSS v4` + `shadcn/ui` + `i18next` + `zustand` + `@tanstack/react-query` + `react-resizable-panels` + `three` + `@react-three/fiber` + `@react-three/drei` + `@react-three/postprocessing`）。
+- [x] 搭建单一工作台骨架（四模式差异化工作区 `Road | Traffic | Simulate | Drive`、亮暗双主题与中英文即时切换、左右可折叠大纲与检查器、共享运行状态条、持久中央视口）。
+- [x] 实现统一 Three.js 视口与语义 LOD 相机系统：加载 `NetworkView` 渲染电子地图层与按需加载的 `Street3DLayer` 街景层，支持 `Auto`（220m/280m 滞回平滑过渡）、`2D`（含独立正交锁定开关）、`3D` 及 `Chase`/`Hood` 驾驶视角。
+- [x] 建立绕开 React 的高频 WebSocket 帧缓冲与 `useFrame` 插值管线，使用 `InstancedMesh` 渲染车辆、车灯、骑行者、行人、信号灯与路障。
+- [x] 打通 F1 完整闭环：加载 `HarborAvenue` / `RoadLab` / `WillowCircle` 与本地 `.movara.json`/`.xodr`、播放/暂停/单步/重置、点选车辆与路口检查、键盘接管任意主车（`ExternalControl`）、断线自动归零与碰撞锁定/恢复、实时切灯/行人横穿/路障投放、双窗口直连同一 `session_id`。
 
 ### F2 · 交通方案、环境表现与实验回放
 

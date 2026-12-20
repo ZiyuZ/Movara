@@ -6,15 +6,21 @@ use serde::{Deserialize, Serialize};
 
 const GRAVITY: f64 = 9.80665;
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct BrakeConfig {
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub mass_kg: f64,
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub max_brake_force_n: f64,
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub tire_mu_dry: f64,
     /// Time for a full pressure change in either direction, zero for instantaneous response.
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub brake_response_time_s: f64,
     /// Maximum driver request in m/s², before mechanical and grip limits.
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub emergency_decel: f64,
 }
 

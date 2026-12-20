@@ -1,29 +1,43 @@
 use super::*;
 
 /// Traffic population, vehicle dimensions and behavior for a simulation world.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct WorldConfig {
     /// Desired total number of background vehicles kept active in the network.
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub target_vehicle_count: usize,
     /// Minimum longitudinal clearance required before spawning a new vehicle at an entry lane (m).
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub min_spawn_clearance_m: f64,
     /// Nominal cruise speed for spawned vehicles (m/s).
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub cruise_speed_mps: f64,
     /// Vehicle bounding length (m) and width (m).
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub vehicle_length: f64,
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub vehicle_width: f64,
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub vehicle_height: f64,
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub traffic_model: TrafficModelPreset,
     /// Strength of per-driver variation in `[0, 1]`.
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub heterogeneity: f64,
     /// Explicit cyclist population; the default derives it from suitable roads.
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub target_cyclist_count: Option<usize>,
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub pedestrian_model: PedestrianModel,
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub target_pedestrian_count: Option<usize>,
     /// Spread walkers across sidewalks and let them choose whether to cross.
     /// By default scenarios start near crossings and take the first one.
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub ambient_pedestrians: bool,
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub native_driver: NativeDriverConfig,
 }
 

@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
 /// Unique key tracing a directed lane back to its OpenDRIVE source road, laneSection, and lane ID.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct LaneKey {
     /// The secondary traversal of a bidirectional lane. Both traversals share one surface.
@@ -219,6 +220,7 @@ impl DirectedLane {
 }
 
 /// A traversable strip across the carriageway or a simple painted rectangle.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Crosswalk3D {
     /// Explicit road-object rings in world coordinates, with implicit closing edges.
@@ -229,6 +231,7 @@ pub struct Crosswalk3D {
     pub centerline: Vec<Vec3>,
     /// Explicit landing stations on the linked sidewalks, distinct from the strip endpoints.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub landing_points: Option<[Vec3; 2]>,
     /// Sidewalk indices, ordered from the start to the end of the crossing.
     pub landings: Option<[usize; 2]>,
@@ -243,6 +246,7 @@ pub struct Crosswalk3D {
 }
 
 /// Painted symbols exported as road objects, independent of right-of-way rules.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PavementMark {
     /// Closed paint polygons, expressed in world coordinates.
@@ -262,6 +266,7 @@ pub struct PavementMark {
 }
 
 /// Lane applicability of a signal placed on another road or section.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SignalReference {
     pub road_id: String,
@@ -270,6 +275,7 @@ pub struct SignalReference {
 }
 
 /// 3D traffic signal marker derived from OpenDRIVE `<signal>`.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SignalMarker3D {
     pub stop_line: bool,
@@ -284,6 +290,7 @@ pub struct SignalMarker3D {
     #[serde(default)]
     pub sign: Option<TrafficSign>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     pub conditional: Option<ConditionalSign>,
     /// Indices into RoadNetwork::driving_lanes at the signal station.
     #[serde(default)]
@@ -306,6 +313,7 @@ impl SignalMarker3D {
     }
 }
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TrafficSign {
@@ -351,6 +359,7 @@ pub struct SidewalkEnd {
     pub at_end: bool,
 }
 /// Geometry shared by renderers and surface queries, without routing or conflict tables.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NetworkView {
     pub bounds_min: Vec3,

@@ -1,0 +1,545 @@
+import { useTranslation } from 'react-i18next'
+import { Collision, Signals, Takeover, Interventions } from './Interventions'
+import { navigate, selectEntity, selectJunction } from '@/store/camera'
+import { signalIndex } from '@/lib/signals'
+import { useState, useRef, type ReactNode } from 'react'
+import { useVirtualizer } from '@tanstack/react-virtual'
+import {
+    Bike,
+    Car,
+    ChevronDown,
+    Copy,
+    Footprints,
+    Folder,
+    MapPin,
+    Radio,
+    Scan,
+    Search,
+    Waypoints,
+} from 'lucide-react'
+import { toast } from 'sonner'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { ScrollArea } from '@/components/ui/scroll-area'
+import { useUI } from '@/store/uiStore'
+import { Hint } from './Actions'
+import { report, useFrameInfo, type WorkspaceData } from './useWorkspace'
+
+const entityNames = {
+    EgoVehicle: 'Ego vehicle',
+    BackgroundVehicle: 'Vehicle',
+    Pedestrian: 'Pedestrian',
+    Cyclist: 'Cyclist',
+}
+const controlNames = {
+    CoreRuleCruise: 'Rule cruise',
+    ExternalControl: 'Driver input',
+    ExternalPhysics: 'External physics',
+}
+const symbols = { EgoVehicle: Car, BackgroundVehicle: Car, Pedestrian: Footprints, Cyclist: Bike }
+
+function Section({
+    label,
+    count,
+    children,
+    expanded = true,
+}: {
+    label: string
+    count: number
+    children: ReactNode
+    expanded?: boolean
+}) {
+    const { t } = useTranslation()
+    return (
+        <Collapsible defaultOpen={expanded}>
+            <CollapsibleTrigger className="section-label">
+                <ChevronDown />
+                {label}
+                <span>{count}</span>
+            </CollapsibleTrigger>
+            <CollapsibleContent>
+                {count ? children : <div className="empty">{t('None')}</div>}
+            </CollapsibleContent>
+        </Collapsible>
+    )
+}
+
+function Entities({ filter }: { filter: string }) {
+    const { t } = useTranslation()
+    const frame = useFrameInfo()
+    const { entityId, selected } = useUI()
+    const entities = (frame?.snapshot.entities ?? []).filter(
+        (e) => filter === '' || `${t(entityNames[e.kind])} #${e.id}`.toLowerCase().includes(filter),
+    )
+    const ref = useRef<HTMLDivElement>(null)
+    const list = useVirtualizer({
+        count: entities.length,
+        getScrollElement: () => ref.current,
+        estimateSize: () => 21,
+        overscan: 6,
+    })
+    return (
+        <div className="entities">
+            <div className="section-label">
+                <Scan />
+                {t('Participants')}
+                <span>{entities.length}</span>
+            </div>
+            <div ref={ref} className="overflow-auto flex-1">
+                {!entities.length && (
+                    <div className="empty">{frame ? t('No matches') : t('No active session')}</div>
+                )}
+                <div className="relative" style={{ height: list.getTotalSize() }}>
+                    {list.getVirtualItems().map((row) => {
+                        const e = entities[row.index]
+                        const Icon = symbols[e.kind]
+                        return (
+                            <Button
+                                key={e.id}
+                                size="xs"
+                                variant="ghost"
+                                className="tree absolute top-0 left-0"
+                                style={{ transform: `translateY(${row.start}px)` }}
+                                aria-pressed={selected === 'entity' && e.id === entityId}
+                                onClick={() => selectEntity(e.id)}
+                                onDoubleClick={() => navigate('focus')}
+                            >
+                                <Icon />
+                                {t(entityNames[e.kind])} #{e.id}
+                            </Button>
+                        )
+                    })}
+                </div>
+            </div>
+        </div>
+    )
+}
+
+export function Outline({ data }: { data: WorkspaceData }) {
+    const { t } = useTranslation()
+    const ui = useUI()
+    const [filter, setFilter] = useState('')
+    const q = filter.toLowerCase().trim()
+    const projects = data.projects.filter((p) => p.name.toLowerCase().includes(q))
+    const sessions = data.sessions.filter(
+        (s) => s.session_id.includes(q) || t(s.mode).toLowerCase().includes(q),
+    )
+    const editor = ui.mode === 'road' || ui.mode === 'traffic'
+    const traffic = ui.mode === 'traffic'
+    const n = data.network.data
+    const signals = n ? signalIndex(n).counts : undefined
+    const junctions = Object.keys(data.network.data?.junction_centers ?? {}).filter(
+        (id) =>
+            (!traffic || signals?.has(Number(id))) &&
+            (t('Junction').toLowerCase() + ' ' + id).includes(q),
+    )
+    return (
+        <aside>
+            <h2>{t('Outline')}</h2>
+            <div className="relative mx-2 mb-1.5">
+                <Search className="absolute left-1.5 top-1.5 size-3 text-muted-foreground" />
+                <Input
+                    className="h-6 pl-6 text-xs md:text-xs shadow-none"
+                    aria-label={t('Filter outline')}
+                    placeholder={t('Filter outline')}
+                    value={filter}
+                    onChange={(e) => setFilter(e.target.value)}
+                />
+            </div>
+            <div className={editor ? 'overflow-auto flex-1' : 'overflow-auto max-h-[48%]'}>
+                {editor && (
+                    <Section label={t('Projects')} count={projects.length}>
+                        {projects.map((p) => (
+                            <Button
+                                key={p.project_id}
+                                variant="ghost"
+                                size="xs"
+                                className="tree"
+                                aria-pressed={
+                                    ui.projectId === p.project_id && ui.selected === 'project'
+                                }
+                                onClick={() => ui.project(p.project_id)}
+                            >
+                                <Folder />
+                                <span className="truncate">{p.name}</span>
+                            </Button>
+                        ))}
+                    </Section>
+                )}
+                {editor && n && data.active && (
+                    <div className="static-summary">
+                        <h4>{traffic ? t('Traffic plan') : t('Network')}</h4>
+                        <Property label={t('Driving lanes')} value={data.active.driving_lanes} />
+                        <Property label={t('Sidewalks')} value={n.sidewalks.length} />
+                        <Property label={t('Crosswalks')} value={n.crosswalks.length} />
+                    </div>
+                )}
+                {!editor && (
+                    <Section label={t('Sessions')} count={sessions.length}>
+                        {sessions.map((s) => (
+                            <Button
+                                key={s.session_id}
+                                variant="ghost"
+                                size="xs"
+                                className="tree"
+                                aria-pressed={
+                                    ui.sessionId === s.session_id && ui.selected === 'session'
+                                }
+                                onClick={() =>
+                                    ui.sessionId === s.session_id
+                                        ? useUI.setState({
+                                              selected: 'session',
+                                              entityId: undefined,
+                                              junctionId: undefined,
+                                          })
+                                        : data.connect(s.session_id)
+                                }
+                            >
+                                <Radio
+                                    className={s.session_id === ui.sessionId ? 'text-primary' : ''}
+                                />
+                                <span className="capitalize">{t(s.mode)}</span>
+                                <code>{s.session_id.slice(0, 8)}</code>
+                            </Button>
+                        ))}
+                    </Section>
+                )}
+                {data.active && (
+                    <Section
+                        key={ui.mode}
+                        label={traffic ? t('Signalized junctions') : t('Junctions')}
+                        count={junctions.length}
+                        expanded={editor}
+                    >
+                        {junctions.map((id) => (
+                            <Button
+                                key={id}
+                                variant="ghost"
+                                size="xs"
+                                className="tree"
+                                aria-pressed={
+                                    ui.selected === 'junction' && ui.junctionId === Number(id)
+                                }
+                                onClick={() => selectJunction(Number(id))}
+                                onDoubleClick={() => navigate('focus')}
+                            >
+                                <MapPin />
+                                {t('Junction')} {id}
+                            </Button>
+                        ))}
+                    </Section>
+                )}
+            </div>
+            {!editor && <Entities filter={q} />}
+        </aside>
+    )
+}
+
+function Property({ label, value }: { label: string; value: ReactNode }) {
+    return (
+        <div className="property">
+            <span>{label}</span>
+            <span>{value}</span>
+        </div>
+    )
+}
+function Identifier({ label, value }: { label: string; value: string }) {
+    const { t } = useTranslation()
+    return (
+        <Property
+            label={label}
+            value={
+                <Hint label={t('Copy {{name}} ID', { name: label })}>
+                    <Button
+                        variant="ghost"
+                        size="xs"
+                        onClick={() =>
+                            navigator.clipboard
+                                ?.writeText(value)
+                                .then(() => toast.success(t('ID copied')))
+                                .catch(report)
+                        }
+                    >
+                        {value.slice(0, 8)}
+                        <Copy />
+                    </Button>
+                </Hint>
+            }
+        />
+    )
+}
+export function Inspector({ data }: { data: WorkspaceData }) {
+    const { t } = useTranslation()
+    const ui = useUI()
+    const { mode, junctionId } = ui
+    const editor = mode === 'road' || mode === 'traffic'
+    const drive = mode === 'drive'
+    const selected = drive && ui.egoEntityId != null ? 'entity' : ui.selected
+    const entityId = drive ? ui.egoEntityId : ui.entityId
+    const f = useFrameInfo(!editor)
+    const candidate =
+        drive && ui.entityId !== entityId
+            ? f?.snapshot.entities.find(
+                  (a) => a.id === ui.entityId && a.kind === 'BackgroundVehicle',
+              )
+            : undefined
+    const e = f?.snapshot.entities.find((e) => e.id === entityId)
+    const Icon = e ? symbols[e.kind] : Car
+    const p = data.active
+    const n = data.network.data
+    const j = junctionId !== undefined ? n?.junction_centers[junctionId] : undefined
+    const signalCount =
+        editor && n && junctionId !== undefined ? (signalIndex(n).counts.get(junctionId) ?? 0) : 0
+    const signal = f?.snapshot.junction_signals.find((s) => s.junction_id === junctionId)
+    return (
+        <aside>
+            <h2>{drive ? t('Driving') : t('Inspector')}</h2>
+            <ScrollArea className="min-h-0 flex-1">
+                {!editor && <Collision data={data} />}
+                {editor && p && (
+                    <section>
+                        <h3>
+                            <Waypoints />
+                            {mode === 'road' ? t('Road network') : t('Traffic plan')}
+                        </h3>
+                        {mode === 'road' ? (
+                            <>
+                                <Property
+                                    label={t('Road markings')}
+                                    value={n?.road_markings.length ?? '—'}
+                                />
+                                <Property
+                                    label={t('Junctions')}
+                                    value={Object.keys(n?.junction_centers ?? {}).length}
+                                />
+                                <Property
+                                    label={t('Minimum elevation')}
+                                    value={n ? n.bounds_min.z.toFixed(2) + ' m' : '—'}
+                                />
+                                <Property
+                                    label={t('Maximum elevation')}
+                                    value={n ? n.bounds_max.z.toFixed(2) + ' m' : '—'}
+                                />
+                            </>
+                        ) : (
+                            <>
+                                <Property label={t('Entry lanes')} value={p.entry_lanes} />
+                                <Property label={t('Exit lanes')} value={p.exit_lanes} />
+                                <Property
+                                    label={t('Signalized junctions')}
+                                    value={p.signalized_junctions}
+                                />
+                            </>
+                        )}
+                        <div className="mt-3 flex justify-between items-center text-muted-foreground">
+                            {mode === 'road' ? t('Road editing') : t('Traffic planning')}
+                            <Badge variant="secondary">{t('View only')}</Badge>
+                        </div>
+                    </section>
+                )}
+                {selected === 'entity' ? (
+                    e ? (
+                        <section>
+                            <h3>
+                                <Icon />
+                                {t(entityNames[e.kind])} #{e.id}
+                            </h3>
+                            <Property
+                                label={t('Control')}
+                                value={t(controlNames[e.control_mode])}
+                            />
+                            <Property
+                                label={t('State')}
+                                value={
+                                    e.motion_status === 'Active'
+                                        ? t('Active')
+                                        : t('Stopped on contact')
+                                }
+                            />
+                            <Property
+                                label={t('Speed')}
+                                value={`${(3.6 * e.speed).toFixed(1)} km/h`}
+                            />
+                            <Property
+                                label={t('Steering')}
+                                value={`${((180 * e.steering_angle) / Math.PI).toFixed(1)}°`}
+                            />
+                            {(mode === 'simulate' || mode === 'drive') && (
+                                <Takeover data={data} vehicle={e} />
+                            )}
+                            <h4>{t('World pose')}</h4>
+                            {(['x', 'y', 'z'] as const).map((axis) => (
+                                <Property
+                                    key={axis}
+                                    label={axis.toUpperCase()}
+                                    value={`${e.pose.position[axis].toFixed(2)} m`}
+                                />
+                            ))}
+                            <Property
+                                label={t('Heading')}
+                                value={`${((e.pose.yaw * 180) / Math.PI).toFixed(1)}°`}
+                            />
+                        </section>
+                    ) : (
+                        <p>{t('Participant left the session')}</p>
+                    )
+                ) : selected === 'junction' && j ? (
+                    <section>
+                        <h3>
+                            <MapPin />
+                            {t('Junction')} {junctionId}
+                        </h3>
+                        <Property label="X" value={j.x.toFixed(2) + ' m'} />
+                        <Property label="Y" value={j.y.toFixed(2) + ' m'} />
+                        {editor ? (
+                            <Property label={t('Signals')} value={signalCount} />
+                        ) : signal ? (
+                            <Signals signal={signal} data={data} />
+                        ) : (
+                            <p className="text-muted-foreground">
+                                {f ? t('Unsignalized') : t('No active session')}
+                            </p>
+                        )}
+                    </section>
+                ) : !editor && selected === 'session' && f ? (
+                    <section>
+                        <h3>
+                            <Radio />
+                            {t('Shared session')}
+                        </h3>
+                        <Identifier label={t('Session')} value={f.session_id} />
+                        <Identifier label={t('Run')} value={f.run_id} />
+                        <Property label={t('Mode')} value={t(f.mode)} />
+                        <Property label={t('Step duration')} value={`${f.dt * 1000} ms`} />
+                        <Property label={t('Tick')} value={f.tick} />
+                        <Property label={t('Participants')} value={f.snapshot.entities.length} />
+                        <Property label={t('Ego vehicle')} value={f.ego_entity_id ?? '—'} />
+                        <Property
+                            label={t('Active contacts')}
+                            value={f.snapshot.active_contacts.length}
+                        />
+                    </section>
+                ) : p ? (
+                    <section>
+                        <h3>
+                            <Waypoints />
+                            {p.name}
+                        </h3>
+                        <Identifier label={t('Project')} value={p.project_id} />
+                        <Property label={t('Revision')} value={p.revision} />
+                        {!editor && (
+                            <>
+                                <h4>{t('Network')}</h4>
+                                <Property label={t('Driving lanes')} value={p.driving_lanes} />
+                                <Property label={t('Entries')} value={p.entry_lanes} />
+                                <Property label={t('Exits')} value={p.exit_lanes} />
+                                <Property
+                                    label={t('Signalized junctions')}
+                                    value={p.signalized_junctions}
+                                />
+                                <Property
+                                    label={t('Crosswalks')}
+                                    value={n?.crosswalks.length ?? '—'}
+                                />
+                            </>
+                        )}
+                    </section>
+                ) : (
+                    <div className="no-selection">
+                        <Scan />
+                        <p>{t('No selection')}</p>
+                    </div>
+                )}
+                {candidate && (
+                    <section>
+                        <h3>
+                            <Car />
+                            {t('Vehicle')} #{candidate.id}
+                        </h3>
+                        <Takeover data={data} vehicle={candidate} />
+                    </section>
+                )}
+                {drive && (
+                    <section>
+                        <h4>{t('Keyboard controls')}</h4>
+                        <Property label={t('Throttle')} value="W · ↑" />
+                        <Property label={t('Brake')} value="S · ↓" />
+                        <Property label={t('Steering')} value="A/D · ←/→" />
+                        <Property label={t('Reverse')} value="R" />
+                        <Property label={t('Emergency brake')} value={t('Space')} />
+                    </section>
+                )}
+                {f && mode === 'simulate' && <Interventions data={data} />}
+            </ScrollArea>
+        </aside>
+    )
+}
+
+export function Drawer() {
+    const { t } = useTranslation()
+    const f = useFrameInfo()
+    return (
+        <div className="drawer">
+            <h2>{t('Session telemetry')}</h2>
+            {f ? (
+                <div className="flex flex-wrap gap-4 px-4">
+                    <span>
+                        {t('Tick')} {f.tick}
+                    </span>
+                    <span>
+                        {t('Version')} {f.snapshot.state_version}
+                    </span>
+                    <span>
+                        {t('Contacts')} {f.snapshot.active_contacts.length}
+                    </span>
+                    <span>
+                        {t('Impacts')} {f.snapshot.impacts.length}
+                    </span>
+                    <span>
+                        {t('Events')} {f.snapshot.events?.length ?? 0}
+                    </span>
+                </div>
+            ) : (
+                <p>{t('No active session')}</p>
+            )}
+        </div>
+    )
+}
+
+export function Status({ data }: { data: WorkspaceData }) {
+    const { t } = useTranslation()
+    const { status, paused, faulted, mode } = useUI()
+    return (
+        <footer>
+            <span className={data.health.isSuccess ? 'online' : 'offline'}>
+                {data.health.isSuccess
+                    ? t('Server online')
+                    : data.health.isLoading
+                      ? t('Connecting')
+                      : t('Server offline')}
+            </span>
+            <span>
+                {mode === 'road' || mode === 'traffic'
+                    ? t(mode)
+                    : status === 'connected'
+                      ? faulted
+                          ? t('Faulted')
+                          : paused
+                            ? t('Paused')
+                            : t('Running')
+                      : status === 'idle'
+                        ? t('No active session')
+                        : t(status)}
+            </span>
+
+            <span className="ml-auto">{t('Z-up · m')}</span>
+            {data.health.data && (
+                <span>
+                    {t('Protocol')} v{data.health.data.protocol_version}
+                </span>
+            )}
+        </footer>
+    )
+}

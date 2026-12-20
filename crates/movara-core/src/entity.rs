@@ -5,14 +5,17 @@ use serde::{Deserialize, Serialize};
 use crate::math::{Pose3, Vec2, Vec3};
 
 /// Stable entity identifier (monotonically allocated, never reused within a run).
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct EntityId(pub u64);
 
 /// Stable contact process identifier.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct ContactId(pub u64);
 
 /// Semantic entity category.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum EntityKind {
     EgoVehicle,
@@ -27,6 +30,7 @@ pub(crate) const CYCLIST_HEIGHT: f64 = 1.55;
 pub(crate) const CYCLIST_MAX_SPEED: f64 = 7.5;
 
 /// Control ownership mode of an entity.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ControlMode {
     /// Driven by built-in `movara-core` rules and kinematic models.
@@ -38,6 +42,7 @@ pub enum ControlMode {
 }
 
 /// Operational motion status of an entity.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum MotionStatus {
     Active,
@@ -45,6 +50,7 @@ pub enum MotionStatus {
 }
 
 /// 2D horizontal footprint centered on the entity's ground-projected geometric origin.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum Footprint {
     /// Oriented bounding box (`length` along local +X, `width` along local +Y).
@@ -64,6 +70,7 @@ impl Footprint {
 }
 
 /// Pedestrian high-level behavior state managed inside `movara-core`.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum PedestrianBehaviorState {
     SidewalkWalk { waypoint_index: usize },
@@ -74,6 +81,7 @@ pub enum PedestrianBehaviorState {
 }
 
 /// Flat read-only entity snapshot shared by local and remote sessions.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct EntitySnapshot {
     pub id: EntityId,

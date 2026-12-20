@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::{CoreError, ensure_finite};
 
 /// 2D vector in `movara-core` XY plane (meters or m/s).
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub struct Vec2 {
     pub x: f64,
@@ -59,6 +60,7 @@ pub(crate) fn polygon_contains(vertices: &[Vec2], point: Vec2) -> bool {
 }
 
 /// 3D vector in `movara-core` right-handed Z-up frame.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub struct Vec3 {
     pub x: f64,
@@ -93,6 +95,7 @@ impl Vec3 {
 }
 
 /// 3D pose in `movara-core` Z-up frame (entity geometric center ground projection).
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub struct Pose3 {
     pub position: Vec3,

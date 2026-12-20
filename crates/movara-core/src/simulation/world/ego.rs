@@ -1,6 +1,7 @@
 use super::*;
 
 /// Normalized driving input held until replaced. Positive steering turns left.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EgoControl {

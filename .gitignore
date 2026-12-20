@@ -7,3 +7,6 @@ __pycache__/
 
 # Local workbench and rendering prototypes, including their standalone Rust host.
 /workbench/
+
+/app/node_modules/
+/app/dist/

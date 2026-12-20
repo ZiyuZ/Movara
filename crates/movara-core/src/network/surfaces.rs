@@ -8,6 +8,7 @@ use crate::road_layout::{
 use serde::{Deserialize, Serialize};
 
 /// Matched edges in increasing road s. Inner is the edge nearest lane zero.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RoadSurface {
     pub key: LaneKey,
@@ -21,6 +22,7 @@ pub struct RoadSurface {
 }
 
 /// One source record on lane zero or the outside edge of its owning lane.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RoadMarking {
     pub key: LaneKey,

@@ -52,3 +52,12 @@ test-scripts:
 
 check-wasm:
     cargo build --locked --target wasm32-unknown-unknown -p movara-core -p movara-scene --lib
+
+gen-types:
+    cargo run --locked -p movara-server --features ts-export --bin export-types
+
+app-check:
+    cd app && bun run tsc --noEmit && bun run build
+
+dev-app *args:
+    cd app && bun run dev {{ args }}

@@ -10,6 +10,7 @@ use crate::error::{CoreError, ensure_finite};
 use crate::math::{Pose3, Vec2, Vec3};
 use crate::network::are_vertically_separated;
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum Precipitation {
     None,
@@ -35,6 +36,7 @@ impl Precipitation {
     }
 }
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EnvironmentState {
@@ -261,6 +263,7 @@ impl EnvironmentState {
     }
 }
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HazardKind {
     Cone,
@@ -270,6 +273,7 @@ pub enum HazardKind {
 }
 
 /// Initial road hazard before the simulation allocates an entity ID.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RoadHazardSpec {
@@ -319,6 +323,7 @@ impl HazardKind {
     }
 }
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RoadHazard {
     pub id: u64,
@@ -411,12 +416,14 @@ impl RoadHazard {
     }
 }
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum SurfacePatchShape {
     Circle { radius: f64 },
     Box { half_extents: Vec2 },
 }
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct SurfacePatch {
     pub center: Vec3,

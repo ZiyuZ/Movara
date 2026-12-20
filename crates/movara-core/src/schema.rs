@@ -13,6 +13,7 @@ use crate::signal::{
 };
 
 /// Session command evaluated at a tick boundary.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Command {
     SetSignCalendar {
@@ -23,6 +24,7 @@ pub enum Command {
     },
     SetTrafficModel {
         preset: crate::TrafficModelPreset,
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         params: Option<crate::simulation::models::TrafficModelParams>,
     },
     SetTrafficHeterogeneity {
@@ -72,13 +74,22 @@ pub enum Command {
     /// Override or release a traffic signal group's lamp color.
     SetSignalOverride {
         group: SignalGroup,
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         color: Option<SignalColor>,
     },
     SetSignalController {
+        #[cfg_attr(
+            feature = "ts-export",
+            ts(type = "Partial<import('./SignalControllerConfig').SignalControllerConfig>")
+        )]
         config: SignalControllerConfig,
     },
     SetJunctionSignal {
         junction_id: u64,
+        #[cfg_attr(
+            feature = "ts-export",
+            ts(type = "Partial<import('./JunctionTiming').JunctionTiming>")
+        )]
         timing: JunctionTiming,
         override_mode: JunctionSignalOverride,
     },
@@ -93,6 +104,7 @@ pub enum Command {
 }
 
 /// Data returned by commands with a domain-specific result.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CommandOutcome {
     Applied,
@@ -101,6 +113,7 @@ pub enum CommandOutcome {
 }
 
 /// Immediate outcome of submitting a command.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CommandResult {
     pub outcome: CommandOutcome,
@@ -109,6 +122,7 @@ pub struct CommandResult {
 }
 
 /// Domain events emitted during a logic step or command application.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum DomainEvent {
     ScenarioEventTriggered {
@@ -137,6 +151,7 @@ pub struct StepResult {
 }
 
 /// Committed read-only snapshot of the entire simulation world.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WorldSnapshot {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

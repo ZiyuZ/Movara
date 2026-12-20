@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Signal phase group.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum SignalGroup {
     NorthSouth,
@@ -10,6 +11,7 @@ pub enum SignalGroup {
 }
 
 /// Signal lamp color.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum SignalColor {
     Green,
@@ -18,6 +20,7 @@ pub enum SignalColor {
 }
 
 /// Snapshot of signal colors at the current tick.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SignalSnapshot {
     pub north_south: SignalColor,
@@ -28,6 +31,7 @@ use std::collections::BTreeMap;
 
 use crate::error::{CoreError, ensure_finite};
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SignalControlStrategy {
     #[default]
@@ -37,6 +41,7 @@ pub enum SignalControlStrategy {
     MaxPressure,
 }
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProgressionAxis {
     #[default]
@@ -44,6 +49,7 @@ pub enum ProgressionAxis {
     Y,
 }
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SignalControllerConfig {
@@ -120,6 +126,7 @@ impl SignalControllerConfig {
     }
 }
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PhasingScheme {
     #[default]
@@ -147,6 +154,7 @@ impl ApproachDirection {
     }
 }
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct JunctionTiming {
@@ -232,6 +240,7 @@ impl JunctionTiming {
     }
 }
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum JunctionPhase {
     NorthSouthGreen,
@@ -413,6 +422,7 @@ impl JunctionPhase {
     }
 }
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum JunctionSignalOverride {
     #[default]
@@ -495,6 +505,7 @@ impl JunctionDemand {
     }
 }
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct JunctionSignalSnapshot {
     pub junction_id: u64,

@@ -8,14 +8,19 @@ use super::{Pedestrian, Vehicle, World, positive_parameter};
 use crate::road_layout::parameter_error;
 use crate::{CoreError, Pose3, RoadHazard, Vec3};
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct PerceptionConfig {
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub range_m: f64,
     /// Full horizontal angle centered on the vehicle's heading.
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub fov_rad: f64,
     /// Zero samples every simulation step.
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub sample_period_s: f64,
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub reaction_delay_s: f64,
 }
 

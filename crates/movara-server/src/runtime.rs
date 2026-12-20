@@ -1,7 +1,7 @@
 //! A single task owns the simulation clock, the world and publication order.
 use crate::{ScenarioConfig, protocol::*};
 use axum::extract::ws::Utf8Bytes;
-use movara_core::{CompiledMap, Session};
+use movara_core::{Command, CompiledMap, ControlMode, EgoControl, Session};
 use std::{collections::HashMap, sync::Arc, time::Duration};
 use tokio::{
     sync::{mpsc, oneshot, watch},
@@ -52,6 +52,7 @@ struct Runtime {
     initial: ScenarioConfig,
     session: Session,
     clients: HashMap<Uuid, Client>,
+    input_owner: Option<Uuid>,
     latest: watch::Sender<Snapshot>,
 }
 
@@ -98,6 +99,7 @@ impl Handle {
             initial,
             session,
             clients: HashMap::new(),
+            input_owner: None,
             latest,
         };
         tokio::spawn(runtime.run(input, left, interval));
@@ -136,6 +138,7 @@ impl Runtime {
                     if self.clients.remove(&id).is_some_and(|c| c.role == ClientRole::CriticalDriver) {
                         self.fault("Critical driver disconnected");
                     }
+                    self.release_disconnected_driver();
                     continue;
                 }
                 action = async {
@@ -173,8 +176,42 @@ impl Runtime {
                     let _ = reply.send(self.reset(run_id, None));
                 }
             }
+            // A full outgoing channel can also evict a controller.
+            self.release_disconnected_driver();
             if previous_run != self.info.run_id || (was_paused && !self.info.paused) {
                 timer.reset();
+            }
+        }
+    }
+
+    fn release_disconnected_driver(&mut self) {
+        let Some(owner) = self.input_owner else {
+            return;
+        };
+        if self.clients.contains_key(&owner) {
+            return;
+        }
+        self.input_owner = None;
+        if self.info.faulted {
+            return;
+        }
+        let Some(entity_id) = self.info.ego_entity_id else {
+            return;
+        };
+        if self
+            .latest
+            .borrow()
+            .snapshot
+            .entities
+            .iter()
+            .any(|e| e.id == entity_id && e.control_mode == ControlMode::ExternalControl)
+        {
+            match self.session.submit_command(Command::SetEgoControl {
+                entity_id,
+                control: EgoControl::default(),
+            }) {
+                Ok(_) => self.publish(None, None, false),
+                Err(e) => self.fault(&e.to_string()),
             }
         }
     }
@@ -235,11 +272,23 @@ impl Runtime {
                 self.info.paused = paused;
                 None
             }
-            ClientMessage::SubmitCommand { command, .. } => Some(
-                self.session
+            ClientMessage::SubmitCommand { command, .. } => {
+                let owner = match &command {
+                    Command::SetEgoControl { .. } => Some(id),
+                    Command::SetEgoControlMode { mode, .. }
+                        if *mode != ControlMode::ExternalControl =>
+                    {
+                        None
+                    }
+                    _ => self.input_owner,
+                };
+                let result = self
+                    .session
                     .submit_command(command)
-                    .map_err(|e| e.to_string())?,
-            ),
+                    .map_err(|e| e.to_string())?;
+                self.input_owner = owner;
+                Some(result)
+            }
             _ => unreachable!(),
         };
         self.publish(reply, result, false);
@@ -259,6 +308,7 @@ impl Runtime {
             .initial
             .start(self.session.traffic().compiled_map().clone())
             .map_err(|e| e.to_string())?;
+        self.input_owner = None;
         self.info.run_id = Uuid::new_v4();
         self.info.paused = self.info.mode == Mode::Lockstep;
         self.info.faulted = false;

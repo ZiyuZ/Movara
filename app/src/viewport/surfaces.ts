@@ -1,0 +1,260 @@
+import { junctionPatches } from './junctions'
+import { Color, ShapeUtils, Vector2, Vector3 } from 'three'
+import type { NetworkView, PavementMark, RoadMarking, Vec3 } from '@/generated'
+import { toThree } from '@/lib/coords'
+
+const asphalt = '#464e59',
+    shoulder = '#76818a',
+    concrete = '#b4b9b7'
+const paint = '#fcfaf0',
+    yellow = '#ffc146'
+const materials: Record<string, string> = {
+    sidewalk: concrete,
+    shoulder,
+    border: shoulder,
+    biking: '#438780',
+    bicycle: '#438780',
+    median: '#889b75',
+    restricted: asphalt,
+    parking: '#59646f',
+    grass: '#839c76',
+}
+function offset(p: Vec3, heading: number, along: number, across: number, lift = 0): Vec3 {
+    const c = Math.cos(heading),
+        s = Math.sin(heading)
+    return { x: p.x + along * c - across * s, y: p.y + along * s + across * c, z: p.z + lift }
+}
+function edges(line: Vec3[], width: number, shift = 0) {
+    const a: Vec3[] = [],
+        b: Vec3[] = []
+    line.forEach((p, i) => {
+        const l = line[i - 1] ?? p,
+            r = line[i + 1] ?? p
+        const angle = Math.atan2(r.y - l.y, r.x - l.x)
+        a.push(offset(p, angle, 0, shift - width / 2))
+        b.push(offset(p, angle, 0, shift + width / 2))
+    })
+    return [a, b] as const
+}
+
+// Bake independent triangles in one local coordinate system. Sharp curb edges keep flat normals.
+class Batch {
+    positions: number[] = []
+    colors: number[] = []
+    widths: number[] = []
+    private vertex = new Vector3()
+    private tint = new Color()
+    constructor(
+        private center: Vector3,
+        private isPaint = false,
+    ) {}
+    triangle(a: Vec3, b: Vec3, c: Vec3, color: string, height = 0) {
+        this.tint.set(color)
+        for (const p of [a, b, c]) {
+            const v = toThree(p, this.vertex).sub(this.center)
+            this.positions.push(v.x, v.y + height, v.z)
+            this.colors.push(this.tint.r, this.tint.g, this.tint.b)
+            if (this.isPaint) this.widths.push(0, 0)
+        }
+    }
+    polygon(points: Vec3[], color: string) {
+        const outline = points.map((p) => new Vector2(p.x, p.y))
+        for (const [i, j, k] of ShapeUtils.triangulateShape(outline, []))
+            this.triangle(points[i], points[j], points[k], color)
+    }
+    strip(a: Vec3[], b: Vec3[], color: string, height = 0) {
+        for (let i = 1; i < Math.min(a.length, b.length); i++) {
+            this.triangle(a[i - 1], a[i], b[i - 1], color, height)
+            this.triangle(b[i - 1], a[i], b[i], color, height)
+        }
+    }
+    walk(a: Vec3[], b: Vec3[]) {
+        this.strip(a, b, concrete, 0.13)
+        for (const line of [a, b, [a[0], b[0]], [a[a.length - 1], b[b.length - 1]]]) {
+            this.strip(
+                line,
+                line.map((p) => ({ ...p, z: p.z + 0.13 })),
+                '#929ba2',
+            )
+        }
+    }
+    // Carry the pattern through sample boundaries, including bends and grade breaks.
+    stripe(
+        line: Vec3[],
+        width: number,
+        color: string,
+        on = Infinity,
+        off = 0,
+        start = 0,
+        shift = 0,
+        once = false,
+    ) {
+        if (line.length < 2 || on <= 0) return
+        const [a, b] = edges(line, width, shift)
+        let station = 0
+        for (let i = 1; i < line.length; i++) {
+            const p = line[i - 1],
+                q = line[i]
+            const length = Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z)
+            if (length < 1e-6) continue
+            const end = station + length
+            const at = (side: Vec3[], s: number) => {
+                const l = side[i - 1],
+                    r = side[i],
+                    t = (s - station) / length
+                return {
+                    x: l.x + (r.x - l.x) * t,
+                    y: l.y + (r.y - l.y) * t,
+                    z: l.z + (r.z - l.z) * t,
+                }
+            }
+            while (start < end) {
+                const from = Math.max(start, station),
+                    to = Math.min(end, start + on)
+                if (to > from) {
+                    const l = at(a, from),
+                        r = at(b, from),
+                        l2 = at(a, to),
+                        r2 = at(b, to)
+                    this.strip([l, l2], [r, r2], color)
+                    // Map paint can grow to a pixel without changing the physical geometry.
+                    if (width < 0.45) {
+                        const x = (l.x - r.x) / 2,
+                            y = (r.y - l.y) / 2,
+                            u = (l2.x - r2.x) / 2,
+                            v = (r2.y - l2.y) / 2
+                        this.widths.splice(-12, 12, x, y, u, v, -x, -y, -x, -y, u, v, -u, -v)
+                    }
+                }
+                if (start + on >= end) break
+                if (once) return
+                start += on + Math.max(0, off)
+            }
+            station = end
+        }
+    }
+    marking(m: RoadMarking) {
+        const color = m.color === 'yellow' ? yellow : paint
+        if (m.lines.length) {
+            for (const l of m.lines)
+                this.stripe(
+                    m.polyline,
+                    l.width || m.width || 0.15,
+                    l.color === 'yellow' ? yellow : l.color === 'white' ? paint : color,
+                    l.length || Infinity,
+                    l.space,
+                    l.s_offset,
+                    l.t_offset,
+                    l.explicit,
+                )
+        } else {
+            const kinds = m.kind.split(' ')
+            kinds.forEach((kind, i) => {
+                if (kind === 'none') return
+                this.stripe(
+                    m.polyline,
+                    m.width || 0.15,
+                    color,
+                    kind === 'broken' ? 3 : Infinity,
+                    6,
+                    0,
+                    (i - (kinds.length - 1) / 2) * 0.32,
+                )
+            })
+        }
+    }
+    symbol(m: PavementMark) {
+        if (m.contours?.length) {
+            for (const ring of m.contours) this.polygon(ring, paint)
+            return
+        }
+        const point = (x: number, y: number) =>
+            offset(m.center, m.heading, x * m.length, y * m.width)
+        if (m.kind.startsWith('arrow')) {
+            const through = m.kind.includes('through')
+            this.stripe([point(-0.5, 0), point(through ? 0.28 : 0.04, 0)], 0.18, paint)
+            if (through) this.triangle(point(0.5, 0), point(0.22, 0.18), point(0.22, -0.18), paint)
+            for (const side of [-1, 1]) {
+                if (!m.kind.includes(side === 1 ? 'left' : 'right')) continue
+                this.stripe(
+                    [point(-0.11, 0), point(0.06, 0.19 * side), point(0.06, 0.34 * side)],
+                    0.18,
+                    paint,
+                )
+                this.triangle(
+                    point(0.06, 0.5 * side),
+                    point(0.18, 0.27 * side),
+                    point(-0.06, 0.27 * side),
+                    paint,
+                )
+            }
+        } else if (m.kind === 'stop_line' || m.kind === 'yield_line') {
+            this.stripe(
+                [point(-0.5, 0), point(0.5, 0)],
+                m.width,
+                paint,
+                m.kind === 'yield_line' ? 0.6 : Infinity,
+                0.35,
+            )
+        }
+    }
+    arrays() {
+        return {
+            positions: new Float32Array(this.positions),
+            colors: new Float32Array(this.colors),
+            widths: new Float32Array(this.widths),
+        }
+    }
+}
+
+export function surfaces(view: NetworkView, center: Vector3) {
+    const ground = new Batch(center),
+        markings = new Batch(center, true)
+    const paths = view.road_surfaces.filter((s) => s.kind === 'sidewalk' && !s.key.opposite)
+    for (const s of view.road_surfaces) {
+        if (s.key.opposite || s.kind === 'sidewalk') continue
+        ground.strip(s.inner_boundary, s.outer_boundary, materials[s.kind] ?? asphalt)
+    }
+    // Use exact varying boundaries where available. Standalone walking paths only supply a centre and width.
+    for (const s of paths)
+        if (s.inner_boundary.length && s.outer_boundary.length)
+            ground.walk(s.inner_boundary, s.outer_boundary)
+    view.sidewalks.forEach((line, i) => {
+        if (line.length < 2) return
+        const p = line[0],
+            q = line[line.length - 1]
+        const matches = paths.some((s) => {
+            const a = s.inner_boundary,
+                b = s.outer_boundary
+            const near = (t: Vec3, j: number) =>
+                a[j] &&
+                b[j] &&
+                Math.hypot((a[j].x + b[j].x) / 2 - t.x, (a[j].y + b[j].y) / 2 - t.y) < 0.2
+            return (near(p, 0) && near(q, a.length - 1)) || (near(q, 0) && near(p, a.length - 1))
+        })
+        if (!matches) ground.walk(...edges(line, view.sidewalk_widths[i] ?? 1.8))
+    })
+    for (const patch of junctionPatches(view.road_surfaces)) ground.polygon(patch, asphalt)
+    for (const corners of Object.values(view.junction_corners ?? {})) {
+        ground.polygon(
+            corners.flatMap((c) => c.edge),
+            asphalt,
+        )
+        for (const c of corners) {
+            ground.strip(c.edge, c.shoulder, shoulder)
+            if (c.edge_line) markings.stripe(c.edge, c.edge_line, paint)
+        }
+    }
+    for (const m of view.road_markings) markings.marking(m)
+    for (const c of view.crosswalks) {
+        const points = c.centerline?.length
+            ? c.centerline
+            : [
+                  offset(c.center, c.heading, -c.length / 2, 0),
+                  offset(c.center, c.heading, c.length / 2, 0),
+              ]
+        markings.stripe(points, c.width, paint, 0.5, 0.45, 0.15)
+    }
+    for (const m of view.pavement_marks) markings.symbol(m)
+    return [ground.arrays(), markings.arrays()]
+}

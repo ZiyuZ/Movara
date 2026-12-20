@@ -11,3 +11,11 @@ serde = { version = "1", features = ["derive"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rayon = "1.12.0"
+
+[features]
+ts-export = ["dep:ts-rs"]
+
+[dependencies.ts-rs]
+version = "12"
+optional = true
+features = ["no-serde-warnings"]

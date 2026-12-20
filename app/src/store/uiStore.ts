@@ -1,0 +1,124 @@
+import { create } from 'zustand'
+import type { ClientRole, EntityId, Frame, Mode } from '@/generated'
+
+export const modes = ['road', 'traffic', 'simulate', 'drive'] as const
+export const roles = [
+    'controller',
+    'observer',
+    'critical_driver',
+] as const satisfies readonly ClientRole[]
+export type Workspace = (typeof modes)[number]
+export type Panel = 'outline' | 'inspector' | 'drawer' | 'palette'
+const query = new URLSearchParams(location.search)
+
+interface UI {
+    mode: Workspace
+    role: ClientRole
+    selected: 'project' | 'session' | 'entity' | 'junction'
+    entityId?: EntityId
+    junctionId?: number
+    tool: 'select' | 'pan'
+    outline: boolean
+    inspector: boolean
+    drawer: boolean
+    palette: boolean
+    projectId?: string
+    sessionId?: string
+    runId?: string
+    clock?: Mode
+    egoEntityId?: EntityId | null
+    paused: boolean
+    faulted: boolean
+    status: 'idle' | 'connecting' | 'connected' | 'disconnected'
+    switchMode: (mode: Workspace) => void
+    toggle: (key: Panel) => void
+    project: (id: string) => void
+    disconnect: () => void
+    join: (id: string, projectId?: string) => void
+    sync: (frame: Frame) => void
+}
+
+const detached = {
+    runId: undefined,
+    clock: undefined,
+    paused: true,
+    faulted: false,
+    egoEntityId: undefined,
+    entityId: undefined,
+    junctionId: undefined,
+}
+const initialSession = query.get('session') || undefined
+export const useUI = create<UI>((set, get) => ({
+    ...detached,
+    sessionId: initialSession,
+    role: roles.find((v) => v === query.get('role')) ?? 'controller',
+    mode: modes.find((v) => v === query.get('mode')) ?? 'simulate',
+    status: initialSession ? 'connecting' : 'idle',
+    selected: initialSession ? 'session' : 'project',
+    tool: 'select',
+    outline: query.get('mode') !== 'drive' && window.innerWidth > 760,
+    inspector: window.innerWidth > 760,
+    drawer: false,
+    palette: false,
+    switchMode: (mode) =>
+        set((s) =>
+            mode === s.mode
+                ? s
+                : {
+                      mode,
+                      outline: mode !== 'drive' && window.innerWidth > 760,
+                      inspector: window.innerWidth > 760,
+                      drawer: false,
+                      entityId: undefined,
+                      junctionId: undefined,
+                      selected: mode === 'simulate' && s.sessionId ? 'session' : 'project',
+                  },
+        ),
+    toggle: (key) => set({ [key]: !get()[key] }),
+    project: (projectId) => {
+        if (projectId === get().projectId)
+            set({ selected: 'project', entityId: undefined, junctionId: undefined })
+        else
+            set({
+                ...detached,
+                projectId,
+                sessionId: undefined,
+                status: 'idle',
+                selected: 'project',
+            })
+    },
+    disconnect: () =>
+        set({ ...detached, sessionId: undefined, status: 'idle', selected: 'project' }),
+    join: (sessionId, projectId) =>
+        set({ ...detached, sessionId, projectId, status: 'connecting', selected: 'session' }),
+    sync: (frame) => {
+        const prev = get()
+        if (prev.sessionId !== frame.session_id) return
+        const { run_id: runId, ego_entity_id: egoEntityId, paused, faulted } = frame
+        if (
+            prev.status === 'connected' &&
+            prev.runId === runId &&
+            prev.egoEntityId === egoEntityId &&
+            prev.paused === paused &&
+            prev.faulted === faulted
+        )
+            return
+        set({
+            runId,
+            egoEntityId,
+            paused,
+            faulted,
+            projectId: frame.project_id,
+            clock: frame.mode,
+            status: 'connected',
+            ...(runId !== prev.runId
+                ? { entityId: undefined, junctionId: undefined, selected: 'session' as const }
+                : {}),
+        })
+    },
+}))
+export function sessionLink(sessionId: string, role: ClientRole, mode: Workspace) {
+    const url = new URL(location.href)
+    url.search = new URLSearchParams({ session: sessionId, mode, role }).toString()
+    return url.href
+}

@@ -1,0 +1,118 @@
+import { v4 as uuid } from 'uuid'
+import type { ClientMessage, ClientRole, Command, Request, ServerMessage } from '@/generated'
+import { apiBase } from './http'
+
+type Update = Exclude<ServerMessage, { type: 'Error' }>
+type Pending = {
+    resolve: (message: Update) => void
+    reject: (error: Error) => void
+    timer: number
+}
+
+// One socket per window. Never queue writes for a future connection or run.
+export class SessionClient {
+    private socket?: WebSocket
+    private run?: string
+    private pending = new Map<string, Pending>()
+
+    constructor(
+        private events: {
+            frame: (message: Update) => void
+            error: (message: string) => void
+            closed: () => void
+        },
+    ) {}
+
+    connect(id: string, role: ClientRole) {
+        this.close()
+        const url = new URL(`sessions/${encodeURIComponent(id)}/ws`, apiBase)
+        url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+        url.searchParams.set('role', role)
+        const socket = (this.socket = new WebSocket(url))
+        socket.onmessage = ({ data }) => {
+            if (socket !== this.socket) return
+            try {
+                const message: ServerMessage = JSON.parse(data)
+                this.receive(message)
+            } catch {
+                this.events.error('Invalid session frame')
+                socket.close()
+            }
+        }
+        socket.onclose = () => {
+            if (socket !== this.socket) return
+            this.close()
+            this.events.closed()
+        }
+    }
+
+    private receive(message: ServerMessage) {
+        const id = 'request_id' in message ? message.request_id : undefined
+        const pending = id ? this.pending.get(id) : undefined
+        if (id && pending) {
+            clearTimeout(pending.timer)
+            this.pending.delete(id)
+        }
+        if (message.type === 'Error') {
+            if (pending) pending.reject(new Error(message.message))
+            else if (!id) this.events.error(message.message)
+            return
+        }
+        if (this.run && this.run !== message.run_id) this.cancel('Session reset')
+        this.run = message.run_id
+        this.events.frame(message)
+        pending?.resolve(message)
+        if (message.type === 'Faulted') {
+            this.cancel(message.reason)
+            this.events.error(message.reason)
+        }
+    }
+
+    private cancel(reason: string) {
+        for (const { timer, reject } of this.pending.values()) {
+            clearTimeout(timer)
+            reject(new Error(reason))
+        }
+        this.pending.clear()
+    }
+
+    close() {
+        const socket = this.socket
+        this.socket = undefined
+        this.run = undefined
+        this.cancel('Session disconnected')
+        socket?.close()
+    }
+
+    private async send(build: (run: string) => ClientMessage) {
+        const socket = this.socket
+        if (!this.run || socket?.readyState !== WebSocket.OPEN)
+            throw new Error('Session disconnected')
+        const request_id = uuid()
+        const request: Request = { ...build(this.run), request_id }
+        socket.send(JSON.stringify(request))
+        return new Promise<Update>((resolve, reject) => {
+            const timer = window.setTimeout(() => {
+                this.pending.delete(request_id)
+                reject(new Error('Session response timed out'))
+            }, 10000)
+            this.pending.set(request_id, { timer, resolve, reject })
+        })
+    }
+
+    getSnapshot() {
+        return this.send(() => ({ type: 'GetSnapshot' }))
+    }
+    step(dt?: number) {
+        return this.send((run_id) => ({ type: 'Step', run_id, dt }))
+    }
+    setPaused(paused: boolean) {
+        return this.send((run_id) => ({ type: 'SetPaused', run_id, paused }))
+    }
+    reset() {
+        return this.send((run_id) => ({ type: 'Reset', run_id }))
+    }
+    submit(command: Command) {
+        return this.send((run_id) => ({ type: 'SubmitCommand', run_id, command }))
+    }
+}

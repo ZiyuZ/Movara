@@ -14,6 +14,7 @@ pub(crate) struct PoseSample {
 }
 
 /// Active contact process. The controlled vehicle is first for ego contacts.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ActiveContact {
     pub id: ContactId,

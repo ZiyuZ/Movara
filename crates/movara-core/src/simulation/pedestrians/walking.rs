@@ -8,6 +8,7 @@ use crate::simulation::{Pedestrian, RoadNetwork, WalkingPath, World};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PedestrianModel {
     CollisionFreeSpeed,
