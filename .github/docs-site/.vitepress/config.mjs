@@ -15,8 +15,7 @@ const platform = [
         items: [
             link('平台需求', 'docs/zh/requirements'),
             link('平台架构与工程生命周期', 'docs/zh/platform'),
-            link('工作台设计', 'docs/zh/workbench'),
-            link('浏览器体验与跨端验证', 'docs/zh/web-client-proposal'),
+            link('前端应用架构', 'docs/zh/workbench'),
             link('路线图', 'docs/zh/ROADMAP'),
             link('工程待办', 'docs/zh/TODO'),
             link('开发指南', 'docs/zh/development'),
@@ -73,13 +72,7 @@ const scene = [{
 const python = [{
     text: 'Python API 规划',
     items: [
-        link('概览', 'docs/zh/python-api/README'),
-        link('运行模型', 'docs/zh/python-api/runtime'),
-        link('连接与会话', 'docs/zh/python-api/session'),
-        link('数据与控制', 'docs/zh/python-api/data-and-control'),
-        link('事件与回调', 'docs/zh/python-api/events'),
-        link('通信边界', 'docs/zh/python-api/transport'),
-        link('设计示例', 'docs/zh/python-api/examples'),
+        link('规划概览', 'docs/zh/python-api/README'),
     ],
 }];
 const enDocs = [{

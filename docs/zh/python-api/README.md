@@ -1,24 +1,16 @@
-# Python API
+# Python API 规划
 
-Python API 暂停开发。旧绑定与软件包已移除，`python/` 仅保留占位说明。待 Rust 核心与运行接口稳定后再统一接入。
+Python API 当前处于暂停状态。旧 PyO3 绑定与软件包已清理，根目录 `python/` 仅保留占位说明。待 Rust 核心、服务端协议与前端应用接口完全稳定后，再按统一架构重新接入。
 
-当前可通过 [Rust 路网会话与独立服务器](../core/prototype.md)验证实验。下列页面保留接口设计目标，示例用于评审。
+## 后续接入原则
 
-## 文档导航
+- **两种运行模式对齐**：进程内高速无头批跑（面向强化学习与大规模参数扫描）与连接 `movara-server` 共享运行服务（面向远程观察、主试干预脚本与多端协同实验）共用同一套配置 Schema、命令与状态语义。
+- **不引入重复契约**：直接复用 `movara-core` 的 `WorldConfig`、`EnvironmentState`、`Command` 与 `WorldSnapshot` 定义，不在 Python 侧维护分叉的配置格式。
 
-| 文档 | 内容 |
-| --- | --- |
-| [运行模型](runtime.md) | 进程内调用与局域网远端连接双模式、锁步与实时推进语义 |
-| [连接与会话](session.md) | 创建本地核心实例、连接远端运行实例与会话生命周期 |
-| [数据与控制](data-and-control.md) | 状态快照、查询、批量动作与命令提交 |
-| [事件与回调](events.md) | 领域事件、Python 回调、定时命令与事故处理 |
-| [通信与绑定](transport.md) | 进程内绑定规划与共享运行服务 |
-| [使用示例](examples.md) | 无头批跑、强化学习循环与实时接入示例 |
+## 当前可用入口
 
-工程制作与路网编译见[场景制作与编译](../scene/README.md)，Rust 核心架构见[核心设计](../core/core.md)，执行与记录规则见[执行与记录](../core/execution.md)。
-
-## 双模式接入规划
+- 场景验证与编译命令行见[命令行工具](../scene/cli.md)。
+- 独立共享 HTTP/WebSocket 运行服务见[平台架构](../platform.md#共享运行服务)与[最小可复现实验](../core/prototype.md)。
+- 核心仿真模型与执行语义见[核心设计](../core/core.md)与[执行与记录](../core/execution.md)。
 
 ![进程内调用与远程会话规划](../figures/python/readme-diagram-1.svg)
-
-进程内调用用于独立批跑。远程会话用于观察或控制已运行的实验。两种方式应对齐路网查询、命令生效步、状态版本、接触与重置语义。

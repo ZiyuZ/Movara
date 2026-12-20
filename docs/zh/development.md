@@ -9,7 +9,7 @@
 | 仿真核心 | `crates/movara-core` | 地图解析、世界状态、主体行为、运动、接触、事件与快照 |
 | [场景制作与编译](scene/README.md) | `crates/movara-scene` | 工程编辑命令行、道路编译、源地图与场景包路网读取 |
 | 独立服务端 | `crates/movara-server` | 无界面命令行运行与局域网多终端托管 |
-| [本地工作台](workbench.md) | `workbench/` | 工程入口、平面地图、道路检查与交通试跑 |
+| [前端应用](workbench.md) | `app/` | 单一 Web 应用（规划实施中），统一承载道路编辑、交通、仿真与驾驶视图 |
 | 辅助脚本 | `scripts/` | 路网检查、样例生成与独立单元测试 |
 | Python 接口 | `python/README.md` | 暂停开发，待核心与运行接口稳定后重接 |
 
@@ -20,6 +20,7 @@
 | 内容 | 目录 |
 | --- | --- |
 | Rust 工作区 | `crates/` |
+| 单一前端应用 | `app/`（Bun + Vite + React + Three.js，按 F1 起步建设） |
 | 脚本及其测试 | `scripts/` |
 | 可分发地图与场景样例 | `assets/maps/` |
 | 构建产物与工具缓存 | `.cache/`（可随时清空重建，已忽略） |
@@ -43,38 +44,22 @@ just run-server --listen 127.0.0.1:8765 --scene assets/maps/HarborAvenue.movara.
 
 Windows 浏览器通过回环地址访问 WSL 中的服务。默认允许来自 `localhost`、`127.0.0.1` 和 `[::1]` 各端口的 HTTP 与 HTTPS 页面。`--allow-origin http://localhost:5173` 将浏览器来源限制为这个确切值，同时作用于 HTTP 和 WebSocket。服务端可读取本机路径，角色由连接声明，部署范围限于可信环境。见[共享运行服务](platform.md#共享运行服务)。
 
-### 工作台开发与桌面联调
+### 前端应用联调（`app/`）
 
-工作台原型位于本地忽略目录 `workbench/`。原型的构建与回归入口独立于主工作区。以下命令适用于已有原型的开发环境。
+正式前端位于根目录 `app/`，采用单一页面应用架构，使用 Bun 管理依赖与 Vite 开发服务器。详见[前端应用架构](workbench.md)。
 
-在 WSL 的 Linux 文件系统中安装 Rust、Bun、Node.js 和 just，通过本地原型的命令文件启动开发服务。Windows 浏览器打开 `http://localhost:4173/`。Vite 在同一端口提供界面和热更新，通过 `/session` 转发到本机回环地址上端口为 4174 的 Rust 服务。
+- 浏览器优先在 Windows 宿主机访问 WSL 内的开发服务与 `movara-server`（默认回环端口 `8765`）。
+- 全部几何编译、事务校验与仿真推进由 Rust 侧承担，前端只负责统一 Three.js 视口（支持滚轮平滑过渡 3D 街景与 2D 卫星俯视图）、交互手势和绕开 React 的高频插值渲染。
+- 基础 UI 控件、布局分割、虚拟列表、状态与 3D 工具链一律采用成熟第三方库，通过 `ts-rs` 与 Rust 公开 DTO 保持类型同步，不重复手写基础设施。
+- 桌面封装阶段启用 [WSL 互操作](https://learn.microsoft.com/windows/wsl/filesystems)，按需引入 Tauri 负责服务生命周期、文件选择和[原生窗口控制](https://v2.tauri.app/learn/window-customization/)。
 
-- 样式和支持 Fast Refresh 的 React 组件原位更新。重新创建画布时恢复当前工程的平移、缩放和绘制草稿。
-- 修改 Core、Scene 或原型宿主的 Rust 源码后自动构建。成功后，活动标签页在内存中暂存工程和撤销历史。宿主重启后自动重新连接，恢复工程、选中项、编辑视图和图层。交通试跑结束，返回 Scene。构建失败时保留运行中的宿主，在终端显示 Cargo 诊断。
-- 每条连接独立持有一个工程和一次试跑。开发热更新只在当前页面内交接状态。手动刷新、整页重载和普通断线会释放会话。挂起的标签页可能错过交接。
+### 测试规模控制原则
 
-工作台入口负责组装标题栏、工作区、状态栏与浮层。会话、选择、绘制和仿真时钟各自管理状态。命令层负责把菜单、快捷键和面板操作交给同一组工程动作。资源树按场景建立索引，属性面板按所选对象分派检查器。平面视口独立处理相机、指针手势、命中与绘制，工具预览和提交共享几何计算。涉及通行与几何约束的操作由 Rust 校验。
+保持测试精干、结果导向、低维护成本。
 
-工作台表单使用共享控件。两到三个固定的互斥选项优先使用 `ChoiceField`，直接显示选项和当前选择。较长或随工程变化的列表使用 `SelectField`。可拖动的数值使用 `NumberField`，复选框使用 `CheckField`，仿真时刻使用 24 小时制的 `TimeField`。悬停提示使用工作台的 `data-tooltip` 或 `iconTip`。面板通过 `PanelScroll` 统一滚动。工程对话框与命令面板使用 `Modal` 管理焦点。输入法组字时保留键盘事件，按 `Esc` 依次处理当前编辑、弹层、临时平移与绘制工具。新增控件时在 `workbench/tests/fields.spec.ts` 验证中英文、主题、窄窗口、键盘操作和取消后的工程状态。
-
-圆形道路、分隔式道路和手动匝道共用 `useRoadPlacement`，以工程坐标保存起点。修改环道、路口和端部匝道的几何时，宿主通过 `preview_edit` 在当前工程的副本上执行编辑，返回相对当前修订的地图变化。视口合并预览，工程保留原来的修订和撤销历史。切换对象、取消输入或收到新修订后丢弃过期响应。
-
-浏览器回归测试需要已启动的工作台。在 `workbench/` 执行以下命令。若已安装兼容的 Chromium，可设置 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指向可执行文件，跳过安装。通过 `MOVARA_WORKBENCH_URL` 选择测试入口。
-
-```sh
-./node_modules/.bin/playwright install chromium
-bun run test
-```
-
-在仓库根目录复测港湾大道的持续发车负载。以下命令使用 120 名行人、18 辆背景车和固定种子生成的车流，每 25 个仿真秒报告一次在场车数、平均单步耗时和实际倍速。计时包含仿真与快照序列化。浏览器端另测快照到达间隔与绘制间隔。
-
-```bash
-RAYON_NUM_THREADS=8 cargo test --locked --manifest-path workbench/host/Cargo.toml --bin movara-workbench harbor_playback_budget -- --ignored --nocapture
-```
-
-React 负责面板与交互。高频帧直接更新渲染缓冲。平面地图独立绘制，透视与驾驶视图共用一个三维引擎。优先验证 WebGPU，WebGL2 按支持范围验收功能，单独报告性能。页面内独立运行的示例另行验证 WASM。
-
-桌面封装阶段启用 [WSL 互操作](https://learn.microsoft.com/windows/wsl/filesystems)，在 Bash 中调用 Windows 的 `cargo.exe`，使用 MSVC 工具链构建原生程序。通过 `--target-dir` 指定独立的 Windows 本地缓存。Tauri 负责服务生命周期、文件选择和[原生窗口控制](https://v2.tauri.app/learn/window-customization/)。浏览器直接连接服务即可开发和使用工作台。
+- 优先维护覆盖主链路与物理不变量的端到端验收测试（当前 `crates/*/tests` 维持在约 5.3 千行）。
+- 不新增绑定内部实现细节的细碎单元测试或重复白盒断言。
+- 开发验证新能力或排查边界缺陷时，可编写临时测试或临时脚本验证，确认无误后及时删除，避免测试无限膨胀。
 
 ## 开发命令
 
@@ -145,7 +130,7 @@ uv run scripts/audit_opendrive.py --strict-semantics --schema "$ODR/xsd_schema_f
   > .cache/opendrive-audit.json
 ```
 
-[三互通环线](workbench.md#三互通环线)的路网由 `uv run --no-project python scripts/generate_interchanges.py` 生成。该命令会覆盖 `assets/maps/Interchanges.xodr`。修改生成器后运行 `cargo test --locked -p movara-scene --test interchanges`，核对接缝、路线、桥面高差与交通试跑。再用上面的命令检查交换结果。
+三互通环线的路网由 `uv run --no-project python scripts/generate_interchanges.py` 生成。该命令会覆盖 `assets/maps/Interchanges.xodr`。修改生成器后运行 `cargo test --locked -p movara-scene --test traffic_scene_acceptance`，核对接缝、路线、桥面高差与交通试跑。再用上面的命令检查交换结果。
 
 `stage` 指出失败阶段。导入时也会编译工程。`passed` 表示工程通过校验、导出、同库回读和输出 XSD 检查。原始文件的 `input_xsd_errors` 单独列出，旧版本输入可能不符合 1.9 结构。施工层校验失败单独计入 `roadworks_errors`。主流程或施工校验失败时进程退出码为 1。
 
