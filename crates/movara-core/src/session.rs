@@ -37,6 +37,7 @@ impl Session {
     pub fn snapshot(&self) -> WorldSnapshot {
         let traffic = &self.traffic;
         WorldSnapshot {
+            event_statuses: traffic.event_statuses(),
             events: traffic.scenario_events().to_vec(),
             tick: self.tick,
             sim_time: self.time,
@@ -61,6 +62,7 @@ impl Session {
             });
         }
         self.traffic.step(dt)?;
+        self.traffic.admit_at_time(time)?;
         self.tick += 1;
         self.version += 1;
         self.time = time;

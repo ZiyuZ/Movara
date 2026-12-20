@@ -757,19 +757,6 @@ footer span.online::before {
 .field-line > span {
     color: var(--muted-foreground);
 }
-.field-buttons {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 4px;
-    margin-top: 2px;
-}
-.interventions {
-    border-top: 1px solid var(--border);
-    padding-top: 9px;
-}
-.interventions h3 {
-    margin-bottom: 5px;
-}
 .signal-grid {
     display: grid;
     grid-template-columns: 1fr 1fr;
@@ -861,8 +848,20 @@ footer span:last-child {
 }
 .gauges {
     display: grid;
-    gap: 5px;
-    width: 74px;
+    gap: 9px;
+    margin-left: 30px;
+    width: 64px;
+}
+.gauges span::before {
+    content: attr(data-label);
+    position: absolute;
+    right: calc(100% + 6px);
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--foreground);
+    font-size: 10px;
+    line-height: 11px;
+    white-space: nowrap;
 }
 .gauges span {
     height: 3px;
@@ -962,8 +961,8 @@ aside .static-summary .property {
     height: min(390px, 75vh);
 }
 .preferences [role='tablist'] {
-    padding: 12px 8px;
-    width: 202px;
+    padding: 8px 5px;
+    width: 145px;
     height: 100%;
     justify-content: start;
     border-radius: 0;
@@ -972,7 +971,7 @@ aside .static-summary .property {
 .preferences [role='tab'] {
     flex: none;
     font-size: 12px;
-    height: 30px;
+    height: 26px;
     border-radius: 4px;
 }
 .preferences [role='tabpanel'] {

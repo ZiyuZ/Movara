@@ -7,10 +7,21 @@ import { toThree } from '@/lib/coords'
 import { selectJunction } from '@/store/camera'
 import { useUI } from '@/store/uiStore'
 import type { MapProps } from './RoadNetworkMesh'
-export function phase(s: SignalMarker3D, id: number | undefined, snap?: WorldSnapshot) {
+export function phase(
+    s: SignalMarker3D,
+    id: number | undefined,
+    snap?: WorldSnapshot,
+    leftOnly = false,
+) {
     if (!snap || !s.dynamic || !s.signal_group) return
     const j = snap.junction_signals.find((j) => j.junction_id === id)
+    if (j?.phasing_scheme === 'ProtectedLeft' && leftOnly)
+        return s.signal_group === 'NorthSouth' ? j.north_south_left : j.east_west_left
     if (j?.phasing_scheme === 'SplitApproach') {
+        if (s.approach === 'North') return j.north_approach
+        if (s.approach === 'South') return j.south_approach
+        if (s.approach === 'East') return j.east_approach
+        if (s.approach === 'West') return j.west_approach
         return s.signal_group === 'NorthSouth'
             ? Math.sin(s.heading) > 0
                 ? j.south_approach

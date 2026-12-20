@@ -6,7 +6,7 @@ interface SignalIndex {
 }
 
 const cache = new WeakMap<NetworkView, SignalIndex>()
-// NetworkView has fixture positions but no explicit signal-to-junction link.
+// Prefer the compiled binding. Unbound roadside signs use the nearest junction.
 // Resolve each marker once per project revision, consistently across views.
 export function signalIndex(view: NetworkView) {
     const cached = cache.get(view)
@@ -16,16 +16,17 @@ export function signalIndex(view: NetworkView) {
     const fixtures: SignalIndex['fixtures'] = []
     for (const s of view.signals) {
         if (s.stop_line || (!s.dynamic && !s.sign)) continue
-        let id: number | undefined
+        let id = s.junction_id ?? undefined
         let nearest = Infinity
         const { x, y, z } = s.position
-        for (const [key, p] of centers) {
-            const distance = (x - p.x) ** 2 + (y - p.y) ** 2 + (z - s.z_offset - p.z) ** 2
-            if (distance < nearest) {
-                id = Number(key)
-                nearest = distance
+        if (id == null)
+            for (const [key, p] of centers) {
+                const distance = (x - p.x) ** 2 + (y - p.y) ** 2 + (z - s.z_offset - p.z) ** 2
+                if (distance < nearest) {
+                    id = Number(key)
+                    nearest = distance
+                }
             }
-        }
         fixtures.push({ s, id })
         if (id !== undefined && s.dynamic) counts.set(id, (counts.get(id) ?? 0) + 1)
     }

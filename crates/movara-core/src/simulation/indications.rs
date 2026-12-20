@@ -174,7 +174,10 @@ impl World {
             .enumerate()
             .filter_map(|(index, w)| {
                 let id = w.signal_junction_id?;
-                Some((index, self.signals.controller.color(id, w.signal_group)))
+                Some((
+                    index,
+                    self.signals.controller.walk_color(id, w.signal_group),
+                ))
             })
             .collect();
         let rules = self

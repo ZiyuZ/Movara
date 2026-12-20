@@ -28,7 +28,7 @@ struct Options {
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = Options::parse();
     let scenario = match args.scenario {
-        Some(path) => serde_json::from_slice(&std::fs::read(path)?)?,
+        Some(path) => Some(serde_json::from_slice(&std::fs::read(path)?)?),
         None => Default::default(),
     };
     let mode = if args.realtime {
@@ -44,6 +44,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .create(SessionRequest {
                 project_id: project.project_id,
                 scenario: None,
+                plan_index: None,
                 mode: None,
                 dt: None,
             })

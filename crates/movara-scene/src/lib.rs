@@ -19,7 +19,7 @@ pub use compile::{
 };
 pub use exchange::XodrExport;
 pub use project::traffic::{
-    DriverSettings, GeneratorSettings, PlannedFlow, TrafficPlan, TrafficPlanSet, WeatherPreset,
+    DriverSettings, PlanHistory, PlannedFlow, TrafficPlan, TrafficPlanSet, WeatherPreset,
 };
 pub use project::{
     AccessMovement, AccessPreview, ArmBinding, FitReport, LaneInterval, LaneLocation, LanePort,

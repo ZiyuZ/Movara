@@ -340,6 +340,13 @@ impl World {
         stream.extra.push_back(tick);
         Ok(())
     }
+    pub(crate) fn admit_at_time(&mut self, seconds: f64) -> Result<()> {
+        if !self.demand.streams.is_empty() || !self.pedestrians.walk_streams.is_empty() {
+            let tick = (seconds * f64::from(self.demand.demand_hz) + 1e-7).floor() as u64;
+            self.admit_demand(tick)?;
+        }
+        Ok(())
+    }
     pub fn admit_demand(&mut self, tick: u64) -> Result<Vec<Admission>> {
         self.admit_walkers(tick)?;
         let streams = &self.demand.streams;

@@ -4,7 +4,11 @@ mod project;
 pub mod protocol;
 mod runtime;
 mod scenario;
+mod traffic;
 mod ws;
+pub use traffic::{
+    HistoryRequest, RoutePreviewRequest, RoutePreviewResponse, TrafficLaneOption, TrafficPlansState,
+};
 
 pub use http::{ApiError, HealthResponse, Host, ResetRequest, SessionRequest};
 pub use project::{ProjectInfo, Source};

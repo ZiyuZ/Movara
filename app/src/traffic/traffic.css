@@ -1,0 +1,76 @@
+.plans h4,
+.traffic-fields h4 {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    border-top: 1px solid var(--border);
+    margin: 8px 0 4px;
+    padding: 8px 0 2px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--muted-foreground);
+}
+.plans h4 {
+    padding: 5px 6px 3px 12px;
+    min-height: 29px;
+}
+.plans h4 span {
+    flex: 1;
+}
+.plans .tree {
+    width: 100%;
+    justify-content: flex-start;
+    padding: 0 12px;
+}
+.traffic-fields {
+    padding: 6px 12px 16px;
+    font-size: 12px;
+}
+.traffic-fields :is(label, .field) {
+    display: grid;
+    grid-template-columns: 1fr minmax(108px, 46%);
+    gap: 5px;
+    align-items: center;
+    min-height: 29px;
+}
+.traffic-fields :is(input, [data-slot='select-trigger']) {
+    font-size: 12px;
+    box-shadow: none;
+    border-radius: 4px;
+    height: 24px;
+    min-width: 0;
+    width: 100%;
+    padding: 0 6px;
+}
+.traffic-fields .quantity {
+    border: 1px solid var(--input);
+    border-radius: 4px;
+    display: flex;
+    align-items: center;
+    padding-right: 5px;
+}
+.traffic-fields .quantity:focus-within {
+    border-color: var(--primary);
+}
+.traffic-fields small {
+    font: 11px var(--font-mono);
+    color: var(--muted-foreground);
+    white-space: nowrap;
+}
+.traffic-fields .quantity input {
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+    height: 22px;
+    font-family: var(--font-mono);
+}
+.traffic-fields [aria-pressed='true'],
+.plans .tree[aria-pressed='true'] {
+    background: var(--accent);
+    color: var(--primary);
+    border-color: var(--primary);
+}
+.traffic-fields p {
+    color: var(--destructive);
+    padding: 5px 0;
+}

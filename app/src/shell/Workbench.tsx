@@ -1,15 +1,24 @@
-import { useRef } from 'react'
+import { useRef, lazy, Suspense } from 'react'
 import { Group, Panel, Separator, type PanelSize } from 'react-resizable-panels'
 import { useUI } from '@/store/uiStore'
 import { Palette } from './Actions'
 import { Header } from './Header'
-import { Drawer, Inspector, Outline, Status } from './Panels'
+import '@/simulation/lab.css'
+import { Inspector, Outline, Status } from './Panels'
 import { Viewport } from './Viewport'
 import { useWorkspace } from './useWorkspace'
 
+const Drawer = lazy(() => import('@/simulation/Drawer').then((m) => ({ default: m.Drawer })))
+const TrafficOutline = lazy(() =>
+    import('@/traffic/Workspace').then((m) => ({ default: m.TrafficOutline })),
+)
+const TrafficInspector = lazy(() =>
+    import('@/traffic/Workspace').then((m) => ({ default: m.TrafficInspector })),
+)
+
 export function Workbench() {
     const data = useWorkspace()
-    const { outline, inspector, drawer } = useUI()
+    const { mode, outline, inspector, drawer } = useUI()
     const stage = useRef<HTMLDivElement>(null)
     const measure =
         (side: string) =>
@@ -32,12 +41,16 @@ export function Workbench() {
                         <Separator className="split" disabled={!drawer} />
                         <Panel
                             id="drawer"
-                            minSize="70px"
-                            defaultSize="20%"
+                            minSize="136px"
+                            defaultSize="155px"
                             maxSize="55%"
                             onResize={measure('bottom')}
                         >
-                            <Drawer />
+                            {drawer && (
+                                <Suspense fallback={null}>
+                                    <Drawer />
+                                </Suspense>
+                            )}
                         </Panel>
                     </Group>
                 </div>
@@ -51,7 +64,13 @@ export function Workbench() {
                             onResize={measure('left')}
                         >
                             <div className="sheet" inert={!outline}>
-                                <Outline data={data} />
+                                {mode === 'traffic' && data.active ? (
+                                    <Suspense fallback={null}>
+                                        <TrafficOutline data={data} />
+                                    </Suspense>
+                                ) : (
+                                    <Outline data={data} />
+                                )}
                             </div>
                         </Panel>
                         <Separator className="split" disabled={!outline} />
@@ -65,7 +84,13 @@ export function Workbench() {
                             onResize={measure('right')}
                         >
                             <div className="sheet" inert={!inspector}>
-                                <Inspector data={data} />
+                                {mode === 'traffic' && data.active ? (
+                                    <Suspense fallback={null}>
+                                        <TrafficInspector data={data} />
+                                    </Suspense>
+                                ) : (
+                                    <Inspector data={data} />
+                                )}
                             </div>
                         </Panel>
                     </Group>

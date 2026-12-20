@@ -1,4 +1,4 @@
-//! Immutable resources owned by a project. Sessions retain only the compiled map.
+//! Immutable map resources and an independent traffic edit history.
 use axum::body::Bytes;
 use movara_core::{CompiledMap, RoadNetwork, parse_xodr};
 use movara_scene::RoadProject;
@@ -33,17 +33,29 @@ pub(crate) struct Project {
     pub info: ProjectInfo,
     pub map: Arc<CompiledMap>,
     pub view: Bytes,
+    pub history: tokio::sync::RwLock<movara_scene::PlanHistory>,
 }
 
 impl Project {
     pub fn load(source: Source) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        let (revision, network) = match source {
-            Source::Path(path) => movara_scene::load_network_revision(&path)?,
+        let source = match source {
+            Source::Path(path) if path.to_string_lossy().ends_with(".movara.json") => {
+                Source::Project(serde_json::from_slice(&std::fs::read(path)?)?)
+            }
+            other => other,
+        };
+        let (revision, network, history) = match source {
+            Source::Path(path) => (0, movara_scene::load_network(&path)?, Default::default()),
             Source::Project(project) => (
                 project.base().revision,
                 project.compile()?.ok_or("The project contains no roads")?,
+                project.into_plan_history(),
             ),
-            Source::Xodr(xml) => (0, RoadNetwork::from_xodr(&parse_xodr(&xml)?, 2.5)?),
+            Source::Xodr(xml) => (
+                0,
+                RoadNetwork::from_xodr(&parse_xodr(&xml)?, 2.5)?,
+                Default::default(),
+            ),
         };
         let info = ProjectInfo {
             project_id: Uuid::new_v4(),
@@ -59,6 +71,7 @@ impl Project {
             info,
             map: Arc::new(CompiledMap::new(network)?),
             view,
+            history: history.into(),
         })
     }
 }

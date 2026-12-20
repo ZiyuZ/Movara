@@ -9,7 +9,7 @@
 3. **全局与单路口交互分离**：客户端顶栏新增独立 `Signals`（信号）面板仅管理全局调度模型与默认参数，单路口配时微调与相位干预只在 2D 视图点击具体路口时弹出专属卡片操作。
 4. **跨端查询**。核心与服务器 对信号配置、单路口状态与排队指标采用统一语义。
 
-`Command::SetSignalOverride` 按方向组覆盖灯色，传入 `None` 解除覆盖。行人过街也会查询对应方向组的灯色。`Command::SetJunctionSignal` 针对指定路口调整配时和 `JunctionSignalOverride`。静态时段条件位于 [sign_schedule](../../../crates/movara-core/src/network/sign_schedule.rs)，运行中的信号与标志状态由 [indications](../../../crates/movara-core/src/simulation/indications.rs) 计算。
+`Command::SetSignalOverride` 按方向组覆盖灯色，传入 `None` 解除覆盖。行人过街灯由核心统一计算。常规相位使用同向直行灯，分进口控制时取平行轴两个进口的直行绿灯并集。黄灯、全红和保护左转期间禁止新行人进入。快照中 `walk_north_south`、`walk_east_west` 表示过街灯色，行人实际进入横道还要满足剩余通行时间和空间条件。`Command::SetJunctionSignal` 针对指定路口调整配时和 `JunctionSignalOverride`。静态时段条件位于 [sign_schedule](../../../crates/movara-core/src/network/sign_schedule.rs)，运行中的信号与标志状态由 [indications](../../../crates/movara-core/src/simulation/indications.rs) 计算。
 
 ## OpenDRIVE 交通标志与警示灯
 

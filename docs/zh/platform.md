@@ -173,6 +173,9 @@ Rust 的 `RoadProject::build` 和 `transact_build` 返回 `SceneBuild`。工作�
 | `/api/health` | `GET` 返回 `status`、`protocol_version`、`projects` 和 `sessions` 两项计数 |
 | `/api/projects` | `GET` 列出工程。`POST` 加载工程，返回 `project_id`、`revision`、名称和路网统计 |
 | `/api/projects/{id}/network-view` | `GET` 返回可直接绘制的 `NetworkView` |
+| `/api/projects/{id}/traffic-plans` | `GET` 返回方案集、历史状态、车道端点、信号配时与预设。`PUT` 提交完整的 `TrafficPlanSet` 并返回更新后的状态 |
+| `/api/projects/{id}/traffic-plans/history` | `POST` 提交 `{"redo":false}` 撤销，传 `true` 重做 |
+| `/api/projects/{id}/route-preview` | `POST` 提交 `entry` 与 `exit` 两个 `LaneKey`，返回 `reachable` 与三维路径点 `points` |
 | `/api/projects/{id}` | `DELETE` 释放工程与显示缓存，已有会话保留地图引用 |
 | `/api/sessions` | `GET` 列出活跃会话。`POST` 创建会话，返回会话摘要与首帧 `snapshot` |
 | `/api/sessions/{id}` | `GET` 返回摘要与最新快照。`DELETE` 结束会话并断开订阅 |
@@ -180,7 +183,9 @@ Rust 的 `RoadProject::build` 和 `transact_build` 返回 `SceneBuild`。工作�
 
 加载时提交 `{"path":"assets/maps/HarborAvenue.movara.json"}`，路径由服务端解析。可用后缀为 `.movara.json`、`.xodr` 和 `.movara.scene`。直接提交内容时，用 `project` 字段传 v3 工程对象或用 `xodr` 字段传 XML 字符串。请求体上限为 64 MiB。
 
-用加载结果中的 `project_id` 创建会话。可选字段 `mode`、`dt` 和 `scenario` 分别覆盖服务端默认推进模式、步长和整份[实验配置](core/scenario_events.md#scenariojson-场景文件集成)。默认锁步，步长 0.02 秒。`dt` 必须有限，满足 `0 < dt <= 1` 秒，转换为服务端时钟周期后至少为 1 纳秒。
+工程从 v3 文件继承交通方案及历史，其他来源使用内存中的默认方案。服务端验证起终车道和可达性后更新方案，保持路网修订与编译地图不变。卸载工程时释放方案和历史，源文件保持原样。
+
+用加载结果中的 `project_id` 创建会话。`plan_index` 从零开始，指定要运行的方案。请求中的 `scenario` 优先于方案。两者均省略时，服务端采用启动时显式指定的 `--scenario`，未指定时使用工程当前方案。会话持有创建时的方案副本，按仿真时间调度发车、行人和天气事件。可选字段 `mode`、`dt` 和 `scenario` 分别覆盖服务端默认推进模式、步长和整份[实验配置](core/scenario_events.md#scenariojson-场景文件集成)。默认锁步，步长 0.02 秒。`dt` 必须有限，满足 `0 < dt <= 1` 秒，转换为服务端时钟周期后至少为 1 纳秒。
 
 ```json
 {
@@ -205,6 +210,7 @@ Rust 的 `RoadProject::build` 和 `transact_build` 返回 `SceneBuild`。工作�
 
 - `Step` 仅用于锁步，省略 `dt` 时采用会话步长。实时会话通过 `{"type":"SetPaused","run_id":"0f037d27-e6a1-4705-a893-20ca2318a892","paused":true}` 暂停，传 `false` 恢复。
 - 连接后立即收到 `Snapshot`。每次推进、暂停状态变更和成功提交[领域命令](../../crates/movara-core/src/schema.rs)都会广播完整快照。只有发起端收到命令结果 `result`，包含生效步、版本及执行结果。`GetSnapshot` 和 `Error` 只发给请求端。
+- `snapshot.event_statuses` 按注册顺序列出事件 ID 与当前阶段，包含待触发、等待下一步、执行中、已取消、已完成和已跳过。空列表省略。使用 `RegisterScenarioEvents`、`TriggerScenarioEventNow` 和 `CancelScenarioEvent` 管理当前运行的事件。步骤结果见 `snapshot.events`，接触发生时刻和相对速度见 `snapshot.impacts`。历史记录仅由客户端保留。
 - `GetSnapshot` 无需 `run_id`。`Step`、`SetPaused`、`Reset` 和 `SubmitCommand` 必须带当前 `run_id`。`Reset` 广播新运行身份和首帧。并发重置同一运行时，只有第一条成功，其他请求的运行身份随即过期。
 - 每条请求可附带独立的 UUID `request_id`。服务只向发起端回传该标识。其他订阅者收到的快照和重置通知仅包含共享状态。
 - 每个连接各有 32 帧的待发送队列。队列满时移除该订阅。普通连接断开只影响自身。关键驾驶端断线或失去订阅时广播 `Faulted`，此时 `faulted` 和 `paused` 均为真。控制端显式重置后恢复。

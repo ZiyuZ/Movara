@@ -1,8 +1,11 @@
+import { TrafficBar } from '@/traffic/TrafficBar'
+import { recorder } from '@/store/recorder'
 import { useTranslation } from 'react-i18next'
 import { Settings } from './Settings'
 import { usePreferences } from '@/store/preferences'
 import { useState } from 'react'
 import {
+    TrafficCone,
     ArrowRightLeft,
     ChevronDown,
     CirclePlus,
@@ -22,7 +25,6 @@ import {
     Waypoints,
     CarFront,
     Route,
-    TrafficCone,
     Check,
     MonitorPlay,
 } from 'lucide-react'
@@ -70,7 +72,8 @@ function Transport({ data }: { data: WorkspaceData }) {
     const [busy, setBusy] = useState(false)
     const start =
         status === 'idle' && !!data.active && role !== 'observer' && !data.create.isPending
-    const disabled = (!start && status !== 'connected') || role === 'observer' || busy
+    const reviewing = useUI((s) => s.reviewing)
+    const disabled = reviewing || (!start && status !== 'connected') || role === 'observer' || busy
     const actions = [
         {
             icon: paused ? Play : Pause,
@@ -113,6 +116,11 @@ function Transport({ data }: { data: WorkspaceData }) {
                 </Hint>
             ))}
             <Clock />
+            {reviewing && (
+                <Button size="xs" variant="outline" onClick={recorder.live}>
+                    {t('Return to live')}
+                </Button>
+            )}
         </div>
     )
 }
@@ -327,16 +335,18 @@ export function Header({ data }: { data: WorkspaceData }) {
                     <TabsList className="h-full">
                         {modes.map((mode) => {
                             const Icon = icons[mode]
-                            const future = mode === 'road' || mode === 'traffic'
+                            const future = mode === 'road'
                             return (
                                 <Hint
                                     key={mode}
                                     label={
                                         future
                                             ? t('View only · Editing planned')
-                                            : mode === 'drive'
-                                              ? t('Driving viewport')
-                                              : t('Simulation controls')
+                                            : mode === 'traffic'
+                                              ? t('Traffic planning')
+                                              : mode === 'drive'
+                                                ? t('Driving viewport')
+                                                : t('Simulation controls')
                                     }
                                 >
                                     <TabsTrigger value={mode} className="capitalize">
@@ -385,11 +395,13 @@ export function Header({ data }: { data: WorkspaceData }) {
                     )}
                 </div>
             </div>
-            {editor ? (
+            {ui.mode === 'traffic' ? (
+                <TrafficBar data={data} />
+            ) : editor ? (
                 <div className="bar subbar">
                     <div className="flex items-center gap-2">
-                        {ui.mode === 'road' ? <Route size={15} /> : <TrafficCone size={15} />}
-                        {ui.mode === 'road' ? t('Road network') : t('Traffic planning')}
+                        <Route size={15} />
+                        {t('Road network')}
                         <Separator orientation="vertical" />
                         <span className="text-muted-foreground">{t('View only')}</span>
                     </div>

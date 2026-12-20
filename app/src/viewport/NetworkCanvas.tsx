@@ -1,34 +1,58 @@
+import { useLevelTransition } from './transition'
+import { Crossings } from './Crossings'
+import { Preview } from './Preview'
 import { useTranslation } from 'react-i18next'
-import { lazy, Suspense, useMemo } from 'react'
+import { lazy, useState, Suspense, useMemo, useLayoutEffect, type RefObject } from 'react'
+
 import { Canvas } from '@react-three/fiber'
-import type { NetworkView } from '@/generated'
+import type { NetworkView, Vec3 } from '@/generated'
 import { toThree } from '@/lib/coords'
+import { useUI } from '@/store/uiStore'
 import { useCamera } from '@/store/camera'
 import { surfaces } from './surfaces'
 import { Junctions } from './signals'
-import { CameraRig } from './CameraRig'
+import { CameraRig, makePerspective } from './CameraRig'
 import { Map2DLayer } from './Map2DLayer'
 
 const Street3DLayer = lazy(() => import('./Street3DLayer'))
-function Network({ view }: { view: NetworkView }) {
+function Presented({ level, street }: { level: RefObject<boolean>; street: boolean }) {
+    useLayoutEffect(() => {
+        level.current = street
+    }, [level, street])
+    return null
+}
+function Network({ view, points }: { view: NetworkView; points?: Vec3[] }) {
+    const { pending, presented } = useLevelTransition()
     const street = useCamera((s) => s.street)
     const center = useMemo(
         () => toThree(view.bounds_min).lerp(toThree(view.bounds_max), 0.5),
         [view],
     )
     const layers = useMemo(() => surfaces(view, center), [view, center])
+    const camera = useMemo(makePerspective, [view])
+    const [warm, retain] = useState(false)
+    useLayoutEffect(() => {
+        if (street) retain(true)
+    }, [street])
     const props = { center, view, layers }
-    const map = <Map2DLayer {...props} />
+
     return (
         <>
-            <CameraRig view={view} center={center} />
+            <CameraRig perspective={camera} transition={pending} view={view} center={center} />
+            <Crossings view={view} center={center} />
+            {points?.length ? <Preview points={points} center={center} /> : null}
             <Junctions view={view} center={center} />
-            <Suspense fallback={map}>{street ? <Street3DLayer {...props} /> : map}</Suspense>
+            <Suspense fallback={<Map2DLayer {...props} active />}>
+                {(street || warm) && <Street3DLayer {...props} camera={camera} active={street} />}
+                <Map2DLayer {...props} active={!street} />
+                <Presented street={street} level={presented} />
+            </Suspense>
         </>
     )
 }
-export default function NetworkCanvas({ view }: { view?: NetworkView }) {
+export default function NetworkCanvas({ view, points }: { view?: NetworkView; points?: Vec3[] }) {
     const { t } = useTranslation()
+    const project = useUI((s) => s.projectId)
     return (
         <Canvas
             dpr={[1, 1.6]}
@@ -36,7 +60,7 @@ export default function NetworkCanvas({ view }: { view?: NetworkView }) {
             onContextMenu={(e) => e.preventDefault()}
             fallback={<p>{t('WebGL 2 is unavailable')}</p>}
         >
-            {view && <Network view={view} />}
+            {view && <Network key={project} view={view} points={points} />}
         </Canvas>
     )
 }

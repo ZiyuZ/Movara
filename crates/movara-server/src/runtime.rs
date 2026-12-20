@@ -1,5 +1,5 @@
 //! A single task owns the simulation clock, the world and publication order.
-use crate::{ScenarioConfig, protocol::*};
+use crate::{protocol::*, scenario::InitialState};
 use axum::extract::ws::Utf8Bytes;
 use movara_core::{Command, CompiledMap, ControlMode, EgoControl, Session};
 use std::{collections::HashMap, sync::Arc, time::Duration};
@@ -49,7 +49,7 @@ struct Client {
 
 struct Runtime {
     info: SessionInfo,
-    initial: ScenarioConfig,
+    initial: InitialState,
     session: Session,
     clients: HashMap<Uuid, Client>,
     input_owner: Option<Uuid>,
@@ -69,7 +69,7 @@ impl Handle {
     pub fn start(
         project_id: Uuid,
         map: Arc<CompiledMap>,
-        initial: ScenarioConfig,
+        initial: InitialState,
         mode: Mode,
         dt: f64,
     ) -> Result<(Self, Snapshot), String> {

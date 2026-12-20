@@ -2,8 +2,8 @@ use crate::{
     project::{Project, ProjectInfo, Source},
     protocol::*,
     runtime::{self, Action, Handle, Snapshot},
-    scenario::ScenarioConfig,
-    ws,
+    scenario::{InitialState, ScenarioConfig},
+    traffic, ws,
 };
 use axum::{
     Json, Router,
@@ -27,13 +27,13 @@ use uuid::Uuid;
 pub struct ApiError(StatusCode, String);
 
 impl ApiError {
-    fn invalid(reason: impl ToString) -> Self {
+    pub(crate) fn invalid(reason: impl ToString) -> Self {
         Self(StatusCode::BAD_REQUEST, reason.to_string())
     }
     fn missing() -> Self {
         Self(StatusCode::NOT_FOUND, "Unknown project or session".into())
     }
-    fn internal(reason: impl ToString) -> Self {
+    pub(crate) fn internal(reason: impl ToString) -> Self {
         Self(StatusCode::INTERNAL_SERVER_ERROR, reason.to_string())
     }
 }
@@ -57,6 +57,8 @@ impl std::error::Error for ApiError {}
 pub struct SessionRequest {
     pub project_id: Uuid,
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+    pub plan_index: Option<usize>,
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub scenario: Option<ScenarioConfig>,
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub mode: Option<Mode>,
@@ -66,7 +68,7 @@ pub struct SessionRequest {
 
 #[derive(Default)]
 struct Registry {
-    projects: BTreeMap<Uuid, Project>,
+    projects: BTreeMap<Uuid, Arc<Project>>,
     sessions: BTreeMap<Uuid, Handle>,
 }
 
@@ -75,18 +77,20 @@ pub struct Host {
     registry: Arc<RwLock<Registry>>,
     mode: Mode,
     dt: f64,
-    scenario: Arc<ScenarioConfig>,
+    scenario: Option<Arc<ScenarioConfig>>,
 }
 
 impl Host {
-    pub fn new(mode: Mode, dt: f64, scenario: ScenarioConfig) -> Result<Self, ApiError> {
+    pub fn new(mode: Mode, dt: f64, scenario: Option<ScenarioConfig>) -> Result<Self, ApiError> {
         runtime::period(dt).map_err(ApiError::invalid)?;
-        scenario.validate().map_err(ApiError::invalid)?;
+        if let Some(config) = &scenario {
+            config.validate().map_err(ApiError::invalid)?;
+        }
         Ok(Self {
             registry: Default::default(),
             mode,
             dt,
-            scenario: Arc::new(scenario),
+            scenario: scenario.map(Arc::new),
         })
     }
 
@@ -100,27 +104,37 @@ impl Host {
             .write()
             .await
             .projects
-            .insert(info.project_id, project);
+            .insert(info.project_id, Arc::new(project));
         Ok(info)
     }
 
-    pub async fn create(&self, request: SessionRequest) -> Result<Snapshot, ApiError> {
-        let id = request.project_id;
-        let map = self
-            .registry
+    pub(crate) async fn project(&self, id: Uuid) -> Result<Arc<Project>, ApiError> {
+        self.registry
             .read()
             .await
             .projects
             .get(&id)
-            .ok_or_else(ApiError::missing)?
-            .map
-            .clone();
-        let scenario = match request.scenario {
-            Some(custom) => {
-                custom.validate().map_err(ApiError::invalid)?;
-                custom
-            }
-            None => (*self.scenario).clone(),
+            .cloned()
+            .ok_or_else(ApiError::missing)
+    }
+
+    pub async fn create(&self, request: SessionRequest) -> Result<Snapshot, ApiError> {
+        let id = request.project_id;
+        let project = self.project(id).await?;
+        let map = project.map.clone();
+        let scenario = if let Some(custom) = request.scenario {
+            custom.validate().map_err(ApiError::invalid)?;
+            InitialState::Scenario(Arc::new(custom))
+        } else if let (None, Some(default)) = (request.plan_index, &self.scenario) {
+            InitialState::Scenario(default.clone())
+        } else {
+            let history = project.history.read().await;
+            let plans = history.traffic_plans();
+            let plan = plans
+                .plans
+                .get(request.plan_index.unwrap_or(plans.active))
+                .ok_or_else(|| ApiError::invalid("Unknown traffic plan"))?;
+            InitialState::Plan(Box::new(plan.clone()))
         };
         let dt = request.dt.unwrap_or(self.dt);
         let mode = request.mode.unwrap_or(self.mode);
@@ -165,12 +179,21 @@ impl Host {
         let check = allowed.clone();
         let cors = CorsLayer::new()
             .allow_origin(AllowOrigin::predicate(move |value, _| allowed(value)))
-            .allow_methods([Method::GET, Method::POST, Method::DELETE])
+            .allow_methods([Method::GET, Method::POST, Method::PUT, Method::DELETE])
             .allow_headers([CONTENT_TYPE]);
         Router::new()
             .route("/api/health", get(health))
             .route("/api/projects", get(projects).post(load))
             .route("/api/projects/{id}/network-view", get(view))
+            .route(
+                "/api/projects/{id}/traffic-plans",
+                get(traffic::get).put(traffic::put),
+            )
+            .route(
+                "/api/projects/{id}/traffic-plans/history",
+                post(traffic::history),
+            )
+            .route("/api/projects/{id}/route-preview", post(traffic::preview))
             .route("/api/projects/{id}", delete(unload))
             .route("/api/sessions", get(sessions).post(create))
             .route("/api/sessions/{id}", get(get_session).delete(close))

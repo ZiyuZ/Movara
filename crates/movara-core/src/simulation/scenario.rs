@@ -21,10 +21,17 @@ impl World {
                 self.scenario.event_engine.trigger_now(&event_id)
             }
             Command::CancelScenarioEvent { event_id } => {
-                self.scenario.event_engine.cancel(&event_id)
+                if let Some(action) = self.scenario.event_engine.cancel(&event_id)? {
+                    action.cancel(self);
+                }
+                Ok(())
             }
             _ => Err(invalid("expected a scenario event command")),
         }
+    }
+
+    pub(crate) fn event_statuses(&self) -> Vec<crate::events::EventStatus> {
+        self.scenario.event_engine.statuses()
     }
 
     pub fn scenario_events(&self) -> &[DomainEvent] {

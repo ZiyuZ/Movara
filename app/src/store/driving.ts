@@ -75,6 +75,7 @@ export function keyboard(client: SessionClient) {
         const ui = useUI.getState()
         return (
             document.hidden ||
+            ui.reviewing ||
             ui.faulted ||
             (ui.entityId != null && ui.entityId !== driver) ||
             ui.palette ||
@@ -137,6 +138,7 @@ export function keyboard(client: SessionClient) {
             }
             if (
                 ui.mode !== prev.mode ||
+                ui.reviewing !== prev.reviewing ||
                 ui.entityId !== prev.entityId ||
                 ui.palette ||
                 ui.role !== prev.role ||

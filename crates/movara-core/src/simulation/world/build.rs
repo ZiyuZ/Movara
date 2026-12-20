@@ -1,4 +1,10 @@
 use super::*;
+enum Placement {
+    UniformCruise,
+    Background,
+    ClearJunctions,
+}
+
 impl World {
     pub fn new(network: RoadNetwork, config: WorldConfig, seed: u64) -> Result<Self, CoreError> {
         Self::from_compiled_map(Arc::new(CompiledMap::new(network)?), config, seed)
@@ -12,7 +18,7 @@ impl World {
             map,
             config,
             seed,
-            false,
+            Placement::Background,
             vec![],
             &Population::default(),
             &[],
@@ -32,7 +38,7 @@ impl World {
             Arc::new(CompiledMap::new(network)?),
             config,
             seed,
-            false,
+            Placement::UniformCruise,
             vec![],
             &Population::default(),
             &[],
@@ -82,7 +88,15 @@ impl World {
         population: &Population,
         (flows, hz): (Vec<demand::Flow>, u32),
     ) -> Result<Self, CoreError> {
-        let mut world = Self::seed_traffic(map, config, seed, true, classes, population, &flows)?;
+        let mut world = Self::seed_traffic(
+            map,
+            config,
+            seed,
+            Placement::ClearJunctions,
+            classes,
+            population,
+            &flows,
+        )?;
         world.configure_demand(flows, hz)?;
         world.refresh_initial_traffic_speeds()?;
         Ok(world)
@@ -92,7 +106,7 @@ impl World {
         map: Arc<CompiledMap>,
         config: WorldConfig,
         seed: u64,
-        clear_junctions: bool,
+        placement: Placement,
         classes: Vec<crate::simulation::models::DriverClass>,
         population: &Population,
         flows: &[demand::Flow],
@@ -132,8 +146,26 @@ impl World {
             .filter(|f| f.start_s == 0)
             .map(|f| f.entry)
             .collect();
+        // Stagger parallel entries without advancing the RNG used by drivers and routes.
+        let mut approaches = std::collections::BTreeMap::new();
+        let approach = |i: usize| {
+            let key = &network.driving_lanes[i].key;
+            (
+                &key.road_id,
+                key.section_index,
+                key.lane_id.signum(),
+                key.opposite,
+            )
+        };
+        for &i in &network.entry_lanes {
+            if network.is_motor_entry(i) {
+                *approaches.entry(approach(i)).or_insert(0) += 1;
+            }
+        }
         for &(_, lane_index) in &candidates {
-            if clear_junctions && network.driving_lanes[lane_index].is_junction_lane {
+            if matches!(placement, Placement::ClearJunctions)
+                && network.driving_lanes[lane_index].is_junction_lane
+            {
                 continue;
             }
             let length = network.driving_lanes[lane_index].length;
@@ -144,7 +176,22 @@ impl World {
                 s
             };
             if s < length {
-                positions.push((lane_index, s));
+                let mut stagger = (!matches!(placement, Placement::UniformCruise)
+                    && network.is_motor_entry(lane_index)
+                    && approaches
+                        .get(&approach(lane_index))
+                        .is_some_and(|&n| n > 1))
+                .then(|| {
+                    DeterministicRng::from_seed_and_entity(
+                        seed ^ 0x7374_6172_7473,
+                        lane_index as u64,
+                    )
+                });
+                let room = (length - s - clearance).max(0.);
+                let offset = stagger
+                    .as_mut()
+                    .map_or(0., |r| r.next_f64() * (clearance * 1.5).min(room * 0.4));
+                positions.push((lane_index, s + offset, stagger));
             }
         }
         population.validate()?;
@@ -202,7 +249,7 @@ impl World {
         };
         while vehicles.len() < initial_target && !positions.is_empty() {
             let mut next_positions = Vec::new();
-            for (lane_index, s) in positions {
+            for (lane_index, s, mut stagger) in positions {
                 if vehicles.len() == initial_target {
                     break;
                 }
@@ -229,9 +276,12 @@ impl World {
                 {
                     vehicles.push(candidate);
                 }
-                let next = s + clearance;
+                let gap = stagger
+                    .as_mut()
+                    .map_or(0., |r| r.next_f64() * 0.22 * clearance);
+                let next = s + clearance + gap;
                 if next > s && next <= network.driving_lanes[lane_index].length - half_length {
-                    next_positions.push((lane_index, next));
+                    next_positions.push((lane_index, next, stagger));
                 }
             }
             positions = next_positions;

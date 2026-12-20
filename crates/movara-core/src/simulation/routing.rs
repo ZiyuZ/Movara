@@ -9,6 +9,7 @@ use crate::{CoreError, TrafficModelPreset, road_layout::parameter_error};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 pub enum RoutePolicy {
@@ -478,5 +479,77 @@ impl World {
         trip.review_at = self.scenario.event_time + 15.;
         car.planned_successor = trip.next();
         None
+    }
+}
+
+impl crate::CompiledMap {
+    pub fn is_motor_exit(&self, index: usize) -> bool {
+        self.network.driving_lanes.get(index).is_some_and(|lane| {
+            !lane.bicycle_only
+                && self.lane_permissions.is_exit(index)
+                && lane.permits_motor_interval(lane.length, lane.length)
+        })
+    }
+
+    pub fn motor_routes(&self, entry: usize) -> Result<Vec<MotorRoute>, CoreError> {
+        self.network
+            .routes_with_permissions(entry, &self.lane_permissions)
+    }
+
+    /// Follow the same legal openings as the route planner. Parallel lanes overlap in
+    /// station space, so concatenating their complete polylines would turn the path back.
+    pub fn preview_route(&self, entry: usize, exit: usize) -> Result<Vec<crate::Vec3>, CoreError> {
+        let Some(route) = self
+            .motor_routes(entry)?
+            .into_iter()
+            .find(|r| r.exit == exit)
+        else {
+            return Ok(vec![]);
+        };
+        let net = &self.network;
+        let mut points = vec![];
+        let mut station = 0.;
+        for (i, &index) in route.lanes.iter().enumerate() {
+            let lane = &net.driving_lanes[index];
+            let change = route.lanes.get(i + 1).and_then(|&next| {
+                change_segment(net, &self.lane_permissions, index, next, station)
+                    .map(|(end, arrival, _)| (next, end, arrival))
+            });
+            let end = change.map_or(lane.length, |(_, end, _)| {
+                (end - super::lane_permissions::MIN_CHANGE_ROOM_M).max(station)
+            });
+            let mut append = |p| {
+                if points.last() != Some(&p) {
+                    points.push(p)
+                }
+            };
+            append(net.sample_lane_pose(index, station)?.position);
+            for (&s, &p) in lane.stations.iter().zip(&lane.polyline) {
+                if s > station && s < end {
+                    append(p)
+                }
+            }
+            append(net.sample_lane_pose(index, end)?.position);
+            station = 0.;
+            if let Some((next, finish, arrival)) = change {
+                let target = &net.driving_lanes[next];
+                for step in 1..=12 {
+                    let t = f64::from(step) / 12.;
+                    let s = end + (finish - end) * t;
+                    let a = net.sample_lane_pose(index, s)?.position;
+                    let b = net
+                        .sample_lane_pose(next, lane.parallel_station(target, s))?
+                        .position;
+                    let mix = |x: f64, y: f64| x + (y - x) * t * t * (3. - 2. * t);
+                    append(crate::Vec3 {
+                        x: mix(a.x, b.x),
+                        y: mix(a.y, b.y),
+                        z: mix(a.z, b.z),
+                    });
+                }
+                station = arrival;
+            }
+        }
+        Ok(points)
     }
 }

@@ -13,6 +13,7 @@ use std::{
     num::NonZeroU32,
 };
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlannedFlow {
@@ -21,6 +22,7 @@ pub struct PlannedFlow {
     pub rate: u32,
     pub start_s: u32,
     pub policy: RoutePolicy,
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub count: Option<NonZeroU32>,
     #[serde(default)]
@@ -30,18 +32,7 @@ pub struct PlannedFlow {
     #[serde(default)]
     pub name: String,
 }
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct GeneratorSettings {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub flow_count: Option<NonZeroU32>,
-    pub seed: u64,
-    pub density: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub batch: Option<NonZeroU32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub policy: Option<RoutePolicy>,
-}
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DriverSettings {
@@ -63,6 +54,7 @@ impl Default for DriverSettings {
     }
 }
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WeatherPreset {
@@ -72,6 +64,7 @@ pub struct WeatherPreset {
     pub duration_s: f64,
 }
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TrafficPlan {
@@ -88,10 +81,9 @@ pub struct TrafficPlan {
     pub pedestrians: Option<usize>,
     pub seed: u64,
     pub model: TrafficModelPreset,
+    #[cfg_attr(feature = "ts-export", ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub calendar: Option<SignCalendar>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub generator: Option<GeneratorSettings>,
     pub timings: BTreeMap<String, JunctionTiming>,
     pub flows: Vec<PlannedFlow>,
 }
@@ -111,7 +103,6 @@ impl Default for TrafficPlan {
             seed: 42,
             model: TrafficModelPreset::MovaraNative,
             calendar: None,
-            generator: None,
             timings: BTreeMap::new(),
             flows: vec![],
         }
@@ -159,6 +150,7 @@ impl TrafficPlan {
             .collect()
     }
 }
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TrafficPlanSet {
@@ -185,6 +177,9 @@ impl TrafficPlanSet {
             }
             if p.cars > 100 {
                 return Err(invalid("Choose at most 100 vehicles"));
+            }
+            if p.pedestrians.is_some_and(|n| n > 300) {
+                return Err(invalid("Choose at most 300 pedestrians"));
             }
             p.population.validate()?;
             let mut preset_names = BTreeSet::new();
@@ -230,7 +225,7 @@ impl TrafficPlanSet {
 }
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct PlanHistory {
+pub struct PlanHistory {
     current: TrafficPlanSet,
     undo: Vec<TrafficPlanSet>,
     redo: Vec<TrafficPlanSet>,
@@ -253,16 +248,16 @@ impl PlanHistory {
         Ok(())
     }
 }
-impl RoadProject {
+impl PlanHistory {
     pub fn traffic_plans(&self) -> &TrafficPlanSet {
-        &self.traffic.current
+        &self.current
     }
     pub fn plan_history(&self) -> (bool, bool) {
-        (!self.traffic.undo.is_empty(), !self.traffic.redo.is_empty())
+        (!self.undo.is_empty(), !self.redo.is_empty())
     }
     pub fn set_traffic_plans(&mut self, next: TrafficPlanSet) -> Result<(), CoreError> {
         next.validate()?;
-        let h = &mut self.traffic;
+        let h = self;
         if h.current.plans == next.plans {
             h.current.active = next.active;
             return Ok(());
@@ -275,7 +270,7 @@ impl RoadProject {
         Ok(())
     }
     pub fn move_plan_history(&mut self, redo: bool) -> Result<(), CoreError> {
-        let h = &mut self.traffic;
+        let h = self;
         let (from, to) = if redo {
             (&mut h.redo, &mut h.undo)
         } else {
@@ -286,5 +281,23 @@ impl RoadProject {
             .ok_or_else(|| invalid("No traffic edit to restore"))?;
         to.push(std::mem::replace(&mut h.current, next));
         Ok(())
+    }
+}
+
+impl RoadProject {
+    pub fn into_plan_history(self) -> PlanHistory {
+        self.traffic
+    }
+    pub fn traffic_plans(&self) -> &TrafficPlanSet {
+        self.traffic.traffic_plans()
+    }
+    pub fn plan_history(&self) -> (bool, bool) {
+        self.traffic.plan_history()
+    }
+    pub fn set_traffic_plans(&mut self, next: TrafficPlanSet) -> Result<(), CoreError> {
+        self.traffic.set_traffic_plans(next)
+    }
+    pub fn move_plan_history(&mut self, redo: bool) -> Result<(), CoreError> {
+        self.traffic.move_plan_history(redo)
     }
 }

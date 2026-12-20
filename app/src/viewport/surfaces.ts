@@ -1,3 +1,4 @@
+import { arrowOutline } from './arrows'
 import { junctionPatches } from './junctions'
 import { Color, ShapeUtils, Vector2, Vector3 } from 'three'
 import type { NetworkView, PavementMark, RoadMarking, Vec3 } from '@/generated'
@@ -6,7 +7,8 @@ import { toThree } from '@/lib/coords'
 const asphalt = '#464e59',
     shoulder = '#76818a',
     concrete = '#b4b9b7'
-const paint = '#fcfaf0',
+export const curbHeight = 0.13
+const paint = '#d0d6dc',
     yellow = '#ffc146'
 const materials: Record<string, string> = {
     sidewalk: concrete,
@@ -19,12 +21,12 @@ const materials: Record<string, string> = {
     parking: '#59646f',
     grass: '#839c76',
 }
-function offset(p: Vec3, heading: number, along: number, across: number, lift = 0): Vec3 {
+export function offset(p: Vec3, heading: number, along: number, across: number, lift = 0): Vec3 {
     const c = Math.cos(heading),
         s = Math.sin(heading)
     return { x: p.x + along * c - across * s, y: p.y + along * s + across * c, z: p.z + lift }
 }
-function edges(line: Vec3[], width: number, shift = 0) {
+export function edges(line: Vec3[], width: number, shift = 0) {
     const a: Vec3[] = [],
         b: Vec3[] = []
     line.forEach((p, i) => {
@@ -69,11 +71,11 @@ class Batch {
         }
     }
     walk(a: Vec3[], b: Vec3[]) {
-        this.strip(a, b, concrete, 0.13)
+        this.strip(a, b, concrete, curbHeight)
         for (const line of [a, b, [a[0], b[0]], [a[a.length - 1], b[b.length - 1]]]) {
             this.strip(
                 line,
-                line.map((p) => ({ ...p, z: p.z + 0.13 })),
+                line.map((p) => ({ ...p, z: p.z + curbHeight })),
                 '#929ba2',
             )
         }
@@ -151,12 +153,28 @@ class Batch {
             const kinds = m.kind.split(' ')
             kinds.forEach((kind, i) => {
                 if (kind === 'none') return
+                // Default dashes touch both clipped boundaries. Explicit XODR patterns above
+                // keep their authored stations and spacing, including partial first/last dashes.
+                const length = m.polyline.reduce(
+                    (sum, p, i, line) =>
+                        i
+                            ? sum +
+                              Math.hypot(
+                                  p.x - line[i - 1].x,
+                                  p.y - line[i - 1].y,
+                                  p.z - line[i - 1].z,
+                              )
+                            : 0,
+                    0,
+                )
+                const intervals = Math.max(1, Math.round((length - 3) / 9))
+                const dash = Math.min(3, length / (intervals * 2 + 1))
                 this.stripe(
                     m.polyline,
                     m.width || 0.15,
                     color,
-                    kind === 'broken' ? 3 : Infinity,
-                    6,
+                    kind === 'broken' ? dash : Infinity,
+                    (length - dash) / intervals - dash,
                     0,
                     (i - (kinds.length - 1) / 2) * 0.32,
                 )
@@ -170,24 +188,11 @@ class Batch {
         }
         const point = (x: number, y: number) =>
             offset(m.center, m.heading, x * m.length, y * m.width)
-        if (m.kind.startsWith('arrow')) {
-            const through = m.kind.includes('through')
-            this.stripe([point(-0.5, 0), point(through ? 0.28 : 0.04, 0)], 0.18, paint)
-            if (through) this.triangle(point(0.5, 0), point(0.22, 0.18), point(0.22, -0.18), paint)
-            for (const side of [-1, 1]) {
-                if (!m.kind.includes(side === 1 ? 'left' : 'right')) continue
-                this.stripe(
-                    [point(-0.11, 0), point(0.06, 0.19 * side), point(0.06, 0.34 * side)],
-                    0.18,
-                    paint,
-                )
-                this.triangle(
-                    point(0.06, 0.5 * side),
-                    point(0.18, 0.27 * side),
-                    point(-0.06, 0.27 * side),
-                    paint,
-                )
-            }
+        if (m.kind.startsWith('arrow') && m.width > 0 && m.length > 0) {
+            this.polygon(
+                arrowOutline(m.kind).map(({ x, y }) => point(x / 4, y / 2.2)),
+                paint,
+            )
         } else if (m.kind === 'stop_line' || m.kind === 'yield_line') {
             this.stripe(
                 [point(-0.5, 0), point(0.5, 0)],
@@ -246,15 +251,6 @@ export function surfaces(view: NetworkView, center: Vector3) {
         }
     }
     for (const m of view.road_markings) markings.marking(m)
-    for (const c of view.crosswalks) {
-        const points = c.centerline?.length
-            ? c.centerline
-            : [
-                  offset(c.center, c.heading, -c.length / 2, 0),
-                  offset(c.center, c.heading, c.length / 2, 0),
-              ]
-        markings.stripe(points, c.width, paint, 0.5, 0.45, 0.15)
-    }
     for (const m of view.pavement_marks) markings.symbol(m)
     return [ground.arrays(), markings.arrays()]
 }

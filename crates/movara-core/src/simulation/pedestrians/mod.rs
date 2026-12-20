@@ -202,7 +202,7 @@ impl PedestrianCrossing {
                     .group_override(self.group)
                     .unwrap_or(SignalColor::Green)
             },
-            |id| signals.color(id, self.group),
+            |id| signals.walk_color(id, self.group),
         )
     }
 

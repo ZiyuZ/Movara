@@ -44,7 +44,6 @@ export function setProjection(projection: Projection) {
                 ? 'ortho'
                 : 'perspective',
         target: null,
-        street: projection === '3d' || (projection === 'auto' && s.street),
     }))
 }
 export function navigate(target: Destination) {

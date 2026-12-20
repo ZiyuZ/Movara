@@ -13,3 +13,11 @@ sha2 = "0.10"
 uuid = { version = "1.29.3", features = ["v4", "serde", "js"] }
 xmlwriter = "0.1.0"
 roxmltree = "0.21"
+
+[features]
+ts-export = ["movara-core/ts-export", "dep:ts-rs"]
+
+[dependencies.ts-rs]
+version = "12"
+optional = true
+features = ["no-serde-warnings"]

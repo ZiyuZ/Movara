@@ -44,7 +44,7 @@ ScenarioEvent
 
 `EventEngine` 嵌入 `movara-core` 的标准单步推进流程，在命令处理之后、常规微观交通决策之前求值并注入覆盖意图：
 
-1. **命令消费**：处理本步收到的 `RegisterScenarioEvents`、`TriggerScenarioEventNow`、`CancelScenarioEvent` 以及外部主车同步与常规控制命令。
+1. **命令消费**：处理本步收到的 `RegisterScenarioEvents`、`TriggerScenarioEventNow`、`CancelScenarioEvent` 以及外部主车同步与常规控制命令。取消运行中的事件会立即移除持续动作并释放该事件的信号覆盖，暂停状态下也会同步更新事件状态。
 2. **事件触发与动作激活**：按注册顺序检查所有活跃事件的 `Trigger`。满足条件且通过冷却检查后，按 `TargetSelector` 解析目标并激活 `EventAction`，产出 `ScenarioEventTriggered` 或 `ScenarioEventSkipped` 领域事件。
 3. **活跃动作推进**：推进跨多步的持续动作（例如天气渐变、前车急刹保持、信号锁定倒计时与切道覆盖），动作结束时恢复默认控制并产出 `ScenarioEventCompleted`。
 4. **交通决策与运动更新**：常规车辆、非机动车与行人推进一个逻辑步，被事件覆盖的主体优先执行事件注入的控制意图，且仍受底层扫掠碰撞安全护盾与真实物理接触约束。

@@ -1,0 +1,362 @@
+import { useRef } from 'react'
+import { Copy, Plus, Trash2, Route, TrafficCone, Layers, MapPin } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
+import type { LaneKey, PlannedFlow } from '@/generated'
+import { Hint } from '@/shell/Actions'
+import type { WorkspaceData } from '@/shell/useWorkspace'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { selectJunction, navigate } from '@/store/camera'
+import { diagnostic } from '@/i18n'
+import { PlanFields, TimingFields, Choice, Numeric } from './Fields'
+import './traffic.css'
+
+type Props = { data: WorkspaceData }
+export type Editor = WorkspaceData['traffic']
+const lane = (k: LaneKey) =>
+    'R' +
+    k.road_id +
+    (k.section_index ? '·' + k.section_index : '') +
+    '/' +
+    k.lane_id +
+    (k.opposite ? ' ↺' : '')
+function flowKey(f: PlannedFlow) {
+    const key = (k: LaneKey) => [k.road_id, k.section_index, k.lane_id, !!k.opposite]
+    return JSON.stringify([key(f.entry), key(f.exit), f.policy])
+}
+function Action({
+    label,
+    disabled,
+    onClick,
+    icon: Icon,
+}: {
+    label: string
+    disabled?: boolean
+    onClick: () => void
+    icon: typeof Plus
+}) {
+    return (
+        <Hint label={label}>
+            <Button
+                aria-label={label}
+                variant="ghost"
+                size="icon-xs"
+                disabled={disabled}
+                onClick={onClick}
+            >
+                <Icon />
+            </Button>
+        </Hint>
+    )
+}
+export function TrafficOutline({ data }: Props) {
+    const { t } = useTranslation()
+    const deletedAt = useRef(-Infinity)
+    const { state, plan, inspect, save, index, stage, junction, flow, pending } = data.traffic
+    if (!state || !plan)
+        return (
+            <aside>
+                <h2>{t('Traffic planning')}</h2>
+            </aside>
+        )
+    const { plans, active } = state.plans
+    const add = (copy: boolean) => {
+        inspect()
+        let n = 1
+        const prefix = copy ? plan.name + ' · ' : t('Plan') + ' '
+        while (plans.some((p) => p.name === prefix + n)) n++
+        save((s) => ({
+            plans: [...s.plans, { ...(copy ? s.plans[active] : state.template), name: prefix + n }],
+            active: s.plans.length,
+        }))
+    }
+    const createFlow = () => {
+        inspect()
+        stage({
+            name: '',
+            generated: false,
+            keep: false,
+            entry: state.entries[0].key,
+            exit: state.exits[0].key,
+            rate: 300,
+            start_s: 0,
+            policy: 'fixed',
+        })
+    }
+    return (
+        <aside>
+            <h2>{data.active?.name}</h2>
+            <div className="overflow-auto flex-1 plans">
+                <h4>
+                    {t('Plans')}
+                    <span />
+                    <Action
+                        label={t('New plan')}
+                        icon={Plus}
+                        disabled={pending}
+                        onClick={() => add(false)}
+                    />
+                    <Action
+                        label={t('Duplicate plan')}
+                        icon={Copy}
+                        disabled={pending}
+                        onClick={() => add(true)}
+                    />
+                    <Action
+                        label={t('Delete plan')}
+                        icon={Trash2}
+                        disabled={plans.length < 2 || pending}
+                        onClick={() => {
+                            inspect()
+                            save((s) => ({
+                                plans: s.plans.filter((_, i) => i !== active),
+                                active: Math.max(0, active - 1),
+                            }))
+                        }}
+                    />
+                </h4>
+                {plans.map((p, i) => (
+                    <Button
+                        variant="ghost"
+                        key={i}
+                        className="tree"
+                        size="xs"
+                        aria-pressed={active === i && !flow && junction == null}
+                        onClick={() => {
+                            inspect()
+                            if (active !== i) save((s) => ({ ...s, active: i }))
+                        }}
+                    >
+                        <Layers />
+                        <span className="truncate">{p.name}</span>
+                        {i === active && <span className="ml-auto text-primary">●</span>}
+                    </Button>
+                ))}
+                <h4>
+                    {t('OD flows')} · {plan.flows.length}
+                    <span />
+                    <Action
+                        label={t('Add flow')}
+                        disabled={!state.entries.length || !state.exits.length}
+                        icon={Plus}
+                        onClick={createFlow}
+                    />
+                </h4>
+                {plan.flows.map((f, i) => (
+                    <div key={flowKey(f)} className="flex items-center">
+                        <Button
+                            variant="ghost"
+                            className="tree min-w-0 flex-1"
+                            size="xs"
+                            aria-pressed={index === i}
+                            onClick={() => inspect(i)}
+                        >
+                            <Route />
+                            <span className="truncate">
+                                {lane(f.entry)} → {lane(f.exit)}
+                            </span>
+                            <span className="ml-auto font-mono">{f.rate}</span>
+                        </Button>
+                        <Action
+                            label={t('Delete flow')}
+                            icon={Trash2}
+                            disabled={pending}
+                            onClick={() => {
+                                // A fast response can slide another row under the second click.
+                                const now = performance.now()
+                                if (pending || now - deletedAt.current < 450) return
+                                deletedAt.current = now
+                                const target = flowKey(f)
+                                inspect()
+                                data.traffic.update((p) => ({
+                                    ...p,
+                                    flows: p.flows.filter((v) => flowKey(v) !== target),
+                                }))
+                            }}
+                        />
+                    </div>
+                ))}
+                {!plan.flows.length && (
+                    <p className="px-3 py-1 text-muted-foreground">{t('No OD flows')}</p>
+                )}
+                <h4>
+                    {t('Signalized junctions')} · {Object.keys(state.timings).length}
+                </h4>
+                {Object.keys(state.timings).map((id) => (
+                    <Button
+                        variant="ghost"
+                        className="tree"
+                        size="xs"
+                        key={id}
+                        aria-pressed={junction === Number(id)}
+                        onClick={() => selectJunction(Number(id))}
+                        onDoubleClick={() => navigate('focus')}
+                    >
+                        <TrafficCone />
+                        {t('Junction')} {id}
+                    </Button>
+                ))}
+            </div>
+        </aside>
+    )
+}
+function FlowFields({ editor: e, flow: f }: { editor: Editor; flow: PlannedFlow }) {
+    const { t } = useTranslation()
+    const { state, plan, index, preview } = e
+    if (!state || !plan) return null
+    const edit = (patch: Partial<PlannedFlow>) => e.stage({ ...f, ...patch })
+    const duplicate = plan.flows.some((v, i) => i !== index && flowKey(f) === flowKey(v))
+    const apply = () => {
+        const i = index ?? plan.flows.length
+        e.update(
+            (p) => {
+                const flows = p.flows.slice()
+                flows[i] = f
+                return { ...p, flows }
+            },
+            () => e.inspect(i),
+        )
+    }
+    return (
+        <>
+            <h4>
+                <MapPin size={13} />
+                {t('Route preview')}
+            </h4>
+            {(['entry', 'exit'] as const).map((k) => {
+                const options = k === 'entry' ? state.entries : state.exits
+                return (
+                    <Choice
+                        key={k}
+                        label={t(k === 'entry' ? 'Entry lane' : 'Exit lane')}
+                        value={lane(f[k])}
+                        choices={options.map((o) => lane(o.key))}
+                        set={(v) => {
+                            const o = options.find((o) => lane(o.key) === v)
+                            if (o) edit({ [k]: o.key })
+                        }}
+                    />
+                )
+            })}
+            {preview.error ? (
+                <p>{diagnostic(preview.error)}</p>
+            ) : preview.data && !preview.data.reachable ? (
+                <p>{t('No route to this exit')}</p>
+            ) : duplicate ? (
+                <p>{t('Duplicate entry, exit and routing policy')}</p>
+            ) : null}
+            <h4>{t('Departures')}</h4>
+            <Numeric
+                label={t('Flow rate')}
+                unit={t('veh/h')}
+                value={f.rate}
+                min={1}
+                max={180000}
+                set={(rate) => edit({ rate })}
+            />
+            <Numeric
+                label={t('Start time')}
+                unit="s"
+                value={f.start_s}
+                max={4294967295}
+                set={(start_s) => edit({ start_s })}
+            />
+            <Numeric
+                label={t('Vehicle limit')}
+                max={4294967295}
+                value={f.count ?? 0}
+                set={(count) => edit({ count: count || undefined })}
+                hint={t('Continuous')}
+            />
+            <div className="flex gap-1 my-2">
+                {(['fixed', 'adaptive'] as const).map((policy) => (
+                    <Button
+                        key={policy}
+                        size="xs"
+                        className="flex-1"
+                        disabled={policy === 'adaptive' && plan.model === 'CarlaTm'}
+                        variant={f.policy === policy ? 'secondary' : 'outline'}
+                        aria-pressed={f.policy === policy}
+                        onClick={() => edit({ policy })}
+                    >
+                        {t(policy === 'fixed' ? 'Fixed route' : 'Adaptive route')}
+                    </Button>
+                ))}
+            </div>
+            {e.draft && (
+                <div className="flex justify-end gap-1 mt-4">
+                    <Button size="xs" variant="ghost" onClick={() => e.inspect(index)}>
+                        {t('Cancel')}
+                    </Button>
+                    <Button
+                        size="xs"
+                        disabled={!preview.data?.reachable || duplicate || e.pending}
+                        onClick={apply}
+                    >
+                        {t(index == null ? 'Add flow' : 'Save flow')}
+                    </Button>
+                </div>
+            )}
+        </>
+    )
+}
+export function TrafficInspector({ data }: Props) {
+    const { t } = useTranslation()
+    const e = data.traffic
+    const { plan, state, flow, junction } = e
+    const timing = junction != null && state?.timings[junction]
+    return (
+        <aside>
+            <h2>
+                {flow
+                    ? t('OD flow')
+                    : junction != null
+                      ? t('Junction') + ' ' + junction
+                      : t('Traffic plan')}
+            </h2>
+            <div className="traffic-fields flex-1 overflow-auto">
+                {e.error && <p>{diagnostic(e.error)}</p>}
+                {state &&
+                    plan &&
+                    (flow ? (
+                        <FlowFields editor={e} flow={flow} />
+                    ) : junction != null && !timing ? (
+                        <div>{t('Unsignalized')}</div>
+                    ) : timing ? (
+                        <TimingFields
+                            timing={timing}
+                            change={(v) =>
+                                e.update((p) => ({
+                                    ...p,
+                                    timings: { ...p.timings, [String(junction)]: v },
+                                }))
+                            }
+                        />
+                    ) : (
+                        <>
+                            <Input
+                                key={plan.name}
+                                aria-label={t('Plan name')}
+                                defaultValue={plan.name}
+                                onKeyDown={(ev) => {
+                                    if (ev.key === 'Enter') ev.currentTarget.blur()
+                                }}
+                                onBlur={(ev) => {
+                                    const name = ev.target.value.trim()
+                                    ev.target.value = plan.name
+                                    if (name && name !== plan.name)
+                                        e.update((p) => ({ ...p, name }))
+                                }}
+                            />
+                            <PlanFields
+                                key={state.plans.active}
+                                plan={plan}
+                                weather={state.weather}
+                                update={e.update}
+                            />
+                        </>
+                    ))}
+            </div>
+        </aside>
+    )
+}

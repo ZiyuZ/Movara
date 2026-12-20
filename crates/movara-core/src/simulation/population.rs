@@ -5,6 +5,7 @@ use crate::{CoreError, Vec2, Vec3, road_layout::map_error};
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroU32;
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Population {
@@ -12,12 +13,14 @@ pub struct Population {
     pub vehicles: Vec<PlacedVehicle>,
     pub walkers: Vec<PlannedWalk>,
 }
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Location {
     pub key: LaneKey,
     pub x: f64,
     pub y: f64,
 }
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlacedVehicle {
     pub name: String,
@@ -25,6 +28,7 @@ pub struct PlacedVehicle {
     pub speed_mps: f64,
     pub exit: Option<LaneKey>,
 }
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlannedWalk {
     pub name: String,
@@ -35,6 +39,7 @@ pub struct PlannedWalk {
     pub speed_mps: Option<f64>,
     pub schedule: Option<WalkSchedule>,
 }
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WalkSchedule {
     pub rate: NonZeroU32,

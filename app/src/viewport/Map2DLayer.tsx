@@ -3,7 +3,7 @@ import { useFrame, useThree } from '@react-three/fiber'
 import { Grid } from '@react-three/drei/core/Grid.js'
 import { Color, DoubleSide, InstancedMesh, Object3D, Shape, Vector3 } from 'three'
 import { toThree } from '@/lib/coords'
-import { selectEntity, selectJunction } from '@/store/camera'
+import { selectEntity, selectJunction, useCamera } from '@/store/camera'
 import { frameBuffer, hasContact } from '@/store/frameBuffer'
 import { useTheme } from '@/store/theme'
 import { useUI } from '@/store/uiStore'
@@ -82,7 +82,35 @@ arrow.lineTo(0.5, 0)
 arrow.lineTo(-0.38, 0.46)
 arrow.lineTo(-0.09, 0)
 arrow.closePath()
+// Direction glyphs in the local approach frame (+X is forward).
+const capsule = new Shape()
+capsule.absarc(0.22, 0, 0.5, -Math.PI / 2, Math.PI / 2, false)
+capsule.absarc(-0.22, 0, 0.5, Math.PI / 2, (3 * Math.PI) / 2, false)
+capsule.closePath()
+const straight = new Shape()
+straight.moveTo(-0.48, -0.11)
+straight.lineTo(0.02, -0.11)
+straight.lineTo(0.02, -0.33)
+straight.lineTo(0.53, 0)
+straight.lineTo(0.02, 0.33)
+straight.lineTo(0.02, 0.11)
+straight.lineTo(-0.48, 0.11)
+straight.closePath()
+const turn = new Shape()
+turn.moveTo(-0.47, -0.36)
+turn.lineTo(-0.47, -0.15)
+turn.lineTo(-0.07, -0.15)
+turn.quadraticCurveTo(0.11, -0.15, 0.11, 0.07)
+turn.lineTo(-0.12, 0.07)
+turn.lineTo(0.2, 0.47)
+turn.lineTo(0.53, 0.07)
+turn.lineTo(0.32, 0.07)
+turn.quadraticCurveTo(0.32, -0.36, -0.07, -0.36)
+turn.closePath()
 const symbols = {
+    housing: <shapeGeometry args={[capsule]} />,
+    through: <shapeGeometry args={[straight]} />,
+    turn: <shapeGeometry args={[turn]} />,
     center: <ringGeometry args={[0.28, 0.46, 18]} />,
     rim: <circleGeometry args={[0.5, 16]} />,
     dot: <circleGeometry args={[0.5, 16]} />,
@@ -125,6 +153,41 @@ const dark = new Color('#111d28'),
 function MapSymbols({ view, center }: MapProps) {
     const colors = palette[useTheme((s) => s.theme)]
     const { fixtures, points } = useSignals({ view, center })
+    const groups = useMemo(
+        () =>
+            fixtures
+                .filter((f) => f.s.dynamic)
+                .map(({ s, id, p }) => {
+                    const lanes = s.approach_lanes ?? []
+                    const anchor = p.clone()
+                    if (lanes.length) {
+                        anchor.setScalar(0)
+                        for (const l of lanes) anchor.add(toThree(l.position))
+                        anchor.divideScalar(lanes.length).sub(center)
+                    }
+                    const left = lanes.some((l) => l.left_turn_only)
+                    function offset(leftOnly: boolean) {
+                        const selected = lanes.filter((l) => l.left_turn_only === leftOnly)
+                        return (
+                            selected.reduce((sum, l) => {
+                                const dx = l.position.x - center.x - anchor.x
+                                const dy = l.position.y + center.z + anchor.z
+                                return sum + dy * Math.cos(s.heading) - dx * Math.sin(s.heading)
+                            }, 0) / Math.max(1, selected.length)
+                        )
+                    }
+                    return {
+                        s,
+                        id,
+                        anchor,
+                        left,
+                        leftOffset: offset(true),
+                        rightOffset: offset(false),
+                        through: !left || lanes.some((l) => !l.left_turn_only),
+                    }
+                }),
+        [fixtures, center],
+    )
     const [capacity, resize] = useState(128)
     const requested = useRef(capacity)
     const pool = useMemo(() => {
@@ -165,6 +228,7 @@ function MapSymbols({ view, center }: MapProps) {
         return { meshes, ids, refs, position, put }
     }, [])
     useFrame(({ camera, size }) => {
+        if (useCamera.getState().street) return
         const { meshes, position, put } = pool
         for (const mesh of meshes.values()) mesh.count = 0
         const scale = 2 / Math.max(1, size.height) / camera.projectionMatrix.elements[5]
@@ -174,7 +238,7 @@ function MapSymbols({ view, center }: MapProps) {
         const snap = sample?.to.snapshot
         const total =
             points.length +
-            fixtures.length +
+            groups.length * 2 +
             (snap?.entities.length ?? 0) +
             (snap?.hazards.length ?? 0)
         if (total > requested.current) {
@@ -183,14 +247,40 @@ function MapSymbols({ view, center }: MapProps) {
         }
         for (const { p, id } of points)
             put('center', colors.center, p, Math.max(0.65, 6 * px), undefined, 0, id)
-        for (const { s, p, id } of fixtures) {
-            if (!s.dynamic) continue
-            const color = phase(s, id, snap)
-            // Negative owner codes distinguish signal dots from participants.
+        for (const { s, id, anchor, left, leftOffset, rightOffset, through } of groups) {
             const owner = id === undefined ? undefined : -1 - id
-            const d = Math.max(0.55, 6 * px)
-            put('rim', dark, p, d + 2 * px, undefined, 0, owner)
-            put('dot', color ? light[color] : inactive, p, d, undefined, 0, owner)
+            const size = Math.max(1.12, px * 13)
+            const paired =
+                left &&
+                through &&
+                snap?.junction_signals.some(
+                    (j) => j.junction_id === id && j.phasing_scheme === 'ProtectedLeft',
+                )
+            const side = paired ? size * 0.54 : 0
+            const yaw = s.heading
+            const along = 0.22 * size
+            for (let i = 0; i < (paired ? 2 : 1); i++) {
+                const offset = !paired
+                    ? 0
+                    : i === 0
+                      ? Math.max(side, leftOffset)
+                      : Math.min(-side, rightOffset)
+                const isLeft = left && (!through || (!!paired && i === 0))
+                position.copy(anchor)
+                position.x += along * Math.cos(yaw) - offset * Math.sin(yaw)
+                position.z -= along * Math.sin(yaw) + offset * Math.cos(yaw)
+                const color = phase(s, id, snap, isLeft)
+                put('housing', dark, position, size, size, yaw, owner)
+                put(
+                    isLeft ? 'turn' : 'through',
+                    color ? light[color] : inactive,
+                    position,
+                    size * 0.96,
+                    size * 0.96,
+                    yaw,
+                    owner,
+                )
+            }
         }
         if (sample && snap) {
             const prev = sample.from.snapshot.entities
@@ -276,7 +366,7 @@ function MapSymbols({ view, center }: MapProps) {
             renderOrder={10 + i}
             onClick={(e) => {
                 const owner = pool.ids.get(name)?.[e.instanceId ?? -1]
-                if (owner === undefined || e.delta > 4) return
+                if (useCamera.getState().street || owner === undefined || e.delta > 4) return
                 e.stopPropagation()
                 if (name === 'center') selectJunction(owner)
                 else if (owner < 0) selectJunction(-owner - 1)
@@ -284,29 +374,36 @@ function MapSymbols({ view, center }: MapProps) {
             }}
         >
             {symbols[name]}
-            <meshBasicMaterial depthTest={false} depthWrite={false} side={DoubleSide} />
+            <meshBasicMaterial transparent depthTest={false} depthWrite={false} side={DoubleSide} />
         </instancedMesh>
     ))
 }
 
-export function Map2DLayer({ view, center, layers }: MapProps & Layers) {
+export function Map2DLayer({
+    view,
+    center,
+    layers,
+    active,
+}: MapProps & Layers & { active: boolean }) {
     const dark = useTheme((s) => s.theme === 'dark')
     return (
         <>
-            <color attach="background" args={[dark ? '#1d262e' : '#edf1f3']} />
-            <Grid
-                position-y={view.bounds_min.z - center.y - 1}
-                args={[12000, 12000]}
-                cellSize={10}
-                sectionSize={50}
-                cellThickness={0.55}
-                sectionThickness={0.85}
-                cellColor={dark ? '#27313a' : '#e4eaee'}
-                sectionColor={dark ? '#303c45' : '#d5dfe4'}
-                fadeDistance={9000}
-            />
-            <MapRoads layers={layers} />
-            <MapSymbols view={view} center={center} />
+            {active && <color attach="background" args={[dark ? '#1d262e' : '#edf1f3']} />}
+            <group visible={active} name="map">
+                <Grid
+                    position-y={view.bounds_min.z - center.y - 1}
+                    args={[12000, 12000]}
+                    cellSize={10}
+                    sectionSize={50}
+                    cellThickness={0.55}
+                    sectionThickness={0.85}
+                    cellColor={dark ? '#27313a' : '#e4eaee'}
+                    sectionColor={dark ? '#303c45' : '#d5dfe4'}
+                    fadeDistance={9000}
+                />
+                <MapRoads layers={layers} />
+                <MapSymbols view={view} center={center} />
+            </group>
         </>
     )
 }

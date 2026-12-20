@@ -193,6 +193,14 @@ impl RoadNetwork {
             lane.left_turn_only = is_left;
             lane.right_turn_only = is_right;
         }
+        for marker in &mut self.view.signals {
+            for lamp in &mut marker.approach_lanes {
+                let lane = &lanes[lamp.lane_index];
+                lamp.left_turn_only = lane.left_turn_only;
+                marker.junction_id = marker.junction_id.or(lane.signal_junction_id);
+                marker.approach = marker.approach.or(lane.approach_direction);
+            }
+        }
         self.signalized_junctions = groups
             .into_values()
             .map(|mut junction| {

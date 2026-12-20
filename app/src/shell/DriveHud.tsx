@@ -1,4 +1,4 @@
-import { observedVehicle } from '@/viewport/pose'
+import { observedActor } from '@/viewport/pose'
 import { useUI } from '@/store/uiStore'
 import { useTranslation } from 'react-i18next'
 import { Keyboard } from 'lucide-react'
@@ -15,10 +15,11 @@ export function DriveHud({ data }: { data: WorkspaceData }) {
     const f = useFrameInfo()
     const view = useCamera((s) => s.view)
     const controls = useInput()
-    const { entityId, mode } = useUI()
-    const vehicle = f && observedVehicle(f, entityId)
+    const { entityId, mode, reviewing } = useUI()
+    const vehicle = f && observedActor(f, entityId)
     if (!vehicle || (mode === 'simulate' && vehicle.id !== entityId)) return null
-    const manual = vehicle.control_mode === 'ExternalControl'
+    const motor = vehicle.kind !== 'Pedestrian' && vehicle.kind !== 'Cyclist'
+    const manual = !reviewing && vehicle.control_mode === 'ExternalControl'
     return (
         <div className="drive-bar">
             <span className="vehicle-tag">
@@ -28,30 +29,50 @@ export function DriveHud({ data }: { data: WorkspaceData }) {
             <b>
                 {Math.abs(vehicle.speed * 3.6).toFixed(0)} <small>km/h</small>
             </b>
-            <strong>{(manual && controls.reverse) || vehicle.speed < -0.01 ? 'R' : 'D'}</strong>
-            <div className="gauges">
-                <span aria-label={t('Steering')}>
-                    <i
-                        style={{
-                            left:
-                                50 -
-                                46 * Math.max(-1, Math.min(1, vehicle.steering_angle / 0.55)) +
-                                '%',
-                        }}
-                    />
+            {motor ? (
+                <>
+                    <strong>
+                        {(manual && controls.reverse) || vehicle.speed < -0.01 ? 'R' : 'D'}
+                    </strong>
+                    <div className="gauges">
+                        <span data-label={t('STR')} aria-label={t('Steering')}>
+                            <i
+                                style={{
+                                    left:
+                                        50 -
+                                        46 *
+                                            Math.max(
+                                                -1,
+                                                Math.min(1, vehicle.steering_angle / 0.55),
+                                            ) +
+                                        '%',
+                                }}
+                            />
+                        </span>
+                        <span data-label={t('THR')} aria-label={t('Throttle')}>
+                            <i style={{ width: (manual ? controls.throttle : 0) * 100 + '%' }} />
+                        </span>
+                        <span data-label={t('BRK')} aria-label={t('Brake')}>
+                            <i
+                                style={{
+                                    width:
+                                        (manual ? controls.brake : Number(vehicle.brake_light)) *
+                                            100 +
+                                        '%',
+                                }}
+                            />
+                        </span>
+                    </div>
+                </>
+            ) : (
+                <span>
+                    {t(
+                        vehicle.pedestrian_behavior
+                            ? Object.keys(vehicle.pedestrian_behavior)[0]
+                            : vehicle.kind,
+                    )}
                 </span>
-                <span aria-label={t('Throttle')}>
-                    <i style={{ width: (manual ? controls.throttle : 0) * 100 + '%' }} />
-                </span>
-                <span aria-label={t('Brake')}>
-                    <i
-                        style={{
-                            width:
-                                (manual ? controls.brake : Number(vehicle.brake_light)) * 100 + '%',
-                        }}
-                    />
-                </span>
-            </div>
+            )}
             <ToggleGroup
                 className="camera-choices"
                 type="single"
@@ -65,20 +86,24 @@ export function DriveHud({ data }: { data: WorkspaceData }) {
                 <ToggleGroupItem value="hood">{t('Hood')}</ToggleGroupItem>
                 <ToggleGroupItem value="perspective">{t('Free')}</ToggleGroupItem>
             </ToggleGroup>
-            <Takeover data={data} vehicle={vehicle} />
-            <Hint
-                label={
-                    manual
-                        ? t(
-                              'W · Throttle    S · Brake    A/D · Steer    R · Reverse    Space · Emergency brake',
-                          )
-                        : t('Take over to drive with the keyboard')
-                }
-            >
-                <Button aria-label={t('Driving keys')} size="icon-xs" variant="ghost">
-                    <Keyboard />
-                </Button>
-            </Hint>
+            {motor && (
+                <>
+                    <Takeover data={data} vehicle={vehicle} />
+                    <Hint
+                        label={
+                            manual
+                                ? t(
+                                      'W · Throttle    S · Brake    A/D · Steer    R · Reverse    Space · Emergency brake',
+                                  )
+                                : t('Take over to drive with the keyboard')
+                        }
+                    >
+                        <Button aria-label={t('Driving keys')} size="icon-xs" variant="ghost">
+                            <Keyboard />
+                        </Button>
+                    </Hint>
+                </>
+            )}
         </div>
     )
 }

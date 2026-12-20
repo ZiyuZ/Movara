@@ -28,6 +28,7 @@ interface UI {
     runId?: string
     clock?: Mode
     egoEntityId?: EntityId | null
+    reviewing: boolean
     paused: boolean
     faulted: boolean
     status: 'idle' | 'connecting' | 'connected' | 'disconnected'
@@ -51,6 +52,7 @@ const detached = {
 const initialSession = query.get('session') || undefined
 export const useUI = create<UI>((set, get) => ({
     ...detached,
+    reviewing: false,
     sessionId: initialSession,
     role: roles.find((v) => v === query.get('role')) ?? usePreferences.getState().role,
     mode: modes.find((v) => v === query.get('mode')) ?? 'simulate',

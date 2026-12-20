@@ -23,7 +23,7 @@ tokio-tungstenite = "0.29"
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
 
 [features]
-ts-export = ["movara-core/ts-export", "dep:ts-rs"]
+ts-export = ["movara-scene/ts-export", "movara-core/ts-export", "dep:ts-rs"]
 
 [dependencies.ts-rs]
 version = "12"

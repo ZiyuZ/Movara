@@ -1,3 +1,4 @@
+import { useTraffic } from '@/traffic/useTraffic'
 import { usePreferences } from '@/store/preferences'
 import { i18n, diagnostic } from '@/i18n'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
@@ -83,6 +84,7 @@ export function useWorkspace() {
         refetchInterval: 5000,
     })
     const active = projects.data?.find((p) => p.project_id === projectId)
+    const traffic = useTraffic(active?.project_id, mode === 'traffic', report)
     const network = useQuery({
         queryKey: ['network', projectId, active?.revision],
         queryFn: () => {
@@ -104,18 +106,20 @@ export function useWorkspace() {
         },
     })
     const create = useMutation({
-        mutationFn: (clock: Mode) => {
+        mutationFn: (clock: Mode | { plan_index: number }) => {
             if (!projectId) throw new Error('Open a project first')
             return api.createSession({
                 project_id: projectId,
-                mode: clock,
+                ...(typeof clock === 'string' ? { mode: clock } : { mode: 'realtime', ...clock }),
                 dt: usePreferences.getState().dt,
             })
         },
         onError: report,
-        onSuccess(frame) {
-            if (useUI.getState().projectId === frame.project_id)
+        onSuccess(frame, clock) {
+            if (useUI.getState().projectId === frame.project_id) {
                 join(frame.session_id, frame.project_id)
+                if (typeof clock !== 'string') useUI.getState().switchMode('simulate')
+            }
             void cache.invalidateQueries({ queryKey: ['sessions'] })
         },
     })
@@ -159,6 +163,7 @@ export function useWorkspace() {
         projects: projects.data ?? [],
         sessions: sessions.data ?? [],
         network,
+        traffic,
         health,
         create,
         connect,

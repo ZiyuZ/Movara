@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::{CoreError, ensure_finite};
 use crate::math::DeterministicRng;
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DriverStyle {
     Cautious,
@@ -511,6 +512,7 @@ impl FromStr for TrafficModelPreset {
 
 /// A population shares a model and road rules. Each driver keeps one sample
 /// for its lifetime, independent of route choices and admission retries.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DriverClass {

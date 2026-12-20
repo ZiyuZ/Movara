@@ -18,6 +18,7 @@ pub enum PedestrianModel {
 }
 
 /// A live instruction changes desired pace, independently of route and signals.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PedestrianPace {
     #[default]

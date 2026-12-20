@@ -461,8 +461,27 @@ impl RoadNetwork {
                     signal_group_for_direction(cos, sin)
                 });
                 let lane_indices = signal_lanes(signal.s, &signal.orientation, &signal.validity);
+                let mut approach_lanes = Vec::new();
+                if signal_group.is_some() {
+                    for &i in &lane_indices {
+                        let lane = &network.driving_lanes[i];
+                        if !lane.bicycle_only {
+                            let pose = network.sample_lane_pose(i, lane.lane_station(signal.s)?)?;
+                            if (pose.yaw - logical_heading).cos() > 0. {
+                                approach_lanes.push(super::SignalLane {
+                                    lane_index: i,
+                                    position: pose.position,
+                                    left_turn_only: false,
+                                });
+                            }
+                        }
+                    }
+                }
                 let (sign, conditional) = signal.compiled_sign()?;
                 network.view.signals.push(SignalMarker3D {
+                    junction_id: None,
+                    approach: None,
+                    approach_lanes,
                     stop_line: signal.stop_line,
                     sign,
                     conditional,

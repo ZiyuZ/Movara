@@ -1,6 +1,8 @@
-import { observedVehicle } from '@/viewport/pose'
+import { lazy, Suspense } from 'react'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { observedActor } from '@/viewport/pose'
 import { useTranslation } from 'react-i18next'
-import { Collision, Signals, Takeover, Interventions } from './Interventions'
+import { Collision, Signals, Takeover } from './Interventions'
 import { navigate, selectEntity, selectJunction } from '@/store/camera'
 import { signalIndex } from '@/lib/signals'
 import { useState, useRef, type ReactNode } from 'react'
@@ -128,13 +130,9 @@ export function Outline({ data }: { data: WorkspaceData }) {
         (s) => s.session_id.includes(q) || t(s.mode).toLowerCase().includes(q),
     )
     const editor = ui.mode === 'road' || ui.mode === 'traffic'
-    const traffic = ui.mode === 'traffic'
     const n = data.network.data
-    const signals = n ? signalIndex(n).counts : undefined
-    const junctions = Object.keys(data.network.data?.junction_centers ?? {}).filter(
-        (id) =>
-            (!traffic || signals?.has(Number(id))) &&
-            (t('Junction').toLowerCase() + ' ' + id).includes(q),
+    const junctions = Object.keys(data.network.data?.junction_centers ?? {}).filter((id) =>
+        (t('Junction').toLowerCase() + ' ' + id).includes(q),
     )
     return (
         <aside>
@@ -171,7 +169,7 @@ export function Outline({ data }: { data: WorkspaceData }) {
                 )}
                 {editor && n && data.active && (
                     <div className="static-summary">
-                        <h4>{traffic ? t('Traffic plan') : t('Network')}</h4>
+                        <h4>{t('Network')}</h4>
                         <Property label={t('Driving lanes')} value={data.active.driving_lanes} />
                         <Property label={t('Sidewalks')} value={n.sidewalks.length} />
                         <Property label={t('Crosswalks')} value={n.crosswalks.length} />
@@ -210,7 +208,7 @@ export function Outline({ data }: { data: WorkspaceData }) {
                 {data.active && (
                     <Section
                         key={ui.mode}
-                        label={traffic ? t('Signalized junctions') : t('Junctions')}
+                        label={t('Junctions')}
                         count={junctions.length}
                         expanded={editor}
                     >
@@ -271,8 +269,13 @@ function Identifier({ label, value }: { label: string; value: string }) {
         />
     )
 }
+const ScenarioPanel = lazy(() =>
+    import('@/simulation/ScenarioPanel').then((m) => ({ default: m.ScenarioPanel })),
+)
+
 export function Inspector({ data }: { data: WorkspaceData }) {
     const { t } = useTranslation()
+    const [tab, setTab] = useState('Inspector')
     const ui = useUI()
     const { mode, junctionId } = ui
     const editor = mode === 'road' || mode === 'traffic'
@@ -280,7 +283,7 @@ export function Inspector({ data }: { data: WorkspaceData }) {
     const f = useFrameInfo(!editor)
     const e =
         drive && f
-            ? observedVehicle(f, ui.entityId)
+            ? observedActor(f, ui.entityId)
             : f?.snapshot.entities.find((e) => e.id === ui.entityId)
     const selected = drive && e ? 'entity' : ui.selected
     const candidate =
@@ -298,17 +301,35 @@ export function Inspector({ data }: { data: WorkspaceData }) {
     const signal = f?.snapshot.junction_signals.find((s) => s.junction_id === junctionId)
     return (
         <aside>
-            <h2>{drive ? t('Driving') : t('Inspector')}</h2>
-            <ScrollArea className="min-h-0 flex-1">
-                {!editor && <Collision data={data} />}
-                {editor && p && (
-                    <section>
-                        <h3>
-                            <Waypoints />
-                            {mode === 'road' ? t('Road network') : t('Traffic plan')}
-                        </h3>
-                        {mode === 'road' ? (
-                            <>
+            {mode === 'simulate' && f ? (
+                <Tabs className="lab-tabs" value={tab} onValueChange={setTab}>
+                    <TabsList variant="line">
+                        {['Inspector', 'Environment', 'Events'].map((key) => (
+                            <TabsTrigger value={key} key={key}>
+                                {t(key)}
+                            </TabsTrigger>
+                        ))}
+                    </TabsList>
+                </Tabs>
+            ) : (
+                <h2>{drive ? t('Driving') : t('Inspector')}</h2>
+            )}
+            <ScrollArea key={tab} className="min-h-0 flex-1">
+                {mode === 'simulate' && f && tab !== 'Inspector' ? (
+                    <Suspense fallback={null}>
+                        <ScenarioPanel data={data} frame={f} events={tab === 'Events'} />
+                    </Suspense>
+                ) : (
+                    <>
+                        {!editor && selected === 'entity' && e?.id === f?.ego_entity_id && (
+                            <Collision data={data} />
+                        )}
+                        {editor && p && (
+                            <section>
+                                <h3>
+                                    <Waypoints />
+                                    {t('Road network')}
+                                </h3>
                                 <Property
                                     label={t('Road markings')}
                                     value={n?.road_markings.length ?? '—'}
@@ -325,195 +346,174 @@ export function Inspector({ data }: { data: WorkspaceData }) {
                                     label={t('Maximum elevation')}
                                     value={n ? n.bounds_max.z.toFixed(2) + ' m' : '—'}
                                 />
-                            </>
+                                <div className="mt-3 flex justify-between items-center text-muted-foreground">
+                                    {t('Road editing')}
+                                    <Badge variant="secondary">{t('View only')}</Badge>
+                                </div>
+                            </section>
+                        )}
+                        {selected === 'entity' ? (
+                            e ? (
+                                <section>
+                                    <h3>
+                                        <Icon />
+                                        {t(entityNames[e.kind])} #{e.id}
+                                    </h3>
+                                    <Property
+                                        label={t('Control')}
+                                        value={t(controlNames[e.control_mode])}
+                                    />
+                                    <Property
+                                        label={t('State')}
+                                        value={
+                                            e.motion_status === 'Active'
+                                                ? t('Active')
+                                                : t('Stopped on contact')
+                                        }
+                                    />
+                                    <Property
+                                        label={t('Speed')}
+                                        value={`${(3.6 * e.speed).toFixed(1)} km/h`}
+                                    />
+                                    {e.kind === 'Pedestrian' || e.kind === 'Cyclist' ? (
+                                        <Property
+                                            label={t('Activity')}
+                                            value={t(
+                                                e.pedestrian_behavior
+                                                    ? Object.keys(e.pedestrian_behavior)[0]
+                                                    : e.kind,
+                                            )}
+                                        />
+                                    ) : (
+                                        <>
+                                            {' '}
+                                            <Property
+                                                label={t('Steering')}
+                                                value={`${((180 * e.steering_angle) / Math.PI).toFixed(1)}°`}
+                                            />
+                                            {(mode === 'simulate' || mode === 'drive') && (
+                                                <Takeover data={data} vehicle={e} />
+                                            )}
+                                        </>
+                                    )}{' '}
+                                    <h4>{t('World pose')}</h4>
+                                    {(['x', 'y', 'z'] as const).map((axis) => (
+                                        <Property
+                                            key={axis}
+                                            label={axis.toUpperCase()}
+                                            value={`${e.pose.position[axis].toFixed(2)} m`}
+                                        />
+                                    ))}
+                                    <Property
+                                        label={t('Heading')}
+                                        value={`${((e.pose.yaw * 180) / Math.PI).toFixed(1)}°`}
+                                    />
+                                </section>
+                            ) : (
+                                <p>{t('Participant left the session')}</p>
+                            )
+                        ) : selected === 'junction' && j ? (
+                            <section>
+                                <h3>
+                                    <MapPin />
+                                    {t('Junction')} {junctionId}
+                                </h3>
+                                <Property label="X" value={j.x.toFixed(2) + ' m'} />
+                                <Property label="Y" value={j.y.toFixed(2) + ' m'} />
+                                {editor ? (
+                                    <Property label={t('Signals')} value={signalCount} />
+                                ) : signal ? (
+                                    <Signals signal={signal} data={data} />
+                                ) : (
+                                    <p className="text-muted-foreground">
+                                        {f ? t('Unsignalized') : t('No active session')}
+                                    </p>
+                                )}
+                            </section>
+                        ) : !editor && selected === 'session' && f ? (
+                            <section>
+                                <h3>
+                                    <Radio />
+                                    {t('Shared session')}
+                                </h3>
+                                <Identifier label={t('Session')} value={f.session_id} />
+                                <Identifier label={t('Run')} value={f.run_id} />
+                                <Property label={t('Mode')} value={t(f.mode)} />
+                                <Property label={t('Step duration')} value={`${f.dt * 1000} ms`} />
+                                <Property label={t('Tick')} value={f.tick} />
+                                <Property
+                                    label={t('Participants')}
+                                    value={f.snapshot.entities.length}
+                                />
+                                <Property label={t('Ego vehicle')} value={f.ego_entity_id ?? '—'} />
+                                <Property
+                                    label={t('Active contacts')}
+                                    value={f.snapshot.active_contacts.length}
+                                />
+                            </section>
+                        ) : p ? (
+                            <section>
+                                <h3>
+                                    <Waypoints />
+                                    {p.name}
+                                </h3>
+                                <Identifier label={t('Project')} value={p.project_id} />
+                                <Property label={t('Revision')} value={p.revision} />
+                                {!editor && (
+                                    <>
+                                        <h4>{t('Network')}</h4>
+                                        <Property
+                                            label={t('Driving lanes')}
+                                            value={p.driving_lanes}
+                                        />
+                                        <Property label={t('Entries')} value={p.entry_lanes} />
+                                        <Property label={t('Exits')} value={p.exit_lanes} />
+                                        <Property
+                                            label={t('Signalized junctions')}
+                                            value={p.signalized_junctions}
+                                        />
+                                        <Property
+                                            label={t('Crosswalks')}
+                                            value={n?.crosswalks.length ?? '—'}
+                                        />
+                                    </>
+                                )}
+                            </section>
                         ) : (
-                            <>
-                                <Property label={t('Entry lanes')} value={p.entry_lanes} />
-                                <Property label={t('Exit lanes')} value={p.exit_lanes} />
-                                <Property
-                                    label={t('Signalized junctions')}
-                                    value={p.signalized_junctions}
-                                />
-                            </>
+                            <div className="no-selection">
+                                <Scan />
+                                <p>{t('No selection')}</p>
+                            </div>
                         )}
-                        <div className="mt-3 flex justify-between items-center text-muted-foreground">
-                            {mode === 'road' ? t('Road editing') : t('Traffic planning')}
-                            <Badge variant="secondary">{t('View only')}</Badge>
-                        </div>
-                    </section>
-                )}
-                {selected === 'entity' ? (
-                    e ? (
-                        <section>
-                            <h3>
-                                <Icon />
-                                {t(entityNames[e.kind])} #{e.id}
-                            </h3>
-                            <Property
-                                label={t('Control')}
-                                value={t(controlNames[e.control_mode])}
-                            />
-                            <Property
-                                label={t('State')}
-                                value={
-                                    e.motion_status === 'Active'
-                                        ? t('Active')
-                                        : t('Stopped on contact')
-                                }
-                            />
-                            <Property
-                                label={t('Speed')}
-                                value={`${(3.6 * e.speed).toFixed(1)} km/h`}
-                            />
-                            <Property
-                                label={t('Steering')}
-                                value={`${((180 * e.steering_angle) / Math.PI).toFixed(1)}°`}
-                            />
-                            {(mode === 'simulate' || mode === 'drive') && (
-                                <Takeover data={data} vehicle={e} />
-                            )}
-                            <h4>{t('World pose')}</h4>
-                            {(['x', 'y', 'z'] as const).map((axis) => (
-                                <Property
-                                    key={axis}
-                                    label={axis.toUpperCase()}
-                                    value={`${e.pose.position[axis].toFixed(2)} m`}
-                                />
-                            ))}
-                            <Property
-                                label={t('Heading')}
-                                value={`${((e.pose.yaw * 180) / Math.PI).toFixed(1)}°`}
-                            />
-                        </section>
-                    ) : (
-                        <p>{t('Participant left the session')}</p>
-                    )
-                ) : selected === 'junction' && j ? (
-                    <section>
-                        <h3>
-                            <MapPin />
-                            {t('Junction')} {junctionId}
-                        </h3>
-                        <Property label="X" value={j.x.toFixed(2) + ' m'} />
-                        <Property label="Y" value={j.y.toFixed(2) + ' m'} />
-                        {editor ? (
-                            <Property label={t('Signals')} value={signalCount} />
-                        ) : signal ? (
-                            <Signals signal={signal} data={data} />
-                        ) : (
-                            <p className="text-muted-foreground">
-                                {f ? t('Unsignalized') : t('No active session')}
-                            </p>
+                        {candidate && (
+                            <section>
+                                <h3>
+                                    <Car />
+                                    {t('Vehicle')} #{candidate.id}
+                                </h3>
+                                <Takeover data={data} vehicle={candidate} />
+                            </section>
                         )}
-                    </section>
-                ) : !editor && selected === 'session' && f ? (
-                    <section>
-                        <h3>
-                            <Radio />
-                            {t('Shared session')}
-                        </h3>
-                        <Identifier label={t('Session')} value={f.session_id} />
-                        <Identifier label={t('Run')} value={f.run_id} />
-                        <Property label={t('Mode')} value={t(f.mode)} />
-                        <Property label={t('Step duration')} value={`${f.dt * 1000} ms`} />
-                        <Property label={t('Tick')} value={f.tick} />
-                        <Property label={t('Participants')} value={f.snapshot.entities.length} />
-                        <Property label={t('Ego vehicle')} value={f.ego_entity_id ?? '—'} />
-                        <Property
-                            label={t('Active contacts')}
-                            value={f.snapshot.active_contacts.length}
-                        />
-                    </section>
-                ) : p ? (
-                    <section>
-                        <h3>
-                            <Waypoints />
-                            {p.name}
-                        </h3>
-                        <Identifier label={t('Project')} value={p.project_id} />
-                        <Property label={t('Revision')} value={p.revision} />
-                        {!editor && (
-                            <>
-                                <h4>{t('Network')}</h4>
-                                <Property label={t('Driving lanes')} value={p.driving_lanes} />
-                                <Property label={t('Entries')} value={p.entry_lanes} />
-                                <Property label={t('Exits')} value={p.exit_lanes} />
-                                <Property
-                                    label={t('Signalized junctions')}
-                                    value={p.signalized_junctions}
-                                />
-                                <Property
-                                    label={t('Crosswalks')}
-                                    value={n?.crosswalks.length ?? '—'}
-                                />
-                            </>
+                        {drive && e?.kind !== 'Pedestrian' && e?.kind !== 'Cyclist' && (
+                            <section>
+                                <h4>{t('Keyboard controls')}</h4>
+                                <Property label={t('Throttle')} value="W · ↑" />
+                                <Property label={t('Brake')} value="S · ↓" />
+                                <Property label={t('Steering')} value="A/D · ←/→" />
+                                <Property label={t('Reverse')} value="R" />
+                                <Property label={t('Emergency brake')} value={t('Space')} />
+                            </section>
                         )}
-                    </section>
-                ) : (
-                    <div className="no-selection">
-                        <Scan />
-                        <p>{t('No selection')}</p>
-                    </div>
+                    </>
                 )}
-                {candidate && (
-                    <section>
-                        <h3>
-                            <Car />
-                            {t('Vehicle')} #{candidate.id}
-                        </h3>
-                        <Takeover data={data} vehicle={candidate} />
-                    </section>
-                )}
-                {drive && (
-                    <section>
-                        <h4>{t('Keyboard controls')}</h4>
-                        <Property label={t('Throttle')} value="W · ↑" />
-                        <Property label={t('Brake')} value="S · ↓" />
-                        <Property label={t('Steering')} value="A/D · ←/→" />
-                        <Property label={t('Reverse')} value="R" />
-                        <Property label={t('Emergency brake')} value={t('Space')} />
-                    </section>
-                )}
-                {f && mode === 'simulate' && <Interventions data={data} />}
             </ScrollArea>
         </aside>
     )
 }
 
-export function Drawer() {
-    const { t } = useTranslation()
-    const f = useFrameInfo()
-    return (
-        <div className="drawer">
-            <h2>{t('Session telemetry')}</h2>
-            {f ? (
-                <div className="flex flex-wrap gap-4 px-4">
-                    <span>
-                        {t('Tick')} {f.tick}
-                    </span>
-                    <span>
-                        {t('Version')} {f.snapshot.state_version}
-                    </span>
-                    <span>
-                        {t('Contacts')} {f.snapshot.active_contacts.length}
-                    </span>
-                    <span>
-                        {t('Impacts')} {f.snapshot.impacts.length}
-                    </span>
-                    <span>
-                        {t('Events')} {f.snapshot.events?.length ?? 0}
-                    </span>
-                </div>
-            ) : (
-                <p>{t('No active session')}</p>
-            )}
-        </div>
-    )
-}
-
 export function Status({ data }: { data: WorkspaceData }) {
     const { t } = useTranslation()
-    const { status, paused, faulted, mode } = useUI()
+    const { status, paused, faulted, mode, reviewing } = useUI()
     return (
         <footer>
             <span className={data.health.isSuccess ? 'online' : 'offline'}>
@@ -526,15 +526,17 @@ export function Status({ data }: { data: WorkspaceData }) {
             <span>
                 {mode === 'road' || mode === 'traffic'
                     ? t(mode)
-                    : status === 'connected'
-                      ? faulted
-                          ? t('Faulted')
-                          : paused
-                            ? t('Paused')
-                            : t('Running')
-                      : status === 'idle'
-                        ? t('No active session')
-                        : t(status)}
+                    : reviewing
+                      ? t('Replay')
+                      : status === 'connected'
+                        ? faulted
+                            ? t('Faulted')
+                            : paused
+                              ? t('Paused')
+                              : t('Running')
+                        : status === 'idle'
+                          ? t('No active session')
+                          : t(status)}
             </span>
 
             <span className="ml-auto">{t('Z-up · m')}</span>

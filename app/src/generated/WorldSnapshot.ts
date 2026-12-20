@@ -4,6 +4,7 @@ import type { ContactImpact } from "./ContactImpact";
 import type { DomainEvent } from "./DomainEvent";
 import type { EntitySnapshot } from "./EntitySnapshot";
 import type { EnvironmentState } from "./EnvironmentState";
+import type { EventStatus } from "./EventStatus";
 import type { JunctionSignalSnapshot } from "./JunctionSignalSnapshot";
 import type { RoadHazard } from "./RoadHazard";
 import type { SignalControllerConfig } from "./SignalControllerConfig";
@@ -12,7 +13,7 @@ import type { SignalSnapshot } from "./SignalSnapshot";
 /**
  * Committed read-only snapshot of the entire simulation world.
  */
-export type WorldSnapshot = { events?: Array<DomainEvent>, tick: number, sim_time: number, state_version: number, signals: SignalSnapshot, junction_signals: Array<JunctionSignalSnapshot>, signal_controller: SignalControllerConfig, 
+export type WorldSnapshot = { event_statuses?: Array<EventStatus>, events?: Array<DomainEvent>, tick: number, sim_time: number, state_version: number, signals: SignalSnapshot, junction_signals: Array<JunctionSignalSnapshot>, signal_controller: SignalControllerConfig, 
 /**
  * Entities ordered by ascending [`EntityId`].
  */

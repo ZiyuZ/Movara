@@ -1,3 +1,4 @@
+import type { RefObject } from 'react'
 import { useLayoutEffect, useMemo, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import { CameraControls, CameraControlsImpl } from '@react-three/drei/core/CameraControls.js'
@@ -6,16 +7,24 @@ import { toThree } from '@/lib/coords'
 import { frameBuffer } from '@/store/frameBuffer'
 import { useUI } from '@/store/uiStore'
 import { readouts, useCamera } from '@/store/camera'
-import { vehiclePose, sampleForRender } from './pose'
+import { actorPose, sampleForRender } from './pose'
 import type { MapProps } from './RoadNetworkMesh'
 
 const fov = 52,
     tangent = Math.tan(MathUtils.degToRad(fov / 2))
 const { TRUCK, ROTATE, NONE, DOLLY } = CameraControlsImpl.ACTION
 const pitch = (d: number) =>
-    1.33 * (1 - MathUtils.smoothstep(Math.log(d), Math.log(6), Math.log(150)))
+    1.33 * (1 - MathUtils.smoothstep(Math.log(d), Math.log(3), Math.log(335)))
+export function makePerspective() {
+    return new PerspectiveCamera(fov, 1, 0.08, 20000)
+}
 const up = new Vector3(0, 1, 0)
-export function CameraRig({ view, center }: MapProps) {
+export function CameraRig({
+    view,
+    center,
+    transition,
+    perspective,
+}: MapProps & { perspective: PerspectiveCamera; transition: RefObject<boolean | undefined> }) {
     const mode = useCamera((s) => s.view)
     const request = useCamera((s) => s.request)
     const flatMap = useCamera((s) => s.projection === '2d')
@@ -24,7 +33,6 @@ export function CameraRig({ view, center }: MapProps) {
     const controls = useRef<CameraControls>(null)
     const state = useMemo(
         () => ({
-            perspective: new PerspectiveCamera(fov, 1, 0.08, 20000),
             flat: new OrthographicCamera(-1, 1, 1, -1, 0.1, 20000),
             point: new Vector3(),
             look: new Vector3(),
@@ -42,7 +50,7 @@ export function CameraRig({ view, center }: MapProps) {
         }),
         [view],
     )
-    const { perspective, flat } = state
+    const { flat } = state
     const size = useThree((s) => s.size),
         set = useThree((s) => s.set)
     useLayoutEffect(() => {
@@ -103,17 +111,18 @@ export function CameraRig({ view, center }: MapProps) {
         if (!c) return
         const { point, eye, look, forward } = state
         const sample = follow && sampleForRender(clock.elapsedTime)
-        const pose = sample && vehiclePose(sample, center, point, useUI.getState().entityId)
+        const pose = sample && actorPose(sample, center, point, useUI.getState().entityId)
         c.enabled = !pose
         if (pose) {
             const hood = mode === 'hood'
+            const light = pose.kind === 'Pedestrian' || pose.kind === 'Cyclist'
             const alpha = MathUtils.damp(0, 1, hood ? 19 : 9, dt)
             forward.set(Math.cos(pose.yaw), -Math.sin(pose.pitch), -Math.sin(pose.yaw)).normalize()
             eye.copy(point)
-                .addScaledVector(forward, hood ? 0.72 : -8.6)
-                .addScaledVector(up, hood ? 1.47 : 4.45)
+                .addScaledVector(forward, hood ? 0.72 : light ? -4.1 : -8.6)
+                .addScaledVector(up, hood ? 1.47 : light ? 2.35 : 4.45)
             look.copy(point)
-                .addScaledVector(forward, hood ? 12 : 4.1)
+                .addScaledVector(forward, hood ? 12 : light ? 1 : 4.1)
                 .addScaledVector(up, hood ? 0.72 : 0.77)
             // Damp the relative camera offset, not the car's translation. A hood camera must
             // stay on the vehicle even at high speed or when the renderer skips a frame.
@@ -153,8 +162,19 @@ export function CameraRig({ view, center }: MapProps) {
                     state.bias *= Math.min(1, 1 / ratio, ratio)
                     state.manualDistance = c.distance
                 }
-                const target = MathUtils.clamp(tilt + state.bias, 0.0001, flatMap ? 0.65 : 1.48)
-                c.polarAngle = MathUtils.damp(c.polarAngle, target, 9, dt)
+                const target = MathUtils.clamp(tilt + state.bias, 0.0001, flatMap ? 0.65 : 1.42)
+                c.polarAngle = MathUtils.damp(c.polarAngle, target, 4.2, Math.min(dt, 0.1))
+            }
+        }
+        if (!ortho) {
+            c.getTarget(point, false)
+            // Ground follows the focal plane on elevated roads; never let panning
+            // lower the camera through the bottom of the project's terrain.
+            const floor = Math.max(view.bounds_min.z - center.y, point.y) + (pose ? 0.25 : 0.85)
+            if (perspective.position.y < floor) {
+                eye.copy(perspective.position)
+                c.setLookAt(eye.x, floor, eye.z, point.x, point.y, point.z, false)
+                c.update(0)
             }
         }
         // Hysteresis keeps assets mounted through small oscillations near the boundary.
@@ -164,7 +184,10 @@ export function CameraRig({ view, center }: MapProps) {
             !!pose ||
             projection === '3d' ||
             (projection === 'auto' && height < (street ? 280 : 220))
-        if (street !== next) useCamera.setState({ street: next })
+        if (street !== next) {
+            if (!follow) transition.current = next
+            else useCamera.setState({ street: next })
+        }
         const needle = readouts.needle,
             scale = readouts.scale
         if (needle) {
@@ -208,9 +231,15 @@ export function CameraRig({ view, center }: MapProps) {
             smoothTime={0.22}
             draggingSmoothTime={0.11}
             minPolarAngle={0.0001}
-            maxPolarAngle={flatMap ? 0.65 : 1.55}
+            maxPolarAngle={follow ? Math.PI - 0.01 : flatMap ? 0.65 : 1.42}
             minDistance={4}
-            maxDistance={14000}
+            maxDistance={Math.max(
+                180,
+                Math.hypot(
+                    view.bounds_max.x - view.bounds_min.x,
+                    view.bounds_max.y - view.bounds_min.y,
+                ) * Math.max(4, (5 * size.height) / Math.max(1, size.width)),
+            )}
             mouseButtons={{
                 left: TRUCK,
                 right: ortho ? NONE : ROTATE,

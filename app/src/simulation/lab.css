@@ -1,0 +1,91 @@
+.lab-tabs [data-slot='tabs-list'] {
+    height: 31px;
+    gap: 0;
+    padding: 0 3px;
+}
+aside .lab-tabs [data-slot='tabs-list'] {
+    width: 100%;
+    border-bottom: 1px solid var(--border);
+}
+.lab-tabs [data-slot='tabs-trigger'] {
+    font-size: 11px;
+    padding: 0 5px;
+    height: 30px;
+    border-radius: 0;
+}
+.lab-tabs [data-slot='tabs-trigger']::after {
+    bottom: 0;
+    height: 2px;
+    background: var(--primary);
+}
+.lab-tabs [data-slot='tabs-trigger'][data-state='active'] {
+    color: var(--primary);
+}
+.drawer.lab-tabs {
+    gap: 0;
+    font-size: 11px;
+}
+.drawer [data-slot='tabs-content'] {
+    min-height: 0;
+    overflow: auto;
+}
+.timeline {
+    padding: 7px 15px;
+}
+.timeline code,
+.log-row code,
+.readings code {
+    font: 11px var(--font-mono);
+}
+.scrub {
+    position: relative;
+    margin: 19px 0 7px;
+}
+.scrub [data-slot='slider-thumb'] {
+    width: 11px;
+    height: 11px;
+}
+.scrub .marker {
+    position: absolute;
+    top: -13px;
+    transform: translateX(-50%);
+    height: 9px;
+    width: 7px;
+    border-radius: 1px;
+    background: var(--primary);
+    clip-path: polygon(0 0, 100% 0, 100% 60%, 50% 100%, 0 60%);
+}
+.scrub .marker.hit {
+    background: var(--destructive);
+}
+.log-row {
+    display: grid;
+    grid-template-columns: 74px 94px 1fr;
+    text-align: left;
+    width: 100%;
+    font-size: 11px;
+    height: 25px;
+    border-radius: 0;
+}
+.readings {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 14px;
+    padding: 12px;
+}
+.readings code {
+    display: block;
+    font-size: 13px;
+    color: var(--foreground);
+}
+.event-row {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    min-height: 29px;
+    border-bottom: 1px solid var(--border);
+}
+.event-row small {
+    margin-left: auto;
+}

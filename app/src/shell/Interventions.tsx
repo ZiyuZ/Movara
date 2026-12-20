@@ -1,10 +1,8 @@
 import { useTranslation } from 'react-i18next'
 import { i18n } from '@/i18n'
-import { useState } from 'react'
-import { Cone, Footprints, SkipForward, TrafficCone, TriangleAlert, Trash2 } from 'lucide-react'
+import { SkipForward, TriangleAlert } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
-import { Slider } from '@/components/ui/slider'
 import {
     Select,
     SelectTrigger,
@@ -15,7 +13,6 @@ import {
 import type {
     Command,
     EntitySnapshot,
-    HazardKind,
     JunctionSignalOverride,
     JunctionSignalSnapshot,
 } from '@/generated'
@@ -23,16 +20,17 @@ import { useUI } from '@/store/uiStore'
 import { frameBuffer } from '@/store/frameBuffer'
 import { report, useFrameInfo, type WorkspaceData } from './useWorkspace'
 
-function useWritable() {
+export function useWritable() {
     return useUI(
         (s) =>
             s.status === 'connected' &&
             !s.faulted &&
+            !s.reviewing &&
             s.role !== 'observer' &&
             (s.mode === 'simulate' || s.mode === 'drive'),
     )
 }
-function submit(data: WorkspaceData, command: Command) {
+export function submit(data: WorkspaceData, command: Command) {
     data.client
         .submit(command)
         .then((reply) => {
@@ -109,7 +107,7 @@ export function Collision({ data, compact = false }: { data: WorkspaceData; comp
     )
 }
 
-const overrides: Record<JunctionSignalOverride, string> = {
+export const overrides: Record<JunctionSignalOverride, string> = {
     Auto: 'Automatic',
     HoldAllRed: 'Hold all red',
     HoldNorthSouthGreen: 'North–south green',
@@ -121,6 +119,15 @@ const overrides: Record<JunctionSignalOverride, string> = {
     HoldEastApproachGreen: 'East green',
     HoldWestApproachGreen: 'West green',
 }
+export function signalModes(s: JunctionSignalSnapshot) {
+    const split = s.phasing_scheme === 'SplitApproach'
+    const left = s.phasing_scheme === 'ProtectedLeft'
+    return (Object.entries(overrides) as [JunctionSignalOverride, string][]).filter(([key]) => {
+        if (key === 'Auto' || key === 'HoldAllRed') return true
+        if (key.includes('Approach')) return split
+        return !split && (left || !key.includes('Left'))
+    })
+}
 export function Signals({
     data,
     signal: s,
@@ -130,13 +137,8 @@ export function Signals({
 }) {
     const { t } = useTranslation()
     const writable = useWritable()
-    const split = s.phasing_scheme === 'SplitApproach'
     const left = s.phasing_scheme === 'ProtectedLeft'
-    const modes = Object.entries(overrides).filter(([key]) => {
-        if (key === 'Auto' || key === 'HoldAllRed') return true
-        if (key.includes('Approach')) return split
-        return !split && (left || !key.includes('Left'))
-    })
+    const modes = signalModes(s)
     const lights = [
         ['North', s.north_approach],
         ['South', s.south_approach],
@@ -202,98 +204,5 @@ export function Signals({
                 </Select>
             </div>
         </div>
-    )
-}
-
-const kinds: HazardKind[] = ['Cone', 'FallenCargo', 'Debris', 'Pothole']
-export function Interventions({ data }: { data: WorkspaceData }) {
-    const { t } = useTranslation()
-    const f = useFrameInfo()
-    const writable = useWritable()
-    const [kind, choose] = useState<HazardKind>('Cone')
-    const [distance, setDistance] = useState(15)
-    const disabled = !writable || f?.ego_entity_id == null
-    return (
-        <section className="actions interventions">
-            <h3>
-                <TrafficCone />
-                {t('Interventions')}
-            </h3>
-            <div className="field-line">
-                <span>{t('Pedestrian')}</span>
-                <Button
-                    variant="secondary"
-                    size="xs"
-                    aria-label={t('Trigger Sudden Cross')}
-                    disabled={disabled}
-                    onClick={() => submit(data, 'TriggerSuddenCross')}
-                >
-                    <Footprints />
-                    {t('Sudden cross')}
-                </Button>
-            </div>
-            <h4>{t('Hazard ahead of ego')}</h4>
-            <div className="field-line">
-                <span>{t('Type')}</span>
-                <Select
-                    disabled={disabled}
-                    value={kind}
-                    onValueChange={(value) => {
-                        const k = kinds.find((v) => v === value)
-                        if (k) choose(k)
-                    }}
-                >
-                    <SelectTrigger aria-label={t('Hazard type')} size="sm">
-                        <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                        {kinds.map((k) => (
-                            <SelectItem key={k} value={k}>
-                                {t(k === 'FallenCargo' ? 'Fallen cargo' : k)}
-                            </SelectItem>
-                        ))}
-                    </SelectContent>
-                </Select>
-            </div>
-            <div className="field-line">
-                <span>{t('Distance')}</span>
-                <div className="flex gap-2 items-center">
-                    <Slider
-                        aria-label={t('Distance ahead')}
-                        disabled={disabled}
-                        value={[distance]}
-                        min={4}
-                        max={80}
-                        step={1}
-                        onValueChange={([d]) => setDistance(d)}
-                    />
-                    <code className="shrink-0">{distance} m</code>
-                </div>
-            </div>
-            <div className="field-buttons">
-                <Button
-                    size="xs"
-                    variant="secondary"
-                    disabled={disabled}
-                    aria-label={t('Spawn Hazard Ahead of Ego')}
-                    onClick={() =>
-                        submit(data, { SpawnHazardAheadOfEgo: { kind, distance_m: distance } })
-                    }
-                >
-                    <Cone />
-                    {t('Spawn')}
-                </Button>
-                <Button
-                    size="xs"
-                    variant="outline"
-                    aria-label={t('Clear Hazards')}
-                    disabled={!writable || !f?.snapshot.hazards.length}
-                    onClick={() => submit(data, 'ClearHazards')}
-                >
-                    <Trash2 />
-                    {t('Clear')}
-                </Button>
-            </div>
-        </section>
     )
 }

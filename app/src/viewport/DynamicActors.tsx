@@ -1,3 +1,5 @@
+import { curbHeight } from './surfaces'
+import { recorder } from '@/store/recorder'
 import { useMemo, useRef, useState } from 'react'
 import { extend, useFrame } from '@react-three/fiber'
 import { VehicleGeometry } from './VehicleGeometry'
@@ -28,7 +30,7 @@ const keys = Object.keys(parts) as Part[]
 const capacity = {
     body: 1,
     cabin: 1,
-    trim: 18,
+    trim: 28,
     wheel: 8,
     lamp: 8,
     limb: 7,
@@ -49,10 +51,11 @@ const paints = [
     '#586575',
 ].map((c) => new Color(c))
 const sides = [-1, 1]
+const amberReflector = new Color('#ffc45d')
 const dark = new Color('#192431'),
     tire = new Color('#16191d')
-const red = new Color(6, 0.018, 0.005),
-    amber = new Color(5, 1.65, 0.012)
+const red = new Color(11, 0.08, 0.01),
+    amber = new Color(6, 2, 0.012)
 const alert = new Color(1, 0.035, 0.01),
     selected = new Color(0.05, 1, 0.84)
 
@@ -106,7 +109,7 @@ class Actors {
         const p = this.piece
         p.position.set(x, y, z)
         p.scale.set(w, h, d)
-        p.rotation.set(roll, turn, tilt, 'YXZ')
+        p.rotation.set(roll, turn, tilt, 'YZX')
         p.updateMatrix()
         p.matrix.premultiply(this.root.matrix)
         const index = mesh.count++
@@ -115,7 +118,7 @@ class Actors {
         const ids = this.ids.get(part)
         if (ids) ids[index] = this.id
     }
-    car(e: EntitySnapshot, blink: boolean) {
+    car(e: EntitySnapshot, blink: boolean, travel: number, steering: number) {
         if (!('Rectangle' in e.footprint)) return
         const { length: l, width: w } = e.footprint.Rectangle,
             h = e.height
@@ -139,7 +142,24 @@ class Actors {
         )
         for (const side of sides) {
             for (const axle of sides) {
-                const steer = axle > 0 ? e.steering_angle : 0
+                const steer = axle > 0 ? steering : 0
+                const spin = -travel / (h * 0.205)
+                const rim = side * w * 0.069
+                for (let spoke = 0; spoke < 3; spoke++) {
+                    this.add(
+                        'trim',
+                        colors.plate,
+                        axle * l * 0.32 + Math.sin(steer) * rim,
+                        h * 0.205,
+                        side * w * 0.465 + Math.cos(steer) * rim,
+                        0.26 * h,
+                        0.027,
+                        0.01,
+                        0,
+                        spin + (spoke * Math.PI) / 3,
+                        steer,
+                    )
+                }
                 this.add(
                     'wheel',
                     tire,
@@ -150,7 +170,7 @@ class Actors {
                     w * 0.117,
                     h * 0.41,
                     Math.PI / 2,
-                    0,
+                    spin,
                     steer,
                 )
                 this.add(
@@ -163,7 +183,7 @@ class Actors {
                     0.018,
                     h * 0.275,
                     Math.PI / 2,
-                    0,
+                    spin,
                     steer,
                 )
             }
@@ -215,13 +235,15 @@ class Actors {
             }
         }
     }
-    person(e: EntitySnapshot, time: number) {
+    person(e: EntitySnapshot, phase: number) {
         const bike = e.kind === 'Cyclist'
+        const travel = phase
+        if (bike) phase = (travel * 2 * Math.PI) / 3.7
         const h = e.height,
             hip = bike ? 0.86 : 0.51 * h
         const shirt = paints[(e.id + 1) % paints.length]
-        const phase = time * (bike ? 8 : 6) + e.id
-        const stride = Math.sin(phase) * Math.min(1, e.speed)
+        const amplitude = Math.min(1.45, Math.max(0, e.speed) / 1.25)
+        const stride = Math.sin(phase) * amplitude
         const x = bike ? 0.24 : 0.025
         this.add('head', colors.skin, x, hip + 0.4 * h, 0, 0.21, 0.267, 0.207)
         this.add(
@@ -252,7 +274,7 @@ class Actors {
             const footX = bike ? 0.12 * swing : 0.28 * swing
             const footY = bike
                 ? 0.34 + side * 0.125 * Math.cos(phase)
-                : 0.06 + 0.05 * Math.max(0, side * Math.cos(phase))
+                : 0.06 + 0.085 * amplitude * Math.max(0, side * Math.cos(phase))
             const knee = footX * 0.5 + (bike ? 0.244 : 0.05)
             const mid = (hip + footY) * 0.5
             this.add(
@@ -293,7 +315,33 @@ class Actors {
                 bike ? 0.58 : -swing * 0.4,
             )
             if (bike) {
-                this.add('tire', tire, side * 0.53, 0.34, 0, 0.68, 0.68, 0.68)
+                const spin = -travel / 0.34
+                this.add('tire', tire, side * 0.53, 0.34, 0, 0.68, 0.68, 0.68, 0, spin)
+                for (let spoke = 0; spoke < 5; spoke++)
+                    this.add(
+                        'trim',
+                        paints[0],
+                        side * 0.53,
+                        0.34,
+                        0,
+                        0.615,
+                        0.008,
+                        0.008,
+                        0,
+                        spin + (spoke * Math.PI) / 5,
+                    )
+                this.add(
+                    'trim',
+                    amberReflector,
+                    side * 0.53 + 0.23 * Math.cos(spin),
+                    0.34 + 0.23 * Math.sin(spin),
+                    0,
+                    0.065,
+                    0.025,
+                    0.025,
+                    0,
+                    spin,
+                )
                 this.add(
                     'trim',
                     colors.bikeFrame,
@@ -348,6 +396,7 @@ export function DynamicActors({ center }: { center: Vector3 }) {
         [actors],
     )
     useFrame(({ clock }) => {
+        if (!useCamera.getState().street) return
         const mode = useUI.getState().mode
         const sample =
             mode === 'simulate' || mode === 'drive' ? sampleForRender(clock.elapsedTime) : undefined
@@ -368,16 +417,30 @@ export function DynamicActors({ center }: { center: Vector3 }) {
         const previous = from.snapshot.entities
         let i = 0
         const root = actors.root
-        for (const e of entities) {
+        for (let k = 0; k < entities.length; k++) {
+            const e = entities[k]
             while (i < previous.length && previous[i].id < e.id) i++
             const a = previous[i]?.id === e.id ? previous[i] : e
             const pose = interpolate(a.pose, e.pose, alpha, center, root.position)
-            if (e.kind === 'Pedestrian' || e.kind === 'Cyclist') root.position.y += 0.06
+            if (e.pedestrian_behavior) {
+                const lift = recorder.curbFraction(to, k)
+                const start = a === e ? lift : recorder.curbFraction(from, i)
+                root.position.y += curbHeight * (start + (lift - start) * alpha)
+            }
             toEuler(pose, root.rotation)
             root.updateMatrix()
             actors.id = e.id
-            if (e.kind === 'Pedestrian' || e.kind === 'Cyclist') actors.person(e, time)
-            else actors.car(e, blink)
+            const b = recorder.phase(to, k) ?? e.id
+            const start = a === e ? b : (recorder.phase(from, i) ?? b)
+            const travel = start + (b - start) * alpha
+            if (e.kind === 'Pedestrian' || e.kind === 'Cyclist') actors.person(e, travel)
+            else
+                actors.car(
+                    e,
+                    blink,
+                    travel,
+                    a.steering_angle + (e.steering_angle - a.steering_angle) * alpha,
+                )
             const hit = hasContact(active_contacts, e.id)
             if (hit || (!following && (selection === e.id || e.kind === 'EgoVehicle'))) {
                 const size = 'Circle' in e.footprint ? 0.72 : e.footprint.Rectangle.length * 0.64
@@ -394,6 +457,7 @@ export function DynamicActors({ center }: { center: Vector3 }) {
                 )
             }
         }
+
         for (const h of hazards) {
             actors.id = 0
             toThree(h.pose.position, root.position).sub(center)
@@ -420,7 +484,7 @@ export function DynamicActors({ center }: { center: Vector3 }) {
             castShadow={key !== 'halo' && key !== 'lamp'}
             onClick={(event) => {
                 const id = actors.ids.get(key)?.[event.instanceId ?? -1]
-                if (!id || event.delta > 4) return
+                if (!useCamera.getState().street || !id || event.delta > 4) return
                 event.stopPropagation()
                 selectEntity(id)
             }}

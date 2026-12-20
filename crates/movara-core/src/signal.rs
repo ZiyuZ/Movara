@@ -135,6 +135,7 @@ pub enum PhasingScheme {
     SplitApproach,
 }
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ApproachDirection {
     North,
@@ -158,6 +159,7 @@ impl ApproachDirection {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct JunctionTiming {
+    pub min_green_s: f64,
     pub ns_green_s: f64,
     pub ew_green_s: f64,
     pub yellow_s: f64,
@@ -172,6 +174,7 @@ pub struct JunctionTiming {
 impl Default for JunctionTiming {
     fn default() -> Self {
         Self {
+            min_green_s: 4.0,
             ns_green_s: 14.0,
             ew_green_s: 14.0,
             yellow_s: 3.0,
@@ -187,8 +190,9 @@ impl Default for JunctionTiming {
 
 impl JunctionTiming {
     pub fn validate(self) -> Result<(), CoreError> {
-        bounded("ns_green_s", self.ns_green_s, 4.0, 90.0)?;
-        bounded("ew_green_s", self.ew_green_s, 4.0, 90.0)?;
+        bounded("min_green_s", self.min_green_s, 4.0, 90.0)?;
+        bounded("ns_green_s", self.ns_green_s, self.min_green_s, 90.0)?;
+        bounded("ew_green_s", self.ew_green_s, self.min_green_s, 90.0)?;
         bounded("ns_left_green_s", self.ns_left_green_s, 3.0, 60.0)?;
         bounded("ew_left_green_s", self.ew_left_green_s, 3.0, 60.0)?;
         bounded("yellow_s", self.yellow_s, 1.0, 8.0)?;
@@ -516,6 +520,8 @@ pub struct JunctionSignalSnapshot {
     pub phasing_scheme: PhasingScheme,
     pub north_south: SignalColor,
     pub east_west: SignalColor,
+    pub walk_north_south: SignalColor,
+    pub walk_east_west: SignalColor,
     pub north_south_left: SignalColor,
     pub east_west_left: SignalColor,
     pub north_approach: SignalColor,
@@ -632,20 +638,22 @@ impl JunctionState {
         elapsed: f64,
         gap: f64,
     ) -> f64 {
+        let minimum = config
+            .min_green_s
+            .max(self.timing.min_green_s)
+            .min(config.max_green_s);
         match config.strategy {
             SignalControlStrategy::Actuated
                 if !self.has_flow(index) && self.other_queued(index) > 0 =>
             {
-                config.max_green_s.min(
-                    config
-                        .min_green_s
-                        .max(elapsed + (config.gap_out_s - gap).max(0.0)),
-                )
+                config
+                    .max_green_s
+                    .min(minimum.max(elapsed + (config.gap_out_s - gap).max(0.0)))
             }
             SignalControlStrategy::MaxPressure
                 if self.max_other_pressure(index) > self.pressure(index) =>
             {
-                config.min_green_s
+                minimum
             }
             _ if config.adaptive() => config.max_green_s,
             _ => match index {
@@ -1018,6 +1026,28 @@ impl JunctionSignalController {
         }
     }
 
+    /// Both landings share the parallel through movement. A protected left
+    /// phase, yellow or clearance never admits a new pedestrian.
+    pub(crate) fn walk_color(&self, id: u64, group: SignalGroup) -> SignalColor {
+        let green = match self.junctions.get(&id) {
+            Some(state) if state.timing.phasing_scheme == PhasingScheme::SplitApproach => {
+                let colors = state.phase.approach_colors();
+                let axis = if group == SignalGroup::NorthSouth {
+                    0
+                } else {
+                    2
+                };
+                colors[axis..axis + 2].contains(&SignalColor::Green)
+            }
+            _ => self.color(id, group) == SignalColor::Green,
+        };
+        if green {
+            SignalColor::Green
+        } else {
+            SignalColor::Red
+        }
+    }
+
     pub(crate) fn lane_color(
         &self,
         junction_id: u64,
@@ -1097,6 +1127,8 @@ impl JunctionSignalController {
                     phasing_scheme: state.timing.phasing_scheme,
                     north_south: colors.north_south,
                     east_west: colors.east_west,
+                    walk_north_south: self.walk_color(junction_id, SignalGroup::NorthSouth),
+                    walk_east_west: self.walk_color(junction_id, SignalGroup::EastWest),
                     north_south_left,
                     east_west_left,
                     north_approach: approach[0],

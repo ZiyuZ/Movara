@@ -1,0 +1,117 @@
+import { useEffect, useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { TrafficPlansState, TrafficPlanSet, TrafficPlan, PlannedFlow } from '@/generated'
+import * as api from '@/api/http'
+import { useUI } from '@/store/uiStore'
+import { navigate } from '@/store/camera'
+
+type Edit = (set: TrafficPlanSet) => TrafficPlanSet
+export function useTraffic(id = '', editing: boolean, report: (reason: unknown) => void) {
+    const cache = useQueryClient()
+    const enabled = !!id && editing
+    const key = ['traffic', id]
+    const query = useQuery({
+        queryKey: key,
+        queryFn: () => api.getTrafficPlans(id),
+        enabled,
+        refetchOnWindowFocus: false,
+    })
+    const state = query.data
+    const set = state?.plans
+    const active = set?.active ?? 0
+    const plan = set?.plans[active]
+    const junction = useUI((s) => s.junctionId)
+    const [index, select] = useState<number>()
+    const [draft, stage] = useState<PlannedFlow>()
+    const reset = () => {
+        select(undefined)
+        stage(undefined)
+    }
+    useEffect(reset, [id, editing, active])
+    useEffect(() => {
+        if (junction != null) reset()
+    }, [junction])
+    function inspect(i?: number) {
+        useUI.setState({ junctionId: undefined, selected: 'project', inspector: true })
+        select(i)
+        stage(undefined)
+    }
+    // Apply queued edits to the latest confirmed plan, including a previous field's blur.
+    const mutation = useMutation({
+        scope: { id: 'plan-' + id },
+        mutationFn: async (edit: Edit | boolean) => {
+            await cache.cancelQueries({ queryKey: key, exact: true })
+            const latest = cache.getQueryData<TrafficPlansState>(key)
+            if (!latest) throw new Error('No project selected')
+            return typeof edit === 'boolean'
+                ? api.moveTrafficHistory(id, edit)
+                : api.putTrafficPlans(id, edit(latest.plans))
+        },
+        onSuccess: async (result, edit) => {
+            // A tab remount may have started a second read while the write was pending.
+            await cache.cancelQueries({ queryKey: key, exact: true })
+            cache.setQueryData(key, result)
+            if (
+                typeof edit === 'boolean' &&
+                useUI.getState().projectId === id &&
+                useUI.getState().mode === 'traffic'
+            )
+                inspect()
+        },
+        onError: report,
+    })
+    const save = mutation.mutate
+    function update(edit: (p: TrafficPlan) => TrafficPlan, done?: () => void) {
+        save((s) => ({ ...s, plans: s.plans.map((p, i) => (i === active ? edit(p) : p)) }), {
+            onSuccess: done,
+        })
+    }
+    const flow =
+        enabled && junction == null
+            ? (draft ?? (index == null ? undefined : plan?.flows[index]))
+            : undefined
+    const showRoute = !!flow
+    useEffect(() => {
+        if (showRoute) navigate('fit')
+    }, [showRoute])
+    const preview = useQuery({
+        queryKey: ['preview', id, flow?.entry, flow?.exit],
+        enabled: !!flow,
+        staleTime: Infinity,
+        queryFn: () => {
+            if (!flow) throw new Error('Missing flow')
+            return api.previewRoute(id, { entry: flow.entry, exit: flow.exit })
+        },
+    })
+    useEffect(() => {
+        if (!enabled || draft || mutation.isPending) return
+        function history(e: KeyboardEvent) {
+            if (
+                !(e.ctrlKey || e.metaKey) ||
+                e.key.toLowerCase() !== 'z' ||
+                (e.target instanceof Element &&
+                    e.target.closest('input,textarea,[contenteditable]'))
+            )
+                return
+            e.preventDefault()
+            if (e.shiftKey ? state?.can_redo : state?.can_undo) save(e.shiftKey)
+        }
+        window.addEventListener('keydown', history)
+        return () => window.removeEventListener('keydown', history)
+    }, [enabled, save, state, draft, mutation.isPending])
+    return {
+        state,
+        plan,
+        update,
+        save,
+        inspect,
+        index,
+        flow,
+        stage,
+        draft,
+        preview,
+        junction,
+        error: query.error,
+        pending: mutation.isPending,
+    }
+}

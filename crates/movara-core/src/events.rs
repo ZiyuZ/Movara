@@ -652,7 +652,7 @@ pub(crate) enum ActiveAction {
 }
 
 impl ActiveAction {
-    fn cancel(&self, world: &mut impl EventWorld) {
+    pub(crate) fn cancel(&self, world: &mut impl EventWorld) {
         if let Self::Signal { id, .. } = *self {
             world.apply_signal(id, JunctionSignalOverride::Auto);
         }
@@ -796,7 +796,54 @@ fn phase_index(phase: EventPhase) -> usize {
     }
 }
 
+/// Current controls available to newly connected clients, independent of the step log.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EventStatus {
+    pub id: String,
+    pub phase: RegistrationPhase,
+}
+
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum RegistrationPhase {
+    Armed,
+    Queued,
+    Running,
+    Cancelled,
+    Completed,
+    Skipped,
+}
+
 impl EventEngine {
+    pub(crate) fn statuses(&self) -> Vec<EventStatus> {
+        use RegistrationPhase::*;
+        self.events
+            .iter()
+            .map(|e| {
+                let phase = if e.cancelled {
+                    Cancelled
+                } else if e.running.is_some() {
+                    Running
+                } else if e.event.max_fires.is_some_and(|n| e.count >= n) {
+                    if e.phases[2] > e.phases[1] {
+                        Skipped
+                    } else {
+                        Completed
+                    }
+                } else if e.manual {
+                    Queued
+                } else {
+                    Armed
+                };
+                EventStatus {
+                    id: e.event.id.clone(),
+                    phase,
+                }
+            })
+            .collect()
+    }
+
     pub fn new(seed: u64) -> Self {
         Self {
             seed,
@@ -845,9 +892,11 @@ impl EventEngine {
         Ok(())
     }
 
-    pub fn cancel(&mut self, id: &str) -> Result<(), CoreError> {
-        self.find(id)?.cancelled = true;
-        Ok(())
+    pub(crate) fn cancel(&mut self, id: &str) -> Result<Option<ActiveAction>, CoreError> {
+        let entry = self.find(id)?;
+        entry.cancelled = true;
+        entry.manual = false;
+        Ok(entry.running.take())
     }
 
     fn find(&mut self, id: &str) -> Result<&mut Registered, CoreError> {
@@ -901,12 +950,8 @@ impl EventEngine {
             .collect();
         let mut busy = BTreeSet::new();
         let mut busy_signals = BTreeSet::new();
-        for entry in &mut self.events {
-            if entry.cancelled {
-                if let Some(action) = entry.running.take() {
-                    action.cancel(world);
-                }
-            } else if let Some(action) = &entry.running {
+        for entry in &self.events {
+            if let Some(action) = &entry.running {
                 if let Some(id) = action.entity() {
                     busy.insert(id);
                 }

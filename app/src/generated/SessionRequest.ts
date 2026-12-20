@@ -2,4 +2,4 @@
 import type { Mode } from "./Mode";
 import type { ScenarioConfig } from "./ScenarioConfig";
 
-export type SessionRequest = { project_id: string, scenario?: ScenarioConfig | null, mode?: Mode | null, dt?: number | null, };
+export type SessionRequest = { project_id: string, plan_index?: number | null, scenario?: ScenarioConfig | null, mode?: Mode | null, dt?: number | null, };

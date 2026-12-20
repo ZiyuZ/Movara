@@ -67,7 +67,10 @@ export function Viewport({ data }: { data: WorkspaceData }) {
     return (
         <div className="viewport">
             <Suspense fallback={<div />}>
-                <NetworkCanvas view={view} />
+                <NetworkCanvas
+                    view={view}
+                    points={data.traffic.flow ? data.traffic.preview.data?.points : undefined}
+                />
             </Suspense>
             {busy ? (
                 <LoaderCircle className="absolute top-1/2 left-1/2 animate-spin text-primary" />

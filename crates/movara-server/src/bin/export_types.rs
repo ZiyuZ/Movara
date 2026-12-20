@@ -35,6 +35,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_out_dir(&dir)
         .with_large_int("number");
     HealthResponse::export_all(&cfg)?;
+    movara_server::TrafficPlansState::export_all(&cfg)?;
+    movara_server::RoutePreviewRequest::export_all(&cfg)?;
+    movara_server::RoutePreviewResponse::export_all(&cfg)?;
+    movara_server::HistoryRequest::export_all(&cfg)?;
     Source::export_all(&cfg)?;
     ProjectInfo::export_all(&cfg)?;
     NetworkView::export_all(&cfg)?;

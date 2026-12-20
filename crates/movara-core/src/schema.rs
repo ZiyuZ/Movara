@@ -155,6 +155,8 @@ pub struct StepResult {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WorldSnapshot {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub event_statuses: Vec<crate::events::EventStatus>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub events: Vec<DomainEvent>,
     pub tick: u64,
     pub sim_time: f64,

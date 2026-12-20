@@ -274,6 +274,15 @@ pub struct SignalReference {
     pub lane_indices: Vec<usize>,
 }
 
+/// Lane centre at the signal station and the phase governing this lane.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SignalLane {
+    pub lane_index: usize,
+    pub position: Vec3,
+    pub left_turn_only: bool,
+}
+
 /// 3D traffic signal marker derived from OpenDRIVE `<signal>`.
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -292,6 +301,12 @@ pub struct SignalMarker3D {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub conditional: Option<ConditionalSign>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub junction_id: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approach: Option<ApproachDirection>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub approach_lanes: Vec<SignalLane>,
     /// Indices into RoadNetwork::driving_lanes at the signal station.
     #[serde(default)]
     pub lane_indices: Vec<usize>,

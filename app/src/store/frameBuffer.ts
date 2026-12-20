@@ -1,5 +1,6 @@
 import type { Frame, ContactImpact, ActiveContact } from '@/generated'
 
+import { recorder } from './recorder'
 type Timed = { frame: Frame; received: number }
 const interval = 125
 const slots: (Timed | undefined)[] = Array(6)
@@ -17,12 +18,13 @@ function publish() {
     window.clearTimeout(timer)
     timer = undefined
     lastPublished = performance.now()
-    published = slots[head]?.frame
+    published = recorder.selected() ?? slots[head]?.frame
     listeners.forEach((fn) => fn())
 }
 
 export const frameBuffer = {
     push(frame: Frame, received = performance.now()) {
+        recorder.capture(frame)
         const latest = slots[head]?.frame
         const changed = frame.run_id !== latest?.run_id || frame.session_id !== latest.session_id
         const interrupted =
@@ -58,16 +60,31 @@ export const frameBuffer = {
             publish()
         else timer ??= window.setTimeout(publish, remaining)
     },
-    impact: () => impact,
+    impact: () => {
+        const frame = recorder.selected()
+        if (!frame) return impact
+        const contacts = frame.snapshot.active_contacts
+        const found = recorder
+            .logs()
+            .findLast(
+                (e) =>
+                    'impact' in e &&
+                    e.tick <= frame.tick &&
+                    contacts.some((c) => c.id === e.impact.id),
+            )
+        return found && 'impact' in found ? found.impact : undefined
+    },
     clear() {
         impact = undefined
         slots.fill(undefined)
         head = -1
-        publish()
+        recorder.clear()
     },
     // Reconstruct the realtime clock in simulation seconds. Commands at the same tick
     // replace data without retiming motion. Manual steps and paused frames are authoritative.
     sample(now = performance.now()) {
+        const selected = recorder.selected()
+        if (selected) return { from: selected, to: selected, alpha: 1 }
         let right = slots[head]?.frame
         if (!right) return
         if (!right.paused && !right.faulted && right.mode === 'realtime') {
@@ -91,7 +108,7 @@ export const frameBuffer = {
         }
         return { from: right, to: right, alpha: 1 }
     },
-    latest: () => slots[head]?.frame,
+    latest: () => recorder.selected() ?? slots[head]?.frame,
     read: () => published,
     subscribe(fn: () => void) {
         listeners.add(fn)
@@ -101,6 +118,12 @@ export const frameBuffer = {
     },
 }
 
+const unsubscribe = recorder.subscribe(() => {
+    presented = -Infinity
+    publish()
+})
+
+if (import.meta.hot) import.meta.hot.dispose(unsubscribe)
 export function hasContact(contacts: ActiveContact[], id: number) {
     for (const contact of contacts) if (contact.first === id || contact.second === id) return true
     return false

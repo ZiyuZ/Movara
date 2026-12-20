@@ -1,5 +1,10 @@
 import type {
     Frame,
+    HistoryRequest,
+    TrafficPlansState,
+    TrafficPlanSet,
+    RoutePreviewRequest,
+    RoutePreviewResponse,
     HealthResponse,
     NetworkView,
     ProjectInfo,
@@ -11,7 +16,17 @@ import type {
 
 export const apiBase = new URL('/api/', import.meta.env.VITE_SERVER_URL || window.location.origin)
 
-async function request(path: string, method = 'GET', body?: Source | SessionRequest | ResetRequest) {
+async function request(
+    path: string,
+    method = 'GET',
+    body?:
+        | Source
+        | SessionRequest
+        | ResetRequest
+        | TrafficPlanSet
+        | RoutePreviewRequest
+        | HistoryRequest,
+) {
     const response = await fetch(new URL(path, apiBase), {
         method,
         headers: body ? { 'Content-Type': 'application/json' } : undefined,
@@ -32,7 +47,16 @@ async function request(path: string, method = 'GET', body?: Source | SessionRequ
 async function get<T>(path: string): Promise<T> {
     return (await request(path)).json()
 }
-async function post<T>(path: string, input: Source | SessionRequest | ResetRequest): Promise<T> {
+async function post<T>(
+    path: string,
+    input:
+        | Source
+        | SessionRequest
+        | ResetRequest
+        | TrafficPlanSet
+        | RoutePreviewRequest
+        | HistoryRequest,
+): Promise<T> {
     return (await request(path, 'POST', input)).json()
 }
 
@@ -51,3 +75,16 @@ export const resetSession = (id: string, run_id: string) =>
 export async function deleteSession(id: string) {
     await request(`sessions/${id}`, 'DELETE')
 }
+
+const plansPath = (id: string) => `projects/${id}/traffic-plans`
+export const getTrafficPlans = (id: string) => get<TrafficPlansState>(plansPath(id))
+export async function putTrafficPlans(
+    id: string,
+    plans: TrafficPlanSet,
+): Promise<TrafficPlansState> {
+    return (await request(plansPath(id), 'PUT', plans)).json()
+}
+export const moveTrafficHistory = (id: string, redo: boolean) =>
+    post<TrafficPlansState>(plansPath(id) + '/history', { redo })
+export const previewRoute = (id: string, endpoints: RoutePreviewRequest) =>
+    post<RoutePreviewResponse>(`projects/${id}/route-preview`, endpoints)
