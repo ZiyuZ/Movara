@@ -1817,7 +1817,7 @@
           "index": 4
         },
         {
-          "kind": "street_geometry",
+          "kind": "road_geometry",
           "elevations": [],
           "id": "3",
           "geometries": [
@@ -1887,13 +1887,13 @@
           ]
         },
         {
-          "kind": "street_tapers",
+          "kind": "road_tapers",
           "road": "4",
           "lane": 2,
           "tapers": []
         },
         {
-          "kind": "street_tapers",
+          "kind": "road_tapers",
           "road": "4",
           "lane": -2,
           "tapers": []

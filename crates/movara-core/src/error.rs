@@ -18,14 +18,6 @@ pub enum CoreError {
     NonFiniteValue { field: String, value: f64 },
     /// Configuration or model parameter violates domain invariants.
     InvalidParameter { field: String, reason: String },
-    /// Control input exceeds the entity's declared capability bounds.
-    ControlOutOfRange {
-        entity_id: EntityId,
-        field: String,
-        value: f64,
-        min: f64,
-        max: f64,
-    },
     /// Requested command or state change is not allowed in the current state.
     InvalidStateTransition {
         entity_id: Option<EntityId>,
@@ -45,17 +37,6 @@ impl fmt::Display for CoreError {
             Self::InvalidParameter { field, reason } => {
                 write!(f, "invalid parameter `{field}`: {reason}")
             }
-            Self::ControlOutOfRange {
-                entity_id,
-                field,
-                value,
-                min,
-                max,
-            } => write!(
-                f,
-                "control `{field}` for entity {} is out of range: {value} not in [{min}, {max}]",
-                entity_id.0
-            ),
             Self::InvalidStateTransition { entity_id, reason } => match entity_id {
                 Some(id) => write!(f, "invalid state transition for entity {}: {reason}", id.0),
                 None => write!(f, "invalid state transition: {reason}"),

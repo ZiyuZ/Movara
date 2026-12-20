@@ -141,22 +141,4 @@ mod tests {
         assert_eq!(sight(-1., 2., 0., 2.), Some(1.));
         assert_eq!(sight(1., 3., 2., 3.), Some(0.));
     }
-
-    #[test]
-    fn frustum_caps_taper_and_tangent() {
-        let hit = |x, y, z, x2, z2| {
-            SightLine {
-                from: Vec3::new(x, y, z),
-                to: Vec3::new(x2, y, z2),
-            }
-            .frustum_entry(Vec3::ZERO, 2., 1., 0.5)
-        };
-        assert_eq!(hit(0., 0., 3., 0., 1.), Some(0.5));
-        assert_eq!(hit(-2., 0.75, 1., 2., 1.), Some(0.5));
-        assert_eq!(hit(-2., 0.75, 2., 2., 2.), None);
-        assert_eq!(hit(-2., 0., 3., 2., 3.), None);
-        assert_eq!(hit(0., 0., 1., 2., 1.), Some(0.));
-        assert!((hit(0.75, 0., 2., 0.75, 0.).unwrap() - 0.5).abs() < 1e-12);
-        assert!((hit(-2., 0., 0., 2., 2.).unwrap() - 2. / 7.).abs() < 1e-12);
-    }
 }

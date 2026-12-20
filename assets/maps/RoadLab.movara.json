@@ -968,7 +968,7 @@
       ],
       [
         {
-          "kind": "street_elevations",
+          "kind": "road_elevations",
           "id": "6",
           "elevations": []
         }

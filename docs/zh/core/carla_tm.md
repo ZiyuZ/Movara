@@ -29,17 +29,17 @@
 
 ## 执行过程
 
-[控制器](../../../crates/movara-core/src/carla_tm.rs) 每车保存参考速度、上次偏差和踏板输出。控制器使用本车速度、限速或逐车目标速度、前车相对速度及剩余距离。低速起步限制油门变化。遇到紧急停车命令时，指令为全制动。
+[控制器](../../../crates/movara-core/src/simulation/models/carla_tm.rs) 每车保存参考速度、上次偏差和踏板输出。控制器使用本车速度、限速或逐车目标速度、前车相对速度及剩余距离。低速起步限制油门变化。遇到紧急停车命令时，指令为全制动。
 
 Movara 对接近前车的运动预留 0.1 秒。两车同向行驶时，按较低车速估算两车路径的额外重叠范围，上限取 CARLA 参考车长 4.9 米对应的对角线检测余量，约 2.03 米。低油门滑行时计入随车速增加的阻力。制动压力从零升至满量程或反向释放均需 0.16 秒，超过 85% 后制动力饱和。这些参数属于 Movara 的简化近似。
 
-[路网适配](../../../crates/movara-core/src/road_network/carla.rs) 按车道连接关系维护前方路线。手动路线按经过顺序消耗，期间暂停自动换道，剩余前视距离由自动路线填充。跟驰使用步初前车状态，跟踪对象变化时重新建立距离记录。弯道和交叉冲突仍由 Movara 的曲率限制、冲突图与扫掠轮廓检查处理。控制器的制动输出与最终执行速度可能受不同约束，检查时可结合 [纵向诊断](conflict_resolution.md#初始化与步进)。
+[路网适配](../../../crates/movara-core/src/simulation/models/carla_driver.rs) 按车道连接关系维护前方路线。手动路线按经过顺序消耗，期间暂停自动换道，剩余前视距离由自动路线填充。跟驰使用步初前车状态，跟踪对象变化时重新建立距离记录。弯道和交叉冲突仍由 Movara 的曲率限制、冲突图与扫掠轮廓检查处理。控制器的制动输出与最终执行速度可能受不同约束，检查时可结合 [纵向诊断](conflict_resolution.md#初始化与步进)。
 
 ### 无灯路口
 
 参照 [CARLA 1.0 的路口队列](https://github.com/carla-simulator/carla/blob/3ea166118d2c3c094b13b15c5b7a66a9a279998d/LibCarla/source/carla/trafficmanager/TrafficLightStage.cpp)，无灯路口仅在同一路口内存在机动车交叉冲突时启用排队。沿车辆选定的路线向前检查 5 米，累加中间短段的长度。缺少停车牌时，停车目标设在实际入口前 1.5 米。入口附近有停车牌时优先采用车头到标志生效点的距离，车身中心最远停在连接段入口。车辆进入检测范围后按到达时间排序，同时到达时按车辆 ID 排序。队首停稳满 2 秒后获得通行权，离开路口才释放。仅有匝道分流、合流的连接段沿用路网让行规则。该判定依赖车道的 `junction_id`。客户端首次转换缓存已更新路网修订号，缺少此字段的旧版独立场景包需重新导入。
 
-[路网回归](../../../crates/movara-core/tests/conflict_graph.rs)用两车从垂直方向先后到达的场景检查放行次序。在先到车辆的入口前 3 米和 1 米处各增加一道分段边界。步长 0.05 秒时，按步初决策时间计，两种路网中先到车辆均在 3.4 秒时放行，另一辆在 9.3 秒时放行。验收要求停稳至少 2 秒、同一时刻只放行一辆车、放行次序一致，分段导致的放行时间差不超过 0.25 秒。
+[路口排队对照](../../../crates/movara-core/tests/carla_reference.rs)使用车速与油门判断停稳和放行时刻。第二辆车须等待第一辆车通过，放行间隔与参考记录逐组比较。
 [原生路口记录](../../../crates/movara-core/tests/carla/queue_1_0.csv)来自 Town10HD_Opt 的 134 号路口。两辆 Tesla Model 3 分别左转和直行，目标速度均为 18 千米/小时。每对距离交换一次起点，保持生成顺序。车辆行驶后首次低于 0.001 米/秒记为停稳，停稳后第一次输出正油门记为放行。
 
 按 [MotionPlanStage 的路标速度计算](https://github.com/carla-simulator/carla/blob/3ea166118d2c3c094b13b15c5b7a66a9a279998d/LibCarla/source/carla/trafficmanager/MotionPlanStage.cpp#L361-L399)，车辆按目标车速前视 3.5 秒，随距离缩短线性降低目标速度。信号灯对应 15 千米/小时，停车和让行标志对应 10 千米/小时，限速牌采用逐车设置后的限速。Movara 使用沿选定路线的里程估算距离。路面文字只参与减速预判，排队放行前保持停车。
@@ -55,9 +55,9 @@ Movara 对接近前车的运动预留 0.1 秒。两车同向行驶时，按较�
 
 ## Rust 路网接口
 
-[逐车设置](../../../crates/movara-core/src/road_network/carla.rs)由 `OpenWorldTraffic::set_tm_settings` 写入。`Speed::Percentage(20.0)` 请求车道限速的 80%，`Speed::KilometersPerHour` 指定目标时速。全局配置 `speed_diff_pct` 使用有符号比例，取 `-0.2` 表示降速 20%。
+[逐车设置](../../../crates/movara-core/src/simulation/models/carla_driver.rs)通过 `CarlaTmSettings` 配置，由 `World::set_carla_tm_settings` 写入。`Speed::Percentage(20.0)` 请求车道限速的 80%，`Speed::KilometersPerHour` 指定目标时速。全局配置 `speed_diff_pct` 使用有符号比例，取 `-0.2` 表示降速 20%。
 
-`OpenWorldTraffic::set_tm_route` 接收当前车道之后连续可达的有向车道索引。传空列表可清除指定路线。换道期间或路线不连通时拒绝变更，索引对应当前路网。
+`World::set_carla_tm_route` 接收当前车道之后连续可达的有向车道索引。传空列表可清除指定路线。换道期间或路线不连通时拒绝变更，索引对应当前路网。`Vehicle::carla_tm_route()` 按行驶顺序返回后续车道，`Vehicle::carla_tm_control()` 返回最近一次控制输出。
 
 ## 复现
 
@@ -65,5 +65,4 @@ Movara 对接近前车的运动预留 0.1 秒。两车同向行驶时，按较�
 
 ```sh
 cargo test -p movara-core --test carla_reference -- --nocapture
-cargo test -p movara-core --test conflict_graph tm_
 ```

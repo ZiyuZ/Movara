@@ -1,4 +1,4 @@
-//! An anticlockwise one-way street with a seam between two approaches.
+//! An anticlockwise one-way road with a seam between two approaches.
 use super::*;
 use movara_core::{PlanGeometry, PlanGeometryKind};
 use std::f64::consts::{FRAC_PI_2, PI};
@@ -85,7 +85,7 @@ pub(super) fn circular_road(
 ) -> Result<RoadSpec, CoreError> {
     dimensions(radius, Some(width))?;
     check_counts([lanes, 0])?;
-    let mut ring = crate::straight_street(first, [0., 0.], [10., 0.], false)?;
+    let mut ring = crate::straight_road(first, [0., 0.], [10., 0.], false)?;
     ring.roundabout = true;
     ring.name = format!("Circular road {first}");
     ring.geometries = circle(center, radius, start);
@@ -272,8 +272,8 @@ pub(super) fn create(
         let id = first
             .checked_add(i as i64 + 1)
             .ok_or_else(|| invalid("No available road ID"))?;
-        let mut arm = crate::straight_street(id, at(radius + length), at(radius), crossing)?;
-        // Approach streets have their own cross section and independent lane counts.
+        let mut arm = crate::straight_road(id, at(radius + length), at(radius), crossing)?;
+        // Approach roads have their own cross section and independent lane counts.
         section::resize(&mut arm, [lanes.min(4); 2]);
         roads.push(arm);
     }
@@ -308,7 +308,7 @@ pub(super) fn resize(
     if (radius - old).abs() < 1e-9 {
         return Ok(edits);
     }
-    edits.push(LayoutEdit::StreetGeometry {
+    edits.push(LayoutEdit::RoadGeometry {
         elevations: None,
         id: id.into(),
         points: vec![],
@@ -330,7 +330,7 @@ pub(super) fn resize(
         };
         let (start, end) = (shifted(0.)?, shifted(r.length)?);
         if start.is_some() || end.is_some() {
-            edits.push(streets::move_ends(r, start, end)?);
+            edits.push(road_edit::move_ends(r, start, end)?);
         }
     }
     Ok(edits)

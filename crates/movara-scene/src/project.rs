@@ -1,11 +1,42 @@
 //! A saved project owns the layout. Original files are retained for provenance only.
+mod access;
+mod build;
+mod carriageway;
+mod commands;
+pub(crate) mod construction;
+mod corridor;
+mod edit;
+mod paint;
+pub(crate) mod ramp;
 mod reference;
+mod removal;
+mod review;
+mod road_edit;
 pub(crate) mod roundabout;
-mod streets;
+mod signals;
+mod terminal;
+mod topology;
 pub mod traffic;
+mod vertical;
+
+pub use access::{AccessMovement, AccessPreview};
+pub use build::{RoadSpan, SceneBuild, TurnAdjustment};
+pub(crate) use commands::JunctionSettings;
+pub use commands::{
+    ApproachControl, ApproachLayout, ApproachSign, JunctionControl, JunctionGeometry, LayoutEdit,
+    MovementRule, RoadSettings,
+};
+pub use construction::{FitReport, curved_road, straight_road};
+pub use review::{LanePort, LaneReview, RuleProposal, RuleStatus, TaperProfile, TaperReview};
+pub use signals::{RoadObjectSettings, SignalSettings};
+pub use topology::{
+    ArmBinding, LaneInterval, LaneLocation, MovementBinding, SceneTopology, SignalBinding,
+};
+pub use vertical::ProfileGuide;
+
 use crate::{
+    compile::{JunctionDelta, JunctionIds, section},
     invalid,
-    road_project::{JunctionDelta, JunctionIds, section},
 };
 use movara_core::road_layout::{LaneSpeed, ReferenceControl, RoadSpec, RoadTangent, RoadType};
 use movara_core::{CoreError, RoadLayout, RoadNetwork, parse_xodr};
@@ -16,7 +47,6 @@ use std::{
     path::Path,
     sync::Arc,
 };
-pub use streets::{LanePort, LaneReview, RuleProposal, RuleStatus};
 use uuid::Uuid;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,7 +100,6 @@ pub struct RoadProject {
     project_id: Uuid,
     revision: u64,
     cloned_from: Option<ProjectRevision>,
-    #[serde(deserialize_with = "read_layout")]
     layout: RoadLayout,
     source: Option<Arc<SourceDocument>>,
     history: History,
@@ -82,26 +111,6 @@ pub struct RoadProject {
     controls: BTreeMap<String, JunctionSettings>,
 }
 
-// A running editor may hand a saved automatic crosswalk template to a
-// restarted host. Keep the junction setting and leave manual objects intact.
-fn extract_junction_width(road: &mut RoadSpec) {
-    if road.auto_junctions
-        && road
-            .objects
-            .first()
-            .is_some_and(|o| o.id == format!("walk-{}", road.id))
-    {
-        road.junction_crosswalk_width = Some(road.objects.remove(0).width);
-    }
-}
-fn read_layout<'de, D: serde::Deserializer<'de>>(input: D) -> Result<RoadLayout, D::Error> {
-    let mut layout = RoadLayout::deserialize(input)?;
-    for road in &mut layout.roads {
-        extract_junction_width(road);
-    }
-    Ok(layout)
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "format", deny_unknown_fields)]
 enum SourceDocument {
@@ -109,7 +118,7 @@ enum SourceDocument {
         points: Vec<[f64; 2]>,
         fit: crate::FitReport,
     },
-    OpenDrive {
+    Xodr {
         revision: [u16; 2],
         sha256: String,
         xml: String,
@@ -119,20 +128,8 @@ enum SourceDocument {
     },
 }
 
-mod signals;
-pub use signals::{RoadObjectSettings, SignalSettings};
-mod commands;
-pub use commands::*;
-mod access;
-pub use access::{AccessMovement, AccessPreview};
-mod build;
-mod topology;
-mod vertical;
-pub use build::{RoadSpan, SceneBuild, TurnAdjustment};
-pub use topology::*;
-pub use vertical::ProfileGuide;
 /// Select initial anchors at well-separated primitive seams and subdivide long spans.
-pub fn import_controls(road: &RoadSpec) -> Vec<ReferenceControl> {
+pub fn initial_controls(road: &RoadSpec) -> Vec<ReferenceControl> {
     let mut result = Vec::new();
     let mut start = 0.;
     for end in road
@@ -204,12 +201,12 @@ impl RoadProject {
             map.layout.name = name.to_owned();
         }
         for road in &mut map.layout.roads {
-            road.reference_controls = import_controls(road);
+            road.reference_controls = initial_controls(road);
         }
         map.layout.divided_roads = corridor::recognize(&map.layout);
         Ok(Self {
             layout: map.layout,
-            source: Some(Arc::new(SourceDocument::OpenDrive {
+            source: Some(Arc::new(SourceDocument::Xodr {
                 revision: [map.rev_major, map.rev_minor],
                 sha256: format!("{:x}", Sha256::digest(xml.as_bytes())),
                 xml,
@@ -226,7 +223,7 @@ impl RoadProject {
         points: Vec<[f64; 2]>,
         tolerance_m: f64,
     ) -> Result<Self, CoreError> {
-        let (road, fit) = crate::road_project::fit_street(&points, tolerance_m)?;
+        let (road, fit) = crate::project::construction::fit_road(&points, tolerance_m)?;
         let mut project = Self::blank(name.to_owned());
         project.layout.roads.push(road);
         project.source = Some(Arc::new(SourceDocument::Polyline { points, fit }));
@@ -236,7 +233,7 @@ impl RoadProject {
     pub fn source_fit(&self) -> Option<&crate::FitReport> {
         match self.source.as_deref()? {
             SourceDocument::Polyline { fit, .. } => Some(fit),
-            SourceDocument::OpenDrive { .. } => None,
+            SourceDocument::Xodr { .. } => None,
         }
     }
 
@@ -246,7 +243,7 @@ impl RoadProject {
 
     /// Physical approaches and connectors derived from this revision.
     pub fn resolved_layout(&self) -> Result<std::borrow::Cow<'_, RoadLayout>, CoreError> {
-        crate::road_project::resolve(&self.layout, &self.controls, &self.junction_ids)
+        crate::compile::resolve(&self.layout, &self.controls, &self.junction_ids)
     }
 
     pub fn junction_approaches(&self, id: &str) -> &[ApproachLayout] {
@@ -296,14 +293,14 @@ impl RoadProject {
 
     pub fn import_warnings(&self) -> &[String] {
         match self.source.as_deref() {
-            Some(SourceDocument::OpenDrive { warnings, .. }) => warnings,
+            Some(SourceDocument::Xodr { warnings, .. }) => warnings,
             _ => &[],
         }
     }
 
     pub fn source_only(&self) -> Option<&BTreeMap<String, usize>> {
         match self.source.as_deref()? {
-            SourceDocument::OpenDrive { source_only, .. } => Some(source_only),
+            SourceDocument::Xodr { source_only, .. } => Some(source_only),
             SourceDocument::Polyline { .. } => None,
         }
     }
@@ -323,7 +320,7 @@ impl RoadProject {
                 self.version
             )));
         }
-        if let Some(SourceDocument::OpenDrive { xml, sha256, .. }) = self.source.as_deref()
+        if let Some(SourceDocument::Xodr { xml, sha256, .. }) = self.source.as_deref()
             && format!("{:x}", Sha256::digest(xml.as_bytes())) != *sha256
         {
             return Err(invalid("OpenDRIVE source checksum mismatch"));
@@ -331,12 +328,3 @@ impl RoadProject {
         Ok(())
     }
 }
-mod carriageway;
-mod corridor;
-mod edit;
-mod paint;
-pub(crate) mod ramp;
-mod removal;
-mod terminal;
-#[cfg(test)]
-mod tests;

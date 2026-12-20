@@ -1,14 +1,13 @@
 //! Startup inputs for a road network session.
 use movara_core::{
-    Command, CoreError, EnvironmentState, HazardKind, OpenWorldTraffic, Precipitation, RoadNetwork,
-    ScenarioEvent, SignalControllerConfig, TrafficFlowConfig, TrafficModelPreset, Vec3,
+    Command, CoreError, EnvironmentState, HazardKind, Precipitation, RoadNetwork, ScenarioEvent,
+    SignalControllerConfig, TrafficModelPreset, Vec3, World, WorldConfig,
 };
 use serde::Deserialize;
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScenarioConfig {
-    pub name: Option<String>,
     pub seed: Option<u64>,
     pub dt: Option<f64>,
     pub traffic_model: Option<TrafficModelPreset>,
@@ -64,12 +63,12 @@ impl HazardSpec {
 }
 
 impl ScenarioConfig {
-    pub(crate) fn open_world(self, network: RoadNetwork) -> Result<OpenWorldTraffic, CoreError> {
-        let flow = TrafficFlowConfig {
+    pub(crate) fn build_world(self, network: RoadNetwork) -> Result<World, CoreError> {
+        let flow = WorldConfig {
             traffic_model: self.traffic_model.unwrap_or_default(),
             ..Default::default()
         };
-        let mut traffic = OpenWorldTraffic::new(network, flow, self.seed.unwrap_or(42))?;
+        let mut traffic = World::new(network, flow, self.seed.unwrap_or(42))?;
         if !self.events.is_empty() {
             traffic.submit_scenario_command(Command::RegisterScenarioEvents {
                 events: self.events,

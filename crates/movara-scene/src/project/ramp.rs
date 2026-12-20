@@ -8,7 +8,7 @@ use movara_core::road_layout::{
 };
 
 fn paint(s: f64, kind: &str) -> RoadMarkSpec {
-    let mut m = crate::road_project::lane(-1, kind == "solid")
+    let mut m = crate::project::construction::lane(-1, kind == "solid")
         .road_marks
         .remove(0);
     m.kind = kind.into();
@@ -251,7 +251,7 @@ fn branch(
     let (sin, cos) = p.heading.sin_cos();
     let (x, y) = (p.position.x, p.position.y);
     let error = || invalid("Choose a free end of a divided right-hand carriageway");
-    let sec = &main.lane_sections[crate::road_project::section::index_at(main, s)];
+    let sec = &main.lane_sections[crate::compile::section::index_at(main, s)];
     let n = sec
         .right
         .iter()
@@ -264,11 +264,7 @@ fn branch(
     {
         return Err(error());
     }
-    let lane = main.eval_lane_center(
-        crate::road_project::section::index_at(main, s),
-        -(n as i32),
-        s,
-    )?;
+    let lane = main.eval_lane_center(crate::compile::section::index_at(main, s), -(n as i32), s)?;
     let w = lane.width;
     if !(2.5..=5.).contains(&w) {
         return Err(error());
@@ -312,7 +308,7 @@ fn branch(
     ramp.types[0].kind = "rural".into();
     ramp.types[0].speed = Some(RoadSpeed::LimitMps(50. / 3.6));
     ramp.lane_sections[0].center.as_mut().unwrap().road_marks = edge(ramp.length, shared, merge);
-    ramp.reference_controls = import_controls(&ramp);
+    ramp.reference_controls = initial_controls(&ramp);
     gore(&mut ramp, r, w, merge);
     Ok(ramp)
 }

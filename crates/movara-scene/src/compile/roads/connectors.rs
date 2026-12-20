@@ -1,0 +1,289 @@
+//! Construct road connectors, lane links and approach controls.
+use super::*;
+
+pub(super) fn add_connection(
+    junction: &mut JunctionSpec,
+    roads: &mut Vec<RoadSpec>,
+    from: &RoadSpec,
+    src: i32,
+    to: &RoadSpec,
+    dst: i32,
+) -> Result<(), CoreError> {
+    let connector = connector(&junction.id, from, src, to, dst)?;
+    record_connection(junction, roads, from, src, connector);
+    Ok(())
+}
+
+pub(super) fn record_connection(
+    junction: &mut JunctionSpec,
+    roads: &mut Vec<RoadSpec>,
+    from: &RoadSpec,
+    src: i32,
+    connector: RoadSpec,
+) {
+    junction.connections.push(JunctionConnection {
+        visits: [0; 2],
+        id: connector.id.clone(),
+        incoming_road: from.id.clone(),
+        connecting_road: connector.id.clone(),
+        contact_point: ContactPoint::Start,
+        lane_links: vec![JunctionLaneLink {
+            overlap_zone: None,
+            from: src,
+            to: -1,
+        }],
+    });
+    roads.push(connector);
+}
+
+pub(super) fn branch_lanes(count: usize, left: bool) -> std::ops::RangeInclusive<i32> {
+    let middle = count.div_ceil(2) as i32;
+    if left || count == 1 {
+        1..=middle
+    } else {
+        middle + 1..=count as i32
+    }
+}
+
+pub(super) enum Control {
+    Stop,
+    Light,
+    Yield,
+}
+
+pub(super) fn control(road: &mut RoadSpec, control: Control, start: bool) {
+    use movara_core::road_layout::PavementKind;
+    let section = &road.lane_sections[0];
+    let (s, side, lanes, suffix, orientation) = if start {
+        let suffix = if matches!(control, Control::Stop) {
+            ""
+        } else {
+            ":start"
+        };
+        (1., 1., &section.left, suffix, "-")
+    } else {
+        (road.length - 1., -1., &section.right, ":end", "+")
+    };
+    let count = lanes.iter().filter(|l| l.lane_type == "driving").count();
+    let (name, code, stripe, line_name) = match control {
+        Control::Light => (
+            "Traffic light",
+            "1000001",
+            PavementKind::StopLine,
+            "Stop line",
+        ),
+        Control::Stop => ("Stop", "206", PavementKind::StopLine, "Stop line"),
+        Control::Yield => ("Yield", "205", PavementKind::YieldLine, "Yield line"),
+    };
+    let count = count as i32;
+    let width = WIDTH * f64::from(count);
+    road.signals.push(SignalSpec {
+        details: Default::default(),
+        dependencies: vec![],
+        temporary: false,
+        invalidated: false,
+        approach: None,
+        stop_line: false,
+        id: format!("{}{}:stop", road.id, suffix),
+        name: name.into(),
+        s,
+        t: side * (width + 0.75),
+        z_offset: 0.,
+        h_offset: 0.,
+        orientation: orientation.into(),
+        dynamic: matches!(control, Control::Light),
+        signal_type: code.into(),
+        country: "DE".into(),
+        subtype: String::new(),
+        value: None,
+        unit: None,
+        validity: vec![if side > 0. { (1, count) } else { (-count, -1) }],
+    });
+    road.objects.push(RoadObjectSpec {
+        temporary: false,
+        invalidated: false,
+        radius: None,
+        crossing_owner: None,
+        outlines: vec![],
+        details: Default::default(),
+        id: format!("{}{}:line", road.id, suffix),
+        name: line_name.into(),
+        pavement: Some(stripe),
+        object_type: "roadMark".into(),
+        s,
+        t: side * width / 2.,
+        z_offset: 0.,
+        hdg: FRAC_PI_2,
+        length: width,
+        width: 0.4,
+        height: 0.,
+    });
+}
+
+pub(super) fn connector(
+    id: &str,
+    from: &RoadSpec,
+    src: i32,
+    to: &RoadSpec,
+    dst: i32,
+) -> Result<RoadSpec, CoreError> {
+    let a = from.eval_lane_center(0, src, if src < 0 { from.length } else { 0. })?;
+    let b = to.eval_lane_center(0, dst, if dst < 0 { 0. } else { to.length })?;
+    Ok(connection_road(
+        id,
+        from,
+        src,
+        to,
+        dst,
+        tangent_path(id, a, b)?,
+    ))
+}
+
+pub(super) fn tangent_path(
+    id: &str,
+    a: movara_core::CurveSample3D,
+    b: movara_core::CurveSample3D,
+) -> Result<Vec<PlanGeometry>, CoreError> {
+    let dx = b.position.x - a.position.x;
+    let dy = b.position.y - a.position.y;
+    let along = dx * a.heading.cos() + dy * a.heading.sin();
+    let across = dy * a.heading.cos() - dx * a.heading.sin();
+    let mut geometries = Vec::new();
+    let mut length = 0.;
+    let mut append = |x, y, hdg, span: f64, kind| {
+        if span > 1e-8 {
+            geometries.push(PlanGeometry {
+                s: length,
+                x,
+                y,
+                hdg,
+                length: span,
+                kind,
+            });
+            length += span;
+        }
+    };
+    let delta = (b.heading - a.heading)
+        .sin()
+        .atan2((b.heading - a.heading).cos());
+    if delta.abs() < 1e-5 {
+        append(
+            a.position.x,
+            a.position.y,
+            a.heading,
+            along,
+            PlanGeometryKind::Line,
+        );
+    } else {
+        // A tangent arc of the largest fitting radius leaves at most one straight.
+        let outgoing = across / delta.sin();
+        let incoming = along - outgoing * delta.cos();
+        let tangent = incoming.min(outgoing);
+        let r = tangent / (0.5 * delta.abs()).tan();
+        // Both walking and driving connectors follow their own centreline.
+        // A positive inside radius is required at the widest end.
+        if !r.is_finite() || r <= a.width.max(b.width) / 2. + 1e-8 {
+            return Err(invalid(format!(
+                "Junction {id} has insufficient turning clearance"
+            )));
+        }
+        let before = incoming - tangent;
+        let after = outgoing - tangent;
+        append(
+            a.position.x,
+            a.position.y,
+            a.heading,
+            before,
+            PlanGeometryKind::Line,
+        );
+        append(
+            a.position.x + before * a.heading.cos(),
+            a.position.y + before * a.heading.sin(),
+            a.heading,
+            delta.abs() * r,
+            PlanGeometryKind::Arc {
+                curvature: across.signum() / r,
+            },
+        );
+        append(
+            b.position.x - after * b.heading.cos(),
+            b.position.y - after * b.heading.sin(),
+            b.heading,
+            after,
+            PlanGeometryKind::Line,
+        );
+    }
+    Ok(geometries)
+}
+
+pub(super) fn connection_road(
+    id: &str,
+    from: &RoadSpec,
+    src: i32,
+    to: &RoadSpec,
+    dst: i32,
+    geometries: Vec<PlanGeometry>,
+) -> RoadSpec {
+    let length = geometries.iter().map(|g| g.length).sum();
+    let mut path = lane(-1, false);
+    path.road_marks.clear();
+    path.predecessors = (src).into();
+    path.successors = (dst).into();
+    let link = |road: &RoadSpec, start: bool| {
+        Some(RoadLinkTarget {
+            element_type: LinkElementType::Road,
+            element_id: road.id.clone(),
+            contact_point: Some(if start {
+                ContactPoint::Start
+            } else {
+                ContactPoint::End
+            }),
+        })
+    };
+    RoadSpec {
+        infrastructure: Default::default(),
+        railroad: None,
+        user_data: vec![],
+        auto_junctions: false,
+        roundabout: false,
+        junction_crosswalk_width: None,
+        control_points: vec![],
+        corner_radii: vec![],
+        tangents: vec![],
+        reference_controls: vec![],
+        reference_base: vec![],
+        ramp_anchor: None,
+        id: format!("{}:{src}>{}:{dst}", from.id, to.id),
+        name: "Connector".into(),
+        length,
+        junction_id: Some(id.into()),
+        right_hand_traffic: true,
+        types: Vec::new(),
+        predecessor: link(from, src > 0),
+        successor: link(to, dst < 0),
+        geometries,
+        elevations: vec![],
+        bank_angles: vec![],
+        lateral_surface: Default::default(),
+        // The path geometry follows the lane centre, not its left boundary.
+        lane_offsets: vec![CubicPoly {
+            s0: 0.,
+            a: WIDTH / 2.,
+            b: 0.,
+            c: 0.,
+            d: 0.,
+        }],
+        temporary_lanes: None,
+        lane_sections: vec![LaneSection {
+            user_data: vec![],
+            length: None,
+            s: 0.,
+            center: None,
+            left: vec![],
+            right: vec![path],
+        }],
+        signals: vec![],
+        signal_references: vec![],
+        objects: vec![],
+    }
+}

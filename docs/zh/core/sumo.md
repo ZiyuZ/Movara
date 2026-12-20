@@ -1,6 +1,6 @@
 # SUMO 跟驰内核与原生轨迹验证
 
-Movara 在 Rust 中实现了 SUMO 1.24.0 的 Krauss 与 IDM 确定性跟驰计算。[独立内核](../../../crates/movara-core/src/traffic_model/sumo.rs) 支持弹道积分和半隐式欧拉积分。[OpenDRIVE 路网](../../../crates/movara-core/src/road_network/traffic.rs) 使用弹道积分，并叠加驾驶员反应、道路规则、紧急制动和碰撞检查。正常运行和回归测试均可脱离 SUMO。生成参考轨迹时才需要安装上游程序。
+Movara 在 Rust 中实现了 SUMO 1.24.0 的 Krauss 与 IDM 确定性跟驰计算。[独立内核](../../../crates/movara-core/src/simulation/models/sumo.rs) 支持弹道积分和半隐式欧拉积分。[OpenDRIVE 路网](../../../crates/movara-core/src/simulation/traffic.rs) 使用弹道积分，并叠加驾驶员反应、道路规则、紧急制动和碰撞检查。正常运行和回归测试均可脱离 SUMO。生成参考轨迹时才需要安装上游程序。
 
 ## 原生对照结果
 
@@ -43,7 +43,7 @@ Movara 在 Rust 中实现了 SUMO 1.24.0 的 Krauss 与 IDM 确定性跟驰计�
 
 ### 换道与运行边界
 
-[换道规划](../../../crates/movara-core/src/road_network/lane_change.rs) 参照 [SUMO 目标车道安全检查](https://github.com/eclipse-sumo/sumo/blob/b72eb3fabc806681f8c9048999a33dd8d64092b1/src/microsim/MSLaneChanger.cpp#L770-L925)，分别计算本车与目标车道后车的安全间距。Krauss 采用时距距离加前后车停车距离差，并用自身跟驰模型评估候选加速度。IDM 采用动态期望间距。两者都保留对受影响后车制动强度的约束。
+[换道规划](../../../crates/movara-core/src/simulation/lane_change.rs) 参照 [SUMO 目标车道安全检查](https://github.com/eclipse-sumo/sumo/blob/b72eb3fabc806681f8c9048999a33dd8d64092b1/src/microsim/MSLaneChanger.cpp#L770-L925)，分别计算本车与目标车道后车的安全间距。Krauss 采用时距距离加前后车停车距离差，并用自身跟驰模型评估候选加速度。IDM 采用动态期望间距。两者都保留对受影响后车制动强度的约束。
 
 Krauss 和三种 IDM 预设在非路口路段采用 [LC2013 的战略前视](https://github.com/eclipse-sumo/sumo/blob/b72eb3fabc806681f8c9048999a33dd8d64092b1/src/microsim/lcmodels/MSLCM_LC2013.cpp#L1230-L1328)。沿两条并行车道的唯一可通行后继向前检查，最多检查 16 对车道段。遇到路口、信号控制、路径分叉或相邻关系改变时结束跨段搜索。若本车道先结束而相邻车道继续通行，车辆根据前视速度和距收窄点的里程申请汇入。速度上升时立即提高前视速度，减速时逐步降低。向左、向右的前视时间分别为 20 和 10 秒，并预留两倍车长与停车净距之和。汇入车根据剩余时间和目标前车估算计划速度。后车使用该速度检查一秒后的预计净距，并用自己的跟驰响应修正下一步速度。
 

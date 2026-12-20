@@ -24,17 +24,17 @@ pub struct RoadSpan {
 pub enum TurnAdjustment {
     RightTurnRestriction {
         junction: String,
-        previous: StreetLink,
-        current: StreetLink,
+        previous: MovementRule,
+        current: MovementRule,
     },
     RestrictionRemapped {
         junction: String,
-        previous: StreetLink,
-        current: StreetLink,
+        previous: MovementRule,
+        current: MovementRule,
     },
     AutomaticConnection {
         junction: String,
-        link: StreetLink,
+        link: MovementRule,
     },
 }
 
@@ -159,7 +159,7 @@ impl RoadProject {
         self.validate_metadata()?;
         corridor::validate(&self.layout)?;
         let mut spans = BTreeMap::new();
-        let resolved = crate::road_project::resolve_with_spans(
+        let resolved = crate::compile::resolve_with_spans(
             &self.layout,
             &self.controls,
             &self.junction_ids,
@@ -227,7 +227,7 @@ impl RoadProject {
         for (i, edit) in edits.iter().enumerate() {
             // Only reshaping moves a shared endpoint. Extensions, deletions and
             // exact geometry records in the history have their own semantics.
-            let linked = streets::linked_endpoints(edit, &layout)?;
+            let linked = road_edit::linked_endpoints(edit, &layout)?;
             edit.apply(&mut layout, &mut controls, &mut inverse, &mut junction_ids)
                 .map_err(|e| invalid(format!("edit {i}: {e}")))?;
             for neighbor in linked {
@@ -251,7 +251,7 @@ impl RoadProject {
         let adjustments = if matches!(action, ProjectAction::Apply(_))
             && edits.iter().any(LayoutEdit::changes_lane_count)
         {
-            streets::reconcile_turns(self, &layout, &mut controls, &mut inverse, &junction_ids)?
+            road_edit::reconcile_turns(self, &layout, &mut controls, &mut inverse, &junction_ids)?
         } else {
             Vec::new()
         };
@@ -261,7 +261,7 @@ impl RoadProject {
         // Removing a crossing also removes its override. Restore both on undo.
         let mut spans = BTreeMap::new();
         let resolved =
-            crate::road_project::resolve_with_spans(&layout, &controls, &junction_ids, &mut spans)?;
+            crate::compile::resolve_with_spans(&layout, &controls, &junction_ids, &mut spans)?;
         if !controls.is_empty() {
             let mut stale = Vec::new();
             for id in controls.keys() {
@@ -272,7 +272,7 @@ impl RoadProject {
                                 LayoutEdit::JunctionControl { id: k, .. }
                                 | LayoutEdit::JunctionApproaches{id:k,..}
                                 | LayoutEdit::JunctionGeometry { id: k, .. }
-                                | LayoutEdit::JunctionLinks {id:k,..}
+                                | LayoutEdit::JunctionMovements {id:k,..}
                                 | LayoutEdit::JunctionTurns { id: k, .. } if k == id
                             )
                         })
@@ -303,7 +303,7 @@ impl RoadProject {
                     });
                 }
                 if !previous.links.is_empty() {
-                    inverse.push(LayoutEdit::JunctionLinks {
+                    inverse.push(LayoutEdit::JunctionMovements {
                         id: id.clone(),
                         links: previous.links,
                     });
@@ -369,7 +369,7 @@ fn compile_layout(
 
     let network = RoadNetwork::from_layout(resolved, 2.5)?;
     if layout.roads.iter().any(|r| r.auto_junctions) {
-        crate::road_project::check_explicit(layout, resolved, &network)?;
+        crate::compile::check_explicit(layout, resolved, &network)?;
     }
     Ok(Some(network))
 }

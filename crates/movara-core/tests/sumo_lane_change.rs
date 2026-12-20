@@ -1,22 +1,14 @@
-use movara_core::{
-    OpenWorldTraffic, RoadNetwork, TrafficFlowConfig, TrafficModelPreset, Vec3, parse_xodr,
-};
+use movara_core::{RoadNetwork, TrafficModelPreset, Vec3, World, WorldConfig, parse_xodr};
 
-fn world(length: f64, merge: bool, head_start: f64) -> OpenWorldTraffic {
+fn world(length: f64, merge: bool, head_start: f64) -> World {
     marked_world(length, merge, head_start, "")
 }
 
-fn marked_world(length: f64, merge: bool, head_start: f64, marking: &str) -> OpenWorldTraffic {
+fn marked_world(length: f64, merge: bool, head_start: f64, marking: &str) -> World {
     sectioned_world(length, merge, head_start, marking, 0.)
 }
 
-fn sectioned_world(
-    length: f64,
-    merge: bool,
-    head_start: f64,
-    marking: &str,
-    tail: f64,
-) -> OpenWorldTraffic {
+fn sectioned_world(length: f64, merge: bool, head_start: f64, marking: &str, tail: f64) -> World {
     let (mut net, right, left) = lanes(length, merge, marking, tail);
     net.entry_lanes = vec![if merge { right } else { left }];
     let pair = head_start > 0.0;
@@ -31,7 +23,7 @@ fn sectioned_world(
     traffic
 }
 
-fn place_ego(traffic: &mut OpenWorldTraffic, lane: usize, station: f64) {
+fn place_ego(traffic: &mut World, lane: usize, station: f64) {
     let pose = traffic.network().sample_lane_pose(lane, station).unwrap();
     traffic.set_ego_external_physics(true).unwrap();
     traffic
@@ -40,8 +32,8 @@ fn place_ego(traffic: &mut OpenWorldTraffic, lane: usize, station: f64) {
     traffic.set_ego_external_physics(false).unwrap();
 }
 
-fn free_flow(net: RoadNetwork, target_vehicle_count: usize) -> OpenWorldTraffic {
-    let cfg = TrafficFlowConfig {
+fn free_flow(net: RoadNetwork, target_vehicle_count: usize) -> World {
+    let cfg = WorldConfig {
         traffic_model: TrafficModelPreset::Krauss,
         cruise_speed_mps: 10.0,
         min_spawn_clearance_m: 30.0,
@@ -50,7 +42,7 @@ fn free_flow(net: RoadNetwork, target_vehicle_count: usize) -> OpenWorldTraffic 
         heterogeneity: 0.0,
         ..Default::default()
     };
-    let mut traffic = OpenWorldTraffic::new_at_cruise(net, cfg, 1).unwrap();
+    let mut traffic = World::new_at_cruise(net, cfg, 1).unwrap();
     let mut p = cfg.traffic_model.default_params();
     p.dawdle = 0.0;
     traffic.set_traffic_params(p).unwrap();
@@ -111,7 +103,7 @@ fn lane_layout(
         <lane id="-2" type="driving">{outer}
         <width sOffset="0" a="3.5" b="0" c="0" d="0"/><speed sOffset="0" max="10" unit="m/s"/></lane>
         </right></laneSection>{split}{continuation}</lanes></road></OpenDRIVE>"#)).unwrap();
-    let net = RoadNetwork::from_opendrive(&road, 2.5).unwrap();
+    let net = RoadNetwork::from_xodr(&road, 2.5).unwrap();
     let right = net
         .driving_lanes
         .iter()
@@ -124,7 +116,7 @@ fn lane_layout(
     (net, right, left)
 }
 
-fn parallel_world(length: f64) -> (OpenWorldTraffic, usize, usize) {
+fn parallel_world(length: f64) -> (World, usize, usize) {
     let (mut net, right, left) = lanes(length, true, "", 0.);
     // Seed the two approaches at 15 m and place the third car 30 m ahead.
     net.entry_lanes = net.driving_lanes[left].successors.clone();
@@ -384,7 +376,7 @@ fn response_to_an_adjacent_vehicle_cutting_in_and_braking() {
         let mark = r#"<roadMark sOffset="0" type="broken solid" laneChange="decrease"/>"#;
         let (mut net, right, left) = lanes(500., false, mark, 0.);
         net.entry_lanes = vec![left, right];
-        let cfg = TrafficFlowConfig {
+        let cfg = WorldConfig {
             traffic_model: model,
             cruise_speed_mps: 10.,
             target_vehicle_count: 2,
@@ -393,7 +385,7 @@ fn response_to_an_adjacent_vehicle_cutting_in_and_braking() {
             min_spawn_clearance_m: 2. * (15. + spacing),
             ..Default::default()
         };
-        let mut traffic = OpenWorldTraffic::new_at_cruise(net, cfg, 1).unwrap();
+        let mut traffic = World::new_at_cruise(net, cfg, 1).unwrap();
         let mut params = model.default_params();
         params.dawdle = 0.;
         traffic.set_traffic_params(params).unwrap();
@@ -514,7 +506,7 @@ fn fixed_demand_lane_drop() {
         assert!(period > 0 && offset < period);
         let (net, right, left) = lane_layout(length as f64, true, "", 0., 120.);
         let exit = net.driving_lanes[left].successors[0];
-        let cfg = TrafficFlowConfig {
+        let cfg = WorldConfig {
             traffic_model: TrafficModelPreset::Krauss,
             cruise_speed_mps: 10.,
             min_spawn_clearance_m: 4.4 + 2.5, // SUMO length + minGap
@@ -523,7 +515,7 @@ fn fixed_demand_lane_drop() {
             heterogeneity: 0.,
             ..Default::default()
         };
-        let mut w = OpenWorldTraffic::new(net, cfg, 42).unwrap();
+        let mut w = World::new(net, cfg, 42).unwrap();
         let mut p = cfg.traffic_model.default_params();
         p.dawdle = 0.;
         w.set_traffic_params(p).unwrap();

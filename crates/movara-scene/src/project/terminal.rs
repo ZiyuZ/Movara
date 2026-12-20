@@ -95,7 +95,7 @@ fn limits(layout: &RoadLayout, id: &str) -> Option<[f64; 3]> {
                 } else {
                     source.last()?
                 };
-                if !r.reference_base.is_empty() || r.reference_controls != import_controls(r) {
+                if !r.reference_base.is_empty() || r.reference_controls != initial_controls(r) {
                     let free = if front {
                         r.reference_controls.first().map(|p| p.s)
                     } else {
@@ -187,7 +187,7 @@ pub(super) fn resize(
         // anchors again. Their positions stay fixed in world space.
         let reshaped = !r.reference_base.is_empty();
         let anchors = if let Part::Approach(front) = p
-            && (reshaped || r.reference_controls != import_controls(r))
+            && (reshaped || r.reference_controls != initial_controls(r))
         {
             let mut points = r.reference_controls.clone();
             if front {
@@ -308,7 +308,7 @@ pub(super) fn resize(
                 }
             }
         }
-        r.reference_controls = import_controls(r);
+        r.reference_controls = initial_controls(r);
         if let Some(points) = anchors {
             if reshaped {
                 reference::rebuild(r, points)?;

@@ -4,9 +4,7 @@
 //! 9 m net gap, 13 m/s desired, friction scale 0.68) without runtime filtering.
 //! Other columns describe a 20 s platoon run. Spacing is center to center.
 //! Cars are spawned from rear to front, so id 1 is the tail and id N leads.
-use movara_core::{
-    OpenWorldTraffic, RoadNetwork, TrafficFlowConfig, TrafficModelPreset, parse_xodr,
-};
+use movara_core::{RoadNetwork, TrafficModelPreset, World, WorldConfig, parse_xodr};
 
 const ROAD: &str = r#"<OpenDRIVE><header revMajor="1" revMinor="8" name="probe"/>
 <road id="1" length="1000" junction="-1" rule="RHT">
@@ -16,7 +14,7 @@ const ROAD: &str = r#"<OpenDRIVE><header revMajor="1" revMinor="8" name="probe"/
 </laneSection></lanes></road></OpenDRIVE>"#;
 
 fn main() {
-    let net = RoadNetwork::from_opendrive(&parse_xodr(ROAD).unwrap(), 2.0).unwrap();
+    let net = RoadNetwork::from_xodr(&parse_xodr(ROAD).unwrap(), 2.0).unwrap();
     println!(
         "model,count,spacing_m,dt_s,isolated_accel_mps2,first_tail_speed_mps,first_penultimate_speed_mps,first_tick_min_accel_mps2,min_accel_mps2,min_gap_m,tail_travel_m,lead_speed_mps,start,initial_tail_speed_mps,emergency_steps,travel_limited_steps,swept_clipped_steps,first_min_proposed_accel_mps2,first_min_requested_accel_mps2"
     );
@@ -30,7 +28,7 @@ fn main() {
             for start_mode in ["cruise", "following"] {
                 for dt in [0.01, 0.02, 0.05, 0.1, 0.2] {
                     let raw = (model.next_speed(8.0, 13.0, 9.0, 4.0, 0.68, dt) - 8.0) / dt;
-                    let config = TrafficFlowConfig {
+                    let config = WorldConfig {
                         traffic_model: model,
                         heterogeneity: 0.0,
                         target_vehicle_count: count,
@@ -39,9 +37,9 @@ fn main() {
                         ..Default::default()
                     };
                     let mut world = if start_mode == "cruise" {
-                        OpenWorldTraffic::new_at_cruise(net.clone(), config, 42)
+                        World::new_at_cruise(net.clone(), config, 42)
                     } else {
-                        OpenWorldTraffic::new(net.clone(), config, 42)
+                        World::new(net.clone(), config, 42)
                     }
                     .unwrap();
                     let initial_tail = world.vehicles()[0].speed;

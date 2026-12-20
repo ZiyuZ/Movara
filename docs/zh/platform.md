@@ -24,10 +24,10 @@
 
 ### 从现有调用链迁移
 
-- [工程命令行](../../crates/movara-scene/src/bin/movara-scene/main.rs)现将读写、资源检查、预览摘要、编辑和编译串在一起。把需要跨入口共享的操作移到场景库。保留 [edit_draft](../../crates/movara-scene/src/road_project/authoring.rs) 的批量校验和原子修改语义。保存草稿与编译试跑分别校验。
-- [道路编译器](../../crates/movara-scene/src/road_project.rs)和 [OpenDRIVE 入口](../../crates/movara-scene/src/lib.rs)已经能生成同一种 `RoadNetwork`。先保留已验证的几何和连接计算。外部文件解析、单位和坐标转换归入导入环节，运行接口只接收内部数据。
+- [工程命令行](../../crates/movara-scene/src/bin/movara-scene/main.rs)负责文件与 JSON 输入输出。[工程层](../../crates/movara-scene/src/project.rs)统一校验批量操作并更新修订和历史。
+- [道路编译器](../../crates/movara-scene/src/compile/mod.rs)和 [OpenDRIVE 入口](../../crates/movara-scene/src/lib.rs)已经能生成同一种 `RoadNetwork`。先保留已验证的几何和连接计算。外部文件解析、单位和坐标转换归入导入环节，运行接口只接收内部数据。
 - [服务启动](../../crates/movara-server/src/main.rs)、[情境构造](../../crates/movara-server/src/scenario.rs)与[服务器状态](../../crates/movara-server/src/server.rs)目前共同承担默认值、覆盖、世界创建与重置。把这些执行规则集中到运行库，允许服务器先监听，再按请求创建工程与会话。
-- 当前唯一的运行模型以 `RoadNetwork` 为输入，由 `OpenWorldTraffic` 推进混合交通，[OpenDriveSession](../../crates/movara-core/src/opendrive_session.rs) 维护时钟、版本和命令结果。独立服务器在监听前加载路网，多个连接访问同一会话。
+- 当前唯一的运行模型以 `RoadNetwork` 为输入，由 `World` 推进混合交通，[Session](../../crates/movara-core/src/session.rs) 维护时钟、版本和命令结果。独立服务器在监听前加载路网，多个连接访问同一会话。
 
 ## 工程导入与保存
 
@@ -112,7 +112,7 @@ Rust 的 `RoadProject::build` 和 `transact_build` 返回 `SceneBuild`。工作�
 | 共享边界 | 源横断面的侧别、带组和功能位置 | [边界区间](scene/road-model.md#横断面与共享边界)给出物理带和独立的标线归属 |
 | 自动路口 | 普通几何编辑按道路对保存交点位置和独立编号 | 切段与连接道路按修订重新生成，编号与扫描顺序分开 |
 | 自动路口的进口 | `ApproachKey` 由路口、道路、经过次序和参考线一侧组成 | `ArmBinding` 汇集进出车道、人行道、横道、控制设施和信号组 |
-| 自动路口的转向 | `StreetLink` 记录两端源道路、经过次序和车道编号 | `MovementBinding` 记录实际进口、出口及可行驶的连接道。被禁止的路径保留两端 |
+| 自动路口的转向 | `MovementRule` 记录两端源道路、经过次序和车道编号 | `MovementBinding` 记录实际进口、出口及可行驶的连接道。被禁止的路径保留两端 |
 | 导入路口的转向 | 导入连接、手动连接和禁行边 | `ImportedMovement` 给出完整路径及控制通行的边。共享同一段连接道时仍区分原进口 |
 | 实验中的参与者 | 场景修订、初始位置和运行配置 | 位置、当前路径和接触结果属于具体运行实例 |
 

@@ -1,5 +1,5 @@
 //! Commands for standalone parametric projects.
-use super::{Result, companion, write_bytes};
+use super::{Result, check_path, write_bytes};
 use movara_scene::SceneBuild;
 use movara_scene::{ProjectAction, RoadProject};
 use serde_json::{Value, json};
@@ -70,7 +70,7 @@ fn report(project: &RoadProject, build: &SceneBuild) -> Result<Value> {
 }
 
 fn save(path: &Path, project: &RoadProject, result: &mut Value) -> Result<()> {
-    companion(path)?;
+    check_path(path)?;
     let bytes = serde_json::to_vec(project)?;
     if serde_json::from_slice::<RoadProject>(&bytes)? != *project {
         return Err("Project round-trip mismatch".into());
@@ -123,7 +123,7 @@ pub(super) fn run(
             struct Query {
                 weather: String,
                 #[serde(default)]
-                calendar: movara_core::road_network::SignCalendar,
+                calendar: movara_core::network::SignCalendar,
                 #[serde(default)]
                 elapsed_s: f64,
             }

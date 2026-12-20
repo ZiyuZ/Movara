@@ -39,12 +39,14 @@ Movara 面向自主式交通系统研究，支持机动车、非机动车与行�
 
 ## 在 Linux 上运行
 
-准备 Rust stable 和本机链接器后，运行以下命令验证花园街区并启动锁步服务器。参见[开发指南](docs/zh/development.md)和[最小实验](docs/zh/core/prototype.md)。
+准备 Rust stable 和本机链接器后，运行以下命令验证港湾大道并启动锁步服务器。参见[开发指南](docs/zh/development.md)和[最小实验](docs/zh/core/prototype.md)。
 
 ```sh
-cargo run --locked -p movara-scene -- assets/examples/district.movara.json validate
-cargo run --locked -p movara-server -- --lockstep --scene assets/examples/district.movara.json
+cargo run --locked -p movara-scene -- assets/maps/HarborAvenue.movara.json validate
+cargo run --locked -p movara-server -- --lockstep --scene assets/maps/HarborAvenue.movara.json
 ```
+
+Rust 接口通过 `parse_xodr` 将 OpenDRIVE 解析为 `XodrDocument`。用 `RoadNetwork::from_xodr` 构建路网，或用 `RoadProject::from_xodr` 创建可编辑工程。将路网、`WorldConfig` 和种子传给 `World::new`，再由 `Session` 管理仿真时钟和状态版本。
 
 ## 项目文档
 

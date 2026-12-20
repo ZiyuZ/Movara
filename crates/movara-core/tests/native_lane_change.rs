@@ -1,6 +1,6 @@
 use movara_core::*;
 
-fn highway(count: usize, first_lane: i32, perception: PerceptionConfig) -> OpenWorldTraffic {
+fn highway(count: usize, first_lane: i32, perception: PerceptionConfig) -> World {
     let xml = r#"<OpenDRIVE><header revMajor="1" revMinor="8"/>
     <road id="1" length="300" junction="-1">
     <planView><geometry s="0" x="0" y="0" hdg="0" length="300"><line/></geometry></planView>
@@ -8,14 +8,14 @@ fn highway(count: usize, first_lane: i32, perception: PerceptionConfig) -> OpenW
     <lane id="-1" type="driving"><width sOffset="0" a="3.5" b="0" c="0" d="0"/></lane>
     <lane id="-2" type="driving"><width sOffset="0" a="3.5" b="0" c="0" d="0"/></lane>
     </right></laneSection></lanes></road></OpenDRIVE>"#;
-    let mut net = RoadNetwork::from_opendrive(&parse_xodr(xml).unwrap(), 2.).unwrap();
+    let mut net = RoadNetwork::from_xodr(&parse_xodr(xml).unwrap(), 2.).unwrap();
     for lane in &mut net.driving_lanes {
         lane.speed_limit = if lane.key.lane_id == -2 { 8. } else { 24. };
         if lane.key.lane_id == first_lane {
             net.entry_lanes = vec![lane.index];
         }
     }
-    let config = TrafficFlowConfig {
+    let config = WorldConfig {
         target_vehicle_count: count,
         target_cyclist_count: Some(0),
         target_pedestrian_count: Some(0),
@@ -23,13 +23,13 @@ fn highway(count: usize, first_lane: i32, perception: PerceptionConfig) -> OpenW
         min_spawn_clearance_m: 40.,
         heterogeneity: 0.,
         traffic_model: TrafficModelPreset::MovaraNative,
-        native: NativeConfig {
+        native_driver: NativeDriverConfig {
             perception,
             ..Default::default()
         },
         ..Default::default()
     };
-    OpenWorldTraffic::new_at_cruise(net, config, 42).unwrap()
+    World::new_at_cruise(net, config, 42).unwrap()
 }
 
 #[test]
@@ -56,14 +56,14 @@ fn delayed_sample_allows_a_clear_merge_with_partial_rear_coverage() {
         assert_eq!(
             car.longitudinal_step
                 .unwrap()
-                .native
+                .native_driver
                 .unwrap()
                 .observation_time_s,
             Some(0.)
         );
         for _ in 0..35 {
             world.step(0.1).unwrap();
-            assert!(world.native_impacts().is_empty());
+            assert!(world.impacts().is_empty());
         }
         assert_ne!(world.vehicles()[0].lane_index, lane);
     }
@@ -114,7 +114,7 @@ fn closing_follower_prevents_a_merge_on_delayed_observations() {
     }
     assert!(
         world
-            .native_observations(subject)
+            .native_driver_observations(subject)
             .unwrap()
             .iter()
             .any(|r| r.id == rear && r.available)

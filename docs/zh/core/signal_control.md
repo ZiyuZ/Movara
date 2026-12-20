@@ -9,6 +9,8 @@
 3. **全局与单路口交互分离**：客户端顶栏新增独立 `Signals`（信号）面板仅管理全局调度模型与默认参数，单路口配时微调与相位干预只在 2D 视图点击具体路口时弹出专属卡片操作。
 4. **跨端查询**。核心与服务器 对信号配置、单路口状态与排队指标采用统一语义。
 
+`Command::SetSignalOverride` 按方向组覆盖灯色，传入 `None` 解除覆盖。行人过街也会查询对应方向组的灯色。`Command::SetJunctionSignal` 针对指定路口调整配时和 `JunctionSignalOverride`。静态时段条件位于 [sign_schedule](../../../crates/movara-core/src/network/sign_schedule.rs)，运行中的信号与标志状态由 [indications](../../../crates/movara-core/src/simulation/indications.rs) 计算。
+
 ## OpenDRIVE 交通标志与警示灯
 
 `RoadNetwork.signals` 中的每个标记保留道路参考线里程 `road_s`（米）。`lane_indices` 指向该位置所在车道段的 `driving_lanes` 条目。核心按道路通行规则和 `orientation` 筛选行驶方向，再取各个 `validity` 闭区间的并集与候选车道的交集。省略 `validity` 时保留该方向的全部候选车道。空数组表示没有匹配的行驶车道。
@@ -39,7 +41,7 @@
 
 车辆换道时同时检查两条车道的约束。距车道出口不足 60 米时，车辆提前检查已选定或唯一可行的下一条车道，使连接道入口的停车牌能够在上游生效。
 
-## 核心数据模型（`crates/movara-core/src/signal_control.rs`）
+## 核心数据模型（`crates/movara-core/src/signal.rs`）
 
 ### 1. 路口信号定义与实时状态
 

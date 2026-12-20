@@ -1,6 +1,7 @@
 //! Continuous road and lane geometry.
 mod distance;
 mod poly3;
+
 use super::*;
 use crate::math::normalize_angle;
 pub(crate) use distance::LaneDistances;

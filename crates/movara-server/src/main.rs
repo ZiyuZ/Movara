@@ -50,9 +50,9 @@ fn main() -> ExitCode {
             }
             "--realtime" => config.realtime = true,
             "--lockstep" => config.realtime = false,
-            "--scene" | "--opendrive" => {
+            "--scene" => {
                 let Some(path) = args.next() else {
-                    eprintln!("error: expected a scene or OpenDRIVE file path");
+                    eprintln!("error: --scene requires a network input path");
                     return ExitCode::FAILURE;
                 };
                 scene = Some(std::path::PathBuf::from(path));
@@ -101,7 +101,7 @@ fn main() -> ExitCode {
     scenario.seed = explicit_seed.or(scenario.seed);
     scenario.traffic_model = explicit_model.or(scenario.traffic_model);
     let Some(path) = scene else {
-        eprintln!("error: supply a road network with --scene <path> or --opendrive <path>");
+        eprintln!("error: supply a road network with --scene <path>");
         return ExitCode::FAILURE;
     };
     let network = match movara_scene::load_network(&path) {

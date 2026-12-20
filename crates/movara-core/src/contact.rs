@@ -4,7 +4,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::entity::{ContactId, EntityId, Footprint};
 use crate::math::{Pose3, Vec2, Vec3, normalize_angle};
-use crate::motion::PoseSample;
+
+/// Sample along a single logic step `[0, dt]` for continuous contact detection.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct PoseSample {
+    /// Local elapsed time within the step (`0.0 <= t <= dt`).
+    pub t: f64,
+    pub pose: Pose3,
+}
 
 /// Active contact process between two entities (ordered `first < second`).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

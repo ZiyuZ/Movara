@@ -1,31 +1,36 @@
 //! Shared road network session tests for `movara-server`.
 
 use std::net::TcpStream;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use movara_core::{
-    Command, ControlMode, EntityId, EntityKind, EnvironmentState, HazardKind, OpenDriveSession,
-    OpenWorldTraffic, PedestrianBehaviorState, Precipitation, RoadNetwork, SignalControllerConfig,
-    TrafficFlowConfig, TrafficModelPreset, Vec3, parse_xodr,
-};
+use movara_core::*;
 use movara_server::protocol::{read_frame, write_frame};
-use movara_server::{ClientMessage, ClientRole, RunningServer, ServerConfig, ServerMessage};
+use movara_server::{
+    ClientMessage as Request, ClientRole, RunningServer, ServerConfig, ServerMessage as Reply,
+};
 
 fn connect_client(addr: std::net::SocketAddr, name: &str, role: ClientRole) -> TcpStream {
     let mut stream = TcpStream::connect(addr).expect("connect to movara-server");
+    stream.set_nodelay(true).unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(5)))
         .expect("set read timeout");
     write_frame(
         &mut stream,
-        &ClientMessage::Hello {
+        &Request::Hello {
             client_name: name.to_owned(),
             role,
         },
     )
     .expect("send hello");
-    let welcome: ServerMessage = read_frame(&mut stream).expect("read welcome");
-    assert!(matches!(welcome, ServerMessage::Welcome { .. }));
+    let welcome: Reply = read_frame(&mut stream).expect("read welcome");
+    assert!(matches!(
+        welcome,
+        Reply::Welcome {
+            protocol_version: 2,
+            ..
+        }
+    ));
     stream
 }
 
@@ -44,227 +49,202 @@ fn network() -> RoadNetwork {
         </road></OpenDRIVE>"#,
     )
     .unwrap();
-    RoadNetwork::from_opendrive(&map, 2.5).unwrap()
+    RoadNetwork::from_xodr(&map, 2.5).unwrap()
 }
 
-fn open_drive_world() -> OpenWorldTraffic {
-    let flow = TrafficFlowConfig {
-        target_vehicle_count: 2,
-        ..Default::default()
-    };
-    OpenWorldTraffic::new(network(), flow, 42).unwrap()
-}
-
-fn test_server() -> RunningServer {
-    RunningServer::start_opendrive(
-        ServerConfig {
-            bind_addr: "127.0.0.1:0".into(),
+fn world() -> World {
+    World::new(
+        network(),
+        WorldConfig {
+            target_vehicle_count: 3,
+            target_pedestrian_count: Some(4),
+            target_cyclist_count: Some(0),
+            traffic_model: TrafficModelPreset::MovaraNative,
             ..Default::default()
         },
-        open_drive_world(),
+        42,
     )
     .unwrap()
 }
-
-#[test]
-fn opendrive_revisions_match_across_local_tcp_reconnect_and_reset() {
-    fn request(stream: &mut TcpStream, message: ClientMessage) -> ServerMessage {
-        write_frame(stream, &message).unwrap();
-        read_frame(stream).unwrap()
-    }
-    fn check_snapshot(stream: &mut TcpStream, session: &OpenDriveSession) {
-        // Compare both snapshots at the protocol's JSON precision.
-        let expected = ServerMessage::Snapshot {
-            snapshot: session.snapshot(),
-        };
-        let wire = serde_json::to_vec(&expected).unwrap();
-        assert_eq!(
-            request(stream, ClientMessage::GetSnapshot),
-            serde_json::from_slice::<ServerMessage>(&wire).unwrap()
-        );
-    }
-    let world = open_drive_world();
-    let mut local = OpenDriveSession::new(world.clone());
-    let config = ServerConfig {
-        bind_addr: "127.0.0.1:0".to_owned(),
-        ..Default::default()
-    };
-    let server = RunningServer::start_opendrive(config, world).unwrap();
-    let addr = server.local_addr();
-    let mut stream = connect_client(addr, "controller", ClientRole::Controller);
-    check_snapshot(&mut stream, &local);
-    let step = ClientMessage::Step { dt: Some(0.05) };
-    assert_eq!(
-        request(&mut stream, step.clone()),
-        ServerMessage::StepAck {
-            result: local.step(0.05).unwrap()
-        }
-    );
-    let environment = EnvironmentState {
-        fog_visibility_m: 75.0,
-        ..Default::default()
-    };
-    let config = SignalControllerConfig {
-        min_green_s: 5.0,
-        ..Default::default()
-    };
-    let preset = TrafficModelPreset::MovaraNative;
-    for (message, result) in [
-        (
-            ClientMessage::SetEnvironment { environment },
-            local.set_environment(environment).unwrap(),
-        ),
-        (
-            ClientMessage::SetSignalController { config },
-            local
-                .submit_command(Command::SetSignalController { config })
-                .unwrap(),
-        ),
-        (
-            ClientMessage::SetTrafficModel {
-                preset,
-                params: None,
-            },
-            local.set_traffic_model(preset, None).unwrap(),
-        ),
-    ] {
-        assert_eq!(
-            request(&mut stream, message),
-            ServerMessage::CommandAck { result }
-        );
-    }
-    let snapshot = local.snapshot();
-    assert_eq!((snapshot.tick, snapshot.state_version), (1, 4));
-    assert_eq!(snapshot.environment.fog_visibility_m, 75.0);
-    assert_eq!(snapshot.signal_controller, config);
-    check_snapshot(&mut stream, &local);
-    let command = Command::SetEgoControlMode {
-        entity_id: local.ego_entity_id().unwrap(),
-        mode: ControlMode::ExternalPhysics,
-    };
-    assert!(
-        matches!(request(&mut stream, ClientMessage::SubmitCommand { command }), ServerMessage::Error { code, halted: false, .. } if code == "UnsupportedCommand")
-    );
-    let invalid = Command::CancelScenarioEvent {
-        event_id: "missing".into(),
-    };
-    assert!(local.submit_command(invalid.clone()).is_err());
-    assert!(
-        matches!(request(&mut stream, ClientMessage::SubmitCommand { command: invalid }), ServerMessage::Error { code, halted: false, .. } if code == "InvalidScenarioEvent")
-    );
-    assert!(local.step(0.0).is_err());
-    assert_eq!(local.snapshot(), snapshot);
-    check_snapshot(&mut stream, &local);
-    let result = local.step(0.05).unwrap();
-    assert_eq!((result.to_tick, result.state_version), (2, 5));
-    assert_eq!(
-        request(&mut stream, step.clone()),
-        ServerMessage::StepAck { result }
-    );
-    drop(stream);
-    let mut observer = connect_client(addr, "observer", ClientRole::Observer);
-    assert!(
-        matches!(request(&mut observer, step), ServerMessage::Error { code, halted: false, .. } if code == "ReadOnlyRole")
-    );
-    check_snapshot(&mut observer, &local);
-    let mut stream = connect_client(addr, "reconnected", ClientRole::Controller);
-    check_snapshot(&mut stream, &local);
-    assert!(matches!(
-        request(&mut stream, ClientMessage::Step { dt: Some(0.0) }),
-        ServerMessage::Error { halted: true, .. }
-    ));
-    check_snapshot(&mut observer, &local);
-    let ServerMessage::Snapshot { snapshot } = request(&mut stream, ClientMessage::Reset) else {
-        panic!("expected reset snapshot")
-    };
-    assert_eq!(
-        (snapshot.tick, snapshot.sim_time, snapshot.state_version),
-        (0, 0.0, 0)
-    );
-    check_snapshot(&mut observer, &OpenDriveSession::new(open_drive_world()));
-    server.shutdown();
-}
-
-#[test]
-fn density_change_takes_effect_before_the_next_tick() {
-    let world = open_drive_world();
-    let config = ServerConfig {
-        bind_addr: "127.0.0.1:0".to_owned(),
-        ..Default::default()
-    };
-    let server = RunningServer::start_opendrive(config, world).unwrap();
-    let mut stream = connect_client(server.local_addr(), "density", ClientRole::Controller);
-    let params = movara_core::traffic_model::TrafficModelParams {
-        target_vehicle_count: Some(8),
-        ..TrafficModelPreset::CarlaTm.default_params()
-    };
-    write_frame(
-        &mut stream,
-        &ClientMessage::SetTrafficModel {
-            preset: TrafficModelPreset::CarlaTm,
-            params: Some(params),
+fn start(realtime: bool) -> RunningServer {
+    RunningServer::start(
+        ServerConfig {
+            bind_addr: "127.0.0.1:0".into(),
+            realtime,
+            ..Default::default()
         },
+        world(),
     )
-    .unwrap();
-    assert!(matches!(
-        read_frame::<_, ServerMessage>(&mut stream).unwrap(),
-        ServerMessage::CommandAck { .. }
-    ));
-    write_frame(&mut stream, &ClientMessage::GetSnapshot).unwrap();
-    let ServerMessage::Snapshot { snapshot } = read_frame(&mut stream).unwrap() else {
-        panic!("expected snapshot");
+    .unwrap()
+}
+fn request(stream: &mut TcpStream, message: Request) -> Reply {
+    write_frame(stream, &message).unwrap();
+    read_frame(stream).unwrap()
+}
+fn snapshot(stream: &mut TcpStream) -> WorldSnapshot {
+    let Reply::Snapshot { snapshot } = request(stream, Request::GetSnapshot) else {
+        panic!("expected snapshot")
     };
-    assert_eq!(snapshot.tick, 0);
-    assert_eq!(
-        snapshot
-            .entities
-            .iter()
-            .filter(|e| matches!(
-                e.kind,
-                EntityKind::EgoVehicle | EntityKind::BackgroundVehicle
-            ))
-            .count(),
-        8
-    );
-    server.shutdown();
+    snapshot
+}
+fn submit(stream: &mut TcpStream, command: Command) -> CommandResult {
+    let response = request(stream, Request::SubmitCommand { command });
+    let Reply::CommandAck { result } = response else {
+        panic!("rejected command {response:?}")
+    };
+    result
+}
+fn step(stream: &mut TcpStream) -> StepResult {
+    let response = request(stream, Request::Step { dt: None });
+    let Reply::StepAck { result } = response else {
+        panic!("step failed {response:?}")
+    };
+    result
 }
 
 #[test]
-fn remote_sudden_cross_is_visible_in_the_shared_snapshot() {
-    let server = test_server();
-    let mut stream = connect_client(server.local_addr(), "controller", ClientRole::Controller);
-    write_frame(&mut stream, &ClientMessage::TriggerSuddenCross).unwrap();
-    assert_eq!(
-        read_frame::<_, ServerMessage>(&mut stream).unwrap(),
-        ServerMessage::SuddenCrossTriggered { triggered: true }
-    );
-    write_frame(&mut stream, &ClientMessage::GetSnapshot).unwrap();
-    let ServerMessage::Snapshot { snapshot } = read_frame(&mut stream).unwrap() else {
-        panic!("expected snapshot");
-    };
-    assert!(snapshot.entities.iter().any(|entity| matches!(
-        entity.pedestrian_behavior,
-        Some(PedestrianBehaviorState::SuddenCross { .. })
-    )));
-    server.shutdown();
-}
-
-#[test]
-fn critical_driver_disconnect_halts_server() {
-    let server = test_server();
-    let addr = server.local_addr();
-
-    let observer = connect_client(addr, "observer", ClientRole::Observer);
-    {
-        let driver = connect_client(addr, "ego-driver", ClientRole::CriticalDriver);
-        drop(driver);
+fn independent_worlds_and_tcp_reset_replay_full_snapshots() {
+    let server = start(false);
+    let mut client = connect_client(server.local_addr(), "controller", ClientRole::Controller);
+    let initial = snapshot(&mut client);
+    assert!(!initial.entities.is_empty());
+    let mut first_run = Vec::new();
+    for run in 0..2 {
+        let mut local = Session::new(world());
+        assert_eq!(local.snapshot(), initial);
+        assert_eq!(snapshot(&mut client), initial);
+        for tick in 0..160 {
+            let command = match tick {
+                12 => Some(Command::SetEnvironment {
+                    environment: EnvironmentState::from_presets("Rain", "Morning").unwrap(),
+                }),
+                35 => Some(Command::SpawnHazard {
+                    kind: HazardKind::Cone,
+                    position: Vec3::new(100., -1., 0.),
+                    yaw: 0.,
+                }),
+                73 => Some(Command::SetTrafficModel {
+                    preset: TrafficModelPreset::Krauss,
+                    params: None,
+                }),
+                _ => None,
+            };
+            if let Some(command) = command {
+                assert_eq!(
+                    local.submit_command(command.clone()).unwrap(),
+                    submit(&mut client, command)
+                );
+            }
+            assert_eq!(step(&mut client), local.step(0.02).unwrap());
+            let frame = snapshot(&mut client);
+            assert_eq!(frame, local.snapshot(), "TCP and local tick {tick}");
+            if run == 0 {
+                first_run.push(frame);
+            } else {
+                assert_eq!(first_run[tick], frame, "reset tick {tick}");
+            }
+        }
+        assert!(!snapshot(&mut client).hazards.is_empty());
+        assert_eq!(
+            request(&mut client, Request::Reset),
+            Reply::Snapshot {
+                snapshot: initial.clone()
+            }
+        );
     }
-    let mut observer = observer;
-    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+}
+
+#[test]
+fn controllers_serialize_steps_and_observers_cannot_mutate() {
+    let server = start(false);
+    let addr = server.local_addr();
+    let mut a = connect_client(addr, "A", ClientRole::Controller);
+    let mut b = connect_client(addr, "B", ClientRole::Controller);
+    let mut observer = connect_client(addr, "watch", ClientRole::Observer);
+    let before = snapshot(&mut observer);
+    assert!(
+        matches!(request(&mut observer,Request::GetMap),Reply::Map{network:net} if net==network())
+    );
+    for msg in [
+        Request::Reset,
+        Request::SetPaused { paused: false },
+        Request::SubmitCommand {
+            command: Command::ClearHazards,
+        },
+        Request::Step { dt: None },
+    ] {
+        assert!(
+            matches!(request(&mut observer,msg),Reply::Error{code,halted:false,..} if code=="ReadOnlyRole")
+        );
+        assert_eq!(snapshot(&mut observer), before);
+    }
+    let gate = std::sync::Barrier::new(2);
+    let race = |socket: &mut TcpStream| {
+        gate.wait();
+        (0..25).map(|_| step(socket).to_tick).collect::<Vec<_>>()
+    };
+    let mut ticks = std::thread::scope(|scope| {
+        let left = scope.spawn(|| race(&mut a));
+        let mut right = race(&mut b);
+        right.extend(left.join().unwrap());
+        right
+    });
+    ticks.sort_unstable();
+    assert_eq!(ticks, (1..=50).collect::<Vec<_>>());
+    assert_eq!(snapshot(&mut observer).tick, 50);
+    let rain = EnvironmentState::from_presets("Rain", "Night").unwrap();
+    assert_eq!(
+        submit(&mut a, Command::SetEnvironment { environment: rain }).state_version,
+        51
+    );
+    assert_eq!(snapshot(&mut b).environment, rain);
+    drop(a);
+    assert_eq!(step(&mut b).to_tick, 51);
+    assert_eq!(snapshot(&mut observer), snapshot(&mut b));
+}
+
+#[test]
+fn malformed_observer_and_controller_frames_leave_the_clock_intact() {
+    use std::io::Write;
+
+    let server = start(false);
+    let mut owner = connect_client(server.local_addr(), "clock", ClientRole::Controller);
+    for role in [ClientRole::Observer, ClientRole::Controller] {
+        let before = snapshot(&mut owner);
+        let mut peer = connect_client(server.local_addr(), "other", role);
+        let duplicate = Request::Hello {
+            client_name: "new".into(),
+            role: ClientRole::CriticalDriver,
+        };
+        assert!(matches!(
+            request(&mut peer, duplicate),
+            Reply::Error { halted: false, .. }
+        ));
+        peer.write_all(&0u32.to_be_bytes()).unwrap();
+        assert!(
+            matches!(read_frame::<_, Reply>(&mut peer).unwrap(), Reply::Error { code, halted: false, .. } if code=="ProtocolError")
+        );
+        assert_eq!(snapshot(&mut owner), before);
+        assert_eq!(step(&mut owner).to_tick, before.tick + 1);
+    }
+}
+
+#[test]
+fn critical_disconnect_freezes_all_controllers_until_reset() {
+    let server = start(false);
+    let mut a = connect_client(server.local_addr(), "A", ClientRole::Controller);
+    let mut b = connect_client(server.local_addr(), "B", ClientRole::Controller);
+    let initial = snapshot(&mut b);
+    step(&mut a);
+    drop(connect_client(
+        server.local_addr(),
+        "driver",
+        ClientRole::CriticalDriver,
+    ));
+    let deadline = Instant::now() + Duration::from_secs(3);
     loop {
-        write_frame(&mut observer, &ClientMessage::Step { dt: None }).unwrap();
-        match read_frame::<_, ServerMessage>(&mut observer).unwrap() {
-            ServerMessage::Error {
+        match request(&mut a, Request::SetPaused { paused: true }) {
+            Reply::Error {
                 halted: true,
                 message,
                 ..
@@ -272,232 +252,49 @@ fn critical_driver_disconnect_halts_server() {
                 assert!(message.contains("critical driver disconnected"));
                 break;
             }
-            ServerMessage::Error {
-                halted: false,
-                code,
-                ..
-            } if code == "ReadOnlyRole" => {
-                assert!(
-                    std::time::Instant::now() < deadline,
-                    "driver disconnect did not halt the session"
-                );
-            }
-            response => panic!("unexpected observer response: {response:?}"),
+            Reply::Snapshot { .. } => assert!(Instant::now() < deadline),
+            other => panic!("unexpected reply {other:?}"),
         }
     }
-    server.shutdown();
-}
-
-#[test]
-fn observer_can_read_but_cannot_modify_the_world() {
-    let server = test_server();
-    let addr = server.local_addr();
-    let mut observer = connect_client(addr, "observer", ClientRole::Observer);
-    let mut controller = connect_client(addr, "controller", ClientRole::Controller);
-
-    for request in [
-        ClientMessage::Step { dt: None },
-        ClientMessage::SetPaused { paused: false },
-        ClientMessage::Reset,
-        ClientMessage::SubmitCommand {
-            command: Command::ClearContact {
-                entity_id: EntityId(999_999),
-            },
-        },
-    ] {
-        write_frame(&mut observer, &request).expect("send observer command");
-        assert!(matches!(
-            read_frame::<_, ServerMessage>(&mut observer).expect("read rejection"),
-            ServerMessage::Error { code, halted: false, .. } if code == "ReadOnlyRole"
-        ));
-    }
-
-    write_frame(&mut observer, &ClientMessage::GetMap).expect("request map");
     assert!(matches!(
-        read_frame::<_, ServerMessage>(&mut observer).expect("read map"),
-        ServerMessage::OpenDriveMap { .. }
+        request(&mut b, Request::Step { dt: None }),
+        Reply::Error { halted: true, .. }
     ));
-    write_frame(&mut observer, &ClientMessage::GetSnapshot).expect("request snapshot");
-    assert!(matches!(
-        read_frame::<_, ServerMessage>(&mut observer).expect("read snapshot"),
-        ServerMessage::Snapshot { snapshot } if snapshot.tick == 0
-    ));
-    write_frame(&mut controller, &ClientMessage::Step { dt: None }).expect("step controller");
-    assert!(matches!(
-        read_frame::<_, ServerMessage>(&mut controller).expect("read step"),
-        ServerMessage::StepAck { result } if result.to_tick == 1
-    ));
-    server.shutdown();
-}
-
-#[test]
-fn remote_environment_and_hazard_commands() {
-    let server = test_server();
-    let addr = server.local_addr();
-    let mut driver = connect_client(addr, "ego-driver", ClientRole::CriticalDriver);
-    let mut controller = connect_client(addr, "test-controller", ClientRole::Controller);
-    let mut observer = connect_client(addr, "observer", ClientRole::Observer);
-    let request = |stream: &mut TcpStream, message: ClientMessage| -> ServerMessage {
-        write_frame(stream, &message).expect("write request");
-        read_frame(stream).expect("read response")
-    };
-    let snapshot = |stream: &mut TcpStream| {
-        let ServerMessage::Snapshot { snapshot } = request(stream, ClientMessage::GetSnapshot)
-        else {
-            panic!("expected world snapshot");
-        };
-        snapshot
-    };
-
-    let rain = EnvironmentState::from_params(
-        25.0,
-        110.0,
-        Precipitation::Rain { intensity: 0.5 },
-        320.0,
-        0.8,
-        0.6,
-        0.0,
-    )
-    .expect("create rain environment");
-    assert!(matches!(
-        request(
-            &mut driver,
-            ClientMessage::SetEnvironment { environment: rain }
-        ),
-        ServerMessage::CommandAck { .. }
-    ));
-    let position = Vec3::new(20.0, 15.0, 0.0);
-    let ServerMessage::HazardSpawned { id: cone } = request(
-        &mut driver,
-        ClientMessage::SpawnHazard {
-            kind: HazardKind::Cone,
-            position,
-            yaw: 0.0,
-        },
-    ) else {
-        panic!("expected cone ID");
-    };
-    let ServerMessage::HazardSpawned { id: cargo } = request(
-        &mut controller,
-        ClientMessage::SpawnHazardAheadOfEgo {
-            kind: HazardKind::FallenCargo,
-            distance_m: 15.0,
-        },
-    ) else {
-        panic!("expected cargo ID");
-    };
-    assert_ne!(cone, cargo);
-
-    let state = snapshot(&mut driver);
-    assert_eq!(state, snapshot(&mut controller));
-    assert_eq!(state, snapshot(&mut observer));
-    assert_eq!(state.environment, rain);
-    assert_eq!(state.hazards.len(), 2);
+    assert_eq!(snapshot(&mut a).tick, 1);
     assert_eq!(
-        (
-            state.hazards[0].id,
-            state.hazards[0].kind,
-            state.hazards[0].pose.position
-        ),
-        (cone, HazardKind::Cone, position)
+        request(&mut b, Request::Reset),
+        Reply::Snapshot { snapshot: initial }
     );
-    let ego = state
-        .entities
-        .iter()
-        .find(|entity| entity.kind == EntityKind::EgoVehicle)
-        .expect("ego vehicle");
-    let cargo_position = state.hazards[1].pose.position;
-    assert_eq!(state.hazards[1].id, cargo);
-    assert!((cargo_position.x - ego.pose.position.x - 15.0 * ego.pose.yaw.cos()).abs() < 1e-9);
-    assert!((cargo_position.y - ego.pose.position.y - 15.0 * ego.pose.yaw.sin()).abs() < 1e-9);
-
-    for message in [
-        ClientMessage::SetEnvironment {
-            environment: EnvironmentState::clear(),
-        },
-        ClientMessage::SpawnHazard {
-            kind: HazardKind::Debris,
-            position,
-            yaw: 0.0,
-        },
-        ClientMessage::SpawnHazardAheadOfEgo {
-            kind: HazardKind::Cone,
-            distance_m: 15.0,
-        },
-        ClientMessage::ClearHazards,
-    ] {
-        assert!(matches!(
-            request(&mut observer, message),
-            ServerMessage::Error { code, halted: false, .. } if code == "ReadOnlyRole"
-        ));
-    }
-    assert_eq!(snapshot(&mut observer), state);
-    assert!(matches!(
-        request(&mut controller, ClientMessage::ClearHazards),
-        ServerMessage::CommandAck { .. }
-    ));
-    let cleared = snapshot(&mut observer);
-    assert!(cleared.hazards.is_empty());
-    assert_eq!(cleared.environment, rain);
-    assert_eq!(cleared, snapshot(&mut driver));
-    server.shutdown();
+    assert_eq!(step(&mut a).to_tick, 1);
 }
 
 #[test]
-fn remote_signal_controls_update_the_shared_snapshot() {
-    use movara_core::{
-        JunctionPhase, JunctionSignalOverride, JunctionTiming, SignalControlStrategy,
-        SignalControllerConfig,
-    };
-
-    let world = open_drive_world();
-    let junction_id = world.junction_signals()[0].junction_id;
-    let server = RunningServer::start_opendrive(
-        ServerConfig {
-            bind_addr: "127.0.0.1:0".into(),
-            ..Default::default()
-        },
-        world,
-    )
-    .unwrap();
-    let mut controller = connect_client(server.local_addr(), "signals", ClientRole::Controller);
+fn realtime_pause_is_observable_and_resume_advances_the_same_clock() {
+    let server = start(true);
+    let mut control = connect_client(server.local_addr(), "clock", ClientRole::Controller);
     let mut observer = connect_client(server.local_addr(), "observer", ClientRole::Observer);
-    let config = SignalControllerConfig {
-        strategy: SignalControlStrategy::MaxPressure,
-        ..Default::default()
+    let wait_for = |observer: &mut TcpStream, tick| {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while snapshot(observer).tick <= tick {
+            assert!(Instant::now() < deadline, "realtime clock stalled");
+            std::thread::sleep(Duration::from_millis(5));
+        }
     };
-    let timing = JunctionTiming {
-        yellow_s: 2.0,
-        ..Default::default()
+    wait_for(&mut observer, 0);
+    let Reply::Snapshot { snapshot: paused } =
+        request(&mut control, Request::SetPaused { paused: true })
+    else {
+        panic!("pause rejected")
     };
-    for message in [
-        ClientMessage::SetSignalController { config },
-        ClientMessage::SetJunctionSignal {
-            junction_id,
-            timing,
-            override_mode: JunctionSignalOverride::HoldNorthSouthGreen,
-        },
-        ClientMessage::AdvanceJunctionSignalPhase { junction_id },
-    ] {
-        write_frame(&mut controller, &message).unwrap();
-        assert!(matches!(
-            read_frame(&mut controller).unwrap(),
-            ServerMessage::CommandAck { .. }
-        ));
-    }
-    write_frame(&mut observer, &ClientMessage::GetSnapshot).unwrap();
-    let ServerMessage::Snapshot { snapshot } = read_frame(&mut observer).unwrap() else {
-        panic!("expected snapshot");
-    };
-    assert_eq!(snapshot.signal_controller, config);
-    let junction = &snapshot.junction_signals[0];
-    assert_eq!(junction.timing, timing);
-    assert_eq!(junction.phase, JunctionPhase::NorthSouthYellow);
-    assert_eq!(junction.remaining_s, Some(2.0));
-    assert_eq!(junction.north_south, snapshot.signals.north_south);
-    assert_eq!(junction.east_west, snapshot.signals.east_west);
+    std::thread::sleep(Duration::from_millis(80));
+    assert_eq!(snapshot(&mut observer), paused);
+    assert_eq!(step(&mut control).to_tick, paused.tick + 1);
+    assert!(matches!(
+        request(&mut control, Request::SetPaused { paused: false }),
+        Reply::Snapshot { .. }
+    ));
+    wait_for(&mut observer, paused.tick + 1);
 }
-
 #[test]
 fn scenario_rejects_misspelled_and_invalid_settings_before_listening() {
     use movara_server::ScenarioConfig;
@@ -549,55 +346,42 @@ fn scenario_file_and_tcp_event_commands_share_the_same_registry() {
         ..Default::default()
     };
     let server = RunningServer::start_with_scenario(config, scenario, network()).unwrap();
+
     let mut stream = connect_client(server.local_addr(), "events", ClientRole::Controller);
-    for message in [
-        serde_json::json!({"register_scenario_events":{"events":[event("cancelled")]}}),
-        serde_json::json!({"trigger_scenario_event_now":{"event_id":"cancelled"}}),
-        serde_json::json!({"cancel_scenario_event":{"event_id":"cancelled"}}),
-        serde_json::json!({"trigger_scenario_event_now":{"event_id":"from_file"}}),
-    ] {
-        write_frame(&mut stream, &message).unwrap();
-        assert!(matches!(
-            read_frame::<_, ServerMessage>(&mut stream).unwrap(),
-            ServerMessage::CommandAck { .. }
-        ));
-    }
-    write_frame(&mut stream, &ClientMessage::Step { dt: None }).unwrap();
-    let ServerMessage::StepAck { result } = read_frame(&mut stream).unwrap() else {
-        panic!("expected step")
+    let initial = snapshot(&mut stream);
+    submit(
+        &mut stream,
+        Command::RegisterScenarioEvents {
+            events: vec![serde_json::from_value(event("runtime")).unwrap()],
+        },
+    );
+    let trigger = |id: &str| Command::TriggerScenarioEventNow {
+        event_id: id.into(),
     };
-    assert!(matches!(&result.events[..], [
-        movara_core::DomainEvent::ScenarioEventTriggered { event_id:triggered,.. },
-        movara_core::DomainEvent::ScenarioEventCompleted { event_id:completed },
-    ] if triggered=="from_file" && completed=="from_file"));
-    write_frame(&mut stream, &ClientMessage::GetSnapshot).unwrap();
-    let ServerMessage::Snapshot { snapshot } = read_frame(&mut stream).unwrap() else {
-        panic!("expected snapshot")
-    };
-    assert_eq!(snapshot.events, result.events);
+    submit(&mut stream, trigger("runtime"));
+    let result = step(&mut stream);
     assert_eq!(result.dt, 0.05);
-    write_frame(&mut stream, &ClientMessage::Reset).unwrap();
-    let ServerMessage::Snapshot { snapshot } = read_frame(&mut stream).unwrap() else {
-        panic!("expected reset");
-    };
-    assert_eq!((snapshot.tick, snapshot.sim_time), (0, 0.0));
-    assert!(snapshot.events.is_empty());
-    for (event_id, registered) in [("from_file", true), ("cancelled", false)] {
-        write_frame(
-            &mut stream,
-            &ClientMessage::TriggerScenarioEventNow {
-                event_id: event_id.into(),
-            },
-        )
-        .unwrap();
-        let reply: ServerMessage = read_frame(&mut stream).unwrap();
-        if registered {
-            assert!(matches!(reply, ServerMessage::CommandAck { .. }));
-        } else {
-            assert!(
-                matches!(reply,ServerMessage::Error {code, halted:false,..} if code=="InvalidScenarioEvent")
-            );
+    assert!(result.events.iter().any(
+        |e| matches!(e,DomainEvent::ScenarioEventTriggered{event_id,..} if event_id=="runtime")
+    ));
+    assert_eq!(
+        request(&mut stream, Request::Reset),
+        Reply::Snapshot {
+            snapshot: initial.clone()
         }
-    }
-    server.shutdown();
+    );
+    assert!(matches!(
+        request(
+            &mut stream,
+            Request::SubmitCommand {
+                command: trigger("runtime")
+            }
+        ),
+        Reply::Error { halted: false, .. }
+    ));
+    assert_eq!(snapshot(&mut stream), initial);
+    submit(&mut stream, trigger("from_file"));
+    assert!(step(&mut stream).events.iter().any(
+        |e| matches!(e,DomainEvent::ScenarioEventTriggered{event_id,..} if event_id=="from_file")
+    ));
 }

@@ -10,11 +10,17 @@
 
 | 模块 | 代码位置 | 职责 |
 | --- | --- | --- |
-| 仿真核心 | `crates/movara-core` | 维护地图、世界状态、主体行为、运动、接触与实验事件 |
+| 静态路网 | `movara_core::network` | 几何采样、车道权限、冲突图、步行面与信号位置 |
+| 动态世界 | `movara_core::simulation::World` | 交通需求、路径选择、车辆与行人运动、感知、接触和事件 |
+| 信号控制 | `movara_core::signal` | 信号状态、相位、控制器和干预 |
 | 独立服务端 | `crates/movara-server` | 无界面命令行入口与局域网多终端托管服务 |
-| 运行会话 | `movara_core::OpenDriveSession` | 管理单一路网世界的时钟、命令和状态版本 |
+| 运行会话 | `movara_core::Session` | 管理单一路网世界的时钟、命令和状态版本 |
 | [场景制作与编译](../scene/README.md) | `crates/movara-scene` | 工程编辑、道路编译、源地图与场景包路网读取 |
 | Python 接口 | [接入规划](../python-api/README.md) | 暂停开发 |
+
+`WorldConfig` 指定参与者数量、车辆尺寸与驾驶模型。`World::vehicles()` 和 `World::pedestrians()` 分别返回 `Vehicle` 与 `Pedestrian` 切片。[驾驶模型](../../../crates/movara-core/src/simulation/models/mod.rs)包含 SUMO 对照与 CARLA TM。[行人模块](../../../crates/movara-core/src/simulation/pedestrians/mod.rs)负责步行路径、面内移动和过街避让。
+
+`WorldConfig.native_driver` 保存 `NativeDriverConfig`。会话通过 `Command::SetNativeDriverConfig` 调整驾驶参数。`World::native_driver_observations` 返回 `NativeDriverObservation`，`LongitudinalStep.native_driver` 记录本步的 `NativeDriverStep`。`World::impacts()` 返回最近一步开始的接触记录 `ContactImpact`。
 
 当前支持 Rust 进程内无头运行与 TCP 服务器托管。下图描述[目标架构](../platform.md)中运行库与各宿主的关系。
 
@@ -107,7 +113,7 @@
 
 ## 核心调用边界
 
-以下按职责描述目标操作。当前路网由 `RoadNetwork` 描述，交通参与者由 `OpenWorldTraffic` 管理，服务器以 `OpenDriveSession` 管理路网时钟和版本。完整检查点仍属规划。
+以下按职责描述目标操作。当前路网由 `RoadNetwork` 描述，交通参与者由 `World` 管理，服务器以 `Session` 管理路网时钟和版本。完整检查点仍属规划。
 
 | 操作 | 职责 |
 | --- | --- |

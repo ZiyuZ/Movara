@@ -1,5 +1,5 @@
 //! Import only unambiguous, matching opposing freeway sections. Later edits use
-//! the stored relationship, never proximity between arbitrary nearby streets.
+//! the stored relationship, never proximity between arbitrary nearby roads.
 use super::*;
 use movara_core::road_layout::{DividedRoad, PlanGeometryKind};
 
@@ -50,7 +50,7 @@ fn candidates(layout: &RoadLayout, automatic: bool) -> Vec<DividedRoad> {
                 continue;
             }
             if [0., 0.5, 1.].iter().any(|&u| {
-                let z = crate::road_project::profile::sample;
+                let z = crate::compile::profile::sample;
                 (z(a, u * a.length)[1] - z(b, (1. - u) * b.length)[1]).abs() > 0.1
             }) {
                 continue;

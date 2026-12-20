@@ -14,7 +14,7 @@
 
 ## 组件边界
 
-Rust 组件 [movara-scene](../../../crates/movara-scene/src/lib.rs) 依赖核心提供的 OpenDRIVE 解析、几何和 `RoadNetwork` 类型。服务器和 Python 绑定可直接加载路网。仿真运行期间无需解析创作脚本。
+Rust 组件 [movara-scene](../../../crates/movara-scene/src/lib.rs) 使用核心的 OpenDRIVE 解析、几何和 `RoadNetwork` 类型。服务器可直接加载路网。
 
 | 组件 | 负责的数据和行为 | 与相邻组件的约定 |
 | --- | --- | --- |
@@ -24,7 +24,11 @@ Rust 组件 [movara-scene](../../../crates/movara-scene/src/lib.rs) 依赖核心
 | [仿真核心](../core/core.md) | 运行路网、逻辑时钟、动态主体、规则执行与记录 | 每个会话绑定具体路网，交通控制通过运行命令进入 |
 | [实验接口规划](../python-api/README.md) | 创建或连接会话，控制实验、采集和比较结果 | 明确记录使用的输入与运行参数 |
 
-命令行通过 [edit_draft](../../../crates/movara-scene/src/road_project/authoring.rs) 按 ID 提交道路、模型和街景修改。图形编辑器也应使用相同的操作与约束。参考线取样和路网编译共用平曲线与高程计算。详见[工程编辑与 Agent 接口](authoring.md)。
+命令行通过 [RoadProject](../../../crates/movara-scene/src/project.rs) 提交 `ProjectAction`。工程层维护定义、修订与撤销记录，[编译模块](../../../crates/movara-scene/src/compile/mod.rs)将定义转换为运行路网。详见[工程编辑与 Agent 接口](authoring.md)。
+
+[道路构造器](../../../crates/movara-scene/src/project/construction/mod.rs)提供 `straight_road` 和 `curved_road`。导入时通过 `initial_controls` 选取参考线控制点。`LayoutEdit::JunctionMovements` 使用 `MovementRule` 描述车道间的手动连接。[车道预检与渐变审查](../../../crates/movara-scene/src/project/review/mod.rs)分别返回 `LaneReview` 和 `TaperReview`。
+
+`RoadProject::traffic_plans()` 返回 `TrafficPlanSet`，其中 `plans` 保存方案，`active` 指向当前方案。`RoadProject::export_xodr()` 返回 `XodrExport`，包含 XML 和导出警告。
 
 ## 工程与产物
 
@@ -33,10 +37,8 @@ Rust 组件 [movara-scene](../../../crates/movara-scene/src/lib.rs) 依赖核心
 | 数据 | 内容 | 身份与生命周期 |
 | --- | --- | --- |
 | 参数化道路工程 | 参考曲线、断面、车道、连接、设施及可选来源记录 | v2 `*.movara.json`。单文件保存，可独立重开和编译 |
-| 街区工程 | 道路生成参数、模型实例、外观与引用资源 | v1 `*.movara.json`、同名 `*.scene.json` 和按需携带的 `models/` |
 | 外部地图 | OpenDRIVE 路网 | 支持直接编译和[导入参数化工程](cli.md)。导入时保留原始 XML，外部模型与贴图另行管理 |
 | 编译路网 | 车道、连接、横断面、设施和运行查询所需数据 | 从特定输入生成。序列化结果的 SHA-256 标识路网内容 |
-| 外观与物理输入 | 路面、建筑、植被、灯具与碰撞几何 | 按外观配置、依赖和生成版本记录。纯路网运行可跳过 |
 | 场景包 | `scene.movara` 清单及其引用的编译数据 | 读取时校验清单、路网摘要和引用，保留原始依赖 |
 
 源道路可能在多个路口被切成多个运行路段。源对象引用使用工程内的类型和 ID。编译后的车道索引只在对应路网内有效。对象显示名、模型节点名和脚本变量名均可改变。资源摘要标识共享几何，同一份 GLB 可以有多个可独立移动的实例。
@@ -50,13 +52,13 @@ Rust 组件 [movara-scene](../../../crates/movara-scene/src/lib.rs) 依赖核心
 ## 编译与试跑的目标流程
 
 1. 确定输入修订。编辑器可直接提交未保存的草稿。批量工具读取指定文件，客户端从库内取得所需资源。
-2. 选择输入路径。街区生成器将参考线、坡度与路口规则展开成 `RoadLayout`。参数化工程直接保存该定义。两者由 `RoadNetwork::from_layout` 编译。`load_network` 也可读取 OpenDRIVE 或校验场景包中的路网。
+2. 选择输入路径。参数化工程保存 `RoadLayout`，通过 `RoadNetwork::from_layout` 编译。`load_network` 也可读取 OpenDRIVE 或校验场景包中的路网。
 3. 构建运行数据。内存试跑可直接使用 `RoadNetwork`。需要持久化时，`compile_network` 校验序列化往返结果并写入按摘要命名的路网文件。场景包清单和三维产物由导入流程组织。
 4. 按实验需要加载当前修订的接触与遮挡几何。透视视图和驾驶视图另行装配外观。道路、建筑或模型加载失败时应标明失败阶段。请求的修订已经变化时，丢弃旧结果。
 5. 由会话管理方启动试跑。退出试跑释放临时会话，原工程仍可继续编辑。实验中临时封道、切换灯色等操作遵循[运行事件](../core/scenario_events.md)的时间语义。
 
 ## 复现与验证
 
-以[花园街区](../../../assets/examples/district.movara.json)为例，修改引坡会改变车道高程。只移动树木时路网摘要保持不变。场景组件可以单独查询树干与建筑对视线的遮挡。
+用[港湾大道](../../../assets/maps/HarborAvenue.movara.json)、RoadLab 和 WillowCircle 分别从源工程与编译包启动会话。在相同种子与时间步长下，[运行验收](../../../crates/movara-scene/tests/traffic_scene_acceptance.rs)逐步对比完整快照。
 
-路网摘要只标识路网。涉及视线、接触或传感器画面的实验还需记录外观配置、模型摘要、生成版本和使用的物理或感知数据。当前静态视线查询与运行中的交通感知独立。
+路网摘要只标识路网。涉及视线、接触或传感器画面的实验还需记录外观配置、模型摘要、生成版本和使用的物理或感知数据。

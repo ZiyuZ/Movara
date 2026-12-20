@@ -1,19 +1,14 @@
-//! Wire protocol shared between `movara-server`, its clients.
+//! Wire protocol shared by `movara-server` and its clients.
 //!
 //! Framing: 4-byte big-endian unsigned payload length (`<= MAX_FRAME_BYTES`) followed by
 //! UTF-8 JSON encoding of [`ClientMessage`] or [`ServerMessage`].
 
 use std::io::{self, Read, Write};
 
-use movara_core::traffic_model::TrafficModelParams;
-use movara_core::{
-    Command, CommandResult, EntityId, EnvironmentState, HazardKind, JunctionSignalOverride,
-    JunctionTiming, RoadNetwork, SignalControllerConfig, StepResult, TrafficModelPreset, Vec3,
-    WorldSnapshot,
-};
+use movara_core::{Command, CommandResult, EntityId, RoadNetwork, StepResult, WorldSnapshot};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 pub const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
 
 /// Role declared by a client during handshake.
@@ -30,60 +25,15 @@ pub enum ClientRole {
 /// Request message sent from client to `movara-server`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ClientMessage {
-    #[serde(rename = "register_scenario_events", alias = "RegisterScenarioEvents")]
-    RegisterScenarioEvents {
-        events: Vec<movara_core::ScenarioEvent>,
-    },
-    #[serde(
-        rename = "trigger_scenario_event_now",
-        alias = "TriggerScenarioEventNow"
-    )]
-    TriggerScenarioEventNow {
-        event_id: String,
-    },
-    #[serde(rename = "cancel_scenario_event", alias = "CancelScenarioEvent")]
-    CancelScenarioEvent {
-        event_id: String,
-    },
     Hello {
         client_name: String,
         role: ClientRole,
     },
     GetMap,
     GetSnapshot,
-    TriggerSuddenCross,
-    #[serde(alias = "SetTrafficParams")]
-    SetTrafficModel {
-        preset: TrafficModelPreset,
-        params: Option<TrafficModelParams>,
-    },
     SubmitCommand {
         command: Command,
     },
-    SetSignalController {
-        config: SignalControllerConfig,
-    },
-    SetJunctionSignal {
-        junction_id: u64,
-        timing: JunctionTiming,
-        override_mode: JunctionSignalOverride,
-    },
-    AdvanceJunctionSignalPhase {
-        junction_id: u64,
-    },
-    SetEnvironment {
-        environment: EnvironmentState,
-    },
-    SpawnHazard {
-        kind: HazardKind,
-        position: Vec3,
-        yaw: f64,
-    },
-    SpawnHazardAheadOfEgo {
-        kind: HazardKind,
-        distance_m: f64,
-    },
-    ClearHazards,
     Step {
         dt: Option<f64>,
     },
@@ -91,20 +41,6 @@ pub enum ClientMessage {
         paused: bool,
     },
     Reset,
-}
-
-impl ClientMessage {
-    pub(crate) fn into_command_request(self) -> Self {
-        let command = match self {
-            Self::RegisterScenarioEvents { events } => Command::RegisterScenarioEvents { events },
-            Self::TriggerScenarioEventNow { event_id } => {
-                Command::TriggerScenarioEventNow { event_id }
-            }
-            Self::CancelScenarioEvent { event_id } => Command::CancelScenarioEvent { event_id },
-            request => return request,
-        };
-        Self::SubmitCommand { command }
-    }
 }
 
 /// Response message sent from `movara-server` to client.
@@ -116,7 +52,7 @@ pub enum ServerMessage {
         paused: bool,
         faulted: Option<String>,
     },
-    OpenDriveMap {
+    Map {
         network: RoadNetwork,
     },
     Snapshot {
@@ -124,12 +60,6 @@ pub enum ServerMessage {
     },
     CommandAck {
         result: CommandResult,
-    },
-    HazardSpawned {
-        id: u64,
-    },
-    SuddenCrossTriggered {
-        triggered: bool,
     },
     StepAck {
         result: StepResult,

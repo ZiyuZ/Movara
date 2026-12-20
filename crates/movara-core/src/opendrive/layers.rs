@@ -1,5 +1,6 @@
-use super::*;
 pub(super) mod contacts;
+
+use super::*;
 
 pub(super) fn flag(n: Node<'_, '_>, tag: &str) -> Result<bool, CoreError> {
     match n.attribute(tag) {

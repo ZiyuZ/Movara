@@ -19,17 +19,17 @@ impl LayoutEdit {
         // An earlier edit in this batch may have supplied an unvalidated axis.
         if matches!(
             self,
-            Self::StreetLanes { .. }
-                | Self::StreetSidewalks { .. }
-                | Self::StreetLaneCount { .. }
-                | Self::InsertStreetPoint { .. }
-                | Self::SplitStreet { .. }
-                | Self::MergeStreets { .. }
-                | Self::DetachStreetEnd { .. }
+            Self::RoadLanes { .. }
+                | Self::RoadSidewalks { .. }
+                | Self::RoadLaneCount { .. }
+                | Self::InsertRoadPoint { .. }
+                | Self::SplitRoad { .. }
+                | Self::MergeRoads { .. }
+                | Self::DetachRoadEnd { .. }
         ) {
             layout.validate_parameters()?;
             for road in layout.roads.iter().filter(|r| r.auto_junctions) {
-                crate::road_project::validate_axis(road)?;
+                crate::compile::validate_axis(road)?;
             }
         }
         match self.clone() {
@@ -196,27 +196,27 @@ impl LayoutEdit {
                     change.apply(layout, controls, undo, junction_ids)?;
                 }
             }
-            Self::StreetProfile { id, points } => {
+            Self::RoadProfile { id, points } => {
                 let at = index(&id)?;
                 let r = &mut layout.roads[at];
                 let elevations = r.elevations.clone();
-                crate::road_project::profile::set(r, points)?;
-                undo.push(Self::StreetElevations { id, elevations });
+                crate::compile::profile::set(r, points)?;
+                undo.push(Self::RoadElevations { id, elevations });
             }
-            Self::StreetElevations { id, elevations } => {
+            Self::RoadElevations { id, elevations } => {
                 let at = index(&id)?;
                 let road = &mut layout.roads[at];
                 let previous = road.elevations.clone();
-                crate::road_project::profile::replace(road, elevations)?;
-                undo.push(Self::StreetElevations {
+                crate::compile::profile::replace(road, elevations)?;
+                undo.push(Self::RoadElevations {
                     id,
                     elevations: previous,
                 });
             }
-            Self::InsertStreetPoint { id, station } => {
+            Self::InsertRoadPoint { id, station } => {
                 let road = &layout.roads[index(&id)?];
                 if !road.has_reference() {
-                    streets::insert_point(road, station)?.apply(
+                    road_edit::insert_point(road, station)?.apply(
                         layout,
                         controls,
                         undo,
@@ -232,27 +232,27 @@ impl LayoutEdit {
                     reference::insert(&mut layout.roads[at], station)?;
                 }
             }
-            Self::DetachStreetEnd { id, start, point } => {
-                streets::detach(layout, &layout.roads[index(&id)?], start, point)?.apply(
+            Self::DetachRoadEnd { id, start, point } => {
+                road_edit::detach(layout, &layout.roads[index(&id)?], start, point)?.apply(
                     layout,
                     controls,
                     undo,
                     junction_ids,
                 )?;
             }
-            Self::SplitStreet {
+            Self::SplitRoad {
                 id,
                 station,
                 new_id,
             } => {
                 let i = index(&id)?;
-                let parts = streets::split(&layout.roads[i], station, new_id)?;
-                streets::replace(layout, controls, undo, junction_ids, &[i], parts)?;
+                let parts = road_edit::split(&layout.roads[i], station, new_id)?;
+                road_edit::replace(layout, controls, undo, junction_ids, &[i], parts)?;
             }
-            Self::MergeStreets { id, other } => {
+            Self::MergeRoads { id, other } => {
                 let (i, j) = (index(&id)?, index(&other)?);
-                let merged = streets::merge(&layout.roads[i], &layout.roads[j])?;
-                streets::replace(layout, controls, undo, junction_ids, &[i, j], [merged])?;
+                let merged = road_edit::merge(&layout.roads[i], &layout.roads[j])?;
+                road_edit::replace(layout, controls, undo, junction_ids, &[i, j], [merged])?;
             }
             Self::DrawCurve {
                 id,
@@ -261,7 +261,7 @@ impl LayoutEdit {
                 end,
                 crossing,
             } => Self::AddRoad {
-                road: Box::new(crate::curved_street(id, start, through, end, crossing)?),
+                road: Box::new(crate::curved_road(id, start, through, end, crossing)?),
                 index: None,
             }
             .apply(layout, controls, undo, junction_ids)?,
@@ -329,13 +329,13 @@ impl LayoutEdit {
                     allowed: !allowed,
                 });
             }
-            Self::JunctionLinks { id, links } => {
+            Self::JunctionMovements { id, links } => {
                 let settings = controls.entry(id.clone()).or_default();
                 let previous = std::mem::replace(&mut settings.links, links);
                 if *settings == JunctionSettings::default() {
                     controls.remove(&id);
                 }
-                undo.push(Self::JunctionLinks {
+                undo.push(Self::JunctionMovements {
                     id,
                     links: previous,
                 })
@@ -365,7 +365,7 @@ impl LayoutEdit {
                 if !r.reference_base.is_empty() {
                     r.geometries = std::mem::take(&mut r.reference_base);
                 }
-                r.reference_controls = import_controls(r);
+                r.reference_controls = initial_controls(r);
             }
             Self::RemoveReferencePoint { id, index: at } => {
                 let mut points = layout.roads[index(&id)?].reference_controls.clone();
@@ -409,16 +409,15 @@ impl LayoutEdit {
                 }
                 .apply(layout, controls, undo, junction_ids)?;
             }
-            Self::StreetPath {
+            Self::RoadPath {
                 id,
                 points,
                 radii,
                 tangents,
             } => {
                 let road = &layout.roads[index(&id)?];
-                let geometries =
-                    crate::road_project::editable_geometry(&points, &radii, &tangents)?;
-                Self::StreetGeometry {
+                let geometries = crate::compile::editable_geometry(&points, &radii, &tangents)?;
+                Self::RoadGeometry {
                     elevations: None,
                     id,
                     geometries,
@@ -441,13 +440,13 @@ impl LayoutEdit {
                 }
                 .apply(layout, controls, undo, junction_ids)?
             }
-            Self::PrependStreet { id, start } | Self::ExtendStreet { id, end: start } => {
-                let front = matches!(self, Self::PrependStreet { .. });
+            Self::PrependRoad { id, start } | Self::ExtendRoad { id, end: start } => {
+                let front = matches!(self, Self::PrependRoad { .. });
                 let mut road = layout.roads[index(&id)?].clone();
                 if !road.control_points.is_empty() {
                     let mut points = road.control_points;
                     if points.first() == points.last() {
-                        return Err(invalid("A closed street has no open endpoints"));
+                        return Err(invalid("A closed road has no open endpoints"));
                     }
                     points.insert(if front { 0 } else { points.len() }, start);
                     let mut radii = road.corner_radii;
@@ -461,7 +460,7 @@ impl LayoutEdit {
                     if !tangents.is_empty() {
                         tangents.insert(if front { 0 } else { tangents.len() }, None);
                     }
-                    return Self::StreetPath {
+                    return Self::RoadPath {
                         id,
                         points,
                         radii,
@@ -490,11 +489,11 @@ impl LayoutEdit {
                     .apply(layout, controls, undo, junction_ids);
                 }
                 if front {
-                    crate::road_project::prepend_street(&mut road, start)?;
+                    crate::project::construction::prepend_road(&mut road, start)?;
                 } else {
-                    crate::road_project::extend_street(&mut road, start)?;
+                    crate::project::construction::extend_road(&mut road, start)?;
                 }
-                Self::StreetGeometry {
+                Self::RoadGeometry {
                     elevations: None,
                     id,
                     points: vec![],
@@ -505,19 +504,19 @@ impl LayoutEdit {
                 }
                 .apply(layout, controls, undo, junction_ids)?
             }
-            Self::StreetLanes {
+            Self::RoadLanes {
                 id,
                 forward,
                 reverse,
             } => {
                 let start = index(&id)?;
-                streets::resize(layout, undo, start, [forward, reverse])?;
+                road_edit::resize(layout, undo, start, [forward, reverse])?;
             }
-            Self::StreetWalks { id, left, right } => {
+            Self::RoadWalks { id, left, right } => {
                 let i = index(&id)?;
                 let road = &mut layout.roads[i];
                 if !road.auto_junctions || road.roundabout || road.lane_sections.len() != 1 {
-                    return Err(invalid("Choose a drawn street to change sidewalks"));
+                    return Err(invalid("Choose a drawn road to change sidewalks"));
                 }
                 undo.push(Self::AddRoad {
                     road: Box::new(road.clone()),
@@ -528,11 +527,11 @@ impl LayoutEdit {
                 section::set_walk(&mut s.right, -1, right);
                 section::set_walk(&mut s.left, 1, left);
             }
-            Self::StreetSidewalks { id, left, right } => {
+            Self::RoadSidewalks { id, left, right } => {
                 let start = index(&id)?;
-                streets::sidewalks(layout, undo, start, [right, left])?;
+                road_edit::sidewalks(layout, undo, start, [right, left])?;
             }
-            Self::StreetLaneCount {
+            Self::RoadLaneCount {
                 road,
                 side,
                 start,
@@ -547,13 +546,13 @@ impl LayoutEdit {
                     index: Some(i),
                 });
                 undo.push(Self::RemoveRoad { id: road });
-                streets::change_count(r, side, [start, end], count, mode)?;
+                road_edit::change_count(r, side, [start, end], count, mode)?;
             }
-            Self::StreetTapers { road, lane, tapers } => {
+            Self::RoadTapers { road, lane, tapers } => {
                 let at = index(&road)?;
                 let r = &mut layout.roads[at];
                 if !r.auto_junctions {
-                    return Err(invalid("Choose a drawn street for a lane transition"));
+                    return Err(invalid("Choose a drawn road for a lane transition"));
                 }
                 let s = r
                     .lane_sections
@@ -565,14 +564,14 @@ impl LayoutEdit {
                     .find(|l| l.lane_type == "driving" && l.id == lane)
                     .ok_or_else(|| invalid("Choose a driving lane for the transition"))?;
                 let previous = std::mem::replace(&mut target.tapers, tapers);
-                undo.push(Self::StreetTapers {
+                undo.push(Self::RoadTapers {
                     road,
                     lane,
                     tapers: previous,
                 });
             }
-            Self::StreetMarking { ref road, lane, .. }
-            | Self::StreetMarkingRange { ref road, lane, .. }
+            Self::RoadMarking { ref road, lane, .. }
+            | Self::RoadMarkingRange { ref road, lane, .. }
             | Self::BoundaryMarks { ref road, lane, .. } => {
                 let at = index(road)?;
                 let marks = super::paint::apply(&mut layout.roads[at], lane, self)?;
@@ -646,7 +645,7 @@ impl LayoutEdit {
                 let at = index(&road)?;
                 let r = &mut layout.roads[at];
                 if !r.auto_junctions {
-                    return Err(invalid("Choose a lane or sidewalk on a drawn street"));
+                    return Err(invalid("Choose a lane or sidewalk on a drawn road"));
                 }
                 let l = r
                     .lane_sections
@@ -668,7 +667,7 @@ impl LayoutEdit {
                     points: previous,
                 })
             }
-            Self::StreetCrosswalks {
+            Self::RoadCrosswalks {
                 id,
                 auto_width,
                 crossings,
@@ -676,9 +675,9 @@ impl LayoutEdit {
                 let at = index(&id)?;
                 let road = &mut layout.roads[at];
                 if !road.auto_junctions {
-                    return Err(invalid("Choose a drawn street for crosswalks"));
+                    return Err(invalid("Choose a drawn road for crosswalks"));
                 }
-                let inverse = Self::StreetCrosswalks {
+                let inverse = Self::RoadCrosswalks {
                     id,
                     auto_width: road.junction_crosswalk_width,
                     crossings: section::manual_points(road),
@@ -686,16 +685,16 @@ impl LayoutEdit {
                 section::set_crossings(road, auto_width, &crossings)?;
                 undo.push(inverse)
             }
-            Self::StreetCrossing { id, crossing } => {
+            Self::RoadCrossing { id, crossing } => {
                 let r = &layout.roads[index(&id)?];
-                Self::StreetCrosswalks {
+                Self::RoadCrosswalks {
                     auto_width: crossing.then(|| r.junction_crosswalk_width.unwrap_or(3.)),
                     crossings: section::manual_points(r),
                     id,
                 }
                 .apply(layout, controls, undo, junction_ids)?
             }
-            Self::Street {
+            Self::Road {
                 id,
                 extensions,
                 start,
@@ -705,14 +704,14 @@ impl LayoutEdit {
             } => {
                 let number = id.parse::<i64>().map_err(invalid)?;
                 let mut next = if let Some(middle) = through {
-                    crate::curved_street(number, start, middle, end, crossing)?
+                    crate::curved_road(number, start, middle, end, crossing)?
                 } else {
-                    crate::straight_street(number, start, end, crossing)?
+                    crate::straight_road(number, start, end, crossing)?
                 };
                 for point in extensions {
-                    crate::road_project::extend_street(&mut next, point)?;
+                    crate::project::construction::extend_road(&mut next, point)?;
                 }
-                Self::StreetGeometry {
+                Self::RoadGeometry {
                     elevations: None,
                     auto_width: if crossing {
                         Some(
@@ -731,7 +730,7 @@ impl LayoutEdit {
                 }
                 .apply(layout, controls, undo, junction_ids)?
             }
-            Self::StreetGeometry {
+            Self::RoadGeometry {
                 elevations,
                 id,
                 points,
@@ -743,11 +742,11 @@ impl LayoutEdit {
                 let at = index(&id)?;
                 let r = &mut layout.roads[at];
                 if !r.auto_junctions {
-                    return Err(invalid("Only drawn streets have editable geometry"));
+                    return Err(invalid("Only drawn roads have editable geometry"));
                 }
                 let last = geometries
                     .last()
-                    .ok_or_else(|| invalid("Missing street geometry"))?;
+                    .ok_or_else(|| invalid("Missing road geometry"))?;
                 let length = last.s + last.length;
                 let previous_profile = r.elevations.clone();
                 if let Some(saved) = elevations {
@@ -758,14 +757,14 @@ impl LayoutEdit {
                         p[0] *= length / r.length;
                     }
                     r.length = length;
-                    crate::road_project::profile::set(r, controls)?;
+                    crate::compile::profile::set(r, controls)?;
                 }
                 r.length = length;
                 let old = std::mem::replace(&mut r.geometries, geometries);
                 let previous = r.junction_crosswalk_width;
                 let manual = section::manual_points(r);
                 section::set_crossings(r, auto_width, &manual)?;
-                undo.push(Self::StreetGeometry {
+                undo.push(Self::RoadGeometry {
                     elevations: Some(previous_profile),
                     id,
                     geometries: old,
@@ -821,8 +820,7 @@ impl LayoutEdit {
                     speeds,
                 })
             }
-            Self::AddRoad { mut road, index } => {
-                extract_junction_width(&mut road);
+            Self::AddRoad { road, index } => {
                 let at = index.unwrap_or(layout.roads.len());
                 if at > layout.roads.len() {
                     return Err(invalid(format!(

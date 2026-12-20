@@ -1,8 +1,9 @@
 //! Resolve contradictory records only where an independent declaration or exact
 //! physical continuity identifies one answer. Keep every repair in the report.
-use super::*;
 mod direct;
 mod inverted;
+
+use super::*;
 use ContactPoint::{End, Start};
 use std::collections::BTreeMap;
 

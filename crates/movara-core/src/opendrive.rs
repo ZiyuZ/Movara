@@ -2,14 +2,6 @@
 //!
 //! Coordinate convention: OpenDRIVE native right-handed Z-up (`+X` east, `+Y` north, `+Z` up),
 //! matching `movara-core` with zero axis swapping.
-
-use std::path::Path;
-
-use roxmltree::{Document, Node};
-use serde::{Deserialize, Serialize};
-
-use crate::error::CoreError;
-
 mod boards;
 mod borders;
 mod connections;
@@ -24,11 +16,19 @@ mod plan;
 mod properties;
 mod rail;
 mod sign_rules;
+
+use std::path::Path;
+
+use roxmltree::{Document, Node};
+use serde::{Deserialize, Serialize};
+
+use crate::error::CoreError;
+
 use crate::road_layout::*;
 
 /// File metadata is separate from the editable road layout.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct OpenDriveMap {
+pub struct XodrDocument {
     pub rev_major: u16,
     pub rev_minor: u16,
     pub layout: RoadLayout,
@@ -40,13 +40,13 @@ pub struct OpenDriveMap {
 }
 
 impl crate::RoadNetwork {
-    pub fn from_opendrive(map: &OpenDriveMap, sample_step_m: f64) -> Result<Self, CoreError> {
+    pub fn from_xodr(map: &XodrDocument, sample_step_m: f64) -> Result<Self, CoreError> {
         Self::from_layout(&map.layout, sample_step_m)
     }
 }
 
-/// Parse an OpenDRIVE XML string into [`OpenDriveMap`].
-pub fn parse_xodr(xml: &str) -> Result<OpenDriveMap, CoreError> {
+/// Parse an OpenDRIVE XML string into [`XodrDocument`].
+pub fn parse_xodr(xml: &str) -> Result<XodrDocument, CoreError> {
     let document = Document::parse(xml).map_err(|err| map_error(err.to_string()))?;
     let root = document.root_element();
     if !root.has_tag_name("OpenDRIVE") {
@@ -217,7 +217,7 @@ pub fn parse_xodr(xml: &str) -> Result<OpenDriveMap, CoreError> {
             }
         }
     }
-    Ok(OpenDriveMap {
+    Ok(XodrDocument {
         warnings,
         source_only,
         rev_major,
@@ -868,7 +868,7 @@ fn parse_junction(node: Node<'_, '_>) -> Result<JunctionSpec, CoreError> {
 }
 
 /// Read and parse an OpenDRIVE `.xodr` file from disk.
-pub fn parse_xodr_file(path: &Path) -> Result<OpenDriveMap, CoreError> {
+pub fn parse_xodr_file(path: &Path) -> Result<XodrDocument, CoreError> {
     let xml = std::fs::read_to_string(path).map_err(|err| CoreError::MapValidation {
         reason: format!("failed to read `{}`: {err}", path.display()),
     })?;

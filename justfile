@@ -40,12 +40,12 @@ verify-sumo-native:
     just verify-sumo
 
 verify-traffic:
-    cargo test --locked -p movara-scene compiled_network_preserves_traffic_decisions
-    cargo test --locked -p movara-core --test carla_reference --test sumo_reference --test sumo_lane_change -- --nocapture --test-threads=1
-    cargo test --locked -p movara-core --lib --test motion_and_contact --test hazards --test signals_and_ego --test signal_control --test traffic_signs --test conflict_graph --test lane_change --test carla_tm_crossing --test multimodal --test scenario_events --test occluded_crossing --test native_braking --test native_lane_change
+    cargo test --locked -p movara-core --lib --tests
+    cargo test --locked -p movara-scene --lib --test traffic_scene_acceptance --test pedestrian_scene_acceptance
+    cargo test --locked -p movara-server --test road_session
 
-run-server *args="":
-    cargo run -p movara-server -- {{ args }}
+run-server *args="--lockstep --scene assets/maps/HarborAvenue.movara.json":
+    cargo run --locked -p movara-server -- {{ args }}
 
 test-scripts:
     python3 -m unittest discover -s scripts

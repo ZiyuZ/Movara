@@ -48,7 +48,7 @@ pub struct ArmBinding {
 #[derive(Debug, Serialize)]
 pub struct MovementBinding {
     pub id: String,
-    pub link: StreetLink,
+    pub link: MovementRule,
     pub from: usize,
     pub to: usize,
     /// A prohibited movement retains its source contacts but has no drivable path.
@@ -61,7 +61,7 @@ pub struct SceneTopology {
     pub intervals: Vec<LaneInterval>,
     pub boundaries: Vec<crate::BoundaryInterval>,
     /// Indexed by physical source lane. All distances follow its centerline.
-    pub merge_windows: BTreeMap<usize, Vec<movara_core::road_network::MergeWindow>>,
+    pub merge_windows: BTreeMap<usize, Vec<movara_core::network::MergeWindow>>,
     pub imported: BTreeMap<String, Vec<crate::ImportedMovement>>,
     pub arms: BTreeMap<String, Vec<ArmBinding>>,
     /// Approach groups in road space. Each leg can own an incoming and
@@ -72,7 +72,7 @@ pub struct SceneTopology {
 
 impl LaneInterval {
     fn from_surface(
-        s: &movara_core::road_network::RoadSurface,
+        s: &movara_core::network::RoadSurface,
         road: &RoadSpec,
         span: Option<&RoadSpan>,
         drive: Option<usize>,
@@ -289,7 +289,7 @@ impl SceneTopology {
                 } else {
                     None
                 };
-                let link = StreetLink {
+                let link = MovementRule {
                     from: spans[&c.incoming_road].road.clone(),
                     to: spans[dst].road.clone(),
                     lane: net.driving_lanes[from].key.lane_id,

@@ -191,7 +191,7 @@ pub(super) fn rebuild(r: &mut RoadSpec, controls: Vec<ReferenceControl>) -> Resu
         .collect::<Result<Vec<_>, _>>()?;
     let unchanged = !controls.is_empty()
         && controls.iter().all(|p| p.dx == 0. && p.dy == 0.)
-        && (controls == import_controls(&source) || parts == source.geometries);
+        && (controls == initial_controls(&source) || parts == source.geometries);
     r.reference_controls = controls;
     if unchanged {
         r.reference_base.clear();

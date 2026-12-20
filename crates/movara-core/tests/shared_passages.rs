@@ -1,8 +1,7 @@
 //! Two ordinary opposing approaches feed a single shared track, then split
 //! back into ordinary lanes. The order of the roads is not a right of way.
 use movara_core::{
-    OpenWorldTraffic, RoadNetwork, TrafficFlowConfig, TrafficModelPreset, parse_xodr,
-    road_network::StopReason,
+    RoadNetwork, TrafficModelPreset, World, WorldConfig, parse_xodr, simulation::StopReason,
 };
 
 const WIDTH: &str = r#"<width sOffset="0" a="3.5" b="0" c="0" d="0"/>"#;
@@ -21,11 +20,7 @@ fn approach(id: u8, x: f64, link: &str, contact: &str) -> String {
     )
 }
 
-fn passage(
-    count: usize,
-    reverse_storage: bool,
-    model: TrafficModelPreset,
-) -> (OpenWorldTraffic, [usize; 2]) {
+fn passage(count: usize, reverse_storage: bool, model: TrafficModelPreset) -> (World, [usize; 2]) {
     let sections=(0..count).map(|i|{
         let before=if i==0{r#"<predecessor id="1"/>"#}else{""};
         let after=if i+1==count{r#"<successor id="1"/>"#}else{""};
@@ -44,14 +39,14 @@ fn passage(
         <planView><geometry s="0" x="0" y="0" hdg="0" length="60"><line/></geometry></planView>
         <lanes><laneOffset s="0" a="1.75" b="0" c="0" d="0"/>{sections}</lanes></road></OpenDRIVE>"#
     );
-    let net = RoadNetwork::from_opendrive(&parse_xodr(&xml).unwrap(), 1.).unwrap();
+    let net = RoadNetwork::from_xodr(&parse_xodr(&xml).unwrap(), 1.).unwrap();
     let entries = ["1", "3"].map(|id| {
         *net.entry_lanes
             .iter()
             .find(|&&i| net.driving_lanes[i].key.road_id == id)
             .unwrap()
     });
-    let config = TrafficFlowConfig {
+    let config = WorldConfig {
         target_vehicle_count: 0,
         target_cyclist_count: Some(0),
         target_pedestrian_count: Some(0),
@@ -60,7 +55,7 @@ fn passage(
         cruise_speed_mps: 8.,
         ..Default::default()
     };
-    (OpenWorldTraffic::new(net, config, 42).unwrap(), entries)
+    (World::new(net, config, 42).unwrap(), entries)
 }
 
 fn ordered_crossing(
@@ -80,7 +75,7 @@ fn ordered_crossing(
     let mut cleared = false;
     for tick in 0..2600 {
         world.step(DT).unwrap();
-        assert!(world.native_impacts().is_empty());
+        assert!(world.impacts().is_empty());
         let mut inside = 0;
         for car in world.vehicles() {
             let lane = &world.network().driving_lanes[car.lane_index];
@@ -155,7 +150,7 @@ fn opposing_requests_feed_the_active_longitudinal_model() {
 
 #[test]
 fn stalled_vehicle_in_middle_keeps_both_gates_honest_until_the_exit_is_clear() {
-    use movara_core::road_network::AgentAction;
+    use movara_core::simulation::AgentAction;
     let (mut world, entries) = passage(3, false, TrafficModelPreset::MovaraNative);
     let lead = world.try_enter_vehicle(entries[0]).unwrap().unwrap();
     for _ in 0..650 {
@@ -178,7 +173,7 @@ fn stalled_vehicle_in_middle_keeps_both_gates_honest_until_the_exit_is_clear() {
         world.step_with_actions(DT, &[stop]).unwrap();
         assert_eq!(world.vehicles().len(), 2);
         assert_eq!(world.vehicles()[1].lane_index, entries[1]);
-        assert!(world.native_impacts().is_empty());
+        assert!(world.impacts().is_empty());
     }
     assert_eq!(
         world.network().driving_lanes[world.vehicles()[0].lane_index]
@@ -199,7 +194,7 @@ fn stalled_vehicle_in_middle_keeps_both_gates_honest_until_the_exit_is_clear() {
     let mut order = vec![];
     for _ in 0..3000 {
         world.step(DT).unwrap();
-        assert!(world.native_impacts().is_empty());
+        assert!(world.impacts().is_empty());
         let mut direction = None;
         for car in world.vehicles() {
             let lane = &world.network().driving_lanes[car.lane_index];

@@ -87,11 +87,11 @@ pub struct ApproachLayout {
     pub geometry: JunctionGeometry,
     pub crossing: Option<f64>,
 }
-/// Additional movement between signed lanes on authored street axes.
+/// Additional movement between signed lanes on authored road axes.
 /// Lane numbers follow each axis even when the compiled road has been split.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct StreetLink {
+pub struct MovementRule {
     /// Passage along each source axis at this junction, in reference order.
     #[serde(default)]
     pub visits: [usize; 2],
@@ -107,7 +107,7 @@ pub(crate) struct JunctionSettings {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub approaches: Vec<ApproachLayout>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub links: BTreeSet<StreetLink>,
+    pub links: BTreeSet<MovementRule>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub geometry: Option<JunctionGeometry>,
     pub control: Option<JunctionControl>,
@@ -188,7 +188,7 @@ pub enum LayoutEdit {
         #[serde(skip_serializing_if = "Option::is_none")]
         width: Option<f64>,
     },
-    StreetProfile {
+    RoadProfile {
         id: String,
         points: Vec<[f64; 3]>,
     },
@@ -217,9 +217,9 @@ pub enum LayoutEdit {
         via: movara_core::LaneKey,
         allowed: bool,
     },
-    JunctionLinks {
+    JunctionMovements {
         id: String,
-        links: BTreeSet<StreetLink>,
+        links: BTreeSet<MovementRule>,
     },
     JunctionTurns {
         id: String,
@@ -241,7 +241,7 @@ pub enum LayoutEdit {
         index: usize,
         offset: [f64; 2],
     },
-    StreetPath {
+    RoadPath {
         id: String,
         points: Vec<[f64; 2]>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -249,33 +249,33 @@ pub enum LayoutEdit {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         tangents: Vec<Option<RoadTangent>>,
     },
-    InsertStreetPoint {
+    InsertRoadPoint {
         id: String,
         station: f64,
     },
-    SplitStreet {
+    SplitRoad {
         id: String,
         station: f64,
         new_id: String,
     },
-    MergeStreets {
+    MergeRoads {
         id: String,
         other: String,
     },
-    DetachStreetEnd {
+    DetachRoadEnd {
         id: String,
         start: bool,
         point: [f64; 2],
     },
-    PrependStreet {
+    PrependRoad {
         id: String,
         start: [f64; 2],
     },
-    ExtendStreet {
+    ExtendRoad {
         id: String,
         end: [f64; 2],
     },
-    Street {
+    Road {
         id: String,
         #[serde(default)]
         extensions: Vec<[f64; 2]>,
@@ -284,22 +284,22 @@ pub enum LayoutEdit {
         end: [f64; 2],
         crossing: bool,
     },
-    StreetLanes {
+    RoadLanes {
         id: String,
         forward: usize,
         reverse: usize,
     },
-    StreetWalks {
+    RoadWalks {
         id: String,
         left: bool,
         right: bool,
     },
-    StreetSidewalks {
+    RoadSidewalks {
         id: String,
         left: f64,
         right: f64,
     },
-    StreetLaneCount {
+    RoadLaneCount {
         road: String,
         side: i32,
         start: f64,
@@ -307,12 +307,12 @@ pub enum LayoutEdit {
         count: usize,
         mode: movara_core::road_layout::TaperMode,
     },
-    StreetTapers {
+    RoadTapers {
         road: String,
         lane: i32,
         tapers: Vec<movara_core::road_layout::LaneTaper>,
     },
-    StreetMarkingRange {
+    RoadMarkingRange {
         road: String,
         lane: i32,
         start: f64,
@@ -326,7 +326,7 @@ pub enum LayoutEdit {
         lane: i32,
         marks: Vec<movara_core::road_layout::RoadMarkSpec>,
     },
-    StreetMarking {
+    RoadMarking {
         road: String,
         lane: i32,
         pattern: String,
@@ -350,22 +350,22 @@ pub enum LayoutEdit {
         lane: i32,
         points: Vec<[f64; 2]>,
     },
-    StreetCrosswalks {
+    RoadCrosswalks {
         id: String,
         auto_width: Option<f64>,
         crossings: Vec<[f64; 2]>,
     },
-    StreetCrossing {
+    RoadCrossing {
         id: String,
         crossing: bool,
     },
     // Preserve cubic coefficients exactly through repeated undo and redo.
-    StreetElevations {
+    RoadElevations {
         id: String,
         elevations: Vec<movara_core::road_layout::CubicPoly>,
     },
     // History stores the exact primitive so undo never has to refit an arc.
-    StreetGeometry {
+    RoadGeometry {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         elevations: Option<Vec<movara_core::road_layout::CubicPoly>>,
         id: String,
@@ -423,7 +423,7 @@ impl LayoutEdit {
     pub(super) fn changes_lane_count(&self) -> bool {
         matches!(
             self,
-            Self::StreetLanes { .. } | Self::StreetLaneCount { .. } | Self::StreetTapers { .. }
+            Self::RoadLanes { .. } | Self::RoadLaneCount { .. } | Self::RoadTapers { .. }
         )
     }
 }

@@ -13,7 +13,7 @@
 | 辅助脚本 | `scripts/` | 路网检查、样例生成与独立单元测试 |
 | Python 接口 | `python/README.md` | 暂停开发，待核心与运行接口稳定后重接 |
 
-仓库根目录下维护唯一的 `Cargo.toml` Workspace，所有 Rust crate 共享同一份 `Cargo.lock` 与 `.cache/target` 构建目录。仿真使用 `RoadNetwork`、`OpenWorldTraffic` 和 `OpenDriveSession`。核心和服务器均可独立于 Python 运行。
+仓库根目录下维护唯一的 `Cargo.toml` Workspace，所有 Rust crate 共享同一份 `Cargo.lock` 与 `.cache/target` 构建目录。仿真使用 `RoadNetwork`、`World` 和 `Session`。核心和服务器均可独立于 Python 运行。
 
 ### 目录约定
 
@@ -21,7 +21,7 @@
 | --- | --- |
 | Rust 工作区 | `crates/` |
 | 脚本及其测试 | `scripts/` |
-| 可分发地图与场景样例 | `assets/maps/`、`assets/examples/` |
+| 可分发地图与场景样例 | `assets/maps/` |
 | 构建产物与工具缓存 | `.cache/`（可随时清空重建，已忽略） |
 | 本机工作笔记与临时站点工程 | `.local/`（不纳入 Git） |
 
@@ -80,13 +80,13 @@ just test-scripts
 | `just fmt` | 格式化 Rust 代码 |
 | `just check` | 检查 Rust 格式、全部目标与 Clippy 诊断 |
 | `just verify-traffic` | 检查场景编译等价性、参考模型对照、感知、换道与制动 |
-| `just run-server --lockstep --scene assets/examples/district.movara.json` | 在花园街区启动锁步服务器。也可用 `--opendrive` 指定路网文件 |
+| `just run-server` | 默认在港湾大道启动锁步服务器。可传 `--lockstep --scene <路径>` 指定其他路网 |
 | `cargo test -p movara-scene` | 检查道路编译、场景包和[命令行编辑](scene/cli.md) |
 | `just check-wasm` | 构建核心和场景库，先执行 `rustup target add wasm32-unknown-unknown` |
 | `just diagrams` | 用 Bun 生成设计图 |
 | `just rumdl` | 格式化并检查正式 Markdown 文档 |
 
-`.cache/target` 是工作区共享的构建目录。只改动部分模块时可用 `cargo test -p movara-core` 等命令缩小范围。复制工程时保留原始输入与 `.local/notes/`。脚本环境和编译缓存需要在目标系统重新生成。私有地图位于 `.local/maps/<名称>/<名称>.xodr`。部分测试在地图缺失时跳过对应工况，验收时需另行记录实际覆盖范围。
+`.cache/target` 是工作区共享的构建目录。可用 `cargo test -p movara-core` 等命令缩小范围。默认测试使用随仓库分发的输入和用例构造的路网。私有地图可放在 `.local/maps/`，单独记录文件版本与实验配置。
 
 ## 依赖选型与边界
 

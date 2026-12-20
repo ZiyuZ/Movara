@@ -36,12 +36,14 @@ The world is grounded in physical space, object geometry, and continuous motion,
 
 ## Run on Linux
 
-With stable Rust and a native linker, validate the district and start a lockstep server. See the [development guide](docs/zh/development.md) for test dependencies.
+With stable Rust and a native linker, validate Harbor Avenue and start a lockstep server. See the [development guide](docs/zh/development.md) for test dependencies.
 
 ```sh
-cargo run --locked -p movara-scene -- assets/examples/district.movara.json validate
-cargo run --locked -p movara-server -- --lockstep --scene assets/examples/district.movara.json
+cargo run --locked -p movara-scene -- assets/maps/HarborAvenue.movara.json validate
+cargo run --locked -p movara-server -- --lockstep --scene assets/maps/HarborAvenue.movara.json
 ```
+
+In Rust, `parse_xodr` reads OpenDRIVE into an `XodrDocument`. Use `RoadNetwork::from_xodr` to build a network or `RoadProject::from_xodr` to create an editable project. Start a simulation with `World::new(network, config, seed)` using a `WorldConfig`. A `Session` tracks the clock and state version.
 
 ## Repository Layout
 

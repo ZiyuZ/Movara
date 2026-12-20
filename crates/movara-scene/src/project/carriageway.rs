@@ -68,9 +68,9 @@ pub(super) fn carriageway(
     width: f64,
     shoulder: f64,
 ) -> Result<RoadSpec, CoreError> {
-    let mut road = crate::straight_street(id, start, end, false)?;
+    let mut road = crate::straight_road(id, start, end, false)?;
     road.auto_junctions = false;
-    road.reference_controls = import_controls(&road);
+    road.reference_controls = initial_controls(&road);
     road.types = vec![RoadType {
         country: None,
         s: 0.,
@@ -79,17 +79,17 @@ pub(super) fn carriageway(
     }];
     let sec = &mut road.lane_sections[0];
     let strip = |id, w| {
-        let mut lane = crate::road_project::lane(id, true);
+        let mut lane = crate::project::construction::lane(id, true);
         lane.lane_type = "shoulder".into();
         lane.widths = vec![constant(w)];
         lane.road_marks.clear();
         lane
     };
-    sec.center = Some(crate::road_project::lane(0, true));
+    sec.center = Some(crate::project::construction::lane(0, true));
     sec.left = vec![strip(1, 0.75)];
     sec.right = (1..=lanes)
         .map(|n| {
-            let mut lane = crate::road_project::lane(-(n as i32), n == lanes);
+            let mut lane = crate::project::construction::lane(-(n as i32), n == lanes);
             lane.widths = vec![constant(width)];
             lane
         })
@@ -134,14 +134,14 @@ pub(super) fn extend(
     let station = if front { 0. } else { old.length };
     let pose = old.eval_reference_line(station)?;
     let endpoint = [pose.position.x, pose.position.y];
-    let mut road = crate::straight_street(id, endpoint, point, false)?;
+    let mut road = crate::straight_road(id, endpoint, point, false)?;
     road.auto_junctions = false;
     road.right_hand_traffic = old.right_hand_traffic;
-    let mut geometry = crate::road_project::fit_extension(old, front, point)?;
+    let mut geometry = crate::project::construction::fit_extension(old, front, point)?;
     geometry.s = 0.;
     road.length = geometry.length;
     road.geometries = vec![geometry];
-    road.reference_controls = import_controls(&road);
+    road.reference_controls = initial_controls(&road);
     let grade = -pose.pitch.tan();
     let z = pose.position.z - if front { road.length * grade } else { 0. };
     road.elevations = vec![CubicPoly {
@@ -241,7 +241,7 @@ fn link(a: &mut RoadSpec, front: bool, b: &mut RoadSpec, other: bool) {
 }
 
 /// An exact endpoint snap between two explicit roads needs persistent links.
-/// Connections to automatic streets are instead resolved when they are cut.
+/// Connections to automatic roads are instead resolved when they are cut.
 pub(super) fn join_destination(
     layout: &mut RoadLayout,
     road: &mut RoadSpec,
@@ -282,9 +282,8 @@ pub(super) fn join_destination(
             };
             let dest = &target.lane_sections[section];
             let source = &road.lane_sections[0];
-            let mismatch = || {
-                invalid("Align the new street with the imported lane centres, widths and heading")
-            };
+            let mismatch =
+                || invalid("Align the new road with the imported lane centres, widths and heading");
             if source.left.len() + source.right.len() != dest.left.len() + dest.right.len()
                 || road.right_hand_traffic != target.right_hand_traffic
             {

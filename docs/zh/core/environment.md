@@ -22,7 +22,7 @@
 
 局部微区用于表达积水、暗冰、油污或积雪带。
 
-局部微区使用圆形或轴对齐矩形，并附带高程区间以区分立交上下层。`OpenWorldTraffic::effective_friction_at` 取当前位置所有命中微区的 `friction_scale` 和全局值中的最小值。[车辆制动设计](agents/braking.md#制动能力)将这一结果与参考干地附着系数组合一次，用于计算轮胎的可用纵向力。
+局部微区使用圆形或轴对齐矩形，并附带高程区间以区分立交上下层。`World::effective_friction_at` 取当前位置所有命中微区的 `friction_scale` 和全局值中的最小值。[车辆制动设计](agents/braking.md#制动能力)将这一结果与参考干地附着系数组合一次，用于计算轮胎的可用纵向力。
 
 ### 3. 道路抛洒物与静态异常（`RoadHazard`）
 

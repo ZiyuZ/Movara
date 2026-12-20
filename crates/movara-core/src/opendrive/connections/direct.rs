@@ -70,7 +70,7 @@ pub(super) fn reconcile(
             c.lane_links = kept;
         }
     }
-    let mut junction_links = Vec::new();
+    let mut junction_movements = Vec::new();
     for (idx, road) in roads.iter().enumerate() {
         'contact: for dst in ends(road) {
             let Some(link) = dst
@@ -131,7 +131,7 @@ pub(super) fn reconcile(
                 }
             }
             if incoming.len() >= 2 {
-                junction_links.push((idx, dst.at, j.id.clone()));
+                junction_movements.push((idx, dst.at, j.id.clone()));
                 warnings.push(format!(
                     "Road {} {:?}: corrected junction {} to {} using {} independently matching incoming roads",
                     road.id, dst.at, link.element_id, j.id, incoming.len()
@@ -139,7 +139,7 @@ pub(super) fn reconcile(
             }
         }
     }
-    for (i, at, target) in junction_links {
+    for (i, at, target) in junction_movements {
         let r = &mut roads[i];
         let l = if at == Start {
             &mut r.predecessor

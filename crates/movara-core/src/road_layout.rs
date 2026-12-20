@@ -1,29 +1,43 @@
 //! Parametric road definitions in metres, radians and seconds. Z points up.
 //! The compiler accepts the same layout from native tools and file importers.
-use crate::error::CoreError;
-use crate::math::Vec3;
-mod context;
-mod source_record;
-pub use source_record::{SourceChild, SourceRecord};
 mod boards;
-mod infrastructure;
-mod objects;
-mod rail;
-mod sign_rules;
-pub use boards::*;
-pub use infrastructure::*;
-pub use objects::*;
-pub use rail::*;
-pub use sign_rules::*;
+mod context;
 mod curve;
+mod infrastructure;
 mod lateral;
 mod layers;
-pub use lateral::*;
+mod objects;
 mod properties;
-pub use context::*;
+mod rail;
+mod sign_rules;
+mod source_record;
+
+pub use boards::{BoardLinks, BoardSign, DisplayArea, MessageBoard, StaticBoard};
+pub use context::{
+    ControllerBinding, CrossPath, CrossPathEnd, CrossPathLink, DeviceKind, DeviceReference,
+    JunctionContext, JunctionGroup, MapContext, MapOffset, SignalController, SignalDetails,
+    SignalPosition, SignalTarget, UserAttribute, VirtualJunction,
+};
 pub(crate) use curve::{LaneDistances, LanePath, RoadAxis};
+pub use infrastructure::{
+    Infrastructure, ObjectReference, RoadStructure, StructureKind, SurfaceFile,
+};
+pub use lateral::{LateralSurface, ShapeSection, SurfaceStrip};
 pub use layers::{LaneLayer, LaneLinks};
-pub use properties::*;
+pub use objects::{
+    ObjectBorder, ObjectDetails, ObjectMarking, ObjectMaterial, ObjectOutline, ObjectPolyline,
+    ObjectRepeat, ObjectSurface, ObjectVertex, ParkingSpace, VertexPosition,
+};
+pub use properties::{LaneAccess, LaneHeight, LaneMaterial, LaneProperties, LaneRule};
+pub use rail::{
+    Platform, PlatformSegment, RailStation, Railroad, StationSize, SwitchPartner, SwitchPosition,
+    TrackContact, TrackSwitch,
+};
+pub use sign_rules::{SignRule, SignUser};
+pub use source_record::{SourceChild, SourceRecord};
+
+use crate::error::CoreError;
+use crate::math::Vec3;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -459,7 +473,7 @@ pub struct RoadSpec {
     pub railroad: Option<Railroad>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub user_data: Vec<UserAttribute>,
-    /// Local street axes are split by the scene compiler before building the network.
+    /// Local road axes are split by the scene compiler before building the network.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub auto_junctions: bool,
     /// A circular, one-way reference line with priority over its radial approaches.

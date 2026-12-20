@@ -1,7 +1,4 @@
 //! Static exchange from the current compiled revision. Never replay the source XML.
-use crate::{RoadProject, invalid};
-use movara_core::{CoreError, RoadNetwork, road_layout::*};
-use xmlwriter::{Indent, Options, XmlWriter};
 mod context;
 mod infrastructure;
 mod lanes;
@@ -12,8 +9,12 @@ mod rail;
 mod roadside;
 mod sign_rules;
 
+use crate::{RoadProject, invalid};
+use movara_core::{CoreError, RoadNetwork, road_layout::*};
+use xmlwriter::{Indent, Options, XmlWriter};
+
 #[derive(Debug)]
-pub struct OpenDriveExport {
+pub struct XodrExport {
     pub xml: String,
     /// Details retained by the project, outside the static exchange profile.
     pub warnings: Vec<String>,
@@ -22,7 +23,7 @@ pub struct OpenDriveExport {
 impl RoadProject {
     /// Export the editable layout after junction resolution. Verify connectivity
     /// by importing the generated document before handing it to the caller.
-    pub fn export_xodr(&self) -> Result<OpenDriveExport, CoreError> {
+    pub fn export_xodr(&self) -> Result<XodrExport, CoreError> {
         let build = self.build()?;
         let resolved = build.resolved(self)?;
         let mut layout = resolved.clone();
@@ -242,7 +243,7 @@ impl RoadProject {
         } else {
             check_network(net, &other)?;
         }
-        Ok(OpenDriveExport { xml, warnings })
+        Ok(XodrExport { xml, warnings })
     }
 }
 

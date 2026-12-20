@@ -1,7 +1,7 @@
 //! The editable alignment follows source stations, including through crossings.
 //! Junction approaches bind a level interval, not just a single intersection.
 use super::*;
-use crate::road_project::profile;
+use crate::compile::profile;
 
 #[derive(Debug, Serialize)]
 pub struct ProfileGuide {

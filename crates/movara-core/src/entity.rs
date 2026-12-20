@@ -33,8 +33,6 @@ pub enum ControlMode {
     CoreRuleCruise,
     /// Pose and velocity are synced from external physics (ego vehicle only).
     ExternalPhysics,
-    /// Controlled via explicit per-step external control commands.
-    ExternalControl,
 }
 
 /// Operational motion status of an entity.

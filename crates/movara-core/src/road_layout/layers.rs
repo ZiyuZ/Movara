@@ -1,9 +1,10 @@
 //! Lane links follow increasing road s. The target layer is independent of
 //! the layer containing the link and of the lane's travel direction.
-use super::*;
 mod boundaries;
 mod selection;
 mod slice;
+
+use super::*;
 use selection::{Mask, select_sections};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

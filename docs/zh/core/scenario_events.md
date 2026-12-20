@@ -74,7 +74,7 @@ ScenarioEvent
 | `NearJunction` | `subject`, `junction_id`, `radius_m` | 主体与指定路口中心水平距离小于等于 `radius_m`。适用于路口鬼探头或信号故障触发 |
 
 > [!NOTE]
-> `ReachRoadStation` 依赖 OpenDRIVE 道路桩号拓扑。在不具备 OpenDRIVE 路网的内置简易地图上注册该条件时，内核返回明确的配置校验错误，不静默忽略。
+> `ReachRoadStation` 使用当前路网的道路编号和参考线里程。
 
 ### 3. 运动学与驾驶状态触发
 
@@ -162,9 +162,9 @@ ScenarioEvent
 
 ### 车辆遮挡下的行人突现
 
-OpenDRIVE 的 Rust 接口 `OpenWorldTraffic::pedestrian_occluder_by_id(vehicle_id, pedestrian_id)` 接收观察机动车和行人的 ID。视线畅通时返回 `Ok(None)`，有遮挡时返回 `Ok(Some(id))`，其中 `id` 为沿视线最先遇到的机动车。相同距离取较小 ID。任一 ID 无效或类型不符时返回错误。
+路网世界的 Rust 接口 `World::pedestrian_occluder_by_id(vehicle_id, pedestrian_id)` 接收观察机动车和行人的 ID。视线畅通时返回 `Ok(None)`，有遮挡时返回 `Ok(Some(id))`，其中 `id` 为沿视线最先遇到的机动车。相同距离取较小 ID。任一 ID 无效或类型不符时返回错误。
 
-[视线判定](../../../crates/movara-core/src/road_network/visibility.rs) 取观察车高度的 80% 和行人身高的 60% 作为眼点与躯干采样点。两点连线与其他机动车的有向矩形及高度区间同时相交时判为遮挡。车身按当前朝向竖直放置，行驶和停驶车辆均参与。单条视线只代表躯干采样点，静态建筑、玻璃透光和人体可见面积不在计算范围内。
+[视线判定](../../../crates/movara-core/src/simulation/visibility.rs) 取观察车高度的 80% 和行人身高的 60% 作为眼点与躯干采样点。两点连线与其他机动车的有向矩形及高度区间同时相交时判为遮挡。车身按当前朝向竖直放置，行驶和停驶车辆均参与。单条视线只代表躯干采样点，静态建筑、玻璃透光和人体可见面积不在计算范围内。
 
 实验先用 `EntityById` 和 `ExistingOnly` 指定现有行人，注册手动 `SuddenCross`。查询确认指定车辆遮挡该行人后，提交 `TriggerScenarioEventNow`。行人沿既有横穿路径连续移动。`MovaraNative` 按[感知与反应](agents/braking.md#感知与反应)决定何时能使用行人的位置和横穿方向。接触检测始终采用实际运动。
 
@@ -172,7 +172,6 @@ OpenDRIVE 的 Rust 接口 `OpenWorldTraffic::pedestrian_occluder_by_id(vehicle_i
 
 ```sh
 cargo test -p movara-core --test occluded_crossing -- --nocapture
-cargo test -p movara-core --lib visibility
 ```
 
 ### 世界与设施动作
@@ -253,9 +252,9 @@ ScenarioEventCompleted {
 
 ### `scenario.json` 场景文件集成
 
-工程文件决定路网，实验文件决定初始条件。在仓库根目录执行 `just run-server --scene assets/examples/district.movara.json --scenario scenario.json --lockstep`，可在花园街区加载实验。
+工程文件决定路网，实验文件决定初始条件。在仓库根目录执行 `just run-server --scene assets/maps/HarborAvenue.movara.json --scenario scenario.json --lockstep`，可在港湾大道加载实验。
 
-服务器按命令行、实验文件、内置默认值的优先级解析 `--seed`、`--dt`、`--traffic-model`。文件中的 `name` 用于标识实验。`events` 缺省为空列表。
+服务器按命令行、实验文件、内置默认值的优先级解析 `--seed`、`--dt`、`--traffic-model`。`ScenarioConfig` 接收初始条件，`events` 缺省为空列表。实验名称由宿主管理。
 
 服务器在接受连接前注册事件、设置信号控制器、应用环境并按声明顺序放置路障。天气参数通过核心计算附着系数，路网车辆按环境重新计算初速。实验顶层、环境、路障和信号控制器中的未知字段会使加载失败。重置恢复启动时的配置、路障和事件，不重新读取磁盘。
 
@@ -263,7 +262,7 @@ ScenarioEventCompleted {
 
 ### 事件复现
 
-[路网事件测试](../../../crates/movara-core/tests/scenario_events.rs)展示分层区域天气、事件链、急刹、切入、行人突穿与临时信号干预。[会话测试](../../../crates/movara-server/tests/road_session.rs)核对初始事件和 TCP 命令共用注册表，重置时只恢复启动输入。
+[路网事件测试](../../../crates/movara-core/tests/scenario_events.rs)覆盖分层区域天气、事件链、车辆切入与行人突穿。[会话测试](../../../crates/movara-server/tests/road_session.rs)核对初始事件和 TCP 命令共用注册表，重置时只恢复启动输入。
 
 ## 客户端 Debug 面板集成边界
 

@@ -1,6 +1,6 @@
 # OpenDRIVE 自动交通与 SUMO、CARLA 的实现对照
 
-[OpenWorldTraffic](../../../crates/movara-core/src/road_network/mod.rs) 负责交通需求、车辆状态、路线选择、信号、冲突处理和位移执行。模型决定跟驰响应，并参与换道预测。相同的道路和步长下，跟驰速度、制动指令与最终轨迹仍需分开比较。
+[World](../../../crates/movara-core/src/simulation/mod.rs) 负责交通需求、车辆状态、路线选择、信号、冲突处理和位移执行。模型决定跟驰响应，并参与换道预测。相同的道路和步长下，跟驰速度、制动指令与最终轨迹仍需分开比较。
 
 `MovaraNative` 使用独立的[过街让行和遮挡响应](pedestrians.md)。与参考模型对照时应固定行人模型、人数与外部动作来源。
 
@@ -10,11 +10,11 @@
 
 误差范围随工况和研究问题设定。例如在初速 10 米/秒的双车汇入实验里，一秒请求时差对应约 10 米的行驶距离。研究突发切入时，还需根据剩余碰撞时间设定更窄的响应窗口。已有内核数值回归继续保留，用来定位公式和积分变化。
 
-在仓库根目录运行 `just verify-traffic`。命令依次检查场景包与源地图的运行一致性、随仓库提供的原生轨迹、路口排队、换道和信号响应。全程无需启动上游仿真器。若本机有 `.local/maps/` 下的 ScenarioBasic、TunnelAndBridge 和 USCityBlockBidirectional，还会运行相应的真实地图回归。缺少地图时仅跳过对应的本地样图。
+在仓库根目录运行 `just verify-traffic`。默认使用随库地图、合成道路和参考轨迹，覆盖交通模型、换道与发车、路口放行、感知制动、行人通行、编译包一致性和多端会话。
 
 ### 检查任意导入地图
 
-用 `movara_scene::load_network` 读取输入，在相同种子、初态与步长下分别推进 `OpenDriveSession`。逐步比较机动车决策与所有参与者的状态，记录首次出现差异的逻辑步和实体编号。固定目标车辆数会触发补车，比较不同模型的通行量时还需统一出发清单与路线。
+用 `movara_scene::load_network` 读取输入，在相同种子、初态与步长下分别推进 `Session`。逐步比较机动车决策与所有参与者的状态，记录首次出现差异的逻辑步和实体编号。固定目标车辆数会触发补车，比较不同模型的通行量时还需统一出发清单与路线。
 
 ## 已测边界
 
@@ -36,11 +36,11 @@
 
 SUMO 的默认换道模型 [LC2013](https://sumo.dlr.de/docs/Definition_of_Vehicles,_Vehicle_Types,_and_Routes.html) 分别控制战略换道、协作、速度收益与靠右行驶。[换道模型](https://github.com/eclipse-sumo/sumo/blob/b72eb3fabc806681f8c9048999a33dd8d64092b1/src/microsim/lcmodels/MSLCM_LC2013.cpp#L100-L117) 可向[前车](https://github.com/eclipse-sumo/sumo/blob/b72eb3fabc806681f8c9048999a33dd8d64092b1/src/microsim/lcmodels/MSLCM_LC2013.cpp#L466-L521)和[后车](https://github.com/eclipse-sumo/sumo/blob/b72eb3fabc806681f8c9048999a33dd8d64092b1/src/microsim/lcmodels/MSLCM_LC2013.cpp#L656-L724)传递协调请求，随后参与纵向速度修正。[目标车道检查](https://github.com/eclipse-sumo/sumo/blob/b72eb3fabc806681f8c9048999a33dd8d64092b1/src/microsim/MSLaneChanger.cpp#L770-L924) 分别调用相关车辆的跟驰模型求安全间距。
 
-[Movara 换道](../../../crates/movara-core/src/road_network/lane_change.rs) 结合后继车道需求、绕障、速度收益、礼让权重和前后车制动约束。Krauss 使用弹道跟驰预测及安全间距，IDM 使用动态期望间距，CarlaTm 使用逐车设置和控制器副本预测踏板响应。Gipps 的假想换道仍使用 IDM 加速度。换道时预留目标车道并连续改变横向位置。当前的礼让与收益阈值只覆盖 LC2013 的部分行为。
+[Movara 换道](../../../crates/movara-core/src/simulation/lane_change.rs) 结合后继车道需求、绕障、速度收益、礼让权重和前后车制动约束。Krauss 使用弹道跟驰预测及安全间距，IDM 使用动态期望间距，CarlaTm 使用逐车设置和控制器副本预测踏板响应。Gipps 的假想换道仍使用 IDM 加速度。换道时预留目标车道并连续改变横向位置。当前的礼让与收益阈值只覆盖 LC2013 的部分行为。
 
 ### 地图换道许可与模型对照
 
-五种车辆模型都先检查[地图换道许可](network.md#换道许可)。在 200 米双车道直路上，车辆从 `-2` 道出发，前方 46 米处有障碍物。[绕障回归](../../../crates/movara-core/tests/lane_change.rs)固定种子 42，步长 0.02 秒，检查 520 步的位姿、速度和车道。许可为 `both`、`increase` 或省略时，向 `-1` 道并线的轨迹在同一预设内一致。许可为 `none` 或 `decrease` 时，车辆留在原车道并停车。
+换道规划遵守[地图换道许可](network.md#换道许可)。[车流测试](../../../crates/movara-core/tests/demand.rs)要求固定路线经过两次换道抵达目标出口。[驾驶人测试](../../../crates/movara-core/tests/native_lane_change.rs)检查后方遮挡、观测延迟和快速接近的后车对并线决策的影响。
 
 [CARLA 的路网构建](https://github.com/carla-simulator/carla/blob/3ea166118d2c3c094b13b15c5b7a66a9a279998d/LibCarla/source/carla/trafficmanager/InMemoryMap.cpp)按航点的可换道方向建立相邻连接。SUMO 1.24.0 的 `netconvert` 默认导入双向各两车道直路时，单独切换 `laneChange` 的四种取值或省略该属性，生成的车道均未写出 `changeLeft` 和 `changeRight`。对照换道策略时应先核对两侧实际允许的方向和区间。以上绕障实验检验 Movara 的路网约束，LC2013 请求时机和后车响应另见[换道对照](sumo.md)。
 
@@ -62,7 +62,7 @@ SUMO 的默认换道模型 [LC2013](https://sumo.dlr.de/docs/Definition_of_Vehic
 
 场景导入时将道路转换为有向车道和连接关系，保留路口归属、信号控制与三维几何。运行时依据已编译的路网建立冲突关系。相同路口编号下可能同时有交叉口、旁通车道与不同标高的道路。只有通往同层机动车交叉冲突的无灯连接车道参加队列。车辆途经分段连接车道时，在入口处执行停车规则。缺少路口归属时，车辆继续遵守几何冲突让行规则。
 
-[跨地图测试](../../../crates/movara-core/tests/conflict_graph.rs) 从 OpenDRIVE 数据重新建网，改变道路编号、路口标识、原点与方向，检查到达顺序、停稳时长、独占放行和路线消耗。另用同编号的旁通车道和抬高 6 米的跨线桥检查误停车。真实地图用于回归测试，运行时规则无需识别地图名称。
+[路口验收](../../../crates/movara-core/tests/junction.rs)检查 MovaraNative 红灯停车时车头到停止线的有符号距离，并用 IDM 核对红灯右转时的横向通行、停车和汇入。[场景验收](../../../crates/movara-scene/tests/traffic_scene_acceptance.rs)检查让行线停车、环岛优先权和分层通行。
 
 ## 按风险安排验证
 

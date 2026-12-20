@@ -29,7 +29,7 @@ def zone(width, offset="", base='<width sOffset="0" a="4" b="0" c="0" d="0"/>'):
     </road>""")
 
 
-class OpenDriveChecks(unittest.TestCase):
+class XodrChecks(unittest.TestCase):
     def test_report_independent_link_and_landing_failures_at_once(self):
         issues = audit("""
         <road id="a" length="20"><lanes>

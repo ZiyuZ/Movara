@@ -8,7 +8,7 @@ use crate::contact::footprints_overlap;
 use crate::entity::Footprint;
 use crate::error::{CoreError, ensure_finite};
 use crate::math::{Pose3, Vec2, Vec3};
-use crate::road_network::are_vertically_separated;
+use crate::network::are_vertically_separated;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum Precipitation {

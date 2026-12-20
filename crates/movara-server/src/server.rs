@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use movara_core::{Command, CoreError, OpenDriveSession, OpenWorldTraffic, RoadNetwork};
+use movara_core::{CoreError, RoadNetwork, Session, World};
 
 use crate::ScenarioConfig;
 use crate::protocol::{
@@ -51,12 +51,12 @@ impl RunningServer {
     ) -> io::Result<Self> {
         config.dt = scenario.dt.unwrap_or(config.dt);
         let traffic = scenario
-            .open_world(network)
+            .build_world(network)
             .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))?;
-        Self::start_opendrive(config, traffic)
+        Self::start(config, traffic)
     }
 
-    pub fn start_opendrive(config: ServerConfig, traffic: OpenWorldTraffic) -> io::Result<Self> {
+    pub fn start(config: ServerConfig, traffic: World) -> io::Result<Self> {
         if !config.dt.is_finite() || config.dt <= 0.0 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -69,7 +69,7 @@ impl RunningServer {
 
         let state = Arc::new(Mutex::new(ServerState {
             initial: traffic.clone(),
-            session: OpenDriveSession::new(traffic),
+            session: Session::new(traffic),
             dt: config.dt,
             realtime: config.realtime,
             mode: RunMode::initial(config.realtime),
@@ -130,8 +130,8 @@ impl RunningServer {
 }
 
 struct ServerState {
-    initial: OpenWorldTraffic,
-    session: OpenDriveSession,
+    initial: World,
+    session: Session,
     dt: f64,
     realtime: bool,
     mode: RunMode,
@@ -142,7 +142,7 @@ impl ServerState {
         let session = &mut self.session;
         match request {
             ClientMessage::GetMap => {
-                return Ok(ServerMessage::OpenDriveMap {
+                return Ok(ServerMessage::Map {
                     network: session.traffic().network().clone(),
                 });
             }
@@ -152,7 +152,7 @@ impl ServerState {
                 });
             }
             ClientMessage::Reset => {
-                *session = OpenDriveSession::new(self.initial.clone());
+                *session = Session::new(self.initial.clone());
                 self.mode = RunMode::initial(self.realtime);
                 return Ok(ServerMessage::Snapshot {
                     snapshot: session.snapshot(),
@@ -163,92 +163,37 @@ impl ServerState {
         if let RunMode::Faulted(reason) = &self.mode {
             return Ok(halted_error("ServerHalted", reason.clone()));
         }
-        let result = match request {
-            ClientMessage::TriggerSuddenCross => {
-                return Ok(ServerMessage::SuddenCrossTriggered {
-                    triggered: session.trigger_sudden_cross(),
-                });
-            }
-            ClientMessage::SetTrafficModel { preset, params } => {
-                session.set_traffic_model(preset, params)?
-            }
-            ClientMessage::SetSignalController { config } => {
-                session.submit_command(Command::SetSignalController { config })?
-            }
-            ClientMessage::SetJunctionSignal {
-                junction_id,
-                timing,
-                override_mode,
-            } => session.submit_command(Command::SetJunctionSignal {
-                junction_id,
-                timing,
-                override_mode,
-            })?,
-            ClientMessage::AdvanceJunctionSignalPhase { junction_id } => {
-                session.submit_command(Command::AdvanceJunctionSignalPhase { junction_id })?
-            }
-            ClientMessage::SetEnvironment { environment } => {
-                session.set_environment(environment)?
-            }
-            ClientMessage::SpawnHazard {
-                kind,
-                position,
-                yaw,
-            } => {
-                let id = session.spawn_road_hazard(kind, position, yaw)?;
-                return Ok(ServerMessage::HazardSpawned { id });
-            }
-            ClientMessage::SpawnHazardAheadOfEgo { kind, distance_m } => {
-                let id = session.spawn_hazard_ahead_of_ego(kind, distance_m)?;
-                return Ok(ServerMessage::HazardSpawned { id });
-            }
-            ClientMessage::ClearHazards => session.clear_road_hazards(),
-            ClientMessage::Step { dt } => {
-                return session
-                    .step(dt.unwrap_or(self.dt))
-                    .map(|result| ServerMessage::StepAck { result });
-            }
+        match request {
+            ClientMessage::SubmitCommand { command } => Ok(match session.submit_command(command) {
+                Ok(result) => ServerMessage::CommandAck { result },
+                Err(error) => ServerMessage::Error {
+                    code: "CommandRejected".into(),
+                    message: error.to_string(),
+                    halted: false,
+                },
+            }),
+            ClientMessage::Step { dt } => session
+                .step(dt.unwrap_or(self.dt))
+                .map(|result| ServerMessage::StepAck { result }),
             ClientMessage::SetPaused { paused } => {
                 self.mode = if paused {
                     RunMode::Paused
                 } else {
                     RunMode::Running
                 };
-                return Ok(ServerMessage::Snapshot {
+                Ok(ServerMessage::Snapshot {
                     snapshot: session.snapshot(),
-                });
+                })
             }
-            ClientMessage::Hello { .. } => {
-                return Err(CoreError::InvalidParameter {
-                    field: "request".to_owned(),
-                    reason: "Hello is only allowed as the first message".to_owned(),
-                });
-            }
-            ClientMessage::SubmitCommand { command } if command.is_scenario_event_command() => {
-                return Ok(match session.submit_command(command) {
-                    Ok(result) => ServerMessage::CommandAck { result },
-                    Err(err) => ServerMessage::Error {
-                        code: "InvalidScenarioEvent".into(),
-                        message: err.to_string(),
-                        halted: false,
-                    },
-                });
-            }
-            ClientMessage::SubmitCommand { .. } => {
-                return Ok(ServerMessage::Error {
-                    code: "UnsupportedCommand".to_owned(),
-                    message: "use OpenDRIVE request messages".to_owned(),
-                    halted: false,
-                });
-            }
+            ClientMessage::Hello { .. } => Ok(ServerMessage::Error {
+                code: "ProtocolError".into(),
+                message: "Hello is only allowed as the first message".into(),
+                halted: false,
+            }),
             ClientMessage::GetMap | ClientMessage::GetSnapshot | ClientMessage::Reset => {
                 unreachable!()
             }
-            ClientMessage::RegisterScenarioEvents { .. }
-            | ClientMessage::TriggerScenarioEventNow { .. }
-            | ClientMessage::CancelScenarioEvent { .. } => unreachable!("request was normalized"),
-        };
-        Ok(ServerMessage::CommandAck { result })
+        }
     }
 }
 
@@ -278,10 +223,7 @@ impl ServerState {
 
     fn respond(&mut self, role: ClientRole, request: ClientMessage) -> ServerMessage {
         if role == ClientRole::Observer
-            && !matches!(
-                request,
-                ClientMessage::Hello { .. } | ClientMessage::GetMap | ClientMessage::GetSnapshot
-            )
+            && !matches!(request, ClientMessage::GetMap | ClientMessage::GetSnapshot)
         {
             return match &self.mode {
                 RunMode::Faulted(reason) => halted_error("ServerHalted", reason.clone()),
@@ -292,7 +234,7 @@ impl ServerState {
                 },
             };
         }
-        self.handle(request.into_command_request())
+        self.handle(request)
             .unwrap_or_else(|err| self.halt("CoreError", err.to_string()))
     }
 
@@ -415,7 +357,7 @@ fn serve_client(stream: TcpStream, state: &Mutex<ServerState>, shutdown: &Atomic
         Ok(hello) => hello,
         Err(err) => {
             if err.kind() == io::ErrorKind::InvalidData {
-                reject_frame(&mut stream, state, shutdown, err.to_string());
+                reject_frame(&mut stream, None, err.to_string());
             }
             return;
         }
@@ -423,8 +365,7 @@ fn serve_client(stream: TcpStream, state: &Mutex<ServerState>, shutdown: &Atomic
     let ClientMessage::Hello { role, .. } = hello else {
         reject_frame(
             &mut stream,
-            state,
-            shutdown,
+            None,
             "expected Hello as the first message".to_owned(),
         );
         return;
@@ -447,7 +388,8 @@ fn serve_client(stream: TcpStream, state: &Mutex<ServerState>, shutdown: &Atomic
                 Ok(request) => request,
                 Err(err) => {
                     if err.kind() == io::ErrorKind::InvalidData {
-                        reject_frame(&mut stream, state, shutdown, err.to_string());
+                        let critical = (role == ClientRole::CriticalDriver).then_some(state);
+                        reject_frame(&mut stream, critical, err.to_string());
                         return;
                     }
                     break;
@@ -478,18 +420,22 @@ fn serve_client(stream: TcpStream, state: &Mutex<ServerState>, shutdown: &Atomic
 
 fn reject_frame(
     stream: &mut ClientConnection<'_>,
-    state: &Mutex<ServerState>,
-    shutdown: &AtomicBool,
+    critical_session: Option<&Mutex<ServerState>>,
     mut message: String,
 ) {
-    // Keep a malformed request's diagnostic small enough to send to other clients.
     message.truncate(message.floor_char_boundary(1024));
-    let response = {
-        let mut state = state.lock().expect("server state mutex poisoned");
-        if shutdown.load(Ordering::SeqCst) {
-            return;
+    // Only a failed critical connection interrupts the shared simulation.
+    let response = if let Some(state) = critical_session {
+        state
+            .lock()
+            .expect("server state mutex poisoned")
+            .halt("ProtocolError", message)
+    } else {
+        ServerMessage::Error {
+            code: "ProtocolError".into(),
+            message,
+            halted: false,
         }
-        state.halt("ProtocolError", message)
     };
     // The peer may have already disconnected after sending the invalid frame.
     let _ = write_frame(stream, &response);

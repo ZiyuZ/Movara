@@ -1,8 +1,0 @@
-{
-  "version": 1,
-  "grid": true,
-  "roads": [
-    {"id": 1, "start": [-72, 0], "end": [72, 0], "forward": 2, "reverse": 2},
-    {"id": 2, "start": [0, 0], "end": [0, -48], "forward": 1, "reverse": 1}
-  ]
-}

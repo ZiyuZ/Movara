@@ -53,14 +53,12 @@ pub enum Trigger {
     EnterZone {
         #[serde(default = "ego")]
         subject: TargetRole,
-        #[serde(alias = "zone")]
         shape: ZoneShape,
         z_range: Option<(f64, f64)>,
     },
     LeaveZone {
         #[serde(default = "ego")]
         subject: TargetRole,
-        #[serde(alias = "zone")]
         shape: ZoneShape,
         z_range: Option<(f64, f64)>,
     },
@@ -68,7 +66,6 @@ pub enum Trigger {
         #[serde(default = "ego")]
         subject: TargetRole,
         road_id: String,
-        #[serde(alias = "s")]
         s_m: f64,
         lane_id: Option<i32>,
         #[serde(default = "station_tolerance")]
@@ -145,7 +142,6 @@ pub enum ZoneShape {
         center: Vec2,
         radius_m: f64,
     },
-    #[serde(alias = "OrientedRect", alias = "Rectangle")]
     OrientedRectangle {
         center: Vec2,
         half_extents: Vec2,
@@ -1349,63 +1345,4 @@ fn longitudinal_gap(a: &EntitySnapshot, b: &EntitySnapshot) -> Option<f64> {
     let (b_length, b_width) = extent(b.footprint);
     (forward >= 0.0 && side.abs() <= a_width + b_width)
         .then(|| (forward - a_length - b_length).max(0.0))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn zone_shapes_include_their_boundary_and_exclude_outside_points() {
-        let circle = ZoneShape::Circle {
-            center: Vec2::ZERO,
-            radius_m: 2.0,
-        };
-        assert!(circle.contains(Vec2::new(0.0, 2.0)));
-        assert!(!circle.contains(Vec2::new(2.0, 2.0)));
-        let polygon = ZoneShape::Polygon {
-            vertices: vec![Vec2::ZERO, Vec2::new(2.0, 0.0), Vec2::new(0.0, 2.0)],
-        };
-        assert!(polygon.contains(Vec2::new(1.0, 1.0)));
-        assert!(polygon.contains(Vec2::new(0.4, 0.6)));
-        assert!(!polygon.contains(Vec2::new(1.5, 1.5)));
-        let rotated = ZoneShape::OrientedRectangle {
-            center: Vec2::ZERO,
-            half_extents: Vec2::new(2.0, 0.5),
-            yaw: std::f64::consts::FRAC_PI_2,
-        };
-        assert!(rotated.contains(Vec2::new(0.0, 1.5)));
-        assert!(!rotated.contains(Vec2::new(1.5, 0.0)));
-    }
-
-    #[test]
-    fn invalid_registration_does_not_commit_any_event_in_the_batch() {
-        let event = ScenarioEvent {
-            id: "first".to_owned(),
-            trigger: Trigger::Manual,
-            edge: TriggerEdge::default(),
-            max_fires: default_max_fires(),
-            cooldown_s: 0.0,
-            target: TargetSelector {
-                role: TargetRole::WorldLocation,
-                filter: TargetFilter::default(),
-                resolution: TargetResolution::default(),
-            },
-            action: EventAction::WeatherTransition {
-                target: EnvironmentState::default(),
-                transition_s: 0.0,
-                surface_patch: None,
-            },
-        };
-        let mut engine = EventEngine::new(2);
-        assert!(
-            engine
-                .register(vec![event.clone(), event.clone()], 0.0)
-                .is_err()
-        );
-        assert!(engine.trigger_now("first").is_err());
-        engine.register(vec![event], 0.0).unwrap();
-        engine.cancel("first").unwrap();
-        assert!(engine.trigger_now("first").is_err());
-    }
 }

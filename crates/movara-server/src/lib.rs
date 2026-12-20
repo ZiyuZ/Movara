@@ -1,5 +1,4 @@
 //! `movara-server` library exposing the isomorphic wire protocol and TCP server runtime.
-
 pub mod protocol;
 mod scenario;
 pub mod server;

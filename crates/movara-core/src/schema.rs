@@ -6,16 +6,45 @@ use crate::contact::ActiveContact;
 use crate::entity::{ControlMode, EntityId, EntitySnapshot};
 use crate::environment::{EnvironmentState, RoadHazard};
 use crate::math::{Pose3, Vec3};
-use crate::motion::{PedestrianControl, VehicleControl};
 use crate::signal::{SignalColor, SignalGroup, SignalSnapshot};
 
-use crate::signal_control::{
+use crate::signal::{
     JunctionSignalOverride, JunctionSignalSnapshot, JunctionTiming, SignalControllerConfig,
 };
 
 /// Session command evaluated at a tick boundary.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Command {
+    SetSignCalendar {
+        calendar: crate::network::SignCalendar,
+    },
+    SetEnvironment {
+        environment: EnvironmentState,
+    },
+    SetTrafficModel {
+        preset: crate::TrafficModelPreset,
+        params: Option<crate::simulation::models::TrafficModelParams>,
+    },
+    SetTrafficHeterogeneity {
+        value: f64,
+    },
+    SetNativeDriverConfig {
+        config: crate::NativeDriverConfig,
+    },
+    SetPedestrianModel {
+        model: crate::PedestrianModel,
+    },
+    TriggerSuddenCross,
+    SpawnHazard {
+        kind: crate::HazardKind,
+        position: Vec3,
+        yaw: f64,
+    },
+    SpawnHazardAheadOfEgo {
+        kind: crate::HazardKind,
+        distance_m: f64,
+    },
+    ClearHazards,
     RegisterScenarioEvents {
         events: Vec<crate::ScenarioEvent>,
     },
@@ -25,7 +54,7 @@ pub enum Command {
     CancelScenarioEvent {
         event_id: String,
     },
-    /// Switch ego vehicle between `CoreRuleCruise`, `ExternalPhysics`, and `ExternalControl`.
+    /// Select rule-based cruise or external physics.
     SetEgoControlMode {
         entity_id: EntityId,
         mode: ControlMode,
@@ -35,17 +64,6 @@ pub enum Command {
         entity_id: EntityId,
         pose: Pose3,
         linear_velocity: Vec3,
-        angular_velocity: Vec3,
-    },
-    /// Reserved for direct kinematic control for a vehicle (requires `ExternalControl` mode).
-    SetVehicleControl {
-        entity_id: EntityId,
-        control: VehicleControl,
-    },
-    /// Reserved for direct planar control for a pedestrian (requires `ExternalControl` mode).
-    SetPedestrianControl {
-        entity_id: EntityId,
-        control: PedestrianControl,
     },
     /// Override or release a traffic signal group's lamp color.
     SetSignalOverride {
@@ -70,20 +88,18 @@ pub enum Command {
     },
 }
 
-impl Command {
-    pub fn is_scenario_event_command(&self) -> bool {
-        matches!(
-            self,
-            Self::RegisterScenarioEvents { .. }
-                | Self::TriggerScenarioEventNow { .. }
-                | Self::CancelScenarioEvent { .. }
-        )
-    }
+/// Data returned by commands with a domain-specific result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CommandOutcome {
+    Applied,
+    HazardSpawned { id: u64 },
+    SuddenCross { triggered: bool },
 }
 
 /// Immediate outcome of submitting a command.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CommandResult {
+    pub outcome: CommandOutcome,
     pub effective_tick: u64,
     pub state_version: u64,
 }
@@ -131,7 +147,7 @@ pub struct WorldSnapshot {
     pub signal_controller: SignalControllerConfig,
     /// Entities ordered by ascending [`EntityId`].
     pub entities: Vec<EntitySnapshot>,
-    /// Active accident contacts ordered by ascending [`ContactId`].
+    /// Active accident contacts ordered by ascending [`crate::ContactId`].
     pub active_contacts: Vec<ActiveContact>,
     #[serde(default)]
     pub environment: EnvironmentState,

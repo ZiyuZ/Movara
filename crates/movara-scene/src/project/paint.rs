@@ -8,7 +8,7 @@ pub(super) fn apply(
     change: &LayoutEdit,
 ) -> Result<Vec<Mark>, CoreError> {
     if !road.auto_junctions {
-        return Err(invalid("Choose a boundary on a drawn street"));
+        return Err(invalid("Choose a boundary on a drawn road"));
     }
     let s = &mut road.lane_sections[0];
     let side = if lane > 0 { &mut s.left } else { &mut s.right };
@@ -22,13 +22,13 @@ pub(super) fn apply(
         .ok_or_else(|| invalid("Choose a centre line or driving lane boundary"))?
         .road_marks;
     let (start, end, pattern, color, width) = match change {
-        LayoutEdit::StreetMarking {
+        LayoutEdit::RoadMarking {
             pattern,
             color,
             width,
             ..
         } => (0., road.length, pattern, color, *width),
-        LayoutEdit::StreetMarkingRange {
+        LayoutEdit::RoadMarkingRange {
             start,
             end,
             pattern,

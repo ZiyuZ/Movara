@@ -3,7 +3,8 @@ use super::RoadProject;
 use crate::invalid;
 use movara_core::{
     CoreError, JunctionTiming, LaneKey, RoadNetwork, TrafficModelPreset,
-    road_network::{RoutePolicy, SignCalendar, demand::Flow},
+    network::SignCalendar,
+    simulation::{RoutePolicy, demand::Flow},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -44,14 +45,14 @@ pub struct GeneratorSettings {
 #[serde(deny_unknown_fields)]
 pub struct DriverSettings {
     #[serde(default)]
-    pub classes: Vec<movara_core::traffic_model::DriverClass>,
+    pub classes: Vec<movara_core::simulation::models::DriverClass>,
     pub heterogeneity: f64,
     pub min_spawn_clearance_m: f64,
     pub cruise_speed_mps: f64,
 }
 impl Default for DriverSettings {
     fn default() -> Self {
-        let c = movara_core::TrafficFlowConfig::default();
+        let c = movara_core::WorldConfig::default();
         Self {
             classes: vec![],
             heterogeneity: c.heterogeneity,
@@ -147,7 +148,7 @@ pub struct WeatherPreset {
 #[serde(deny_unknown_fields)]
 pub struct TrafficPlan {
     #[serde(default)]
-    pub population: movara_core::road_network::population::Population,
+    pub population: movara_core::simulation::population::Population,
     #[serde(default)]
     pub presets: Vec<WeatherPreset>,
     #[serde(default)]
@@ -223,11 +224,11 @@ impl TrafficPlan {
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct TrafficPlans {
+pub struct TrafficPlanSet {
     pub active: usize,
     pub plans: Vec<TrafficPlan>,
 }
-impl Default for TrafficPlans {
+impl Default for TrafficPlanSet {
     fn default() -> Self {
         Self {
             active: 0,
@@ -235,7 +236,7 @@ impl Default for TrafficPlans {
         }
     }
 }
-impl TrafficPlans {
+impl TrafficPlanSet {
     pub fn validate(&self) -> Result<(), CoreError> {
         if self.active >= self.plans.len() {
             return Err(invalid("Choose a traffic plan"));
@@ -270,7 +271,7 @@ impl TrafficPlans {
             } else {
                 movara_core::EnvironmentState::from_presets(&p.weather, "Noon")?;
             }
-            movara_core::traffic_model::validate_driver_classes(&p.drivers.classes)?;
+            movara_core::simulation::models::validate_driver_classes(&p.drivers.classes)?;
             if !(0.0..=1.0).contains(&p.drivers.heterogeneity)
                 || [p.drivers.min_spawn_clearance_m, p.drivers.cruise_speed_mps]
                     .iter()
@@ -303,9 +304,9 @@ impl TrafficPlans {
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct PlanHistory {
-    current: TrafficPlans,
-    undo: Vec<TrafficPlans>,
-    redo: Vec<TrafficPlans>,
+    current: TrafficPlanSet,
+    undo: Vec<TrafficPlanSet>,
+    redo: Vec<TrafficPlanSet>,
 }
 impl PlanHistory {
     pub(super) fn is_default(&self) -> bool {
@@ -326,13 +327,13 @@ impl PlanHistory {
     }
 }
 impl RoadProject {
-    pub fn traffic_plans(&self) -> &TrafficPlans {
+    pub fn traffic_plans(&self) -> &TrafficPlanSet {
         &self.traffic.current
     }
     pub fn plan_history(&self) -> (bool, bool) {
         (!self.traffic.undo.is_empty(), !self.traffic.redo.is_empty())
     }
-    pub fn set_traffic_plans(&mut self, next: TrafficPlans) -> Result<(), CoreError> {
+    pub fn set_traffic_plans(&mut self, next: TrafficPlanSet) -> Result<(), CoreError> {
         next.validate()?;
         let h = &mut self.traffic;
         if h.current.plans == next.plans {
@@ -358,36 +359,5 @@ impl RoadProject {
             .ok_or_else(|| invalid("No traffic edit to restore"))?;
         to.push(std::mem::replace(&mut h.current, next));
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn plans_roundtrip_without_revising_layout() {
-        let mut p = RoadProject::blank("Test".into());
-        let original = p.base();
-        let mut book = p.traffic_plans().clone();
-        book.plans.push(TrafficPlan {
-            name: "Peak".into(),
-            cars: 39,
-            ..Default::default()
-        });
-        book.active = 1;
-        p.set_traffic_plans(book.clone()).unwrap();
-        assert_eq!(p.base(), original);
-        let copy = p.clone_project();
-        assert_eq!(copy.traffic_plans(), &book);
-        assert_eq!(copy.plan_history(), (false, false));
-        let mut restored: RoadProject =
-            serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
-        restored.move_plan_history(false).unwrap();
-        assert_eq!(restored.traffic_plans(), &TrafficPlans::default());
-        restored.move_plan_history(true).unwrap();
-        assert_eq!(restored.traffic_plans(), &book);
-        book.active = 2;
-        assert!(restored.set_traffic_plans(book).is_err());
-        assert_eq!(restored, p);
     }
 }

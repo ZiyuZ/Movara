@@ -1,8 +1,7 @@
 //! Closed-loop replay. Only initial positions and speeds are taken from SUMO.
-use movara_core::traffic_model::sumo::{Integration, Leader};
+use movara_core::simulation::models::sumo::{Integration, Leader};
 use movara_core::{
-    OpenWorldTraffic, RoadNetwork, SignalColor, SignalGroup, TrafficFlowConfig, TrafficModelPreset,
-    parse_xodr,
+    RoadNetwork, SignalColor, SignalGroup, TrafficModelPreset, World, WorldConfig, parse_xodr,
 };
 
 #[test]
@@ -80,7 +79,7 @@ fn red_light_approach_against_native_scheduled_stop() {
         ("Krauss", TrafficModelPreset::Krauss),
         ("IDM", TrafficModelPreset::IdmStandard),
     ] {
-        let cfg = TrafficFlowConfig {
+        let cfg = WorldConfig {
             traffic_model: model,
             cruise_speed_mps: 10.0,
             min_spawn_clearance_m: 30.0,
@@ -89,12 +88,8 @@ fn red_light_approach_against_native_scheduled_stop() {
             heterogeneity: 0.0,
             ..Default::default()
         };
-        let mut world = OpenWorldTraffic::new_at_cruise(
-            RoadNetwork::from_opendrive(&road, 2.5).unwrap(),
-            cfg,
-            42,
-        )
-        .unwrap();
+        let mut world =
+            World::new_at_cruise(RoadNetwork::from_xodr(&road, 2.5).unwrap(), cfg, 42).unwrap();
         world.set_signal_override(SignalGroup::EastWest, Some(SignalColor::Red));
         let mut p = model.default_params();
         p.dawdle = 0.0;
@@ -178,15 +173,15 @@ fn zero_speed_successor_does_not_trap_through_traffic() {
         <lanes><laneSection s="0"><right><lane id="-1" type="driving"><link><predecessor id="-1"/></link>
         <width sOffset="0" a="3.5" b="0" c="0" d="0"/><speed sOffset="0" max="0" unit="m/s"/></lane></right></laneSection></lanes>
       </road></OpenDRIVE>"#).unwrap();
-    let net = RoadNetwork::from_opendrive(&road, 2.5).unwrap();
+    let net = RoadNetwork::from_xodr(&road, 2.5).unwrap();
     assert_eq!(net.driving_lanes[0].successors, vec![1]);
-    let config = TrafficFlowConfig {
+    let config = WorldConfig {
         target_vehicle_count: 1,
         target_cyclist_count: Some(0),
         heterogeneity: 0.0,
         ..Default::default()
     };
-    let mut traffic = OpenWorldTraffic::new(net, config, 42).unwrap();
+    let mut traffic = World::new(net, config, 42).unwrap();
     for _ in 0..100 {
         traffic.step(0.1).unwrap();
         assert!(traffic.vehicles().iter().all(|car| car.lane_index == 0));
@@ -234,7 +229,7 @@ fn six_vehicle_green_discharge() {
         };
         // The open-world seeder also puts six cars on the long downstream
         // section. They clear the junction during red and cannot respawn.
-        let cfg = TrafficFlowConfig {
+        let cfg = WorldConfig {
             traffic_model: model,
             cruise_speed_mps: 10.,
             min_spawn_clearance_m: 30.,
@@ -243,12 +238,8 @@ fn six_vehicle_green_discharge() {
             heterogeneity: 0.,
             ..Default::default()
         };
-        let mut w = OpenWorldTraffic::new_at_cruise(
-            RoadNetwork::from_opendrive(&road, 2.5).unwrap(),
-            cfg,
-            42,
-        )
-        .unwrap();
+        let mut w =
+            World::new_at_cruise(RoadNetwork::from_xodr(&road, 2.5).unwrap(), cfg, 42).unwrap();
         let mut p = model.default_params();
         p.dawdle = 0.;
         w.set_traffic_params(p).unwrap();

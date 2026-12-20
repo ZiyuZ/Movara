@@ -2,31 +2,21 @@
 //!
 //! Pure-Rust, single-world, deterministic traffic & pedestrian simulation core.
 //! Zero GUI, physics engine, or language-binding dependencies.
-
-pub mod carla_tm;
-pub mod conflict_graph;
 pub mod contact;
 pub mod entity;
 pub mod environment;
-pub mod events;
-pub use events::{
-    EventAction, EventEngine, EventPhase, LaneSide, ScenarioEvent, TargetFilter, TargetResolution,
-    TargetRole, TargetSelector, Trigger, TriggerEdge, ZoneShape,
-};
 pub mod error;
+pub mod events;
 pub mod math;
-pub mod motion;
+pub mod network;
 pub mod opendrive;
-mod opendrive_session;
 pub mod road_layout;
-pub mod road_network;
 pub mod schema;
+pub mod session;
 pub mod sight;
 pub mod signal;
-pub mod signal_control;
-pub mod traffic_model;
+pub mod simulation;
 
-pub use conflict_graph::{ConflictGraph, ConflictKind, ConflictZone};
 pub use contact::ActiveContact;
 pub use entity::{
     ContactId, ControlMode, EntityId, EntityKind, EntitySnapshot, Footprint, MotionStatus,
@@ -36,36 +26,39 @@ pub use environment::{
     EnvironmentState, HazardKind, Precipitation, RoadHazard, SurfacePatch, SurfacePatchShape,
 };
 pub use error::CoreError;
-pub use math::{DeterministicRng, Pose3, Quat, Vec2, Vec3};
-pub use motion::{
-    PedestrianControl, PedestrianMotionParams, PedestrianMotionState, PedestrianStepOutput,
-    PoseSample, VehicleControl, VehicleKinematicsParams, VehicleMotionState, VehicleStepOutput,
+pub use events::{
+    EventAction, EventEngine, EventPhase, LaneSide, ScenarioEvent, TargetFilter, TargetResolution,
+    TargetRole, TargetSelector, Trigger, TriggerEdge, ZoneShape,
 };
-pub use opendrive::{OpenDriveMap, parse_xodr, parse_xodr_file};
-pub use opendrive_session::OpenDriveSession;
+pub use math::{DeterministicRng, Pose3, Vec2, Vec3};
+pub use network::conflict_graph::{ConflictGraph, ConflictKind, ConflictZone};
+pub use network::{
+    Crosswalk3D, DirectedLane, LaneKey, RoadNetwork, SignalMarker3D, SignalizedJunction,
+    TrafficSign, are_vertically_separated,
+};
+pub use opendrive::{XodrDocument, parse_xodr, parse_xodr_file};
 pub use road_layout::{
     ContactPoint, CubicPoly, CurveSample3D, JunctionConnection, JunctionLaneLink, JunctionSpec,
     LaneDirection, LaneLayer, LaneLinks, LaneSection, LaneSpec, LinkElementType, PlanGeometry,
     PlanGeometryKind, RoadLayout, RoadLinkTarget, RoadObjectSpec, RoadSpec, SignalSpec,
 };
-pub use road_network::{
-    AgentAction, BrakeConfig, Crosswalk3D, DirectedLane, LaneChange, LaneKey, LongitudinalStep,
-    NativeConfig, NativeImpact, NativeObservation, NativeStep, NetworkVehicle, OpenWorldTraffic,
-    PedestrianModel, PerceptionConfig, RoadNetwork, SidewalkPosition, SignalMarker3D,
-    SignalizedJunction, TrafficFlowConfig, TrafficSign, TrafficStepStats, WalkExit, WalkLeg,
-    WalkRoute, are_vertically_separated,
-};
-pub use schema::{Command, CommandResult, DomainEvent, StepResult, WorldSnapshot};
-pub use signal::{SignalColor, SignalGroup, SignalSnapshot};
-pub use signal_control::{
+pub use schema::{Command, CommandOutcome, CommandResult, DomainEvent, StepResult, WorldSnapshot};
+pub use session::Session;
+pub use signal::{
     ApproachDirection, JunctionDemand, JunctionPhase, JunctionSignalController,
     JunctionSignalOverride, JunctionSignalSnapshot, JunctionTiming, PhasingScheme, ProgressionAxis,
     SignalControlStrategy, SignalControllerConfig,
 };
-pub use traffic_model::{IdmParameters, TrafficModelPreset};
+pub use signal::{SignalColor, SignalGroup, SignalSnapshot};
+pub use simulation::models::{CarlaTmSettings, TrafficModelPreset};
+pub use simulation::{
+    AgentAction, BrakeConfig, ContactImpact, LaneChange, LongitudinalStep, NativeDriverConfig,
+    NativeDriverObservation, NativeDriverStep, Pedestrian, PedestrianModel, PerceptionConfig,
+    SidewalkPosition, TrafficStepStats, Vehicle, WalkExit, WalkLeg, WalkRoute, World, WorldConfig,
+};
 
 const _: fn() = || {
     fn assert_send<T: Send>() {}
-    assert_send::<OpenWorldTraffic>();
-    assert_send::<OpenDriveSession>();
+    assert_send::<World>();
+    assert_send::<Session>();
 };
