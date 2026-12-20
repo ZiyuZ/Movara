@@ -739,6 +739,28 @@ mod tests {
     }
 
     #[test]
+    fn fast_vehicle_stops_at_both_pedestrians_on_the_same_step() {
+        let walker = |id, y| {
+            let pose = Pose3::planar(0., y, 0.);
+            let mut body = Body::new(
+                id,
+                Footprint::Circle { radius: 0.35 },
+                1.7,
+                linear_samples(pose, pose, 1.),
+            );
+            body.can_stop = true;
+            body
+        };
+        let mut bodies = [car(3, -10., 15.), walker(2, -0.4), walker(1, 0.4)];
+        let hits = resolve(&mut bodies, 1., 0., 1);
+        assert_eq!(hits.len(), 2);
+        for (i, hit) in hits.iter().enumerate() {
+            assert_eq!((hit.first, hit.second), (1 + i as u64, 3));
+            near(hit.time_s, (10. - 1. - 0.35) / 25.);
+        }
+    }
+
+    #[test]
     fn external_body_keeps_its_original_sweep() {
         let mut ego = car(1, -5., 5.);
         ego.native_motor = false;

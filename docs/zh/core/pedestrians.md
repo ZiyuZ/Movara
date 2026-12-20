@@ -74,4 +74,4 @@ Rust 路网仿真通过 `OpenWorldTraffic::pedestrian_route` 查询两个 `Sidew
 
 [车辆遮挡实验](scenario_events.md#车辆遮挡下的行人突现)通过 `SuddenCross` 让已有行人从路侧跑出。车辆选择 `MovaraNative` 时，车辆按[观测历史](agents/braking.md#感知与反应)判断是否让行，接触检测始终使用实际轨迹。常规自动过街和其他控制器仍可访问全局状态。研究视线受限的外部策略时，调用方还需按观察车过滤全局快照。
 
-运行 `just verify-traffic` 检查[双向过街、排队与人车让行](../../../crates/movara-core/tests/phase2r_multimodal.rs)及[遮挡、无遮挡与跨层对照](../../../crates/movara-core/tests/occluded_crossing.rs)。比较模型时固定场景、人数、种子、步长和灯色。推荐分别记录到达路缘、开始横穿、首次可见、首次制动和离开冲突区的时刻。
+运行 `just verify-traffic` 检查[双向过街、排队与人车让行](../../../crates/movara-core/tests/multimodal.rs)及[遮挡、无遮挡与跨层对照](../../../crates/movara-core/tests/occluded_crossing.rs)。比较模型时固定场景、人数、种子、步长和灯色。推荐分别记录到达路缘、开始横穿、首次可见、首次制动和离开冲突区的时刻。

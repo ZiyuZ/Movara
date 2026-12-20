@@ -58,7 +58,7 @@ Gipps 按驾驶员时距将安全速度换算为加速度。Krauss 与 IDM 直�
 
 跟驰提议还会受到信号、标志、驾驶员反应、曲率、行人、场景事件与加速度变化率约束。自动车道车辆快照的 `acceleration` 为本步执行前后世界坐标速度向量之差除以步长，包含转向和坡度引起的变化。车辆初次生成或刚切换控制模式时该字段为零。评估常规纵向加速度时应对同一实体的标量速度做差分。原生车辆发生接触时只计算接触前的加速度。
 
-Rust 接口 `NetworkVehicle::longitudinal_step` 记录最近一次自动步进。比较 `following_speed`、`nominal_speed`、`requested_speed` 和车辆实际 `speed`，可分别检查真实前车、虚拟停车点、驾驶员与道路约束以及最终执行结果。紧急制动、路径遍历前的位移限制和扫掠裁剪分别记录。计数按车辆步累计，同一步可能发生多种干预。[逐车诊断](../python-api/session.md#逐车诊断)还记录最近前车、虚拟停车点与各次检查扣减的纵向位移。
+Rust 接口 `NetworkVehicle::longitudinal_step` 记录最近一次自动步进。比较 `following_speed`、`nominal_speed`、`requested_speed` 和车辆实际 `speed`，可分别检查真实前车、虚拟停车点、驾驶员与道路约束以及最终执行结果。紧急制动、路径遍历前的位移限制和扫掠裁剪分别记录。计数按车辆步累计，同一步可能发生多种干预。逐车诊断还记录最近前车、虚拟停车点与各次检查扣减的纵向位移。
 
 ### 可复现实验
 
@@ -79,7 +79,7 @@ Rust 接口 `NetworkVehicle::longitudinal_step` 记录最近一次自动步进�
 
 ## 验证标准
 
-- 静态冲突图在 `ScenarioBasic`、`TunnelAndBridge` 与 `USCityBlockBidirectional` 上建图耗时保持毫秒级（`< 50 ms`）。
+- 在 `ScenarioBasic`、`TunnelAndBridge` 与 `USCityBlockBidirectional` 上检查冲突区间的范围、排序与双向对应关系。单独记录建图耗时，目标为每图低于 50 毫秒。比较性能时固定机器、编译配置和并发负载。
 - 三张真实地图与合成斜交/Y 型合流测试中，各跟驰预设及满异质度（`heterogeneity = 1.0`）长时间运行满足：
   - 检查同层车辆 OBB 是否重叠。
   - 检查非红灯停滞、通行量和速度分布。

@@ -10,13 +10,13 @@
 
 | 模块 | 代码位置 | 职责 |
 | --- | --- | --- |
-| 仿真核心 | `crates/movara-core` | 维护地图、世界状态、主体行为、运动、接触、录制与检查点 |
+| 仿真核心 | `crates/movara-core` | 维护地图、世界状态、主体行为、运动、接触与实验事件 |
 | 独立服务端 | `crates/movara-server` | 无界面命令行入口与局域网多终端托管服务 |
-| Python 绑定 | `crates/movara-py` | 通过 `PyO3` 将核心暴露为 Python 进程内扩展模块 |
+| 运行会话 | `movara_core::OpenDriveSession` | 管理单一路网世界的时钟、命令和状态版本 |
 | [场景制作与编译](../scene/README.md) | `crates/movara-scene` | 工程编辑、道路编译、源地图与场景包路网读取 |
-| Python 接口 | `python/` | Python 高层封装、类型存根与实验脚本 |
+| Python 接口 | [接入规划](../python-api/README.md) | 暂停开发 |
 
-当前支持 Python 进程内无头运行与 TCP 服务器托管。下图描述[目标架构](../platform.md)中运行库与各宿主的关系。
+当前支持 Rust 进程内无头运行与 TCP 服务器托管。下图描述[目标架构](../platform.md)中运行库与各宿主的关系。
 
 ![核心与运行宿主的目标边界](../figures/core/architecture-overview.svg)
 
@@ -52,7 +52,7 @@
 
 ### 坐标系与转换边界
 
-`movara-core` 与 Python API 全程统一采用**右手 Z-up 坐标系**（单位为米，`+X` 朝东，`+Y` 朝北，`+Z` 朝上，航向角在 XY 平面逆时针从 `+X` 起算）。该约定与 OpenDRIVE 道路参考系以及二维平面几何完全一致，内核计算无需做轴向转换。
+`movara-core` 采用**右手 Z-up 坐标系**（单位为米，`+X` 朝东，`+Y` 朝北，`+Z` 朝上，航向角在 XY 平面逆时针从 `+X` 起算）。该约定与 OpenDRIVE 道路参考系以及二维平面几何完全一致，内核计算无需做轴向转换。
 
 实体状态保留完整三维位姿（位置 `(x, y, z)` 与三维姿态）。二维平面场景默认取 `z = 0` 且仅使用航向角，三维坡道与驾驶场景携带完整高程、俯仰角和侧倾角。
 
@@ -107,7 +107,7 @@
 
 ## 核心调用边界
 
-以下按职责描述目标操作。当前标准路口使用 `Simulation`，开放路网使用 `OpenWorldTraffic`，服务器以 `OpenDriveSession` 管理路网时钟和版本。完整检查点仍属规划。
+以下按职责描述目标操作。当前路网由 `RoadNetwork` 描述，交通参与者由 `OpenWorldTraffic` 管理，服务器以 `OpenDriveSession` 管理路网时钟和版本。完整检查点仍属规划。
 
 | 操作 | 职责 |
 | --- | --- |

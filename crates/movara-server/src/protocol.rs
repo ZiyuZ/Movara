@@ -1,4 +1,4 @@
-//! Wire protocol shared between `movara-server`, Python `RemoteSession`, and other clients.
+//! Wire protocol shared between `movara-server`, its clients.
 //!
 //! Framing: 4-byte big-endian unsigned payload length (`<= MAX_FRAME_BYTES`) followed by
 //! UTF-8 JSON encoding of [`ClientMessage`] or [`ServerMessage`].
@@ -8,8 +8,8 @@ use std::io::{self, Read, Write};
 use movara_core::traffic_model::TrafficModelParams;
 use movara_core::{
     Command, CommandResult, EntityId, EnvironmentState, HazardKind, JunctionSignalOverride,
-    JunctionTiming, RoadNetwork, SignalControllerConfig, StandardIntersection, StepResult,
-    TrafficModelPreset, Vec3, WorldSnapshot,
+    JunctionTiming, RoadNetwork, SignalControllerConfig, StepResult, TrafficModelPreset, Vec3,
+    WorldSnapshot,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
@@ -19,7 +19,7 @@ pub const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
 /// Role declared by a client during handshake.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ClientRole {
-    /// Interactive controller (e.g., Python experiment script or 2D console).
+    /// Interactive controller.
     Controller,
     /// Read-only observer.
     Observer,
@@ -115,9 +115,6 @@ pub enum ServerMessage {
         ego_entity_id: Option<EntityId>,
         paused: bool,
         faulted: Option<String>,
-    },
-    Map {
-        map: StandardIntersection,
     },
     OpenDriveMap {
         network: RoadNetwork,

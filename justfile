@@ -1,4 +1,4 @@
-rumdl *paths="AGENTS.md README.md README.zh-CN.md docs/en docs/zh docs/diagrams":
+rumdl *paths="AGENTS.md README.md README.zh-CN.md docs/en docs/zh docs/diagrams python/README.md":
     rumdl fmt {{ paths }}
     rumdl check --fix {{ paths }}
 
@@ -42,17 +42,13 @@ verify-sumo-native:
 verify-traffic:
     cargo test --locked -p movara-scene compiled_network_preserves_traffic_decisions
     cargo test --locked -p movara-core --test carla_reference --test sumo_reference --test sumo_lane_change -- --nocapture --test-threads=1
-    cargo test --locked -p movara-core --lib --test phase2_conflict_graph --test phase2q_lane_change --test phase2t_carla_tm_and_crossing --test phase2r_multimodal --test phase2u_scenario_events --test occluded_crossing --test native_braking --test native_lane_change
+    cargo test --locked -p movara-core --lib --test motion_and_contact --test hazards --test signals_and_ego --test signal_control --test traffic_signs --test conflict_graph --test lane_change --test carla_tm_crossing --test multimodal --test scenario_events --test occluded_crossing --test native_braking --test native_lane_change
 
 run-server *args="":
     cargo run -p movara-server -- {{ args }}
 
-test-python:
-    cargo build --locked -p movara-server
-    cd python && uv sync --locked --no-install-project && uv run --no-sync maturin develop --locked && uv run --no-sync pytest -q tests
+test-scripts:
     python3 -m unittest discover -s scripts
 
 check-wasm:
     cargo build --locked --target wasm32-unknown-unknown -p movara-core -p movara-scene --lib
-
-import? "workbench/prototype.just"

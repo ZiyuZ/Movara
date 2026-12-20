@@ -2,11 +2,6 @@
 /.cache/
 /.local/
 __pycache__/
-/python/.venv/
-/python/dist/
-/python/.pytest_cache/
-/python/.ruff_cache/
-/python/src/movara/*.so
 .ruff_cache/
 .rumdl_cache/
 

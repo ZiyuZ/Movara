@@ -10,17 +10,17 @@
 | [场景制作与编译](scene/README.md) | `crates/movara-scene` | 工程编辑命令行、道路编译、源地图与场景包路网读取 |
 | 独立服务端 | `crates/movara-server` | 无界面命令行运行与局域网多终端托管 |
 | [本地工作台](workbench.md) | `workbench/` | 工程入口、平面地图、道路检查与交通试跑 |
-| Python 绑定 | `crates/movara-py` | 通过 `PyO3` 导出进程内 Python 扩展模块 |
-| Python 接口 | `python/` | Python 本地与远程会话、实验配置、测试和性能基准 |
+| 辅助脚本 | `scripts/` | 路网检查、样例生成与独立单元测试 |
+| Python 接口 | `python/README.md` | 暂停开发，待核心与运行接口稳定后重接 |
 
-仓库根目录下维护唯一的 `Cargo.toml` Workspace，所有 Rust crate 共享同一份 `Cargo.lock` 与 `.cache/target` 构建目录。Python 包在 `python/pyproject.toml` 下由 `uv` 管理。
+仓库根目录下维护唯一的 `Cargo.toml` Workspace，所有 Rust crate 共享同一份 `Cargo.lock` 与 `.cache/target` 构建目录。仿真使用 `RoadNetwork`、`OpenWorldTraffic` 和 `OpenDriveSession`。核心和服务器均可独立于 Python 运行。
 
 ### 目录约定
 
 | 内容 | 目录 |
 | --- | --- |
-| Rust 核心与绑定 | `crates/` |
-| Python 源码、测试与文档 | `python/src/`、`python/tests/`、`docs/zh/python-api/` |
+| Rust 工作区 | `crates/` |
+| 脚本及其测试 | `scripts/` |
 | 可分发地图与场景样例 | `assets/maps/`、`assets/examples/` |
 | 构建产物与工具缓存 | `.cache/`（可随时清空重建，已忽略） |
 | 本机工作笔记与临时站点工程 | `.local/`（不纳入 Git） |
@@ -31,9 +31,9 @@
 
 ### 工作台开发与桌面联调
 
-工作台原型位于本地忽略目录 `workbench/`。仓库根目录的 justfile 按需加载 `workbench/prototype.just`，常规 Rust 构建和测试可独立执行。以下命令适用于已有原型的开发环境。
+工作台原型位于本地忽略目录 `workbench/`。原型的构建与回归入口独立于主工作区。以下命令适用于已有原型的开发环境。
 
-在 WSL 的 Linux 文件系统中安装 Rust、Bun、Node.js 和 just，执行 `just workbench`。Windows 浏览器打开 `http://localhost:4173/`。Vite 在同一端口提供界面和热更新，通过 `/session` 转发到本机回环地址上端口为 4174 的 Rust 服务。
+在 WSL 的 Linux 文件系统中安装 Rust、Bun、Node.js 和 just，通过本地原型的命令文件启动开发服务。Windows 浏览器打开 `http://localhost:4173/`。Vite 在同一端口提供界面和热更新，通过 `/session` 转发到本机回环地址上端口为 4174 的 Rust 服务。
 
 - 样式和支持 Fast Refresh 的 React 组件原位更新。重新创建画布时恢复当前工程的平移、缩放和绘制草稿。
 - 修改 Core、Scene 或原型宿主的 Rust 源码后自动构建。成功后，活动标签页在内存中暂存工程和撤销历史。宿主重启后自动重新连接，恢复工程、选中项、编辑视图和图层。交通试跑结束，返回 Scene。构建失败时保留运行中的宿主，在终端显示 Cargo 诊断。
@@ -64,36 +64,33 @@ React 负责面板与交互。高频帧直接更新渲染缓冲。平面地图�
 
 ## 开发命令
 
-在仓库根目录执行。首次构建前准备解释器，PyO3 需要与目标 Python 版本匹配。
+在仓库根目录执行以下命令。
 
 ```sh
-uv python install 3.14
-export UV_PYTHON=3.14
-export PYO3_PYTHON="$(uv python find 3.14)"
 just build
 just check
 just test
-just test-python
+just test-scripts
 ```
 
-`just build` 构建四个 Rust 包。`just test` 执行 Rust 单元、集成及文档测试。`just test-python` 先构建本地服务器，在 `python/.venv` 内安装当前扩展并运行 Python 测试，最后运行场景辅助脚本的独立测试。只运行脚本测试时可使用 `python3 -m unittest discover -s scripts`。
+`just build` 构建三个 Rust 包。`just test` 执行 Rust 单元、集成及文档测试。`just test-scripts` 执行 `python3 -m unittest discover -s scripts`，使用系统 Python 运行辅助脚本的独立测试。
 
 | 命令 | 用途 |
 | --- | --- |
 | `just fmt` | 格式化 Rust 代码 |
 | `just check` | 检查 Rust 格式、全部目标与 Clippy 诊断 |
 | `just verify-traffic` | 检查场景编译等价性、参考模型对照、感知、换道与制动 |
-| `just run-server --lockstep` | 启动独立服务器，默认为内置标准路口 |
+| `just run-server --lockstep --scene assets/examples/district.movara.json` | 在花园街区启动锁步服务器。也可用 `--opendrive` 指定路网文件 |
 | `cargo test -p movara-scene` | 检查道路编译、场景包和[命令行编辑](scene/cli.md) |
 | `just check-wasm` | 构建核心和场景库，先执行 `rustup target add wasm32-unknown-unknown` |
 | `just diagrams` | 用 Bun 生成设计图 |
 | `just rumdl` | 格式化并检查正式 Markdown 文档 |
 
-`.cache/target` 是工作区共享的构建目录。只改动部分模块时可用 `cargo test -p movara-core` 等命令缩小范围。复制工程时保留原始输入与 `.local/notes/`。本地扩展、虚拟环境和编译缓存需要在目标系统重新生成。私有地图位于 `.local/maps/<名称>/<名称>.xodr`。部分测试在地图缺失时跳过对应工况，验收时需另行记录实际覆盖范围。
+`.cache/target` 是工作区共享的构建目录。只改动部分模块时可用 `cargo test -p movara-core` 等命令缩小范围。复制工程时保留原始输入与 `.local/notes/`。脚本环境和编译缓存需要在目标系统重新生成。私有地图位于 `.local/maps/<名称>/<名称>.xodr`。部分测试在地图缺失时跳过对应工况，验收时需另行记录实际覆盖范围。
 
 ## 依赖选型与边界
 
-核心依赖以可分发的开源组件为主。OpenDRIVE 解析使用 `roxmltree`，交通接触使用核心轮廓检测。Python 通过 PyO3 和 maturin 构建原生模块，当前实体数组从字节缓冲复制。场景工程可以通过命令行独立修改，图形视图和硬件接入属于宿主。
+有合适的第三方库时直接采用，避免重复实现已有能力。核心依赖以可分发的开源组件为主。OpenDRIVE 解析使用 `roxmltree`，交通接触使用核心轮廓检测。场景工程可以通过命令行独立修改，图形视图和硬件接入属于宿主。
 
 ## 代码与语言规范
 
@@ -149,7 +146,7 @@ uv run scripts/audit_opendrive.py --strict-semantics --schema "$ODR/xsd_schema_f
 正式文档全部统一归口在根 `docs/` 下，按 `zh/` 与 `en/` 平级组织：
 
 - `docs/diagrams/` 保存图表渲染器与源码。
-- `docs/zh/` 与 `docs/en/` 组织平台、核心、场景、工作台、Python API 与图示。
+- `docs/zh/` 与 `docs/en/` 组织平台、核心、场景、工作台、Python 接口规划与图示。
 
 仓库根目录维护英文主入口 `README.md` 与中文入口 `README.zh-CN.md`。开发期以 `zh/` 中文文档为主维护，在 `en/` 保留占位说明，并于首个正式 Release 前同步生成完整英文文档。
 

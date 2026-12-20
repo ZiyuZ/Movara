@@ -95,24 +95,19 @@ fn separated(traffic: &OpenWorldTraffic) {
 
 #[test]
 fn enter_zone_checks_height_and_blends_weather_with_a_local_surface_patch() {
-    let mut sim = Simulation::new_empty(SimulationConfig::default()).unwrap();
-    let ego = sim
-        .spawn_vehicle(VehicleSpawnSpec {
-            kind: EntityKind::EgoVehicle,
-            control_mode: ControlMode::ExternalPhysics,
-            pose: Pose3 {
+    let mut world = open_world(false, 42);
+    world.set_ego_external_physics(true).unwrap();
+    world
+        .sync_ego_pose(
+            Pose3 {
                 position: Vec3::new(20.0, 0.0, 6.0),
-                ..Pose3::default()
+                ..Default::default()
             },
-            initial_speed: 0.0,
-            initial_steering_angle: 0.0,
-            length: 4.4,
-            width: 1.9,
-            height: 1.5,
-            params: VehicleKinematicsParams::default(),
-            lane_id: None,
-        })
+            Vec3::ZERO,
+        )
         .unwrap();
+    let mut sim = OpenDriveSession::new(world);
+    let ego = sim.ego_entity_id().unwrap();
     let target = EnvironmentState {
         fog_visibility_m: 30.0,
         ..EnvironmentState::default()
@@ -146,8 +141,8 @@ fn enter_zone_checks_height_and_blends_weather_with_a_local_surface_patch() {
         events: vec![event],
     })
     .unwrap();
-    assert!(fired(&sim.step_with_dt(0.25).unwrap().events).is_empty());
-    assert_eq!(sim.environment().fog_visibility_m, 2000.0);
+    assert!(fired(&sim.step(0.25).unwrap().events).is_empty());
+    assert_eq!(sim.traffic().environment().fog_visibility_m, 2000.0);
     sim.submit_command(Command::SyncExternalPose {
         entity_id: ego,
         pose: Pose3::planar(20.0, 0.0, 0.0),
@@ -155,25 +150,27 @@ fn enter_zone_checks_height_and_blends_weather_with_a_local_surface_patch() {
         angular_velocity: Vec3::ZERO,
     })
     .unwrap();
-    let first = sim.step_with_dt(0.25).unwrap();
+    let first = sim.step(0.25).unwrap();
     assert_eq!(fired(&first.events), ["fog"]);
     assert_eq!(sim.snapshot().events, first.events);
-    assert!((sim.environment().fog_visibility_m - 1507.5).abs() < 1e-8);
+    assert!((sim.traffic().environment().fog_visibility_m - 1507.5).abs() < 1e-8);
     assert!(
-        sim.effective_friction_at(patch.center)
-            < sim.effective_friction_at(Vec3::new(20.0, 0.0, 6.0))
+        sim.traffic().effective_friction_at(patch.center)
+            < sim
+                .traffic()
+                .effective_friction_at(Vec3::new(20.0, 0.0, 6.0))
     );
     let mut completed = false;
     for _ in 0..3 {
-        completed |= done(&sim.step_with_dt(0.25).unwrap().events, "fog");
+        completed |= done(&sim.step(0.25).unwrap().events, "fog");
     }
     assert!(completed);
-    assert_eq!(*sim.environment(), target);
+    assert_eq!(*sim.traffic().environment(), target);
 }
 
 #[test]
 fn chain_composition_edges_cooldown_and_cancellation_follow_logical_time() {
-    let mut sim = Simulation::new_empty(SimulationConfig::default()).unwrap();
+    let mut sim = OpenDriveSession::new(open_world(false, 42));
     let clear = EnvironmentState::default();
     let condition = Trigger::AllOf(vec![
         Trigger::AnyOf(vec![Trigger::Manual, Trigger::AtTime { time_s: 0.1 }]),
@@ -216,7 +213,7 @@ fn chain_composition_edges_cooldown_and_cancellation_follow_logical_time() {
             })
             .unwrap();
         }
-        let step = sim.step_with_dt(0.1).unwrap();
+        let step = sim.step(0.1).unwrap();
         sequence.extend(
             fired(&step.events)
                 .into_iter()
@@ -462,16 +459,6 @@ fn road_station_spawn_hazard_and_timed_signal_override() {
             duration_s: Some(0.1),
         },
     );
-    let mut sim = Simulation::new_empty(SimulationConfig::default()).unwrap();
-    let command = Command::RegisterScenarioEvents {
-        events: vec![hazard.clone()],
-    };
-    assert!(
-        sim.submit_command(command)
-            .unwrap_err()
-            .to_string()
-            .contains("requires an OpenDRIVE")
-    );
     register(&mut world, vec![hazard, signal]);
     world.step(0.02).unwrap();
     assert_eq!(fired(world.scenario_events()), ["hazard", "signal"]);
@@ -488,46 +475,6 @@ fn road_station_spawn_hazard_and_timed_signal_override() {
         world.junction_signals()[0].override_mode,
         JunctionSignalOverride::Auto
     );
-}
-
-#[test]
-fn built_in_manual_brake_uses_regular_motion_and_recovers_after_hold() {
-    let mut sim = Simulation::new_standard_intersection(SimulationConfig::default()).unwrap();
-    let ego = sim.ego_entity_id().unwrap();
-    let event = rule(
-        "manual-brake",
-        Trigger::Manual,
-        TargetRole::EntityById(ego),
-        EventAction::HardBrake {
-            decel_mps2: 6.0,
-            target_speed_mps: 1.0,
-            hold_s: 0.2,
-        },
-    );
-    sim.submit_command(Command::RegisterScenarioEvents {
-        events: vec![event],
-    })
-    .unwrap();
-    assert!(fired(&sim.step().unwrap().events).is_empty());
-    sim.submit_command(Command::TriggerScenarioEventNow {
-        event_id: "manual-brake".into(),
-    })
-    .unwrap();
-    assert_eq!(fired(&sim.step().unwrap().events), ["manual-brake"]);
-    let car = |sim: &Simulation| {
-        sim.snapshot()
-            .entities
-            .into_iter()
-            .find(|e| e.id == ego)
-            .unwrap()
-    };
-    assert!(car(&sim).brake_light);
-    let mut completed = false;
-    for _ in 0..90 {
-        completed |= done(&sim.step().unwrap().events, "manual-brake");
-    }
-    assert!(completed);
-    assert!(car(&sim).speed > 1.1);
 }
 
 #[test]

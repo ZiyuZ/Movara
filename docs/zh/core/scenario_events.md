@@ -2,12 +2,12 @@
 
 本文定义 Movara 内置的通用场景事件系统（Scenario Event System），包括三要素数据模型、触发条件体系、目标解析策略、动作集合、确定性执行时序以及跨端控制接口。
 
-本系统与 [事件与回调](../python-api/events.md) 分工明确：事件与回调负责将仿真中已经发生的领域事实交付给外部脚本，通用场景事件系统负责在 `movara-core` 内部按声明式规则触发并执行交通与环境干预。两者通过领域事件衔接。
+`movara-core` 按声明式规则触发并执行交通与环境干预，通过 `StepResult.events` 和 `WorldSnapshot.events` 交付触发、跳过和完成记录。
 
 ## 设计目标
 
 1. **三要素统一抽象**：将任意交通突发事件、局部天气突变与信号故障统一拆解为**触发条件（`Trigger`）**、**作用目标（`TargetSelector`）**与**执行动作（`EventAction`）**三部分，避免为单一场景硬编码独立分支。
-2. **双入口同源执行**：客户端 Debug 调试面板与 Python SDK、`scenario.json` 科研剧本共享同一套内核 `EventEngine`。调试面板按钮仅注册预设的手动事件，不维护独立的场景逻辑。
+2. **共用事件注册表**。`scenario.json` 和运行中提交的事件由同一套 `EventEngine` 执行。
 3. **写实与调试模式显式可控**：通过目标解析策略区分“仅使用当前真实存在的周边主体”与“无合规主体时在安全位置自动生成”。科研统计与高危交互演示在同一套动作实现下保持各自语义清晰。
 4. **确定性与可复现**：事件条件求值、目标筛选与临时主体生成均运行在固定逻辑步内，使用基于运行种子与事件标识派生的独立随机源，确保相同输入与种子在无头批跑与客户端中结果一致。
 
@@ -48,7 +48,7 @@ ScenarioEvent
 2. **事件触发与动作激活**：按注册顺序检查所有活跃事件的 `Trigger`。满足条件且通过冷却检查后，按 `TargetSelector` 解析目标并激活 `EventAction`，产出 `ScenarioEventTriggered` 或 `ScenarioEventSkipped` 领域事件。
 3. **活跃动作推进**：推进跨多步的持续动作（例如天气渐变、前车急刹保持、信号锁定倒计时与切道覆盖），动作结束时恢复默认控制并产出 `ScenarioEventCompleted`。
 4. **交通决策与运动更新**：常规车辆、非机动车与行人推进一个逻辑步，被事件覆盖的主体优先执行事件注入的控制意图，且仍受底层扫掠碰撞安全护盾与真实物理接触约束。
-5. **接触检测与快照产出**：统一检测接触与违规，将本步产生的场景事件记录写入 `StepResult` 与 `SimulationSnapshot`。
+5. **接触检测与快照产出**：统一检测接触与违规，将本步产生的场景事件记录写入 `StepResult` 与 `WorldSnapshot`。
 
 ## 触发条件体系（`Trigger`）
 
@@ -194,7 +194,7 @@ cargo test -p movara-core --lib visibility
 
 ### Rust 核心类型定义（`crates/movara-core/src/events.rs`）
 
-所有事件结构支持 `serde` 序列化与反序列化，作为 Rust 内核、`scenario.json`、Server JSON 协议与 Python SDK 的统一契约：
+所有事件结构支持 `serde` 序列化与反序列化，作为 Rust 内核、`scenario.json`、服务器 JSON 协议 的统一契约：
 
 ```rust
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -253,88 +253,17 @@ ScenarioEventCompleted {
 
 ### `scenario.json` 场景文件集成
 
-Python 的 `ScenarioConfig.to_json` 写出实验条件。`movara-server --scenario scenario.json --lockstep` 在内置路口加载该文件。加上 `--scene assets/examples/district.movara.json` 可在花园街区运行。工程文件决定路网，实验文件决定初始条件。
+工程文件决定路网，实验文件决定初始条件。在仓库根目录执行 `just run-server --scene assets/examples/district.movara.json --scenario scenario.json --lockstep`，可在花园街区加载实验。
 
-服务器按命令行、实验文件、内置默认值的优先级解析 `--seed`、`--dt`、`--traffic-model`。内置路口只接受默认的 `IdmStandard` 占位值，其他跟驰模型需要路网。文件中的 `name` 用于标识实验。`events` 缺省为空列表。
+服务器按命令行、实验文件、内置默认值的优先级解析 `--seed`、`--dt`、`--traffic-model`。文件中的 `name` 用于标识实验。`events` 缺省为空列表。
 
 服务器在接受连接前注册事件、设置信号控制器、应用环境并按声明顺序放置路障。天气参数通过核心计算附着系数，路网车辆按环境重新计算初速。实验顶层、环境、路障和信号控制器中的未知字段会使加载失败。重置恢复启动时的配置、路障和事件，不重新读取磁盘。
 
 建议在锁步模式下核对初始快照的 `environment`、`signal_controller`、`hazards` 与各路口信号，再检查首次推进的 `dt`。现有快照未包含完整实验清单，复现时还应保存工程输入、实验文件和命令行覆盖项。
 
-### Python SDK 使用示例
+### 事件复现
 
-#### 示例 1：进入高速指定路段触发团雾、暗冰与前车急刹链
-
-```python
-from movara import LocalSession
-from movara.events import Action, EventSpec, Target, TargetResolution, Trigger
-from movara.scenario import EnvironmentSpec
-
-session = LocalSession(dt=0.02, seed=42)
-
-# 1. 主车驶入高速指定桩号时平滑切换为团雾并叠加局部暗冰微区
-fog_event = EventSpec(
-    id="highway_fog_bank",
-    trigger=Trigger.reach_road_station(road_id="12", s_m=450.0, tolerance_m=5.0),
-    target=Target.world(),
-    action=Action.weather_transition(
-        environment=EnvironmentSpec(
-            sun_elevation_deg=35.0,
-            sun_azimuth_deg=45.0,
-            weather="Fog",
-            precip_intensity=0.0,
-            fog_visibility_m=28.0,
-            cloud_cover=0.9,
-            road_wetness=0.4,
-            snow_cover=0.0,
-        ),
-        transition_s=2.0,
-        surface_patch={"center": (470.0, 0.0, 0.0), "radius": 45.0, "friction_scale": 0.25},
-    ),
-)
-
-# 2. 团雾触发 1.5 秒后，前车急刹至停车（若前方无车则在安全距离内自动生成）
-brake_event = EventSpec(
-    id="lead_hard_brake_in_fog",
-    trigger=Trigger.after_event("highway_fog_bank", phase="Triggered", delay_s=1.5),
-    target=Target.lead_vehicle(max_distance_m=60.0, resolution=TargetResolution.EXISTING_OR_SPAWN),
-    action=Action.hard_brake(decel_mps2=7.5, target_speed_mps=0.0, hold_s=4.0),
-)
-
-session.register_events([fog_event, brake_event])
-```
-
-#### 示例 2：写实模式下的路口组合条件与行人鬼探头
-
-```python
-from movara.events import Action, EventSpec, Target, TargetResolution, Trigger
-
-approach_cond = Trigger.all_of([
-    Trigger.near_junction(junction_id=1, radius_m=35.0),
-    Trigger.speed_range(min_mps=8.0),
-])
-
-signal_fault = EventSpec(
-    id="junction_1_all_red",
-    trigger=approach_cond,
-    target=Target.world(),
-    action=Action.signal_override(junction_id=1, override_mode="HoldAllRed", duration_s=10.0),
-)
-
-real_sudden_cross = EventSpec(
-    id="real_ped_sudden_cross",
-    trigger=Trigger.after_event("junction_1_all_red", phase="Triggered", delay_s=0.6),
-    target=Target.roadside_pedestrian(
-        max_distance_m=30.0,
-        resolution=TargetResolution.EXISTING_ONLY,
-    ),
-    action=Action.sudden_cross(speed_mps=3.2, allow_cyclist=True),
-)
-
-session.register_events([signal_fault, real_sudden_cross])
-```
-
-若触发瞬间路口周边没有合规行人，内核不生成虚拟行人，而是发出 `ScenarioEventSkipped { event_id: "real_ped_sudden_cross", reason: "NoQualifyingTarget" }`，便于实验脚本精确统计自然暴露样本。
+[路网事件测试](../../../crates/movara-core/tests/scenario_events.rs)展示分层区域天气、事件链、急刹、切入、行人突穿与临时信号干预。[会话测试](../../../crates/movara-server/tests/road_session.rs)核对初始事件和 TCP 命令共用注册表，重置时只恢复启动输入。
 
 ## 客户端 Debug 面板集成边界
 

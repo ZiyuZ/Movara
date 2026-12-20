@@ -1,4 +1,4 @@
-//! Deterministic scenario triggers and action lifecycles shared by both traffic engines.
+//! Deterministic scenario triggers and action lifecycles for road network sessions.
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
@@ -296,7 +296,7 @@ fn positive(value: f64) -> Result<(), CoreError> {
 }
 
 impl ScenarioEvent {
-    fn validate(&self, opendrive: bool) -> Result<(), CoreError> {
+    fn validate(&self) -> Result<(), CoreError> {
         if self.id.trim().is_empty() {
             return Err(invalid("event ID must be nonempty"));
         }
@@ -305,7 +305,7 @@ impl ScenarioEvent {
             self.target.filter.min_distance_m,
             self.target.filter.max_distance_m,
         )?;
-        self.trigger.validate(opendrive)?;
+        self.trigger.validate()?;
         match &self.action {
             EventAction::SuddenCross { speed_mps, .. } => {
                 if let Some(speed) = speed_mps {
@@ -380,7 +380,7 @@ fn validate_optional_range(min: Option<f64>, max: Option<f64>) -> Result<(), Cor
 }
 
 impl Trigger {
-    fn validate(&self, opendrive: bool) -> Result<(), CoreError> {
+    fn validate(&self) -> Result<(), CoreError> {
         match self {
             Self::AtTime { time_s } => nonnegative(*time_s),
             Self::AfterDelay { delay_s } | Self::AfterEvent { delay_s, .. } => {
@@ -389,11 +389,6 @@ impl Trigger {
             Self::ReachRoadStation {
                 s_m, tolerance_m, ..
             } => {
-                if !opendrive {
-                    return Err(invalid(
-                        "ReachRoadStation requires an OpenDRIVE road network",
-                    ));
-                }
                 nonnegative(*s_m)?;
                 nonnegative(*tolerance_m)
             }
@@ -459,11 +454,11 @@ impl Trigger {
             }
             Self::AllOf(triggers) | Self::AnyOf(triggers) => {
                 for trigger in triggers {
-                    trigger.validate(opendrive)?;
+                    trigger.validate()?;
                 }
                 Ok(())
             }
-            Self::Not(trigger) => trigger.validate(opendrive),
+            Self::Not(trigger) => trigger.validate(),
             Self::Manual | Self::SignalStateIs { .. } => Ok(()),
         }
     }
@@ -555,15 +550,8 @@ pub(crate) trait EventWorld {
     fn apply_weather(&mut self, state: EnvironmentState, patch: Option<SurfacePatch>);
     fn apply_signal(&mut self, junction: u64, mode: JunctionSignalOverride) -> bool;
     fn lane_relation(&self, ego: EntityId, other: EntityId) -> Option<LaneRelation>;
-    fn road_station(&self, _id: EntityId) -> Option<(&str, i32, f64)> {
-        None
-    }
-    fn event_junction_distance(&self, id: u64, position: Vec3) -> Option<f64> {
-        self.event_signals()
-            .into_iter()
-            .find(|signal| signal.junction_id == id)
-            .map(|signal| (position.x - signal.x).hypot(position.y - signal.y))
-    }
+    fn road_station(&self, id: EntityId) -> Option<(&str, i32, f64)>;
+    fn event_junction_distance(&self, id: u64, position: Vec3) -> Option<f64>;
     fn activate_entity(
         &mut self,
         event: &ScenarioEvent,
@@ -571,7 +559,6 @@ pub(crate) trait EventWorld {
         rng: &mut DeterministicRng,
     ) -> Option<(EntityId, bool, ActiveAction)>;
     fn cut_in_progress(&self, id: EntityId) -> bool;
-    fn cancel_cut_in(&mut self, _id: EntityId) {}
     fn hazard_pose_ahead(&self, distance: f64) -> Option<Pose3>;
     fn event_hazards(&self) -> &[RoadHazard];
     fn insert_event_hazard(&mut self, kind: HazardKind, pose: Pose3) -> bool;
@@ -621,12 +608,8 @@ pub(crate) enum ActiveAction {
 
 impl ActiveAction {
     fn cancel(&self, world: &mut impl EventWorld) {
-        match *self {
-            Self::Signal { id, .. } => {
-                world.apply_signal(id, JunctionSignalOverride::Auto);
-            }
-            Self::CutIn { id, .. } => world.cancel_cut_in(id),
-            _ => {}
+        if let Self::Signal { id, .. } = *self {
+            world.apply_signal(id, JunctionSignalOverride::Auto);
         }
     }
 
@@ -654,7 +637,6 @@ impl ActiveAction {
             }),
             Self::CutIn { id, speed, brake } => {
                 let Some(car) = entity(*id) else {
-                    world.cancel_cut_in(*id);
                     return true;
                 };
                 if world.cut_in_progress(*id) {
@@ -777,12 +759,7 @@ impl EventEngine {
         }
     }
 
-    pub fn register(
-        &mut self,
-        events: Vec<ScenarioEvent>,
-        now: f64,
-        opendrive: bool,
-    ) -> Result<(), CoreError> {
+    pub fn register(&mut self, events: Vec<ScenarioEvent>, now: f64) -> Result<(), CoreError> {
         nonnegative(now)?;
         let mut ids: BTreeSet<_> = self
             .events
@@ -790,7 +767,7 @@ impl EventEngine {
             .map(|entry| entry.event.id.as_str())
             .collect();
         for event in &events {
-            event.validate(opendrive)?;
+            event.validate()?;
             if !ids.insert(&event.id) {
                 return Err(invalid(format!("duplicate event ID {}", event.id)));
             }
@@ -1423,11 +1400,11 @@ mod tests {
         let mut engine = EventEngine::new(2);
         assert!(
             engine
-                .register(vec![event.clone(), event.clone()], 0.0, false)
+                .register(vec![event.clone(), event.clone()], 0.0)
                 .is_err()
         );
         assert!(engine.trigger_now("first").is_err());
-        engine.register(vec![event], 0.0, false).unwrap();
+        engine.register(vec![event], 0.0).unwrap();
         engine.cancel("first").unwrap();
         assert!(engine.trigger_now("first").is_err());
     }

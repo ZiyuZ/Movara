@@ -1,6 +1,6 @@
 use movara_core::carla_tm::{Controller, Speed};
 
-// Captured by python/benchmarks/carla_tm_reference.py. Control received on
+// CARLA 1.0 Traffic Manager reference data. Control received on
 // frame n was computed from the previously reported state on frame n-1.
 #[test]
 fn replay_carla_1_0_pedals() {

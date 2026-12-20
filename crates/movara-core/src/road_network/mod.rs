@@ -32,7 +32,6 @@ pub use walking::{PedestrianModel, PedestrianPace};
 mod scenario;
 mod sign_conditions;
 mod signs;
-pub(crate) use pedestrians::sudden_cross_priority;
 pub use sign_conditions::{ConditionalSign, SignCalendar, SignWindow, SignalIndications};
 mod impacts;
 mod native;
@@ -1292,7 +1291,7 @@ impl OpenWorldTraffic {
         &self.sidewalk_cyclists
     }
 
-    /// Entity state shared by the OpenDRIVE Python and remote sessions.
+    /// Entity state shared by local and remote road network sessions.
     pub fn entity_snapshots(&self) -> Vec<EntitySnapshot> {
         let ego = self.vehicles.first().map(|first| first.id);
         let mut entities: Vec<_> = self

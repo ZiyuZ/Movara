@@ -1,4 +1,4 @@
-//! TCP server hosting one standard intersection or road network.
+//! TCP server for a shared road network session.
 
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -7,10 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use movara_core::{
-    Command, CommandResult, CoreError, EntityId, OpenDriveSession, OpenWorldTraffic, RoadNetwork,
-    Simulation, SimulationConfig, StepResult,
-};
+use movara_core::{Command, CoreError, OpenDriveSession, OpenWorldTraffic, RoadNetwork};
 
 use crate::ScenarioConfig;
 use crate::protocol::{
@@ -21,7 +18,8 @@ use crate::protocol::{
 #[derive(Debug, Clone)]
 pub struct ServerConfig {
     pub bind_addr: String,
-    pub sim_config: SimulationConfig,
+    /// Default step in seconds, also used for real-time pacing.
+    pub dt: f64,
     /// When true, a background pacing thread advances the simulation at fixed `dt` while unpaused.
     pub realtime: bool,
 }
@@ -30,7 +28,7 @@ impl Default for ServerConfig {
     fn default() -> Self {
         Self {
             bind_addr: "127.0.0.1:17890".to_owned(),
-            sim_config: SimulationConfig::default(),
+            dt: 0.02,
             realtime: false,
         }
     }
@@ -45,65 +43,34 @@ pub struct RunningServer {
 }
 
 impl RunningServer {
-    /// Bind TCP listener, initialize `Simulation::new_standard_intersection`, and start serving clients.
-    pub fn start(config: ServerConfig) -> io::Result<Self> {
-        Self::start_with_scenario(config, ScenarioConfig::default(), None)
-    }
-
     /// Resolve scenario overrides and validate the entire initial world before binding.
     pub fn start_with_scenario(
         mut config: ServerConfig,
         scenario: ScenarioConfig,
-        network: Option<RoadNetwork>,
+        network: RoadNetwork,
     ) -> io::Result<Self> {
-        if let Some(dt) = scenario.dt {
-            config.sim_config.dt = dt;
-        }
-        if let Some(seed) = scenario.seed {
-            config.sim_config.seed = seed;
-        }
-        if let Some(network) = network {
-            let traffic = scenario
-                .open_world(network, config.sim_config.seed)
-                .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))?;
-            return Self::start_opendrive(config, traffic);
-        }
-        let sim = scenario
-            .standard_world(config.sim_config)
+        config.dt = scenario.dt.unwrap_or(config.dt);
+        let traffic = scenario
+            .open_world(network)
             .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))?;
-        Self::start_world(
-            config,
-            ServerWorld::Standard {
-                sim: Box::new(sim),
-                scenario: Box::new(scenario),
-            },
-        )
+        Self::start_opendrive(config, traffic)
     }
 
     pub fn start_opendrive(config: ServerConfig, traffic: OpenWorldTraffic) -> io::Result<Self> {
-        if !config.sim_config.dt.is_finite() || config.sim_config.dt <= 0.0 {
+        if !config.dt.is_finite() || config.dt <= 0.0 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "dt must be finite and positive",
             ));
         }
-        Self::start_world(
-            config,
-            ServerWorld::OpenDrive(Box::new(OpenDriveWorld {
-                initial: traffic.clone(),
-                session: OpenDriveSession::new(traffic),
-            })),
-        )
-    }
-
-    fn start_world(config: ServerConfig, world: ServerWorld) -> io::Result<Self> {
         let listener = TcpListener::bind(&config.bind_addr)?;
         let addr = listener.local_addr()?;
         listener.set_nonblocking(true)?;
 
         let state = Arc::new(Mutex::new(ServerState {
-            world,
-            sim_config: config.sim_config,
+            initial: traffic.clone(),
+            session: OpenDriveSession::new(traffic),
+            dt: config.dt,
             realtime: config.realtime,
             mode: RunMode::initial(config.realtime),
         }));
@@ -114,7 +81,7 @@ impl RunningServer {
             realtime_thread: None,
         };
         if config.realtime {
-            let dt = Duration::try_from_secs_f64(config.sim_config.dt)
+            let dt = Duration::try_from_secs_f64(config.dt)
                 .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))?;
             if dt.is_zero() {
                 return Err(io::Error::new(
@@ -163,33 +130,15 @@ impl RunningServer {
 }
 
 struct ServerState {
-    world: ServerWorld,
-    sim_config: SimulationConfig,
+    initial: OpenWorldTraffic,
+    session: OpenDriveSession,
+    dt: f64,
     realtime: bool,
     mode: RunMode,
 }
 
-enum ServerWorld {
-    Standard {
-        sim: Box<Simulation>,
-        scenario: Box<ScenarioConfig>,
-    },
-    OpenDrive(Box<OpenDriveWorld>),
-}
-
-struct OpenDriveWorld {
-    initial: OpenWorldTraffic,
-    session: OpenDriveSession,
-}
-
-impl OpenDriveWorld {
-    fn respond(
-        &mut self,
-        mode: &mut RunMode,
-        config: SimulationConfig,
-        realtime: bool,
-        request: ClientMessage,
-    ) -> Result<ServerMessage, CoreError> {
+impl ServerState {
+    fn handle(&mut self, request: ClientMessage) -> Result<ServerMessage, CoreError> {
         let session = &mut self.session;
         match request {
             ClientMessage::GetMap => {
@@ -204,14 +153,14 @@ impl OpenDriveWorld {
             }
             ClientMessage::Reset => {
                 *session = OpenDriveSession::new(self.initial.clone());
-                *mode = RunMode::initial(realtime);
+                self.mode = RunMode::initial(self.realtime);
                 return Ok(ServerMessage::Snapshot {
                     snapshot: session.snapshot(),
                 });
             }
             _ => {}
         }
-        if let RunMode::Faulted(reason) = mode {
+        if let RunMode::Faulted(reason) = &self.mode {
             return Ok(halted_error("ServerHalted", reason.clone()));
         }
         let result = match request {
@@ -256,11 +205,11 @@ impl OpenDriveWorld {
             ClientMessage::ClearHazards => session.clear_road_hazards(),
             ClientMessage::Step { dt } => {
                 return session
-                    .step(dt.unwrap_or(config.dt))
+                    .step(dt.unwrap_or(self.dt))
                     .map(|result| ServerMessage::StepAck { result });
             }
             ClientMessage::SetPaused { paused } => {
-                *mode = if paused {
+                self.mode = if paused {
                     RunMode::Paused
                 } else {
                     RunMode::Running
@@ -273,6 +222,16 @@ impl OpenDriveWorld {
                 return Err(CoreError::InvalidParameter {
                     field: "request".to_owned(),
                     reason: "Hello is only allowed as the first message".to_owned(),
+                });
+            }
+            ClientMessage::SubmitCommand { command } if command.is_scenario_event_command() => {
+                return Ok(match session.submit_command(command) {
+                    Ok(result) => ServerMessage::CommandAck { result },
+                    Err(err) => ServerMessage::Error {
+                        code: "InvalidScenarioEvent".into(),
+                        message: err.to_string(),
+                        halted: false,
+                    },
                 });
             }
             ClientMessage::SubmitCommand { .. } => {
@@ -310,29 +269,6 @@ impl RunMode {
 }
 
 impl ServerState {
-    fn ego_entity_id(&self) -> Option<EntityId> {
-        match &self.world {
-            ServerWorld::OpenDrive(world) => world.session.ego_entity_id(),
-            ServerWorld::Standard { sim, .. } => sim.ego_entity_id(),
-        }
-    }
-
-    fn step(&mut self) -> Result<StepResult, CoreError> {
-        match &mut self.world {
-            ServerWorld::OpenDrive(world) => world.session.step(self.sim_config.dt),
-            ServerWorld::Standard { sim, .. } => sim.step(),
-        }
-    }
-
-    fn command_ack(sim: &Simulation) -> ServerMessage {
-        ServerMessage::CommandAck {
-            result: CommandResult {
-                effective_tick: sim.tick(),
-                state_version: sim.state_version(),
-            },
-        }
-    }
-
     fn halt(&mut self, code: &str, message: String) -> ServerMessage {
         if !matches!(self.mode, RunMode::Faulted(_)) {
             self.mode = RunMode::Faulted(message.clone());
@@ -356,137 +292,13 @@ impl ServerState {
                 },
             };
         }
-        let request = match request.into_command_request() {
-            ClientMessage::SubmitCommand { command } if command.is_scenario_event_command() => {
-                if let RunMode::Faulted(reason) = &self.mode {
-                    return halted_error("ServerHalted", reason.clone());
-                }
-                let outcome = match &mut self.world {
-                    ServerWorld::Standard { sim, .. } => sim
-                        .submit_command(command)
-                        .map(|result| ServerMessage::CommandAck { result }),
-                    ServerWorld::OpenDrive(world) => world
-                        .session
-                        .submit_command(command)
-                        .map(|result| ServerMessage::CommandAck { result }),
-                };
-                return outcome.unwrap_or_else(|err| ServerMessage::Error {
-                    code: "InvalidScenarioEvent".into(),
-                    message: err.to_string(),
-                    halted: false,
-                });
-            }
-            request => request,
-        };
-        let (sim, scenario) = match &mut self.world {
-            ServerWorld::Standard { sim, scenario } => (sim.as_mut(), scenario),
-            ServerWorld::OpenDrive(world) => {
-                return world
-                    .respond(&mut self.mode, self.sim_config, self.realtime, request)
-                    .unwrap_or_else(|err| self.halt("CoreError", err.to_string()));
-            }
-        };
-        let result = match (&self.mode, request) {
-            (_, ClientMessage::Hello { .. }) => {
-                return self.halt(
-                    "ProtocolError",
-                    "Hello is only allowed as the first message".to_owned(),
-                );
-            }
-            (_, ClientMessage::GetMap) => {
-                return ServerMessage::Map {
-                    map: sim.map().clone(),
-                };
-            }
-            (_, ClientMessage::GetSnapshot) => {
-                return ServerMessage::Snapshot {
-                    snapshot: sim.snapshot(),
-                };
-            }
-            (_, ClientMessage::Reset) => scenario.standard_world(self.sim_config).map(|fresh| {
-                *sim = fresh;
-                self.mode = RunMode::initial(self.realtime);
-                ServerMessage::Snapshot {
-                    snapshot: sim.snapshot(),
-                }
-            }),
-            (RunMode::Faulted(reason), _) => {
-                return halted_error("ServerHalted", reason.clone());
-            }
-            (_, ClientMessage::TriggerSuddenCross) => {
-                return ServerMessage::SuddenCrossTriggered {
-                    triggered: sim.trigger_sudden_cross(),
-                };
-            }
-            (_, ClientMessage::SetTrafficModel { .. }) => {
-                return ServerMessage::Error {
-                    code: "UnsupportedCommand".to_owned(),
-                    message: "traffic models require an OpenDRIVE map".to_owned(),
-                    halted: false,
-                };
-            }
-            (_, ClientMessage::SubmitCommand { command }) => sim
-                .submit_command(command)
-                .map(|result| ServerMessage::CommandAck { result }),
-            (_, ClientMessage::SetSignalController { config }) => sim
-                .set_signal_controller(config)
-                .map(|result| ServerMessage::CommandAck { result }),
-            (
-                _,
-                ClientMessage::SetJunctionSignal {
-                    junction_id,
-                    timing,
-                    override_mode,
-                },
-            ) => sim
-                .set_junction_signal(junction_id, timing, override_mode)
-                .map(|result| ServerMessage::CommandAck { result }),
-            (_, ClientMessage::AdvanceJunctionSignalPhase { junction_id }) => sim
-                .advance_junction_signal_phase(junction_id)
-                .map(|result| ServerMessage::CommandAck { result }),
-            (_, ClientMessage::SetEnvironment { environment }) => sim
-                .set_environment(environment)
-                .map(|()| Self::command_ack(sim)),
-            (
-                _,
-                ClientMessage::SpawnHazard {
-                    kind,
-                    position,
-                    yaw,
-                },
-            ) => sim
-                .spawn_road_hazard(kind, position, yaw)
-                .map(|id| ServerMessage::HazardSpawned { id }),
-            (_, ClientMessage::SpawnHazardAheadOfEgo { kind, distance_m }) => sim
-                .spawn_hazard_ahead_of_ego(kind, distance_m)
-                .map(|id| ServerMessage::HazardSpawned { id }),
-            (_, ClientMessage::ClearHazards) => {
-                sim.clear_road_hazards();
-                return Self::command_ack(sim);
-            }
-            (_, ClientMessage::Step { dt }) => match dt {
-                Some(dt) => sim.step_with_dt(dt),
-                None => sim.step(),
-            }
-            .map(|result| ServerMessage::StepAck { result }),
-            (_, ClientMessage::SetPaused { paused }) => {
-                self.mode = if paused {
-                    RunMode::Paused
-                } else {
-                    RunMode::Running
-                };
-                return ServerMessage::Snapshot {
-                    snapshot: sim.snapshot(),
-                };
-            }
-            (
-                _,
-                ClientMessage::RegisterScenarioEvents { .. }
-                | ClientMessage::TriggerScenarioEventNow { .. }
-                | ClientMessage::CancelScenarioEvent { .. },
-            ) => unreachable!("request was normalized"),
-        };
-        result.unwrap_or_else(|err| self.halt("CoreError", err.to_string()))
+        self.handle(request.into_command_request())
+            .unwrap_or_else(|err| self.halt("CoreError", err.to_string()))
+    }
+
+    fn advance(&mut self) -> Result<(), CoreError> {
+        self.session.step(self.dt)?;
+        Ok(())
     }
 }
 
@@ -621,7 +433,7 @@ fn serve_client(stream: TcpStream, state: &Mutex<ServerState>, shutdown: &Atomic
         let state = state.lock().expect("server state mutex poisoned");
         ServerMessage::Welcome {
             protocol_version: PROTOCOL_VERSION,
-            ego_entity_id: state.ego_entity_id(),
+            ego_entity_id: state.session.ego_entity_id(),
             paused: !matches!(state.mode, RunMode::Running),
             faulted: match &state.mode {
                 RunMode::Faulted(reason) => Some(reason.clone()),
@@ -696,7 +508,7 @@ fn run_realtime(state: &Mutex<ServerState>, shutdown: &AtomicBool, dt: Duration)
         let mut state = state.lock().expect("server state mutex poisoned");
         if !shutdown.load(Ordering::SeqCst)
             && matches!(state.mode, RunMode::Running)
-            && let Err(err) = state.step()
+            && let Err(err) = state.advance()
         {
             state.halt("CoreError", err.to_string());
         }

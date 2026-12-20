@@ -1,8 +1,7 @@
-//! Startup inputs written by Python ScenarioConfig.to_json.
+//! Startup inputs for a road network session.
 use movara_core::{
     Command, CoreError, EnvironmentState, HazardKind, OpenWorldTraffic, Precipitation, RoadNetwork,
-    ScenarioEvent, SignalControllerConfig, Simulation, SimulationConfig, TrafficFlowConfig,
-    TrafficModelPreset, Vec3,
+    ScenarioEvent, SignalControllerConfig, TrafficFlowConfig, TrafficModelPreset, Vec3,
 };
 use serde::Deserialize;
 
@@ -65,41 +64,12 @@ impl HazardSpec {
 }
 
 impl ScenarioConfig {
-    pub(crate) fn standard_world(&self, config: SimulationConfig) -> Result<Simulation, CoreError> {
-        if self.traffic_model.unwrap_or_default() != TrafficModelPreset::IdmStandard {
-            return Err(CoreError::InvalidParameter {
-                field: "traffic_model".into(),
-                reason: "non-default traffic models require a road network".into(),
-            });
-        }
-        let mut sim = Simulation::new_standard_intersection(config)?;
-        if !self.events.is_empty() {
-            sim.submit_command(Command::RegisterScenarioEvents {
-                events: self.events.clone(),
-            })?;
-        }
-        if let Some(controller) = self.signal_controller {
-            sim.set_signal_controller(controller)?;
-        }
-        if let Some(environment) = &self.environment {
-            sim.set_environment(environment.state()?)?;
-        }
-        for hazard in &self.hazards {
-            sim.spawn_road_hazard(hazard.kind, hazard.position(), hazard.yaw)?;
-        }
-        Ok(sim)
-    }
-
-    pub(crate) fn open_world(
-        self,
-        network: RoadNetwork,
-        seed: u64,
-    ) -> Result<OpenWorldTraffic, CoreError> {
+    pub(crate) fn open_world(self, network: RoadNetwork) -> Result<OpenWorldTraffic, CoreError> {
         let flow = TrafficFlowConfig {
             traffic_model: self.traffic_model.unwrap_or_default(),
             ..Default::default()
         };
-        let mut traffic = OpenWorldTraffic::new(network, flow, seed)?;
+        let mut traffic = OpenWorldTraffic::new(network, flow, self.seed.unwrap_or(42))?;
         if !self.events.is_empty() {
             traffic.submit_scenario_command(Command::RegisterScenarioEvents {
                 events: self.events,

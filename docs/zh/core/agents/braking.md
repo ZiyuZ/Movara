@@ -2,7 +2,7 @@
 
 本文说明本地 OpenDRIVE 路网和导入场景包中 `MovaraNative` 自动机动车的执行方式。其他跟驰预设保留各自的[冲突消解与位移约束](../conflict_resolution.md)。
 
-在客户端打开交通流面板，选择「Movara 原生」后展开「感知与制动」。[Python 本地会话](../../python-api/session.md#movaranative-制动与感知)和 Rust 的 `OpenWorldTraffic::set_native_config` 支持按车队或单车设置参数。运行中调整参数会保留已有观测、等待反应的采样帧、制动段和制动压力。感知参数改变时，下一步立即按新设置采样。修改车队配置会覆盖所有单车设置，即使提交的值与原车队默认值相同。
+通过 `OpenWorldTraffic::set_native_config` 按车队或单车设置参数。运行中调整参数会保留已有观测、等待反应的采样帧、制动段和制动压力。感知参数改变时，下一步立即按新设置采样。修改车队配置会覆盖所有单车设置。
 
 一次未能停车的事件需要回答三个问题。驾驶员何时获得了足以判断危险的信息？驾驶员或控制器何时请求了多大的制动？在当时的车速和路面上，车辆实际能减速多少？
 
@@ -100,6 +100,6 @@ b_actual = min(brake_fraction × b_mechanical, b_grip)
 
 ### 复现范围
 
-[本地算例](../../../../python/benchmarks/native_braking.py)输出 SDK 版本、路网摘要、参数、种子、步长、初始状态和误差。对照实验还应保存仓库提交号及自定义策略动作。原生车流的入口选择与路由选择使用独立随机源。固定种子可重跑相同配置，改变策略后实际入场时刻和随机调用顺序仍可能变化。跨策略的长时交通流研究可额外固定出发清单和预热时段。
+运行[制动回归](../../../../crates/movara-core/tests/native_braking.rs)时记录路网、参数、种子、步长、初始状态和误差。对照实验还应保存仓库提交号及自定义策略动作。原生车流的入口选择与路由选择使用独立随机源。固定种子可重跑相同配置，改变策略后实际入场时刻和随机调用顺序仍可能变化。跨策略的长时交通流研究可额外固定出发清单和预热时段。
 
 [SUMO 的制动参数](https://sumo.dlr.de/docs/Car-Following-Models/index.html)和 [CARLA Traffic Manager 的控制输出](https://carla.readthedocs.io/en/latest/adv_traffic_manager/)各有自己的语义。保留上游版本、参数和原始轨迹，分别比较控制提议与实际执行。引入额外感知限制、制动响应或控制器干预的结果应单独标注，避免混入原生对照。

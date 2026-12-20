@@ -116,9 +116,13 @@ impl OpenWorldTraffic {
             let distance = stop - c.s_along_lane;
             let red = red_or_yellow(lane, signals);
             let committed = distance < -0.3;
+            let yields = self.lane_signs[next].must_yield(0., lanes[next].length);
+            // A yield approach can request a gap before the priority stream
+            // comes into range. Recheck while a comfortable stop is possible.
             if committed
                 || (front
                     && c.junction_grant == Some(next)
+                    && (!yields || distance <= c.speed.powi(2) / (2. * self.apparent_decel(c)))
                     && !red
                     && self.junction_exit_from(c, lane.index, next, occupied) == Exit::Clear)
             {
@@ -142,7 +146,6 @@ impl OpenWorldTraffic {
             if eta > 3.0 && distance > 10. {
                 continue;
             }
-            let yields = self.lane_signs[next].must_yield(0., lanes[next].length);
             pending.push((
                 (red, yields, since.to_bits(), c.id),
                 i,
@@ -295,6 +298,16 @@ mod tests {
         assert!(holds.contains_key(&1) && !holds.contains_key(&2));
         assert_eq!(holds[&1].blocker, Some(2));
         assert_eq!(holds[&1].reason, StopReason::JunctionQueue);
+        // The approach requesting first still has room to yield when the
+        // priority driver comes into range on the following tick.
+        let mut staggered = [car(1, 2), car(2, 0)];
+        staggered[0].s_along_lane = 2.;
+        staggered[0].speed = 6.;
+        world.junction_admission(&mut staggered[..1], &occupied, &world.signals);
+        assert_eq!(staggered[0].junction_grant, Some(3));
+        let holds = world.junction_admission(&mut staggered, &occupied, &world.signals);
+        assert_eq!(holds[&1].blocker, Some(2));
+        assert!(!holds.contains_key(&2));
         // In a different arrival order a yielding vehicle has already entered
         // and is waiting for a walker. The priority driver has yet to enter.
         let mut priority = [car(2, 0)];

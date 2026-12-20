@@ -7,7 +7,7 @@ use movara_server::{RunningServer, ScenarioConfig, ServerConfig};
 
 fn main() -> ExitCode {
     let mut config = ServerConfig::default();
-    let mut opendrive = None;
+    let mut scene = None;
     let mut scenario_path = None;
     let mut explicit_dt = None;
     let mut explicit_seed = None;
@@ -55,7 +55,7 @@ fn main() -> ExitCode {
                     eprintln!("error: expected a scene or OpenDRIVE file path");
                     return ExitCode::FAILURE;
                 };
-                opendrive = Some(std::path::PathBuf::from(path));
+                scene = Some(std::path::PathBuf::from(path));
             }
             "--scenario" => {
                 let Some(path) = args.next() else {
@@ -100,11 +100,11 @@ fn main() -> ExitCode {
     scenario.dt = explicit_dt.or(scenario.dt);
     scenario.seed = explicit_seed.or(scenario.seed);
     scenario.traffic_model = explicit_model.or(scenario.traffic_model);
-    let network = match opendrive
-        .as_deref()
-        .map(movara_scene::load_network)
-        .transpose()
-    {
+    let Some(path) = scene else {
+        eprintln!("error: supply a road network with --scene <path> or --opendrive <path>");
+        return ExitCode::FAILURE;
+    };
+    let network = match movara_scene::load_network(&path) {
         Ok(network) => network,
         Err(err) => {
             eprintln!("error: {err}");

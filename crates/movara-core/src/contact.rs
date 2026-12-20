@@ -19,20 +19,10 @@ pub struct ActiveContact {
 
 /// Swept motion trajectory of one entity across `[t_start, t_end]` within a logic step.
 #[derive(Debug, Clone, PartialEq)]
-pub struct SweptEntity {
+pub(crate) struct SweptEntity {
     pub id: EntityId,
     pub footprint: Footprint,
     pub samples: Vec<PoseSample>,
-}
-
-/// Earliest contact hit discovered in a sub-interval.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ContactHit {
-    /// Local time within the logic step `[0.0, dt]`.
-    pub time_in_step: f64,
-    /// Ordered pair `first < second`.
-    pub first: EntityId,
-    pub second: EntityId,
 }
 
 /// Static overlap test between two 2D footprints at given poses (SAT for OBB/OBB, OBB/Circle, Circle/Circle).
@@ -88,7 +78,7 @@ pub fn footprints_overlap(
 }
 
 /// Interpolate an entity pose along ordered `samples` at local time `t`.
-pub fn interpolate_pose(samples: &[PoseSample], t: f64) -> Pose3 {
+pub(crate) fn interpolate_pose(samples: &[PoseSample], t: f64) -> Pose3 {
     let next = samples.partition_point(|sample| sample.t <= t);
     if next == 0 {
         return samples[0].pose;
@@ -306,43 +296,4 @@ pub(crate) fn pair_contact(a: &SweptEntity, b: &SweptEntity, start: f64, end: f6
         b_samples.next_if(|sample| sample.t == hi);
         lo = hi;
     }
-}
-
-/// Detect the earliest contact between any pair of swept entities in `[t_min, t_max]`.
-///
-/// Requirements:
-/// - Ignore pairs already recorded in `existing_contacts`.
-/// - Must not miss high-speed tunneling across thin footprints (use swept segment / dense
-///   sub-sampling + bisection refinement to `<= 1e-6 s`).
-/// - Deterministic tie-breaking by `(first, second)` ascending `EntityId`.
-pub fn detect_earliest_contact(
-    entities: &[SweptEntity],
-    existing_contacts: &[ActiveContact],
-    t_min: f64,
-    t_max: f64,
-) -> Option<ContactHit> {
-    let mut ordered: Vec<_> = entities.iter().collect();
-    ordered.sort_by_key(|entity| entity.id);
-    let mut earliest: Option<ContactHit> = None;
-    for (index, a) in ordered.iter().enumerate() {
-        for b in &ordered[index + 1..] {
-            if existing_contacts
-                .iter()
-                .any(|contact| contact.first == a.id && contact.second == b.id)
-            {
-                continue;
-            }
-            let end = earliest.map_or(t_max, |hit| hit.time_in_step);
-            if let Some(time_in_step) = pair_contact(a, b, t_min, end)
-                && earliest.is_none_or(|hit| hit.time_in_step - time_in_step > 1e-6)
-            {
-                earliest = Some(ContactHit {
-                    time_in_step,
-                    first: a.id,
-                    second: b.id,
-                });
-            }
-        }
-    }
-    earliest
 }

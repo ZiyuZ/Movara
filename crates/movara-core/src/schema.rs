@@ -1,12 +1,11 @@
-//! Isomorphic command, event, and snapshot schema shared by `movara-core`,
-//! `movara-py`, and `movara-server`.
+//! Road network session commands, events and snapshots.
 
 use serde::{Deserialize, Serialize};
 
 use crate::contact::ActiveContact;
-use crate::entity::{ContactId, ControlMode, EntityId, EntitySnapshot};
+use crate::entity::{ControlMode, EntityId, EntitySnapshot};
 use crate::environment::{EnvironmentState, RoadHazard};
-use crate::math::{Pose3, Vec2, Vec3};
+use crate::math::{Pose3, Vec3};
 use crate::motion::{PedestrianControl, VehicleControl};
 use crate::signal::{SignalColor, SignalGroup, SignalSnapshot};
 
@@ -14,7 +13,7 @@ use crate::signal_control::{
     JunctionSignalOverride, JunctionSignalSnapshot, JunctionTiming, SignalControllerConfig,
 };
 
-/// Unified command submitted to `Simulation` at a tick boundary.
+/// Session command evaluated at a tick boundary.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Command {
     RegisterScenarioEvents {
@@ -38,21 +37,15 @@ pub enum Command {
         linear_velocity: Vec3,
         angular_velocity: Vec3,
     },
-    /// Submit direct kinematic control for a vehicle (requires `ExternalControl` mode).
+    /// Reserved for direct kinematic control for a vehicle (requires `ExternalControl` mode).
     SetVehicleControl {
         entity_id: EntityId,
         control: VehicleControl,
     },
-    /// Submit direct planar control for a pedestrian (requires `ExternalControl` mode).
+    /// Reserved for direct planar control for a pedestrian (requires `ExternalControl` mode).
     SetPedestrianControl {
         entity_id: EntityId,
         control: PedestrianControl,
-    },
-    /// Trigger an experimental pedestrian jaywalking stimulus across the roadway.
-    TriggerPedestrianJaywalk {
-        entity_id: EntityId,
-        target: Vec2,
-        speed: f64,
     },
     /// Override or release a traffic signal group's lamp color.
     SetSignalOverride {
@@ -109,37 +102,6 @@ pub enum DomainEvent {
     },
     ScenarioEventCompleted {
         event_id: String,
-    },
-    ContactStarted {
-        contact_id: ContactId,
-        tick: u64,
-        time_in_step: f64,
-        first: EntityId,
-        second: EntityId,
-    },
-    ContactEnded {
-        contact_id: ContactId,
-        tick: u64,
-        first: EntityId,
-        second: EntityId,
-    },
-    ControlModeChanged {
-        entity_id: EntityId,
-        from: ControlMode,
-        to: ControlMode,
-    },
-    PedestrianJaywalkTriggered {
-        entity_id: EntityId,
-        target: Vec2,
-        speed: f64,
-    },
-    PedestrianJaywalkCompleted {
-        entity_id: EntityId,
-    },
-    SignalChanged {
-        group: SignalGroup,
-        from: SignalColor,
-        to: SignalColor,
     },
 }
 

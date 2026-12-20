@@ -3,7 +3,7 @@ import { card, col, edge, flowDiagram, group, row } from '../../lib/index.ts';
 export default flowDiagram({
     out: { zh: 'docs/zh/figures/python/readme-diagram-1.svg' },
     width: 1200,
-    title: { zh: 'Python API 双模式接入架构' },
+    title: { zh: 'Python API 接入规划' },
     layout: row({ gap: 32, equalWidth: true, equalHeight: true }, [
         group('mode_pyo3', {
             tone: 'container',
@@ -13,12 +13,12 @@ export default flowDiagram({
                     height: 66,
                     tone: 'muted',
                     title: 'Python 实验脚本 / RL 循环',
-                    lines: ['movara.Simulation.from_scene(path) · sim.step(...)'],
+                    lines: ['路网加载 · 批量控制 · 步进'],
                 }),
                 card('py_bind', {
                     height: 48,
                     tone: 'accent',
-                    title: 'movara-py (PyO3 + 连续数组)',
+                    title: '进程内绑定与批量查询',
                     titleSize: 15,
                 }),
                 card('py_core', {
@@ -37,7 +37,7 @@ export default flowDiagram({
                     height: 66,
                     tone: 'muted',
                     title: 'Python 控制与观测脚本',
-                    lines: ['movara.connect(endpoint) · 事件触发 · 策略接管'],
+                    lines: ['连接会话 · 事件触发 · 策略接管'],
                 }),
                 card('lan_server', {
                     height: 112,
@@ -53,7 +53,7 @@ export default flowDiagram({
         edge('py_bind.bottom', 'py_core.top', { vertical: true }),
         edge('lan_script.bottom', 'lan_server.top', {
             vertical: true,
-            label: '二进制状态帧与命令',
+            label: '状态帧与命令',
             labelOffset: { dx: 82, dy: 4 },
         }),
     ],

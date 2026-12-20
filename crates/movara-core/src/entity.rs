@@ -2,10 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::math::{DeterministicRng, Pose3, Vec2, Vec3};
-use crate::motion::{
-    PedestrianMotionParams, PedestrianMotionState, VehicleKinematicsParams, VehicleMotionState,
-};
+use crate::math::{Pose3, Vec2, Vec3};
 
 /// Stable entity identifier (monotonically allocated, never reused within a run).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -36,7 +33,7 @@ pub enum ControlMode {
     CoreRuleCruise,
     /// Pose and velocity are synced from external physics (ego vehicle only).
     ExternalPhysics,
-    /// Controlled via explicit per-step external control commands (e.g., Python/RL).
+    /// Controlled via explicit per-step external control commands.
     ExternalControl,
 }
 
@@ -72,51 +69,11 @@ pub enum PedestrianBehaviorState {
     SidewalkWalk { waypoint_index: usize },
     WaitingAtCrosswalk { crosswalk_id: u32 },
     Crossing { crosswalk_id: u32, target: Vec2 },
-    Jaywalking { target: Vec2, speed: f64 },
     SuddenCross { target: Vec2, speed: f64 },
     SidewalkRide { waypoint_index: usize },
 }
 
-/// Kind-specific kinematic configuration and runtime state.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub enum EntityMotionModel {
-    Vehicle {
-        params: VehicleKinematicsParams,
-        state: VehicleMotionState,
-        /// Assigned straight lane ID for built-in rule cruise.
-        lane_id: Option<u32>,
-        /// Optional closed loop of waypoints (center cross + outer ring) for continuous rule cruise.
-        route_waypoints: Vec<Vec2>,
-        #[serde(default)]
-        ring_stop_wait: f64,
-    },
-    Pedestrian {
-        params: PedestrianMotionParams,
-        state: PedestrianMotionState,
-        behavior: PedestrianBehaviorState,
-        /// Closed loop of sidewalk corner/arm waypoints for routine walking.
-        patrol_waypoints: Vec<Vec2>,
-    },
-}
-
-/// Full internal entity state owned by `Simulation`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Entity {
-    pub id: EntityId,
-    pub kind: EntityKind,
-    pub control_mode: ControlMode,
-    pub motion_status: MotionStatus,
-    pub footprint: Footprint,
-    pub height: f64,
-    pub pose: Pose3,
-    pub linear_velocity: Vec3,
-    pub angular_velocity: Vec3,
-    pub acceleration: Vec3,
-    pub model: EntityMotionModel,
-    pub rng: DeterministicRng,
-}
-
-/// Flat read-only entity snapshot shared across `movara-core`, `movara-py`, and `movara-server`.
+/// Flat read-only entity snapshot shared by local and remote sessions.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct EntitySnapshot {
     pub id: EntityId,
@@ -142,41 +99,4 @@ pub struct EntitySnapshot {
     pub right_blinker: bool,
     /// Present only for pedestrians.
     pub pedestrian_behavior: Option<PedestrianBehaviorState>,
-}
-
-impl Entity {
-    /// Build a flat read-only snapshot of this entity.
-    pub fn to_snapshot(&self) -> EntitySnapshot {
-        let (speed, steering_angle, pedestrian_behavior) = match &self.model {
-            EntityMotionModel::Vehicle { state, .. } => {
-                (state.longitudinal_speed, state.steering_angle, None)
-            }
-            EntityMotionModel::Pedestrian {
-                state, behavior, ..
-            } => (state.velocity.length(), 0.0, Some(*behavior)),
-        };
-
-        let is_vehicle = matches!(&self.model, EntityMotionModel::Vehicle { .. });
-        let (sin, cos) = self.pose.yaw.sin_cos();
-        let longitudinal_acceleration = self.acceleration.x * cos + self.acceleration.y * sin;
-        EntitySnapshot {
-            id: self.id,
-            kind: self.kind,
-            control_mode: self.control_mode,
-            motion_status: self.motion_status,
-            footprint: self.footprint,
-            height: self.height,
-            pose: self.pose,
-            linear_velocity: self.linear_velocity,
-            angular_velocity: self.angular_velocity,
-            acceleration: self.acceleration,
-            speed,
-            steering_angle,
-            brake_light: is_vehicle
-                && (speed.abs() < 0.2 || longitudinal_acceleration * speed.signum() < -0.4),
-            left_blinker: is_vehicle && steering_angle > 0.18,
-            right_blinker: is_vehicle && steering_angle < -0.18,
-            pedestrian_behavior,
-        }
-    }
 }

@@ -1,4 +1,4 @@
-//! Phase 1B acceptance tests: OpenDRIVE traffic signal binding, red-light stopping,
+//! OpenDRIVE traffic signal binding, red-light stopping,
 //! external ego pose sync, and 3D vertical separation contact filtering.
 
 use std::{
@@ -12,9 +12,9 @@ use movara_core::traffic_model::{
 };
 use movara_core::{
     CoreError, EnvironmentState, Footprint, HazardKind, OpenWorldTraffic, PedestrianBehaviorState,
-    Pose3, RoadNetwork, SignalColor, SignalGroup, Simulation, SimulationConfig, SurfacePatch,
-    SurfacePatchShape, TrafficFlowConfig, TrafficModelPreset, Vec2, Vec3, are_vertically_separated,
-    parse_xodr, parse_xodr_file,
+    Pose3, RoadNetwork, SignalColor, SignalGroup, SurfacePatch, SurfacePatchShape,
+    TrafficFlowConfig, TrafficModelPreset, Vec2, Vec3, are_vertically_separated, parse_xodr,
+    parse_xodr_file,
 };
 
 #[test]
@@ -1191,11 +1191,11 @@ fn weather_presets_and_surface_patches_respect_elevation() {
         z_max: 6.1,
         friction_scale: 0.5,
     };
-    let mut sim = Simulation::new_empty(SimulationConfig::default()).expect("empty world");
+    let mut sim = short_junction_traffic();
     sim.set_environment(rain).expect("set rain");
     sim.set_surface_patches(vec![ice, bridge])
         .expect("set patches");
-    assert_eq!(sim.snapshot().environment, rain);
+    assert_eq!(*sim.environment(), rain);
     assert_eq!(sim.effective_friction_at(Vec3::ZERO), 0.25);
     assert_eq!(sim.effective_friction_at(Vec3::new(2.0, 1.0, 6.0)), 0.5);
     assert_eq!(sim.effective_friction_at(Vec3::new(0.0, 0.0, 3.0)), 0.68);
@@ -1207,7 +1207,7 @@ fn weather_presets_and_surface_patches_respect_elevation() {
         })
         .is_err()
     );
-    assert_eq!(sim.snapshot().environment, rain);
+    assert_eq!(*sim.environment(), rain);
 }
 
 #[test]

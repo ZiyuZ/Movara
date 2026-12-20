@@ -16,21 +16,14 @@ cargo run --locked -p movara-scene -- assets/examples/district.movara.json valid
 cargo run --locked -p movara-server -- --lockstep --bind 127.0.0.1:17890 --scene assets/examples/district.movara.json
 ```
 
-在另一个终端进入仓库根目录，使用已构建的 Python 环境连接。服务端默认锁步，读取快照不推进时间。
+服务端默认锁步，读取快照时逻辑时间保持不变。`--scene` 与 `--opendrive` 均接受路网输入路径。可另用 `--scenario` 指定[实验初态](scenario_events.md#scenariojson-场景文件集成)。
+
+独立的[路网会话测试](../../../crates/movara-server/tests/road_session.rs)会创建临时端口和一条带有信号与人行道的道路，用本地会话与 TCP 客户端对照步进、重连、故障和重置。
 
 ```sh
-cd python
-uv run --no-sync python - <<'PY'
-from movara import RemoteSession
-
-with RemoteSession() as session:
-    first = session.reset()
-    assert first["tick"] == 0
-    assert session.step()["to_tick"] == 1
-    assert session.reset() == first
-PY
+cargo test --locked -p movara-server --test road_session
 ```
 
 ## 验收标准
 
-标准路口与花园街区分别核对启动、首帧、单步、重置。带实验文件启动时核对环境、路障、信号和预设事件。客户端读取路网、多人控制和实验参数归档的缺口见[待办](../TODO.md)。
+测试路网与花园街区分别核对启动、首帧、单步、重置。带实验文件启动时核对环境、路障、信号和预设事件。客户端读取路网、多人控制和实验参数归档的缺口见[待办](../TODO.md)。

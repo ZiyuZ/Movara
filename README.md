@@ -12,7 +12,6 @@
   <p>
     <img src="https://img.shields.io/badge/platform-Linux-333333?style=flat-square" alt="Platform: Linux">
     <a href="Cargo.toml"><img src="https://img.shields.io/badge/core-Rust-dea584?style=flat-square" alt="Core: Rust"></a>
-    <a href="python/pyproject.toml"><img src="https://img.shields.io/badge/API-Python-3776AB?style=flat-square" alt="API: Python"></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-green?style=flat-square" alt="License: Apache-2.0"></a>
   </p>
 
@@ -27,7 +26,7 @@
 ---
 
 > [!IMPORTANT]
-> Movara is in a platform redesign. The current distribution runs headlessly. See the [workbench design](docs/zh/workbench.md). Architecture, APIs, and data formats are actively evolving. Complete English documentation will be synced for the first release. Active design specifications are currently maintained in Simplified Chinese.
+> Movara is in a platform redesign. The headless core and TCP server run a single road network model. Supply a road project, scene package or OpenDRIVE file when starting the server. See the [workbench design](docs/zh/workbench.md). Architecture, APIs, and data formats are actively evolving. Complete English documentation will be synced for the first release. Active design specifications are currently maintained in Simplified Chinese.
 
 ## Overview
 
@@ -37,7 +36,7 @@ The world is grounded in physical space, object geometry, and continuous motion,
 
 ## Run on Linux
 
-With stable Rust and a native linker, validate the district and start a lockstep server. See the [development guide](docs/zh/development.md) for Python and test dependencies.
+With stable Rust and a native linker, validate the district and start a lockstep server. See the [development guide](docs/zh/development.md) for test dependencies.
 
 ```sh
 cargo run --locked -p movara-scene -- assets/examples/district.movara.json validate
@@ -51,8 +50,8 @@ cargo run --locked -p movara-server -- --lockstep --scene assets/examples/distri
 | `crates/movara-core` | Simulation core, road network, agent logic, and contact detection |
 | [`crates/movara-scene`](docs/zh/scene/README.md) | Scene authoring CLI, road compilation and network loading |
 | `crates/movara-server` | Standalone headless runner and LAN session host |
-| `crates/movara-py` | Python (`PyO3`) binding layer |
-| `python/` | Python API package and experiment scripts |
+| `scripts/` | Standalone scene and OpenDRIVE tools |
+| [`python/`](python/README.md) | Placeholder for the Python API, paused until the core and session interfaces stabilize |
 | `docs/` | Requirements, architecture, roadmap, and diagrams (`zh/` & `en/`) |
 
 ## License

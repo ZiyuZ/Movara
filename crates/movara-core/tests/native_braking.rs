@@ -611,7 +611,7 @@ fn native_vehicle_can_give_a_roadside_cone_space_without_leaving_its_lane() {
             world.step(0.02).unwrap();
             let v = &world.vehicles()[0];
             let lateral = (v.pose.position.y - origin.y) * side;
-            assert!(lateral <= 1e-6 && lateral >= -0.8);
+            assert!((-0.8..=1e-6).contains(&lateral));
             if (v.pose.position.x - pos.x).abs() < 0.5 {
                 assert!(lateral < -0.18, "insufficient lateral clearance {lateral}");
                 clearance = true;

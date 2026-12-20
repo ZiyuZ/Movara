@@ -98,7 +98,7 @@ impl NetworkPedestrian {
     }
 }
 
-pub(crate) fn sudden_cross_priority(ego: Pose3, position: Vec3) -> (bool, f64) {
+fn sudden_cross_priority(ego: Pose3, position: Vec3) -> (bool, f64) {
     let (sin, cos) = ego.yaw.sin_cos();
     let dx = position.x - ego.position.x;
     let dy = position.y - ego.position.y;
@@ -1147,8 +1147,7 @@ impl OpenWorldTraffic {
                         }
                     }
                 }
-                PedestrianBehaviorState::Jaywalking { .. }
-                | PedestrianBehaviorState::SidewalkRide { .. } => {
+                PedestrianBehaviorState::SidewalkRide { .. } => {
                     unreachable!("invalid OpenDRIVE pedestrian state")
                 }
             }

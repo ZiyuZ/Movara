@@ -62,7 +62,7 @@ Movara 以本地工程为中心，面向道路场景制作、微观交通仿真�
 
 ## 本地试用
 
-工作台与三维渲染原型仅在本地开发环境提供。具备 `workbench/prototype.just` 时，在仓库根目录执行 `just workbench`，打开 `http://localhost:4173/`。开发环境与自动化测试见[开发指南](development.md#工作台开发与桌面联调)。以下步骤使用参数化道路工程和独立平面地图。后续各节描述完整工作台的设计。
+工作台与三维渲染原型仅在本地开发环境提供。具备 `workbench/prototype.just` 时，使用本地原型的 `workbench` 任务，打开 `http://localhost:4173/`。开发环境与自动化测试见[开发指南](development.md#工作台开发与桌面联调)。以下步骤使用参数化道路工程和独立平面地图。后续各节描述完整工作台的设计。
 
 1. 从首页或 **File → Example projects** 打开示例。选择 **Harbor Avenue** 体验多车道道路、路口和横道编辑，选择 **Town10 HD** 查看导入的城市路网，选择 **School Street** 查看分时限速与过街路径，选择 **Junction study** 查看改造后的路口，选择 **Road lab** 对比环岛和立体交叉，选择 **Willow Circle** 体验双车道环岛与渐变，选择 **Interchange Circuit** 仿真[三互通环线](#三互通环线)。也可以用 **Import Project** 选择 OpenDRIVE 的 `.xodr` 或 Movara v2 的 `.movara.json` 文件。右侧 **Source-only elements** 统计仅在源文件中保留的元素。
 2. 在平面图上滚轮缩放、拖动平移。单击路面，或在 **Explorer** 中双击道路定位。右侧 **Inspector** 随整路、车道或设施选择切换。更改字段后移开焦点或按 `Enter` 提交，按 `Esc` 放弃本次输入。`Ctrl+Z` 和 `Ctrl+Y` 分别撤销和重做。
@@ -301,13 +301,13 @@ Movara 以本地工程为中心，面向道路场景制作、微观交通仿真�
 
 ### 三维渲染原型
 
-在仓库根目录执行 `just render-probe`，打开 `http://localhost:4176/`。这个本地试验入口使用花园街区示例，独立于正在编辑的工程。启动时需要以下本机模型，文件均相对于 `.local/assets/`，由开发者单独提供。
+运行本地原型的 `render-probe` 任务，打开 `http://localhost:4176/`。这个本地试验入口使用花园街区示例，独立于正在编辑的工程。启动时需要以下本机模型，文件均相对于 `.local/assets/`，由开发者单独提供。
 
 - `carla/vehicles/citroenc3.glb`
 - `carla/vehicles/audietron.glb`
 - `vehicles/volkswagen_passat_b5.glb`
 
-Rust 从 `district.movara.json` 编译道路，使用固定种子生成 30 秒交通回放。默认仿真步长为 20 毫秒，每 40 毫秒采样车辆位姿和灯色。可用 `just render-probe 100 30` 分别设置计算频率与快照频率，单位均为 Hz。两者取正整数，快照频率不超过计算频率。到达每个采样时刻后发布第一个已完成的仿真步，记录实际步号和时间。显示刷新独立于两种频率。渲染端在相邻样本之间插值车辆位姿，灯色在采样时刻切换。建筑轮廓和树位来自 `district.scene.json`。立面、树冠、路缘、路口铺面和远景按示例生成，仅供视觉评估。座舱使用统一的示意模型，仪表和后视镜为静态外观。
+Rust 从 `district.movara.json` 编译道路，使用固定种子生成 30 秒交通回放。默认仿真步长为 20 毫秒，每 40 毫秒采样车辆位姿和灯色。可用 `render-probe 100 30` 分别设置计算频率与快照频率，单位均为 Hz。两者取正整数，快照频率不超过计算频率。到达每个采样时刻后发布第一个已完成的仿真步，记录实际步号和时间。显示刷新独立于两种频率。渲染端在相邻样本之间插值车辆位姿，灯色在采样时刻切换。建筑轮廓和树位来自 `district.scene.json`。立面、树冠、路缘、路口铺面和远景按示例生成，仅供视觉评估。座舱使用统一的示意模型，仪表和后视镜为静态外观。
 
 - 在 **Perspective** 中选择观察位置，左键旋转、右键平移、滚轮缩放。切换到 **Driver View** 后选择跟随车辆，在 **Front** 与 **Cockpit** 之间切换。车辆由回放驱动。拖动时间轴可以暂停在同一时刻比较视角和光照。
 - 右上角可切换光照、分辨率和阴影。默认优先 WebGPU，选择 WebGL2 将重新加载。底栏显示实际图形后端。点击帧率并选择 **Measure 10 seconds**，记录当前画布的像素尺寸、平均帧率和帧间隔分位数。该结果受浏览器调度与显示同步限制。

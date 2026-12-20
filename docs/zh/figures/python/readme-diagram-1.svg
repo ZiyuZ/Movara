@@ -1,20 +1,20 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="432" viewBox="0 0 1200 432" role="img" aria-labelledby="title desc">
-<title id="title">Python API 双模式接入架构</title>
-<desc id="desc">Python API 双模式接入架构</desc>
+<title id="title">Python API 接入规划</title>
+<desc id="desc">Python API 接入规划</desc>
 <defs>
 <marker id="arr" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="9" refX="10" refY="4.5" orient="auto"><path d="M0 0.5L10.5 4.5L0 8.5Z" fill="#177c79"/></marker>
 <marker id="gold" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="9" refX="10" refY="4.5" orient="auto"><path d="M0 0.5L10.5 4.5L0 8.5Z" fill="#93661f"/></marker>
 </defs>
 <rect width="100%" height="100%" rx="16" fill="#f8fafc"/>
 <g font-family="Microsoft YaHei, Noto Sans CJK SC, Segoe UI, sans-serif">
-<text x="36" y="42" font-size="22" fill="#243747" text-anchor="start" font-weight="600">Python API 双模式接入架构</text>
+<text x="36" y="42" font-size="22" fill="#243747" text-anchor="start" font-weight="600">Python API 接入规划</text>
 <rect x="36" y="80" width="548" height="316" rx="14" fill="#ffffff" stroke="#177c79" stroke-width="1.8"/>
 <text x="56" y="112" font-size="16.5" fill="#177c79" text-anchor="start" font-weight="600">模式一 · 进程内直连（PyO3）</text>
 <rect x="56" y="142" width="508" height="66" rx="10" fill="#f8fafc" stroke="#d2dde3" stroke-width="1.2"/>
 <text x="310" y="169.1" font-size="16" fill="#243747" text-anchor="middle" font-weight="600">Python 实验脚本 / RL 循环</text>
-<text x="310" y="193.1" font-size="13" fill="#607585" text-anchor="middle">movara.Simulation.from_scene(path) · sim.step(...)</text>
+<text x="310" y="193.1" font-size="13" fill="#607585" text-anchor="middle">路网加载 · 批量控制 · 步进</text>
 <rect x="56" y="234" width="508" height="48" rx="10" fill="#faf4e8" stroke="#e2d2b6" stroke-width="1.3"/>
-<text x="310" y="263.3" font-size="15" fill="#93661f" text-anchor="middle" font-weight="600">movara-py (PyO3 + 连续数组)</text>
+<text x="310" y="263.3" font-size="15" fill="#93661f" text-anchor="middle" font-weight="600">进程内绑定与批量查询</text>
 <rect x="56" y="308" width="508" height="68" rx="10" fill="#e8f2f1" stroke="#177c79" stroke-width="1.4"/>
 <text x="310" y="336.1" font-size="16" fill="#243747" text-anchor="middle" font-weight="600">movara-core（当前进程内）</text>
 <text x="310" y="360.1" font-size="13" fill="#607585" text-anchor="middle">步进释放 GIL · 内存检查点与分支</text>
@@ -22,7 +22,7 @@
 <text x="636" y="112" font-size="16.5" fill="#607585" text-anchor="start" font-weight="600">模式二 · 局域网接入运行实例（LAN）</text>
 <rect x="636" y="142" width="508" height="66" rx="10" fill="#f8fafc" stroke="#d2dde3" stroke-width="1.2"/>
 <text x="890" y="169.1" font-size="16" fill="#243747" text-anchor="middle" font-weight="600">Python 控制与观测脚本</text>
-<text x="890" y="193.1" font-size="13" fill="#607585" text-anchor="middle">movara.connect(endpoint) · 事件触发 · 策略接管</text>
+<text x="890" y="193.1" font-size="13" fill="#607585" text-anchor="middle">连接会话 · 事件触发 · 策略接管</text>
 <rect x="636" y="264" width="508" height="112" rx="10" fill="#e8f2f1" stroke="#177c79" stroke-width="1.4"/>
 <text x="890" y="302.6" font-size="16" fill="#243747" text-anchor="middle" font-weight="600">movara-server 实例</text>
 <text x="890" y="326.6" font-size="13" fill="#607585" text-anchor="middle">承载 movara-core</text>
@@ -30,6 +30,6 @@
 <path d="M310 208 L310 232" fill="none" stroke="#177c79" stroke-width="2" stroke-linecap="butt" stroke-linejoin="round" marker-end="url(#arr)"/>
 <path d="M310 282 L310 306" fill="none" stroke="#177c79" stroke-width="2" stroke-linecap="butt" stroke-linejoin="round" marker-end="url(#arr)"/>
 <path d="M890 208 L890 262" fill="none" stroke="#177c79" stroke-width="2" stroke-linecap="butt" stroke-linejoin="round" marker-end="url(#arr)"/>
-<text x="972" y="239" font-size="14.5" fill="#607585" text-anchor="middle">二进制状态帧与命令</text>
+<text x="972" y="239" font-size="14.5" fill="#607585" text-anchor="middle">状态帧与命令</text>
 </g>
 </svg>

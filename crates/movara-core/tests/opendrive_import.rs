@@ -1,4 +1,4 @@
-//! Phase 1A-1 acceptance tests for pure-Rust OpenDRIVE (1.4–1.9) parsing,
+//! Tests for OpenDRIVE (1.4–1.9) parsing,
 //! 3D elevation/pitch evaluation, directed lane topology, and open-boundary traffic flow.
 
 use std::f64::consts::FRAC_PI_2;

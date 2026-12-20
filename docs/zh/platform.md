@@ -27,7 +27,7 @@
 - [工程命令行](../../crates/movara-scene/src/bin/movara-scene/main.rs)现将读写、资源检查、预览摘要、编辑和编译串在一起。把需要跨入口共享的操作移到场景库。保留 [edit_draft](../../crates/movara-scene/src/road_project/authoring.rs) 的批量校验和原子修改语义。保存草稿与编译试跑分别校验。
 - [道路编译器](../../crates/movara-scene/src/road_project.rs)和 [OpenDRIVE 入口](../../crates/movara-scene/src/lib.rs)已经能生成同一种 `RoadNetwork`。先保留已验证的几何和连接计算。外部文件解析、单位和坐标转换归入导入环节，运行接口只接收内部数据。
 - [服务启动](../../crates/movara-server/src/main.rs)、[情境构造](../../crates/movara-server/src/scenario.rs)与[服务器状态](../../crates/movara-server/src/server.rs)目前共同承担默认值、覆盖、世界创建与重置。把这些执行规则集中到运行库，允许服务器先监听，再按请求创建工程与会话。
-- 标准路口当前使用 `Simulation`，路网使用 `OpenWorldTraffic` 和 [OpenDriveSession](../../crates/movara-core/src/opendrive_session.rs)。先统一运行入口、查询、命令结果与时钟语义。保留标准路口作为行为对照，逐项核对事件、信号、轨迹和接触后再合并内部实现。工作台按服务返回的能力启用操作。
+- 当前唯一的运行模型以 `RoadNetwork` 为输入，由 `OpenWorldTraffic` 推进混合交通，[OpenDriveSession](../../crates/movara-core/src/opendrive_session.rs) 维护时钟、版本和命令结果。独立服务器在监听前加载路网，多个连接访问同一会话。
 
 ## 工程导入与保存
 

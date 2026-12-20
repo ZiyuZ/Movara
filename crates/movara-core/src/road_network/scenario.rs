@@ -16,7 +16,7 @@ impl OpenWorldTraffic {
     pub fn submit_scenario_command(&mut self, command: Command) -> Result<(), CoreError> {
         match command {
             Command::RegisterScenarioEvents { events } => {
-                self.event_engine.register(events, self.event_time, true)
+                self.event_engine.register(events, self.event_time)
             }
             Command::TriggerScenarioEventNow { event_id } => {
                 self.event_engine.trigger_now(&event_id)

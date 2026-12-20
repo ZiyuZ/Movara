@@ -71,15 +71,15 @@ const scene = [{
     ],
 }];
 const python = [{
-    text: 'Python API',
+    text: 'Python API 规划',
     items: [
         link('概览', 'docs/zh/python-api/README'),
         link('运行模型', 'docs/zh/python-api/runtime'),
         link('连接与会话', 'docs/zh/python-api/session'),
         link('数据与控制', 'docs/zh/python-api/data-and-control'),
         link('事件与回调', 'docs/zh/python-api/events'),
-        link('本机通信', 'docs/zh/python-api/transport'),
-        link('使用示例', 'docs/zh/python-api/examples'),
+        link('通信边界', 'docs/zh/python-api/transport'),
+        link('设计示例', 'docs/zh/python-api/examples'),
     ],
 }];
 const enDocs = [{
@@ -141,7 +141,7 @@ export default defineConfig({
             link('仿真核心', 'docs/zh/core/core'),
             link('场景制作与编译', 'docs/zh/scene/README'),
             link('工作台', 'docs/zh/workbench'),
-            link('Python API', 'docs/zh/python-api/README'),
+            link('Python API 规划', 'docs/zh/python-api/README'),
             link('English', 'docs/en/README'),
         ],
         sidebar: {

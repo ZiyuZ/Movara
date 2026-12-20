@@ -1,7 +1,7 @@
 //! Double-precision geometry primitives and deterministic RNG.
 //!
 //! Coordinate convention:
-//! - `movara-core` & Python API: right-handed Z-up (`+X` east, `+Y` north, `+Z` up;
+//! - `movara-core`: right-handed Z-up (`+X` east, `+Y` north, `+Z` up;
 //!   planar yaw is measured counter-clockwise from `+X` in the XY plane).
 
 use std::f64::consts::{PI, TAU};

@@ -13,7 +13,6 @@
   <p>
     <img src="https://img.shields.io/badge/platform-Linux-333333?style=flat-square" alt="平台：Linux">
     <a href="Cargo.toml"><img src="https://img.shields.io/badge/core-Rust-dea584?style=flat-square" alt="内核：Rust"></a>
-    <a href="python/pyproject.toml"><img src="https://img.shields.io/badge/API-Python-3776AB?style=flat-square" alt="API：Python"></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-green?style=flat-square" alt="许可证：Apache-2.0"></a>
   </p>
 
@@ -22,7 +21,7 @@
     <a href="docs/zh/requirements.md">平台需求</a> ·
     <a href="docs/zh/core/core.md">核心设计</a> ·
     <a href="docs/zh/workbench.md">工作台设计</a> ·
-    <a href="docs/zh/python-api/README.md">Python API</a> ·
+    <a href="docs/zh/python-api/README.md">Python API（暂停）</a> ·
     <a href="docs/zh/ROADMAP.md">路线图</a>
   </p>
 </div>
@@ -30,7 +29,7 @@
 ---
 
 > [!IMPORTANT]
-> Movara 正在重构平台。主线提供无头工具，图形工作台处于本地原型验证阶段。架构、接口和数据格式仍在演进。
+> Movara 正在重构平台。仿真核心与独立服务端统一使用路网世界。启动服务时需指定道路工程、场景包或 OpenDRIVE 文件。图形工作台处于本地原型验证阶段。架构、接口和数据格式仍在演进。
 
 ## 项目目标
 
@@ -55,7 +54,7 @@ cargo run --locked -p movara-server -- --lockstep --scene assets/examples/distri
 | 核心设计 | [核心设计](docs/zh/core/core.md) / [路网与空间](docs/zh/core/network.md) / [主体设计](docs/zh/core/agents/README.md) / [执行与记录](docs/zh/core/execution.md) | 世界模型、双推进模式、坐标规范、主体行为与录制分支 |
 | 场景制作与编译 | [组件设计](docs/zh/scene/README.md) / [Agent 编辑接口](docs/zh/scene/authoring.md) / [命令行](docs/zh/scene/cli.md) | 工程编辑、空间查询、编译产物与仿真输入 |
 | 工作台 | [工作台设计](docs/zh/workbench.md) | 场景编辑、实验编排、主试控制与驾驶视图 |
-| Python API | [Python API 概览](docs/zh/python-api/README.md) | 进程内直连、远端会话、控制回合、事件回调与示例 |
+| Python API | [占位说明](python/README.md) | 接口开发暂停，待核心与运行接口稳定后重接 |
 
 ## 许可证
 

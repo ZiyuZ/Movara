@@ -7,4 +7,4 @@ The current Linux workspace includes the Rust simulation core, scene compiler, s
 - [Scene authoring](../zh/scene/README.md)
 - [Platform architecture](../zh/platform.md)
 - [Workbench design](../zh/workbench.md)
-- [Python API](../zh/python-api/README.md)
+- [Python API plans (paused)](../zh/python-api/README.md)

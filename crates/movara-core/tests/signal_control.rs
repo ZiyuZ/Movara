@@ -8,8 +8,8 @@ use movara_core::traffic_model::DriverStyle;
 use movara_core::{
     ApproachDirection, Footprint, JunctionDemand, JunctionSignalController, JunctionSignalOverride,
     JunctionTiming, OpenWorldTraffic, PhasingScheme, ProgressionAxis, RoadNetwork, SignalColor,
-    SignalControlStrategy, SignalControllerConfig, SignalGroup, Simulation, SimulationConfig,
-    TrafficFlowConfig, parse_xodr, parse_xodr_file,
+    SignalControlStrategy, SignalControllerConfig, SignalGroup, TrafficFlowConfig, parse_xodr,
+    parse_xodr_file,
 };
 
 #[test]
@@ -35,33 +35,29 @@ fn fixed_time_applies_independent_cycles_and_offsets() {
     controller.advance(4.0, &BTreeMap::new()).unwrap();
     assert_eq!(controller.snapshots()[1].remaining_s, Some(16.0));
 
-    let mut sim = Simulation::new_empty(SimulationConfig::default()).unwrap();
-    let before = sim.snapshot();
-    assert_eq!(before.junction_signals[0].junction_id, 0);
-    assert_eq!(
-        (before.junction_signals[0].x, before.junction_signals[0].y),
-        (0.0, 0.0)
+    let before = controller.snapshots();
+    assert!(
+        controller
+            .set_junction_signal(
+                1,
+                JunctionTiming {
+                    offset_s: f64::INFINITY,
+                    ..timing
+                },
+                JunctionSignalOverride::Auto
+            )
+            .is_err()
     );
     assert!(
-        sim.set_junction_signal(
-            0,
-            JunctionTiming {
-                offset_s: f64::INFINITY,
-                ..timing
-            },
-            JunctionSignalOverride::Auto
-        )
-        .is_err()
+        controller
+            .set_signal_controller(SignalControllerConfig {
+                max_green_s: 2.0,
+                ..Default::default()
+            })
+            .is_err()
     );
-    assert!(
-        sim.set_signal_controller(SignalControllerConfig {
-            max_green_s: 2.0,
-            ..Default::default()
-        })
-        .is_err()
-    );
-    assert!(sim.advance_junction_signal_phase(99).is_err());
-    assert_eq!(sim.snapshot(), before);
+    assert!(controller.advance_junction_signal_phase(99).is_err());
+    assert_eq!(controller.snapshots(), before);
 }
 
 #[test]
@@ -330,7 +326,7 @@ fn city_green_wave_runs_independent_signals_without_stalls_or_overlap() {
 }
 
 #[test]
-fn protected_left_turn_4_phase_cycle_overrides_and_serde_compat() {
+fn protected_left_turn_cycle_timing_and_overrides() {
     let default_timing = JunctionTiming::default();
     assert_eq!(default_timing.phasing_scheme, PhasingScheme::TwoPhase);
     assert_eq!(default_timing.ns_left_green_s, 8.0);
@@ -812,8 +808,7 @@ fn road_network_protected_left_turn_links_dedicated_left_lanes() {
     assert_eq!(junction.ns_left_entrances, vec![left_lane.index]);
     assert!(junction.ew_left_entrances.is_empty());
 
-    // Default (protected_left_turn == false): backward compatible 2-phase behavior,
-    // left-turn lane moves on NorthSouthGreen.
+    // With two phases the left-turn lane moves on NorthSouthGreen.
     let config = TrafficFlowConfig {
         target_vehicle_count: 3,
         target_cyclist_count: Some(0),

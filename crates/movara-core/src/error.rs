@@ -7,7 +7,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::entity::{EntityId, EntityKind};
+use crate::entity::EntityId;
 
 /// Error returned by `movara-core` boundary operations.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -16,14 +16,6 @@ pub enum CoreError {
     InvalidDt { dt: f64 },
     /// A numeric input is `NaN` or infinite.
     NonFiniteValue { field: String, value: f64 },
-    /// Target entity does not exist in the current simulation world.
-    EntityNotFound { entity_id: EntityId },
-    /// Target entity exists, but its kind does not match the requested operation.
-    InvalidEntityKind {
-        entity_id: EntityId,
-        expected: EntityKind,
-        actual: EntityKind,
-    },
     /// Configuration or model parameter violates domain invariants.
     InvalidParameter { field: String, reason: String },
     /// Control input exceeds the entity's declared capability bounds.
@@ -39,9 +31,7 @@ pub enum CoreError {
         entity_id: Option<EntityId>,
         reason: String,
     },
-    /// Two entities overlap during initial scene validation.
-    InitialOverlap { first: EntityId, second: EntityId },
-    /// Built-in or imported map configuration is invalid.
+    /// Road network configuration is invalid.
     MapValidation { reason: String },
 }
 
@@ -52,18 +42,6 @@ impl fmt::Display for CoreError {
             Self::NonFiniteValue { field, value } => {
                 write!(f, "non-finite value for `{field}`: {value}")
             }
-            Self::EntityNotFound { entity_id } => {
-                write!(f, "entity not found: {}", entity_id.0)
-            }
-            Self::InvalidEntityKind {
-                entity_id,
-                expected,
-                actual,
-            } => write!(
-                f,
-                "entity {} has kind {:?}, expected {:?}",
-                entity_id.0, actual, expected
-            ),
             Self::InvalidParameter { field, reason } => {
                 write!(f, "invalid parameter `{field}`: {reason}")
             }
@@ -82,13 +60,6 @@ impl fmt::Display for CoreError {
                 Some(id) => write!(f, "invalid state transition for entity {}: {reason}", id.0),
                 None => write!(f, "invalid state transition: {reason}"),
             },
-            Self::InitialOverlap { first, second } => {
-                write!(
-                    f,
-                    "initial overlap detected between entities {} and {}",
-                    first.0, second.0
-                )
-            }
             Self::MapValidation { reason } => write!(f, "map validation failed: {reason}"),
         }
     }

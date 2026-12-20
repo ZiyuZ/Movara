@@ -39,7 +39,7 @@ Movara 对接近前车的运动预留 0.1 秒。两车同向行驶时，按较�
 
 参照 [CARLA 1.0 的路口队列](https://github.com/carla-simulator/carla/blob/3ea166118d2c3c094b13b15c5b7a66a9a279998d/LibCarla/source/carla/trafficmanager/TrafficLightStage.cpp)，无灯路口仅在同一路口内存在机动车交叉冲突时启用排队。沿车辆选定的路线向前检查 5 米，累加中间短段的长度。缺少停车牌时，停车目标设在实际入口前 1.5 米。入口附近有停车牌时优先采用车头到标志生效点的距离，车身中心最远停在连接段入口。车辆进入检测范围后按到达时间排序，同时到达时按车辆 ID 排序。队首停稳满 2 秒后获得通行权，离开路口才释放。仅有匝道分流、合流的连接段沿用路网让行规则。该判定依赖车道的 `junction_id`。客户端首次转换缓存已更新路网修订号，缺少此字段的旧版独立场景包需重新导入。
 
-[路网回归](../../../crates/movara-core/tests/phase2_conflict_graph.rs)用两车从垂直方向先后到达的场景检查放行次序。在先到车辆的入口前 3 米和 1 米处各增加一道分段边界。步长 0.05 秒时，按步初决策时间计，两种路网中先到车辆均在 3.4 秒时放行，另一辆在 9.3 秒时放行。验收要求停稳至少 2 秒、同一时刻只放行一辆车、放行次序一致，分段导致的放行时间差不超过 0.25 秒。
+[路网回归](../../../crates/movara-core/tests/conflict_graph.rs)用两车从垂直方向先后到达的场景检查放行次序。在先到车辆的入口前 3 米和 1 米处各增加一道分段边界。步长 0.05 秒时，按步初决策时间计，两种路网中先到车辆均在 3.4 秒时放行，另一辆在 9.3 秒时放行。验收要求停稳至少 2 秒、同一时刻只放行一辆车、放行次序一致，分段导致的放行时间差不超过 0.25 秒。
 [原生路口记录](../../../crates/movara-core/tests/carla/queue_1_0.csv)来自 Town10HD_Opt 的 134 号路口。两辆 Tesla Model 3 分别左转和直行，目标速度均为 18 千米/小时。每对距离交换一次起点，保持生成顺序。车辆行驶后首次低于 0.001 米/秒记为停稳，停稳后第一次输出正油门记为放行。
 
 按 [MotionPlanStage 的路标速度计算](https://github.com/carla-simulator/carla/blob/3ea166118d2c3c094b13b15c5b7a66a9a279998d/LibCarla/source/carla/trafficmanager/MotionPlanStage.cpp#L361-L399)，车辆按目标车速前视 3.5 秒，随距离缩短线性降低目标速度。信号灯对应 15 千米/小时，停车和让行标志对应 10 千米/小时，限速牌采用逐车设置后的限速。Movara 使用沿选定路线的里程估算距离。路面文字只参与减速预判，排队放行前保持停车。
@@ -53,29 +53,11 @@ Movara 对接近前车的运动预留 0.1 秒。两车同向行驶时，按较�
 
 四组放行次序一致。测试逐组要求放行间隔相对误差不超过 5%，每辆车从起步计时的放行时刻误差不超过 10%。八辆次的放行时刻最大误差为 9.56%，停稳时刻最大误差为 13.68%。相对误差以对应 CARLA 测量值为分母。对照路网使用原图停车牌的车道引用和实测路标距离，以直线表示两段连接路径，保留长度和交叉关系。完整弯道轨迹还需另行验证。
 
-## 本地 Python 接口
+## Rust 路网接口
 
-`LocalSession` 的下列方法用于 OpenDRIVE 自动机动车。车辆 ID 必须存在。每次调用 `configure_tm_vehicle` 会替换该车的整组设置，省略的字段恢复默认。指定目标车速与指定速度差百分比互斥。
+[逐车设置](../../../crates/movara-core/src/road_network/carla.rs)由 `OpenWorldTraffic::set_tm_settings` 写入。`Speed::Percentage(20.0)` 请求车道限速的 80%，`Speed::KilometersPerHour` 指定目标时速。全局配置 `speed_diff_pct` 使用有符号比例，取 `-0.2` 表示降速 20%。
 
-```python
-from movara import LocalSession
-
-session = LocalSession.from_opendrive("town.xodr", target_vehicle_count=8)
-session.set_traffic_model("CarlaTm")
-session.configure_tm_vehicle(
-    1,
-    percentage_speed_difference=20,
-    distance_to_leading_vehicle=2,
-    ignore_lights_percentage=0,
-    auto_lane_change=False,
-)
-session.step()
-print(session.tm_state(1))
-```
-
-`percentage_speed_difference=20` 请求车道限速的 80%。`desired_speed_kmh` 指定千米/小时。全局配置 `speed_diff_pct` 保留原有的有符号比例语义，取 `-0.2` 同样表示降速 20%。`ignore_lights_percentage` 范围为 0 至 100，全局 `ignore_lights_ratio` 范围为 0 至 1，默认均为零。车辆遇到红灯或黄灯时逐步采样，种子和车辆 ID 决定随机序列。
-
-`session.set_tm_route(1, lane_indices)` 接收当前车道之后连续可达的有向车道索引。传空列表可清除指定路线。换道期间或路线不连通时拒绝变更。索引对应当前场景包内的路网。返回状态中的 `route` 包含自动补齐的前视路线，`control` 为最近一步控制输出，`junction` 给出无灯路口编号和放行状态。
+`OpenWorldTraffic::set_tm_route` 接收当前车道之后连续可达的有向车道索引。传空列表可清除指定路线。换道期间或路线不连通时拒绝变更，索引对应当前路网。
 
 ## 复现
 
@@ -83,14 +65,5 @@ print(session.tm_state(1))
 
 ```sh
 cargo test -p movara-core --test carla_reference -- --nocapture
-cargo test -p movara-core --test phase2_conflict_graph tm_
-```
-
-[采集脚本](../../../python/benchmarks/carla_tm_reference.py) 使用独立空载服务器，默认本机 RPC 端口 26371、TM 端口 26375。服务器初始为异步模式。脚本切换为同步模式，结束时清理测试车辆并恢复初始设置。以下命令把新轨迹写入缓存以便核对。
-
-```sh
-python python/benchmarks/carla_tm_reference.py > .cache/tm_1_0.csv
-python python/benchmarks/carla_tm_reference.py --parked > .cache/parked_1_0.csv
-python python/benchmarks/carla_tm_reference.py --moving > .cache/moving_1_0.csv
-python python/benchmarks/carla_tm_reference.py --queue > .cache/queue_1_0.csv
+cargo test -p movara-core --test conflict_graph tm_
 ```

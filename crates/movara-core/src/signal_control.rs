@@ -785,17 +785,6 @@ impl JunctionSignalController {
         }
     }
 
-    pub(crate) fn with_defaults(mut self, timing: JunctionTiming) -> Self {
-        self.defaults = timing;
-        self.config.yellow_s = timing.yellow_s;
-        self.config.all_red_s = timing.all_red_s;
-        for state in self.junctions.values_mut() {
-            state.timing = timing;
-            state.phase = timing.phasing_scheme.first_green();
-        }
-        self
-    }
-
     pub fn config(&self) -> SignalControllerConfig {
         self.config
     }
