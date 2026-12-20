@@ -1,9 +1,10 @@
+import { usePreferences } from './preferences'
 import { create } from 'zustand'
 import { useUI } from './uiStore'
 
 export type Projection = 'auto' | '2d' | '3d'
 export type ViewMode = 'perspective' | 'ortho' | 'chase' | 'hood'
-type Destination = 'fit' | 'focus'
+type Destination = 'fit' | 'focus' | 'north'
 interface CameraState {
     view: ViewMode
     projection: Projection
@@ -17,7 +18,11 @@ function defaults(): Pick<CameraState, 'view' | 'projection' | 'street'> {
             return { view: 'chase', projection: 'auto', street: false }
         case 'road':
         case 'traffic':
-            return { view: 'ortho', projection: '2d', street: false }
+            return {
+                view: usePreferences.getState().ortho ? 'ortho' : 'perspective',
+                projection: '2d',
+                street: false,
+            }
         default:
             return { view: 'perspective', projection: 'auto', street: false }
     }
@@ -33,7 +38,11 @@ export function changeView(view: ViewMode) {
 export function setProjection(projection: Projection) {
     useCamera.setState((s) => ({
         projection,
-        view: projection === '2d' && s.view === 'ortho' ? 'ortho' : 'perspective',
+        view:
+            projection === '2d' &&
+            (s.projection === '2d' ? s.view === 'ortho' : usePreferences.getState().ortho)
+                ? 'ortho'
+                : 'perspective',
         target: null,
         street: projection === '3d' || (projection === 'auto' && s.street),
     }))
@@ -51,8 +60,19 @@ const unsubscribe = useUI.subscribe((ui, prev) => {
 })
 if (import.meta.hot) import.meta.hot.dispose(unsubscribe)
 export function selectJunction(junctionId: number) {
+    if (
+        useUI.getState().mode === 'simulate' &&
+        ['hood', 'chase'].includes(useCamera.getState().view)
+    )
+        changeView('perspective')
     useUI.setState({ selected: 'junction', junctionId, entityId: undefined, inspector: true })
 }
 export function selectEntity(entityId: number) {
     useUI.setState({ selected: 'entity', entityId, junctionId: undefined, inspector: true })
+}
+
+// Camera readouts are mutated in the render loop without notifying React.
+export const readouts = {
+    needle: null as SVGSVGElement | null,
+    scale: null as HTMLDivElement | null,
 }

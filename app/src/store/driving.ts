@@ -76,6 +76,7 @@ export function keyboard(client: SessionClient) {
         return (
             document.hidden ||
             ui.faulted ||
+            (ui.entityId != null && ui.entityId !== driver) ||
             ui.palette ||
             ui.status !== 'connected' ||
             ui.role === 'observer' ||
@@ -136,6 +137,7 @@ export function keyboard(client: SessionClient) {
             }
             if (
                 ui.mode !== prev.mode ||
+                ui.entityId !== prev.entityId ||
                 ui.palette ||
                 ui.role !== prev.role ||
                 ui.sessionId !== prev.sessionId

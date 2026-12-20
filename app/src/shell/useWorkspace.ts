@@ -1,3 +1,4 @@
+import { usePreferences } from '@/store/preferences'
 import { i18n, diagnostic } from '@/i18n'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -105,11 +106,16 @@ export function useWorkspace() {
     const create = useMutation({
         mutationFn: (clock: Mode) => {
             if (!projectId) throw new Error('Open a project first')
-            return api.createSession({ project_id: projectId, mode: clock })
+            return api.createSession({
+                project_id: projectId,
+                mode: clock,
+                dt: usePreferences.getState().dt,
+            })
         },
         onError: report,
         onSuccess(frame) {
-            join(frame.session_id, frame.project_id)
+            if (useUI.getState().projectId === frame.project_id)
+                join(frame.session_id, frame.project_id)
             void cache.invalidateQueries({ queryKey: ['sessions'] })
         },
     })

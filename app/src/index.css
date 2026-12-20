@@ -68,9 +68,13 @@
         background: var(--background);
         color: var(--foreground);
         font:
-            12px/1.4 'Segoe UI',
-            system-ui,
+            12px/1.4 'Inter Variable',
+            'PingFang SC',
+            'HarmonyOS Sans SC',
+            'Noto Sans SC',
+            'Microsoft YaHei',
             sans-serif;
+        font-variant-numeric: tabular-nums;
         user-select: none;
         overflow: hidden;
     }
@@ -94,7 +98,7 @@
     time,
     code,
     .property span:last-child {
-        font-family: 'Cascadia Mono', Consolas, monospace;
+        font-family: 'JetBrains Mono Variable', monospace;
         font-variant-numeric: tabular-nums;
     }
     h2,
@@ -380,9 +384,73 @@ button.tree {
     stroke-width: 1.4;
     opacity: 0.65;
 }
-.viewport {
-    height: 100%;
+.stage {
     position: relative;
+    overflow: hidden;
+    --left: var(--left-size, 204px);
+    --right: var(--right-size, 244px);
+    --bottom: var(--bottom-size, 20%);
+    --slide: 190ms cubic-bezier(0.2, 0.75, 0.25, 1);
+}
+.stage[data-left='false'] {
+    --left: 0px;
+}
+.stage[data-right='false'] {
+    --right: 0px;
+}
+.stage[data-bottom='false'] {
+    --bottom: 0px;
+}
+.dock,
+.viewport {
+    position: absolute;
+    inset: 0;
+}
+.dock {
+    pointer-events: none;
+}
+.sheet,
+.drawer {
+    background: var(--background);
+    height: 100%;
+    pointer-events: auto;
+    transition:
+        transform var(--slide),
+        opacity var(--slide);
+}
+.sheet[inert],
+.bottom-dock[inert] .drawer {
+    opacity: 0;
+    pointer-events: none;
+}
+#outline .sheet[inert] {
+    transform: translateX(-100%);
+}
+#inspector .sheet[inert] {
+    transform: translateX(100%);
+}
+.bottom-dock {
+    left: var(--left);
+    right: var(--right);
+    transition:
+        left var(--slide),
+        right var(--slide);
+}
+.bottom-dock[inert] .drawer {
+    transform: translateY(100%);
+}
+.dock .split {
+    pointer-events: auto;
+}
+.dock .split[aria-disabled='true'],
+.stage[data-left='false'] #outline + .split,
+.stage[data-right='false'] #workspace + .split,
+.bottom-dock[inert] .split {
+    visibility: hidden;
+    pointer-events: none;
+}
+.viewport {
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
     overflow: hidden;
     display: grid;
     place-items: center;
@@ -409,7 +477,8 @@ button.tree {
     position: relative;
 }
 .welcome {
-    width: min(390px, 85%);
+    width: min(390px, calc(100% - var(--left) - var(--right) - 36px));
+    translate: calc((var(--left) - var(--right)) / 2) 0;
     padding: 10px 0;
 }
 .welcome h1 {
@@ -484,8 +553,51 @@ button.example:hover {
     font-size: 11.5px;
 }
 .view-tools {
-    top: 7px;
-    left: 7px;
+    right: calc(var(--right) + 12px);
+    bottom: calc(var(--bottom) + 12px);
+    transition:
+        right var(--slide),
+        bottom var(--slide);
+    box-shadow: 0 1px 6px #08182c18;
+}
+.view-tools svg.needle {
+    width: 18px;
+    height: 18px;
+}
+.map-scale {
+    position: absolute;
+    left: calc(var(--left) + 16px);
+    bottom: calc(var(--bottom) + 16px);
+    font:
+        11px 'JetBrains Mono Variable',
+        monospace;
+    text-align: center;
+    pointer-events: none;
+    white-space: nowrap;
+    color: light-dark(#1e3548, #f1f6fb);
+    text-shadow:
+        0 0 3px var(--background),
+        0 0 4px var(--background);
+    transition:
+        opacity 0.2s,
+        left var(--slide),
+        bottom var(--slide);
+    opacity: 0;
+}
+.map-scale:after {
+    content: '';
+    display: block;
+    border: solid currentColor;
+    border-width: 0 1px 2px;
+    height: 5px;
+    box-shadow: 0 1px 1px var(--background);
+    margin-top: 2px;
+}
+.viewport:has(.drive-bar) :is(.view-tools, .map-scale) {
+    bottom: calc(var(--bottom) + 68px);
+}
+.stage:has([data-separator='active']) :is(.map-scale, .view-tools, .drive-bar, .bottom-dock) {
+    transition: none;
 }
 .viewport [data-slot='toggle-group-item'] {
     height: 23px;
@@ -689,15 +801,41 @@ footer span.online::before {
 }
 .drive-bar,
 .collision {
-    bottom: 9px;
+    left: var(--left);
+    right: var(--right);
+    margin-inline: auto;
+    width: fit-content;
+    transition:
+        left var(--slide),
+        right var(--slide),
+        bottom var(--slide);
+    bottom: calc(var(--bottom) + 10px);
     gap: 8px;
     padding: 4px 7px;
     justify-content: center;
     flex-wrap: wrap;
-    max-width: calc(100% - 14px);
+    max-width: calc(100% - var(--left) - var(--right) - 14px);
+}
+.vehicle-tag bdi {
+    color: var(--foreground);
+    font-size: 13px;
+    font-weight: 600;
+}
+.drive-bar {
+    padding: 7px 12px;
+    gap: 12px;
+    backdrop-filter: blur(14px);
+    box-shadow: 0 2px 12px #08182722;
+    background: color-mix(in srgb, var(--background) 91%, transparent);
+}
+.drive-bar :is(b, strong, .vehicle-tag),
+.drawer span,
+.setting-row input,
+footer span:last-child {
+    font-family: 'JetBrains Mono Variable', monospace;
 }
 .drive-bar b {
-    font-size: 17px;
+    font-size: 20px;
     line-height: 1;
     font-variant-numeric: tabular-nums;
     min-width: 62px;
@@ -723,8 +861,8 @@ footer span.online::before {
 }
 .gauges {
     display: grid;
-    gap: 3px;
-    width: 48px;
+    gap: 5px;
+    width: 74px;
 }
 .gauges span {
     height: 3px;
@@ -736,8 +874,19 @@ footer span.online::before {
     height: 100%;
     background: var(--primary);
 }
+.gauges span:first-child:after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: -2px;
+    height: 7px;
+    border-left: 1px solid var(--muted-foreground);
+}
 .gauges span:first-child i {
-    background: white;
+    background: var(--foreground);
+    z-index: 1;
+    transform: translate(-50%, -1px);
+    height: 5px;
     width: 3px;
     position: absolute;
 }
@@ -772,11 +921,6 @@ footer span.online::before {
     color: var(--primary);
     background: color-mix(in srgb, var(--primary) 14%, transparent);
 }
-.layer-state {
-    font: 11px monospace;
-    color: var(--muted-foreground);
-    padding: 0 6px;
-}
 .layer-dot {
     width: 5px;
     height: 5px;
@@ -799,4 +943,103 @@ aside .static-summary {
 }
 aside .static-summary .property {
     min-height: 21px;
+}
+.preferences[data-slot='dialog-content'] {
+    width: min(640px, 95vw);
+    max-width: none;
+    gap: 0;
+    padding: 0;
+    overflow: hidden;
+    border-radius: 7px;
+}
+.preferences [data-slot='dialog-title'] {
+    padding: 15px 18px;
+    font-size: 14px;
+    border-bottom: 1px solid var(--border);
+}
+.preferences [data-slot='tabs'] {
+    gap: 0;
+    height: min(390px, 75vh);
+}
+.preferences [role='tablist'] {
+    padding: 12px 8px;
+    width: 202px;
+    height: 100%;
+    justify-content: start;
+    border-radius: 0;
+    border-right: 1px solid var(--border);
+}
+.preferences [role='tab'] {
+    flex: none;
+    font-size: 12px;
+    height: 30px;
+    border-radius: 4px;
+}
+.preferences [role='tabpanel'] {
+    padding: 6px 20px 18px;
+    overflow: auto;
+}
+.preferences h4 {
+    margin: 14px 0 5px;
+}
+.preferences p {
+    color: var(--muted-foreground);
+    line-height: 1.75;
+}
+.setting-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    min-height: 40px;
+    border-bottom: 1px solid var(--border);
+}
+.setting-row [data-slot='toggle-group'] {
+    background: var(--muted);
+    padding: 2px;
+    border-radius: 4px;
+}
+.setting-row [data-slot='toggle-group-item'] {
+    font-size: 12px;
+    padding: 0 10px;
+    height: 23px;
+}
+.setting-row [data-state='on'] {
+    background: var(--background);
+    color: var(--primary);
+    box-shadow: 0 1px 3px #0002;
+    border-radius: 3px;
+}
+.setting-row input {
+    height: 24px;
+    width: 80px;
+    text-align: right;
+    font-size: 12px;
+}
+@media (max-width: 600px) {
+    .preferences [role='tablist'] {
+        width: 125px;
+    }
+    .setting-row {
+        flex-wrap: wrap;
+        padding-block: 5px;
+    }
+    .preferences [role='tabpanel'] {
+        padding-inline: 10px;
+    }
+}
+
+@media (max-width: 1060px) {
+    .drive-bar {
+        gap: 5px;
+        padding-inline: 6px;
+    }
+    .viewport:has(.drive-bar) :is(.view-tools, .map-scale) {
+        bottom: calc(var(--bottom) + 98px);
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .stage :is(.sheet, .bottom-dock, .drawer, .drive-bar, .map-scale, .view-tools) {
+        transition: none;
+    }
 }

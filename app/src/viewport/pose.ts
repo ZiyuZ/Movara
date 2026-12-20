@@ -1,8 +1,18 @@
 import { MathUtils, Vector3 } from 'three'
-import type { EntitySnapshot, Pose3 } from '@/generated'
+import type { EntitySnapshot, Pose3, Frame } from '@/generated'
 import { toThree } from '@/lib/coords'
 import { frameBuffer } from '@/store/frameBuffer'
 export type Sample = NonNullable<ReturnType<typeof frameBuffer.sample>>
+// Match every actor and its tracking camera to the same instant in this R3F frame.
+let renderTime = -1
+let current: Sample | undefined
+export function sampleForRender(elapsed: number) {
+    if (elapsed !== renderTime) {
+        current = frameBuffer.sample()
+        renderTime = elapsed
+    }
+    return current
+}
 export function angle(from: number, to: number, alpha: number) {
     return from + Math.atan2(Math.sin(to - from), Math.cos(to - from)) * alpha
 }
@@ -16,10 +26,22 @@ export function interpolate(a: Pose3, b: Pose3, t: number, center: Vector3, posi
     angles.pitch = MathUtils.lerp(a.pitch, b.pitch, t)
     return angles
 }
-export function egoPose(sample: Sample, center: Vector3, position: Vector3) {
-    const id = sample.to.ego_entity_id
+export function observedVehicle(frame: Frame, selected?: number) {
+    let ego
+    for (const entity of frame.snapshot.entities) {
+        if (
+            entity.id === selected &&
+            (entity.kind === 'BackgroundVehicle' || entity.kind === 'EgoVehicle')
+        )
+            return entity
+        if (entity.id === frame.ego_entity_id) ego = entity
+    }
+    return ego
+}
+export function vehiclePose(sample: Sample, center: Vector3, position: Vector3, selected?: number) {
+    const b = observedVehicle(sample.to, selected)
+    const id = b?.id
     const matches = (e: EntitySnapshot) => e.id === id
-    const b = sample.to.snapshot.entities.find(matches)
     if (!b) return
     return interpolate(
         sample.from.snapshot.entities.find(matches)?.pose ?? b.pose,

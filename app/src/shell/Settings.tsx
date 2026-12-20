@@ -1,0 +1,204 @@
+import { useEffect, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { Settings2, Settings as Gear, Monitor, SlidersHorizontal } from 'lucide-react'
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
+import { Button } from '@/components/ui/button'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { Switch } from '@/components/ui/switch'
+import { Input } from '@/components/ui/input'
+import { chooseTheme, useTheme } from '@/store/theme'
+import { usePreferences } from '@/store/preferences'
+import { useUI } from '@/store/uiStore'
+import { changeLanguage } from '@/i18n'
+import { Hint } from './Actions'
+
+function Choice<T extends string>({
+    label,
+    value,
+    options,
+    onChange,
+}: {
+    label: string
+    value: T
+    options: readonly (readonly [T, string])[]
+    onChange: (value: T) => void
+}) {
+    return (
+        <div className="setting-row">
+            {label}
+            <ToggleGroup
+                aria-label={label}
+                type="single"
+                value={value}
+                onValueChange={(next) => {
+                    const option = options.find(([key]) => key === next)
+                    if (option) onChange(option[0])
+                }}
+            >
+                {options.map(([key, text]) => (
+                    <ToggleGroupItem key={key} value={key}>
+                        {text}
+                    </ToggleGroupItem>
+                ))}
+            </ToggleGroup>
+        </div>
+    )
+}
+
+export function Settings() {
+    const { t, i18n } = useTranslation()
+    const [open, setOpen] = useState(false)
+    const preference = useTheme((s) => s.preference)
+    const p = usePreferences()
+    const role = useUI((s) => s.role)
+    const save = usePreferences.setState
+    useEffect(() => {
+        function shortcut(e: KeyboardEvent) {
+            if ((e.ctrlKey || e.metaKey) && e.code === 'Comma') {
+                e.preventDefault()
+                if (!e.repeat) setOpen((v) => !v)
+            }
+        }
+        window.addEventListener('keydown', shortcut)
+        return () => window.removeEventListener('keydown', shortcut)
+    }, [])
+    return (
+        <>
+            <Hint label={t('Settings') + ' · Ctrl+,'}>
+                <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    aria-label={t('Settings')}
+                    onClick={() => setOpen(true)}
+                >
+                    <Gear />
+                </Button>
+            </Hint>
+            <Dialog open={open} onOpenChange={setOpen}>
+                <DialogContent className="preferences" aria-describedby={undefined}>
+                    <DialogTitle>{t('Settings')}</DialogTitle>
+                    <Tabs defaultValue="general" orientation="vertical">
+                        <TabsList>
+                            <TabsTrigger value="general">
+                                <Settings2 />
+                                {t('General')}
+                            </TabsTrigger>
+                            <TabsTrigger value="view">
+                                <Monitor />
+                                {t('Display')}
+                            </TabsTrigger>
+                            <TabsTrigger value="simulation">
+                                <SlidersHorizontal />
+                                {t('Simulation & experiments')}
+                            </TabsTrigger>
+                        </TabsList>
+                        <TabsContent value="general">
+                            <h4>{t('Appearance')}</h4>
+                            <Choice
+                                label={t('Theme')}
+                                value={preference}
+                                options={[
+                                    ['system', t('System')],
+                                    ['light', t('Light')],
+                                    ['dark', t('Dark')],
+                                ]}
+                                onChange={chooseTheme}
+                            />
+                            <Choice
+                                label={t('Language')}
+                                value={i18n.language}
+                                options={[
+                                    ['en', 'English'],
+                                    ['zh', '简体中文'],
+                                ]}
+                                onChange={changeLanguage}
+                            />
+                        </TabsContent>
+                        <TabsContent value="view">
+                            <h4>{t('Map')}</h4>
+                            <label className="setting-row">
+                                {t('Orthographic by default')}
+                                <Switch
+                                    checked={p.ortho}
+                                    onCheckedChange={(ortho) => save({ ortho })}
+                                />
+                            </label>
+                            <label className="setting-row">
+                                {t('Show scale')}
+                                <Switch
+                                    checked={p.scale}
+                                    onCheckedChange={(scale) => save({ scale })}
+                                />
+                            </label>
+                            <h4>{t('Auto')}</h4>
+                            <p>{t('Street below 220 m · Map above 280 m')}</p>
+                        </TabsContent>
+                        <TabsContent value="simulation">
+                            <h4>{t('New sessions')}</h4>
+                            <Choice
+                                label={t('Clock')}
+                                value={p.clock}
+                                options={[
+                                    ['realtime', t('realtime')],
+                                    ['lockstep', t('lockstep')],
+                                ]}
+                                onChange={(clock) => save({ clock })}
+                            />
+                            <label className="setting-row">
+                                {t('Time step')}
+                                <span className="flex items-center gap-2">
+                                    <Input
+                                        type="number"
+                                        min={1}
+                                        max={1000}
+                                        step={1}
+                                        defaultValue={Math.round(p.dt * 1000)}
+                                        onKeyDown={(e) => {
+                                            if (e.key === 'Enter') e.currentTarget.blur()
+                                        }}
+                                        onBlur={(e) => {
+                                            const el = e.currentTarget
+                                            if (
+                                                el.validity.valid &&
+                                                Number.isFinite(el.valueAsNumber)
+                                            )
+                                                save({ dt: el.valueAsNumber / 1000 })
+                                            else el.value = String(Math.round(p.dt * 1000))
+                                        }}
+                                    />
+                                    ms
+                                </span>
+                            </label>
+                            <h4>{t('Connection')}</h4>
+                            {(['critical_driver', 'observer'] as const).map((r) => (
+                                <label key={r} className="setting-row">
+                                    {r === 'observer'
+                                        ? t('Read-only observation')
+                                        : t('Freeze on disconnect')}
+                                    <Switch
+                                        checked={role === r}
+                                        onCheckedChange={(enabled) => {
+                                            const next = enabled ? r : 'controller'
+                                            save({ role: next })
+                                            useUI.setState({ role: next })
+                                        }}
+                                    />
+                                </label>
+                            ))}
+                            {role === 'critical_driver' && (
+                                <p>{t('Disconnecting freezes this session.')}</p>
+                            )}
+                            <h4>{t('Driving keys')}</h4>
+                            <p>
+                                {t(
+                                    'W · Throttle    S · Brake    A/D · Steer    R · Reverse    Space · Emergency brake',
+                                )}
+                            </p>
+                        </TabsContent>
+                    </Tabs>
+                </DialogContent>
+            </Dialog>
+        </>
+    )
+}

@@ -18,8 +18,7 @@ void i18n.use(initReactI18next).init({
     nsSeparator: false,
     interpolation: { escapeValue: false },
 })
-export function changeLanguage() {
-    const language = i18n.language === 'zh' ? 'en' : 'zh'
+export function changeLanguage(language: string) {
     localStorage.setItem(key, language)
     void i18n.changeLanguage(language)
 }

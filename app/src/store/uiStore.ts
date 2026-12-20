@@ -1,3 +1,4 @@
+import { usePreferences } from './preferences'
 import { create } from 'zustand'
 import type { ClientRole, EntityId, Frame, Mode } from '@/generated'
 
@@ -51,7 +52,7 @@ const initialSession = query.get('session') || undefined
 export const useUI = create<UI>((set, get) => ({
     ...detached,
     sessionId: initialSession,
-    role: roles.find((v) => v === query.get('role')) ?? 'controller',
+    role: roles.find((v) => v === query.get('role')) ?? usePreferences.getState().role,
     mode: modes.find((v) => v === query.get('mode')) ?? 'simulate',
     status: initialSession ? 'connecting' : 'idle',
     selected: initialSession ? 'session' : 'project',
@@ -69,9 +70,14 @@ export const useUI = create<UI>((set, get) => ({
                       outline: mode !== 'drive' && window.innerWidth > 760,
                       inspector: window.innerWidth > 760,
                       drawer: false,
-                      entityId: undefined,
+                      entityId: mode === 'drive' || mode === 'simulate' ? s.entityId : undefined,
                       junctionId: undefined,
-                      selected: mode === 'simulate' && s.sessionId ? 'session' : 'project',
+                      selected:
+                          (mode === 'drive' || mode === 'simulate') && s.entityId != null
+                              ? 'entity'
+                              : mode === 'simulate' && s.sessionId
+                                ? 'session'
+                                : 'project',
                   },
         ),
     toggle: (key) => set({ [key]: !get()[key] }),

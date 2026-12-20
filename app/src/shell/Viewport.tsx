@@ -2,9 +2,10 @@ import { useTranslation } from 'react-i18next'
 import { diagnostic } from '@/i18n'
 import { Collision } from './Interventions'
 import { DriveHud } from './DriveHud'
-import { Layers, LocateFixed } from 'lucide-react'
+import { Grid2x2, LocateFixed } from 'lucide-react'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { navigate, changeView, useCamera, setProjection } from '@/store/camera'
+import { usePreferences } from '@/store/preferences'
+import { readouts, navigate, changeView, useCamera, setProjection } from '@/store/camera'
 import { lazy, Suspense } from 'react'
 import { ArrowUpRight, FolderOpen, Maximize, LoaderCircle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -78,69 +79,96 @@ export function Viewport({ data }: { data: WorkspaceData }) {
                 <p className="overlay">{t('Project unavailable on server')}</p>
             ) : null}
             {view && <ViewTools />}
-            {view && mode === 'drive' && <DriveHud data={data} />}
+            {view && (mode === 'drive' || mode === 'simulate') && <DriveHud data={data} />}
             {view && (mode === 'simulate' || mode === 'drive') && <Collision data={data} compact />}
         </div>
     )
 }
 function ViewTools() {
     const { t } = useTranslation()
+    const showScale = usePreferences((s) => s.scale)
     const { view, street, projection } = useCamera()
     const follow = view === 'chase' || view === 'hood'
     const { entityId, junctionId } = useUI()
     return (
-        <div className="view-tools">
-            <ToggleGroup
-                type="single"
-                value={follow ? '3d' : projection}
-                onValueChange={(v) => {
-                    if (v === 'auto' || v === '2d' || v === '3d') setProjection(v)
+        <>
+            <div
+                className="map-scale"
+                hidden={!showScale}
+                ref={(el) => {
+                    readouts.scale = el
                 }}
-            >
-                <ToggleGroupItem value="auto" aria-label={t('Auto')}>
-                    <span className={'layer-dot ' + (street ? 'street' : 'map')} />
-                    {t('Auto')}
-                </ToggleGroupItem>
-                <ToggleGroupItem value="2d">2D</ToggleGroupItem>
-                <ToggleGroupItem value="3d">3D</ToggleGroupItem>
-            </ToggleGroup>
-            {!follow && projection === '2d' && (
-                <Hint label={t('Lock orthographic projection')}>
+            />
+            <div className="view-tools">
+                <Hint label={t('Reset north')}>
                     <Button
                         variant="ghost"
-                        size="xs"
-                        aria-pressed={view === 'ortho'}
-                        onClick={() => changeView(view === 'ortho' ? 'perspective' : 'ortho')}
+                        size="icon-xs"
+                        aria-label={t('Reset north')}
+                        onClick={() => navigate('north')}
                     >
-                        <Layers />
-                        {t('Ortho')}
+                        <svg
+                            ref={(el) => {
+                                readouts.needle = el
+                            }}
+                            className="needle"
+                            viewBox="0 0 20 20"
+                            aria-hidden="true"
+                        >
+                            <path d="M10 0 15 12 10 10 5 12Z" fill="#ee5952" />
+                            <path d="M10 20 15 12 10 10 5 12Z" fill="currentColor" />
+                        </svg>
                     </Button>
                 </Hint>
-            )}
-            {!follow && projection === 'auto' && (
-                <span className="layer-state">{street ? '3D' : '2D'}</span>
-            )}
-            <Hint label={t('Fit network')}>
-                <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    aria-label={t('Fit network')}
-                    onClick={() => navigate('fit')}
+                <ToggleGroup
+                    type="single"
+                    value={follow ? '3d' : projection}
+                    onValueChange={(v) => {
+                        if (v === 'auto' || v === '2d' || v === '3d') setProjection(v)
+                    }}
                 >
-                    <Maximize />
-                </Button>
-            </Hint>
-            <Hint label={t('Focus selection')}>
-                <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    aria-label={t('Focus selection')}
-                    disabled={entityId === undefined && junctionId === undefined}
-                    onClick={() => navigate('focus')}
-                >
-                    <LocateFixed />
-                </Button>
-            </Hint>
-        </div>
+                    <ToggleGroupItem value="auto" aria-label={t('Auto')}>
+                        <span className={'layer-dot ' + (street ? 'street' : 'map')} />
+                        {t('Auto')}
+                    </ToggleGroupItem>
+                    <ToggleGroupItem value="2d">2D</ToggleGroupItem>
+                    <ToggleGroupItem value="3d">3D</ToggleGroupItem>
+                </ToggleGroup>
+                {!follow && projection === '2d' && (
+                    <Hint label={t('Lock orthographic projection')}>
+                        <Button
+                            variant="ghost"
+                            size="icon-xs"
+                            aria-label={t('Lock orthographic projection')}
+                            aria-pressed={view === 'ortho'}
+                            onClick={() => changeView(view === 'ortho' ? 'perspective' : 'ortho')}
+                        >
+                            <Grid2x2 />
+                        </Button>
+                    </Hint>
+                )}
+                <Hint label={t('Fit network')}>
+                    <Button
+                        variant="ghost"
+                        size="icon-xs"
+                        aria-label={t('Fit network')}
+                        onClick={() => navigate('fit')}
+                    >
+                        <Maximize />
+                    </Button>
+                </Hint>
+                <Hint label={t('Focus selection')}>
+                    <Button
+                        variant="ghost"
+                        size="icon-xs"
+                        aria-label={t('Focus selection')}
+                        disabled={entityId === undefined && junctionId === undefined}
+                        onClick={() => navigate('focus')}
+                    >
+                        <LocateFixed />
+                    </Button>
+                </Hint>
+            </div>
+        </>
     )
 }

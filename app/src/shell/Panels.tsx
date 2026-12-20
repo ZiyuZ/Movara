@@ -1,3 +1,4 @@
+import { observedVehicle } from '@/viewport/pose'
 import { useTranslation } from 'react-i18next'
 import { Collision, Signals, Takeover, Interventions } from './Interventions'
 import { navigate, selectEntity, selectJunction } from '@/store/camera'
@@ -276,16 +277,18 @@ export function Inspector({ data }: { data: WorkspaceData }) {
     const { mode, junctionId } = ui
     const editor = mode === 'road' || mode === 'traffic'
     const drive = mode === 'drive'
-    const selected = drive && ui.egoEntityId != null ? 'entity' : ui.selected
-    const entityId = drive ? ui.egoEntityId : ui.entityId
     const f = useFrameInfo(!editor)
+    const e =
+        drive && f
+            ? observedVehicle(f, ui.entityId)
+            : f?.snapshot.entities.find((e) => e.id === ui.entityId)
+    const selected = drive && e ? 'entity' : ui.selected
     const candidate =
-        drive && ui.entityId !== entityId
+        drive && e?.id !== f?.ego_entity_id
             ? f?.snapshot.entities.find(
-                  (a) => a.id === ui.entityId && a.kind === 'BackgroundVehicle',
+                  (a) => a.id === f.ego_entity_id && a.control_mode === 'ExternalControl',
               )
             : undefined
-    const e = f?.snapshot.entities.find((e) => e.id === entityId)
     const Icon = e ? symbols[e.kind] : Car
     const p = data.active
     const n = data.network.data

@@ -1,10 +1,8 @@
 import { useTranslation } from 'react-i18next'
-import { i18n, changeLanguage } from '@/i18n'
-import { useTheme } from '@/store/theme'
+import { Settings } from './Settings'
+import { usePreferences } from '@/store/preferences'
 import { useState } from 'react'
 import {
-    Moon,
-    Sun,
     ArrowRightLeft,
     ChevronDown,
     CirclePlus,
@@ -47,7 +45,7 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Separator } from '@/components/ui/separator'
-import { modes, roles, useUI } from '@/store/uiStore'
+import { modes, useUI } from '@/store/uiStore'
 import { Hint } from './Actions'
 import { report, roleName, samples, useFrameInfo, type WorkspaceData } from './useWorkspace'
 
@@ -70,12 +68,14 @@ function Transport({ data }: { data: WorkspaceData }) {
     const { t } = useTranslation()
     const { clock, faulted, role, status, paused } = useUI()
     const [busy, setBusy] = useState(false)
-    const disabled = status !== 'connected' || role === 'observer' || busy
+    const start =
+        status === 'idle' && !!data.active && role !== 'observer' && !data.create.isPending
+    const disabled = (!start && status !== 'connected') || role === 'observer' || busy
     const actions = [
         {
             icon: paused ? Play : Pause,
             name: paused ? t('Play') : t('Pause'),
-            blocked: faulted || clock !== 'realtime',
+            blocked: !start && (faulted || clock !== 'realtime'),
             action: () => data.client.setPaused(!paused),
         },
         {
@@ -84,7 +84,7 @@ function Transport({ data }: { data: WorkspaceData }) {
             blocked: faulted || clock !== 'lockstep',
             action: () => data.client.step(),
         },
-        { icon: RotateCcw, name: t('Reset'), blocked: false, action: () => data.client.reset() },
+        { icon: RotateCcw, name: t('Reset'), blocked: start, action: () => data.client.reset() },
     ]
     return (
         <div className="transport flex items-center gap-1">
@@ -97,6 +97,10 @@ function Transport({ data }: { data: WorkspaceData }) {
                             aria-label={name}
                             disabled={blocked || disabled}
                             onClick={() => {
+                                if (start) {
+                                    data.create.mutate('realtime')
+                                    return
+                                }
                                 setBusy(true)
                                 action()
                                     .catch(report)
@@ -230,9 +234,9 @@ function SessionMenu({ data }: { data: WorkspaceData }) {
 export function Header({ data }: { data: WorkspaceData }) {
     const { t } = useTranslation()
     const ui = useUI()
-    const { theme, toggle } = useTheme()
+    const defaultClock = usePreferences((s) => s.clock)
     const editor = ui.mode === 'road' || ui.mode === 'traffic'
-    const next = theme === 'dark' ? t('Light theme') : t('Dark theme')
+
     return (
         <header>
             <div className="bar titlebar">
@@ -345,16 +349,7 @@ export function Header({ data }: { data: WorkspaceData }) {
                     </TabsList>
                 </Tabs>
                 <div className="flex items-center justify-end gap-1">
-                    <Hint label={next}>
-                        <Button size="icon-xs" variant="ghost" aria-label={next} onClick={toggle}>
-                            {theme === 'dark' ? <Sun /> : <Moon />}
-                        </Button>
-                    </Hint>
-                    <Hint label={t('Language')}>
-                        <Button variant="ghost" size="xs" onClick={changeLanguage}>
-                            {i18n.language === 'zh' ? 'EN' : '中文'}
-                        </Button>
-                    </Hint>
+                    <Settings />
                     <Hint label={t('Command palette')}>
                         <Button
                             size="xs"
@@ -412,12 +407,12 @@ export function Header({ data }: { data: WorkspaceData }) {
                                 {t('Reconnect')}
                             </Button>
                         ) : (
-                            <Hint label={t('Create a realtime session')}>
+                            <Hint label={t('New session') + ' · ' + t(defaultClock)}>
                                 <Button
                                     size="xs"
                                     variant="ghost"
                                     disabled={!data.active || data.create.isPending}
-                                    onClick={() => data.create.mutate('realtime')}
+                                    onClick={() => data.create.mutate(defaultClock)}
                                 >
                                     <CirclePlus />
                                     {t('New session')}
@@ -427,25 +422,7 @@ export function Header({ data }: { data: WorkspaceData }) {
                     </div>
                     <Transport data={data} />
                     <div className="flex justify-end items-center gap-1">
-                        <Menu>
-                            <Trigger asChild>
-                                <Button variant="ghost" size="xs" aria-label={t('Session role')}>
-                                    {t(roleName[ui.role])}
-                                    <ChevronDown />
-                                </Button>
-                            </Trigger>
-                            <Content align="end">
-                                {roles.map((r) => (
-                                    <Item key={r} onSelect={() => useUI.setState({ role: r })}>
-                                        {r === ui.role && <Check />}
-                                        {t(roleName[r])}
-                                    </Item>
-                                ))}
-                                {ui.role === 'critical_driver' && (
-                                    <Label>{t('Disconnecting freezes this session.')}</Label>
-                                )}
-                            </Content>
-                        </Menu>
+                        {ui.role !== 'controller' && <small>{t(roleName[ui.role])}</small>}
                         <Hint label={t('Copy driving link')}>
                             <Button
                                 variant="ghost"

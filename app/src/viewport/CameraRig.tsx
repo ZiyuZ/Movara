@@ -5,8 +5,8 @@ import { MathUtils, OrthographicCamera, PerspectiveCamera, Vector3 } from 'three
 import { toThree } from '@/lib/coords'
 import { frameBuffer } from '@/store/frameBuffer'
 import { useUI } from '@/store/uiStore'
-import { useCamera } from '@/store/camera'
-import { egoPose } from './pose'
+import { readouts, useCamera } from '@/store/camera'
+import { vehiclePose, sampleForRender } from './pose'
 import type { MapProps } from './RoadNetworkMesh'
 
 const fov = 52,
@@ -58,6 +58,11 @@ export function CameraRig({ view, center }: MapProps) {
         const p = state.point.set(0, 0, 0)
         const { entityId, junctionId } = useUI.getState()
         const destination = useCamera.getState().target
+        if (!state.first && destination === 'north') {
+            c.normalizeRotations()
+            c.rotateAzimuthTo(0, true)
+            return
+        }
         const focus = !state.first && destination === 'focus'
         const point = focus
             ? junctionId !== undefined
@@ -67,11 +72,14 @@ export function CameraRig({ view, center }: MapProps) {
             : undefined
         if (point) toThree(point, p).sub(center)
         const { bounds_max: a, bounds_min: b } = view
+        const gutter = Math.min(0.34, 244 / size.width)
         const distance = point
             ? junctionId === undefined
                 ? 18
                 : 57
-            : (Math.max((a.x - b.x) / perspective.aspect, a.y - b.y, 20) * 0.57) / tangent
+            : (Math.max((a.x - b.x) / (perspective.aspect * (1 - 2 * gutter)), a.y - b.y, 20) *
+                  0.57) /
+              tangent
         state.bias = 0
         const polar = ortho ? 0.0001 : pitch(distance)
         c.setLookAt(
@@ -90,12 +98,12 @@ export function CameraRig({ view, center }: MapProps) {
         state.bias = 0
         state.manualDistance = 0
     }, [state, flatMap, ortho])
-    useFrame((_, dt) => {
+    useFrame(({ clock }, dt) => {
         const c = controls.current
         if (!c) return
         const { point, eye, look, forward } = state
-        const sample = follow && frameBuffer.sample()
-        const pose = sample && egoPose(sample, center, point)
+        const sample = follow && sampleForRender(clock.elapsedTime)
+        const pose = sample && vehiclePose(sample, center, point, useUI.getState().entityId)
         c.enabled = !pose
         if (pose) {
             const hood = mode === 'hood'
@@ -157,6 +165,27 @@ export function CameraRig({ view, center }: MapProps) {
             projection === '3d' ||
             (projection === 'auto' && height < (street ? 280 : 220))
         if (street !== next) useCamera.setState({ street: next })
+        const needle = readouts.needle,
+            scale = readouts.scale
+        if (needle) {
+            const bearing = ortho ? 0 : c.azimuthAngle
+            const transform = 'rotate(' + bearing.toFixed(4) + 'rad)'
+            if (needle.style.transform !== transform) needle.style.transform = transform
+        }
+        if (scale) {
+            const visible = !pose && (!next || height > 150)
+            scale.style.opacity = visible ? '1' : '0'
+            if (visible) {
+                const metres = ortho ? 1 / flat.zoom : (2 * tangent * c.distance) / size.height
+                const span = metres * 100
+                const magnitude = 10 ** Math.floor(Math.log10(span))
+                const value =
+                    (span >= 5 * magnitude ? 5 : span >= 2 * magnitude ? 2 : 1) * magnitude
+                const text = Number(value.toPrecision(2)) + ' m'
+                if (scale.textContent !== text) scale.textContent = text
+                scale.style.width = (value / metres).toFixed(2) + 'px'
+            }
+        }
         // Precision at road level scales with near / distance². Keep a useful
         // depth range when zooming out instead of retaining the hood near plane.
         const near = pose

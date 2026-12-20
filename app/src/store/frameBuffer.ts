@@ -2,7 +2,10 @@ import type { Frame, ContactImpact, ActiveContact } from '@/generated'
 
 type Timed = { frame: Frame; received: number }
 const interval = 125
-const slots: (Timed | undefined)[] = Array(3)
+const slots: (Timed | undefined)[] = Array(6)
+let origin = 0
+let presented = -Infinity
+let sampledAt = 0
 let head = -1
 let impact: ContactImpact | undefined
 let published: Frame | undefined
@@ -22,17 +25,27 @@ export const frameBuffer = {
     push(frame: Frame, received = performance.now()) {
         const latest = slots[head]?.frame
         const changed = frame.run_id !== latest?.run_id || frame.session_id !== latest.session_id
-        if (changed) {
+        const interrupted =
+            changed || frame.paused || frame.faulted || latest.paused || latest.faulted
+        const measured = received - frame.sim_time * 1000
+        if (interrupted || Math.abs(measured - origin) > 1000 * frame.dt * slots.length) {
             slots.fill(undefined)
-            impact = undefined
+            head = -1
+            origin = measured
+            presented = -Infinity
+        } else if (frame.tick !== latest.tick) {
+            // Track clock drift slowly. A delayed packet must not stretch a single simulation step.
+            const correction = (measured - origin) * 0.055
+            origin += Math.max(-1, Math.min(1, correction))
         }
+        if (changed) impact = undefined
         const contacts = frame.snapshot.active_contacts
         if (!contacts.length) impact = undefined
         else
             impact =
                 frame.snapshot.impacts.findLast((i) => contacts.some((c) => c.id === i.id)) ??
                 impact
-        if (changed || frame.tick !== latest.tick) head = (head + 1) % 3
+        if (head < 0 || changed || frame.tick !== latest.tick) head = (head + 1) % slots.length
         slots[head] = { frame, received }
         const remaining = interval - (performance.now() - lastPublished)
         if (
@@ -52,24 +65,31 @@ export const frameBuffer = {
         head = -1
         publish()
     },
-    // Render one step behind the host. Never extrapolate through a pause or reset.
-    sample(now = performance.now(), delay?: number) {
-        let right = slots[head]
+    // Reconstruct the realtime clock in simulation seconds. Commands at the same tick
+    // replace data without retiming motion. Manual steps and paused frames are authoritative.
+    sample(now = performance.now()) {
+        let right = slots[head]?.frame
         if (!right) return
-        const at = now - (delay ?? right.frame.dt * 1000)
-        if (!right.frame.paused && !right.frame.faulted) {
-            for (let i = 1; i < 3; i++) {
-                const left = slots[(head + 3 - i) % 3]
+        if (!right.paused && !right.faulted && right.mode === 'realtime') {
+            const at = (now - origin) / 1000 - right.dt * 2.2
+            // After a stall, consume the backlog gradually rather than jumping on the next packet.
+            const limit = presented + Math.max(0, now - sampledAt) * 0.00106
+            presented = Math.min(
+                right.sim_time,
+                presented === -Infinity ? at : Math.max(presented, Math.min(at, limit)),
+            )
+            sampledAt = now
+            for (let i = 1; i < slots.length; i++) {
+                const left = slots[(head + slots.length - i) % slots.length]?.frame
                 if (!left) break
-                if (at >= left.received) {
-                    const duration = right.received - left.received
-                    const alpha = duration > 0 ? Math.min(1, (at - left.received) / duration) : 1
-                    return { from: left.frame, to: right.frame, alpha }
+                if (presented >= left.sim_time) {
+                    const alpha = (presented - left.sim_time) / (right.sim_time - left.sim_time)
+                    return { from: left, to: right, alpha }
                 }
                 right = left
             }
         }
-        return { from: right.frame, to: right.frame, alpha: 1 }
+        return { from: right, to: right, alpha: 1 }
     },
     latest: () => slots[head]?.frame,
     read: () => published,

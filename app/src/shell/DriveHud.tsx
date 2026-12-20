@@ -1,3 +1,5 @@
+import { observedVehicle } from '@/viewport/pose'
+import { useUI } from '@/store/uiStore'
 import { useTranslation } from 'react-i18next'
 import { Keyboard } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -13,34 +15,41 @@ export function DriveHud({ data }: { data: WorkspaceData }) {
     const f = useFrameInfo()
     const view = useCamera((s) => s.view)
     const controls = useInput()
-    const ego = f?.snapshot.entities.find((e) => e.id === f.ego_entity_id)
-    if (!ego) return null
-    const manual = ego.control_mode === 'ExternalControl'
+    const { entityId, mode } = useUI()
+    const vehicle = f && observedVehicle(f, entityId)
+    if (!vehicle || (mode === 'simulate' && vehicle.id !== entityId)) return null
+    const manual = vehicle.control_mode === 'ExternalControl'
     return (
         <div className="drive-bar">
             <span className="vehicle-tag">
-                {t('Ego')} #{ego.id}
+                {vehicle.id === f?.ego_entity_id ? t('Ego') : t('Watching')}{' '}
+                <bdi>#{vehicle.id}</bdi>
             </span>
             <b>
-                {Math.abs(ego.speed * 3.6).toFixed(0)} <small>km/h</small>
+                {Math.abs(vehicle.speed * 3.6).toFixed(0)} <small>km/h</small>
             </b>
-            <strong>{controls.reverse || ego.speed < -0.01 ? 'R' : 'D'}</strong>
+            <strong>{(manual && controls.reverse) || vehicle.speed < -0.01 ? 'R' : 'D'}</strong>
             <div className="gauges">
                 <span aria-label={t('Steering')}>
                     <i
                         style={{
                             left:
                                 50 -
-                                46 * Math.max(-1, Math.min(1, ego.steering_angle / 0.55)) +
+                                46 * Math.max(-1, Math.min(1, vehicle.steering_angle / 0.55)) +
                                 '%',
                         }}
                     />
                 </span>
                 <span aria-label={t('Throttle')}>
-                    <i style={{ width: controls.throttle * 100 + '%' }} />
+                    <i style={{ width: (manual ? controls.throttle : 0) * 100 + '%' }} />
                 </span>
                 <span aria-label={t('Brake')}>
-                    <i style={{ width: controls.brake * 100 + '%' }} />
+                    <i
+                        style={{
+                            width:
+                                (manual ? controls.brake : Number(vehicle.brake_light)) * 100 + '%',
+                        }}
+                    />
                 </span>
             </div>
             <ToggleGroup
@@ -56,7 +65,7 @@ export function DriveHud({ data }: { data: WorkspaceData }) {
                 <ToggleGroupItem value="hood">{t('Hood')}</ToggleGroupItem>
                 <ToggleGroupItem value="perspective">{t('Free')}</ToggleGroupItem>
             </ToggleGroup>
-            <Takeover data={data} vehicle={ego} />
+            <Takeover data={data} vehicle={vehicle} />
             <Hint
                 label={
                     manual

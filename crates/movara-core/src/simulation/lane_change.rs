@@ -1074,11 +1074,13 @@ impl LaneChange {
         let source = network.sample_lane_pose(self.source_lane, station)?;
         let target =
             network.sample_lane_pose(self.target_lane, self.target_station(network, station))?;
-        let weight = progress * progress * (3.0 - 2.0 * progress);
+        // Blend with zero lateral velocity and acceleration at both lane boundaries.
+        let weight = progress.powi(3) * (10.0 + progress * (6.0 * progress - 15.0));
+        let slope = 30.0 * (progress * (1.0 - progress)).powi(2);
         let (sin, cos) = source.yaw.sin_cos();
         let lateral = (target.position.y - source.position.y) * cos
             - (target.position.x - source.position.x) * sin;
-        let lateral_speed = lateral * 6.0 * progress * (1.0 - progress) / self.duration_s;
+        let lateral_speed = lateral * slope / self.duration_s;
         Ok(Pose3 {
             position: blend_point(source.position, target.position, weight),
             yaw: normalize_angle(
