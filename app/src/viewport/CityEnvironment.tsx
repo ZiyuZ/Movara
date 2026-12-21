@@ -1,11 +1,14 @@
+import { MeshStandardNodeMaterial } from 'three/webgpu'
+import { attribute, normalGeometry, vec2, uv, texture, materialEmissive, varying } from 'three/tsl'
 import { type Ref, useLayoutEffect, useMemo, useRef } from 'react'
-import { useFrame } from '@react-three/fiber'
-import { Color, InstancedMesh, MathUtils, MeshStandardMaterial } from 'three'
+import { extend, useFrame } from '@react-three/fiber'
+import { Color, InstancedMesh, MathUtils } from 'three'
 import { frameBuffer } from '@/store/frameBuffer'
 import type { Layers, MapProps } from './RoadNetworkMesh'
 import { cityLayout } from './cityLayout'
 import { canvas, foliage, sequence, tile } from './textures'
 
+const Standard = extend(MeshStandardNodeMaterial)
 function facade(curtain: boolean) {
     const ctx = canvas(1024),
         lit = canvas(1024),
@@ -67,7 +70,7 @@ function Block({
 }: {
     kind: keyof Batches
     items: Batches[keyof Batches]
-    material?: Ref<MeshStandardMaterial>
+    material?: Ref<MeshStandardNodeMaterial>
 }) {
     const mesh = useRef<InstancedMesh>(null)
     const canopy = useMemo(() => (kind === 'leaf' ? foliage() : undefined), [kind])
@@ -76,6 +79,31 @@ function Block({
         () => (kind === 'glass' || kind === 'stone' ? facade(kind === 'glass') : null),
         [kind],
     )
+    const windows = useMemo(() => {
+        if (!maps) return
+        const data = new Float32Array(items.length * 4)
+        items.forEach(({ matrix }, i) => {
+            const m = matrix.elements
+            data.set(
+                [
+                    Math.round(Math.hypot(m[0], m[1], m[2]) / 3),
+                    Math.round(Math.hypot(m[8], m[9], m[10]) / 3),
+                    Math.round(Math.hypot(m[4], m[5], m[6]) / 3.4),
+                    i % 64,
+                ],
+                i * 4,
+            )
+        })
+        const size = attribute('facade', 'vec4')
+        const span = normalGeometry.x.abs().greaterThan(0.5).select(size.y, size.x)
+        const offset = vec2(size.w.mod(8), size.w.div(8).floor())
+        const coords = varying(uv().mul(vec2(span, size.z).max(1)).add(offset).mul(0.125))
+        return {
+            data,
+            color: texture(maps.map, coords).rgb,
+            emission: texture(maps.emissiveMap, coords).rgb.mul(materialEmissive),
+        }
+    }, [items, maps])
     useLayoutEffect(
         () => () => {
             maps?.map.dispose()
@@ -107,29 +135,26 @@ function Block({
             ) : kind === 'wood' || kind === 'pole' ? (
                 <cylinderGeometry args={[0.37, 0.55, 1, 8]} />
             ) : (
-                <boxGeometry />
+                <boxGeometry>
+                    {windows && (
+                        <instancedBufferAttribute
+                            attach="attributes-facade"
+                            args={[windows.data, 4]}
+                        />
+                    )}
+                </boxGeometry>
             )}
-            <meshStandardMaterial
+            <Standard
                 ref={material}
                 map={canopy}
                 bumpMap={canopy}
                 bumpScale={0.025}
-                {...maps}
+                colorNode={windows?.color}
+                emissiveNode={windows?.emission}
                 roughness={maps ? 0.47 : 0.84}
                 metalness={kind === 'glass' ? 0.26 : kind === 'pole' ? 0.55 : 0.04}
                 emissive={maps ? 'white' : kind === 'light' ? '#ffe4ad' : 'black'}
                 emissiveIntensity={0}
-                onBeforeCompile={(shader) => {
-                    if (!maps) return
-                    shader.vertexShader = shader.vertexShader.replace(
-                        '#include <uv_vertex>',
-                        `#include <uv_vertex>
-            vec2 scale=vec2(abs(normal.x)>.5?length(instanceMatrix[2].xyz):length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz));
-            vec2 offset=floor(fract(instanceMatrix[3].xz*vec2(.71,.89))*8.);
-            vMapUv=(uv*round(scale/vec2(3.,3.4))+offset)*.125;
-            vEmissiveMapUv=vMapUv;`,
-                    )
-                }}
             />
         </instancedMesh>
     )
@@ -141,10 +166,10 @@ export function CityEnvironment({
     active,
 }: MapProps & Layers & { active: boolean }) {
     const batches = useMemo(() => cityLayout({ view, center, layers }), [view, center, layers])
-    const glass = useRef<MeshStandardMaterial>(null)
-    const stone = useRef<MeshStandardMaterial>(null)
-    const light = useRef<MeshStandardMaterial>(null)
-    const materials: Partial<Record<keyof Batches, Ref<MeshStandardMaterial>>> = {
+    const glass = useRef<MeshStandardNodeMaterial>(null)
+    const stone = useRef<MeshStandardNodeMaterial>(null)
+    const light = useRef<MeshStandardNodeMaterial>(null)
+    const materials: Partial<Record<keyof Batches, Ref<MeshStandardNodeMaterial>>> = {
         glass,
         stone,
         light,

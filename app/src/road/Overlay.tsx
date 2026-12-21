@@ -2,7 +2,7 @@ import { useTranslation } from 'react-i18next'
 import { useLayoutEffect, useState, useRef, useMemo } from 'react'
 import { useThree } from '@react-three/fiber'
 import { DraftLine } from './DraftLine'
-import { Html } from '@react-three/drei/web/Html.js'
+import { MapLabel } from '@/viewport/Labels'
 import { Plane, Raycaster, Vector2, Vector3, ArcCurve } from 'three'
 import { toThree, toMovara } from '@/lib/coords'
 import { roadShortcut, type RoadEditor } from './useRoad'
@@ -96,18 +96,12 @@ function move(editor: RoadEditor, r: RoadSummary, index: number, p: XY) {
 }
 function marker(p: Vector3, key: number, hot: boolean, label?: string) {
     return (
-        <Html
+        <MapLabel
             key={key}
-            wrapperClass="pointer-events-none"
-            center
             position={p}
-            pointerEvents="none"
-            zIndexRange={[2, 1]}
-        >
-            <div className={'road-node' + (hot ? ' snapped' : '')}>
-                {label && <span>{label}</span>}
-            </div>
-        </Html>
+            className={'road-node' + (hot ? ' snapped' : '')}
+            label={label}
+        />
     )
 }
 

@@ -1,4 +1,8 @@
 export const en = {
+    'Renderer': 'Renderer',
+    'Auto (prefer WebGPU)': 'Auto (prefer WebGPU)',
+    'WebGL2 (compatibility)': 'WebGL2 (compatibility)',
+    'WebGPU unavailable. Using WebGL2.': 'WebGPU unavailable. Using WebGL2.',
     '3D street': '3D street',
     'Buildings and vegetation': 'Buildings and vegetation',
     '3D models': '3D models',

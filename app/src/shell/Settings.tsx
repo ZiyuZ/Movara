@@ -9,7 +9,7 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Switch } from '@/components/ui/switch'
 import { Input } from '@/components/ui/input'
 import { chooseTheme, useTheme } from '@/store/theme'
-import { usePreferences } from '@/store/preferences'
+import { useBackend, usePreferences } from '@/store/preferences'
 import { useUI } from '@/store/uiStore'
 import { changeLanguage } from '@/i18n'
 import { Hint } from './Actions'
@@ -53,6 +53,7 @@ export function Settings() {
     const preference = useTheme((s) => s.preference)
     const pad = useGamepad((s) => s.pad)
     const p = usePreferences()
+    const backend = useBackend((s) => s.name)
     const role = useUI((s) => s.role)
     const save = usePreferences.setState
     useEffect(() => {
@@ -118,6 +119,15 @@ export function Settings() {
                             />
                         </TabsContent>
                         <TabsContent value="view">
+                            <Choice
+                                label={[t('Renderer'), backend].filter(Boolean).join(' · ')}
+                                value={p.renderer}
+                                options={[
+                                    ['auto', t('Auto (prefer WebGPU)')],
+                                    ['webgl', t('WebGL2 (compatibility)')],
+                                ]}
+                                onChange={(renderer) => save({ renderer })}
+                            />
                             <h4>{t('3D street')}</h4>
                             <label className="setting-row">
                                 {t('Buildings and vegetation')}

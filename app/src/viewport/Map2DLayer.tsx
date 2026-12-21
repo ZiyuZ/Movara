@@ -1,6 +1,22 @@
-import { useMemo, useRef, useState } from 'react'
-import { useFrame, useThree } from '@react-three/fiber'
-import { Grid } from '@react-three/drei/core/Grid.js'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { extend, useFrame, useThree } from '@react-three/fiber'
+import { MeshBasicNodeMaterial } from 'three/webgpu'
+import {
+    float,
+    attribute,
+    cameraProjectionMatrix,
+    color,
+    fwidth,
+    mix,
+    modelViewMatrix,
+    positionGeometry,
+    positionWorld,
+    smoothstep,
+    uniform,
+    varying,
+    vec3,
+    vec4,
+} from 'three/tsl'
 import { Color, DoubleSide, InstancedMesh, Object3D, Shape, Vector3 } from 'three'
 import { toThree } from '@/lib/coords'
 import { selectEntity, selectJunction, useCamera } from '@/store/camera'
@@ -11,34 +27,53 @@ import type { Layers, MapProps } from './RoadNetworkMesh'
 import { useSignals, phase } from './signals'
 import { interpolate } from './pose'
 
-const paintVertex = `
-attribute vec2 halfWidth;
-uniform float pixels;
-varying vec3 ink;
-void main(){
-    vec4 p=projectionMatrix*modelViewMatrix*vec4(position,1.);
-    float w=length(halfWidth);
-    float minimum=p.w/(pixels*projectionMatrix[1][1]);
-    float gain=w>0.?clamp(minimum/w,1.,8.):1.;
-    vec3 v=position+vec3(halfWidth.x,0.,halfWidth.y)*(gain-1.);
-    gl_Position=projectionMatrix*modelViewMatrix*vec4(v,1.);
-    ink=mix(vec3(.07,.1,.13),color,inversesqrt(gain));
-}`
-const paintFragment = `
-varying vec3 ink;
-void main(){
-    gl_FragColor=vec4(ink,1.);
-    #include <colorspace_fragment>
-}`
+const Basic = extend(MeshBasicNodeMaterial)
+function paintNodes() {
+    const pixels = uniform(1)
+    const half = attribute('halfWidth', 'vec2')
+    const clip = cameraProjectionMatrix.mul(modelViewMatrix.mul(vec4(positionGeometry, 1)))
+    const minimum = clip.w.div(pixels.mul(cameraProjectionMatrix.mul(vec4(0, 1, 0, 0)).y))
+    const width = half.length()
+    const gain = width.greaterThan(0).select(minimum.div(width.max(0.00001)).clamp(1, 8), float(1))
+    const positionNode = positionGeometry.add(vec3(half.x, 0, half.y).mul(gain.sub(1)))
+    const colorNode = mix(
+        vec3(0.07, 0.1, 0.13),
+        attribute('color', 'vec3'),
+        varying(gain).inverseSqrt(),
+    )
+    return { pixels, positionNode, colorNode }
+}
+function ReferenceGrid({ dark, y }: { dark: boolean; y: number }) {
+    const grid = useMemo(() => {
+        const line = (spacing: number) => {
+            const p = positionWorld.xz.div(spacing)
+            const pixel = fwidth(p).max(0.00001)
+            const d = p.add(0.5).fract().sub(0.5).abs().div(pixel)
+            return smoothstep(0, 1, d.x.min(d.y))
+                .oneMinus()
+                .mul(smoothstep(0.1, 0.4, pixel.x.max(pixel.y)).oneMinus())
+        }
+        const base = color(dark ? '#1d262e' : '#edf1f3')
+        const minor = mix(base, color(dark ? '#303c45' : '#dde5ea'), line(10))
+        return mix(minor, color(dark ? '#3b4852' : '#cbd8df'), line(50))
+    }, [dark])
+    return (
+        <mesh position-y={y} rotation={[-Math.PI / 2, 0, 0]} renderOrder={-1}>
+            <planeGeometry args={[12000, 12000]} />
+            <Basic colorNode={grid} depthWrite={false} toneMapped={false} />
+        </mesh>
+    )
+}
 
 function MapRoads({ layers: [roads, paint] }: Layers) {
     const dark = useTheme((s) => s.theme === 'dark')
     const height = useThree((s) => s.size.height)
-    const uniforms = useMemo(() => ({ pixels: { value: height } }), [height])
+    const { pixels, positionNode, colorNode } = useMemo(paintNodes, [])
+    pixels.value = Math.max(1, height)
     return (
         <>
             <mesh name="road-bed">
-                <bufferGeometry onUpdate={g=>g.computeBoundingSphere()}>
+                <bufferGeometry onUpdate={(g) => g.computeBoundingSphere()}>
                     <bufferAttribute attach="attributes-position" args={[roads.positions, 3]} />
                     <bufferAttribute attach="attributes-color" args={[roads.colors, 3]} />
                 </bufferGeometry>
@@ -54,11 +89,10 @@ function MapRoads({ layers: [roads, paint] }: Layers) {
                     <bufferAttribute attach="attributes-color" args={[paint.colors, 3]} />
                     <bufferAttribute attach="attributes-halfWidth" args={[paint.widths, 2]} />
                 </bufferGeometry>
-                <shaderMaterial
-                    vertexColors
-                    uniforms={uniforms}
-                    vertexShader={paintVertex}
-                    fragmentShader={paintFragment}
+                <Basic
+                    positionNode={positionNode}
+                    colorNode={colorNode}
+                    toneMapped={false}
                     side={DoubleSide}
                     polygonOffset
                     polygonOffsetFactor={-2}
@@ -386,21 +420,18 @@ export function Map2DLayer({
     active,
 }: MapProps & Layers & { active: boolean }) {
     const dark = useTheme((s) => s.theme === 'dark')
+    const scene = useThree((s) => s.scene)
+    useLayoutEffect(() => {
+        if (!active) return
+        scene.background = new Color(dark ? '#1d262e' : '#edf1f3')
+        return () => {
+            scene.background = null
+        }
+    }, [active, dark, scene])
     return (
         <>
-            {active && <color attach="background" args={[dark ? '#1d262e' : '#edf1f3']} />}
             <group visible={active} name="map">
-                <Grid
-                    position-y={view.bounds_min.z - center.y - 1}
-                    args={[12000, 12000]}
-                    cellSize={10}
-                    sectionSize={50}
-                    cellThickness={0.55}
-                    sectionThickness={0.85}
-                    cellColor={dark ? '#27313a' : '#e4eaee'}
-                    sectionColor={dark ? '#303c45' : '#d5dfe4'}
-                    fadeDistance={9000}
-                />
+                <ReferenceGrid dark={dark} y={view.bounds_min.z - center.y - 1} />
                 <MapRoads layers={layers} />
                 <MapSymbols view={view} center={center} />
             </group>

@@ -3,6 +3,7 @@ import { persist } from 'zustand/middleware'
 import type { ClientRole, Mode } from '@/generated'
 
 interface Preferences {
+    renderer: 'auto' | 'webgl'
     city: boolean
     modelQuality: 'auto' | 'geometry'
     ortho: boolean
@@ -15,6 +16,7 @@ interface Preferences {
 export const usePreferences = create<Preferences>()(
     persist<Preferences>(
         () => ({
+            renderer: 'auto',
             city: true,
             modelQuality: 'auto',
             ortho: true,
@@ -26,3 +28,6 @@ export const usePreferences = create<Preferences>()(
         { name: 'movara.preferences' },
     ),
 )
+
+// Capability of the mounted canvas, independent of the persisted preference.
+export const useBackend = create<{ name?: 'WebGPU' | 'WebGL2' }>(() => ({}))

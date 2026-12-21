@@ -7,6 +7,16 @@ export default defineConfig(({ mode }) => {
     const { VITE_SERVER_URL } = loadEnv(mode, process.cwd())
     return {
         plugins: [react(), tailwindcss()],
+        optimizeDeps: {
+            include: [
+                'three',
+                'three/webgpu',
+                'three/tsl',
+                '@react-three/fiber',
+                'three/addons/tsl/display/BloomNode.js',
+                'three/addons/lines/webgpu/Line2.js',
+            ],
+        },
         resolve: {
             alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
             dedupe: ['react', 'react-dom', 'three'],
@@ -17,6 +27,7 @@ export default defineConfig(({ mode }) => {
                     codeSplitting: {
                         groups: [
                             { name: 'three-core', test: /three\/build\/three\.core\.js/ },
+                            { name: 'three-webgpu', test: /three\/build\/three\.webgpu\.js/ },
                             { name: 'three-webgl', test: /three\/build\/three\.module\.js/ },
                             { name: 'i18n', test: /node_modules\/(?:react-)?i18next\// },
                             { name: 'react-dom', test: /node_modules\/react-dom\// },

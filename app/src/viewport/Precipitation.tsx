@@ -1,6 +1,21 @@
-import { useMemo, useSyncExternalStore, useRef } from 'react'
-import { DoubleSide, type ShaderMaterial } from 'three'
-import { useFrame } from '@react-three/fiber'
+import { useMemo, useSyncExternalStore } from 'react'
+import { DoubleSide } from 'three'
+import { MeshBasicNodeMaterial } from 'three/webgpu'
+import {
+    cameraPosition,
+    cameraViewMatrix,
+    cameraProjectionMatrix,
+    uniform,
+    vec2,
+    vec3,
+    vec4,
+    uv,
+    varying,
+    smoothstep,
+    hash,
+    instanceIndex,
+} from 'three/tsl'
+import { extend, useFrame } from '@react-three/fiber'
 import { useCamera } from '@/store/camera'
 import { frameBuffer } from '@/store/frameBuffer'
 import { sampleForRender } from './pose'
@@ -18,20 +33,58 @@ export function Precipitation() {
 }
 
 // Deterministic GPU particles in a camera-local wrapping volume. Simulation time also freezes on pause.
-function Particles({ snow }: { snow: boolean }) {
-    const material = useRef<ShaderMaterial>(null)
-    const initial = useMemo(
-        () => ({
-            time: { value: 0 },
-            wind: { value: 0 },
-            amount: { value: 0 },
-            snow: { value: snow ? 1 : 0 },
-        }),
-        [snow],
+const Basic = extend(MeshBasicNodeMaterial)
+function particleNodes(snow: boolean) {
+    const time = uniform(0),
+        wind = uniform(0),
+        amount = uniform(0)
+    const random = (channel: number) => hash(instanceIndex.mul(8).add(channel))
+    const size = vec3(36, 22, 36)
+    const velocity = vec3(wind.mul(6), snow ? -1.65 : -16, wind.mul(1.4)).mul(
+        random(3).mul(0.53).add(0.74),
     )
+    const travel = velocity.mul(time)
+    const drift = snow ? time.mul(random(4).add(0.61)).add(random(5).mul(6.28)).sin().mul(0.38) : 0
+    const p = vec3(random(0), random(1), random(2))
+        .mul(size)
+        .add(travel)
+        .add(vec3(drift, 0, 0))
+    const offset = p.sub(cameraPosition).div(size).add(0.5).fract().sub(0.5).mul(size)
+    const eye = cameraViewMatrix.mul(vec4(cameraPosition.add(offset), 1))
+    const coord = uv().mul(2).sub(1),
+        depth = eye.z.negate()
+    const fade = varying(
+        smoothstep(0.6, 2, depth)
+            .mul(smoothstep(10, 18, offset.length()).oneMinus())
+            .mul(random(6).lessThan(amount).select(1, 0)),
+    )
+    const radius = depth
+        .max(0)
+        .mul(0.05)
+        .add(1)
+        .mul(snow ? 0.024 : 0.008)
+        .mul(random(7).add(0.55))
+    const streak = snow
+        ? vec2(0)
+        : cameraViewMatrix.mul(vec4(velocity, 0)).xy.mul(coord.y).mul(0.014)
+    const vertexNode = cameraProjectionMatrix.mul(
+        eye.add(vec4(coord.mul(radius).sub(streak), 0, 0)),
+    )
+    const opacityNode = smoothstep(0.12, 1, coord.dot(coord))
+        .oneMinus()
+        .mul(fade)
+        .mul(snow ? 0.95 : 0.52)
+    return {
+        amount,
+        wind,
+        time,
+        nodes: { vertexNode, opacityNode, colorNode: snow ? vec3(1) : vec3(0.68, 0.81, 0.94) },
+    }
+}
+function Particles({ snow }: { snow: boolean }) {
+    const uniforms = useMemo(() => particleNodes(snow), [snow])
     useFrame(({ clock }) => {
-        if (!useCamera.getState().street || !material.current) return
-        const uniforms = material.current.uniforms
+        if (!useCamera.getState().street) return
         const s = sampleForRender(clock.elapsedTime)
         const env = s?.to.snapshot.environment
         const p = env?.precipitation
@@ -54,45 +107,13 @@ function Particles({ snow }: { snow: boolean }) {
             renderOrder={6}
         >
             <planeGeometry />
-            <shaderMaterial
+            <Basic
+                {...uniforms.nodes}
                 side={DoubleSide}
                 forceSinglePass
                 transparent
                 depthWrite={false}
-                ref={material}
-                uniforms={initial}
-                vertexShader={`
-            uniform float time,wind,amount,snow;
-            varying vec2 coord;
-            varying float fade;
-            vec3 hash(float n){
-                vec3 p=fract(n*vec3(.1031,.1030,.0973));
-                p+=dot(p,p.yzx+33.33);
-                return fract((p.xxy+p.yzz)*p.zyx);
-            }
-            void main(){
-                float id=float(gl_InstanceID);
-                vec3 r=hash(id+1.);
-                vec3 space=vec3(36.,22.,36.);
-                vec3 velocity=vec3(wind*6.,-mix(16.,1.65,snow),wind*1.4);
-                vec3 p=space*r+velocity*time*(.85+r.x*.3);
-                p.x+=snow*sin(time*1.2+r.y*58.)*.38;
-                vec3 offset=mod(p-cameraPosition+space*.5,space)-space*.5;
-                vec4 eye=viewMatrix*vec4(cameraPosition+offset,1.);
-                coord=uv*2.-1.;
-                float depth=-eye.z;
-                fade=smoothstep(.6,2.,depth)*(1.-smoothstep(10.,18.,length(offset)))*step(id+.5,7200.*amount);
-                float radius=mix(.008,.024,snow)*(1.+.05*max(depth,0.));
-                eye.xy+=coord*radius;
-                eye.xy-=coord.y*(mat3(viewMatrix)*velocity).xy*.014*(1.-snow);
-                gl_Position=projectionMatrix*eye;
-            }`}
-                fragmentShader={`
-            varying vec2 coord; varying float fade; uniform float snow;
-            void main(){
-                float a=(1.-smoothstep(.12,1.,dot(coord,coord)))*fade;
-                gl_FragColor=vec4(mix(vec3(.68,.81,.94),vec3(1.),snow),a*mix(.52,.95,snow));
-            }`}
+                fog={false}
             />
         </instancedMesh>
     )

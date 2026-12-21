@@ -1,5 +1,7 @@
+import { MeshBasicNodeMaterial } from 'three/webgpu'
+import { attribute, fwidth, vec3 } from 'three/tsl'
 import { useMemo, useRef } from 'react'
-import { useFrame } from '@react-three/fiber'
+import { extend, useFrame } from '@react-three/fiber'
 import { Color, DoubleSide, InstancedMesh, Object3D, type Vector3 } from 'three'
 import type { Crosswalk3D, NetworkView, WorldSnapshot } from '@/generated'
 import { toThree } from '@/lib/coords'
@@ -59,22 +61,15 @@ export function walkColor(l: ReturnType<typeof crossingLamps>[number], snap?: Wo
     return l.group === 'NorthSouth' ? j?.walk_north_south : j?.walk_east_west
 }
 // Integrate each pixel's footprint along the strip, converging to mean coverage at distance.
-const vertex = `
-attribute float station;
-varying float v;
-void main(){
- v=(station-.15)/.95;
- gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
-}`
-const fragment = `
-varying float v;
-float integral(float x){return floor(x)*.5263+min(fract(x),.5263);}
-void main(){
- float w=max(fwidth(v),.001);
- float cover=clamp((integral(v+.5*w)-integral(v-.5*w))/w,0.,1.);
- gl_FragColor=vec4(.63,.67,.71,cover);
- #include <colorspace_fragment>
-}`
+const Basic = extend(MeshBasicNodeMaterial)
+const v = attribute('station', 'float').sub(0.15).div(0.95)
+const w = fwidth(v).max(0.001)
+const integral = (x: typeof v) => x.floor().mul(0.5263).add(x.fract().min(0.5263))
+const coverage = integral(v.add(w.mul(0.5)))
+    .sub(integral(v.sub(w.mul(0.5))))
+    .div(w)
+    .saturate()
+const ink = vec3(0.63, 0.67, 0.71)
 const red = new Color('#ff3747').multiplyScalar(2),
     green = new Color('#0beb90').multiplyScalar(2),
     unlit = new Color('#91a2b4')
@@ -121,9 +116,9 @@ export function Crossings({ view, center }: { view: NetworkView; center: Vector3
                     <bufferAttribute attach="attributes-position" args={[position, 3]} />
                     <bufferAttribute attach="attributes-station" args={[station, 1]} />
                 </bufferGeometry>
-                <shaderMaterial
-                    vertexShader={vertex}
-                    fragmentShader={fragment}
+                <Basic
+                    colorNode={ink}
+                    opacityNode={coverage}
                     side={DoubleSide}
                     transparent
                     depthWrite={false}

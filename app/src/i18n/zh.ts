@@ -1,5 +1,9 @@
 import type { en } from './en'
 export const zh = {
+    'Renderer': '渲染后端',
+    'Auto (prefer WebGPU)': '自动（优先 WebGPU）',
+    'WebGL2 (compatibility)': 'WebGL2（兼容）',
+    'WebGPU unavailable. Using WebGL2.': 'WebGPU 不可用，已切换到 WebGL2。',
     '3D street': '三维街景',
     'Buildings and vegetation': '城市场景（建筑与植被）',
     '3D models': '三维模型品质',

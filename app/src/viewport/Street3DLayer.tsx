@@ -2,7 +2,7 @@ import { CityEnvironment } from './CityEnvironment'
 import { usePreferences } from '@/store/preferences'
 import { useLayoutEffect } from 'react'
 import { useThree } from '@react-three/fiber'
-import { PCFShadowMap, type PerspectiveCamera } from 'three'
+import { type PerspectiveCamera } from 'three'
 import { RoadNetworkMesh, type MapProps, type Layers } from './RoadNetworkMesh'
 import { TrafficSignals } from './TrafficSignals'
 import { DynamicActors } from './DynamicActors'
@@ -18,7 +18,6 @@ export default function Street3DLayer({
     const gl = useThree((s) => s.gl)
     const city = usePreferences((s) => s.city)
     useLayoutEffect(() => {
-        gl.shadowMap.type = PCFShadowMap
         gl.shadowMap.enabled = active
         return () => {
             gl.shadowMap.enabled = false

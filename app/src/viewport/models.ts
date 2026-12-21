@@ -124,14 +124,6 @@ function prepare(scene: Group, kind: Category, clips: AnimationClip[], path: str
         if (mat instanceof MeshStandardMaterial) {
             mat.metalness = Math.min(mat.metalness, human ? 0.05 : 0.43)
             mat.roughness = Math.max(0.28, mat.roughness)
-            // Keep isolated non-finite imported PBR samples out of the HDR bloom pyramid.
-            mat.onBeforeCompile = (shader) => {
-                shader.fragmentShader = shader.fragmentShader.replace(
-                    '#include <opaque_fragment>',
-                    `if(any(isnan(outgoingLight))||any(isinf(outgoingLight)))outgoingLight=diffuseColor.rgb;
-                    #include <opaque_fragment>`,
-                )
-            }
             if (/CarPaint/i.test(mat.name) && !mat.map)
                 mat.color.set(
                     path.includes('toyota')

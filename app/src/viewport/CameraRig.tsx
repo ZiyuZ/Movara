@@ -19,12 +19,27 @@ export function makePerspective() {
     return new PerspectiveCamera(fov, 1, 0.08, 20000)
 }
 const up = new Vector3(0, 1, 0)
+export function cameraBookmark(origin?: Vector3) {
+    return {
+        origin,
+        eye: new Vector3(),
+        target: new Vector3(),
+        bias: 0,
+        manualDistance: 0,
+        ready: false,
+    }
+}
 export function CameraRig({
+    bookmark,
     view,
     center,
     transition,
     perspective,
-}: MapProps & { perspective: PerspectiveCamera; transition: RefObject<boolean | undefined> }) {
+}: MapProps & {
+    bookmark: ReturnType<typeof cameraBookmark>
+    perspective: PerspectiveCamera
+    transition: RefObject<boolean | undefined>
+}) {
     const mode = useCamera((s) => s.view)
     const request = useCamera((s) => s.request)
     const flatMap = useCamera((s) => s.projection === '2d')
@@ -60,9 +75,21 @@ export function CameraRig({
         set({ camera: ortho ? flat : perspective })
     }, [set, perspective, flat, ortho, size])
     useLayoutEffect(() => {
+        state.bias = 0
+        state.manualDistance = 0
+    }, [state, flatMap, ortho])
+    useLayoutEffect(() => {
         const c = controls.current
         if (!c || (!state.first && state.request === request)) return
         state.request = request
+        if (state.first && bookmark.ready) {
+            c.setLookAt(...bookmark.eye.toArray(), ...bookmark.target.toArray(), false)
+            c.update(0)
+            state.bias = bookmark.bias
+            state.manualDistance = bookmark.manualDistance
+            state.first = false
+            return
+        }
         const p = state.point.set(0, 0, 0)
         const { entityId, junctionId } = useUI.getState()
         const { target: destination, point: requested, distance: range } = useCamera.getState()
@@ -102,10 +129,6 @@ export function CameraRig({
         state.first = false
         state.following = false
     }, [center, view, state, request, ortho, perspective])
-    useLayoutEffect(() => {
-        state.bias = 0
-        state.manualDistance = 0
-    }, [state, flatMap, ortho])
     useFrame(({ clock }, dt) => {
         const c = controls.current
         if (!c) return
@@ -177,6 +200,11 @@ export function CameraRig({
                 c.update(0)
             }
         }
+        c.getPosition(bookmark.eye, false)
+        c.getTarget(bookmark.target, false)
+        bookmark.bias = state.bias
+        bookmark.manualDistance = state.manualDistance
+        bookmark.ready = true
         // Hysteresis keeps assets mounted through small oscillations near the boundary.
         const { street, projection } = useCamera.getState()
         const height = c.distance * Math.cos(c.polarAngle)

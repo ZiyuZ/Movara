@@ -1,3 +1,4 @@
+import { useBackend } from '@/store/preferences'
 import { lazy, Suspense } from 'react'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { observedActor } from '@/viewport/pose'
@@ -507,6 +508,7 @@ export function Inspector({ data }: { data: WorkspaceData }) {
 }
 
 export function Status({ data }: { data: WorkspaceData }) {
+    const backend = useBackend((s) => s.name)
     const { t } = useTranslation()
     const { status, paused, faulted, mode, reviewing } = useUI()
     return (
@@ -534,7 +536,8 @@ export function Status({ data }: { data: WorkspaceData }) {
                           : t(status)}
             </span>
 
-            <span className="ml-auto">{t('Z-up · m')}</span>
+            <span className="ml-auto">{backend}</span>
+            <span>{t('Z-up · m')}</span>
             {data.health.data && (
                 <span>
                     {t('Protocol')} v{data.health.data.protocol_version}

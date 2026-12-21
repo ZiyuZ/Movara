@@ -31,27 +31,23 @@ export function streetTextures() {
         for (let x = 0; x < n; x++) {
             const k = 4 * (y * n + x)
             const grain = rand() + rand() - 1
-            const cloud =
-                Math.sin((x * Math.PI) / 64 + Math.sin((y * Math.PI) / 32)) *
-                Math.sin((y * Math.PI) / 128)
             const u = (x + 64 * (Math.floor(y / 64) % 2)) % 128,
                 v = y % 64
             const joint = Math.min(u, v, 127 - u, 63 - v)
             // R asphalt aggregate, G staggered concrete paving, B stone reflectance.
-            pixels.data[k] = 128 + grain * 65 + cloud * 7
+            pixels.data[k] = 128 + grain * 65
             pixels.data[k + 1] =
                 (joint === 0 ? 71 : joint === 1 ? 146 : 128) +
                 grain * 14 +
                 blocks[Math.floor(y / 64) * 4 + Math.floor(x / 128)] * 16
             pixels.data[k + 2] = 125 + grain * 95
             pixels.data[k + 3] = 255
-            const blade = grain * 81 + cloud * 4 + Math.sin(((x + y) * Math.PI) / 128) * 2
+            const blade = grain * 81
             grass.data.set([188 + blade, 202 + blade, 150 + blade * 0.83, 255], k)
         }
     stone.putImageData(pixels, 0, 0)
     turf.putImageData(grass, 0, 0)
     const lawn = tile(turf)
-    lawn.repeat.set(2000, 2000)
     return { lawn, stone: tile(stone, false) }
 }
 
