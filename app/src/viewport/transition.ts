@@ -1,60 +1,60 @@
-import { addAfterEffect, useThree } from '@react-three/fiber'
-import { useRef, useLayoutEffect } from 'react'
-import { useCamera } from '@/store/camera'
+import { useLayoutEffect, useRef, useMemo, useState } from 'react'
+import { useFrame } from '@react-three/fiber'
+import { MathUtils, Scene, Vector2, type Camera } from 'three'
+import { MeshBasicNodeMaterial, QuadMesh, RenderTarget, type WebGPURenderer } from 'three/webgpu'
 
-// Capture the last outgoing frame before the drawing buffer is discarded. Wait for
-// the first rendered frame of the replacement, including a cold street chunk load.
-export function useLevelTransition() {
-    const canvas = useThree((s) => s.gl.domElement)
-    const pending = useRef<boolean | undefined>(undefined)
-    const presented = useRef(false)
+export function useLevelTransition(street: boolean) {
+    const reduced = useMemo(() => matchMedia('(prefers-reduced-motion: reduce)'), [])
+    const amount = useRef(0)
+    const [leaving, retain] = useState(false)
     useLayoutEffect(() => {
-        let overlay: HTMLCanvasElement | undefined
-        let fade: Animation | undefined
-        const remove = () => {
-            fade?.cancel()
-            overlay?.remove()
-            overlay = undefined
-            fade = undefined
+        if (street) retain(true)
+    }, [street])
+    useFrame((_, dt) => {
+        const delta = reduced.matches ? 1 : Math.min(dt / 0.5, 0.5)
+        amount.current = MathUtils.clamp(amount.current + (street ? delta : -delta), 0, 1)
+        if (leaving && !amount.current) retain(false)
+    }, -0.25)
+    return { amount, active: street || leaving }
+}
+
+// Both layers use this frame's camera, even when a wheel gesture reverses mid-fade.
+export class MapBlend {
+    private target = new RenderTarget(1, 1)
+    private material = new MeshBasicNodeMaterial({
+        map: this.target.texture,
+        transparent: true,
+        depthTest: false,
+        depthWrite: false,
+        toneMapped: false,
+    })
+    private quad = new QuadMesh(this.material)
+    private size = new Vector2()
+    draw(gl: WebGPURenderer, scene: Scene, camera: Camera, amount: number) {
+        if (amount >= 1) return
+        const map = scene.getObjectByName('map')
+        if (!(map instanceof Scene)) return
+        gl.getDrawingBufferSize(this.size)
+        this.target.setSize(this.size.x, this.size.y)
+        const clear = gl.autoClear
+        const previous = gl.getRenderTarget()
+        try {
+            map.visible = true
+            gl.setRenderTarget(this.target)
+            gl.render(map, camera)
+            gl.setRenderTarget(previous)
+            map.visible = false
+            gl.autoClear = false
+            this.material.opacity = 1 - MathUtils.smoothstep(amount, 0, 1)
+            this.quad.render(gl)
+        } finally {
+            map.visible = false
+            gl.autoClear = clear
+            gl.setRenderTarget(previous)
         }
-        const off = addAfterEffect(() => {
-            const street = pending.current
-            if (street === undefined) {
-                if (overlay && !fade && presented.current === useCamera.getState().street) {
-                    fade = overlay.animate([{ opacity: 1 }, { opacity: 0 }], {
-                        duration: 600,
-                        easing: 'ease-in-out',
-                        fill: 'forwards',
-                    })
-                    fade.onfinish = remove
-                }
-                return
-            }
-            pending.current = undefined
-            remove()
-            if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
-                const layer = document.createElement('canvas')
-                layer.width = canvas.width
-                layer.height = canvas.height
-                const ctx = layer.getContext('2d')
-                if (ctx && canvas.parentElement) {
-                    ctx.drawImage(canvas, 0, 0)
-                    layer.style.cssText =
-                        'position:absolute;inset:0;width:100%;height:100%;pointer-events:none'
-                    canvas.parentElement.appendChild(layer)
-                    overlay = layer
-                }
-            }
-            useCamera.setState({ street })
-        })
-        const unsubscribe = useCamera.subscribe(() => {
-            pending.current = undefined
-        })
-        return () => {
-            off()
-            unsubscribe()
-            remove()
-        }
-    }, [canvas])
-    return { pending, presented }
+    }
+    dispose() {
+        this.target.dispose()
+        this.material.dispose()
+    }
 }

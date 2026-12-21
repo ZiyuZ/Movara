@@ -381,6 +381,9 @@ pub struct NetworkView {
     pub bounds_max: Vec3,
     #[serde(default)]
     pub road_surfaces: Vec<RoadSurface>,
+    /// Continuous barrier runs, trimmed at openings and pedestrian crossings.
+    #[serde(default)]
+    pub guardrails: Vec<Vec<Vec3>>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub junction_corners: std::collections::BTreeMap<String, Vec<JunctionCorner>>,
     #[serde(default)]

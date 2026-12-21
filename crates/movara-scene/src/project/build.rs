@@ -53,6 +53,10 @@ impl SceneBuild {
         spans: BTreeMap<String, RoadSpan>,
         network: Option<RoadNetwork>,
     ) -> Result<Self, CoreError> {
+        let mut network = network;
+        if let Some(net) = &mut network {
+            crate::compile::guardrails::build(source, &resolved, &spans, net);
+        }
         let topology = SceneTopology::new(source, &resolved, &spans, network.as_ref())?;
         Ok(Self {
             topology,

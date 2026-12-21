@@ -20,6 +20,7 @@ impl LayoutEdit {
         if matches!(
             self,
             Self::RoadLanes { .. }
+                | Self::RoadCycleways { .. }
                 | Self::RoadSidewalks { .. }
                 | Self::RoadLaneCount { .. }
                 | Self::InsertRoadPoint { .. }
@@ -496,6 +497,23 @@ impl LayoutEdit {
             } => {
                 let start = index(&id)?;
                 road_edit::resize(layout, undo, start, [forward, reverse])?;
+            }
+            Self::RoadCycleways {
+                id,
+                left,
+                right,
+                median_guardrail,
+                bike_guardrail,
+            } => {
+                let i = index(&id)?;
+                road_edit::cross_section::cycleways(
+                    layout,
+                    undo,
+                    i,
+                    [left, right],
+                    median_guardrail,
+                    bike_guardrail,
+                )?;
             }
             Self::RoadWalks { id, left, right } => {
                 let i = index(&id)?;

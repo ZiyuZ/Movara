@@ -89,6 +89,7 @@ export function streetPipeline(
     pipeline.outputColorTransform = false
     return {
         exposure,
+        prepare: () => base.compileAsync(renderer),
         render: () => pipeline.render(),
         dispose() {
             pipeline.dispose()

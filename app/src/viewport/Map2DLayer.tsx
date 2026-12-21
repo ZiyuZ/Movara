@@ -1,3 +1,5 @@
+import { Crossings } from './Crossings'
+import { Guardrails } from './Guardrails'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { extend, useFrame, useThree } from '@react-three/fiber'
 import { MeshBasicNodeMaterial } from 'three/webgpu'
@@ -184,7 +186,7 @@ const dark = new Color('#111d28'),
     collision = new Color('#ff4e49'),
     warning = new Color('#ff803a'),
     white = new Color('#ecfffc')
-function MapSymbols({ view, center }: MapProps) {
+function MapSymbols({ view, center, amount }: MapProps & { amount: React.RefObject<number> }) {
     const colors = palette[useTheme((s) => s.theme)]
     const { fixtures, points } = useSignals({ view, center })
     const groups = useMemo(
@@ -262,7 +264,7 @@ function MapSymbols({ view, center }: MapProps) {
         return { meshes, ids, refs, position, put }
     }, [])
     useFrame(({ camera, size }) => {
-        if (useCamera.getState().street) return
+        if (amount.current >= 1) return
         const { meshes, position, put } = pool
         for (const mesh of meshes.values()) mesh.count = 0
         const scale = 2 / Math.max(1, size.height) / camera.projectionMatrix.elements[5]
@@ -418,7 +420,8 @@ export function Map2DLayer({
     center,
     layers,
     active,
-}: MapProps & Layers & { active: boolean }) {
+    amount,
+}: MapProps & Layers & { active: boolean; amount: React.RefObject<number> }) {
     const dark = useTheme((s) => s.theme === 'dark')
     const scene = useThree((s) => s.scene)
     useLayoutEffect(() => {
@@ -430,11 +433,14 @@ export function Map2DLayer({
     }, [active, dark, scene])
     return (
         <>
-            <group visible={active} name="map">
+            <scene visible={active} name="map">
+                <color attach="background" args={[dark ? '#1d262e' : '#edf1f3']} />
+                <Guardrails view={view} center={center} flat />
                 <ReferenceGrid dark={dark} y={view.bounds_min.z - center.y - 1} />
                 <MapRoads layers={layers} />
-                <MapSymbols view={view} center={center} />
-            </group>
+                <MapSymbols view={view} center={center} amount={amount} />
+                <Crossings view={view} center={center} street={false} />
+            </scene>
         </>
     )
 }

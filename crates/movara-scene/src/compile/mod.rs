@@ -1,6 +1,7 @@
 //! Compile parametric roads, lane sections and junctions into network geometry.
 pub(crate) mod bezier;
 pub(crate) mod construction;
+pub(crate) mod guardrails;
 mod imported_widths;
 mod path;
 pub(crate) mod profile;

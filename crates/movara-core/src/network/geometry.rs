@@ -68,6 +68,7 @@ impl RoadNetwork {
                 bounds_min: Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY),
                 bounds_max: Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY),
                 road_surfaces: Vec::new(),
+                guardrails: Vec::new(),
                 junction_corners: BTreeMap::new(),
                 road_markings: Vec::new(),
                 sidewalks: Vec::new(),

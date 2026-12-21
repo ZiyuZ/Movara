@@ -1,4 +1,4 @@
-import { startLoading } from '@/store/loading'
+import { startLoading, usePreparation } from '@/store/loading'
 import { PCFShadowMap } from 'three'
 import { useBackend, usePreferences } from '@/store/preferences'
 import { WebGPURenderer } from 'three/webgpu'
@@ -6,7 +6,6 @@ import { toast } from 'sonner'
 import { RoadOverlay } from '@/road/Overlay'
 import type { RoadEditor } from '@/road/useRoad'
 import { useLevelTransition } from './transition'
-import { Crossings } from './Crossings'
 import { LabelLayer } from './Labels'
 import { Preview } from './Preview'
 import { useTranslation } from 'react-i18next'
@@ -18,7 +17,7 @@ import {
     Suspense,
     useMemo,
     useLayoutEffect,
-    type RefObject,
+    useCallback,
 } from 'react'
 
 import { Canvas } from '@react-three/fiber'
@@ -39,12 +38,6 @@ const Street3DLayer = lazy(async () => {
         progress.finish()
     }
 })
-function Presented({ level, street }: { level: RefObject<boolean>; street: boolean }) {
-    useLayoutEffect(() => {
-        level.current = street
-    }, [level, street])
-    return null
-}
 class InitFailure extends Error {}
 type RendererState = { error?: Error; fallback: boolean }
 type RendererProps = {
@@ -79,15 +72,16 @@ class RendererBoundary extends Component<RendererProps, RendererState> {
 function Network({
     bookmark,
     view,
+    projectName,
     points,
     editor,
 }: {
+    projectName?: string
     editor?: RoadEditor
     bookmark: ReturnType<typeof cameraBookmark>
     view: NetworkView
     points?: Vec3[]
 }) {
-    const { pending, presented } = useLevelTransition()
     const street = useCamera((s) => s.street)
     const center = useMemo(
         () => bookmark.origin ?? toThree(view.bounds_min).lerp(toThree(view.bounds_max), 0.5),
@@ -99,21 +93,21 @@ function Network({
     const layers = useMemo(() => surfaces(view, center), [view, center])
     const camera = useMemo(makePerspective, [])
     const [warm, retain] = useState(false)
+    const onReady = useCallback(() => retain(true), [])
+    const { active, amount } = useLevelTransition(street && warm)
     useLayoutEffect(() => {
-        if (street) retain(true)
-    }, [street])
+        usePreparation.setState({
+            active: street && !warm,
+            phase: 'Loading street scene',
+            progress: 5,
+        })
+        return () => usePreparation.setState({ active: false })
+    }, [street, warm])
     const props = { center, view, layers }
 
     return (
         <>
-            <CameraRig
-                bookmark={bookmark}
-                perspective={camera}
-                transition={pending}
-                view={view}
-                center={center}
-            />
-            <Crossings view={view} center={center} />
+            <CameraRig bookmark={bookmark} perspective={camera} view={view} center={center} />
             {(editor?.state || !!points?.length) && (
                 <LabelLayer>
                     {editor?.state && <RoadOverlay editor={editor} center={center} />}
@@ -121,26 +115,35 @@ function Network({
                 </LabelLayer>
             )}
             <Junctions view={view} center={center} />
-            <Suspense fallback={<Map2DLayer {...props} active />}>
-                {(street || warm) && <Street3DLayer {...props} camera={camera} active={street} />}
-                <Map2DLayer {...props} active={!street} />
-                <Presented street={street} level={presented} />
+            <Map2DLayer {...props} active={!active} amount={amount} />
+            <Suspense fallback={null}>
+                {(street || warm) && (
+                    <Street3DLayer
+                        {...props}
+                        projectName={projectName}
+                        camera={camera}
+                        active={active}
+                        amount={amount}
+                        onReady={onReady}
+                    />
+                )}
             </Suspense>
         </>
     )
 }
 export default function NetworkCanvas({
     view,
+    projectName,
     points,
     editor,
 }: {
+    projectName?: string
     editor?: RoadEditor
     view?: NetworkView
     points?: Vec3[]
 }) {
     const { t } = useTranslation()
     const project = useUI((s) => s.projectId)
-    const street = useCamera((s) => s.street)
     const dpr = usePreferences(
         (s) => ({ performance: 1, balanced: 1.25, high: 1.5, ultra: 2 })[s.lighting],
     )
@@ -183,13 +186,14 @@ export default function NetworkCanvas({
                             toast.info(t('WebGPU unavailable. Using WebGL2.'))
                     }}
                     shadows={{ enabled: false, type: PCFShadowMap }}
-                    dpr={[1, street ? dpr : 1.6]}
+                    dpr={[1, dpr]}
                     frameloop={view ? 'always' : 'demand'}
                     onContextMenu={(e) => e.preventDefault()}
                     fallback={<p>{t('WebGL 2 is unavailable')}</p>}
                 >
                     {view && (
                         <Network
+                            projectName={projectName}
                             bookmark={bookmark}
                             key={project}
                             editor={editor}

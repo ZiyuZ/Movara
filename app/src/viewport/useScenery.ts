@@ -1,0 +1,111 @@
+import { useEffect, useState } from 'react'
+import { Mesh, type Group } from 'three'
+import { toast } from 'sonner'
+import i18n from 'i18next'
+import { apiBase } from '@/api/http'
+import type { AssetManifest } from '@/generated'
+import { usePreferences } from '@/store/preferences'
+import { usePreparation } from '@/store/loading'
+import { load, release } from './models'
+import type { cityLayout } from './cityLayout'
+import type { Layers, MapProps } from './RoadNetworkMesh'
+
+type Scenery = { model?: Group; layout?: ReturnType<typeof cityLayout> }
+const key = (name: string) =>
+    name
+        .replace(/\.movara\.json$/i, '')
+        .replace(/[\s_-]/g, '')
+        .toLowerCase()
+
+export function useScenery(
+    { view, center, layers }: MapProps & Layers,
+    name: string | undefined,
+    full: boolean,
+) {
+    const city = usePreferences((s) => s.city)
+    const source = usePreferences((s) => s.scenery)
+    const [result, set] = useState<Scenery>()
+    useEffect(() => {
+        const ctrl = new AbortController()
+        const { signal } = ctrl
+        let worker: Worker | undefined
+        let model: Group | undefined
+        set(undefined)
+        async function prepare() {
+            if (!city) {
+                set({})
+                return
+            }
+            if (source === 'project' && name) {
+                usePreparation.setState({ phase: 'Loading project model', progress: 12 })
+                try {
+                    const reply = await fetch(new URL('assets/manifest', apiBase), { signal })
+                    if (!reply.ok) throw new Error(reply.statusText)
+                    const { scenes }: AssetManifest = await reply.json()
+                    const path = Object.entries(scenes).find(([k]) => key(k) === key(name))?.[1]
+                    if (path) {
+                        model = (await load(path, signal)).scene
+                        if (signal.aborted) {
+                            release(model)
+                            return
+                        }
+                        // Blender's default glTF export already maps Z up to Y up.
+                        if (model.userData.upAxis === 'Z') model.rotation.x = -Math.PI / 2
+                        model.position.copy(center).negate()
+                        model.traverse((o) => {
+                            if (o instanceof Mesh) o.castShadow = o.receiveShadow = true
+                        })
+                        set({ model })
+                        return
+                    }
+                } catch (error) {
+                    if (signal.aborted) return
+                    toast.warning(i18n.t('Project scenery unavailable'), {
+                        description: String(error),
+                    })
+                }
+            }
+            if (signal.aborted) return
+            usePreparation.setState({ phase: 'Building city layout', progress: 21 })
+            worker = new Worker(new URL('./cityLayout.worker.ts', import.meta.url), {
+                type: 'module',
+            })
+            worker.onmessage = ({ data }: MessageEvent<Scenery['layout']>) => {
+                worker?.terminate()
+                if (!signal.aborted) set({ layout: data })
+            }
+            worker.onerror = (event) => {
+                worker?.terminate()
+                if (signal.aborted) return
+                toast.error(i18n.t('Could not build city layout'), { description: event.message })
+                set({})
+            }
+            const { bounds_min, bounds_max, road_surfaces, crosswalks, signals, junction_centers } =
+                view
+            const geometry = layers.map(({ positions }) => ({ positions: positions.slice() }))
+            worker.postMessage(
+                {
+                    view: {
+                        bounds_min,
+                        bounds_max,
+                        road_surfaces,
+                        crosswalks,
+                        signals,
+                        junction_centers,
+                    },
+                    center,
+                    full,
+                    layers: geometry,
+                },
+                geometry.map((g) => g.positions.buffer),
+            )
+        }
+        void prepare()
+        return () => {
+            ctrl.abort()
+            worker?.terminate()
+            if (model) release(model)
+        }
+    }, [view, center, layers, name, city, source, full])
+    return result
+}

@@ -44,6 +44,7 @@ class Batch {
     positions: number[] = []
     colors: number[] = []
     widths: number[] = []
+    paving: number[] = []
     private vertex = new Vector3()
     private tint = new Color()
     constructor(
@@ -103,6 +104,38 @@ class Batch {
         }
     }
     walk(a: Vec3[], b: Vec3[]) {
+        // Interpolate metre coordinates along both edges of each quad. The
+        // same station on either side makes the joints normal to curved walks.
+        while (this.paving.length < this.positions.length) this.paving.push(0, 0, 0)
+        let station = 0
+        const width = (i: number) => Math.hypot(b[i].x - a[i].x, b[i].y - a[i].y)
+        const length = (p: Vec3, q: Vec3) => Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z)
+        for (let i = 1; i < Math.min(a.length, b.length); i++) {
+            const next = station + (length(a[i - 1], a[i]) + length(b[i - 1], b[i])) / 2
+            const u = width(i - 1),
+                v = width(i)
+            this.paving.push(
+                station,
+                0,
+                u,
+                next,
+                0,
+                v,
+                station,
+                u,
+                u,
+                station,
+                u,
+                u,
+                next,
+                0,
+                v,
+                next,
+                v,
+                v,
+            )
+            station = next
+        }
         this.strip(a, b, concrete, curbHeight)
         for (const line of [a, b, [a[0], b[0]], [a[a.length - 1], b[b.length - 1]]]) {
             this.strip(
@@ -110,6 +143,41 @@ class Batch {
                 line.map((p) => ({ ...p, z: p.z + curbHeight })),
                 '#929ba2',
             )
+        }
+    }
+    cycleSymbols(s: RoadSurface) {
+        const a = s.inner_boundary,
+            b = s.outer_boundary
+        const mid = (i: number) => toThree(a[i]).lerp(toThree(b[i]), 0.5)
+        let station = 0,
+            next = 10
+        for (let i = 1; i < a.length; i++) {
+            const p = mid(i - 1),
+                q = mid(i),
+                len = p.distanceTo(q)
+            while (len > 0 && next <= station + len && next < s.stations.at(-1)! - 5) {
+                const c = p.clone().lerp(q, (next - station) / len)
+                const heading = Math.atan2(p.z - q.z, q.x - p.x) + (s.key.lane_id > 0 ? Math.PI : 0)
+                const stroke = (...line: number[][]) =>
+                    this.stripe(
+                        line.map(([x, y]) => offset({ x: c.x, y: -c.z, z: c.y }, heading, x, y)),
+                        0.064,
+                        paint,
+                    )
+                for (const x of [-0.51, 0.51])
+                    stroke(
+                        ...Array.from({ length: 25 }, (_, j) => [
+                            x + 0.29 * Math.cos((j * Math.PI) / 12),
+                            -0.18 + 0.29 * Math.sin((j * Math.PI) / 12),
+                        ]),
+                    )
+                stroke([-0.51, -0.18], [-0.16, 0.22], [0.36, 0.22], [0, -0.18], [-0.51, -0.18])
+                stroke([0, -0.18], [-0.23, 0.37])
+                stroke([-0.34, 0.37], [-0.12, 0.37])
+                stroke([0.51, -0.18], [0.29, 0.46], [0.51, 0.46])
+                next += 32
+            }
+            station += len
         }
     }
     // Carry the pattern through sample boundaries, including bends and grade breaks.
@@ -222,7 +290,7 @@ class Batch {
             offset(m.center, m.heading, x * m.length, y * m.width)
         if (m.kind.startsWith('arrow') && m.width > 0 && m.length > 0) {
             this.polygon(
-                arrowOutline(m.kind).map(({ x, y }) => point(x / 4, y / 2.2)),
+                arrowOutline(m.kind).map(({ x, y }) => point(x / 6, y / 2.2)),
                 paint,
             )
         } else if (m.kind === 'stop_line' || m.kind === 'yield_line') {
@@ -238,7 +306,10 @@ class Batch {
     arrays() {
         while (!this.isPaint && this.widths.length < (this.positions.length / 3) * 2)
             this.widths.push(20, 100)
+        if (!this.isPaint)
+            while (this.paving.length < this.positions.length) this.paving.push(0, 0, 0)
         return {
+            paving: new Float32Array(this.paving),
             positions: new Float32Array(this.positions),
             colors: new Float32Array(this.colors),
             widths: new Float32Array(this.widths),
@@ -253,6 +324,12 @@ export function surfaces(view: NetworkView, center: Vector3) {
     const paths = view.road_surfaces.filter((s) => s.kind === 'sidewalk' && !s.key.opposite)
     for (const s of view.road_surfaces) {
         if (s.key.opposite || s.kind === 'sidewalk') continue
+        if (s.kind === 'biking' || s.kind === 'bicycle') {
+            // Junction connectors share the asphalt patch with all other movements.
+            // Leave the coloured surface outside the conflict area.
+            if (s.is_junction_lane) continue
+            markings.cycleSymbols(s)
+        }
         if (s.kind === 'driving' && !s.is_junction_lane) ground.driving(s, stops)
         else ground.strip(s.inner_boundary, s.outer_boundary, materials[s.kind] ?? asphalt)
     }

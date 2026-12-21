@@ -13,6 +13,7 @@ use tokio_util::io::ReaderStream;
 #[derive(Default, serde::Serialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub struct AssetManifest {
+    scenes: std::collections::BTreeMap<String, String>,
     vehicles: Vec<String>,
     two_wheelers: Vec<String>,
     pedestrians: Vec<String>,
@@ -46,6 +47,21 @@ impl Library {
                 }
             }
             items.sort();
+        }
+        if root.symlink_metadata("scenes").is_ok_and(|m| m.is_dir()) {
+            for entry in root.open_dir("scenes")?.entries()? {
+                let entry = entry?;
+                let Ok(file) = entry.file_name().into_string() else {
+                    continue;
+                };
+                if !file.starts_with('.')
+                    && !file.contains(['/', '\\'])
+                    && entry.file_type()?.is_file()
+                    && let Some(name) = file.strip_suffix(".glb")
+                {
+                    m.scenes.insert(name.to_owned(), format!("scenes/{file}"));
+                }
+            }
         }
         Ok(Self {
             root: Some(root),
@@ -91,9 +107,10 @@ async fn model(
     Path(path): Path<String>,
 ) -> Result<impl IntoResponse, StatusCode> {
     let m = &lib.manifest;
-    if ![&m.vehicles, &m.two_wheelers, &m.pedestrians, &m.animations]
-        .iter()
-        .any(|paths| paths.binary_search(&path).is_ok())
+    if !m.scenes.values().any(|p| p == &path)
+        && ![&m.vehicles, &m.two_wheelers, &m.pedestrians, &m.animations]
+            .iter()
+            .any(|paths| paths.binary_search(&path).is_ok())
     {
         return Err(StatusCode::NOT_FOUND);
     }

@@ -46,3 +46,15 @@ export function startLoading(phase: Phase, total = 1) {
         },
     }
 }
+
+type PreparationPhase =
+    | 'Loading street scene'
+    | 'Loading project model'
+    | 'Building city layout'
+    | 'Loading materials and trees'
+    | 'Compiling 3D scene'
+export const usePreparation = create<{
+    active: boolean
+    phase: PreparationPhase
+    progress: number
+}>(() => ({ active: false, phase: 'Loading street scene', progress: 0 }))

@@ -149,6 +149,17 @@ export function Settings() {
                             </label>
                             {p.city && (
                                 <Choice
+                                    label={t('Scenery')}
+                                    value={p.scenery}
+                                    options={[
+                                        ['project', t('Project model')],
+                                        ['procedural', t('Procedural city')],
+                                    ]}
+                                    onChange={(scenery) => save({ scenery })}
+                                />
+                            )}
+                            {p.city && (
+                                <Choice
                                     label={t('Building lights')}
                                     value={p.windows}
                                     options={[

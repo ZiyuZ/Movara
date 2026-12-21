@@ -64,7 +64,12 @@ pub(super) fn control(road: &mut AuthoredRoad, control: Control, start: bool) {
     } else {
         (road.length - 1., -1., &section.right, ":end", "+")
     };
-    let count = lanes.iter().filter(|l| l.lane_type == "driving").count();
+    // The curb and stop line include the cycle lane. The network keeps
+    // bicycle signals out of the motor-vehicle approach head list.
+    let count = lanes
+        .iter()
+        .filter(|l| matches!(l.lane_type.as_str(), "driving" | "biking"))
+        .count();
     let (name, code, stripe, line_name) = match control {
         Control::Light => (
             "Traffic light",
@@ -76,7 +81,7 @@ pub(super) fn control(road: &mut AuthoredRoad, control: Control, start: bool) {
         Control::Yield => ("Yield", "205", PavementKind::YieldLine, "Yield line"),
     };
     let count = count as i32;
-    let width = WIDTH * f64::from(count);
+    let width = section::carriageway(lanes, s);
     road.spec.signals.push(SignalSpec {
         details: Default::default(),
         dependencies: vec![],
@@ -249,6 +254,8 @@ pub(super) fn connection_road(
         tangents: vec![],
         reference_controls: vec![],
         reference_base: vec![],
+        median_guardrail: false,
+        bike_guardrail: false,
         ramp_anchor: None,
         spec: movara_core::RoadSpec {
             shifted_reference: false,

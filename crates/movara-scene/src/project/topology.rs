@@ -266,6 +266,10 @@ impl SceneTopology {
             for c in &j.connections {
                 let r = roads[&c.connecting_road];
                 let lane = &r.lane_sections[0].right[0];
+                // Only motor movements are editable turn rules.
+                if lane.lane_type == "biking" {
+                    continue;
+                }
                 let contact = |road: &String, id: Option<i32>, incoming| {
                     let fail = || invalid(format!("Missing lane contact on {road} at {}", j.id));
                     contacts

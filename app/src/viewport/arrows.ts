@@ -1,81 +1,83 @@
-import { Shape, type Vector2 } from 'three'
+import { Shape, Vector2 } from 'three'
 import type { PavementKind } from '@/generated'
 
-// Trace the outside of a 4 × 2.2 m stencil once. +X is travel, +Y is left.
-// Two branches share the stem boundary; there are no overlapping paint strips.
+// A six-metre stencil in road coordinates (+X forward, +Y left).
+// Trace each side once, mirroring the right branch to keep one closed contour.
+const shaft = 0.085,
+    wing = 0.25
+function branch(both: boolean, through: boolean) {
+    const at = through || both ? -0.55 : 2.38
+    const radius = 0.36
+    const s = new Shape()
+    s.moveTo(-3, -shaft)
+    s.lineTo(at, -shaft)
+    s.absarc(at, -radius, radius - shaft, Math.PI / 2, 0, true)
+    s.lineTo(at + radius - shaft, -0.45)
+    s.lineTo(at + radius - wing, -0.45)
+    s.lineTo(at + radius, -(both ? 1.28 : through ? 1.37 : 2.05))
+    s.lineTo(at + radius + wing, -0.45)
+    s.lineTo(at + radius + shaft, -0.45)
+    s.lineTo(at + radius + shaft, -radius)
+    if (through) {
+        s.quadraticCurveTo(at + radius + shaft, -shaft, at + 2 * radius, -shaft)
+    } else if (!both) {
+        s.absarc(at, -radius, radius + shaft, 0, Math.PI / 2, false)
+        s.lineTo(-3, shaft)
+    }
+    return s.getPoints(10)
+}
+
 function outline(kind: PavementKind) {
     const s = new Shape()
     if (kind === 'arrow_uturn') {
-        s.moveTo(-2, -0.66)
-        s.lineTo(1.15, -0.66)
-        s.absarc(1.15, 0, 0.66, -Math.PI / 2, Math.PI / 2, false)
-        s.lineTo(0.38, 0.66)
-        s.lineTo(0.38, 0.99)
-        s.lineTo(-0.72, 0.55)
-        s.lineTo(0.38, 0.11)
-        s.lineTo(0.38, 0.44)
-        s.lineTo(1.15, 0.44)
-        s.absarc(1.15, 0, 0.44, Math.PI / 2, -Math.PI / 2, true)
-        s.lineTo(-2, -0.44)
+        const r = 0.56,
+            x = 2.355
+        s.moveTo(-3, -r - shaft)
+        s.absarc(x, 0, r + shaft, -Math.PI / 2, Math.PI / 2, false)
+        s.lineTo(1.6, r + shaft)
+        s.lineTo(1.6, r + wing)
+        s.lineTo(0, r)
+        s.lineTo(1.6, r - wing)
+        s.lineTo(1.6, r - shaft)
+        s.absarc(x, 0, r - shaft, Math.PI / 2, -Math.PI / 2, true)
+        s.lineTo(-3, -r + shaft)
     } else if (kind.includes('merge')) {
-        const sign = kind.endsWith('left') ? 1 : -1
-        s.moveTo(-2, -0.76 * sign)
-        s.lineTo(-0.6, -0.76 * sign)
-        s.bezierCurveTo(0.1, -0.76 * sign, 0.36, -0.29 * sign, 0.96, 0.08 * sign)
-        s.lineTo(1.12, -0.22 * sign)
-        s.lineTo(2, 0.97 * sign)
-        s.lineTo(0.55, 0.62 * sign)
-        s.lineTo(0.82, 0.27 * sign)
-        s.bezierCurveTo(0.22, -0.11 * sign, 0.03, -0.54 * sign, -0.6, -0.54 * sign)
-        s.lineTo(-2, -0.54 * sign)
+        s.moveTo(-3, -0.8 - shaft)
+        s.lineTo(-0.6, -0.8 - shaft)
+        s.bezierCurveTo(0.26, -0.885, 0.86, -0.29, 1.68, 0.19)
+        s.lineTo(1.76, 0.05)
+        s.lineTo(3, 1.03)
+        s.lineTo(1.51, 0.48)
+        s.lineTo(1.59, 0.34)
+        s.bezierCurveTo(0.78, -0.14, 0.2, -0.715, -0.6, -0.715)
+        s.lineTo(-3, -0.715)
+        return s.getPoints(14).map((p) => (kind.endsWith('left') ? p : new Vector2(p.x, -p.y)))
     } else {
-        const through = kind.includes('through'),
+        const straight = kind.includes('through'),
             left = kind.includes('left'),
             right = kind.includes('right')
-        const x = through ? -0.35 : 1.14
-        s.moveTo(-2, -0.11)
-        if (right) {
-            s.lineTo(x - 0.48, -0.11)
-            s.quadraticCurveTo(x - 0.11, -0.11, x - 0.11, -0.48)
-            s.lineTo(x - 0.11, -0.55)
-            s.lineTo(x - 0.48, -0.5)
-            s.lineTo(x, -1.1)
-            s.lineTo(x + 0.48, -0.5)
-            s.lineTo(x + 0.11, -0.55)
-            s.lineTo(x + 0.11, -0.48)
-            if (through) s.quadraticCurveTo(x + 0.11, -0.11, x + 0.62, -0.11)
+        const arm = branch(left && right, straight)
+        const mirror = () => arm.map((p) => new Vector2(p.x, -p.y)).reverse()
+        if (!straight && !(left && right)) {
+            const single = left ? mirror() : arm
+            return single.map((p) => new Vector2(p.x, p.y + (left ? -0.79 : 0.79)))
         }
-        if (through) {
-            s.lineTo(0.77, -0.11)
-            s.lineTo(0.71, -0.46)
-            s.lineTo(2, 0)
-            s.lineTo(0.71, 0.46)
-            s.lineTo(0.77, 0.11)
-        } else if (left && right) {
-            s.lineTo(x + 0.11, 0.48)
-        } else if (left) {
-            s.lineTo(x - 0.48, -0.11)
-            s.quadraticCurveTo(x + 0.11, -0.11, x + 0.11, 0.48)
-        } else {
-            s.quadraticCurveTo(x + 0.11, 0.11, x - 0.48, 0.11)
-        }
-        if (left) {
-            if (through) {
-                s.lineTo(x + 0.62, 0.11)
-                s.quadraticCurveTo(x + 0.11, 0.11, x + 0.11, 0.48)
-            }
-            s.lineTo(x + 0.11, 0.55)
-            s.lineTo(x + 0.48, 0.5)
-            s.lineTo(x, 1.1)
-            s.lineTo(x - 0.48, 0.5)
-            s.lineTo(x - 0.11, 0.55)
-            s.lineTo(x - 0.11, 0.48)
-            s.quadraticCurveTo(x - 0.11, 0.11, x - 0.48, 0.11)
-        }
-        s.lineTo(-2, 0.11)
+        const head = straight
+            ? [
+                  new Vector2(1.36, -shaft),
+                  new Vector2(1.36, -wing),
+                  new Vector2(3, 0),
+                  new Vector2(1.36, wing),
+                  new Vector2(1.36, shaft),
+              ]
+            : []
+        return [
+            ...(right ? arm : [new Vector2(-3, -shaft)]),
+            ...head,
+            ...(left ? mirror() : [new Vector2(-3, shaft)]),
+        ]
     }
-    s.closePath()
-    return s.getPoints(12)
+    return s.getPoints(14)
 }
 const shapes = new Map<PavementKind, Vector2[]>()
 export function arrowOutline(kind: PavementKind) {

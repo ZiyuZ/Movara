@@ -4,4 +4,4 @@ import type { RoadAxis } from "./RoadAxis";
 import type { RoadTangent } from "./RoadTangent";
 import type { Vec3 } from "./Vec3";
 
-export type RoadSummary = { id: string, name: string, length: number, path: Array<Vec3>, axis: RoadAxis, controls: Array<[number, number]>, offsets: Array<[number, number]>, radii: Array<number | null>, tangents: Array<RoadTangent | null>, left: number, right: number, lanes: Array<number>, width: number, sidewalks: [boolean, boolean], crossing: boolean, profile: ProfileGuide | null, speed_mps: number | null, imported: boolean, read_only: boolean, roundabout: boolean, };
+export type RoadSummary = { id: string, name: string, length: number, path: Array<Vec3>, axis: RoadAxis, controls: Array<[number, number]>, offsets: Array<[number, number]>, radii: Array<number | null>, tangents: Array<RoadTangent | null>, left: number, right: number, lanes: Array<number>, width: number, sidewalks: [boolean, boolean], cycleways: [number | null, number | null], median_guardrail: boolean, bike_guardrail: boolean, crossing: boolean, profile: ProfileGuide | null, speed_mps: number | null, imported: boolean, read_only: boolean, roundabout: boolean, };

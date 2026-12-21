@@ -11,11 +11,20 @@ pub(crate) fn validate_axis(r: &AuthoredRoad) -> Result<[(f64, f64); 2], CoreErr
                 .all(|w| w[0].s_offset < w[1].s_offset && w[1].s_offset < r.length)
     };
     let standard = |lanes: &[crate::model::AuthoredLane], sign: i32| {
-        (r.roundabout || lanes.len() <= 4 + usize::from(section::has_walk(lanes)))
+        let outer = lanes.len() - usize::from(section::has_walk(lanes));
+        let bike = outer > 0 && lanes[outer - 1].lane_type == "biking";
+        (r.roundabout || outer <= 4 + usize::from(bike))
             && lanes.iter().enumerate().all(|(i, l)| {
                 let walk = i + 1 == lanes.len() && section::has_walk(lanes);
                 l.id == sign * (i as i32 + 1)
-                    && l.lane_type == if walk { "sidewalk" } else { "driving" }
+                    && l.lane_type
+                        == if walk {
+                            "sidewalk"
+                        } else if bike && i + 1 == outer {
+                            "biking"
+                        } else {
+                            "driving"
+                        }
                     && l.predecessors.is_empty()
                     && l.successors.is_empty()
                     && (walk || paint(l))

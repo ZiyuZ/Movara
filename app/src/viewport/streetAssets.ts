@@ -57,7 +57,7 @@ async function grove(load: Load) {
 }
 
 function useLibrary<T>(enabled: boolean, count: number, build: (load: Load) => Promise<T>) {
-    const [value, set] = useState<T>()
+    const [value, set] = useState<T | null>()
     useEffect(() => {
         if (!enabled) {
             set(undefined)
@@ -87,18 +87,25 @@ function useLibrary<T>(enabled: boolean, count: number, build: (load: Load) => P
                 if (!closed) set(result)
             })
             .catch((error) => {
-                if (!closed) console.warn('Street asset load failed', error)
+                if (!closed) {
+                    console.warn('Street asset load failed', error)
+                    set(null)
+                }
                 close()
             })
             .finally(progress.finish)
         return close
     }, [enabled, count, build])
-    return enabled ? value : undefined
+    return enabled ? value : null
 }
 export function useStreetAssets(detailed: boolean, city: boolean, hdr: boolean) {
+    const textures = useLibrary(detailed, 12, scans)
+    const environments = useLibrary(hdr, 2, skies)
+    const trees = useLibrary(detailed && city, species.length, grove)
     return {
-        scans: useLibrary(detailed, 12, scans),
-        skies: useLibrary(hdr, 2, skies),
-        trees: useLibrary(detailed && city, species.length, grove),
+        scans: textures ?? undefined,
+        skies: environments ?? undefined,
+        trees: trees ?? undefined,
+        settled: textures !== undefined && environments !== undefined && trees !== undefined,
     }
 }

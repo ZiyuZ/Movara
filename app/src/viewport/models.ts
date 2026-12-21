@@ -29,7 +29,7 @@ const library = {
     pedestrians: ['asiaf01_g2', 'asiam01_g2'],
     animations: ['AS_GEN2_idle', 'AS_male2_WalkCicle0E', 'AS_Girl_runCicle0E'],
 }
-type Category = Exclude<keyof AssetManifest, 'animations'>
+type Category = Exclude<keyof AssetManifest, 'animations' | 'scenes'>
 export type BikeFit = { seat: Vector3; hand: Vector3; crank: Vector3 }
 type Template = {
     scene: Group
@@ -40,7 +40,7 @@ type Template = {
     bike?: BikeFit
     fixtures?: ReturnType<typeof fitCar>
 }
-function release(scene: Object3D, shared = false) {
+export function release(scene: Object3D, shared = false) {
     const textures = new Set<Texture>(),
         materials = new Set<Material>()
     scene.traverse((o) => {
@@ -59,7 +59,7 @@ function release(scene: Object3D, shared = false) {
     }
 }
 const yieldFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
-async function load(path: string, signal: AbortSignal) {
+export async function load(path: string, signal: AbortSignal) {
     const url = new URL('assets/' + path.split('/').map(encodeURIComponent).join('/'), apiBase)
     const result = await fetch(url, { signal })
     if (!result.ok) throw Error('Unavailable model')
@@ -292,7 +292,7 @@ export class ModelLibrary {
         })
         if (!response.ok) return
         const manifest: AssetManifest = await response.json()
-        const paths = (kind: keyof AssetManifest) =>
+        const paths = (kind: keyof typeof library) =>
             library[kind].flatMap((name) =>
                 manifest[kind].filter((s) => s.endsWith('/' + name + '.glb')).slice(0, 1),
             )

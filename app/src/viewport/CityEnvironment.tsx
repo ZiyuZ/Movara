@@ -22,7 +22,7 @@ import {
 import { type Ref, useLayoutEffect, useMemo, useRef } from 'react'
 import { extend, useFrame } from '@react-three/fiber'
 import {
-    Color,
+    InstancedBufferAttribute,
     InstancedMesh,
     PointLight,
     Vector3,
@@ -166,8 +166,8 @@ function Block({
     const windows = useMemo(() => {
         if (!maps) return
         const data = new Float32Array(items.length * 4)
-        items.forEach(({ matrix }, i) => {
-            const m = matrix.elements
+        for (let i = 0; i < items.length; i++) {
+            const m = items.matrices.subarray(i * 16, i * 16 + 16)
             data.set(
                 [
                     Math.round(Math.hypot(m[0], m[1], m[2]) / 3),
@@ -177,7 +177,7 @@ function Block({
                 ],
                 i * 4,
             )
-        })
+        }
         const size = attribute('facade', 'vec4')
         const span = normalGeometry.x.abs().greaterThan(0.5).select(size.y, size.x)
         const offset = vec2(size.w.mod(8), size.w.div(8).floor())
@@ -277,12 +277,9 @@ function Block({
         [maps],
     )
     useLayoutEffect(() => {
-        const m = mesh.current!,
-            tint = new Color()
-        items.forEach(({ matrix, color }, i) => {
-            m.setMatrixAt(i, matrix)
-            m.setColorAt(i, tint.set(color))
-        })
+        const m = mesh.current!
+        m.instanceMatrix.array.set(items.matrices)
+        m.instanceColor = new InstancedBufferAttribute(items.colors, 3)
         m.instanceMatrix.needsUpdate = true
         if (m.instanceColor) m.instanceColor.needsUpdate = true
         m.computeBoundingSphere()
@@ -354,11 +351,12 @@ function Trees({
                         castShadow
                         receiveShadow
                         onUpdate={(mesh) => {
-                            const tint = new Color()
-                            sites[i].forEach(({ matrix, color }, index) => {
-                                mesh.setMatrixAt(index, matrix)
-                                mesh.setColorAt(index, tint.set(leaf ? color : '#b49a80'))
-                            })
+                            mesh.instanceMatrix.array.set(sites[i].matrices)
+                            if (leaf)
+                                mesh.instanceColor = new InstancedBufferAttribute(
+                                    sites[i].colors,
+                                    3,
+                                )
                             mesh.instanceMatrix.needsUpdate = true
                             if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
                             mesh.computeBoundingSphere()
@@ -366,6 +364,7 @@ function Trees({
                     >
                         <meshStandardMaterial
                             map={map}
+                            color={leaf ? 'white' : '#b49a80'}
                             side={leaf ? DoubleSide : FrontSide}
                             alphaTest={leaf ? 0.42 : 0}
                             roughness={0.89}
@@ -380,10 +379,12 @@ function Trees({
 }
 export function CityEnvironment({
     layout,
+    stage,
     trees,
     wall,
     active,
 }: {
+    stage: number
     layout: ReturnType<typeof cityLayout>
     trees: ReturnType<typeof useStreetAssets>['trees']
     wall?: Scans['wall']
@@ -399,7 +400,10 @@ export function CityEnvironment({
     // Baked road illumination covers the entire city. A small, fixed pool
     // also lights moving cars and tree crowns immediately around the camera.
     const posts = useMemo(
-        () => batches.light.map(({ matrix }) => new Vector3().setFromMatrixPosition(matrix)),
+        () =>
+            Array.from({ length: batches.light.length }, (_, i) =>
+                new Vector3().fromArray(batches.light.matrices, i * 16 + 12),
+            ),
         [batches],
     )
     const nearby = useMemo(
@@ -449,9 +453,10 @@ export function CityEnvironment({
             {nearby.map((lamp) => (
                 <primitive key={lamp.uuid} object={lamp} />
             ))}
-            {trees && <Trees trees={trees} sites={layout.trees} />}
+            {stage >= 3 && trees && <Trees trees={trees} sites={layout.trees} />}
             {(Object.keys(batches) as (keyof Batches)[]).map(
                 (kind) =>
+                    (stage >= 4 || ['glass', 'stone', 'skyline'].includes(kind)) &&
                     !(trees && (kind === 'wood' || kind === 'crown')) &&
                     batches[kind].length > 0 && (
                         <Block

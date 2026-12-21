@@ -100,12 +100,30 @@ export function groundNodes(
         frost.mul(tint.mul(0.37).add(0.92)).saturate(),
     ).mul(paving?.shade ?? 1)
 
-    const { base, grain, near } = detail(stone, 4)
+    const { grain, near } = detail(stone, 4)
+    const tile = attribute('paving', 'vec3')
+    const walk = tile.z.greaterThan(0)
+    const curb = tile.y.min(tile.z.sub(tile.y)).lessThan(0.15)
+    const stoneUv = walk.select(tile.xy.div(4), p.div(5))
+    const base = texture(stone, stoneUv)
+    const joint = (value: Node<'float'>) => {
+        const delta = fwidth(value).max(0.0001)
+        return smoothstep(0.003, delta.add(0.003), value.add(0.5).fract().sub(0.5).abs())
+            .oneMinus()
+            .mul(smoothstep(0.025, 0.1, delta).oneMinus())
+    }
+    const gap = curb.select(
+        joint(tile.x),
+        joint(tile.x.div(0.4)).max(joint(tile.y.sub(0.15).div(0.4))),
+    )
+    const slab = walk.select(curb.select(0.86, 1).mul(gap.mul(-0.28).add(1)), 1)
     const paint = attribute('color', 'vec3')
     const asphalt = paint.r.lessThan(0.1)
-    const grit = paint.r
-        .greaterThan(0.24)
-        .select(base.g.sub(0.5).mul(1.45), grain.r.sub(0.5).mul(1.18))
+    const grit = walk
+        .select(
+            base.b.sub(0.5).mul(0.42),
+            paint.r.greaterThan(0.24).select(base.g.sub(0.5).mul(1.45), grain.r.sub(0.5).mul(1.18)),
+        )
         .mul(near)
     const coords = attribute('lane', 'vec2')
     const tracks = smoothstep(0.055, 0.37, coords.x.abs().sub(0.76).abs()).oneMinus()
@@ -113,8 +131,7 @@ export function groundNodes(
         .oneMinus()
         .mul(smoothstep(0.2, 1.2, coords.y))
     const wear = tracks.mul(braking.mul(0.16).add(0.08)).mul(near)
-    const asphaltUv = p.div(4.8),
-        stoneUv = p.div(5)
+    const asphaltUv = p.div(4.8)
     const scan = scans && detail(scans.asphalt.diffuse, 4.8)
     const grainTone =
         scans && scan
@@ -135,8 +152,9 @@ export function groundNodes(
     const snow = frost.mul(field.mul(0.58).add(0.88)).mul(asphalt.select(0.78, 1)).saturate()
     const shade = wet.mul(0.42).add(damp.mul(0.12)).add(pool.mul(0.16)).oneMinus()
     const road = paint
+        .mul(slab)
         .mul(grit.add(1))
-        .mul(mix(1, grainTone, near))
+        .mul(mix(1, grainTone, near.mul(walk.select(0.15, 1))))
         .mul(wear.oneMinus())
         .mul(shade)
         .mul(asphalt.select(field.mul(0.29).add(1), 1))

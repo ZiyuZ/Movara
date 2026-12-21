@@ -178,7 +178,7 @@ impl RoadNetwork {
                 let outer_ends = taper.mode != crate::road_layout::TaperMode::Outer;
                 let ending = &pair[usize::from(outer_ends)];
                 let left = ((ending.id < 0) == forward) == outer_ends;
-                let s = start + taper.wide + if forward { 2.5 } else { -2.5 };
+                let s = start + taper.wide + if forward { 3.5 } else { -3.5 };
                 let sample = road.eval_lane_center(section_index, ending.id, s)?;
                 if sample.width < 2.7
                     || road
@@ -202,7 +202,7 @@ impl RoadNetwork {
                     road_s: s,
                     center: sample.position,
                     heading: sample.heading,
-                    length: 4.,
+                    length: 6.,
                     width: 2.2,
                 });
             }

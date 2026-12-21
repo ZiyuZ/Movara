@@ -117,7 +117,7 @@ pub(crate) fn width_factor(lane: &AuthoredLane, s: f64) -> f64 {
 pub(crate) fn carriageway(lanes: &[AuthoredLane], s: f64) -> f64 {
     lanes
         .iter()
-        .filter(|l| l.lane_type == "driving")
+        .filter(|l| matches!(l.lane_type.as_str(), "driving" | "biking"))
         .map(|l| width_at(l, s))
         .sum()
 }
@@ -130,8 +130,8 @@ pub(crate) fn has_walk(side: &[AuthoredLane]) -> bool {
 pub(crate) fn remove_outer(side: &mut Vec<AuthoredLane>, i: usize) {
     let outer = side.remove(i);
     side[i - 1].road_marks = outer.spec.road_marks;
-    if let Some(walk) = side.get_mut(i) {
-        walk.id = outer.spec.id;
+    for lane in &mut side[i..] {
+        lane.id -= lane.id.signum();
     }
 }
 
@@ -237,10 +237,11 @@ pub(crate) fn resize(road: &mut AuthoredRoad, [forward, reverse]: [usize; 2]) {
         }
     }
     for (lanes, n, sign) in [(&mut s.right, forward, -1), (&mut s.left, reverse, 1)] {
-        if lanes.len() == n + usize::from(has_walk(lanes)) {
+        let motors = lanes.partition_point(|l| l.lane_type == "driving");
+        if motors == n {
             continue;
         }
-        let path = if has_walk(lanes) { lanes.pop() } else { None };
+        let outer = lanes.split_off(motors);
         // Preserve the curb marking when the outside lane moves. Dividers
         // that remain between the same lanes keep their explicit styles.
         let marks = lanes.last_mut().map(|l| std::mem::take(&mut l.road_marks));
@@ -256,9 +257,9 @@ pub(crate) fn resize(road: &mut AuthoredRoad, [forward, reverse]: [usize; 2]) {
         if let (Some(curb), Some(marks)) = (lanes.last_mut(), marks) {
             curb.road_marks = marks;
         }
-        if let Some(mut path) = path {
-            path.id = sign * (n + 1) as i32;
-            lanes.push(path);
+        for mut lane in outer {
+            lane.id = sign * (lanes.len() + 1) as i32;
+            lanes.push(lane);
         }
     }
 }

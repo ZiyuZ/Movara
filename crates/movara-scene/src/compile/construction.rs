@@ -29,6 +29,8 @@ pub fn straight_road(
         tangents: vec![],
         reference_controls: vec![],
         reference_base: vec![],
+        median_guardrail: false,
+        bike_guardrail: false,
         ramp_anchor: None,
         spec: movara_core::RoadSpec {
             shifted_reference: false,

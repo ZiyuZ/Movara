@@ -54,6 +54,64 @@ fn chain(layout: &ProjectLayout, start: usize) -> Result<BTreeMap<usize, bool>, 
     Ok(visited)
 }
 
+pub(in crate::project) fn cycleways(
+    layout: &mut ProjectLayout,
+    undo: &mut Inverse,
+    start: usize,
+    widths: [Option<f64>; 2],
+    median: bool,
+    barrier: bool,
+) -> Result<(), CoreError> {
+    if widths.iter().flatten().any(|w| !(1.0..=4.).contains(w)) {
+        return Err(invalid("Use cycle lane widths of 1 to 4 m"));
+    }
+    if barrier && widths == [None, None] {
+        return Err(invalid("A cycle barrier needs a cycle lane"));
+    }
+    // Continue cycle lanes across shared endpoints, in the local reference direction.
+    for (i, flip) in chain(layout, start)? {
+        let road = &mut layout.roads[i];
+        if road.roundabout || road.lane_sections.len() != 1 {
+            return Err(invalid("Choose a drawn road for cycle lanes"));
+        }
+        undo.push(HistoryOp::AddRoad {
+            road: Box::new(road.clone()),
+            index: Some(i),
+        });
+        undo.push(HistoryOp::RemoveRoad {
+            id: road.id.clone(),
+        });
+        if i == start {
+            road.median_guardrail = median;
+            road.bike_guardrail = barrier;
+        } else if widths == [None, None] {
+            road.bike_guardrail = false;
+        }
+        let mut widths = widths;
+        if flip {
+            widths.reverse();
+        }
+        let s = &mut road.lane_sections[0];
+        for ((side, sign), width) in [(&mut s.left, 1), (&mut s.right, -1)]
+            .into_iter()
+            .zip(widths)
+        {
+            side.retain(|l| l.lane_type != "biking");
+            let n = side.len() - usize::from(section::has_walk(side));
+            if let Some(width) = width {
+                let mut lane = crate::compile::construction::lane(sign * (n as i32 + 1), true);
+                lane.lane_type = "biking".into();
+                lane.widths[0].a = width;
+                side.insert(n, lane);
+            }
+            if let Some(walk) = side.last_mut().filter(|l| l.lane_type == "sidewalk") {
+                walk.id = sign * (n as i32 + 1 + i32::from(width.is_some()));
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(in crate::project) fn sidewalks(
     layout: &mut ProjectLayout,
     undo: &mut Inverse,

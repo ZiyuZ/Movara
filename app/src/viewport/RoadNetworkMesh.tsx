@@ -97,11 +97,14 @@ export function RoadNetworkMesh({
                     polygonOffsetUnits={4}
                 />
             </mesh>
-            {layers.map(({ positions, colors, widths }, i) => (
+            {layers.map(({ positions, colors, widths, paving }, i) => (
                 <mesh key={i} receiveShadow renderOrder={i}>
                     <bufferGeometry onUpdate={(g) => g.computeVertexNormals()}>
                         <bufferAttribute attach="attributes-position" args={[positions, 3]} />
                         <bufferAttribute attach="attributes-color" args={[colors, 3]} />
+                        {i === 0 && (
+                            <bufferAttribute attach="attributes-paving" args={[paving, 3]} />
+                        )}
                         {i === 0 && <bufferAttribute attach="attributes-lane" args={[widths, 2]} />}
                     </bufferGeometry>
                     {i === 0 ? (

@@ -78,6 +78,10 @@ impl RoadTangent {
 #[serde(deny_unknown_fields)]
 pub struct AuthoredRoad {
     pub spec: RoadSpec<AuthoredLane>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub median_guardrail: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bike_guardrail: bool,
     /// A tangent ramp attaches to an authored station, never a generated fragment.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ramp_anchor: Option<RampAnchor>,
@@ -233,6 +237,8 @@ impl From<RoadLayout> for ProjectLayout {
                     tangents: vec![],
                     reference_controls: vec![],
                     reference_base: vec![],
+                    median_guardrail: false,
+                    bike_guardrail: false,
                     ramp_anchor: None,
                 })
                 .collect(),

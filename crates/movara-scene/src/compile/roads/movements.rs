@@ -60,7 +60,7 @@ fn direction_arrow(
         matches!(o.pavement, Some(StopLine | YieldLine)) && o.t * f64::from(inbound) > 0.
     });
     let edge = line.map_or(0., |o| station(o.s) + o.width / 2.);
-    let length = 4.;
+    let length = 6.;
     for i in 0..=24 {
         let d = edge + 1. + length / 2. + f64::from(i) * 0.5;
         if d + length / 2. + 0.5 > road.length {
@@ -261,6 +261,36 @@ pub(super) fn connect(
         out.push(link);
     }
     for (i, a) in arms.iter().enumerate() {
+        // A dedicated crossing connects only cycle lanes on the same axis.
+        let cycle = |road: usize, sign: i32| {
+            let cross = &roads[road].lane_sections[0];
+            let side = if sign > 0 { &cross.left } else { &cross.right };
+            side.iter().find(|l| l.lane_type == "biking").map(|l| l.id)
+        };
+        if let Some(src) = cycle(a.road, a.inbound)
+            && let Some(b) = arms.iter().find(|b| b.road != a.road && same_axis(a, b))
+            && let Some(dst) = cycle(b.road, -b.inbound)
+        {
+            let (from, to) = (&roads[a.road], &roads[b.road]);
+            let mut link = connection_road(
+                &junction.id,
+                from,
+                src,
+                to,
+                dst,
+                straight_path(a, b, from, src, to, dst)?,
+            );
+            let z = profile::sample(a.source, a.station)[1];
+            link.elevations = profile::blend(link.length, z, z, 0., 0.);
+            link.lane_sections[0].right[0].lane_type = "biking".into();
+            let width = |r: &AuthoredRoad, id: i32| {
+                let s = &r.lane_sections[0];
+                let side = if id > 0 { &s.left } else { &s.right };
+                side[id.unsigned_abs() as usize - 1].widths[0].a
+            };
+            connector_width(&mut link, width(from, src), width(to, dst))?;
+            record_connection(junction, out, from, src, link);
+        }
         let incoming = section::counts(&roads[a.road])[usize::from(a.inbound > 0)];
         for rank in 1..=incoming as i32 {
             let src = a.inbound * rank;

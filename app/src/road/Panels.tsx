@@ -346,6 +346,23 @@ function Profile({
 function RoadProperties({ editor, road: r }: { editor: RoadEditor; road: RoadSummary }) {
     const { t } = useTranslation()
     const { id } = r
+    function cycleways(
+        left = r.cycleways[0],
+        right = r.cycleways[1],
+        median = r.median_guardrail,
+        bike = r.bike_guardrail,
+    ) {
+        editor.submit([
+            {
+                kind: 'road_cycleways',
+                id,
+                left,
+                right,
+                median_guardrail: median,
+                bike_guardrail: bike && !!(left || right),
+            },
+        ])
+    }
     const lanes = (forward: number, reverse: number) =>
         editor.submit([{ kind: 'road_lanes', id, forward, reverse }])
     const [side, choose] = useState<'left' | 'right'>('right')
@@ -425,6 +442,58 @@ function RoadProperties({ editor, road: r }: { editor: RoadEditor; road: RoadSum
                     )}
                     {!r.roundabout && (
                         <>
+                            {r.cycleways.map((width, i) => {
+                                const set = (w: number | null) =>
+                                    i ? cycleways(undefined, w) : cycleways(w)
+                                const label = t(i ? 'Right cycle lane' : 'Left cycle lane')
+                                return (
+                                    <div key={label}>
+                                        <label>
+                                            {label}
+                                            <Switch
+                                                size="sm"
+                                                checked={width !== null}
+                                                onCheckedChange={(v) => set(v ? 2 : null)}
+                                            />
+                                        </label>
+                                        {width !== null && (
+                                            <Numeric
+                                                label={t(
+                                                    i
+                                                        ? 'Right cycle lane width'
+                                                        : 'Left cycle lane width',
+                                                )}
+                                                unit="m"
+                                                step={0.1}
+                                                value={width}
+                                                min={1}
+                                                max={4}
+                                                set={set}
+                                            />
+                                        )}
+                                    </div>
+                                )
+                            })}
+                            <label>
+                                {t('Median barrier')}
+                                <Switch
+                                    size="sm"
+                                    disabled={!r.left || !r.right}
+                                    checked={r.median_guardrail}
+                                    onCheckedChange={(v) => cycleways(undefined, undefined, v)}
+                                />
+                            </label>
+                            <label>
+                                {t('Cycle lane barrier')}
+                                <Switch
+                                    size="sm"
+                                    disabled={!r.cycleways.some(Boolean)}
+                                    checked={r.bike_guardrail}
+                                    onCheckedChange={(v) =>
+                                        cycleways(undefined, undefined, undefined, v)
+                                    }
+                                />
+                            </label>
                             {r.sidewalks.map((v, i) => (
                                 <label key={i}>
                                     {t(i ? 'Right sidewalk' : 'Left sidewalk')}

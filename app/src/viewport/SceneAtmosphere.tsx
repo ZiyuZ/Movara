@@ -1,3 +1,7 @@
+import { toast } from 'sonner'
+import i18n from 'i18next'
+import { usePreparation } from '@/store/loading'
+import { MapBlend } from './transition'
 import type { Skies } from './streetAssets'
 import { useMemo, useRef, useLayoutEffect } from 'react'
 import { extend, useThree, useFrame } from '@react-three/fiber'
@@ -17,6 +21,7 @@ import { skyProbe, sunlight } from './daylight'
 import { usePreferences } from '@/store/preferences'
 import { fbm } from './terrain'
 import {
+    Scene,
     BackSide,
     type PerspectiveCamera,
     Color,
@@ -78,13 +83,21 @@ function skyNodes() {
 
 export function SceneAtmosphere({
     active,
+    amount,
+    preparing,
+    compiled,
     camera: perspective,
     skies,
 }: {
+    preparing: boolean
+    compiled: () => void
+    amount: React.RefObject<number>
     active: boolean
     camera: PerspectiveCamera
     skies?: Skies
 }) {
+    const blend = useMemo(() => new MapBlend(), [])
+    useLayoutEffect(() => () => blend.dispose(), [blend])
     const environment = useMemo(skyProbe, [])
     useLayoutEffect(() => () => environment.map.dispose(), [environment])
     const quality = usePreferences((s) => s.lighting)
@@ -117,6 +130,48 @@ export function SceneAtmosphere({
             scene.fogNode = null
         }
     }, [active, scene, environment, uniforms])
+    // Precompile with the actual fog, lighting and MRT layout. While the compiler
+    // yields, keep the live map on the canvas, outside the street render pass.
+    useLayoutEffect(() => {
+        if (!preparing || !(gl instanceof WebGPURenderer)) return
+        let cancelled = false
+        const frame = requestAnimationFrame(async () => {
+            const map = scene.getObjectByName('map')
+            const target = gl.getRenderTarget(),
+                mrt = gl.getMRT()
+            try {
+                if (map) map.visible = false
+                const work =
+                    pipeline.current?.prepare() ??
+                    gl.compileAsync(scene, perspective, null, (event) => {
+                        if (!cancelled && event.total)
+                            usePreparation.setState({
+                                progress: 85 + Math.round((14 * event.loaded) / event.total),
+                            })
+                    })
+                // PassNode leaves its target bound across await. Restore it for
+                // the interactive map as soon as Three captures the pass state.
+                gl.setRenderTarget(target)
+                gl.setMRT(mrt)
+                if (map) map.visible = true
+                await work
+            } catch (error) {
+                if (!cancelled)
+                    toast.error(i18n.t('Scene compilation failed'), { description: String(error) })
+            } finally {
+                if (!cancelled) {
+                    gl.setRenderTarget(target)
+                    gl.setMRT(mrt)
+                    if (map) map.visible = true
+                    compiled()
+                }
+            }
+        })
+        return () => {
+            cancelled = true
+            cancelAnimationFrame(frame)
+        }
+    }, [preparing, compiled, gl, perspective, scene, quality])
     const target = sun.light.target
     const forward = useMemo(() => new Vector3(), [])
     useFrame(({ camera }) => {
@@ -186,8 +241,14 @@ export function SceneAtmosphere({
     })
     // Keep the map on its direct path, without film grading or extra render targets.
     useFrame(({ camera }) => {
+        if (preparing) {
+            const map = scene.getObjectByName('map')
+            if (map instanceof Scene) gl.render(map, camera)
+            return
+        }
         if (active && camera === perspective && pipeline.current) pipeline.current.render()
         else gl.render(scene, camera)
+        if (active && gl instanceof WebGPURenderer) blend.draw(gl, scene, camera, amount.current)
     }, 1)
     return (
         <>

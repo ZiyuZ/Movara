@@ -1,4 +1,3 @@
-import type { RefObject } from 'react'
 import { useLayoutEffect, useMemo, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import { CameraControls, CameraControlsImpl } from '@react-three/drei/core/CameraControls.js'
@@ -12,7 +11,7 @@ import type { MapProps } from './RoadNetworkMesh'
 
 const fov = 52,
     tangent = Math.tan(MathUtils.degToRad(fov / 2))
-const { TRUCK, ROTATE, NONE, DOLLY } = CameraControlsImpl.ACTION
+const { SCREEN_PAN, ROTATE, NONE, DOLLY } = CameraControlsImpl.ACTION
 const pitch = (d: number) =>
     1.33 * (1 - MathUtils.smoothstep(Math.log(d), Math.log(3), Math.log(335)))
 export function makePerspective() {
@@ -33,12 +32,10 @@ export function CameraRig({
     bookmark,
     view,
     center,
-    transition,
     perspective,
 }: MapProps & {
     bookmark: ReturnType<typeof cameraBookmark>
     perspective: PerspectiveCamera
-    transition: RefObject<boolean | undefined>
 }) {
     const mode = useCamera((s) => s.view)
     const request = useCamera((s) => s.request)
@@ -165,6 +162,11 @@ export function CameraRig({
                 state.bias = 0
                 c.dollyTo(22, true)
             }
+            // Limit the orbit, leaving the controls' pending pan/dolly target intact.
+            c.maxPolarAngle = Math.min(
+                flatMap ? 0.65 : 1.42,
+                Math.acos(Math.min(1, 0.85 / c.distance)),
+            )
             if (ortho) {
                 c.polarAngle = 0.0001
                 c.azimuthAngle = 0
@@ -185,20 +187,13 @@ export function CameraRig({
                     state.bias *= Math.min(1, 1 / ratio, ratio)
                     state.manualDistance = c.distance
                 }
-                const target = MathUtils.clamp(tilt + state.bias, 0.0001, flatMap ? 0.65 : 1.42)
+                const target = MathUtils.clamp(tilt + state.bias, 0.0001, c.maxPolarAngle)
                 c.polarAngle = MathUtils.damp(c.polarAngle, target, 4.2, Math.min(dt, 0.1))
             }
         }
-        if (!ortho) {
-            c.getTarget(point, false)
-            // Ground follows the focal plane on elevated roads; never let panning
-            // lower the camera through the bottom of the project's terrain.
-            const floor = Math.max(view.bounds_min.z - center.y, point.y) + (pose ? 0.25 : 0.85)
-            if (perspective.position.y < floor) {
-                eye.copy(perspective.position)
-                c.setLookAt(eye.x, floor, eye.z, point.x, point.y, point.z, false)
-                c.update(0)
-            }
+        if (!pose && c.polarAngle > c.maxPolarAngle) {
+            c.polarAngle = c.maxPolarAngle
+            c.update(0)
         }
         c.getPosition(bookmark.eye, false)
         c.getTarget(bookmark.target, false)
@@ -212,10 +207,8 @@ export function CameraRig({
             !!pose ||
             projection === '3d' ||
             (projection === 'auto' && height < (street ? 280 : 220))
-        if (street !== next) {
-            if (!follow) transition.current = next
-            else useCamera.setState({ street: next })
-        }
+        if (street !== next) useCamera.setState({ street: next })
+
         const needle = readouts.needle,
             scale = readouts.scale
         if (needle) {
@@ -257,7 +250,7 @@ export function CameraRig({
             camera={perspective}
             ref={controls}
             smoothTime={0.22}
-            draggingSmoothTime={0.11}
+            draggingSmoothTime={0.065}
             minPolarAngle={0.0001}
             maxPolarAngle={follow ? Math.PI - 0.01 : flatMap ? 0.65 : 1.42}
             minDistance={4}
@@ -269,9 +262,9 @@ export function CameraRig({
                 ) * Math.max(4, (5 * size.height) / Math.max(1, size.width)),
             )}
             mouseButtons={{
-                left: TRUCK,
+                left: SCREEN_PAN,
                 right: ortho ? NONE : ROTATE,
-                middle: TRUCK,
+                middle: SCREEN_PAN,
                 wheel: DOLLY,
             }}
             onControlStart={() => {

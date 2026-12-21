@@ -1,4 +1,4 @@
-import { useLoading } from '@/store/loading'
+import { useLoading, usePreparation } from '@/store/loading'
 import { useTranslation } from 'react-i18next'
 import { diagnostic } from '@/i18n'
 import { Collision } from './Interventions'
@@ -103,12 +103,14 @@ export function Viewport({ data }: { data: WorkspaceData }) {
         <div className="viewport">
             <Suspense fallback={<div />}>
                 <NetworkCanvas
+                    projectName={data.active?.name}
                     editor={mode === 'road' ? data.road : undefined}
                     view={view}
                     points={data.traffic.flow ? data.traffic.preview.data?.points : undefined}
                 />
             </Suspense>
             <LoadingProgress />
+            <Preparation />
             {busy ? (
                 <LoaderCircle className="absolute top-1/2 left-1/2 animate-spin text-primary" />
             ) : data.network.error ? (
@@ -230,5 +232,29 @@ function ViewTools({ editor }: { editor?: WorkspaceData['road'] }) {
                 </Hint>
             </div>
         </>
+    )
+}
+
+function Preparation() {
+    const { t } = useTranslation()
+    const { active, phase, progress } = usePreparation()
+    return (
+        <div
+            aria-hidden={!active}
+            className={`pointer-events-none absolute inset-0 z-20 grid place-items-center bg-background/20 transition-opacity duration-200 ${active ? 'opacity-100' : 'opacity-0'}`}
+        >
+            <div
+                role="status"
+                className="w-60 border bg-popover/95 px-4 py-3 text-xs font-medium shadow-sm"
+            >
+                {t(phase)}
+                <div className="mt-2 h-0.5 overflow-hidden bg-muted">
+                    <div
+                        className="h-full origin-left bg-primary transition-transform duration-300"
+                        style={{ transform: `scaleX(${active ? progress / 100 : 1})` }}
+                    />
+                </div>
+            </div>
+        </div>
     )
 }

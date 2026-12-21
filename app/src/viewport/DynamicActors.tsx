@@ -537,7 +537,7 @@ function lowBeams() {
     }
 }
 
-export function DynamicActors({ center }: { center: Vector3 }) {
+export function DynamicActors({ center, active }: { center: Vector3; active: boolean }) {
     const quality = usePreferences((s) => s.modelQuality)
     const running = useUI((s) => s.mode === 'drive' || s.mode === 'simulate')
     const [models, setModels] = useState<ModelLibrary>()
@@ -563,7 +563,7 @@ export function DynamicActors({ center }: { center: Vector3 }) {
         [actors],
     )
     useFrame(({ clock, camera }) => {
-        if (!useCamera.getState().street) return
+        if (!active) return
         const mode = useUI.getState().mode
         const sample =
             mode === 'simulate' || mode === 'drive' ? sampleForRender(clock.elapsedTime) : undefined

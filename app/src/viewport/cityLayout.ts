@@ -1,8 +1,8 @@
 import { roadSections, openCorridors, protectedFrontage, stationBays, clearBay } from './cityBounds'
-import { Object3D, Matrix4 } from 'three'
+import { Object3D, Matrix4, Color } from 'three'
 import { species, streetTree, type TreeSpecimen } from './foliage'
 import { toThree } from '@/lib/coords'
-import type { Layers, MapProps } from './RoadNetworkMesh'
+import type { MapProps } from './RoadNetworkMesh'
 import type { SitePlan } from './streetscape'
 import { sequence } from './textures'
 
@@ -73,7 +73,20 @@ class Ground {
     }
 }
 
-export function cityLayout({ view, center, layers }: MapProps & Layers, detailed: boolean) {
+export type LayoutInput = {
+    view: Pick<
+        MapProps['view'],
+        | 'road_surfaces'
+        | 'bounds_min'
+        | 'bounds_max'
+        | 'crosswalks'
+        | 'signals'
+        | 'junction_centers'
+    >
+    center: MapProps['center']
+    layers: { positions: Float32Array }[]
+}
+export function cityLayout({ view, center, layers }: LayoutInput, detailed: boolean) {
     const sections = roadSections(view.road_surfaces)
     const corridors = openCorridors(sections, center)
     const grid = new Ground(corridors),
@@ -585,5 +598,19 @@ export function cityLayout({ view, center, layers }: MapProps & Layers, detailed
             const h = 14 + Math.floor(far() ** 2 * (depth > 245 ? 24 : 12)) * 3.4
             add(batches.skyline, palette[Math.floor(far() * palette.length)], x, z, h / 2, w, d, h)
         }
-    return { batches, site, trees }
+    const packed = Object.fromEntries(
+        Object.entries(batches).map(([key, batch]) => [key, pack(batch)]),
+    ) as Record<keyof typeof batches, ReturnType<typeof pack>>
+    return { batches: packed, site, trees: trees.map(pack) }
+}
+
+function pack(batch: Batch) {
+    const matrices = new Float32Array(batch.length * 16)
+    const colors = new Float32Array(batch.length * 3)
+    const tint = new Color()
+    batch.forEach(({ matrix, color }, index) => {
+        matrix.toArray(matrices, index * 16)
+        tint.set(color).toArray(colors, index * 3)
+    })
+    return { length: batch.length, matrices, colors }
 }

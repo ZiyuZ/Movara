@@ -8,7 +8,6 @@ import type { Crosswalk3D, NetworkView, WorldSnapshot } from '@/generated'
 import { toThree } from '@/lib/coords'
 import { useUI } from '@/store/uiStore'
 import { frameBuffer } from '@/store/frameBuffer'
-import { useCamera } from '@/store/camera'
 import { edges, offset } from './surfaces'
 import { pick } from './signals'
 
@@ -75,10 +74,17 @@ const worn = ink.mul(wornInk())
 const red = new Color('#ff3747').multiplyScalar(2),
     green = new Color('#0beb90').multiplyScalar(2),
     unlit = new Color('#91a2b4')
-export function Crossings({ view, center }: { view: NetworkView; center: Vector3 }) {
+export function Crossings({
+    view,
+    center,
+    street,
+}: {
+    view: NetworkView
+    center: Vector3
+    street: boolean
+}) {
     const lamps = useMemo(() => crossingLamps(view, center), [view, center])
     const { position, station } = useMemo(() => geometry(view, center), [view, center])
-    const street = useCamera((s) => s.street)
     const housing = useRef<InstancedMesh>(null),
         lens = useRef<InstancedMesh>(null)
     const obj = useMemo(() => new Object3D(), [])

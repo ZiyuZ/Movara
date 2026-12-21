@@ -106,10 +106,40 @@ impl Join {
             if front { p.pitch.tan() } else { -p.pitch.tan() },
             if back { -q.pitch.tan() } else { q.pitch.tan() },
         );
+        let cycle_width = |r: &AuthoredRoad, flip: bool, i: usize| {
+            let cross = &r.lane_sections[0];
+            let side = if (i == 0) ^ flip {
+                &cross.right
+            } else {
+                &cross.left
+            };
+            side.iter()
+                .find(|l| l.lane_type == "biking")
+                .map(|l| l.widths[0].a)
+        };
         let s = &mut bend.spec.lane_sections[0];
         for (i, side) in [&mut s.right, &mut s.left].into_iter().enumerate() {
             if walks[i] == 0. || other[i] == 0. {
                 side.pop();
+            }
+            match (
+                cycle_width(&roads[a], front, i),
+                cycle_width(&roads[b], !back, i),
+            ) {
+                (Some(x), Some(y)) => {
+                    let sign = if i == 0 { -1 } else { 1 };
+                    let n = lanes[i].len();
+                    let mut cycle = crate::compile::construction::lane(sign * (n as i32 + 1), true);
+                    cycle.lane_type = "biking".into();
+                    if let Some(walk) = side.get_mut(n) {
+                        walk.id += sign;
+                    }
+                    side.insert(n, cycle);
+                    lanes[i].push(x);
+                    next[i].push(y);
+                }
+                (None, None) => {}
+                _ => return Err(invalid("Match cycle lanes at the shared endpoint")),
             }
             lanes[i].push(walks[i]);
             next[i].push(other[i]);

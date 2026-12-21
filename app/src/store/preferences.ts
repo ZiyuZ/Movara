@@ -8,6 +8,7 @@ interface Preferences {
     lighting: LightingQuality
     renderer: 'auto' | 'webgl'
     city: boolean
+    scenery: 'project' | 'procedural'
     windows: 'auto' | 'on' | 'off'
     modelQuality: 'auto' | 'geometry'
     ortho: boolean
@@ -23,6 +24,7 @@ export const usePreferences = create<Preferences>()(
             renderer: 'auto',
             lighting: 'balanced',
             city: true,
+            scenery: 'project',
             windows: 'auto',
             modelQuality: 'auto',
             ortho: true,

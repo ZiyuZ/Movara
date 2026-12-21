@@ -196,6 +196,13 @@ pub enum LayoutEdit {
         forward: usize,
         reverse: usize,
     },
+    RoadCycleways {
+        id: String,
+        left: Option<f64>,
+        right: Option<f64>,
+        median_guardrail: bool,
+        bike_guardrail: bool,
+    },
     RoadWalks {
         id: String,
         left: bool,

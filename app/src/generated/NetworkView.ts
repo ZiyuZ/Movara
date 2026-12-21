@@ -10,7 +10,11 @@ import type { Vec3 } from "./Vec3";
 /**
  * Geometry shared by renderers and surface queries, without routing or conflict tables.
  */
-export type NetworkView = { bounds_min: Vec3, bounds_max: Vec3, road_surfaces: Array<RoadSurface>, junction_corners?: { [key in string]: Array<JunctionCorner> }, road_markings: Array<RoadMarking>, 
+export type NetworkView = { bounds_min: Vec3, bounds_max: Vec3, road_surfaces: Array<RoadSurface>, 
+/**
+ * Continuous barrier runs, trimmed at openings and pedestrian crossings.
+ */
+guardrails: Array<Array<Vec3>>, junction_corners?: { [key in string]: Array<JunctionCorner> }, road_markings: Array<RoadMarking>, 
 /**
  * Sidewalk polylines for 2D visualization and pedestrian grounding.
  */

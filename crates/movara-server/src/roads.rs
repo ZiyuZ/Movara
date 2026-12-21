@@ -45,6 +45,9 @@ pub struct RoadSummary {
     lanes: Vec<i32>,
     width: f64,
     sidewalks: [bool; 2],
+    cycleways: [Option<f64>; 2],
+    median_guardrail: bool,
+    bike_guardrail: bool,
     crossing: bool,
     profile: Option<ProfileGuide>,
     speed_mps: Option<f64>,
@@ -168,6 +171,14 @@ impl RoadSummary {
                 .unwrap_or_default(),
             sidewalks: [&section.left, &section.right]
                 .map(|ls| ls.iter().any(|l| l.lane_type == "sidewalk")),
+            cycleways: [&section.left, &section.right].map(|side| {
+                side.iter()
+                    .find(|l| l.lane_type == "biking")
+                    .and_then(|l| l.widths.first())
+                    .map(|w| w.a)
+            }),
+            median_guardrail: r.median_guardrail,
+            bike_guardrail: r.bike_guardrail,
             crossing: r.junction_crosswalk_width.is_some(),
             profile: b.topology.profile_guide(r),
             speed_mps,
