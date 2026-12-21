@@ -53,7 +53,9 @@ function plaza(stone: Texture, land: { map: Texture; span: number }) {
     const slab = texture(stone, p.div(6.4))
     const grain = slab.g.sub(0.5).mul(near)
     const surround = mask.b.div(mask.g.max(0.001)).saturate()
-    const color = vec3(0.41, 0.397, 0.368)
+    const district = mx_noise_float(p.div(42)).mul(0.12).add(0.96)
+    const color = vec3(0.34, 0.335, 0.32)
+        .mul(district)
         .mul(grain.mul(1.6).add(1))
         .mul(surround.mul(-0.41).add(1))
     return { color, paved, shade: mask.g }

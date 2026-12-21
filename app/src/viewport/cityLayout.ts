@@ -1,3 +1,4 @@
+import { roadSections, openCorridors, protectedFrontage, stationBays, clearBay } from './cityBounds'
 import { Object3D, Matrix4 } from 'three'
 import { species, streetTree, type TreeSpecimen } from './foliage'
 import { toThree } from '@/lib/coords'
@@ -8,6 +9,7 @@ import { sequence } from './textures'
 type Batch = { matrix: Matrix4; color: string }[]
 // One-metre cells. Rasterize the actual triangles in horizontal strips, including kerbs.
 class Ground {
+    constructor(private corridors: ReturnType<typeof openCorridors>) {}
     rows = new Map<number, Set<number>>()
     occupy(x: number, z: number) {
         let row = this.rows.get(z)
@@ -46,6 +48,7 @@ class Ground {
     }
     // Expand both local axes by a cell half-diagonal so thin rotated objects never slip through.
     reserve(x: number, z: number, w: number, d: number, angle = 0, force = false) {
+        if (!force && protectedFrontage(this.corridors, x, z, w, d, angle)) return false
         const s = Math.sin(angle),
             c = Math.cos(angle)
         const dx = (Math.abs(c) * w + Math.abs(s) * d) / 2,
@@ -71,9 +74,10 @@ class Ground {
 }
 
 export function cityLayout({ view, center, layers }: MapProps & Layers, detailed: boolean) {
-    const grid = new Ground(),
+    const sections = roadSections(view.road_surfaces)
+    const corridors = openCorridors(sections, center)
+    const grid = new Ground(corridors),
         random = sequence(173)
-    for (const layer of layers) grid.triangles(layer.positions)
     for (const point of Object.values(view.junction_centers)) {
         const v = toThree(point).sub(center)
         grid.reserve(v.x, v.z, 39, 39, 0, true)
@@ -97,11 +101,12 @@ export function cityLayout({ view, center, layers }: MapProps & Layers, detailed
             grid.reserve((l + r) / 2, (b + t) / 2, r - l + 6, b - t + 6, 0, true)
         }
     }
-    const site: SitePlan = { plots: [], beds: [], shadows: [], lamps: [] }
+    const site: SitePlan = { plots: [], outlets: [], beds: [], shadows: [], lamps: [] }
     const planting = sequence(817),
         details = sequence(320),
         architecture = sequence(8173)
     const batches: Record<
+        | 'skyline'
         | 'glass'
         | 'stone'
         | 'solid'
@@ -116,6 +121,7 @@ export function cityLayout({ view, center, layers }: MapProps & Layers, detailed
         | 'shop',
         Batch
     > = {
+        skyline: [],
         glass: [],
         stone: [],
         solid: [],
@@ -130,7 +136,7 @@ export function cityLayout({ view, center, layers }: MapProps & Layers, detailed
         shop: [],
     }
     const trees = species.map((): Batch => [])
-    const base = view.bounds_min.z - center.y - 0.24
+    const base = view.bounds_min.z - center.y - 0.06
     const obj = new Object3D()
     function add(
         batch: Batch,
@@ -156,11 +162,7 @@ export function cityLayout({ view, center, layers }: MapProps & Layers, detailed
         const w = 12 + Math.floor(random() * 5) * 3,
             d = 12 + Math.floor(random() * 4) * 3
         if (!grid.reserve(x, z, w + 4, d + 4, a)) return
-        // The facade axis shares a sample with a street tree or lamp.
-        // Pass midway between two planting stations on the way out to the sidewalk.
-        const walk = (spacing / 2) * (architecture() < 0.5 ? 1 : -1)
-        const plaza = !back && architecture() < 0.51
-        site.plots.push({ x, z, a, w: w + 1, d: d + 1, frontage: back ? 0 : distance, walk, plaza })
+        site.plots.push({ x, z, a, w: w + 1, d: d + 1, frontage: back ? 0 : distance })
         const floors = 3 + Math.floor(random() ** 2 * (back ? 15 : 6))
         const h = 3.4 * floors,
             facade = random() < 0.36 ? glass : stone
@@ -236,7 +238,7 @@ export function cityLayout({ view, center, layers }: MapProps & Layers, detailed
                 if (details() < 0.78) planter(px, pz, a)
             }
             if (details() < 0.78) {
-                const side = -Math.sign(walk)
+                const side = architecture() < 0.5 ? 1 : -1
                 const [bx, bz] = front(side * w * 0.3, 4.5)
                 if (grid.reserve(bx, bz, 5.6, 2.2, a)) {
                     if (architecture() < 0.6) hedge(bx, bz, a, 4.8)
@@ -415,12 +417,11 @@ export function cityLayout({ view, center, layers }: MapProps & Layers, detailed
         site.lamps.push({ x: x - dx * 4.4, z: z - dz * 4.4, a })
         add(light, '#ffffff', x - dx, z - dz, 7.25, 0.35, 0.78, 0.12, a)
     }
-    function furniture(x: number, z: number, a: number, index: number) {
+    function furniture(x: number, z: number, a: number, kind: number) {
         const at = (u: number, t: number) =>
             [x + u * Math.cos(a) + t * Math.sin(a), z - u * Math.sin(a) + t * Math.cos(a)] as const
         const metal = '#445461'
-        const kind = index % 5
-        if (!grid.reserve(x, z, kind === 0 ? 6 : 3.6, 2.6, a)) return
+        if (!grid.reserve(x, z, kind === 0 ? 6 : 3.6, kind === 0 ? 2.6 : 1.35, a)) return false
         if (kind === 0) {
             bench(x, z, a)
             add(solid, metal, x, z, 2.54, 5.48, 2.04, 0.15, a)
@@ -464,7 +465,22 @@ export function cityLayout({ view, center, layers }: MapProps & Layers, detailed
             for (const y of [0.45, 0.98]) add(solid, metal, x, z, y, 3.15, 0.07, 0.075, a)
         }
         site.shadows.push({ x, z, a, w: kind === 0 ? 5 : 1.2, d: 0.76 })
+        return true
     }
+    // Reserve road-facing shelters first. Junction, crossing, signal and
+    // open-end exclusions already apply. The roof must clear the whole walk.
+    if (detailed) {
+        const stops: { x: number; z: number }[] = []
+        for (const bay of stationBays(sections, center)) {
+            if (stops.some((p) => Math.hypot(p.x - bay.x, p.z - bay.z) < 76)) continue
+            if (
+                clearBay(layers[0].positions, bay.x, bay.z, bay.a) &&
+                furniture(bay.x, bay.z, bay.a, 0)
+            )
+                stops.push(bay)
+        }
+    }
+    for (const layer of layers) grid.triangles(layer.positions)
     // Sample outer boundaries by distance. The grid rejects inner lanes and blocked lots.
     const lots: { x: number; z: number; a: number }[] = []
     const roads = view.road_surfaces.filter((s) => !s.key.opposite && !s.is_junction_lane)
@@ -486,6 +502,13 @@ export function cityLayout({ view, center, layers }: MapProps & Layers, detailed
                 const v = p.clone().lerp(q, next / len)
                 const dx = Math.sin(a),
                     dz = Math.cos(a)
+                if (detailed && index % 4 === 1)
+                    furniture(
+                        v.x + dx * 2.08,
+                        v.z + dz * 2.08,
+                        a,
+                        1 + ((Math.floor(index / 4) + Math.floor(Math.abs(v.x + v.z) / 19)) % 4),
+                    )
                 if (index % 3 === 0) lamp(v.x + dx * 3.05, v.z + dz * 3.05, a)
                 else
                     greens(
@@ -494,8 +517,6 @@ export function cityLayout({ view, center, layers }: MapProps & Layers, detailed
                         a,
                         treeAt(index, Math.sign(s.key.lane_id)),
                     )
-                if (detailed && index % 3 === 0)
-                    furniture(v.x + dx * 6.6, v.z + dz * 6.6, a, index / 3)
                 lots.push({ x: v.x, z: v.z, a })
             }
             next -= len
@@ -507,5 +528,62 @@ export function cityLayout({ view, center, layers }: MapProps & Layers, detailed
             building(x + r * Math.sin(a), z + r * Math.cos(a), a, r)
         }
     }
+    // Continue each frontage beyond the simulation boundary. Keep the outlet
+    // paved without painting fictitious lanes or extending the drivable mesh.
+    for (const { origin, dir, half } of corridors) {
+        const treeAt = streetTree(origin.x + ',' + origin.z)
+        site.outlets.push({
+            x: origin.x,
+            z: origin.z,
+            a: Math.atan2(dir.x, dir.z),
+            w: 2 * half,
+            d: 180,
+        })
+        for (const side of [-1, 1]) {
+            const nx = -side * dir.z,
+                nz = side * dir.x
+            const a = Math.atan2(nx, nz)
+            for (let i = 0; i < 6; i++) {
+                const x = origin.x + dir.x * (9 + i * 15) + nx * (half + 4)
+                const z = origin.z + dir.z * (9 + i * 15) + nz * (half + 4)
+                if (i % 3 === 1) lamp(x, z, a)
+                else greens(x, z, a, treeAt(i, side))
+            }
+            for (let s = 14; s <= 110; s += 29) {
+                const offset = half + 20 + random() * 3
+                building(
+                    origin.x + dir.x * s + nx * offset,
+                    origin.z + dir.z * s + nz * offset,
+                    a,
+                    offset - half,
+                )
+            }
+        }
+    }
+    // A single unshadowed batch beyond the last detailed block. Each building
+    // stays inside its tile; only the open ends can reach the outer ring.
+    const far = sequence(8102)
+    const rx = Math.max(
+        Math.abs(view.bounds_min.x - center.x),
+        Math.abs(view.bounds_max.x - center.x),
+    )
+    const rz = Math.max(
+        Math.abs(view.bounds_min.y + center.z),
+        Math.abs(view.bounds_max.y + center.z),
+    )
+    const pitch = Math.max(39, Math.ceil((rx + rz) / 50))
+    const palette = ['#b2b6b7', '#9caaa9', '#b7b2ab', '#8d9fac', '#d3cebf']
+    for (let i = -Math.floor((rx + 469) / pitch); i <= (rx + 469) / pitch; i++)
+        for (let j = -Math.floor((rz + 469) / pitch); j <= (rz + 469) / pitch; j++) {
+            const x = i * pitch + far() * 8 - 4,
+                z = j * pitch + far() * 8 - 4
+            const depth = Math.max(Math.abs(x) - rx, Math.abs(z) - rz)
+            if (depth < 148 || far() < 0.16) continue
+            const w = 16 + far() * 12,
+                d = 15 + far() * 13
+            if (protectedFrontage(corridors, x, z, w, d, 0)) continue
+            const h = 14 + Math.floor(far() ** 2 * (depth > 245 ? 24 : 12)) * 3.4
+            add(batches.skyline, palette[Math.floor(far() * palette.length)], x, z, h / 2, w, d, h)
+        }
     return { batches, site, trees }
 }

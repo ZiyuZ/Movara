@@ -81,7 +81,7 @@ export function RoadNetworkMesh({
             <mesh
                 renderOrder={-1}
                 rotation={[-Math.PI / 2, 0, 0]}
-                position-y={view.bounds_min.z - center.y - 0.24}
+                position-y={view.bounds_min.z - center.y - 0.06}
                 receiveShadow
             >
                 <planeGeometry args={[12000, 12000, 64, 64]} />

@@ -1,10 +1,11 @@
 import { CanvasTexture, MathUtils } from 'three'
-import { canvas } from './textures'
+import { canvas, sequence } from './textures'
 
 type Lot = { x: number; z: number; a: number; w: number; d: number }
 export type SitePlan = {
-    plots: (Lot & { frontage: number; walk: number; plaza: boolean })[]
+    plots: (Lot & { frontage: number })[]
     lamps: { x: number; z: number; a: number }[]
+    outlets: Lot[]
     beds: Lot[]
     shadows: Lot[]
 }
@@ -15,14 +16,14 @@ export function twilight(degrees: number) {
 
 // Bake land use once, in the same local metre coordinates as the road mesh. Red
 // selects paving, green stores ambient visibility, blue marks darker borders.
-export function siteTexture({ plots, beds, shadows, lamps }: SitePlan) {
+export function siteTexture({ plots, beds, shadows, lamps, outlets }: SitePlan) {
     let radius = 32
     for (const lots of [plots, beds, shadows, lamps])
         for (const p of lots) radius = Math.max(radius, Math.abs(p.x), Math.abs(p.z))
     const span = 2 * (radius + 48)
     const size = Math.min(2048, 2 ** Math.ceil(Math.log2(span * 3)))
     const ctx = canvas(size)
-    ctx.fillStyle = '#00ff00'
+    ctx.fillStyle = '#ffff00'
     ctx.fillRect(0, 0, size, size)
     ctx.translate(size / 2, size / 2)
     ctx.scale(size / span, size / span)
@@ -34,19 +35,43 @@ export function siteTexture({ plots, beds, shadows, lamps }: SitePlan) {
         ctx.fillRect(lateral - width / 2, offset - depth / 2, width, depth)
         ctx.restore()
     }
-    for (const p of plots) {
-        const apron = p.frontage
-            ? Math.min(p.plaza ? Infinity : 7.8, p.frontage - p.d / 2 + 1)
-            : 2.5
-        const back = 2.5
-        const d = p.d + apron + back
-        for (const border of [0.38, 0]) {
-            const fill = border ? '#ffffff' : '#ffff00'
-            rect(p, p.w + 5 + border * 2, d + border * 2, (back - apron) / 2, fill)
-            if (p.frontage && !p.plaza)
-                rect(p, 3.3 + border * 2, p.frontage + 2, -p.frontage / 2, fill, p.walk)
+    // Plant pocket gardens on the block interiors first. The continuous
+    // apron between each storefront and the walk always takes precedence.
+    const rnd = sequence(201)
+    for (let x = -radius; x < radius; x += 32)
+        for (let z = -radius; z < radius; z += 32) {
+            if (rnd() < 0.19) continue
+            const bed = {
+                x: x + 6 + rnd() * 20,
+                z: z + 6 + rnd() * 20,
+                a: 0,
+                w: 12 + rnd() * 16,
+                d: 12 + rnd() * 16,
+            }
+            rect(bed, bed.w + 0.48, bed.d + 0.48, 0, '#ffff78')
+            rect(bed, bed.w, bed.d, 0, '#00ff00')
         }
+    for (const p of outlets) {
+        rect(p, p.w, p.d + 3, (p.d - 3) / 2, '#ffff00')
+        // A broad, darker strip of stone tapers in contrast towards the horizon.
+        ctx.save()
+        ctx.translate(p.x, p.z)
+        ctx.rotate(-p.a)
+        const fade = ctx.createLinearGradient(0, 0, 0, p.d)
+        fade.addColorStop(0, '#ffffde')
+        fade.addColorStop(1, '#ffff00')
+        ctx.fillStyle = fade
+        const width = Math.max(3, p.w - 14)
+        ctx.fillRect(-width / 2, 0, width, p.d)
+        ctx.restore()
     }
+    for (const p of plots) {
+        const apron = Math.max(2, p.frontage - p.d / 2 + 1)
+        const depth = p.d + apron + 2
+        rect(p, p.w + 3.6, depth, (2 - apron) / 2, '#ffff00')
+        rect(p, p.w + 1, 0.32, -p.d / 2 - 1.98, '#ffff92')
+    }
+    for (const p of shadows) rect(p, p.w + 1.8, p.d + 1.8, 0, '#ffff00')
     for (const bed of beds) rect(bed, bed.w, bed.d, 0, '#00e200')
     for (const p of [...plots, ...shadows]) {
         const radius = Math.min(3, p.d * 0.7)

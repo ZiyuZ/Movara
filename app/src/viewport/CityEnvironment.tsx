@@ -157,7 +157,10 @@ function Block({
         [surface, crown],
     )
     const maps = useMemo(
-        () => (kind === 'glass' || kind === 'stone' ? facade(kind === 'glass') : null),
+        () =>
+            kind === 'glass' || kind === 'stone' || kind === 'skyline'
+                ? facade(kind === 'glass')
+                : null,
         [kind],
     )
     const windows = useMemo(() => {
@@ -179,6 +182,14 @@ function Block({
         const span = normalGeometry.x.abs().greaterThan(0.5).select(size.y, size.x)
         const offset = vec2(size.w.mod(8), size.w.div(8).floor())
         const coords = varying(uv().mul(vec2(span, size.z).max(1)).add(offset).mul(0.125))
+        if (kind === 'skyline')
+            return {
+                data,
+                color: texture(maps.map, coords).rgb,
+                emission: texture(maps.emissiveMap, coords)
+                    .rgb.mul(materialEmissive)
+                    .mul(normalGeometry.y.abs().oneMinus()),
+            }
         // Exclude sills, frames, mullions and transoms from the glass.
         const curtain = kind === 'glass'
         const pane = coords.mul(8).fract().mul(128)
@@ -281,8 +292,8 @@ function Block({
             name={'city-' + kind}
             ref={mesh}
             args={[undefined, undefined, items.length]}
-            castShadow={kind !== 'screen'}
-            receiveShadow
+            castShadow={kind !== 'screen' && kind !== 'skyline'}
+            receiveShadow={kind !== 'skyline'}
         >
             {crown ? (
                 <primitive object={crown} attach="geometry" />
@@ -381,6 +392,7 @@ export function CityEnvironment({
     const { batches } = layout
     const panorama = useMemo(skyline, [])
     useLayoutEffect(() => () => panorama.dispose(), [panorama])
+    const horizon = useRef<MeshStandardNodeMaterial>(null)
     const glass = useRef<MeshStandardNodeMaterial>(null)
     const stone = useRef<MeshStandardNodeMaterial>(null)
     const light = useRef<MeshStandardNodeMaterial>(null)
@@ -396,6 +408,7 @@ export function CityEnvironment({
     )
     const focus = useMemo(() => new Vector3(), [])
     const materials: Partial<Record<keyof Batches, Ref<MeshStandardNodeMaterial>>> = {
+        skyline: horizon,
         glass,
         stone,
         light,
@@ -426,6 +439,7 @@ export function CityEnvironment({
         b.intensity = darkness * 42 * (1 - MathUtils.smoothstep(second, 60, 280))
         const windows = usePreferences.getState().windows
         const lit = windows === 'auto' ? darkness : Number(windows === 'on')
+        if (horizon.current) horizon.current.emissiveIntensity = lit * 0.36
         if (glass.current) glass.current.emissiveIntensity = lit * 1.12
         if (stone.current) stone.current.emissiveIntensity = lit * 1.12
         if (light.current) light.current.emissiveIntensity = darkness * 9

@@ -71,7 +71,7 @@ export function streetPipeline(
         resources.push(reflections)
         light = light.add(reflections.getTextureNode().rgb.mul(gloss))
     }
-    const glow = bloom(safe, 0.38, 0.33, 2.1)
+    const glow = bloom(safe, 0.29, 0.24, 2.1)
     glow.smoothWidth.value = 0.16
     resources.push(glow)
     light = light.add(glow.rgb)

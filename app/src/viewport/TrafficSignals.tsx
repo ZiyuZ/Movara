@@ -11,9 +11,9 @@ import { crossingLamps, walkColor } from './Crossings'
 import type { MapProps } from './RoadNetworkMesh'
 
 const colors = {
-    Green: new Color(0.015, 3.4, 0.38),
-    Red: new Color(11, 0.065, 0.015),
-    Yellow: new Color(5, 2.6, 0.01),
+    Green: new Color(0.014, 1.68, 0.23),
+    Red: new Color(2.35, 0.02, 0.006),
+    Yellow: new Color(2.6, 1.29, 0.01),
 }
 const bulbs: SignalColor[] = ['Red', 'Yellow', 'Green']
 const off = new Color('#232932')
