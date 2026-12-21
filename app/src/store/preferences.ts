@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { ClientRole, Mode } from '@/generated'
 
-export type LightingQuality = 'performance' | 'balanced' | 'high'
+export type LightingQuality = 'performance' | 'balanced' | 'high' | 'ultra'
 
 interface Preferences {
     lighting: LightingQuality

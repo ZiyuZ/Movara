@@ -1,3 +1,4 @@
+import type { Skies } from './streetAssets'
 import { useMemo, useRef, useLayoutEffect } from 'react'
 import { extend, useThree, useFrame } from '@react-three/fiber'
 import { MeshBasicNodeMaterial, WebGPURenderer } from 'three/webgpu'
@@ -78,9 +79,11 @@ function skyNodes() {
 export function SceneAtmosphere({
     active,
     camera: perspective,
+    skies,
 }: {
     active: boolean
     camera: PerspectiveCamera
+    skies?: Skies
 }) {
     const environment = useMemo(skyProbe, [])
     useLayoutEffect(() => () => environment.map.dispose(), [environment])
@@ -95,6 +98,7 @@ export function SceneAtmosphere({
     const uniforms = useMemo(skyNodes, [])
     useLayoutEffect(() => {
         if (!(gl instanceof WebGPURenderer)) throw new Error('Missing WebGPU renderer')
+        if (quality === 'performance') return
         const render = streetPipeline(gl, scene, perspective, quality)
         pipeline.current = render
         return () => {
@@ -149,7 +153,8 @@ export function SceneAtmosphere({
             .lerp(horizon, day)
             .lerp(evening, day * warmth * 0.35)
         fill.intensity = 0.36 + day * (0.08 + noon * 0.23 + cloud * 1.18)
-        scene.environmentIntensity = 0.18 + day * (0.16 + noon * 0.12)
+        scene.environment = skies ? (alt < 0.19 ? skies.dusk : skies.day) : environment.map
+        scene.environmentIntensity = (skies ? 0.055 : 0.18) + day * (0.16 + noon * 0.12)
         scene.environmentRotation.y = az
         uniforms.start.value = env?.fog_start_m ?? 0
         uniforms.visibility.value = Math.max(
@@ -167,7 +172,14 @@ export function SceneAtmosphere({
             .lerp(night, 1 - day)
             .multiplyScalar(0.38 + day * 0.62)
         uniforms.sunColor.value.copy(light.color).multiplyScalar(day * (1 - cloud) * 0.8)
-        environment.update(alt, cloud, uniforms.horizon.value, uniforms.zenith.value, light.color)
+        if (!skies)
+            environment.update(
+                alt,
+                cloud,
+                uniforms.horizon.value,
+                uniforms.zenith.value,
+                light.color,
+            )
         if (pipeline.current)
             pipeline.current.exposure.value = 1.06 + (1 - noon) * 0.45 + cloud * 0.17
         dome.current?.position.copy(camera.position)

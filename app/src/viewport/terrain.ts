@@ -1,6 +1,8 @@
+import type { Scans } from './streetAssets'
 import type { Texture } from 'three'
 import type { Node } from 'three/webgpu'
 import {
+    float,
     attribute,
     materialColor,
     mix,
@@ -9,6 +11,8 @@ import {
     positionView,
     positionViewDirection,
     normalView,
+    cameraViewMatrix,
+    vec4,
     smoothstep,
     texture,
     uniform,
@@ -55,10 +59,25 @@ function plaza(stone: Texture, land: { map: Texture; span: number }) {
     return { color, paved, shade: mask.g }
 }
 
+export function wornInk() {
+    const grain = mx_noise_float(positionWorld.xz.mul(34))
+    return smoothstep(0.18, 0.54, grain)
+        .mul(0.51)
+        .mul(smoothstep(6, 42, positionView.length()).oneMinus())
+        .oneMinus()
+}
+
+// Texture coordinates are projected on world XZ, including on graded roads.
+// Transform the sampled slope into view space without synthetic mesh UVs.
+function groundNormal(texel: Node<'vec4'>, scale: Node<'float'>) {
+    const slope = texel.xy.mul(2).sub(1).mul(scale)
+    return normalView.add(cameraViewMatrix.mul(vec4(slope.x, 0, slope.y, 0)).xyz).normalize()
+}
 export function groundNodes(
     stone: Texture,
     lawn: Texture,
     land?: { map: Texture; span: number; illumination: Texture },
+    scans?: Scans,
 ) {
     const wet = uniform(0),
         water = uniform(0),
@@ -68,7 +87,11 @@ export function groundNodes(
     const tint = fbm(p.div(38))
     const turf = mix(vec3(0.51, 0.59, 0.31), grass.grain, grass.near).mul(tint.mul(0.45).add(1))
     const paving = land && plaza(stone, land)
-    const green = materialColor.rgb.mul(turf)
+    const grassScan = scans && detail(scans.grass.diffuse, 4.6)
+    const green = materialColor.rgb
+        .mul(turf)
+        .mul(grassScan ? mix(1, grassScan.grain.g.mul(6.3).add(0.26), grassScan.near) : 1)
+    const lawnAmount = grass.near.mul(paving ? paving.paved.oneMinus() : 1)
     const terrain = mix(
         paving ? mix(green, paving.color.mul(wet.mul(-0.32).add(1)), paving.paved) : green,
         vec3(0.64, 0.71, 0.78),
@@ -82,6 +105,23 @@ export function groundNodes(
         .greaterThan(0.24)
         .select(base.g.sub(0.5).mul(1.45), grain.r.sub(0.5).mul(1.18))
         .mul(near)
+    const coords = attribute('lane', 'vec2')
+    const tracks = smoothstep(0.055, 0.37, coords.x.abs().sub(0.76).abs()).oneMinus()
+    const braking = smoothstep(1, 16, coords.y)
+        .oneMinus()
+        .mul(smoothstep(0.2, 1.2, coords.y))
+    const wear = tracks.mul(braking.mul(0.16).add(0.08)).mul(near)
+    const asphaltUv = p.div(4.8),
+        stoneUv = p.div(5)
+    const scan = scans && detail(scans.asphalt.diffuse, 4.8)
+    const grainTone =
+        scans && scan
+            ? mix(
+                  texture(scans.paving.diffuse, stoneUv).g.mul(3.4).add(0.32),
+                  scan.grain.g.mul(17).add(0.32),
+                  asphalt.select(1, 0),
+              ).clamp(0.42, 1.76)
+            : float(1)
     const field = fbm(p.div(21))
     // Soft wet fringe outside each pool. Filter the shoreline over a pixel at grazing angles.
     const edge = water.sub(0.5).sub(field.mul(1.6))
@@ -94,6 +134,8 @@ export function groundNodes(
     const shade = wet.mul(0.42).add(damp.mul(0.12)).add(pool.mul(0.16)).oneMinus()
     const road = paint
         .mul(grit.add(1))
+        .mul(mix(1, grainTone, near))
+        .mul(wear.oneMinus())
         .mul(shade)
         .mul(asphalt.select(field.mul(0.29).add(1), 1))
     const sheen = normalView.dot(positionViewDirection).abs().saturate().oneMinus().pow(2).mul(pool)
@@ -102,7 +144,18 @@ export function groundNodes(
         vec3(0.61, 0.68, 0.76).mul(compact.mul(0.3).add(1)),
         snow,
     )
-    const stoneRoughness = wet.mul(-0.56).add(0.94).add(compact.mul(0.23))
+    const micro = scans
+        ? asphalt.select(
+              texture(scans.asphalt.rough, asphaltUv).r,
+              texture(scans.paving.rough, stoneUv).r,
+          )
+        : grain.b
+    const stoneRoughness = wet
+        .mul(-0.56)
+        .add(0.94)
+        .add(compact.mul(0.23))
+        .add(micro.sub(0.55).mul(near).mul(0.42))
+        .sub(wear)
     const roughnessNode = mix(
         mix(stoneRoughness, 0.085, pool),
         field.mul(0.17).add(0.87),
@@ -119,7 +172,20 @@ export function groundNodes(
         .add(t.mul(dFdy(grit)))
         .mul(det.sign())
         .div(det.abs().max(0.000001))
-    const normalNode = normalView
+    const scannedNormal = scans
+        ? groundNormal(
+              asphalt.select(
+                  texture(scans.asphalt.normal, asphaltUv),
+                  texture(scans.paving.normal, stoneUv),
+              ),
+              near.mul(0.62),
+          )
+        : normalView
+    const normalNode = mix(
+        normalView,
+        scannedNormal,
+        near.mul(pool.oneMinus()).mul(snow.oneMinus()),
+    )
         .add(bump.mul(0.004).mul(pool.oneMinus()).mul(snow.oneMinus()))
         .normalize()
     const darkness = uniform(0)
@@ -135,6 +201,13 @@ export function groundNodes(
         frost,
         darkness,
         terrain,
+        lawnNormal: scans
+            ? groundNormal(texture(scans.grass.normal, p.div(4.6)), lawnAmount.mul(0.5))
+            : undefined,
+        lawnRough: scans
+            ? mix(0.94, texture(scans.grass.rough, p.div(4.6)).r, lawnAmount)
+            : undefined,
+        paint: paint.mul(wornInk()),
         lawnLight: radiance.mul(terrain),
         paintLight: radiance.mul(paint),
         road: { colorNode, roughnessNode, normalNode, emissiveNode: radiance.mul(colorNode) },

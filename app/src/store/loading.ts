@@ -8,22 +8,41 @@ export const useLoading = create<Progress>(() => ({
     total: 0,
 }))
 
-// Stale asynchronous completions must not dismiss a newer project or renderer.
+// Concurrent street resources and actor models share one progress indicator.
+const jobs = new Set<Progress>()
+let completed = 0
 export function startLoading(phase: Phase, total = 1) {
-    const owner = Symbol()
-    useLoading.setState({ owner, phase, total, loaded: 0 })
-    function update(change: (p: Progress) => Partial<Progress>) {
-        useLoading.setState((p) => (p.owner === owner ? change(p) : p))
+    const job = { owner: Symbol(), phase, total, loaded: 0 }
+    jobs.add(job)
+    function publish() {
+        const current = [...jobs].at(-1)
+        let loaded = completed,
+            total = completed
+        for (const task of jobs) {
+            loaded += task.loaded
+            total += task.total
+        }
+        useLoading.setState({
+            owner: current?.owner,
+            phase: current?.phase ?? phase,
+            loaded,
+            total,
+        })
     }
+    publish()
     return {
         add(count: number) {
-            update((p) => ({ total: p.total + count }))
+            job.total += count
+            publish()
         },
         advance() {
-            update((p) => ({ loaded: p.loaded + 1 }))
+            job.loaded++
+            publish()
         },
         finish() {
-            update((p) => ({ owner: undefined, loaded: p.total }))
+            if (!jobs.delete(job)) return
+            completed = jobs.size ? completed + job.total : 0
+            publish()
         },
     }
 }

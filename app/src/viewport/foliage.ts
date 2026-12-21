@@ -1,4 +1,6 @@
 import {
+    Box3,
+    MeshPhongMaterial,
     BufferGeometry,
     CanvasTexture,
     Float32BufferAttribute,
@@ -122,64 +124,10 @@ export function bark() {
     return map
 }
 
-// Heights and radii in metres, crown base and leader height relative to the tree.
-// Use one palette per specimen, with a lighter flush on the upper shoots.
-const species = [
-    {
-        shape: 'vase',
-        height: 9.8,
-        radius: 2.65,
-        base: 0.59,
-        leader: 0.53,
-        girth: 0.41,
-        wood: '#786854',
-        leaves: ['#577c45', '#748e3d', '#91a650'],
-    },
-    {
-        shape: 'column',
-        height: 12.2,
-        radius: 1.65,
-        base: 0.32,
-        leader: 0.9,
-        girth: 0.31,
-        wood: '#95816b',
-        leaves: ['#58754b', '#718d4d', '#a5ae5c'],
-    },
-    {
-        shape: 'dome',
-        height: 8.1,
-        radius: 2.83,
-        base: 0.52,
-        leader: 0.61,
-        girth: 0.48,
-        wood: '#625546',
-        leaves: ['#496f46', '#658144', '#8c9d4c'],
-    },
-    {
-        shape: 'pendulous',
-        height: 9.2,
-        radius: 2.45,
-        base: 0.54,
-        leader: 0.72,
-        girth: 0.32,
-        wood: '#bdafa0',
-        leaves: ['#688751', '#82a060', '#a5b76b'],
-    },
-    {
-        shape: 'spire',
-        height: 10.6,
-        radius: 2.46,
-        base: 0.31,
-        leader: 0.94,
-        girth: 0.37,
-        wood: '#73624f',
-        leaves: ['#355c4c', '#426a59', '#537e63'],
-    },
-] as const
-
+export const species = ['Ash Medium', 'Oak Medium', 'Aspen Medium'] as const
 // One dominant species per road. Individual plants have their own random stream
 // so changing a branch count never changes the planting plan down the street.
-export type TreeSpecimen = { species: (typeof species)[number]; rnd: () => number }
+export type TreeSpecimen = { species: number; rnd: () => number }
 
 export function streetTree(road: string) {
     let seed = 0
@@ -190,6 +138,53 @@ export function streetTree(road: string) {
             Math.imul(seed + 1, 73856093) ^ Math.imul(station + 1, 19349663) ^ side,
         )
         const offset = rnd() < 0.69 ? 0 : 1 + Math.floor(rnd() * (species.length - 1))
-        return { species: species[(dominant + offset) % species.length], rnd }
+        return { species: (dominant + offset) % species.length, rnd }
+    }
+}
+
+export async function growTree(
+    { Tree, TreePreset }: typeof import('@dgreenheck/ez-tree'),
+    name: (typeof species)[number],
+) {
+    const tree = new Tree()
+    Object.assign(tree.options, structuredClone(TreePreset[name]))
+    const { branch, leaves } = tree.options
+    branch.start[1] = Math.max(0.45, branch.start[1])
+    if (name === 'Aspen Medium') branch.radius[0] *= 1.52
+    Object.assign(branch.children, branch.levels === 2 ? { 0: 13, 1: 6 } : { 0: 7, 1: 4, 2: 2 })
+    Object.assign(branch.sections, { 0: 8, 1: 5, 2: 3, 3: 2 })
+    Object.assign(branch.segments, { 0: 7, 1: 5, 2: 3, 3: 3 })
+    leaves.count = 12
+    leaves.size *= 2.55
+    tree.generate()
+    const box = new Box3().setFromObject(tree, true)
+    const h = box.max.y - box.min.y
+    let spread = 0
+    for (const mesh of [tree.branchesMesh, tree.leavesMesh]) {
+        const pos = mesh.geometry.getAttribute('position')
+        for (let i = 0; i < pos.count; i++)
+            spread = Math.max(spread, Math.hypot(pos.getX(i), pos.getZ(i)))
+    }
+    // Normalize height and bound the canopy even after an arbitrary yaw.
+    const radius = 1 / spread
+    function extract({ geometry, material }: typeof tree.leavesMesh) {
+        if (!(material instanceof MeshPhongMaterial) || !material.map)
+            throw new Error('Missing tree texture')
+        geometry.translate(0, -box.min.y, 0)
+        geometry.scale(radius, 1 / h, radius)
+        material.dispose()
+        return { geometry, map: material.map }
+    }
+    const wood = extract(tree.branchesMesh),
+        leaf = extract(tree.leavesMesh)
+    return {
+        wood,
+        leaf,
+        dispose() {
+            for (const part of [wood, leaf]) {
+                part.geometry.dispose()
+                part.map.dispose()
+            }
+        },
     }
 }

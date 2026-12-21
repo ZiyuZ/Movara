@@ -136,6 +136,7 @@ export function Settings() {
                                     ['performance', t('Performance')],
                                     ['balanced', t('Balanced')],
                                     ['high', t('High')],
+                                    ['ultra', t('Ultra')],
                                 ]}
                                 onChange={(lighting) => save({ lighting })}
                             />

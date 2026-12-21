@@ -75,8 +75,8 @@ export function skyProbe() {
 export function sunlight(quality: LightingQuality) {
     const light = new DirectionalLight()
     const shadow = light.shadow
-    light.castShadow = true
-    const resolution = quality === 'high' ? 2048 : quality === 'balanced' ? 1536 : 1024
+    light.castShadow = quality !== 'performance'
+    const resolution = quality === 'ultra' ? 3072 : 2048
     shadow.mapSize.set(resolution, resolution)
     Object.assign(shadow.camera, {
         left: -62,
@@ -89,12 +89,12 @@ export function sunlight(quality: LightingQuality) {
     shadow.camera.updateProjectionMatrix()
     shadow.normalBias = 0.022
     shadow.bias = -0.0001
-    const range = quality === 'high' ? 235 : 155
+    const range = quality === 'ultra' ? 310 : 235
     const cascades =
-        quality === 'performance'
+        quality === 'performance' || quality === 'balanced'
             ? null
             : new CSMShadowNode(light, {
-                  cascades: quality === 'high' ? 3 : 2,
+                  cascades: quality === 'high' ? 3 : 4,
                   maxFar: range,
                   lightMargin: 115,
               })

@@ -1,7 +1,7 @@
 import { arrowOutline } from './arrows'
 import { junctionPatches } from './junctions'
 import { Color, ShapeUtils, Vector2, Vector3 } from 'three'
-import type { NetworkView, PavementMark, RoadMarking, Vec3 } from '@/generated'
+import type { NetworkView, PavementMark, RoadSurface, RoadMarking, Vec3 } from '@/generated'
 import { toThree } from '@/lib/coords'
 
 const asphalt = '#464e59',
@@ -68,6 +68,38 @@ class Batch {
         for (let i = 1; i < Math.min(a.length, b.length); i++) {
             this.triangle(a[i - 1], a[i], b[i - 1], color, height)
             this.triangle(b[i - 1], a[i], b[i], color, height)
+        }
+    }
+    driving(s: RoadSurface, stops: PavementMark[]) {
+        const { inner_boundary: a, outer_boundary: b } = s
+        if (!a.length || !b.length) return
+        if (a.length !== b.length) return this.strip(a, b, asphalt)
+        const end = s.key.lane_id < 0 ? a.length - 1 : 0
+        const stop = stops.find((m) => {
+            const x = (a[end].x + b[end].x) * 0.5 - m.center.x,
+                y = (a[end].y + b[end].y) * 0.5 - m.center.y
+            const cos = Math.cos(m.heading),
+                sin = Math.sin(m.heading)
+            return Math.abs(x * cos + y * sin) < m.length / 2 && Math.abs(y * cos - x * sin) < 16
+        })
+        const start = this.positions.length / 3
+        this.strip(a, b, asphalt)
+        while (this.widths.length < start * 2) this.widths.push(20, 100)
+        const sides = a.map((p, i) => Math.hypot(p.x - b[i].x, p.y - b[i].y) * 0.5)
+        const distances = a.map((p, i) =>
+            stop
+                ? Math.abs(
+                      ((p.x + b[i].x) * 0.5 - stop.center.x) * Math.sin(stop.heading) -
+                          ((p.y + b[i].y) * 0.5 - stop.center.y) * Math.cos(stop.heading),
+                  )
+                : 100,
+        )
+        for (let i = 1; i < a.length; i++) {
+            const l = sides[i - 1],
+                r = sides[i],
+                d = distances[i - 1],
+                e = distances[i]
+            this.widths.push(-l, d, -r, e, l, d, l, d, -r, e, r, e)
         }
     }
     walk(a: Vec3[], b: Vec3[]) {
@@ -204,6 +236,8 @@ class Batch {
         }
     }
     arrays() {
+        while (!this.isPaint && this.widths.length < (this.positions.length / 3) * 2)
+            this.widths.push(20, 100)
         return {
             positions: new Float32Array(this.positions),
             colors: new Float32Array(this.colors),
@@ -215,10 +249,12 @@ class Batch {
 export function surfaces(view: NetworkView, center: Vector3) {
     const ground = new Batch(center),
         markings = new Batch(center, true)
+    const stops = view.pavement_marks.filter((m) => m.kind === 'stop_line')
     const paths = view.road_surfaces.filter((s) => s.kind === 'sidewalk' && !s.key.opposite)
     for (const s of view.road_surfaces) {
         if (s.key.opposite || s.kind === 'sidewalk') continue
-        ground.strip(s.inner_boundary, s.outer_boundary, materials[s.kind] ?? asphalt)
+        if (s.kind === 'driving' && !s.is_junction_lane) ground.driving(s, stops)
+        else ground.strip(s.inner_boundary, s.outer_boundary, materials[s.kind] ?? asphalt)
     }
     // Use exact varying boundaries where available. Standalone walking paths only supply a centre and width.
     for (const s of paths)

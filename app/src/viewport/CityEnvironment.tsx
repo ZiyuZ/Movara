@@ -1,14 +1,19 @@
+import type { Scans, useStreetAssets } from './streetAssets'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
 import {
     positionWorld,
     cameraPosition,
+    instanceIndex,
     normalWorld,
+    normalView,
     equirectUV,
     mix,
     smoothstep,
     attribute,
     normalGeometry,
     vec2,
+    vec3,
+    normalMap,
     uv,
     texture,
     materialEmissive,
@@ -89,25 +94,61 @@ function facade(curtain: boolean) {
     return { map: tile(ctx), emissiveMap: tile(lit) }
 }
 
+// One sign atlas per category. Side and rear faces keep the backing colour.
+function signage(kind: 'transit' | 'shop') {
+    const ctx = canvas(1024)
+    const transit = kind === 'transit'
+    const names = transit
+        ? ['CITY BUS    12', 'CITY BUS    07', 'CITY BUS    32', 'CITY BUS    16']
+        : ['A T E L I E R', 'C O F F E E', 'M A R K E T', 'B O O K S']
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    names.forEach((text, i) => {
+        ctx.fillStyle = transit ? '#16436a' : ['#413f3a', '#614636', '#304940', '#293644'][i]
+        ctx.fillRect(0, i * 256, 1024, 256)
+        ctx.fillStyle = transit ? '#f7fbff' : '#f6e5be'
+        ctx.font = 'bold 116px sans-serif'
+        ctx.fillText(text, 512, i * 256 + 132)
+        if (transit) {
+            ctx.fillStyle = '#efbc4c'
+            ctx.fillRect(32, i * 256 + 26, 18, 204)
+        }
+    })
+    return tile(ctx)
+}
 type Batches = ReturnType<typeof cityLayout>['batches']
 function Block({
     kind,
     items,
     material,
     panorama,
+    wall,
 }: {
     kind: keyof Batches
     items: Batches[keyof Batches]
+    wall?: Scans['wall']
     panorama: Texture
     material?: Ref<MeshStandardNodeMaterial>
 }) {
     const mesh = useRef<InstancedMesh>(null)
-    const canopy = kind === 'leaf'
+    const canopy = kind === 'leaf' || kind === 'crown'
+    const sign = useMemo(
+        () => (kind === 'transit' || kind === 'shop' ? signage(kind) : null),
+        [kind],
+    )
+    const signColor = useMemo(() => {
+        if (!sign) return
+        const coords = vec2(uv().x, uv().y.add(instanceIndex.mod(4).toFloat()).mul(0.25))
+        return normalGeometry.z
+            .lessThan(-0.5)
+            .select(texture(sign, varying(coords)).rgb, vec3(0.055))
+    }, [sign])
+    useLayoutEffect(() => () => sign?.dispose(), [sign])
     const surface = useMemo(
         () => (canopy ? foliage() : kind === 'wood' ? bark() : undefined),
         [kind, canopy],
     )
-    const crown = useMemo(() => (kind === 'leaf' ? crownGeometry() : undefined), [kind])
+    const crown = useMemo(() => (canopy ? crownGeometry() : undefined), [canopy])
     useLayoutEffect(
         () => () => {
             surface?.dispose()
@@ -156,19 +197,67 @@ function Block({
         const ray = incident.reflect(normalWorld)
         const reflected = texture(panorama, equirectUV(ray)).rgb
         const fresnel = incident.dot(normalWorld).abs().oneMinus().pow(3)
+        // Window-local ray to the first exit plane of a unit room. The tangent
+        // follows BoxGeometry's U direction on each of the four vertical faces.
+        const origin = vec3(pane.div(128), 0)
+        const dir = vec3(
+            incident.dot(vec3(0, 1, 0).cross(normalWorld)),
+            incident.y,
+            incident.dot(normalWorld).abs().mul(0.68),
+        )
+        const distances = dir
+            .greaterThan(0)
+            .select(vec3(1), vec3(0))
+            .sub(origin)
+            .abs()
+            .div(dir.abs().max(0.0001))
+        const hit = origin.add(dir.mul(distances.x.min(distances.y).min(distances.z)))
+        const ceiling = smoothstep(0.98, 1, hit.y)
+        const floor = smoothstep(0, 0.02, hit.y).oneMinus()
+        const back = smoothstep(0.98, 1, hit.z)
+        const partition = smoothstep(0.012, 0.03, hit.x.sub(0.35).abs())
+            .mul(back)
+            .add(back.oneMinus())
+        const lightPanel = smoothstep(0.12, 0.17, hit.x.sub(0.5).abs()).oneMinus().mul(ceiling)
+        const room = back
+            .mul(0.28)
+            .add(0.46)
+            .add(ceiling.mul(0.46))
+            .add(lightPanel.mul(0.7))
+            .sub(floor.mul(0.31))
+            .mul(partition.mul(0.65).add(0.35))
+            .mul(hit.z.mul(-0.23).add(1))
+        const facade = texture(maps.map, coords).rgb
+        const masonry = wall
+            ? facade.mul(texture(wall.diffuse, coords.mul(5)).rgb.mul(1.15).add(0.59))
+            : facade
+        const inside = wall ? facade.mul(room) : facade
+        const wallUv = coords.mul(5)
         return {
             data,
+            normal: wall
+                ? mix(
+                      normalMap(texture(wall.normal, wallUv), vec2(0.35)),
+                      normalView,
+                      glass,
+                  ).normalize()
+                : undefined,
             color: mix(
-                texture(maps.map, coords).rgb,
+                mix(masonry, inside, glass),
                 reflected,
-                glass.mul(fresnel.mul(0.28).add(0.56)),
+                glass.mul(fresnel.mul(0.51).add(0.23)),
             ),
-            roughness: mix(0.83, 0.24, glass),
+            roughness: mix(
+                wall ? texture(wall.rough, wallUv).r.mul(0.4).add(0.5) : 0.83,
+                0.18,
+                glass,
+            ),
             emission: texture(maps.emissiveMap, coords)
                 .rgb.mul(materialEmissive)
+                .mul(wall ? room : 1)
                 .mul(normalGeometry.y.abs().oneMinus()),
         }
-    }, [items, maps, kind, panorama])
+    }, [items, maps, kind, panorama, wall])
     useLayoutEffect(
         () => () => {
             maps?.map.dispose()
@@ -192,7 +281,7 @@ function Block({
             name={'city-' + kind}
             ref={mesh}
             args={[undefined, undefined, items.length]}
-            castShadow
+            castShadow={kind !== 'screen'}
             receiveShadow
         >
             {crown ? (
@@ -212,14 +301,19 @@ function Block({
                 </boxGeometry>
             )}
             <Standard
+                key={wall?.diffuse.uuid}
+                normalNode={windows?.normal}
                 ref={material}
                 map={surface}
                 side={canopy ? DoubleSide : FrontSide}
                 alphaTest={canopy ? 0.33 : 0}
                 vertexColors={canopy}
-                colorNode={windows?.color}
-                emissiveNode={windows?.emission}
-                roughness={0.84}
+                colorNode={signColor ?? windows?.color}
+                transparent={kind === 'screen'}
+                opacity={kind === 'screen' ? 0.28 : 1}
+                depthWrite={kind !== 'screen'}
+                emissiveNode={signColor?.mul(0.39) ?? windows?.emission}
+                roughness={kind === 'screen' ? 0.18 : 0.84}
                 roughnessNode={windows?.roughness}
                 metalness={kind === 'glass' ? 0.26 : kind === 'pole' ? 0.55 : 0.04}
                 emissive={maps ? 'white' : kind === 'light' ? '#ffe4ad' : 'black'}
@@ -228,7 +322,63 @@ function Block({
         </instancedMesh>
     )
 }
-export function CityEnvironment({ batches, active }: { batches: Batches; active: boolean }) {
+function Trees({
+    trees,
+    sites,
+}: {
+    trees: NonNullable<ReturnType<typeof useStreetAssets>['trees']>
+    sites: ReturnType<typeof cityLayout>['trees']
+}) {
+    return trees.map(
+        (tree, i) =>
+            sites[i].length > 0 &&
+            (['wood', 'leaf'] as const).map((kind) => {
+                const { geometry, map } = tree[kind]
+                const leaf = kind === 'leaf'
+                return (
+                    <instancedMesh
+                        key={geometry.uuid}
+                        name={'tree-' + kind}
+                        args={[geometry, undefined, sites[i].length]}
+                        castShadow
+                        receiveShadow
+                        onUpdate={(mesh) => {
+                            const tint = new Color()
+                            sites[i].forEach(({ matrix, color }, index) => {
+                                mesh.setMatrixAt(index, matrix)
+                                mesh.setColorAt(index, tint.set(leaf ? color : '#b49a80'))
+                            })
+                            mesh.instanceMatrix.needsUpdate = true
+                            if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
+                            mesh.computeBoundingSphere()
+                        }}
+                    >
+                        <meshStandardMaterial
+                            map={map}
+                            side={leaf ? DoubleSide : FrontSide}
+                            alphaTest={leaf ? 0.42 : 0}
+                            roughness={0.89}
+                            emissive={leaf ? '#9eb665' : 'black'}
+                            emissiveMap={leaf ? map : null}
+                            emissiveIntensity={0.21}
+                        />
+                    </instancedMesh>
+                )
+            }),
+    )
+}
+export function CityEnvironment({
+    layout,
+    trees,
+    wall,
+    active,
+}: {
+    layout: ReturnType<typeof cityLayout>
+    trees: ReturnType<typeof useStreetAssets>['trees']
+    wall?: Scans['wall']
+    active: boolean
+}) {
+    const { batches } = layout
     const panorama = useMemo(skyline, [])
     useLayoutEffect(() => () => panorama.dispose(), [panorama])
     const glass = useRef<MeshStandardNodeMaterial>(null)
@@ -285,11 +435,14 @@ export function CityEnvironment({ batches, active }: { batches: Batches; active:
             {nearby.map((lamp) => (
                 <primitive key={lamp.uuid} object={lamp} />
             ))}
+            {trees && <Trees trees={trees} sites={layout.trees} />}
             {(Object.keys(batches) as (keyof Batches)[]).map(
                 (kind) =>
+                    !(trees && (kind === 'wood' || kind === 'crown')) &&
                     batches[kind].length > 0 && (
                         <Block
                             panorama={panorama}
+                            wall={wall}
                             key={kind}
                             kind={kind}
                             items={batches[kind]}

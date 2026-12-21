@@ -140,6 +140,10 @@ export default function NetworkCanvas({
 }) {
     const { t } = useTranslation()
     const project = useUI((s) => s.projectId)
+    const street = useCamera((s) => s.street)
+    const dpr = usePreferences(
+        (s) => ({ performance: 1, balanced: 1.25, high: 1.5, ultra: 2 })[s.lighting],
+    )
     const mode = usePreferences((s) => s.renderer)
     const bookmark = useMemo(cameraBookmark, [project])
     useLayoutEffect(() => () => useBackend.setState({ name: undefined }), [mode])
@@ -179,7 +183,7 @@ export default function NetworkCanvas({
                             toast.info(t('WebGPU unavailable. Using WebGL2.'))
                     }}
                     shadows={{ enabled: false, type: PCFShadowMap }}
-                    dpr={[1, 1.6]}
+                    dpr={[1, street ? dpr : 1.6]}
                     frameloop={view ? 'always' : 'demand'}
                     onContextMenu={(e) => e.preventDefault()}
                     fallback={<p>{t('WebGL 2 is unavailable')}</p>}

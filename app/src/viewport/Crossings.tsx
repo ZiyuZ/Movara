@@ -1,3 +1,4 @@
+import { wornInk } from './terrain'
 import { MeshBasicNodeMaterial } from 'three/webgpu'
 import { attribute, fwidth, vec3 } from 'three/tsl'
 import { useMemo, useRef } from 'react'
@@ -70,6 +71,7 @@ const coverage = integral(v.add(w.mul(0.5)))
     .div(w)
     .saturate()
 const ink = vec3(0.63, 0.67, 0.71)
+const worn = ink.mul(wornInk())
 const red = new Color('#ff3747').multiplyScalar(2),
     green = new Color('#0beb90').multiplyScalar(2),
     unlit = new Color('#91a2b4')
@@ -117,7 +119,8 @@ export function Crossings({ view, center }: { view: NetworkView; center: Vector3
                     <bufferAttribute attach="attributes-station" args={[station, 1]} />
                 </bufferGeometry>
                 <Basic
-                    colorNode={ink}
+                    key={Number(street)}
+                    colorNode={street ? worn : ink}
                     opacityNode={coverage}
                     side={DoubleSide}
                     transparent

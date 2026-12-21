@@ -1,3 +1,4 @@
+import type { Scans } from './streetAssets'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
 import { siteTexture, twilight, type SitePlan } from './streetscape'
 import { groundNodes } from './terrain'
@@ -23,7 +24,8 @@ export function RoadNetworkMesh({
     center,
     layers,
     site,
-}: MapProps & Layers & { site?: SitePlan }) {
+    scans,
+}: MapProps & Layers & { site?: SitePlan; scans?: Scans }) {
     const land = useMemo(() => (site ? siteTexture(site) : undefined), [site])
     useEffect(
         () => () => {
@@ -45,13 +47,16 @@ export function RoadNetworkMesh({
     const {
         darkness,
         lawnLight,
+        lawnNormal,
+        lawnRough,
+        paint,
         paintLight,
         wet,
         water,
         frost,
         terrain: grass,
         road,
-    } = useMemo(() => groundNodes(stone, lawn, land), [stone, lawn, land])
+    } = useMemo(() => groundNodes(stone, lawn, land, scans), [stone, lawn, land, scans])
     const terrain = useRef<MeshStandardNodeMaterial>(null)
     useFrame(({ camera }) => {
         if (!useCamera.getState().street) return
@@ -81,7 +86,9 @@ export function RoadNetworkMesh({
             >
                 <planeGeometry args={[12000, 12000, 64, 64]} />
                 <Standard
-                    key={land?.map.uuid}
+                    key={(land?.map.uuid ?? '') + scans?.grass.diffuse.uuid}
+                    normalNode={lawnNormal}
+                    roughnessNode={lawnRough}
                     ref={terrain}
                     colorNode={grass}
                     emissiveNode={lawnLight}
@@ -90,18 +97,24 @@ export function RoadNetworkMesh({
                     polygonOffsetUnits={4}
                 />
             </mesh>
-            {layers.map(({ positions, colors }, i) => (
+            {layers.map(({ positions, colors, widths }, i) => (
                 <mesh key={i} receiveShadow renderOrder={i}>
                     <bufferGeometry onUpdate={(g) => g.computeVertexNormals()}>
                         <bufferAttribute attach="attributes-position" args={[positions, 3]} />
                         <bufferAttribute attach="attributes-color" args={[colors, 3]} />
+                        {i === 0 && <bufferAttribute attach="attributes-lane" args={[widths, 2]} />}
                     </bufferGeometry>
                     {i === 0 ? (
-                        <Standard ref={pavement} {...road} side={DoubleSide} />
+                        <Standard
+                            key={scans?.asphalt.diffuse.uuid}
+                            ref={pavement}
+                            {...road}
+                            side={DoubleSide}
+                        />
                     ) : (
                         <Standard
                             emissiveNode={paintLight}
-                            vertexColors
+                            colorNode={paint}
                             roughness={0.95}
                             side={DoubleSide}
                             polygonOffset

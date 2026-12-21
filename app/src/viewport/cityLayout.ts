@@ -1,5 +1,5 @@
-import { Object3D, Matrix4, Vector3 } from 'three'
-import { streetTree, type TreeSpecimen } from './foliage'
+import { Object3D, Matrix4 } from 'three'
+import { species, streetTree, type TreeSpecimen } from './foliage'
 import { toThree } from '@/lib/coords'
 import type { Layers, MapProps } from './RoadNetworkMesh'
 import type { SitePlan } from './streetscape'
@@ -70,7 +70,7 @@ class Ground {
     }
 }
 
-export function cityLayout({ view, center, layers }: MapProps & Layers) {
+export function cityLayout({ view, center, layers }: MapProps & Layers, detailed: boolean) {
     const grid = new Ground(),
         random = sequence(173)
     for (const layer of layers) grid.triangles(layer.positions)
@@ -102,7 +102,18 @@ export function cityLayout({ view, center, layers }: MapProps & Layers) {
         details = sequence(320),
         architecture = sequence(8173)
     const batches: Record<
-        'glass' | 'stone' | 'solid' | 'pole' | 'light' | 'leaf' | 'wood' | 'pot',
+        | 'glass'
+        | 'stone'
+        | 'solid'
+        | 'pole'
+        | 'light'
+        | 'leaf'
+        | 'crown'
+        | 'wood'
+        | 'pot'
+        | 'transit'
+        | 'screen'
+        | 'shop',
         Batch
     > = {
         glass: [],
@@ -112,8 +123,13 @@ export function cityLayout({ view, center, layers }: MapProps & Layers) {
         light: [],
         leaf: [],
         wood: [],
+        crown: [],
         pot: [],
+        transit: [],
+        screen: [],
+        shop: [],
     }
+    const trees = species.map((): Batch => [])
     const base = view.bounds_min.z - center.y - 0.24
     const obj = new Object3D()
     function add(
@@ -209,6 +225,10 @@ export function cityLayout({ view, center, layers }: MapProps & Layers) {
             add(solid, '#375364', ...front(0, 0.72), 1.45, 3.2, 0.16, 2.9, a)
             for (const side of [-1, 1])
                 add(solid, '#c0bdaf', ...front(side * 0.22, 0.87), 1.12, 0.04, 0.08, 0.69, a)
+            if (detailed) {
+                add(solid, trim, ...front(0, 0.76), 3.61, 5.7, 0.2, 0.56, a)
+                add(batches.shop, '#ffffff', ...front(0, 0.875), 3.61, 4.32, 0.022, 0.49, a)
+            }
             for (const u of [-1.55, 0, 1.55])
                 add(solid, '#a1a9a6', ...front(u, 0.82), 1.46, 0.08, 0.09, 2.92, a)
             for (const side of [-1, 1]) {
@@ -229,6 +249,46 @@ export function cityLayout({ view, center, layers }: MapProps & Layers) {
         add(solid, '#727b81', x, z, roof + 0.25, w - setback - 0.34, d - setback - 0.34, 0.05, a)
         add(solid, '#a5adb1', x, z, roof + 1, w * 0.3, d * 0.36, 2, a)
         for (const side of [-1, 1]) {
+            if (detailed) {
+                const rw = w - setback,
+                    rd = d - setback
+                const roofPart = (
+                    u: number,
+                    t: number,
+                    y: number,
+                    width: number,
+                    depth: number,
+                    height: number,
+                    color: string,
+                ) =>
+                    add(
+                        solid,
+                        color,
+                        x + u * Math.cos(a) + t * Math.sin(a),
+                        z - u * Math.sin(a) + t * Math.cos(a),
+                        roof + y,
+                        width,
+                        depth,
+                        height,
+                        a,
+                    )
+                roofPart(0, side * rd * 0.5, 0.47, rw + 0.12, 0.12, 0.44, '#c8c9c4')
+                roofPart(side * rw * 0.5, 0, 0.47, 0.12, rd, 0.44, '#c8c9c4')
+                roofPart(side * rw * 0.32, 0, 0.77, 1.65, 2.8, 1, '#b3bbb9')
+                for (const t of [-0.68, 0.68]) {
+                    const u = side * rw * 0.32
+                    add(
+                        pole,
+                        '#38454c',
+                        x + u * Math.cos(a) + t * Math.sin(a),
+                        z - u * Math.sin(a) + t * Math.cos(a),
+                        roof + 1.31,
+                        1.29,
+                        1.29,
+                        0.1,
+                    )
+                }
+            }
             const dx = side * (w / 2 + 0.07)
             add(
                 solid,
@@ -295,103 +355,52 @@ export function cityLayout({ view, center, layers }: MapProps & Layers) {
         const { species, rnd } = tree
         const size = 0.77 + 0.23 * rnd()
         if (!grid.reserve(x, z, 6 * size, 6 * size)) return
-        const { shape, wood: bark, leaves } = species
-        const spire = shape === 'spire',
-            narrow = shape === 'column',
-            hanging = shape === 'pendulous'
-        const h = species.height * size * (0.95 + 0.14 * rnd()),
-            radius = species.radius * size
-        const phase = rnd() * Math.PI * 2
-        const lean = radius * (spire ? 0.025 : 0.09 + 0.12 * rnd())
-        const tip = new Vector3(
-            x + Math.sin(phase) * lean,
-            h * species.leader,
-            z + Math.cos(phase) * lean,
-        )
-        const foot = new Vector3(x, 0, z)
-        function limb(p: Vector3, q: Vector3, diameter: number) {
-            const dx = q.x - p.x,
-                dz = q.z - p.z
+        const h = [8.7, 7.8, 10.2][species] * size * (0.94 + 0.13 * rnd())
+        const r = (species === 2 ? 1.98 : 2.92) * size
+        const angle = rnd() * Math.PI * 2
+        // A full specimen and the economical crown share the same planting station.
+        add(trees[species], rnd() < 0.5 ? '#ced19d' : '#b1c7ac', x, z, 0.09, r, r, h, angle)
+        add(wood, '#867467', x, z, h * 0.31, 0.28, 0.28, 0.62 * h)
+        const tint = ['#678549', '#66804a', '#719756'][species]
+        for (const side of [-1, 1])
             add(
-                wood,
-                bark,
-                (p.x + q.x) / 2,
-                (p.z + q.z) / 2,
-                (p.y + q.y) / 2,
-                diameter,
-                diameter,
-                p.distanceTo(q),
-                Math.atan2(-dz, dx),
-                -Math.atan2(Math.hypot(dx, dz), q.y - p.y),
+                batches.crown,
+                tint,
+                x + side * 0.25 * r,
+                z,
+                h * (0.63 + 0.06 * side),
+                1.25 * r,
+                1.24 * r,
+                h * 0.56,
+                angle + side,
+                0.08,
             )
-        }
-        limb(foot, tip, species.girth * size)
-        const tint = rnd() < 0.5 ? 0 : 1
-        const count = spire || narrow ? 6 : 5
-        // Fork each scaffold into two smaller shoots. Keep all branches and
-        // leaf sprays inside the same two instanced batches across species.
-        for (let i = 0; i < count; i++) {
-            const t = i / count,
-                turn = phase + i * 2.4 + rnd() * 0.46
-            const reach =
-                radius * (0.6 + 0.29 * rnd()) * (spire ? 1 - t : narrow ? 0.84 - t * t : 1 - t ** 3)
-            const level = h * (species.base + t * (0.96 - species.base))
-            const branchDrop = spire ? 0.025 : narrow ? 0.15 : 0.19 + rnd() * 0.09
-            const origin = foot
-                .clone()
-                .lerp(tip, Math.min(0.98, (level / h - branchDrop) / species.leader))
-            const fork = new Vector3(
-                origin.x + Math.cos(turn) * reach * 0.51,
-                level - h * (spire ? 0.02 : 0.072),
-                origin.z - Math.sin(turn) * reach * 0.51,
-            )
-            limb(origin, fork, (0.15 - 0.064 * t) * size)
-            // Interior foliage bridges the space between sprays on adjacent limbs.
-            const core = radius * (spire ? 1.47 - t * 0.88 : narrow ? 1.37 : 1.17)
+        add(solid, '#534337', x, z, 0.045, 1.48, 1.48, 0.09, a)
+        for (const side of [-1, 1]) {
             add(
-                leaf,
-                leaves[tint],
-                fork.x,
-                fork.z,
-                level,
-                core,
-                core * 0.85,
-                core * (narrow ? 1.68 : spire ? 1.07 : 0.96),
-                turn,
-                0.23 * Math.sin(turn),
+                solid,
+                '#aaa799',
+                x + side * 0.81 * Math.cos(a),
+                z - side * 0.81 * Math.sin(a),
+                0.085,
+                0.15,
+                1.77,
+                0.17,
+                a,
             )
-            for (const side of [-1, 1]) {
-                const angle = turn + side * (0.34 + 0.48 * rnd())
-                const reachTip = reach * (side === 1 ? 0.57 : 0.38)
-                const end = new Vector3(
-                    fork.x + Math.cos(angle) * reachTip,
-                    level + h * (side === 1 ? rnd() * 0.05 : 0.07 + rnd() * 0.04),
-                    fork.z - Math.sin(angle) * reachTip,
-                )
-                limb(fork, end, (0.075 - 0.024 * t) * size)
-                const width = radius * (0.87 + 0.32 * rnd()) * (spire ? 1.1 - t * 0.68 : 1)
-                const length =
-                    width *
-                    (narrow ? 1.78 : hanging ? 1.48 : spire ? 0.89 : shape === 'vase' ? 0.9 : 1)
-                add(
-                    leaf,
-                    leafColor(t),
-                    end.x,
-                    end.z,
-                    end.y - (hanging ? length * 0.24 : 0),
-                    width,
-                    width * 0.87,
-                    length,
-                    angle,
-                    (rnd() - 0.5) * 0.52 + (hanging ? 0.26 : 0),
-                )
-            }
+            add(
+                solid,
+                '#b6b1a7',
+                x + side * 0.81 * Math.sin(a),
+                z + side * 0.81 * Math.cos(a),
+                0.085,
+                1.47,
+                0.15,
+                0.17,
+                a,
+            )
         }
-        function leafColor(t: number) {
-            return leaves[rnd() < 0.28 ? (t > 0.5 ? 2 : 0) : tint]
-        }
-        const length = planting() < 0.45 ? 5.3 : 2.6
-        site.beds.push({ x, z, a, w: length, d: 2.1 })
+        site.beds.push({ x, z, a, w: 1.45, d: 1.45 })
         site.shadows.push({ x, z, a, w: 0.65, d: 0.65 })
     }
     function lamp(x: number, z: number, a: number) {
@@ -405,6 +414,56 @@ export function cityLayout({ view, center, layers }: MapProps & Layers) {
         add(solid, '#394653', x - dx, z - dz, 7.38, 0.39, 0.84, 0.15, a)
         site.lamps.push({ x: x - dx * 4.4, z: z - dz * 4.4, a })
         add(light, '#ffffff', x - dx, z - dz, 7.25, 0.35, 0.78, 0.12, a)
+    }
+    function furniture(x: number, z: number, a: number, index: number) {
+        const at = (u: number, t: number) =>
+            [x + u * Math.cos(a) + t * Math.sin(a), z - u * Math.sin(a) + t * Math.cos(a)] as const
+        const metal = '#445461'
+        const kind = index % 5
+        if (!grid.reserve(x, z, kind === 0 ? 6 : 3.6, 2.6, a)) return
+        if (kind === 0) {
+            bench(x, z, a)
+            add(solid, metal, x, z, 2.54, 5.48, 2.04, 0.15, a)
+            add(solid, '#bbc8cb', ...at(0, -1.01), 2.51, 5.46, 0.07, 0.19, a)
+            for (const side of [-1, 1]) {
+                add(solid, metal, ...at(side * 2.4, 0.7), 1.25, 0.12, 0.13, 2.5, a)
+                add(batches.screen, '#8fabae', ...at(side * 1.23, 0.76), 1.36, 2.28, 0.06, 2.02, a)
+            }
+            add(batches.transit, '#ffffff', ...at(1.48, -1.06), 2.51, 1.96, 0.06, 0.32, a)
+            add(solid, metal, ...at(0, 0.73), 1.25, 0.065, 0.09, 2.5, a)
+            for (const h of [0.37, 1.28, 2.34])
+                add(solid, metal, ...at(0, 0.73), h, 4.8, 0.085, 0.035, a)
+        } else if (kind === 1) {
+            for (const side of [-1, 1]) {
+                add(solid, metal, ...at(side * 0.31, 0), 0.48, 0.54, 0.52, 0.96, a)
+                add(
+                    solid,
+                    side < 0 ? '#507a6c' : '#4077aa',
+                    ...at(side * 0.31, 0),
+                    1,
+                    0.59,
+                    0.58,
+                    0.12,
+                    a,
+                )
+                add(solid, '#152123', ...at(side * 0.31, -0.27), 0.83, 0.36, 0.04, 0.13, a)
+            }
+        } else if (kind === 2) {
+            add(pole, '#ad3c25', x, z, 0.39, 0.29, 0.29, 0.78)
+            for (const h of [0.12, 0.64, 0.79]) add(pole, '#cc4a30', x, z, h, 0.39, 0.39, 0.09)
+            add(solid, '#b2442f', x, z, 0.47, 0.51, 0.16, 0.17, a)
+            for (const side of [-1, 1])
+                add(pole, '#c0b8a3', ...at(side * 0.77, 0), 0.33, 0.32, 0.32, 0.66)
+        } else if (kind === 3) {
+            add(solid, '#909c92', x, z, 0.69, 1.28, 0.64, 1.38, a)
+            add(solid, metal, x, z, 1.41, 1.35, 0.69, 0.08, a)
+            for (let i = 0; i < 5; i++)
+                add(solid, metal, ...at(0, -0.33), 1 - i * 0.06, 0.68, 0.04, 0.025, a)
+        } else {
+            for (const u of [-1.5, 0, 1.5]) add(pole, metal, ...at(u, 0), 0.51, 0.09, 0.09, 1.02)
+            for (const y of [0.45, 0.98]) add(solid, metal, x, z, y, 3.15, 0.07, 0.075, a)
+        }
+        site.shadows.push({ x, z, a, w: kind === 0 ? 5 : 1.2, d: 0.76 })
     }
     // Sample outer boundaries by distance. The grid rejects inner lanes and blocked lots.
     const lots: { x: number; z: number; a: number }[] = []
@@ -435,6 +494,8 @@ export function cityLayout({ view, center, layers }: MapProps & Layers) {
                         a,
                         treeAt(index, Math.sign(s.key.lane_id)),
                     )
+                if (detailed && index % 3 === 0)
+                    furniture(v.x + dx * 6.6, v.z + dz * 6.6, a, index / 3)
                 lots.push({ x: v.x, z: v.z, a })
             }
             next -= len
@@ -446,5 +507,5 @@ export function cityLayout({ view, center, layers }: MapProps & Layers) {
             building(x + r * Math.sin(a), z + r * Math.cos(a), a, r)
         }
     }
-    return { batches, site }
+    return { batches, site, trees }
 }

@@ -5,6 +5,7 @@
     "": {
       "name": "movara",
       "dependencies": {
+        "@dgreenheck/ez-tree": "^1.1.0",
         "@fontsource-variable/inter": "^5.3.2",
         "@fontsource-variable/jetbrains-mono": "^5.3.1",
         "@react-three/drei": "^10.7.9",
@@ -45,6 +46,8 @@
   },
   "packages": {
     "@babel/runtime": ["@babel/runtime@7.29.20", "https://registry.npmmirror.com/@babel/runtime/-/runtime-7.29.20.tgz", {}, "sha512-Q7uQeXR2XfuvErVZpkPQR71QDIuQ7jNCDgERD8JWLWyREcNj3MGHnt8DMstJPlCnwx5SwNcDsg7ZB/5GqcW+LQ=="],
+
+    "@dgreenheck/ez-tree": ["@dgreenheck/ez-tree@1.1.0", "https://registry.npmmirror.com/@dgreenheck/ez-tree/-/ez-tree-1.1.0.tgz", { "peerDependencies": { "three": ">=0.167" } }, "sha512-6pvS6hD6B6h00dm0SnkgYeT4ABU5Y1Z9M44p1tXiV5C0eKrQy2sKECXshoaUv0qAOqYVL68w/PwadUxDFDiHUg=="],
 
     "@dimforge/rapier3d-compat": ["@dimforge/rapier3d-compat@0.12.0", "https://registry.npmmirror.com/@dimforge/rapier3d-compat/-/rapier3d-compat-0.12.0.tgz", {}, "sha512-uekIGetywIgopfD97oDL5PfeezkFpNhwlzlaEYNOA0N6ghdsOvh/HYjSMek5Q2O1PYvRSDFcqFVJl4r4ZBwOow=="],
 
