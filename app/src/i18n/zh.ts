@@ -333,6 +333,7 @@ export const zh = {
     'Example projects': '示例工程',
     'Urban grid': '城市路网',
     'Lane transitions': '车道渐变',
+    'Nanjing roundabout': '南京新街口环岛',
     Roundabout: '环岛',
     'Project unavailable on server': '服务器上找不到该工程',
     Auto: '自动',

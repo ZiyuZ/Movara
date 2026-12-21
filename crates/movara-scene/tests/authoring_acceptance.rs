@@ -447,16 +447,23 @@ mod road_editing {
     }
 
     #[test]
-    fn willow_circle_rebuilds_from_the_project_and_replays_each_edit() -> Result<(), CoreError> {
+    fn xinjiekou_square_rebuilds_from_the_project_and_replays_each_edit() -> Result<(), CoreError> {
         let mut p: RoadProject = serde_json::from_str(include_str!(
-            "../../../assets/maps/WillowCircle.movara.json"
+            "../../../assets/maps/XinjiekouSquare.movara.json"
         ))
         .unwrap();
         let before = p.compile()?.unwrap();
-        assert!(!before.view.junction_centers.is_empty());
-        assert_eq!(p.junction_approaches("auto:2+6")[0].crossing, Some(5.));
-        let right = &p.layout().roads[4].lane_sections[0].right;
-        assert_eq!([right[2].tapers.len(), right[3].tapers.len()], [2, 2]);
+        let ring = p.layout().roads.iter().find(|r| r.roundabout).unwrap();
+        assert_eq!(ring.name, "Xinjiekou Roundabout");
+        assert!(before.view.signals.iter().any(|s| s.dynamic));
+        assert!(!before.view.guardrails.is_empty());
+        assert!(
+            before
+                .view
+                .road_surfaces
+                .iter()
+                .any(|surface| surface.kind == "biking")
+        );
         for _ in 0..4 {
             p.transact(p.base(), ProjectAction::Undo)?;
         }

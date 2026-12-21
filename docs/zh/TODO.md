@@ -18,7 +18,7 @@
 - [x] 搭建单一工作台骨架（四模式差异化工作区 `Road | Traffic | Simulate | Drive`、亮暗双主题与中英文即时切换、左右可折叠大纲与检查器、共享运行状态条、持久中央视口）。
 - [x] 实现统一 Three.js 视口与语义 LOD 相机系统：加载 `NetworkView` 渲染电子地图层与按需加载的 `Street3DLayer` 街景层，支持 `Auto`（220m/280m 滞回平滑过渡）、`2D`（含独立正交锁定开关）、`3D` 及 `Chase`/`Hood` 驾驶视角。
 - [x] 建立绕开 React 的高频 WebSocket 帧缓冲与 `useFrame` 插值管线，使用 `InstancedMesh` 渲染车辆、车灯、骑行者、行人、信号灯与路障。
-- [x] 打通 F1 完整闭环：加载 `HarborAvenue` / `RoadLab` / `WillowCircle` 与本地 `.movara.json`/`.xodr`、播放/暂停/单步/重置、点选车辆与路口检查、键盘接管任意主车（`ExternalControl`）、断线自动归零与碰撞锁定/恢复、实时切灯/行人横穿/路障投放、双窗口直连同一 `session_id`。
+- [x] 打通 F1 完整闭环：加载 `HarborAvenue` / `RoadLab` / `XinjiekouSquare` 与本地 `.movara.json`/`.xodr`、播放/暂停/单步/重置、点选车辆与路口检查、键盘接管任意主车（`ExternalControl`）、断线自动归零与碰撞锁定/恢复、实时切灯/行人横穿/路障投放、双窗口直连同一 `session_id`。
 
 ### F2 · 交通方案、环境表现与实验回放
 
@@ -38,6 +38,7 @@
 
 ### F4 · 视觉资产与桌面/外设扩展
 
+- [x] 新街口广场示例接入随库 GLB、独立本地覆盖、三套商圈交通方案和按编译路网校验的 Blender 构建脚本。
 - [x] 街景按路网布设建筑、树木与路灯，接入程序化地表纹理及昼夜亮灯。
 - [x] 接入可选本地 GLB 车辆、自行车和行人骨骼动画，提供极简几何模式。
 - [x] 标准手柄通过浏览器 Gamepad API 驾驶，失焦或断开时释放输入。

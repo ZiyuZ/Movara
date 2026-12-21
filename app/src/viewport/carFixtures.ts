@@ -89,7 +89,6 @@ function occupant() {
         part(coat, 0.227, -0.334, 0.175 * s, 0.051, 0.157, 0.052, -1.13)
         part(skin, 0.36, -0.28, 0.166 * s, 0.059, 0.046, 0.045)
     }
-    add(new TorusGeometry(0.17, 0.016, 6, 32).rotateY(1.26).translate(0.37, -0.3, 0), dark)
     const geometry = mergeGeometries(parts)
     for (const p of parts) p.dispose()
     return new Mesh(geometry, new MeshStandardMaterial({ vertexColors: true, roughness: 0.84 }))
@@ -102,7 +101,12 @@ export function fitCar(scene: Group, fit: Fit, center: Vector3, size: Vector3) {
     group.position.copy(center)
     const driver = occupant()
     driver.position.set(...fit.seat)
-    group.add(driver)
+    const wheel = new Mesh(
+        new TorusGeometry(0.17, 0.016, 6, 32).rotateY(1.26).translate(0.37, -0.3, 0),
+        new MeshStandardMaterial({ color: '#252326' }),
+    )
+    wheel.position.copy(driver.position)
+    group.add(driver, wheel)
     function lamp(name: string, color: Color, panels: BufferGeometry[]) {
         const mesh = new Mesh(
             mergeGeometries(panels),
@@ -151,5 +155,5 @@ export function fitCar(scene: Group, fit: Fit, center: Vector3, size: Vector3) {
             lamps[right].visible = blink && e.right_blinker
         }
     }
-    return { origin, bind }
+    return { origin, bind, driver: (body: Object3D) => body.children[slot].children[0] }
 }

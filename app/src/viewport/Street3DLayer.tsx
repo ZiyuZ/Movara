@@ -4,9 +4,11 @@ import { useStreetAssets } from './streetAssets'
 import { CityEnvironment } from './CityEnvironment'
 import { usePreferences } from '@/store/preferences'
 import { usePreparation } from '@/store/loading'
-import { useLayoutEffect, useCallback, useState } from 'react'
-import { useThree } from '@react-three/fiber'
-import type { PerspectiveCamera } from 'three'
+import { useLayoutEffect, useCallback, useState, useMemo } from 'react'
+import { useFrame, useThree } from '@react-three/fiber'
+import { Mesh, MeshStandardMaterial, type PerspectiveCamera } from 'three'
+import { frameBuffer } from '@/store/frameBuffer'
+import { twilight } from './streetscape'
 import { RoadNetworkMesh, type MapProps, type Layers } from './RoadNetworkMesh'
 import { TrafficSignals } from './TrafficSignals'
 import { DynamicActors } from './DynamicActors'
@@ -36,6 +38,25 @@ export default function Street3DLayer({
     const detailed = quality !== 'performance'
     const full = quality === 'high' || quality === 'ultra'
     const scenery = useScenery({ view, center, layers }, projectName, full)
+    // Only materials explicitly labelled by a scene author follow the window switch.
+    const windows = useMemo(() => {
+        const lights = new Map<MeshStandardMaterial, number>()
+        scenery?.model?.traverse((node) => {
+            if (!(node instanceof Mesh)) return
+            for (const m of [node.material].flat()) {
+                if (m instanceof MeshStandardMaterial && m.name.startsWith('Windows '))
+                    lights.set(m, m.emissiveIntensity)
+            }
+        })
+        return lights
+    }, [scenery?.model])
+    useFrame(() => {
+        if (!active || !windows.size) return
+        const mode = usePreferences.getState().windows
+        const sun = frameBuffer.latest()?.snapshot.environment.sun_elevation_deg ?? 42
+        const factor = mode === 'auto' ? twilight(sun) : Number(mode === 'on')
+        for (const [m, intensity] of windows) m.emissiveIntensity = factor * intensity
+    })
     const { scans, skies, trees, settled } = useStreetAssets(detailed, !!scenery?.layout, full)
     const [stage, setStage] = useState(0)
     const compiled = useCallback(() => {

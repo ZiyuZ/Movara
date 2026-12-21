@@ -220,6 +220,8 @@ pub(super) fn parse(node: Node<'_, '_>) -> Result<RoadObjectSpec, CoreError> {
         "StopLine" => Some(PavementKind::StopLine),
         "Stencil_STOP" => Some(PavementKind::StopText),
         "Stencil_ArrowUTurn" => Some(PavementKind::ArrowUturn),
+        "Stencil_ArrowThroughUTurn" => Some(PavementKind::ArrowThroughUturn),
+        "Stencil_ArrowLeftUTurn" => Some(PavementKind::ArrowLeftUturn),
         "Stencil_ArrowType4L" => Some(PavementKind::ArrowLeft),
         "Stencil_ArrowType4R" => Some(PavementKind::ArrowRight),
         other if other.starts_with("Stencil_") => Some(PavementKind::OtherStencil),

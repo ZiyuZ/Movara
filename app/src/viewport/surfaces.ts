@@ -291,7 +291,7 @@ class Batch {
         if (m.kind.startsWith('arrow') && m.width > 0 && m.length > 0) {
             this.polygon(
                 arrowOutline(m.kind).map(({ x, y }) =>
-                    offset(m.center, m.heading, (x * m.length) / 6, (y * m.length) / 6),
+                    offset(m.center, m.heading, (x * m.length) / 3, (y * m.length) / 3),
                 ),
                 paint,
             )

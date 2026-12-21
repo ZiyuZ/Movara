@@ -15,7 +15,7 @@ import { sessionLink, useUI } from '@/store/uiStore'
 export const samples = [
     { file: 'HarborAvenue', name: 'Harbor Avenue', subtitle: 'Urban grid' },
     { file: 'RoadLab', name: 'Road Lab', subtitle: 'Lane transitions' },
-    { file: 'WillowCircle', name: 'Willow Circle', subtitle: 'Roundabout' },
+    { file: 'XinjiekouSquare', name: 'Xinjiekou Square', subtitle: 'Nanjing roundabout' },
 ]
 export const roleName = {
     controller: 'Controller',

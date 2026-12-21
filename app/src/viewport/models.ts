@@ -1,3 +1,4 @@
+import { seated } from './seated'
 import { cars } from './carCatalog'
 import { fitCar } from './carFixtures'
 import { startLoading } from '@/store/loading'
@@ -6,6 +7,7 @@ import {
     AnimationMixer,
     Box3,
     Group,
+    InstancedMesh,
     LoadingManager,
     Material,
     Matrix4,
@@ -26,11 +28,17 @@ import type { AssetManifest, EntitySnapshot } from '@/generated'
 const library = {
     vehicles: Object.keys(cars),
     two_wheelers: ['roadbike', 'crossbike'],
-    pedestrians: ['asiaf01_g2', 'asiam01_g2'],
+    pedestrians: ['asiaf01_g2', 'asiam01_g2', 'afrom01_g2', 'eurof01_g2'],
     animations: ['AS_GEN2_idle', 'AS_male2_WalkCicle0E', 'AS_Girl_runCicle0E'],
 }
 type Category = Exclude<keyof AssetManifest, 'animations' | 'scenes'>
-export type BikeFit = { seat: Vector3; hand: Vector3; crank: Vector3 }
+export type BikeFit = {
+    seat: Vector3
+    hand: Vector3
+    crank: Vector3
+    left: Vector3
+    right: Vector3
+}
 type Template = {
     scene: Group
     size: Vector3
@@ -45,6 +53,7 @@ export function release(scene: Object3D, shared = false) {
         materials = new Set<Material>()
     scene.traverse((o) => {
         if (o instanceof SkinnedMesh) o.skeleton.dispose()
+        if (o instanceof InstancedMesh) o.dispose()
         if (shared || !(o instanceof Mesh)) return
         o.geometry.dispose()
         for (const mat of Array.isArray(o.material) ? o.material : [o.material]) materials.add(mat)
@@ -137,8 +146,11 @@ function prepare(scene: Group, kind: Category, clips: AnimationClip[], path: str
     if (kind !== 'two_wheelers') return { scene, size, offset, angle, clips, fixtures }
     const seat = anchor('Seat'),
         hand = anchor('HandlerRightSocket'),
-        crank = anchor('PedalsGeo')
-    const bike = seat && hand && crank ? { seat, hand, crank } : undefined
+        crank = anchor('PedalsGeo'),
+        left = anchor('LeftPedalGeo'),
+        right = anchor('RightPedalGeo')
+    const bike =
+        seat && hand && crank && left && right ? { seat, hand, crank, left, right } : undefined
     if (!bike) return
     return {
         scene,
@@ -246,7 +258,33 @@ function instance(template: Template) {
         ),
     }
     const lamps = template.fixtures?.bind(body)
-    return { root, body, walk, wheels, template, pedal, lamps }
+    const driver = template.fixtures?.driver(body)
+    let person: ReturnType<typeof seated> | undefined
+    function occupy(human: Template | undefined, travel: number) {
+        if (human && !person) {
+            person = seated(human.scene, human.angle, template.bike)
+            if (driver) {
+                person.root.position.add(driver.position)
+                driver.parent!.add(person.root)
+            } else {
+                // Seat and pedal coordinates already include the bike's display scale.
+                const mount = new Group()
+                mount.scale.setScalar(1 / root.scale.x)
+                root.add(mount)
+                mount.add(person.root)
+            }
+            person.root.traverse((o) => {
+                o.userData.actor = root.userData.actor
+            })
+        }
+        if (driver) driver.visible = !human
+        if (person) {
+            person.root.visible = !!human
+            if (human) person.pedal?.((travel * 2 * Math.PI) / 3.7)
+        }
+        return !!human
+    }
+    return { root, body, walk, wheels, template, pedal, lamps, occupy, hasRider: false }
 }
 type Instance = ReturnType<typeof instance>
 const spin = new Quaternion()
@@ -264,7 +302,7 @@ export class ModelLibrary {
     private requested = new Set<string>()
     private animationFiles: string[] = []
     private clips?: Promise<AnimationClip[]>
-    private queue = Promise.resolve()
+    private queue = { people: Promise.resolve(), transport: Promise.resolve() }
     private progress?: ReturnType<typeof startLoading>
     private pending = 0
     private enqueue(path: string, kind: Category) {
@@ -275,7 +313,8 @@ export class ModelLibrary {
         if (this.progress) this.progress.add(count)
         else this.progress = startLoading('Loading 3D assets', count)
         this.pending++
-        this.queue = this.queue.then(async () => {
+        const line = kind === 'pedestrians' ? 'people' : 'transport'
+        this.queue[line] = this.queue[line].then(async () => {
             try {
                 if (!this.abort.signal.aborted) await this.request(path, kind)
             } catch (error) {
@@ -339,7 +378,8 @@ export class ModelLibrary {
         return this.instances.get(id)?.template.fixtures?.origin
     }
     bikeFit(id: number) {
-        return this.instances.get(id)?.template.bike
+        const actor = this.instances.get(id)
+        return actor?.hasRider ? undefined : actor?.template.bike
     }
     begin() {
         for (const item of this.instances.values()) item.root.visible = false
@@ -352,17 +392,22 @@ export class ModelLibrary {
         camera: Vector3,
         lowBeam: boolean,
         blink: boolean,
+        nearEgo: boolean,
     ) {
         const human = e.kind === 'Pedestrian',
             bike = e.kind === 'Cyclist'
         const category = human ? 'pedestrians' : bike ? 'two_wheelers' : 'vehicles'
         const files = this.available[category]
-        if (
-            !files.length ||
-            pose.position.distanceToSquared(camera) > (human ? 45 : bike ? 62 : 105) ** 2
-        )
-            return false
+        const range = pose.position.distanceToSquared(camera)
+        if (!files.length || range > (human ? 90 : bike ? 72 : 105) ** 2) return false
         const key = files[(e.id - 1) % files.length]
+        const people = this.available.pedestrians
+        const close = nearEgo || range < (bike ? 55 : 28) ** 2
+        const passenger =
+            !human && close && people.length
+                ? people[(e.id - 1) % Math.min(2, people.length)]
+                : undefined
+        if (passenger && !this.requested.has(passenger)) this.enqueue(passenger, 'pedestrians')
         const template = this.templates.get(key)
         if (!template) {
             // Only request a model the first time an actor enters its near field.
@@ -395,6 +440,11 @@ export class ModelLibrary {
             if (bike) root.scale.setScalar(Math.min(length / size.x, 1.065 / size.y))
             else root.scale.set(length / size.x, e.height / size.y, width / size.z)
         }
+        if (!human)
+            item.hasRider = item.occupy(
+                passenger ? this.templates.get(passenger) : undefined,
+                travel,
+            )
         for (const w of wheels) {
             w.node.quaternion
                 .copy(w.rest)
@@ -413,7 +463,7 @@ export class ModelLibrary {
     private remove(id: number, item: Instance) {
         item.walk?.mixer.stopAllAction()
         item.walk?.mixer.uncacheRoot(item.body)
-        release(item.body, true)
+        release(item.root, true)
         this.group.remove(item.root)
         this.instances.delete(id)
     }

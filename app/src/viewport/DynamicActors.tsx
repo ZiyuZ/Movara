@@ -597,6 +597,7 @@ export function DynamicActors({ center, active }: { center: Vector3; active: boo
             ('object' === typeof weather.precipitation &&
                 'Rain' in weather.precipitation &&
                 weather.precipitation.Rain.intensity >= 0.5)
+        const ego = entities.find((e) => e.id === to.ego_entity_id)?.pose.position
         const previous = from.snapshot.entities
         let i = 0
         const root = actors.root
@@ -617,7 +618,18 @@ export function DynamicActors({ center, active }: { center: Vector3; active: boo
             const start = a === e ? b : (recorder.phase(from, i) ?? b)
             const travel = start + (b - start) * alpha
             const detailed =
-                models?.show(e, root, travel, time, camera.position, lowBeam, blink) ?? false
+                models?.show(
+                    e,
+                    root,
+                    travel,
+                    time,
+                    camera.position,
+                    lowBeam,
+                    blink,
+                    !!ego &&
+                        (ego.x - e.pose.position.x) ** 2 + (ego.y - e.pose.position.y) ** 2 <=
+                            25 ** 2,
+                ) ?? false
             if (e.kind === 'Cyclist' || e.kind === 'Pedestrian') {
                 const bike = detailed && models?.bikeFit(e.id)
                 if (bike) actors.rider(e, travel, bike)

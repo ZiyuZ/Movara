@@ -60,7 +60,16 @@ fn direction_arrow(
         matches!(o.pavement, Some(StopLine | YieldLine)) && o.t * f64::from(inbound) > 0.
     });
     let edge = line.map_or(0., |o| station(o.s) + o.width / 2.);
-    let length = 6.;
+    let section = &road.lane_sections[0];
+    let lane = section
+        .left
+        .iter()
+        .chain(&section.right)
+        .find(|lane| lane.id == inbound)
+        .ok_or_else(|| invalid("Missing inbound lane for direction arrow"))?;
+    let at = station(edge);
+    let length =
+        lane.guide_arrow_length(at - section.s, road.types.iter().rev().find(|t| t.s <= at));
     let gap = if line.is_some() && edge + length + 3.5 <= road.length {
         3.
     } else {
@@ -99,7 +108,13 @@ fn direction_arrow(
             z_offset: 0.,
             hdg: center.heading - reference.heading,
             length,
-            width: 2.2,
+            width: length / 3.
+                * match allowed {
+                    [false, true, false] => 0.45,
+                    [true, _, true] => 1.35,
+                    [true, true, false] | [false, true, true] => 0.90,
+                    _ => 0.75,
+                },
             height: 0.,
         });
         break;

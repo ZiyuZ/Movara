@@ -287,6 +287,25 @@ fn resolve_roads(
                 // the mainline needs only the side road's width plus the return.
                 let shift = if k == i { hit.median_offset } else { 0. };
                 let d = edge + (clearance + reserve) / (angle / 2.).tan() + f64::from(side) * shift;
+                // On a radial approach, measure the cut at the outside of the
+                // circulating lanes. A tangent projection at the island edge
+                // overestimates the arc needed by a wide multi-lane ring.
+                let d = if r.roundabout
+                    && delta.cos().abs() < 1e-7
+                    && d >= r.length * angle * 0.4 / (2. * PI)
+                {
+                    let radius = r.length / (2. * PI);
+                    let outer = radius + own[0] - (walks[0] - 2.).max(0.);
+                    // Both walks occupy the same corner, so reserve their maximum.
+                    let span = facing + clearance.max(reserve);
+                    if span < outer {
+                        radius * (span / outer).asin()
+                    } else {
+                        d
+                    }
+                } else {
+                    d
+                };
                 setback[index] = d;
                 let far = at + f64::from(side) * d;
                 if clipped(r, at.min(far), at.max(far))

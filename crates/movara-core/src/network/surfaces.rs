@@ -178,13 +178,21 @@ impl RoadNetwork {
                 let outer_ends = taper.mode != crate::road_layout::TaperMode::Outer;
                 let ending = &pair[usize::from(outer_ends)];
                 let left = ((ending.id < 0) == forward) == outer_ends;
-                let s = start + taper.wide + if forward { 3.5 } else { -3.5 };
+                let arrow_length = ending.guide_arrow_length(
+                    taper.wide,
+                    road.types.iter().rev().find(|t| t.s <= start + taper.wide),
+                );
+                let inset = arrow_length / 2. + 2.;
+                if (taper.tip - taper.wide).abs() < arrow_length + 2. {
+                    continue;
+                }
+                let s = start + taper.wide + if forward { inset } else { -inset };
                 let sample = road.eval_lane_center(section_index, ending.id, s)?;
                 if sample.width < 2.7
-                    || road
-                        .objects
-                        .iter()
-                        .any(|o| o.pavement.is_some() && (o.s - s).abs() < 4.)
+                    || road.objects.iter().any(|o| {
+                        o.pavement.is_some()
+                            && (o.s - s).abs() < (arrow_length + o.length) / 2. + 1.
+                    })
                 {
                     continue;
                 }
@@ -202,8 +210,8 @@ impl RoadNetwork {
                     road_s: s,
                     center: sample.position,
                     heading: sample.heading,
-                    length: 6.,
-                    width: 2.2,
+                    length: arrow_length,
+                    width: arrow_length / 4.,
                 });
             }
             let mut lateral = stations.iter().map(|p| p.center_offset).collect::<Vec<_>>();

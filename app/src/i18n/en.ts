@@ -333,6 +333,7 @@ export const en = {
     'Example projects': 'Example projects',
     'Urban grid': 'Urban grid',
     'Lane transitions': 'Lane transitions',
+    'Nanjing roundabout': 'Nanjing roundabout',
     Roundabout: 'Roundabout',
     'Project unavailable on server': 'Project unavailable on server',
     Auto: 'Auto',

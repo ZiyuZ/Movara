@@ -213,6 +213,32 @@ pub enum LaneDirection {
 }
 
 impl LaneSpec {
+    /// GB 5768.3-2009 figures 43–46. Use posted speeds as a proxy when
+    /// authoring a new mark. Imported marks retain their explicit dimensions.
+    pub fn guide_arrow_length(&self, local_s: f64, road_type: Option<&RoadType>) -> f64 {
+        let speed = self
+            .speeds
+            .iter()
+            .rev()
+            .find(|r| r.s_offset <= local_s)
+            .map(|r| r.mps)
+            .or_else(|| match road_type?.speed? {
+                RoadSpeed::LimitMps(v) => Some(v),
+                _ => None,
+            });
+        // Round away sub-millimetre/s precision loss in exported speed limits.
+        let kmh = (speed.unwrap_or_default() * 3600.).round() / 1000.;
+        if kmh <= 40. {
+            3.
+        } else if kmh <= 60. && road_type.is_some_and(|r| r.kind.starts_with("town")) {
+            4.5
+        } else if kmh < 100. {
+            6.
+        } else {
+            9.
+        }
+    }
+
     /// Travel of the primary traversal relative to increasing road station.
     pub fn forward<L>(&self, road: &RoadSpec<L>) -> bool {
         ((self.id < 0) == road.right_hand_traffic)
@@ -334,6 +360,8 @@ pub enum PavementKind {
     ArrowMergeLeft,
     ArrowMergeRight,
     ArrowUturn,
+    ArrowThroughUturn,
+    ArrowLeftUturn,
     ArrowLeft,
     ArrowRight,
     ArrowThrough,

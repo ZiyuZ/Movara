@@ -69,6 +69,12 @@ v3 工程将源参数、编辑历史和交通方案保存在工程层。依赖�
 
 ## 复现与验证
 
-用[港湾大道](../../../assets/maps/HarborAvenue.movara.json)、RoadLab 和 WillowCircle 分别从源工程与编译包启动会话。在相同种子与时间步长下，[运行验收](../../../crates/movara-scene/tests/traffic_scene_acceptance.rs)逐步对比完整快照。
+用[港湾大道](../../../assets/maps/HarborAvenue.movara.json)、RoadLab 和[新街口广场](../../../assets/maps/XinjiekouSquare.movara.json) 分别从源工程与编译包启动会话。在相同种子与时间步长下，[运行验收](../../../crates/movara-scene/tests/traffic_scene_acceptance.rs)逐步对比完整快照。
 
 路网摘要只标识路网。涉及视线、接触或传感器画面的实验还需记录外观配置、模型摘要、生成版本和使用的物理或感知数据。
+
+## 南京新街口广场示例
+
+`XinjiekouSquare` 以铜像为原点，东为 X 正向，北为 Y 正向。铜像的朝向、衣着和执杖姿态参考[孙中山故居纪念馆资料](https://www.sunyat-sen.org/portal/article/index.html?cid=25&id=25513)，基座与总高采用[回迁设计方案](https://news.seu.edu.cn/2010/0331/c5541a49919/page.htm)中的 5.37 米和 11.12 米。实景资料中的绿岛直径为 18 米。示例为演示多车道环岛让行，将岛半径设为 18 米，并以规则街区和近似建筑体量组织商圈。工程用于交通试验与视景演示，尺寸以仿真工程为准。
+
+`Weekday Peak`、`Midday Flow` 与 `Rainy Evening` 分别提供傍晚高峰、日间平峰与雨夜环境。三套方案的主车均从中山南路朝北出发。道路、信号和参与者由运行时绘制，静态建筑和广场由[场景构建脚本](../../../scripts/build_xinjiekou_scenery.py)导出。修改路网后请重新校验并构建模型，以保持空间对齐。
