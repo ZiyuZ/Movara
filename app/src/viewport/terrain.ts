@@ -2,6 +2,7 @@ import type { Scans } from './streetAssets'
 import type { Texture } from 'three'
 import type { Node } from 'three/webgpu'
 import {
+    color,
     float,
     attribute,
     materialColor,
@@ -103,25 +104,52 @@ export function groundNodes(
     const { grain, near } = detail(stone, 4)
     const tile = attribute('paving', 'vec3')
     const walk = tile.z.greaterThan(0)
-    const curb = tile.y.min(tile.z.sub(tile.y)).lessThan(0.15)
+    const curb = tile.y.lessThan(0.15)
     const stoneUv = walk.select(tile.xy.div(4), p.div(5))
     const base = texture(stone, stoneUv)
-    const joint = (value: Node<'float'>) => {
-        const delta = fwidth(value).max(0.0001)
+    const joint = (value: Node<'float'>, footprint = fwidth(value)) => {
+        const delta = footprint.max(0.0001)
         return smoothstep(0.003, delta.add(0.003), value.add(0.5).fract().sub(0.5).abs())
             .oneMinus()
             .mul(smoothstep(0.025, 0.1, delta).oneMinus())
     }
-    const gap = curb.select(
-        joint(tile.x),
-        joint(tile.x.div(0.4)).max(joint(tile.y.sub(0.15).div(0.4))),
+    // Differentiate continuous station, never the half-brick offset at row boundaries.
+    const row = tile.y.sub(0.15).div(0.25)
+    const column = tile.x.div(0.5).add(row.floor().mul(0.5).fract())
+    const variation = mx_noise_float(vec2(column.floor(), row.floor()).mul(0.371))
+    const seams = joint(column, fwidth(tile.x).mul(2)).max(joint(row))
+    const brick = color('#b5b1aa')
+        .mul(variation.mul(near).mul(0.15).add(1))
+        .mul(seams.mul(-0.37).add(1))
+    const granite = color('#9fa7ad').mul(
+        joint(tile.x)
+            .max(joint(tile.y.sub(0.15)))
+            .mul(-0.39)
+            .add(1),
     )
-    const slab = walk.select(curb.select(0.86, 1).mul(gap.mul(-0.28).add(1)), 1)
+    const edgeWidth = fwidth(tile.y).max(0.001)
+    const band = smoothstep(
+        edgeWidth.negate(),
+        edgeWidth,
+        tile.y.sub(0.8).abs().sub(0.15),
+    ).oneMinus()
+    const rib = tile.y.sub(0.65).div(0.075).fract().sub(0.5)
+    const relief = smoothstep(0.13, 0.22, rib.abs())
+        .oneMinus()
+        .mul(rib.mul(-1.15).add(0.07))
+        .mul(smoothstep(0.006, 0.035, edgeWidth).oneMinus())
+    const tactile = color('#d8ac2e')
+        .mul(relief.add(1))
+        .mul(joint(tile.x.div(0.3)).mul(-0.29).add(1))
+    const slab = curb.select(
+        granite,
+        mix(brick, tactile, tile.z.greaterThanEqual(1.5).select(band, 0)),
+    )
     const paint = attribute('color', 'vec3')
     const asphalt = paint.r.lessThan(0.1)
     const grit = walk
         .select(
-            base.b.sub(0.5).mul(0.42),
+            base.b.sub(0.5).mul(0.21),
             paint.r.greaterThan(0.24).select(base.g.sub(0.5).mul(1.45), grain.r.sub(0.5).mul(1.18)),
         )
         .mul(near)
@@ -151,8 +179,8 @@ export function groundNodes(
     const compact = grain.b.sub(0.5).mul(near)
     const snow = frost.mul(field.mul(0.58).add(0.88)).mul(asphalt.select(0.78, 1)).saturate()
     const shade = wet.mul(0.42).add(damp.mul(0.12)).add(pool.mul(0.16)).oneMinus()
-    const road = paint
-        .mul(slab)
+    const road = walk
+        .select(slab, paint)
         .mul(grit.add(1))
         .mul(mix(1, grainTone, near.mul(walk.select(0.15, 1))))
         .mul(wear.oneMinus())

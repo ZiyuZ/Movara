@@ -25,7 +25,7 @@ import type { AssetManifest, EntitySnapshot } from '@/generated'
 
 const library = {
     vehicles: Object.keys(cars),
-    two_wheelers: ['roadbike', 'leisurebike'],
+    two_wheelers: ['roadbike', 'crossbike'],
     pedestrians: ['asiaf01_g2', 'asiam01_g2'],
     animations: ['AS_GEN2_idle', 'AS_male2_WalkCicle0E', 'AS_Girl_runCicle0E'],
 }
@@ -119,6 +119,10 @@ function prepare(scene: Group, kind: Category, clips: AnimationClip[], path: str
                 mat.depthWrite = false
                 o.castShadow = false
             }
+            if (kind === 'two_wheelers' && mat.name === 'MI_White' && !mat.map) {
+                mat.color.set('#48728c')
+                mat.roughness = Math.max(mat.roughness, 0.35)
+            }
             if (car && /CarPaint/i.test(mat.name) && !mat.map) mat.color.set(car.paint)
         }
     })
@@ -128,6 +132,7 @@ function prepare(scene: Group, kind: Category, clips: AnimationClip[], path: str
             .getObjectByName(name)
             ?.getWorldPosition(new Vector3())
             .add(offset)
+            .applyAxisAngle(up, angle)
             .multiplyScalar(Math.min(1.85 / size.x, 1.065 / size.y))
     if (kind !== 'two_wheelers') return { scene, size, offset, angle, clips, fixtures }
     const seat = anchor('Seat'),

@@ -1,7 +1,8 @@
+import { initInstanceColors } from './instanceColors'
 import { wornInk } from './terrain'
 import { MeshBasicNodeMaterial } from 'three/webgpu'
 import { attribute, fwidth, vec3 } from 'three/tsl'
-import { useMemo, useRef } from 'react'
+import { useLayoutEffect, useMemo, useRef } from 'react'
 import { extend, useFrame } from '@react-three/fiber'
 import { Color, DoubleSide, InstancedMesh, Object3D, type Vector3 } from 'three'
 import type { Crosswalk3D, NetworkView, WorldSnapshot } from '@/generated'
@@ -87,6 +88,9 @@ export function Crossings({
     const { position, station } = useMemo(() => geometry(view, center), [view, center])
     const housing = useRef<InstancedMesh>(null),
         lens = useRef<InstancedMesh>(null)
+    useLayoutEffect(() => {
+        if (lens.current) initInstanceColors(lens.current)
+    }, [lamps, street])
     const obj = useMemo(() => new Object3D(), [])
     useFrame(({ camera, size }) => {
         if (!housing.current || !lens.current) return

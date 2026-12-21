@@ -373,6 +373,20 @@ pub struct SidewalkEnd {
     pub path: usize,
     pub at_end: bool,
 }
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GuardrailKind {
+    Median,
+    Bike,
+}
+
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GuardrailRun {
+    pub kind: GuardrailKind,
+    pub points: Vec<Vec3>,
+}
+
 /// Geometry shared by renderers and surface queries, without routing or conflict tables.
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -383,7 +397,7 @@ pub struct NetworkView {
     pub road_surfaces: Vec<RoadSurface>,
     /// Continuous barrier runs, trimmed at openings and pedestrian crossings.
     #[serde(default)]
-    pub guardrails: Vec<Vec<Vec3>>,
+    pub guardrails: Vec<GuardrailRun>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub junction_corners: std::collections::BTreeMap<String, Vec<JunctionCorner>>,
     #[serde(default)]

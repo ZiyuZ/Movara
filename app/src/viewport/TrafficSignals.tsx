@@ -1,3 +1,5 @@
+import { poleSites } from './signalSites'
+import { initInstanceColors } from './instanceColors'
 import { useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { Color, DoubleSide, InstancedMesh, Object3D, Vector3, type Matrix4 } from 'three'
@@ -32,6 +34,7 @@ function Batch({
     useLayoutEffect(() => {
         const m = mesh.current
         if (!m) return
+        if (items[0]?.light) initInstanceColors(m)
         items.forEach(({ matrix }, i) => m.setMatrixAt(i, matrix))
         m.instanceMatrix.needsUpdate = true
         m.computeBoundingSphere()
@@ -110,16 +113,19 @@ function equipment(props: MapProps, fixtures: Fixture[]) {
             )
         }
     }
+    const mount = poleSites(props.view, props.center)
     for (const f of fixtures) {
         const { s, p, id } = f
-        base(p, s.heading, id)
         if (!s.dynamic) {
             if (!s.sign) continue
+            const site = mount(p)
+            if (!site) continue
+            base(site, s.heading, id)
             const height = s.z_offset || 2.36
             pole(height, 0.091)
             signs.push({
                 face: s.sign,
-                p: p.clone().setY(p.y + height),
+                p: site.clone().setY(site.y + height),
                 rotation: root.rotation.y,
                 id,
             })
@@ -134,27 +140,31 @@ function equipment(props: MapProps, fixtures: Fixture[]) {
         const lanes = (s.approach_lanes ?? []).map(
             ({ position: v }) => (v.x - s.position.x) * b - (v.y - s.position.y) * a,
         )
-        if (reach < 3 || reach > 80 || lanes.length < 2 || s.z_offset > 4) {
+        const opposing = fixtures.find(
+            (o) => o.id === id && o.s.dynamic && Math.cos(o.s.heading - s.heading) < -0.94,
+        )
+        let site: Vector3 | undefined
+        if (reach >= 3 && reach <= 80 && lanes.length >= 2 && s.z_offset <= 4) {
+            const span = opposing
+                ? (opposing.s.position.x - s.position.x) * a +
+                  (opposing.s.position.y - s.position.y) * b
+                : 2 * reach
+            const far = Math.max(reach, span - 4.9)
+            const target = new Vector3(p.x + far * a, opposing?.p.y ?? p.y, p.z - far * b)
+            site = mount(target, s.heading)
+        }
+        if (!site) {
+            const near = mount(p)
+            if (!near) continue
+            base(near, s.heading, id)
             pole(f.height, 0.134)
             head(f, 0, f.height, 1, s.approach_lanes?.[0]?.left_turn_only)
             continue
         }
-        pole(3.1, 0.112)
-        head(f, 0, 3.1, 0.78)
-        // Keep the gantry on the far curb, inside the opposite stop line.
-        const opposing = fixtures.find(
-            (o) => o.id === id && o.s.dynamic && Math.cos(o.s.heading - s.heading) < -0.94,
-        )
-        const span = opposing
-            ? (opposing.s.position.x - s.position.x) * a +
-              (opposing.s.position.y - s.position.y) * b
-            : 2 * reach
-        const far = Math.max(reach, span - 4.9)
-        const foot = p.clone()
-        foot.x += far * a
-        foot.z -= far * b
-        if (opposing) foot.y = opposing.p.y
-        base(foot, s.heading, id)
+        // Rebase the suspended heads so they remain above the incoming lane axes.
+        const shift = (site.x - p.x) * b + (site.z - p.z) * a
+        for (let i = 0; i < lanes.length; i++) lanes[i] -= shift
+        base(site, s.heading, id)
         pole(7.05, 0.215)
         const start = Math.min(0, ...lanes) - 0.28,
             end = Math.max(0, ...lanes) + 0.28
@@ -165,7 +175,9 @@ function equipment(props: MapProps, fixtures: Fixture[]) {
         }
     }
     for (const l of crossingLamps(props.view, props.center)) {
-        base(l.p, l.heading, l.id)
+        const site = mount(l.p)
+        if (!site) continue
+        base(site, l.heading, l.id)
         pole(2.35, 0.098)
         add(boxes, 0, 2.34, 0.08, 0.43, 0.86, 0.21)
         for (const red of [true, false]) {

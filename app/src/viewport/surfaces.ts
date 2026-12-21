@@ -14,8 +14,8 @@ const materials: Record<string, string> = {
     sidewalk: concrete,
     shoulder,
     border: shoulder,
-    biking: '#438780',
-    bicycle: '#438780',
+    biking: asphalt,
+    bicycle: asphalt,
     median: '#889b75',
     restricted: asphalt,
     parking: '#59646f',
@@ -161,7 +161,7 @@ class Batch {
                 const stroke = (...line: number[][]) =>
                     this.stripe(
                         line.map(([x, y]) => offset({ x: c.x, y: -c.z, z: c.y }, heading, x, y)),
-                        0.064,
+                        0.085,
                         paint,
                     )
                 for (const x of [-0.51, 0.51])
@@ -267,8 +267,8 @@ class Batch {
                             : 0,
                     0,
                 )
-                const intervals = Math.max(1, Math.round((length - 3) / 9))
-                const dash = Math.min(3, length / (intervals * 2 + 1))
+                const intervals = Math.max(1, Math.round((length - 2) / 6))
+                const dash = Math.min(2, length / (intervals * 2 + 1))
                 this.stripe(
                     m.polyline,
                     m.width || 0.15,
@@ -290,7 +290,9 @@ class Batch {
             offset(m.center, m.heading, x * m.length, y * m.width)
         if (m.kind.startsWith('arrow') && m.width > 0 && m.length > 0) {
             this.polygon(
-                arrowOutline(m.kind).map(({ x, y }) => point(x / 6, y / 2.2)),
+                arrowOutline(m.kind).map(({ x, y }) =>
+                    offset(m.center, m.heading, (x * m.length) / 6, (y * m.length) / 6),
+                ),
                 paint,
             )
         } else if (m.kind === 'stop_line' || m.kind === 'yield_line') {
@@ -326,7 +328,6 @@ export function surfaces(view: NetworkView, center: Vector3) {
         if (s.key.opposite || s.kind === 'sidewalk') continue
         if (s.kind === 'biking' || s.kind === 'bicycle') {
             // Junction connectors share the asphalt patch with all other movements.
-            // Leave the coloured surface outside the conflict area.
             if (s.is_junction_lane) continue
             markings.cycleSymbols(s)
         }

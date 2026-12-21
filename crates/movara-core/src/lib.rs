@@ -34,8 +34,8 @@ pub use events::{
 pub use math::{DeterministicRng, Pose3, Vec2, Vec3};
 pub use network::conflict_graph::{ConflictGraph, ConflictKind, ConflictZone};
 pub use network::{
-    Crosswalk3D, DirectedLane, LaneKey, NetworkView, RoadNetwork, SignalMarker3D,
-    SignalizedJunction, TrafficSign, are_vertically_separated,
+    Crosswalk3D, DirectedLane, GuardrailKind, GuardrailRun, LaneKey, NetworkView, RoadNetwork,
+    SignalMarker3D, SignalizedJunction, TrafficSign, are_vertically_separated,
 };
 pub use opendrive::{XodrDocument, parse_xodr, parse_xodr_file};
 pub use road_layout::{

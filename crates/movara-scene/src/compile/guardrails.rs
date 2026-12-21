@@ -1,6 +1,6 @@
 //! Clip barriers in reference stations before sampling the actual lane boundary.
 use crate::model::{ProjectLayout, RoadSpan};
-use movara_core::{RoadLayout, RoadNetwork, Vec3};
+use movara_core::{GuardrailKind, GuardrailRun, RoadLayout, RoadNetwork, Vec3};
 use std::collections::BTreeMap;
 
 pub(crate) fn build(
@@ -94,7 +94,14 @@ pub(crate) fn build(
                     }
                 }
                 run.push(at(stop));
-                view.guardrails.push(run);
+                view.guardrails.push(GuardrailRun {
+                    kind: if median {
+                        GuardrailKind::Median
+                    } else {
+                        GuardrailKind::Bike
+                    },
+                    points: run,
+                });
             }
             start = start.max(next);
         }

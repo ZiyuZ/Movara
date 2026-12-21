@@ -1,3 +1,4 @@
+import { initInstanceColors } from './instanceColors'
 import { Crossings } from './Crossings'
 import { Guardrails } from './Guardrails'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -234,6 +235,7 @@ function MapSymbols({ view, center, amount }: MapProps & { amount: React.RefObje
                 meshes.delete(key)
                 return
             }
+            initInstanceColors(mesh)
             mesh.count = 0
             meshes.set(key, mesh)
             ids.set(key, [])

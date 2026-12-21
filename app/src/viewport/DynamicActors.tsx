@@ -1,3 +1,4 @@
+import { initInstanceColors } from './instanceColors'
 import { usePreferences } from '@/store/preferences'
 import { ModelLibrary, type BikeFit } from './models'
 import { curbHeight } from './surfaces'
@@ -46,9 +47,9 @@ const capacity = {
     trim: 28,
     wheel: 8,
     lamp: 10,
-    // A detailed rider has a torso, eight limb segments, head, helmet and two hands.
+    // A detailed rider has a torso, eight limb segments, hips, head, helmet and two hands.
     limb: 9,
-    head: 4,
+    head: 5,
     tire: 2,
     cone: 1,
     rubble: 1,
@@ -64,6 +65,7 @@ const paints = [
     '#91a3b6',
     '#586575',
 ].map((c) => new Color(c))
+const jerseys = ['#187f92', '#b94c34', '#3361a0', '#ce8521', '#594c84'].map((c) => new Color(c))
 const sides = [-1, 1]
 const amberReflector = new Color('#ffc45d')
 const dark = new Color('#192431'),
@@ -78,8 +80,8 @@ const colors = {
     plate: new Color('#e4e1d1'),
     tail: new Color('#7f161f'),
     headlight: new Color('#e6f5ff'),
-    helmet: new Color('#8296ac'),
-    skin: new Color('#bd9e87'),
+    helmet: new Color('#e5b342'),
+    skin: new Color('#bf8866'),
     bikeFrame: new Color('#477599'),
     cone: new Color('#ff6615'),
     band: new Color('#fffbe2'),
@@ -100,6 +102,7 @@ class Actors {
             this.meshes.delete(key)
             return
         }
+        initInstanceColors(mesh)
         mesh.count = 0
         mesh.instanceMatrix.setUsage(DynamicDrawUsage)
         this.meshes.set(key, mesh)
@@ -262,14 +265,15 @@ class Actors {
     }
     rider(e: EntitySnapshot, travel: number, { seat, hand, crank }: BikeFit) {
         const phase = (travel * 2 * Math.PI) / 3.7,
-            shirt = paints[(e.id + 1) % paints.length]
+            shirt = jerseys[e.id % jerseys.length]
         const x = seat.x + 0.065,
             y = seat.y + 0.025
         const shoulder = x + 0.286,
             top = y + 0.4
-        this.add('limb', shirt, (x + shoulder) / 2, (y + top) / 2, 0, 0.264, 0.538, 0.4, 0, -0.62)
+        this.add('head', dark, x - 0.028, y, 0, 0.255, 0.205, 0.35)
+        this.add('limb', shirt, (x + shoulder) / 2, (y + top) / 2, 0, 0.268, 0.55, 0.38, 0, -0.62)
         this.add('head', colors.skin, shoulder + 0.08, top + 0.118, 0, 0.202, 0.254, 0.207)
-        this.add('head', colors.helmet, shoulder + 0.073, top + 0.205, 0, 0.255, 0.15, 0.235)
+        this.add('head', colors.helmet, shoulder + 0.073, top + 0.205, 0, 0.275, 0.16, 0.236)
         const limb = (
             x1: number,
             y1: number,
@@ -278,17 +282,19 @@ class Actors {
             z: number,
             r: number,
             color: Color,
+            endZ = z,
         ) => {
+            const planar = Math.hypot(x2 - x1, y2 - y1)
             this.add(
                 'limb',
                 color,
                 (x1 + x2) / 2,
                 (y1 + y2) / 2,
-                z,
+                (z + endZ) / 2,
                 r,
-                Math.hypot(x1 - x2, y1 - y2) + 0.033,
+                Math.hypot(planar, endZ - z) + 0.033,
                 r,
-                0,
+                Math.atan2(endZ - z, planar),
                 -Math.atan2(x2 - x1, y2 - y1),
             )
         }
@@ -306,8 +312,8 @@ class Actors {
                 mid = (top + hand.y) / 2 - 0.052,
                 z = side * 0.164
             limb(shoulder, top, elbow, mid, z, 0.115, shirt)
-            limb(elbow, mid, hand.x, hand.y, z, 0.084, shirt)
-            this.add('head', dark, hand.x, hand.y, side * hand.z, 0.09, 0.1, 0.088)
+            limb(elbow, mid, hand.x, hand.y, z, 0.085, colors.skin, side * Math.abs(hand.z))
+            this.add('head', dark, hand.x, hand.y, side * Math.abs(hand.z), 0.09, 0.1, 0.088)
         }
     }
     person(e: EntitySnapshot, phase: number) {
@@ -316,7 +322,7 @@ class Actors {
         if (bike) phase = (travel * 2 * Math.PI) / 3.7
         const h = e.height,
             hip = bike ? 0.86 : 0.51 * h
-        const shirt = paints[(e.id + 1) % paints.length]
+        const shirt = jerseys[e.id % jerseys.length]
         const amplitude = Math.min(1.45, Math.max(0, e.speed) / 1.25)
         const stride = Math.sin(phase) * amplitude
         const x = bike ? 0.24 : 0.025
@@ -390,6 +396,7 @@ class Actors {
                 bike ? 0.58 : -swing * 0.4,
             )
             if (bike) {
+                this.add('head', dark, 0.455, hip - 0.08, side * 0.213, 0.097, 0.092, 0.09)
                 const spin = -travel / 0.34
                 this.add('tire', tire, side * 0.53, 0.34, 0, 0.68, 0.68, 0.68, 0, spin)
                 for (let spoke = 0; spoke < 5; spoke++)

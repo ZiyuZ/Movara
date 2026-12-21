@@ -195,7 +195,7 @@ Rust 的 `RoadProject::build` 和 `transact_build` 返回 `SceneBuild`。工作�
 
 服务启动时扫描资产根目录下的 `scenes/*.glb`。清单键为去掉扩展名的文件名。工作台匹配工程名时忽略大小写、空格、连字符与下划线。请为各工程使用唯一的名称。模型使用米制单位，与工程共用原点，贴图随 GLB 内嵌。Blender 按默认 Y 向上导出，保留 Z 向上的文件需要在 glTF 场景的 extras 中声明 `upAxis` 为 `Z`。
 
-`road_cycleways` 事务接收道路 `id`、参考线左侧和右侧的骑行道宽度 `left` 与 `right`（1 至 4 米，`null` 表示关闭），以及 `median_guardrail` 和 `bike_guardrail`。道路摘要在 `cycleways` 中按左右顺序返回宽度。共享端点的道路按参考线方向延续骑行道。编译结果用 `biking` 标识专用车道，用 `NetworkView.guardrails` 表示分段的三维护栏折线。护栏供视口显示，仿真依据车道类型与连接关系选路。
+`road_cycleways` 事务接收道路 `id`、参考线左侧和右侧的骑行道宽度 `left` 与 `right`（1 至 4 米，`null` 表示关闭），以及 `median_guardrail` 和 `bike_guardrail`。道路摘要在 `cycleways` 中按左右顺序返回宽度。共享端点的道路按参考线方向延续骑行道。编译结果用 `biking` 标识专用车道，在 `NetworkView.guardrails` 中逐段返回 `GuardrailRun`。其中 `kind` 为 `Median`（中央护栏）或 `Bike`（机非护栏），`points` 按顺序给出三维折线坐标。护栏供视口显示，仿真依据车道类型与连接关系选路。
 
 加载时提交 `{"path":"assets/maps/HarborAvenue.movara.json"}`，路径由服务端解析。可用后缀为 `.movara.json`、`.xodr` 和 `.movara.scene`。直接提交内容时，用 `project` 字段传 v3 工程对象或用 `xodr` 字段传 XML 字符串。请求体上限为 64 MiB。
 

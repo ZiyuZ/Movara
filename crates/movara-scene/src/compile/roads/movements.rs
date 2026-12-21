@@ -61,8 +61,13 @@ fn direction_arrow(
     });
     let edge = line.map_or(0., |o| station(o.s) + o.width / 2.);
     let length = 6.;
+    let gap = if line.is_some() && edge + length + 3.5 <= road.length {
+        3.
+    } else {
+        1.
+    };
     for i in 0..=24 {
-        let d = edge + 1. + length / 2. + f64::from(i) * 0.5;
+        let d = edge + gap + length / 2. + f64::from(i) * 0.5;
         if d + length / 2. + 0.5 > road.length {
             break;
         }
