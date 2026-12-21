@@ -101,8 +101,12 @@ export function Viewport({ data }: { data: WorkspaceData }) {
             ) : !data.active && !view ? (
                 <p className="overlay">{t('Project unavailable on server')}</p>
             ) : null}
-            {view && <ViewTools editor={mode === 'road' ? data.road : undefined} />}
-            {view && (mode === 'drive' || mode === 'simulate') && <DriveHud data={data} />}
+            {view && (
+                <div className="viewport-controls">
+                    <ViewTools editor={mode === 'road' ? data.road : undefined} />
+                    {(mode === 'drive' || mode === 'simulate') && <DriveHud data={data} />}
+                </div>
+            )}
             {view && (mode === 'simulate' || mode === 'drive') && <Collision data={data} compact />}
         </div>
     )

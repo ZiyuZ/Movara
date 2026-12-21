@@ -1,6 +1,8 @@
-import { Object3D, Matrix4 } from 'three'
+import { Object3D, Matrix4, Vector3 } from 'three'
+import { streetTree, type TreeSpecimen } from './foliage'
 import { toThree } from '@/lib/coords'
 import type { Layers, MapProps } from './RoadNetworkMesh'
+import type { SitePlan } from './streetscape'
 import { sequence } from './textures'
 
 type Batch = { matrix: Matrix4; color: string }[]
@@ -95,16 +97,23 @@ export function cityLayout({ view, center, layers }: MapProps & Layers) {
             grid.reserve((l + r) / 2, (b + t) / 2, r - l + 6, b - t + 6, 0, true)
         }
     }
-    const batches: Record<'glass' | 'stone' | 'solid' | 'pole' | 'light' | 'leaf' | 'wood', Batch> =
-        {
-            glass: [],
-            stone: [],
-            solid: [],
-            pole: [],
-            light: [],
-            leaf: [],
-            wood: [],
-        }
+    const site: SitePlan = { plots: [], beds: [], shadows: [] }
+    const planting = sequence(817),
+        details = sequence(320),
+        architecture = sequence(8173)
+    const batches: Record<
+        'glass' | 'stone' | 'solid' | 'pole' | 'light' | 'leaf' | 'wood' | 'pot',
+        Batch
+    > = {
+        glass: [],
+        stone: [],
+        solid: [],
+        pole: [],
+        light: [],
+        leaf: [],
+        wood: [],
+        pot: [],
+    }
     const base = view.bounds_min.z - center.y - 0.24
     const obj = new Object3D()
     function add(
@@ -125,11 +134,17 @@ export function cityLayout({ view, center, layers }: MapProps & Layers) {
         obj.updateMatrix()
         batch.push({ matrix: obj.matrix.clone(), color })
     }
-    const { glass, stone, solid, leaf, pole, wood, light } = batches
-    function building(x: number, z: number, a: number, back: boolean) {
+    const { glass, stone, solid, leaf, pole, wood, light, pot } = batches
+    function building(x: number, z: number, a: number, distance: number) {
+        const back = distance > 30
         const w = 12 + Math.floor(random() * 5) * 3,
             d = 12 + Math.floor(random() * 4) * 3
         if (!grid.reserve(x, z, w + 4, d + 4, a)) return
+        // The facade axis shares a sample with a street tree or lamp.
+        // Pass midway between two planting stations on the way out to the sidewalk.
+        const walk = (spacing / 2) * (architecture() < 0.5 ? 1 : -1)
+        const plaza = !back && architecture() < 0.51
+        site.plots.push({ x, z, a, w: w + 1, d: d + 1, frontage: back ? 0 : distance, walk, plaza })
         const floors = 3 + Math.floor(random() ** 2 * (back ? 15 : 6))
         const h = 3.4 * floors,
             facade = random() < 0.36 ? glass : stone
@@ -143,6 +158,71 @@ export function cityLayout({ view, center, layers }: MapProps & Layers) {
         if (setback) {
             add(solid, '#71808a', x, z, h + 4, w + 0.18, d + 0.18, 0.35, a)
             add(glass, '#d3dfe6', x, z, h + 5.7, w - 3, d - 3, 3.4, a)
+        }
+        if (!back) {
+            // Break up the facade plane with projecting spandrels or vertical fins.
+            if (architecture() < 0.5) {
+                for (let floor = 1; floor < floors; floor++)
+                    add(
+                        solid,
+                        facade === glass ? '#8f9da4' : '#b9b6ae',
+                        x,
+                        z,
+                        3.92 + floor * 3.4,
+                        0.58 + w,
+                        0.58 + d,
+                        0.21,
+                        a,
+                    )
+            } else {
+                for (const side of [-1, 1]) {
+                    for (let i = 0; i <= w / 3; i += 2) {
+                        const u = i * 3 - w / 2,
+                            t = side * (d / 2 + 0.16)
+                        add(
+                            solid,
+                            color,
+                            x + u * Math.cos(a) + t * Math.sin(a),
+                            z - u * Math.sin(a) + t * Math.cos(a),
+                            3.92 + h / 2,
+                            0.26,
+                            0.45,
+                            h,
+                            a,
+                        )
+                    }
+                }
+            }
+            const c = Math.cos(a),
+                s = Math.sin(a)
+            const front = (u: number, out: number) =>
+                [x + c * u - s * (d / 2 + out), z - s * u - c * (d / 2 + out)] as const
+            // Individual recessed storefront bays, canopy and entrance frames.
+            const trim = details() < 0.5 ? '#43515b' : '#675748'
+            const canopy = details() < 0.4 ? '#58676b' : '#776453'
+            const bays = w / 3
+            for (let i = 0; i <= bays; i++)
+                add(solid, trim, ...front(i * 3 - w / 2, 0.56), 1.7, 0.19, 0.19, 3.4, a)
+            add(solid, trim, ...front(0, 0.59), 0.16, w + 1, 0.18, 0.32, a)
+            add(solid, canopy, ...front(0, 1.07), 3.16, 5.8, 1.77, 0.28, a)
+            add(solid, '#ced1c8', ...front(0, 1.08), 3, 5.46, 1.62, 0.06, a)
+            add(solid, '#375364', ...front(0, 0.72), 1.45, 3.2, 0.16, 2.9, a)
+            for (const side of [-1, 1])
+                add(solid, '#c0bdaf', ...front(side * 0.22, 0.87), 1.12, 0.04, 0.08, 0.69, a)
+            for (const u of [-1.55, 0, 1.55])
+                add(solid, '#a1a9a6', ...front(u, 0.82), 1.46, 0.08, 0.09, 2.92, a)
+            for (const side of [-1, 1]) {
+                const [px, pz] = front(side * 3.54, 1.35)
+                if (details() < 0.78) planter(px, pz, a)
+            }
+            if (details() < 0.78) {
+                const side = -Math.sign(walk)
+                const [bx, bz] = front(side * w * 0.3, 4.5)
+                if (grid.reserve(bx, bz, 5.6, 2.2, a)) {
+                    if (architecture() < 0.6) hedge(bx, bz, a, 4.8)
+                    else bench(bx, bz, a)
+                }
+            }
         }
         const roof = h + 4 + (setback ? 3.4 : 0)
         add(solid, '#c3c4bf', x, z, roof, w - setback + 0.45, d - setback + 0.45, 0.49, a)
@@ -163,45 +243,156 @@ export function cityLayout({ view, center, layers }: MapProps & Layers) {
             )
         }
     }
-    function greens(x: number, z: number) {
-        const size = 0.72 + 0.28 * random()
-        if (!grid.reserve(x, z, 6 * size, 6 * size)) return
-        const h = (6.7 + random() * 2.8) * size
-        add(wood, '#625343', x, z, h * 0.31, 0.29, 0.29, h * 0.62)
-        for (let j = 0; j < 4; j++) {
-            const turn = j * 2.4
-            add(
-                wood,
-                '#625343',
-                x + 0.53 * Math.cos(turn),
-                z - 0.53 * Math.sin(turn),
-                h * (0.49 + j * 0.036),
-                0.118,
-                0.118,
-                2.5,
-                turn,
-                -0.44,
-            )
+    function bench(x: number, z: number, a: number) {
+        const at = (u: number, t: number) =>
+            [x + u * Math.cos(a) + t * Math.sin(a), z - u * Math.sin(a) + t * Math.cos(a)] as const
+        const metal = '#424e53'
+        for (const u of [-0.82, 0.82]) {
+            add(solid, metal, ...at(u, 0), 0.2, 0.09, 0.49, 0.4, a)
+            add(solid, metal, ...at(u, 0.25), 0.56, 0.08, 0.08, 0.68, a)
         }
-        const tint = ['#668943', '#7ca061', '#9cae52', '#5a915f'][Math.floor(random() * 4)]
-        for (let i = 0; i < 10; i++) {
-            const a = i * 2.4,
-                r = (i < 6 ? 1.13 : 0.48) * size
-            const k = size * (1.75 + random() * 1.07)
+        for (let j = 0; j < 4; j++)
+            add(solid, '#ac7750', ...at(0, -0.225 + 0.14 * j), 0.44, 2.12, 0.12, 0.08, a)
+        for (let j = 0; j < 3; j++)
+            add(solid, '#b68055', ...at(0, 0.19), 0.6 + 0.125 * j, 2.12, 0.06, 0.105, a)
+        site.shadows.push({ x, z, w: 1.95, d: 0.6, a })
+        for (const side of [-1, 1]) planter(...at(side * 1.85, 0), a)
+    }
+    function shrub(x: number, z: number, y: number, r: number, color: string) {
+        for (let i = 0; i < 5; i++) {
+            const b = planting() * Math.PI * 2,
+                k = r * (0.7 + planting() * 0.36)
             add(
                 leaf,
-                i % 3 === 0 ? '#95ad63' : tint,
-                x + Math.sin(a) * r,
-                z + Math.cos(a) * r,
-                h * (0.54 + 0.034 * i),
+                color,
+                x + Math.sin(b) * r * 0.27,
+                z + Math.cos(b) * r * 0.27,
+                y + (i === 0 ? 0.54 : 0.32) * r,
+                k,
                 k,
                 k * 0.96,
-                k * 1.04,
-                a,
-                random() * 1.12,
+                b,
+                planting() * 0.45,
             )
         }
-        add(leaf, '#739e54', x, z, 0.46, 2.7 * size, 1.9 * size, 1.32, random() * 5)
+    }
+    function planter(x: number, z: number, a: number) {
+        const h = 0.54 + details() * 0.18
+        add(pot, details() < 0.5 ? '#b3aba1' : '#73594b', x, z, h / 2, 0.86, 0.86, h, a)
+        add(pot, '#403630', x, z, h, 0.78, 0.78, 0.04, a)
+        shrub(x, z, h, 0.85 + details() * 0.26, details() < 0.4 ? '#925747' : '#688043')
+        site.shadows.push({ x, z, w: 0.83, d: 0.83, a })
+    }
+    function hedge(x: number, z: number, a: number, w: number) {
+        add(solid, '#a9a69b', x, z, 0.2, w, 1.36, 0.4, a)
+        add(solid, '#504638', x, z, 0.405, w - 0.19, 1.16, 0.04, a)
+        site.shadows.push({ x, z, w, d: 1.36, a })
+        const tint = planting() < 0.5 ? '#587344' : '#74904e'
+        for (let i = -w / 2 + 0.6; i < w / 2 - 0.2; i += 0.85)
+            shrub(x + i * Math.cos(a), z - i * Math.sin(a), 0.42, 0.81 + planting() * 0.32, tint)
+    }
+    function greens(x: number, z: number, a: number, tree: TreeSpecimen) {
+        const { species, rnd } = tree
+        const size = 0.77 + 0.23 * rnd()
+        if (!grid.reserve(x, z, 6 * size, 6 * size)) return
+        const { shape, wood: bark, leaves } = species
+        const spire = shape === 'spire',
+            narrow = shape === 'column',
+            hanging = shape === 'pendulous'
+        const h = species.height * size * (0.95 + 0.14 * rnd()),
+            radius = species.radius * size
+        const phase = rnd() * Math.PI * 2
+        const lean = radius * (spire ? 0.025 : 0.09 + 0.12 * rnd())
+        const tip = new Vector3(
+            x + Math.sin(phase) * lean,
+            h * species.leader,
+            z + Math.cos(phase) * lean,
+        )
+        const foot = new Vector3(x, 0, z)
+        function limb(p: Vector3, q: Vector3, diameter: number) {
+            const dx = q.x - p.x,
+                dz = q.z - p.z
+            add(
+                wood,
+                bark,
+                (p.x + q.x) / 2,
+                (p.z + q.z) / 2,
+                (p.y + q.y) / 2,
+                diameter,
+                diameter,
+                p.distanceTo(q),
+                Math.atan2(-dz, dx),
+                -Math.atan2(Math.hypot(dx, dz), q.y - p.y),
+            )
+        }
+        limb(foot, tip, species.girth * size)
+        const tint = rnd() < 0.5 ? 0 : 1
+        const count = spire || narrow ? 6 : 5
+        // Fork each scaffold into two smaller shoots. Keep all branches and
+        // leaf sprays inside the same two instanced batches across species.
+        for (let i = 0; i < count; i++) {
+            const t = i / count,
+                turn = phase + i * 2.4 + rnd() * 0.46
+            const reach =
+                radius * (0.6 + 0.29 * rnd()) * (spire ? 1 - t : narrow ? 0.84 - t * t : 1 - t ** 3)
+            const level = h * (species.base + t * (0.96 - species.base))
+            const branchDrop = spire ? 0.025 : narrow ? 0.15 : 0.19 + rnd() * 0.09
+            const origin = foot
+                .clone()
+                .lerp(tip, Math.min(0.98, (level / h - branchDrop) / species.leader))
+            const fork = new Vector3(
+                origin.x + Math.cos(turn) * reach * 0.51,
+                level - h * (spire ? 0.02 : 0.072),
+                origin.z - Math.sin(turn) * reach * 0.51,
+            )
+            limb(origin, fork, (0.15 - 0.064 * t) * size)
+            // Interior foliage bridges the space between sprays on adjacent limbs.
+            const core = radius * (spire ? 1.47 - t * 0.88 : narrow ? 1.37 : 1.17)
+            add(
+                leaf,
+                leaves[tint],
+                fork.x,
+                fork.z,
+                level,
+                core,
+                core * 0.85,
+                core * (narrow ? 1.68 : spire ? 1.07 : 0.96),
+                turn,
+                0.23 * Math.sin(turn),
+            )
+            for (const side of [-1, 1]) {
+                const angle = turn + side * (0.34 + 0.48 * rnd())
+                const reachTip = reach * (side === 1 ? 0.57 : 0.38)
+                const end = new Vector3(
+                    fork.x + Math.cos(angle) * reachTip,
+                    level + h * (side === 1 ? rnd() * 0.05 : 0.07 + rnd() * 0.04),
+                    fork.z - Math.sin(angle) * reachTip,
+                )
+                limb(fork, end, (0.075 - 0.024 * t) * size)
+                const width = radius * (0.87 + 0.32 * rnd()) * (spire ? 1.1 - t * 0.68 : 1)
+                const length =
+                    width *
+                    (narrow ? 1.78 : hanging ? 1.48 : spire ? 0.89 : shape === 'vase' ? 0.9 : 1)
+                add(
+                    leaf,
+                    leafColor(t),
+                    end.x,
+                    end.z,
+                    end.y - (hanging ? length * 0.24 : 0),
+                    width,
+                    width * 0.87,
+                    length,
+                    angle,
+                    (rnd() - 0.5) * 0.52 + (hanging ? 0.26 : 0),
+                )
+            }
+        }
+        function leafColor(t: number) {
+            return leaves[rnd() < 0.28 ? (t > 0.5 ? 2 : 0) : tint]
+        }
+        const length = planting() < 0.45 ? 5.3 : 2.6
+        site.beds.push({ x, z, a, w: length, d: 2.1 })
+        site.shadows.push({ x, z, a, w: 0.65, d: 0.65 })
     }
     function lamp(x: number, z: number, a: number) {
         if (!grid.reserve(x, z, 1, 3, a)) return
@@ -218,7 +409,9 @@ export function cityLayout({ view, center, layers }: MapProps & Layers) {
     const lots: { x: number; z: number; a: number }[] = []
     const roads = view.road_surfaces.filter((s) => !s.key.opposite && !s.is_junction_lane)
     roads.sort((a, b) => Number(b.kind === 'sidewalk') - Number(a.kind === 'sidewalk'))
+    const spacing = 9
     for (const s of roads) {
+        const treeAt = streetTree(s.key.road_id)
         const edge = s.outer_boundary
         let next = 3,
             index = 0
@@ -229,12 +422,18 @@ export function cityLayout({ view, center, layers }: MapProps & Layers) {
             if (!len) continue
             const normal = q.clone().sub(toThree(s.inner_boundary[i]).sub(center))
             const a = Math.atan2(normal.x, normal.z)
-            for (; next < len; next += 9, index++) {
+            for (; next < len; next += spacing, index++) {
                 const v = p.clone().lerp(q, next / len)
                 const dx = Math.sin(a),
                     dz = Math.cos(a)
                 if (index % 3 === 0) lamp(v.x + dx * 2.3, v.z + dz * 2.3, a)
-                else greens(v.x + dx * 3.9, v.z + dz * 3.9)
+                else
+                    greens(
+                        v.x + dx * 3.9,
+                        v.z + dz * 3.9,
+                        a,
+                        treeAt(index, Math.sign(s.key.lane_id)),
+                    )
                 lots.push({ x: v.x, z: v.z, a })
             }
             next -= len
@@ -243,8 +442,8 @@ export function cityLayout({ view, center, layers }: MapProps & Layers) {
     for (const distance of [20, 46, 74, 104]) {
         for (const { x, z, a } of lots) {
             const r = distance + random() * 5
-            building(x + r * Math.sin(a), z + r * Math.cos(a), a, distance > 30)
+            building(x + r * Math.sin(a), z + r * Math.cos(a), a, r)
         }
     }
-    return batches
+    return { batches, site }
 }

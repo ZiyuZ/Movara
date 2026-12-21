@@ -1,3 +1,35 @@
+# Start the simulation server and the web app. Ctrl+C stops both.
+[default]
+dev:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    command -v curl >/dev/null || { echo "curl is required to check server readiness" >&2; exit 1; }
+    (cd app && bun install --frozen-lockfile)
+
+    # Keep each service and its children in a separate process group.
+    services=()
+    stop_services() {
+        for pid in "${services[@]}"; do
+            kill -TERM -- "-$pid" 2>/dev/null || true
+        done
+        wait
+    }
+    trap stop_services EXIT
+    trap 'exit 0' INT
+    trap 'exit 143' TERM
+
+    setsid cargo server &
+    services+=("$!")
+    # A cold Cargo build can take longer than Vite startup.
+    until curl -fs --noproxy '*' --max-time 1 http://127.0.0.1:8765/api/health >/dev/null; do
+        kill -0 "${services[0]}" 2>/dev/null || { wait "${services[0]}"; exit 1; }
+        sleep 0.25
+    done
+    cd app
+    VITE_SERVER_URL='' setsid ./node_modules/.bin/vite --mode integrated --host 127.0.0.1 --port 5173 --strictPort &
+    services+=("$!")
+    wait -n
+
 rumdl *paths="AGENTS.md README.md README.zh-CN.md docs/en docs/zh docs/diagrams python/README.md":
     rumdl fmt {{ paths }}
     rumdl check --fix {{ paths }}
@@ -44,8 +76,9 @@ verify-traffic:
     cargo test --locked -p movara-scene --lib --test traffic_scene_acceptance --test pedestrian_scene_acceptance
     cargo test --locked -p movara-server --test road_session
 
+[positional-arguments]
 run-server *args:
-    cargo run --locked -p movara-server -- {{ args }}
+    cargo server "$@"
 
 test-scripts:
     python3 -m unittest discover -s scripts

@@ -32,10 +32,10 @@
 
 ### 共享仿真服务
 
-在仓库根目录运行 `just run-server`。在另一个终端执行 `curl http://127.0.0.1:8765/api/health`。预加载并实时运行港湾大道可使用以下命令。
+在仓库根目录运行 `cargo server` 单独启动后端。该别名执行 `cargo run --locked -p movara-server --`，`just run-server` 也调用此别名。另开终端执行 `curl http://127.0.0.1:8765/api/health` 检查状态。预加载并实时运行港湾大道可使用以下命令。
 
 ```sh
-just run-server --listen 127.0.0.1:8765 --scene assets/maps/HarborAvenue.movara.json --realtime --dt 0.02
+cargo server --scene assets/maps/HarborAvenue.movara.json --realtime
 ```
 
 默认锁步，可显式指定 `--lockstep`。`--scenario <路径>` 提供新会话的默认[实验初态](core/scenario_events.md#scenariojson-场景文件集成)。服务启动前校验默认初态，创建会话时校验提交的自定义初态。单步 `dt` 取值为 `0 < dt <= 1` 秒，转换为时钟周期后须大于零。
@@ -45,6 +45,8 @@ just run-server --listen 127.0.0.1:8765 --scene assets/maps/HarborAvenue.movara.
 Windows 浏览器通过回环地址访问 WSL 中的服务。默认允许来自 `localhost`、`127.0.0.1` 和 `[::1]` 各端口的 HTTP 与 HTTPS 页面。`--allow-origin http://localhost:5173` 将浏览器来源限制为这个确切值，同时作用于 HTTP 和 WebSocket。服务端可读取本机路径，角色由连接声明，部署范围限于可信环境。见[共享运行服务](platform.md#共享运行服务)。
 
 ### 前端应用联调（`app/`）
+
+准备好 Bun、Node.js 和 curl 后，在仓库根目录运行 `just`（等同于 `just dev`）。Bun 按锁文件安装依赖，Cargo 构建并启动仿真服务。健康检查通过后，Vite 在 <http://127.0.0.1:5173/> 提供工作台，将 HTTP 与 WebSocket 请求转发到本机 8765 端口。按 Ctrl+C 同时停止两个进程。连接已有服务时，可单独运行 `just dev-app`，通过 `VITE_SERVER_URL` 指定服务地址。
 
 正式前端位于根目录 `app/`，采用单一页面应用架构，使用 Bun 管理依赖与 Vite 开发服务器。详见[前端应用架构](workbench.md)。
 

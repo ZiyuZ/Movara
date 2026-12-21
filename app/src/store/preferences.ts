@@ -2,7 +2,10 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { ClientRole, Mode } from '@/generated'
 
+export type LightingQuality = 'performance' | 'balanced' | 'high'
+
 interface Preferences {
+    lighting: LightingQuality
     renderer: 'auto' | 'webgl'
     city: boolean
     modelQuality: 'auto' | 'geometry'
@@ -17,6 +20,7 @@ export const usePreferences = create<Preferences>()(
     persist<Preferences>(
         () => ({
             renderer: 'auto',
+            lighting: 'balanced',
             city: true,
             modelQuality: 'auto',
             ortho: true,

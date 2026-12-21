@@ -36,14 +36,16 @@ The world is grounded in physical space, object geometry, and continuous motion,
 
 ## Run on Linux
 
-With stable Rust and a native linker, validate Harbor Avenue and start a lockstep server. See the [development guide](docs/zh/development.md) for test dependencies.
+With stable Rust, a native linker, just, Bun, Node.js and curl installed, run `just` from the repository root. Open [the workbench](http://127.0.0.1:5173/) and choose a project. Press Ctrl+C to stop both Vite and the simulation server.
+
+To run the backend on its own, use `cargo server`. To validate Harbor Avenue and preload it in lockstep mode, run the following commands. See the [development guide](docs/zh/development.md) for test dependencies.
 
 ```sh
 cargo run --locked -p movara-scene -- assets/maps/HarborAvenue.movara.json validate
-cargo run --locked -p movara-server -- --lockstep --scene assets/maps/HarborAvenue.movara.json
+cargo server --lockstep --scene assets/maps/HarborAvenue.movara.json
 ```
 
-For an empty host, run `cargo run --locked -p movara-server`. Check `http://127.0.0.1:8765/api/health` and list sessions at `/api/sessions`. Use `--realtime` for automatic stepping. See the [HTTP and WebSocket protocol](docs/zh/platform.md#共享运行服务).
+Check `http://127.0.0.1:8765/api/health` and list sessions at `/api/sessions`. Use `--realtime` for automatic stepping. See the [HTTP and WebSocket protocol](docs/zh/platform.md#共享运行服务).
 
 In Rust, `parse_xodr` reads OpenDRIVE into an `XodrDocument`. Use `RoadNetwork::from_xodr` to build a network or `RoadProject::from_xodr` to create an editable project. Start a simulation with `World::new(network, config, seed)` using a `WorldConfig`. A `Session` tracks the clock and state version. For repeated runs, share an `Arc<CompiledMap>` through `World::from_compiled_map`. Clients can request geometry with `GET /api/projects/{id}/network-view`.
 

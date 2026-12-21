@@ -51,18 +51,39 @@ export function streetTextures() {
     return { lawn, stone: tile(stone, false) }
 }
 
-export function foliage() {
-    const ctx = canvas(512),
-        rand = sequence(270)
-    ctx.fillStyle = '#7b846a'
-    ctx.fillRect(0, 0, 512, 512)
-    for (let i = 0; i < 18000; i++) {
-        const x = rand() * 512,
-            y = rand() * 512
-        const k = Math.floor(76 + rand() * 179)
-        ctx.fillStyle = 'rgb(' + k + ',' + k + ',' + Math.floor(k * 0.82) + ')'
+// A distant city panorama for view-dependent window reflections. The horizon
+// is shared by all facades, without rendering a cube camera per building.
+export function skyline() {
+    const ctx = canvas(1024),
+        rand = sequence(734)
+    ctx.canvas.height = 512
+    const sky = ctx.createLinearGradient(0, 0, 0, 512)
+    sky.addColorStop(0, '#799ab8')
+    sky.addColorStop(0.47, '#dae6ed')
+    sky.addColorStop(0.5, '#ced9db')
+    sky.addColorStop(0.51, '#606d6f')
+    sky.addColorStop(1, '#465259')
+    ctx.fillStyle = sky
+    ctx.fillRect(0, 0, 1024, 512)
+    for (let layer = 0; layer < 2; layer++) {
+        for (let x = 0; x < 1024;) {
+            const w = 13 + Math.floor(rand() * 52)
+            const h = 24 + Math.floor(rand() ** 2 * 118)
+            ctx.fillStyle = layer ? '#526777' : '#94a6af'
+            ctx.fillRect(x, 263 - h, w, h)
+            ctx.fillStyle = layer ? '#8296a0' : '#b6c5ce'
+            ctx.fillRect(x, 263 - h, w * 0.26, h)
+            for (let y = 266 - h; y < 260; y += 7) {
+                ctx.fillStyle = 'rgba(28,40,53,.38)'
+                ctx.fillRect(x + 1, y, w - 2, 4)
+            }
+            x += w + Math.floor(6 + rand() * 51)
+        }
+    }
+    for (let i = 0; i < 240; i++) {
+        ctx.fillStyle = rand() > 0.5 ? '#435750' : '#324443'
         ctx.beginPath()
-        ctx.ellipse(x, y, 2 + rand() * 3, 3 + rand() * 7, rand() * Math.PI, 0, 2 * Math.PI)
+        ctx.arc(rand() * 1024, 247 + rand() * 17, 4 + rand() * 13, 0, Math.PI * 2)
         ctx.fill()
     }
     return tile(ctx)

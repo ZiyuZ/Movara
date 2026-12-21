@@ -1,4 +1,5 @@
 import { MeshStandardNodeMaterial } from 'three/webgpu'
+import { siteTexture, type SitePlan } from './streetscape'
 import { groundNodes } from './terrain'
 import { frameBuffer } from '@/store/frameBuffer'
 import { useTheme } from '@/store/theme'
@@ -17,7 +18,14 @@ const landscape = new Color('#798b80'),
     map = new Color('#1d262e'),
     day = new Color('#a5b69d'),
     paper = new Color('#edf1f3')
-export function RoadNetworkMesh({ view, center, layers }: MapProps & Layers) {
+export function RoadNetworkMesh({
+    view,
+    center,
+    layers,
+    site,
+}: MapProps & Layers & { site?: SitePlan }) {
+    const land = useMemo(() => (site ? siteTexture(site) : undefined), [site])
+    useEffect(() => () => land?.map.dispose(), [land])
     const { lawn, stone } = useMemo(streetTextures, [])
     useEffect(
         () => () => {
@@ -34,7 +42,7 @@ export function RoadNetworkMesh({ view, center, layers }: MapProps & Layers) {
         frost,
         terrain: grass,
         road,
-    } = useMemo(() => groundNodes(stone, lawn), [stone, lawn])
+    } = useMemo(() => groundNodes(stone, lawn, land), [stone, lawn, land])
     const terrain = useRef<MeshStandardNodeMaterial>(null)
     useFrame(({ camera }) => {
         if (!useCamera.getState().street) return
@@ -54,7 +62,7 @@ export function RoadNetworkMesh({ view, center, layers }: MapProps & Layers) {
     })
     return (
         <>
-            {/* The landscape is a backdrop. It never competes with the road in the depth buffer. */}
+            {/* Keep landscape depth for contact shading under street furniture. */}
             <mesh
                 renderOrder={-1}
                 rotation={[-Math.PI / 2, 0, 0]}
@@ -62,7 +70,14 @@ export function RoadNetworkMesh({ view, center, layers }: MapProps & Layers) {
                 receiveShadow
             >
                 <planeGeometry args={[12000, 12000]} />
-                <Standard ref={terrain} colorNode={grass} roughness={1} depthWrite={false} />
+                <Standard
+                    key={land?.map.uuid}
+                    ref={terrain}
+                    colorNode={grass}
+                    roughness={1}
+                    polygonOffset
+                    polygonOffsetUnits={4}
+                />
             </mesh>
             {layers.map(({ positions, colors }, i) => (
                 <mesh key={i} receiveShadow renderOrder={i}>

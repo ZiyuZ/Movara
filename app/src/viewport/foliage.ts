@@ -1,0 +1,195 @@
+import {
+    BufferGeometry,
+    CanvasTexture,
+    Float32BufferAttribute,
+    SRGBColorSpace,
+    Vector3,
+} from 'three'
+import { canvas, sequence } from './textures'
+
+// A transparent spray of twigs and leaves. Keep gaps through the crown so its
+// silhouette and cast shadow resolve into individual sprays at street level.
+export function foliage() {
+    const ctx = canvas(512),
+        random = sequence(72)
+    ctx.lineCap = 'round'
+    function branch(x: number, y: number, a: number, length: number, depth: number) {
+        const dx = Math.cos(a) * length,
+            dy = Math.sin(a) * length
+        ctx.strokeStyle = depth === 0 ? '#716848' : '#695c42'
+        ctx.lineWidth = 1.2 + depth * 1.4
+        ctx.beginPath()
+        ctx.moveTo(x, y)
+        ctx.lineTo(x + dx, y + dy)
+        ctx.stroke()
+        if (depth) {
+            for (let i = 0; i < 5; i++) {
+                const t = 0.37 + i * 0.15
+                const angle =
+                    a +
+                    (i === 4 ? random() * 0.32 - 0.16 : (i % 2 ? 1 : -1) * (0.46 + random() * 0.6))
+                branch(x + dx * t, y + dy * t, angle, length * (0.47 + random() * 0.3), depth - 1)
+            }
+            return
+        }
+        for (let j = 0; j < 6; j++) {
+            const t = 0.22 + random() * 0.84
+            const l = 9 + random() * 14
+            const value = Math.floor(149 + random() * 104)
+            ctx.fillStyle = 'rgb(' + value + ',' + value + ',' + Math.round(value * 0.86) + ')'
+            ctx.beginPath()
+            ctx.ellipse(
+                x + dx * t + (random() - 0.5) * 29,
+                y + dy * t + (random() - 0.5) * 30,
+                l,
+                l * (0.32 + random() * 0.3),
+                a + (random() - 0.5) * 2.6,
+                0,
+                Math.PI * 2,
+            )
+            ctx.fill()
+        }
+    }
+    for (let i = 0; i < 7; i++) branch(256, 262, i * 2.4, 90 + random() * 32, 2)
+    const map = new CanvasTexture(ctx.canvas)
+    map.colorSpace = SRGBColorSpace
+    map.anisotropy = 4
+    return map
+}
+
+// Tilt overlapping foliage cards in all directions, with outward shading normals.
+export function crownGeometry() {
+    const positions: number[] = [],
+        normals: number[] = [],
+        uvs: number[] = [],
+        indices: number[] = [],
+        colors: number[] = []
+    const rand = sequence(352)
+    const up = new Vector3(0, 1, 0)
+    const count = 9
+    for (let i = 0; i < count; i++) {
+        const y = ((i + 0.5) * 2) / count - 1
+        const a = i * 2.4,
+            r = Math.sqrt(1 - y * y)
+        const axis = new Vector3(Math.cos(a) * r, y, Math.sin(a) * r)
+        const side = new Vector3()
+            .crossVectors(up, axis)
+            .normalize()
+            .applyAxisAngle(axis, rand() * Math.PI)
+        const top = new Vector3().crossVectors(axis, side)
+        const origin = axis.clone().multiplyScalar(0.14 + rand() * 0.23)
+        const scale = 0.31 + rand() * 0.17
+        for (const [u, v] of [
+            [0, 0],
+            [1, 0],
+            [1, 1],
+            [0, 1],
+        ]) {
+            const p = origin
+                .clone()
+                .addScaledVector(side, (2 * u - 1) * scale)
+                .addScaledVector(top, (2 * v - 1) * scale)
+            const normal = p.clone().addScaledVector(axis, 0.12).normalize()
+            positions.push(...p.toArray())
+            normals.push(...normal.toArray())
+            uvs.push(u, v)
+            const shade = 0.96 + p.y * 0.35
+            colors.push(shade, shade, shade)
+        }
+        const n = i * 4
+        indices.push(n, n + 1, n + 2, n, n + 2, n + 3)
+    }
+    const g = new BufferGeometry()
+    g.setAttribute('position', new Float32BufferAttribute(positions, 3))
+    g.setAttribute('normal', new Float32BufferAttribute(normals, 3))
+    g.setAttribute('color', new Float32BufferAttribute(colors, 3))
+    g.setAttribute('uv', new Float32BufferAttribute(uvs, 2))
+    g.setIndex(indices)
+    return g
+}
+
+export function bark() {
+    const ctx = canvas(256),
+        random = sequence(43)
+    ctx.fillStyle = '#dad3cc'
+    ctx.fillRect(0, 0, 256, 256)
+    for (let i = 0; i < 1300; i++) {
+        ctx.fillStyle = random() < 0.4 ? '#ffffff52' : '#41291835'
+        ctx.fillRect(random() * 256, random() * 256 - 20, 0.7 + random() * 3, 4 + random() * 34)
+    }
+    const map = new CanvasTexture(ctx.canvas)
+    map.colorSpace = SRGBColorSpace
+    return map
+}
+
+// Heights and radii in metres, crown base and leader height relative to the tree.
+// Use one palette per specimen, with a lighter flush on the upper shoots.
+const species = [
+    {
+        shape: 'vase',
+        height: 9.8,
+        radius: 2.65,
+        base: 0.59,
+        leader: 0.53,
+        girth: 0.41,
+        wood: '#786854',
+        leaves: ['#577c45', '#748e3d', '#91a650'],
+    },
+    {
+        shape: 'column',
+        height: 12.2,
+        radius: 1.65,
+        base: 0.32,
+        leader: 0.9,
+        girth: 0.31,
+        wood: '#95816b',
+        leaves: ['#58754b', '#718d4d', '#a5ae5c'],
+    },
+    {
+        shape: 'dome',
+        height: 8.1,
+        radius: 2.83,
+        base: 0.52,
+        leader: 0.61,
+        girth: 0.48,
+        wood: '#625546',
+        leaves: ['#496f46', '#658144', '#8c9d4c'],
+    },
+    {
+        shape: 'pendulous',
+        height: 9.2,
+        radius: 2.45,
+        base: 0.54,
+        leader: 0.72,
+        girth: 0.32,
+        wood: '#bdafa0',
+        leaves: ['#688751', '#82a060', '#a5b76b'],
+    },
+    {
+        shape: 'spire',
+        height: 10.6,
+        radius: 2.46,
+        base: 0.31,
+        leader: 0.94,
+        girth: 0.37,
+        wood: '#73624f',
+        leaves: ['#355c4c', '#426a59', '#537e63'],
+    },
+] as const
+
+// One dominant species per road. Individual plants have their own random stream
+// so changing a branch count never changes the planting plan down the street.
+export type TreeSpecimen = { species: (typeof species)[number]; rnd: () => number }
+
+export function streetTree(road: string) {
+    let seed = 0
+    for (const letter of road) seed = (Math.imul(seed, 31) + letter.charCodeAt(0)) >>> 0
+    const dominant = seed % species.length
+    return (station: number, side: number) => {
+        const rnd = sequence(
+            Math.imul(seed + 1, 73856093) ^ Math.imul(station + 1, 19349663) ^ side,
+        )
+        const offset = rnd() < 0.69 ? 0 : 1 + Math.floor(rnd() * (species.length - 1))
+        return { species: species[(dominant + offset) % species.length], rnd }
+    }
+}

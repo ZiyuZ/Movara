@@ -41,7 +41,21 @@ function detail(map: Texture, metres: number) {
     const near = smoothstep(14, 105, positionView.length()).oneMinus()
     return { base, near, grain: mix(second.rgb, base.rgb, near.mul(0.62)) }
 }
-export function groundNodes(stone: Texture, lawn: Texture) {
+function plaza(stone: Texture, land: { map: Texture; span: number }) {
+    const p = positionWorld.xz
+    const mask = texture(land.map, p.div(land.span).add(0.5))
+    const paved = smoothstep(0.29, 0.71, mask.r.div(mask.g.max(0.001)))
+    const near = smoothstep(22, 95, positionView.length()).oneMinus()
+    const slab = texture(stone, p.div(6.4))
+    const grain = slab.g.sub(0.5).mul(near)
+    const surround = mask.b.div(mask.g.max(0.001)).saturate()
+    const color = vec3(0.41, 0.397, 0.368)
+        .mul(grain.mul(1.6).add(1))
+        .mul(surround.mul(-0.41).add(1))
+    return { color, paved, shade: mask.g }
+}
+
+export function groundNodes(stone: Texture, lawn: Texture, land?: { map: Texture; span: number }) {
     const wet = uniform(0),
         water = uniform(0),
         frost = uniform(0)
@@ -49,11 +63,13 @@ export function groundNodes(stone: Texture, lawn: Texture) {
     const grass = detail(lawn, 5.6)
     const tint = fbm(p.div(38))
     const turf = mix(vec3(0.51, 0.59, 0.31), grass.grain, grass.near).mul(tint.mul(0.45).add(1))
+    const paving = land && plaza(stone, land)
+    const green = materialColor.rgb.mul(turf)
     const terrain = mix(
-        materialColor.rgb.mul(turf),
+        paving ? mix(green, paving.color.mul(wet.mul(-0.32).add(1)), paving.paved) : green,
         vec3(0.64, 0.71, 0.78),
         frost.mul(tint.mul(0.37).add(0.92)).saturate(),
-    )
+    ).mul(paving?.shade ?? 1)
 
     const { base, grain, near } = detail(stone, 4)
     const paint = attribute('color', 'vec3')
@@ -72,7 +88,10 @@ export function groundNodes(stone: Texture, lawn: Texture) {
     const compact = grain.b.sub(0.5).mul(near)
     const snow = frost.mul(field.mul(0.58).add(0.88)).mul(asphalt.select(0.78, 1)).saturate()
     const shade = wet.mul(0.42).add(damp.mul(0.12)).add(pool.mul(0.16)).oneMinus()
-    const road = paint.mul(grit.add(1)).mul(shade)
+    const road = paint
+        .mul(grit.add(1))
+        .mul(shade)
+        .mul(asphalt.select(field.mul(0.29).add(1), 1))
     const sheen = normalView.dot(positionViewDirection).abs().saturate().oneMinus().pow(2).mul(pool)
     const colorNode = mix(
         road.add(vec3(0.105, 0.14, 0.18).mul(sheen)),

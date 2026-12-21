@@ -129,6 +129,16 @@ export function Settings() {
                                 onChange={(renderer) => save({ renderer })}
                             />
                             <h4>{t('3D street')}</h4>
+                            <Choice
+                                label={t('Lighting quality')}
+                                value={p.lighting}
+                                options={[
+                                    ['performance', t('Performance')],
+                                    ['balanced', t('Balanced')],
+                                    ['high', t('High')],
+                                ]}
+                                onChange={(lighting) => save({ lighting })}
+                            />
                             <label className="setting-row">
                                 {t('Buildings and vegetation')}
                                 <Switch

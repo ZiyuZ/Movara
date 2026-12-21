@@ -539,10 +539,22 @@ button.example:hover {
 .example svg:last-child {
     color: var(--muted-foreground);
 }
+.viewport-controls {
+    position: absolute;
+    inset: auto calc(var(--right) + 10px) calc(var(--bottom) + 10px) calc(var(--left) + 10px);
+    container-type: inline-size;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: flex-end;
+    gap: 8px;
+    pointer-events: none;
+    transition: left var(--slide), right var(--slide), bottom var(--slide);
+}
 .view-tools,
 .drive-bar,
 .collision {
-    position: absolute;
+    pointer-events: auto;
     display: flex;
     align-items: center;
     gap: 2px;
@@ -553,11 +565,8 @@ button.example:hover {
     font-size: 11.5px;
 }
 .view-tools {
-    right: calc(var(--right) + 12px);
-    bottom: calc(var(--bottom) + 12px);
-    transition:
-        right var(--slide),
-        bottom var(--slide);
+    order: 2;
+    flex: none;
     box-shadow: 0 1px 6px #08182c18;
 }
 .view-tools svg.needle {
@@ -565,9 +574,10 @@ button.example:hover {
     height: 18px;
 }
 .map-scale {
-    position: absolute;
-    left: calc(var(--left) + 16px);
-    bottom: calc(var(--bottom) + 16px);
+    order: 1;
+    flex: none;
+    margin-left: 4px;
+    margin-right: auto;
     font:
         11px 'JetBrains Mono Variable',
         monospace;
@@ -578,10 +588,7 @@ button.example:hover {
     text-shadow:
         0 0 3px var(--background),
         0 0 4px var(--background);
-    transition:
-        opacity 0.2s,
-        left var(--slide),
-        bottom var(--slide);
+    transition: opacity 0.2s;
     opacity: 0;
 }
 .map-scale:after {
@@ -593,10 +600,7 @@ button.example:hover {
     box-shadow: 0 1px 1px var(--background);
     margin-top: 2px;
 }
-.viewport:has(.drive-bar) :is(.view-tools, .map-scale) {
-    bottom: calc(var(--bottom) + 68px);
-}
-.stage:has([data-separator='active']) :is(.map-scale, .view-tools, .drive-bar, .bottom-dock) {
+.stage:has([data-separator='active']) :is(.viewport-controls, .bottom-dock) {
     transition: none;
 }
 .viewport [data-slot='toggle-group-item'] {
@@ -786,8 +790,8 @@ footer span.online::before {
 .Yellow {
     color: light-dark(#c87b00, #ffcc61);
 }
-.drive-bar,
 .collision {
+    position: absolute;
     left: var(--left);
     right: var(--right);
     margin-inline: auto;
@@ -809,8 +813,14 @@ footer span.online::before {
     font-weight: 600;
 }
 .drive-bar {
-    padding: 7px 12px;
-    gap: 12px;
+    order: 1;
+    margin-inline: auto;
+    flex: 0 0 auto;
+    max-width: 100%;
+    justify-content: center;
+    flex-wrap: wrap;
+    padding: 6px 9px;
+    gap: 8px;
     backdrop-filter: blur(14px);
     box-shadow: 0 2px 12px #08182722;
     background: color-mix(in srgb, var(--background) 91%, transparent);
@@ -1028,17 +1038,30 @@ aside .static-summary .property {
     }
 }
 
-@media (max-width: 1060px) {
+/* Let the available canvas width (after docks) decide when the HUD wraps. */
+.viewport-controls:has(.drive-bar) .map-scale {
+    order: 0;
+    margin-right: 0;
+}
+@container (max-width: 940px) {
     .drive-bar {
         gap: 5px;
         padding-inline: 6px;
     }
-    .viewport:has(.drive-bar) :is(.view-tools, .map-scale) {
-        bottom: calc(var(--bottom) + 98px);
+    .drive-bar .gauges {
+        width: 46px;
+    }
+    .viewport-controls .view-tools [data-slot='toggle-group-item'] {
+        padding-inline: 5px;
+    }
+    .viewport-controls:has(.drive-bar) .map-scale {
+        position: absolute;
+        left: 0;
+        bottom: calc(100% + 6px);
     }
 }
 @media (prefers-reduced-motion: reduce) {
-    .stage :is(.sheet, .bottom-dock, .drawer, .drive-bar, .map-scale, .view-tools) {
+    .stage :is(.sheet, .bottom-dock, .drawer, .viewport-controls, .map-scale) {
         transition: none;
     }
 }

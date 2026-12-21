@@ -1,12 +1,26 @@
 import { MeshStandardNodeMaterial } from 'three/webgpu'
-import { attribute, normalGeometry, vec2, uv, texture, materialEmissive, varying } from 'three/tsl'
+import {
+    positionWorld,
+    cameraPosition,
+    normalWorld,
+    equirectUV,
+    mix,
+    smoothstep,
+    attribute,
+    normalGeometry,
+    vec2,
+    uv,
+    texture,
+    materialEmissive,
+    varying,
+} from 'three/tsl'
 import { type Ref, useLayoutEffect, useMemo, useRef } from 'react'
 import { extend, useFrame } from '@react-three/fiber'
-import { Color, InstancedMesh, MathUtils } from 'three'
+import { Color, InstancedMesh, MathUtils, DoubleSide, FrontSide, type Texture } from 'three'
 import { frameBuffer } from '@/store/frameBuffer'
-import type { Layers, MapProps } from './RoadNetworkMesh'
-import { cityLayout } from './cityLayout'
-import { canvas, foliage, sequence, tile } from './textures'
+import type { cityLayout } from './cityLayout'
+import { crownGeometry, foliage, bark } from './foliage'
+import { canvas, sequence, tile, skyline } from './textures'
 
 const Standard = extend(MeshStandardNodeMaterial)
 function facade(curtain: boolean) {
@@ -62,19 +76,32 @@ function facade(curtain: boolean) {
     return { map: tile(ctx), emissiveMap: tile(lit) }
 }
 
-type Batches = ReturnType<typeof cityLayout>
+type Batches = ReturnType<typeof cityLayout>['batches']
 function Block({
     kind,
     items,
     material,
+    panorama,
 }: {
     kind: keyof Batches
     items: Batches[keyof Batches]
+    panorama: Texture
     material?: Ref<MeshStandardNodeMaterial>
 }) {
     const mesh = useRef<InstancedMesh>(null)
-    const canopy = useMemo(() => (kind === 'leaf' ? foliage() : undefined), [kind])
-    useLayoutEffect(() => () => canopy?.dispose(), [canopy])
+    const canopy = kind === 'leaf'
+    const surface = useMemo(
+        () => (canopy ? foliage() : kind === 'wood' ? bark() : undefined),
+        [kind, canopy],
+    )
+    const crown = useMemo(() => (kind === 'leaf' ? crownGeometry() : undefined), [kind])
+    useLayoutEffect(
+        () => () => {
+            surface?.dispose()
+            crown?.dispose()
+        },
+        [surface, crown],
+    )
     const maps = useMemo(
         () => (kind === 'glass' || kind === 'stone' ? facade(kind === 'glass') : null),
         [kind],
@@ -98,12 +125,35 @@ function Block({
         const span = normalGeometry.x.abs().greaterThan(0.5).select(size.y, size.x)
         const offset = vec2(size.w.mod(8), size.w.div(8).floor())
         const coords = varying(uv().mul(vec2(span, size.z).max(1)).add(offset).mul(0.125))
+        // Exclude sills, frames, mullions and transoms from the glass.
+        const curtain = kind === 'glass'
+        const pane = coords.mul(8).fract().mul(128)
+        const u = pane.x.sub(64).abs(),
+            v = pane.y
+                .negate()
+                .add(128)
+                .sub(curtain ? 7 : 19)
+        const height = curtain ? 103 : 77
+        const glass = smoothstep(1, 3, u)
+            .mul(smoothstep(curtain ? 59 : 48, curtain ? 61 : 50, u).oneMinus())
+            .mul(smoothstep(4, 6, v))
+            .mul(smoothstep(height - 2, height, v).oneMinus())
+            .mul(smoothstep(0, 2, v.sub(height * 0.26 + 1).abs()))
+        const incident = positionWorld.sub(cameraPosition).normalize()
+        const ray = incident.reflect(normalWorld)
+        const reflected = texture(panorama, equirectUV(ray)).rgb
+        const fresnel = incident.dot(normalWorld).abs().oneMinus().pow(3)
         return {
             data,
-            color: texture(maps.map, coords).rgb,
+            color: mix(
+                texture(maps.map, coords).rgb,
+                reflected,
+                glass.mul(fresnel.mul(0.28).add(0.56)),
+            ),
+            roughness: mix(0.83, 0.24, glass),
             emission: texture(maps.emissiveMap, coords).rgb.mul(materialEmissive),
         }
-    }, [items, maps])
+    }, [items, maps, kind, panorama])
     useLayoutEffect(
         () => () => {
             maps?.map.dispose()
@@ -130,10 +180,12 @@ function Block({
             castShadow
             receiveShadow
         >
-            {kind === 'leaf' ? (
-                <icosahedronGeometry args={[0.5, 1]} />
+            {crown ? (
+                <primitive object={crown} attach="geometry" />
+            ) : kind === 'pot' ? (
+                <cylinderGeometry args={[0.5, 0.37, 1, 16]} />
             ) : kind === 'wood' || kind === 'pole' ? (
-                <cylinderGeometry args={[0.37, 0.55, 1, 8]} />
+                <cylinderGeometry args={[0.37, 0.55, 1, kind === 'wood' ? 5 : 8]} />
             ) : (
                 <boxGeometry>
                     {windows && (
@@ -146,12 +198,14 @@ function Block({
             )}
             <Standard
                 ref={material}
-                map={canopy}
-                bumpMap={canopy}
-                bumpScale={0.025}
+                map={surface}
+                side={canopy ? DoubleSide : FrontSide}
+                alphaTest={canopy ? 0.33 : 0}
+                vertexColors={canopy}
                 colorNode={windows?.color}
                 emissiveNode={windows?.emission}
-                roughness={maps ? 0.47 : 0.84}
+                roughness={0.84}
+                roughnessNode={windows?.roughness}
                 metalness={kind === 'glass' ? 0.26 : kind === 'pole' ? 0.55 : 0.04}
                 emissive={maps ? 'white' : kind === 'light' ? '#ffe4ad' : 'black'}
                 emissiveIntensity={0}
@@ -159,13 +213,9 @@ function Block({
         </instancedMesh>
     )
 }
-export function CityEnvironment({
-    view,
-    center,
-    layers,
-    active,
-}: MapProps & Layers & { active: boolean }) {
-    const batches = useMemo(() => cityLayout({ view, center, layers }), [view, center, layers])
+export function CityEnvironment({ batches, active }: { batches: Batches; active: boolean }) {
+    const panorama = useMemo(skyline, [])
+    useLayoutEffect(() => () => panorama.dispose(), [panorama])
     const glass = useRef<MeshStandardNodeMaterial>(null)
     const stone = useRef<MeshStandardNodeMaterial>(null)
     const light = useRef<MeshStandardNodeMaterial>(null)
@@ -185,7 +235,13 @@ export function CityEnvironment({
     return (Object.keys(batches) as (keyof Batches)[]).map(
         (kind) =>
             batches[kind].length > 0 && (
-                <Block key={kind} kind={kind} items={batches[kind]} material={materials[kind]} />
+                <Block
+                    panorama={panorama}
+                    key={kind}
+                    kind={kind}
+                    items={batches[kind]}
+                    material={materials[kind]}
+                />
             ),
     )
 }

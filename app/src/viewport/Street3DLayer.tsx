@@ -1,6 +1,7 @@
 import { CityEnvironment } from './CityEnvironment'
 import { usePreferences } from '@/store/preferences'
-import { useLayoutEffect } from 'react'
+import { cityLayout } from './cityLayout'
+import { useLayoutEffect, useMemo } from 'react'
 import { useThree } from '@react-three/fiber'
 import { type PerspectiveCamera } from 'three'
 import { RoadNetworkMesh, type MapProps, type Layers } from './RoadNetworkMesh'
@@ -17,6 +18,10 @@ export default function Street3DLayer({
 }: MapProps & Layers & { active: boolean; camera: PerspectiveCamera }) {
     const gl = useThree((s) => s.gl)
     const city = usePreferences((s) => s.city)
+    const layout = useMemo(
+        () => (city ? cityLayout({ view, center, layers }) : null),
+        [view, center, layers, city],
+    )
     useLayoutEffect(() => {
         gl.shadowMap.enabled = active
         return () => {
@@ -26,10 +31,8 @@ export default function Street3DLayer({
     return (
         <>
             <group name="street" visible={active}>
-                <RoadNetworkMesh view={view} center={center} layers={layers} />
-                {city && (
-                    <CityEnvironment view={view} center={center} layers={layers} active={active} />
-                )}
+                <RoadNetworkMesh view={view} center={center} layers={layers} site={layout?.site} />
+                {layout && <CityEnvironment batches={layout.batches} active={active} />}
                 <TrafficSignals view={view} center={center} />
                 <DynamicActors center={center} />
             </group>

@@ -39,14 +39,16 @@ Movara 面向自主式交通系统研究，支持机动车、非机动车与行�
 
 ## 在 Linux 上运行
 
-准备 Rust stable 和本机链接器后，运行以下命令验证港湾大道并启动锁步服务器。参见[开发指南](docs/zh/development.md)和[最小实验](docs/zh/core/prototype.md)。
+准备 Rust stable、本机链接器、just、Bun、Node.js 和 curl 后，在仓库根目录运行 `just`。打开[工作台](http://127.0.0.1:5173/) 选择工程。按 Ctrl+C 同时停止 Vite 和仿真服务。
+
+单独启动后端可运行 `cargo server`。以下命令验证港湾大道并以锁步模式预加载该工程。参见[开发指南](docs/zh/development.md)和[最小实验](docs/zh/core/prototype.md)。
 
 ```sh
 cargo run --locked -p movara-scene -- assets/maps/HarborAvenue.movara.json validate
-cargo run --locked -p movara-server -- --lockstep --scene assets/maps/HarborAvenue.movara.json
+cargo server --lockstep --scene assets/maps/HarborAvenue.movara.json
 ```
 
-运行 `cargo run --locked -p movara-server` 可空载启动。访问 `http://127.0.0.1:8765/api/health` 检查状态，通过 `/api/sessions` 列出会话。自动推进时使用 `--realtime`。参见[共享运行服务](docs/zh/platform.md#共享运行服务)。
+访问 `http://127.0.0.1:8765/api/health` 检查状态，通过 `/api/sessions` 列出会话。自动推进时使用 `--realtime`。参见[共享运行服务](docs/zh/platform.md#共享运行服务)。
 
 Rust 接口通过 `parse_xodr` 将 OpenDRIVE 解析为 `XodrDocument`。用 `RoadNetwork::from_xodr` 构建路网，或用 `RoadProject::from_xodr` 创建可编辑工程。将路网、`WorldConfig` 和种子传给 `World::new`，再由 `Session` 管理仿真时钟和状态版本。批量推演可通过 `World::from_compiled_map` 共享 `Arc<CompiledMap>`。客户端用 `GET /api/projects/{id}/network-view` 单独读取路网几何。
 
