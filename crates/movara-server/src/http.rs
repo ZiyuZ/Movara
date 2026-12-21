@@ -87,7 +87,7 @@ pub struct Host {
 
 impl Host {
     pub fn with_assets(mut self, root: &std::path::Path) -> std::io::Result<Self> {
-        self.assets = Arc::new(crate::assets::Library::scan(root)?);
+        self.assets = Arc::new(crate::assets::Library::new(root)?);
         Ok(self)
     }
     pub fn new(mode: Mode, dt: f64, scenario: Option<ScenarioConfig>) -> Result<Self, ApiError> {

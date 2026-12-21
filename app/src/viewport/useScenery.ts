@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Mesh, type Group } from 'three'
+import { Mesh, Matrix4, Vector3, type Group } from 'three'
 import { toast } from 'sonner'
 import i18n from 'i18next'
 import { apiBase } from '@/api/http'
@@ -7,10 +7,60 @@ import type { AssetManifest } from '@/generated'
 import { usePreferences } from '@/store/preferences'
 import { usePreparation } from '@/store/loading'
 import { load, release } from './models'
-import type { cityLayout } from './cityLayout'
+import { species } from './foliage'
+import { pack, type Batch, type cityLayout } from './cityLayout'
 import type { Layers, MapProps } from './RoadNetworkMesh'
 
-type Scenery = { model?: Group; layout?: ReturnType<typeof cityLayout> }
+type Scenery = {
+    model?: Group
+    layout?: ReturnType<typeof cityLayout>
+    anchors?: ReturnType<typeof attachments>
+}
+
+// Read world matrices after centering, including any nested Blender transforms.
+function attachments(model: Group) {
+    const blocks = new Map<string, Batch[]>()
+    const lamps: import('./streetscape').SitePlan['lamps'] = []
+    const origin = new Vector3()
+    model.updateMatrixWorld(true)
+    model.traverse((node) => {
+        const {
+            movara,
+            radius,
+            height,
+            yaw = 0,
+            tint,
+            species: index = 0,
+            intensity = 1,
+        } = node.userData
+        if (movara !== 'tree' && movara !== 'lamp') return
+        const { x, z } = origin.setFromMatrixPosition(node.matrixWorld)
+        if (movara === 'lamp') {
+            lamps.push({ x, z, a: yaw, radius: radius ?? 16, intensity })
+        } else if (species[index] && radius > 0 && height > 0) {
+            // Bound each batch separately so off-camera streets can be culled.
+            const key = Math.floor(x / 88) + ',' + Math.floor(z / 88)
+            let trees = blocks.get(key)
+            if (!trees) {
+                trees = species.map((): Batch => [])
+                blocks.set(key, trees)
+            }
+            trees[index].push({
+                matrix: new Matrix4()
+                    .makeRotationY(yaw)
+                    .scale(new Vector3(radius, height, radius))
+                    .setPosition(origin),
+                color: tint ?? '#c2ccaa',
+            })
+        }
+    })
+    return {
+        trees: blocks.size ? Array.from(blocks.values(), (block) => block.map(pack)) : undefined,
+        site: lamps.length
+            ? { lamps, plots: [], beds: [], outlets: [], shadows: [], project: true }
+            : undefined,
+    }
+}
 const key = (name: string) =>
     name
         .replace(/\.movara\.json$/i, '')
@@ -55,7 +105,7 @@ export function useScenery(
                         model.traverse((o) => {
                             if (o instanceof Mesh) o.castShadow = o.receiveShadow = true
                         })
-                        set({ model })
+                        set({ model, anchors: attachments(model) })
                         return
                     }
                 } catch (error) {

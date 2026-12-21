@@ -22,18 +22,40 @@ pub struct AssetManifest {
 
 #[derive(Default)]
 pub(crate) struct Library {
-    root: Option<Dir>,
-    scenes: std::collections::HashMap<String, Arc<Dir>>,
-    manifest: Arc<AssetManifest>,
+    local: Option<std::path::PathBuf>,
 }
 
 impl Library {
-    pub fn scan(root: &std::path::Path) -> io::Result<Self> {
-        let mut library = Self::default();
+    pub fn new(root: &std::path::Path) -> io::Result<Self> {
+        let library = Self {
+            local: Some(root.to_owned()),
+        };
+        library.scan()?;
+        Ok(library)
+    }
+
+    async fn current(self: Arc<Self>) -> Result<Catalog, StatusCode> {
+        tokio::task::spawn_blocking(move || self.scan())
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+    }
+}
+
+#[derive(Default)]
+struct Catalog {
+    root: Option<Dir>,
+    scenes: std::collections::HashMap<String, Arc<Dir>>,
+    manifest: AssetManifest,
+}
+
+impl Library {
+    fn scan(&self) -> io::Result<Catalog> {
+        let mut library = Catalog::default();
         let mut m = AssetManifest::default();
         // Keep a capability to the exact directory that supplied each scene.
         // Discover bundled assets first so local projects override matching names.
-        for path in [std::path::Path::new("assets"), root] {
+        for path in std::iter::once(std::path::Path::new("assets")).chain(self.local.as_deref()) {
             let dir = match Dir::open_ambient_dir(path, cap_std::ambient_authority()) {
                 Ok(dir) => dir,
                 Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
@@ -57,7 +79,7 @@ impl Library {
                     }
                 }
             }
-            if path == root {
+            if Some(path) == self.local.as_deref() {
                 library.root = Some(dir);
             }
         }
@@ -77,7 +99,7 @@ impl Library {
                 items.sort();
             }
         }
-        library.manifest = Arc::new(m);
+        library.manifest = m;
         Ok(library)
     }
 }
@@ -106,9 +128,14 @@ pub fn routes(library: Arc<Library>) -> Router<crate::Host> {
     Router::new()
         .route(
             "/api/assets/manifest",
-            get(
-                |Extension(lib): Extension<Arc<Library>>| async move { Json(lib.manifest.clone()) },
-            ),
+            get(|Extension(lib): Extension<Arc<Library>>| async move {
+                lib.current().await.map(|catalog| {
+                    (
+                        [(header::CACHE_CONTROL, "no-cache")],
+                        Json(catalog.manifest),
+                    )
+                })
+            }),
         )
         .route("/api/assets/{*path}", get(model))
         .layer(Extension(library))
@@ -118,6 +145,7 @@ async fn model(
     Extension(lib): Extension<Arc<Library>>,
     Path(path): Path<String>,
 ) -> Result<impl IntoResponse, StatusCode> {
+    let lib = lib.current().await?;
     let m = &lib.manifest;
     if !lib.scenes.contains_key(&path)
         && ![&m.vehicles, &m.two_wheelers, &m.pedestrians, &m.animations]
@@ -145,7 +173,7 @@ async fn model(
     Ok((
         [
             (header::CONTENT_TYPE, "model/gltf-binary".to_owned()),
-            (header::CACHE_CONTROL, "private, max-age=3600".into()),
+            (header::CACHE_CONTROL, "no-cache".into()),
             (header::CONTENT_LENGTH, meta.len().to_string()),
         ],
         Body::from_stream(ReaderStream::new(file)),

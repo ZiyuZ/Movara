@@ -119,10 +119,17 @@ fn rtor_thresholds(config: SignalControllerConfig, profile: DriverProfile) -> Rt
 }
 
 impl World {
+    pub(super) fn signal_line(&self, lane: &DirectedLane, length: f64) -> f64 {
+        self.signals.lane_signs[lane.index]
+            .stop_edge
+            .unwrap_or(lane.length)
+            - length * 0.5
+    }
+
     pub(super) fn signal_stop(&self, lane: &DirectedLane, length: f64) -> f64 {
         match self.signals.lane_signs[lane.index].stop_edge {
             Some(edge) => edge - length * 0.5 - super::signs::FRONT_CLEARANCE_M,
-            None => lane.length - SIGNAL_STOP_MARGIN,
+            None => lane.length - length * 0.5 - SIGNAL_STOP_MARGIN,
         }
         .max(0.0)
     }
@@ -241,10 +248,21 @@ impl Vehicle {
 fn update_vehicle_motion(
     vehicle: &mut Vehicle,
     original: &Vehicle,
+    length: f64,
     dt: f64,
     clipped: bool,
     limited: bool,
 ) {
+    // Signed curvature of the actual path includes lateral motion and connector turns.
+    let delta = vehicle.pose.yaw - original.pose.yaw;
+    let dx = vehicle.pose.position.x - original.pose.position.x;
+    let dy = vehicle.pose.position.y - original.pose.position.y;
+    let travelled = dx.hypot(dy);
+    if travelled > 1e-5 {
+        let curvature = delta.sin().atan2(delta.cos()) / travelled;
+        let angle = (length * 0.62 * curvature).atan().clamp(-0.62, 0.62);
+        vehicle.steering_angle += (angle - vehicle.steering_angle) * (1. - (-dt / 0.13).exp());
+    }
     let before = super::lane_velocity(original.pose, original.speed);
     if let Some(step) = &mut vehicle.longitudinal_step {
         step.swept_clipped = clipped;

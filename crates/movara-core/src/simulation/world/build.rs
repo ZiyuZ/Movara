@@ -163,8 +163,12 @@ impl World {
             }
         }
         for &(_, lane_index) in &candidates {
-            if matches!(placement, Placement::ClearJunctions)
+            // Never seed conflicting movements inside an unsignalized junction.
+            // A four-way physical gridlock cannot safely be released by granting priority.
+            if !matches!(placement, Placement::UniformCruise)
                 && network.driving_lanes[lane_index].is_junction_lane
+                && (matches!(placement, Placement::ClearJunctions)
+                    || !map.conflict_graph.lane_conflicts(lane_index).is_empty())
             {
                 continue;
             }

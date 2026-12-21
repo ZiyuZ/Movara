@@ -1,7 +1,6 @@
-import { Crossings } from './Crossings'
 import { RoadDetails } from './RoadDetails'
 import { useStreetAssets } from './streetAssets'
-import { CityEnvironment } from './CityEnvironment'
+import { CityEnvironment, Trees } from './CityEnvironment'
 import { usePreferences } from '@/store/preferences'
 import { usePreparation } from '@/store/loading'
 import { useLayoutEffect, useCallback, useState, useMemo } from 'react'
@@ -44,7 +43,10 @@ export default function Street3DLayer({
         scenery?.model?.traverse((node) => {
             if (!(node instanceof Mesh)) return
             for (const m of [node.material].flat()) {
-                if (m instanceof MeshStandardMaterial && m.name.startsWith('Windows '))
+                if (
+                    m instanceof MeshStandardMaterial &&
+                    (m.name.startsWith('Windows ') || m.name === 'StreetLamp')
+                )
                     lights.set(m, m.emissiveIntensity)
             }
         })
@@ -55,9 +57,16 @@ export default function Street3DLayer({
         const mode = usePreferences.getState().windows
         const sun = frameBuffer.latest()?.snapshot.environment.sun_elevation_deg ?? 42
         const factor = mode === 'auto' ? twilight(sun) : Number(mode === 'on')
-        for (const [m, intensity] of windows) m.emissiveIntensity = factor * intensity
+        for (const [m, intensity] of windows) {
+            const lamp = m.name === 'Windows Lamp' || m.name === 'StreetLamp'
+            m.emissiveIntensity = (lamp ? twilight(sun) : factor) * intensity
+        }
     })
-    const { scans, skies, trees, settled } = useStreetAssets(detailed, !!scenery?.layout, full)
+    const { scans, skies, trees, settled } = useStreetAssets(
+        detailed,
+        !!scenery?.anchors?.trees || (detailed && !!scenery?.layout),
+        full,
+    )
     const [stage, setStage] = useState(0)
     const compiled = useCallback(() => {
         setStage(7)
@@ -87,11 +96,17 @@ export default function Street3DLayer({
                         view={view}
                         center={center}
                         layers={layers}
-                        site={scenery?.layout?.site}
+                        site={scenery?.layout?.site ?? scenery?.anchors?.site}
                         scans={scans}
                     />
                 )}
                 {stage >= 2 && scenery?.model && <primitive object={scenery.model} />}
+                {stage >= 3 &&
+                    trees &&
+                    scenery?.anchors?.trees &&
+                    scenery.anchors.trees.map((sites, index) => (
+                        <Trees key={index} trees={trees} sites={sites} />
+                    ))}
                 {stage >= 2 && scenery?.layout && (
                     <CityEnvironment
                         stage={stage}
@@ -104,7 +119,6 @@ export default function Street3DLayer({
                 {stage >= 4 && (
                     <>
                         {full && <RoadDetails view={view} center={center} />}
-                        <Crossings view={view} center={center} street />
                         <TrafficSignals view={view} center={center} />
                         <Guardrails view={view} center={center} />
                     </>

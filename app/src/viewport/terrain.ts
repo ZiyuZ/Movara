@@ -79,7 +79,7 @@ function groundNormal(texel: Node<'vec4'>, scale: Node<'float'>) {
 export function groundNodes(
     stone: Texture,
     lawn: Texture,
-    land?: { map: Texture; span: number; illumination: Texture },
+    land?: { map?: Texture; span: number; illumination: Texture },
     scans?: Scans,
 ) {
     const wet = uniform(0),
@@ -89,7 +89,7 @@ export function groundNodes(
     const grass = detail(lawn, 5.6)
     const tint = fbm(p.div(38))
     const turf = mix(vec3(0.51, 0.59, 0.31), grass.grain, grass.near).mul(tint.mul(0.45).add(1))
-    const paving = land && plaza(stone, land)
+    const paving = land?.map && plaza(stone, { map: land.map, span: land.span })
     const grassScan = scans && detail(scans.grass.diffuse, 4.6)
     const green = materialColor.rgb
         .mul(turf)
@@ -256,6 +256,7 @@ export function groundNodes(
             ? mix(0.94, texture(scans.grass.rough, p.div(4.6)).r, lawnAmount)
             : undefined,
         paint: paint.mul(wornInk()),
+        radiance,
         lawnLight: radiance.mul(terrain),
         paintLight: radiance.mul(paint),
         road: { colorNode, roughnessNode, normalNode, emissiveNode: radiance.mul(colorNode) },

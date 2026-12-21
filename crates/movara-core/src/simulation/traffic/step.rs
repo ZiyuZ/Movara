@@ -175,10 +175,7 @@ impl World {
                 for &(lane, start, end) in &path.segments {
                     let lane = &self.map.network.driving_lanes[lane];
                     // A missed clearance target alone is not a crossing.
-                    let line = self.signals.lane_signs[lane.index].stop_edge.map_or_else(
-                        || self.signal_stop(lane, length),
-                        |edge| edge - length * 0.5,
-                    );
+                    let line = self.signal_line(lane, length);
                     if red_or_yellow(lane, &self.signals.controller)
                         && start <= line
                         && line < end.min(start + left)

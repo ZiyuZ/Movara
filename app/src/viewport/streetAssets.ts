@@ -98,10 +98,10 @@ function useLibrary<T>(enabled: boolean, count: number, build: (load: Load) => P
     }, [enabled, count, build])
     return enabled ? value : null
 }
-export function useStreetAssets(detailed: boolean, city: boolean, hdr: boolean) {
+export function useStreetAssets(detailed: boolean, needTrees: boolean, hdr: boolean) {
     const textures = useLibrary(detailed, 12, scans)
     const environments = useLibrary(hdr, 2, skies)
-    const trees = useLibrary(detailed && city, species.length, grove)
+    const trees = useLibrary(needTrees, species.length, grove)
     return {
         scans: textures ?? undefined,
         skies: environments ?? undefined,

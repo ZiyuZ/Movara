@@ -295,15 +295,23 @@ impl World {
             && red_or_yellow(lane, signals)
             && vehicle
                 .carla_tm_ignore_light(self.traffic.dawdle_seed, parameters.ignore_lights_ratio);
-        let past_line = model == TrafficModelPreset::CarlaTm
-            && original.s_along_lane > self.signal_stop(lane, length) + 1e-6;
+        // Overshooting the clearance target is not permission to enter on red.
+        let overhang = station - self.signal_line(lane, length);
+        // A moving vehicle that crossed on green may already be straddling
+        // the line at the first yellow tick. Never pull a stopped bumper forward.
+        let past_line = overhang > 0.35
+            || (overhang > 0.0
+                && overhang + original.speed * dt > 0.35
+                && lane
+                    .signal_junction_id
+                    .zip(lane.signal_group)
+                    .is_some_and(|(id, group)| {
+                        signals.lane_color(id, group, lane.approach_direction, lane.left_turn_only)
+                            == SignalColor::Yellow
+                    }));
         let pass_signal =
             (rtor_permitted && model != TrafficModelPreset::CarlaTm) || rush_light || past_line;
-        let mut stop_line = if pass_signal {
-            None
-        } else {
-            light_stop(lane).filter(|&stop| view.is_none() || station <= stop)
-        };
+        let mut stop_line = if pass_signal { None } else { light_stop(lane) };
         let mut line_reason = StopReason::Signal;
         // Only react to a downstream signal observed by this driver.
         if view.is_some() && stop_line.is_none() {
@@ -511,10 +519,20 @@ impl World {
         consider_stop(sign_stop, StopReason::Sign);
         if let Some(change) = vehicle.lane_change {
             let target = &self.map.network.driving_lanes[change.target_lane];
-            let end = self.signal_stop(target, length)
-                - change.target_station(&self.map.network, station);
+            // A lateral transition at an unmarked lane seam only needs its
+            // reference point inside the lane. A signal constrains the bumper.
+            let limit = |l: &DirectedLane| {
+                if l.signal_junction_id.is_none()
+                    && self.signals.lane_signs[l.index].stop_edge.is_none()
+                {
+                    l.length - SIGNAL_STOP_MARGIN
+                } else {
+                    self.signal_stop(l, length)
+                }
+            };
+            let end = limit(target) - change.target_station(&self.map.network, station);
             consider_stop(
-                end.min(self.signal_stop(lane, length) - station).max(0.),
+                end.min(limit(lane) - station).max(0.),
                 StopReason::LaneChange,
             );
         }
@@ -696,7 +714,7 @@ impl World {
         if is_cyclist {
             vehicle.speed = vehicle.speed.min(crate::entity::CYCLIST_MAX_SPEED);
         }
-        if recovering {
+        if recovering || vehicle.clearance_from.is_some() {
             vehicle.speed = vehicle.speed.min(YIELD_RECOVERY_SPEED);
         }
         if let Some(intent) = intent {

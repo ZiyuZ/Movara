@@ -341,6 +341,16 @@ impl World {
                     dx * cos + dy * sin + walk_station * (cos * walk_cos + sin * walk_sin);
                 if (0.0..range_m).contains(&station) && (0.0..=walk_length).contains(&walk_station)
                 {
+                    // Accumulate earlier legs on curved crossings. A walker at the far curb
+                    // should not reserve every lane of a wide boulevard at once.
+                    let ahead = (path.stations[index] - progress).max(0.) + walk_station;
+                    let to_lane =
+                        (ahead - (half_width + Pedestrian::RADIUS + 0.8) / across.abs()).max(0.);
+                    let enter = to_lane / pedestrian.speed.max(if waiting { 1.5 } else { 0.25 });
+                    let clear = (station + buffer) / vehicle.speed.max(1.);
+                    if to_lane > 5.5 && (to_lane > 9. || enter > clear + 2.2) {
+                        continue;
+                    }
                     // Never demand a last-instant stop from a vehicle too close
                     // to yield comfortably to someone still on the pavement.
                     if !waiting || station - buffer >= vehicle.speed.powi(2) / (2.0 * 3.5) {

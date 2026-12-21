@@ -1,10 +1,11 @@
-import { CanvasTexture, MathUtils } from 'three'
+import { CanvasTexture, DataTexture, LinearFilter, MathUtils } from 'three'
 import { canvas, sequence } from './textures'
 
 type Lot = { x: number; z: number; a: number; w: number; d: number }
 export type SitePlan = {
     plots: (Lot & { frontage: number })[]
-    lamps: { x: number; z: number; a: number }[]
+    project?: boolean
+    lamps: { x: number; z: number; a: number; radius?: number; intensity?: number }[]
     outlets: Lot[]
     beds: Lot[]
     shadows: Lot[]
@@ -16,11 +17,12 @@ export function twilight(degrees: number) {
 
 // Bake land use once, in the same local metre coordinates as the road mesh. Red
 // selects paving, green stores ambient visibility, blue marks darker borders.
-export function siteTexture({ plots, beds, shadows, lamps, outlets }: SitePlan) {
+export function siteTexture({ project, plots, beds, shadows, lamps, outlets }: SitePlan) {
     let radius = 32
     for (const lots of [plots, beds, shadows, lamps])
         for (const p of lots) radius = Math.max(radius, Math.abs(p.x), Math.abs(p.z))
     const span = 2 * (radius + 48)
+    if (project) return { span, illumination: lightMap(lamps, span, 512) }
     const size = Math.min(2048, 2 ** Math.ceil(Math.log2(span * 3)))
     const ctx = canvas(size)
     ctx.fillStyle = '#ffff00'
@@ -85,16 +87,19 @@ export function siteTexture({ plots, beds, shadows, lamps, outlets }: SitePlan) 
     map.anisotropy = 4
     // Bake the overlapping photometric footprints once per site. The runtime
     // only varies their common output, independent of the number of lamp posts.
-    const res = Math.min(size, 1024)
+    return { map, span, illumination: lightMap(lamps, span, Math.min(size, 1024)) }
+}
+
+function lightMap(lamps: SitePlan['lamps'], span: number, res: number) {
     const lit = canvas(res)
     lit.translate(res / 2, res / 2)
     lit.scale(res / span, res / span)
     lit.globalCompositeOperation = 'lighter'
-    for (const { x, z, a } of lamps) {
+    for (const { x, z, a, radius = 18, intensity = 1 } of lamps) {
         lit.save()
         lit.translate(x, z)
         lit.rotate(-a)
-        lit.scale(18, 12)
+        lit.scale(radius, radius * 0.72)
         const falloff = lit.createRadialGradient(0, 0, 0, 0, 0, 1)
         for (const [r, power] of [
             [0, 0.94],
@@ -103,13 +108,18 @@ export function siteTexture({ plots, beds, shadows, lamps, outlets }: SitePlan) 
             [0.84, 0.04],
             [1, 0],
         ]) {
-            falloff.addColorStop(r, 'rgba(255,255,255,' + power + ')')
+            falloff.addColorStop(
+                r,
+                'rgba(255,255,255,' + MathUtils.clamp(power * intensity, 0, 1) + ')',
+            )
         }
         lit.fillStyle = falloff
         lit.fillRect(-1, -1, 2, 2)
         lit.restore()
     }
-    const illumination = new CanvasTexture(lit.canvas)
-    illumination.flipY = false
-    return { map, span, illumination }
+    const pixels = lit.getImageData(0, 0, res, res).data
+    const illumination = new DataTexture(new Uint8Array(pixels.buffer), res, res)
+    illumination.magFilter = illumination.minFilter = LinearFilter
+    illumination.needsUpdate = true
+    return illumination
 }

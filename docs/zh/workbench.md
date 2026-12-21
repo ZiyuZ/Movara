@@ -181,11 +181,16 @@ Three.js 在 `useFrame` 回调中直接读取可变帧缓冲，完成位姿插�
 
 ## 重建新街口场景
 
-[新街口广场](scene/README.md#南京新街口广场示例)随库提供可直接使用的场景。重建时在仓库根目录启动 `cargo server`，使用 Blender 5.3.1、Python 3.13 对应的 Shapely 和 Pillow，以及文泉驿正黑字体。另开终端执行下列命令。
+[新街口广场](scene/README.md#南京新街口广场示例)随库提供可直接使用的场景。重建时在仓库根目录启动 `cargo server`，使用 Blender 5.3.1、Python 3.13 对应的 Shapely、NumPy 和 Pillow，以及文泉驿正黑字体。另开终端执行下列命令。
 
 ```bash
 uv pip install --target .cache/xinjiekou/lib --python-version 3.13 shapely==2.2.0 numpy==2.5.5 pillow==13.0.0
 blender --background --python-exit-code 1 --python scripts/build_xinjiekou_scenery.py
 ```
 
-脚本向本机服务提交临时工程，读取 `NetworkView` 后释放工程。可在脚本名后添加 `-- --view <路径>` 直接使用已保存的路网视图，或使用 `-- --font <路径>` 指定字体。脚本按路面和步行边界裁剪广场铺装，检查构件投影与开放路端延伸走廊。发现侵入时终止导出。地下底板与道路分层放置。首次新增场景文件后重启服务以刷新资产清单。
+脚本向本机服务提交临时工程，读取 `NetworkView` 后释放工程。可在脚本名后添加 `-- --view <路径>` 直接使用已保存的路网视图，或使用 `-- --font <路径>` 指定字体。脚本按路面和步行边界裁剪广场铺装，检查构件投影与开放路端延伸走廊。发现侵入时终止导出。地下底板与道路分层放置。重新导出后刷新浏览器即可加载新模型。
+
+专属场景支持 Blender 空物体锚点。导出时保留自定义属性，工作台按节点的世界位置布置实例。长度使用米，`yaw` 从工程正 X 轴逆时针量取，单位为弧度。
+
+- `movara=tree` 使用 `species` 指定树种索引，`height` 和 `radius` 指定树高和冠幅半径，`tint` 指定叶色。树种按白蜡、橡树、白杨的顺序从 0 编号。树池和围石由场景提供，工作台按街区批量绘制枝叶。
+- `movara=lamp` 在灯头位置生成路面光照，`radius` 默认为 16 米，`intensity` 默认为 1。路灯随太阳高度启闭，建筑窗灯独立响应设置。新街口沿主次干道按 28 米间隔布灯，避开路口与过街区域。

@@ -330,7 +330,7 @@ function Block({
         </instancedMesh>
     )
 }
-function Trees({
+export function Trees({
     trees,
     sites,
 }: {

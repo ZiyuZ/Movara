@@ -77,7 +77,7 @@ function motionPhases(frame: Frame, prev?: Frame) {
                 'SidewalkRide' in behavior ||
                 'WaitingAtCrosswalk' in behavior)
         lift[i] = onCurb ? 1 : 0
-        let phase = e.id
+        let phase = 0
         if (old && a?.id === e.id) {
             const p = e.pose.position,
                 q = a.pose.position
@@ -92,11 +92,8 @@ function motionPhases(frame: Frame, prev?: Frame) {
                 }
             }
             const forward = (p.x - q.x) * Math.cos(e.pose.yaw) + (p.y - q.y) * Math.sin(e.pose.yaw)
-            const stride = 0.82 + 0.56 * Math.min(1.45, Math.max(0, e.speed) / 1.25)
-            // Store gait phase for walkers, signed wheel travel in metres for vehicles.
-            phase =
-                old[j] +
-                (e.kind === 'Pedestrian' ? (d * 2 * Math.PI) / stride : forward < 0 ? -d : d)
+            // The renderer knows the loaded skeleton's stride. Store metres only.
+            phase = old[j] + (e.kind !== 'Pedestrian' && forward < 0 ? -d : d)
         }
         values[i] = phase
     })

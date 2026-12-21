@@ -289,6 +289,15 @@ impl Driver {
         };
         let required = (target > 0. && target.is_finite()).then(|| closing.powi(2) / (2. * target));
         let mut command = (step.requested_speed - speed) / dt;
+        // Leave room for pressure build-up before reaching the clearance target.
+        if step.stop_reason == Some(StopReason::Signal) && stop.is_finite() {
+            let remaining = stop - speed * (dt + config.brake_response_time_s * (1. - pressure));
+            if speed > 0. && remaining <= speed * speed / (2. * parameters.comfort_decel) {
+                command = command.min(-speed.powi(2) / (2. * remaining.max(0.01)));
+            } else if stop <= 1e-5 {
+                command = command.min(0.);
+            }
+        }
         // A signed external command remains in force until the sub-step stop.
         if let Some(action) = step.agent_action {
             command = command.min(action.acceleration_mps2);

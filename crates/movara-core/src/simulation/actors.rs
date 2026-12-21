@@ -159,6 +159,8 @@ pub struct Vehicle {
     pub lane_index: usize,
     pub s_along_lane: f64,
     pub speed: f64,
+    #[serde(default)]
+    pub steering_angle: f64,
     pub pose: Pose3,
     #[serde(default)]
     pub driver_profile: DriverProfile,
@@ -209,6 +211,8 @@ pub struct Vehicle {
     pub(super) trip: Option<Box<MotorTrip>>,
     #[serde(default, skip_serializing)]
     pub(super) yielding_time: f64,
+    #[serde(skip)]
+    pub(super) clearance_from: Option<u64>,
     #[serde(default)]
     pub brake_light: bool,
     #[serde(default)]

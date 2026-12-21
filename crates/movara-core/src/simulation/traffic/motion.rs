@@ -43,11 +43,12 @@ impl World {
         let mut despawned_count = 0;
         // Following uses the same time slice for every driver, including new lane
         // reservations. Keep live occupancy for conflict and collision resolution.
-        let admission = if native {
+        let mut admission = if motor_model != TrafficModelPreset::CarlaTm {
             self.junction_admission(&mut planned, &occupants, signals)
         } else {
             BTreeMap::new()
         };
+        self.resolve_standoffs(&mut planned, signals, &mut admission)?;
         let shared_stops = self.shared_stops(&planned, &occupants, signals);
         let leaders_at_start = occupants.clone();
         let inputs = DecisionInputs {
@@ -209,6 +210,7 @@ impl World {
                 update_vehicle_motion(
                     &mut vehicle,
                     original,
+                    length,
                     dt,
                     fraction < 1.0,
                     limited_by_traffic,
@@ -246,12 +248,14 @@ impl World {
                         vehicle.speed = vehicle.speed.min(rules.limit_at(lane, end));
                     }
                 }
-                if motion.is_none()
-                    && !(path.is_empty() && pass_signal)
-                    && red_or_yellow(lane, signals)
-                {
-                    let stop = self.signal_stop(lane, length);
-                    // If the light changed after the vehicle passed the line, hold its position.
+                if !(path.is_empty() && pass_signal) && red_or_yellow(lane, signals) {
+                    // Native drivers brake to the buffered target with finite pressure.
+                    // The last guard is the physical line, never a backwards position correction.
+                    let stop = if motion.is_some() {
+                        self.signal_line(lane, length).max(0.)
+                    } else {
+                        self.signal_stop(lane, length)
+                    };
                     limited_by_traffic |= s > stop.max(lane_start_s);
                     s = s.min(stop.max(lane_start_s));
                     if s >= stop {
@@ -454,6 +458,7 @@ impl World {
                 update_vehicle_motion(
                     &mut vehicle,
                     original,
+                    length,
                     dt,
                     clipped.is_some(),
                     limited_by_traffic,

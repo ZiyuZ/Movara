@@ -6,7 +6,7 @@ import type { MapProps } from './RoadNetworkMesh'
 import type { SitePlan } from './streetscape'
 import { sequence } from './textures'
 
-type Batch = { matrix: Matrix4; color: string }[]
+export type Batch = { matrix: Matrix4; color: string }[]
 // One-metre cells. Rasterize the actual triangles in horizontal strips, including kerbs.
 class Ground {
     constructor(private corridors: ReturnType<typeof openCorridors>) {}
@@ -604,7 +604,7 @@ export function cityLayout({ view, center, layers }: LayoutInput, detailed: bool
     return { batches: packed, site, trees: trees.map(pack) }
 }
 
-function pack(batch: Batch) {
+export function pack(batch: Batch) {
     const matrices = new Float32Array(batch.length * 16)
     const colors = new Float32Array(batch.length * 3)
     const tint = new Color()

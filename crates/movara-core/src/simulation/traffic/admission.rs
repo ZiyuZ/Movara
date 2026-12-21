@@ -10,6 +10,130 @@ pub(super) struct Hold {
 }
 
 impl World {
+    /// A cycle is evidence of competing reservations, not clearance to move.
+    /// Release just one edge, only while its blocker stays stopped. The ordinary
+    /// longitudinal, pedestrian, signal and swept-contact checks remain active.
+    pub(super) fn resolve_standoffs(
+        &self,
+        cars: &mut [Vehicle],
+        signals: &JunctionSignalController,
+        holds: &mut BTreeMap<u64, Hold>,
+    ) -> Result<(), CoreError> {
+        use crate::simulation::WaitCause;
+        let lanes = &self.map.network.driving_lanes;
+        let mut seen = BTreeSet::new();
+        let mut releases = BTreeMap::new();
+        for c in cars.iter() {
+            if let Some(id) = c.clearance_from {
+                if self.vehicle_by_id(id).is_some_and(|b| b.speed < 0.15)
+                    && (lanes[c.lane_index].is_junction_lane
+                        || holds.get(&c.id).is_some_and(|h| h.blocker == Some(id)))
+                {
+                    releases.insert(c.id, id);
+                }
+                continue;
+            }
+            if c.stopped_s < YIELD_RECOVERY_DELAY
+                || seen.contains(&c.id)
+                || !matches!(
+                    c.longitudinal_step.as_ref().and_then(|s| s.stop_reason),
+                    Some(StopReason::Conflict | StopReason::JunctionQueue)
+                )
+            {
+                continue;
+            }
+            let trace = self.wait_trace(c.id)?;
+            seen.extend(trace.vehicles.iter().map(|v| v.vehicle));
+            let Some(start) = trace.cycle_start else {
+                continue;
+            };
+            let cycle = &trace.vehicles[start..];
+            if cycle.iter().any(|v| {
+                v.stopped_s < YIELD_RECOVERY_DELAY || red_or_yellow(&lanes[v.lane], signals)
+            }) {
+                continue;
+            }
+            let mut choices = Vec::new();
+            for v in cycle {
+                if let WaitCause::Constraint {
+                    reason: StopReason::Conflict | StopReason::JunctionQueue,
+                    target: Some(other),
+                    ..
+                } = v.cause
+                    && let Some(car) = self.vehicle_by_id(v.vehicle)
+                    && car.lane_change.is_none()
+                    && !car.is_cyclist()
+                    && car.accident.is_none()
+                    && self.ego.external_id() != Some(v.vehicle)
+                {
+                    let lane = &lanes[v.lane];
+                    let yields = self.signals.lane_signs[v.lane].must_yield(0., lane.length);
+                    choices.push((!lane.is_junction_lane, yields, car.id, other));
+                }
+            }
+            choices.sort_unstable();
+            for (_, _, id, other) in choices {
+                let car = self.vehicle_by_id(id).unwrap();
+                if self.creep_clear(car, 4.)? {
+                    releases.insert(id, other);
+                    break;
+                }
+            }
+        }
+        for c in cars {
+            c.clearance_from = None;
+            if let Some(&other) = releases.get(&c.id)
+                && !red_or_yellow(&lanes[c.lane_index], signals)
+                && self.creep_clear(c, 1.)?
+            {
+                c.clearance_from = Some(other);
+                if holds.get(&c.id).is_some_and(|h| {
+                    h.reason == StopReason::JunctionQueue && h.blocker == Some(other)
+                }) {
+                    holds.remove(&c.id);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn creep_clear(&self, c: &Vehicle, distance: f64) -> Result<bool, CoreError> {
+        let lane = &self.map.network.driving_lanes[c.lane_index];
+        let (length, width, height) = c.dimensions(self.config);
+        let filter = SweptObbSafetyFilter {
+            footprint: Footprint::Rectangle { length, width },
+            clearance: Footprint::Rectangle {
+                length: length + 0.2,
+                width: width + 0.2,
+            },
+            height,
+            vehicles: &self
+                .road_users()
+                .filter(|v| v.id != c.id)
+                .map(|v| (v.id, body(v, self.config)))
+                .collect(),
+            external_ego: self.ego.external_id(),
+            pedestrians: &self.pedestrians.walkers,
+            hazards: &self.environment.hazards,
+        };
+        let end = c.s_along_lane + distance;
+        let mut path = vec![(lane.index, c.s_along_lane, end.min(lane.length))];
+        if end > lane.length {
+            let Some(next) = c.planned_successor.or(match lane.successors.as_slice() {
+                [n] => Some(*n),
+                _ => None,
+            }) else {
+                return Ok(false);
+            };
+            path.push((
+                next,
+                0.,
+                (end - lane.length).min(self.map.network.driving_lanes[next].length),
+            ));
+        }
+        Ok(filter.clip(&self.map.network, c, &path)?.is_none())
+    }
+
     /// Sections beyond the current one on the same unambiguous approach.
     /// Offset converts a downstream station to the current lane's coordinates.
     pub(in crate::simulation) fn approach_sections<'a>(
@@ -72,6 +196,8 @@ impl World {
             }
             let remaining = offset + lane.length - c.s_along_lane;
             if c.is_cyclist()
+                || (self.traffic_model() != TrafficModelPreset::MovaraNative
+                    && lane.signal_junction_id.is_some())
                 || lane.is_junction_lane
                 || c.accident.is_some()
                 || c.lane_change.is_some()

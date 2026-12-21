@@ -1,5 +1,5 @@
 import { initInstanceColors } from './instanceColors'
-import { wornInk } from './terrain'
+import { wornInk, type groundNodes } from './terrain'
 import { MeshBasicNodeMaterial } from 'three/webgpu'
 import { attribute, fwidth, vec3 } from 'three/tsl'
 import { useLayoutEffect, useMemo, useRef } from 'react'
@@ -79,11 +79,19 @@ export function Crossings({
     view,
     center,
     street,
+    radiance,
+    darkness,
 }: {
+    radiance?: ReturnType<typeof groundNodes>['radiance']
+    darkness?: ReturnType<typeof groundNodes>['darkness']
     view: NetworkView
     center: Vector3
     street: boolean
 }) {
+    const paint = useMemo(
+        () => (radiance && darkness ? worn.mul(radiance.add(darkness.mul(-0.83).add(1))) : worn),
+        [radiance, darkness],
+    )
     const lamps = useMemo(() => crossingLamps(view, center), [view, center])
     const { position, station } = useMemo(() => geometry(view, center), [view, center])
     const housing = useRef<InstancedMesh>(null),
@@ -130,7 +138,7 @@ export function Crossings({
                 </bufferGeometry>
                 <Basic
                     key={Number(street)}
-                    colorNode={street ? worn : ink}
+                    colorNode={street ? paint : ink}
                     opacityNode={coverage}
                     side={DoubleSide}
                     transparent

@@ -67,13 +67,15 @@ fn follows_sumo_1_24_0_leader_through_braking_and_stop() {
 
 #[test]
 fn red_light_approach_against_native_scheduled_stop() {
+    // The reference uses front-bumper stations, offset 25 m from our centres.
+    // The centre stops at 80 m, the bumper at 82.2 m, 1.5 m before the lane end.
     let road = parse_xodr(r#"<OpenDRIVE><header revMajor="1" revMinor="8"/>
-        <road id="1" length="81.5" junction="-1">
-        <planView><geometry s="0" x="0" y="0" hdg="0" length="81.5"><line/></geometry></planView>
+        <road id="1" length="83.7" junction="-1">
+        <planView><geometry s="0" x="0" y="0" hdg="0" length="83.7"><line/></geometry></planView>
         <lanes><laneSection s="0"><right><lane id="-1" type="driving">
         <width sOffset="0" a="3.5" b="0" c="0" d="0"/>
         </lane></right></laneSection></lanes>
-        <signals><signal id="1" dynamic="yes" s="80" t="0" zOffset="0" orientation="+" type="1000001"/></signals>
+        <signals><signal id="1" dynamic="yes" s="82.2" t="0" zOffset="0" orientation="+" type="1000001"/></signals>
         </road></OpenDRIVE>"#).unwrap();
     for (name, model) in [
         ("Krauss", TrafficModelPreset::Krauss),
@@ -256,7 +258,7 @@ fn six_vehicle_green_discharge() {
             .filter(|v| v.lane_index == 0)
             .map(|v| {
                 assert!(v.speed < 0.05);
-                (v.id, v.s_along_lane)
+                (v.id, v.s_along_lane + 0.5 * cfg.vehicle_length)
             })
             .collect();
         queue.sort_by(|a, b| b.1.total_cmp(&a.1));
@@ -279,7 +281,7 @@ fn six_vehicle_green_discharge() {
                 if car.speed >= 0.1 {
                     starts[i].get_or_insert(time);
                 }
-                if car.pose.position.x >= 200. {
+                if car.pose.position.x + 0.5 * cfg.vehicle_length >= 200. {
                     pass[i] = Some(time);
                 }
             }

@@ -167,11 +167,31 @@ export async function growTree(
     }
     // Normalize height and bound the canopy even after an arbitrary yaw.
     const radius = 1 / spread
+    const crown = tree.leavesMesh.geometry
+    crown.computeBoundingBox()
+    const pivot = (crown.boundingBox!.min.y - box.min.y) / h
     function extract({ geometry, material }: typeof tree.leavesMesh) {
         if (!(material instanceof MeshPhongMaterial) || !material.map)
             throw new Error('Missing tree texture')
         geometry.translate(0, -box.min.y, 0)
         geometry.scale(radius, 1 / h, radius)
+        // Keep the first leaf above the clear trunk while preserving branch joins.
+        const clear = 0.345
+        if (pivot > 0 && pivot < clear) {
+            const points = geometry.getAttribute('position')
+            for (let i = 0; i < points.count; i++) {
+                const y = points.getY(i)
+                points.setY(
+                    i,
+                    y <= pivot
+                        ? (y * clear) / pivot
+                        : clear + ((y - pivot) * (1 - clear)) / (1 - pivot),
+                )
+            }
+            geometry.computeVertexNormals()
+            geometry.computeBoundingBox()
+            geometry.computeBoundingSphere()
+        }
         material.dispose()
         return { geometry, map: material.map }
     }

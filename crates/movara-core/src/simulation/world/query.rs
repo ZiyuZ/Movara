@@ -73,7 +73,11 @@ impl World {
                     },
                     acceleration: vehicle.realized_acceleration,
                     speed: vehicle.speed,
-                    steering_angle: if is_ego { self.ego.steering } else { 0.0 },
+                    steering_angle: if is_ego && self.ego.external() {
+                        self.ego.steering
+                    } else {
+                        vehicle.steering_angle
+                    },
                     brake_light: vehicle.brake_light,
                     left_blinker: vehicle.left_blinker,
                     right_blinker: vehicle.right_blinker,

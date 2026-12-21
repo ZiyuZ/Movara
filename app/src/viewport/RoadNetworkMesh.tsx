@@ -1,6 +1,7 @@
 import type { Scans } from './streetAssets'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
 import { siteTexture, twilight, type SitePlan } from './streetscape'
+import { Crossings } from './Crossings'
 import { groundNodes } from './terrain'
 import { frameBuffer } from '@/store/frameBuffer'
 import { useTheme } from '@/store/theme'
@@ -29,7 +30,7 @@ export function RoadNetworkMesh({
     const land = useMemo(() => (site ? siteTexture(site) : undefined), [site])
     useEffect(
         () => () => {
-            land?.map.dispose()
+            land?.map?.dispose()
             land?.illumination.dispose()
         },
         [land],
@@ -45,6 +46,7 @@ export function RoadNetworkMesh({
     const dark = useTheme((s) => s.theme === 'dark')
     const pavement = useRef<MeshStandardNodeMaterial>(null)
     const {
+        radiance,
         darkness,
         lawnLight,
         lawnNormal,
@@ -86,7 +88,7 @@ export function RoadNetworkMesh({
             >
                 <planeGeometry args={[12000, 12000, 64, 64]} />
                 <Standard
-                    key={(land?.map.uuid ?? '') + scans?.grass.diffuse.uuid}
+                    key={(land?.illumination.uuid ?? '') + scans?.grass.diffuse.uuid}
                     normalNode={lawnNormal}
                     roughnessNode={lawnRough}
                     ref={terrain}
@@ -109,13 +111,14 @@ export function RoadNetworkMesh({
                     </bufferGeometry>
                     {i === 0 ? (
                         <Standard
-                            key={scans?.asphalt.diffuse.uuid}
+                            key={(land?.illumination.uuid ?? '') + scans?.asphalt.diffuse.uuid}
                             ref={pavement}
                             {...road}
                             side={DoubleSide}
                         />
                     ) : (
                         <Standard
+                            key={land?.illumination.uuid}
                             emissiveNode={paintLight}
                             colorNode={paint}
                             roughness={0.95}
@@ -127,6 +130,14 @@ export function RoadNetworkMesh({
                     )}
                 </mesh>
             ))}
+            <Crossings
+                key={land?.illumination.uuid}
+                view={view}
+                center={center}
+                street
+                radiance={radiance}
+                darkness={darkness}
+            />
         </>
     )
 }

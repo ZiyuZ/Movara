@@ -172,7 +172,7 @@ Rust 的 `RoadProject::build` 和 `transact_build` 返回 `SceneBuild`。工作�
 | --- | --- |
 | `/api/health` | `GET` 返回 `status`、`protocol_version`、`projects` 和 `sessions` 两项计数 |
 | `/api/assets/manifest` | `GET` 返回 `AssetManifest`，按 `vehicles`、`two_wheelers`、`pedestrians`、`animations` 分组列出 GLB 相对路径，`scenes` 将工程名映射到专属场景的 GLB 相对路径 |
-| `/api/assets/{*path}` | `GET` 按清单路径读取 `model/gltf-binary`，浏览器私有缓存有效期一小时 |
+| `/api/assets/{*path}` | `GET` 按清单路径读取 `model/gltf-binary`，浏览器使用 `no-cache` 重新验证 |
 | `/api/projects` | `GET` 列出工程。`POST` 加载工程，返回 `project_id`、`revision`、`editable`、名称和路网统计 |
 | `/api/projects/{id}/network-view` | `GET` 返回可直接绘制的 `NetworkView` |
 | `/api/projects/{id}/road-state` | `GET` 返回编辑权限、修订、撤销与重做状态、道路与路口摘要、审查提示 |
@@ -191,9 +191,11 @@ Rust 的 `RoadProject::build` 和 `transact_build` 返回 `SceneBuild`。工作�
 | `/api/sessions/{id}/network-view` | `GET` 返回该会话创建时固定的路网视图 |
 | `/api/sessions/{id}/reset` | `POST` 提交当前运行身份，如 `{"run_id":"0f037d27-e6a1-4705-a893-20ca2318a892"}`，返回新运行的首帧 |
 
-资产根目录由 `--assets-dir <PATH>` 指定，默认使用服务进程工作目录下的 `.local/assets`。启动时扫描根目录及 `carla/` 下的四类子目录，本地目录缺失时这四类列表为空。更新本地文件后重启服务可刷新清单。服务仅流式读取清单内的普通文件，打开时将路径解析限制在资产根目录内。可访问该服务的客户端都能下载清单中的文件，部署时应使用有权向这些客户端分发的资产。
+资产根目录由 `--assets-dir <PATH>` 指定，默认使用服务进程工作目录下的 `.local/assets`。请求清单或模型时扫描根目录及 `carla/` 下的四类子目录，本地目录缺失时这四类列表为空。新增、删除或重新导出模型后，刷新浏览器即可获取最新清单。服务仅流式读取清单内的普通文件，打开时将路径解析限制在资产根目录内。可访问该服务的客户端都能下载清单中的文件，部署时应使用有权向这些客户端分发的资产。
 
 服务从工作目录的 `assets/scenes/*.glb` 读取随库场景，再扫描 `--assets-dir` 下的 `scenes/*.glb`。同名文件优先使用本地版本。两个目录各自维护只读目录句柄，场景清单只收录直接子文件，排除隐藏文件和符号链接。清单键为去掉扩展名的文件名。工作台匹配工程名时忽略大小写、空格、连字符与下划线。请为各工程使用唯一的名称。模型使用米制单位，与工程共用原点，贴图随 GLB 内嵌。Blender 按默认 Y 向上导出，保留 Z 向上的文件需要在 glTF 场景的 extras 中声明 `upAxis` 为 `Z`。
+
+GLB 节点的 `extras.movara` 可指定 `tree` 或 `lamp`。工作台用节点的世界位置布置树木或路灯光照。锚点只影响视景，参数和重建命令见[专属场景说明](workbench.md)。
 
 `road_cycleways` 事务接收道路 `id`、参考线左侧和右侧的骑行道宽度 `left` 与 `right`（1 至 4 米，`null` 表示关闭），以及 `median_guardrail` 和 `bike_guardrail`。道路摘要在 `cycleways` 中按左右顺序返回宽度。共享端点的道路按参考线方向延续骑行道。编译结果用 `biking` 标识专用车道，在 `NetworkView.guardrails` 中逐段返回 `GuardrailRun`。其中 `kind` 为 `Median`（中央护栏）或 `Bike`（机非护栏），`points` 按顺序给出三维折线坐标。护栏供视口显示，仿真依据车道类型与连接关系选路。
 

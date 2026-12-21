@@ -3,6 +3,7 @@ import { cars } from './carCatalog'
 import { fitCar } from './carFixtures'
 import { startLoading } from '@/store/loading'
 import {
+    type AnimationAction,
     AnimationClip,
     AnimationMixer,
     Box3,
@@ -45,6 +46,7 @@ type Template = {
     offset: Vector3
     angle: number
     clips: AnimationClip[]
+    strides?: ReturnType<typeof measureStride>[]
     bike?: BikeFit
     fixtures?: ReturnType<typeof fitCar>
 }
@@ -85,7 +87,12 @@ export async function load(path: string, signal: AbortSignal) {
 
 const point = new Vector3(),
     up = new Vector3(0, 1, 0)
-function prepare(scene: Group, kind: Category, clips: AnimationClip[], path: string) {
+function prepare(
+    scene: Group,
+    kind: Category,
+    clips: AnimationClip[],
+    path: string,
+): Template | undefined {
     const car = kind === 'vehicles' ? cars[path.slice(path.lastIndexOf('/') + 1, -4)] : undefined
     scene.updateMatrixWorld(true)
     // Bounding boxes have no front/back polarity. Measure semantic joints in bind space.
@@ -165,7 +172,82 @@ function prepare(scene: Group, kind: Category, clips: AnimationClip[], path: str
 // Sample the sole in bind pose once. Reusing these vertices avoids recomputing a
 // full animated bounding box, including the thousands of face vertices, every tick.
 const soleCache = new WeakMap<SkinnedMesh['geometry'], number[]>()
-function gait(body: Object3D, clips: AnimationClip[]) {
+// Integrate the supporting foot's backwards travel over the *whole* clip.
+// Gen2 clips contain multiple steps and their stance speed is not uniform.
+function measureStride(body: Object3D, clip: AnimationClip, angle: number) {
+    const feet = ['crl_foot__L', 'crl_foot__R'].map((name) => body.getObjectByName(name))
+    if (!feet[0] || !feet[1]) throw new Error('Missing foot bone')
+    const mixer = new AnimationMixer(body)
+    const action = mixer.clipAction(clip).play()
+    // The clips have different lengths. Include each original keyframe and
+    // two intermediate poses so the distance table follows the actual spline.
+    const frames = 3 * Math.max(...clip.tracks.map((track) => track.times.length - 1))
+    const samples = Array.from({ length: frames }, (_, i) => {
+        action.time = (clip.duration * i) / frames
+        mixer.update(0)
+        return feet.map((foot) => foot!.getWorldPosition(new Vector3()).applyAxisAngle(up, angle))
+    })
+    mixer.stopAllAction()
+    mixer.uncacheRoot(body)
+    const floor = Math.min(...samples.flat().map((foot) => foot.y))
+    const grounded = samples.map((pair) => Math.min(pair[0].y, pair[1].y) < floor + 0.032)
+    const deltas = samples.map((pair, i) => {
+        const next = samples[(i + 1) % frames]
+        const side = pair[0].y + next[0].y < pair[1].y + next[1].y ? 0 : 1
+        return pair[side].x - next[side].x
+    })
+    // Bridge flight phases with the median support speed.
+    const contact = deltas.filter((d, i) => grounded[i] && d > 0).sort((a, b) => a - b)
+    if (!contact.length) throw new Error('No support phase in ' + clip.name)
+    const median = contact[Math.floor(contact.length / 2)]
+    const distance = new Float64Array(frames + 1)
+    // In toe-off the ankle may move forwards while the sole is planted.
+    // Keep time monotone and compensate this residual in the visual root only.
+    const offset = new Float64Array(frames + 1)
+
+    for (let i = 0; i < frames; i++) {
+        const step = deltas[i] > 0 ? deltas[i] : grounded[i] ? median * 0.35 : median
+        distance[i + 1] = distance[i] + step
+    }
+    // Solve the cyclic recurrence so toe-off compensation wraps without a jump.
+    let decay = 1
+    for (let i = 0; i < frames; i++) {
+        if (grounded[i]) offset[i + 1] = offset[i] + deltas[i] - (distance[i + 1] - distance[i])
+        else {
+            offset[i + 1] = offset[i] * 0.72
+            decay *= 0.72
+        }
+    }
+    if (decay < 1) {
+        let correction = offset[frames] / (1 - decay)
+        for (let i = 0; i <= frames; i++) {
+            offset[i] += correction
+            if (!grounded[i]) correction *= 0.72
+        }
+    }
+    return {
+        stride: distance[frames],
+        sample(phase: number, action: AnimationAction) {
+            const d = phase * distance[frames]
+            let lo = 0,
+                hi = frames
+            while (hi - lo > 1) {
+                const m = (hi + lo) >> 1
+                if (distance[m] <= d) lo = m
+                else hi = m
+            }
+            const fraction = (d - distance[lo]) / (distance[hi] - distance[lo])
+            action.time = ((lo + fraction) * clip.duration) / frames
+            return offset[lo] + fraction * (offset[hi] - offset[lo])
+        },
+    }
+}
+function gait(body: Object3D, template: Template) {
+    const { clips, angle, strides } = template
+    if (!strides) return
+    const [walking, running] = strides
+    let phase = 0,
+        previous = 0
     const soles: { mesh: SkinnedMesh; indices: number[] }[] = []
     const inverse = new Matrix4()
     body.updateMatrixWorld(true)
@@ -187,16 +269,19 @@ function gait(body: Object3D, clips: AnimationClip[]) {
     const actions = clips.map((c) => mixer.clipAction(c).play())
     return {
         mixer,
-        update(speed: number, phase: number, time: number) {
-            const moving = MathUtils.smoothstep(speed, 0.01, 0.52),
+        update(speed: number, travel: number, time: number, scale: number) {
+            const moving = MathUtils.smoothstep(speed, 0.03, 0.24),
                 run = MathUtils.smoothstep(speed, 1.9, 3.3)
             actions[0].weight = 1 - moving
             actions[1].weight = moving - run
             actions[2].weight = run
-            actions.forEach((a, i) => {
-                const d = a.getClip().duration
-                a.time = i ? MathUtils.euclideanModulo(phase / (2 * Math.PI), 1) * d : time % d
-            })
+            const stride = scale * MathUtils.lerp(walking.stride, running.stride, run)
+            phase = MathUtils.euclideanModulo(phase + (travel - previous) / stride, 1)
+            previous = travel
+            actions[0].time = time % clips[0].duration
+            const walkShift = walking.sample(phase, actions[1])
+            const runShift = running.sample(phase, actions[2])
+            body.position.z = Math.sign(angle) * (actions[1].weight * walkShift + run * runShift)
             mixer.update(0)
             // Refresh the new actor pose, then let SkinnedMesh update its inverse bind matrix.
             body.parent?.updateWorldMatrix(true, false)
@@ -222,10 +307,11 @@ function instance(template: Template) {
     const root = new Group(),
         basis = new Group(),
         body = clone(template.scene)
-    const walk = template.clips.length ? gait(body, template.clips) : undefined
+    const walk = gait(body, template)
     const wheels: {
         node: Object3D
         rest: Quaternion
+        up: Vector3
         axis: Vector3
         radius: number
         front: boolean
@@ -240,6 +326,9 @@ function instance(template: Template) {
             wheels.push({
                 node,
                 rest: node.quaternion.clone(),
+                up: up
+                    .clone()
+                    .applyQuaternion(node.parent!.getWorldQuaternion(new Quaternion()).invert()),
                 axis,
                 radius,
                 front: node.name.includes('Front'),
@@ -369,7 +458,16 @@ export class ModelLibrary {
         try {
             await yieldFrame()
             const model = !signal.aborted && prepare(scene, kind, clips, path)
-            if (model) this.templates.set(path, model)
+            if (!model) return
+            if (kind === 'pedestrians') {
+                model.strides = []
+                for (const clip of clips.slice(1)) {
+                    await yieldFrame()
+                    if (signal.aborted) return
+                    model.strides.push(measureStride(scene, clip, model.angle))
+                }
+            }
+            this.templates.set(path, model)
         } finally {
             if (!this.templates.has(path)) release(scene)
         }
@@ -388,6 +486,7 @@ export class ModelLibrary {
         e: EntitySnapshot,
         pose: Object3D,
         travel: number,
+        steering: number,
         time: number,
         camera: Vector3,
         lowBeam: boolean,
@@ -450,14 +549,14 @@ export class ModelLibrary {
                 .copy(w.rest)
                 .multiply(spin.setFromAxisAngle(w.axis, -travel / (w.radius * root.scale.y)))
             if (w.front && !bike)
-                w.node.quaternion.premultiply(spin.setFromAxisAngle(up, e.steering_angle))
+                w.node.quaternion.premultiply(spin.setFromAxisAngle(w.up, steering))
         }
         const pedal = item.pedal
         if (pedal)
             pedal.node.quaternion
                 .copy(pedal.rest)
                 .multiply(spin.setFromAxisAngle(pedal.axis, (-travel * 2 * Math.PI) / 3.7))
-        walk?.update(e.speed, travel, time)
+        walk?.update(e.speed, travel, time, root.scale.y)
         return true
     }
     private remove(id: number, item: Instance) {

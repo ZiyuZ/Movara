@@ -281,6 +281,7 @@ impl World {
                     .iter()
                     .find(|&&(id, s, speed)| {
                         if id == vehicle.id
+                            || (vehicle.clearance_from == Some(id) && speed < 0.15)
                             || s < zone.other_s_enter - CROSS_LANE_RANGE_M
                             || s > zone.other_s_exit
                             || (recovering && speed < 0.15 && s < other_stop)

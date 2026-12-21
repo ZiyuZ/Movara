@@ -8,6 +8,7 @@ import { extend, useFrame, type ThreeEvent } from '@react-three/fiber'
 import { VehicleGeometry } from './VehicleGeometry'
 import {
     SpotLight,
+    MathUtils,
     DataTexture,
     LinearFilter,
     Matrix4,
@@ -316,14 +317,16 @@ class Actors {
             this.add('head', dark, hand.x, hand.y, side * Math.abs(hand.z), 0.09, 0.1, 0.088)
         }
     }
-    person(e: EntitySnapshot, phase: number) {
+    person(e: EntitySnapshot, travel: number) {
         const bike = e.kind === 'Cyclist'
-        const travel = phase
-        if (bike) phase = (travel * 2 * Math.PI) / 3.7
+        const length = e.height * 0.79
+        const phase = (travel * 2 * Math.PI) / (bike ? 3.7 : length)
         const h = e.height,
             hip = bike ? 0.86 : 0.51 * h
         const shirt = jerseys[e.id % jerseys.length]
-        const amplitude = Math.min(1.45, Math.max(0, e.speed) / 1.25)
+        const amplitude = bike
+            ? Math.min(1.45, Math.max(0, e.speed) / 1.25)
+            : MathUtils.smoothstep(e.speed, 0.03, 0.24)
         const stride = Math.sin(phase) * amplitude
         const x = bike ? 0.24 : 0.025
         this.add('head', colors.skin, x, hip + 0.4 * h, 0, 0.21, 0.267, 0.207)
@@ -352,10 +355,17 @@ class Actors {
         for (const side of sides) {
             const z = side * 0.105
             const swing = stride * side
-            const footX = bike ? 0.12 * swing : 0.28 * swing
+            // A planted foot moves back exactly as far as the root advances.
+            const cycle = (travel / length + (side < 0 ? 0.5 : 0)) % 1
+            const flight = Math.max(0, cycle * 2 - 1)
+            const footX = bike
+                ? 0.12 * swing
+                : amplitude *
+                  length *
+                  (cycle <= 0.5 ? 0.25 - cycle : -0.25 + 0.5 * MathUtils.smoothstep(flight, 0, 1))
             const footY = bike
                 ? 0.34 + side * 0.125 * Math.cos(phase)
-                : 0.06 + 0.085 * amplitude * Math.max(0, side * Math.cos(phase))
+                : 0.06 + 0.11 * amplitude * Math.sin(Math.PI * flight)
             const knee = footX * 0.5 + (bike ? 0.244 : 0.05)
             const mid = (hip + footY) * 0.5
             this.add(
@@ -614,7 +624,7 @@ export function DynamicActors({ center, active }: { center: Vector3; active: boo
             toEuler(pose, root.rotation)
             root.updateMatrix()
             actors.id = e.id
-            const b = recorder.phase(to, k) ?? e.id
+            const b = recorder.phase(to, k) ?? 0
             const start = a === e ? b : (recorder.phase(from, i) ?? b)
             const travel = start + (b - start) * alpha
             const detailed =
@@ -622,6 +632,7 @@ export function DynamicActors({ center, active }: { center: Vector3; active: boo
                     e,
                     root,
                     travel,
+                    a.steering_angle + (e.steering_angle - a.steering_angle) * alpha,
                     time,
                     camera.position,
                     lowBeam,
