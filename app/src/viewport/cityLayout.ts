@@ -97,7 +97,7 @@ export function cityLayout({ view, center, layers }: MapProps & Layers) {
             grid.reserve((l + r) / 2, (b + t) / 2, r - l + 6, b - t + 6, 0, true)
         }
     }
-    const site: SitePlan = { plots: [], beds: [], shadows: [] }
+    const site: SitePlan = { plots: [], beds: [], shadows: [], lamps: [] }
     const planting = sequence(817),
         details = sequence(320),
         architecture = sequence(8173)
@@ -403,6 +403,7 @@ export function cityLayout({ view, center, layers }: MapProps & Layers) {
             dz = Math.cos(a)
         add(solid, metal, x - 0.6 * dx, z - 0.6 * dz, 7.36, 0.11, 1.24, 0.12, a)
         add(solid, '#394653', x - dx, z - dz, 7.38, 0.39, 0.84, 0.15, a)
+        site.lamps.push({ x: x - dx * 4.4, z: z - dz * 4.4, a })
         add(light, '#ffffff', x - dx, z - dz, 7.25, 0.35, 0.78, 0.12, a)
     }
     // Sample outer boundaries by distance. The grid rejects inner lanes and blocked lots.
@@ -426,7 +427,7 @@ export function cityLayout({ view, center, layers }: MapProps & Layers) {
                 const v = p.clone().lerp(q, next / len)
                 const dx = Math.sin(a),
                     dz = Math.cos(a)
-                if (index % 3 === 0) lamp(v.x + dx * 2.3, v.z + dz * 2.3, a)
+                if (index % 3 === 0) lamp(v.x + dx * 3.05, v.z + dz * 3.05, a)
                 else
                     greens(
                         v.x + dx * 3.9,

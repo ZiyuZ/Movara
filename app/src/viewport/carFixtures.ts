@@ -1,0 +1,155 @@
+import {
+    type Object3D,
+    BufferGeometry,
+    Color,
+    DoubleSide,
+    Float32BufferAttribute,
+    Group,
+    Mesh,
+    MeshBasicMaterial,
+    MeshStandardMaterial,
+    SphereGeometry,
+    TorusGeometry,
+    Vector3,
+} from 'three'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+
+import type { Strip, Fit } from './carCatalog'
+import type { EntitySnapshot } from '@/generated'
+
+function lens(strip: Strip, side: number) {
+    const [a, b, y0, y1, height, ...depths] = strip
+    const positions: number[] = [],
+        colors: number[] = [],
+        indices: number[] = []
+    // A narrow luminous core and a softer reflector inside the calibrated shell.
+    const rows = [0, 0.16, 0.38, 0.62, 0.84, 1]
+    const profile = [0.055, 0.29, 1, 1, 0.29, 0.055]
+    for (let i = 0; i <= 4; i++) {
+        const t = i / 4
+        const end = i === 0 || i === 4
+        const lo = depths[2 * i],
+            hi = depths[2 * i + 1]
+        for (const [j, r] of rows.entries()) {
+            const v = 0.5 + (r - 0.5) * (end ? 0.64 : 1)
+            positions.push(
+                lo + (hi - lo) * v + Math.sign(lo) * 0.006,
+                y0 + (y1 - y0) * t + (v - 0.5) * height,
+                side * (a + (b - a) * t),
+            )
+            const k = profile[j] * (end ? 0.44 : 1)
+            colors.push(k, k, k)
+            const n = i * rows.length + j,
+                prev = n - rows.length
+            if (i && j) indices.push(prev - 1, prev, n, prev - 1, n, n - 1)
+        }
+    }
+    const geometry = new BufferGeometry()
+    geometry.setAttribute('position', new Float32BufferAttribute(positions, 3))
+    geometry.setAttribute('color', new Float32BufferAttribute(colors, 3))
+    geometry.setIndex(indices)
+    return geometry
+}
+
+// A single vertex-coloured mesh shared by every instance of a car type.
+function occupant() {
+    const parts: BufferGeometry[] = []
+    function add(g: BufferGeometry, paint: string) {
+        const c = new Color(paint)
+        const colors = new Float32Array(g.attributes.position.count * 3)
+        for (let i = 0; i < colors.length; i += 3) c.toArray(colors, i)
+        g.setAttribute('color', new Float32BufferAttribute(colors, 3))
+        parts.push(g)
+    }
+    const skin = '#c28d68',
+        coat = '#435466',
+        dark = '#252326'
+    function part(
+        paint: string,
+        x: number,
+        y: number,
+        z: number,
+        w: number,
+        h: number,
+        d: number,
+        tilt = 0,
+    ) {
+        add(new SphereGeometry(1, 12, 9).scale(w, h, d).rotateZ(tilt).translate(x, y, z), paint)
+    }
+    part(coat, -0.04, -0.42, 0, 0.137, 0.32, 0.213, -0.14)
+    part(skin, -0.018, -0.116, 0, 0.065, 0.1, 0.064)
+    part(skin, 0.01, 0.004, 0, 0.106, 0.127, 0.092)
+    part(dark, -0.018, 0.061, 0, 0.107, 0.089, 0.1)
+    part(dark, -0.069, 0.014, 0, 0.054, 0.1, 0.087)
+    part(skin, 0.112, -0.005, 0, 0.021, 0.026, 0.016)
+    for (const s of [-1, 1]) {
+        part(skin, -0.008, -0.01, 0.091 * s, 0.018, 0.028, 0.013)
+        part(dark, 0.105, 0.022, 0.037 * s, 0.006, 0.005, 0.013)
+        part(coat, 0.046, -0.313, 0.183 * s, 0.059, 0.164, 0.059, 0.49)
+        part(coat, 0.227, -0.334, 0.175 * s, 0.051, 0.157, 0.052, -1.13)
+        part(skin, 0.36, -0.28, 0.166 * s, 0.059, 0.046, 0.045)
+    }
+    add(new TorusGeometry(0.17, 0.016, 6, 32).rotateY(1.26).translate(0.37, -0.3, 0), dark)
+    const geometry = mergeGeometries(parts)
+    for (const p of parts) p.dispose()
+    return new Mesh(geometry, new MeshStandardMaterial({ vertexColors: true, roughness: 0.84 }))
+}
+// Resolve the fixture slots once on import. SkeletonUtils copies the group
+// hierarchy in order and shares geometry/materials with the template.
+export function fitCar(scene: Group, fit: Fit, center: Vector3, size: Vector3) {
+    const slot = scene.children.length
+    const group = new Group()
+    group.position.copy(center)
+    const driver = occupant()
+    driver.position.set(...fit.seat)
+    group.add(driver)
+    function lamp(name: string, color: Color, panels: BufferGeometry[]) {
+        const mesh = new Mesh(
+            mergeGeometries(panels),
+            new MeshBasicMaterial({
+                color,
+                vertexColors: true,
+                side: DoubleSide,
+                polygonOffset: true,
+                polygonOffsetFactor: -1,
+                polygonOffsetUnits: -1,
+            }),
+        )
+        for (const g of panels) g.dispose()
+        mesh.name = name
+        mesh.visible = false
+        group.add(mesh)
+        return group.children.length - 1
+    }
+    const pair = (strip: Strip) => [-1, 1].map((side) => lens(strip, side))
+    const brake = lamp('Brake', new Color(11, 0.042, 0.01), pair(fit.brake))
+    const tail = lamp('Running', new Color(2.1, 0.012, 0.004), pair(fit.brake))
+    const reverse = lamp('Reverse', new Color(3.3, 3.5, 3.8), pair(fit.reverse))
+    const beam = lamp('LowBeam', new Color(7, 8, 9.5), pair(fit.beam))
+    const [left, right] = [-1, 1].map((side) =>
+        lamp(side < 0 ? 'LeftSignal' : 'RightSignal', new Color(8, 1.65, 0.012), [
+            lens(fit.turn, side),
+            lens(fit.frontTurn, side),
+        ]),
+    )
+    scene.add(group)
+    // Beam origin in normalized vehicle coordinates, from the middle lens section.
+    const [inner, outer, y0, y1] = fit.beam
+    const origin = new Vector3(
+        (fit.beam[9] + fit.beam[10]) / 2,
+        (y0 + y1 + size.y) / 2,
+        (inner + outer) / 2,
+    ).divide(size)
+    function bind(body: Object3D) {
+        const lamps = body.children[slot].children
+        return (e: EntitySnapshot, lowBeam: boolean, blink: boolean) => {
+            lamps[brake].visible = e.brake_light
+            lamps[tail].visible = lowBeam && !e.brake_light
+            lamps[reverse].visible = e.reverse_light
+            lamps[beam].visible = lowBeam
+            lamps[left].visible = blink && e.left_blinker
+            lamps[right].visible = blink && e.right_blinker
+        }
+    }
+    return { origin, bind }
+}

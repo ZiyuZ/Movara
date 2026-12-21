@@ -171,7 +171,7 @@ struct ProposedMotion {
 fn occupy(network: &RoadNetwork, occupants: &mut LaneOccupants, vehicle: &Vehicle) {
     let occupant = (vehicle.id, vehicle.s_along_lane, vehicle.speed);
     occupants[vehicle.lane_index].push(occupant);
-    if let Some(change) = vehicle.lane_change {
+    if let Some(change) = vehicle.lane_change.filter(|_| vehicle.accident.is_none()) {
         occupants[change.target_lane].push((
             vehicle.id,
             change.target_station(network, vehicle.s_along_lane),

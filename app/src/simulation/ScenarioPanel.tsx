@@ -8,7 +8,7 @@ import { Hint } from '@/shell/Actions'
 import { submit, useWritable, overrides, signalModes } from '@/shell/Interventions'
 import { report, type WorkspaceData } from '@/shell/useWorkspace'
 import { getTrafficPlans } from '@/api/http'
-import { Choice, Numeric, WeatherFields } from '@/traffic/Fields'
+import { Choice, Numeric, WeatherFields, weatherPresets } from '@/traffic/Fields'
 import { useUI } from '@/store/uiStore'
 import type {
     Command,
@@ -41,7 +41,6 @@ const conditions = [
     'NearJunction',
     'SpeedRange',
 ] as const
-const presets = ['Clear', 'Overcast', 'Rain', 'Snow', 'Fog', 'Dusk'] as const
 type Context = {
     frame: Frame
     weather: Record<string, EnvironmentState>
@@ -53,7 +52,7 @@ function Designer({ frame, weather, send, writable }: Context) {
     const { t } = useTranslation()
     const [action, choose] = useState<(typeof actions)[number]>('SuddenCross')
     const [condition, when] = useState<(typeof conditions)[number]>('Manual')
-    const [weatherName, sky] = useState<(typeof presets)[number]>('Rain')
+    const [weatherName, sky] = useState<(typeof weatherPresets)[number]>('Rain')
     const [side, direction] = useState<LaneSide>('Either')
     const [kind, hazard] = useState<HazardKind>('Cone')
     const [override, hold] = useState<JunctionSignalOverride>('HoldAllRed')
@@ -266,7 +265,7 @@ function Designer({ frame, weather, send, writable }: Context) {
                     {action === 'WeatherTransition' && (
                         <Choice
                             label={t('Weather')}
-                            choices={presets}
+                            choices={weatherPresets}
                             display={(s) => t(s === 'Clear' ? 'Sunny' : s)}
                             value={weatherName}
                             set={sky}

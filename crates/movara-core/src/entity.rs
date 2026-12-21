@@ -105,6 +105,7 @@ pub struct EntitySnapshot {
     pub left_blinker: bool,
     #[serde(default)]
     pub right_blinker: bool,
+    pub reverse_light: bool,
     /// Present only for pedestrians.
     pub pedestrian_behavior: Option<PedestrianBehaviorState>,
 }

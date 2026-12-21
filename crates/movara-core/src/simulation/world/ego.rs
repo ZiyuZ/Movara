@@ -1,5 +1,22 @@
 use super::*;
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub enum TurnSignal {
+    #[default]
+    Off,
+    Left,
+    Right,
+    Hazard,
+}
+
+impl Vehicle {
+    pub(in crate::simulation) fn signal(&mut self, signal: TurnSignal) {
+        self.left_blinker = matches!(signal, TurnSignal::Left | TurnSignal::Hazard);
+        self.right_blinker = matches!(signal, TurnSignal::Right | TurnSignal::Hazard);
+    }
+}
+
 /// Normalized driving input held until replaced. Positive steering turns left.
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -9,6 +26,8 @@ pub struct EgoControl {
     pub brake: f64,
     pub steer: f64,
     pub reverse: bool,
+    #[serde(default)]
+    pub turn_signal: TurnSignal,
 }
 
 #[derive(Clone, Debug)]
@@ -93,6 +112,14 @@ impl World {
             return Err(ego_transition_error("ExternalControl required"));
         }
         self.ego.control = control;
+        if let Some(index) = self.ego_index()
+            && self.contacts.ego_contacts.is_empty()
+        {
+            let car = &mut self.traffic.vehicles[index];
+            if car.accident.is_none() {
+                car.signal(control.turn_signal);
+            }
+        }
         Ok(())
     }
 
@@ -244,6 +271,12 @@ impl World {
         {
             if car.accident.is_some_and(|(id, _)| released(id)) {
                 car.accident = None;
+                car.signal(if self.ego.drives(car.id) {
+                    self.ego.control.turn_signal
+                } else {
+                    TurnSignal::Off
+                });
+                car.brake_light = false;
             }
         }
         for p in self

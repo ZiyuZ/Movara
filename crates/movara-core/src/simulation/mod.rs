@@ -27,7 +27,7 @@ pub use actors::{
 };
 use actors::{lane_velocity, walking_velocity};
 pub use compiled::CompiledMap;
-pub use world::{EgoControl, World};
+pub use world::{EgoControl, TurnSignal, World};
 
 pub use braking::BrakeConfig;
 pub use impacts::ContactImpact;

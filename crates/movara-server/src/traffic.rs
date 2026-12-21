@@ -140,6 +140,7 @@ fn plan_state(
         ("Snow", "Snow", "Noon"),
         ("Fog", "Fog", "Noon"),
         ("Dusk", "Clear", "Dusk"),
+        ("Night", "Clear", "Night"),
     ] {
         weather.insert(
             label.into(),

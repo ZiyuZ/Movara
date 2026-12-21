@@ -3,12 +3,18 @@ import { diagnostic } from '@/i18n'
 import { create } from 'zustand'
 import { toast } from 'sonner'
 import type { SessionClient } from '@/api/session'
-import type { EgoControl, Frame } from '@/generated'
+import type { EgoControl, Frame, TurnSignal } from '@/generated'
 import { useUI } from './uiStore'
 
-const neutral: EgoControl = { throttle: 0, brake: 0, steer: 0, reverse: false }
+const neutral: EgoControl = { throttle: 0, brake: 0, steer: 0, reverse: false, turn_signal: 'Off' }
 export const useInput = create<EgoControl>(() => neutral)
+const signals = new Map<string, TurnSignal>([
+    ['KeyQ', 'Left'],
+    ['KeyE', 'Right'],
+    ['KeyH', 'Hazard'],
+])
 const bindings = [
+    ...signals.keys(),
     'KeyW',
     'ArrowUp',
     'KeyS',
@@ -37,17 +43,27 @@ export function keyboard(client: SessionClient) {
     let raf = 0,
         reverseHeld = false
     let reverseSource: 'keyboard' | 'gamepad' | undefined
+    let heldSignal: TurnSignal = 'Off'
+    let indicator: TurnSignal = 'Off'
+    let signalSource: 'keyboard' | 'gamepad' | undefined
+    function toggleSignal(value: TurnSignal, source: 'keyboard' | 'gamepad') {
+        indicator = indicator === value ? 'Off' : value
+        signalSource = source
+    }
     let pad = neutral
     function stopSampling() {
         if (raf) cancelAnimationFrame(raf)
         raf = 0
         reverseHeld = false
+        heldSignal = 'Off'
+        if (signalSource === 'gamepad') indicator = 'Off'
         if (reverseSource === 'gamepad') reverseSource = undefined
         pad = neutral
     }
     function invalidate() {
         stopSampling()
         reverseSource = undefined
+        indicator = 'Off'
         epoch++
         keys.clear()
         pending = active = locked = false
@@ -78,13 +94,19 @@ export function keyboard(client: SessionClient) {
     }
     function send(control: EgoControl) {
         useInput.setState(control)
-        active = control.reverse || !!control.throttle || !!control.brake || !!control.steer
+        active =
+            control.turn_signal !== 'Off' ||
+            control.reverse ||
+            !!control.throttle ||
+            !!control.brake ||
+            !!control.steer
         void transmit(control)
     }
     const release = () => {
         keys.clear()
         stopSampling()
         reverseSource = undefined
+        indicator = 'Off'
         if (active) send(neutral)
     }
     const blocked = () => {
@@ -113,6 +135,8 @@ export function keyboard(client: SessionClient) {
         if (e.repeat || keys.has(e.code) === down) return
         if (down) keys.add(e.code)
         else keys.delete(e.code)
+        const signal = signals.get(e.code)
+        if (signal && down) toggleSignal(signal, 'keyboard')
         if (e.code === 'KeyR' && !down) return
         mix(e.code === 'KeyR' ? 'keyboard' : undefined)
     }
@@ -125,12 +149,13 @@ export function keyboard(client: SessionClient) {
         const throttle = brake ? 0 : Math.max(pad.throttle, has('KeyW', 'ArrowUp'))
         const steer = has('KeyA', 'ArrowLeft') - has('KeyD', 'ArrowRight') || pad.steer
         if (
+            prev.turn_signal !== indicator ||
             prev.reverse !== reverse ||
             prev.steer !== steer ||
             prev.throttle !== throttle ||
             prev.brake !== brake
         )
-            send({ reverse, steer, throttle, brake })
+            send({ reverse, steer, throttle, brake, turn_signal: indicator })
     }
     function sample() {
         raf = 0
@@ -152,6 +177,16 @@ export function keyboard(client: SessionClient) {
             throttle: button(7),
             brake: button(1) > 0.5 ? 1 : button(6),
         }
+        const signal =
+            button(3) > 0.5
+                ? 'Hazard'
+                : button(4) > 0.5
+                  ? 'Left'
+                  : button(5) > 0.5
+                    ? 'Right'
+                    : 'Off'
+        if (signal !== 'Off' && signal !== heldSignal) toggleSignal(signal, 'gamepad')
+        heldSignal = signal
         const reverse = button(0) > 0.5
         mix(reverse && !reverseHeld ? 'gamepad' : undefined)
         reverseHeld = reverse

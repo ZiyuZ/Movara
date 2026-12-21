@@ -29,9 +29,9 @@ import { frameBuffer } from '@/store/frameBuffer'
 
 const gold = new Color('#ffab5b'),
     white = new Color('#fff9ed'),
-    moon = new Color('#779cde'),
+    moon = new Color('#a3bcec'),
     evening = new Color('#ffab70'),
-    night = new Color('#243359'),
+    night = new Color('#202b42'),
     overcast = new Color('#afbfcb')
 const clearSky = new Color('#286cc2'),
     horizon = new Color('#d8e7f4')
@@ -148,8 +148,8 @@ export function SceneAtmosphere({
             .copy(moon)
             .lerp(horizon, day)
             .lerp(evening, day * warmth * 0.35)
-        fill.intensity = 0.25 + day * (0.19 + noon * 0.23 + cloud * 1.18)
-        scene.environmentIntensity = 0.08 + day * (0.26 + noon * 0.12)
+        fill.intensity = 0.36 + day * (0.08 + noon * 0.23 + cloud * 1.18)
+        scene.environmentIntensity = 0.18 + day * (0.16 + noon * 0.12)
         scene.environmentRotation.y = az
         uniforms.start.value = env?.fog_start_m ?? 0
         uniforms.visibility.value = Math.max(

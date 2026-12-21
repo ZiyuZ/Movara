@@ -55,8 +55,8 @@ pub use simulation::models::{CarlaTmSettings, TrafficModelPreset};
 pub use simulation::{
     AgentAction, BrakeConfig, CompiledMap, ContactImpact, EgoControl, LaneChange, LongitudinalStep,
     NativeDriverConfig, NativeDriverObservation, NativeDriverStep, Pedestrian, PedestrianModel,
-    PerceptionConfig, SidewalkPosition, TrafficStepStats, Vehicle, WalkExit, WalkLeg, WalkRoute,
-    World, WorldConfig,
+    PerceptionConfig, SidewalkPosition, TrafficStepStats, TurnSignal, Vehicle, WalkExit, WalkLeg,
+    WalkRoute, World, WorldConfig,
 };
 
 const _: fn() = || {

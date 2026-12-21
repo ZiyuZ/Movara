@@ -1,11 +1,22 @@
 import { usePreferences } from '@/store/preferences'
-import { ModelLibrary, type BikeFit, type Lamps } from './models'
+import { ModelLibrary, type BikeFit } from './models'
 import { curbHeight } from './surfaces'
 import { recorder } from '@/store/recorder'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { extend, useFrame, type ThreeEvent } from '@react-three/fiber'
 import { VehicleGeometry } from './VehicleGeometry'
-import { Color, DoubleSide, DynamicDrawUsage, InstancedMesh, Object3D, type Vector3 } from 'three'
+import {
+    SpotLight,
+    DataTexture,
+    LinearFilter,
+    Matrix4,
+    Color,
+    DoubleSide,
+    DynamicDrawUsage,
+    InstancedMesh,
+    Object3D,
+    Vector3,
+} from 'three'
 import type { EntitySnapshot, RoadHazard } from '@/generated'
 import { toEuler, toThree } from '@/lib/coords'
 import { hasContact } from '@/store/frameBuffer'
@@ -34,7 +45,7 @@ const capacity = {
     cabin: 1,
     trim: 28,
     wheel: 8,
-    lamp: 8,
+    lamp: 10,
     // A detailed rider has a torso, eight limb segments, head, helmet and two hands.
     limb: 9,
     head: 4,
@@ -121,7 +132,7 @@ class Actors {
         const ids = this.ids.get(part)
         if (ids) ids[index] = this.id
     }
-    car(e: EntitySnapshot, blink: boolean, travel: number, steering: number) {
+    car(e: EntitySnapshot, blink: boolean, travel: number, steering: number, lowBeam: boolean) {
         if (!('Rectangle' in e.footprint)) return
         const { length: l, width: w } = e.footprint.Rectangle,
             h = e.height
@@ -135,7 +146,7 @@ class Actors {
         this.add('trim', dark, 0.497 * l, 0.31 * h, 0, 0.019, 0.13, 0.69 * w)
         this.add(
             'lamp',
-            e.brake_light ? red : colors.tail,
+            e.brake_light ? red : lowBeam ? runningLight : colors.tail,
             -0.506 * l,
             0.488 * h,
             0,
@@ -205,7 +216,7 @@ class Actors {
             this.add('trim', dark, 0, 0.207 * h, side * w * 0.479, l * 0.5, 0.04, 0.024)
             this.add(
                 'lamp',
-                e.brake_light ? red : colors.tail,
+                e.brake_light ? red : lowBeam ? runningLight : colors.tail,
                 -0.505 * l,
                 0.47 * h,
                 side * 0.3 * w,
@@ -215,7 +226,7 @@ class Actors {
             )
             this.add(
                 'lamp',
-                colors.headlight,
+                lowBeam ? whiteLight : colors.headlight,
                 0.496 * l,
                 0.466 * h,
                 side * 0.285 * w,
@@ -223,6 +234,17 @@ class Actors {
                 0.052,
                 0.25 * w,
             )
+            if (e.reverse_light)
+                this.add(
+                    'lamp',
+                    whiteLight,
+                    -0.505 * l,
+                    0.41 * h,
+                    side * 0.27 * w,
+                    0.046,
+                    0.046,
+                    0.13,
+                )
             if (blink && (side === -1 ? e.left_blinker : e.right_blinker)) {
                 for (const end of sides)
                     this.add(
@@ -236,43 +258,6 @@ class Actors {
                         0.113,
                     )
             }
-        }
-    }
-    rearLights(e: EntitySnapshot, blink: boolean, lamps?: Lamps) {
-        if (!lamps || !('Rectangle' in e.footprint)) return
-        const { length: l, width: w } = e.footprint.Rectangle
-        const y = lamps.height * e.height
-        const slope = ((lamps.outer - lamps.inner) * l) / (0.16 * w)
-        for (const side of sides) {
-            const angle = side * Math.atan(slope)
-            if (e.brake_light)
-                this.add(
-                    'lamp',
-                    red,
-                    (-0.5 + lamps.inner) * l + slope * 0.06 * w - 0.018,
-                    y,
-                    side * 0.31 * w,
-                    0.045,
-                    0.05,
-                    0.143 * w,
-                    0,
-                    0,
-                    angle,
-                )
-            if (blink && (side === -1 ? e.left_blinker : e.right_blinker))
-                this.add(
-                    'lamp',
-                    amber,
-                    (-0.5 + lamps.outer) * l - 0.018,
-                    y,
-                    side * 0.41 * w,
-                    0.05,
-                    0.064,
-                    0.096,
-                    0,
-                    0,
-                    angle,
-                )
         }
     }
     rider(e: EntitySnapshot, travel: number, { seat, hand, crank }: BikeFit) {
@@ -477,6 +462,81 @@ class Actors {
     }
 }
 
+const whiteLight = new Color(4, 4.4, 5)
+const simpleLamp = new Vector3(0.5, 0.466, 0.285)
+const runningLight = new Color(1.36, 0.008, 0.003)
+
+// Keep a fixed light budget even in heavy traffic. Both beams illuminate the
+// road and other actors. Distant cars retain their luminous lenses.
+function lowBeams() {
+    // Angular intensity profile in projector space. Spread across the lane,
+    // attenuate near the bumper and cut off above the dipped beam.
+    const pixels = new Uint8Array(128 * 128 * 4)
+    for (let y = 0; y < 128; y++) {
+        const v = (y - 63.5) / 64
+        const vertical = v < 0 ? 1 / (1 + (v / 0.108) ** 2) : Math.exp(-((v / 0.068) ** 2))
+        for (let x = 0; x < 128; x++) {
+            const u = (x - 63.5) / 64
+            const power = Math.round(255 * vertical * Math.exp(-3.9 * u * u))
+            pixels.set([power, power, power, 255], (y * 128 + x) * 4)
+        }
+    }
+    const profile = new DataTexture(pixels, 128, 128)
+    profile.minFilter = profile.magFilter = LinearFilter
+    profile.needsUpdate = true
+    const cars = [0, 1].map(() => ({
+        distance: Infinity,
+        pose: new Matrix4(),
+        front: 0,
+        width: 0,
+        height: 0,
+        lights: sides.map(() => {
+            const lamp = new SpotLight(0xe3eeff, 0, 38, 0.58, 1, 1.4)
+            lamp.map = profile
+            return lamp
+        }),
+    }))
+    return {
+        dispose: () => profile.dispose(),
+        nodes: cars.flatMap((c) => c.lights.flatMap((light) => [light, light.target])),
+        reset() {
+            for (const c of cars) {
+                c.distance = Infinity
+                for (const light of c.lights) light.intensity = 0
+            }
+        },
+        add(
+            root: Object3D,
+            length: number,
+            width: number,
+            height: number,
+            distance: number,
+            origin = simpleLamp,
+        ) {
+            if (distance > 60 * 60) return
+            const c = cars[0].distance > cars[1].distance ? cars[0] : cars[1]
+            if (distance >= c.distance) return
+            c.pose.copy(root.matrix)
+            c.distance = distance
+            c.front = length * origin.x + 0.035
+            c.width = width * origin.z
+            c.height = height * origin.y
+        },
+        aim() {
+            for (const c of cars) {
+                if (!Number.isFinite(c.distance)) continue
+                for (let i = 0; i < 2; i++) {
+                    const lamp = c.lights[i]
+                    const z = sides[i] * c.width
+                    lamp.position.set(c.front, c.height, z).applyMatrix4(c.pose)
+                    lamp.target.position.set(c.front + 14, -0.29, z * 1.45).applyMatrix4(c.pose)
+                    lamp.intensity = 120 * Math.min(1, (3600 - c.distance) / 1800)
+                }
+            }
+        },
+    }
+}
+
 export function DynamicActors({ center }: { center: Vector3 }) {
     const quality = usePreferences((s) => s.modelQuality)
     const running = useUI((s) => s.mode === 'drive' || s.mode === 'simulate')
@@ -493,6 +553,8 @@ export function DynamicActors({ center }: { center: Vector3 }) {
         })
         return () => library.dispose()
     }, [quality, running])
+    const beams = useMemo(lowBeams, [])
+    useEffect(() => () => beams.dispose(), [beams])
     const actors = useMemo(() => new Actors(), [])
     const [limit, setLimit] = useState(128)
     const requested = useRef(limit)
@@ -506,6 +568,7 @@ export function DynamicActors({ center }: { center: Vector3 }) {
         const sample =
             mode === 'simulate' || mode === 'drive' ? sampleForRender(clock.elapsedTime) : undefined
         for (const m of actors.meshes.values()) m.count = 0
+        beams.reset()
         models?.begin()
         if (!sample) return
         const { from, to, alpha } = sample
@@ -520,6 +583,13 @@ export function DynamicActors({ center }: { center: Vector3 }) {
 
         const time = from.sim_time + (to.sim_time - from.sim_time) * alpha
         const blink = time % 1 < 0.52
+        const weather = to.snapshot.environment
+        const lowBeam =
+            weather.sun_elevation_deg < 10 ||
+            weather.fog_visibility_m < 180 ||
+            ('object' === typeof weather.precipitation &&
+                'Rain' in weather.precipitation &&
+                weather.precipitation.Rain.intensity >= 0.5)
         const previous = from.snapshot.entities
         let i = 0
         const root = actors.root
@@ -539,19 +609,32 @@ export function DynamicActors({ center }: { center: Vector3 }) {
             const b = recorder.phase(to, k) ?? e.id
             const start = a === e ? b : (recorder.phase(from, i) ?? b)
             const travel = start + (b - start) * alpha
-            const detailed = models?.show(e, root, travel, time, camera.position) ?? false
+            const detailed =
+                models?.show(e, root, travel, time, camera.position, lowBeam, blink) ?? false
             if (e.kind === 'Cyclist' || e.kind === 'Pedestrian') {
                 const bike = detailed && models?.bikeFit(e.id)
                 if (bike) actors.rider(e, travel, bike)
                 else if (!detailed) actors.person(e, travel)
-            } else if (detailed) actors.rearLights(e, blink, models?.lamps(e.id))
-            else
+            } else if (!detailed)
                 actors.car(
                     e,
                     blink,
                     travel,
                     a.steering_angle + (e.steering_angle - a.steering_angle) * alpha,
+                    lowBeam,
                 )
+            if (lowBeam && 'Rectangle' in e.footprint && e.kind !== 'Cyclist') {
+                const { length, width } = e.footprint.Rectangle
+                const tracked = following && e.id === (selection ?? to.ego_entity_id)
+                beams.add(
+                    root,
+                    length,
+                    width,
+                    e.height,
+                    tracked ? 0 : root.position.distanceToSquared(camera.position),
+                    models?.headlight(e.id),
+                )
+            }
             const hit = hasContact(active_contacts, e.id)
             if (hit || (!following && (selection === e.id || e.kind === 'EgoVehicle'))) {
                 const size = 'Circle' in e.footprint ? 0.72 : e.footprint.Rectangle.length * 0.64
@@ -569,6 +652,7 @@ export function DynamicActors({ center }: { center: Vector3 }) {
             }
         }
 
+        beams.aim()
         models?.end()
         for (const h of hazards) {
             actors.id = 0
@@ -588,6 +672,9 @@ export function DynamicActors({ center }: { center: Vector3 }) {
     })
     return (
         <>
+            {beams.nodes.map((node) => (
+                <primitive key={node.uuid} object={node} />
+            ))}
             {models && (
                 <primitive
                     object={models.group}

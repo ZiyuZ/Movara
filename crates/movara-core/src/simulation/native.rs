@@ -101,6 +101,7 @@ pub(super) struct Frame {
     pub merge_requests: Vec<super::lane_change::MergeRequest>,
     pub pedestrians: Vec<Arc<Pedestrian>>,
     pub hazards: Vec<RoadHazard>,
+    pub crashes: Vec<u64>,
     pub ego: Option<Vehicle>,
     red: BTreeSet<usize>,
     pub nearby: Vec<super::lateral::Body>,
@@ -420,9 +421,13 @@ impl Driver {
             frame
                 .nearby
                 .push(super::lateral::Body::observed(other, world.config));
+            if other.accident.is_some() {
+                frame.crashes.push(other.id);
+            }
             if world.ego.drives(other.id) {
                 frame.ego = Some(other.clone());
-            } else {
+            }
+            if !world.ego.drives(other.id) || other.accident.is_some() {
                 let occupant = (other.id, other.s_along_lane, other.speed);
                 frame.cars.push((other.lane_index, occupant));
                 if (other.left_blinker || other.right_blinker)
@@ -430,7 +435,7 @@ impl Driver {
                 {
                     frame.merge_requests.push(request);
                 }
-                if let Some(change) = other.lane_change {
+                if let Some(change) = other.lane_change.filter(|_| other.accident.is_none()) {
                     frame.cars.push((
                         change.target_lane,
                         (
@@ -467,7 +472,12 @@ impl Driver {
             }
         }
         if sampling {
-            frame.lane_views = world.sample_lane_views(car, config, &vision)?;
+            frame.lane_views = world.sample_lane_views(
+                car,
+                config,
+                &vision,
+                !frame.crashes.is_empty() || !frame.hazards.is_empty(),
+            )?;
             let lane = &world.map.network.driving_lanes[car.lane_index];
             let lanes = [
                 Some(lane.index),

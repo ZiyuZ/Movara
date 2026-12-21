@@ -1,18 +1,23 @@
-import { CanvasTexture } from 'three'
+import { CanvasTexture, MathUtils } from 'three'
 import { canvas } from './textures'
 
 type Lot = { x: number; z: number; a: number; w: number; d: number }
 export type SitePlan = {
     plots: (Lot & { frontage: number; walk: number; plaza: boolean })[]
+    lamps: { x: number; z: number; a: number }[]
     beds: Lot[]
     shadows: Lot[]
 }
 
+export function twilight(degrees: number) {
+    return 1 - MathUtils.smoothstep(degrees, -5, 9)
+}
+
 // Bake land use once, in the same local metre coordinates as the road mesh. Red
 // selects paving, green stores ambient visibility, blue marks darker borders.
-export function siteTexture({ plots, beds, shadows }: SitePlan) {
+export function siteTexture({ plots, beds, shadows, lamps }: SitePlan) {
     let radius = 32
-    for (const lots of [plots, beds, shadows])
+    for (const lots of [plots, beds, shadows, lamps])
         for (const p of lots) radius = Math.max(radius, Math.abs(p.x), Math.abs(p.z))
     const span = 2 * (radius + 48)
     const size = Math.min(2048, 2 ** Math.ceil(Math.log2(span * 3)))
@@ -53,5 +58,33 @@ export function siteTexture({ plots, beds, shadows }: SitePlan) {
     const map = new CanvasTexture(ctx.canvas)
     map.flipY = false
     map.anisotropy = 4
-    return { map, span }
+    // Bake the overlapping photometric footprints once per site. The runtime
+    // only varies their common output, independent of the number of lamp posts.
+    const res = Math.min(size, 1024)
+    const lit = canvas(res)
+    lit.translate(res / 2, res / 2)
+    lit.scale(res / span, res / span)
+    lit.globalCompositeOperation = 'lighter'
+    for (const { x, z, a } of lamps) {
+        lit.save()
+        lit.translate(x, z)
+        lit.rotate(-a)
+        lit.scale(18, 12)
+        const falloff = lit.createRadialGradient(0, 0, 0, 0, 0, 1)
+        for (const [r, power] of [
+            [0, 0.94],
+            [0.26, 0.71],
+            [0.56, 0.28],
+            [0.84, 0.04],
+            [1, 0],
+        ]) {
+            falloff.addColorStop(r, 'rgba(255,255,255,' + power + ')')
+        }
+        lit.fillStyle = falloff
+        lit.fillRect(-1, -1, 2, 2)
+        lit.restore()
+    }
+    const illumination = new CanvasTexture(lit.canvas)
+    illumination.flipY = false
+    return { map, span, illumination }
 }

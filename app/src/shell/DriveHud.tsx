@@ -1,7 +1,7 @@
 import { observedActor } from '@/viewport/pose'
 import { useUI } from '@/store/uiStore'
 import { useTranslation } from 'react-i18next'
-import { Keyboard } from 'lucide-react'
+import { ArrowLeft, ArrowRight, TriangleAlert, Keyboard } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { useCamera, changeView } from '@/store/camera'
@@ -31,9 +31,30 @@ export function DriveHud({ data }: { data: WorkspaceData }) {
             </b>
             {motor ? (
                 <>
-                    <strong>
-                        {(manual && controls.reverse) || vehicle.speed < -0.01 ? 'R' : 'D'}
-                    </strong>
+                    <strong>{vehicle.reverse_light ? 'R' : 'D'}</strong>
+                    <Hint label={t('Indicator keys')}>
+                        <span
+                            className="flex items-center gap-1 text-muted-foreground"
+                            aria-label={t('Indicator keys')}
+                        >
+                            <ArrowLeft
+                                size={15}
+                                className={vehicle.left_blinker ? 'text-amber-500' : ''}
+                            />
+                            <TriangleAlert
+                                size={14}
+                                className={
+                                    vehicle.left_blinker && vehicle.right_blinker
+                                        ? 'text-red-500'
+                                        : ''
+                                }
+                            />
+                            <ArrowRight
+                                size={15}
+                                className={vehicle.right_blinker ? 'text-amber-500' : ''}
+                            />
+                        </span>
+                    </Hint>
                     <div className="gauges">
                         <span data-label={t('STR')} aria-label={t('Steering')}>
                             <i
@@ -92,7 +113,9 @@ export function DriveHud({ data }: { data: WorkspaceData }) {
                     <Hint
                         label={
                             manual
-                                ? t(
+                                ? t('Indicator keys') +
+                                  ' · ' +
+                                  t(
                                       'W · Throttle    S · Brake    A/D · Steer    R · Reverse    Space · Emergency brake',
                                   )
                                 : t('Take over to drive with the keyboard')

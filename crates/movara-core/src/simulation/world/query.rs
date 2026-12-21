@@ -77,6 +77,10 @@ impl World {
                     brake_light: vehicle.brake_light,
                     left_blinker: vehicle.left_blinker,
                     right_blinker: vehicle.right_blinker,
+                    reverse_light: vehicle.speed < -0.01
+                        || (is_ego
+                            && self.ego.mode == ControlMode::ExternalControl
+                            && self.ego.control.reverse),
                     pedestrian_behavior: None,
                 }
             })
@@ -110,6 +114,7 @@ impl World {
                     brake_light: false,
                     left_blinker: false,
                     right_blinker: false,
+                    reverse_light: false,
                     pedestrian_behavior: Some(pedestrian.behavior),
                 }),
         );

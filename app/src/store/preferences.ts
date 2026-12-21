@@ -8,6 +8,7 @@ interface Preferences {
     lighting: LightingQuality
     renderer: 'auto' | 'webgl'
     city: boolean
+    windows: 'auto' | 'on' | 'off'
     modelQuality: 'auto' | 'geometry'
     ortho: boolean
     scale: boolean
@@ -22,6 +23,7 @@ export const usePreferences = create<Preferences>()(
             renderer: 'auto',
             lighting: 'balanced',
             city: true,
+            windows: 'auto',
             modelQuality: 'auto',
             ortho: true,
             scale: true,

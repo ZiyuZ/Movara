@@ -378,6 +378,27 @@ impl World {
 
     /// A parallel proposal remains provisional until the normal lane-change
     /// planner accepts the markings, longitudinal room, front and rear gaps.
+    /// Start the new suffix beyond the obstruction. In particular a fixed OD
+    /// may need to return to its original lane to reach the requested exit.
+    pub(super) fn bypass_route(
+        &self,
+        car: &Vehicle,
+        target: usize,
+        clear: f64,
+    ) -> Option<MotorRoute> {
+        let net = &self.map.network;
+        let exit = *car.motor_trip()?.remaining().last()?;
+        net.search_routes(
+            (target, car.approach),
+            clear,
+            Some((exit, net.driving_lanes[exit].length)),
+            &Delays::default(),
+            &self.map.lane_permissions,
+            |_| true,
+        )
+        .pop()
+    }
+
     pub(super) fn review_trip(
         &self,
         car: &mut Vehicle,

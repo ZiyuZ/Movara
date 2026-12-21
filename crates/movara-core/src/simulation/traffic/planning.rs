@@ -1,5 +1,49 @@
 use super::*;
+
+struct Obstruction {
+    id: u64,
+    lane: usize,
+    station: f64,
+    half_length: f64,
+}
+
 impl World {
+    // A skewed wreck can obstruct both lanes, including an externally
+    // controlled vehicle whose last assigned lane no longer matches its pose.
+    fn obstructions(&self) -> Result<Vec<Obstruction>, CoreError> {
+        let mut result = vec![];
+        let mut add = |id, pose: Pose3, length: f64, width: f64| -> Result<(), CoreError> {
+            for p in self.map.nearby_lanes(pose.position) {
+                let road = self.network().sample_lane_pose(p.lane, p.station)?;
+                let (sin, cos) = (pose.yaw - road.yaw).sin_cos();
+                let reach =
+                    0.5 * (self.config.vehicle_width + length * sin.abs() + width * cos.abs());
+                if p.distance_squared <= reach * reach {
+                    result.push(Obstruction {
+                        id,
+                        lane: p.lane,
+                        station: p.station,
+                        half_length: 0.5 * (length * cos.abs() + width * sin.abs()),
+                    });
+                }
+            }
+            Ok(())
+        };
+        for v in self.vehicles().iter().filter(|v| v.accident.is_some()) {
+            let (l, w, _) = v.dimensions(self.config);
+            add(v.id, v.pose, l, w)?;
+        }
+        for h in self
+            .environment
+            .hazards
+            .iter()
+            .filter(|h| h.kind.is_blocking())
+        {
+            add(h.id, h.pose, h.length, h.width)?;
+        }
+        Ok(result)
+    }
+
     pub(super) fn plan_lane_changes(
         &self,
         dt: f64,
@@ -7,6 +51,7 @@ impl World {
         proposals: &BTreeMap<u64, crate::simulation::AgentAction>,
         near: &crate::simulation::spatial::Neighborhood,
     ) -> Result<LanePlan, CoreError> {
+        let blocks = self.obstructions()?;
         let motor_model = self.traffic_model();
         let mut occupants = vec![Vec::new(); self.map.network.driving_lanes.len()];
         // An externally controlled pose has no current lane station.
@@ -22,6 +67,9 @@ impl World {
         });
         for vehicle in &by_lane {
             occupy(&self.map.network, &mut occupants, vehicle);
+        }
+        if let Some(car) = self.external_ego().filter(|v| v.accident.is_some()) {
+            occupy(self.network(), &mut occupants, car);
         }
         let native = motor_model == TrafficModelPreset::MovaraNative;
         // Job slots follow the fixed lane order throughout perception and planning.
@@ -82,41 +130,122 @@ impl World {
                 || (vehicle.lane_change.is_none()
                     && (lane.left_adjacent_lane.is_some() || lane.right_adjacent_lane.is_some()));
             let required = vehicle.planned_change(&self.map.network);
-            let consider_change = if vehicle.trip.is_some() {
-                required.is_some() || alternative.is_some()
-            } else {
-                vehicle.carla_tm_lane_changes() && !route_selected
-            };
+            let view = driver.map(|d| d.frame.as_ref());
+            let range = (vehicle.speed * 5.)
+                .clamp(30., 90.)
+                .min(self.environment.state.fog_visibility_m);
+            let station = vehicle.s_along_lane;
+            let blockage = blocks
+                .iter()
+                .filter(|b| {
+                    b.lane == lane.index
+                        && b.station >= station
+                        && b.station - station <= range
+                        && view.is_none_or(|f| {
+                            f.crashes.contains(&b.id) || f.hazards.iter().any(|h| h.id == b.id)
+                        })
+                })
+                .min_by(|a, b| a.station.total_cmp(&b.station));
+            let bypass = vehicle.lane_change.is_none()
+                && blockage.is_some()
+                && !vehicle.is_cyclist()
+                && !lane.is_junction_lane;
+            let consider_change = bypass
+                || if vehicle.trip.is_some() {
+                    required.is_some() || alternative.is_some()
+                } else {
+                    vehicle.carla_tm_lane_changes() && !route_selected
+                };
             if consider_change && can_change {
-                let view = driver.as_ref().map(|d| d.frame.as_ref());
                 let perceived = view.map(|f| scratch.project(f, self));
-                self.plan_lane_change(
-                    &mut vehicle,
-                    perceived.unwrap_or(&occupants),
-                    signals,
-                    view,
-                    dt,
-                    required.or_else(|| alternative.as_ref().map(|(r, _)| r.lanes[0])),
-                )?;
+                let observed = perceived.unwrap_or(&occupants);
+                let mut proposal = alternative;
+                let requested = required.or_else(|| proposal.as_ref().map(|(r, _)| r.lanes[0]));
+                if let Some(block) = blockage.filter(|_| bypass) {
+                    for index in [lane.left_adjacent_lane, lane.right_adjacent_lane]
+                        .into_iter()
+                        .flatten()
+                    {
+                        let target = &self.network().driving_lanes[index];
+                        let end = lane.parallel_station(target, block.station)
+                            + block.half_length
+                            + self.config.vehicle_length;
+                        if target.bicycle_only
+                            || target.is_junction_lane
+                            || end >= target.length
+                            || blocks.iter().any(|other| {
+                                other.lane == index
+                                    && other.station + other.half_length
+                                        >= lane.parallel_station(target, station)
+                                    && other.station - other.half_length <= end
+                            })
+                        {
+                            continue;
+                        }
+                        self.plan_lane_change(
+                            &mut vehicle,
+                            observed,
+                            signals,
+                            view,
+                            dt,
+                            Some(index),
+                        )?;
+                        if vehicle.lane_change.is_none() {
+                            continue;
+                        }
+                        proposal = None;
+                        if vehicle.trip.is_some() && required != Some(index) {
+                            let Some(route) = self.bypass_route(&vehicle, index, end) else {
+                                vehicle.lane_change = None;
+                                continue;
+                            };
+                            proposal = Some((route, 0.));
+                        }
+                        break;
+                    }
+                } else {
+                    self.plan_lane_change(&mut vehicle, observed, signals, view, dt, requested)?;
+                }
                 // Drivers decide from delayed observations. Commit against
                 // the live target lane in stable order so concurrent proposals
                 // from opposite sides cannot claim the same gap.
-                if native && let Some(change) = vehicle.lane_change {
+                if (native || bypass || !blocks.is_empty())
+                    && original.lane_change.is_none()
+                    && let Some(change) = vehicle.lane_change
+                {
                     let station = change.target_station(&self.map.network, vehicle.s_along_lane);
                     let horizon = change.signal_lead_s + change.duration_s;
                     let margin = self.config.vehicle_length
                         + driver_parameters(self.traffic_model_params(), vehicle.driver_profile)
                             .min_gap_m;
-                    if occupants[change.target_lane].iter().any(|&(_, s, v)| {
+                    let unsafe_gap = |s: f64, v: f64| {
                         let gap = s - station;
                         let projected = gap + (v - vehicle.speed) * horizon;
                         gap.abs() < margin || projected * gap.signum() < margin
-                    }) {
+                    };
+                    if occupants[change.target_lane]
+                        .iter()
+                        .any(|&(_, s, v)| unsafe_gap(s, v))
+                        || self.external_ego().is_some_and(|ego| {
+                            self.map
+                                .surface_near(ego.pose.position)
+                                .is_some_and(|(lane, s)| {
+                                    lane == change.target_lane && unsafe_gap(s, ego.speed)
+                                })
+                        })
+                        || blocks.iter().any(|b| {
+                            b.lane == change.target_lane
+                                && b.station + b.half_length >= station - margin
+                                && b.station - b.half_length <= station + range
+                        })
+                    {
                         vehicle.lane_change = None;
+                    } else if bypass && vehicle.trip.is_none() {
+                        vehicle.planned_successor = None;
                     }
                 }
                 if vehicle.lane_change.is_some()
-                    && let Some((route, gain)) = alternative
+                    && let Some((route, gain)) = proposal
                 {
                     vehicle.trip.as_mut().unwrap().propose_change(
                         route,

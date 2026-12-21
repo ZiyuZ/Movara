@@ -1,3 +1,6 @@
+import { cars } from './carCatalog'
+import { fitCar } from './carFixtures'
+import { startLoading } from '@/store/loading'
 import {
     AnimationClip,
     AnimationMixer,
@@ -11,7 +14,6 @@ import {
     MeshStandardMaterial,
     Object3D,
     Quaternion,
-    Raycaster,
     SkinnedMesh,
     Texture,
     Vector3,
@@ -22,22 +24,21 @@ import { apiBase } from '@/api/http'
 import type { AssetManifest, EntitySnapshot } from '@/generated'
 
 const library = {
-    vehicles: ['audietron', 'toyotaprius', 'bmwgrantourer', 'audia2', 'citroenc3', 'nissanmicra'],
+    vehicles: Object.keys(cars),
     two_wheelers: ['roadbike', 'leisurebike'],
     pedestrians: ['asiaf01_g2', 'asiam01_g2'],
     animations: ['AS_GEN2_idle', 'AS_male2_WalkCicle0E', 'AS_Girl_runCicle0E'],
 }
 type Category = Exclude<keyof AssetManifest, 'animations'>
 export type BikeFit = { seat: Vector3; hand: Vector3; crank: Vector3 }
-export type Lamps = { height: number; inner: number; outer: number }
 type Template = {
-    lamps?: Lamps
     scene: Group
     size: Vector3
     offset: Vector3
     angle: number
     clips: AnimationClip[]
     bike?: BikeFit
+    fixtures?: ReturnType<typeof fitCar>
 }
 function release(scene: Object3D, shared = false) {
     const textures = new Set<Texture>(),
@@ -57,6 +58,7 @@ function release(scene: Object3D, shared = false) {
         if (t.image instanceof ImageBitmap) t.image.close()
     }
 }
+const yieldFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
 async function load(path: string, signal: AbortSignal) {
     const url = new URL('assets/' + path.split('/').map(encodeURIComponent).join('/'), apiBase)
     const result = await fetch(url, { signal })
@@ -66,29 +68,16 @@ async function load(path: string, signal: AbortSignal) {
         if (!/^(blob:|data:)/.test(uri)) throw Error('Expected a self-contained GLB')
         return uri
     })
-    return new GLTFLoader(manager).parseAsync(await result.arrayBuffer(), '')
+    const bytes = await result.arrayBuffer()
+    await yieldFrame()
+    signal.throwIfAborted()
+    return new GLTFLoader(manager).parseAsync(bytes, '')
 }
 
 const point = new Vector3(),
     up = new Vector3(0, 1, 0)
-function tail(scene: Group, box: Box3, size: Vector3, path: string) {
-    const height = path.endsWith('audietron.glb')
-        ? 0.632
-        : path.endsWith('bmwgrantourer.glb')
-          ? 0.59
-          : 0.55
-    const ray = new Raycaster()
-    function reach(z: number) {
-        ray.set(
-            new Vector3(box.min.x - 1, box.min.y + size.y * height, box.min.z + size.z * (z + 0.5)),
-            new Vector3(1, 0, 0),
-        )
-        const hit = ray.intersectObject(scene, true)[0]
-        return Math.min(0.095, Math.max(0, (hit ? hit.distance - 1 : 0) / size.x))
-    }
-    return { height, inner: reach(0.25), outer: reach(0.41) }
-}
 function prepare(scene: Group, kind: Category, clips: AnimationClip[], path: string) {
+    const car = kind === 'vehicles' ? cars[path.slice(path.lastIndexOf('/') + 1, -4)] : undefined
     scene.updateMatrixWorld(true)
     // Bounding boxes have no front/back polarity. Measure semantic joints in bind space.
     const names =
@@ -124,27 +113,28 @@ function prepare(scene: Group, kind: Category, clips: AnimationClip[], path: str
         if (mat instanceof MeshStandardMaterial) {
             mat.metalness = Math.min(mat.metalness, human ? 0.05 : 0.43)
             mat.roughness = Math.max(0.28, mat.roughness)
-            if (/CarPaint/i.test(mat.name) && !mat.map)
-                mat.color.set(
-                    path.includes('toyota')
-                        ? '#8e3732'
-                        : path.includes('bmw')
-                          ? '#253c55'
-                          : '#abb4bb',
-                )
+            if (mat.name === 'MI_Glass') {
+                mat.transparent = true
+                mat.opacity = 0.26
+                mat.depthWrite = false
+                o.castShadow = false
+            }
+            if (car && /CarPaint/i.test(mat.name) && !mat.map) mat.color.set(car.paint)
         }
     })
+    const fixtures = car && fitCar(scene, car, box.getCenter(new Vector3()), size)
     const anchor = (name: string) =>
         scene
             .getObjectByName(name)
             ?.getWorldPosition(new Vector3())
             .add(offset)
             .multiplyScalar(Math.min(1.85 / size.x, 1.065 / size.y))
+    if (kind !== 'two_wheelers') return { scene, size, offset, angle, clips, fixtures }
     const seat = anchor('Seat'),
         hand = anchor('HandlerRightSocket'),
         crank = anchor('PedalsGeo')
     const bike = seat && hand && crank ? { seat, hand, crank } : undefined
-    if (kind === 'two_wheelers' && !bike) return
+    if (!bike) return
     return {
         scene,
         size,
@@ -152,7 +142,6 @@ function prepare(scene: Group, kind: Category, clips: AnimationClip[], path: str
         angle,
         clips,
         bike,
-        lamps: kind === 'vehicles' ? tail(scene, box, size, path) : undefined,
     }
 }
 
@@ -243,7 +232,7 @@ function instance(template: Template) {
     body.position.copy(template.offset)
     root.add(basis)
     basis.add(body)
-    const crank = body.getObjectByName('PedalsGeo')
+    const crank = template.bike && body.getObjectByName('PedalsGeo')
     const pedal = crank && {
         node: crank,
         rest: crank.quaternion.clone(),
@@ -251,7 +240,8 @@ function instance(template: Template) {
             crank.getWorldQuaternion(new Quaternion()).invert(),
         ),
     }
-    return { root, body, walk, wheels, template, pedal }
+    const lamps = template.fixtures?.bind(body)
+    return { root, body, walk, wheels, template, pedal, lamps }
 }
 type Instance = ReturnType<typeof instance>
 const spin = new Quaternion()
@@ -269,6 +259,33 @@ export class ModelLibrary {
     private requested = new Set<string>()
     private animationFiles: string[] = []
     private clips?: Promise<AnimationClip[]>
+    private queue = Promise.resolve()
+    private progress?: ReturnType<typeof startLoading>
+    private pending = 0
+    private enqueue(path: string, kind: Category) {
+        const count =
+            kind === 'pedestrians' && !this.requestedAnimations ? 1 + this.animationFiles.length : 1
+        if (kind === 'pedestrians') this.requestedAnimations = true
+        this.requested.add(path)
+        if (this.progress) this.progress.add(count)
+        else this.progress = startLoading('Loading 3D assets', count)
+        this.pending++
+        this.queue = this.queue.then(async () => {
+            try {
+                if (!this.abort.signal.aborted) await this.request(path, kind)
+            } catch (error) {
+                if (!this.abort.signal.aborted)
+                    console.warn('Optional GLB unavailable', path, error)
+            } finally {
+                this.progress?.advance()
+                if (!--this.pending) {
+                    this.progress?.finish()
+                    this.progress = undefined
+                }
+            }
+        })
+    }
+    private requestedAnimations = false
     async start() {
         const response = await fetch(new URL('assets/manifest', apiBase), {
             signal: this.abort.signal,
@@ -289,6 +306,8 @@ export class ModelLibrary {
         for (const path of this.animationFiles) {
             const gltf = await load(path, this.abort.signal)
             release(gltf.scene)
+            this.progress?.advance()
+            await yieldFrame()
             const clip = gltf.animations[0]
             if (!clip) return []
             // Gen2 clips can carry child-sized bone translations. Keep the adult bind lengths.
@@ -299,20 +318,20 @@ export class ModelLibrary {
         return clips
     }
     private async request(path: string, kind: Category) {
-        this.requested.add(path)
         const signal = this.abort.signal
         const clips = kind === 'pedestrians' ? await (this.clips ??= this.motions()) : []
         if (signal.aborted) return
         const { scene } = await load(path, signal)
         try {
+            await yieldFrame()
             const model = !signal.aborted && prepare(scene, kind, clips, path)
             if (model) this.templates.set(path, model)
         } finally {
             if (!this.templates.has(path)) release(scene)
         }
     }
-    lamps(id: number) {
-        return this.instances.get(id)?.template.lamps
+    headlight(id: number) {
+        return this.instances.get(id)?.template.fixtures?.origin
     }
     bikeFit(id: number) {
         return this.instances.get(id)?.template.bike
@@ -320,7 +339,15 @@ export class ModelLibrary {
     begin() {
         for (const item of this.instances.values()) item.root.visible = false
     }
-    show(e: EntitySnapshot, pose: Object3D, travel: number, time: number, camera: Vector3) {
+    show(
+        e: EntitySnapshot,
+        pose: Object3D,
+        travel: number,
+        time: number,
+        camera: Vector3,
+        lowBeam: boolean,
+        blink: boolean,
+    ) {
         const human = e.kind === 'Pedestrian',
             bike = e.kind === 'Cyclist'
         const category = human ? 'pedestrians' : bike ? 'two_wheelers' : 'vehicles'
@@ -334,11 +361,7 @@ export class ModelLibrary {
         const template = this.templates.get(key)
         if (!template) {
             // Only request a model the first time an actor enters its near field.
-            if (!this.requested.has(key))
-                void this.request(key, category).catch((err) => {
-                    if (!this.abort.signal.aborted)
-                        console.warn('Optional GLB unavailable', key, err)
-                })
+            if (!this.requested.has(key)) this.enqueue(key, category)
             return false
         }
         let item = this.instances.get(e.id)
@@ -355,7 +378,8 @@ export class ModelLibrary {
                 o.userData.actor = e.id
             })
         }
-        const { root, wheels, walk } = item
+        const { root, wheels, walk, lamps } = item
+        lamps?.(e, lowBeam, blink)
         root.visible = true
         root.position.copy(pose.position)
         root.quaternion.copy(pose.quaternion)
@@ -393,6 +417,7 @@ export class ModelLibrary {
     }
     dispose() {
         this.abort.abort()
+        this.progress?.finish()
         for (const [id, item] of this.instances) this.remove(id, item)
         for (const model of this.templates.values()) release(model.scene)
         this.templates.clear()

@@ -55,7 +55,11 @@ function plaza(stone: Texture, land: { map: Texture; span: number }) {
     return { color, paved, shade: mask.g }
 }
 
-export function groundNodes(stone: Texture, lawn: Texture, land?: { map: Texture; span: number }) {
+export function groundNodes(
+    stone: Texture,
+    lawn: Texture,
+    land?: { map: Texture; span: number; illumination: Texture },
+) {
     const wet = uniform(0),
         water = uniform(0),
         frost = uniform(0)
@@ -118,5 +122,21 @@ export function groundNodes(stone: Texture, lawn: Texture, land?: { map: Texture
     const normalNode = normalView
         .add(bump.mul(0.004).mul(pool.oneMinus()).mul(snow.oneMinus()))
         .normalize()
-    return { wet, water, frost, terrain, road: { colorNode, roughnessNode, normalNode } }
+    const darkness = uniform(0)
+    const radiance = land
+        ? texture(land.illumination, p.div(land.span).add(0.5))
+              .a.mul(smoothstep(1, 5, positionWorld.y.abs()).oneMinus())
+              .mul(darkness)
+              .mul(vec3(0.83, 0.61, 0.36))
+        : vec3(0)
+    return {
+        wet,
+        water,
+        frost,
+        darkness,
+        terrain,
+        lawnLight: radiance.mul(terrain),
+        paintLight: radiance.mul(paint),
+        road: { colorNode, roughnessNode, normalNode, emissiveNode: radiance.mul(colorNode) },
+    }
 }

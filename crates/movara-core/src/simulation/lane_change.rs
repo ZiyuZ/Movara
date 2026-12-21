@@ -74,6 +74,7 @@ impl World {
         car: &Vehicle,
         config: super::PerceptionConfig,
         vision: &super::visibility::Vision<'_>,
+        obstruction: bool,
     ) -> Result<Vec<LaneView>, CoreError> {
         let lane = &self.map.network.driving_lanes[car.lane_index];
         let mut views = Vec::new();
@@ -89,7 +90,7 @@ impl World {
             .into_iter()
             .flatten()
         {
-            if committed && planned != Some(index) {
+            if committed && !obstruction && planned != Some(index) {
                 continue;
             }
             let target = &self.map.network.driving_lanes[index];
@@ -146,7 +147,7 @@ impl World {
             let mut behind = scan(-1., rear)?;
             if !target.predecessors.is_empty()
                 && behind == 0.
-                && car.planned_change(&self.map.network) == Some(index)
+                && (obstruction || planned == Some(index))
                 && rear > station
             {
                 // A section boundary is not a blind spot. Probe every approach

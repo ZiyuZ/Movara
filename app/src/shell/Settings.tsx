@@ -146,6 +146,18 @@ export function Settings() {
                                     onCheckedChange={(city) => save({ city })}
                                 />
                             </label>
+                            {p.city && (
+                                <Choice
+                                    label={t('Building lights')}
+                                    value={p.windows}
+                                    options={[
+                                        ['auto', t('Automatic')],
+                                        ['on', t('Always on')],
+                                        ['off', t('Always off')],
+                                    ]}
+                                    onChange={(windows) => save({ windows })}
+                                />
+                            )}
                             <Choice
                                 label={t('3D models')}
                                 value={p.modelQuality}
@@ -238,6 +250,7 @@ export function Settings() {
                                     'W · Throttle    S · Brake    A/D · Steer    R · Reverse    Space · Emergency brake',
                                 )}
                             </p>
+                            <p>{t('Indicator keys')}</p>
                         </TabsContent>
                     </Tabs>
                 </DialogContent>

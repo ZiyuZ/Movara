@@ -1,3 +1,4 @@
+import { startLoading } from '@/store/loading'
 import { PCFShadowMap } from 'three'
 import { useBackend, usePreferences } from '@/store/preferences'
 import { WebGPURenderer } from 'three/webgpu'
@@ -30,7 +31,14 @@ import { Junctions } from './signals'
 import { CameraRig, cameraBookmark, makePerspective } from './CameraRig'
 import { Map2DLayer } from './Map2DLayer'
 
-const Street3DLayer = lazy(() => import('./Street3DLayer'))
+const Street3DLayer = lazy(async () => {
+    const progress = startLoading('Loading street scene')
+    try {
+        return await import('./Street3DLayer')
+    } finally {
+        progress.finish()
+    }
+})
 function Presented({ level, street }: { level: RefObject<boolean>; street: boolean }) {
     useLayoutEffect(() => {
         level.current = street
@@ -147,6 +155,7 @@ export default function NetworkCanvas({
                     gl={async ({ canvas }) => {
                         if (!(canvas instanceof HTMLCanvasElement))
                             throw new Error('Canvas unavailable')
+                        const progress = startLoading('Initializing renderer')
                         try {
                             const renderer = new WebGPURenderer({
                                 canvas,
@@ -157,6 +166,8 @@ export default function NetworkCanvas({
                             return renderer
                         } catch (cause) {
                             throw new InitFailure(String(cause), { cause })
+                        } finally {
+                            progress.finish()
                         }
                     }}
                     onCreated={({ gl }) => {

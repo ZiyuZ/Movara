@@ -16,7 +16,18 @@ import {
 } from 'three/tsl'
 import { type Ref, useLayoutEffect, useMemo, useRef } from 'react'
 import { extend, useFrame } from '@react-three/fiber'
-import { Color, InstancedMesh, MathUtils, DoubleSide, FrontSide, type Texture } from 'three'
+import {
+    Color,
+    InstancedMesh,
+    PointLight,
+    Vector3,
+    MathUtils,
+    DoubleSide,
+    FrontSide,
+    type Texture,
+} from 'three'
+import { twilight } from './streetscape'
+import { usePreferences } from '@/store/preferences'
 import { frameBuffer } from '@/store/frameBuffer'
 import type { cityLayout } from './cityLayout'
 import { crownGeometry, foliage, bark } from './foliage'
@@ -27,6 +38,8 @@ function facade(curtain: boolean) {
     const ctx = canvas(1024),
         lit = canvas(1024),
         rnd = sequence(curtain ? 17 : 31)
+    lit.fillStyle = 'black'
+    lit.fillRect(0, 0, 1024, 1024)
     ctx.fillStyle = curtain ? '#536674' : '#ddd9d2'
     ctx.fillRect(0, 0, 1024, 1024)
     for (let j = 0; j < 8; j++)
@@ -53,7 +66,7 @@ function facade(curtain: boolean) {
             ctx.fillRect(x + a, y + b, w, h)
             if (rnd() < 0.34) {
                 lit.fillStyle = rnd() > 0.5 ? '#ffce88' : '#ffe2ad'
-                lit.globalAlpha = 0.55 + rnd() * 0.45
+                lit.globalAlpha = 0.35 + rnd() * 0.65
                 lit.fillRect(x + a, y + b, w, h)
                 lit.globalAlpha = 1
             }
@@ -151,7 +164,9 @@ function Block({
                 glass.mul(fresnel.mul(0.28).add(0.56)),
             ),
             roughness: mix(0.83, 0.24, glass),
-            emission: texture(maps.emissiveMap, coords).rgb.mul(materialEmissive),
+            emission: texture(maps.emissiveMap, coords)
+                .rgb.mul(materialEmissive)
+                .mul(normalGeometry.y.abs().oneMinus()),
         }
     }, [items, maps, kind, panorama])
     useLayoutEffect(
@@ -219,29 +234,69 @@ export function CityEnvironment({ batches, active }: { batches: Batches; active:
     const glass = useRef<MeshStandardNodeMaterial>(null)
     const stone = useRef<MeshStandardNodeMaterial>(null)
     const light = useRef<MeshStandardNodeMaterial>(null)
+    // Baked road illumination covers the entire city. A small, fixed pool
+    // also lights moving cars and tree crowns immediately around the camera.
+    const posts = useMemo(
+        () => batches.light.map(({ matrix }) => new Vector3().setFromMatrixPosition(matrix)),
+        [batches],
+    )
+    const nearby = useMemo(
+        () => [new PointLight(0xffdaa0, 0, 17), new PointLight(0xffdaa0, 0, 17)],
+        [],
+    )
+    const focus = useMemo(() => new Vector3(), [])
     const materials: Partial<Record<keyof Batches, Ref<MeshStandardNodeMaterial>>> = {
         glass,
         stone,
         light,
     }
-    useFrame(() => {
+    useFrame(({ camera }) => {
         if (!active) return
         const elevation = frameBuffer.latest()?.snapshot.environment.sun_elevation_deg ?? 42
-        const darkness = 1 - MathUtils.smoothstep(elevation, -6, 14)
-        if (glass.current) glass.current.emissiveIntensity = darkness * 1.27
-        if (stone.current) stone.current.emissiveIntensity = darkness * 1.27
-        if (light.current) light.current.emissiveIntensity = darkness * 6
+        const darkness = twilight(elevation)
+        camera.getWorldDirection(focus).multiplyScalar(7).add(camera.position)
+        let first = Infinity,
+            second = Infinity
+        const [a, b] = nearby
+        if (darkness > 0)
+            for (const post of posts) {
+                const d = focus.distanceToSquared(post)
+                if (d >= second) continue
+                if (d < first) {
+                    second = first
+                    b.position.copy(a.position)
+                    first = d
+                    a.position.copy(post)
+                } else {
+                    second = d
+                    b.position.copy(post)
+                }
+            }
+        a.intensity = darkness * 42 * (1 - MathUtils.smoothstep(first, 60, 280))
+        b.intensity = darkness * 42 * (1 - MathUtils.smoothstep(second, 60, 280))
+        const windows = usePreferences.getState().windows
+        const lit = windows === 'auto' ? darkness : Number(windows === 'on')
+        if (glass.current) glass.current.emissiveIntensity = lit * 1.12
+        if (stone.current) stone.current.emissiveIntensity = lit * 1.12
+        if (light.current) light.current.emissiveIntensity = darkness * 9
     })
-    return (Object.keys(batches) as (keyof Batches)[]).map(
-        (kind) =>
-            batches[kind].length > 0 && (
-                <Block
-                    panorama={panorama}
-                    key={kind}
-                    kind={kind}
-                    items={batches[kind]}
-                    material={materials[kind]}
-                />
-            ),
+    return (
+        <>
+            {nearby.map((lamp) => (
+                <primitive key={lamp.uuid} object={lamp} />
+            ))}
+            {(Object.keys(batches) as (keyof Batches)[]).map(
+                (kind) =>
+                    batches[kind].length > 0 && (
+                        <Block
+                            panorama={panorama}
+                            key={kind}
+                            kind={kind}
+                            items={batches[kind]}
+                            material={materials[kind]}
+                        />
+                    ),
+            )}
+        </>
     )
 }

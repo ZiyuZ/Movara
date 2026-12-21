@@ -1,5 +1,5 @@
 import { MeshStandardNodeMaterial } from 'three/webgpu'
-import { siteTexture, type SitePlan } from './streetscape'
+import { siteTexture, twilight, type SitePlan } from './streetscape'
 import { groundNodes } from './terrain'
 import { frameBuffer } from '@/store/frameBuffer'
 import { useTheme } from '@/store/theme'
@@ -25,7 +25,13 @@ export function RoadNetworkMesh({
     site,
 }: MapProps & Layers & { site?: SitePlan }) {
     const land = useMemo(() => (site ? siteTexture(site) : undefined), [site])
-    useEffect(() => () => land?.map.dispose(), [land])
+    useEffect(
+        () => () => {
+            land?.map.dispose()
+            land?.illumination.dispose()
+        },
+        [land],
+    )
     const { lawn, stone } = useMemo(streetTextures, [])
     useEffect(
         () => () => {
@@ -37,6 +43,9 @@ export function RoadNetworkMesh({
     const dark = useTheme((s) => s.theme === 'dark')
     const pavement = useRef<MeshStandardNodeMaterial>(null)
     const {
+        darkness,
+        lawnLight,
+        paintLight,
         wet,
         water,
         frost,
@@ -47,6 +56,7 @@ export function RoadNetworkMesh({
     useFrame(({ camera }) => {
         if (!useCamera.getState().street) return
         const env = frameBuffer.latest()?.snapshot.environment
+        darkness.value = twilight(env?.sun_elevation_deg ?? 56)
         wet.value = env?.road_wetness ?? 0
         water.value = env?.puddle_cover ?? 0
         frost.value = env?.snow_cover ?? 0
@@ -62,18 +72,19 @@ export function RoadNetworkMesh({
     })
     return (
         <>
-            {/* Keep landscape depth for contact shading under street furniture. */}
+            {/* Shorter triangles preserve depth precision at grazing angles near the hood. */}
             <mesh
                 renderOrder={-1}
                 rotation={[-Math.PI / 2, 0, 0]}
                 position-y={view.bounds_min.z - center.y - 0.24}
                 receiveShadow
             >
-                <planeGeometry args={[12000, 12000]} />
+                <planeGeometry args={[12000, 12000, 64, 64]} />
                 <Standard
                     key={land?.map.uuid}
                     ref={terrain}
                     colorNode={grass}
+                    emissiveNode={lawnLight}
                     roughness={1}
                     polygonOffset
                     polygonOffsetUnits={4}
@@ -88,7 +99,8 @@ export function RoadNetworkMesh({
                     {i === 0 ? (
                         <Standard ref={pavement} {...road} side={DoubleSide} />
                     ) : (
-                        <meshStandardMaterial
+                        <Standard
+                            emissiveNode={paintLight}
                             vertexColors
                             roughness={0.95}
                             side={DoubleSide}

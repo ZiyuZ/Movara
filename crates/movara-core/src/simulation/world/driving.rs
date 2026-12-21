@@ -140,8 +140,7 @@ impl World {
             (state.velocity.z - old_velocity.z) / dt,
         );
         car.brake_light = input.brake > 0.;
-        car.left_blinker = state.steering > 0.08;
-        car.right_blinker = state.steering < -0.08;
+        car.signal(input.turn_signal);
         Ok((state, samples))
     }
 }

@@ -249,6 +249,8 @@ export function PlanFields({
         </>
     )
 }
+export const weatherPresets = ['Clear', 'Overcast', 'Rain', 'Snow', 'Fog', 'Dusk', 'Night'] as const
+
 export function WeatherFields({
     env,
     weather,
@@ -283,8 +285,8 @@ export function WeatherFields({
     }
     return (
         <>
-            <div className="grid grid-cols-3 gap-1 mb-2">
-                {['Clear', 'Overcast', 'Rain', 'Snow', 'Fog', 'Dusk'].map((name) => (
+            <div className="grid grid-cols-4 gap-1 mb-2">
+                {weatherPresets.map((name) => (
                     <Button
                         key={name}
                         variant="outline"

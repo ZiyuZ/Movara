@@ -5,9 +5,9 @@ mod query;
 mod settings;
 mod step;
 use super::*;
-pub use ego::EgoControl;
 use ego::EgoState;
 pub(super) use ego::ego_transition_error;
+pub use ego::{EgoControl, TurnSignal};
 use std::sync::Arc;
 /// Deterministic open-boundary traffic flow simulator on a [`RoadNetwork`]:
 /// - Vehicles follow directed lanes and choose downstream junction branches deterministically.

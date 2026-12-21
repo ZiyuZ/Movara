@@ -41,7 +41,7 @@ impl World {
             &mut next_entity_id,
         )?;
         let ProposedMotion {
-            vehicles,
+            mut vehicles,
             cyclists,
             mut drivers,
             rng,
@@ -53,6 +53,15 @@ impl World {
             self.replenish_cyclists(&mut next_entity_id, &vehicles, cyclists, &pedestrians)?;
 
         self.update_ego_contact(&vehicles, &cyclists, &pedestrians, &impacts);
+        // Publish warning lights on the impact tick itself, including external contacts.
+        for car in &mut vehicles {
+            if car.accident.is_some()
+                || (ego.drives(car.id) && !self.contacts.ego_contacts.is_empty())
+            {
+                car.signal(crate::TurnSignal::Hazard);
+                car.brake_light = true;
+            }
+        }
         drivers.retain(|id, _| vehicles.binary_search_by_key(id, |v| v.id).is_ok());
         self.traffic.native_drivers = drivers;
         self.ego = ego;

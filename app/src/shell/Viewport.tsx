@@ -1,3 +1,4 @@
+import { useLoading } from '@/store/loading'
 import { useTranslation } from 'react-i18next'
 import { diagnostic } from '@/i18n'
 import { Collision } from './Interventions'
@@ -62,6 +63,33 @@ function Welcome({ data }: { data: WorkspaceData }) {
     )
 }
 
+function LoadingProgress() {
+    const { t } = useTranslation()
+    const { owner, phase, loaded, total } = useLoading()
+    return (
+        <div
+            aria-hidden={!owner}
+            className={`pointer-events-none absolute inset-x-0 top-0 z-30 transition-opacity duration-300 ${owner ? 'opacity-100' : 'opacity-0'}`}
+        >
+            <div
+                className="h-0.5 bg-muted"
+                role="progressbar"
+                aria-label={t(phase)}
+                aria-valuenow={loaded}
+                aria-valuemax={total || 1}
+            >
+                <div
+                    className="h-full origin-left bg-primary transition-transform"
+                    style={{ transform: `scaleX(${(loaded + 0.25) / (total + 0.25)})` }}
+                />
+            </div>
+            <span className="mx-auto block w-fit bg-background/90 px-2 py-1 text-[11px] tabular-nums text-foreground">
+                {t(phase)}
+                {total > 1 && `  ${loaded} / ${total}`}
+            </span>
+        </div>
+    )
+}
 export function Viewport({ data }: { data: WorkspaceData }) {
     const { t } = useTranslation()
     const { projectId, mode, sessionId } = useUI()
@@ -80,6 +108,7 @@ export function Viewport({ data }: { data: WorkspaceData }) {
                     points={data.traffic.flow ? data.traffic.preview.data?.points : undefined}
                 />
             </Suspense>
+            <LoadingProgress />
             {busy ? (
                 <LoaderCircle className="absolute top-1/2 left-1/2 animate-spin text-primary" />
             ) : data.network.error ? (

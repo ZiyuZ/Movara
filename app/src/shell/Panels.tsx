@@ -496,6 +496,8 @@ export function Inspector({ data }: { data: WorkspaceData }) {
                                 <Property label={t('Throttle')} value="W · ↑" />
                                 <Property label={t('Brake')} value="S · ↓" />
                                 <Property label={t('Steering')} value="A/D · ←/→" />
+                                <Property label={t('Turn indicators')} value="Q / E" />
+                                <Property label={t('Hazard lights')} value="H" />
                                 <Property label={t('Reverse')} value="R" />
                                 <Property label={t('Emergency brake')} value={t('Space')} />
                             </section>

@@ -23,7 +23,7 @@ steering_angle: number,
 /**
  * Vehicle exterior light signals (always `false` for pedestrians).
  */
-brake_light: boolean, left_blinker: boolean, right_blinker: boolean, 
+brake_light: boolean, left_blinker: boolean, right_blinker: boolean, reverse_light: boolean, 
 /**
  * Present only for pedestrians.
  */

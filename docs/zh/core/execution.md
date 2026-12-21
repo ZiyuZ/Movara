@@ -71,7 +71,7 @@ flowchart LR
 
 ## 主车输入与位姿同步
 
-`SetEgoControlMode` 指定主车和控制方式。`ExternalControl` 使用 `SetEgoControl` 提交油门、制动、转向和倒车选择。核心在每个逻辑步内积分，保留子步位姿用于连续扫掠。`ExternalPhysics` 使用 `SyncExternalPose` 提交位姿和线速度，核心按同步轨迹检测接触。
+`SetEgoControlMode` 指定主车和控制方式。`ExternalControl` 使用 `SetEgoControl` 提交油门、制动、转向、转向灯和倒车选择。核心在每个逻辑步内积分，保留子步位姿用于连续扫掠。`ExternalPhysics` 使用 `SyncExternalPose` 提交位姿和线速度，核心按同步轨迹检测接触。
 
 `ExternalControl` 碰撞后停在接触位置。`active_contacts` 保留全部主车接触，`ClearContact` 一次释放对应的停驶锁，仍然重叠的对象须先分离。交还 `CoreRuleCruise` 时校验道路投影、回正距离、速度方向与接触状态。失败时保留原模式和位姿。详见[运动模型](agents/motion.md)。
 
