@@ -18,7 +18,7 @@ dev:
     trap 'exit 0' INT
     trap 'exit 143' TERM
 
-    setsid cargo server &
+    setsid python3 scripts/dev_server.py &
     services+=("$!")
     # A cold Cargo build can take longer than Vite startup.
     until curl -fs --noproxy '*' --max-time 1 http://127.0.0.1:8765/api/health >/dev/null; do
@@ -75,6 +75,10 @@ verify-traffic:
     cargo test --locked -p movara-core --lib --tests
     cargo test --locked -p movara-scene --lib --test traffic_scene_acceptance --test pedestrian_scene_acceptance
     cargo test --locked -p movara-server --test road_session
+
+[positional-arguments]
+run-server-watch *args:
+    python3 scripts/dev_server.py "$@"
 
 [positional-arguments]
 run-server *args:

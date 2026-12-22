@@ -1,3 +1,4 @@
+import { Bridges } from './Bridges'
 import { RoadDetails } from './RoadDetails'
 import { useStreetAssets } from './streetAssets'
 import { CityEnvironment, Trees } from './CityEnvironment'
@@ -6,7 +7,7 @@ import { usePreparation } from '@/store/loading'
 import { useLayoutEffect, useCallback, useState, useMemo } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import { Mesh, MeshStandardMaterial, type PerspectiveCamera } from 'three'
-import { frameBuffer } from '@/store/frameBuffer'
+import { sky, useStreetWeather } from './weather'
 import { twilight } from './streetscape'
 import { RoadNetworkMesh, type MapProps, type Layers } from './RoadNetworkMesh'
 import { TrafficSignals } from './TrafficSignals'
@@ -32,6 +33,8 @@ export default function Street3DLayer({
         onReady: () => void
         projectName?: string
     }) {
+    const [stage, setStage] = useState(0)
+    useStreetWeather(active || stage === 6)
     const gl = useThree((s) => s.gl)
     const quality = usePreferences((s) => s.lighting)
     const detailed = quality !== 'performance'
@@ -55,7 +58,7 @@ export default function Street3DLayer({
     useFrame(() => {
         if (!active || !windows.size) return
         const mode = usePreferences.getState().windows
-        const sun = frameBuffer.latest()?.snapshot.environment.sun_elevation_deg ?? 42
+        const sun = sky.sun_elevation_deg ?? 42
         const factor = mode === 'auto' ? twilight(sun) : Number(mode === 'on')
         for (const [m, intensity] of windows) {
             const lamp = m.name === 'Windows Lamp' || m.name === 'StreetLamp'
@@ -67,7 +70,7 @@ export default function Street3DLayer({
         !!scenery?.anchors?.trees || (detailed && !!scenery?.layout),
         full,
     )
-    const [stage, setStage] = useState(0)
+
     const compiled = useCallback(() => {
         setStage(7)
         onReady()
@@ -100,6 +103,7 @@ export default function Street3DLayer({
                         scans={scans}
                     />
                 )}
+                {stage >= 2 && <Bridges center={center} view={view} layers={layers} />}
                 {stage >= 2 && scenery?.model && <primitive object={scenery.model} />}
                 {stage >= 3 &&
                     trees &&

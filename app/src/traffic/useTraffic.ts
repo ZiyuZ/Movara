@@ -1,17 +1,23 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { TrafficPlansState, TrafficPlanSet, TrafficPlan, PlannedFlow } from '@/generated'
+import type {
+    LaneKey,
+    TrafficPlansState,
+    TrafficPlanSet,
+    TrafficPlan,
+    PlannedFlow,
+} from '@/generated'
 import * as api from '@/api/http'
 import { useUI } from '@/store/uiStore'
+import { editFeedback } from '@/store/notices'
 import { navigate } from '@/store/camera'
 
 type Edit = (set: TrafficPlanSet) => TrafficPlanSet
-export function useTraffic(
-    id = '',
-    editing: boolean,
-    report: (reason: unknown) => void,
-    revision?: number,
-) {
+export function flowKey(f: PlannedFlow) {
+    const key = (k: LaneKey) => [k.road_id, k.section_index, k.lane_id, !!k.opposite]
+    return JSON.stringify([key(f.entry), key(f.exit), f.policy])
+}
+export function useTraffic(id = '', editing: boolean, revision?: number) {
     const cache = useQueryClient()
     const enabled = !!id && editing
     const key = ['traffic', id, revision]
@@ -53,6 +59,7 @@ export function useTraffic(
                 : api.putTrafficPlans(id, { plans: edit(latest.plans), version: latest.version })
         },
         onSuccess: async (result, edit) => {
+            editFeedback('traffic', id)
             // A tab remount may have started a second read while the write was pending.
             await cache.cancelQueries({ queryKey: key, exact: true })
             cache.setQueryData(key, result)
@@ -64,7 +71,7 @@ export function useTraffic(
                 inspect()
         },
         onError(error) {
-            report(error)
+            editFeedback('traffic', id, error)
             if (error instanceof api.VersionConflict) {
                 reset()
                 void cache.invalidateQueries({ queryKey: ['projects'] })

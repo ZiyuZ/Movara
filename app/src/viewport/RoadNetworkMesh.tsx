@@ -3,7 +3,7 @@ import { MeshStandardNodeMaterial } from 'three/webgpu'
 import { siteTexture, twilight, type SitePlan } from './streetscape'
 import { Crossings } from './Crossings'
 import { groundNodes } from './terrain'
-import { frameBuffer } from '@/store/frameBuffer'
+import { sky } from './weather'
 import { useTheme } from '@/store/theme'
 import { useCamera } from '@/store/camera'
 import { streetTextures } from './textures'
@@ -62,7 +62,7 @@ export function RoadNetworkMesh({
     const terrain = useRef<MeshStandardNodeMaterial>(null)
     useFrame(({ camera }) => {
         if (!useCamera.getState().street) return
-        const env = frameBuffer.latest()?.snapshot.environment
+        const env = sky
         darkness.value = twilight(env?.sun_elevation_deg ?? 56)
         wet.value = env?.road_wetness ?? 0
         water.value = env?.puddle_cover ?? 0

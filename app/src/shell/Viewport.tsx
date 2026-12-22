@@ -2,6 +2,7 @@ import { useLoading, usePreparation } from '@/store/loading'
 import { useTranslation } from 'react-i18next'
 import { diagnostic } from '@/i18n'
 import { Collision } from './Interventions'
+import { EditorFeedback } from './Messages'
 import { DriveHud } from './DriveHud'
 import { Grid2x2, LocateFixed } from 'lucide-react'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
@@ -92,7 +93,7 @@ function LoadingProgress() {
 }
 export function Viewport({ data }: { data: WorkspaceData }) {
     const { t } = useTranslation()
-    const { projectId, mode, sessionId } = useUI()
+    const { projectId, mode } = useUI()
     const view = data.network.data
     const busy =
         data.network.isFetching ||
@@ -117,25 +118,22 @@ export function Viewport({ data }: { data: WorkspaceData }) {
                 <p className="overlay">{diagnostic(data.network.error)}</p>
             ) : !projectId ? (
                 <Welcome data={data} />
-            ) : data.active?.editable &&
-              !data.active.driving_lanes &&
-              mode !== 'road' &&
-              (mode === 'traffic' || !sessionId) ? (
-                <Button
-                    className="absolute top-1/2 left-1/2 -translate-x-1/2"
-                    size="sm"
-                    onClick={() => useUI.getState().switchMode('road')}
-                >
-                    {t('Draw a road first')}
-                    <ArrowUpRight />
-                </Button>
+            ) : data.empty ? (
+                <div className="absolute top-1/2 left-1/2 -translate-1/2 border bg-background/95 p-5 text-center shadow-sm">
+                    <p className="mb-3 text-sm">{t('No roads yet')}</p>
+                    <Button size="sm" onClick={() => useUI.getState().switchMode('road')}>
+                        {t('Draw a road first')}
+                        <ArrowUpRight />
+                    </Button>
+                </div>
             ) : !data.active && !view ? (
                 <p className="overlay">{t('Project unavailable on server')}</p>
             ) : null}
-            {view && (
+            {view && !data.empty && (
                 <div className="viewport-controls">
+                    <EditorFeedback />
                     <ViewTools editor={mode === 'road' ? data.road : undefined} />
-                    {(mode === 'drive' || mode === 'simulate') && <DriveHud data={data} />}
+                    {mode === 'drive' && <DriveHud data={data} />}
                 </div>
             )}
             {view && (mode === 'simulate' || mode === 'drive') && <Collision data={data} compact />}

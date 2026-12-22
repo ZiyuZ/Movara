@@ -31,7 +31,7 @@ interface UI {
     reviewing: boolean
     paused: boolean
     faulted: boolean
-    status: 'idle' | 'connecting' | 'connected' | 'disconnected'
+    status: 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'disconnected'
     switchMode: (mode: Workspace) => void
     toggle: (key: Panel) => void
     project: (id: string) => void

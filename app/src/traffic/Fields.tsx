@@ -1,6 +1,7 @@
+import { flowKey } from './useTraffic'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Input } from '@/components/ui/input'
+import { NumberInput } from '@/components/ui/number-input'
 import { Button } from '@/components/ui/button'
 import { Slider } from '@/components/ui/slider'
 import {
@@ -11,6 +12,7 @@ import {
     SelectValue,
 } from '@/components/ui/select'
 import type {
+    WalkingPolicy,
     TrafficPlan,
     TrafficModelPreset,
     EnvironmentState,
@@ -31,35 +33,12 @@ export function Numeric({
     unit,
     hint,
 }: Field<number> & { unit?: string; min?: number; max?: number; step?: number; hint?: string }) {
-    const [draft, type] = useState<string>()
     return (
         <label>
             <span>{label}</span>
             <span className="quantity">
-                <Input
-                    aria-label={label}
-                    inputMode="decimal"
-                    value={draft ?? value}
-                    onChange={(ev) => type(ev.target.value)}
-                    onKeyDown={(ev) => {
-                        if (ev.key === 'Enter') ev.currentTarget.blur()
-                        if (ev.key === 'Escape') type(undefined)
-                    }}
-                    onBlur={() => {
-                        if (draft?.trim() && Number.isFinite(Number(draft))) {
-                            const v = Math.min(
-                                max,
-                                Math.max(
-                                    min,
-                                    Number((Math.round(Number(draft) / step) * step).toFixed(5)),
-                                ),
-                            )
-                            if (v !== value) set(v)
-                        }
-                        type(undefined)
-                    }}
-                />
-                <small>{unit ?? (value === 0 && draft === undefined ? hint : '')}</small>
+                <NumberInput {...{ label, value, set, min, max, step }} />
+                <small>{unit ?? (value === 0 ? hint : '')}</small>
             </span>
         </label>
     )
@@ -95,7 +74,7 @@ export function Choice<T extends string>({
         </div>
     )
 }
-function Range({ label, value, set }: Field<number>) {
+function Range({ label, value, set, disabled }: Field<number> & { disabled?: boolean }) {
     const [draft, move] = useState<number>()
     const percent = draft ?? Math.round(value * 100)
     return (
@@ -103,6 +82,7 @@ function Range({ label, value, set }: Field<number>) {
             <span>{label}</span>
             <span className="flex items-center gap-1">
                 <Slider
+                    disabled={disabled}
                     aria-label={label}
                     value={[percent]}
                     onValueChange={([v]) => move(v)}
@@ -174,16 +154,62 @@ const modelNames = {
     Krauss: 'Krauss',
     Gipps: 'Gipps',
 }
+export function WalkingFields({
+    policy,
+    patch,
+}: {
+    policy: WalkingPolicy
+    patch: (value: Partial<WalkingPolicy>) => void
+}) {
+    const { t } = useTranslation()
+    return (
+        <>
+            <h4>{t('Crossing behavior')}</h4>
+            <Range
+                label={t('Hurry on late green')}
+                value={policy.hurry_fraction}
+                set={(hurry_fraction) => patch({ hurry_fraction })}
+            />
+            <p className="field-note">{t('Hurry explanation')}</p>
+            <Numeric
+                label={t('Walking pace')}
+                unit="m/s"
+                min={0.6}
+                max={1.9}
+                step={0.025}
+                value={policy.walk_speed_mps}
+                set={(walk_speed_mps) => patch({ walk_speed_mps })}
+            />
+            <Numeric
+                label={t('Running pace')}
+                unit="m/s"
+                min={2.1}
+                max={5}
+                step={0.05}
+                value={policy.run_speed_mps}
+                set={(run_speed_mps) => patch({ run_speed_mps })}
+            />
+        </>
+    )
+}
+
 export function PlanFields({
+    hasPlaza,
     plan: p,
     update,
     weather,
 }: {
+    hasPlaza: boolean
     plan: TrafficPlan
     update: Editor['update']
     weather: Record<string, EnvironmentState>
 }) {
     const { t } = useTranslation()
+    const [confirmFixed, askFixed] = useState(false)
+    const adaptive = p.flows.some((f) => f.policy === 'adaptive')
+    const duplicate =
+        confirmFixed &&
+        new Set(p.flows.map((f) => flowKey({ ...f, policy: 'fixed' }))).size !== p.flows.length
     const d = p.drivers
     const env = p.environment
     const patch = (v: Partial<TrafficPlan>) => update((p) => ({ ...p, ...v }))
@@ -206,6 +232,27 @@ export function PlanFields({
                 max={300}
                 set={(pedestrians) => patch({ pedestrians })}
             />
+            {hasPlaza && (
+                <Numeric
+                    label={t('Additional plaza walkers')}
+                    value={p.plaza_pedestrians}
+                    max={120}
+                    set={(plaza_pedestrians) => patch({ plaza_pedestrians })}
+                />
+            )}
+            <Choice
+                label={t('Spawn pattern')}
+                choices={['Crossing entrances', 'Distributed sidewalks']}
+                display={(s) => t(s)}
+                value={p.ambient_pedestrians ? 'Distributed sidewalks' : 'Crossing entrances'}
+                set={(s) => patch({ ambient_pedestrians: s === 'Distributed sidewalks' })}
+            />
+            <WalkingFields
+                policy={p.walking_policy}
+                patch={(change) =>
+                    update((p) => ({ ...p, walking_policy: { ...p.walking_policy, ...change } }))
+                }
+            />
             <Numeric label={t('Random seed')} value={p.seed} set={(seed) => patch({ seed })} />
             <h4>{t('Driving model')}</h4>
             <Choice<TrafficModelPreset>
@@ -221,8 +268,40 @@ export function PlanFields({
                     'IdmAggressive',
                 ]}
                 display={(s) => t(modelNames[s])}
-                set={(model) => patch({ model })}
+                set={(model) => {
+                    const confirm = model === 'CarlaTm' && adaptive
+                    askFixed(confirm)
+                    if (!confirm) patch({ model })
+                }}
             />
+            {confirmFixed && adaptive && (
+                <div role="alert" className="space-y-2 border-l-2 border-primary bg-muted p-2">
+                    <p>{t(duplicate ? 'Resolve duplicate flows' : 'Fixed routes required')}</p>
+                    <div className="flex flex-wrap gap-1">
+                        {!duplicate && (
+                            <Button
+                                size="xs"
+                                onClick={() => {
+                                    askFixed(false)
+                                    update((current) => ({
+                                        ...current,
+                                        model: 'CarlaTm',
+                                        flows: current.flows.map((f) => ({
+                                            ...f,
+                                            policy: 'fixed',
+                                        })),
+                                    }))
+                                }}
+                            >
+                                {t('Convert routes')}
+                            </Button>
+                        )}
+                        <Button size="xs" variant="outline" onClick={() => askFixed(false)}>
+                            {t('Cancel')}
+                        </Button>
+                    </div>
+                </div>
+            )}
             <Range
                 label={t('Heterogeneity')}
                 value={d.heterogeneity}
@@ -249,7 +328,16 @@ export function PlanFields({
         </>
     )
 }
-export const weatherPresets = ['Clear', 'Overcast', 'Rain', 'Snow', 'Fog', 'Dusk', 'Night'] as const
+export const weatherPresets = [
+    'Clear',
+    'Overcast',
+    'Rain',
+    'Snow',
+    'Fog',
+    'Sandstorm',
+    'Dusk',
+    'Night',
+] as const
 
 export function WeatherFields({
     env,
@@ -285,7 +373,7 @@ export function WeatherFields({
     }
     return (
         <>
-            <div className="grid grid-cols-4 gap-1 mb-2">
+            <div className="grid grid-cols-4 gap-1 mb-2 weather-presets">
                 {weatherPresets.map((name) => (
                     <Button
                         key={name}
@@ -294,10 +382,11 @@ export function WeatherFields({
                         aria-pressed={JSON.stringify(env) === JSON.stringify(weather[name])}
                         onClick={() => sky(weather[name])}
                     >
-                        {t(name === 'Clear' ? 'Sunny' : name)}
+                        {t(name === 'Clear' ? 'Sunny' : name === 'Sandstorm' ? 'Dust' : name)}
                     </Button>
                 ))}
             </div>
+            <h4>{t('Sky and light')}</h4>
             <Numeric
                 label={t('Sun elevation')}
                 unit="°"
@@ -318,6 +407,7 @@ export function WeatherFields({
                 value={env.cloud_cover}
                 set={(cloud_cover) => sky({ cloud_cover })}
             />
+            <h4>{t('Precipitation and wind')}</h4>
             <Choice<typeof kind>
                 label={t('Precipitation')}
                 choices={['None', 'Rain', 'Snow', 'Sandstorm']}
@@ -325,23 +415,49 @@ export function WeatherFields({
                 display={(s) => t(s)}
                 set={(s) => precipitation(s, intensity || 0.5)}
             />
-            {kind !== 'None' && (
-                <Range
-                    label={t('Intensity')}
-                    value={intensity}
-                    set={(n) => precipitation(kind, n)}
-                />
-            )}
+            <Range
+                disabled={kind === 'None'}
+                label={t('Intensity')}
+                value={intensity}
+                set={(n) => precipitation(kind, n)}
+            />
             <Range
                 label={t('Wind')}
                 value={env.wind_intensity}
                 set={(wind_intensity) => sky({ wind_intensity })}
             />
+            <h4>{t('Fog and visibility')}</h4>
+            <Numeric
+                label={t('Visibility')}
+                min={1}
+                unit="m"
+                value={env.fog_visibility_m}
+                set={(fog_visibility_m) =>
+                    sky({
+                        fog_visibility_m,
+                        fog_start_m: Math.min(fog_visibility_m - 1, env.fog_start_m),
+                    })
+                }
+            />
             <Numeric
                 label={t('Fog start')}
+                max={Math.max(0, env.fog_visibility_m - 1)}
                 unit="m"
                 value={env.fog_start_m}
                 set={(fog_start_m) => sky({ fog_start_m })}
+            />
+            <div
+                className="fog-profile"
+                style={{
+                    background: `linear-gradient(90deg, transparent ${(100 * env.fog_start_m) / env.fog_visibility_m}%, var(--muted-foreground))`,
+                }}
+            />
+            <p className="field-note">{t('Fog explanation')}</p>
+            <h4>{t('Ground conditions')}</h4>
+            <Range
+                label={t('Road wetness')}
+                value={env.road_wetness}
+                set={(road_wetness) => sky({ road_wetness })}
             />
             <Range
                 label={t('Puddles')}
@@ -354,16 +470,17 @@ export function WeatherFields({
                 set={(snow_cover) => sky({ snow_cover })}
             />
             <Numeric
-                label={t('Visibility')}
-                unit="m"
-                min={1}
-                value={env.fog_visibility_m}
-                set={(fog_visibility_m) => sky({ fog_visibility_m })}
+                label={t('Road grip')}
+                min={0.01}
+                max={1}
+                step={0.01}
+                value={env.global_friction_scale}
+                set={(global_friction_scale) => sky({ global_friction_scale })}
             />
             <Range
-                label={t('Road wetness')}
-                value={env.road_wetness}
-                set={(road_wetness) => sky({ road_wetness })}
+                label={t('Sand cover')}
+                value={env.sand_cover}
+                set={(sand_cover) => sky({ sand_cover })}
             />
         </>
     )

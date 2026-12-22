@@ -1,12 +1,14 @@
+import { notify, report } from '@/store/notices'
+import { StatusMessages } from './Messages'
 import { useBackend } from '@/store/preferences'
 import { lazy, Suspense } from 'react'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { observedActor } from '@/viewport/pose'
 import { useTranslation } from 'react-i18next'
 import { Collision, Signals, Takeover } from './Interventions'
-import { navigate, selectEntity, selectJunction } from '@/store/camera'
+import { navigate, useCamera, selectEntity, selectJunction } from '@/store/camera'
 import { signalIndex } from '@/lib/signals'
-import { useState, useRef, type ReactNode } from 'react'
+import { useEffect, useState, useRef, type ReactNode } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import {
     Bike,
@@ -21,14 +23,13 @@ import {
     Search,
     Waypoints,
 } from 'lucide-react'
-import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { useUI } from '@/store/uiStore'
 import { Hint } from './Actions'
-import { report, useFrameInfo, type WorkspaceData } from './useWorkspace'
+import { useFrameInfo, type WorkspaceData } from './useWorkspace'
 
 const entityNames = {
     EgoVehicle: 'Ego vehicle',
@@ -257,7 +258,7 @@ function Identifier({ label, value }: { label: string; value: string }) {
                         onClick={() =>
                             navigator.clipboard
                                 ?.writeText(value)
-                                .then(() => toast.success(t('ID copied')))
+                                .then(() => notify('success', t('ID copied')))
                                 .catch(report)
                         }
                     >
@@ -276,6 +277,14 @@ const ScenarioPanel = lazy(() =>
 export function Inspector({ data }: { data: WorkspaceData }) {
     const { t } = useTranslation()
     const [tab, setTab] = useState('Inspector')
+    useEffect(
+        () =>
+            useCamera.subscribe((current, previous) => {
+                if (current.request !== previous.request && current.target === 'focus')
+                    setTab('Inspector')
+            }),
+        [],
+    )
     const ui = useUI()
     const { mode, junctionId } = ui
     const editor = mode === 'road' || mode === 'traffic'
@@ -285,6 +294,7 @@ export function Inspector({ data }: { data: WorkspaceData }) {
         drive && f
             ? observedActor(f, ui.entityId)
             : f?.snapshot.entities.find((e) => e.id === ui.entityId)
+    const hazard = f?.snapshot.hazards.find((h) => h.id === ui.entityId)
     const selected = drive && e ? 'entity' : ui.selected
     const candidate =
         drive && e?.id !== f?.ego_entity_id
@@ -304,7 +314,7 @@ export function Inspector({ data }: { data: WorkspaceData }) {
             {mode === 'simulate' && f ? (
                 <Tabs className="lab-tabs" value={tab} onValueChange={setTab}>
                     <TabsList variant="line">
-                        {['Inspector', 'Environment', 'Events'].map((key) => (
+                        {['Inspector', 'Weather', 'Pedestrians', 'Events'].map((key) => (
                             <TabsTrigger value={key} key={key}>
                                 {t(key)}
                             </TabsTrigger>
@@ -317,7 +327,7 @@ export function Inspector({ data }: { data: WorkspaceData }) {
             <ScrollArea key={tab} className="min-h-0 flex-1">
                 {mode === 'simulate' && f && tab !== 'Inspector' ? (
                     <Suspense fallback={null}>
-                        <ScenarioPanel data={data} frame={f} events={tab === 'Events'} />
+                        <ScenarioPanel data={data} frame={f} panel={tab} />
                     </Suspense>
                 ) : (
                     <>
@@ -403,6 +413,21 @@ export function Inspector({ data }: { data: WorkspaceData }) {
                                     <Property
                                         label={t('Heading')}
                                         value={`${((e.pose.yaw * 180) / Math.PI).toFixed(1)}°`}
+                                    />
+                                </section>
+                            ) : hazard ? (
+                                <section>
+                                    <h3>
+                                        {t(hazard.kind)} #{hazard.id}
+                                    </h3>
+                                    <Property
+                                        label={t('Position')}
+                                        value={
+                                            hazard.pose.position.x.toFixed(1) +
+                                            ', ' +
+                                            hazard.pose.position.y.toFixed(1) +
+                                            ' m'
+                                        }
                                     />
                                 </section>
                             ) : (
@@ -538,7 +563,8 @@ export function Status({ data }: { data: WorkspaceData }) {
                           : t(status)}
             </span>
 
-            <span className="ml-auto">{backend}</span>
+            <StatusMessages />
+            <span>{backend}</span>
             <span>{t('Z-up · m')}</span>
             {data.health.data && (
                 <span>

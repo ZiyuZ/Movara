@@ -1,7 +1,7 @@
+import { notify } from '@/store/notices'
 import { useGamepad } from './gamepad'
 import { diagnostic } from '@/i18n'
 import { create } from 'zustand'
-import { toast } from 'sonner'
 import type { SessionClient } from '@/api/session'
 import type { EgoControl, Frame, TurnSignal } from '@/generated'
 import { useUI } from './uiStore'
@@ -82,7 +82,7 @@ export function keyboard(client: SessionClient) {
             await client.submit({ SetEgoControl: { entity_id: driver, control } })
         } catch (error) {
             if (generation === epoch && error instanceof Error && error.message !== 'Stale run_id')
-                toast.error(diagnostic(error), { id: 'drive-input' })
+                notify('error', diagnostic(error))
         } finally {
             if (generation === epoch) {
                 pending = false
@@ -119,7 +119,7 @@ export function keyboard(client: SessionClient) {
             ui.palette ||
             ui.status !== 'connected' ||
             ui.role === 'observer' ||
-            (ui.mode !== 'drive' && ui.mode !== 'simulate') ||
+            ui.mode !== 'drive' ||
             document.activeElement?.closest(editable)
         )
     }

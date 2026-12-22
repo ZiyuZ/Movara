@@ -79,6 +79,12 @@ pub struct TrafficPlan {
     pub cars: usize,
     #[serde(default = "one_pedestrian")]
     pub pedestrians: Option<usize>,
+    #[serde(default)]
+    pub walking_policy: movara_core::WalkingPolicy,
+    #[serde(default)]
+    pub plaza_pedestrians: usize,
+    #[serde(default)]
+    pub ambient_pedestrians: bool,
     pub seed: u64,
     pub model: TrafficModelPreset,
     #[cfg_attr(feature = "ts-export", ts(optional))]
@@ -100,6 +106,9 @@ impl Default for TrafficPlan {
             environment: EnvironmentState::default(),
             cars: 18,
             pedestrians: one_pedestrian(),
+            walking_policy: Default::default(),
+            plaza_pedestrians: 0,
+            ambient_pedestrians: false,
             seed: 42,
             model: TrafficModelPreset::MovaraNative,
             calendar: None,
@@ -113,6 +122,9 @@ impl TrafficPlan {
         WorldConfig {
             target_vehicle_count: self.cars,
             target_pedestrian_count: self.pedestrians,
+            walking_policy: self.walking_policy,
+            plaza_pedestrians: self.plaza_pedestrians,
+            ambient_pedestrians: self.ambient_pedestrians,
             traffic_model: self.model,
             heterogeneity: self.drivers.heterogeneity,
             min_spawn_clearance_m: self.drivers.min_spawn_clearance_m,
@@ -181,6 +193,7 @@ impl TrafficPlanSet {
             if p.pedestrians.is_some_and(|n| n > 300) {
                 return Err(invalid("Choose at most 300 pedestrians"));
             }
+            p.world_config().validate()?;
             p.population.validate()?;
             let mut preset_names = BTreeSet::new();
             let mut starts = BTreeSet::new();

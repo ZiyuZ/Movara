@@ -70,7 +70,26 @@
     color: var(--primary);
     border-color: var(--primary);
 }
-.traffic-fields p {
+.traffic-fields p:not(.field-note) {
     color: var(--destructive);
     padding: 5px 0;
+}
+
+.field-note {
+    color: var(--muted-foreground);
+    line-height: 1.5;
+    font-size: 11px;
+    margin: 3px 0 6px;
+}
+.fog-profile {
+    margin: 5px 0;
+    height: 5px;
+    border: 1px solid var(--border);
+}
+.traffic-fields .field:has([data-disabled]) {
+    opacity: 0.55;
+}
+.weather-presets button[aria-pressed='true'] {
+    background: var(--primary);
+    color: var(--primary-foreground);
 }

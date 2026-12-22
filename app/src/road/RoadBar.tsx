@@ -1,3 +1,4 @@
+import { notify, report } from '@/store/notices'
 import { useTranslation } from 'react-i18next'
 import {
     FilePlus2,
@@ -11,13 +12,12 @@ import {
     Trash2,
     Waypoints,
 } from 'lucide-react'
-import { toast } from 'sonner'
 import { DropdownMenuItem as Item, DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { Separator } from '@/components/ui/separator'
 import { Hint } from '@/shell/Actions'
-import { report, type WorkspaceData } from '@/shell/useWorkspace'
+import { type WorkspaceData } from '@/shell/useWorkspace'
 import { exportProject, exportXodr } from '@/api/http'
 import { Numeric } from '@/traffic/Fields'
 import '@/traffic/traffic.css'
@@ -34,7 +34,7 @@ export function RoadFiles({ data }: Props) {
             ? new Blob([result.xml], { type: 'application/xml' })
             : await exportProject(project.project_id)
         if (result?.warnings.length)
-            toast.warning(t('Export warnings'), { description: result.warnings.join(' ') })
+            notify('warning', t('Export warnings'), result.warnings.join(' '))
         const link = document.createElement('a')
         link.href = URL.createObjectURL(blob)
         link.download = project.name + (xml ? '.xodr' : '.movara.json')

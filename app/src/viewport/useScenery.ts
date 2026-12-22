@@ -1,12 +1,13 @@
+import { notify } from '@/store/notices'
 import { useEffect, useState } from 'react'
 import { Mesh, Matrix4, Vector3, type Group } from 'three'
-import { toast } from 'sonner'
 import i18n from 'i18next'
 import { apiBase } from '@/api/http'
 import type { AssetManifest } from '@/generated'
 import { usePreferences } from '@/store/preferences'
 import { usePreparation } from '@/store/loading'
 import { load, release } from './models'
+import { weatherSurfaces } from './weather'
 import { species } from './foliage'
 import { pack, type Batch, type cityLayout } from './cityLayout'
 import type { Layers, MapProps } from './RoadNetworkMesh'
@@ -102,6 +103,7 @@ export function useScenery(
                         // Blender's default glTF export already maps Z up to Y up.
                         if (model.userData.upAxis === 'Z') model.rotation.x = -Math.PI / 2
                         model.position.copy(center).negate()
+                        weatherSurfaces(model)
                         model.traverse((o) => {
                             if (o instanceof Mesh) o.castShadow = o.receiveShadow = true
                         })
@@ -110,9 +112,7 @@ export function useScenery(
                     }
                 } catch (error) {
                     if (signal.aborted) return
-                    toast.warning(i18n.t('Project scenery unavailable'), {
-                        description: String(error),
-                    })
+                    notify('warning', i18n.t('Project scenery unavailable'), String(error))
                 }
             }
             if (signal.aborted) return
@@ -127,7 +127,7 @@ export function useScenery(
             worker.onerror = (event) => {
                 worker?.terminate()
                 if (signal.aborted) return
-                toast.error(i18n.t('Could not build city layout'), { description: event.message })
+                notify('error', i18n.t('Could not build city layout'), event.message)
                 set({})
             }
             const { bounds_min, bounds_max, road_surfaces, crosswalks, signals, junction_centers } =

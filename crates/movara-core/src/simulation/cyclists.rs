@@ -148,6 +148,7 @@ impl World {
             .map
             .sidewalks
             .iter()
+            .take(self.map.network.view.sidewalks.len())
             .enumerate()
             .filter(|(_, path)| path.length() >= 24.0)
         {

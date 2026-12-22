@@ -296,8 +296,10 @@ impl World {
             person.id = next_entity_id;
             next_entity_id += 1;
         }
-        let pedestrians = spawn_pedestrians(
-            &map.sidewalks,
+        let scripted = reserved.len();
+        let (kerbs, plazas) = map.sidewalks.split_at(network.view.sidewalks.len());
+        let mut pedestrians = spawn_pedestrians(
+            kerbs,
             &map.pedestrian_crossings,
             seed,
             &mut next_entity_id,
@@ -305,6 +307,32 @@ impl World {
             config.ambient_pedestrians,
             reserved,
         )?;
+        if config.plaza_pedestrians > 0 && !plazas.is_empty() {
+            let first = pedestrians.len();
+            pedestrians = spawn_pedestrians(
+                plazas,
+                &[],
+                seed ^ 0x706c617a61,
+                &mut next_entity_id,
+                Some(config.plaza_pedestrians),
+                false,
+                pedestrians,
+            )?;
+            for p in &mut pedestrians[first..] {
+                p.sidewalk_index += kerbs.len();
+                p.behavior = PedestrianBehaviorState::SidewalkWalk {
+                    waypoint_index: p.sidewalk_index,
+                };
+            }
+        }
+        let pace_scale =
+            config.walking_policy.walk_speed_mps / crate::WalkingPolicy::default().walk_speed_mps;
+        for (index, p) in pedestrians.iter_mut().enumerate() {
+            p.walk.pace *= pace_scale;
+            if index >= scripted {
+                p.speed = p.walk.pace;
+            }
+        }
         let signals = JunctionSignalController::new_with_elevation(
             network.signalized_junctions.iter().map(|junction| {
                 (

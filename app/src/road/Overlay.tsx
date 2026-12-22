@@ -363,6 +363,11 @@ export function RoadOverlay({ editor, center }: { editor: RoadEditor; center: Ve
         }
         const click = (e: MouseEvent) => {
             if (tool !== 'select') e.stopImmediatePropagation()
+            else if (e.detail === 2) {
+                const ed = current.current
+                if (ed.road) ed.pick(ed.road, true)
+                else if (ed.junction) ed.junctionAt(ed.junction.index, true)
+            }
         }
         canvas.style.cursor = tool === 'select' ? '' : 'crosshair'
         canvas.addEventListener('pointerdown', down, true)

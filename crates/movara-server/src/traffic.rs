@@ -139,6 +139,7 @@ fn plan_state(
         ("Rain", "Rain", "Noon"),
         ("Snow", "Snow", "Noon"),
         ("Fog", "Fog", "Noon"),
+        ("Sandstorm", "Sandstorm", "Noon"),
         ("Dusk", "Clear", "Dusk"),
         ("Night", "Clear", "Night"),
     ] {

@@ -38,4 +38,4 @@ export const usePreferences = create<Preferences>()(
 )
 
 // Capability of the mounted canvas, independent of the persisted preference.
-export const useBackend = create<{ name?: 'WebGPU' | 'WebGL2' }>(() => ({}))
+export const useBackend = create<{ name?: 'WebGPU' | 'WebGL2'; recover?: () => void }>(() => ({}))

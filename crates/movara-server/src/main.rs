@@ -41,7 +41,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let host = Host::new(mode, args.dt, scenario)?.with_assets(&args.assets_dir)?;
     let listener = tokio::net::TcpListener::bind(args.listen).await?;
-    if let Some(path) = args.scene {
+    #[cfg(all(unix, debug_assertions))]
+    let handoff = std::env::var_os("MOVARA_DEV_RELOAD").map(PathBuf::from);
+    #[cfg(all(unix, debug_assertions))]
+    let restoring = handoff.as_ref().is_some_and(|p| p.exists());
+    #[cfg(not(all(unix, debug_assertions)))]
+    let restoring = false;
+    #[cfg(all(unix, debug_assertions))]
+    if let Some(path) = handoff.as_ref().filter(|_| restoring) {
+        host.restore_dev(path).await?;
+        std::fs::remove_file(path)?;
+    }
+    if let Some(path) = args.scene.filter(|_| !restoring) {
         let project = host.load(Source::Path(path)).await?;
         let frame = host
             .create(SessionRequest {
@@ -56,6 +67,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "Project {} session {}",
             project.project_id, frame.info.session_id
         );
+    }
+    #[cfg(all(unix, debug_assertions))]
+    if let Some(path) = handoff {
+        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+        println!("Listening on http://{}", listener.local_addr()?);
+        tokio::select! {
+            result = axum::serve(listener, host.clone().router(args.allow_origin)) => result?,
+            _ = term.recv() => host.save_dev(&path).await?,
+        }
+        return Ok(());
     }
     println!("Listening on http://{}", listener.local_addr()?);
     axum::serve(listener, host.router(args.allow_origin))

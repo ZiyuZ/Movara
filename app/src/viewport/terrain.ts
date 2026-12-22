@@ -1,3 +1,4 @@
+import { sandCover } from './weather'
 import type { Scans } from './streetAssets'
 import type { Texture } from 'three'
 import type { Node } from 'three/webgpu'
@@ -96,7 +97,11 @@ export function groundNodes(
         .mul(grassScan ? mix(1, grassScan.grain.g.mul(6.3).add(0.26), grassScan.near) : 1)
     const lawnAmount = grass.near.mul(paving ? paving.paved.oneMinus() : 1)
     const terrain = mix(
-        paving ? mix(green, paving.color.mul(wet.mul(-0.32).add(1)), paving.paved) : green,
+        mix(
+            paving ? mix(green, paving.color.mul(wet.mul(-0.32).add(1)), paving.paved) : green,
+            vec3(0.46, 0.33, 0.19),
+            sandCover.mul(0.84),
+        ),
         vec3(0.64, 0.71, 0.78),
         frost.mul(tint.mul(0.37).add(0.92)).saturate(),
     ).mul(paving?.shade ?? 1)
@@ -188,7 +193,11 @@ export function groundNodes(
         .mul(asphalt.select(field.mul(0.29).add(1), 1))
     const sheen = normalView.dot(positionViewDirection).abs().saturate().oneMinus().pow(2).mul(pool)
     const colorNode = mix(
-        road.add(vec3(0.105, 0.14, 0.18).mul(sheen)),
+        mix(
+            road.add(vec3(0.105, 0.14, 0.18).mul(sheen)),
+            vec3(0.42, 0.29, 0.15),
+            sandCover.mul(field.mul(0.26).add(0.8)).saturate(),
+        ),
         vec3(0.61, 0.68, 0.76).mul(compact.mul(0.3).add(1)),
         snow,
     )

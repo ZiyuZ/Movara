@@ -354,6 +354,7 @@ fn resolve_roads(
     }
     ids.validate(nodes.len())?;
     let mut resolved = ProjectLayout {
+        plaza_walks: layout.plaza_walks.clone(),
         divided_roads: vec![],
         context: layout.context.clone(),
         name: layout.name.clone(),

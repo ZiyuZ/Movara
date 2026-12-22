@@ -22,6 +22,7 @@ import {
 import type { EntitySnapshot, RoadHazard } from '@/generated'
 import { toEuler, toThree } from '@/lib/coords'
 import { hasContact } from '@/store/frameBuffer'
+import { sky } from './weather'
 import { selectEntity, useCamera } from '@/store/camera'
 import { useUI } from '@/store/uiStore'
 import { interpolate, sampleForRender } from './pose'
@@ -600,13 +601,9 @@ export function DynamicActors({ center, active }: { center: Vector3; active: boo
 
         const time = from.sim_time + (to.sim_time - from.sim_time) * alpha
         const blink = time % 1 < 0.52
-        const weather = to.snapshot.environment
+        const weather = sky
         const lowBeam =
-            weather.sun_elevation_deg < 10 ||
-            weather.fog_visibility_m < 180 ||
-            ('object' === typeof weather.precipitation &&
-                'Rain' in weather.precipitation &&
-                weather.precipitation.Rain.intensity >= 0.5)
+            weather.sun_elevation_deg < 10 || weather.fog_visibility_m < 180 || weather.rain >= 0.5
         const ego = entities.find((e) => e.id === to.ego_entity_id)?.pose.position
         const previous = from.snapshot.entities
         let i = 0
@@ -717,7 +714,7 @@ export function DynamicActors({ center, active }: { center: Vector3; active: boo
                         )
                             return
                         event.stopPropagation()
-                        selectEntity(event.object.userData.actor)
+                        selectEntity(event.object.userData.actor, event.nativeEvent.detail)
                     }}
                 />
             )}
@@ -733,7 +730,7 @@ export function DynamicActors({ center, active }: { center: Vector3; active: boo
                         const id = actors.ids.get(key)?.[event.instanceId ?? -1]
                         if (!useCamera.getState().street || !id || event.delta > 4) return
                         event.stopPropagation()
-                        selectEntity(id)
+                        selectEntity(id, event.nativeEvent.detail)
                     }}
                 >
                     {parts[key]}

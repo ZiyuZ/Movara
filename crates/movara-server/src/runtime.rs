@@ -1,5 +1,5 @@
 //! A single task owns the simulation clock, the world and publication order.
-use crate::{protocol::*, scenario::InitialState};
+use crate::{protocol::*, scenario::InitialState, ws::Output};
 use axum::extract::ws::Utf8Bytes;
 use movara_core::{Command, CompiledMap, ControlMode, EgoControl, Session};
 use std::{collections::HashMap, sync::Arc, time::Duration};
@@ -11,8 +11,19 @@ use uuid::Uuid;
 
 pub(crate) type Snapshot = Arc<Frame>;
 
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct SessionSpec {
+    pub session_id: Uuid,
+    pub project_id: Uuid,
+    pub revision: u64,
+    pub mode: Mode,
+    pub dt: f64,
+    pub initial: InitialState,
+}
+
 #[derive(Clone)]
 pub(crate) struct Handle {
+    pub spec: Arc<SessionSpec>,
     pub view: axum::body::Bytes,
     pub tx: mpsc::Sender<Action>,
     pub latest: watch::Receiver<Snapshot>,
@@ -24,7 +35,7 @@ pub(crate) enum Action {
     Join {
         id: Uuid,
         role: ClientRole,
-        output: mpsc::Sender<Utf8Bytes>,
+        output: Output,
     },
     Input {
         id: Uuid,
@@ -45,12 +56,12 @@ struct ReplyTo {
 
 struct Client {
     role: ClientRole,
-    output: mpsc::Sender<Utf8Bytes>,
+    output: Output,
 }
 
 struct Runtime {
     info: SessionInfo,
-    initial: InitialState,
+    spec: Arc<SessionSpec>,
     session: Session,
     clients: HashMap<Uuid, Client>,
     input_owner: Option<Uuid>,
@@ -68,18 +79,22 @@ pub(crate) fn period(dt: f64) -> Result<Duration, String> {
 
 impl Handle {
     pub fn start(
-        project_id: Uuid,
-        revision: u64,
+        spec: Arc<SessionSpec>,
         view: axum::body::Bytes,
         map: Arc<CompiledMap>,
-        initial: InitialState,
-        mode: Mode,
-        dt: f64,
     ) -> Result<(Self, Snapshot), String> {
+        let SessionSpec {
+            session_id,
+            project_id,
+            revision,
+            mode,
+            dt,
+            ..
+        } = *spec;
         let interval = period(dt)?;
-        let session = initial.start(map).map_err(|e| e.to_string())?;
+        let session = spec.initial.start(map).map_err(|e| e.to_string())?;
         let info = SessionInfo {
-            session_id: Uuid::new_v4(),
+            session_id,
             project_id,
             revision,
             run_id: Uuid::new_v4(),
@@ -100,7 +115,7 @@ impl Handle {
         let (departures, left) = mpsc::unbounded_channel();
         let runtime = Runtime {
             info,
-            initial,
+            spec: spec.clone(),
             session,
             clients: HashMap::new(),
             input_owner: None,
@@ -109,6 +124,7 @@ impl Handle {
         tokio::spawn(runtime.run(input, left, interval));
         Ok((
             Self {
+                spec,
                 view,
                 tx,
                 latest: rx,
@@ -310,6 +326,7 @@ impl Runtime {
     fn reset(&mut self, run_id: Uuid, reply: Option<ReplyTo>) -> Result<Snapshot, String> {
         self.check_run(run_id)?;
         self.session = self
+            .spec
             .initial
             .start(self.session.traffic().compiled_map().clone())
             .map_err(|e| e.to_string())?;
@@ -358,9 +375,7 @@ impl Runtime {
                 }
             }
         };
-        let private = reply
-            .filter(|r| r.request_id.is_some() || result.is_some())
-            .map(|r| (r.client, encode(message(r.request_id, result))));
+        let private = reply.map(|r| (r.client, encode(message(r.request_id, result))));
         if self.broadcast(message(None, None), private) {
             self.fault("Critical driver output unavailable");
         }
@@ -382,21 +397,24 @@ impl Runtime {
         );
     }
 
-    // Never let a blocked socket hold the clock. Drop a lagging subscriber,
-    // treating loss of a critical driver's feed just like a disconnect.
+    // A slow socket may skip intermediate positions, never receipts or events.
     fn broadcast(
         &mut self,
         message: ServerMessage<'_>,
         private: Option<(Uuid, Utf8Bytes)>,
     ) -> bool {
+        // Each lockstep Step is an explicit synchronization point for all clients.
+        let replaceable = self.info.mode == Mode::Realtime
+            && matches!(&message, ServerMessage::Snapshot { frame, .. }
+            if frame.snapshot.events.is_empty() && frame.snapshot.impacts.is_empty());
         let bytes = encode(message);
         let mut critical_lost = false;
         self.clients.retain(|id, c| {
-            let outgoing = match &private {
-                Some((sender, receipt)) if sender == id => receipt,
-                _ => &bytes,
+            let sent = match &private {
+                Some((sender, receipt)) if sender == id => c.output.reliable(receipt.clone()),
+                _ if replaceable => c.output.latest(bytes.clone()),
+                _ => c.output.reliable(bytes.clone()),
             };
-            let sent = c.output.try_send(outgoing.clone()).is_ok();
             critical_lost |= !sent && c.role == ClientRole::CriticalDriver;
             sent
         });
@@ -416,10 +434,16 @@ impl Runtime {
     }
 
     fn send(&mut self, id: Uuid, message: ServerMessage<'_>) {
-        if let Some(c) = self.clients.get(&id)
-            && c.output.try_send(encode(message)).is_err()
-        {
-            let critical = c.role == ClientRole::CriticalDriver;
+        let Some(client) = self.clients.get(&id) else {
+            return;
+        };
+        let sent = if matches!(message, ServerMessage::Error { .. }) {
+            client.output.receipt(encode(message))
+        } else {
+            client.output.reliable(encode(message))
+        };
+        if !sent {
+            let critical = client.role == ClientRole::CriticalDriver;
             self.clients.remove(&id);
             if critical {
                 self.fault("Critical driver output unavailable");

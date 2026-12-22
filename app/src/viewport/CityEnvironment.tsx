@@ -33,7 +33,7 @@ import {
 } from 'three'
 import { twilight } from './streetscape'
 import { usePreferences } from '@/store/preferences'
-import { frameBuffer } from '@/store/frameBuffer'
+import { sky, leafColor } from './weather'
 import type { cityLayout } from './cityLayout'
 import { crownGeometry, foliage, bark } from './foliage'
 import { canvas, sequence, tile, skyline } from './textures'
@@ -316,7 +316,7 @@ function Block({
                 side={canopy ? DoubleSide : FrontSide}
                 alphaTest={canopy ? 0.33 : 0}
                 vertexColors={canopy}
-                colorNode={signColor ?? windows?.color}
+                colorNode={canopy && surface ? leafColor(surface) : (signColor ?? windows?.color)}
                 transparent={kind === 'screen'}
                 opacity={kind === 'screen' ? 0.28 : 1}
                 depthWrite={kind !== 'screen'}
@@ -362,7 +362,8 @@ export function Trees({
                             mesh.computeBoundingSphere()
                         }}
                     >
-                        <meshStandardMaterial
+                        <Standard
+                            colorNode={leaf ? leafColor(map) : undefined}
                             map={map}
                             color={leaf ? 'white' : '#b49a80'}
                             side={leaf ? DoubleSide : FrontSide}
@@ -419,7 +420,7 @@ export function CityEnvironment({
     }
     useFrame(({ camera }) => {
         if (!active) return
-        const elevation = frameBuffer.latest()?.snapshot.environment.sun_elevation_deg ?? 42
+        const elevation = sky.sun_elevation_deg ?? 42
         const darkness = twilight(elevation)
         camera.getWorldDirection(focus).multiplyScalar(7).add(camera.position)
         let first = Infinity,

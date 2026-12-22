@@ -1,4 +1,5 @@
-import { toast } from 'sonner'
+import { notify } from '@/store/notices'
+import { Color as DustTint } from 'three'
 import i18n from 'i18next'
 import { usePreparation } from '@/store/loading'
 import { MapBlend } from './transition'
@@ -18,7 +19,7 @@ import {
 } from 'three/tsl'
 import { streetPipeline } from './streetPipeline'
 import { skyProbe, sunlight } from './daylight'
-import { usePreferences } from '@/store/preferences'
+import { useBackend, usePreferences } from '@/store/preferences'
 import { fbm } from './terrain'
 import {
     Scene,
@@ -31,7 +32,7 @@ import {
     Vector3,
 } from 'three'
 import { Precipitation } from './Precipitation'
-import { frameBuffer } from '@/store/frameBuffer'
+import { sky } from './weather'
 
 const gold = new Color('#ffab5b'),
     white = new Color('#fff9ed'),
@@ -48,7 +49,7 @@ function skyNodes() {
         sunColor = uniform(new Color()),
         zenith = uniform(new Color()),
         horizon = uniform(new Color())
-    const dir = positionGeometry.normalize()
+    const dir = positionGeometry.div(positionGeometry.length().max(0.0001))
     const d = dir.dot(solar).saturate(),
         h = dir.y.max(0)
     const sky = mix(zenith, horizon, h.mul(-5.35).exp())
@@ -65,7 +66,8 @@ function skyNodes() {
     const depth = positionView.length().sub(start).max(0).div(visibility)
     const density = positionWorld.y.max(0).mul(-0.018).exp().mul(0.35).add(0.65)
     const extinction = depth.mul(density).mul(-0.32).sub(depth.mul(depth).mul(3.2)).exp().oneMinus()
-    const sunward = positionWorld.sub(cameraPosition).normalize().dot(solar).saturate()
+    const ray = positionWorld.sub(cameraPosition)
+    const sunward = ray.dot(solar).div(ray.length().max(0.0001)).saturate()
     const scatter = sunColor.mul(sunward.pow(9).mul(0.62).add(0.02))
     const haze = fog(horizon.rgb.add(scatter), extinction.max(smoothstep(0.75, 1, depth)))
     return {
@@ -81,6 +83,7 @@ function skyNodes() {
     }
 }
 
+const dustTint = new DustTint('#caa67c')
 export function SceneAtmosphere({
     active,
     amount,
@@ -105,7 +108,7 @@ export function SceneAtmosphere({
     useLayoutEffect(() => () => sun.dispose(), [sun])
     const gl = useThree((s) => s.gl)
     const pipeline = useRef<ReturnType<typeof streetPipeline> | null>(null)
-    const sky = useRef<HemisphereLight>(null)
+    const hemisphere = useRef<HemisphereLight>(null)
     const scene = useThree((s) => s.scene)
     const dome = useRef<Object3D>(null)
     const uniforms = useMemo(skyNodes, [])
@@ -156,8 +159,10 @@ export function SceneAtmosphere({
                 if (map) map.visible = true
                 await work
             } catch (error) {
-                if (!cancelled)
-                    toast.error(i18n.t('Scene compilation failed'), { description: String(error) })
+                const recover = useBackend.getState().recover
+                if (!cancelled && recover) recover()
+                else if (!cancelled)
+                    notify('error', i18n.t('Scene compilation failed'), String(error))
             } finally {
                 if (!cancelled) {
                     gl.setRenderTarget(target)
@@ -177,9 +182,9 @@ export function SceneAtmosphere({
     useFrame(({ camera }) => {
         if (!active) return
         const light = sun.light,
-            fill = sky.current
+            fill = hemisphere.current
         if (!fill) return
-        const env = frameBuffer.latest()?.snapshot.environment
+        const env = sky
         const alt = MathUtils.degToRad(env?.sun_elevation_deg ?? 56)
         const az = MathUtils.degToRad(env?.sun_azimuth_deg ?? 35)
         const cloud = env?.cloud_cover ?? 0.15
@@ -220,10 +225,12 @@ export function SceneAtmosphere({
             .copy(horizon)
             .lerp(evening, warmth)
             .lerp(overcast, cloud)
+            .lerp(dustTint, sky.dust * 0.82)
             .lerp(night, 1 - day)
         uniforms.zenith.value
             .copy(clearSky)
             .lerp(overcast, cloud)
+            .lerp(dustTint, sky.dust * 0.82)
             .lerp(night, 1 - day)
             .multiplyScalar(0.38 + day * 0.62)
         uniforms.sunColor.value.copy(light.color).multiplyScalar(day * (1 - cloud) * 0.8)
@@ -263,7 +270,7 @@ export function SceneAtmosphere({
                         fog={false}
                     />
                 </mesh>
-                <hemisphereLight ref={sky} args={['#e4f3ff', '#a7ac96', 2]} />
+                <hemisphereLight ref={hemisphere} args={['#e4f3ff', '#a7ac96', 2]} />
                 <primitive object={target} />
                 <primitive object={sun.light} />
             </group>

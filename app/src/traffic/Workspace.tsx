@@ -1,6 +1,7 @@
 import { useRef } from 'react'
 import { Copy, Plus, Trash2, Route, TrafficCone, Layers, MapPin } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { flowKey } from './useTraffic'
 import type { LaneKey, PlannedFlow } from '@/generated'
 import { Hint } from '@/shell/Actions'
 import type { WorkspaceData } from '@/shell/useWorkspace'
@@ -20,10 +21,6 @@ const lane = (k: LaneKey) =>
     '/' +
     k.lane_id +
     (k.opposite ? ' ↺' : '')
-function flowKey(f: PlannedFlow) {
-    const key = (k: LaneKey) => [k.road_id, k.section_index, k.lane_id, !!k.opposite]
-    return JSON.stringify([key(f.entry), key(f.exit), f.policy])
-}
 function Action({
     label,
     disabled,
@@ -350,6 +347,7 @@ export function TrafficInspector({ data }: Props) {
                             />
                             <PlanFields
                                 key={state.plans.active}
+                                hasPlaza={!!data.network.data?.plaza_walks?.length}
                                 plan={plan}
                                 weather={state.weather}
                                 update={e.update}

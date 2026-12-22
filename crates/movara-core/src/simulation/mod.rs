@@ -23,7 +23,7 @@ mod world;
 
 pub use actors::{
     AgentAction, LaneChange, LongitudinalStep, Pedestrian, StopReason, TrafficStepStats, Vehicle,
-    WorldConfig,
+    WalkingPolicy, WorldConfig,
 };
 use actors::{lane_velocity, walking_velocity};
 pub use compiled::CompiledMap;

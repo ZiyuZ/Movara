@@ -1,3 +1,4 @@
+import { report } from '@/store/notices'
 import { useTranslation } from 'react-i18next'
 import { useEffect, type ReactElement } from 'react'
 import {
@@ -11,7 +12,7 @@ import {
 import { Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip'
 import { CirclePlus, FolderOpen, Link2, Map, PanelsTopLeft } from 'lucide-react'
 import { modes, useUI } from '@/store/uiStore'
-import { report, samples, type WorkspaceData } from './useWorkspace'
+import { samples, type WorkspaceData } from './useWorkspace'
 
 export function Hint({ label, children }: { label: string; children: ReactElement }) {
     return (

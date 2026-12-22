@@ -5,6 +5,200 @@
   "cloned_from": null,
   "layout": {
     "name": "Xinjiekou Square",
+    "plaza_walks": [
+      [
+        {
+          "x": 43,
+          "y": 26,
+          "z": 0.0
+        },
+        {
+          "x": 119,
+          "y": 26,
+          "z": 0.0
+        }
+      ],
+      [
+        {
+          "x": 26,
+          "y": 43,
+          "z": 0.0
+        },
+        {
+          "x": 26,
+          "y": 119,
+          "z": 0.0
+        }
+      ],
+      [
+        {
+          "x": 43,
+          "y": 35,
+          "z": 0.0
+        },
+        {
+          "x": 119,
+          "y": 35,
+          "z": 0.0
+        }
+      ],
+      [
+        {
+          "x": 35,
+          "y": 43,
+          "z": 0.0
+        },
+        {
+          "x": 35,
+          "y": 119,
+          "z": 0.0
+        }
+      ],
+      [
+        {
+          "x": 43,
+          "y": -26,
+          "z": 0.0
+        },
+        {
+          "x": 119,
+          "y": -26,
+          "z": 0.0
+        }
+      ],
+      [
+        {
+          "x": 26,
+          "y": -43,
+          "z": 0.0
+        },
+        {
+          "x": 26,
+          "y": -119,
+          "z": 0.0
+        }
+      ],
+      [
+        {
+          "x": 43,
+          "y": -35,
+          "z": 0.0
+        },
+        {
+          "x": 119,
+          "y": -35,
+          "z": 0.0
+        }
+      ],
+      [
+        {
+          "x": 35,
+          "y": -43,
+          "z": 0.0
+        },
+        {
+          "x": 35,
+          "y": -119,
+          "z": 0.0
+        }
+      ],
+      [
+        {
+          "x": -43,
+          "y": 26,
+          "z": 0.0
+        },
+        {
+          "x": -119,
+          "y": 26,
+          "z": 0.0
+        }
+      ],
+      [
+        {
+          "x": -26,
+          "y": 43,
+          "z": 0.0
+        },
+        {
+          "x": -26,
+          "y": 119,
+          "z": 0.0
+        }
+      ],
+      [
+        {
+          "x": -43,
+          "y": 35,
+          "z": 0.0
+        },
+        {
+          "x": -119,
+          "y": 35,
+          "z": 0.0
+        }
+      ],
+      [
+        {
+          "x": -35,
+          "y": 43,
+          "z": 0.0
+        },
+        {
+          "x": -35,
+          "y": 119,
+          "z": 0.0
+        }
+      ],
+      [
+        {
+          "x": -43,
+          "y": -26,
+          "z": 0.0
+        },
+        {
+          "x": -119,
+          "y": -26,
+          "z": 0.0
+        }
+      ],
+      [
+        {
+          "x": -26,
+          "y": -43,
+          "z": 0.0
+        },
+        {
+          "x": -26,
+          "y": -119,
+          "z": 0.0
+        }
+      ],
+      [
+        {
+          "x": -43,
+          "y": -35,
+          "z": 0.0
+        },
+        {
+          "x": -119,
+          "y": -35,
+          "z": 0.0
+        }
+      ],
+      [
+        {
+          "x": -35,
+          "y": -43,
+          "z": 0.0
+        },
+        {
+          "x": -35,
+          "y": -119,
+          "z": 0.0
+        }
+      ]
+    ],
     "roads": [
       {
         "spec": {
@@ -5583,7 +5777,7 @@
       "plans": [
         {
           "population": {
-            "regulate": false,
+            "regulate": true,
             "vehicles": [
               {
                 "name": "South approach",
@@ -5682,8 +5876,9 @@
             "global_friction_scale": 1.0
           },
           "name": "Weekday Peak",
-          "cars": 56,
-          "pedestrians": 95,
+          "cars": 42,
+          "pedestrians": 72,
+          "plaza_pedestrians": 20,
           "seed": 1912,
           "model": "MovaraNative",
           "timings": {},
@@ -5699,7 +5894,7 @@
                 "section_index": 0,
                 "lane_id": 2
               },
-              "rate": 315,
+              "rate": 120,
               "start_s": 0,
               "policy": "adaptive",
               "generated": false,
@@ -5717,7 +5912,7 @@
                 "section_index": 0,
                 "lane_id": 1
               },
-              "rate": 315,
+              "rate": 120,
               "start_s": 2,
               "policy": "adaptive",
               "generated": false,
@@ -5735,7 +5930,7 @@
                 "section_index": 0,
                 "lane_id": 3
               },
-              "rate": 315,
+              "rate": 120,
               "start_s": 4,
               "policy": "adaptive",
               "generated": false,
@@ -5753,7 +5948,7 @@
                 "section_index": 0,
                 "lane_id": 2
               },
-              "rate": 315,
+              "rate": 120,
               "start_s": 6,
               "policy": "adaptive",
               "generated": false,
@@ -5771,7 +5966,7 @@
                 "section_index": 0,
                 "lane_id": 1
               },
-              "rate": 315,
+              "rate": 120,
               "start_s": 0,
               "policy": "adaptive",
               "generated": false,
@@ -5789,7 +5984,7 @@
                 "section_index": 0,
                 "lane_id": 3
               },
-              "rate": 315,
+              "rate": 120,
               "start_s": 2,
               "policy": "adaptive",
               "generated": false,
@@ -5807,7 +6002,7 @@
                 "section_index": 0,
                 "lane_id": 2
               },
-              "rate": 315,
+              "rate": 120,
               "start_s": 4,
               "policy": "adaptive",
               "generated": false,
@@ -5825,7 +6020,7 @@
                 "section_index": 0,
                 "lane_id": 1
               },
-              "rate": 315,
+              "rate": 120,
               "start_s": 6,
               "policy": "adaptive",
               "generated": false,
@@ -5843,7 +6038,7 @@
                 "section_index": 0,
                 "lane_id": 3
               },
-              "rate": 315,
+              "rate": 120,
               "start_s": 0,
               "policy": "adaptive",
               "generated": false,
@@ -5861,7 +6056,7 @@
                 "section_index": 0,
                 "lane_id": 2
               },
-              "rate": 315,
+              "rate": 120,
               "start_s": 2,
               "policy": "adaptive",
               "generated": false,
@@ -5879,7 +6074,7 @@
                 "section_index": 0,
                 "lane_id": 1
               },
-              "rate": 315,
+              "rate": 120,
               "start_s": 4,
               "policy": "adaptive",
               "generated": false,
@@ -5897,7 +6092,7 @@
                 "section_index": 0,
                 "lane_id": 3
               },
-              "rate": 315,
+              "rate": 120,
               "start_s": 6,
               "policy": "adaptive",
               "generated": false,
@@ -6009,6 +6204,7 @@
           "name": "Midday Flow",
           "cars": 26,
           "pedestrians": 52,
+          "plaza_pedestrians": 18,
           "seed": 1913,
           "model": "MovaraNative",
           "timings": {},
@@ -6338,6 +6534,7 @@
           "name": "Rainy Evening",
           "cars": 40,
           "pedestrians": 68,
+          "plaza_pedestrians": 12,
           "seed": 1914,
           "model": "MovaraNative",
           "timings": {},

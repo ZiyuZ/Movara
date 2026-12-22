@@ -100,8 +100,10 @@ export function CameraRig({
             ? (requested ??
               (junctionId !== undefined
                   ? view.junction_centers[junctionId]
-                  : frameBuffer.latest()?.snapshot.entities.find((e) => e.id === entityId)?.pose
-                        .position))
+                  : (frameBuffer.latest()?.snapshot.entities.find((e) => e.id === entityId)?.pose
+                        .position ??
+                    frameBuffer.latest()?.snapshot.hazards.find((h) => h.id === entityId)?.pose
+                        .position)))
             : undefined
         if (point) toThree(point, p).sub(center)
         const { bounds_max: a, bounds_min: b } = view

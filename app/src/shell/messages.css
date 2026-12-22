@@ -1,0 +1,139 @@
+.edit-feedback {
+    position: absolute;
+    bottom: calc(100% + 6px);
+    left: 2px;
+    max-width: min(100%, 450px);
+    pointer-events: none;
+}
+.edit-feedback > div {
+    display: flex;
+    align-items: flex-start;
+    gap: 7px;
+    padding: 5px 9px;
+    border-radius: 3px;
+    color: #fafafa;
+    background: #343638ee;
+    box-shadow: 0 1px 3px #0002;
+    font-size: 12px;
+    line-height: 17px;
+    font-weight: 500;
+    animation: notice-in 110ms ease-out;
+}
+.edit-feedback svg {
+    flex: none;
+    margin-top: 1px;
+    color: #f2bf70;
+}
+.edit-feedback span {
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+}
+@keyframes notice-in {
+    from {
+        opacity: 0;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .edit-feedback > div {
+        animation: none;
+    }
+}
+
+footer > span {
+    flex: none;
+    white-space: nowrap;
+}
+.message-line {
+    min-width: 38px;
+    flex: 1;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    padding-inline: 7px;
+    border-inline: 1px solid var(--border);
+    gap: 4px;
+}
+.message-line:is(:hover, [data-state='open']) {
+    background: var(--accent);
+    color: var(--foreground);
+}
+.message-line > span {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    color: var(--foreground);
+    gap: 6px;
+}
+.message-line > span > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.message-line svg {
+    flex: none;
+}
+.message-line small,
+.message-log time,
+.message-log small {
+    font:
+        10.5px 'JetBrains Mono Variable',
+        monospace;
+    color: var(--muted-foreground);
+}
+:is(.message-line, .message-log) [data-level='error'] > svg {
+    color: var(--destructive);
+}
+:is(.message-line, .message-log) [data-level='warning'] > svg {
+    color: light-dark(#ad621a, #ecb16c);
+}
+:is(.message-line, .message-log) [data-level='success'] > svg {
+    color: var(--primary);
+}
+.message-log[data-slot='popover-content'] {
+    width: min(480px, 95vw);
+    font-size: 12px;
+    padding: 0;
+    border-radius: 3px;
+    animation: none;
+}
+.message-log > div {
+    padding: 3px 6px 3px 10px;
+}
+.message-log > p,
+.message-log li {
+    border-top: 1px solid var(--border);
+    padding: 7px 10px;
+}
+.message-log p {
+    color: var(--muted-foreground);
+    white-space: pre-wrap;
+}
+.message-log ol {
+    max-height: min(42vh, 320px);
+    overflow-y: auto;
+}
+.message-log li {
+    display: grid;
+    grid-template-columns: 54px 13px 1fr;
+    gap: 8px;
+    line-height: 17px;
+    overflow-wrap: anywhere;
+    user-select: text;
+}
+.message-log li > svg {
+    margin-top: 2px;
+}
+.message-log time {
+    white-space: nowrap;
+    margin: 2px 0 0;
+    padding: 0;
+    border: none;
+}
+.message-log b {
+    font-weight: 500;
+    color: var(--muted-foreground);
+}

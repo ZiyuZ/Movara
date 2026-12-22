@@ -101,7 +101,7 @@ impl CompiledMap {
             curve_limits.push(cars);
             cyclist_curve_limits.push(bikes);
         }
-        let sidewalks = walking::connect_sidewalks(&network)?;
+        let mut sidewalks = walking::connect_sidewalks(&network)?;
         let conflict_graph = ConflictGraph::build(&network.driving_lanes);
         let pedestrian_crossings = network
             .view
@@ -109,6 +109,11 @@ impl CompiledMap {
             .iter()
             .map(|crosswalk| connect_crosswalk(crosswalk, &sidewalks))
             .collect::<Result<Vec<_>, _>>()?;
+        for points in &network.view.plaza_walks {
+            let mut path = WalkingPath::new(points)?;
+            path.offset = 0.43;
+            sidewalks.push(path);
+        }
         let mut downstream_signals = vec![Vec::new(); lane_count];
         let mut through_downstream_signals = vec![Vec::new(); lane_count];
         let mut left_downstream_signals = vec![Vec::new(); lane_count];

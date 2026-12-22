@@ -23,8 +23,10 @@ export function changeLanguage(language: string) {
     void i18n.changeLanguage(language)
 }
 export function diagnostic(reason: unknown) {
-    const message = reason instanceof Error ? reason.message : String(reason)
-    if (i18n.language === 'en') return message
+    const message = (reason instanceof Error ? reason.message : String(reason)).replace(
+        /^(?:(?:invalid state transition(?: for entity \d+)?|map validation failed|invalid parameter(?: [^:]+)?|edit \d+):\s*)+/i,
+        '',
+    )
     if (i18n.exists(message)) return i18n.t(message)
     for (const key of [
         'stop reversing before returning to cruise',
@@ -40,6 +42,6 @@ export function diagnostic(reason: unknown) {
         if (message.includes(key)) return i18n.t(key)
     }
     if (reason instanceof SyntaxError) return i18n.t('Invalid project JSON')
-    return i18n.t('Request failed') + ' · ' + message
+    return message
 }
 export { i18n }

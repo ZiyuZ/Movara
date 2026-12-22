@@ -17,19 +17,17 @@ import {
 } from 'three/tsl'
 import { extend, useFrame } from '@react-three/fiber'
 import { useCamera } from '@/store/camera'
-import { frameBuffer } from '@/store/frameBuffer'
+import { sky, subscribeWeather, precipitationMask } from './weather'
 import { sampleForRender } from './pose'
 
-function kind() {
-    const p = frameBuffer.latest()?.snapshot.environment.precipitation
-    if (!p || p === 'None') return null
-    if ('Rain' in p && p.Rain.intensity > 0) return 'rain'
-    if ('Snow' in p && p.Snow.intensity > 0) return 'snow'
-    return null
-}
 export function Precipitation() {
-    const active = useSyncExternalStore(frameBuffer.subscribe, kind)
-    return active ? <Particles snow={active === 'snow'} /> : null
+    const mask = useSyncExternalStore(subscribeWeather, precipitationMask)
+    return (
+        <>
+            {!!(mask & 1) && <Particles snow={false} />}
+            {!!(mask & 2) && <Particles snow />}
+        </>
+    )
 }
 
 // Deterministic GPU particles in a camera-local wrapping volume. Simulation time also freezes on pause.
@@ -86,17 +84,8 @@ function Particles({ snow }: { snow: boolean }) {
     useFrame(({ clock }) => {
         if (!useCamera.getState().street) return
         const s = sampleForRender(clock.elapsedTime)
-        const env = s?.to.snapshot.environment
-        const p = env?.precipitation
-        uniforms.amount.value =
-            !p || p === 'None'
-                ? 0
-                : 'Rain' in p
-                  ? p.Rain.intensity
-                  : 'Snow' in p
-                    ? p.Snow.intensity
-                    : 0
-        uniforms.wind.value = env?.wind_intensity ?? 0
+        uniforms.amount.value = snow ? sky.snow : sky.rain
+        uniforms.wind.value = sky.wind_intensity
         if (s) uniforms.time.value = s.from.sim_time + (s.to.sim_time - s.from.sim_time) * s.alpha
     })
     return (

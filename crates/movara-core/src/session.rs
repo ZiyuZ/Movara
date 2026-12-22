@@ -48,6 +48,7 @@ impl Session {
             entities: traffic.entity_snapshots(),
             impacts: traffic.impacts().to_vec(),
             active_contacts: traffic.ego_contacts().to_vec(),
+            walking_policy: traffic.walking_policy(),
             environment: *traffic.environment(),
             hazards: traffic.hazards().to_vec(),
         }
@@ -94,6 +95,7 @@ impl Session {
                 traffic.set_sign_calendar(calendar)?;
                 traffic.refresh_initial_traffic_speeds()?;
             }
+            Command::SetWalkingPolicy { policy } => traffic.set_walking_policy(policy)?,
             Command::SetEnvironment { environment } => {
                 traffic.set_environment(environment)?;
                 traffic.refresh_initial_traffic_speeds()?;

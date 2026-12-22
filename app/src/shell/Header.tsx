@@ -1,3 +1,4 @@
+import { report } from '@/store/notices'
 import { RoadBar, RoadFiles } from '@/road/RoadBar'
 import { TrafficBar } from '@/traffic/TrafficBar'
 import { recorder } from '@/store/recorder'
@@ -50,7 +51,7 @@ import { Input } from '@/components/ui/input'
 import { Separator } from '@/components/ui/separator'
 import { modes, useUI } from '@/store/uiStore'
 import { Hint } from './Actions'
-import { report, roleName, samples, useFrameInfo, type WorkspaceData } from './useWorkspace'
+import { roleName, samples, useFrameInfo, type WorkspaceData } from './useWorkspace'
 
 const icons = { road: Route, traffic: TrafficCone, simulate: MonitorPlay, drive: CarFront }
 
@@ -384,7 +385,7 @@ export function Header({ data }: { data: WorkspaceData }) {
                             ['inspector', PanelRight],
                         ] as const
                     ).map(([panel, Icon]) =>
-                        panel === 'drawer' && ui.mode !== 'simulate' ? null : (
+                        data.empty || (panel === 'drawer' && ui.mode !== 'simulate') ? null : (
                             <Hint key={panel} label={t(panel)}>
                                 <Button
                                     variant="ghost"
@@ -400,7 +401,7 @@ export function Header({ data }: { data: WorkspaceData }) {
                     )}
                 </div>
             </div>
-            {ui.mode === 'traffic' ? (
+            {data.empty ? null : ui.mode === 'traffic' ? (
                 <TrafficBar data={data} />
             ) : editor ? (
                 <RoadBar data={data} />

@@ -4,6 +4,8 @@ import { useUI } from '@/store/uiStore'
 import { navigate, selectJunction } from '@/store/camera'
 import type { ProjectInfo, LayoutEdit, RoadSummary } from '@/generated'
 import * as api from '@/api/http'
+import { i18n } from '@/i18n'
+import { editFeedback, editHint } from '@/store/notices'
 
 export type RoadTool = 'select' | 'draw' | 'ring' | 'split' | 'taper'
 export function roadShortcut(e: KeyboardEvent) {
@@ -15,11 +17,20 @@ export function roadShortcut(e: KeyboardEvent) {
         !document.activeElement?.closest(selector)
     )
 }
-export function useRoad(
-    project: ProjectInfo | undefined,
-    active: boolean,
-    report: (e: unknown) => void,
-) {
+function joinsEndpoint(edit: LayoutEdit, roads: RoadSummary[]) {
+    if (edit.kind !== 'draw_road') return false
+    return roads.some(({ path }) =>
+        [path[0], path.at(-1)].some(
+            (point) =>
+                point &&
+                [edit.start, edit.end].some(
+                    ([x, y]) => Math.hypot(point.x - x, point.y - y) < 0.01,
+                ),
+        ),
+    )
+}
+
+export function useRoad(project: ProjectInfo | undefined, active: boolean) {
     const cache = useQueryClient()
     const id = project?.project_id
     const query = useQuery({
@@ -75,6 +86,7 @@ export function useRoad(
         },
         onSuccess: async ({ info, state: next }, action) => {
             const id = info.project_id
+            editFeedback('road', id)
             await cache.cancelQueries({ queryKey: ['projects'] })
             cache.setQueryData(['road', id, next.revision], next)
             await cache.fetchQuery({
@@ -87,6 +99,13 @@ export function useRoad(
             )
             void cache.invalidateQueries({ queryKey: ['traffic', id] })
             if (useUI.getState().projectId !== id || useUI.getState().mode !== 'road') return
+            if (
+                state &&
+                typeof action !== 'boolean' &&
+                next.junctions.length === state.junctions.length &&
+                action.some((edit) => joinsEndpoint(edit, state.roads))
+            )
+                editHint(i18n.t('Endpoint joined'))
             const added = next.roads.find((r) => !state?.roads.some((old) => old.id === r.id))
             if (typeof action !== 'boolean' && added) pick(added)
             else if (road && !next.roads.some((r) => r.id === road.id)) pick()
@@ -94,7 +113,7 @@ export function useRoad(
             if (tool === 'split' || tool === 'taper' || tool === 'ring') setTool('select')
         },
         onError(e) {
-            report(e)
+            editFeedback('road', id, e)
             void cache.invalidateQueries({ queryKey: ['projects'] })
         },
         onSettled() {

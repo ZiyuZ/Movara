@@ -65,6 +65,7 @@ impl RoadNetwork {
         let mut network = Self {
             name: map.name.clone(),
             view: super::NetworkView {
+                plaza_walks: Vec::new(),
                 bounds_min: Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY),
                 bounds_max: Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY),
                 road_surfaces: Vec::new(),

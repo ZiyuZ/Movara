@@ -157,13 +157,23 @@ impl World {
                     let end = path.length();
                     let start = pedestrian.s_along_path;
 
-                    pedestrian.running |= crossing.color(signals) != SignalColor::Green
-                        || crossing.green_expiring(
-                            signals,
-                            end - start,
-                            pedestrian.preferred_pace(),
-                        )
-                        || self.crossing_threat(pedestrian);
+                    // Stable per-person propensity, independent of step size and iteration order.
+                    let policy = self.config.walking_policy;
+                    let hurried = DeterministicRng::from_seed_and_entity(
+                        self.traffic.dawdle_seed ^ 0x6875727279,
+                        pedestrian.id,
+                    )
+                    .next_f64()
+                        < policy.hurry_fraction;
+                    pedestrian.running = self.crossing_threat(pedestrian)
+                        || (hurried
+                            && (pedestrian.running
+                                || crossing.color(signals) != SignalColor::Green
+                                || crossing.green_expiring(
+                                    signals,
+                                    end - start,
+                                    pedestrian.preferred_pace(),
+                                )));
                     let run = match pedestrian.walk.instruction {
                         crate::simulation::PedestrianPace::Run => true,
                         crate::simulation::PedestrianPace::Walk => false,
@@ -175,9 +185,9 @@ impl World {
                         pedestrian.preferred_pace()
                     } else if run {
                         (pedestrian.speed.max(pedestrian.walk.pace) + Pedestrian::GAIT_ACCEL * dt)
-                            .min(Pedestrian::RUN_SPEED)
+                            .min(policy.run_speed_mps)
                     } else {
-                        pedestrian.walk.pace
+                        (pedestrian.speed - Pedestrian::GAIT_ACCEL * dt).max(pedestrian.walk.pace)
                     };
                     let pace = self.walk_speed(pedestrian, free, dt, group);
                     let (forward, side) =

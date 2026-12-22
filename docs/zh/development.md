@@ -46,7 +46,11 @@ Windows 浏览器通过回环地址访问 WSL 中的服务。默认允许来自 
 
 ### 前端应用联调（`app/`）
 
-准备好 Bun、Node.js 和 curl 后，在仓库根目录运行 `just`（等同于 `just dev`）。Bun 按锁文件安装依赖，Cargo 构建并启动仿真服务。健康检查通过后，Vite 在 <http://127.0.0.1:5173/> 提供工作台，将 HTTP 与 WebSocket 请求转发到本机 8765 端口。按 Ctrl+C 同时停止两个进程。连接已有服务时，可单独运行 `just dev-app`，通过 `VITE_SERVER_URL` 指定服务地址。
+准备好 Bun、Node.js 和 curl 后，在仓库根目录运行 `just`（等同于 `just dev`）。Bun 按锁文件安装依赖，Cargo 构建并启动仿真服务。健康检查通过后，Vite 在 <http://127.0.0.1:5173/> 提供工作台，将 HTTP 与 WebSocket 请求转发到本机 8765 端口。按 Ctrl+C 同时停止前后端。连接已有服务时，可单独运行 `just dev-app`，通过 `VITE_SERVER_URL` 指定服务地址。
+
+Vite 处理前端热更新。资产清单按请求扫描。后端由 Python 3 标准库脚本 `scripts/dev_server.py` 托管。单独运行 `just run-server-watch` 可透传服务参数。脚本监测 `crates/` 中的 Rust 源码和 Cargo 配置，以及根目录的 `Cargo.toml` 与 `Cargo.lock`。最后一次变更 350 ms 后执行编译。失败时原服务保持运行，成功后切换到新二进制。
+
+Linux 调试构建通过临时文件移交工程文档和会话配置。工作台按原地址重连，匹配当前道路修订的会话获得新 `run_id`，按初始配置重新开始。仿真步号与驾驶输入随运行重置。工程已删除或道路修订已过期的会话需要重新创建。停止开发进程后临时文件随之清理，请及时导出需要保留的工程。
 
 正式前端位于根目录 `app/`，采用单一页面应用架构，使用 Bun 管理依赖与 Vite 开发服务器。详见[前端应用架构](workbench.md)。
 

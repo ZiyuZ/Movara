@@ -1,3 +1,6 @@
+#[cfg(all(unix, debug_assertions))]
+mod reload;
+
 use crate::{
     project::{Project, ProjectInfo, Source},
     protocol::*,
@@ -152,7 +155,18 @@ impl Host {
         let dt = request.dt.unwrap_or(self.dt);
         let mode = request.mode.unwrap_or(self.mode);
         let (handle, first) = tokio::task::spawn_blocking(move || {
-            Handle::start(id, revision, view, map, scenario, mode, dt)
+            Handle::start(
+                Arc::new(runtime::SessionSpec {
+                    session_id: Uuid::new_v4(),
+                    project_id: id,
+                    revision,
+                    mode,
+                    dt,
+                    initial: scenario,
+                }),
+                view,
+                map,
+            )
         })
         .await
         .map_err(ApiError::internal)?
@@ -161,7 +175,7 @@ impl Host {
             .write()
             .await
             .sessions
-            .insert(first.info.session_id, handle);
+            .insert(handle.spec.session_id, handle);
         Ok(first)
     }
 

@@ -37,7 +37,7 @@ export function pick(e: ThreeEvent<MouseEvent>, id: number | undefined) {
     if (id === undefined) return
     if (e.delta > 4) return
     e.stopPropagation()
-    selectJunction(id)
+    selectJunction(id, e.nativeEvent.detail)
 }
 export function useSignals({ view, center }: MapProps) {
     const points = useMemo(

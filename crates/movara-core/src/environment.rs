@@ -255,9 +255,9 @@ impl EnvironmentState {
             "must be finite and positive",
         )?;
         require(
-            self.fog_start_m.is_finite() && self.fog_start_m >= 0.,
+            (0.0..self.fog_visibility_m).contains(&self.fog_start_m),
             "fog_start_m",
-            "expected a nonnegative distance",
+            "expected a nonnegative distance below visibility",
         )?;
         validate_friction(self.global_friction_scale, "global_friction_scale")
     }

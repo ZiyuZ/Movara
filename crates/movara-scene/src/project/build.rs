@@ -298,7 +298,8 @@ fn compile_layout(
         return Ok(None);
     }
 
-    let network = RoadNetwork::from_layout(resolved, 2.5)?;
+    let mut network = RoadNetwork::from_layout(resolved, 2.5)?;
+    network.view.plaza_walks.clone_from(&layout.plaza_walks);
     if layout.roads.iter().any(|r| r.auto_junctions) {
         crate::compile::check_explicit(layout, resolved, &network)?;
     }

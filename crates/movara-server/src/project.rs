@@ -61,14 +61,7 @@ impl Project {
             }
             Source::Path(path) => {
                 let net = movara_scene::load_network(&path).map_err(ApiError::invalid)?;
-                let state = RoadState::package(&net);
-                return Self::assemble(
-                    id,
-                    net.name.clone(),
-                    Document::Package(PlanHistory::default()),
-                    state,
-                    Some(net),
-                );
+                return Self::package(id, net, PlanHistory::default());
             }
             Source::Project(p) => p,
             Source::Xodr(xml) => {
@@ -138,6 +131,21 @@ impl Project {
             document,
         })
     }
+
+    pub(crate) fn package(
+        id: Uuid,
+        net: RoadNetwork,
+        history: PlanHistory,
+    ) -> Result<Self, ApiError> {
+        Self::assemble(
+            id,
+            net.name.clone(),
+            Document::Package(history),
+            RoadState::package(&net),
+            Some(net),
+        )
+    }
+
     pub fn source(&self) -> Result<&RoadProject, ApiError> {
         match &self.document {
             Document::Source(p) => Ok(p),

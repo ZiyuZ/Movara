@@ -1,10 +1,10 @@
+import { notify, report } from '@/store/notices'
 import { useRoad } from '@/road/useRoad'
 import { useTraffic } from '@/traffic/useTraffic'
 import { usePreferences } from '@/store/preferences'
-import { i18n, diagnostic } from '@/i18n'
+import { i18n } from '@/i18n'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { toast } from 'sonner'
 import * as api from '@/api/http'
 import { keyboard } from '@/store/driving'
 import { SessionClient } from '@/api/session'
@@ -26,9 +26,6 @@ const emptyFrame = () => undefined
 export function useFrameInfo(active = true) {
     return useSyncExternalStore(frameBuffer.subscribe, active ? frameBuffer.read : emptyFrame)
 }
-export function report(reason: unknown) {
-    toast.error(diagnostic(reason))
-}
 export function useWorkspace() {
     const cache = useQueryClient()
     const { projectId, sessionId, role, mode, project, join } = useUI()
@@ -37,15 +34,26 @@ export function useWorkspace() {
     const { client, driving } = useMemo(() => {
         const client = new SessionClient({
             frame(message) {
-                useUI.getState().sync(message)
+                const previous = useUI.getState()
+                if (
+                    previous.status === 'reconnecting' &&
+                    previous.runId &&
+                    message.run_id !== previous.runId
+                ) {
+                    notify('info', i18n.t('Reconnected to a new run'))
+                    void cache.invalidateQueries({ queryKey: ['session-view', message.session_id] })
+                    void cache.invalidateQueries({ queryKey: ['projects'] })
+                }
+                previous.sync(message)
                 frameBuffer.push(message)
                 driving.sync(message)
                 if (message.type === 'Reset')
                     void cache.invalidateQueries({ queryKey: ['sessions'] })
             },
             error: report,
-            closed() {
-                useUI.setState({ status: 'disconnected' })
+            closed(retrying) {
+                if (!retrying) notify('error', i18n.t('Session disconnected'))
+                useUI.setState({ status: retrying ? 'reconnecting' : 'disconnected' })
                 void cache.invalidateQueries({ queryKey: ['sessions'] })
             },
         })
@@ -88,10 +96,9 @@ export function useWorkspace() {
     const traffic = useTraffic(
         active?.driving_lanes ? active.project_id : undefined,
         mode === 'traffic',
-        report,
         active?.revision,
     )
-    const road = useRoad(active, mode === 'road', report)
+    const road = useRoad(active, mode === 'road')
     const running = mode === 'simulate' || mode === 'drive' ? sessionId : undefined
     const network = useQuery({
         queryKey: running ? ['session-view', running] : ['network', projectId, active?.revision],
@@ -163,7 +170,7 @@ export function useWorkspace() {
         if (!sessionId) return
         if (!navigator.clipboard) throw new Error('Clipboard requires localhost or HTTPS')
         await navigator.clipboard.writeText(sessionLink(sessionId, 'controller', 'drive'))
-        toast.success(i18n.t('Driving link copied'))
+        notify('success', i18n.t('Driving link copied'))
     }
     return {
         client,
@@ -173,6 +180,11 @@ export function useWorkspace() {
         sample,
         load,
         active,
+        empty:
+            !!active &&
+            !active.driving_lanes &&
+            mode !== 'road' &&
+            (mode === 'traffic' || !sessionId),
         projects: projects.data ?? [],
         sessions: sessions.data ?? [],
         network,

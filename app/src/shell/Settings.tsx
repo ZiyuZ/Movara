@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Switch } from '@/components/ui/switch'
-import { Input } from '@/components/ui/input'
+import { NumberInput } from '@/components/ui/number-input'
 import { chooseTheme, useTheme } from '@/store/theme'
 import { useBackend, usePreferences } from '@/store/preferences'
 import { useUI } from '@/store/uiStore'
@@ -211,24 +211,12 @@ export function Settings() {
                             <label className="setting-row">
                                 {t('Time step')}
                                 <span className="flex items-center gap-2">
-                                    <Input
-                                        type="number"
+                                    <NumberInput
+                                        label={t('Time step')}
                                         min={1}
                                         max={1000}
-                                        step={1}
-                                        defaultValue={Math.round(p.dt * 1000)}
-                                        onKeyDown={(e) => {
-                                            if (e.key === 'Enter') e.currentTarget.blur()
-                                        }}
-                                        onBlur={(e) => {
-                                            const el = e.currentTarget
-                                            if (
-                                                el.validity.valid &&
-                                                Number.isFinite(el.valueAsNumber)
-                                            )
-                                                save({ dt: el.valueAsNumber / 1000 })
-                                            else el.value = String(Math.round(p.dt * 1000))
-                                        }}
+                                        value={Math.round(p.dt * 1000)}
+                                        set={(ms) => save({ dt: ms / 1000 })}
                                     />
                                     ms
                                 </span>

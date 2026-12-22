@@ -1,3 +1,4 @@
+import { report } from '@/store/notices'
 import { useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
@@ -6,9 +7,9 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Hint } from '@/shell/Actions'
 import { submit, useWritable, overrides, signalModes } from '@/shell/Interventions'
-import { report, type WorkspaceData } from '@/shell/useWorkspace'
+import { type WorkspaceData } from '@/shell/useWorkspace'
 import { getTrafficPlans } from '@/api/http'
-import { Choice, Numeric, WeatherFields, weatherPresets } from '@/traffic/Fields'
+import { Choice, Numeric, WeatherFields, WalkingFields, weatherPresets } from '@/traffic/Fields'
 import { useUI } from '@/store/uiStore'
 import type {
     Command,
@@ -424,11 +425,11 @@ function Designer({ frame, weather, send, writable }: Context) {
 export function ScenarioPanel({
     data,
     frame,
-    events,
+    panel,
 }: {
     data: WorkspaceData
     frame: Frame
-    events: boolean
+    panel: string
 }) {
     const { t } = useTranslation()
     const writable = useWritable()
@@ -446,11 +447,16 @@ export function ScenarioPanel({
 
     return (
         <div className="traffic-fields">
-            {events ? (
+            {panel === 'Pedestrians' ? (
+                <fieldset disabled={!writable} inert={!writable}>
+                    <LiveWalking key={frame.run_id} data={data} frame={frame} />
+                    <p className="field-note">{t('Session policy note')}</p>
+                </fieldset>
+            ) : panel === 'Events' ? (
                 <Designer key={frame.run_id} {...{ weather, frame, writable, send }} />
             ) : (
                 <fieldset disabled={!writable} inert={!writable}>
-                    <h4>{t('Environment')}</h4>
+                    <h4>{t('Weather presets')}</h4>
                     <LiveWeather
                         key={frame.run_id + String(writable)}
                         frame={frame}
@@ -461,6 +467,34 @@ export function ScenarioPanel({
             )}
         </div>
     )
+}
+
+function LiveWalking({ data, frame }: { data: WorkspaceData; frame: Frame }) {
+    const [preview, show] = useState<{
+        policy: Frame['snapshot']['walking_policy']
+        version: number
+    }>()
+    const policy =
+        preview && preview.version > frame.snapshot.state_version
+            ? preview.policy
+            : frame.snapshot.walking_policy
+    const seq = useRef(0)
+    async function patch(change: Partial<typeof policy>) {
+        const id = ++seq.current
+        const next = { ...policy, ...change }
+        show({ policy: next, version: Infinity })
+        try {
+            const ack = await data.client.submit({ SetWalkingPolicy: { policy: next } })
+            if (id === seq.current)
+                show({ policy: ack.snapshot.walking_policy, version: ack.snapshot.state_version })
+        } catch (error) {
+            if (id === seq.current) {
+                show(undefined)
+                report(error)
+            }
+        }
+    }
+    return <WalkingFields policy={policy} patch={patch} />
 }
 
 // The inspector samples snapshots at low frequency. Keep the last write visible until

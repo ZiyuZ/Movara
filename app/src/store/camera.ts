@@ -63,16 +63,18 @@ const unsubscribe = useUI.subscribe((ui, prev) => {
         useCamera.setState({ ...defaults(), target: null })
 })
 if (import.meta.hot) import.meta.hot.dispose(unsubscribe)
-export function selectJunction(junctionId: number) {
+export function selectJunction(junctionId: number, clicks = 1) {
     if (
         useUI.getState().mode === 'simulate' &&
         ['hood', 'chase'].includes(useCamera.getState().view)
     )
         changeView('perspective')
     useUI.setState({ selected: 'junction', junctionId, entityId: undefined, inspector: true })
+    if (clicks === 2) navigate('focus')
 }
-export function selectEntity(entityId: number) {
+export function selectEntity(entityId: number, clicks = 1) {
     useUI.setState({ selected: 'entity', entityId, junctionId: undefined, inspector: true })
+    if (clicks === 2) navigate('focus')
 }
 
 // Camera readouts are mutated in the render loop without notifying React.

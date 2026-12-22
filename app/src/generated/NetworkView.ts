@@ -23,4 +23,8 @@ sidewalks: Array<Array<Vec3>>,
 /**
  * Minimum sampled widths along the sidewalk sections, in metres.
  */
-sidewalk_widths: Array<number>, crosswalks: Array<Crosswalk3D>, pavement_marks: Array<PavementMark>, signals: Array<SignalMarker3D>, junction_centers: { [key in number]: Vec3 }, };
+sidewalk_widths: Array<number>, 
+/**
+ * Pedestrian promenades on existing plaza paving. No extra kerb or sidewalk mesh.
+ */
+plaza_walks?: Array<Array<Vec3>>, crosswalks: Array<Crosswalk3D>, pavement_marks: Array<PavementMark>, signals: Array<SignalMarker3D>, junction_centers: { [key in number]: Vec3 }, };

@@ -9,7 +9,7 @@ use serde::{Deserialize, Deserializer};
 use std::sync::Arc;
 
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, serde::Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ScenarioConfig {
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
@@ -79,6 +79,7 @@ impl ScenarioConfig {
 }
 
 /// A session retains exactly one immutable source of initial conditions across resets.
+#[derive(serde::Serialize, Deserialize)]
 pub(crate) enum InitialState {
     Scenario(Arc<ScenarioConfig>),
     Plan(Box<TrafficPlan>),

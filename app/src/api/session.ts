@@ -13,18 +13,24 @@ type Pending = {
 export class SessionClient {
     private socket?: WebSocket
     private run?: string
+    private retry?: number
     private pending = new Map<string, Pending>()
 
     constructor(
         private events: {
             frame: (message: Update) => void
             error: (message: string) => void
-            closed: () => void
+            closed: (retrying: boolean) => void
         },
     ) {}
 
     connect(id: string, role: ClientRole) {
         this.close()
+        this.open(id, role, 0)
+    }
+
+    private open(id: string, role: ClientRole, attempt: number) {
+        let faulted = false
         const url = new URL(`sessions/${encodeURIComponent(id)}/ws`, apiBase)
         url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
         url.searchParams.set('role', role)
@@ -33,6 +39,10 @@ export class SessionClient {
             if (socket !== this.socket) return
             try {
                 const message: ServerMessage = JSON.parse(data)
+                if (message.type !== 'Error') {
+                    faulted = message.faulted
+                    attempt = 0
+                }
                 this.receive(message)
             } catch {
                 this.events.error('Invalid session frame')
@@ -42,7 +52,14 @@ export class SessionClient {
         socket.onclose = () => {
             if (socket !== this.socket) return
             this.close()
-            this.events.closed()
+            const retrying = !faulted && attempt < 5
+            if (retrying) {
+                this.retry = window.setTimeout(
+                    () => this.open(id, role, attempt + 1),
+                    Math.min(500 * 2 ** attempt, 4000),
+                )
+            }
+            this.events.closed(retrying)
         }
     }
 
@@ -77,6 +94,8 @@ export class SessionClient {
     }
 
     close() {
+        window.clearTimeout(this.retry)
+        this.retry = undefined
         const socket = this.socket
         this.socket = undefined
         this.run = undefined

@@ -1,8 +1,9 @@
+import { i18n } from '@/i18n'
+import { notify } from '@/store/notices'
 import { startLoading, usePreparation } from '@/store/loading'
 import { PCFShadowMap } from 'three'
 import { useBackend, usePreferences } from '@/store/preferences'
 import { WebGPURenderer } from 'three/webgpu'
-import { toast } from 'sonner'
 import { RoadOverlay } from '@/road/Overlay'
 import type { RoadEditor } from '@/road/useRoad'
 import { useLevelTransition } from './transition'
@@ -20,7 +21,7 @@ import {
     useCallback,
 } from 'react'
 
-import { Canvas } from '@react-three/fiber'
+import { Canvas, events as pointerEvents } from '@react-three/fiber'
 import type { NetworkView, Vec3 } from '@/generated'
 import { toThree } from '@/lib/coords'
 import { useUI } from '@/store/uiStore'
@@ -38,34 +39,117 @@ const Street3DLayer = lazy(async () => {
         progress.finish()
     }
 })
+const participants = new Set(
+    ['vehicle', 'outline', 'heading', 'dot', 'rim', 'halo', 'hazard'].map((n) => 'map-' + n),
+)
+const mapEvents: typeof pointerEvents = (store) => ({
+    ...pointerEvents(store),
+    filter(hits) {
+        if (!useCamera.getState().street)
+            hits.sort(
+                (a, b) =>
+                    Number(participants.has(b.object.name)) -
+                    Number(participants.has(a.object.name)),
+            )
+        return hits
+    },
+})
 class InitFailure extends Error {}
 type RendererState = { error?: Error; fallback: boolean }
 type RendererProps = {
-    children: (forceWebGL: boolean, onLoss: () => void) => ReactNode
+    children: (
+        forceWebGL: boolean,
+        monitor: (gl: WebGPURenderer) => void,
+        onLoss: () => void,
+    ) => ReactNode
     compatibility: boolean
     unavailable: string
 }
 
-// A failed adapter may have claimed the canvas. Retry with a fresh canvas only for init errors.
+function gpuError(error: unknown) {
+    return /WebGPU|GPUDevice|GPUValidationError|GPUOutOfMemoryError|popErrorScope|createBuffer|GPUBuffer|GPUInternalError|GPUPipelineError/i.test(
+        String(error),
+    )
+}
+
+// Only the WebGPU canvas may trigger recovery. Its device can outlive the React tree.
 class RendererBoundary extends Component<RendererProps, RendererState> {
     state: RendererState = { fallback: this.props.compatibility }
-    useCompatibility = () => this.setState({ error: undefined, fallback: true })
+    private retired = false
+    private stop?: () => void
+    useCompatibility = () => {
+        if (this.retired || this.state.fallback) return
+        this.retired = true
+        this.stop?.()
+        notify('warning', i18n.t('WebGPU runtime fallback'))
+        this.setState({ error: undefined, fallback: true })
+    }
+    monitor = (renderer: WebGPURenderer) => {
+        if (this.retired || this.state.fallback) return
+        const backend = renderer.backend
+        const device = 'device' in backend ? backend.device : undefined
+        const abort = new AbortController()
+        const options = { signal: abort.signal }
+        const recover = this.useCompatibility
+        renderer.onDeviceLost = recover
+        // Three reports the same device error via onError and uncapturederror.
+        renderer.onError = (error) => {
+            if (!this.retired) console.warn('WebGPU renderer failed', error)
+            recover()
+        }
+        const render = renderer.render.bind(renderer)
+        renderer.render = (scene, camera) => {
+            try {
+                render(scene, camera)
+            } catch (error) {
+                if (!gpuError(error)) throw error
+                recover()
+            }
+        }
+        if (device instanceof EventTarget)
+            device.addEventListener('uncapturederror', recover, options)
+        window.addEventListener(
+            'error',
+            (e) => {
+                if (gpuError(e.error ?? e.message)) {
+                    e.preventDefault()
+                    recover()
+                }
+            },
+            options,
+        )
+        window.addEventListener(
+            'unhandledrejection',
+            (e) => {
+                if (gpuError(e.reason)) {
+                    e.preventDefault()
+                    recover()
+                }
+            },
+            options,
+        )
+        this.stop = () => abort.abort()
+    }
+    componentWillUnmount() {
+        this.retired = true
+        this.stop?.()
+    }
+    componentDidCatch(error: Error) {
+        if (gpuError(error) || error instanceof InitFailure) this.useCompatibility()
+    }
     static getDerivedStateFromError(error: Error) {
         return { error }
     }
     render() {
         const { error } = this.state
-        if (error && !(error instanceof InitFailure)) throw error
+        if (error && !(error instanceof InitFailure) && !gpuError(error)) throw error
         if (error)
             return (
                 <p role="alert">
                     {this.props.unavailable} · {error.message}
                 </p>
             )
-        return this.props.children(this.state.fallback, this.useCompatibility)
-    }
-    componentDidCatch(error: Error) {
-        if (error instanceof InitFailure && !this.state.fallback) this.useCompatibility()
+        return this.props.children(this.state.fallback, this.monitor, this.useCompatibility)
     }
 }
 
@@ -94,7 +178,12 @@ function Network({
     const camera = useMemo(makePerspective, [])
     const [warm, retain] = useState(false)
     const onReady = useCallback(() => retain(true), [])
-    const { active, amount } = useLevelTransition(street && warm)
+    const ortho = useCamera((s) => s.view === 'ortho')
+    const transition = useLevelTransition(street && warm)
+    // Street materials and their light pass use the perspective camera.
+    // Never compile them with the editor's orthographic projection during a fade.
+    const active = transition.active && !ortho
+    const amount = transition.amount
     useLayoutEffect(() => {
         usePreparation.setState({
             active: street && !warm,
@@ -149,15 +238,19 @@ export default function NetworkCanvas({
     )
     const mode = usePreferences((s) => s.renderer)
     const bookmark = useMemo(cameraBookmark, [project])
-    useLayoutEffect(() => () => useBackend.setState({ name: undefined }), [mode])
+    useLayoutEffect(
+        () => () => useBackend.setState({ name: undefined, recover: undefined }),
+        [mode],
+    )
     return (
         <RendererBoundary
             key={mode}
             compatibility={mode === 'webgl'}
             unavailable={t('WebGL 2 is unavailable')}
         >
-            {(forceWebGL, onLoss) => (
+            {(forceWebGL, monitor, onLoss) => (
                 <Canvas
+                    events={mapEvents}
                     key={forceWebGL ? 'webgl' : 'auto'}
                     gl={async ({ canvas }) => {
                         if (!(canvas instanceof HTMLCanvasElement))
@@ -172,6 +265,7 @@ export default function NetworkCanvas({
                             await renderer.init()
                             return renderer
                         } catch (cause) {
+                            if (!forceWebGL) onLoss()
                             throw new InitFailure(String(cause), { cause })
                         } finally {
                             progress.finish()
@@ -180,10 +274,13 @@ export default function NetworkCanvas({
                     onCreated={({ gl }) => {
                         if (!(gl instanceof WebGPURenderer)) return
                         const gpu = 'isWebGPUBackend' in gl.backend && gl.backend.isWebGPUBackend
-                        if (gpu) gl.onDeviceLost = onLoss
-                        useBackend.setState({ name: gpu ? 'WebGPU' : 'WebGL2' })
-                        if (!gpu && mode === 'auto')
-                            toast.info(t('WebGPU unavailable. Using WebGL2.'))
+                        if (gpu) monitor(gl)
+                        useBackend.setState({
+                            name: gpu ? 'WebGPU' : 'WebGL2',
+                            recover: gpu ? onLoss : undefined,
+                        })
+                        if (!gpu && mode === 'auto' && !forceWebGL)
+                            notify('info', t('WebGPU unavailable. Using WebGL2.'))
                     }}
                     shadows={{ enabled: false, type: PCFShadowMap }}
                     dpr={[1, dpr]}

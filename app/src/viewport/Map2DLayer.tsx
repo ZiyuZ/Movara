@@ -383,9 +383,17 @@ function MapSymbols({ view, center, amount }: MapProps & { amount: React.RefObje
             }
             for (const h of snap.hazards) {
                 toThree(h.pose.position, position).sub(center)
-                put('hazard', warning, position, Math.max(11 * px, h.width))
+                put('hazard', warning, position, Math.max(11 * px, h.width), undefined, 0, h.id)
                 if (hasContact(snap.active_contacts, h.id))
-                    put('halo', collision, position, Math.max(16 * px, h.width * 1.4))
+                    put(
+                        'halo',
+                        collision,
+                        position,
+                        Math.max(16 * px, h.width * 1.4),
+                        undefined,
+                        0,
+                        h.id,
+                    )
             }
         }
         for (const m of meshes.values()) {
@@ -406,9 +414,9 @@ function MapSymbols({ view, center, amount }: MapProps & { amount: React.RefObje
                 const owner = pool.ids.get(name)?.[e.instanceId ?? -1]
                 if (useCamera.getState().street || owner === undefined || e.delta > 4) return
                 e.stopPropagation()
-                if (name === 'center') selectJunction(owner)
-                else if (owner < 0) selectJunction(-owner - 1)
-                else selectEntity(owner)
+                if (name === 'center') selectJunction(owner, e.nativeEvent.detail)
+                else if (owner < 0) selectJunction(-owner - 1, e.nativeEvent.detail)
+                else selectEntity(owner, e.nativeEvent.detail)
             }}
         >
             {symbols[name]}

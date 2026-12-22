@@ -1,5 +1,58 @@
 use super::*;
 
+/// Behaviour of autonomous walkers. Explicit scenario instructions take precedence.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WalkingPolicy {
+    pub hurry_fraction: f64,
+    pub walk_speed_mps: f64,
+    pub run_speed_mps: f64,
+}
+
+impl Default for WalkingPolicy {
+    fn default() -> Self {
+        Self {
+            hurry_fraction: 1.,
+            walk_speed_mps: 1.325,
+            run_speed_mps: 3.05,
+        }
+    }
+}
+
+impl WalkingPolicy {
+    pub fn validate(&self) -> Result<(), CoreError> {
+        for (field, value, lo, hi) in [
+            ("hurry_fraction", self.hurry_fraction, 0., 1.),
+            ("walk_speed_mps", self.walk_speed_mps, 0.6, 1.9),
+            ("run_speed_mps", self.run_speed_mps, 2.1, 5.),
+        ] {
+            if !(lo..=hi).contains(&value) {
+                return Err(CoreError::InvalidParameter {
+                    field: field.into(),
+                    reason: format!("expected {lo} to {hi}"),
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+impl World {
+    pub fn walking_policy(&self) -> WalkingPolicy {
+        self.config.walking_policy
+    }
+    pub fn set_walking_policy(&mut self, policy: WalkingPolicy) -> Result<(), CoreError> {
+        policy.validate()?;
+        let ratio = policy.walk_speed_mps / self.config.walking_policy.walk_speed_mps;
+        for person in &mut self.pedestrians.walkers {
+            person.walk.pace *= ratio;
+        }
+        self.config.walking_policy = policy;
+        Ok(())
+    }
+}
+
 /// Traffic population, vehicle dimensions and behavior for a simulation world.
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -33,6 +86,10 @@ pub struct WorldConfig {
     pub pedestrian_model: PedestrianModel,
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub target_pedestrian_count: Option<usize>,
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+    pub walking_policy: WalkingPolicy,
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+    pub plaza_pedestrians: usize,
     /// Spread walkers across sidewalks and let them choose whether to cross.
     /// By default scenarios start near crossings and take the first one.
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
@@ -51,6 +108,10 @@ impl WorldConfig {
             ("vehicle_height", self.vehicle_height),
         ] {
             positive_parameter(field, value)?;
+        }
+        self.walking_policy.validate()?;
+        if self.plaza_pedestrians > 120 {
+            return Err(map_error("Choose at most 120 plaza pedestrians"));
         }
         self.native_driver.validate()?;
         validate_heterogeneity(self.heterogeneity)
@@ -71,6 +132,8 @@ impl Default for WorldConfig {
             target_cyclist_count: None,
             pedestrian_model: PedestrianModel::default(),
             target_pedestrian_count: None,
+            walking_policy: WalkingPolicy::default(),
+            plaza_pedestrians: 0,
             ambient_pedestrians: false,
             native_driver: NativeDriverConfig::default(),
         }

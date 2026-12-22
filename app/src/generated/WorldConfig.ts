@@ -2,6 +2,7 @@
 import type { NativeDriverConfig } from "./NativeDriverConfig";
 import type { PedestrianModel } from "./PedestrianModel";
 import type { TrafficModelPreset } from "./TrafficModelPreset";
+import type { WalkingPolicy } from "./WalkingPolicy";
 
 /**
  * Traffic population, vehicle dimensions and behavior for a simulation world.
@@ -30,7 +31,7 @@ heterogeneity?: number,
 /**
  * Explicit cyclist population; the default derives it from suitable roads.
  */
-target_cyclist_count?: number | null, pedestrian_model?: PedestrianModel, target_pedestrian_count?: number | null, 
+target_cyclist_count?: number | null, pedestrian_model?: PedestrianModel, target_pedestrian_count?: number | null, walking_policy?: WalkingPolicy, plaza_pedestrians?: number, 
 /**
  * Spread walkers across sidewalks and let them choose whether to cross.
  * By default scenarios start near crossings and take the first one.

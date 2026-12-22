@@ -22,6 +22,7 @@ import type {
 
 export const apiBase = new URL('/api/', import.meta.env.VITE_SERVER_URL || window.location.origin)
 
+export class InvalidRequest extends Error {}
 export class VersionConflict extends Error {}
 
 async function request(
@@ -46,6 +47,7 @@ async function request(
         const detail = response.headers.get('content-type')?.includes('application/json')
             ? (await response.json()).error
             : await response.text()
+        if (response.status === 400) throw new InvalidRequest(detail || 'Request failed')
         if (response.status === 409) throw new VersionConflict(detail)
         throw new Error(
             detail ||

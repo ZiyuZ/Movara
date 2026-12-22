@@ -406,6 +406,9 @@ pub struct NetworkView {
     pub sidewalks: Vec<Vec<Vec3>>,
     /// Minimum sampled widths along the sidewalk sections, in metres.
     pub sidewalk_widths: Vec<f64>,
+    /// Pedestrian promenades on existing plaza paving. No extra kerb or sidewalk mesh.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plaza_walks: Vec<Vec<Vec3>>,
     pub crosswalks: Vec<Crosswalk3D>,
     #[serde(default)]
     pub pavement_marks: Vec<PavementMark>,

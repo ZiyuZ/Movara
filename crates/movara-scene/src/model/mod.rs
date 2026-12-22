@@ -27,6 +27,8 @@ pub struct ProjectLayout {
     /// Authoring groups. Members retain their own road-relative coordinates.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub divided_roads: Vec<DividedRoad>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plaza_walks: Vec<Vec<movara_core::Vec3>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -215,6 +217,7 @@ fn map_lanes<L, T>(r: RoadSpec<L>, mut map: impl FnMut(L) -> T) -> RoadSpec<T> {
 impl From<RoadLayout> for ProjectLayout {
     fn from(layout: RoadLayout) -> Self {
         Self {
+            plaza_walks: vec![],
             context: layout.context,
             name: layout.name,
             junctions: layout.junctions,

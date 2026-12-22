@@ -247,7 +247,10 @@ function gait(body: Object3D, template: Template) {
     if (!strides) return
     const [walking, running] = strides
     let phase = 0,
-        previous = 0
+        previous = 0,
+        lastTime = -Infinity,
+        moving = 0,
+        run = 0
     const soles: { mesh: SkinnedMesh; indices: number[] }[] = []
     const inverse = new Matrix4()
     body.updateMatrixWorld(true)
@@ -270,8 +273,12 @@ function gait(body: Object3D, template: Template) {
     return {
         mixer,
         update(speed: number, travel: number, time: number, scale: number) {
-            const moving = MathUtils.smoothstep(speed, 0.03, 0.24),
-                run = MathUtils.smoothstep(speed, 1.9, 3.3)
+            // Blend poses on the simulation clock. Seeking or rewinding snaps to the recorded gait.
+            const dt = time - lastTime
+            const weight = dt < 0 || dt > 0.3 ? 1 : 1 - Math.exp(-dt * 18)
+            lastTime = time
+            moving = MathUtils.lerp(moving, MathUtils.smoothstep(speed, 0.03, 0.24), weight)
+            run = MathUtils.lerp(run, MathUtils.smoothstep(speed, 1.9, 3.3), weight)
             actions[0].weight = 1 - moving
             actions[1].weight = moving - run
             actions[2].weight = run

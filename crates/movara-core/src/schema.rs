@@ -19,6 +19,9 @@ pub enum Command {
     SetSignCalendar {
         calendar: crate::network::SignCalendar,
     },
+    SetWalkingPolicy {
+        policy: crate::WalkingPolicy,
+    },
     SetEnvironment {
         environment: EnvironmentState,
     },
@@ -172,6 +175,8 @@ pub struct WorldSnapshot {
     pub active_contacts: Vec<ActiveContact>,
     /// Contact onsets during the last completed step, including resolved contacts.
     pub impacts: Vec<crate::ContactImpact>,
+    #[serde(default)]
+    pub walking_policy: crate::WalkingPolicy,
     #[serde(default)]
     pub environment: EnvironmentState,
     #[serde(default)]

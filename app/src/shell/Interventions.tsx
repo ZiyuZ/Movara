@@ -1,7 +1,7 @@
+import { notify, report } from '@/store/notices'
 import { useTranslation } from 'react-i18next'
 import { i18n } from '@/i18n'
 import { SkipForward, TriangleAlert } from 'lucide-react'
-import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import {
     Select,
@@ -18,7 +18,7 @@ import type {
 } from '@/generated'
 import { useUI } from '@/store/uiStore'
 import { frameBuffer } from '@/store/frameBuffer'
-import { report, useFrameInfo, type WorkspaceData } from './useWorkspace'
+import { useFrameInfo, type WorkspaceData } from './useWorkspace'
 
 export function useWritable() {
     return useUI(
@@ -37,7 +37,8 @@ export function submit(data: WorkspaceData, command: Command) {
             if (reply.type !== 'Snapshot') return
             const outcome = reply.result?.outcome
             if (outcome && typeof outcome === 'object' && 'SuddenCross' in outcome)
-                toast(
+                notify(
+                    'info',
                     outcome.SuddenCross.triggered
                         ? i18n.t('Crossing triggered')
                         : i18n.t('No eligible crossing participant'),
@@ -49,6 +50,7 @@ export function Takeover({ data, vehicle }: { data: WorkspaceData; vehicle: Enti
     const { t } = useTranslation()
     const f = useFrameInfo()
     const writable = useWritable()
+    const simulate = useUI((s) => s.mode === 'simulate')
     if (!f || !['EgoVehicle', 'BackgroundVehicle'].includes(vehicle.kind)) return null
     const ego = f.snapshot.entities.find((e) => e.id === f.ego_entity_id)
     const driving = vehicle.control_mode === 'ExternalControl'
@@ -62,6 +64,10 @@ export function Takeover({ data, vehicle }: { data: WorkspaceData; vehicle: Enti
             variant={driving ? 'secondary' : 'default'}
             disabled={disabled}
             onClick={() => {
+                if (simulate) {
+                    useUI.getState().switchMode('drive')
+                    if (driving) return
+                }
                 if (driving) data.driving.release()
                 submit(data, {
                     SetEgoControlMode: {
@@ -71,7 +77,11 @@ export function Takeover({ data, vehicle }: { data: WorkspaceData; vehicle: Enti
                 })
             }}
         >
-            {driving ? t('Hand Back') : t('Take Over')}
+            {simulate
+                ? t(driving ? 'drive' : 'Drive and take over')
+                : driving
+                  ? t('Hand Back')
+                  : t('Take Over')}
         </Button>
     )
 }

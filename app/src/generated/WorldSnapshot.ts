@@ -9,6 +9,7 @@ import type { JunctionSignalSnapshot } from "./JunctionSignalSnapshot";
 import type { RoadHazard } from "./RoadHazard";
 import type { SignalControllerConfig } from "./SignalControllerConfig";
 import type { SignalSnapshot } from "./SignalSnapshot";
+import type { WalkingPolicy } from "./WalkingPolicy";
 
 /**
  * Committed read-only snapshot of the entire simulation world.
@@ -25,4 +26,4 @@ active_contacts: Array<ActiveContact>,
 /**
  * Contact onsets during the last completed step, including resolved contacts.
  */
-impacts: Array<ContactImpact>, environment: EnvironmentState, hazards: Array<RoadHazard>, };
+impacts: Array<ContactImpact>, walking_policy: WalkingPolicy, environment: EnvironmentState, hazards: Array<RoadHazard>, };
