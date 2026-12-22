@@ -18,7 +18,7 @@ dev:
     trap 'exit 0' INT
     trap 'exit 143' TERM
 
-    setsid python3 scripts/dev_server.py &
+    setsid bun scripts/dev-server.ts &
     services+=("$!")
     # A cold Cargo build can take longer than Vite startup.
     until curl -fs --noproxy '*' --max-time 1 http://127.0.0.1:8765/api/health >/dev/null; do
@@ -78,7 +78,7 @@ verify-traffic:
 
 [positional-arguments]
 run-server-watch *args:
-    python3 scripts/dev_server.py "$@"
+    bun scripts/dev-server.ts "$@"
 
 [positional-arguments]
 run-server *args:
