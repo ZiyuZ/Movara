@@ -3,3 +3,5 @@ target-dir = ".cache/target"
 
 [alias]
 server = "run --locked -p movara-server --"
+
+movara = "run --locked -p movara-cli --"

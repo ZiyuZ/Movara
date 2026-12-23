@@ -81,6 +81,7 @@ struct Registry {
 
 #[derive(Clone)]
 pub struct Host {
+    pub(crate) workspace: crate::workspace::Workspace,
     assets: Arc<crate::assets::Library>,
     registry: Arc<RwLock<Registry>>,
     mode: Mode,
@@ -100,6 +101,7 @@ impl Host {
         }
         Ok(Self {
             registry: Default::default(),
+            workspace: Default::default(),
             assets: Default::default(),
             mode,
             dt,
@@ -118,6 +120,8 @@ impl Host {
             .await
             .projects
             .insert(info.project_id, Arc::new(RwLock::new(project)));
+        self.workspace
+            .publish(crate::workspace::WorkspaceEvent::ProjectListChanged);
         Ok(info)
     }
 
@@ -154,6 +158,7 @@ impl Host {
         drop(project);
         let dt = request.dt.unwrap_or(self.dt);
         let mode = request.mode.unwrap_or(self.mode);
+        let workspace = self.workspace.clone();
         let (handle, first) = tokio::task::spawn_blocking(move || {
             Handle::start(
                 Arc::new(runtime::SessionSpec {
@@ -166,6 +171,7 @@ impl Host {
                 }),
                 view,
                 map,
+                workspace,
             )
         })
         .await
@@ -176,6 +182,8 @@ impl Host {
             .await
             .sessions
             .insert(handle.spec.session_id, handle);
+        self.workspace
+            .publish(crate::workspace::WorkspaceEvent::SessionListChanged);
         Ok(first)
     }
 
@@ -208,9 +216,16 @@ impl Host {
         let cors = CorsLayer::new()
             .allow_origin(AllowOrigin::predicate(move |value, _| allowed(value)))
             .allow_methods([Method::GET, Method::POST, Method::PUT, Method::DELETE])
-            .allow_headers([CONTENT_TYPE]);
+            .allow_headers([
+                CONTENT_TYPE,
+                "x-movara-client".parse().unwrap(),
+                "x-movara-viewport".parse().unwrap(),
+            ])
+            .expose_headers([axum::http::HeaderName::from_static("x-movara-viewport")]);
         Router::new()
             .merge(crate::assets::routes(self.assets.clone()))
+            .merge(crate::workspace::routes())
+            .route("/api/sessions/{id}/wait-trace/{entity_id}", get(wait_trace))
             .route("/api/health", get(health))
             .route("/api/projects", get(projects).post(load))
             .route("/api/projects/{id}/network-view", get(view))
@@ -261,6 +276,7 @@ pub struct HealthResponse {
     pub protocol_version: u32,
     pub projects: usize,
     pub sessions: usize,
+    pub viewports: usize,
 }
 
 async fn health(State(host): State<Host>) -> Json<HealthResponse> {
@@ -270,6 +286,7 @@ async fn health(State(host): State<Host>) -> Json<HealthResponse> {
         protocol_version: PROTOCOL_VERSION,
         projects: reg.projects.len(),
         sessions: reg.sessions.len(),
+        viewports: host.workspace.count(),
     })
 }
 
@@ -312,9 +329,28 @@ async fn unload(State(host): State<Host>, Path(id): Path<Uuid>) -> Result<Status
         .projects
         .remove(&id)
         .ok_or_else(ApiError::missing)?;
+    host.workspace
+        .publish(crate::workspace::WorkspaceEvent::ProjectListChanged);
     Ok(StatusCode::NO_CONTENT)
 }
 
+async fn wait_trace(
+    State(host): State<Host>,
+    Path((id, entity)): Path<(Uuid, u64)>,
+) -> Result<Json<movara_core::simulation::WaitTrace>, ApiError> {
+    let (reply, rx) = oneshot::channel();
+    host.session(id)
+        .await?
+        .tx
+        .send(Action::WaitTrace { entity, reply })
+        .await
+        .map_err(|_| ApiError::missing())?;
+    Ok(Json(
+        rx.await
+            .map_err(ApiError::internal)?
+            .map_err(ApiError::invalid)?,
+    ))
+}
 async fn sessions(State(host): State<Host>) -> Json<Vec<SessionInfo>> {
     Json(
         host.registry
@@ -381,6 +417,8 @@ async fn close(State(host): State<Host>, Path(id): Path<Uuid>) -> Result<StatusC
         .remove(&id)
         .ok_or_else(ApiError::missing)?;
     permit.send(Action::Close(reply));
+    host.workspace
+        .publish(crate::workspace::WorkspaceEvent::SessionListChanged);
     rx.await.map_err(ApiError::internal)?;
     Ok(StatusCode::NO_CONTENT)
 }

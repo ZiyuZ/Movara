@@ -466,6 +466,11 @@ async fn commit(
     let previous = std::mem::replace(&mut *guard, next);
     drop(guard);
     drop(previous);
+    host.workspace
+        .publish(crate::workspace::WorkspaceEvent::ProjectUpdated {
+            project_id: id,
+            revision: result.info.revision,
+        });
     Ok(Json(result))
 }
 pub(crate) async fn edits(

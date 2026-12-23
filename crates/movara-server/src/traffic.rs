@@ -47,7 +47,7 @@ pub struct TrafficWrite {
 }
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-pub(crate) struct TrafficVersion {
+pub struct TrafficVersion {
     revision: u64,
     traffic_revision: u64,
 }
@@ -240,6 +240,11 @@ async fn change(
     p.traffic_revision = next.traffic_revision;
     drop(p);
     drop(previous);
+    host.workspace
+        .publish(crate::workspace::WorkspaceEvent::TrafficUpdated {
+            project_id: id,
+            version: next,
+        });
     Ok(response)
 }
 pub(crate) async fn put(

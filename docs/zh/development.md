@@ -9,6 +9,7 @@
 | 仿真核心 | `crates/movara-core` | 地图解析、世界状态、主体行为、运动、接触、事件与快照 |
 | [场景制作与编译](scene/README.md) | `crates/movara-scene` | 工程编辑命令行、道路编译、源地图与场景包路网读取 |
 | 独立服务端 | `crates/movara-server` | 无界面命令行运行与局域网多终端托管 |
+| [在线命令行](cli.md) | `crates/movara-cli` | 通过 `cargo movara status` 或 `just movara status` 检查运行中的服务 |
 | [前端应用](workbench.md) | `app/` | 单一 Web 应用（规划实施中），统一承载道路编辑、交通、仿真与驾驶视图 |
 | 辅助脚本 | `scripts/` | 路网检查、样例生成与独立单元测试 |
 | Python 接口 | `python/README.md` | 暂停开发，待核心与运行接口稳定后重接 |
@@ -78,7 +79,7 @@ just test
 just test-scripts
 ```
 
-`just build` 构建三个 Rust 包。`just test` 执行 Rust 单元、集成及文档测试。`just test-scripts` 执行 `python3 -m unittest discover -s scripts`，使用系统 Python 运行辅助脚本的独立测试。
+`just build` 构建四个 Rust 包。`just test` 执行 Rust 单元、集成及文档测试。`just test-scripts` 执行 `python3 -m unittest discover -s scripts`，使用系统 Python 运行辅助脚本的独立测试。
 
 | 命令 | 用途 |
 | --- | --- |

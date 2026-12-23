@@ -6,6 +6,7 @@ use crate::road_layout::parameter_error;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Serialize, PartialEq)]
 pub struct WaitTrace {
     pub vehicles: Vec<WaitStep>,
@@ -13,6 +14,7 @@ pub struct WaitTrace {
     pub cycle_start: Option<usize>,
 }
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Serialize, PartialEq)]
 pub struct WaitStep {
     pub vehicle: u64,
@@ -21,6 +23,7 @@ pub struct WaitStep {
     pub cause: WaitCause,
 }
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Serialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WaitCause {

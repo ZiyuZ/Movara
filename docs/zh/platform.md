@@ -14,13 +14,14 @@
 
 ## Rust 组件
 
-Rust 工作区由三个包组成。核心和工程库可直接用于无头计算，网络连接由服务端管理。
+Rust 工作区由四个包组成。核心和工程库可直接用于无头计算，网络连接由服务端管理。
 
 | 组件 | 持有的数据与操作 | 依赖边界 |
 | --- | --- | --- |
 | `movara-core` | 物理路网 `RoadNetwork`、静态索引 `CompiledMap`、动态世界 `World` 和逻辑会话 `Session` | 同步推进，提供命令、快照和接触记录 |
 | `movara-scene` | v3 工程、几何编译、编辑事务和格式交换 | `model` 保存编辑数据，`compile` 生成核心 `RoadLayout`，`project` 和 `exchange` 使用编译结果 |
 | `movara-server` | 工程与会话注册、初态校验、时钟、运行身份和状态订阅 | 使用 Tokio 调度会话，使用 axum 提供 HTTP 与 WebSocket 接口 |
+| [movara-cli](cli.md) | 工程操作、会话控制、结构化查询与视口调用 | 通过在线服务共享状态 |
 
 [世界的八组状态](core/core.md#共享地图与世界状态)分别管理车流、行人、需求、信号、环境、主车、接触和事件。`ExternalControl` 由核心按驾驶输入推进，`ExternalPhysics` 由外部同步运动状态。[工程事务](scene/README.md#工程模型与编译方向)用 `LayoutEdit` 接收公开命令，`HistoryOp` 仅供内部恢复历史。
 
@@ -244,6 +245,20 @@ GLB 节点的 `extras.movara` 可指定 `tree` 或 `lamp`。工作台用节点�
 ### 后续扩展
 
 工程克隆、批量编辑、导入进度、保存导出与素材分发属于工程服务的后续范围。重连时需核对会话、运行和场景身份。
+
+## 工作区事件与受控视口
+
+[在线 CLI](cli.md) 与工作台共用服务地址。工作区通道和会话帧通道独立。会话内的写命令仍受角色和 `run_id` 校验。
+
+| 接口 | 行为 |
+| --- | --- |
+| `GET /api/workspace/ws` | WebSocket 握手后发送 `Connected` 和窗口标识。推送 `ProjectListChanged`、`ProjectUpdated`、`TrafficUpdated` 和 `SessionListChanged`。订阅落后时发送 `Refresh` |
+| `GET /api/workspace/clients` | 返回在线窗口、焦点、最近活动时间、工程、会话、投影和渲染后端 |
+| `POST /api/workspace/view` | 接收 `command`、可选 `client_id` 和 `timeout_ms`。默认选最近活跃的聚焦窗口，默认超时 15 秒。无窗口或断线返回 409 |
+| `POST /api/workspace/captures/{request_id}` | 指定窗口用 `X-Movara-Client` 和 `X-Movara-Viewport` 提交一次性 PNG，最大 20 MiB。等待中的调用收到 `image/png` 和同帧视口元数据 |
+| `GET /api/sessions/{id}/wait-trace/{entity_id}` | 会话任务读取车辆等待链，返回逐车原因与环起点，查询保持当前步号 |
+
+窗口用 `Focus` 报告活动状态。服务端仅向目标窗口发送 `View`，普通操作以 `ViewAck` 或 `ViewError` 完成。请求示例为 `{"command":{"type":"Camera","eye":[6,-66,32],"target":[0,0,6]}}`。命令定义见 [ViewCommand](../../app/src/generated/ViewCommand.ts)。工作区允许远程控制视口和捕获画布，部署时应限制服务与浏览器来源的访问范围。
 
 ## 一致性验收
 

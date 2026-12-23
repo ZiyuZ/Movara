@@ -26,6 +26,7 @@ export function cameraBookmark(origin?: Vector3) {
         bias: 0,
         manualDistance: 0,
         ready: false,
+        moving: false,
     }
 }
 export function CameraRig({
@@ -38,6 +39,7 @@ export function CameraRig({
     perspective: PerspectiveCamera
 }) {
     const mode = useCamera((s) => s.view)
+    const explicit = useCamera((s) => s.target === 'look')
     const request = useCamera((s) => s.request)
     const flatMap = useCamera((s) => s.projection === '2d')
     const ortho = mode === 'ortho'
@@ -90,6 +92,21 @@ export function CameraRig({
         const p = state.point.set(0, 0, 0)
         const { entityId, junctionId } = useUI.getState()
         const { target: destination, point: requested, distance: range } = useCamera.getState()
+        const look = useCamera.getState().lookAt
+        if (destination === 'look' && look) {
+            const eye = toThree(look.eye).sub(center)
+            const aim = toThree(look.target).sub(center)
+            // An explicit world pose may look horizontally or up at a landmark.
+            c.minDistance = 0.01
+            c.maxDistance = Infinity
+            c.maxPolarAngle = Math.PI - 0.0001
+            c.setLookAt(...eye.toArray(), ...aim.toArray(), false)
+            c.update(0)
+            state.bias = c.polarAngle - (flatMap ? 0 : pitch(c.distance))
+            state.manualDistance = c.distance
+            state.following = state.first = false
+            return
+        }
         if (!state.first && destination === 'north') {
             c.normalizeRotations()
             c.rotateAzimuthTo(0, true)
@@ -158,7 +175,7 @@ export function CameraRig({
             c.setLookAt(eye.x, eye.y, eye.z, look.x, look.y, look.z, false)
             c.update(0)
             state.following = true
-        } else {
+        } else if (!explicit) {
             if (state.following) {
                 state.following = false
                 state.bias = 0
@@ -199,6 +216,11 @@ export function CameraRig({
         }
         c.getPosition(bookmark.eye, false)
         c.getTarget(bookmark.target, false)
+        // Orthographic zoom changes the orbit radius even when the eye is stationary.
+        bookmark.moving =
+            !pose &&
+            (c.getPosition(state.eye, true).distanceToSquared(bookmark.eye) > 1e-5 ||
+                c.getTarget(state.look, true).distanceToSquared(bookmark.target) > 1e-5)
         bookmark.bias = state.bias
         bookmark.manualDistance = state.manualDistance
         bookmark.ready = true
@@ -254,15 +276,21 @@ export function CameraRig({
             smoothTime={0.22}
             draggingSmoothTime={0.065}
             minPolarAngle={0.0001}
-            maxPolarAngle={follow ? Math.PI - 0.01 : flatMap ? 0.65 : 1.42}
-            minDistance={4}
-            maxDistance={Math.max(
-                180,
-                Math.hypot(
-                    view.bounds_max.x - view.bounds_min.x,
-                    view.bounds_max.y - view.bounds_min.y,
-                ) * Math.max(4, (5 * size.height) / Math.max(1, size.width)),
-            )}
+            maxPolarAngle={
+                explicit ? Math.PI - 0.0001 : follow ? Math.PI - 0.01 : flatMap ? 0.65 : 1.42
+            }
+            minDistance={explicit ? 0.01 : 4}
+            maxDistance={
+                explicit
+                    ? Infinity
+                    : Math.max(
+                          180,
+                          Math.hypot(
+                              view.bounds_max.x - view.bounds_min.x,
+                              view.bounds_max.y - view.bounds_min.y,
+                          ) * Math.max(4, (5 * size.height) / Math.max(1, size.width)),
+                      )
+            }
             mouseButtons={{
                 left: SCREEN_PAN,
                 right: ortho ? NONE : ROTATE,
@@ -270,6 +298,7 @@ export function CameraRig({
                 wheel: DOLLY,
             }}
             onControlStart={() => {
+                if (explicit) useCamera.setState({ target: null })
                 state.adjusting = controls.current?.currentAction === ROTATE
             }}
             onControl={() => {

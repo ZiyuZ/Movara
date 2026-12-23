@@ -21,7 +21,8 @@ import {
     useCallback,
 } from 'react'
 
-import { Canvas, events as pointerEvents } from '@react-three/fiber'
+import { mountViewport } from '@/store/viewport'
+import { Canvas, useThree, events as pointerEvents } from '@react-three/fiber'
 import type { NetworkView, Vec3 } from '@/generated'
 import { toThree } from '@/lib/coords'
 import { useUI } from '@/store/uiStore'
@@ -184,6 +185,20 @@ function Network({
     // Never compile them with the editor's orthographic projection during a fade.
     const active = transition.active && !ortho
     const amount = transition.amount
+    const eye = useThree((s) => s.camera.position)
+    const canvas = useThree((s) => s.gl.domElement)
+    useLayoutEffect(
+        () =>
+            mountViewport({
+                eye,
+                canvas,
+                network: view,
+                center,
+                camera: bookmark,
+                transition: amount,
+            }),
+        [eye, canvas, view, center, bookmark, amount],
+    )
     useLayoutEffect(() => {
         usePreparation.setState({
             active: street && !warm,

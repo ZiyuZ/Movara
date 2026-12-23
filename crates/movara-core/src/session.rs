@@ -120,6 +120,21 @@ impl Session {
                     triggered: traffic.trigger_sudden_cross(),
                 }
             }
+            Command::TriggerPedestrianCross { pedestrian_id } => {
+                outcome = CommandOutcome::SuddenCross {
+                    triggered: traffic.trigger_crossing_for(Some(pedestrian_id)),
+                }
+            }
+            Command::SpawnSizedHazard {
+                kind,
+                position,
+                yaw,
+                dimensions,
+            } => {
+                outcome = CommandOutcome::HazardSpawned {
+                    id: traffic.spawn_sized_hazard(kind, position, yaw, dimensions)?,
+                }
+            }
             Command::SpawnHazard {
                 kind,
                 position,

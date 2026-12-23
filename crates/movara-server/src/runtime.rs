@@ -32,6 +32,10 @@ pub(crate) struct Handle {
 
 pub(crate) enum Action {
     Tick,
+    WaitTrace {
+        entity: u64,
+        reply: oneshot::Sender<Result<movara_core::simulation::WaitTrace, movara_core::CoreError>>,
+    },
     Join {
         id: Uuid,
         role: ClientRole,
@@ -60,6 +64,7 @@ struct Client {
 }
 
 struct Runtime {
+    workspace: crate::workspace::Workspace,
     info: SessionInfo,
     spec: Arc<SessionSpec>,
     session: Session,
@@ -82,6 +87,7 @@ impl Handle {
         spec: Arc<SessionSpec>,
         view: axum::body::Bytes,
         map: Arc<CompiledMap>,
+        workspace: crate::workspace::Workspace,
     ) -> Result<(Self, Snapshot), String> {
         let SessionSpec {
             session_id,
@@ -114,6 +120,7 @@ impl Handle {
         let (tx, input) = mpsc::channel(64);
         let (departures, left) = mpsc::unbounded_channel();
         let runtime = Runtime {
+            workspace,
             info,
             spec: spec.clone(),
             session,
@@ -170,6 +177,9 @@ impl Runtime {
                 } => action,
             };
             match action {
+                Some(Action::WaitTrace { entity, reply }) => {
+                    let _ = reply.send(self.session.traffic().wait_trace(entity));
+                }
                 Some(Action::Tick) => self.step(self.info.dt, None),
                 None => break,
                 Some(Action::Close(done)) => {
@@ -335,6 +345,8 @@ impl Runtime {
         self.info.paused = self.info.mode == Mode::Lockstep;
         self.info.faulted = false;
         self.publish(reply, None, true);
+        self.workspace
+            .publish(crate::workspace::WorkspaceEvent::SessionListChanged);
         Ok(self.latest.borrow().clone())
     }
 

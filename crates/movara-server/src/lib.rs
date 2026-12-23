@@ -9,6 +9,7 @@ pub mod protocol;
 mod runtime;
 mod scenario;
 mod traffic;
+pub mod workspace;
 mod ws;
 pub use traffic::{
     HistoryRequest, RoutePreviewRequest, RoutePreviewResponse, TrafficLaneOption,

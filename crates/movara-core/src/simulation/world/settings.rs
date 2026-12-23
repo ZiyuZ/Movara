@@ -53,8 +53,25 @@ impl World {
         position: Vec3,
         yaw: f64,
     ) -> Result<u64, CoreError> {
+        self.spawn_sized_hazard(kind, position, yaw, kind.dimensions().into())
+    }
+
+    pub(crate) fn spawn_sized_hazard(
+        &mut self,
+        kind: HazardKind,
+        position: Vec3,
+        yaw: f64,
+        dimensions: [f64; 3],
+    ) -> Result<u64, CoreError> {
+        if dimensions.iter().any(|v| !v.is_finite() || *v <= 0.) {
+            return Err(CoreError::InvalidParameter {
+                field: "dimensions".into(),
+                reason: "Expected positive finite hazard dimensions".into(),
+            });
+        }
         let id = self.next_entity_id;
-        let hazard = RoadHazard::new(id, kind, position, yaw)?;
+        let mut hazard = RoadHazard::new(id, kind, position, yaw)?;
+        [hazard.length, hazard.width, hazard.height] = dimensions;
         self.environment.hazards.push(hazard);
         self.next_entity_id += 1;
         Ok(id)

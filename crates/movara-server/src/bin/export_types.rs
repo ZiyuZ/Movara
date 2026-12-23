@@ -36,6 +36,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_large_int("number");
     movara_server::AssetManifest::export_all(&cfg)?;
     HealthResponse::export_all(&cfg)?;
+    movara_core::simulation::WaitTrace::export_all(&cfg)?;
+    movara_server::workspace::ViewRequest::export_all(&cfg)?;
+    movara_server::workspace::WorkspaceEvent::export_all(&cfg)?;
+    movara_server::workspace::ViewportMessage::export_all(&cfg)?;
+    movara_server::workspace::ViewportInfo::export_all(&cfg)?;
     movara_server::RoadEdits::export_all(&cfg)?;
     movara_server::RoadHistory::export_all(&cfg)?;
     movara_server::RoadUpdate::export_all(&cfg)?;

@@ -77,8 +77,13 @@ impl Host {
                 continue;
             };
             let id = spec.session_id;
-            let (handle, _) = Handle::start(spec, project.view.clone(), project.map()?.clone())
-                .map_err(ApiError::invalid)?;
+            let (handle, _) = Handle::start(
+                spec,
+                project.view.clone(),
+                project.map()?.clone(),
+                self.workspace.clone(),
+            )
+            .map_err(ApiError::invalid)?;
             sessions.insert(id, handle);
         }
         let registry = &mut *self.registry.write().await;

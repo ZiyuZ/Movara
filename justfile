@@ -98,3 +98,7 @@ app-check:
 
 dev-app *args:
     cd app && bun run dev {{ args }}
+
+[positional-arguments]
+movara *args:
+    cargo movara "$@"

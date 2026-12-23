@@ -5,6 +5,7 @@ import { usePreferences } from '@/store/preferences'
 import { i18n } from '@/i18n'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { connectWorkspace } from '@/api/workspace'
 import * as api from '@/api/http'
 import { keyboard } from '@/store/driving'
 import { SessionClient } from '@/api/session'
@@ -28,6 +29,7 @@ export function useFrameInfo(active = true) {
 }
 export function useWorkspace() {
     const cache = useQueryClient()
+    useEffect(() => connectWorkspace(cache), [cache])
     const { projectId, sessionId, role, mode, project, join } = useUI()
     const file = useRef<HTMLInputElement>(null)
     const [attempt, retry] = useState(0)

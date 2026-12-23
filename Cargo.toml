@@ -4,6 +4,7 @@ members = [
     "crates/movara-core",
     "crates/movara-scene",
     "crates/movara-server",
+    "crates/movara-cli",
 ]
 
 [workspace.package]

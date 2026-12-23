@@ -40,6 +40,15 @@ pub enum Command {
         model: crate::PedestrianModel,
     },
     TriggerSuddenCross,
+    TriggerPedestrianCross {
+        pedestrian_id: u64,
+    },
+    SpawnSizedHazard {
+        kind: crate::HazardKind,
+        position: Vec3,
+        yaw: f64,
+        dimensions: [f64; 3],
+    },
     SpawnHazard {
         kind: crate::HazardKind,
         position: Vec3,

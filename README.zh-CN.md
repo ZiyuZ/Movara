@@ -54,6 +54,8 @@ Rust 接口通过 `parse_xodr` 将 OpenDRIVE 解析为 `XodrDocument`。用 `Roa
 
 通过 `SetEgoControlMode` [接管指定车辆](docs/zh/core/core.md#主车驾驶)。使用 `ExternalControl` 时，核心按 `SetEgoControl` 输入推进，发生接触后停驶。使用 `ExternalPhysics` 时，外部模拟器通过 `SyncExternalPose` 提交位姿和速度。每条 WebSocket 写消息和 HTTP 重置请求都必须携带会话帧中的 `run_id`。重置后使用新首帧中的运行身份。
 
+启动后可在另一终端运行 `cargo movara status` 检查服务，运行 `just movara view clients` 查看在线窗口。[在线命令行指南](docs/zh/cli.md)提供从绘路、仿真到视口截图的完整示例。
+
 ## 项目文档
 
 | 模块 | 入口 | 内容 |

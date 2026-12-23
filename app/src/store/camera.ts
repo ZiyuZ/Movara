@@ -9,9 +9,10 @@ type Destination = 'fit' | 'focus' | 'north'
 interface CameraState {
     view: ViewMode
     projection: Projection
-    target: Destination | null
+    target: Destination | 'look' | null
     point?: Vec3
     distance?: number
+    lookAt?: { eye: Vec3; target: Vec3 }
     request: number
     street: boolean
 }
@@ -35,6 +36,14 @@ export const useCamera = create<CameraState>(() => ({
     target: null,
     request: 0,
 }))
+export function lookAt(eye: Vec3, target: Vec3) {
+    useCamera.setState((s) => ({
+        view: 'perspective',
+        target: 'look',
+        request: s.request + 1,
+        lookAt: { eye, target },
+    }))
+}
 export function changeView(view: ViewMode) {
     useCamera.setState({ view, target: null })
 }

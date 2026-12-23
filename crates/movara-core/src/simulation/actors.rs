@@ -152,6 +152,7 @@ pub struct LaneChange {
 
 /// Nearest virtual stopping point considered at the start of a tick.
 /// Its presence alone does not imply that the vehicle had to slow down.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StopReason {

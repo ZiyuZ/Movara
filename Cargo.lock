@@ -743,6 +743,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "movara-cli"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "futures-util",
+ "movara-core",
+ "movara-scene",
+ "movara-server",
+ "reqwest",
+ "serde_json",
+ "tokio",
+ "tokio-tungstenite",
+ "uuid",
+]
+
+[[package]]
 name = "movara-core"
 version = "0.1.0"
 dependencies = [

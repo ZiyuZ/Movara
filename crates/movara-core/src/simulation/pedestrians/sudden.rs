@@ -2,6 +2,9 @@ use super::*;
 impl World {
     /// Start one unsolicited crossing across a drivable lane.
     pub fn trigger_sudden_cross(&mut self) -> bool {
+        self.trigger_crossing_for(None)
+    }
+    pub(crate) fn trigger_crossing_for(&mut self, pedestrian: Option<u64>) -> bool {
         let Some(ego) = self.ego_vehicle() else {
             return false;
         };
@@ -19,6 +22,7 @@ impl World {
             .walkers
             .iter()
             .chain(&self.pedestrians.sidewalk_cyclists)
+            .filter(|user| pedestrian.is_none_or(|id| id == user.id && !user.cyclist))
             .filter(|user| {
                 matches!(
                     user.behavior,
