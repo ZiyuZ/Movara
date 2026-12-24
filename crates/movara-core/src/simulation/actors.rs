@@ -86,6 +86,8 @@ pub struct WorldConfig {
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub target_cyclist_count: Option<usize>,
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+    pub cycling_policy: CyclingPolicy,
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub pedestrian_model: PedestrianModel,
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub target_pedestrian_count: Option<usize>,
@@ -122,6 +124,10 @@ impl WorldConfig {
             });
         }
         self.walking_policy.validate()?;
+        self.cycling_policy.validate()?;
+        if self.target_cyclist_count.is_some_and(|n| n > 300) {
+            return Err(map_error("Choose at most 300 cyclists"));
+        }
         if self.plaza_pedestrians > 120 {
             return Err(map_error("Choose at most 120 plaza pedestrians"));
         }
@@ -143,6 +149,7 @@ impl Default for WorldConfig {
             heterogeneity: 0.35,
             queue_reaction_s: None,
             target_cyclist_count: None,
+            cycling_policy: CyclingPolicy::default(),
             pedestrian_model: PedestrianModel::default(),
             target_pedestrian_count: None,
             walking_policy: WalkingPolicy::default(),
@@ -229,6 +236,8 @@ pub struct LongitudinalStep {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Vehicle {
     pub(super) curb_remaining: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) rider: Option<super::riding::Rider>,
     #[serde(default)]
     pub planned: Option<usize>,
     pub id: u64,

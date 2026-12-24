@@ -87,6 +87,10 @@ pub struct TrafficPlan {
     #[serde(default)]
     pub walking_policy: movara_core::WalkingPolicy,
     #[serde(default)]
+    pub cyclists: Option<usize>,
+    #[serde(default)]
+    pub cycling_policy: movara_core::CyclingPolicy,
+    #[serde(default)]
     pub plaza_pedestrians: usize,
     #[serde(default)]
     pub ambient_pedestrians: bool,
@@ -113,6 +117,8 @@ impl Default for TrafficPlan {
             cars: 18,
             pedestrians: one_pedestrian(),
             walking_policy: Default::default(),
+            cyclists: None,
+            cycling_policy: Default::default(),
             plaza_pedestrians: 0,
             ambient_pedestrians: false,
             seed: 42,
@@ -129,6 +135,8 @@ impl TrafficPlan {
             target_vehicle_count: self.cars,
             target_pedestrian_count: self.pedestrians,
             walking_policy: self.walking_policy,
+            target_cyclist_count: self.cyclists,
+            cycling_policy: self.cycling_policy,
             plaza_pedestrians: self.plaza_pedestrians,
             ambient_pedestrians: self.ambient_pedestrians,
             traffic_model: self.model,

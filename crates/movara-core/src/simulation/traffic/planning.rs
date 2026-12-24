@@ -120,7 +120,12 @@ impl World {
                 planned.push(vehicle);
                 continue;
             }
-            let driver = if native && !vehicle.is_cyclist() {
+            if vehicle.is_cyclist() {
+                self.plan_rider(&mut vehicle, &occupants[original.lane_index])?;
+                planned.push(vehicle);
+                continue;
+            }
+            let driver = if native {
                 samples.next().map(|j| &j.driver)
             } else {
                 None

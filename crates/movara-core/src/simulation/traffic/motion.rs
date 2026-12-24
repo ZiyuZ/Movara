@@ -349,6 +349,7 @@ impl World {
                 }
                 let first = observed[next]
                     .iter()
+                    .filter(|other| !self.separate_strips(&vehicle, next, other.0))
                     .map(|&(id, s, _)| s - self.center_clearance(length, id) - FOLLOW_CLEARANCE_M)
                     .min_by(f64::total_cmp)
                     .filter(|_| motion.is_none());
@@ -428,6 +429,32 @@ impl World {
                 vehicle.speed = vehicle
                     .speed
                     .min((2.0 * distance / dt - original.speed).max(0.0));
+            }
+            if let Some(r) = vehicle.rider {
+                let distance = clipped.map_or_else(
+                    || path.iter().map(|(_, a, b)| (b - a).max(0.)).sum::<f64>(),
+                    |(_, _, d)| d,
+                );
+                let mut rider = r.advance(
+                    distance,
+                    &self.network().driving_lanes[vehicle.lane_index],
+                    s,
+                );
+                if distance < 1e-7 && original.stopped_s > 0.5 && rider.push_aside(dt).abs() > 1e-7
+                {
+                    let shift = rider.push_aside(dt);
+                    let base = self.network().sample_lane_pose(vehicle.lane_index, s)?;
+                    let (safe, _) =
+                        safety.clip_lane_change(original, 0., shift.abs() / 3., |f| {
+                            let mut trial = rider;
+                            trial.snapshot.offset_m += shift * f;
+                            let mut pose = base;
+                            trial.apply(&mut pose);
+                            Ok(pose)
+                        })?;
+                    rider.snapshot.offset_m += shift * safe;
+                }
+                vehicle.rider = Some(rider);
             }
             if let Some(motion) = motion {
                 paths.insert(

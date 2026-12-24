@@ -183,6 +183,8 @@ const light = {
     Green: new Color('#45ecac'),
     Yellow: new Color('#ffcb43'),
 }
+const delivery = new Color('#ff974e')
+const shared = new Color('#51d3ec')
 const dark = new Color('#111d28'),
     inactive = new Color('#82919e'),
     collision = new Color('#ff4e49'),
@@ -373,7 +375,14 @@ function MapSymbols({ view, center, amount }: MapProps & { amount: React.RefObje
                     car && 'Rectangle' in e.footprint
                         ? Math.max(e.footprint.Rectangle.width, l * 0.45)
                         : l
-                if (car) {
+                if (bicycle && px < 0.23) {
+                    const tint = e.rider?.kind === 'DeliveryBike' ? delivery
+                        : e.rider?.kind === 'SharedBike' ? shared : colors.bike
+                    const size = Math.max(0.65, px * 3)
+                    put('outline', dark, position, 1.88, size + px, yaw, owner)
+                    put('vehicle', tint, position, 1.7, size, yaw, owner)
+                    put('heading', dark, position, 1.05, size * 0.76, yaw, owner)
+                } else if (car) {
                     put(
                         'outline',
                         ego ? white : dark,

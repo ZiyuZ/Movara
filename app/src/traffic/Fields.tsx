@@ -78,7 +78,7 @@ export function Choice<T extends string>({
         </div>
     )
 }
-function Range({ label, value, set, disabled }: Field<number> & { disabled?: boolean }) {
+export function Range({ label, value, set, disabled }: Field<number> & { disabled?: boolean }) {
     const [draft, move] = useState<number>()
     const percent = draft ?? Math.round(value * 100)
     return (

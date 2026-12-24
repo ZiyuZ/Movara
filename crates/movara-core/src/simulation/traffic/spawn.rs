@@ -466,6 +466,7 @@ pub(in crate::simulation) fn spawn_vehicle(
     Ok(Vehicle {
         planned: None,
         curb_remaining: 0.,
+        rider: None,
         id,
         kind: EntityKind::BackgroundVehicle,
         steering_angle: 0.,

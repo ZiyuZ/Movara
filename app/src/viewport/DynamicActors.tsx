@@ -68,6 +68,8 @@ const paints = [
     '#586575',
 ].map((c) => new Color(c))
 const jerseys = ['#187f92', '#b94c34', '#3361a0', '#ce8521', '#594c84'].map((c) => new Color(c))
+const deliveryYellow = new Color('#e5a326')
+const sharedBlue = new Color('#1fa5cb')
 const sides = [-1, 1]
 const amberReflector = new Color('#ffc45d')
 const dark = new Color('#192431'),
@@ -265,9 +267,21 @@ class Actors {
             }
         }
     }
+    bikeDetails(e: EntitySnapshot) {
+        const kind = e.rider?.kind
+        if (kind === 'DeliveryBike') {
+            this.add('trim', deliveryYellow, -0.58, 1, 0, 0.44, 0.44, 0.51)
+            this.add('trim', dark, -0.58, 1.15, 0, 0.46, 0.044, 0.53)
+            this.add('trim', whiteLight, -0.806, 1, 0, 0.012, 0.04, 0.42)
+        } else if (kind === 'SharedBike') {
+            this.add('trim', sharedBlue, 0.62, 0.81, 0, 0.28, 0.23, 0.37)
+        }
+        if (kind === 'DeliveryBike' || kind === 'ElectricBike')
+            this.add('trim', dark, -0.13, 0.46, 0, 0.19, 0.36, 0.16)
+    }
     rider(e: EntitySnapshot, travel: number, { seat, hand, crank }: BikeFit) {
         const phase = (travel * 2 * Math.PI) / 3.7,
-            shirt = jerseys[e.id % jerseys.length]
+            shirt = e.rider?.kind === 'DeliveryBike' ? deliveryYellow : jerseys[e.id % jerseys.length]
         const x = seat.x + 0.065,
             y = seat.y + 0.025
         const shoulder = x + 0.286,
@@ -324,7 +338,7 @@ class Actors {
         const phase = (travel * 2 * Math.PI) / (bike ? 3.7 : length)
         const h = e.height,
             hip = bike ? 0.86 : 0.51 * h
-        const shirt = jerseys[e.id % jerseys.length]
+        const shirt = e.rider?.kind === 'DeliveryBike' ? deliveryYellow : jerseys[e.id % jerseys.length]
         const amplitude = bike
             ? Math.min(1.45, Math.max(0, e.speed) / 1.25)
             : MathUtils.smoothstep(e.speed, 0.03, 0.24)
@@ -640,6 +654,7 @@ export function DynamicActors({ center, active }: { center: Vector3; active: boo
                 ) ?? false
             if (e.kind === 'Cyclist' || e.kind === 'Pedestrian') {
                 const bike = detailed && models?.bikeFit(e.id)
+                if (e.rider) actors.bikeDetails(e)
                 if (bike) actors.rider(e, travel, bike)
                 else if (!detailed) actors.person(e, travel)
             } else if (!detailed)

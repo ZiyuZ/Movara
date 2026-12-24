@@ -84,7 +84,9 @@ impl World {
                 .min(intent.speed);
         }
         let mut parameters = if is_cyclist {
-            cyclists::parameters()
+            vehicle
+                .rider
+                .map_or_else(cyclists::parameters, |r| r.parameters())
         } else {
             driver_parameters(motor_parameters, profile)
         };
@@ -177,7 +179,10 @@ impl World {
         let observed = perceived.unwrap_or(occupants);
         let light_stop = |lane: &DirectedLane| {
             view.map_or_else(|| red_or_yellow(lane, signals), |v| v.red_or_yellow(lane))
-                .then(|| self.signal_stop(lane, length))
+                .then(|| {
+                    (self.signal_stop(lane, length) - original.rider.map_or(0., |r| r.setback))
+                        .max(0.)
+                })
         };
         let apparent_decel = |id| {
             if view.is_some() {
@@ -187,19 +192,22 @@ impl World {
                 .map_or(braking, |car| self.apparent_decel(car))
         };
         let leader = |index: usize, at: f64, cruise: f64| {
-            Neighbors::at(&leaders_at_start[index], vehicle.id, at)
-                .ahead
-                .map_or(
-                    (f64::INFINITY, cruise, braking, 0),
-                    |(id, station, speed)| {
-                        (
-                            station - at - self.center_clearance(length, id),
-                            speed,
-                            apparent_decel(id),
-                            id,
-                        )
-                    },
-                )
+            let ahead = if let Some(r) = vehicle.rider {
+                self.rider_leader(&vehicle, r, &leaders_at_start[index])
+            } else {
+                Neighbors::at(&leaders_at_start[index], vehicle.id, at).ahead
+            };
+            ahead.map_or(
+                (f64::INFINITY, cruise, braking, 0),
+                |(id, station, speed)| {
+                    (
+                        station - at - self.center_clearance(length, id),
+                        speed,
+                        apparent_decel(id),
+                        id,
+                    )
+                },
+            )
         };
         let (mut gap, mut leader_speed, mut leader_decel, mut lead_id) =
             leader(lane.index, station, cruise);
@@ -249,7 +257,9 @@ impl World {
             })
             && let Some(&(id, first, speed)) = leaders_at_start[next]
                 .iter()
-                .filter(|other| other.0 != vehicle.id)
+                .filter(|other| {
+                    other.0 != vehicle.id && !self.separate_strips(&vehicle, next, other.0)
+                })
                 .min_by(|a, b| a.1.total_cmp(&b.1))
         {
             let distance =
@@ -290,6 +300,12 @@ impl World {
             );
         if rtor_permitted || (view.is_none() && self.in_rtor_junction_turn(lane, signals)) {
             cruise = cruise.min(rtor.max_turn_speed_mps);
+        }
+        if rtor_permitted
+            && !lane.right_turn_only
+            && let Some(r) = &mut vehicle.rider
+        {
+            r.snapshot.action = super::super::RidingAction::CrossingOnRed;
         }
         let rush_light = model == TrafficModelPreset::CarlaTm
             && red_or_yellow(lane, signals)
@@ -396,7 +412,10 @@ impl World {
                 gap,
                 leader_speed,
                 dt,
-                self.config.queue_reaction_s,
+                original
+                    .rider
+                    .map(|r| r.reaction)
+                    .or(self.config.queue_reaction_s),
             );
         let conflict_distance = self.conflict_stop_distance(original, observed, false);
         let target_conflict = vehicle.lane_change.map_or((f64::INFINITY, None), |change| {

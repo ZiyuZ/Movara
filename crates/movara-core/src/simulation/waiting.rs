@@ -105,7 +105,9 @@ impl World {
             return WaitCause::Unresolved;
         };
         let gap = if car.is_cyclist() {
-            super::cyclists::parameters().min_gap_m
+            car.rider
+                .map_or_else(super::cyclists::parameters, |r| r.parameters())
+                .min_gap_m
         } else {
             self.traffic.traffic_model_params.min_gap_m
         };

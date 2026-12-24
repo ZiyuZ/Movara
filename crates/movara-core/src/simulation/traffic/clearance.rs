@@ -41,6 +41,27 @@ impl World {
         if !lanes[entrance].is_junction_lane {
             return Exit::Clear;
         }
+        // A cycle crossing can hold two abreast. If the last platoon hasn't
+        // cleared the far crossing, a new green must not fill the intervening
+        // space and seal off all four exits. Already committed riders clear first.
+        if car.is_cyclist()
+            && lanes[approach_lane].signal_junction_id.is_some()
+            && car.s_along_lane
+                <= self.signal_line(&lanes[approach_lane], car.dimensions(self.config).0)
+        {
+            for zone in self.map.conflict_graph.lane_conflicts(entrance) {
+                if zone.kind == ConflictKind::Crossing
+                    && lanes[zone.other_lane].is_junction_lane
+                    && let Some(&(id, _, _)) =
+                        occupants[zone.other_lane].iter().find(|&&(id, s, _)| {
+                            s <= zone.other_s_exit + crate::entity::CYCLIST_LENGTH * 0.5
+                                && self.vehicle_by_id(id).is_some_and(Vehicle::is_cyclist)
+                        })
+                {
+                    return Exit::Blocked(id);
+                }
+            }
+        }
         // Stations are measured at body centres. To clear the connector
         // the whole arriving car and its standstill gap must fit before
         // the rear bumper of the queue, even across short section seams.

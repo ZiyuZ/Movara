@@ -53,10 +53,11 @@ pub use signal::{
 pub use signal::{SignalColor, SignalGroup, SignalSnapshot};
 pub use simulation::models::{CarlaTmSettings, TrafficModelPreset};
 pub use simulation::{
-    AgentAction, BrakeConfig, CompiledMap, ContactImpact, EgoControl, LaneChange, LongitudinalStep,
-    NativeDriverConfig, NativeDriverObservation, NativeDriverStep, Pedestrian, PedestrianModel,
-    PerceptionConfig, SidewalkPosition, TrafficStepStats, TurnSignal, Vehicle, WalkExit, WalkLeg,
-    WalkRoute, WalkingPolicy, World, WorldConfig,
+    AgentAction, BrakeConfig, CompiledMap, ContactImpact, CycleKind, CyclingPolicy, EgoControl,
+    LaneChange, LongitudinalStep, NativeDriverConfig, NativeDriverObservation, NativeDriverStep,
+    Pedestrian, PedestrianModel, PerceptionConfig, RiderSnapshot, RidingAction, SidewalkPosition,
+    TrafficStepStats, TurnSignal, Vehicle, WalkExit, WalkLeg, WalkRoute, WalkingPolicy, World,
+    WorldConfig,
 };
 
 const _: fn() = || {

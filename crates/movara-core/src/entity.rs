@@ -84,6 +84,9 @@ pub enum PedestrianBehaviorState {
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct EntitySnapshot {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub rider: Option<crate::RiderSnapshot>,
     pub id: EntityId,
     pub kind: EntityKind,
     pub control_mode: ControlMode,

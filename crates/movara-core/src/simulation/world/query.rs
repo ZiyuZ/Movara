@@ -37,6 +37,7 @@ impl World {
                 let (length, width, height) = vehicle.dimensions(self.config);
                 EntitySnapshot {
                     id: EntityId(vehicle.id),
+                    rider: vehicle.rider.map(|r| r.snapshot),
                     kind: if is_ego {
                         EntityKind::EgoVehicle
                     } else {
@@ -96,6 +97,7 @@ impl World {
                 .chain(&self.pedestrians.sidewalk_cyclists)
                 .map(|pedestrian| EntitySnapshot {
                     id: EntityId(pedestrian.id),
+                    rider: None,
                     kind: if pedestrian.is_sidewalk_cyclist() {
                         EntityKind::Cyclist
                     } else {

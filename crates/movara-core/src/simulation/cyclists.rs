@@ -6,7 +6,7 @@ use crate::entity::{
     CYCLIST_WIDTH as WIDTH, EntityKind, Footprint, PedestrianBehaviorState,
 };
 use crate::error::CoreError;
-use crate::math::{DeterministicRng, Pose3, normalize_angle};
+use crate::math::{DeterministicRng, Pose3};
 use crate::simulation::models::{DriverProfile, TrafficModelParams};
 
 use super::geometry::curve_approach_speed_with_decel;
@@ -14,8 +14,7 @@ use super::traffic::{spawn_is_clear, spawn_vehicle};
 use super::{Pedestrian, RoadNetwork, Vehicle, World, are_vertically_separated};
 
 const MIN_SPEED: f64 = 4.2;
-const EDGE_OFFSET: f64 = 0.75;
-const OFFSET_RAMP: f64 = 7.0;
+
 const COMFORT_DECEL: f64 = 1.6;
 
 impl Vehicle {
@@ -42,22 +41,8 @@ impl Vehicle {
         s: f64,
     ) -> Result<Pose3, CoreError> {
         let mut pose = network.sample_lane_pose(index, s)?;
-        let lane = &network.driving_lanes[index];
-        if self.is_cyclist() && !lane.bicycle_only && !lane.is_junction_lane {
-            let ramp = OFFSET_RAMP.min(0.5 * lane.length);
-            if ramp > 0.0 {
-                let distance = s.min(lane.length - s).max(0.0);
-                let t = (distance / ramp).clamp(0.0, 1.0);
-                let half_width = lane.widths.iter().copied().reduce(f64::min).unwrap_or(0.0) * 0.5;
-                let offset = EDGE_OFFSET.min((half_width - WIDTH / 2.0 - 0.1).max(0.0));
-                let shift = offset * t * t * (3.0 - 2.0 * t);
-                let (sin, cos) = pose.yaw.sin_cos();
-                pose.position.x += shift * sin;
-                pose.position.y -= shift * cos;
-                let derivative = offset * 6.0 * t * (1.0 - t) / ramp;
-                let direction = if s <= lane.length / 2.0 { -1.0 } else { 1.0 };
-                pose.yaw = normalize_angle(pose.yaw + direction * derivative.atan());
-            }
+        if let Some(r) = self.rider {
+            r.apply(&mut pose);
         }
         Ok(pose)
     }
@@ -70,6 +55,20 @@ pub(super) fn spawn_slots(
 ) -> Vec<(usize, f64)> {
     let mut rng = DeterministicRng::from_seed_and_entity(seed, u64::MAX - 1);
     let mut eligible = Vec::new();
+    let side = |i: usize| {
+        let l = &network.driving_lanes[i];
+        (
+            &l.key.road_id,
+            l.key.section_index,
+            l.road_s_direction.is_sign_positive(),
+        )
+    };
+    let dedicated: BTreeSet<_> = network
+        .driving_lanes
+        .iter()
+        .filter(|l| l.bicycle_only)
+        .map(|l| side(l.index))
+        .collect();
     for lane in &network.driving_lanes {
         if lane.is_junction_lane || lane.merge_into.is_some() || lane.taper_lane.is_some() {
             continue;
@@ -80,6 +79,7 @@ pub(super) fn spawn_slots(
             lane.length >= if explicit_count { 26.0 } else { 50.0 }
                 && (explicit_count || !lane.predecessors.is_empty() || !lane.successors.is_empty())
                 && lane.right_adjacent_lane.is_none()
+                && !dedicated.contains(&side(lane.index))
                 && lane.widths.iter().all(|&width| width >= 2.9)
         };
         if fits {
@@ -89,14 +89,32 @@ pub(super) fn spawn_slots(
     eligible.sort_unstable();
     let mut slots = Vec::new();
     for shared in [false, true] {
-        for fraction in [0.15, 0.4, 0.65] {
+        let start = slots.len();
+        let max = eligible
+            .iter()
+            .filter(|x| x.0 == shared)
+            .map(|x| network.driving_lanes[x.2].length)
+            .fold(0., f64::max);
+        for k in 0..(max / 7.).ceil().min(300.) as usize {
             for &(_, _, index) in eligible.iter().filter(|item| item.0 == shared) {
                 let lane = &network.driving_lanes[index];
-                let s = (lane.length * fraction).clamp(3.0, lane.length - 3.0);
+                let n = (lane.length / 7.).floor().max(1.) as usize;
+                if k >= n {
+                    continue;
+                }
+                let jitter = rng.next_range_f64(0.36, 0.64);
+                let s = ((k as f64 + jitter) * lane.length / n as f64).clamp(3., lane.length - 3.);
                 if lane.speed_limit_at(s) >= 4.2 && lane.can_traverse_as(s, true) {
                     slots.push((index, s));
                 }
             }
+        }
+        // Shuffle within each class, retaining priority for dedicated paths.
+        for i in (start + 1..slots.len()).rev() {
+            slots.swap(
+                i,
+                start + (rng.next_u64() % (i - start + 1) as u64) as usize,
+            );
         }
     }
     slots
@@ -111,13 +129,24 @@ pub(super) fn automatic_count(network: &RoadNetwork, slots: &[(usize, f64)]) -> 
         .iter()
         .any(|&(index, _)| network.driving_lanes[index].bicycle_only);
     if dedicated || roads.len() >= 4 {
-        (3 + roads.len() / 12).min(6)
+        let available = slots
+            .iter()
+            .filter(|(i, _)| network.driving_lanes[*i].bicycle_only == dedicated)
+            .count();
+        if dedicated {
+            (available / 4).clamp(6, 60)
+        } else {
+            (available / 14).clamp(4, 24)
+        }
     } else {
         0
     }
 }
 
 pub(super) fn desired_speed(vehicle: &Vehicle) -> f64 {
+    if let Some(r) = vehicle.rider {
+        return r.snapshot.desired_speed_mps;
+    }
     DeterministicRng::from_seed_and_entity(u64::MAX - 1, vehicle.id)
         .next_range_f64(MIN_SPEED, MAX_SPEED)
 }
@@ -138,11 +167,9 @@ impl World {
         &self,
         next_id: &mut u64,
     ) -> Result<Vec<Pedestrian>, CoreError> {
-        let count = if self.config.target_cyclist_count.is_some() {
-            (self.traffic.cyclist_target / 2).min(2)
-        } else {
-            usize::from(self.traffic.cyclist_target > 0)
-        };
+        let policy = self.config.cycling_policy;
+        let count = (self.traffic.cyclist_target as f64 * policy.sidewalk).round() as usize;
+        let mut rng = DeterministicRng::from_seed_and_entity(self.traffic.dawdle_seed, u64::MAX);
         let mut bikes = Vec::new();
         for (index, path) in self
             .map
@@ -155,9 +182,14 @@ impl World {
             if bikes.len() == count {
                 break;
             }
-            for fraction in [0.2, 0.5, 0.8] {
-                let station = path.length() * fraction;
-                let pose = path.pose(station, 1.0)?;
+            for _ in 0..3 {
+                let station = path.length() * rng.next_range_f64(0.1, 0.9);
+                let direction = if rng.next_range_f64(0., 1.) < policy.sidewalk_reverse {
+                    -1.
+                } else {
+                    1.
+                };
+                let pose = path.pose(station, direction)?;
                 let bike = Pedestrian {
                     planned: None,
                     accident: None,
@@ -170,7 +202,7 @@ impl World {
                     running: false,
                     sidewalk_index: index,
                     s_along_path: station,
-                    direction: 1.0,
+                    direction,
                     cyclist: true,
                     sudden_cross: None,
                     walk: Default::default(),
@@ -321,7 +353,15 @@ impl World {
             .collect();
         let range = margins.iter().map(|m| m.1).fold(0., f64::max);
         let network = &self.map.network;
-        for &(index, station) in &self.traffic.cyclist_spawn_slots {
+        let slots = &self.traffic.cyclist_spawn_slots;
+        // Rotate entries within the same class. Dedicated lanes fill before mixed ones.
+        let split = slots.partition_point(|&(i, _)| network.driving_lanes[i].bicycle_only);
+        let rotate = |a: usize, b: usize| {
+            let pivot = a + (*next_id as usize) % (b - a).max(1);
+            (pivot..b).chain(a..pivot)
+        };
+        for slot in rotate(0, split).chain(rotate(split, slots.len())) {
+            let (index, station) = slots[slot];
             if cyclists.len() >= self.traffic.cyclist_target {
                 break;
             }
@@ -335,6 +375,13 @@ impl World {
                 station,
             )?;
             candidate.kind = EntityKind::Cyclist;
+            candidate.rider = Some(super::riding::Rider::new(
+                self.traffic.dawdle_seed,
+                *next_id,
+                self.config.cycling_policy,
+                &network.driving_lanes[index],
+                station,
+            ));
             candidate.driver_profile = DriverProfile::default();
             candidate.speed = 0.0;
             candidate.perceived_accel_timer = 0.0;

@@ -382,13 +382,20 @@ export function Inspector({ data }: { data: WorkspaceData }) {
                                         label={t('Speed')}
                                         value={`${(3.6 * e.speed).toFixed(1)} km/h`}
                                     />
+                                    {e.rider && (
+                                        <>
+                                            <Property label={t('Rider class')} value={t(e.rider.kind)} />
+                                            <Property label={t('Desired pace')} value={`${(e.rider.desired_speed_mps * 3.6).toFixed(1)} km/h`} />
+                                            <Property label={t('Lateral position')} value={`${e.rider.offset_m.toFixed(2)} m`} />
+                                        </>
+                                    )}
                                     {e.kind === 'Pedestrian' || e.kind === 'Cyclist' ? (
                                         <Property
                                             label={t('Activity')}
                                             value={t(
-                                                e.pedestrian_behavior
+                                                e.rider?.action ?? (e.pedestrian_behavior
                                                     ? Object.keys(e.pedestrian_behavior)[0]
-                                                    : e.kind,
+                                                    : e.kind),
                                             )}
                                         />
                                     ) : (

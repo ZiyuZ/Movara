@@ -12,7 +12,11 @@ impl World {
         let Some((id, group)) = lane.signal_junction_id.zip(lane.signal_group) else {
             return false;
         };
-        if !lane.right_turn_only || !signals.allows_right_turn_on_red(id, lane) {
+        // A sampled rider may also accept a gap on red. Keep the exact
+        // same slow approach, pedestrian, conflicting-lane and exit checks.
+        if !(vehicle.rider.is_some_and(|r| r.red_gap)
+            || (lane.right_turn_only && signals.allows_right_turn_on_red(id, lane)))
+        {
             return false;
         }
         if signals.lane_color(id, group, lane) != SignalColor::Red {

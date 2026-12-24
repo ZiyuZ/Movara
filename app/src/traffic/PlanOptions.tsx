@@ -1,3 +1,4 @@
+import { Cycling } from './Cycling'
 import { sameTrafficVersion } from '@/api/http'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -37,6 +38,7 @@ export function PlanOptions(props: Props) {
                 <CloudSun />
                 {t('Weather schedule')} · {plan.presets.filter((p) => p.at_s != null).length}
             </Button>
+            <Cycling {...props} />
             {panel && <PlanDialog {...props} panel={panel} close={() => open(undefined)} />}
         </div>
     )

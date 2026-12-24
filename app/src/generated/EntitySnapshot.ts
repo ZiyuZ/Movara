@@ -6,12 +6,13 @@ import type { Footprint } from "./Footprint";
 import type { MotionStatus } from "./MotionStatus";
 import type { PedestrianBehaviorState } from "./PedestrianBehaviorState";
 import type { Pose3 } from "./Pose3";
+import type { RiderSnapshot } from "./RiderSnapshot";
 import type { Vec3 } from "./Vec3";
 
 /**
  * Flat read-only entity snapshot shared by local and remote sessions.
  */
-export type EntitySnapshot = { id: EntityId, kind: EntityKind, control_mode: ControlMode, motion_status: MotionStatus, footprint: Footprint, height: number, pose: Pose3, linear_velocity: Vec3, angular_velocity: Vec3, acceleration: Vec3,
+export type EntitySnapshot = { rider?: RiderSnapshot, id: EntityId, kind: EntityKind, control_mode: ControlMode, motion_status: MotionStatus, footprint: Footprint, height: number, pose: Pose3, linear_velocity: Vec3, angular_velocity: Vec3, acceleration: Vec3,
 /**
  * Actual longitudinal speed for vehicles or planar speed for pedestrians (m/s).
  */

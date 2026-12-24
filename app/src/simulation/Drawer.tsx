@@ -147,6 +147,8 @@ function Telemetry({ frame }: { frame: Frame }) {
     const { t } = useTranslation()
     const { entities, active_contacts } = frame.snapshot
     const cars = entities.filter((e) => e.kind === 'BackgroundVehicle' || e.kind === 'EgoVehicle')
+    const bikes = entities.filter((e) => e.kind === 'Cyclist')
+    const pace = bikes.reduce((sum, e) => sum + e.speed, 0) / Math.max(1, bikes.length)
     const stopped = cars.filter((e) => Math.abs(e.speed) < 0.2)
     const average = cars.reduce((n, e) => n + Math.abs(e.speed), 0) / Math.max(1, cars.length)
     return (
@@ -155,7 +157,10 @@ function Telemetry({ frame }: { frame: Frame }) {
                 [t('Tick'), frame.tick],
                 [t('Vehicles'), cars.length],
                 [t('Pedestrians'), entities.filter((e) => e.kind === 'Pedestrian').length],
-                [t('Cyclists'), entities.filter((e) => e.kind === 'Cyclist').length],
+                [t('Cyclists'), bikes.length],
+                [t('Cycling speed'), (pace * 3.6).toFixed(1) + ' km/h'],
+                [t('Slow riders'), bikes.filter((e) => e.speed < 0.2).length],
+                [t('Queue filtering'), bikes.filter((e) => e.rider?.action === 'Filtering').length],
                 [t('Mean speed'), (average * 3.6).toFixed(1) + ' km/h'],
                 [t('Active contacts'), active_contacts.length],
             ].map(([k, v]) => (

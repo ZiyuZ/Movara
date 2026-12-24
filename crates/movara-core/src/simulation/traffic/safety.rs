@@ -110,13 +110,21 @@ impl SweptObbSafetyFilter<'_> {
         vehicle: &Vehicle,
         path: &[(usize, f64, f64)],
     ) -> Result<Option<(usize, f64, f64)>, CoreError> {
+        let pose_at = |lane: usize, s: f64, d: f64| -> Result<Pose3, CoreError> {
+            let mut pose = network.sample_lane_pose(lane, s)?;
+            if let Some(r) = vehicle.rider {
+                r.advance(d, &network.driving_lanes[lane], s)
+                    .apply(&mut pose);
+            }
+            Ok(pose)
+        };
         let mut traveled = 0.0;
         let mut previous = (vehicle.lane_index, vehicle.s_along_lane);
         for &(lane, start, end) in path {
             let length = end - start;
             if lane != previous.0 {
-                let before = vehicle.lane_pose(network, previous.0, previous.1)?;
-                let after = vehicle.lane_pose(network, lane, start)?;
+                let before = pose_at(previous.0, previous.1, traveled)?;
+                let after = pose_at(lane, start, traveled)?;
                 let midpoint = Pose3 {
                     position: blend_point(before.position, after.position, 0.5),
                     yaw: normalize_angle(
@@ -135,11 +143,11 @@ impl SweptObbSafetyFilter<'_> {
             let mut safe = start;
             for step in 1..=samples {
                 let s = start + length * (step as f64 / samples as f64);
-                if self.blocks(vehicle, vehicle.lane_pose(network, lane, s)?) {
+                if self.blocks(vehicle, pose_at(lane, s, traveled + s - start)?) {
                     let mut blocked = s;
                     for _ in 0..6 {
                         let mid = safe.midpoint(blocked);
-                        if self.blocks(vehicle, vehicle.lane_pose(network, lane, mid)?) {
+                        if self.blocks(vehicle, pose_at(lane, mid, traveled + mid - start)?) {
                             blocked = mid;
                         } else {
                             safe = mid;

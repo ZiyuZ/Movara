@@ -425,20 +425,19 @@ impl World {
         };
         let mut next_id = world.next_entity_id;
         world.pedestrians.sidewalk_cyclists = world.spawn_sidewalk_cyclists(&mut next_id)?;
-        let road_cyclist_floor = if config.target_cyclist_count.is_none() {
-            world.traffic.cyclist_target.min(3)
-        } else {
-            0
-        };
-        world.traffic.cyclist_target = (world.traffic.cyclist_target
-            - world.pedestrians.sidewalk_cyclists.len())
-        .max(road_cyclist_floor);
+        world.traffic.cyclist_target -= world.pedestrians.sidewalk_cyclists.len();
         world.traffic.cyclists = world.replenish_cyclists(
             &mut next_id,
             &world.traffic.vehicles,
             Vec::new(),
             &world.pedestrians.walkers,
         )?;
+        // Initial density is distributed. Subsequent demand enters at open
+        // boundaries, never at a blind point in the middle of a moving queue.
+        world.traffic.cyclist_spawn_slots.retain(|&(i, s)| {
+            let lane = &world.map.network.driving_lanes[i];
+            lane.predecessors.is_empty() && s < 9.
+        });
         world.next_entity_id = next_id;
         world.bind_population(population)?;
         Ok(world)
