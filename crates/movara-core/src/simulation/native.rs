@@ -439,6 +439,9 @@ impl Driver {
             if !world.ego.drives(other.id) || other.accident.is_some() {
                 let occupant = (other.id, other.s_along_lane, other.speed);
                 frame.cars.push((other.lane_index, occupant));
+                if let Some(encroaching) = world.rider_encroachment(other) {
+                    frame.cars.push(encroaching);
+                }
                 if (other.left_blinker || other.right_blinker)
                     && let Some(request) = world.merge_request(other, car.lane_index)
                 {

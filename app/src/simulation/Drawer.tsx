@@ -149,7 +149,12 @@ function Telemetry({ frame }: { frame: Frame }) {
     const cars = entities.filter((e) => e.kind === 'BackgroundVehicle' || e.kind === 'EgoVehicle')
     const bikes = entities.filter((e) => e.kind === 'Cyclist')
     const pace = bikes.reduce((sum, e) => sum + e.speed, 0) / Math.max(1, bikes.length)
-    const stopped = cars.filter((e) => Math.abs(e.speed) < 0.2)
+    const groups = [
+        { label: t('Riding pairs'), list: bikes.filter((e) => e.rider?.companion_id != null && e.id < e.rider.companion_id) },
+        { label: t('Across the lane line'), list: bikes.filter((e) => e.rider?.borrowing) },
+        { label: t('Queue filtering'), list: bikes.filter((e) => e.rider?.action === 'Filtering') },
+        { label: t('Stopped'), list: cars.filter((e) => Math.abs(e.speed) < 0.2) },
+    ]
     const average = cars.reduce((n, e) => n + Math.abs(e.speed), 0) / Math.max(1, cars.length)
     return (
         <div className="readings">
@@ -160,7 +165,6 @@ function Telemetry({ frame }: { frame: Frame }) {
                 [t('Cyclists'), bikes.length],
                 [t('Cycling speed'), (pace * 3.6).toFixed(1) + ' km/h'],
                 [t('Slow riders'), bikes.filter((e) => e.speed < 0.2).length],
-                [t('Queue filtering'), bikes.filter((e) => e.rider?.action === 'Filtering').length],
                 [t('Mean speed'), (average * 3.6).toFixed(1) + ' km/h'],
                 [t('Active contacts'), active_contacts.length],
             ].map(([k, v]) => (
@@ -169,17 +173,21 @@ function Telemetry({ frame }: { frame: Frame }) {
                     <code>{v}</code>
                 </span>
             ))}
-            <Button
-                size="xs"
-                variant="secondary"
-                disabled={!stopped.length}
-                onClick={() => {
-                    const i = stopped.findIndex((e) => e.id === useUI.getState().entityId)
-                    focus(stopped[(i + 1) % stopped.length].id)
-                }}
-            >
-                {t('Stopped')} · {stopped.length}
-            </Button>
+            {groups.map(({ label, list }) => (
+                <Button
+                    key={label}
+                    size="xs"
+                    variant="secondary"
+                    disabled={!list.length}
+                    onClick={() => {
+                        const id = useUI.getState().entityId
+                        const i = list.findIndex((e) => e.id === id || (id != null && e.rider?.companion_id === id))
+                        focus(list[(i + 1) % list.length].id)
+                    }}
+                >
+                    {label} · {list.length}
+                </Button>
+            ))}
         </div>
     )
 }

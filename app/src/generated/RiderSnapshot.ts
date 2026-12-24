@@ -2,4 +2,12 @@
 import type { CycleKind } from "./CycleKind";
 import type { RidingAction } from "./RidingAction";
 
-export type RiderSnapshot = { kind: CycleKind, desired_speed_mps: number, offset_m: number, action: RidingAction, };
+export type RiderSnapshot = { kind: CycleKind, desired_speed_mps: number, offset_m: number, action: RidingAction,
+/**
+ * Reciprocal companion on this segment, when riding as a pair.
+ */
+companion_id: number | null,
+/**
+ * The left edge of the bicycle occupies part of the next motor lane.
+ */
+borrowing: boolean, };

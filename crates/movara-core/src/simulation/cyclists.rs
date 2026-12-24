@@ -145,7 +145,7 @@ pub(super) fn automatic_count(network: &RoadNetwork, slots: &[(usize, f64)]) -> 
 
 pub(super) fn desired_speed(vehicle: &Vehicle) -> f64 {
     if let Some(r) = vehicle.rider {
-        return r.snapshot.desired_speed_mps;
+        return r.pace();
     }
     DeterministicRng::from_seed_and_entity(u64::MAX - 1, vehicle.id)
         .next_range_f64(MIN_SPEED, MAX_SPEED)
@@ -415,31 +415,43 @@ impl World {
                                     .is_some_and(|s| station + offset - s < rear)
                             }))
                 });
-            if unsafe_gap
-                || !spawn_is_clear(self.config, &candidate, vehicles.iter().chain(&cyclists))
-                || pedestrians.iter().any(|pedestrian| {
-                    !are_vertically_separated(
-                        candidate.pose.position.z,
-                        HEIGHT,
-                        pedestrian.pose.position.z,
-                        pedestrian.height(),
-                    ) && footprints_overlap(
-                        footprint,
-                        candidate.pose,
-                        pedestrian.footprint(),
-                        pedestrian.pose,
-                    )
-                })
-                || self
-                    .environment
-                    .hazards
-                    .iter()
-                    .any(|hazard| hazard.overlaps(candidate.pose, footprint, HEIGHT))
-            {
+            if unsafe_gap {
                 continue;
             }
-            cyclists.push(candidate);
-            *next_id += 1;
+            let blocked = |candidate: &Vehicle| {
+                !spawn_is_clear(self.config, candidate, vehicles.iter().chain(&cyclists))
+                    || pedestrians.iter().any(|pedestrian| {
+                        !are_vertically_separated(
+                            candidate.pose.position.z,
+                            HEIGHT,
+                            pedestrian.pose.position.z,
+                            pedestrian.height(),
+                        ) && footprints_overlap(
+                            footprint,
+                            candidate.pose,
+                            pedestrian.footprint(),
+                            pedestrian.pose,
+                        )
+                    })
+                    || self
+                        .environment
+                        .hazards
+                        .iter()
+                        .any(|hazard| hazard.overlaps(candidate.pose, footprint, HEIGHT))
+            };
+            if cyclists.len() + 2 <= self.traffic.cyclist_target
+                && let Some([a, b]) =
+                    self.departing_pair(&candidate, &network.driving_lanes[index])?
+                && !blocked(&a)
+                && !blocked(&b)
+                && spawn_is_clear(self.config, &a, std::iter::once(&b))
+            {
+                cyclists.extend([a, b]);
+                *next_id += 2;
+            } else if !blocked(&candidate) {
+                cyclists.push(candidate);
+                *next_id += 1;
+            }
         }
         Ok(cyclists)
     }

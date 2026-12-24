@@ -195,7 +195,21 @@ impl World {
             let ahead = if let Some(r) = vehicle.rider {
                 self.rider_leader(&vehicle, r, &leaders_at_start[index])
             } else {
-                Neighbors::at(&leaders_at_start[index], vehicle.id, at).ahead
+                let ahead = Neighbors::at(&leaders_at_start[index], vehicle.id, at).ahead;
+                if view.is_none()
+                    && !self.traffic.cyclists.is_empty()
+                    && let Some(right) = self.network().driving_lanes[index].right_adjacent_lane
+                {
+                    leaders_at_start[right]
+                        .iter()
+                        .filter_map(|&(id, ..)| self.rider_encroachment(self.vehicle_by_id(id)?))
+                        .filter(|(target, (_, s, _))| *target == index && *s >= at)
+                        .map(|(_, occupant)| occupant)
+                        .chain(ahead)
+                        .min_by(|a, b| a.1.total_cmp(&b.1))
+                } else {
+                    ahead
+                }
             };
             ahead.map_or(
                 (f64::INFINITY, cruise, braking, 0),
@@ -267,6 +281,25 @@ impl World {
             if distance < gap {
                 (gap, leader_speed, leader_decel, lead_id) =
                     (distance, speed, apparent_decel(id), id);
+            }
+        }
+        // The first metres of a turn still overlap the straight exit.
+        // On a mixed approach a rider must leave room for a peer already
+        // turning, even when they will take different connectors.
+        if is_cyclist && !lane.bicycle_only && remaining < 12. && !lane.is_junction_lane {
+            for next in successors.clone() {
+                if !self.network().driving_lanes[next].is_junction_lane {
+                    continue;
+                }
+                for &(id, at, speed) in &leaders_at_start[next] {
+                    if at < 4. && id != vehicle.id {
+                        let distance = remaining + at - self.center_clearance(length, id);
+                        if distance < gap {
+                            (gap, leader_speed, leader_decel, lead_id) =
+                                (distance, speed, apparent_decel(id), id);
+                        }
+                    }
+                }
             }
         }
         if let Some(frame) = view

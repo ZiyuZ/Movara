@@ -4,4 +4,4 @@ export type CyclingPolicy = {
 /**
  * Shares of shared, electric and delivery bikes. The remainder is private pedal bikes.
  */
-shared: number, electric: number, delivery: number, speed_scale: number, variation: number, gap_scale: number, lateral_freedom: number, overtaking: number, filtering: number, sidewalk: number, sidewalk_reverse: number, red_gap_fraction: number, };
+shared: number, electric: number, delivery: number, speed_scale: number, variation: number, gap_scale: number, lateral_freedom: number, overtaking: number, filtering: number, companionship: number, borrowing: number, sidewalk: number, sidewalk_reverse: number, red_gap_fraction: number, };

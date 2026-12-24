@@ -295,6 +295,7 @@ export function Inspector({ data }: { data: WorkspaceData }) {
         drive && f
             ? observedActor(f, ui.entityId)
             : f?.snapshot.entities.find((e) => e.id === ui.entityId)
+    const companion = e?.rider?.companion_id
     const hazard = f?.snapshot.hazards.find((h) => h.id === ui.entityId)
     const selected = drive && e ? 'entity' : ui.selected
     const candidate =
@@ -385,6 +386,26 @@ export function Inspector({ data }: { data: WorkspaceData }) {
                                     {e.rider && (
                                         <>
                                             <Property label={t('Rider class')} value={t(e.rider.kind)} />
+                                            {companion != null && (
+                                                <Property
+                                                    label={t('Companion')}
+                                                    value={
+                                                        <Button
+                                                            size="xs"
+                                                            variant="secondary"
+                                                            onClick={() => {
+                                                                selectEntity(companion)
+                                                                navigate('focus')
+                                                            }}
+                                                        >
+                                                            #{companion}
+                                                        </Button>
+                                                    }
+                                                />
+                                            )}
+                                            {e.rider.borrowing && (
+                                                <Property label={t('Road position')} value={t('Across the lane line')} />
+                                            )}
                                             <Property label={t('Desired pace')} value={`${(e.rider.desired_speed_mps * 3.6).toFixed(1)} km/h`} />
                                             <Property label={t('Lateral position')} value={`${e.rider.offset_m.toFixed(2)} m`} />
                                         </>

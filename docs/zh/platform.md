@@ -222,7 +222,9 @@ GLB 节点的 `extras.movara` 可指定 `tree` 或 `lamp`。工作台用节点�
 
 交通方案的 `cyclists` 映射到 `WorldConfig.target_cyclist_count`。空值按可用空间估算，显式值为 0 至 300 的整数，含人行道骑行者。`cycling_policy` 在方案和世界配置中共用 `CyclingPolicy`。比例参数范围为 0 至 1，`shared`、`electric` 和 `delivery` 合计最大为 1。`speed_scale` 范围为 0.6 至 1.4，`gap_scale` 为 0.6 至 1.8。超出范围的方案在保存时拒绝。
 
-车道内骑行者的 `EntitySnapshot.rider` 提供 `kind`、`desired_speed_mps`、`offset_m`（向左为正）和 `action`。人行道骑行者沿用 `SidewalkRide`，`rider` 为空。详见[非机动车运动](core/agents/motion.md#非机动车)。
+`cycling_policy.companionship`（默认 0.28）和 `cycling_policy.borrowing`（默认 0.48）分别调节结伴和越线穿插意愿。两者均取 0 至 1，实际发生率还受交通和空间条件影响。
+
+车道内骑行者的 `EntitySnapshot.rider` 提供 `kind`、`desired_speed_mps`、`offset_m`（向左为正）和 `action`。结伴时 `companion_id` 指向同伴，其余时间为 `null`。`RidingTogether` 表示正在结伴骑行。`borrowing` 按车身实际跨线情况返回布尔值，可与穿插意图区分统计。人行道骑行者沿用 `SidewalkRide`，`rider` 为空。详见[非机动车运动](core/agents/motion.md#非机动车)。
 
 交通方案的 `events` 保存有序的 [ScenarioEvent](core/scenario_events.md) 定义。写入时检查重复名称、缺失的前序事件和循环依赖。形如 `weather-0` 的编号留给定时天气。创建会话时复制选定方案的事件，重置时重新注册这份副本。
 

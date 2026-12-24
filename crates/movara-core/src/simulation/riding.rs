@@ -1,4 +1,6 @@
 //! Continuous lateral choice inside the bicycle or shared lane. Positive offsets are left.
+mod interaction;
+
 use super::traffic::Occupant;
 use super::{CoreError, DeterministicRng, DirectedLane, Pose3, Vehicle, World, map_error};
 use crate::entity::{CYCLIST_LENGTH as LENGTH, CYCLIST_WIDTH as WIDTH};
@@ -19,6 +21,8 @@ pub struct CyclingPolicy {
     pub lateral_freedom: f64,
     pub overtaking: f64,
     pub filtering: f64,
+    pub companionship: f64,
+    pub borrowing: f64,
     pub sidewalk: f64,
     pub sidewalk_reverse: f64,
     pub red_gap_fraction: f64,
@@ -35,6 +39,8 @@ impl Default for CyclingPolicy {
             lateral_freedom: 0.9,
             overtaking: 0.72,
             filtering: 0.65,
+            companionship: 0.28,
+            borrowing: 0.48,
             sidewalk: 0.08,
             sidewalk_reverse: 0.,
             red_gap_fraction: 0.,
@@ -51,6 +57,8 @@ impl CyclingPolicy {
             self.lateral_freedom,
             self.overtaking,
             self.filtering,
+            self.companionship,
+            self.borrowing,
             self.sidewalk,
             self.sidewalk_reverse,
             self.red_gap_fraction,
@@ -85,6 +93,7 @@ pub enum RidingAction {
     Detouring,
     Waiting,
     CrossingOnRed,
+    RidingTogether,
 }
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -93,6 +102,10 @@ pub struct RiderSnapshot {
     pub desired_speed_mps: f64,
     pub offset_m: f64,
     pub action: RidingAction,
+    /// Reciprocal companion on this segment, when riding as a pair.
+    pub companion_id: Option<u64>,
+    /// The left edge of the bicycle occupies part of the next motor lane.
+    pub borrowing: bool,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub(super) struct Rider {
@@ -107,7 +120,9 @@ pub(super) struct Rider {
     pub red_gap: bool,
     pub reaction: f64,
     pub setback: f64,
+    social: bool,
     borrow: bool,
+    pace: f64,
     hold_until: f64,
 }
 
@@ -151,6 +166,8 @@ impl Rider {
                 desired_speed_mps: speed,
                 offset_m: offset,
                 action: RidingAction::Riding,
+                companion_id: None,
+                borrowing: false,
             },
             home,
             goal: offset,
@@ -162,7 +179,11 @@ impl Rider {
             red_gap: u() < p.red_gap_fraction,
             reaction: (0.18 + 0.56 * u()) * (1. - bias),
             setback: u() * 0.85 * p.variation,
-            borrow: false,
+            // Both participants opt in independently, giving a compatible
+            // candidate pair the configured probability of riding together.
+            social: u() < p.companionship.sqrt(),
+            borrow: u() < tendency(p.borrowing),
+            pace: speed,
             hold_until: 0.,
         }
     }
@@ -183,14 +204,33 @@ impl Rider {
         self.slope += (slope - self.slope) * alpha;
         let step = (self.slope * distance).clamp(d.min(0.), d.max(0.));
         let edge = limit(lane, s);
-        let left = if self.borrow { edge + 0.38 } else { edge };
+        // A rider returning to the outer lane must not snap back to its edge.
+        let left = if lane.bicycle_only {
+            edge
+        } else {
+            edge + MAX_EXTENSION
+        };
         self.snapshot.offset_m = (self.snapshot.offset_m + step).clamp(-edge, left);
+        self.update_overlap(lane, s);
         self
     }
+    pub(super) fn update_overlap(&mut self, lane: &DirectedLane, s: f64) {
+        self.snapshot.borrowing =
+            lane.left_adjacent_lane.is_some() && self.snapshot.offset_m > limit(lane, s) + 0.08;
+    }
+
+    pub(super) fn pace(self) -> f64 {
+        self.pace
+    }
+
     // With both feet down a stopped rider can walk the bicycle sideways
-    // past an obstruction. A red signal or a slow leader alone never triggers this.
-    pub(super) fn push_aside(self, dt: f64) -> f64 {
-        if self.snapshot.action == RidingAction::Detouring {
+    // past an obstruction or into an open gap beside a queue.
+    pub(super) fn push_aside(self, dt: f64, lane: &DirectedLane, s: f64) -> f64 {
+        let entering_gap = self.snapshot.action == RidingAction::Filtering
+            && self.borrow
+            && !lane.bicycle_only
+            && self.goal > limit(lane, s);
+        if self.snapshot.action == RidingAction::Detouring || entering_gap {
             (self.goal - self.snapshot.offset_m).clamp(-0.42 * dt, 0.42 * dt)
         } else {
             0.
@@ -205,7 +245,11 @@ impl Rider {
     }
 }
 
+// The shifted rider must leave room for a car in the adjacent lane.
+const MAX_EXTENSION: f64 = 0.68;
+
 struct Obstacle {
+    motor: bool,
     station: f64,
     offset: f64,
     clearance: f64,
@@ -223,13 +267,16 @@ impl World {
     pub(super) fn plan_rider(
         &self,
         car: &mut Vehicle,
-        occupants: &[Occupant],
+        occupants: &super::traffic::LaneOccupants,
+        companion: Option<u64>,
     ) -> Result<(), CoreError> {
         let Some(mut r) = car.rider else {
             return Ok(());
         };
         let lane = &self.network().driving_lanes[car.lane_index];
         let s = car.s_along_lane;
+        r.snapshot.companion_id = companion;
+        r.pace = r.snapshot.desired_speed_mps;
         let now = self.scenario.event_time;
         let y = r.snapshot.offset_m;
         let range = (car.speed * 3.2 + 7.).min(self.environment.state.fog_visibility_m);
@@ -249,7 +296,7 @@ impl World {
             return Ok(());
         }
         let mut obstacles = Vec::new();
-        for &(id, at, v) in occupants {
+        for &(id, at, v) in &occupants[lane.index] {
             if id == car.id || at - s > range || at - s < -16. {
                 continue;
             }
@@ -259,6 +306,7 @@ impl World {
             let (l, w, _) = other.dimensions(self.config);
             let offset = other.rider.map_or(0., |b| b.snapshot.offset_m);
             obstacles.push(Obstacle {
+                motor: !other.is_cyclist(),
                 station: at - s,
                 offset,
                 clearance: (w + WIDTH) * 0.5 + 0.2,
@@ -290,6 +338,7 @@ impl World {
                 }
                 let (a, b) = (h.pose.yaw - center.yaw).sin_cos();
                 obstacles.push(Obstacle {
+                    motor: false,
                     station,
                     offset,
                     clearance: (h.width * b.abs() + h.length * a.abs() + WIDTH) * 0.5 + 0.22,
@@ -328,44 +377,61 @@ impl World {
         } else {
             edge
         };
-        // On a shared road the body may straddle a broken line to pass a
-        // stationary obstruction. Its centre stays inside the original lane.
-        // Never borrow from across a cycle separator or a conflicting stream.
-        let escape = !lane.bicycle_only
-            && freedom > 0.
-            && front.is_some_and(|o| o.fixed && o.station + o.length + 10. < lane.length - s)
-            && lane.left_adjacent_lane.is_some_and(|i| {
-                let adjacent = &self.network().driving_lanes[i];
-                let at = lane.parallel_station(adjacent, s);
-                !adjacent.bicycle_only
-                    && adjacent.can_traverse_as(at, true)
-                    && self.map.lane_permissions.allows(lane, i, s, range + 8.)
-                    && !self.road_users().any(|other| {
-                        other
-                            .occupied_station(self.network(), i)
-                            .is_some_and(|x| x < at + range + 6. && x > at - 6. - 3. * other.speed)
-                    })
-            });
-        let left = if escape { span + 0.38 } else { span };
+        let extra = front
+            .filter(|o| {
+                freedom > 0.
+                    && !lane.bicycle_only
+                    && action.is_some()
+                    && (o.fixed || (r.borrow && o.motor && o.speed < 2.5))
+            })
+            .map_or(0., |o| self.borrowing_space(car, o, occupants));
+        // Once alongside an obstruction, retain the occupied strip until
+        // there is room to merge back, even if a follower has closed the gap.
+        let left = (span + extra).max(y);
         let clear = |target: f64| {
             obstacles.iter().all(|o| {
                 let delta = o.station + (o.speed - car.speed) * 1.6;
                 let in_range =
                     o.station.min(delta) < o.length + 0.7 && o.station.max(delta) > -o.length - 0.7;
+                // A stopped follower behind our rear wheel cannot close the
+                // gap while we move sideways. Keep swept clearance active.
                 !in_range
+                    || (car.stopped_s > 0.5 && o.speed < 0.1 && o.station < -o.length - 0.2)
                     || (o.overlaps(y)
-                        && ((y - o.offset).abs() < 0.65 || o.fixed)
+                        && ((y - o.offset).abs() < 0.65 || o.fixed || (o.motor && o.speed < 2.5))
                         && o.station.abs() > o.length)
                     || ((y - o.offset) * (target - o.offset) > 0. && !o.overlaps(target))
             })
         };
-        let mut goal = r
-            .goal
-            .clamp(-edge, if r.borrow { edge + 0.38 } else { edge });
+        let mut goal = r.goal.clamp(-edge, left);
         if !clear(goal) {
             goal = y;
         }
-        if let Some(action) = action.filter(|_| freedom > 0.) {
+        if let Some(peer) = companion
+            .filter(|_| !front.is_some_and(|o| o.fixed))
+            .and_then(|id| self.vehicle_by_id(id))
+            && let Some(other) = peer.rider
+        {
+            let lead = peer.s_along_lane - s;
+            let pace = r
+                .snapshot
+                .desired_speed_mps
+                .min(other.snapshot.desired_speed_mps);
+            r.pace = (pace + 0.36 * lead).clamp(1.6, r.snapshot.desired_speed_mps);
+            // Preserve the order of the two bicycles across the road.
+            let left_side =
+                y > other.snapshot.offset_m || (y == other.snapshot.offset_m && car.id < peer.id);
+            let spacing = span.min(interaction::HALF_SPACING);
+            let target = if left_side { spacing } else { -spacing };
+            if clear(target) {
+                goal = target;
+            }
+            r.snapshot.action = if car.speed < 0.12 {
+                RidingAction::Waiting
+            } else {
+                RidingAction::RidingTogether
+            };
+        } else if let Some(action) = action.filter(|_| freedom > 0.) {
             let mut best = f64::NEG_INFINITY;
             // Select a continuous gap by its two edges, not a permanent sublane.
             for target in [-span, left, home, goal].into_iter().chain(
@@ -425,7 +491,9 @@ impl World {
             }
             r.snapshot.action = settled;
         }
-        r.borrow = goal > edge || y > edge;
+        if companion.is_none() && r.snapshot.action == RidingAction::RidingTogether {
+            r.snapshot.action = settled;
+        }
         r.goal = goal;
         car.rider = Some(r);
         Ok(())
@@ -458,6 +526,21 @@ impl World {
                 let Some(other) = self.vehicle_by_id(id) else {
                     return true;
                 };
+                // At a junction the rear corner sweeps out of the straight
+                // strip as the car turns. Fall in behind before that sweep.
+                if other.is_cyclist() || r.snapshot.borrowing {
+                    let lanes = &self.network().driving_lanes;
+                    let lane = &lanes[car.lane_index];
+                    if !lane.bicycle_only
+                        && (lane.is_junction_lane
+                            || (lane.length - s < 12.
+                                && lane.successors.iter().any(|&i| lanes[i].is_junction_lane)))
+                    {
+                        // At a shared fork stagger side-by-side arrivals so
+                        // the first rider has room to turn across the others.
+                        return s > car.s_along_lane || id < car.id;
+                    }
+                }
                 let offset = other.rider.map_or(0., |b| b.snapshot.offset_m);
                 (r.snapshot.offset_m - offset).abs()
                     < (WIDTH + other.dimensions(self.config).1) * 0.5 + 0.17

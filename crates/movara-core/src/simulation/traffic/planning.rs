@@ -71,6 +71,7 @@ impl World {
         if let Some(car) = self.external_ego().filter(|v| v.accident.is_some()) {
             occupy(self.network(), &mut occupants, car);
         }
+        let pairs = self.riding_pairs(&occupants);
         let native = motor_model == TrafficModelPreset::MovaraNative;
         // Job slots follow the fixed lane order throughout perception and planning.
         let mut jobs = Vec::new();
@@ -121,7 +122,7 @@ impl World {
                 continue;
             }
             if vehicle.is_cyclist() {
-                self.plan_rider(&mut vehicle, &occupants[original.lane_index])?;
+                self.plan_rider(&mut vehicle, &occupants, pairs.get(&original.id).copied())?;
                 planned.push(vehicle);
                 continue;
             }
@@ -151,10 +152,8 @@ impl World {
                         })
                 })
                 .min_by(|a, b| a.station.total_cmp(&b.station));
-            let bypass = vehicle.lane_change.is_none()
-                && blockage.is_some()
-                && !vehicle.is_cyclist()
-                && !lane.is_junction_lane;
+            let bypass =
+                vehicle.lane_change.is_none() && blockage.is_some() && !lane.is_junction_lane;
             let consider_change = bypass
                 || (vehicle.trip.is_none()
                     && self.signals.lane_signs[lane.index].keep_right(station))

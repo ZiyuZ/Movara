@@ -21,6 +21,8 @@ const presets = (city: CyclingPolicy): Record<string, CyclingPolicy> => ({
         lateral_freedom: 0,
         overtaking: 0,
         filtering: 0,
+        companionship: 0,
+        borrowing: 0,
         sidewalk: 0,
         sidewalk_reverse: 0,
         red_gap_fraction: 0,
@@ -36,6 +38,8 @@ const presets = (city: CyclingPolicy): Record<string, CyclingPolicy> => ({
         lateral_freedom: 1,
         overtaking: 0.94,
         filtering: 0.95,
+        companionship: 0.38,
+        borrowing: 0.84,
         sidewalk: 0.12,
         sidewalk_reverse: 0,
         red_gap_fraction: 0,
@@ -146,6 +150,10 @@ function Settings({ editor, plan, state, close }: Props & { close: () => void })
                                 {t('The remaining share uses private bicycles.')}
                             </p>
                             {rate('sidewalk', 'Sidewalk riding')}
+                            <h4>{t('Riding with others')}</h4>
+                            {rate('companionship', 'Ride in pairs', !p.lateral_freedom)}
+                            {rate('borrowing', 'Share adjacent lane', !p.lateral_freedom)}
+                            <p className="field-note">{t('Riders pair on wide cycleways. On shared roads they can cross a broken line to pass a queue.')}</p>
                         </section>
                         <section className="sm:pl-4">
                             <h4>{t('Cycling behavior')}</h4>

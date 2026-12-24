@@ -435,14 +435,10 @@ impl World {
                     || path.iter().map(|(_, a, b)| (b - a).max(0.)).sum::<f64>(),
                     |(_, _, d)| d,
                 );
-                let mut rider = r.advance(
-                    distance,
-                    &self.network().driving_lanes[vehicle.lane_index],
-                    s,
-                );
-                if distance < 1e-7 && original.stopped_s > 0.5 && rider.push_aside(dt).abs() > 1e-7
-                {
-                    let shift = rider.push_aside(dt);
+                let lane = &self.network().driving_lanes[vehicle.lane_index];
+                let mut rider = r.advance(distance, lane, s);
+                let shift = rider.push_aside(dt, lane, s);
+                if distance < 1e-7 && original.stopped_s > 0.5 && shift.abs() > 1e-7 {
                     let base = self.network().sample_lane_pose(vehicle.lane_index, s)?;
                     let (safe, _) =
                         safety.clip_lane_change(original, 0., shift.abs() / 3., |f| {
@@ -453,6 +449,7 @@ impl World {
                             Ok(pose)
                         })?;
                     rider.snapshot.offset_m += shift * safe;
+                    rider.update_overlap(lane, s);
                 }
                 vehicle.rider = Some(rider);
             }
