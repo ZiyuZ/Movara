@@ -127,11 +127,22 @@ export function CameraRig({
         if (!point) toThree(a, p).lerp(toThree(b), 0.5).sub(center)
         const gutter = Math.min(0.34, 244 / size.width)
         const distance = point
-            ? (range ?? (junctionId === undefined ? 18 : 57))
+            ? (range ??
+              (junctionId === undefined ? 18 : useUI.getState().mode === 'traffic' ? 94 : 57))
             : (Math.max((a.x - b.x) / (perspective.aspect * (1 - 2 * gutter)), a.y - b.y, 20) *
                   0.57) /
               tangent
         state.bias = 0
+        // Keep the south approach visible above the cycle editor on focus.
+        if (
+            focus &&
+            point &&
+            ortho &&
+            junctionId !== undefined &&
+            useUI.getState().mode === 'traffic'
+        ) {
+            p.z += distance * 2 * tangent * Math.min(0.2, 112 / size.height)
+        }
         const polar = ortho ? 0.0001 : pitch(distance)
         c.setLookAt(
             p.x,

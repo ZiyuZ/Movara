@@ -4,9 +4,10 @@ import type { EnvironmentState } from "./EnvironmentState";
 import type { JunctionTiming } from "./JunctionTiming";
 import type { PlannedFlow } from "./PlannedFlow";
 import type { Population } from "./Population";
+import type { ScenarioEvent } from "./ScenarioEvent";
 import type { SignCalendar } from "./SignCalendar";
 import type { TrafficModelPreset } from "./TrafficModelPreset";
 import type { WalkingPolicy } from "./WalkingPolicy";
 import type { WeatherPreset } from "./WeatherPreset";
 
-export type TrafficPlan = { population: Population, presets: Array<WeatherPreset>, drivers: DriverSettings, environment: EnvironmentState, name: string, cars: number, pedestrians: number | null, walking_policy: WalkingPolicy, plaza_pedestrians: number, ambient_pedestrians: boolean, seed: number, model: TrafficModelPreset, calendar?: SignCalendar, timings: { [key in string]: JunctionTiming }, flows: Array<PlannedFlow>, };
+export type TrafficPlan = { population: Population, presets: Array<WeatherPreset>, events: Array<ScenarioEvent>, drivers: DriverSettings, environment: EnvironmentState, name: string, cars: number, pedestrians: number | null, walking_policy: WalkingPolicy, plaza_pedestrians: number, ambient_pedestrians: boolean, seed: number, model: TrafficModelPreset, calendar?: SignCalendar, timings: { [key in string]: JunctionTiming }, flows: Array<PlannedFlow>, };

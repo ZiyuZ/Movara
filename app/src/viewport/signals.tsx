@@ -1,18 +1,14 @@
+import type { Lights } from '@/traffic/signalPreview'
 import { useMemo } from 'react'
 import type { ThreeEvent } from '@react-three/fiber'
 import { signalIndex } from '@/lib/signals'
 import { DoubleSide } from 'three'
-import type { SignalMarker3D, WorldSnapshot } from '@/generated'
+import type { SignalMarker3D } from '@/generated'
 import { toThree } from '@/lib/coords'
 import { selectJunction } from '@/store/camera'
 import { useUI } from '@/store/uiStore'
 import type { MapProps } from './RoadNetworkMesh'
-export function phase(
-    s: SignalMarker3D,
-    id: number | undefined,
-    snap?: WorldSnapshot,
-    leftOnly = false,
-) {
+export function phase(s: SignalMarker3D, id: number | undefined, snap?: Lights, leftOnly = false) {
     if (!snap || !s.dynamic || !s.signal_group) return
     const j = snap.junction_signals.find((j) => j.junction_id === id)
     if (j?.phasing_scheme === 'ProtectedLeft' && leftOnly)
@@ -31,6 +27,7 @@ export function phase(
               : j.east_approach
     }
     const pair = j ?? snap.signals
+    if (!pair) return
     return s.signal_group === 'NorthSouth' ? pair.north_south : pair.east_west
 }
 export function pick(e: ThreeEvent<MouseEvent>, id: number | undefined) {

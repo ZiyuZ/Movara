@@ -2,7 +2,7 @@
 import type { SurfacePatchShape } from "./SurfacePatchShape";
 import type { Vec3 } from "./Vec3";
 
-export type SurfacePatch = { center: Vec3, shape: SurfacePatchShape, 
+export type SurfacePatch = { center: Vec3, shape: SurfacePatchShape,
 /**
  * Inclusive world-space bounds for the surface elevation.
  */

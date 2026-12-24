@@ -8,7 +8,10 @@ use axum::{
     Json,
     extract::{Path, State},
 };
-use movara_core::{CompiledMap, EnvironmentState, JunctionTiming, LaneKey, Vec3};
+use movara_core::simulation::population::PlannedWalk;
+use movara_core::{
+    CompiledMap, EnvironmentState, JunctionTiming, LaneKey, Vec3, World, WorldConfig,
+};
 use movara_scene::{PlanHistory, TrafficPlan, TrafficPlanSet};
 pub(crate) use reconcile::repair;
 
@@ -278,4 +281,51 @@ pub(crate) async fn preview(
         reachable: !points.is_empty(),
         points,
     }))
+}
+
+/// Preview on an empty world so moving actors never affect a plan's route.
+pub(crate) async fn walk_preview(
+    State(host): State<Host>,
+    Path(id): Path<Uuid>,
+    Json(walk): Json<PlannedWalk>,
+) -> Result<Json<RoutePreviewResponse>, ApiError> {
+    let project = host.project(id).await?;
+    let map = project.read().await.map()?.clone();
+    let points = tokio::task::spawn_blocking(move || {
+        let config = WorldConfig {
+            target_vehicle_count: 0,
+            target_pedestrian_count: Some(0),
+            target_cyclist_count: Some(0),
+            ..WorldConfig::default()
+        };
+        World::from_compiled_map(map, config, 0)?.preview_walk(&walk)
+    })
+    .await
+    .map_err(ApiError::internal)?
+    .map_err(ApiError::invalid)?
+    .map(|(_, points)| points)
+    .unwrap_or_default();
+    Ok(Json(RoutePreviewResponse {
+        reachable: points.len() >= 2,
+        points,
+    }))
+}
+
+pub(crate) async fn signal_cycle(
+    State(host): State<Host>,
+    Path((id, junction)): Path<(Uuid, u64)>,
+    Json(timing): Json<JunctionTiming>,
+) -> Result<Json<Vec<movara_core::JunctionSignalSnapshot>>, ApiError> {
+    let project = host.project(id).await?;
+    let map = project.read().await.map()?.clone();
+    let light = map
+        .network()
+        .signalized_junctions
+        .iter()
+        .find(|s| s.junction_id == junction)
+        .ok_or_else(|| ApiError::invalid("Choose a signalized junction"))?;
+    timing
+        .fixed_program(junction, light.center)
+        .map(Json)
+        .map_err(ApiError::invalid)
 }

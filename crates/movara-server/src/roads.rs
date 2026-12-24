@@ -12,8 +12,9 @@ use movara_core::{
     road_layout::{LaneSpec, RoadSpeed},
 };
 use movara_scene::{
-    AuthoredRoad, JunctionControl, LayoutEdit, ProfileGuide, ProjectAction, RoadProject,
-    SceneBuild, TaperProfile, TaperReview, TurnAdjustment, XodrExport, model::RoadTangent,
+    AuthoredRoad, JunctionControl, JunctionGeometry, LayoutEdit, ProfileGuide, ProjectAction,
+    RoadProject, SceneBuild, TaperProfile, TaperReview, TurnAdjustment, XodrExport,
+    model::RoadTangent,
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc};
@@ -43,6 +44,7 @@ pub struct RoadSummary {
     left: usize,
     right: usize,
     lanes: Vec<i32>,
+    markings: Vec<BoundaryMark>,
     width: f64,
     sidewalks: [bool; 2],
     cycleways: [Option<f64>; 2],
@@ -57,16 +59,43 @@ pub struct RoadSummary {
 }
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Serialize)]
+pub struct BoundaryMark {
+    lane: i32,
+    start: f64,
+    end: f64,
+    pattern: String,
+    color: String,
+    width: f64,
+}
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[derive(Serialize)]
+pub struct TurnOption {
+    id: String,
+    from: String,
+    visit: usize,
+    lane: i32,
+    to: String,
+    target: i32,
+    allowed: bool,
+    path: Vec<Vec3>,
+    approach: Option<movara_core::ApproachDirection>,
+    group: Option<movara_core::SignalGroup>,
+    left_only: bool,
+}
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[derive(Serialize)]
 pub struct JunctionSummary {
     id: String,
     index: u64,
     center: Vec3,
     control: Option<JunctionControl>,
+    geometry: Option<JunctionGeometry>,
     signalized: bool,
     read_only: bool,
     approaches: Vec<String>,
     turns: usize,
     prohibited: usize,
+    movements: Vec<TurnOption>,
 }
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Serialize)]
@@ -160,6 +189,29 @@ impl RoadSummary {
             tangents: r.tangents.clone(),
             left,
             right: motor.len() - left,
+            markings: section
+                .center
+                .iter()
+                .chain(section.left.iter())
+                .chain(section.right.iter())
+                .filter(|l| !imported && (l.id == 0 || l.lane_type == "driving"))
+                .flat_map(|l| {
+                    l.road_marks
+                        .iter()
+                        .enumerate()
+                        .map(move |(i, m)| BoundaryMark {
+                            lane: l.id,
+                            start: m.s_offset,
+                            end: l
+                                .road_marks
+                                .get(i + 1)
+                                .map_or(r.length, |next| next.s_offset),
+                            pattern: m.kind.clone(),
+                            color: m.color.clone(),
+                            width: m.width,
+                        })
+                })
+                .collect(),
             lanes: motor
                 .iter()
                 .filter(|l| l.lane_type == "driving")
@@ -206,6 +258,7 @@ impl RoadState {
                     index,
                     center,
                     control: None,
+                    geometry: None,
                     signalized: net
                         .signalized_junctions
                         .iter()
@@ -214,6 +267,7 @@ impl RoadState {
                     approaches: vec![],
                     turns: 0,
                     prohibited: 0,
+                    movements: vec![],
                 })
                 .collect(),
         }
@@ -273,6 +327,8 @@ impl RoadState {
                     index,
                     center,
                     control: p.junction_control(id),
+                    geometry: (!approaches.is_empty())
+                        .then(|| p.junction_geometry(id).unwrap_or_default()),
                     signalized: net
                         .signalized_junctions
                         .iter()
@@ -282,6 +338,39 @@ impl RoadState {
                     turns: links.map_or(j.connections.len(), |ls| {
                         ls.iter().filter(|l| l.via.is_some()).count()
                     }),
+                    movements: links
+                        .into_iter()
+                        .flatten()
+                        .map(|movement| {
+                            let from = &net.driving_lanes[movement.from];
+                            let to = &net.driving_lanes[movement.to];
+                            let link = &movement.link;
+                            let path = movement.via.map_or_else(
+                                || {
+                                    from.polyline
+                                        .last()
+                                        .into_iter()
+                                        .chain(to.polyline.first())
+                                        .copied()
+                                        .collect()
+                                },
+                                |via| net.driving_lanes[via].polyline.clone(),
+                            );
+                            TurnOption {
+                                id: movement.id.clone(),
+                                from: link.from.clone(),
+                                visit: link.visits[0],
+                                lane: link.lane,
+                                to: link.to.clone(),
+                                target: link.target,
+                                allowed: movement.via.is_some(),
+                                path,
+                                approach: from.approach_direction,
+                                group: from.signal_group,
+                                left_only: from.left_turn_only,
+                            }
+                        })
+                        .collect(),
                     prohibited: links.map_or(0, |ls| ls.iter().filter(|l| l.via.is_none()).count()),
                 });
             }

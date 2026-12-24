@@ -1,0 +1,122 @@
+.signal-studio {
+    --lamp-Green: #00a77d;
+    --lamp-Yellow: #f2ba43;
+    --lamp-Red: #cf5862;
+    position: absolute;
+    bottom: calc(var(--bottom) + 52px);
+    left: calc(var(--left) + 10px);
+    right: calc(var(--right) + 10px);
+    background: color-mix(in srgb, var(--background) 96%, transparent);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 5px 10px;
+    font-size: 11px;
+    transition:
+        left var(--slide),
+        right var(--slide);
+}
+.signal-studio header {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+    padding-bottom: 4px;
+}
+.signal-studio output,
+.intervals {
+    font: 11px var(--font-mono);
+}
+.cycle-grid {
+    display: grid;
+    grid-template-columns: 100px minmax(0, 1fr);
+    align-items: center;
+    row-gap: 2px;
+}
+.cycle-grid i {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    margin-right: 6px;
+    border-radius: 50%;
+}
+.intervals {
+    display: flex;
+    height: 18px;
+}
+.intervals button {
+    white-space: nowrap;
+    overflow: hidden;
+    cursor: pointer;
+    border-right: 1px solid var(--background);
+    background: var(--muted);
+}
+.intervals button[aria-pressed='true'] {
+    color: var(--primary-foreground);
+    background: var(--primary);
+}
+.intervals.lamps {
+    height: 10px;
+}
+.lamps button {
+    opacity: 0.88;
+}
+.lamps button:hover {
+    opacity: 1;
+    outline: 1px solid var(--foreground);
+}
+.lamps button[data-color='Red'] {
+    opacity: 0.34;
+}
+.scrub {
+    grid-column: 2;
+    position: relative;
+    height: 12px;
+}
+.scrub div {
+    position: absolute;
+    bottom: 9px;
+    width: 1px;
+    background: var(--foreground);
+    box-shadow: 0 0 2px var(--background);
+    pointer-events: none;
+}
+.scrub input {
+    position: absolute;
+    inset: 0;
+    cursor: ew-resize;
+    width: 100%;
+    accent-color: var(--primary);
+    height: 12px;
+}
+
+.cycle-grid span {
+    line-height: 16px;
+}
+
+.signal-studio .phase-length {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+.phase-length input {
+    height: 22px;
+    width: 46px;
+    padding: 0 4px;
+    font-size: 11px;
+    border-radius: 3px;
+}
+.signal-studio header {
+    min-height: 29px;
+}
+.signal-studio .intervals button {
+    flex-shrink: 0;
+    min-width: 0;
+}
+@media (max-width: 1050px) {
+    .signal-studio header {
+        flex-wrap: wrap;
+    }
+    .signal-studio .cycle-grid {
+        grid-template-columns: 78px minmax(0, 1fr);
+    }
+}

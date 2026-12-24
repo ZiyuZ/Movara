@@ -34,6 +34,11 @@ impl World {
         self.scenario.event_engine.statuses()
     }
 
+    /// Registered instructions, including completed and cancelled events, in execution order.
+    pub fn event_definitions(&self) -> impl Iterator<Item = &ScenarioEvent> {
+        self.scenario.event_engine.definitions()
+    }
+
     pub fn scenario_events(&self) -> &[DomainEvent] {
         &self.scenario.scenario_events
     }

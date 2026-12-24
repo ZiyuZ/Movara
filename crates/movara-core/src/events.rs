@@ -766,6 +766,8 @@ struct Registered {
     registered: f64,
     previous: bool,
     count: u32,
+    last_target: Option<EntityId>,
+    last_skip: Option<&'static str>,
     phases: [Option<f64>; 3],
     manual: bool,
     cancelled: bool,
@@ -802,6 +804,11 @@ fn phase_index(phase: EventPhase) -> usize {
 pub struct EventStatus {
     pub id: String,
     pub phase: RegistrationPhase,
+    /// Includes unsuccessful attempts which also consume the repeat budget.
+    pub attempts: u32,
+    pub last_attempt_s: Option<f64>,
+    pub target_id: Option<EntityId>,
+    pub skip_reason: Option<String>,
 }
 
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
@@ -816,6 +823,10 @@ pub enum RegistrationPhase {
 }
 
 impl EventEngine {
+    pub(crate) fn definitions(&self) -> impl Iterator<Item = &ScenarioEvent> {
+        self.events.iter().map(|entry| &entry.event)
+    }
+
     pub(crate) fn statuses(&self) -> Vec<EventStatus> {
         use RegistrationPhase::*;
         self.events
@@ -839,6 +850,13 @@ impl EventEngine {
                 EventStatus {
                     id: e.event.id.clone(),
                     phase,
+                    attempts: e.count,
+                    last_attempt_s: [e.phases[0], e.phases[2]]
+                        .into_iter()
+                        .flatten()
+                        .max_by(f64::total_cmp),
+                    target_id: e.last_target,
+                    skip_reason: e.last_skip.map(str::to_owned),
                 }
             })
             .collect()
@@ -876,6 +894,8 @@ impl EventEngine {
                 registered: now,
                 previous: false,
                 count: 0,
+                last_target: None,
+                last_skip: None,
                 phases: [None; 3],
                 manual: false,
                 cancelled: false,
@@ -1063,6 +1083,8 @@ impl EventEngine {
                 if let ActiveAction::Signal { id, .. } = &action {
                     busy_signals.insert(*id);
                 }
+                entry.last_target = target_id;
+                entry.last_skip = None;
                 entry.phases[0] = Some(now);
                 entry.running = Some(action);
                 output.push(DomainEvent::ScenarioEventTriggered {
@@ -1079,6 +1101,8 @@ impl EventEngine {
                 } else {
                     "NoQualifyingTarget"
                 };
+                entry.last_target = None;
+                entry.last_skip = Some(reason);
                 output.push(DomainEvent::ScenarioEventSkipped {
                     event_id: id.clone(),
                     reason: reason.into(),

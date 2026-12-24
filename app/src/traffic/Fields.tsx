@@ -60,7 +60,11 @@ export function Choice<T extends string>({
                     if (item) set(item)
                 }}
             >
-                <SelectTrigger size="sm" aria-label={label}>
+                <SelectTrigger
+                    size="sm"
+                    aria-label={label}
+                    title={display ? display(value) : value}
+                >
                     <SelectValue />
                 </SelectTrigger>
                 <SelectContent position="popper">
@@ -101,7 +105,7 @@ export function TimingFields({
     change,
 }: {
     timing: JunctionTiming
-    change: (v: JunctionTiming) => void
+    change: (v: Partial<JunctionTiming>) => void
 }) {
     const { t } = useTranslation()
     const field = (
@@ -117,7 +121,7 @@ export function TimingFields({
             step={0.1}
             unit="s"
             value={v[key]}
-            set={(n) => change({ ...v, [key]: n })}
+            set={(n) => change({ [key]: n })}
         />
     )
     return (
@@ -126,7 +130,7 @@ export function TimingFields({
             <Choice<PhasingScheme>
                 label={t('Phasing')}
                 value={v.phasing_scheme}
-                set={(phasing_scheme) => change({ ...v, phasing_scheme })}
+                set={(phasing_scheme) => change({ phasing_scheme })}
                 choices={['TwoPhase', 'ProtectedLeft', 'SplitApproach']}
                 display={(s) => t(s)}
             />
@@ -304,9 +308,42 @@ export function PlanFields({
             )}
             <Range
                 label={t('Heterogeneity')}
+                disabled={d.classes.length > 0}
                 value={d.heterogeneity}
                 set={(heterogeneity) => driver({ heterogeneity })}
             />
+            <fieldset disabled={p.model === 'CarlaTm'}>
+                <Choice
+                    label={t('Queue reaction')}
+                    choices={['Driver style', 'Fixed delay', 'No extra delay']}
+                    display={(v) => t(v)}
+                    value={
+                        d.queue_reaction_s == null
+                            ? 'Driver style'
+                            : d.queue_reaction_s === 0
+                              ? 'No extra delay'
+                              : 'Fixed delay'
+                    }
+                    set={(v) =>
+                        driver({
+                            queue_reaction_s:
+                                v === 'Driver style' ? null : v === 'No extra delay' ? 0 : 0.4,
+                        })
+                    }
+                />
+                {d.queue_reaction_s != null && d.queue_reaction_s > 0 && (
+                    <Numeric
+                        label={t('Reaction time')}
+                        unit="s"
+                        step={0.05}
+                        min={0}
+                        max={5}
+                        value={d.queue_reaction_s}
+                        set={(queue_reaction_s) => driver({ queue_reaction_s })}
+                    />
+                )}
+            </fieldset>
+            <p className="field-note">{t('Queue explanation')}</p>
             <Numeric
                 label={t('Cruise speed')}
                 unit="m/s"

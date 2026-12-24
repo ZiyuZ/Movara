@@ -6,6 +6,7 @@ mod view;
 use clap::Parser;
 use reqwest::Method;
 use serde_json::{Value as V, json};
+use std::io::{self, Write};
 use std::{fs, path::PathBuf, time::Duration};
 use uuid::Uuid;
 
@@ -252,12 +253,20 @@ async fn main() -> std::process::ExitCode {
     let compact = cli.options.json || matches!(cli.action, Action::Query(_));
     match run(cli).await {
         Ok(v) => {
-            if compact {
-                println!("{v}")
+            let mut out = io::stdout().lock();
+            let result = if compact {
+                writeln!(out, "{v}")
             } else {
-                println!("{v:#}")
+                writeln!(out, "{v:#}")
+            };
+            match result.and_then(|_| out.flush()) {
+                Ok(()) => std::process::ExitCode::SUCCESS,
+                Err(e) if e.kind() == io::ErrorKind::BrokenPipe => std::process::ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("{e}");
+                    std::process::ExitCode::FAILURE
+                }
             }
-            std::process::ExitCode::SUCCESS
         }
         Err(e) => {
             eprintln!("{e}");

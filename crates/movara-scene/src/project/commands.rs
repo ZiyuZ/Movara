@@ -111,7 +111,6 @@ pub enum LayoutEdit {
         id: String,
         approaches: Vec<ApproachLayout>,
     },
-    #[cfg_attr(feature = "ts-export", ts(skip))]
     JunctionGeometry {
         id: String,
         geometry: Option<JunctionGeometry>,

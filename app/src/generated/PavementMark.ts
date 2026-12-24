@@ -5,7 +5,7 @@ import type { Vec3 } from "./Vec3";
 /**
  * Painted symbols exported as road objects, independent of right-of-way rules.
  */
-export type PavementMark = { 
+export type PavementMark = {
 /**
  * Closed paint polygons, expressed in world coordinates.
  */

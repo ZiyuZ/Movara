@@ -221,21 +221,25 @@ impl Vehicle {
         gap: f64,
         leader_speed: f64,
         dt: f64,
-        length: f64,
+        queue_reaction_s: Option<f64>,
     ) -> bool {
-        let reaction = match self.driver_profile.style {
+        let reaction = queue_reaction_s.unwrap_or(match self.driver_profile.style {
             DriverStyle::Cautious => 0.6,
             DriverStyle::Standard => 0.4,
             DriverStyle::Aggressive => 0.25,
             DriverStyle::SlowReaction => 0.65,
-        };
-        if red && remaining <= 36.5 && self.speed == 0.0 && gap <= length + 9.0 {
+        });
+        if reaction == 0.0 {
+            return false;
+        }
+        // The native braking model can approach standstill asymptotically.
+        if red && remaining <= 36.5 && self.speed < 0.001 && gap <= 9.0 {
             self.departure_delay_s = Some(reaction);
         }
         let Some(delay) = self.departure_delay_s else {
             return false;
         };
-        if red || (gap <= length + 9.0 && leader_speed < 0.15) {
+        if red || (gap <= 9.0 && leader_speed < 0.15) {
             self.departure_delay_s = Some(reaction);
             return true;
         }

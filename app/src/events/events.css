@@ -1,0 +1,177 @@
+.event-editor {
+    min-width: 0;
+}
+.event-editor [data-slot='select-value'] {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.event-commit {
+    position: sticky;
+    bottom: -1px;
+    margin: 10px -4px -4px;
+    padding: 7px 4px 4px;
+    background: var(--background);
+    border-top: 1px solid var(--border);
+    z-index: 1;
+}
+.event-strip {
+    position: absolute;
+    inset: auto calc(var(--right) + 10px) calc(var(--bottom) + 52px) calc(var(--left) + 10px);
+    background: color-mix(in srgb, var(--background) 96%, transparent);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    font-size: 11px;
+    padding: 5px 10px 7px;
+    transition:
+        left var(--slide),
+        right var(--slide);
+}
+.event-strip header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+.event-strip header strong {
+    font-weight: 600;
+    color: var(--foreground);
+}
+.event-tracks {
+    max-height: 132px;
+    overflow: auto;
+}
+.event-track {
+    display: grid;
+    grid-template-columns: clamp(76px, 23%, 170px) 1fr 52px;
+    align-items: center;
+    gap: 8px;
+    min-height: 23px;
+}
+.event-track .rail {
+    position: relative;
+    height: 18px;
+    background: repeating-linear-gradient(to right, var(--border) 0 1px, transparent 1px 20%);
+    border-right: 1px solid var(--border);
+}
+.event-track .rail:before {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 9px;
+    height: 1px;
+    background: var(--border);
+}
+.event-track .duration {
+    position: absolute;
+    top: 6px;
+    height: 7px;
+    background: color-mix(in srgb, var(--primary) 30%, transparent);
+}
+.event-track .keyframe {
+    position: absolute;
+    top: 1px;
+    translate: -50%;
+    width: 16px;
+    height: 16px;
+    touch-action: none;
+    cursor: ew-resize;
+}
+.event-track .keyframe:before {
+    content: '';
+    display: block;
+    margin: auto;
+    width: 9px;
+    height: 9px;
+    rotate: 45deg;
+    background: var(--muted-foreground);
+    border: 1px solid var(--background);
+}
+.event-track.active .keyframe:before {
+    background: var(--primary);
+    width: 12px;
+    height: 12px;
+}
+.event-track.active {
+    color: var(--primary);
+    font-weight: 600;
+}
+.event-track small,
+.event-track output {
+    font: 10px var(--font-mono);
+    text-align: right;
+}
+.event-track .ruler {
+    display: flex;
+    justify-content: space-between;
+    color: var(--muted-foreground);
+}
+.event-track .condition {
+    font-size: 11px;
+    color: var(--muted-foreground);
+}
+.event-card {
+    padding: 7px 0;
+    border-top: 1px solid var(--border);
+    line-height: 1.5;
+}
+.event-card b {
+    font-weight: 550;
+    overflow-wrap: anywhere;
+    min-width: 0;
+}
+.event-card small {
+    font-size: 10px;
+}
+.event-card .phase {
+    font-size: 10px;
+    color: var(--primary);
+    margin-left: auto;
+    flex-shrink: 0;
+}
+.event-card .phase[data-phase='Skipped'] {
+    color: var(--destructive);
+}
+.condition-group {
+    padding-left: 7px;
+    border-left: 2px solid var(--border);
+    margin: 5px 0;
+}
+.condition-group section + section {
+    border-top: 1px solid var(--border);
+    padding-top: 5px;
+    margin-top: 5px;
+}
+.plans[inert] {
+    opacity: 0.62;
+}
+.traffic-fields .event-editor .field {
+    grid-template-columns: minmax(0, 38%) minmax(0, 1fr);
+}
+.event-track:first-child {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--background);
+}
+.event-track.active {
+    scroll-margin-top: 24px;
+}
+
+/* Keep the picked point visible even for small zones at city scale. */
+.event-pin {
+    translate: 0 -24px;
+}
+.event-pin::after {
+    content: '';
+    position: absolute;
+    top: calc(50% + 24px);
+    left: 50%;
+    translate: -50% -50%;
+    width: 7px;
+    height: 7px;
+    border: 1px solid white;
+    border-radius: 50%;
+    background: inherit;
+    box-shadow: 0 0 0 1px #1117;
+}

@@ -1,5 +1,8 @@
 import type {
     Frame,
+    WaitTrace,
+    JunctionTiming,JunctionSignalSnapshot,
+    ScenarioEvent,
     TaperReview,
     RoadState,
     RoadEdits,
@@ -9,6 +12,8 @@ import type {
     HistoryRequest,
     TrafficPlansState,
     TrafficWrite,
+    TrafficVersion,
+    PlannedWalk,
     RoutePreviewRequest,
     RoutePreviewResponse,
     HealthResponse,
@@ -25,21 +30,25 @@ export const apiBase = new URL('/api/', import.meta.env.VITE_SERVER_URL || windo
 export class InvalidRequest extends Error {}
 export class VersionConflict extends Error {}
 
-async function request(
-    path: string,
-    method = 'GET',
-    body?:
-        | Source
-        | SessionRequest
-        | ResetRequest
-        | TrafficWrite
-        | RoutePreviewRequest
-        | HistoryRequest
-        | RoadEdits
-        | RoadHistory,
-) {
+export const sameTrafficVersion = (a: TrafficVersion, b: TrafficVersion) =>
+    a.revision === b.revision && a.traffic_revision === b.traffic_revision
+
+type RequestBody =
+    | JunctionTiming
+    | Source
+    | SessionRequest
+    | ResetRequest
+    | TrafficWrite
+    | PlannedWalk
+    | RoutePreviewRequest
+    | HistoryRequest
+    | RoadEdits
+    | RoadHistory
+
+async function request(path: string, method = 'GET', body?: RequestBody, signal?: AbortSignal) {
     const response = await fetch(new URL(path, apiBase), {
         method,
+        signal,
         headers: body ? { 'Content-Type': 'application/json' } : undefined,
         body: JSON.stringify(body),
     })
@@ -57,21 +66,10 @@ async function request(
     return response
 }
 
-async function get<T>(path: string): Promise<T> {
-    return (await request(path)).json()
+async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
+    return (await request(path, 'GET', undefined, signal)).json()
 }
-async function post<T>(
-    path: string,
-    input:
-        | Source
-        | SessionRequest
-        | ResetRequest
-        | TrafficWrite
-        | RoutePreviewRequest
-        | HistoryRequest
-        | RoadEdits
-        | RoadHistory,
-): Promise<T> {
+async function post<T>(path: string, input: RequestBody): Promise<T> {
     return (await request(path, 'POST', input)).json()
 }
 
@@ -84,6 +82,10 @@ export async function deleteProject(id: string) {
 }
 export const sessions = () => get<SessionInfo[]>('sessions')
 export const createSession = (input: SessionRequest) => post<Frame>('sessions', input)
+export const getSessionEvents = (id: string, signal: AbortSignal) =>
+    get<ScenarioEvent[]>(`sessions/${id}/events`, signal)
+export const getWaitTrace = (session: string, vehicle: number, signal: AbortSignal) =>
+    get<WaitTrace>(`sessions/${session}/wait-trace/${vehicle}`, signal)
 export const getSession = (id: string) => get<Frame>(`sessions/${id}`)
 export const resetSession = (id: string, run_id: string) =>
     post<Frame>(`sessions/${id}/reset`, { run_id })
@@ -98,6 +100,8 @@ export async function putTrafficPlans(id: string, input: TrafficWrite): Promise<
 }
 export const moveTrafficHistory = (id: string, input: HistoryRequest) =>
     post<TrafficPlansState>(plansPath(id) + '/history', input)
+export const previewWalk = (id: string, walk: PlannedWalk) =>
+    post<RoutePreviewResponse>(`projects/${id}/walk-preview`, walk)
 export const previewRoute = (id: string, endpoints: RoutePreviewRequest) =>
     post<RoutePreviewResponse>(`projects/${id}/route-preview`, endpoints)
 
@@ -113,3 +117,5 @@ export const exportXodr = (id: string) => get<XodrExport>(`projects/${id}/export
 
 export const reviewTapers = (id: string, revision: number, speed: number) =>
     get<TaperReview[]>(`projects/${id}/review/tapers?design_kmh=${speed}&revision=${revision}`)
+
+export const signalCycle=(id:string,junction:number,timing:JunctionTiming)=>post<JunctionSignalSnapshot[]>(`projects/${id}/signal-cycle/${junction}`,timing)

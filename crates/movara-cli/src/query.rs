@@ -55,6 +55,7 @@ pub enum Query {
         junction: Option<u64>,
     },
     Contacts,
+    Events,
     WaitChain {
         #[arg(long)]
         entity: u64,
@@ -114,6 +115,9 @@ impl Query {
             Self::Geometry { .. } => {
                 api.get(&format!("{}/network-view", api.project().await?))
                     .await?
+            }
+            Self::Events => {
+                return api.get(&format!("{}/events", api.session().await?)).await;
             }
             Self::WaitChain { entity } => {
                 return api
@@ -237,7 +241,7 @@ impl Query {
                         && nearby(near, radius, &e["pose"]["position"])
                 })
             }
-            Self::WaitChain { .. } => unreachable!(),
+            Self::Events | Self::WaitChain { .. } => unreachable!(),
         }
     }
 }

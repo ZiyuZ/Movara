@@ -1,9 +1,10 @@
+import { lightState, type Lights } from '@/traffic/signalPreview'
 import { poleSites } from './signalSites'
 import { initInstanceColors } from './instanceColors'
 import { useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { Color, DoubleSide, InstancedMesh, Object3D, Vector3, type Matrix4 } from 'three'
-import type { SignalColor, TrafficSign, WorldSnapshot } from '@/generated'
+import type { SignalColor, TrafficSign } from '@/generated'
 import { useUI } from '@/store/uiStore'
 import { useCamera } from '@/store/camera'
 import { frameBuffer } from '@/store/frameBuffer'
@@ -19,7 +20,7 @@ const colors = {
 }
 const bulbs: SignalColor[] = ['Red', 'Yellow', 'Green']
 const off = new Color('#232932')
-type Instance = { id?: number; matrix: Matrix4; light?: (snap?: WorldSnapshot) => Color }
+type Instance = { id?: number; matrix: Matrix4; light?: (snap?: Lights) => Color }
 function Batch({
     items,
     name,
@@ -42,8 +43,10 @@ function Batch({
     useFrame(() => {
         if (!active || !items[0]?.light || !mesh.current) return
         const mode = useUI.getState().mode
-        const snap =
-            mode === 'drive' || mode === 'simulate' ? frameBuffer.latest()?.snapshot : undefined
+        const snap = lightState(
+            mode,
+            mode === 'drive' || mode === 'simulate' ? frameBuffer.latest()?.snapshot : undefined,
+        )
         const m = mesh.current
         for (let i = 0; i < items.length; i++) m.setColorAt(i, items[i].light!(snap))
         if (m.instanceColor) m.instanceColor.needsUpdate = true

@@ -45,6 +45,7 @@ movara view open-session "$session"
 movara sim step --count 15
 movara query entities --kind vehicle --fields id,speed,pose
 movara query wait-chain --entity 1
+movara query events --fields id,trigger,action
 movara drive take --entity 2
 movara drive control --throttle 0.5 --signal left --steps 5
 movara drive handback

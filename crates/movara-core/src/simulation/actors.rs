@@ -79,6 +79,9 @@ pub struct WorldConfig {
     /// Strength of per-driver variation in `[0, 1]`.
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub heterogeneity: f64,
+    /// Extra wait after a stopped leader starts at a signal. None follows driver style.
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+    pub queue_reaction_s: Option<f64>,
     /// Explicit cyclist population; the default derives it from suitable roads.
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub target_cyclist_count: Option<usize>,
@@ -109,6 +112,15 @@ impl WorldConfig {
         ] {
             positive_parameter(field, value)?;
         }
+        if self
+            .queue_reaction_s
+            .is_some_and(|s| !(0.0..=5.0).contains(&s))
+        {
+            return Err(CoreError::InvalidParameter {
+                field: "queue_reaction_s".into(),
+                reason: "Choose a queue reaction time from 0 to 5 seconds".into(),
+            });
+        }
         self.walking_policy.validate()?;
         if self.plaza_pedestrians > 120 {
             return Err(map_error("Choose at most 120 plaza pedestrians"));
@@ -129,6 +141,7 @@ impl Default for WorldConfig {
             vehicle_height: 1.5,
             traffic_model: TrafficModelPreset::default(),
             heterogeneity: 0.35,
+            queue_reaction_s: None,
             target_cyclist_count: None,
             pedestrian_model: PedestrianModel::default(),
             target_pedestrian_count: None,

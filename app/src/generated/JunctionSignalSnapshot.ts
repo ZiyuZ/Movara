@@ -5,11 +5,11 @@ import type { JunctionTiming } from "./JunctionTiming";
 import type { PhasingScheme } from "./PhasingScheme";
 import type { SignalColor } from "./SignalColor";
 
-export type JunctionSignalSnapshot = { junction_id: number, x: number, y: number, z: number, phasing_scheme: PhasingScheme, north_south: SignalColor, east_west: SignalColor, walk_north_south: SignalColor, walk_east_west: SignalColor, north_south_left: SignalColor, east_west_left: SignalColor, north_approach: SignalColor, south_approach: SignalColor, east_approach: SignalColor, west_approach: SignalColor, phase: JunctionPhase, 
+export type JunctionSignalSnapshot = { junction_id: number, x: number, y: number, z: number, phasing_scheme: PhasingScheme, north_south: SignalColor, east_west: SignalColor, walk_north_south: SignalColor, walk_east_west: SignalColor, north_south_left: SignalColor, east_west_left: SignalColor, north_approach: SignalColor, south_approach: SignalColor, east_approach: SignalColor, west_approach: SignalColor, phase: JunctionPhase,
 /**
  * Seconds until the scheduled transition. Held phases have no countdown.
  */
-remaining_s: number | null, timing: JunctionTiming, override_mode: JunctionSignalOverride, ns_queue: number, ew_queue: number, ns_left_queue: number, ew_left_queue: number, 
+remaining_s: number | null, timing: JunctionTiming, override_mode: JunctionSignalOverride, ns_queue: number, ew_queue: number, ns_left_queue: number, ew_left_queue: number,
 /**
  * Cumulative vehicle-seconds of queueing since simulation start.
  */

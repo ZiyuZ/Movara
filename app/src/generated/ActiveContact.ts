@@ -6,7 +6,7 @@ import type { Vec3 } from "./Vec3";
 /**
  * Active contact process. The controlled vehicle is first for ego contacts.
  */
-export type ActiveContact = { id: ContactId, first: EntityId, second: EntityId, 
+export type ActiveContact = { id: ContactId, first: EntityId, second: EntityId,
 /**
  * Midpoint of the two body centers when contact began, in core coordinates.
  */

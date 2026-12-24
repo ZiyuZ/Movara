@@ -201,6 +201,30 @@ impl JunctionTiming {
         Ok(())
     }
 
+    /// A full fixed-time program in phase order, before the clock offset.
+    /// Each snapshot starts at the beginning of an interval, including zero-length clearances.
+    pub fn fixed_program(
+        self,
+        id: u64,
+        center: crate::Vec3,
+    ) -> Result<Vec<JunctionSignalSnapshot>, CoreError> {
+        let mut controller =
+            JunctionSignalController::new_with_elevation([(id, center.x, center.y, center.z)]);
+        self.validate()?;
+        let state = controller.junction_mut(id)?;
+        state.timing = self;
+        state.enter(self.phasing_scheme.first_green());
+        let mut program = Vec::with_capacity(self.phasing_scheme.cycle_phase_count());
+        for _ in 0..self.phasing_scheme.cycle_phase_count() {
+            let mut snapshot = controller.snapshots().remove(0);
+            let state = controller.junction_mut(id)?;
+            snapshot.remaining_s = Some(state.fixed_duration());
+            program.push(snapshot);
+            state.enter(state.phase.next(self.phasing_scheme));
+        }
+        Ok(program)
+    }
+
     fn cycle(self) -> f64 {
         let clearance = self.yellow_s + self.all_red_s;
         match self.phasing_scheme {
@@ -715,8 +739,8 @@ impl JunctionState {
     fn initialize_offset(&mut self) {
         self.enter(self.timing.phasing_scheme.first_green());
         let mut elapsed = (-self.timing.offset_s).rem_euclid(self.timing.cycle());
-        while elapsed >= self.fixed_duration() {
-            elapsed -= self.fixed_duration();
+        while elapsed + 1e-10 >= self.fixed_duration() {
+            elapsed = (elapsed - self.fixed_duration()).max(0.);
             self.enter(self.phase.next(self.timing.phasing_scheme));
         }
         self.elapsed = elapsed;
@@ -739,7 +763,8 @@ impl JunctionState {
                     self.gap + advance
                 };
             }
-            if advance < remaining || self.held() {
+            // A picosecond of residual time must not keep the old lamp for another tick.
+            if remaining - advance > 1e-10 || self.held() {
                 break;
             }
             dt -= advance;

@@ -7,7 +7,7 @@
 ## 设计目标
 
 1. **三要素统一抽象**：将任意交通突发事件、局部天气突变与信号故障统一拆解为**触发条件（`Trigger`）**、**作用目标（`TargetSelector`）**与**执行动作（`EventAction`）**三部分，避免为单一场景硬编码独立分支。
-2. **共用事件注册表**。`scenario.json` 和运行中提交的事件由同一套 `EventEngine` 执行。
+2. **共用事件注册表**。交通方案、`scenario.json` 和运行中提交的事件由同一套 `EventEngine` 执行。
 3. **写实与调试模式显式可控**：通过目标解析策略区分“仅使用当前真实存在的周边主体”与“无合规主体时在安全位置自动生成”。科研统计与高危交互演示在同一套动作实现下保持各自语义清晰。
 4. **确定性与可复现**：事件条件求值、目标筛选与临时主体生成均运行在固定逻辑步内，使用基于运行种子与事件标识派生的独立随机源，确保相同输入与种子在无头批跑与客户端中结果一致。
 
@@ -19,12 +19,9 @@
 
 ### 触发边沿与生命周期
 
-每条注册到 `EventEngine` 的事件维护独立的运行时状态：
+客户端从 `WorldSnapshot.event_statuses` 读取每条事件的当前阶段。事件注册后处于 `Armed`。手动请求进入 `Queued`，持续动作进入 `Running`。仍有剩余次数的事件可再次进入 `Armed`，用完次数后显示 `Completed` 或 `Skipped`。主动取消后显示 `Cancelled`。
 
-- `prev_condition: bool`：上一逻辑步的条件真值，用于上升沿判定。
-- `fire_count: u32`：累计触发次数，达到 `max_fires` 后自动进入 `Exhausted` 终态。
-- `last_fire_time_s: Option<f64>`：上次触发的逻辑时刻，用于 `cooldown_s` 冷却检查与事件链延时计算。
-- `last_completed_time_s: Option<f64>`：上次动作完成时刻，供下游 `AfterEvent` 衔接。
+触发和跳过均计入 `attempts`，并从该次尝试的仿真时刻 `last_attempt_s` 计算冷却间隔。条件在运动更新前求值，包含执行结果的快照记录本步结束时刻。按步复盘应以领域事件所在的步号定位。
 
 边沿语义说明如下：
 
@@ -213,10 +210,8 @@ cargo test -p movara-core --test occluded_crossing -- --nocapture
 
 [路网事件测试](../../../crates/movara-core/tests/scenario_events.rs)覆盖分层区域天气、事件链、车辆切入与行人突穿。[会话测试](../../../crates/movara-server/tests/road_session.rs)核对初始事件和 WebSocket 命令共用注册表，重置时只恢复启动输入。
 
-## 客户端 Debug 面板集成边界
+## 工作台与会话
 
-计划中的事件面板通过 `EventEngine` 注册、触发和查询事件。界面应提供以下操作。
+[交通方案的实验事件](../workbench.md#实验事件编排)随工程保存。方案校验会遍历 `AllOf`、`AnyOf` 和 `Not` 内嵌的前序事件引用，并拒绝缺失前序或循环依赖。会话重置时恢复创建时的定义和顺序。
 
-1. **模式开关**：面板顶部提供 `Resolution` 切换选项，支持在 `Existing Only`（仅使用周边真实主体）与 `Existing or Spawn`（无合规主体时安全生成，调试默认）之间切换。
-2. **预置事件按钮**：启动场景后自动注册一组 `Trigger::Manual` 且允许重复触发的调试事件（行人鬼探头、相邻车加塞、前车急刹、投放抛洒物、团雾突变、路口信号全红）。点击按钮直接发送 `TriggerScenarioEventNow`。
-3. **即时反馈**：订阅并显示内核返回的 `ScenarioEventTriggered`（提示命中实体 ID 及是否为临时生成）与 `ScenarioEventSkipped`（提示跳过原因），帮助操作者即时确认场景状态。
+在「仿真 → 事件」中，操作者可为当前运行注册额外定义、触发或取消事件。晚加入的观察端通过 `GET /api/sessions/{id}/events` 或 `movara query events` 读取定义，结合快照查看最新执行结果。回放定位使用本窗口记录的触发或跳过步号。

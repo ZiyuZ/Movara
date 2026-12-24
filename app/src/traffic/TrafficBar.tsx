@@ -6,14 +6,15 @@ import { Button } from '@/components/ui/button'
 
 export function TrafficBar({ data }: { data: WorkspaceData }) {
     const { t } = useTranslation()
-    const { state, plan, save, pending, draft } = data.traffic
+    const { state, plan, save, pending, draft, walk } = data.traffic
+    const editing = !!draft || walk.dirty || data.traffic.eventDirty
     return (
         <div className="bar subbar">
             <div className="flex items-center gap-1">
                 <Hint label={t('Undo') + ' · Ctrl+Z'}>
                     <Button
                         aria-label={t('Undo')}
-                        disabled={!state?.can_undo || pending || !!draft}
+                        disabled={!state?.can_undo || pending || editing}
                         variant="ghost"
                         size="icon-xs"
                         onClick={() => save(false)}
@@ -24,7 +25,7 @@ export function TrafficBar({ data }: { data: WorkspaceData }) {
                 <Hint label={t('Redo') + ' · Ctrl+Shift+Z'}>
                     <Button
                         aria-label={t('Redo')}
-                        disabled={!state?.can_redo || pending || !!draft}
+                        disabled={!state?.can_redo || pending || editing}
                         variant="ghost"
                         size="icon-xs"
                         onClick={() => save(true)}
@@ -37,7 +38,7 @@ export function TrafficBar({ data }: { data: WorkspaceData }) {
             </div>
             <Button
                 size="xs"
-                disabled={!state || pending || !!draft || data.create.isPending}
+                disabled={!state || pending || editing || data.create.isPending}
                 onClick={() => state && data.create.mutate({ plan_index: state.plans.active })}
             >
                 <Play />

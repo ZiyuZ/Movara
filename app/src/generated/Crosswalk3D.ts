@@ -6,19 +6,19 @@ import type { Vec3 } from "./Vec3";
 /**
  * A traversable strip across the carriageway or a simple painted rectangle.
  */
-export type Crosswalk3D = { 
+export type Crosswalk3D = {
 /**
  * Explicit road-object rings in world coordinates, with implicit closing edges.
  */
-contours?: Array<Array<Vec3>>, 
+contours?: Array<Array<Vec3>>,
 /**
  * Ordered three-dimensional samples of the crossing strip, before lateral passing offsets.
  */
-centerline?: Array<Vec3>, 
+centerline?: Array<Vec3>,
 /**
  * Explicit landing stations on the linked sidewalks, distinct from the strip endpoints.
  */
-landing_points?: [Vec3, Vec3], 
+landing_points?: [Vec3, Vec3],
 /**
  * Sidewalk indices, ordered from the start to the end of the crossing.
  */

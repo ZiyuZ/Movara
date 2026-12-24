@@ -10,15 +10,15 @@ import type { Vec3 } from "./Vec3";
 /**
  * 3D traffic signal marker derived from OpenDRIVE `<signal>`.
  */
-export type SignalMarker3D = { stop_line: boolean, id: string, name: string, position: Vec3, heading: number, dynamic: boolean, 
+export type SignalMarker3D = { stop_line: boolean, id: string, name: string, position: Vec3, heading: number, dynamic: boolean,
 /**
  * Height of the signal's reference point above the road surface.
  */
-z_offset: number, sign: TrafficSign | null, conditional?: ConditionalSign, junction_id?: number | null, approach?: ApproachDirection | null, approach_lanes?: Array<SignalLane>, 
+z_offset: number, sign: TrafficSign | null, conditional?: ConditionalSign, junction_id?: number | null, approach?: ApproachDirection | null, approach_lanes?: Array<SignalLane>,
 /**
  * Indices into RoadNetwork::driving_lanes at the signal station.
  */
-lane_indices: Array<number>, road_s: number, references?: Array<SignalReference>, 
+lane_indices: Array<number>, road_s: number, references?: Array<SignalReference>,
 /**
  * Assigned phase group for dynamic traffic lights (`None` for static signs).
  */

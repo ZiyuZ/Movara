@@ -1,3 +1,8 @@
+import { ProfileChart, fixedKnot } from './ProfileChart'
+import { Maximize2 } from 'lucide-react'
+import { Markings, TurnEditor, ApproachSigns, JunctionLayout } from './Boundaries'
+import { useUI } from '@/store/uiStore'
+import { selectJunction } from '@/store/camera'
 import { useQuery } from '@tanstack/react-query'
 import { reviewTapers } from '@/api/http'
 import { navigate } from '@/store/camera'
@@ -202,15 +207,6 @@ function Profile({
 }) {
     const { t } = useTranslation()
     const points = g.points
-    const heights = points.flatMap(([s, z, g], i) => [
-        z,
-        z + (g * ((points[i + 1]?.[0] ?? s) - s)) / 300,
-        z - (g * (s - (points[i - 1]?.[0] ?? s))) / 300,
-    ])
-    const min = Math.min(...heights),
-        max = Math.max(...heights)
-    const x = (s: number) => 5 + (190 * s) / r.length
-    const y = (z: number) => 36 - (52 * (z - (min + max) / 2)) / Math.max(max - min, 1)
     function apply(points: ProfileGuide['points']) {
         editor.submit([{ kind: 'road_profile', id: r.id, points }])
     }
@@ -247,6 +243,15 @@ function Profile({
             <h4>
                 {t('Elevation profile')}
                 <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    aria-pressed={editor.profileOpen}
+                    aria-label={t('Expand profile')}
+                    onClick={() => editor.showProfile(!editor.profileOpen)}
+                >
+                    <Maximize2 />
+                </Button>
+                <Button
                     variant="ghost"
                     size="icon-xs"
                     className="ml-auto"
@@ -257,58 +262,14 @@ function Profile({
                     <Plus />
                 </Button>
             </h4>
-            <svg
-                viewBox="0 0 200 72"
-                className="w-full bg-muted/60"
-                role="img"
-                aria-label={t('Elevation profile')}
-            >
-                {g.levels.map(([a, b]) => (
-                    <rect
-                        key={a}
-                        x={x(a)}
-                        width={x(b) - x(a)}
-                        height="72"
-                        fill="currentColor"
-                        opacity=".07"
-                    />
-                ))}
-                <path
-                    d={points
-                        .map(([s, z, g], i) => {
-                            if (!i) return 'M' + x(s) + ' ' + y(z)
-                            const [start, h, prev] = points[i - 1],
-                                dx = (s - start) / 3
-                            return (
-                                'C' +
-                                [
-                                    x(start + dx),
-                                    y(h + (prev * dx) / 100),
-                                    x(s - dx),
-                                    y(z - (g * dx) / 100),
-                                    x(s),
-                                    y(z),
-                                ].join(' ')
-                            )
-                        })
-                        .join(' ')}
-                    fill="none"
-                    stroke="var(--primary)"
-                    strokeWidth="1.6"
-                />
-                {points.map(([s, z]) => (
-                    <circle key={s} cx={x(s)} cy={y(z)} r={2.7} fill="var(--primary)" />
-                ))}
-            </svg>
+            <ProfileChart editor={editor} key={editor.state?.revision} />
             <div className="profile-row text-muted-foreground">
                 <span>{t('Station')}</span>
                 <span>{t('Height')}</span>
                 <span>{t('Grade')}</span>
             </div>
             {points.map(([s, z, grade], i) => {
-                const flat = level(s),
-                    locked =
-                        flat || (i === 0 && g.fixed[0]) || (i === points.length - 1 && g.fixed[1])
+                const locked = fixedKnot(g, i)
                 return (
                     <div className="profile-row" key={s}>
                         <small>{s.toFixed(1)} m</small>
@@ -532,6 +493,32 @@ function RoadProperties({ editor, road: r }: { editor: RoadEditor; road: RoadSum
                         <small>{Math.round(r.speed_mps * 3.6)} km/h</small>
                     </div>
                 )}
+                {!r.imported && !r.roundabout && (
+                    <>
+                        <div className="flex gap-1 my-1">
+                            <Button
+                                size="xs"
+                                variant="outline"
+                                disabled={editor.pending}
+                                onClick={() => editor.setTool('prepend')}
+                            >
+                                {t('Extend start')}
+                            </Button>
+                            <Button
+                                size="xs"
+                                variant="outline"
+                                disabled={editor.pending}
+                                onClick={() => editor.setTool('extend')}
+                            >
+                                {t('Extend end')}
+                            </Button>
+                        </div>
+                        <details>
+                            <summary>{t('Lane markings')}</summary>
+                            <Markings key={editor.state?.revision} road={r} editor={editor} />
+                        </details>
+                    </>
+                )}
                 {r.profile && <Profile guide={r.profile} road={r} editor={editor} />}
                 {!r.imported && !r.roundabout && (
                     <>
@@ -621,7 +608,7 @@ function JunctionProperties({
               : j.control
                 ? 'approaches'
                 : 'auto'
-    if (value === 'approaches') options.push(value)
+    if (j.movements.length || value === 'approaches') options.push('approaches')
     return (
         <>
             <h4>
@@ -634,17 +621,20 @@ function JunctionProperties({
                     value={value}
                     display={(v) => labels[v] ?? t('Yield') + ' · R' + v.slice(6)}
                     set={(v) => {
-                        if (v === 'approaches') return
                         const control =
-                            v === 'auto'
-                                ? null
-                                : v === 'signals' || v === 'uncontrolled' || v === 'all_stop'
-                                  ? v
-                                  : { yield: { road: v.slice(6) } }
+                            v === 'approaches'
+                                ? { approaches: { signs: [] } }
+                                : v === 'auto'
+                                  ? null
+                                  : v === 'signals' || v === 'uncontrolled' || v === 'all_stop'
+                                    ? v
+                                    : { yield: { road: v.slice(6) } }
                         editor.submit([{ kind: 'junction_control', id: j.id, control }])
                     }}
                 />
+                <ApproachSigns j={j} editor={editor} />
             </fieldset>
+            <JunctionLayout j={j} editor={editor} />
             <div className="property">
                 {t('Traffic lights')}
                 <span>{t(j.signalized ? 'Enabled' : 'Disabled')}</span>
@@ -657,6 +647,19 @@ function JunctionProperties({
                 {t('Prohibited turns')}
                 <small>{j.prohibited}</small>
             </div>
+            {j.signalized && (
+                <Button
+                    size="xs"
+                    className="w-full mt-1"
+                    onClick={() => {
+                        useUI.getState().switchMode('traffic')
+                        selectJunction(j.index, 2)
+                    }}
+                >
+                    {t('Edit signal cycle')}
+                </Button>
+            )}
+            <TurnEditor j={j} editor={editor} />
             <h4>{t('Approaches')}</h4>
             {j.approaches.map((id) => (
                 <Button

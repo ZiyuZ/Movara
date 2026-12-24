@@ -1,5 +1,10 @@
+import { useUI } from '@/store/uiStore'
+import { SignalInspector } from './SignalStudio'
+import { PlanEvents, PlanEventEditor } from '@/events/PlanEvents'
+import { WalkFields } from './WalkFields'
+import { PlanOptions } from './PlanOptions'
 import { useRef } from 'react'
-import { Copy, Plus, Trash2, Route, TrafficCone, Layers, MapPin } from 'lucide-react'
+import { Copy, Plus, Trash2, Footprints, Route, TrafficCone, Layers, MapPin } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { flowKey } from './useTraffic'
 import type { LaneKey, PlannedFlow } from '@/generated'
@@ -9,7 +14,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { selectJunction, navigate } from '@/store/camera'
 import { diagnostic } from '@/i18n'
-import { PlanFields, TimingFields, Choice, Numeric } from './Fields'
+import { PlanFields, Choice, Numeric } from './Fields'
 import './traffic.css'
 
 type Props = { data: WorkspaceData }
@@ -57,6 +62,15 @@ export function TrafficOutline({ data }: Props) {
             </aside>
         )
     const { plans, active } = state.plans
+    const { walk } = data.traffic
+    const walkers = plan.population.walkers
+    const addWalk = () => {
+        let n = 1
+        const prefix = t('Pedestrian route') + ' '
+        while (walkers.some((w) => w.name === prefix + n)) n++
+        inspect()
+        walk.begin(state.version, prefix + n)
+    }
     const add = (copy: boolean) => {
         inspect()
         let n = 1
@@ -83,7 +97,7 @@ export function TrafficOutline({ data }: Props) {
     return (
         <aside>
             <h2>{data.active?.name}</h2>
-            <div className="overflow-auto flex-1 plans">
+            <div className="overflow-auto flex-1 plans" inert={data.traffic.eventDirty}>
                 <h4>
                     {t('Plans')}
                     <span />
@@ -118,7 +132,13 @@ export function TrafficOutline({ data }: Props) {
                         key={i}
                         className="tree"
                         size="xs"
-                        aria-pressed={active === i && !flow && junction == null}
+                        aria-pressed={
+                            active === i &&
+                            !flow &&
+                            !walk.edit &&
+                            !data.traffic.event &&
+                            junction == null
+                        }
                         onClick={() => {
                             inspect()
                             if (active !== i) save((s) => ({ ...s, active: i }))
@@ -176,6 +196,36 @@ export function TrafficOutline({ data }: Props) {
                 {!plan.flows.length && (
                     <p className="px-3 py-1 text-muted-foreground">{t('No OD flows')}</p>
                 )}
+                <h4>
+                    {t('Pedestrian routes')} · {walkers.length}
+                    <span />
+                    <Action
+                        label={t('Add pedestrian route')}
+                        icon={Plus}
+                        disabled={pending || !data.network.data?.sidewalks.length}
+                        onClick={addWalk}
+                    />
+                </h4>
+                {walkers.map((w) => (
+                    <Button
+                        key={w.name}
+                        variant="ghost"
+                        size="xs"
+                        className="tree"
+                        aria-pressed={walk.edit?.original?.name === w.name}
+                        onClick={() => {
+                            inspect()
+                            walk.begin(state.version, w.name, w)
+                        }}
+                    >
+                        <Footprints />
+                        <span className="truncate">{w.name}</span>
+                        {w.schedule && (
+                            <span className="ml-auto font-mono">{w.schedule.rate}/h</span>
+                        )}
+                    </Button>
+                ))}
+                <PlanEvents data={data} />
                 <h4>
                     {t('Signalized junctions')} · {Object.keys(state.timings).length}
                 </h4>
@@ -305,30 +355,42 @@ export function TrafficInspector({ data }: Props) {
     return (
         <aside>
             <h2>
-                {flow
-                    ? t('OD flow')
-                    : junction != null
-                      ? t('Junction') + ' ' + junction
-                      : t('Traffic plan')}
+                {e.event
+                    ? t('Experiment event')
+                    : e.walk.edit
+                      ? t('Pedestrian route')
+                      : flow
+                        ? t('OD flow')
+                        : junction != null
+                          ? t('Junction') + ' ' + junction
+                          : t('Traffic plan')}
             </h2>
             <div className="traffic-fields flex-1 overflow-auto">
                 {e.error && <p>{diagnostic(e.error)}</p>}
                 {state &&
                     plan &&
-                    (flow ? (
+                    (e.event ? (
+                        <PlanEventEditor data={data} />
+                    ) : e.walk.edit ? (
+                        <WalkFields editor={e} />
+                    ) : flow ? (
                         <FlowFields editor={e} flow={flow} />
                     ) : junction != null && !timing ? (
-                        <div>{t('Unsignalized')}</div>
+                        <div>
+                            {t('Unsignalized')}
+                            <Button
+                                className="w-full mt-2"
+                                size="xs"
+                                onClick={() => {
+                                    useUI.getState().switchMode('road')
+                                    selectJunction(junction, 2)
+                                }}
+                            >
+                                {t('Edit junction')}
+                            </Button>
+                        </div>
                     ) : timing ? (
-                        <TimingFields
-                            timing={timing}
-                            change={(v) =>
-                                e.update((p) => ({
-                                    ...p,
-                                    timings: { ...p.timings, [String(junction)]: v },
-                                }))
-                            }
-                        />
+                        <SignalInspector key={junction} data={data} id={junction} timing={timing} />
                     ) : (
                         <>
                             <Input
@@ -344,6 +406,12 @@ export function TrafficInspector({ data }: Props) {
                                     if (name && name !== plan.name)
                                         e.update((p) => ({ ...p, name }))
                                 }}
+                            />
+                            <PlanOptions
+                                key={`options-${data.active?.project_id}-${state.plans.active}`}
+                                plan={plan}
+                                state={state}
+                                editor={e}
                             />
                             <PlanFields
                                 key={state.plans.active}

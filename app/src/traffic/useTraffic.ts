@@ -1,7 +1,11 @@
+import type { Draft } from '@/events/EventEditor'
+import { useWalk } from './useWalk'
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type {
     LaneKey,
+    ScenarioEvent,
+    TrafficVersion,
     TrafficPlansState,
     TrafficPlanSet,
     TrafficPlan,
@@ -12,7 +16,7 @@ import { useUI } from '@/store/uiStore'
 import { editFeedback } from '@/store/notices'
 import { navigate } from '@/store/camera'
 
-type Edit = (set: TrafficPlanSet) => TrafficPlanSet
+type Edit = (set: TrafficPlanSet, version: TrafficPlansState['version']) => TrafficPlanSet
 export function flowKey(f: PlannedFlow) {
     const key = (k: LaneKey) => [k.road_id, k.section_index, k.lane_id, !!k.opposite]
     return JSON.stringify([key(f.entry), key(f.exit), f.policy])
@@ -34,7 +38,17 @@ export function useTraffic(id = '', editing: boolean, revision?: number) {
     const junction = useUI((s) => s.junctionId)
     const [index, select] = useState<number>()
     const [draft, stage] = useState<PlannedFlow>()
+    const walk = useWalk(id)
+    const [event, editEvent] = useState<Draft & { version: TrafficVersion }>()
+    const eventDirty = event?.event !== event?.original
+    function openEvent(event: ScenarioEvent, create = false) {
+        if (!state) return
+        inspect()
+        editEvent({ event, original: create ? undefined : event, version: state.version })
+    }
     const reset = () => {
+        editEvent(undefined)
+        walk.reset()
         select(undefined)
         stage(undefined)
     }
@@ -44,6 +58,8 @@ export function useTraffic(id = '', editing: boolean, revision?: number) {
     }, [junction])
     function inspect(i?: number) {
         useUI.setState({ junctionId: undefined, selected: 'project', inspector: true })
+        editEvent(undefined)
+        walk.reset()
         select(i)
         stage(undefined)
     }
@@ -56,7 +72,10 @@ export function useTraffic(id = '', editing: boolean, revision?: number) {
             if (!latest) throw new Error('No project selected')
             return typeof edit === 'boolean'
                 ? api.moveTrafficHistory(id, { redo: edit, version: latest.version })
-                : api.putTrafficPlans(id, { plans: edit(latest.plans), version: latest.version })
+                : api.putTrafficPlans(id, {
+                      plans: edit(latest.plans, latest.version),
+                      version: latest.version,
+                  })
         },
         onSuccess: async (result, edit) => {
             editFeedback('traffic', id)
@@ -80,10 +99,19 @@ export function useTraffic(id = '', editing: boolean, revision?: number) {
         },
     })
     const save = mutation.mutate
-    function update(edit: (p: TrafficPlan) => TrafficPlan, done?: () => void) {
-        save((s) => ({ ...s, plans: s.plans.map((p, i) => (i === active ? edit(p) : p)) }), {
-            onSuccess: done,
-        })
+    function update(
+        edit: (p: TrafficPlan) => TrafficPlan,
+        done?: () => void,
+        expected?: TrafficPlansState['version'],
+    ) {
+        save(
+            (s, version) => {
+                if (expected && !api.sameTrafficVersion(expected, version))
+                    throw new api.VersionConflict('Reopen to load changes')
+                return { ...s, plans: s.plans.map((p, i) => (i === active ? edit(p) : p)) }
+            },
+            { onSuccess: done },
+        )
     }
     const flow =
         enabled && junction == null
@@ -103,13 +131,13 @@ export function useTraffic(id = '', editing: boolean, revision?: number) {
         },
     })
     useEffect(() => {
-        if (!enabled || draft || mutation.isPending) return
+        if (!enabled || draft || eventDirty || walk.dirty || mutation.isPending) return
         function history(e: KeyboardEvent) {
             if (
                 !(e.ctrlKey || e.metaKey) ||
                 e.key.toLowerCase() !== 'z' ||
                 (e.target instanceof Element &&
-                    e.target.closest('input,textarea,[contenteditable]'))
+                    e.target.closest('input,textarea,[contenteditable],[role=dialog]'))
             )
                 return
             e.preventDefault()
@@ -117,9 +145,14 @@ export function useTraffic(id = '', editing: boolean, revision?: number) {
         }
         window.addEventListener('keydown', history)
         return () => window.removeEventListener('keydown', history)
-    }, [enabled, save, state, draft, mutation.isPending])
+    }, [enabled, save, state, draft, eventDirty, walk.dirty, mutation.isPending])
     return {
         state,
+        walk,
+        event,
+        eventDirty,
+        openEvent,
+        editEvent,
         plan,
         update,
         save,

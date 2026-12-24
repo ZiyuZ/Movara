@@ -140,6 +140,7 @@ pub(crate) fn start_plan(plan: &TrafficPlan, map: Arc<CompiledMap>) -> Result<Wo
                 },
             })
         })
+        .chain(plan.events.iter().cloned())
         .collect();
     if !events.is_empty() {
         world.submit_scenario_command(Command::RegisterScenarioEvents { events })?;

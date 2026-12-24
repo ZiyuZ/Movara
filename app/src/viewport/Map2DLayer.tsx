@@ -1,3 +1,4 @@
+import { lightState } from '@/traffic/signalPreview'
 import { initInstanceColors } from './instanceColors'
 import { Crossings } from './Crossings'
 import { Guardrails } from './Guardrails'
@@ -274,6 +275,7 @@ function MapSymbols({ view, center, amount }: MapProps & { amount: React.RefObje
         const mode = useUI.getState().mode
         const sample = mode === 'simulate' || mode === 'drive' ? frameBuffer.sample() : undefined
         const snap = sample?.to.snapshot
+        const lamps = lightState(mode, snap)
         const total =
             points.length +
             groups.length * 2 +
@@ -291,7 +293,7 @@ function MapSymbols({ view, center, amount }: MapProps & { amount: React.RefObje
             const paired =
                 left &&
                 through &&
-                snap?.junction_signals.some(
+                lamps?.junction_signals.some(
                     (j) => j.junction_id === id && j.phasing_scheme === 'ProtectedLeft',
                 )
             const side = paired ? size * 0.54 : 0
@@ -307,7 +309,7 @@ function MapSymbols({ view, center, amount }: MapProps & { amount: React.RefObje
                 position.copy(anchor)
                 position.x += along * Math.cos(yaw) - offset * Math.sin(yaw)
                 position.z -= along * Math.sin(yaw) + offset * Math.cos(yaw)
-                const color = phase(s, id, snap, isLeft)
+                const color = phase(s, id, lamps, isLeft)
                 put('housing', dark, position, size, size, yaw, owner)
                 put(
                     isLeft ? 'turn' : 'through',

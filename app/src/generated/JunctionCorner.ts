@@ -4,7 +4,7 @@ import type { Vec3 } from "./Vec3";
 /**
  * Matched samples from one cut to the next, counterclockwise about the junction.
  */
-export type JunctionCorner = { edge: Array<Vec3>, shoulder: Array<Vec3>, 
+export type JunctionCorner = { edge: Array<Vec3>, shoulder: Array<Vec3>,
 /**
  * Continue matching white edge lines only where no connector already supplies paint.
  */

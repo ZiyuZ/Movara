@@ -3,7 +3,7 @@
 /**
  * Unique key tracing a directed lane back to its OpenDRIVE source road, laneSection, and lane ID.
  */
-export type LaneKey = { 
+export type LaneKey = {
 /**
  * The secondary traversal of a bidirectional lane. Both traversals share one surface.
  */

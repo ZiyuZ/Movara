@@ -396,10 +396,10 @@ impl World {
             && vehicle.queue_departure(
                 !pass_signal && light_stop(lane).is_some(),
                 remaining,
-                gap + length,
+                gap,
                 leader_speed,
                 dt,
-                length,
+                self.config.queue_reaction_s,
             );
         let conflict_distance = self.conflict_stop_distance(original, observed, false);
         let target_conflict = vehicle.lane_change.map_or((f64::INFINITY, None), |change| {

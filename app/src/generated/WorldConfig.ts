@@ -7,31 +7,35 @@ import type { WalkingPolicy } from "./WalkingPolicy";
 /**
  * Traffic population, vehicle dimensions and behavior for a simulation world.
  */
-export type WorldConfig = { 
+export type WorldConfig = {
 /**
  * Desired total number of background vehicles kept active in the network.
  */
-target_vehicle_count?: number, 
+target_vehicle_count?: number,
 /**
  * Minimum longitudinal clearance required before spawning a new vehicle at an entry lane (m).
  */
-min_spawn_clearance_m?: number, 
+min_spawn_clearance_m?: number,
 /**
  * Nominal cruise speed for spawned vehicles (m/s).
  */
-cruise_speed_mps?: number, 
+cruise_speed_mps?: number,
 /**
  * Vehicle bounding length (m) and width (m).
  */
-vehicle_length?: number, vehicle_width?: number, vehicle_height?: number, traffic_model?: TrafficModelPreset, 
+vehicle_length?: number, vehicle_width?: number, vehicle_height?: number, traffic_model?: TrafficModelPreset,
 /**
  * Strength of per-driver variation in `[0, 1]`.
  */
-heterogeneity?: number, 
+heterogeneity?: number,
+/**
+ * Extra wait after a stopped leader starts at a signal. None follows driver style.
+ */
+queue_reaction_s?: number | null,
 /**
  * Explicit cyclist population; the default derives it from suitable roads.
  */
-target_cyclist_count?: number | null, pedestrian_model?: PedestrianModel, target_pedestrian_count?: number | null, walking_policy?: WalkingPolicy, plaza_pedestrians?: number, 
+target_cyclist_count?: number | null, pedestrian_model?: PedestrianModel, target_pedestrian_count?: number | null, walking_policy?: WalkingPolicy, plaza_pedestrians?: number,
 /**
  * Spread walkers across sidewalks and let them choose whether to cross.
  * By default scenarios start near crossings and take the first one.

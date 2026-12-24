@@ -1,3 +1,4 @@
+import { WaitChain } from '@/simulation/WaitChain'
 import { notify, report } from '@/store/notices'
 import { StatusMessages } from './Messages'
 import { useBackend } from '@/store/preferences'
@@ -392,7 +393,6 @@ export function Inspector({ data }: { data: WorkspaceData }) {
                                         />
                                     ) : (
                                         <>
-                                            {' '}
                                             <Property
                                                 label={t('Steering')}
                                                 value={`${((180 * e.steering_angle) / Math.PI).toFixed(1)}°`}
@@ -400,6 +400,13 @@ export function Inspector({ data }: { data: WorkspaceData }) {
                                             {(mode === 'simulate' || mode === 'drive') && (
                                                 <Takeover data={data} vehicle={e} />
                                             )}
+                                            {mode === 'simulate' &&
+                                                f &&
+                                                !ui.reviewing &&
+                                                ui.status === 'connected' &&
+                                                ui.runId === f.run_id && (
+                                                    <WaitChain frame={f} vehicle={e.id} />
+                                                )}
                                         </>
                                     )}{' '}
                                     <h4>{t('World pose')}</h4>

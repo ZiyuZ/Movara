@@ -14,15 +14,15 @@ import type { WalkingPolicy } from "./WalkingPolicy";
 /**
  * Committed read-only snapshot of the entire simulation world.
  */
-export type WorldSnapshot = { event_statuses?: Array<EventStatus>, events?: Array<DomainEvent>, tick: number, sim_time: number, state_version: number, signals: SignalSnapshot, junction_signals: Array<JunctionSignalSnapshot>, signal_controller: SignalControllerConfig, 
+export type WorldSnapshot = { event_statuses?: Array<EventStatus>, events?: Array<DomainEvent>, tick: number, sim_time: number, state_version: number, signals: SignalSnapshot, junction_signals: Array<JunctionSignalSnapshot>, signal_controller: SignalControllerConfig,
 /**
  * Entities ordered by ascending [`EntityId`].
  */
-entities: Array<EntitySnapshot>, 
+entities: Array<EntitySnapshot>,
 /**
  * Active accident contacts ordered by ascending [`crate::ContactId`].
  */
-active_contacts: Array<ActiveContact>, 
+active_contacts: Array<ActiveContact>,
 /**
  * Contact onsets during the last completed step, including resolved contacts.
  */

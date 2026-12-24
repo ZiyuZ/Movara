@@ -37,6 +37,7 @@ pub enum JunctionControl {
 }
 
 /// Distances in metres, shared by the arms of a generated junction.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct JunctionGeometry {

@@ -1,3 +1,4 @@
+import { lightState, type Lights } from '@/traffic/signalPreview'
 import { initInstanceColors } from './instanceColors'
 import { wornInk, type groundNodes } from './terrain'
 import { MeshBasicNodeMaterial } from 'three/webgpu'
@@ -5,7 +6,7 @@ import { attribute, fwidth, vec3 } from 'three/tsl'
 import { useLayoutEffect, useMemo, useRef } from 'react'
 import { extend, useFrame } from '@react-three/fiber'
 import { Color, DoubleSide, InstancedMesh, Object3D, type Vector3 } from 'three'
-import type { Crosswalk3D, NetworkView, WorldSnapshot } from '@/generated'
+import type { Crosswalk3D, NetworkView } from '@/generated'
 import { toThree } from '@/lib/coords'
 import { useUI } from '@/store/uiStore'
 import { frameBuffer } from '@/store/frameBuffer'
@@ -57,7 +58,7 @@ export function crossingLamps(view: NetworkView, center: Vector3) {
     }
     return lamps
 }
-export function walkColor(l: ReturnType<typeof crossingLamps>[number], snap?: WorldSnapshot) {
+export function walkColor(l: ReturnType<typeof crossingLamps>[number], snap?: Lights) {
     const j = snap?.junction_signals.find((j) => j.junction_id === l.id)
     return l.group === 'NorthSouth' ? j?.walk_north_south : j?.walk_east_west
 }
@@ -103,8 +104,10 @@ export function Crossings({
     useFrame(({ camera, size }) => {
         if (!housing.current || !lens.current) return
         const mode = useUI.getState().mode
-        const snap =
-            mode === 'drive' || mode === 'simulate' ? frameBuffer.latest()?.snapshot : undefined
+        const snap = lightState(
+            mode,
+            mode === 'drive' || mode === 'simulate' ? frameBuffer.latest()?.snapshot : undefined,
+        )
         const px =
             (2 * ('isOrthographicCamera' in camera ? 1 : camera.position.y)) /
             (size.height * camera.projectionMatrix.elements[5])

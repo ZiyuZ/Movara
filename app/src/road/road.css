@@ -114,3 +114,14 @@
     font-size: 11px;
     text-wrap: balance;
 }
+.profile-chart {
+    position: absolute;
+    bottom: calc(var(--bottom) + 52px);
+    left: calc(var(--left) + 10px);
+    right: calc(var(--right) + 10px);
+    background: var(--background);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 6px 10px;
+    font-size: 11px;
+}

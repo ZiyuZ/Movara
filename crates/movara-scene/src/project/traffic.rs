@@ -39,6 +39,8 @@ pub struct DriverSettings {
     #[serde(default)]
     pub classes: Vec<movara_core::simulation::models::DriverClass>,
     pub heterogeneity: f64,
+    #[serde(default)]
+    pub queue_reaction_s: Option<f64>,
     pub min_spawn_clearance_m: f64,
     pub cruise_speed_mps: f64,
 }
@@ -48,6 +50,7 @@ impl Default for DriverSettings {
         Self {
             classes: vec![],
             heterogeneity: c.heterogeneity,
+            queue_reaction_s: c.queue_reaction_s,
             min_spawn_clearance_m: c.min_spawn_clearance_m,
             cruise_speed_mps: c.cruise_speed_mps,
         }
@@ -72,6 +75,8 @@ pub struct TrafficPlan {
     pub population: movara_core::simulation::population::Population,
     #[serde(default)]
     pub presets: Vec<WeatherPreset>,
+    #[serde(default)]
+    pub events: Vec<movara_core::ScenarioEvent>,
     #[serde(default)]
     pub drivers: DriverSettings,
     pub environment: EnvironmentState,
@@ -101,6 +106,7 @@ impl Default for TrafficPlan {
         Self {
             name: "Plan 1".into(),
             presets: vec![],
+            events: vec![],
             population: Default::default(),
             drivers: Default::default(),
             environment: EnvironmentState::default(),
@@ -127,6 +133,7 @@ impl TrafficPlan {
             ambient_pedestrians: self.ambient_pedestrians,
             traffic_model: self.model,
             heterogeneity: self.drivers.heterogeneity,
+            queue_reaction_s: self.drivers.queue_reaction_s,
             min_spawn_clearance_m: self.drivers.min_spawn_clearance_m,
             cruise_speed_mps: self.drivers.cruise_speed_mps,
             ..WorldConfig::default()
@@ -177,6 +184,68 @@ impl Default for TrafficPlanSet {
         }
     }
 }
+// A plan is a self-contained script. Live registrations may still refer to
+// events already installed in a running session.
+fn validate_events(events: &[movara_core::ScenarioEvent]) -> Result<(), CoreError> {
+    use movara_core::Trigger;
+    fn sources<'a>(t: &'a Trigger, ids: &mut BTreeSet<&'a str>) {
+        match t {
+            Trigger::AfterEvent { event_id, .. } => {
+                ids.insert(event_id);
+            }
+            Trigger::AllOf(items) | Trigger::AnyOf(items) => {
+                for child in items {
+                    sources(child, ids);
+                }
+            }
+            Trigger::Not(inner) => sources(inner, ids),
+            _ => {}
+        }
+    }
+    movara_core::EventEngine::default().register(events.to_vec(), 0.)?;
+    let mut dependencies = BTreeMap::new();
+    let mut downstream: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for event in events {
+        if event
+            .id
+            .strip_prefix("weather-")
+            .is_some_and(|n| n.parse::<usize>().is_ok())
+        {
+            return Err(invalid("Weather cue IDs are reserved"));
+        }
+        if event.max_fires == Some(0) {
+            return Err(invalid("Choose a positive event count"));
+        }
+        let mut ids = BTreeSet::new();
+        sources(&event.trigger, &mut ids);
+        for id in &ids {
+            downstream.entry(id).or_default().push(&event.id);
+        }
+        dependencies.insert(event.id.as_str(), ids.len());
+    }
+    if downstream.keys().any(|id| !dependencies.contains_key(id)) {
+        return Err(invalid("Missing predecessor event"));
+    }
+    let mut ready: Vec<_> = dependencies
+        .iter()
+        .filter_map(|(&id, &n)| (n == 0).then_some(id))
+        .collect();
+    while let Some(id) = ready.pop() {
+        for &child in downstream.get(id).into_iter().flatten() {
+            if let Some(count) = dependencies.get_mut(child) {
+                *count -= 1;
+                if *count == 0 {
+                    ready.push(child);
+                }
+            }
+        }
+    }
+    if dependencies.values().any(|&n| n > 0) {
+        return Err(invalid("Event chain contains a cycle"));
+    }
+    Ok(())
+}
+
 impl TrafficPlanSet {
     pub fn validate(&self) -> Result<(), CoreError> {
         if self.active >= self.plans.len() {
@@ -212,6 +281,9 @@ impl TrafficPlanSet {
                 cue.environment.validate()?;
             }
             p.environment.validate()?;
+            if !p.events.is_empty() {
+                validate_events(&p.events)?;
+            }
             movara_core::simulation::models::validate_driver_classes(&p.drivers.classes)?;
             p.world_config().validate()?;
             for (id, t) in &p.timings {

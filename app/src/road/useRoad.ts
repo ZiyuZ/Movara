@@ -7,7 +7,7 @@ import * as api from '@/api/http'
 import { i18n } from '@/i18n'
 import { editFeedback, editHint } from '@/store/notices'
 
-export type RoadTool = 'select' | 'draw' | 'ring' | 'split' | 'taper'
+export type RoadTool = 'select' | 'draw' | 'ring' | 'split' | 'taper' | 'prepend' | 'extend'
 export function roadShortcut(e: KeyboardEvent) {
     if (e.defaultPrevented || e.isComposing || useUI.getState().palette) return false
     const selector =
@@ -42,6 +42,7 @@ export function useRoad(project: ProjectInfo | undefined, active: boolean) {
     })
     const state = query.data
     const [tool, setTool] = useState<RoadTool>('select')
+    const [profileOpen, showProfile] = useState(false)
     const [selected, select] = useState<string>()
     const [options, configure] = useState({
         left: 1,
@@ -70,6 +71,7 @@ export function useRoad(project: ProjectInfo | undefined, active: boolean) {
     }
     useEffect(() => {
         select(undefined)
+        showProfile(false)
         setTool('select')
     }, [active, id])
     useEffect(() => {
@@ -110,7 +112,14 @@ export function useRoad(project: ProjectInfo | undefined, active: boolean) {
             if (typeof action !== 'boolean' && added) pick(added)
             else if (road && !next.roads.some((r) => r.id === road.id)) pick()
             if (junction && !next.junctions.some((j) => j.id === junction.id)) pick()
-            if (tool === 'split' || tool === 'taper' || tool === 'ring') setTool('select')
+            if (
+                tool === 'split' ||
+                tool === 'taper' ||
+                tool === 'ring' ||
+                tool === 'prepend' ||
+                tool === 'extend'
+            )
+                setTool('select')
         },
         onError(e) {
             editFeedback('road', id, e)
@@ -156,6 +165,8 @@ export function useRoad(project: ProjectInfo | undefined, active: boolean) {
         tool,
         setTool,
         options,
+        profileOpen,
+        showProfile,
         configure,
         pick,
         junctionAt,

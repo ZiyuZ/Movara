@@ -5,7 +5,7 @@ import type { Vec3 } from "./Vec3";
 /**
  * Matched edges in increasing road s. Inner is the edge nearest lane zero.
  */
-export type RoadSurface = { key: LaneKey, kind: string, is_junction_lane: boolean, junction_id: number | null, 
+export type RoadSurface = { key: LaneKey, kind: string, is_junction_lane: boolean, junction_id: number | null,
 /**
  * Reference stations relative to the lane section, paired with both edges.
  */

@@ -129,7 +129,7 @@ export const overrides: Record<JunctionSignalOverride, string> = {
     HoldEastApproachGreen: 'East green',
     HoldWestApproachGreen: 'West green',
 }
-export function signalModes(s: JunctionSignalSnapshot) {
+export function signalModes(s: Pick<JunctionSignalSnapshot, 'phasing_scheme'>) {
     const split = s.phasing_scheme === 'SplitApproach'
     const left = s.phasing_scheme === 'ProtectedLeft'
     return (Object.entries(overrides) as [JunctionSignalOverride, string][]).filter(([key]) => {

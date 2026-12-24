@@ -6,7 +6,7 @@ import type { Vec3 } from "./Vec3";
  * One contact onset. Positions are body centres projected onto the road.
  * Velocities are world-frame values immediately before any simultaneous stops.
  */
-export type ContactImpact = { id: ContactId, time_s: number, first: number, second: number, first_position: Vec3, second_position: Vec3, first_velocity: Vec3, second_velocity: Vec3, 
+export type ContactImpact = { id: ContactId, time_s: number, first: number, second: number, first_position: Vec3, second_position: Vec3, first_velocity: Vec3, second_velocity: Vec3,
 /**
  * First minus second, in m/s.
  */

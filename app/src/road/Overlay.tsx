@@ -110,6 +110,7 @@ export function RoadOverlay({ editor, center }: { editor: RoadEditor; center: Ve
     const canvas = useThree((s) => s.gl.domElement)
     const get = useThree((s) => s.get)
     const { state, road, tool, options: o } = editor
+    const extending = tool === 'extend' || tool === 'prepend'
     const current = useRef(editor)
     current.current = editor
     const [points, setPoints] = useState<XY[]>([])
@@ -143,6 +144,12 @@ export function RoadOverlay({ editor, center }: { editor: RoadEditor; center: Ve
             drag(undefined)
         }
         clear()
+        if (extending && road) {
+            const end = tool === 'extend' ? road.path.at(-1)! : road.path[0]
+            elevation = end.z
+            anchors = [xy(end)]
+            setPoints(anchors)
+        }
         const cancel = () => {
             clear()
             current.current.setTool('select')
@@ -271,7 +278,14 @@ export function RoadOverlay({ editor, center }: { editor: RoadEditor; center: Ve
             }
             if (travel > 5) return
             const { point, station } = snap(hit, e.shiftKey)
-            if (tool === 'draw') {
+            if (extending && road) {
+                ed.submit([
+                    tool === 'prepend'
+                        ? { kind: 'prepend_road', id: road.id, start: point }
+                        : { kind: 'extend_road', id: road.id, end: point },
+                ])
+                cancel()
+            } else if (tool === 'draw') {
                 if (anchors.length < (opts.curve ? 2 : 1)) {
                     anchors = [...anchors, point]
                     setPoints(anchors)
@@ -389,20 +403,21 @@ export function RoadOverlay({ editor, center }: { editor: RoadEditor; center: Ve
             window.removeEventListener('blur', clear)
         }
     }, [canvas, get, center, state, tool, road, o.curve])
-    const prompt =
-        tool === 'ring'
-            ? t('Place center')
-            : tool === 'draw'
-              ? t(
-                    !points.length
-                        ? 'Pick start'
-                        : o.curve && points.length === 1
-                          ? 'Pick curve point'
-                          : 'Pick end',
-                )
-              : undefined
+    const prompt = extending
+        ? t('Pick end')
+        : tool === 'ring'
+          ? t('Place center')
+          : tool === 'draw'
+            ? t(
+                  !points.length
+                      ? 'Pick start'
+                      : o.curve && points.length === 1
+                        ? 'Pick curve point'
+                        : 'Pick end',
+              )
+            : undefined
     const ghost = points.map((p) => local(p))
-    if (cursor && tool === 'draw') ghost.push(local(cursor.point))
+    if (cursor && (tool === 'draw' || extending)) ghost.push(local(cursor.point))
     const draft = ghost.length === 3 ? arc(ghost) : ghost
     function draw(path: Vector3[], width = 2, color = '#009ba5') {
         return <DraftLine points={path} width={width} color={color} />
@@ -445,10 +460,22 @@ export function RoadOverlay({ editor, center }: { editor: RoadEditor; center: Ve
                     {handles.map((p, i) => marker(p, i, i === moving))}
                 </>
             )}
-            {tool === 'draw' && draft.length > 1 && (
+            {(tool === 'draw' || extending) && draft.length > 1 && (
                 <>
-                    {draw(edge(3.5 * o.left))}
-                    {draw(edge(-3.5 * o.right))}
+                    {draw(
+                        edge(
+                            extending && road
+                                ? road.width * (tool === 'extend' ? road.left : road.right)
+                                : 3.5 * o.left,
+                        ),
+                    )}
+                    {draw(
+                        edge(
+                            extending && road
+                                ? -road.width * (tool === 'extend' ? road.right : road.left)
+                                : -3.5 * o.right,
+                        ),
+                    )}
                     {draw(draft, 1, '#db9514')}
                 </>
             )}

@@ -225,11 +225,16 @@ impl Host {
         Router::new()
             .merge(crate::assets::routes(self.assets.clone()))
             .merge(crate::workspace::routes())
+            .route("/api/sessions/{id}/events", get(event_definitions))
             .route("/api/sessions/{id}/wait-trace/{entity_id}", get(wait_trace))
             .route("/api/health", get(health))
             .route("/api/projects", get(projects).post(load))
             .route("/api/projects/{id}/network-view", get(view))
             .route("/api/projects/{id}/road-state", get(roads::state))
+            .route(
+                "/api/projects/{id}/signal-cycle/{junction}",
+                post(traffic::signal_cycle),
+            )
             .route("/api/projects/{id}/review/tapers", get(roads::tapers))
             .route("/api/projects/{id}/review/lanes", post(roads::lanes))
             .route("/api/projects/{id}/edits", post(roads::edits))
@@ -246,6 +251,10 @@ impl Host {
                 post(traffic::history),
             )
             .route("/api/projects/{id}/route-preview", post(traffic::preview))
+            .route(
+                "/api/projects/{id}/walk-preview",
+                post(traffic::walk_preview),
+            )
             .route("/api/projects/{id}", delete(unload))
             .route("/api/sessions", get(sessions).post(create))
             .route("/api/sessions/{id}", get(get_session).delete(close))
@@ -332,6 +341,20 @@ async fn unload(State(host): State<Host>, Path(id): Path<Uuid>) -> Result<Status
     host.workspace
         .publish(crate::workspace::WorkspaceEvent::ProjectListChanged);
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn event_definitions(
+    State(host): State<Host>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Vec<movara_core::ScenarioEvent>>, ApiError> {
+    let (reply, rx) = oneshot::channel();
+    host.session(id)
+        .await?
+        .tx
+        .send(Action::EventDefinitions(reply))
+        .await
+        .map_err(|_| ApiError::missing())?;
+    Ok(Json(rx.await.map_err(ApiError::internal)?))
 }
 
 async fn wait_trace(

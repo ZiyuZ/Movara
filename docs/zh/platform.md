@@ -176,9 +176,11 @@ Rust 的 `RoadProject::build` 和 `transact_build` 返回 `SceneBuild`。工作�
 | `/api/projects/{id}/review/tapers` | `GET` 指定 `design_kmh`，按 DB 4201/T 702-2024 审查渐变段，返回长度与建议值 |
 | `/api/projects/{id}/export/project` | `GET` 返回含历史记录的 v3 工程 JSON |
 | `/api/projects/{id}/export/xodr` | `GET` 返回 OpenDRIVE 1.9 的 `xml` 与 `warnings` |
+| `/api/projects/{id}/signal-cycle/{junction}` | `POST` 传入 `JunctionTiming`，按固定周期返回各灯段起点的 `JunctionSignalSnapshot` 数组。`remaining_s` 表示该段完整时长，客户端按相位差定位起点。预览不修改工程与会话 |
 | `/api/projects/{id}/traffic-plans` | `GET` 返回 `version`、方案集、历史状态、车道端点、信号配时与预设。`PUT` 原样带回 `version`，用 `plans` 提交完整的 `TrafficPlanSet` |
 | `/api/projects/{id}/traffic-plans/history` | `POST` 提交 `version` 和 `redo`。传 `false` 撤销，传 `true` 重做 |
 | `/api/projects/{id}/route-preview` | `POST` 提交 `entry` 与 `exit` 两个 `LaneKey`，返回 `reachable` 与三维路径点 `points` |
+| `/api/projects/{id}/walk-preview` | `POST` 提交含起点和终点的 `PlannedWalk`。在当前路网的空世界中计算步行路线，返回 `reachable` 与三维路径点 `points`。无效选点返回 400 |
 | `/api/projects/{id}` | `DELETE` 释放工程与显示缓存，已有会话保留地图引用 |
 | `/api/sessions` | `GET` 列出活跃会话。`POST` 创建会话，返回会话摘要与首帧 `snapshot` |
 | `/api/sessions/{id}` | `GET` 返回摘要与最新快照。`DELETE` 结束会话并断开订阅 |
@@ -205,6 +207,8 @@ GLB 节点的 `extras.movara` 可指定 `tree` 或 `lamp`。工作台用节点�
 
 道路变更和道路历史操作会复核各方案的起讫车流、路口配时、指定参与者和标志时间窗。失效引用随新修订一同移除，工程审查显示提示。此操作独立于交通历史，恢复交通历史时按当前路网再次复核。撤销道路操作只还原道路几何和相关道路配置。
 
+交通方案的 `events` 保存有序的 [ScenarioEvent](core/scenario_events.md) 定义。写入时检查重复名称、缺失的前序事件和循环依赖。形如 `weather-0` 的编号留给定时天气。创建会话时复制选定方案的事件，重置时重新注册这份副本。
+
 用加载结果中的 `project_id` 创建会话。`plan_index` 从零开始，指定要运行的方案。请求中的 `scenario` 优先于方案。两者均省略时，服务端采用启动时显式指定的 `--scenario`，未指定时使用工程当前方案。会话持有创建时的方案副本，按仿真时间调度发车、行人和天气事件。可选字段 `mode`、`dt` 和 `scenario` 分别覆盖服务端默认推进模式、步长和整份[实验配置](core/scenario_events.md#实验初态)。默认锁步，步长 0.02 秒。`dt` 必须有限，满足 `0 < dt <= 1` 秒，转换为服务端时钟周期后至少为 1 纳秒。
 
 ```json
@@ -230,7 +234,7 @@ GLB 节点的 `extras.movara` 可指定 `tree` 或 `lamp`。工作台用节点�
 
 - `Step` 仅用于锁步，省略 `dt` 时采用会话步长。实时会话通过 `{"type":"SetPaused","run_id":"0f037d27-e6a1-4705-a893-20ca2318a892","paused":true}` 暂停，传 `false` 恢复。
 - 连接后立即收到 `Snapshot`。每次推进、暂停状态变更和成功提交[领域命令](../../crates/movara-core/src/schema.rs)都会广播完整快照。只有发起端收到命令结果 `result`，包含生效步、版本及执行结果。`GetSnapshot` 和 `Error` 只发给请求端。
-- `snapshot.event_statuses` 按注册顺序列出事件 ID 与当前阶段，包含待触发、等待下一步、执行中、已取消、已完成和已跳过。空列表省略。使用 `RegisterScenarioEvents`、`TriggerScenarioEventNow` 和 `CancelScenarioEvent` 管理当前运行的事件。步骤结果见 `snapshot.events`，接触发生时刻和相对速度见 `snapshot.impacts`。历史记录仅由客户端保留。
+- `snapshot.event_statuses` 按注册顺序列出事件 ID 与当前阶段，包含待触发、等待下一步、执行中、已取消、已完成和已跳过。空列表省略。每项包含尝试次数 `attempts`、最近一次尝试的仿真时刻 `last_attempt_s`、目标 `target_id` 和跳过原因 `skip_reason`。后三项没有对应值时为 `null`。使用 `RegisterScenarioEvents`、`TriggerScenarioEventNow` 和 `CancelScenarioEvent` 管理当前运行的事件。步骤结果见 `snapshot.events`，接触发生时刻和相对速度见 `snapshot.impacts`。历史记录仅由客户端保留。
 - `GetSnapshot` 无需 `run_id`。`Step`、`SetPaused`、`Reset` 和 `SubmitCommand` 必须带当前 `run_id`。`Reset` 广播新运行身份和首帧。并发重置同一运行时，只有第一条成功，其他请求的运行身份随即过期。
 - 每条请求可附带独立的 UUID `request_id`。服务只向发起端回传该标识。其他订阅者收到的快照和重置通知仅包含共享状态。
 - 每个连接优先按序发送首帧、回执、错误、重置、故障通知和带事件或碰撞的快照。锁步模式逐步发送，实时模式的普通广播只保留最新一帧，慢连接可跳过中间步号。可靠队列上限为 128 条，溢出时记录错误并断开该连接。普通连接断开只影响自身。关键驾驶端断线或失去订阅时广播 `Faulted`，此时 `faulted` 和 `paused` 均为真。控制端显式重置后恢复。
@@ -249,6 +253,7 @@ GLB 节点的 `extras.movara` 可指定 `tree` 或 `lamp`。工作台用节点�
 | `GET /api/workspace/clients` | 返回在线窗口、焦点、最近活动时间、工程、会话、投影和渲染后端 |
 | `POST /api/workspace/view` | 接收 `command`、可选 `client_id` 和 `timeout_ms`。默认选最近活跃的聚焦窗口，默认超时 15 秒。无窗口或断线返回 409 |
 | `POST /api/workspace/captures/{request_id}` | 指定窗口用 `X-Movara-Client` 和 `X-Movara-Viewport` 提交一次性 PNG，最大 20 MiB。等待中的调用收到 `image/png` 和同帧视口元数据 |
+| `GET /api/sessions/{id}/events` | 按注册顺序读取当前运行的事件定义，含已取消和已完成的事件。查询保持当前步号 |
 | `GET /api/sessions/{id}/wait-trace/{entity_id}` | 会话任务读取车辆等待链，返回逐车原因与环起点，查询保持当前步号 |
 
 窗口用 `Focus` 报告活动状态。服务端仅向目标窗口发送 `View`，普通操作以 `ViewAck` 或 `ViewError` 完成。请求示例为 `{"command":{"type":"Camera","eye":[6,-66,32],"target":[0,0,6]}}`。命令定义见 [ViewCommand](../../app/src/generated/ViewCommand.ts)。工作区允许远程控制视口和捕获画布，部署时应限制服务与浏览器来源的访问范围。

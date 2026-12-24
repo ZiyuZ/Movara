@@ -79,13 +79,3 @@ aside .lab-tabs [data-slot='tabs-list'] {
     font-size: 13px;
     color: var(--foreground);
 }
-.event-row {
-    display: flex;
-    align-items: center;
-    gap: 3px;
-    min-height: 29px;
-    border-bottom: 1px solid var(--border);
-}
-.event-row small {
-    margin-left: auto;
-}

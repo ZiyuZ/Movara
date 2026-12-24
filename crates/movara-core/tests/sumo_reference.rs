@@ -250,6 +250,10 @@ fn six_vehicle_green_discharge() {
             w.step(dt).unwrap();
         }
         assert_eq!(w.total_despawned(), 0);
+        println!(
+            "Queue {name} dt={dt}s, reaction={:?} (None = driver style, Standard 0.4s, set queue_reaction_s=0 to disable extra wait), acceleration ramp enabled, start at 0.1m/s",
+            cfg.queue_reaction_s
+        );
         let mut starts = [None; 6];
         let mut pass = [None; 6];
         let mut queue: Vec<_> = w

@@ -11,19 +11,19 @@ import type { Vec3 } from "./Vec3";
 /**
  * Flat read-only entity snapshot shared by local and remote sessions.
  */
-export type EntitySnapshot = { id: EntityId, kind: EntityKind, control_mode: ControlMode, motion_status: MotionStatus, footprint: Footprint, height: number, pose: Pose3, linear_velocity: Vec3, angular_velocity: Vec3, acceleration: Vec3, 
+export type EntitySnapshot = { id: EntityId, kind: EntityKind, control_mode: ControlMode, motion_status: MotionStatus, footprint: Footprint, height: number, pose: Pose3, linear_velocity: Vec3, angular_velocity: Vec3, acceleration: Vec3,
 /**
  * Actual longitudinal speed for vehicles or planar speed for pedestrians (m/s).
  */
-speed: number, 
+speed: number,
 /**
  * Actual steering angle for vehicles (rad); `0.0` for pedestrians.
  */
-steering_angle: number, 
+steering_angle: number,
 /**
  * Vehicle exterior light signals (always `false` for pedestrians).
  */
-brake_light: boolean, left_blinker: boolean, right_blinker: boolean, reverse_light: boolean, 
+brake_light: boolean, left_blinker: boolean, right_blinker: boolean, reverse_light: boolean,
 /**
  * Present only for pedestrians.
  */

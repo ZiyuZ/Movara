@@ -1,3 +1,6 @@
+import { EventOverlay } from './EventOverlay'
+import { usePlacement } from '@/events/placement'
+import { WalkOverlay, type WalkOverlayProps } from './WalkOverlay'
 import { i18n } from '@/i18n'
 import { notify } from '@/store/notices'
 import { startLoading, usePreparation } from '@/store/loading'
@@ -29,6 +32,7 @@ import { useUI } from '@/store/uiStore'
 import { useCamera } from '@/store/camera'
 import { surfaces } from './surfaces'
 import { Junctions } from './signals'
+import { TurnOverlay } from '@/road/TurnOverlay'
 import { CameraRig, cameraBookmark, makePerspective } from './CameraRig'
 import { Map2DLayer } from './Map2DLayer'
 
@@ -46,6 +50,9 @@ const participants = new Set(
 const mapEvents: typeof pointerEvents = (store) => ({
     ...pointerEvents(store),
     filter(hits) {
+        // A click through a draft must not select a junction and discard the edit.
+        const placement = usePlacement.getState()
+        if (placement.picking || (placement.dirty && useUI.getState().mode === 'traffic')) return []
         if (!useCamera.getState().street)
             hits.sort(
                 (a, b) =>
@@ -159,6 +166,7 @@ function Network({
     view,
     projectName,
     points,
+    walk,
     editor,
 }: {
     projectName?: string
@@ -166,7 +174,9 @@ function Network({
     bookmark: ReturnType<typeof cameraBookmark>
     view: NetworkView
     points?: Vec3[]
+    walk?: WalkOverlayProps
 }) {
+    const placing = usePlacement((s) => !!s.event)
     const street = useCamera((s) => s.street)
     const center = useMemo(
         () => bookmark.origin ?? toThree(view.bounds_min).lerp(toThree(view.bounds_max), 0.5),
@@ -212,13 +222,16 @@ function Network({
     return (
         <>
             <CameraRig bookmark={bookmark} perspective={camera} view={view} center={center} />
-            {(editor?.state || !!points?.length) && (
+            {(editor?.state || placing || walk || !!points?.length) && (
                 <LabelLayer>
                     {editor?.state && <RoadOverlay editor={editor} center={center} />}
+                    {placing && <EventOverlay center={center} />}
+                    {walk && <WalkOverlay {...walk} view={view} center={center} />}
                     {points?.length ? <Preview points={points} center={center} /> : null}
                 </LabelLayer>
             )}
             <Junctions view={view} center={center} />
+            <TurnOverlay center={center} />
             <Map2DLayer {...props} active={!active} amount={amount} />
             <Suspense fallback={null}>
                 {(street || warm) && (
@@ -239,12 +252,14 @@ export default function NetworkCanvas({
     view,
     projectName,
     points,
+    walk,
     editor,
 }: {
     projectName?: string
     editor?: RoadEditor
     view?: NetworkView
     points?: Vec3[]
+    walk?: WalkOverlayProps
 }) {
     const { t } = useTranslation()
     const project = useUI((s) => s.projectId)
@@ -311,6 +326,7 @@ export default function NetworkCanvas({
                             editor={editor}
                             view={view}
                             points={points}
+                            walk={walk}
                         />
                     )}
                 </Canvas>

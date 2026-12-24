@@ -14,7 +14,7 @@
 ### F1 · 统一骨架与 3D/2D 实时模拟驾驶闭环
 
 - [x] 引入 `ts-rs`（可选 `ts-export` 特性与 `just gen-types`），从 `movara-core` 与 `movara-server` 公开 DTO 自动生成 `app/src/generated/` TypeScript 类型。
-- [x] 初始化根目录 `app/`（`Bun` + `Vite` + `React 19` + `TypeScript` + `Tailwind CSS v4` + `shadcn/ui` + `i18next` + `zustand` + `@tanstack/react-query` + `react-resizable-panels` + `three` + `@react-three/fiber` + `@react-three/drei` + `@react-three/postprocessing`）。
+- [x] 初始化根目录 `app/`（`Bun` + `Vite` + `React 19` + `TypeScript` + `Tailwind CSS v4` + `shadcn/ui` + `i18next` + `zustand` + `@tanstack/react-query` + `react-resizable-panels` + `three` + `@react-three/fiber` + `@react-three/drei` + `three/tsl`）。
 - [x] 搭建单一工作台骨架（四模式差异化工作区 `Road | Traffic | Simulate | Drive`、亮暗双主题与中英文即时切换、左右可折叠大纲与检查器、共享运行状态条、持久中央视口）。
 - [x] 实现统一 Three.js 视口与语义 LOD 相机系统：加载 `NetworkView` 渲染电子地图层与按需加载的 `Street3DLayer` 街景层，支持 `Auto`（220m/280m 滞回平滑过渡）、`2D`（含独立正交锁定开关）、`3D` 及 `Chase`/`Hood` 驾驶视角。
 - [x] 建立绕开 React 的高频 WebSocket 帧缓冲与 `useFrame` 插值管线，使用 `InstancedMesh` 渲染车辆、车灯、骑行者、行人、信号灯与路障。
@@ -24,17 +24,35 @@
 
 - [x] 在 `movara-server` 补充交通方案读写与会话创建绑定接口，保持唯一配置 Schema。
 - [x] 在 `Traffic` 工作区管理多套方案、预览起终车道路线、配置背景交通与起讫车流、驾驶模型、初始天气和信号配时，按方案启动实时会话。
-- [ ] 补充驾驶员类别配比、行人起讫点和定时天气的编辑界面。
+- [x] 在交通方案中编辑驾驶员类别配比和定时天气。
+- [x] 在地图上选择行人起讫点，预览步行路径并写入交通方案。
 - [x] 将 `EnvironmentState` 实时映射到 Three.js 天空光照、太阳方位、雾效、雨雪与路面湿滑表现。
+- [x] 在交通方案保存实验事件，支持时间轴调度、区域选点与高程、组合条件和事件链。仿真时可查询执行状态、目标与跳过原因。
 - [x] 在 `Simulate` 模式提供事件编排、触发与取消、碰撞与事件日志、低速车辆定位、遥测、按步号回放和 JSON 导出。
-- [ ] 提供车辆等待链追踪，区分信号控制、避让行人和下游阻塞。
+- [x] 提供车辆等待链追踪，区分信号控制、避让行人和下游阻塞。
 
 ### F3 · 道路编辑工作区（接 `movara-scene` v3 事务）
 
 - [x] 服务端托管空白、v3 和 OpenDRIVE 工程，提供道路摘要、事务预览与提交、撤销重做、车道与渐变审查、OpenDRIVE 1.9 和工程导出。运行会话固定路网修订。
 - [x] 道路工作区接入参考线拖动、直线和曲线绘制、环岛、横断面、车道渐变、路口控制、纵断面与大纲定位。
 - [x] 验证空白工程绘路成网、编辑随库工程、撤销重做、导出回读、启动仿真与驾驶接管。
-- [ ] 扩展道路续画、逐车道转向与退让调整、标志标线编辑和可直接拖动的底部纵断面视图。
+- [x] 支持两端延伸、逐车道转向限制、分进口停车让行与让行标志、路口退距、分段标线和可拖动的底部纵断面。
+- [x] 打通道路与交通的路口选择、固定周期灯色与放行路径预览、灯段调时、配时复用和按方案保存排队反应。
+- [ ] 补齐车道连接线手绘、逐车道宽度曲线与切线编辑、固定标志和自定义标线库。
+- [ ] 扩展相位编排、放行冲突检查和多路口协调。临时路障和警示锥归入实验事件。
+
+#### 静态编辑能力对照
+
+按工作台中可完成的任务对照 RoadRunner。范围只含固定道路与设施。后端已支持、界面仍需手写命令的操作单列为缺口。
+
+| 工作流 | Movara 当前可操作 | 仍需补齐 |
+| --- | --- | --- |
+| [道路平面](https://www.mathworks.com/help/roadrunner/ref/roadplantool.html) | 绘制、延伸、吸附、分割、控制点和纵断面 | 多路联合编辑、切线对齐和复杂分层道路编辑 |
+| [车道](https://www.mathworks.com/solutions/automated-driving/roadrunner-tutorial/customizing-lanes.html) | 车道数、统一宽度、渐变、自行车道和人行道 | 逐车道属性与局部宽度曲线的图形化编辑 |
+| [标线](https://www.mathworks.com/videos/getting-started-with-roadrunner-lane-marking-creation-in-roadrunner-1586439047127.html) | 分段边线、中心线、自动导向箭头 | 自定义线型、独立图案、图形资产库 |
+| [路口](https://www.mathworks.com/solutions/automated-driving/roadrunner-tutorial/creating-junctions.html) | 自动连接、转向禁行、横道与停止线退距、分进口标志 | 拖动连接线、手工配对进出口车道、逐进口几何 |
+| [信号](https://au.mathworks.com/help/roadrunner/ug/create-traffic-signals-at-junctions.html) | 三套固定相位模板、灯色时间轴、放行路径和配时复制 | 自定义灯组与相序、任意增删灯段和冲突诊断 |
+| [地图与场景](https://www.mathworks.com/help/roadrunner/) | OpenDRIVE 交换和场景模型挂载 | GIS、点云和地形底图辅助建模 |
 
 ### F4 · 视觉资产与桌面/外设扩展
 

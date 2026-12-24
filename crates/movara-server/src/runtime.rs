@@ -32,6 +32,7 @@ pub(crate) struct Handle {
 
 pub(crate) enum Action {
     Tick,
+    EventDefinitions(oneshot::Sender<Vec<movara_core::ScenarioEvent>>),
     WaitTrace {
         entity: u64,
         reply: oneshot::Sender<Result<movara_core::simulation::WaitTrace, movara_core::CoreError>>,
@@ -177,6 +178,15 @@ impl Runtime {
                 } => action,
             };
             match action {
+                Some(Action::EventDefinitions(reply)) => {
+                    let _ = reply.send(
+                        self.session
+                            .traffic()
+                            .event_definitions()
+                            .cloned()
+                            .collect(),
+                    );
+                }
                 Some(Action::WaitTrace { entity, reply }) => {
                     let _ = reply.send(self.session.traffic().wait_trace(entity));
                 }

@@ -1,0 +1,256 @@
+import { useEffect, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { Button } from '@/components/ui/button'
+import { Choice, Numeric } from '@/traffic/Fields'
+import { useSignalPreview } from '@/traffic/signalPreview'
+import type { JunctionSummary, RoadSummary, TurnOption } from '@/generated'
+import type { RoadEditor } from './useRoad'
+
+const laneName = (lane: number) => (lane > 0 ? 'L' + lane : 'R' + Math.abs(lane))
+export function Markings({ road, editor }: { road: RoadSummary; editor: RoadEditor }) {
+    const { t } = useTranslation()
+    const [draft, set] = useState(road.markings[0])
+    if (!draft) return null
+    const { lane, start, end, pattern, color, width } = draft
+    const stations = road.markings.filter((m) => m.lane === lane)
+    const lines = [...new Set(road.markings.map((m) => String(m.lane)))]
+    return (
+        <fieldset disabled={editor.pending}>
+            <Choice
+                label={t('Boundary')}
+                choices={lines}
+                value={String(lane)}
+                display={(key) => (key === '0' ? t('Centerline') : laneName(Number(key)))}
+                set={(key) => set(road.markings.find((m) => m.lane === Number(key))!)}
+            />
+            <div className="flex gap-1 flex-wrap my-1">
+                {stations.map((m) => (
+                    <Button
+                        size="xs"
+                        key={m.start}
+                        variant={start === m.start && end === m.end ? 'secondary' : 'outline'}
+                        onClick={() => set(m)}
+                    >
+                        {+m.start.toFixed(2)}–{+m.end.toFixed(2)} m · {t(m.pattern)}
+                    </Button>
+                ))}
+            </div>
+            <Numeric
+                label={t('Start station')}
+                value={start}
+                max={road.length}
+                step={0.1}
+                unit="m"
+                set={(start) => set({ ...draft, start })}
+            />
+            <Numeric
+                label={t('End station')}
+                value={end}
+                max={road.length}
+                step={0.1}
+                unit="m"
+                set={(end) => set({ ...draft, end })}
+            />
+            <Choice
+                label={t('Line pattern')}
+                choices={['solid', 'broken', 'solid solid']}
+                display={(v) => t(v)}
+                value={pattern}
+                set={(pattern) => set({ ...draft, pattern })}
+            />
+            <Choice
+                label={t('Paint color')}
+                choices={['white', 'yellow']}
+                display={(v) => t(v)}
+                value={color}
+                set={(color) => set({ ...draft, color })}
+            />
+            <Numeric
+                label={t('Line width')}
+                min={0.05}
+                max={0.5}
+                step={0.01}
+                unit="m"
+                value={width}
+                set={(width) => set({ ...draft, width })}
+            />
+            <div className="flex gap-1 my-1">
+                <Button
+                    variant="outline"
+                    size="xs"
+                    onClick={() => set({ ...draft, start: 0, end: road.length })}
+                >
+                    {t('Entire length')}
+                </Button>
+                <Button
+                    size="xs"
+                    disabled={end < start + 0.05}
+                    onClick={() =>
+                        editor.submit([{ kind: 'road_marking_range', road: road.id, ...draft }])
+                    }
+                >
+                    {t('Apply marking')}
+                </Button>
+            </div>
+            <p className="field-note">{t('Marking help')}</p>
+        </fieldset>
+    )
+}
+
+function approach(m: TurnOption, j: JunctionSummary) {
+    if (m.approach) return m.approach
+    const p = m.path[0]
+    if (!p) return ''
+    const x = p.x - j.center.x,
+        y = p.y - j.center.y
+    return Math.abs(x) > Math.abs(y) ? (x > 0 ? 'East' : 'West') : y > 0 ? 'North' : 'South'
+}
+function highlight(turn?: TurnOption) {
+    useSignalPreview.setState({ highlight: turn })
+}
+export function TurnEditor({ j, editor }: { j: JunctionSummary; editor: RoadEditor }) {
+    const { t } = useTranslation()
+    useEffect(() => () => highlight(), [j])
+    if (!j.movements.length) return null
+    const grouped: Record<string, TurnOption[]> = {}
+    for (const m of j.movements) {
+        const key = [m.from, m.visit, m.lane].join(':')
+        const lane = (grouped[key] ??= [])
+        lane.push(m)
+    }
+    function toggle(m: TurnOption) {
+        const prohibited = j.movements
+            .filter((v) => (v.id === m.id ? v.allowed : !v.allowed))
+            .map((v) => v.id)
+        editor.submit([{ kind: 'junction_turns', id: j.id, prohibited }])
+    }
+    return (
+        <>
+            <h4>{t('Lane movements')}</h4>
+            <p className="field-note">{t('Turn help')}</p>
+            <fieldset disabled={editor.pending || j.read_only}>
+                {Object.entries(grouped).map(([key, list]) => {
+                    const m = list[0]
+                    return (
+                        <div key={key} className="flex items-center gap-1 py-0.5">
+                            <span className="mr-auto font-mono text-xs">
+                                {t(approach(m, j))} · {m.from}/{laneName(m.lane)}
+                            </span>
+                            {list.map((turn) => (
+                                <Button
+                                    key={turn.id}
+                                    size="xs"
+                                    variant={turn.allowed ? 'secondary' : 'outline'}
+                                    title={'→ ' + turn.to + '/' + laneName(turn.target)}
+                                    aria-pressed={turn.allowed}
+                                    className={turn.allowed ? '' : 'text-destructive line-through'}
+                                    onFocus={() => highlight(turn)}
+                                    onBlur={() => highlight()}
+                                    onMouseEnter={() => highlight(turn)}
+                                    onMouseLeave={() => highlight()}
+                                    onClick={() => toggle(turn)}
+                                >
+                                    {t('Turn ' + turn.id.split(':').at(-1))}
+                                </Button>
+                            ))}
+                        </div>
+                    )
+                })}
+            </fieldset>
+        </>
+    )
+}
+
+export function JunctionLayout({ j, editor }: { j: JunctionSummary; editor: RoadEditor }) {
+    const { t } = useTranslation()
+    const geometry = j.geometry
+    if (!geometry || j.read_only) return null
+    const fields = [
+        ['clearance', 'Junction clearance', 2, 30],
+        ['crossing_offset', 'Crosswalk setback', 0, 20],
+        ['stop_gap', 'Stop line gap', 0.5, 20],
+    ] as const
+    return (
+        <details>
+            <summary>{t('Junction geometry')}</summary>
+            <fieldset disabled={editor.pending}>
+                {fields.map(([key, label, min, max]) => (
+                    <Numeric
+                        key={key}
+                        min={min}
+                        max={max}
+                        unit="m"
+                        step={0.1}
+                        label={t(label)}
+                        value={geometry[key]}
+                        set={(v) =>
+                            editor.submit([
+                                {
+                                    kind: 'junction_geometry',
+                                    id: j.id,
+                                    geometry: { ...geometry, [key]: v },
+                                },
+                            ])
+                        }
+                    />
+                ))}
+                <p className="field-note">{t('Setback help')}</p>
+                <Button
+                    variant="outline"
+                    size="xs"
+                    onClick={() =>
+                        editor.submit([{ kind: 'junction_geometry', id: j.id, geometry: null }])
+                    }
+                >
+                    {t('Reset geometry')}
+                </Button>
+            </fieldset>
+        </details>
+    )
+}
+
+export function ApproachSigns({ j, editor }: { j: JunctionSummary; editor: RoadEditor }) {
+    const { t } = useTranslation()
+    const signs =
+        j.control && typeof j.control === 'object' && 'approaches' in j.control
+            ? j.control.approaches.signs
+            : undefined
+    if (!signs) return null
+    const arms = new Map<string, TurnOption>()
+    for (const m of j.movements) arms.set([m.from, m.visit, Math.sign(m.lane)].join(':'), m)
+    return (
+        <>
+            {Array.from(arms, ([key, m]) => {
+                const road = m.from,
+                    visit = m.visit,
+                    side = Math.sign(m.lane)
+                const prev = signs.find(
+                    (s) => s.road === road && s.visit === visit && s.side === side,
+                )
+                const label = t(approach(m, j)) + ' · ' + 'R' + road + '/' + (side > 0 ? 'L' : 'R')
+                return (
+                    <Choice
+                        key={key}
+                        label={label}
+                        value={prev?.sign ?? 'none'}
+                        choices={['none', 'stop', 'yield'] as const}
+                        display={(v) =>
+                            t(v === 'none' ? 'No sign' : v === 'stop' ? 'Stop sign' : 'Yield')
+                        }
+                        set={(sign) => {
+                            const next = signs.filter((s) => s !== prev)
+                            if (sign !== 'none') next.push({ road, visit, side, sign })
+                            editor.submit([
+                                {
+                                    kind: 'junction_control',
+                                    id: j.id,
+                                    control: { approaches: { signs: next } },
+                                },
+                            ])
+                        }}
+                    />
+                )
+            })}
+        </>
+    )
+}

@@ -5,7 +5,7 @@ import type { RoadMarkLine } from "./RoadMarkLine";
 /**
  * OpenDRIVE roadMark attributes and ordered stroke definitions. Offsets are in metres.
  */
-export type RoadMarkSpec = { s_offset: number, kind: string, color: string, weight: string, material: string, width: number, height: number, 
+export type RoadMarkSpec = { s_offset: number, kind: string, color: string, weight: string, material: string, width: number, height: number,
 /**
  * Relative to increasing/decreasing lane IDs, independent of travel direction.
  */

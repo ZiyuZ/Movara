@@ -7,11 +7,11 @@ import type { Vec3 } from "./Vec3";
 /**
  * One source record on lane zero or the outside edge of its owning lane.
  */
-export type RoadMarking = { key: LaneKey, 
+export type RoadMarking = { key: LaneKey,
 /**
  * Validity in metres of reference-line s, not distance along the polyline.
  */
-length: number, stations: Array<number>, polyline: Array<Vec3>, s_offset: number, kind: string, color: string, weight: string, material: string, width: number, height: number, 
+length: number, stations: Array<number>, polyline: Array<Vec3>, s_offset: number, kind: string, color: string, weight: string, material: string, width: number, height: number,
 /**
  * Relative to increasing/decreasing lane IDs, independent of travel direction.
  */

@@ -1,3 +1,4 @@
+import { ProfileChart } from '@/road/ProfileChart'
 import { useLoading, usePreparation } from '@/store/loading'
 import { useTranslation } from 'react-i18next'
 import { diagnostic } from '@/i18n'
@@ -15,6 +16,10 @@ import { useUI } from '@/store/uiStore'
 import { Hint } from './Actions'
 import { samples, type WorkspaceData } from './useWorkspace'
 
+const SignalStudio = lazy(() => import('@/traffic/SignalStudio'))
+const EventTimeline = lazy(() =>
+    import('@/events/PlanEvents').then((m) => ({ default: m.Timeline })),
+)
 const NetworkCanvas = lazy(() => import('../viewport/NetworkCanvas'))
 const plans = [
     'M-4 18H96M-4 43H96M21 -4V65M64 -4V65M36 65V43',
@@ -95,6 +100,13 @@ export function Viewport({ data }: { data: WorkspaceData }) {
     const { t } = useTranslation()
     const { projectId, mode } = useUI()
     const view = data.network.data
+    const { edit, preview, pick } = data.traffic.walk
+    const walking = mode === 'traffic' && edit
+    const route = walking
+        ? preview.data?.points
+        : data.traffic.flow
+          ? data.traffic.preview.data?.points
+          : undefined
     const busy =
         data.network.isFetching ||
         data.load.isPending ||
@@ -107,9 +119,46 @@ export function Viewport({ data }: { data: WorkspaceData }) {
                     projectName={data.active?.name}
                     editor={mode === 'road' ? data.road : undefined}
                     view={view}
-                    points={data.traffic.flow ? data.traffic.preview.data?.points : undefined}
+                    points={route}
+                    walk={
+                        walking && (walking.picking || !route?.length)
+                            ? {
+                                  pick: walking.picking ? pick : undefined,
+                                  start: !route?.length ? walking.draft.start : undefined,
+                                  destination: !route?.length
+                                      ? walking.draft.destination
+                                      : undefined,
+                              }
+                            : undefined
+                    }
                 />
             </Suspense>
+            {mode === 'traffic' &&
+                data.traffic.junction == null &&
+                (data.traffic.event || !!data.traffic.plan?.events.length) && (
+                    <Suspense fallback={null}>
+                        <EventTimeline data={data} />
+                    </Suspense>
+                )}
+            {mode === 'traffic' &&
+                data.traffic.junction != null &&
+                data.traffic.state?.timings[data.traffic.junction] && (
+                    <Suspense fallback={null}>
+                        <SignalStudio
+                            key={data.active?.project_id + ':' + data.traffic.junction}
+                            data={data}
+                            id={data.traffic.junction}
+                            timing={data.traffic.state.timings[data.traffic.junction]}
+                        />
+                    </Suspense>
+                )}
+            {mode === 'road' && data.road.profileOpen && data.road.tool === 'select' && (
+                <ProfileChart
+                    key={data.road.road?.id + ':' + data.road.state?.revision}
+                    editor={data.road}
+                    large
+                />
+            )}
             <LoadingProgress />
             <Preparation />
             {busy ? (
