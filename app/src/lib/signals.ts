@@ -15,7 +15,7 @@ export function signalIndex(view: NetworkView) {
     const counts = new Map<number, number>()
     const fixtures: SignalIndex['fixtures'] = []
     for (const s of view.signals) {
-        if (s.stop_line || (!s.dynamic && !s.sign)) continue
+        if (s.stop_line) continue
         let id = s.junction_id ?? undefined
         let nearest = Infinity
         const { x, y, z } = s.position

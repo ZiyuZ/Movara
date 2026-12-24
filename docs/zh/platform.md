@@ -200,7 +200,11 @@ GLB 节点的 `extras.movara` 可指定 `tree` 或 `lamp`。工作台用节点�
 
 新建工程时提交 `{"blank":{"name":"Campus"}}`。空工程的道路列表与视图几何为空，可以保存工程，画出可运行路网后再创建会话。v3 工程和 OpenDRIVE 持有可编辑的 `RoadProject`。编译包 `.movara.scene` 提供只读道路视图。
 
-道路摘要提供平面控制点、切线、分侧步道宽度、路段横道和固定限速标志。对绘制的普通道路，`explicit_path` 把参数化线形转换为控制点，`speed_boards` 按道路替换标志列表。`station` 为米制桩号，`side` 为左侧 1 或右侧 -1，`kph` 取 5 至 160，传 `null` 表示解除限速。
+道路摘要提供平面控制点、切线、分侧步道宽度、路段横道和固定限速标志。对绘制的普通道路，`explicit_path` 把参数化线形转换为控制点，`speed_boards` 按道路替换标志列表。`station` 为米制桩号，`side` 为左侧 1 或右侧 -1，`kph` 取 5 至 160，省略 `face` 且 `kph` 为 `null` 表示解除限速。其余固定标志用 `face` 指定牌面并将 `kph` 设为 `null`。
+
+`road-state` 的 `next_road_id` 只在当前修订有效。绘路时可在同一事务中先提交 `draw_road`，再用该编号设置道路横断面。`ramp_available` 表示车行道满足中段匝道的基本几何条件，具体桩号仍需通过事务校验。
+
+`lane_stencils` 按道路编号 `id` 替换 `stencils` 列表。每项包含 `station`、`lane`、`length`、`kind` 和 `text`。文字使用 `other_stencil`，其他图案传空字符串。OpenDRIVE 以 `roadMark` 对象记录位置和尺寸，使用 `userData` 的 `movara.pavement` 扩展保存图案类型。其他工具可能忽略扩展。
 
 路口摘要的 `layouts` 保存逐进口几何，`curves` 保存手调连接线。`junction_approaches` 和 `junction_curves` 分别替换这两组设置。每条曲线用 `link` 标识车道对和访问序号，`handles` 按进口、出口顺序给出切线手柄长度，单位为米。端点的 `heading` 用于画布预览。编译器根据车道几何生成实际连接线，校验方向和半径。需要保留可编辑手柄时保存 v3 工程，OpenDRIVE 导出提供编译后的道路几何。
 

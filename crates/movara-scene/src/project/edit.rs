@@ -693,6 +693,15 @@ impl LayoutEdit {
                     points: previous,
                 })
             }
+            Self::LaneStencils { id, mut stencils } => {
+                let i = index(&id)?;
+                let road = &mut layout.roads[i];
+                if !road.auto_junctions || road.roundabout {
+                    return Err(invalid("Choose a drawn road for markings"));
+                }
+                std::mem::swap(&mut road.stencils, &mut stencils);
+                undo.push(Self::LaneStencils { id, stencils });
+            }
             Self::SpeedBoards { id, boards } => {
                 let at = index(&id)?;
                 let road = &mut layout.roads[at];

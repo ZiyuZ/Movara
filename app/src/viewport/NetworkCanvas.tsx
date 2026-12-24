@@ -1,4 +1,5 @@
-import {BoardSymbols} from '@/road/SpeedBoards'
+import { ReferenceLayer } from '@/road/ReferenceLayer'
+import { BoardSymbols } from '@/road/SpeedBoards'
 import { LanePins } from '@/road/LanePins'
 import { EventOverlay } from './EventOverlay'
 import { usePlacement } from '@/events/placement'
@@ -33,6 +34,7 @@ import { toThree } from '@/lib/coords'
 import { useUI } from '@/store/uiStore'
 import { useCamera } from '@/store/camera'
 import { surfaces } from './surfaces'
+import { RoadText } from './RoadText'
 import { Junctions } from './signals'
 import { TurnOverlay } from '@/road/TurnOverlay'
 import { CameraRig, cameraBookmark, makePerspective } from './CameraRig'
@@ -238,6 +240,15 @@ function Network({
             )}
             <Junctions view={view} center={center} highlight={!editor?.curve} />
             <TurnOverlay center={center} />
+            {editor?.reference && (
+                <ReferenceLayer
+                    layer={editor.reference}
+                    street={street}
+                    center={center}
+                    z={view.bounds_min.z}
+                />
+            )}
+            <RoadText view={view} center={center} />
             <Map2DLayer {...props} active={!active} amount={amount} />
             <Suspense fallback={null}>
                 {(street || warm) && (

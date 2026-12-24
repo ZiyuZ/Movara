@@ -249,6 +249,15 @@ impl Xml {
                     self.end();
                 }
                 self.details(d);
+                if let Some(kind) = o.pavement.filter(|_| o.object_type == "roadMark") {
+                    self.start("userData");
+                    self.attr("code", "movara.pavement");
+                    self.attr(
+                        "value",
+                        serde_json::to_value(kind).unwrap().as_str().unwrap(),
+                    );
+                    self.end();
+                }
                 self.end();
             }
             self.structures(&r.infrastructure);

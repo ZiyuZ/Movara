@@ -27,6 +27,7 @@ export function MapLabel({
     position,
     className,
     label,
+    icon,
     onPick,
     onGrab,
     title,
@@ -34,6 +35,7 @@ export function MapLabel({
     position: Vector3
     className: string
     label?: string
+    icon?: string
     onGrab?: (event: PointerEvent) => void
     onPick?: () => void
     title?: string
@@ -62,8 +64,13 @@ export function MapLabel({
             : null
         const text = document.createElement('span')
         text.textContent = label ?? ''
-        object.element.replaceChildren(...(label ? [text] : []))
-    }, [object, className, label, onPick, onGrab, title])
+        if (icon) {
+            const image = new Image()
+            image.src = icon
+            image.alt = title ?? ''
+            object.element.replaceChildren(image)
+        } else object.element.replaceChildren(...(label ? [text] : []))
+    }, [object, className, label, icon, onPick, onGrab, title])
     useLayoutEffect(() => {
         object.position.copy(position)
     })

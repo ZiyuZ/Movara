@@ -2,11 +2,20 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState, useRef } from 'react'
 import { useUI } from '@/store/uiStore'
 import { navigate, selectJunction } from '@/store/camera'
-import type { LaneContact, ProjectInfo, LayoutEdit, RoadSummary } from '@/generated'
+import type {
+    LaneContact,
+    BoardFace,
+    PavementKind,
+    ProjectInfo,
+    LayoutEdit,
+    RoadSummary,
+} from '@/generated'
 import * as api from '@/api/http'
 import { i18n } from '@/i18n'
 import { editFeedback, editHint } from '@/store/notices'
 
+import type { Section } from './Templates'
+import type { Reference } from './reference'
 export type RoadTool =
     | 'select'
     | 'draw'
@@ -18,6 +27,9 @@ export type RoadTool =
     | 'insert'
     | 'crosswalk'
     | 'board'
+    | 'stencil'
+    | 'highway'
+    | 'ramp'
 export function roadShortcut(e: KeyboardEvent) {
     if (e.defaultPrevented || e.isComposing || useUI.getState().palette) return false
     const selector =
@@ -52,6 +64,8 @@ export function useRoad(project: ProjectInfo | undefined, active: boolean) {
     })
     const state = query.data
     const [tool, setTool] = useState<RoadTool>('select')
+    const [reference, setReference] = useState<Reference>()
+    useEffect(() => setReference(undefined), [id])
     const [curve, setCurve] = useState<string>()
     const [anchor, setAnchor] = useState<number>()
     const [linkStart, setLinkStart] = useState<LaneContact | null>()
@@ -62,8 +76,20 @@ export function useRoad(project: ProjectInfo | undefined, active: boolean) {
         right: 1,
         crossing: true,
         crossWidth: 3,
+        template: undefined as Section | undefined,
         boardSide: -1,
-        limitEnd: false,
+        face: 'speed_limit' as BoardFace | 'speed_limit' | 'end_speed_limit',
+        paintLane: -1,
+        paintLength: 3,
+        paintText: '40',
+        paintKind: 'arrow_through' as PavementKind,
+        median: 5,
+        shoulder: 2,
+        highwayLanes: 3,
+        highwayWidth: 3.5,
+        rampRadius: 160,
+        rampAngle: 38,
+        merge: false,
         kph: 40,
         curve: false,
         to: 2,
@@ -139,6 +165,9 @@ export function useRoad(project: ProjectInfo | undefined, active: boolean) {
             if (junction && !next.junctions.some((j) => j.id === junction.id)) pick()
             if (
                 tool === 'board' ||
+                tool === 'ramp' ||
+                tool === 'stencil' ||
+                tool === 'highway' ||
                 tool === 'insert' ||
                 tool === 'crosswalk' ||
                 tool === 'split' ||
@@ -193,6 +222,8 @@ export function useRoad(project: ProjectInfo | undefined, active: boolean) {
         return () => window.removeEventListener('keydown', key)
     })
     return {
+        reference,
+        setReference,
         state,
         error: query.error,
         tool,

@@ -104,7 +104,7 @@ impl RoadProject {
             .flat_map(|r| &r.objects)
             .any(|o| o.pavement.is_some())
         {
-            warnings.push("Pavement objects retain placement. Movara stencil semantics may require reassignment.".into());
+            warnings.push("Road marks use movara.pavement metadata. Other editors may ignore their symbol types.".into());
         }
         if layout
             .roads

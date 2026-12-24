@@ -1,3 +1,6 @@
+import { ReferencePanel } from './ReferenceLayer'
+import { Stencils } from './Stencils'
+import { Templates, Ramp } from './Templates'
 import { SpeedBoards } from './SpeedBoards'
 import { Alignment } from './Alignment'
 import { Walkways } from './Walkways'
@@ -109,6 +112,7 @@ export function RoadOutline({ data }: Props) {
             {error && <p>{diagnostic(error)}</p>}
             {state && (
                 <div className="plans flex-1 overflow-auto">
+                    <ReferencePanel key={data.active?.project_id} editor={data.road} />
                     <h4>
                         {t('Roads')} · {state.roads.length}
                     </h4>
@@ -368,6 +372,14 @@ function RoadProperties({ editor, road: r }: { editor: RoadEditor; road: RoadSum
                     />
                 </label>
                 <Alignment editor={editor} road={r} />
+                {r.ramp_available && <Ramp editor={editor} />}
+                {!r.imported && !r.roundabout && (
+                    <>
+                        <Templates editor={editor} road={r} />
+                        <SpeedBoards editor={editor} road={r} />
+                        <Stencils editor={editor} road={r} />
+                    </>
+                )}
                 <h4>{t('Cross section')}</h4>
                 <fieldset disabled={r.imported}>
                     {!r.roundabout && (
@@ -519,7 +531,7 @@ function RoadProperties({ editor, road: r }: { editor: RoadEditor; road: RoadSum
                             </Button>
                         </div>
                         <Walkways editor={editor} road={r} />
-                        <SpeedBoards editor={editor} road={r} />
+
                         <LaneProfiles key={r.id} editor={editor} road={r} />
                         <details>
                             <summary>{t('Lane markings')}</summary>

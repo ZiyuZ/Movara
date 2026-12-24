@@ -44,10 +44,11 @@ pub(crate) fn validate_axis(r: &AuthoredRoad) -> Result<[(f64, f64); 2], CoreErr
             s.dynamic
                 || s.approach.is_some()
                 || !matches!(s.orientation.as_str(), "+" | "-")
-                || !matches!(
+                || !(matches!(
                     (s.signal_type.as_str(), s.value),
                     ("274", Some(_)) | ("278", None)
-                )
+                ) || (s.value.is_none()
+                    && crate::model::BoardFace::decode(&s.signal_type).is_some()))
         })
         || !r.signal_references.is_empty()
         || !r.infrastructure.is_empty()

@@ -4,7 +4,8 @@ import { initInstanceColors } from './instanceColors'
 import { useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { Color, DoubleSide, InstancedMesh, Object3D, Vector3, type Matrix4 } from 'three'
-import type { SignalColor, TrafficSign } from '@/generated'
+import { staticFace, type SignFace } from './signFaces'
+import type { SignalColor } from '@/generated'
 import { useUI } from '@/store/uiStore'
 import { useCamera } from '@/store/camera'
 import { frameBuffer } from '@/store/frameBuffer'
@@ -73,7 +74,7 @@ function equipment(props: MapProps, fixtures: Fixture[]) {
         lenses: Instance[] = [],
         walk: Instance[] = [],
         wait: Instance[] = []
-    const signs: { face: TrafficSign; p: Vector3; rotation: number; id?: number }[] = []
+    const signs: { face: SignFace; p: Vector3; rotation: number; id?: number }[] = []
     const root = new Object3D(),
         part = new Object3D()
     let owner: number | undefined
@@ -120,14 +121,15 @@ function equipment(props: MapProps, fixtures: Fixture[]) {
     for (const f of fixtures) {
         const { s, p, id } = f
         if (!s.dynamic) {
-            if (!s.sign) continue
+            const face = staticFace(s)
+            if (!face) continue
             const site = mount(p)
             if (!site) continue
             base(site, s.heading, id)
             const height = s.z_offset || 2.36
             pole(height, 0.091)
             signs.push({
-                face: s.sign,
+                face,
                 p: site.clone().setY(site.y + height),
                 rotation: root.rotation.y,
                 id,
@@ -229,8 +231,22 @@ export function TrafficSignals(props: MapProps) {
                 </Batch>
             ))}
             {parts.signs.map(({ p, rotation, id, face }, i) => {
-                const sides = face.kind === 'stop' ? 8 : face.kind === 'yield' ? 3 : 64
-                const angle = sides === 3 ? Math.PI / 2 : sides === 8 ? Math.PI / 8 : 0
+                const sides =
+                    face.kind === 'stop'
+                        ? 8
+                        : face.kind === 'yield'
+                          ? 3
+                          : ['parking', 'pedestrian_crossing'].includes(face.kind)
+                            ? 4
+                            : 64
+                const angle =
+                    sides === 3
+                        ? Math.PI / 2
+                        : sides === 8
+                          ? Math.PI / 8
+                          : sides === 4
+                            ? Math.PI / 4
+                            : 0
                 const radius = sides === 3 ? 0.66 : 0.51
                 return (
                     <group
@@ -240,7 +256,13 @@ export function TrafficSignals(props: MapProps) {
                         onClick={active ? (e) => pick(e, id) : undefined}
                     >
                         <mesh position-z={0.075} castShadow>
-                            <circleGeometry args={[radius + 0.01, sides, angle]} />
+                            <circleGeometry
+                                args={[
+                                    (radius + 0.01) * (sides === 4 ? Math.SQRT2 : 1),
+                                    sides,
+                                    angle,
+                                ]}
+                            />
                             <meshStandardMaterial
                                 color="#c7cfd4"
                                 metalness={0.32}

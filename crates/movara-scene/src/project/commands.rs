@@ -264,6 +264,10 @@ pub enum LayoutEdit {
         lane: i32,
         points: Vec<[f64; 2]>,
     },
+    LaneStencils {
+        id: String,
+        stencils: Vec<crate::model::LaneStencil>,
+    },
     SpeedBoards {
         id: String,
         boards: Vec<crate::model::SpeedBoard>,

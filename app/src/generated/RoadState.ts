@@ -3,4 +3,4 @@ import type { JunctionSummary } from "./JunctionSummary";
 import type { RoadIssue } from "./RoadIssue";
 import type { RoadSummary } from "./RoadSummary";
 
-export type RoadState = { editable: boolean, revision: number, can_undo: boolean, can_redo: boolean, roads: Array<RoadSummary>, junctions: Array<JunctionSummary>, warnings: Array<RoadIssue>, };
+export type RoadState = { next_road_id: string | null, editable: boolean, revision: number, can_undo: boolean, can_redo: boolean, roads: Array<RoadSummary>, junctions: Array<JunctionSummary>, warnings: Array<RoadIssue>, };

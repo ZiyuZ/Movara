@@ -83,7 +83,11 @@ fn direction_arrow(
         let s = station(d);
         if road.objects.iter().any(|w| {
             w.object_type == "crosswalk" && (s - w.s).abs() < (length + w.width) / 2. + 0.5
-        }) {
+        }) || road
+            .stencils
+            .iter()
+            .any(|m| m.lane == inbound && (s - m.station).abs() < (length + m.length) / 2. + 0.5)
+        {
             continue;
         }
         let center = road.eval_lane_center(0, inbound, s)?;
@@ -504,6 +508,104 @@ pub(super) fn connect(
             "Review restricted movement {key} at junction {} before changing lanes",
             junction.id
         )));
+    }
+    Ok(())
+}
+
+pub(super) fn validate_stencils(
+    road: &AuthoredRoad,
+    reserved: &[(f64, f64)],
+) -> Result<(), CoreError> {
+    use movara_core::road_layout::PavementKind::*;
+    let mut order = road.stencils.iter().collect::<Vec<_>>();
+    order.sort_by(|a, b| {
+        a.lane
+            .cmp(&b.lane)
+            .then_with(|| a.station.total_cmp(&b.station))
+    });
+    for m in &order {
+        let half = m.length * 0.5 + 0.25;
+        if !(1.0..=9.).contains(&m.length)
+            || matches!(m.kind, Gore | StopLine | YieldLine)
+            || !road.lane_sections[0]
+                .left
+                .iter()
+                .chain(&road.lane_sections[0].right)
+                .any(|l| l.id == m.lane && l.lane_type == "driving")
+            || (m.kind == OtherStencil
+                && (m.text.trim().is_empty()
+                    || m.text.chars().count() > 12
+                    || m.text.chars().any(char::is_control)))
+            || (m.kind != OtherStencil && !m.text.is_empty())
+        {
+            return Err(invalid("Check the lane, symbol, length and text"));
+        }
+        if !(half..=road.length - half).contains(&m.station)
+            || reserved
+                .iter()
+                .any(|(a, b)| m.station > a - half && m.station < b + half)
+        {
+            return Err(invalid("Move the marking clear of junctions and road ends"));
+        }
+    }
+    if order.windows(2).any(|p| {
+        p[0].lane == p[1].lane
+            && p[1].station - p[0].station < (p[0].length + p[1].length) * 0.5 + 0.25
+    }) {
+        return Err(invalid("Separate overlapping lane markings"));
+    }
+    Ok(())
+}
+pub(super) fn paint_stencils(road: &mut AuthoredRoad) -> Result<(), CoreError> {
+    use movara_core::road_layout::PavementKind::*;
+    for (i, m) in road.stencils.iter().enumerate() {
+        let s = m.station;
+        let center = road.eval_lane_center(0, m.lane, s)?;
+        let reference = road.eval_reference_line(s)?;
+        let width = match m.kind {
+            ArrowThrough => m.length * 0.15,
+            ArrowLeftRight | ArrowLeftThroughRight => m.length * 0.45,
+            ArrowLeftThrough | ArrowThroughRight | ArrowLeftUturn | ArrowThroughUturn
+            | ArrowUturn => m.length * 0.35,
+            OtherStencil | StopText => (center.width * 0.72).min(2.8),
+            _ => m.length * 0.25,
+        };
+        if width + 0.15 > center.width
+            || center.curvature.abs() * m.length > 0.38
+            || road.objects.iter().any(|o| {
+                (o.object_type == "crosswalk" || matches!(o.pavement, Some(StopLine | YieldLine)))
+                    && (s - o.s).abs() < (m.length + o.width) / 2. + 0.25
+            })
+        {
+            return Err(invalid(
+                "Use a shorter marking away from bends, crossings and stop lines",
+            ));
+        }
+        let t = (center.position.y - reference.position.y) * reference.heading.cos()
+            - (center.position.x - reference.position.x) * reference.heading.sin();
+        road.spec.objects.push(RoadObjectSpec {
+            temporary: false,
+            invalidated: false,
+            radius: None,
+            crossing_owner: None,
+            id: format!("stencil:{}:{i}", road.spec.id),
+            name: match m.kind {
+                StopText => "STOP".into(),
+                OtherStencil => m.text.clone(),
+                _ => "Direction arrow".into(),
+            },
+            outlines: vec![],
+            details: Default::default(),
+            object_type: "roadMark".into(),
+            pavement: Some(m.kind),
+            s,
+            t,
+            z_offset: 0.,
+            hdg: center.heading - reference.heading,
+            length: m.length,
+            width,
+            height: 0.,
+        });
     }
     Ok(())
 }

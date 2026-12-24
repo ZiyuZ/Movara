@@ -11,6 +11,7 @@ import {
     Play,
     Trash2,
     Waypoints,
+    Milestone,
 } from 'lucide-react'
 import { DropdownMenuItem as Item, DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
 import { Button } from '@/components/ui/button'
@@ -19,6 +20,7 @@ import { Separator } from '@/components/ui/separator'
 import { Hint } from '@/shell/Actions'
 import { type WorkspaceData } from '@/shell/useWorkspace'
 import { exportProject, exportXodr } from '@/api/http'
+import { DrawTemplate } from './Templates'
 import { Numeric } from '@/traffic/Fields'
 import '@/traffic/traffic.css'
 import './road.css'
@@ -103,6 +105,7 @@ export function RoadBar({ data }: Props) {
                         ['select', 'Select', MousePointer2, 'V'],
                         ['draw', 'Draw road', Route, 'R'],
                         ['ring', 'Roundabout', RotateCw, ''],
+                        ['highway', 'Divided road', Milestone, ''],
                     ] as const
                 ).map(([kind, label, Icon, key]) => (
                     <Hint key={kind} label={t(label) + (key ? ' · ' + key : '')}>
@@ -134,8 +137,53 @@ export function RoadBar({ data }: Props) {
                 {tool === 'board' && (
                     <span className="text-primary">
                         {t('Board hint')} · {t(o.boardSide > 0 ? 'Left reverse' : 'Right forward')}{' '}
-                        · {o.limitEnd ? t('End limit') : o.kph + ' km/h'}
+                        · {o.face === 'speed_limit' ? o.kph + ' km/h' : t(o.face)}
                     </span>
+                )}
+                {tool === 'stencil' && (
+                    <span className="text-primary">
+                        {t('Click road to place')} ·{' '}
+                        {o.paintKind === 'other_stencil' ? o.paintText : t(o.paintKind)}
+                    </span>
+                )}
+                {tool === 'ramp' && <span className="text-primary">{t('Pick ramp station')}</span>}
+                {tool === 'highway' && (
+                    <div className="traffic-fields">
+                        <Numeric
+                            label={t('Lanes per side')}
+                            min={1}
+                            max={6}
+                            value={o.highwayLanes}
+                            set={(highwayLanes) => configure({ ...o, highwayLanes })}
+                        />
+                        <Numeric
+                            label={t('Lane width')}
+                            unit="m"
+                            min={2.5}
+                            max={5}
+                            step={0.1}
+                            value={o.highwayWidth}
+                            set={(highwayWidth) => configure({ ...o, highwayWidth })}
+                        />
+                        <Numeric
+                            label={t('Median')}
+                            unit="m"
+                            min={1.5}
+                            max={30}
+                            step={0.1}
+                            value={o.median}
+                            set={(median) => configure({ ...o, median })}
+                        />
+                        <Numeric
+                            label={t('Shoulder')}
+                            unit="m"
+                            min={0.25}
+                            max={6}
+                            step={0.05}
+                            value={o.shoulder}
+                            set={(shoulder) => configure({ ...o, shoulder })}
+                        />
+                    </div>
                 )}
                 {tool === 'insert' && <span className="text-primary">{t('Insert hint')}</span>}
                 {tool === 'crosswalk' && (
@@ -166,20 +214,25 @@ export function RoadBar({ data }: Props) {
                         <div className="traffic-fields">
                             {tool === 'draw' ? (
                                 <>
-                                    <Numeric
-                                        label={t('Left lanes')}
-                                        value={o.left}
-                                        max={4}
-                                        min={o.right ? 0 : 1}
-                                        set={(left) => configure({ ...o, left })}
-                                    />
-                                    <Numeric
-                                        label={t('Right lanes')}
-                                        value={o.right}
-                                        max={4}
-                                        min={o.left ? 0 : 1}
-                                        set={(right) => configure({ ...o, right })}
-                                    />
+                                    {state?.next_road_id && <DrawTemplate editor={data.road} />}
+                                    {!o.template && (
+                                        <>
+                                            <Numeric
+                                                label={t('Left lanes')}
+                                                value={o.left}
+                                                max={4}
+                                                min={o.right ? 0 : 1}
+                                                set={(left) => configure({ ...o, left })}
+                                            />
+                                            <Numeric
+                                                label={t('Right lanes')}
+                                                value={o.right}
+                                                max={4}
+                                                min={o.left ? 0 : 1}
+                                                set={(right) => configure({ ...o, right })}
+                                            />
+                                        </>
+                                    )}
                                     <Button
                                         size="xs"
                                         variant="ghost"

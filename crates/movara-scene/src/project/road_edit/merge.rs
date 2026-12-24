@@ -98,6 +98,10 @@ fn reverse(r: &mut AuthoredRoad, reverse_geometry: bool) -> Result<(), CoreError
     r.types = road_limits(r);
     reverse_steps(&mut r.spec.types, r.spec.length, |t| &mut t.s);
     let length = r.length;
+    for m in &mut r.stencils {
+        m.station = length - m.station;
+        m.lane = -m.lane;
+    }
     for sign in &mut r.signals {
         sign.s = length - sign.s;
         sign.orientation = if sign.orientation == "+" { "-" } else { "+" }.into();
@@ -118,6 +122,18 @@ fn reverse(r: &mut AuthoredRoad, reverse_geometry: bool) -> Result<(), CoreError
         .chain(&mut section.right)
     {
         reverse_steps(&mut l.spec.road_marks, r.spec.length, |m| &mut m.s_offset);
+        for mark in &mut l.spec.road_marks {
+            match mark.kind.as_str() {
+                "broken solid" => mark.kind = "solid broken".into(),
+                "solid broken" => mark.kind = "broken solid".into(),
+                _ => {}
+            }
+            match mark.lane_change.as_str() {
+                "increase" => mark.lane_change = "decrease".into(),
+                "decrease" => mark.lane_change = "increase".into(),
+                _ => {}
+            }
+        }
     }
     std::mem::swap(&mut section.left, &mut section.right);
     for lane in section.left.iter_mut().chain(&mut section.right) {
@@ -252,6 +268,13 @@ pub(in crate::project) fn merge(
     }
     crate::compile::profile::join(&mut result, &a, &b, trim)?;
     let offset = result.length - b.length;
+    result.stencils = a.stencils.clone();
+    result
+        .stencils
+        .extend(b.stencils.iter().cloned().map(|mut m| {
+            m.station += offset;
+            m
+        }));
     let mut boards = a.speed_boards();
     boards.extend(b.speed_boards().into_iter().map(|mut sign| {
         sign.station += offset;

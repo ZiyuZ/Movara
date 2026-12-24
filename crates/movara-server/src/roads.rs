@@ -54,6 +54,8 @@ pub struct RoadSummary {
     bike_guardrail: bool,
     crossing: bool,
     speed_boards: Vec<movara_scene::model::SpeedBoard>,
+    stencils: Vec<movara_scene::model::LaneStencil>,
+    ramp_available: bool,
     crossing_width: Option<f64>,
     crossings: Vec<[f64; 2]>,
     walk_widths: [f64; 2],
@@ -140,6 +142,7 @@ pub struct RoadIssue {
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Serialize)]
 pub struct RoadState {
+    next_road_id: Option<String>,
     pub editable: bool,
     pub revision: u64,
     can_undo: bool,
@@ -277,6 +280,10 @@ impl RoadSummary {
             bike_guardrail: r.bike_guardrail,
             crossing: r.junction_crosswalk_width.is_some(),
             speed_boards: r.speed_boards(),
+            stencils: r.stencils.clone(),
+            ramp_available: movara_scene::ramp_guide(r)
+                .map_err(ApiError::invalid)?
+                .is_some(),
             crossing_width: r.junction_crosswalk_width,
             crossings: if imported {
                 vec![]
@@ -323,6 +330,7 @@ impl RoadState {
 
     pub fn package(net: &RoadNetwork) -> Self {
         Self {
+            next_road_id: None,
             editable: false,
             revision: 0,
             can_undo: false,
@@ -532,6 +540,7 @@ impl RoadState {
         Ok(Self {
             editable: true,
             revision: p.base().revision,
+            next_road_id: p.next_road_id(),
             can_undo: p.can_undo(),
             can_redo: p.can_redo(),
             roads,

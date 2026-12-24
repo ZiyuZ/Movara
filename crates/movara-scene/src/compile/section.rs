@@ -429,7 +429,12 @@ pub(crate) fn speed_boards(
             {
                 return Err(invalid("Place speed signs beside an active carriageway"));
             }
-            let (name, code) = if b.kph.is_some() {
+            let (name, code) = if let Some(face) = b.face {
+                if b.kph.is_some() {
+                    return Err(invalid("Only speed signs accept a speed"));
+                }
+                ("Traffic sign", face.code())
+            } else if b.kph.is_some() {
                 ("Speed limit", "274")
             } else {
                 ("End speed limit", "278")

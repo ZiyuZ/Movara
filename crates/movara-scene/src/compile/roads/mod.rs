@@ -376,6 +376,9 @@ fn resolve_roads(
         }
     }
     for source in &layout.roads {
+        if !source.stencils.is_empty() && (!source.auto_junctions || source.roundabout) {
+            return Err(invalid("Choose a drawn road for markings"));
+        }
         if !source.auto_junctions && !can_intersect_import(source) {
             if source.has_reference() {
                 imported.push([resolved.roads.len(); 2]);
@@ -433,6 +436,7 @@ fn resolve_roads(
                 }
             }
             tapers::add_cuts(source, &mut cuts, &mut reserved)?;
+            movements::validate_stencils(source, &reserved)?;
             for sign in &source.signals {
                 if !(0.5..=source.length - 0.5).contains(&sign.s)
                     || reserved
@@ -467,6 +471,7 @@ fn resolve_roads(
             let mut road = segment(source, 0, lo, source.length - hi)?;
             section::finish_walks(&mut road)?;
             trim_dividers(&mut road, 0);
+            movements::paint_stencils(&mut road)?;
             ends[axis][1] = resolved.roads.len();
             spans.insert(
                 road.id.clone(),
@@ -675,6 +680,7 @@ fn resolve_roads(
                 ));
             }
             trim_dividers(&mut part, original_objects);
+            movements::paint_stencils(&mut part)?;
             ends[axis][1] = resolved.roads.len();
             spans.insert(part.id.clone(), span);
             resolved.roads.push(part);

@@ -132,6 +132,16 @@ pub(crate) fn segment(
             v.s_offset = (v.s_offset - start).max(0.);
         }
     }
+    part.stencils = source
+        .stencils
+        .iter()
+        .filter(|m| m.station >= start && m.station < end)
+        .cloned()
+        .map(|mut m| {
+            m.station -= start;
+            m
+        })
+        .collect();
     if source.auto_junctions && !source.signals.is_empty() {
         let mut boards = source.speed_boards();
         boards.retain(|b| b.station >= start && (b.station < end || end == source.length));

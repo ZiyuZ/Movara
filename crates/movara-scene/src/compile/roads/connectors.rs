@@ -293,6 +293,7 @@ pub(super) fn connection_road(
         corner_radii: vec![],
         tangents: vec![],
         reference_controls: vec![],
+        stencils: vec![],
         reference_base: vec![],
         median_guardrail: false,
         bike_guardrail: false,

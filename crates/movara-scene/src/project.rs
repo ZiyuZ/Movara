@@ -220,6 +220,13 @@ impl RoadProject {
         }
     }
 
+    /// Valid for this revision only. A draw and its section edits can share a transaction.
+    pub fn next_road_id(&self) -> Option<String> {
+        carriageway::next_id(&self.layout)
+            .ok()
+            .map(|id| id.to_string())
+    }
+
     pub fn layout(&self) -> &ProjectLayout {
         &self.layout
     }

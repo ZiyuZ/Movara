@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import { useLayoutEffect, useState, useRef, useMemo } from 'react'
 import { useThree } from '@react-three/fiber'
+import { sectionEdits } from './Templates'
 import { Tangents } from './Alignment'
 import { ConnectorOverlay } from './Connections'
 import { DraftLine } from './DraftLine'
@@ -168,7 +169,7 @@ export function RoadOverlay({ editor, center }: { editor: RoadEditor; center: Ve
             plane.constant = center.y - elevation
             // Both representations use the same elevated road triangles.
             const mesh =
-                index === undefined && tool !== 'draw' && tool !== 'ring'
+                index === undefined && tool !== 'draw' && tool !== 'ring' && tool !== 'highway'
                     ? get().scene.getObjectByName('road-bed')
                     : undefined
             const surface = mesh && ray.intersectObject(mesh, false)[0]?.point
@@ -193,7 +194,15 @@ export function RoadOverlay({ editor, center }: { editor: RoadEditor; center: Ve
                 )
             })
         }
-        const stationTool = ['split', 'taper', 'insert', 'board', 'crosswalk'].includes(tool)
+        const stationTool = [
+            'split',
+            'taper',
+            'insert',
+            'board',
+            'crosswalk',
+            'stencil',
+            'ramp',
+        ].includes(tool)
         function snap({ x, y, px }: { x: number; y: number; px: number }, shift: boolean): Cursor {
             if (stationTool && road) {
                 const p = nearest(road, x, y)
@@ -299,6 +308,53 @@ export function RoadOverlay({ editor, center }: { editor: RoadEditor; center: Ve
                         : { kind: 'extend_road', id: road.id, end: point },
                 ])
                 cancel()
+            } else if (tool === 'highway') {
+                if (!anchors.length) {
+                    anchors = [point]
+                    setPoints(anchors)
+                    return
+                }
+                ed.submit([
+                    {
+                        kind: 'create_highway',
+                        start: anchors[0],
+                        end: point,
+                        lanes: opts.highwayLanes,
+                        width: opts.highwayWidth,
+                        median: opts.median,
+                        shoulder: opts.shoulder,
+                    },
+                ])
+                clear()
+            } else if (tool === 'ramp' && road && station !== undefined) {
+                ed.submit([
+                    {
+                        kind: 'place_ramp',
+                        id: road.id,
+                        station,
+                        radius: opts.rampRadius,
+                        merge: opts.merge,
+                        angle: (opts.rampAngle * Math.PI) / 180,
+                    },
+                ])
+            } else if (tool === 'stencil' && road && station !== undefined) {
+                ed.submit([
+                    {
+                        kind: 'lane_stencils',
+                        id: road.id,
+                        stencils: [
+                            ...road.stencils,
+                            {
+                                station,
+                                lane: opts.paintLane,
+                                length: opts.paintLength,
+                                kind: opts.paintKind,
+                                text:
+                                    opts.paintKind === 'other_stencil' ? opts.paintText.trim() : '',
+                            },
+                        ],
+                    },
+                ])
             } else if (tool === 'draw') {
                 if (anchors.length < (opts.curve ? 2 : 1)) {
                     anchors = [...anchors, point]
@@ -315,6 +371,12 @@ export function RoadOverlay({ editor, center }: { editor: RoadEditor; center: Ve
                         counts: [opts.right, opts.left],
                         target: null,
                     },
+                    ...(opts.template && ed.state?.next_road_id
+                        ? sectionEdits(
+                              { ...opts.template, crossing: opts.crossing },
+                              ed.state.next_road_id,
+                          )
+                        : []),
                 ])
                 clear()
             } else if (tool === 'ring') {
@@ -339,7 +401,14 @@ export function RoadOverlay({ editor, center }: { editor: RoadEditor; center: Ve
                         id: road.id,
                         boards: [
                             ...road.speed_boards,
-                            { station, side: opts.boardSide, kph: opts.limitEnd ? null : opts.kph },
+                            {
+                                station,
+                                side: opts.boardSide,
+                                kph: opts.face === 'speed_limit' ? opts.kph : null,
+                                ...(opts.face === 'speed_limit' || opts.face === 'end_speed_limit'
+                                    ? {}
+                                    : { face: opts.face }),
+                            },
                         ],
                     },
                 ])
@@ -446,17 +515,21 @@ export function RoadOverlay({ editor, center }: { editor: RoadEditor; center: Ve
               ? t('Pick end')
               : tool === 'ring'
                 ? t('Place center')
-                : tool === 'draw'
-                  ? t(
-                        !points.length
-                            ? 'Pick start'
-                            : o.curve && points.length === 1
-                              ? 'Pick curve point'
-                              : 'Pick end',
-                    )
-                  : undefined
+                : tool === 'highway'
+                  ? t(points.length ? 'Pick end' : 'Pick start')
+                  : tool === 'draw'
+                    ? t(
+                          !points.length
+                              ? 'Pick start'
+                              : o.curve && points.length === 1
+                                ? 'Pick curve point'
+                                : 'Pick end',
+                      )
+                    : undefined
     const ghost = points.map((p) => local(p))
-    if (cursor && (tool === 'draw' || extending)) ghost.push(local(cursor.point))
+    if (cursor && (tool === 'draw' || tool === 'highway' || extending))
+        ghost.push(local(cursor.point))
+    const verge = o.median / 2 + o.highwayLanes * o.highwayWidth + o.shoulder
     const draft = ghost.length === 3 ? arc(ghost) : ghost
     function draw(path: Vector3[], width = 2, color = '#009ba5') {
         return <DraftLine points={path} width={width} color={color} />
@@ -483,7 +556,7 @@ export function RoadOverlay({ editor, center }: { editor: RoadEditor; center: Ve
     return (
         <>
             {editor.curve && <ConnectorOverlay editor={editor} center={center} />}
-            {tool !== 'draw' && tool !== 'ring' && line && (
+            {tool !== 'draw' && tool !== 'ring' && tool !== 'highway' && line && (
                 <>
                     {draw(line, 3)}
                     {moving !== undefined &&
@@ -520,20 +593,24 @@ export function RoadOverlay({ editor, center }: { editor: RoadEditor; center: Ve
                     )}
                 </>
             )}
-            {(tool === 'draw' || extending) && draft.length > 1 && (
+            {(tool === 'draw' || tool === 'highway' || extending) && draft.length > 1 && (
                 <>
                     {draw(
                         edge(
                             extending && road
                                 ? road.width * (tool === 'extend' ? road.left : road.right)
-                                : 3.5 * o.left,
+                                : tool === 'highway'
+                                  ? verge
+                                  : 3.5 * o.left,
                         ),
                     )}
                     {draw(
                         edge(
                             extending && road
                                 ? -road.width * (tool === 'extend' ? road.right : road.left)
-                                : -3.5 * o.right,
+                                : tool === 'highway'
+                                  ? -verge
+                                  : -3.5 * o.right,
                         ),
                     )}
                     {draw(draft, 1, '#db9514')}

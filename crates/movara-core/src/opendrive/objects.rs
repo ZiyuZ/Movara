@@ -227,6 +227,31 @@ pub(super) fn parse(node: Node<'_, '_>) -> Result<RoadObjectSpec, CoreError> {
         other if other.starts_with("Stencil_") => Some(PavementKind::OtherStencil),
         _ => None,
     };
+    let mut details = details(node)?;
+    let mut pavement = pavement;
+    if let Some(i) = details
+        .user_data
+        .iter()
+        .position(|a| a.code == "movara.pavement")
+    {
+        let tag = details.user_data.remove(i);
+        let value = tag.value.as_deref().unwrap_or_default();
+        let decoder = serde::de::value::StrDeserializer::<serde::de::value::Error>::new(value);
+        let kind: PavementKind = serde::Deserialize::deserialize(decoder)
+            .map_err(|_| xml_error(node, "Invalid movara.pavement kind"))?;
+        if details
+            .user_data
+            .iter()
+            .any(|a| a.code == "movara.pavement")
+            || node.attribute("type") != Some("roadMark")
+        {
+            return Err(xml_error(
+                node,
+                "Expected one movara.pavement entry per road marking",
+            ));
+        }
+        pavement = Some(kind);
+    }
     let radius = node
         .attribute("radius")
         .map(|_| number(node, "radius"))
@@ -245,7 +270,7 @@ pub(super) fn parse(node: Node<'_, '_>) -> Result<RoadObjectSpec, CoreError> {
         radius,
         crossing_owner: None,
         outlines,
-        details: details(node)?,
+        details,
         pavement,
         id: identifier(node, "id")?,
         name: node.attribute("name").unwrap_or_default().to_owned(),

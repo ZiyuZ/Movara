@@ -81,6 +81,8 @@ impl RoadTangent {
 #[serde(deny_unknown_fields)]
 pub struct AuthoredRoad {
     pub spec: RoadSpec<AuthoredLane>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stencils: Vec<LaneStencil>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub median_guardrail: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -240,6 +242,7 @@ impl From<RoadLayout> for ProjectLayout {
                     corner_radii: vec![],
                     tangents: vec![],
                     reference_controls: vec![],
+                    stencils: vec![],
                     reference_base: vec![],
                     median_guardrail: false,
                     bike_guardrail: false,
@@ -339,7 +342,10 @@ impl ProjectLayout {
 pub struct SpeedBoard {
     pub station: f64,
     pub side: i32,
-    /// None lifts the posted limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub face: Option<BoardFace>,
+    /// None lifts the posted limit when the face is unspecified.
     pub kph: Option<f64>,
 }
 
@@ -354,7 +360,68 @@ impl AuthoredRoad {
                 station: sign.s,
                 side: if sign.orientation == "+" { -1 } else { 1 },
                 kph: sign.value,
+                face: BoardFace::decode(&sign.signal_type),
             })
             .collect()
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum BoardFace {
+    Stop,
+    Yield,
+    NoEntry,
+    NoParking,
+    NoStopping,
+    KeepRight,
+    StraightOnly,
+    CyclePath,
+    Parking,
+    PedestrianCrossing,
+}
+impl BoardFace {
+    pub(crate) fn code(self) -> &'static str {
+        match self {
+            Self::Stop => "206",
+            Self::Yield => "205",
+            Self::NoEntry => "267",
+            Self::NoParking => "286",
+            Self::NoStopping => "283",
+            Self::KeepRight => "222",
+            Self::StraightOnly => "209-30",
+            Self::CyclePath => "237",
+            Self::Parking => "314",
+            Self::PedestrianCrossing => "350",
+        }
+    }
+    pub(crate) fn decode(code: &str) -> Option<Self> {
+        use BoardFace::*;
+        [
+            Stop,
+            Yield,
+            NoEntry,
+            NoParking,
+            NoStopping,
+            KeepRight,
+            StraightOnly,
+            CyclePath,
+            Parking,
+            PedestrianCrossing,
+        ]
+        .into_iter()
+        .find(|v| v.code() == code)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct LaneStencil {
+    pub station: f64,
+    pub lane: i32,
+    pub length: f64,
+    pub kind: movara_core::road_layout::PavementKind,
+    pub text: String,
 }

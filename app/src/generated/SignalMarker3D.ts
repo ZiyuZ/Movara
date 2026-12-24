@@ -10,7 +10,7 @@ import type { Vec3 } from "./Vec3";
 /**
  * 3D traffic signal marker derived from OpenDRIVE `<signal>`.
  */
-export type SignalMarker3D = { stop_line: boolean, id: string, name: string, position: Vec3, heading: number, dynamic: boolean,
+export type SignalMarker3D = { signal_type: string, stop_line: boolean, id: string, name: string, position: Vec3, heading: number, dynamic: boolean,
 /**
  * Height of the signal's reference point above the road surface.
  */

@@ -203,6 +203,7 @@ impl RoadNetwork {
                     } else {
                         ArrowMergeRight
                     },
+                    grade: 0.,
                     id: format!("merge:{}:{section_index}:{}", road.id, ending.id),
                     name: "Merge arrow".into(),
                     lane_index: None,

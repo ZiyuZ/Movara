@@ -56,7 +56,14 @@ export function Markings({ road, editor }: { road: RoadSummary; editor: RoadEdit
             />
             <Choice
                 label={t('Line pattern')}
-                choices={['solid', 'broken', 'solid solid']}
+                choices={[
+                    'solid',
+                    'broken',
+                    'solid solid',
+                    'broken broken',
+                    'solid broken',
+                    'broken solid',
+                ]}
                 display={(v) => t(v)}
                 value={pattern}
                 set={(pattern) => set({ ...draft, pattern })}

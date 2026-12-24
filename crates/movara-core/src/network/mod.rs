@@ -249,6 +249,8 @@ pub struct Crosswalk3D {
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PavementMark {
+    #[serde(default)]
+    pub grade: f64,
     /// Closed paint polygons, expressed in world coordinates.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub contours: Vec<Vec<Vec3>>,
@@ -287,6 +289,8 @@ pub struct SignalLane {
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SignalMarker3D {
+    #[serde(default)]
+    pub signal_type: String,
     pub stop_line: bool,
     pub id: String,
     pub name: String,

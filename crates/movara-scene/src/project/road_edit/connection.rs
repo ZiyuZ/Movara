@@ -18,15 +18,7 @@ pub(in crate::project) fn connection(
     target: Option<[usize; 2]>,
 ) -> Result<AuthoredRoad, CoreError> {
     check_counts(counts)?;
-    let id = layout
-        .roads
-        .iter()
-        .filter_map(|r| r.id.parse::<i64>().ok())
-        .max()
-        .unwrap_or(0)
-        .max(0)
-        .checked_add(1)
-        .ok_or_else(|| invalid("No available road ID"))?;
+    let id = crate::project::carriageway::next_id(layout)?;
     let mut road = match through {
         Some(p) => crate::curved_road(id, start, p, end, crossing)?,
         None => crate::straight_road(id, start, end, crossing)?,

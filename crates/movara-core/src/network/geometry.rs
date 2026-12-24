@@ -325,6 +325,7 @@ impl RoadNetwork {
                     network.view.pavement_marks.push(super::PavementMark {
                         contours,
                         kind,
+                        grade: -road.eval_reference_line(object.s)?.pitch.tan() * object.hdg.cos(),
                         lane_index,
                         road_s: object.s,
                         id: object.id.clone(),
@@ -481,6 +482,7 @@ impl RoadNetwork {
                 }
                 let (sign, conditional) = signal.compiled_sign()?;
                 network.view.signals.push(SignalMarker3D {
+                    signal_type: signal.signal_type.clone(),
                     junction_id: None,
                     approach: None,
                     approach_lanes,

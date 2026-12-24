@@ -165,22 +165,83 @@
     cursor: grab;
     touch-action: none;
 }
-.curve-handle:hover, .curve-handle:active { background: #05bfe5; cursor: grabbing; }
-.speed-board {
-    display: grid;
-    place-items: center;
-    width: 24px;
-    height: 24px;
-    background: #fff;
-    border: 3px solid #ce373b;
-    border-radius: 50%;
-    color: #20232a;
-    font-size: 10px;
-    font-weight: 750;
-    box-shadow: 0 1px 3px #0004;
+.curve-handle:hover,
+.curve-handle:active {
+    background: #05bfe5;
+    cursor: grabbing;
 }
-.speed-board.end-limit {border-color: #555; font-size: 14px}
 
+.speed-board img {
+    width: 23px;
+    height: 23px;
+    filter: drop-shadow(0 1px 1px #0006);
+}
+.symbol-library {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 3px;
+    margin: 6px 0;
+}
+.symbol-library button {
+    height: 36px;
+    padding: 2px;
+    font: 600 10px var(--font-mono);
+}
+.symbol-library button svg {
+    width: 20px;
+    height: 29px;
+}
+.library-row {
+    margin-top: 5px;
+    padding-top: 4px;
+    border-top: 1px solid var(--border);
+}
 .road-fields .connector-options .field {
     grid-template-columns: minmax(0, 1fr) 58%;
+}
+
+.section-diagram {
+    display: flex;
+    gap: 1px;
+    margin-block: 6px;
+    border-bottom: 2px solid #b8b7aa;
+    color: white;
+    text-align: center;
+    font-size: 15px;
+    line-height: 28px;
+}
+.road-targets {
+    display: flex;
+    gap: 3px;
+    flex-wrap: wrap;
+    max-height: 96px;
+    overflow: auto;
+}
+.road-fields .symbol-library button[aria-pressed='true'],
+.road-targets button[aria-pressed='true'] {
+    border-color: var(--primary);
+    background: var(--accent);
+    color: var(--primary);
+}
+
+.reference-panel {
+    padding: 6px 10px;
+    font-size: 11.5px;
+    border-bottom: 1px solid var(--border);
+}
+.reference-panel summary {
+    cursor: pointer;
+    line-height: 22px;
+}
+.reference-panel input[hidden] {
+    display: none;
+}
+
+.roadbar .traffic-fields .field {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+.roadbar .traffic-fields .field button {
+    width: 126px;
 }

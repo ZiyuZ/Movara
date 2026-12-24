@@ -26,8 +26,10 @@ pub(super) fn apply(
         } => (*start, *end, pattern, color, *width),
         _ => unreachable!(),
     };
-    if !matches!(pattern.as_str(), "solid" | "broken" | "solid solid")
-        || !matches!(color.as_str(), "white" | "yellow")
+    if !matches!(
+        pattern.as_str(),
+        "solid" | "broken" | "solid solid" | "broken broken" | "solid broken" | "broken solid"
+    ) || !matches!(color.as_str(), "white" | "yellow")
         || !(0.05..=0.5).contains(&width)
     {
         return Err(invalid(
@@ -45,10 +47,12 @@ pub(super) fn apply(
     mark.kind = pattern.clone();
     mark.color = color.clone();
     mark.width = width;
-    mark.lane_change = if divider && pattern == "broken" {
-        "both"
-    } else {
-        "none"
+    // The first stripe is on the negative-t side. Lane ids increase with t.
+    mark.lane_change = match (divider, pattern.as_str()) {
+        (true, "broken" | "broken broken") => "both",
+        (true, "broken solid") => "increase",
+        (true, "solid broken") => "decrease",
+        _ => "none",
     }
     .into();
     let original = std::mem::take(marks);

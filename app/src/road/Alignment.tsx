@@ -129,6 +129,21 @@ export function Alignment({ road: r, editor }: Props) {
                 ),
         ) ?? []
     const other = others.find((s) => s.id === merge) ?? others[0]
+    const join =
+        other && !loop && !middle && point && editable
+            ? [0, other.path.length - 1].find(
+                  (j) => Math.hypot(other.path[j].x - point[0], other.path[j].y - point[1]) < 0.01,
+              )
+            : undefined
+    function align() {
+        if (!other || join === undefined) return
+        const a = other.path[join],
+            b = other.path[join === 0 ? 1 : join - 1]
+        const sign = i === 0 ? -1 : 1
+        const heading = Math.atan2(sign * (b.y - a.y), sign * (b.x - a.x))
+        const [, incoming, outgoing] = tangent ?? auto(r, i)
+        change([heading, incoming, outgoing])
+    }
     return (
         <details
             open={editor.anchor !== undefined && !!point}
@@ -323,6 +338,11 @@ export function Alignment({ road: r, editor }: Props) {
                             set={setMerge}
                             display={(k) => 'R' + k}
                         />
+                        {join !== undefined && (
+                            <Button size="xs" variant="outline" onClick={align}>
+                                {t('Align tangent')}
+                            </Button>
+                        )}
                         <Button
                             size="xs"
                             variant="outline"

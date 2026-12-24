@@ -57,8 +57,10 @@ cli=.cache/target/debug/movara-scene
 | `road_walks` | 按参考线方向分别添加或移除两侧人行道 |
 | `road_sidewalks` | 按参考线方向设置左右人行道宽度，单位为米，各为 1 至 12。与共享端点的自绘道路联动 |
 | `lane_widths` | 用 `[里程,宽度]` 数组替换自绘机动车道或人行道的[宽度曲线](authoring.md#车道变宽与横道)，单位为米 |
+| `speed_boards` | 替换普通道路的固定标志列表。指定桩号、方向和限速，或用 `face` 指定牌面 |
+| `lane_stencils` | 替换指定道路的路面图案和文字。位置以参考线桩号和机动车道编号确定 |
 | `road_marking_range` | 仅修改参考线起止里程之间的边界标线，起点小于终点，单位为米 |
-| `road_marking` | 设置自绘道路的[纵向标线](authoring.md#道路标线)。`lane` 为 0 时编辑中线。线型可选 `solid`、`broken`、`solid solid`，颜色可选 `white`、`yellow`，单线宽度为 0.05 至 0.5 米 |
+| `road_marking` | 设置自绘道路的[纵向标线](authoring.md#道路标线)。`lane` 为 0 时编辑中线。线型可选 `solid`、`broken`、`solid solid`、`broken broken`、`solid broken`、`broken solid`。双线按桩号递增方向从右到左描述，颜色可选 `white`、`yellow`，单线宽度为 0.05 至 0.5 米 |
 | `road_crosswalks` | 设置路口自动横道宽度，`null` 关闭自动布置。`crossings` 为手动横道的 `[里程,宽度]` 数组，单位为米 |
 | `signal_position` | 设置实体安装位置。指定道路或惯性坐标，传入 `null` 恢复跟随控制位置。适用车道保持原值 |
 | `signal` | 修改独立信号或标志的 `s`、`t`、`z_offset`、`h_offset`（弧度）、`orientation`（`+`、`-`、`none`）。限速牌 `value` 沿用原单位。停车或让行标志可设置 `priority` 为 `stop` 或 `yield` |
