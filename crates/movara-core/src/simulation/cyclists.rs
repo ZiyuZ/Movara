@@ -292,6 +292,35 @@ impl World {
             length: LENGTH,
             width: WIDTH,
         };
+        if cyclists.len() >= self.traffic.cyclist_target {
+            return Ok(cyclists);
+        }
+        // A replacement starts at rest. Reserve reaction and braking distance even
+        // when a follower is still on an upstream connector or changing lanes.
+        let margins: Vec<_> = vehicles
+            .iter()
+            .chain(&cyclists)
+            .map(|other| {
+                let driver = if other.is_cyclist() {
+                    parameters()
+                } else {
+                    super::lane_change::driver_parameters(
+                        self.traffic_model_params(),
+                        other.driver_profile,
+                    )
+                };
+                let speed = other.speed.max(0.);
+                let brake = driver.comfort_decel * self.effective_friction_at(other.pose.position);
+                let gap = 3. + (LENGTH + other.dimensions(self.config).0) / 2.;
+                (
+                    gap,
+                    gap + speed * driver.time_headway_s
+                        + speed * speed / (2. * brake.max(f64::EPSILON)),
+                )
+            })
+            .collect();
+        let range = margins.iter().map(|m| m.1).fold(0., f64::max);
+        let network = &self.map.network;
         for &(index, station) in &self.traffic.cyclist_spawn_slots {
             if cyclists.len() >= self.traffic.cyclist_target {
                 break;
@@ -310,13 +339,36 @@ impl World {
             candidate.speed = 0.0;
             candidate.perceived_accel_timer = 0.0;
             candidate.pose = candidate.lane_pose(&self.map.network, index, station)?;
-            let same_lane_near = |other: &Vehicle| {
-                let minimum = 3.0 + (LENGTH + other.dimensions(self.config).0) / 2.0;
-                other
-                    .occupied_station(&self.map.network, index)
-                    .is_some_and(|at| (at - station).abs() < minimum)
+            let upstream = if range > station {
+                super::lane_change::approaches(
+                    network,
+                    &network.driving_lanes[index],
+                    range - station,
+                )
+            } else {
+                Vec::new()
             };
-            if vehicles.iter().chain(&cyclists).any(same_lane_near)
+            let unsafe_gap = vehicles
+                .iter()
+                .chain(&cyclists)
+                .enumerate()
+                .any(|(i, other)| {
+                    // Cyclists added during this pass are stationary.
+                    let (front, rear) = margins
+                        .get(i)
+                        .copied()
+                        .unwrap_or((LENGTH + 3., LENGTH + 3.));
+                    other
+                        .occupied_station(network, index)
+                        .is_some_and(|s| s - station < front && station - s < rear)
+                        || (rear > station
+                            && upstream.iter().any(|(lane, offset)| {
+                                other
+                                    .occupied_station(network, lane.index)
+                                    .is_some_and(|s| station + offset - s < rear)
+                            }))
+                });
+            if unsafe_gap
                 || !spawn_is_clear(self.config, &candidate, vehicles.iter().chain(&cyclists))
                 || pedestrians.iter().any(|pedestrian| {
                     !are_vertically_separated(

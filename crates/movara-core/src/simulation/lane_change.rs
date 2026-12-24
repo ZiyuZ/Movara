@@ -30,7 +30,7 @@ fn rear_lookback(limit: f64, speed: f64, age: f64, horizon: f64, headway: f64) -
 
 // Express upstream stations on the target axis. Visit the closest path
 // first so a shared predecessor or a roundabout is only examined once.
-fn approaches<'a>(
+pub(super) fn approaches<'a>(
     network: &'a RoadNetwork,
     target: &DirectedLane,
     range: f64,
