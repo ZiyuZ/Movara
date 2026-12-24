@@ -1,4 +1,4 @@
-import type { Lights } from '@/traffic/signalPreview'
+import { approachLamp, type Lights } from '@/traffic/signalPreview'
 import { useMemo } from 'react'
 import type { ThreeEvent } from '@react-three/fiber'
 import { signalIndex } from '@/lib/signals'
@@ -13,18 +13,17 @@ export function phase(s: SignalMarker3D, id: number | undefined, snap?: Lights, 
     const j = snap.junction_signals.find((j) => j.junction_id === id)
     if (j?.phasing_scheme === 'ProtectedLeft' && leftOnly)
         return s.signal_group === 'NorthSouth' ? j.north_south_left : j.east_west_left
-    if (j?.phasing_scheme === 'SplitApproach') {
-        if (s.approach === 'North') return j.north_approach
-        if (s.approach === 'South') return j.south_approach
-        if (s.approach === 'East') return j.east_approach
-        if (s.approach === 'West') return j.west_approach
-        return s.signal_group === 'NorthSouth'
-            ? Math.sin(s.heading) > 0
-                ? j.south_approach
-                : j.north_approach
-            : Math.cos(s.heading) > 0
-              ? j.west_approach
-              : j.east_approach
+    if (j?.phasing_scheme === 'SplitApproach' || j?.phasing_scheme === 'Custom') {
+        const direction =
+            s.approach ??
+            (s.signal_group === 'NorthSouth'
+                ? Math.sin(s.heading) > 0
+                    ? 'South'
+                    : 'North'
+                : Math.cos(s.heading) > 0
+                  ? 'West'
+                  : 'East')
+        return approachLamp(j, direction, leftOnly)
     }
     const pair = j ?? snap.signals
     if (!pair) return

@@ -1,0 +1,358 @@
+import { useState, useEffect } from 'react'
+import { useTranslation } from 'react-i18next'
+import { ChevronLeft, ChevronRight, Copy, Plus, Trash2, Check, TableProperties } from 'lucide-react'
+import {
+    Dialog,
+    DialogContent,
+    DialogHeader,
+    DialogTitle,
+    DialogDescription,
+    DialogTrigger,
+} from '@/components/ui/dialog'
+import { Button } from '@/components/ui/button'
+import { NumberInput } from '@/components/ui/number-input'
+import type {
+    JunctionSignalSnapshot,
+    JunctionTiming,
+    SignalMarker3D,
+    SignalStage,
+} from '@/generated'
+import { signalCycle, reviewSignals } from '@/api/http'
+import { diagnostic } from '@/i18n'
+import { directions } from './signalPreview'
+
+type Props = {
+    project: string
+    id: number
+    timing: JunctionTiming
+    markers: SignalMarker3D[]
+    save: (v: Partial<JunctionTiming>) => void
+    disabled: boolean
+}
+type Group = 'through' | 'left' | 'walk'
+function blank(green_s: number): SignalStage {
+    return {
+        green_s,
+        through: [false, false, false, false],
+        left: [false, false, false, false],
+        walk: [false, false],
+    }
+}
+function initialStages(
+    timing: JunctionTiming,
+    markers: SignalMarker3D[],
+    program: JunctionSignalSnapshot[],
+) {
+    if (timing.phasing_scheme === 'Custom') return timing.stages
+    const dedicated = directions.map((d) =>
+        markers.some((m) => m.approach === d && m.approach_lanes?.some((l) => l.left_turn_only)),
+    )
+    const stages: SignalStage[] = []
+    for (const s of program) {
+        if (!s.phase.endsWith('Green')) continue
+        const group = blank(Math.max(s.remaining_s ?? 0, timing.min_green_s))
+        const colors = [s.north_approach, s.south_approach, s.east_approach, s.west_approach]
+        group.walk = [s.walk_north_south === 'Green', s.walk_east_west === 'Green']
+        for (let i = 0; i < 4; i++) {
+            group.through[i] = colors[i] === 'Green'
+            group.left[i] = dedicated[i] && s.approach_left[i] === 'Green'
+        }
+        if (group.through.some(Boolean) || group.walk.some(Boolean)) stages.push(group)
+        if (group.left.some(Boolean)) {
+            const left = blank(
+                s.phase.endsWith('LeftGreen')
+                    ? group.green_s
+                    : Math.max(
+                          timing.min_green_s,
+                          group.left[0] || group.left[1]
+                              ? timing.ns_left_green_s
+                              : timing.ew_left_green_s,
+                      ),
+            )
+            left.left = group.left
+            group.left = [false, false, false, false]
+            stages.push(left)
+        }
+    }
+    return stages
+}
+export function StageEditor(props: Props) {
+    const { t } = useTranslation()
+    const [open, show] = useState(false)
+    return (
+        <Dialog open={open} onOpenChange={show}>
+            <DialogTrigger asChild>
+                <Button
+                    variant="outline"
+                    size="xs"
+                    className="w-full my-1"
+                    disabled={props.disabled}
+                >
+                    <TableProperties />
+                    {t('Stage matrix')}
+                </Button>
+            </DialogTrigger>
+            {open && (
+                <DialogContent className="sm:max-w-[790px] max-h-[90vh] overflow-y-auto gap-3">
+                    <DialogHeader>
+                        <DialogTitle>
+                            {t('Stage matrix')} · {t('Junction')} {props.id}
+                        </DialogTitle>
+                        <DialogDescription>{t('Matrix help')}</DialogDescription>
+                    </DialogHeader>
+                    <Matrix
+                        key={JSON.stringify([props.project, props.id, props.timing])}
+                        {...props}
+                        close={() => show(false)}
+                    />
+                </DialogContent>
+            )}
+        </Dialog>
+    )
+}
+function Matrix({
+    project,
+    id,
+    timing,
+    markers,
+    save,
+    disabled,
+    close,
+}: Props & { close: () => void }) {
+    const { t } = useTranslation()
+    const [stages, set] = useState<SignalStage[]>([])
+    const [active, select] = useState(0)
+    const [error, report] = useState('')
+    const [validated, confirm] = useState<SignalStage[]>()
+    const [initial] = useState(markers)
+    useEffect(() => {
+        let stale = false
+        signalCycle(project, id, timing).then(
+            (program) => {
+                if (!stale) set(initialStages(timing, initial, program))
+            },
+            (e) => {
+                if (!stale) report(diagnostic(e))
+            },
+        )
+        return () => {
+            stale = true
+        }
+    }, [id, project, timing, initial])
+    function custom(values: SignalStage[]): JunctionTiming {
+        return {
+            ...timing,
+            phasing_scheme: 'Custom',
+            phase_order: null,
+            stages: values,
+            right_turn_on_red: timing.phasing_scheme === 'Custom' && timing.right_turn_on_red,
+        }
+    }
+    useEffect(() => {
+        if (!stages.length) return
+        let stale = false
+        report('')
+        const timer = setTimeout(() => {
+            reviewSignals(project, id, custom(stages)).then(
+                (issue) => {
+                    if (!stale) {
+                        if (issue) report(diagnostic(issue))
+                        else confirm(stages)
+                    }
+                },
+                (e) => {
+                    if (!stale) report(diagnostic(e))
+                },
+            )
+        }, 180)
+        return () => {
+            stale = true
+            clearTimeout(timer)
+        }
+    }, [project, id, stages, timing])
+    if (!stages.length) return <p>{error || t('Checking cycle')}</p>
+    const stage = stages[active]
+    function move(to: number) {
+        const next = stages.slice()
+        next.splice(active, 1)
+        next.splice(to, 0, stage)
+        select(to)
+        set(next)
+    }
+    function insert(s: SignalStage) {
+        set(stages.toSpliced(active + 1, 0, s))
+        select(active + 1)
+    }
+    function toggle(group: Group, i: number, n: number) {
+        const next = structuredClone(stages)
+        next[n][group][i] = !next[n][group][i]
+        set(next)
+        select(n)
+    }
+    const rows = (group: Group, labels: string[]) =>
+        labels.map((name, i) => {
+            const absent =
+                group !== 'walk' &&
+                markers.length > 0 &&
+                !markers.some(
+                    (m) =>
+                        m.approach === directions[i] &&
+                        m.approach_lanes?.some((l) => l.left_turn_only === (group === 'left')),
+                )
+            const label =
+                group === 'walk'
+                    ? t(name)
+                    : t(name) + ' · ' + t(group === 'left' ? 'Dedicated left' : 'General lanes')
+            return (
+                <tr key={group + i} className={i === 0 ? 'matrix-divider' : ''}>
+                    <th
+                        scope="row"
+                        className={absent ? 'text-muted-foreground' : ''}
+                        title={absent ? t('No matching lane') : label}
+                    >
+                        {label}
+                        {absent ? ' –' : ''}
+                    </th>
+                    {stages.map((s, n) => (
+                        <td key={n} data-selected={n === active}>
+                            <Button
+                                size="xs"
+                                variant="ghost"
+                                className="matrix-cell"
+                                disabled={absent && !s[group][i]}
+                                aria-label={label + ' · ' + (n + 1)}
+                                aria-pressed={s[group][i]}
+                                onClick={() => toggle(group, i, n)}
+                            >
+                                {s[group][i] ? <Check /> : '·'}
+                            </Button>
+                        </td>
+                    ))}
+                </tr>
+            )
+        })
+    const cycle = stages.reduce((sum, s) => sum + s.green_s + timing.yellow_s + timing.all_red_s, 0)
+    return (
+        <div className="stage-matrix">
+            <div className="flex items-center gap-1">
+                <strong>
+                    {t('Stage')} {active + 1}
+                </strong>
+                <Button
+                    size="icon-xs"
+                    variant="outline"
+                    title={t('Move earlier')}
+                    disabled={!active}
+                    onClick={() => move(active - 1)}
+                >
+                    <ChevronLeft />
+                </Button>
+                <Button
+                    size="icon-xs"
+                    variant="outline"
+                    title={t('Move later')}
+                    disabled={active === stages.length - 1}
+                    onClick={() => move(active + 1)}
+                >
+                    <ChevronRight />
+                </Button>
+                <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={stages.length >= 8}
+                    onClick={() => insert(blank(Math.max(timing.min_green_s, 10)))}
+                >
+                    <Plus />
+                    {t('Add stage')}
+                </Button>
+                <Button
+                    size="xs"
+                    variant="ghost"
+                    disabled={stages.length >= 8}
+                    onClick={() => insert(structuredClone(stage))}
+                >
+                    <Copy />
+                    {t('Copy stage')}
+                </Button>
+                <Button
+                    size="xs"
+                    variant="ghost"
+                    disabled={stages.length <= 2}
+                    onClick={() => {
+                        select(Math.max(0, active - 1))
+                        set(stages.toSpliced(active, 1))
+                    }}
+                >
+                    <Trash2 />
+                    {t('Delete stage')}
+                </Button>
+                <code className="ml-auto">{cycle.toFixed(1)} s</code>
+            </div>
+            <div className="overflow-x-auto my-2">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>{t('Phase order')}</th>
+                            {stages.map((_, i) => (
+                                <td key={i} data-selected={active === i}>
+                                    <Button
+                                        size="xs"
+                                        variant="ghost"
+                                        aria-pressed={active === i}
+                                        onClick={() => select(i)}
+                                    >
+                                        {t('Stage')} {i + 1}
+                                    </Button>
+                                </td>
+                            ))}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <th>{t('Green seconds')}</th>
+                            {stages.map((s, i) => (
+                                <td key={i} data-selected={i === active}>
+                                    <NumberInput
+                                        label={t('Green seconds') + ' ' + (i + 1)}
+                                        min={timing.min_green_s}
+                                        max={90}
+                                        step={0.1}
+                                        value={s.green_s}
+                                        set={(green_s) => {
+                                            set(stages.with(i, { ...s, green_s }))
+                                            select(i)
+                                        }}
+                                    />
+                                </td>
+                            ))}
+                        </tr>
+                        {rows('through', directions)}
+                        {rows('left', directions)}
+                        {rows('walk', ['Walk NS', 'Walk EW'])}
+                    </tbody>
+                </table>
+            </div>
+            <div className="flex gap-2 items-center">
+                <p
+                    role="status"
+                    className={'mr-auto ' + (error ? 'text-destructive' : 'text-muted-foreground')}
+                >
+                    {error || t(validated === stages ? 'Cycle checked' : 'Checking cycle')}
+                </p>
+                <Button size="xs" variant="ghost" onClick={close}>
+                    {t('Cancel')}
+                </Button>
+                <Button
+                    size="xs"
+                    disabled={disabled || validated !== stages || !!error}
+                    onClick={() => {
+                        save(custom(stages))
+                        close()
+                    }}
+                >
+                    {t('Apply cycle')}
+                </Button>
+            </div>
+        </div>
+    )
+}

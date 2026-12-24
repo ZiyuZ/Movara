@@ -134,6 +134,7 @@ export function signalModes(s: Pick<JunctionSignalSnapshot, 'phasing_scheme'>) {
     const left = s.phasing_scheme === 'ProtectedLeft'
     return (Object.entries(overrides) as [JunctionSignalOverride, string][]).filter(([key]) => {
         if (key === 'Auto' || key === 'HoldAllRed') return true
+        if (s.phasing_scheme === 'Custom') return false
         if (key.includes('Approach')) return split
         return !split && (left || !key.includes('Left'))
     })
@@ -155,12 +156,24 @@ export function Signals({
         ['East', s.east_approach],
         ['West', s.west_approach],
     ]
+    if (s.phasing_scheme === 'Custom')
+        lights.push(
+            ['North left', s.approach_left[0]],
+            ['South left', s.approach_left[1]],
+            ['East left', s.approach_left[2]],
+            ['West left', s.approach_left[3]],
+            ['Walk NS', s.walk_north_south],
+            ['Walk EW', s.walk_east_west],
+        )
     if (left) lights.push(['N/S left', s.north_south_left], ['E/W left', s.east_west_left])
     return (
         <div className="actions">
             <h4>{t('Signal phase')}</h4>
             <div className="flex justify-between items-center gap-1">
-                <span>{t(s.phase)}</span>
+                <span>
+                    {s.stage_index != null ? s.stage_index + 1 + ' · ' : null}
+                    {t(s.phase)}
+                </span>
                 <code>{s.remaining_s === null ? t('Held') : s.remaining_s.toFixed(1) + ' s'}</code>
             </div>
             <div className="signal-grid">

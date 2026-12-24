@@ -235,6 +235,10 @@ impl Host {
                 "/api/projects/{id}/signal-cycle/{junction}",
                 post(traffic::signal_cycle),
             )
+            .route(
+                "/api/projects/{id}/review/signals/{junction}",
+                post(traffic::review_signals),
+            )
             .route("/api/projects/{id}/review/tapers", get(roads::tapers))
             .route("/api/projects/{id}/review/lanes", post(roads::lanes))
             .route("/api/projects/{id}/edits", post(roads::edits))

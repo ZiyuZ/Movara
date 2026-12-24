@@ -48,7 +48,7 @@ pub use session::Session;
 pub use signal::{
     ApproachDirection, JunctionDemand, JunctionPhase, JunctionSignalController,
     JunctionSignalOverride, JunctionSignalSnapshot, JunctionTiming, PhaseOrder, PhasingScheme,
-    ProgressionAxis, SignalControlStrategy, SignalControllerConfig,
+    ProgressionAxis, SignalControlStrategy, SignalControllerConfig, SignalStage,
 };
 pub use signal::{SignalColor, SignalGroup, SignalSnapshot};
 pub use simulation::models::{CarlaTmSettings, TrafficModelPreset};

@@ -108,11 +108,15 @@ export function TimingFields({
     change: (v: Partial<JunctionTiming>) => void
 }) {
     const { t } = useTranslation()
+    const custom = v.phasing_scheme === 'Custom'
     const split = v.phasing_scheme === 'SplitApproach'
     const south = v.south_green_s ?? v.ns_green_s
     const west = v.west_green_s ?? v.ew_green_s
     const field = (
-        key: Exclude<keyof JunctionTiming, 'phase_order' | 'phasing_scheme' | 'right_turn_on_red'>,
+        key: Exclude<
+            keyof JunctionTiming,
+            'stages' | 'phase_order' | 'phasing_scheme' | 'right_turn_on_red'
+        >,
         label: string,
         min: number,
         max: number,
@@ -134,25 +138,49 @@ export function TimingFields({
                 label={t('Phasing')}
                 value={v.phasing_scheme}
                 set={(phasing_scheme) =>
+                    phasing_scheme !== v.phasing_scheme &&
                     change({
                         phasing_scheme,
                         phase_order: null,
+                        stages: [],
                         south_green_s: null,
                         west_green_s: null,
                     })
                 }
-                choices={['TwoPhase', 'ProtectedLeft', 'SplitApproach']}
+                choices={
+                    custom
+                        ? ['Custom', 'TwoPhase', 'ProtectedLeft', 'SplitApproach']
+                        : ['TwoPhase', 'ProtectedLeft', 'SplitApproach']
+                }
                 display={(s) => t(s)}
             />
             {field(
                 'min_green_s',
                 t('Minimum green'),
                 4,
-                Math.min(v.ns_green_s, v.ew_green_s, south, west),
+                Math.min(
+                    v.ns_green_s,
+                    v.ew_green_s,
+                    south,
+                    west,
+                    ...v.stages.map((stage) => stage.green_s),
+                ),
             )}
-            {field('ns_green_s', t(split ? 'NorthApproachGreen' : 'N–S green'), v.min_green_s, 90)}
+            {!custom &&
+                field(
+                    'ns_green_s',
+                    t(split ? 'NorthApproachGreen' : 'N–S green'),
+                    v.min_green_s,
+                    90,
+                )}
             {split && field('south_green_s', t('SouthApproachGreen'), v.min_green_s, 90)}
-            {field('ew_green_s', t(split ? 'EastApproachGreen' : 'E–W green'), v.min_green_s, 90)}
+            {!custom &&
+                field(
+                    'ew_green_s',
+                    t(split ? 'EastApproachGreen' : 'E–W green'),
+                    v.min_green_s,
+                    90,
+                )}
             {split && field('west_green_s', t('WestApproachGreen'), v.min_green_s, 90)}
             {v.phasing_scheme === 'ProtectedLeft' && (
                 <>

@@ -169,14 +169,15 @@ Rust 的 `RoadProject::build` 和 `transact_build` 返回 `SceneBuild`。工作�
 | `/api/assets/{*path}` | `GET` 按清单路径读取 `model/gltf-binary`，浏览器使用 `no-cache` 重新验证 |
 | `/api/projects` | `GET` 列出工程。`POST` 加载工程，返回 `project_id`、`revision`、`editable`、名称和路网统计 |
 | `/api/projects/{id}/network-view` | `GET` 返回可直接绘制的 `NetworkView` |
-| `/api/projects/{id}/road-state` | `GET` 返回编辑权限、修订、撤销与重做状态、道路与路口摘要、审查提示。`lane_profiles` 包含逐车道宽度与限速，`width_spans` 给出路段桩号区间。`contacts` 标明车道端点，`movements[].conflicts` 索引同一路口的连接列表 |
+| `/api/projects/{id}/road-state` | `GET` 返回编辑权限、修订、撤销与重做状态、道路与路口摘要、审查提示。`lane_profiles` 包含逐车道宽度与限速，`width_spans` 给出路段桩号区间。`contacts[].station` 给出路口车道端点在道路参考线上的桩号，单位为米。`movements[].conflicts` 索引同一路口的连接列表 |
 | `/api/projects/{id}/edits` | `POST` 提交 `edits` 数组。传 `preview: true` 返回候选 `NetworkView`，正式提交返回 `{info, state}` |
 | `/api/projects/{id}/history` | `POST` 提交 `{"redo":false}` 撤销道路事务，传 `true` 重做。返回 `{info, state}` |
 | `/api/projects/{id}/review/lanes` | `POST` 提交改变车道数的 `edits`，预检路口连接和转向限制的映射 |
 | `/api/projects/{id}/review/tapers` | `GET` 指定 `design_kmh`，按 DB 4201/T 702-2024 审查渐变段，返回长度与建议值 |
 | `/api/projects/{id}/export/project` | `GET` 返回含历史记录的 v3 工程 JSON |
 | `/api/projects/{id}/export/xodr` | `GET` 返回 OpenDRIVE 1.9 的 `xml` 与 `warnings` |
-| `/api/projects/{id}/signal-cycle/{junction}` | `POST` 传入 `JunctionTiming`，可用 `phase_order` 指定当前方案的绿灯排列。按固定周期返回各灯段起点的 `JunctionSignalSnapshot` 数组。`remaining_s` 表示该段完整时长，客户端按相位差定位起点。预览不修改工程与会话 |
+| `/api/projects/{id}/signal-cycle/{junction}` | `POST` 传入 `JunctionTiming`，模板用 `phase_order` 指定绿灯排列，自定义方案用 `stages` 指定放行矩阵。按固定周期返回各灯段起点的 `JunctionSignalSnapshot` 数组。`remaining_s` 表示该段完整时长，客户端按相位差定位起点。预览不修改工程与会话 |
+| `/api/projects/{id}/review/signals/{junction}` | `POST` 传入 `JunctionTiming`，校验阶段冲突及当前路网的车道、过街方向覆盖。有效草稿返回 JSON `null`，配时问题返回诊断字符串。保存交通方案时重新校验 |
 | `/api/projects/{id}/traffic-plans` | `GET` 返回 `version`、方案集、历史状态、车道端点、信号配时与预设。`PUT` 原样带回 `version`，用 `plans` 提交完整的 `TrafficPlanSet` |
 | `/api/projects/{id}/traffic-plans/history` | `POST` 提交 `version` 和 `redo`。传 `false` 撤销，传 `true` 重做 |
 | `/api/projects/{id}/route-preview` | `POST` 提交 `entry` 与 `exit` 两个 `LaneKey`，返回 `reachable` 与三维路径点 `points` |

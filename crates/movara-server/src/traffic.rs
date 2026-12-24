@@ -182,7 +182,7 @@ fn plan_state(
             .iter()
             .map(|j| {
                 let key = j.junction_id.to_string();
-                let timing = active.timings.get(&key).copied().unwrap_or_default();
+                let timing = active.timings.get(&key).cloned().unwrap_or_default();
                 (key, timing)
             })
             .collect(),
@@ -311,6 +311,29 @@ pub(crate) async fn walk_preview(
     }))
 }
 
+/// Incomplete drafts are normal during matrix editing. Return the first diagnostic
+/// without building a full cycle of snapshots or changing project history.
+pub(crate) async fn review_signals(
+    State(host): State<Host>,
+    Path((id, junction)): Path<(Uuid, u64)>,
+    Json(timing): Json<JunctionTiming>,
+) -> Result<Json<Option<String>>, ApiError> {
+    let project = host.project(id).await?;
+    let map = project.read().await.map()?.clone();
+    let net = map.network();
+    if !net
+        .signalized_junctions
+        .iter()
+        .any(|j| j.junction_id == junction)
+    {
+        return Err(ApiError::invalid("Choose a signalized junction"));
+    }
+    let check = timing
+        .validate()
+        .and_then(|_| timing.validate_coverage(net, junction));
+    Ok(Json(check.err().map(|e| e.to_string())))
+}
+
 pub(crate) async fn signal_cycle(
     State(host): State<Host>,
     Path((id, junction)): Path<(Uuid, u64)>,
@@ -324,6 +347,9 @@ pub(crate) async fn signal_cycle(
         .iter()
         .find(|s| s.junction_id == junction)
         .ok_or_else(|| ApiError::invalid("Choose a signalized junction"))?;
+    timing
+        .validate_coverage(map.network(), junction)
+        .map_err(ApiError::invalid)?;
     timing
         .fixed_program(junction, light.center)
         .map(Json)

@@ -52,6 +52,11 @@ pub(super) fn validate(map: &Arc<CompiledMap>, plans: &TrafficPlanSet) -> Result
         if p.timings.keys().any(|id| !signal(map, id)) {
             return Err(ApiError::invalid("Unknown signalized junction"));
         }
+        for (id, timing) in &p.timings {
+            timing
+                .validate_coverage(map.network(), id.parse().map_err(ApiError::invalid)?)
+                .map_err(ApiError::invalid)?;
+        }
         for f in &p.flows {
             if !reachable(map, f, &mut routes)? {
                 return Err(ApiError::invalid("No route to this exit"));
@@ -96,8 +101,14 @@ pub(crate) fn repair(
     let mut plans = history.traffic_plans().clone();
     let mut routes = Routes::new();
     for plan in &mut plans.plans {
-        plan.timings
-            .retain(|id, _| map.is_some_and(|m| signal(m, id)));
+        plan.timings.retain(|id, t| {
+            map.is_some_and(|m| {
+                signal(m, id)
+                    && id
+                        .parse()
+                        .is_ok_and(|key| t.validate_coverage(m.network(), key).is_ok())
+            })
+        });
         if let Some(calendar) = &mut plan.calendar {
             calendar.windows.retain(|id, _| {
                 map.is_some_and(|m| {

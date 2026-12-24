@@ -128,7 +128,7 @@ fn red_holds_the_front_bumper_behind_the_stripe_until_green() {
         let signal = &w.junction_signals()[0];
         w.set_junction_signal(
             signal.junction_id,
-            signal.timing,
+            signal.timing.clone(),
             JunctionSignalOverride::HoldNorthSouthGreen,
         )
         .unwrap();

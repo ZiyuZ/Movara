@@ -1,3 +1,4 @@
+import { Coordination } from './Coordination'
 import { useUI } from '@/store/uiStore'
 import { NumberInput } from '@/components/ui/number-input'
 import { useState, useLayoutEffect, useEffect, useMemo } from 'react'
@@ -23,6 +24,7 @@ import { navigate, selectJunction } from '@/store/camera'
 import { diagnostic } from '@/i18n'
 import { Choice, TimingFields } from './Fields'
 import { movementColor, useSignalPreview } from './signalPreview'
+import { StageEditor } from './StageEditor'
 import './signal.css'
 
 type Props = { data: WorkspaceData; id: number; timing: JunctionTiming }
@@ -89,6 +91,21 @@ export function SignalInspector({ data, id, timing }: Props) {
                 {t('Edit lane movements')}
             </Button>
             <TimingFields timing={timing} change={patch} />
+            <StageEditor
+                project={data.active!.project_id}
+                id={id}
+                timing={timing}
+                markers={
+                    data.network.data?.signals.filter((s) => s.dynamic && s.junction_id === id) ??
+                    []
+                }
+                save={patch}
+                disabled={pending}
+            />
+            <Coordination data={data} id={id} />
+            {timing.phasing_scheme === 'Custom' && (
+                <p className="field-note">{t('Fixed custom')}</p>
+            )}
             <label>
                 <span>{t('Right on red')}</span>
                 <Switch
@@ -140,20 +157,29 @@ export function SignalInspector({ data, id, timing }: Props) {
     )
 }
 
-type Channel = keyof Pick<
-    JunctionSignalSnapshot,
-    | 'north_south'
-    | 'east_west'
-    | 'north_south_left'
-    | 'east_west_left'
-    | 'north_approach'
-    | 'south_approach'
-    | 'east_approach'
-    | 'west_approach'
-    | 'walk_north_south'
-    | 'walk_east_west'
->
+type Channel =
+    | 'leftN'
+    | 'leftS'
+    | 'leftE'
+    | 'leftW'
+    | keyof Pick<
+          JunctionSignalSnapshot,
+          | 'north_south'
+          | 'east_west'
+          | 'north_south_left'
+          | 'east_west_left'
+          | 'north_approach'
+          | 'south_approach'
+          | 'east_approach'
+          | 'west_approach'
+          | 'walk_north_south'
+          | 'walk_east_west'
+      >
 const labels: Record<Channel, string> = {
+    leftN: 'North left',
+    leftS: 'South left',
+    leftE: 'East left',
+    leftW: 'West left',
     north_south: 'NorthSouth',
     east_west: 'EastWest',
     north_south_left: 'N–S left',
@@ -165,7 +191,33 @@ const labels: Record<Channel, string> = {
     walk_north_south: 'Walk NS',
     walk_east_west: 'Walk EW',
 }
+function channelColor(s: JunctionSignalSnapshot, k: Channel) {
+    switch (k) {
+        case 'leftN':
+            return s.approach_left[0]
+        case 'leftS':
+            return s.approach_left[1]
+        case 'leftE':
+            return s.approach_left[2]
+        case 'leftW':
+            return s.approach_left[3]
+        default:
+            return s[k]
+    }
+}
 function channels(v: JunctionTiming): Channel[] {
+    if (v.phasing_scheme === 'Custom') {
+        const left: Channel[] = ['leftN', 'leftS', 'leftE', 'leftW']
+        return [
+            'north_approach',
+            'south_approach',
+            'east_approach',
+            'west_approach',
+            ...left.filter((_, i) => v.stages.some((s) => s.left[i])),
+            'walk_north_south',
+            'walk_east_west',
+        ]
+    }
     const motor: Channel[] =
         v.phasing_scheme === 'SplitApproach'
             ? ['north_approach', 'south_approach', 'east_approach', 'west_approach']
@@ -263,6 +315,7 @@ export default function SignalStudio({ data, id, timing }: Props) {
         return program.error ? (
             <div className="signal-studio">{diagnostic(program.error)}</div>
         ) : null
+    const custom = timing.phasing_scheme === 'Custom'
     const greens = intervals.filter((v) => v.s.phase.endsWith('Green'))
     const active = greens.findLastIndex((v) => v.start <= elapsed + 1e-8)
     function move(delta: number) {
@@ -278,6 +331,11 @@ export default function SignalStudio({ data, id, timing }: Props) {
                 ? before.start + adjacent.duration + timing.yellow_s + timing.all_red_s
                 : adjacent.start,
         )
+        if (custom) {
+            const stages = timing.stages.slice()
+            ;[stages[active], stages[next]] = [stages[next], stages[active]]
+            return patch({ stages })
+        }
         patch({ phase_order: order.length === 2 ? [a, b] : [a, b, c, d] })
     }
     const field = intervalField(snapshot)
@@ -327,21 +385,33 @@ export default function SignalStudio({ data, id, timing }: Props) {
                 >
                     t = 0
                 </Button>
-                <span className="ml-auto truncate">{t(snapshot.phase)}</span>
+                <span className="ml-auto truncate">
+                    {custom ? active + 1 + ' · ' : null}
+                    {t(snapshot.phase)}
+                </span>
                 {playing ? (
                     <output>{(current.duration - (elapsed - current.start)).toFixed(1)} s</output>
                 ) : (
                     <label className="phase-length">
                         {t('Interval duration')}
                         <NumberInput
-                            key={snapshot.phase}
+                            key={current.start}
                             label={t('Interval duration')}
                             value={current.duration}
                             min={field.min}
                             max={field.max}
                             step={0.1}
                             disabled={data.traffic.pending}
-                            set={(value) => patch({ [field.key]: value })}
+                            set={(value) =>
+                                snapshot.phase === 'CustomGreen'
+                                    ? patch({
+                                          stages: timing.stages.with(active, {
+                                              ...timing.stages[active],
+                                              green_s: value,
+                                          }),
+                                      })
+                                    : patch({ [field.key]: value })
+                            }
                         />{' '}
                         s
                     </label>
@@ -351,13 +421,13 @@ export default function SignalStudio({ data, id, timing }: Props) {
                 <span className="mr-1 text-muted-foreground">{t('Phase order')}</span>
                 {greens.map(({ s, start }, i) => (
                     <Button
-                        key={s.phase}
+                        key={start}
                         variant={active === i ? 'secondary' : 'ghost'}
                         size="xs"
                         aria-pressed={active === i}
                         onClick={() => goto(start)}
                     >
-                        {i + 1} · {t(s.phase)}
+                        {custom ? t('Stage') + ' ' + (i + 1) : i + 1 + ' · ' + t(s.phase)}
                     </Button>
                 ))}
                 <Button
@@ -382,6 +452,7 @@ export default function SignalStudio({ data, id, timing }: Props) {
                     size="icon-xs"
                     variant="ghost"
                     title={t('Default order')}
+                    hidden={custom}
                     disabled={data.traffic.pending || !timing.phase_order}
                     onClick={() => patch({ phase_order: null })}
                 >
@@ -430,7 +501,7 @@ export default function SignalStudio({ data, id, timing }: Props) {
                 <div className="intervals">
                     {intervals.map(({ s, duration, start }) => (
                         <button
-                            key={s.phase}
+                            key={start}
                             title={t(s.phase) + ' · ' + seconds(duration) + ' s'}
                             aria-label={t(s.phase)}
                             aria-pressed={snapshot === s}
@@ -444,22 +515,22 @@ export default function SignalStudio({ data, id, timing }: Props) {
                 {channels(timing).map((k) => (
                     <div className="contents" key={k}>
                         <span className="truncate">
-                            <i style={{ background: lamp(snapshot[k]) }} />
+                            <i style={{ background: lamp(channelColor(snapshot, k)) }} />
                             {t(labels[k])}
                         </span>
                         <div className="intervals lamps">
                             {intervals.map(({ s, duration, start }) => (
                                 <button
-                                    key={s.phase}
-                                    data-color={s[k]}
+                                    key={start}
+                                    data-color={channelColor(s, k)}
                                     style={{
                                         width: (duration / cycle) * 100 + '%',
-                                        background: lamp(s[k]),
+                                        background: lamp(channelColor(s, k)),
                                     }}
                                     title={
                                         t(labels[k]) +
                                         ' · ' +
-                                        t(s[k]) +
+                                        t(channelColor(s, k)) +
                                         ' · ' +
                                         seconds(start) +
                                         ' s'

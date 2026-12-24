@@ -13,6 +13,7 @@ impl World {
         timing: JunctionTiming,
         override_mode: JunctionSignalOverride,
     ) -> Result<(), CoreError> {
+        timing.validate_coverage(&self.map.network, junction_id)?;
         self.signals
             .controller
             .set_junction_signal(junction_id, timing, override_mode)

@@ -110,12 +110,12 @@ pub(crate) fn start_plan(plan: &TrafficPlan, map: Arc<CompiledMap>) -> Result<Wo
     if let Some(c) = &plan.calendar {
         world.set_sign_calendar(c.clone())?;
     }
-    for (id, &timing) in &plan.timings {
+    for (id, timing) in &plan.timings {
         let id = id.parse().map_err(|_| CoreError::InvalidParameter {
             field: "junction_id".into(),
             reason: "Invalid junction ID".into(),
         })?;
-        world.set_junction_signal(id, timing, JunctionSignalOverride::Auto)?;
+        world.set_junction_signal(id, timing.clone(), JunctionSignalOverride::Auto)?;
     }
     let events: Vec<_> = plan
         .presets

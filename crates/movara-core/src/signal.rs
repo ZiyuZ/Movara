@@ -1,6 +1,9 @@
 //! Signal states shared by road networks and session snapshots.
 
+mod program;
+pub use program::SignalStage;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 /// Signal phase group.
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
@@ -133,6 +136,7 @@ pub enum PhasingScheme {
     TwoPhase,
     ProtectedLeft,
     SplitApproach,
+    Custom,
 }
 
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
@@ -156,7 +160,7 @@ impl ApproachDirection {
 }
 
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct JunctionTiming {
     pub min_green_s: f64,
@@ -168,6 +172,8 @@ pub struct JunctionTiming {
     pub phasing_scheme: PhasingScheme,
     /// Each green occurs once. Yellow and clearance intervals are implicit.
     pub phase_order: Option<PhaseOrder>,
+    #[cfg_attr(feature = "ts-export", ts(as = "Vec<SignalStage>"))]
+    pub stages: Arc<[SignalStage]>,
     pub south_green_s: Option<f64>,
     pub west_green_s: Option<f64>,
     pub ns_left_green_s: f64,
@@ -186,6 +192,7 @@ impl Default for JunctionTiming {
             offset_s: 0.0,
             phasing_scheme: PhasingScheme::TwoPhase,
             phase_order: None,
+            stages: Arc::default(),
             south_green_s: None,
             west_green_s: None,
             ns_left_green_s: 8.0,
@@ -196,7 +203,7 @@ impl Default for JunctionTiming {
 }
 
 impl JunctionTiming {
-    pub fn validate(self) -> Result<(), CoreError> {
+    pub fn validate(&self) -> Result<(), CoreError> {
         bounded("min_green_s", self.min_green_s, 4.0, 90.0)?;
         bounded("ns_green_s", self.ns_green_s, self.min_green_s, 90.0)?;
         bounded("ew_green_s", self.ew_green_s, self.min_green_s, 90.0)?;
@@ -212,6 +219,7 @@ impl JunctionTiming {
                 bounded(field, seconds, self.min_green_s, 90.)?;
             }
         }
+        self.validate_program()?;
         if let Some(order) = self.phase_order {
             let expected = self.phasing_scheme.default_order();
             if order.greens().len() != expected.greens().len()
@@ -241,10 +249,10 @@ impl JunctionTiming {
             JunctionSignalController::new_with_elevation([(id, center.x, center.y, center.z)]);
         self.validate()?;
         let state = controller.junction_mut(id)?;
-        state.timing = self;
+        state.timing = self.clone();
         state.enter(self.first_green());
-        let mut program = Vec::with_capacity(self.phasing_scheme.cycle_phase_count());
-        for _ in 0..self.phasing_scheme.cycle_phase_count() {
+        let mut program = Vec::with_capacity(self.interval_count());
+        for _ in 0..self.interval_count() {
             let mut snapshot = controller.snapshots().remove(0);
             let state = controller.junction_mut(id)?;
             snapshot.remaining_s = Some(state.fixed_duration());
@@ -254,16 +262,27 @@ impl JunctionTiming {
         Ok(program)
     }
 
-    fn order(self) -> PhaseOrder {
+    fn interval_count(&self) -> usize {
+        if self.stages.is_empty() {
+            self.phasing_scheme.default_order().greens().len() * 3
+        } else {
+            self.stages.len() * 3
+        }
+    }
+    fn order(&self) -> PhaseOrder {
         self.phase_order
             .unwrap_or_else(|| self.phasing_scheme.default_order())
     }
 
-    fn first_green(self) -> JunctionPhase {
-        self.order().greens()[0]
+    fn first_green(&self) -> JunctionPhase {
+        if self.stages.is_empty() {
+            self.order().greens()[0]
+        } else {
+            CustomGreen
+        }
     }
 
-    fn green_seconds(self, index: usize) -> f64 {
+    fn green_seconds(&self, index: usize) -> f64 {
         match index {
             0 | 4 => self.ns_green_s,
             1 => self.ns_left_green_s,
@@ -275,14 +294,25 @@ impl JunctionTiming {
         }
     }
 
-    fn cycle(self) -> f64 {
-        self.duration_before(None)
+    fn cycle(&self) -> f64 {
+        if self.stages.is_empty() {
+            self.duration_before(None)
+        } else {
+            self.stage_start(self.stages.len())
+        }
     }
-    fn phase_start(self, phase: JunctionPhase) -> f64 {
+    fn stage_start(&self, index: usize) -> f64 {
+        self.stages
+            .iter()
+            .take(index)
+            .map(|s| s.green_s + self.yellow_s + self.all_red_s)
+            .sum()
+    }
+    fn phase_start(&self, phase: JunctionPhase) -> f64 {
         self.duration_before(Some(phase))
     }
 
-    fn duration_before(self, until: Option<JunctionPhase>) -> f64 {
+    fn duration_before(&self, until: Option<JunctionPhase>) -> f64 {
         self.order()
             .greens()
             .iter()
@@ -293,7 +323,13 @@ impl JunctionTiming {
             .sum()
     }
 
-    fn next(self, phase: JunctionPhase) -> JunctionPhase {
+    fn next(&self, phase: JunctionPhase) -> JunctionPhase {
+        match phase {
+            CustomGreen => return CustomYellow,
+            CustomYellow => return AllRedToCustom,
+            AllRedToCustom => return CustomGreen,
+            _ => {}
+        }
         if let Some(index) = phase.green_index() {
             return STAGES[index][1];
         }
@@ -329,6 +365,9 @@ impl PhaseOrder {
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum JunctionPhase {
+    CustomGreen,
+    CustomYellow,
+    AllRedToCustom,
     NorthSouthGreen,
     NorthSouthYellow,
     AllRedToNorthSouthLeft,
@@ -383,6 +422,7 @@ const STAGES: [[JunctionPhase; 3]; 8] = [
 impl PhasingScheme {
     fn default_order(self) -> PhaseOrder {
         match self {
+            Self::Custom => unreachable!("custom stages carry their own order"),
             Self::TwoPhase => PhaseOrder::Two([NorthSouthGreen, EastWestGreen]),
             Self::ProtectedLeft => PhaseOrder::Four([
                 NorthSouthGreen,
@@ -398,12 +438,12 @@ impl PhasingScheme {
             ]),
         }
     }
-    fn cycle_phase_count(self) -> usize {
-        self.default_order().greens().len() * 3
-    }
 }
 
 impl JunctionPhase {
+    fn is_green(self) -> bool {
+        self == CustomGreen || self.green_index().is_some()
+    }
     fn green_index(self) -> Option<usize> {
         STAGES.iter().position(|stage| stage[0] == self)
     }
@@ -411,7 +451,8 @@ impl JunctionPhase {
     fn is_all_red(self) -> bool {
         matches!(
             self,
-            AllRedToNorthSouthLeft
+            AllRedToCustom
+                | AllRedToNorthSouthLeft
                 | AllRedToEastWest
                 | AllRedToEastWestLeft
                 | AllRedToNorthSouth
@@ -571,6 +612,8 @@ pub struct JunctionSignalSnapshot {
     pub east_approach: SignalColor,
     pub west_approach: SignalColor,
     pub phase: JunctionPhase,
+    pub stage_index: Option<usize>,
+    pub approach_left: [SignalColor; 4],
     /// Seconds until the scheduled transition. Held phases have no countdown.
     pub remaining_s: Option<f64>,
     pub timing: JunctionTiming,
@@ -592,6 +635,7 @@ struct JunctionState {
     timing: JunctionTiming,
     custom_timing: Option<JunctionTiming>,
     phase: JunctionPhase,
+    stage_index: usize,
     elapsed: f64,
     clearance: f64,
     gap: f64,
@@ -604,6 +648,9 @@ struct JunctionState {
 
 impl JunctionState {
     fn fixed_duration(&self) -> f64 {
+        if self.phase == CustomGreen {
+            return self.timing.stages[self.stage_index].green_s;
+        }
         match self.phase.green_index() {
             Some(i) => self.timing.green_seconds(i),
             None if self.phase.is_all_red() => self.timing.all_red_s,
@@ -612,6 +659,9 @@ impl JunctionState {
     }
 
     fn enter(&mut self, phase: JunctionPhase) {
+        if phase == AllRedToCustom {
+            self.stage_index = (self.stage_index + 1) % self.timing.stages.len();
+        }
         self.phase = phase;
         self.elapsed = 0.0;
         self.gap = 0.0;
@@ -627,7 +677,7 @@ impl JunctionState {
 
     fn apply_hold(&mut self) {
         if self.override_mode != JunctionSignalOverride::Auto
-            && self.phase.green_index().is_some()
+            && self.phase.is_green()
             && !self.held()
         {
             self.enter(self.timing.next(self.phase));
@@ -643,6 +693,7 @@ impl JunctionState {
 
     fn active_indices(&self) -> &'static [usize] {
         match self.timing.phasing_scheme {
+            PhasingScheme::Custom => &[],
             PhasingScheme::TwoPhase => &[0, 2],
             PhasingScheme::ProtectedLeft => &[0, 1, 2, 3],
             PhasingScheme::SplitApproach => &[4, 5, 6, 7],
@@ -745,6 +796,7 @@ impl JunctionState {
     }
 
     fn initialize_offset(&mut self) {
+        self.stage_index = 0;
         self.enter(self.timing.first_green());
         let mut elapsed = (-self.timing.offset_s).rem_euclid(self.timing.cycle());
         while elapsed + 1e-10 >= self.fixed_duration() {
@@ -759,7 +811,7 @@ impl JunctionState {
         let cycle = self.timing.cycle();
         let mut clock = start.rem_euclid(cycle);
         let mut completed = 0;
-        let cycle_phases = self.timing.phasing_scheme.cycle_phase_count();
+        let cycle_phases = self.timing.interval_count();
         while !self.held() {
             let remaining = (self.duration(config) - self.elapsed).max(0.0);
             let advance = remaining.min(dt);
@@ -778,13 +830,17 @@ impl JunctionState {
             dt -= advance;
             clock = (clock + advance).rem_euclid(cycle);
             let next = self.timing.next(self.phase);
-            if next.green_index().is_some() {
+            if next.is_green() {
                 if let Some(target) = self.override_mode.target() {
                     self.enter(target);
                     break;
                 }
-                if self.align && !config.adaptive() {
-                    let phase_start = self.timing.phase_start(next);
+                if self.align && (!config.adaptive() || next == CustomGreen) {
+                    let phase_start = if next == CustomGreen {
+                        self.timing.stage_start(self.stage_index)
+                    } else {
+                        self.timing.phase_start(next)
+                    };
                     let delay = (self.timing.offset_s.rem_euclid(cycle) + phase_start - clock)
                         .rem_euclid(cycle);
                     self.align = false;
@@ -796,7 +852,9 @@ impl JunctionState {
             }
             self.enter(next);
             // With a constant observation, full cycles repeat after the initial partial cycle.
-            if completed == cycle_phases {
+            if completed == cycle_phases && self.stage().is_some() {
+                dt %= cycle;
+            } else if completed == cycle_phases {
                 let active = self.active_indices();
                 let period = active
                     .iter()
@@ -843,6 +901,7 @@ impl JunctionSignalController {
                             timing: JunctionTiming::default(),
                             custom_timing: None,
                             phase: NorthSouthGreen,
+                            stage_index: 0,
                             elapsed: 0.0,
                             clearance: 0.0,
                             gap: 0.0,
@@ -884,12 +943,18 @@ impl JunctionSignalController {
             .reduce(f64::min)
             .unwrap_or(0.0);
         for state in self.junctions.values_mut() {
-            let old = state.timing;
-            state.timing = state.custom_timing.unwrap_or(self.defaults);
+            let old = state.timing.clone();
+            state.timing = state
+                .custom_timing
+                .as_ref()
+                .unwrap_or(&self.defaults)
+                .clone();
             if config.strategy == SignalControlStrategy::GreenWave {
                 state.timing.offset_s += (axis(state) - origin) / config.progression_speed_mps;
             }
-            if state.override_mode == JunctionSignalOverride::Auto && !config.adaptive() {
+            if state.override_mode == JunctionSignalOverride::Auto
+                && (!config.adaptive() || state.stage().is_some())
+            {
                 if self.time == 0.0 && !state.intervened {
                     state.initialize_offset();
                 } else {
@@ -924,7 +989,7 @@ impl JunctionSignalController {
         timing.validate()?;
         let initial = self.time == 0.0;
         let config = self.config;
-        let defaults = self.defaults;
+        let defaults = self.defaults.clone();
         let projection = |state: &JunctionState| match config.progression_axis {
             ProgressionAxis::X => state.x,
             ProgressionAxis::Y => state.y,
@@ -937,8 +1002,16 @@ impl JunctionSignalController {
             .unwrap_or(0.0);
         let state = self.junction_mut(junction_id)?;
         let was_held = state.held();
+        timing.check_override(override_mode)?;
+        let changed = timing.stages != state.timing.stages;
+        if changed && (!initial || state.intervened) {
+            return Err(CoreError::InvalidParameter {
+                field: "stages".into(),
+                reason: "start a new session to replace a running custom program".into(),
+            });
+        }
         let old_override = state.override_mode;
-        let old = state.timing;
+        let old = state.timing.clone();
         // A snapshot carries the effective offset. Preserve its underlying manual offset
         // when the caller round-trips that value while changing the override or timings.
         let wave_offset = if config.strategy == SignalControlStrategy::GreenWave {
@@ -947,21 +1020,23 @@ impl JunctionSignalController {
             0.0
         };
         let mut manual = timing;
-        if timing.offset_s == old.offset_s {
-            manual.offset_s = state.custom_timing.unwrap_or(defaults).offset_s;
+        if manual.offset_s == old.offset_s {
+            manual.offset_s = state.custom_timing.as_ref().unwrap_or(&defaults).offset_s;
         }
-        state.custom_timing = Some(manual);
+        state.custom_timing = Some(manual.clone());
         state.timing = manual;
         state.timing.offset_s += wave_offset;
         state.override_mode = override_mode;
+        if changed {
+            state.initialize_offset();
+        }
         state.intervened |= override_mode != JunctionSignalOverride::Auto;
-        if was_held
-            && override_mode == JunctionSignalOverride::Auto
-            && state.phase.green_index().is_some()
-        {
+        if was_held && override_mode == JunctionSignalOverride::Auto && state.phase.is_green() {
             state.enter(state.phase);
         }
-        if override_mode == JunctionSignalOverride::Auto && !config.adaptive() {
+        if override_mode == JunctionSignalOverride::Auto
+            && (!config.adaptive() || state.stage().is_some())
+        {
             if initial && !state.intervened {
                 state.initialize_offset();
             } else {
@@ -978,7 +1053,7 @@ impl JunctionSignalController {
 
     pub fn advance_junction_signal_phase(&mut self, junction_id: u64) -> Result<(), CoreError> {
         let state = self.junction_mut(junction_id)?;
-        if state.phase.green_index().is_some() {
+        if state.phase.is_green() {
             state.override_mode = JunctionSignalOverride::Auto;
             state.intervened = true;
             state.enter(state.timing.next(state.phase));
@@ -994,11 +1069,12 @@ impl JunctionSignalController {
         let green_wave = self.config.strategy == SignalControlStrategy::GreenWave;
         let state = self.junction_mut(id)?;
         let was_held = state.held();
+        state.timing.check_override(mode)?;
         let previous = state.override_mode;
         state.override_mode = mode;
         state.intervened |= mode != JunctionSignalOverride::Auto;
         if mode == JunctionSignalOverride::Auto {
-            if was_held && state.phase.green_index().is_some() {
+            if was_held && state.phase.is_green() {
                 state.enter(state.phase);
             }
             state.align |= green_wave && previous != mode;
@@ -1042,6 +1118,13 @@ impl JunctionSignalController {
     }
 
     fn colors(&self, state: Option<&JunctionState>) -> SignalSnapshot {
+        if let Some(state) = state.filter(|s| s.stage().is_some()) {
+            let [n, s, e, w] = state.stage_lamps(false);
+            return SignalSnapshot {
+                north_south: if n == s { n } else { SignalColor::Red },
+                east_west: if e == w { e } else { SignalColor::Red },
+            };
+        }
         let mut colors =
             state.map_or_else(|| AllRedToNorthSouth.colors(), |state| state.phase.colors());
         colors.north_south = self.group_overrides[0].unwrap_or(colors.north_south);
@@ -1065,6 +1148,12 @@ impl JunctionSignalController {
     /// phase, yellow or clearance never admits a new pedestrian.
     pub(crate) fn walk_color(&self, id: u64, group: SignalGroup) -> SignalColor {
         let green = match self.junctions.get(&id) {
+            Some(state) if state.stage().is_some() => {
+                state.phase == CustomGreen
+                    && state.stage().is_some_and(|stage| {
+                        stage.walk[usize::from(group == SignalGroup::EastWest)]
+                    })
+            }
             Some(state) if state.timing.phasing_scheme == PhasingScheme::SplitApproach => {
                 let colors = state.phase.approach_colors();
                 let axis = if group == SignalGroup::NorthSouth {
@@ -1092,6 +1181,11 @@ impl JunctionSignalController {
     ) -> SignalColor {
         if let Some(state) = self.junctions.get(&junction_id) {
             match state.timing.phasing_scheme {
+                PhasingScheme::Custom => {
+                    return approach.map_or(SignalColor::Red, |a| {
+                        state.stage_lamps(left_turn_only)[a.index()]
+                    });
+                }
                 PhasingScheme::TwoPhase => {}
                 PhasingScheme::ProtectedLeft if left_turn_only => {
                     let (ns_left, ew_left) = state.phase.left_colors();
@@ -1118,9 +1212,13 @@ impl JunctionSignalController {
     }
 
     pub(crate) fn allows_right_turn_on_red(&self, junction_id: u64) -> bool {
-        self.junctions
-            .get(&junction_id)
-            .is_none_or(|state| state.timing.right_turn_on_red)
+        self.junctions.get(&junction_id).is_none_or(|state| {
+            state.timing.right_turn_on_red
+                && state.stage().is_none_or(|stage| {
+                    state.phase == CustomGreen
+                        && (stage.through.contains(&true) || stage.left.contains(&true))
+                })
+        })
     }
 
     pub(crate) fn remaining_s(&self, junction_id: u64) -> Option<f64> {
@@ -1134,7 +1232,11 @@ impl JunctionSignalController {
             .map(|(&junction_id, state)| {
                 let colors = self.colors(Some(state));
                 let (north_south_left, east_west_left) = state.phase.left_colors();
-                let mut approach = state.phase.approach_colors();
+                let mut approach = if state.stage().is_some() {
+                    state.stage_lamps(false)
+                } else {
+                    state.phase.approach_colors()
+                };
                 if state.timing.phasing_scheme == PhasingScheme::TwoPhase {
                     if let Some(ns) = self.group_overrides[0] {
                         approach[0] = ns;
@@ -1150,7 +1252,9 @@ impl JunctionSignalController {
                         state.demand.queued[0] + state.demand.left_queued[0],
                         state.demand.queued[1] + state.demand.left_queued[1],
                     ),
-                    PhasingScheme::ProtectedLeft | PhasingScheme::SplitApproach => {
+                    PhasingScheme::Custom
+                    | PhasingScheme::ProtectedLeft
+                    | PhasingScheme::SplitApproach => {
                         (state.demand.queued[0], state.demand.queued[1])
                     }
                 };
@@ -1172,7 +1276,18 @@ impl JunctionSignalController {
                     west_approach: approach[3],
                     phase: state.phase,
                     remaining_s: self.remaining_s(junction_id),
-                    timing: state.timing,
+                    timing: state.timing.clone(),
+                    stage_index: state.stage().map(|_| state.stage_index),
+                    approach_left: match state.timing.phasing_scheme {
+                        PhasingScheme::Custom => state.stage_lamps(true),
+                        PhasingScheme::ProtectedLeft => [
+                            north_south_left,
+                            north_south_left,
+                            east_west_left,
+                            east_west_left,
+                        ],
+                        _ => approach,
+                    },
                     override_mode: state.override_mode,
                     ns_queue,
                     ew_queue,

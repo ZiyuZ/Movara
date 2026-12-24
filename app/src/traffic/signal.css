@@ -120,3 +120,90 @@
         grid-template-columns: 78px minmax(0, 1fr);
     }
 }
+
+.stage-matrix {
+    font-size: 12px;
+    min-width: 0;
+}
+.stage-matrix table {
+    width: 100%;
+    table-layout: fixed;
+    min-width: 640px;
+}
+.stage-matrix th {
+    width: 137px;
+    font-weight: 500;
+    text-align: left;
+}
+.stage-matrix td {
+    text-align: center;
+    padding: 2px;
+}
+.stage-matrix td[data-selected='true'] {
+    background: color-mix(in srgb, var(--primary) 9%, transparent);
+}
+.stage-matrix td input {
+    width: 100%;
+    height: 24px;
+    text-align: center;
+    padding: 0 3px;
+    font-size: 12px;
+}
+.stage-matrix td button {
+    width: 100%;
+    height: 23px;
+    border-radius: 2px;
+    font-size: 11px;
+}
+.stage-matrix .matrix-cell {
+    background: var(--muted);
+    color: var(--muted-foreground);
+}
+.stage-matrix .matrix-cell[aria-pressed='true'] {
+    background: #007e69;
+    color: white;
+}
+.stage-matrix .matrix-cell:hover {
+    outline: 1px solid var(--foreground);
+}
+.stage-matrix .matrix-divider {
+    border-top: 1px solid var(--border);
+}
+.coordination {
+    font-size: 12px;
+    min-width: 0;
+    overflow-x: auto;
+}
+.coord-row {
+    min-width: 610px;
+    display: grid;
+    grid-template-columns: 60px 56px 78px 1fr 116px;
+    gap: 12px;
+    align-items: center;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--border);
+}
+.coordination .field {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+.coordination .field button {
+    flex: 1;
+}
+
+.coordination label,
+.coordination .quantity {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    white-space: nowrap;
+}
+.coordination .quantity input {
+    height: 26px;
+    width: 74px;
+    font-size: 12px;
+}
+.coordination label {
+    justify-content: flex-end;
+}

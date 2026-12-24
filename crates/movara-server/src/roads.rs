@@ -79,6 +79,7 @@ pub struct LaneProfile {
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Serialize)]
 pub struct LaneContact {
+    station: f64,
     road: String,
     visit: usize,
     lane: i32,
@@ -384,6 +385,7 @@ impl RoadState {
                             };
                             if let Some(&point) = pos {
                                 contacts.push(LaneContact {
+                                    station: arm.station,
                                     road: arm.key.road.clone(),
                                     visit: arm.key.visit,
                                     lane: lane.key.lane_id,

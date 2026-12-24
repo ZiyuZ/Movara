@@ -118,4 +118,5 @@ export const exportXodr = (id: string) => get<XodrExport>(`projects/${id}/export
 export const reviewTapers = (id: string, revision: number, speed: number) =>
     get<TaperReview[]>(`projects/${id}/review/tapers?design_kmh=${speed}&revision=${revision}`)
 
+export const reviewSignals=(id:string,junction:number,timing:JunctionTiming)=>post<string|null>(`projects/${id}/review/signals/${junction}`,timing)
 export const signalCycle=(id:string,junction:number,timing:JunctionTiming)=>post<JunctionSignalSnapshot[]>(`projects/${id}/signal-cycle/${junction}`,timing)

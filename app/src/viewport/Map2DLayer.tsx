@@ -294,7 +294,9 @@ function MapSymbols({ view, center, amount }: MapProps & { amount: React.RefObje
                 left &&
                 through &&
                 lamps?.junction_signals.some(
-                    (j) => j.junction_id === id && j.phasing_scheme === 'ProtectedLeft',
+                    (j) =>
+                        j.junction_id === id &&
+                        (j.phasing_scheme === 'ProtectedLeft' || j.phasing_scheme === 'Custom'),
                 )
             const side = paired ? size * 0.54 : 0
             const yaw = s.heading

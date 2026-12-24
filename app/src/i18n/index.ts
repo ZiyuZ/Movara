@@ -27,6 +27,10 @@ export function diagnostic(reason: unknown) {
         /^(?:(?:invalid state transition(?: for entity \d+)?|map validation failed|invalid parameter(?: [^:]+)?|edit \d+):\s*)+/i,
         '',
     )
+    const stage=/^stage (\d+): (.+)$/.exec(message)
+    if(stage)return i18n.t('Stage')+' '+stage[1]+' · '+i18n.t(stage[2])
+    const missing=/^missing green for (North|South|East|West) (left|through)$/.exec(message)
+    if(missing)return [i18n.t('Missing green'),i18n.t(missing[1]),i18n.t(missing[2]==='left'?'Dedicated left':'General lanes')].join(' · ')
     if (i18n.exists(message)) return i18n.t(message)
     for (const key of [
         'stop reversing before returning to cruise',
