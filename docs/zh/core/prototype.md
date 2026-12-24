@@ -16,7 +16,7 @@ cargo run --locked -p movara-scene -- assets/maps/HarborAvenue.movara.json valid
 cargo run --locked -p movara-server -- --lockstep --listen 127.0.0.1:8765 --scene assets/maps/HarborAvenue.movara.json
 ```
 
-服务端默认锁步，读取快照时逻辑时间保持不变。`--scene` 接受道路工程、OpenDRIVE 文件或场景包路径。可另用 `--scenario` 指定[实验初态](scenario_events.md#scenariojson-场景文件集成)。
+服务端默认锁步，读取快照时逻辑时间保持不变。`--scene` 接受道路工程、OpenDRIVE 文件或场景包路径。可另用 `--scenario` 指定[实验初态](scenario_events.md#实验初态)。
 
 独立的[路网会话测试](../../../crates/movara-server/tests/road_session.rs)会创建临时端口和一条带有信号与人行道的道路，用本地会话与 WebSocket 客户端对照步进和重置，检查并发控制与断线隔离。
 

@@ -85,7 +85,7 @@ run-server *args:
     cargo server "$@"
 
 test-scripts:
-    python3 -m unittest discover -s scripts
+    uv run --no-project python -m unittest discover -s scripts
 
 check-wasm:
     cargo build --locked --target wasm32-unknown-unknown -p movara-core -p movara-scene --lib

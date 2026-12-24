@@ -265,3 +265,27 @@ async fn main() -> std::process::ExitCode {
         }
     }
 }
+
+#[test]
+fn quickstart_commands_parse_without_a_server() {
+    let guide = include_str!("../../../docs/zh/cli.md");
+    let mut commands = 0;
+    for line in guide.lines() {
+        // The walkthrough uses simple arguments and two shell captures.
+        let command = line.strip_prefix("movara ").or_else(|| {
+            line.split_once("=$(movara ")?
+                .1
+                .split_once(" | ")
+                .map(|(cmd, _)| cmd)
+        });
+        if let Some(command) = command {
+            let command = command
+                .replace("\"$project\"", "00000000-0000-4000-8000-000000000000")
+                .replace("\"$session\"", "00000000-0000-4000-8000-000000000001");
+            Cli::try_parse_from(std::iter::once("movara").chain(command.split_whitespace()))
+                .unwrap_or_else(|e| panic!("{line}\n{e}"));
+            commands += 1;
+        }
+    }
+    assert!(commands > 0);
+}

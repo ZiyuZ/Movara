@@ -55,91 +55,23 @@ movara view capture --timeout-ms 90000 --out intersection.png
 
 ## 命令速查
 
+用 `movara --help` 查看命令组。逐级追加 `--help` 可查看操作、参数与默认值，例如 `movara road draw --help`。
+
 ### 工程与道路
-
-```text
-project list
-project new NAME
-project open PATH | project open --upload FILE
-project delete UUID
-project export --format project|xodr --out FILE
-
-road state
-road draw --from X,Y --to X,Y [--via X,Y] [--lanes L:R] [--target L:R] [--crossing] [--preview]
-road roundabout --center X,Y --radius M --arms N [--lanes N] [--width M] [--rotation DEG] [--length M] [--crossing]
-road highway --from X,Y --to X,Y --lanes N [--width M] [--median M] [--shoulder M]
-road ramp --road ID --station M --merge|--diverge --radius M --angle DEG
-road split --road ID --station M
-road delete --road ID [--road ID ...]
-road lanes --road ID --counts L:R [--width M]
-road cycleways --road ID [--left M|off] [--right M|off] [--median-guardrail BOOL] [--bike-guardrail BOOL]
-road sidewalks --road ID --left M --right M
-road elevation --road ID --points S:Z:GRADE,...
-road junction --id ID --control auto|signal|stop|yield|none [--road ID]
-road edit (--json ARRAY | --file FILE) [--preview]
-road undo | road redo
-road review-tapers [--standard wuhan2024] [--speed KMH]
-road review-lanes --file FILE
-```
 
 `open` 默认读取服务端路径，`--upload` 从客户端上传工程 JSON 或 XODR。纵断面的首尾桩号须覆盖全路。路口控制使用 `query junctions` 的字符串 ID，让行道路用 `--road` 指定。`edit` 和 `review-lanes` 读取 [布局命令](../../app/src/generated/LayoutEdit.ts) 数组。预览只编译候选工程。
 
 ### 交通方案
 
-```text
-traffic get | traffic put --file FILE
-traffic plan-add NAME | traffic plan-copy INDEX NAME | traffic plan-delete INDEX
-traffic flow-add --from ROAD:LANE --to ROAD:LANE --rate VPH [--policy fixed|dynamic]
-traffic flow-clear
-traffic model --preset native|idm|krauss|carla-tm [--convert-fixed]
-traffic weather --preset clear|rain|snow|fog|night [--sun-elevation DEG]
-traffic timing --junction ID [--green S] [--yellow S] [--all-red S] [--phasing standard|protected-left|split]
-traffic preview --from ROAD:LANE --to ROAD:LANE
-traffic undo | traffic redo
-```
-
 车流、模型、天气与配时命令接受 `--plan INDEX`，默认索引为 0。`get` 返回的入口和出口使用编译后的道路编号。多段道路可用 `ROAD:SECTION:LANE`，反向车道追加 `:opposite`。发车率单位为辆每小时。配时使用 `timings` 中的路口键。
 
 ### 会话与驾驶
-
-```text
-sim list | sim snapshot | sim close
-sim start [--plan INDEX] [--mode lockstep|realtime] [--dt S]
-sim step [--count N] [--dt S]
-sim pause | sim resume | sim reset
-sim weather --preset clear|rain|snow|fog|night [--sun-elevation DEG]
-sim signal --junction N --mode auto|next|yellow|all-red|green [--group GROUP]
-sim hazard-add --kind cone|debris|cargo|pothole --x X --y Y [--z Z] [--yaw RAD] [--length M] [--width M] [--height M]
-sim hazard-clear | sim sudden-cross [--pedestrian ID]
-sim command (--json COMMAND | --file FILE)
-drive take --entity ID
-drive control [--throttle T] [--brake B] [--steer S] [--reverse] [--signal off|left|right|hazard] [--steps N] [--duration-ms MS]
-drive clear-contact | drive handback
-```
 
 `start` 默认锁步，步长 0.02 秒。信号控制使用 `query signals` 的数字编号。`yellow` 从自动绿灯推进到黄灯。`green` 可指定 `ns`、`ew`、`ns-left`、`ew-left` 或单进口 `north`、`south`、`east`、`west`。命令 JSON 采用 [Command](../../app/src/generated/Command.ts) 格式，例如 `movara sim command --json '"ClearHazards"'`。
 
 驾驶输入在同一连接内生效。锁步模式默认推进一步，实时模式默认保持 250 毫秒。断开时服务端释放该连接最后持有的输入。交还规则驾驶需满足车道位置和航向要求。
 
 ### 结构化查询与视口
-
-```text
-query roads [--name TEXT] [--min-lanes N] [--has-cycleway] [--roundabout]
-query junctions [--control KIND] [--signalized]
-query geometry [--kind surface|sidewalk|crosswalk|signal|guardrail|bridge|bounds]
-query entities [--kind vehicle|cyclist|pedestrian|ego] [--min-speed V] [--max-speed V] [--stopped] [--ego]
-query signals [--junction N]
-query contacts
-query wait-chain --entity ID
-
-view clients | view state
-view open-project UUID | view open-session UUID [--mode simulate|drive]
-view mode road|traffic|simulate|drive
-view projection auto|2d|3d [--ortho BOOL]
-view camera [--preset fit|north|chase|hood|free] [--focus-road ID] [--focus-junction ID] [--focus-entity ID] [--eye X,Y,Z --target X,Y,Z]
-view display [--lighting performance|balanced|high|ultra] [--city BOOL] [--scenery project|procedural] [--windows auto|on|off] [--model-quality auto|geometry] [--theme light|dark] [--lang zh|en]
-view capture --out FILE.png [--no-wait]
-```
 
 `--fields id,name` 保留对象顶层字段。道路、路口、几何和实体查询支持 `--near X,Y --radius M`，默认半径 50 米。空间过滤使用平面点距或折线距离。`bridge` 按视口的高程条件筛选候选行车面。`--stopped` 取速度绝对值低于 0.2 米每秒的实体。
 

@@ -15,16 +15,7 @@
 
 一条场景事件由 `ScenarioEvent` 描述，由内核中的 `EventEngine` 统一管理与推进。
 
-```text
-ScenarioEvent
-├── id: String                  # 运行期内唯一事件标识
-├── trigger: Trigger            # 何时触发（支持时间、空间、运动学、相对交互、事件链与逻辑组合）
-├── edge: TriggerEdge           # 触发边沿语义（Rising 上升沿 / Level 电平持续）
-├── max_fires: Option<u32>      # 最大触发次数（默认 1，None 表示不限次）
-├── cooldown_s: f64             # 连续两次触发之间的最小冷却时间（秒）
-├── target: TargetSelector      # 作用对象角色、空间过滤与解析策略
-└── action: EventAction         # 触发后执行的原子干预动作
-```
+[事件定义](../../../app/src/generated/ScenarioEvent.ts)在一次运行内使用唯一 ID。
 
 ### 触发边沿与生命周期
 
@@ -52,61 +43,61 @@ ScenarioEvent
 
 ## 触发条件体系（`Trigger`）
 
-触发条件覆盖常见驾驶模拟、主动安全测试与交通流实验场景，按功能分为七类。
+参数与可选字段见[触发条件类型](../../../app/src/generated/Trigger.ts)。
 
 ### 1. 手动与时间触发
 
-| 条件变体 | 参数 | 语义与典型用途 |
-| :--- | :--- | :--- |
-| `Manual` | 无 | 仅响应 `TriggerScenarioEventNow { event_id }`。供客户端 Debug 面板与交互式脚本按需触发 |
-| `AtTime` | `time_s: f64` | 逻辑仿真时钟达到或超过指定秒数时触发 |
-| `AfterDelay` | `delay_s: f64` | 自事件注册起经过指定秒数后触发 |
+| 条件变体 | 语义与典型用途 |
+| :--- | :--- |
+| `Manual` | 仅响应 `TriggerScenarioEventNow { event_id }`。供客户端 Debug 面板与交互式脚本按需触发 |
+| `AtTime` | 逻辑仿真时钟达到或超过指定秒数时触发 |
+| `AfterDelay` | 自事件注册起经过指定秒数后触发 |
 
 ### 2. 空间与路网位置触发
 
 空间触发默认带可选高程约束 `z_range: Option<(f64, f64)>`，避免立交桥与隧道上下层误触发。
 
-| 条件变体 | 参数 | 语义与典型用途 |
-| :--- | :--- | :--- |
-| `EnterZone` | `subject`, `shape: ZoneShape`, `z_range` | 主体进入指定圆形、朝向矩形或多边形区域。适用于高速团雾区、桥面暗冰区与施工路段入口 |
-| `LeaveZone` | `subject`, `shape: ZoneShape`, `z_range` | 主体离开指定三维空间区域。适用于驶出隧道或离开施工区后恢复晴朗天气 |
-| `ReachRoadStation` | `subject`, `road_id`, `s_m`, `lane_id`, `tolerance_m` | 主体沿 OpenDRIVE 道路参考线到达指定桩号（可选限定车道）。适用于按道路里程精确编排事件 |
-| `NearJunction` | `subject`, `junction_id`, `radius_m` | 主体与指定路口中心水平距离小于等于 `radius_m`。适用于路口鬼探头或信号故障触发 |
+| 条件变体 | 语义与典型用途 |
+| :--- | :--- |
+| `EnterZone` | 主体进入指定圆形、朝向矩形或多边形区域。适用于高速团雾区、桥面暗冰区与施工路段入口 |
+| `LeaveZone` | 主体离开指定三维空间区域。适用于驶出隧道或离开施工区后恢复晴朗天气 |
+| `ReachRoadStation` | 主体沿 OpenDRIVE 道路参考线到达指定桩号（可选限定车道）。适用于按道路里程精确编排事件 |
+| `NearJunction` | 主体与指定路口中心水平距离小于等于 `radius_m`。适用于路口鬼探头或信号故障触发 |
 
 > [!NOTE]
 > `ReachRoadStation` 使用当前路网的道路编号和参考线里程。
 
 ### 3. 运动学与驾驶状态触发
 
-| 条件变体 | 参数 | 语义与典型用途 |
-| :--- | :--- | :--- |
-| `SpeedRange` | `subject`, `min_mps`, `max_mps` | 主体车速落入指定区间。常与空间条件组合，过滤静止或低速停等状态 |
-| `StandstillDuration` | `subject`, `duration_s`, `speed_threshold_mps` | 主体连续静止时长达到阈值。适用于堵车加塞或绿灯起步干扰场景 |
-| `TraveledDistance` | `subject`, `distance_m` | 主体累计行驶里程达到指定值 |
+| 条件变体 | 语义与典型用途 |
+| :--- | :--- |
+| `SpeedRange` | 主体车速落入指定区间。常与空间条件组合，过滤静止或低速停等状态 |
+| `StandstillDuration` | 主体连续静止时长达到阈值。适用于堵车加塞或绿灯起步干扰场景 |
+| `TraveledDistance` | 主体累计行驶里程达到指定值 |
 
 ### 4. 主体间相对交互触发
 
-| 条件变体 | 参数 | 语义与典型用途 |
-| :--- | :--- | :--- |
-| `RelativeDistance` | `subject`, `other`, `max_distance_m`, `longitudinal_only` | 两主体之间的欧氏距离或沿车道纵向净距低于阈值 |
-| `TimeToCollision` | `subject`, `other`, `max_ttc_s` | 沿当前速度方向投影的碰撞时间（TTC）低于阈值。适用于极限切入与鬼探头精确时机对齐 |
-| `TimeHeadway` | `subject`, `other`, `max_thw_s` | 跟驰车头时距低于阈值。适用于高速近距离跟车时的前车急刹测试 |
+| 条件变体 | 语义与典型用途 |
+| :--- | :--- |
+| `RelativeDistance` | 两主体之间的欧氏距离或沿车道纵向净距低于阈值 |
+| `TimeToCollision` | 沿当前速度方向投影的碰撞时间（TTC）低于阈值。适用于极限切入与鬼探头精确时机对齐 |
+| `TimeHeadway` | 跟驰车头时距低于阈值。适用于高速近距离跟车时的前车急刹测试 |
 
 ### 5. 环境与信号状态触发
 
-| 条件变体 | 参数 | 语义与典型用途 |
-| :--- | :--- | :--- |
-| `SignalStateIs` | `junction_id`, `direction`, `state` | 指定路口某方向信号灯进入目标相位（红灯、黄灯或绿灯）时触发 |
-| `WeatherMatches` | `min_precip`, `max_visibility_m`, `min_road_wetness` | 当前环境状态满足指定降水、能见度或路面湿滑阈值时触发 |
+| 条件变体 | 语义与典型用途 |
+| :--- | :--- |
+| `SignalStateIs` | 指定路口某方向信号灯进入目标相位（红灯、黄灯或绿灯）时触发 |
+| `WeatherMatches` | 当前环境状态满足指定降水、能见度或路面湿滑阈值时触发 |
 
 ### 6. 事件链与组合逻辑
 
-| 条件变体 | 参数 | 语义与典型用途 |
-| :--- | :--- | :--- |
-| `AfterEvent` | `event_id`, `phase: EventPhase`, `delay_s` | 在上游事件达到 `Triggered`、`Completed` 或 `Skipped` 状态并延时 `delay_s` 后触发，用于构建多阶段复合剧本 |
-| `AllOf` | `Vec<Trigger>` | 全部子条件同时成立（逻辑与） |
-| `AnyOf` | `Vec<Trigger>` | 任一子条件成立（逻辑或） |
-| `Not` | `Box<Trigger>` | 对子条件取反（逻辑非） |
+| 条件变体 | 语义与典型用途 |
+| :--- | :--- |
+| `AfterEvent` | 在上游事件达到 `Triggered`、`Completed` 或 `Skipped` 状态并延时 `delay_s` 后触发，用于构建多阶段复合剧本 |
+| `AllOf` | 全部子条件同时成立（逻辑与） |
+| `AnyOf` | 任一子条件成立（逻辑或） |
+| `Not` | 对子条件取反（逻辑非） |
 
 ### 7. 远期预留触发扩展
 
@@ -150,15 +141,15 @@ ScenarioEvent
 
 ## 动作体系（`EventAction`）
 
-动作分为主体交互动作与世界环境动作两类，均复用 `movara-core` 既有底层运动、换道、环境与信号模块。
+[动作参数](../../../app/src/generated/EventAction.ts)按主体交互与世界环境分组。
 
 ### 主体交互动作
 
-| 动作 | 适用目标 | 关键参数 | 执行机制 |
-| :--- | :--- | :--- | :--- |
-| `SuddenCross` | `RoadsidePedestrianOrCyclist` 或 `EntityById` | `speed_mps`, `allow_cyclist` | 驱动符合条件的路边行人或非机动车横穿道路，期间保留制动与碰撞判定，结束后回到对侧人行道 |
-| `CutIn` | `AdjacentVehicle` | `side`, `target_speed_mps`, `post_brake_mps2` | 现有车辆和临时生成车辆均需满足[换道许可](network.md#换道许可)与切入间距。目标车辆打灯后沿 S 曲线并入主车车道，可选并入后制动 |
-| `HardBrake` | `LeadVehicle` 或 `EntityById` | `decel_mps2`, `target_speed_mps`, `hold_s` | 强制前车以指定减速度紧急制动至目标车速并点亮刹车灯，维持 `hold_s` 秒后自动释放控制权恢复常规跟驰 |
+| 动作 | 适用目标 | 执行机制 |
+| :--- | :--- | :--- |
+| `SuddenCross` | `RoadsidePedestrianOrCyclist` 或 `EntityById` | 驱动符合条件的路边行人或非机动车横穿道路，期间保留制动与碰撞判定，结束后回到对侧人行道 |
+| `CutIn` | `AdjacentVehicle` | 现有车辆和临时生成车辆均需满足[换道许可](network.md#换道许可)与切入间距。目标车辆打灯后沿 S 曲线并入主车车道，可选并入后制动 |
+| `HardBrake` | `LeadVehicle` 或 `EntityById` | 强制前车以指定减速度紧急制动至目标车速并点亮刹车灯，维持 `hold_s` 秒后自动释放控制权恢复常规跟驰 |
 
 ### 车辆遮挡下的行人突现
 
@@ -176,11 +167,11 @@ cargo test -p movara-core --test occluded_crossing -- --nocapture
 
 ### 世界与设施动作
 
-| 动作 | 适用目标 | 关键参数 | 执行机制 |
-| :--- | :--- | :--- | :--- |
-| `SpawnHazard` | `WorldLocation` | `kind`, `ahead_distance_m`, `pose` | 在主车前方指定距离或固定三维坐标处投放 `RoadHazard`（纸箱碎片、施工锥桶、掉落货物或路面坑洼），复用道路异常碰撞与 NPC 绕行逻辑 |
-| `WeatherTransition` | `WorldLocation` | `target: EnvironmentState`, `transition_s`, `surface_patch` | 在 `transition_s` 秒内将全局环境平滑插值至目标状态（团雾、暴雨、降雪与路面湿滑），可选同步注入局部低附着 `SurfacePatch`（积水、暗冰或油污微区） |
-| `SignalOverride` | `WorldLocation` | `junction_id`, `override_mode`, `duration_s` | 覆写指定路口的信号控制状态（锁定全红、锁定南北绿灯或锁定东西绿灯），持续 `duration_s` 秒后自动恢复该路口先前的自动调度模式 |
+| 动作 | 适用目标 | 执行机制 |
+| :--- | :--- | :--- |
+| `SpawnHazard` | `WorldLocation` | 在主车前方指定距离或固定三维坐标处投放 `RoadHazard`（纸箱碎片、施工锥桶、掉落货物或路面坑洼），复用道路异常碰撞与 NPC 绕行逻辑 |
+| `WeatherTransition` | `WorldLocation` | 在 `transition_s` 秒内将全局环境平滑插值至目标状态（团雾、暴雨、降雪与路面湿滑），可选同步注入局部低附着 `SurfacePatch`（积水、暗冰或油污微区） |
+| `SignalOverride` | `WorldLocation` | 覆写指定路口的信号控制状态（锁定全红、锁定南北绿灯或锁定东西绿灯），持续 `duration_s` 秒后自动恢复该路口先前的自动调度模式 |
 
 ### 远期预留动作扩展
 
@@ -191,70 +182,13 @@ cargo test -p movara-core --test occluded_crossing -- --nocapture
 
 ## 核心数据与跨端接口规范
 
-### Rust 核心类型定义（`crates/movara-core/src/events.rs`）
+[核心事件类型](../../../crates/movara-core/src/events.rs)定义触发条件、目标解析和动作。客户端通过[命令](../../../app/src/generated/Command.ts)注册、立即触发或取消事件，通过[领域事件](../../../app/src/generated/DomainEvent.ts)区分触发、跳过和完成。
 
-所有事件结构支持 `serde` 序列化与反序列化，作为 Rust 内核、`scenario.json`、服务器 JSON 协议 的统一契约：
-
-```rust
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ScenarioEvent {
-    pub id: String,
-    pub trigger: Trigger,
-    #[serde(default)]
-    pub edge: TriggerEdge,
-    #[serde(default = "default_max_fires")]
-    pub max_fires: Option<u32>,
-    #[serde(default)]
-    pub cooldown_s: f64,
-    pub target: TargetSelector,
-    pub action: EventAction,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum TriggerEdge {
-    #[default]
-    Rising,
-    Level,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum TargetResolution {
-    #[default]
-    ExistingOnly,
-    ExistingOrSpawn,
-}
-```
-
-### 命令与领域事件（`crates/movara-core/src/schema.rs`）
-
-跨层控制通过三类命令与三类领域事件完成闭环：
-
-```rust
-// Command 变体
-RegisterScenarioEvents { events: Vec<ScenarioEvent> },
-TriggerScenarioEventNow { event_id: String },
-CancelScenarioEvent { event_id: String },
-
-// DomainEvent 变体
-ScenarioEventTriggered {
-    event_id: String,
-    target_id: Option<EntityId>,
-    spawned_ephemeral: bool,
-},
-ScenarioEventSkipped {
-    event_id: String,
-    reason: String,
-},
-ScenarioEventCompleted {
-    event_id: String,
-},
-```
-
-### `scenario.json` 场景文件集成
+### 实验初态
 
 工程文件决定路网，实验文件决定初始条件。在仓库根目录执行 `just run-server --scene assets/maps/HarborAvenue.movara.json --scenario scenario.json --lockstep`，可在港湾大道加载实验。
 
-`ScenarioConfig` 描述初始条件。`seed` 默认取 42，`world` 的缺省字段取自 `WorldConfig::default()`。`signal_controller` 和 `events` 可选。以下文件设定雨天、车辆模型和一处路障。
+以下[实验配置](../../../crates/movara-server/src/scenario.rs)设定雨天、车辆模型和一处路障。
 
 ```json
 {
@@ -271,7 +205,7 @@ ScenarioEventCompleted {
 
 `Host::new` 在监听前校验 `--scenario`，空载启动时也执行。创建会话时，服务对请求中的 `scenario` 执行同样的校验。路障坐标和偏航角须为有限值。事件按 `EventEngine` 的注册规则检查，定义无效或 ID 重复会导致整份配置被拒绝。
 
-服务器创建会话时注册事件、设置信号控制器、应用环境并按声明顺序放置路障。核心校验环境和附着系数，按环境重新计算初速。实验顶层、环境、路障和信号控制器中的未知字段会使加载失败。重置恢复启动时的配置、路障和事件，不重新读取磁盘。
+重置按启动时的配置恢复路障和事件，之后的磁盘修改在下次加载时生效。
 
 建议在锁步模式下核对初始快照的 `environment`、`signal_controller`、`hazards` 与各路口信号，再检查首次推进的 `dt`。现有快照未包含完整实验清单，复现时还应保存工程输入、实验文件和命令行覆盖项。
 

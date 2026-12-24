@@ -26,17 +26,9 @@ Rust 组件 [movara-scene](../../../crates/movara-scene/src/lib.rs) 使用核心
 
 ## 工程模型与编译方向
 
-v3 工程将源参数、编辑历史和交通方案保存在工程层。依赖从 `model` 到 `compile` 再到 `project` 与 `exchange` 逐层构建。编译器只读取源模型和核心类型。`movara-core` 从编译后的 `RoadLayout` 构建 `RoadNetwork`，将显示几何归入 `view`，运行索引由 `CompiledMap` 生成。
+[工程模型](../../../crates/movara-scene/src/model/mod.rs)保存作者参数、历史和[交通方案](../../../crates/movara-scene/src/project/traffic.rs)。[编译器](../../../crates/movara-scene/src/compile/mod.rs)按渐变端点切段，用 `SceneBuild.spans` 将物理路段映射回源道路与里程。参见[道路模型](road-model.md)。
 
-[交通方案](../../../crates/movara-scene/src/project/traffic.rs)的 `TrafficPlan` 与 `WeatherPreset` 直接使用核心 `EnvironmentState`。`DriverSettings` 从 `WorldConfig::default()` 取得驾驶参数默认值。服务端的 `ScenarioConfig` 同样使用核心配置，初始路障使用 `RoadHazardSpec`。
-
-[工程模型](../../../crates/movara-scene/src/model/mod.rs)使用核心的道路几何和车道规范。`ProjectLayout` 记录源道路、分隔车行道组和路口定义。`AuthoredRoad.spec` 保存道路物理属性和横断面，参考线控制点、曲线手柄、匝道锚点、环岛和自动路口设置保存在同一条源道路上。`AuthoredLane.spec` 保存车道属性，宽度控制点、接缝目标宽度和多段渐变随车道保存。
-
-[编译模块](../../../crates/movara-scene/src/compile/mod.rs)读取模型和路口设置，解析进口、连接道和匝道，按车道渐变端点切段。`RoadProject::resolved_layout()` 返回核心的 `RoadLayout`。每条物理车道最多带一个 `taper`，`shifted_reference` 标记需要检查弯道内侧折叠的参考线。`RoadNetwork::from_layout` 从物理几何构建路网。`SceneBuild.spans` 记录物理路段对应的源道路和里程。
-
-[工程事务](../../../crates/movara-scene/src/project/build.rs)通过 `ProjectAction::Apply` 接收一批公开的 [LayoutEdit](../../../crates/movara-scene/src/project/commands.rs) 命令。事务在候选工程上依次应用命令，整批编译成功后更新修订与历史。撤销和重做由私有的 [HistoryOp](../../../crates/movara-scene/src/project/history.rs) 恢复几何、道路顺序、路口记录和标线等数据。交换模块从指定修订的编译结果生成 OpenDRIVE。详见[工程编辑与 Agent 接口](authoring.md)。
-
-[直线构造器](../../../crates/movara-scene/src/compile/construction.rs)提供 `straight_road`，[曲线拟合](../../../crates/movara-scene/src/project/construction/fit.rs)提供 `curved_road`。导入时通过 `initial_controls` 选取参考线控制点。`LayoutEdit::JunctionMovements` 使用 `MovementRule` 描述车道间的手动连接。[车道预检与渐变审查](../../../crates/movara-scene/src/project/review/mod.rs)分别返回 `LaneReview` 和 `TaperReview`。
+[工程事务](../../../crates/movara-scene/src/project/build.rs)按顺序在候选工程上执行一批 [LayoutEdit](../../../crates/movara-scene/src/project/commands.rs)。整批编译成功后更新修订与[历史](../../../crates/movara-scene/src/project/history.rs)。交换模块从指定修订生成 OpenDRIVE。编辑前可进行[车道预检与渐变审查](../../../crates/movara-scene/src/project/review/mod.rs)。
 
 `RoadProject::traffic_plans()` 返回 `TrafficPlanSet`，其中 `plans` 保存方案，`active` 指向当前方案。`RoadProject::export_xodr()` 返回 `XodrExport`，包含 XML 和导出警告。
 

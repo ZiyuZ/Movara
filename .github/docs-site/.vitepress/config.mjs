@@ -1,5 +1,5 @@
 import { defineConfig } from 'vitepress';
-import { statSync } from 'node:fs';
+import { readdirSync, statSync } from 'node:fs';
 import { posix, resolve } from 'node:path';
 
 if (!process.env.MOVARA_REPOSITORY) {
@@ -19,14 +19,8 @@ const platform = [
             link('路线图', 'docs/zh/ROADMAP'),
             link('工程待办', 'docs/zh/TODO'),
             link('开发指南', 'docs/zh/development'),
+            link('在线命令行', 'docs/zh/cli'),
             link('同类工具对比', 'docs/zh/comparisons'),
-        ],
-    },
-    {
-        text: '原型与验证',
-        items: [
-            link('最小可复现实验', 'docs/zh/core/prototype'),
-            link('技术验证计划', 'docs/zh/core/validation'),
         ],
     },
 ];
@@ -52,6 +46,9 @@ const core = [
             link('执行与记录', 'docs/zh/core/execution'),
             link('行为模型', 'docs/zh/core/models'),
             link('交通模型对照', 'docs/zh/core/traffic_comparison'),
+            link('CARLA TM', 'docs/zh/core/carla_tm'),
+            link('行人交通', 'docs/zh/core/pedestrians'),
+            link('交通路由', 'docs/zh/core/traffic-routing'),
             link('SUMO 参考模型的设计取舍', 'docs/zh/core/sumo_behavior'),
             link('SUMO 原生轨迹验证', 'docs/zh/core/sumo'),
             link('环境与道路异常', 'docs/zh/core/environment'),
@@ -60,11 +57,19 @@ const core = [
             link('通用场景事件系统', 'docs/zh/core/scenario_events'),
         ],
     },
+    {
+        text: '原型与验证',
+        items: [
+            link('最小可复现实验', 'docs/zh/core/prototype'),
+            link('技术验证计划', 'docs/zh/core/validation'),
+        ],
+    },
 ];
 const scene = [{
     text: '场景制作与编译',
     items: [
         link('设计与组件边界', 'docs/zh/scene/README'),
+        link('道路模型', 'docs/zh/scene/road-model'),
         link('工程编辑与 Agent 接口', 'docs/zh/scene/authoring'),
         link('命令行场景编辑', 'docs/zh/scene/cli'),
     ],
@@ -82,7 +87,7 @@ const enDocs = [{
     ],
 }];
 
-export default defineConfig({
+const config = defineConfig({
     lang: 'zh-CN',
     title: 'Movara',
     description: '面向自主式交通系统多主体交互的交通仿真平台',
@@ -103,7 +108,7 @@ export default defineConfig({
                     const dir = posix.dirname(env.relativePath.replaceAll('\\', '/'));
                     const [path] = href.split(/[?#]/, 1);
                     const file = posix.join(dir, path);
-                    if (/^(crates|python|assets|scripts)\//.test(file)) {
+                    if (/^(crates|python|assets|scripts|app)\//.test(file)) {
                         const source = resolve(process.env.MOVARA_REPOSITORY, file);
                         if (!statSync(source, { throwIfNoEntry: false })?.isFile()) {
                             throw new Error(`Missing source file ${file} in ${env.relativePath}`);
@@ -189,3 +194,27 @@ export default defineConfig({
         },
     },
 });
+
+// Check the published pages against the sidebar that VitePress selects for each URL.
+const sidebar = config.themeConfig.sidebar;
+const prefixes = Object.keys(sidebar).sort((a, b) => b.length - a.length);
+function links(items) {
+    return items.flatMap(item => item.items ? links(item.items) : [item.link]);
+}
+const targets = new Set();
+for (const [prefix, items] of Object.entries(sidebar)) {
+    for (const target of links(items)) {
+        if (prefixes.find(p => target.startsWith(p)) !== prefix || targets.has(target)) {
+            throw new Error(`Misplaced or duplicate sidebar link: ${target}`);
+        }
+        targets.add(target);
+    }
+}
+for (const path of readdirSync(resolve(config.srcDir, 'docs'), { recursive: true })) {
+    if (!path.endsWith('.md')) continue;
+    const url = '/docs/' + path.replaceAll('\\', '/').replace(/\.md$/, '.html');
+    if (!targets.delete(url)) throw new Error(`Missing sidebar link: ${url}`);
+}
+if (targets.size) throw new Error(`Missing sidebar pages: ${[...targets].join(', ')}`);
+
+export default config;

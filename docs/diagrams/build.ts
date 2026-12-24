@@ -23,6 +23,7 @@ const langIdx = args.indexOf('--lang');
 const langArg = langIdx >= 0 ? args[langIdx + 1] : 'zh';
 const langs: Lang[] = langArg === 'all' ? ['zh', 'en'] : [langArg as Lang];
 
+const outputs = new Set<string>();
 const files = collectSpecs(specsDir);
 let totalFiles = 0;
 let totalOverflows = 0;
@@ -35,6 +36,11 @@ for (const file of files) {
         if (!outRel) continue;
         const { svg, overflows } = renderDiagram(spec, lang);
         const outPath = resolve(repoRoot, outRel);
+        const root = resolve(repoRoot, 'docs', lang, 'figures');
+        if (!outPath.startsWith(root + '/') || !outPath.endsWith('.svg') || outputs.has(outPath)) {
+            throw new Error(`Invalid or duplicate diagram output: ${outRel}`);
+        }
+        outputs.add(outPath);
         mkdirSync(dirname(outPath), { recursive: true });
         writeFileSync(outPath, svg, 'utf8');
         totalFiles++;

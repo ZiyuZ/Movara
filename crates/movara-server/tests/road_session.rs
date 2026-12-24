@@ -356,3 +356,20 @@ async fn realtime_clock_runs_without_clients_and_pauses_until_resumed() {
     sleep(Duration::from_millis(80)).await;
     assert!(snapshot(&http(c.get(url)).await).tick > next.tick);
 }
+
+#[test]
+fn documented_scenario_rejects_unknown_fields_at_input_boundaries() {
+    let guide = include_str!("../../../docs/zh/core/scenario_events.md");
+    let (_, example) = guide.split_once("```json\n").unwrap();
+    let (body, _) = example.split_once("\n```").unwrap();
+    let mut input: Value = serde_json::from_str(body).unwrap();
+    let parse = |value| serde_json::from_value::<movara_server::ScenarioConfig>(value);
+    parse(input.clone()).unwrap().validate().unwrap();
+    input["signal_controller"] = json!({});
+    parse(input.clone()).unwrap().validate().unwrap();
+    for path in ["", "/environment", "/hazards/0", "/signal_controller"] {
+        let mut bad = input.clone();
+        bad.pointer_mut(path).unwrap()["unexpected"] = json!(1);
+        assert!(parse(bad).is_err(), "accepted unexpected field at {path}");
+    }
+}

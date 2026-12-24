@@ -5,12 +5,18 @@ on:
     branches: [main]
     paths:
       - 'docs/**'
+      - '!docs/archive/**'
+      - 'app/src/generated/**'
+      - 'crates/**'
       - '.github/docs-site/**'
       - '.github/workflows/docs.yml'
       - 'LICENSE'
   pull_request:
     paths:
       - 'docs/**'
+      - '!docs/archive/**'
+      - 'app/src/generated/**'
+      - 'crates/**'
       - '.github/docs-site/**'
       - '.github/workflows/docs.yml'
       - 'LICENSE'

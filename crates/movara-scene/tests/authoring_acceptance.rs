@@ -475,3 +475,26 @@ mod road_editing {
         Ok(())
     }
 }
+
+#[test]
+fn documented_scene_requests_match_wire_types() {
+    let guide = include_str!("../../../docs/zh/scene/cli.md");
+    let mut batches = 0;
+    let mut paths = 0;
+    for block in guide.split("```json\n").skip(1) {
+        let (body, _) = block.split_once("\n```").unwrap();
+        let values: Vec<serde_json::Value> = serde_json::from_str(body).unwrap();
+        if values[0].get("kind").is_some() {
+            serde_json::from_str::<Vec<movara_scene::LayoutEdit>>(body).unwrap();
+            batches += 1;
+        } else {
+            serde_json::from_str::<[movara_scene::LaneLocation; 2]>(body).unwrap();
+            paths += 1;
+        }
+    }
+    for block in guide.split("<<'JSON'\n").skip(1) {
+        let (body, _) = block.split_once("\nJSON").unwrap();
+        serde_json::from_str::<Vec<movara_scene::LayoutEdit>>(body).unwrap();
+    }
+    assert!(batches > 0 && paths > 0);
+}

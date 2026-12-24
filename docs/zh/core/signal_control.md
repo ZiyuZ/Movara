@@ -45,27 +45,7 @@
 
 ### 1. 路口信号定义与实时状态
 
-每个受信号控制的路口由唯一整数 `junction_id` 标识（内置环路地图使用默认路口 `0`，OpenDRIVE 地图从包含信号灯的 `junction` 自动提取中心坐标与南北／东西入口车道集合）：
-
-- **相位状态（`JunctionPhase`）**：
-  - `NorthSouthGreen`
-  - `NorthSouthYellow`
-  - `AllRedToEastWest`
-  - `EastWestGreen`
-  - `EastWestYellow`
-  - `AllRedToNorthSouth`
-- **单路口配时参数（`JunctionTiming`）**：
-  - `ns_green_s`（默认 `14.0` s，范围 `4.0..90.0`）
-  - `ew_green_s`（默认 `14.0` s，范围 `4.0..90.0`）
-  - `yellow_s`（默认 `3.0` s，范围 `1.0..8.0`）
-  - `all_red_s`（默认 `1.0` s，范围 `0.0..5.0`）
-  - `offset_s`（默认 `0.0` s，绿波或手动相位差）
-- **单路口人工干预（`JunctionSignalOverride`）**：
-  - `Auto`（遵循当前全局调度模型）
-  - `HoldNorthSouthGreen`（锁定南北绿灯）
-  - `HoldEastWestGreen`（锁定东西绿灯）
-  - `HoldAllRed`（锁定全红清空）
-- **实时排队观测**：每步统计各路口南北与东西入口距停止线 `35 m` 内、车速低于 `1.5 m/s` 的车辆数（`ns_queue`、`ew_queue`）及累计等待时长，用于自适应调度和界面显示。
+每个路口通过 `junction_id` 关联[信号相位](../../../app/src/generated/JunctionPhase.ts)、[配时与校验](../../../crates/movara-core/src/signal.rs)和[人工干预模式](../../../app/src/generated/JunctionSignalOverride.ts)。多路口实验按路口分别观测排队与等待时间。
 
 ### 2. 四种全局调度模型（`SignalControlStrategy`）
 
@@ -78,9 +58,7 @@
 
 ### 3. 信号快照
 
-- `WorldSnapshot.signals` 保留既有 `north_south` / `east_west` 字段（取代表路口状态）。
-- `WorldSnapshot.junction_signals: Vec<JunctionSignalSnapshot>`，包含每个路口的 `junction_id`、`x`、`y`、`north_south`、`east_west`、`phase`、`remaining_s`、`timing`、`override_mode`、`ns_queue`、`ew_queue`。
-- `WorldSnapshot.signal_controller: SignalControllerConfig`，透传当前全局调度模型与全局参数（`strategy`、`min_green_s`、`max_green_s`、`yellow_s`、`all_red_s`、`gap_out_s`、`progression_speed_mps`）。
+多路口实验按编号读取[各路口快照](../../../app/src/generated/JunctionSignalSnapshot.ts)，并记录[全局调度配置](../../../app/src/generated/SignalControllerConfig.ts)。代表路口的灯色仅适合单点观察。
 
 ## 跨层控制接口
 
