@@ -28,7 +28,7 @@ function Arc({ turn, center, color }: { turn: TurnOption; center: Vector3; color
     )
 }
 export function TurnOverlay({ center }: { center: Vector3 }) {
-    const { lights, turns, highlight } = useSignalPreview()
+    const { lights, turns, highlight, pair } = useSignalPreview()
     const phase = lights?.junction_signals[0]
     if (highlight && highlight.path.length > 1)
         return (
@@ -39,12 +39,16 @@ export function TurnOverlay({ center }: { center: Vector3 }) {
             />
         )
     if (!phase) return null
-    return turns?.map((turn) => {
+    if (pair)
+        return pair.map((turn, i) => (
+            <Arc key={i} center={center} turn={turn} color={i ? '#ff9455' : '#23b9eb'} />
+        ))
+    return turns?.map((turn, index) => {
         const lamp = movementColor(turn, phase)
         if (!lamp || lamp === 'Red' || turn.path.length < 2) return null
         return (
             <Arc
-                key={turn.id}
+                key={index}
                 center={center}
                 turn={turn}
                 color={lamp === 'Green' ? '#16efae' : '#ffb703'}

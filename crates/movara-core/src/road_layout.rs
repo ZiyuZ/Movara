@@ -133,6 +133,7 @@ pub struct RoadLinkTarget {
     pub contact_point: Option<ContactPoint>,
 }
 
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LaneSpeed {

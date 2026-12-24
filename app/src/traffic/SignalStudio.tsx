@@ -1,9 +1,19 @@
 import { useUI } from '@/store/uiStore'
 import { NumberInput } from '@/components/ui/number-input'
-import { useState, useLayoutEffect, useEffect } from 'react'
+import { useState, useLayoutEffect, useEffect, useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Pause, Play, SkipForward, SkipBack, LocateFixed, Copy, RotateCcw } from 'lucide-react'
+import {
+    ChevronLeft,
+    ChevronRight,
+    Pause,
+    Play,
+    SkipForward,
+    SkipBack,
+    LocateFixed,
+    Copy,
+    RotateCcw,
+} from 'lucide-react'
 import { Switch } from '@/components/ui/switch'
 import { Button } from '@/components/ui/button'
 import type { JunctionTiming, JunctionSignalSnapshot, SignalColor } from '@/generated'
@@ -12,20 +22,33 @@ import type { WorkspaceData } from '@/shell/useWorkspace'
 import { navigate, selectJunction } from '@/store/camera'
 import { diagnostic } from '@/i18n'
 import { Choice, TimingFields } from './Fields'
-import { useSignalPreview } from './signalPreview'
+import { movementColor, useSignalPreview } from './signalPreview'
 import './signal.css'
 
 type Props = { data: WorkspaceData; id: number; timing: JunctionTiming }
 function timingPatch({ data, id, timing }: Props) {
     return (value: Partial<JunctionTiming>) =>
-        data.traffic.update((p) => ({
-            ...p,
-            timings: { ...p.timings, [id]: { ...(p.timings[id] ?? timing), ...value } },
-        }))
+        data.traffic.update((p) => {
+            const current = p.timings[id] ?? timing
+            const next = { ...current, ...value }
+            if (next.phasing_scheme === 'SplitApproach') {
+                // Materialize inherited times before editing one of the paired approaches.
+                const base = value.phasing_scheme ? next : current
+                next.south_green_s ??= base.ns_green_s
+                next.west_green_s ??= base.ew_green_s
+            }
+            return { ...p, timings: { ...p.timings, [id]: next } }
+        })
 }
 function intervalField({ phase, timing }: JunctionSignalSnapshot) {
     if (phase.startsWith('AllRed')) return { key: 'all_red_s', min: 0, max: 5 }
     if (phase.endsWith('Yellow')) return { key: 'yellow_s', min: 1, max: 8 }
+    if (phase === 'SouthApproachGreen' || phase === 'WestApproachGreen')
+        return {
+            key: phase === 'SouthApproachGreen' ? 'south_green_s' : 'west_green_s',
+            min: timing.min_green_s,
+            max: 90,
+        }
     const ns = phase.startsWith('North') || phase.startsWith('South')
     if (phase.endsWith('LeftGreen'))
         return { key: ns ? 'ns_left_green_s' : 'ew_left_green_s', min: 3, max: 60 }
@@ -178,6 +201,7 @@ export default function SignalStudio({ data, id, timing }: Props) {
                   (group) => !turns.some((m) => m.group === group && m.left_only && m.allowed),
               )
             : []
+    const [review, setReview] = useState(0)
     const [clock, seek] = useState(0)
     const [playing, play] = useState(false)
     const [rate, speed] = useState(1)
@@ -192,13 +216,34 @@ export default function SignalStudio({ data, id, timing }: Props) {
     const index = intervals.findLastIndex((v) => v.start <= elapsed + 1e-8)
     const current = intervals[index]
     const snapshot = current?.s
+    const pairs = useMemo(
+        () =>
+            (turns ?? []).flatMap((a, i) => {
+                if (!snapshot || !turns || movementColor(a, snapshot) !== 'Green') return []
+                return a.conflicts.flatMap((k) => {
+                    const b = turns[k]
+                    if (
+                        k <= i ||
+                        (a.from === b.from && a.visit === b.visit && a.lane === b.lane) ||
+                        movementColor(b, snapshot) !== 'Green'
+                    )
+                        return []
+                    return [[a, b]]
+                })
+            }),
+        [snapshot, turns],
+    )
+    const pair = pairs[review - 1]
+    useLayoutEffect(() => setReview(0), [snapshot, turns])
     useLayoutEffect(() => {
         useSignalPreview.setState({
             lights: snapshot ? { junction_signals: [snapshot] } : undefined,
             turns,
+            pair,
         })
-        return () => useSignalPreview.setState({ lights: undefined, turns: undefined })
-    }, [snapshot, turns])
+        return () =>
+            useSignalPreview.setState({ lights: undefined, turns: undefined, pair: undefined })
+    }, [snapshot, turns, pair])
     useEffect(() => {
         if (!playing || !cycle) return
         let last = performance.now()
@@ -218,6 +263,23 @@ export default function SignalStudio({ data, id, timing }: Props) {
         return program.error ? (
             <div className="signal-studio">{diagnostic(program.error)}</div>
         ) : null
+    const greens = intervals.filter((v) => v.s.phase.endsWith('Green'))
+    const active = greens.findLastIndex((v) => v.start <= elapsed + 1e-8)
+    function move(delta: number) {
+        const order = greens.map((v) => v.s.phase)
+        const next = active + delta
+        if (next < 0 || next >= order.length) return
+        ;[order[next], order[active]] = [order[active], order[next]]
+        const [a, b, c, d] = order
+        const before = greens[active],
+            adjacent = greens[next]
+        goto(
+            delta === 1
+                ? before.start + adjacent.duration + timing.yellow_s + timing.all_red_s
+                : adjacent.start,
+        )
+        patch({ phase_order: order.length === 2 ? [a, b] : [a, b, c, d] })
+    }
     const field = intervalField(snapshot)
     const patch = timingPatch({ data, id, timing })
     return (
@@ -285,6 +347,79 @@ export default function SignalStudio({ data, id, timing }: Props) {
                     </label>
                 )}
             </header>
+            <div className="flex flex-wrap gap-1 items-center mb-1">
+                <span className="mr-1 text-muted-foreground">{t('Phase order')}</span>
+                {greens.map(({ s, start }, i) => (
+                    <Button
+                        key={s.phase}
+                        variant={active === i ? 'secondary' : 'ghost'}
+                        size="xs"
+                        aria-pressed={active === i}
+                        onClick={() => goto(start)}
+                    >
+                        {i + 1} · {t(s.phase)}
+                    </Button>
+                ))}
+                <Button
+                    size="icon-xs"
+                    variant="outline"
+                    title={t('Move earlier')}
+                    disabled={data.traffic.pending || active === 0 || playing}
+                    onClick={() => move(-1)}
+                >
+                    <ChevronLeft />
+                </Button>
+                <Button
+                    size="icon-xs"
+                    variant="outline"
+                    title={t('Move later')}
+                    disabled={data.traffic.pending || active === greens.length - 1 || playing}
+                    onClick={() => move(1)}
+                >
+                    <ChevronRight />
+                </Button>
+                <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    title={t('Default order')}
+                    disabled={data.traffic.pending || !timing.phase_order}
+                    onClick={() => patch({ phase_order: null })}
+                >
+                    <RotateCcw />
+                </Button>
+                {!!pairs.length && (
+                    <Button
+                        size="xs"
+                        className="ml-auto text-amber-700 dark:text-amber-400"
+                        variant="outline"
+                        title={t('Conflict note')}
+                        onClick={() => {
+                            play(false)
+                            setReview((review + 1) % (pairs.length + 1))
+                        }}
+                    >
+                        {t('Concurrent paths')} · {pair ? review + '/' : ''}
+                        {pairs.length}
+                    </Button>
+                )}
+            </div>
+            {pair && (
+                <div className="flex flex-wrap gap-2 mb-1 items-center">
+                    {pair.map((m, i) => (
+                        <span
+                            key={i}
+                            className="font-mono border-l-4 pl-1"
+                            style={{ borderColor: i ? '#ff9455' : '#23b9eb' }}
+                        >
+                            {m.from}/{m.lane} → {m.to}/{m.target}
+                        </span>
+                    ))}
+                    <span>{t('Conflict note')}</span>
+                    <Button size="xs" variant="ghost" onClick={() => setReview(0)}>
+                        {t('Show all paths')}
+                    </Button>
+                </div>
+            )}
             {missing.length > 0 && (
                 <div className="py-1 text-muted-foreground">
                     {missing.map((k) => t(k)).join(' / ')} · {t('No protected lanes')}

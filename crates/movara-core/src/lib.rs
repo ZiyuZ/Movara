@@ -47,8 +47,8 @@ pub use schema::{Command, CommandOutcome, CommandResult, DomainEvent, StepResult
 pub use session::Session;
 pub use signal::{
     ApproachDirection, JunctionDemand, JunctionPhase, JunctionSignalController,
-    JunctionSignalOverride, JunctionSignalSnapshot, JunctionTiming, PhasingScheme, ProgressionAxis,
-    SignalControlStrategy, SignalControllerConfig,
+    JunctionSignalOverride, JunctionSignalSnapshot, JunctionTiming, PhaseOrder, PhasingScheme,
+    ProgressionAxis, SignalControlStrategy, SignalControllerConfig,
 };
 pub use signal::{SignalColor, SignalGroup, SignalSnapshot};
 pub use simulation::models::{CarlaTmSettings, TrafficModelPreset};

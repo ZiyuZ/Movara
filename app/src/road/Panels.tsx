@@ -1,3 +1,4 @@
+import { LaneProfiles } from './LaneProfiles'
 import { ProfileChart, fixedKnot } from './ProfileChart'
 import { Maximize2 } from 'lucide-react'
 import { Markings, TurnEditor, ApproachSigns, JunctionLayout } from './Boundaries'
@@ -513,6 +514,7 @@ function RoadProperties({ editor, road: r }: { editor: RoadEditor; road: RoadSum
                                 {t('Extend end')}
                             </Button>
                         </div>
+                        <LaneProfiles key={r.id} editor={editor} road={r} />
                         <details>
                             <summary>{t('Lane markings')}</summary>
                             <Markings key={editor.state?.revision} road={r} editor={editor} />

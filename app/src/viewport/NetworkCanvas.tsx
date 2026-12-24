@@ -1,3 +1,4 @@
+import { LanePins } from '@/road/LanePins'
 import { EventOverlay } from './EventOverlay'
 import { usePlacement } from '@/events/placement'
 import { WalkOverlay, type WalkOverlayProps } from './WalkOverlay'
@@ -225,6 +226,9 @@ function Network({
             {(editor?.state || placing || walk || !!points?.length) && (
                 <LabelLayer>
                     {editor?.state && <RoadOverlay editor={editor} center={center} />}
+                    {editor?.junction && editor.linkStart !== undefined && (
+                        <LanePins editor={editor} junction={editor.junction} center={center} />
+                    )}
                     {placing && <EventOverlay center={center} />}
                     {walk && <WalkOverlay {...walk} view={view} center={center} />}
                     {points?.length ? <Preview points={points} center={center} /> : null}

@@ -44,6 +44,8 @@ pub struct RoadSummary {
     left: usize,
     right: usize,
     lanes: Vec<i32>,
+    lane_profiles: Vec<LaneProfile>,
+    width_spans: Vec<[f64; 2]>,
     markings: Vec<BoundaryMark>,
     width: f64,
     sidewalks: [bool; 2],
@@ -69,7 +71,29 @@ pub struct BoundaryMark {
 }
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Serialize)]
+pub struct LaneProfile {
+    lane: i32,
+    widths: Vec<[f64; 2]>,
+    speeds: Vec<movara_core::road_layout::LaneSpeed>,
+}
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[derive(Serialize)]
+pub struct LaneContact {
+    road: String,
+    visit: usize,
+    lane: i32,
+    incoming: bool,
+    point: Vec3,
+}
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[derive(Serialize)]
 pub struct TurnOption {
+    target_visit: usize,
+    manual: bool,
+    #[serde(skip)]
+    via: Option<usize>,
+    /// Indices into this junction's ordered movements.
+    conflicts: Vec<usize>,
     id: String,
     from: String,
     visit: usize,
@@ -95,6 +119,7 @@ pub struct JunctionSummary {
     approaches: Vec<String>,
     turns: usize,
     prohibited: usize,
+    contacts: Vec<LaneContact>,
     movements: Vec<TurnOption>,
 }
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
@@ -168,15 +193,11 @@ impl RoadSummary {
             .filter(|l| LaneSpec::is_motor_lane_type(&l.lane_type))
             .collect();
         let left = motor.iter().filter(|l| l.id > 0).count();
-        let speed_mps = motor
-            .iter()
-            .find_map(|l| l.speeds.first().map(|s| s.mps))
-            .or_else(|| {
-                r.types.iter().find_map(|t| match t.speed {
-                    Some(RoadSpeed::LimitMps(v)) => Some(v),
-                    _ => None,
-                })
-            });
+        // The road-level readout must not pick up a local lane override.
+        let speed_mps = r.types.first().and_then(|t| match t.speed {
+            Some(RoadSpeed::LimitMps(v)) => Some(v),
+            _ => None,
+        });
         Ok(Self {
             id: r.id.clone(),
             name: r.name.clone(),
@@ -212,6 +233,21 @@ impl RoadSummary {
                         })
                 })
                 .collect(),
+            width_spans: b
+                .spans
+                .values()
+                .filter(|sp| !sp.bend && sp.road == r.id)
+                .map(|sp| [sp.start, sp.end])
+                .collect(),
+            lane_profiles: motor
+                .iter()
+                .filter(|l| !imported && l.lane_type == "driving")
+                .map(|l| LaneProfile {
+                    lane: l.id,
+                    widths: l.widths.iter().map(|p| [p.s0, p.a]).collect(),
+                    speeds: l.speeds.clone(),
+                })
+                .collect(),
             lanes: motor
                 .iter()
                 .filter(|l| l.lane_type == "driving")
@@ -241,6 +277,29 @@ impl RoadSummary {
     }
 }
 impl RoadState {
+    pub(crate) fn bind_conflicts(&mut self, map: &movara_core::CompiledMap) {
+        for junction in &mut self.junctions {
+            let indices: std::collections::HashMap<_, _> = junction
+                .movements
+                .iter()
+                .enumerate()
+                .filter_map(|(i, m)| m.via.map(|v| (v, i)))
+                .collect();
+            for m in &mut junction.movements {
+                if let Some(via) = m.via {
+                    m.conflicts = map
+                        .conflict_graph()
+                        .lane_conflicts(via)
+                        .iter()
+                        .filter_map(|c| indices.get(&c.other_lane).copied())
+                        .collect();
+                    m.conflicts.sort_unstable();
+                    m.conflicts.dedup();
+                }
+            }
+        }
+    }
+
     pub fn package(net: &RoadNetwork) -> Self {
         Self {
             editable: false,
@@ -267,6 +326,7 @@ impl RoadState {
                     approaches: vec![],
                     turns: 0,
                     prohibited: 0,
+                    contacts: vec![],
                     movements: vec![],
                 })
                 .collect(),
@@ -312,6 +372,28 @@ impl RoadState {
                     continue;
                 };
                 let links = b.topology.movements.get(id);
+                let mut contacts = Vec::new();
+                for arm in b.topology.arms.get(id).into_iter().flatten() {
+                    for (incoming, indices) in [(true, &arm.incoming), (false, &arm.outgoing)] {
+                        for &idx in indices {
+                            let lane = &net.driving_lanes[idx];
+                            let pos = if incoming {
+                                lane.polyline.last()
+                            } else {
+                                lane.polyline.first()
+                            };
+                            if let Some(&point) = pos {
+                                contacts.push(LaneContact {
+                                    road: arm.key.road.clone(),
+                                    visit: arm.key.visit,
+                                    lane: lane.key.lane_id,
+                                    incoming,
+                                    point,
+                                });
+                            }
+                        }
+                    }
+                }
                 let mut approaches: Vec<_> = b
                     .topology
                     .arms
@@ -338,6 +420,7 @@ impl RoadState {
                     turns: links.map_or(j.connections.len(), |ls| {
                         ls.iter().filter(|l| l.via.is_some()).count()
                     }),
+                    contacts,
                     movements: links
                         .into_iter()
                         .flatten()
@@ -358,6 +441,10 @@ impl RoadState {
                             );
                             TurnOption {
                                 id: movement.id.clone(),
+                                target_visit: link.visits[1],
+                                manual: movement.manual,
+                                via: movement.via,
+                                conflicts: vec![],
                                 from: link.from.clone(),
                                 visit: link.visits[0],
                                 lane: link.lane,

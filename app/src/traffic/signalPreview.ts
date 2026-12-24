@@ -2,7 +2,12 @@ import { create } from 'zustand'
 import type { JunctionSignalSnapshot, TurnOption, WorldSnapshot } from '@/generated'
 export type Lights = Pick<WorldSnapshot, 'junction_signals'> &
     Partial<Pick<WorldSnapshot, 'signals'>>
-type Preview = { lights?: Lights; turns?: TurnOption[]; highlight?: TurnOption }
+type Preview = {
+    lights?: Lights
+    turns?: TurnOption[]
+    highlight?: TurnOption
+    pair?: TurnOption[]
+}
 export const useSignalPreview = create<Preview>(() => ({}))
 export function lightState(mode: string, snap?: WorldSnapshot) {
     return mode === 'traffic' ? useSignalPreview.getState().lights : snap

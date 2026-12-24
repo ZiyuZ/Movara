@@ -125,3 +125,31 @@
     padding: 6px 10px;
     font-size: 11px;
 }
+
+.lane-pin {
+    cursor: crosshair;
+    font: 600 11px/21px var(--font-mono);
+    width: 23px;
+    height: 23px;
+    background: #075d82;
+    border: 1px solid #89e8ff;
+    border-radius: 50%;
+    color: white;
+    box-shadow: 0 1px 4px #0006;
+}
+.lane-pin.outlet {
+    background: #924516;
+    border-color: #ffcf79;
+}
+.lane-pin:hover,
+.lane-pin:focus-visible {
+    outline: 2px solid white;
+}
+.lane-stations {
+    display: grid;
+    grid-template-columns: 1fr 1.35fr 24px;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    margin: 3px 0;
+}

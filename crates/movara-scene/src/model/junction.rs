@@ -86,6 +86,7 @@ pub struct ApproachLayout {
 }
 /// Additional movement between signed lanes on authored road axes.
 /// Lane numbers follow each axis even when the compiled road has been split.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MovementRule {

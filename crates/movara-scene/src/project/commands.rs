@@ -121,7 +121,6 @@ pub enum LayoutEdit {
         via: movara_core::LaneKey,
         allowed: bool,
     },
-    #[cfg_attr(feature = "ts-export", ts(skip))]
     JunctionMovements {
         id: String,
         links: BTreeSet<MovementRule>,
@@ -279,7 +278,6 @@ pub enum LayoutEdit {
         lane: i32,
         access: Vec<movara_core::road_layout::LaneAccess>,
     },
-    #[cfg_attr(feature = "ts-export", ts(skip))]
     LaneSpeeds {
         road: String,
         section: usize,

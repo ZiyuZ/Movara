@@ -97,7 +97,7 @@ impl Project {
         id: Uuid,
         name: String,
         document: Document,
-        state: RoadState,
+        mut state: RoadState,
         net: Option<RoadNetwork>,
     ) -> Result<Self, ApiError> {
         let info = ProjectInfo {
@@ -122,6 +122,9 @@ impl Project {
             .transpose()
             .map_err(ApiError::invalid)?
             .map(Arc::new);
+        if let Some(map) = &map {
+            state.bind_conflicts(map);
+        }
         Ok(Self {
             info,
             traffic_revision: 0,

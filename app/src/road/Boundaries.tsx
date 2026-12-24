@@ -1,3 +1,5 @@
+import { manualEdit, laneName } from './LanePins'
+import { navigate } from '@/store/camera'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
@@ -6,7 +8,6 @@ import { useSignalPreview } from '@/traffic/signalPreview'
 import type { JunctionSummary, RoadSummary, TurnOption } from '@/generated'
 import type { RoadEditor } from './useRoad'
 
-const laneName = (lane: number) => (lane > 0 ? 'L' + lane : 'R' + Math.abs(lane))
 export function Markings({ road, editor }: { road: RoadSummary; editor: RoadEditor }) {
     const { t } = useTranslation()
     const [draft, set] = useState(road.markings[0])
@@ -111,7 +112,7 @@ function highlight(turn?: TurnOption) {
 export function TurnEditor({ j, editor }: { j: JunctionSummary; editor: RoadEditor }) {
     const { t } = useTranslation()
     useEffect(() => () => highlight(), [j])
-    if (!j.movements.length) return null
+    if (!j.movements.length && !j.contacts.length) return null
     const grouped: Record<string, TurnOption[]> = {}
     for (const m of j.movements) {
         const key = [m.from, m.visit, m.lane].join(':')
@@ -119,6 +120,7 @@ export function TurnEditor({ j, editor }: { j: JunctionSummary; editor: RoadEdit
         lane.push(m)
     }
     function toggle(m: TurnOption) {
+        if (m.manual) return editor.submit([manualEdit(j, m)])
         const prohibited = j.movements
             .filter((v) => (v.id === m.id ? v.allowed : !v.allowed))
             .map((v) => v.id)
@@ -126,22 +128,62 @@ export function TurnEditor({ j, editor }: { j: JunctionSummary; editor: RoadEdit
     }
     return (
         <>
-            <h4>{t('Lane movements')}</h4>
+            <div className="flex items-center justify-between">
+                <h4>{t('Lane movements')}</h4>
+                {!!j.contacts.length && !j.read_only && (
+                    <Button
+                        size="xs"
+                        variant={editor.linkStart === undefined ? 'outline' : 'secondary'}
+                        disabled={editor.pending}
+                        onClick={() => {
+                            if (editor.linkStart !== undefined)
+                                return editor.setLinkStart(undefined)
+                            editor.setTool('select')
+                            editor.setLinkStart(null)
+                            navigate('focus')
+                        }}
+                    >
+                        {t(editor.linkStart === undefined ? 'Connect lanes' : 'Cancel')}
+                    </Button>
+                )}
+            </div>
+            {editor.linkStart !== undefined && (
+                <p className="field-note text-primary">
+                    {editor.linkStart
+                        ? editor.linkStart.road +
+                          '/' +
+                          laneName(editor.linkStart.lane) +
+                          ' → ' +
+                          t('Pick outlet')
+                        : t('Pick inlet')}
+                </p>
+            )}
             <p className="field-note">{t('Turn help')}</p>
             <fieldset disabled={editor.pending || j.read_only}>
                 {Object.entries(grouped).map(([key, list]) => {
                     const m = list[0]
                     return (
-                        <div key={key} className="flex items-center gap-1 py-0.5">
+                        <div key={key} className="flex flex-wrap items-center gap-1 py-0.5">
                             <span className="mr-auto font-mono text-xs">
                                 {t(approach(m, j))} · {m.from}/{laneName(m.lane)}
                             </span>
                             {list.map((turn) => (
                                 <Button
-                                    key={turn.id}
+                                    key={JSON.stringify([
+                                        turn.id,
+                                        turn.to,
+                                        turn.target_visit,
+                                        turn.target,
+                                    ])}
                                     size="xs"
                                     variant={turn.allowed ? 'secondary' : 'outline'}
-                                    title={'→ ' + turn.to + '/' + laneName(turn.target)}
+                                    title={
+                                        (turn.manual ? t('Remove connection') + ' ' : '') +
+                                        '→ ' +
+                                        turn.to +
+                                        '/' +
+                                        laneName(turn.target)
+                                    }
                                     aria-pressed={turn.allowed}
                                     className={turn.allowed ? '' : 'text-destructive line-through'}
                                     onFocus={() => highlight(turn)}
@@ -150,7 +192,9 @@ export function TurnEditor({ j, editor }: { j: JunctionSummary; editor: RoadEdit
                                     onMouseLeave={() => highlight()}
                                     onClick={() => toggle(turn)}
                                 >
-                                    {t('Turn ' + turn.id.split(':').at(-1))}
+                                    {turn.manual
+                                        ? '→ ' + turn.to + '/' + laneName(turn.target) + ' ×'
+                                        : t('Turn ' + turn.id.split(':').at(-1))}
                                 </Button>
                             ))}
                         </div>

@@ -3,4 +3,8 @@ import type { ApproachDirection } from "./ApproachDirection";
 import type { SignalGroup } from "./SignalGroup";
 import type { Vec3 } from "./Vec3";
 
-export type TurnOption = { id: string, from: string, visit: number, lane: number, to: string, target: number, allowed: boolean, path: Array<Vec3>, approach: ApproachDirection | null, group: SignalGroup | null, left_only: boolean, };
+export type TurnOption = { target_visit: number, manual: boolean,
+/**
+ * Indices into this junction's ordered movements.
+ */
+conflicts: Array<number>, id: string, from: string, visit: number, lane: number, to: string, target: number, allowed: boolean, path: Array<Vec3>, approach: ApproachDirection | null, group: SignalGroup | null, left_only: boolean, };

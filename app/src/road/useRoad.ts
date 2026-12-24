@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState, useRef } from 'react'
 import { useUI } from '@/store/uiStore'
 import { navigate, selectJunction } from '@/store/camera'
-import type { ProjectInfo, LayoutEdit, RoadSummary } from '@/generated'
+import type { LaneContact, ProjectInfo, LayoutEdit, RoadSummary } from '@/generated'
 import * as api from '@/api/http'
 import { i18n } from '@/i18n'
 import { editFeedback, editHint } from '@/store/notices'
@@ -42,6 +42,7 @@ export function useRoad(project: ProjectInfo | undefined, active: boolean) {
     })
     const state = query.data
     const [tool, setTool] = useState<RoadTool>('select')
+    const [linkStart, setLinkStart] = useState<LaneContact | null>()
     const [profileOpen, showProfile] = useState(false)
     const [selected, select] = useState<string>()
     const [options, configure] = useState({
@@ -77,6 +78,10 @@ export function useRoad(project: ProjectInfo | undefined, active: boolean) {
     useEffect(() => {
         if (junctionId !== undefined) select(undefined)
     }, [junctionId])
+    useEffect(() => setLinkStart(undefined), [id, active, junctionId, state?.revision])
+    useEffect(() => {
+        if (tool !== 'select') setLinkStart(undefined)
+    }, [tool])
     const locked = useRef(false)
     const mutation = useMutation({
         mutationFn: async (action: LayoutEdit[] | boolean) => {
@@ -149,6 +154,7 @@ export function useRoad(project: ProjectInfo | undefined, active: boolean) {
                 return
             }
             if (e.repeat) return
+            if (e.key === 'Escape') setLinkStart(undefined)
             if (e.key.toLowerCase() === 'r') setTool('draw')
             if (e.key.toLowerCase() === 'v') setTool('select')
             if (e.key === 'Delete' || e.key === 'Backspace') {
@@ -165,6 +171,8 @@ export function useRoad(project: ProjectInfo | undefined, active: boolean) {
         tool,
         setTool,
         options,
+        linkStart,
+        setLinkStart,
         profileOpen,
         showProfile,
         configure,

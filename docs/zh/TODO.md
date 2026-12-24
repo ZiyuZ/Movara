@@ -38,8 +38,9 @@
 - [x] 验证空白工程绘路成网、编辑随库工程、撤销重做、导出回读、启动仿真与驾驶接管。
 - [x] 支持两端延伸、逐车道转向限制、分进口停车让行与让行标志、路口退距、分段标线和可拖动的底部纵断面。
 - [x] 打通道路与交通的路口选择、固定周期灯色与放行路径预览、灯段调时、配时复用和按方案保存排队反应。
-- [ ] 补齐车道连接线手绘、逐车道宽度曲线与切线编辑、固定标志和自定义标线库。
-- [ ] 扩展相位编排、放行冲突检查和多路口协调。临时路障和警示锥归入实验事件。
+- [x] 支持点选进出口车道建立连接，按桩号编辑单车道宽度与限速，按模板调整放行顺序并在地图核对同放路径。
+- [ ] 补齐连接线控制点与切线编辑、固定标志和自定义标线库。
+- [ ] 支持自定义灯组、任意增删相位和多路口协调编辑。临时路障和警示锥归入实验事件。
 
 #### 静态编辑能力对照
 
@@ -48,10 +49,10 @@
 | 工作流 | Movara 当前可操作 | 仍需补齐 |
 | --- | --- | --- |
 | [道路平面](https://www.mathworks.com/help/roadrunner/ref/roadplantool.html) | 绘制、延伸、吸附、分割、控制点和纵断面 | 多路联合编辑、切线对齐和复杂分层道路编辑 |
-| [车道](https://www.mathworks.com/solutions/automated-driving/roadrunner-tutorial/customizing-lanes.html) | 车道数、统一宽度、渐变、自行车道和人行道 | 逐车道属性与局部宽度曲线的图形化编辑 |
+| [车道](https://www.mathworks.com/solutions/automated-driving/roadrunner-tutorial/customizing-lanes.html) | 车道数、宽度曲线、逐车道限速、渐变、自行车道和人行道 | 曲线切线编辑、多车道批量调参 |
 | [标线](https://www.mathworks.com/videos/getting-started-with-roadrunner-lane-marking-creation-in-roadrunner-1586439047127.html) | 分段边线、中心线、自动导向箭头 | 自定义线型、独立图案、图形资产库 |
-| [路口](https://www.mathworks.com/solutions/automated-driving/roadrunner-tutorial/creating-junctions.html) | 自动连接、转向禁行、横道与停止线退距、分进口标志 | 拖动连接线、手工配对进出口车道、逐进口几何 |
-| [信号](https://au.mathworks.com/help/roadrunner/ug/create-traffic-signals-at-junctions.html) | 三套固定相位模板、灯色时间轴、放行路径和配时复制 | 自定义灯组与相序、任意增删灯段和冲突诊断 |
+| [路口](https://www.mathworks.com/solutions/automated-driving/roadrunner-tutorial/creating-junctions.html) | 自动连接、手工配对进出口车道、转向禁行、横道与停止线退距、分进口标志 | 拖动连接线控制点、逐进口几何 |
+| [信号](https://au.mathworks.com/help/roadrunner/ug/create-traffic-signals-at-junctions.html) | 模板内相序调整、分进口时长、灯色时间轴、同放路径交织检查和配时复制 | 自定义灯组、任意增删灯段和多路口协调编辑 |
 | [地图与场景](https://www.mathworks.com/help/roadrunner/) | OpenDRIVE 交换和场景模型挂载 | GIS、点云和地形底图辅助建模 |
 
 ### F4 · 视觉资产与桌面/外设扩展
