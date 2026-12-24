@@ -12,6 +12,8 @@ import type {
     HistoryRequest,
     TrafficPlansState,
     TrafficWrite,
+    TrialRequest,
+    TrialResult,
     TrafficVersion,
     PlannedWalk,
     RoutePreviewRequest,
@@ -38,6 +40,7 @@ type RequestBody =
     | Source
     | SessionRequest
     | ResetRequest
+    | TrialRequest
     | TrafficWrite
     | PlannedWalk
     | RoutePreviewRequest
@@ -73,6 +76,13 @@ async function post<T>(path: string, input: RequestBody): Promise<T> {
     return (await request(path, 'POST', input)).json()
 }
 
+export async function safetyTrial(
+    id: string,
+    input: TrialRequest,
+    signal: AbortSignal,
+): Promise<TrialResult> {
+    return (await request(`projects/${id}/safety-trial`, 'POST', input, signal)).json()
+}
 export const health = () => get<HealthResponse>('health')
 export const projects = () => get<ProjectInfo[]>('projects')
 export const loadProject = (source: Source) => post<ProjectInfo>('projects', source)

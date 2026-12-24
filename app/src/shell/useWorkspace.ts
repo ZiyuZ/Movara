@@ -17,6 +17,7 @@ export const samples = [
     { file: 'HarborAvenue', name: 'Harbor Avenue', subtitle: 'Urban grid' },
     { file: 'RoadLab', name: 'Road Lab', subtitle: 'Lane transitions' },
     { file: 'XinjiekouSquare', name: 'Xinjiekou Square', subtitle: 'Nanjing roundabout' },
+    { file: 'ConflictLab', name: 'Conflict Lab', subtitle: 'Safety experiments' },
 ]
 export const roleName = {
     controller: 'Controller',

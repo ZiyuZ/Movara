@@ -179,6 +179,7 @@ Rust 的 `RoadProject::build` 和 `transact_build` 返回 `SceneBuild`。工作�
 | `/api/projects/{id}/signal-cycle/{junction}` | `POST` 传入 `JunctionTiming`，模板用 `phase_order` 指定绿灯排列，自定义方案用 `stages` 指定放行矩阵。按固定周期返回各灯段起点的 `JunctionSignalSnapshot` 数组。`remaining_s` 表示该段完整时长，客户端按相位差定位起点。预览不修改工程与会话 |
 | `/api/projects/{id}/review/signals/{junction}` | `POST` 传入 `JunctionTiming`，校验阶段冲突及当前路网的车道、过街方向覆盖。有效草稿返回 JSON `null`，配时问题返回诊断字符串。保存交通方案时重新校验 |
 | `/api/projects/{id}/traffic-plans` | `GET` 返回 `version`、方案集、历史状态、车道端点、信号配时与预设。`PUT` 原样带回 `version`，用 `plans` 提交完整的 `TrafficPlanSet` |
+| `/api/projects/{id}/safety-trial` | `POST` 运行一组独立交通冲突实验，返回主车指标和全场碰撞统计 |
 | `/api/projects/{id}/traffic-plans/history` | `POST` 提交 `version` 和 `redo`。传 `false` 撤销，传 `true` 重做 |
 | `/api/projects/{id}/route-preview` | `POST` 提交 `entry` 与 `exit` 两个 `LaneKey`，返回 `reachable` 与三维路径点 `points` |
 | `/api/projects/{id}/walk-preview` | `POST` 提交含起点和终点的 `PlannedWalk`。在当前路网的空世界中计算步行路线，返回 `reachable` 与三维路径点 `points`。无效选点返回 400 |
@@ -238,6 +239,29 @@ GLB 节点的 `extras.movara` 可指定 `tree` 或 `lamp`。工作台用节点�
   "scenario": { "seed": 73, "environment": { "weather": "Fog", "sun": "Morning" } }
 }
 ```
+
+### 冲突对照实验
+
+从 `GET /api/projects/{id}/traffic-plans` 取得最新 `version`，将其原样传回。下面的请求在 Conflict Lab 第一个方案副本中设置驾驶员反应时间。
+
+```json
+{
+  "version": { "revision": 0, "traffic_revision": 0 },
+  "plan_index": 0,
+  "seed": 42,
+  "dt": 0.05,
+  "steps": 300,
+  "threshold_s": 1.5,
+  "setting": { "factor": "ReactionDelay", "value": 1.3 }
+}
+```
+
+- 方案序号从 0 开始。种子使用非负 JavaScript 安全整数。每组运行 1 至 2400 步，步长 0.02 至 0.2 秒，TTC 阈值 0.1 至 5 秒。过期修订返回 409。服务最多并行执行两组，复用地图，独立创建仿真世界，结束后只返回统计。停止批次时已开始的计算可能继续到本组结束。
+- 省略 `setting` 可直接使用原方案参数。单一驾驶员类别可覆盖 `ReactionDelay`（0 至 3 秒）。单一 `CrossFromSide` 事件可覆盖 `CrossingDistance`（3 至 100 米）或 `CrossingSpeed`（0.1 至 5.2 m/s）。此事件使用 `WorldLocation` 目标，示例动作是 `{"CrossFromSide":{"side":"Right","cyclist":true,"ahead_distance_m":12,"speed_mps":4.8}}`。
+- `ego_id` 固定为初帧主车。每步开始用当前速度和固定航向投影参与者及阻断型障碍物的外轮廓，检查高程重叠，记录未来 5 秒内最早的接触。全程最小值为 `min_ttc_s`，对应 `critical_tick` 和 `other_id`。无预测接触时三项均为 `null`。该方法在弯道和急加减速时可能偏离后续轨迹。
+- 主车离场或首次接触时结束主车统计。`observed_s` 为观察时长，`exposed_s` 累计 TTC 小于等于阈值的步长，首碰所在步只计至碰撞时刻。`peak_braking_mps2` 按相邻步速率下降量估算，排除碰撞强停。`first_ego_impact` 返回主车首次实际碰撞，`total_impacts` 统计全场整个运行期间的碰撞。
+- 全程统计满足 0 < TTC ≤ `threshold_s` 的不同参与者对。机动车与其他机动车、骑行者、行人的配对数分别为 `vehicle_pairs`、`cyclist_pairs`、`pedestrian_pairs`。同一对即使多次进入阈值也只计一次。障碍物参与主车 TTC 预测，单独的障碍物不计入参与者配对。
+- `triggered` 与 `skipped` 分别统计触发和跳过次数，`skip_reasons` 最多列出 32 条原因，`unattempted` 列出结束时尚未尝试执行的事件 ID。
 
 ### WebSocket 消息
 

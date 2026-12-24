@@ -1,0 +1,1776 @@
+{
+  "version": 3,
+  "project_id": "5d6bb3bc-d9a1-4bd3-bb56-12e60b9f9077",
+  "revision": 0,
+  "cloned_from": null,
+  "layout": {
+    "name": "Conflict Lab",
+    "roads": [
+      {
+        "spec": {
+          "id": "1",
+          "name": "Road 1",
+          "length": 385,
+          "junction_id": null,
+          "right_hand_traffic": true,
+          "types": [],
+          "predecessor": null,
+          "successor": null,
+          "geometries": [
+            {
+              "s": 0,
+              "x": -205,
+              "y": 0,
+              "hdg": 0,
+              "length": 385,
+              "kind": "Line"
+            }
+          ],
+          "elevations": [],
+          "bank_angles": [],
+          "lane_offsets": [],
+          "lane_sections": [
+            {
+              "s": 0,
+              "center": {
+                "spec": {
+                  "id": 0,
+                  "lane_type": "none",
+                  "level": false,
+                  "widths": [],
+                  "road_marks": [
+                    {
+                      "s_offset": 0,
+                      "kind": "solid",
+                      "color": "yellow",
+                      "weight": "standard",
+                      "material": "standard",
+                      "width": 0.15,
+                      "height": 0,
+                      "lane_change": "none",
+                      "type_name": null,
+                      "type_width": null,
+                      "lines": [],
+                      "sway": []
+                    }
+                  ],
+                  "speeds": []
+                }
+              },
+              "left": [
+                {
+                  "spec": {
+                    "id": 1,
+                    "lane_type": "driving",
+                    "level": false,
+                    "widths": [
+                      {
+                        "s0": 0,
+                        "a": 3.5,
+                        "b": 0,
+                        "c": 0,
+                        "d": 0
+                      }
+                    ],
+                    "road_marks": [
+                      {
+                        "s_offset": 0,
+                        "kind": "broken",
+                        "color": "white",
+                        "weight": "standard",
+                        "material": "standard",
+                        "width": 0.15,
+                        "height": 0,
+                        "lane_change": "both",
+                        "type_name": null,
+                        "type_width": null,
+                        "lines": [],
+                        "sway": []
+                      }
+                    ],
+                    "speeds": []
+                  }
+                },
+                {
+                  "spec": {
+                    "id": 2,
+                    "lane_type": "driving",
+                    "level": false,
+                    "widths": [
+                      {
+                        "s0": 0,
+                        "a": 3.5,
+                        "b": 0,
+                        "c": 0,
+                        "d": 0
+                      }
+                    ],
+                    "road_marks": [
+                      {
+                        "s_offset": 0,
+                        "kind": "solid",
+                        "color": "white",
+                        "weight": "standard",
+                        "material": "standard",
+                        "width": 0.15,
+                        "height": 0,
+                        "lane_change": "none",
+                        "type_name": null,
+                        "type_width": null,
+                        "lines": [],
+                        "sway": []
+                      }
+                    ],
+                    "speeds": []
+                  }
+                },
+                {
+                  "spec": {
+                    "id": 3,
+                    "lane_type": "sidewalk",
+                    "level": false,
+                    "widths": [
+                      {
+                        "s0": 0,
+                        "a": 2,
+                        "b": 0,
+                        "c": 0,
+                        "d": 0
+                      }
+                    ],
+                    "road_marks": [],
+                    "speeds": []
+                  }
+                }
+              ],
+              "right": [
+                {
+                  "spec": {
+                    "id": -1,
+                    "lane_type": "driving",
+                    "level": false,
+                    "widths": [
+                      {
+                        "s0": 0,
+                        "a": 3.5,
+                        "b": 0,
+                        "c": 0,
+                        "d": 0
+                      }
+                    ],
+                    "road_marks": [
+                      {
+                        "s_offset": 0,
+                        "kind": "broken",
+                        "color": "white",
+                        "weight": "standard",
+                        "material": "standard",
+                        "width": 0.15,
+                        "height": 0,
+                        "lane_change": "both",
+                        "type_name": null,
+                        "type_width": null,
+                        "lines": [],
+                        "sway": []
+                      }
+                    ],
+                    "speeds": []
+                  }
+                },
+                {
+                  "spec": {
+                    "id": -2,
+                    "lane_type": "driving",
+                    "level": false,
+                    "widths": [
+                      {
+                        "s0": 0,
+                        "a": 3.5,
+                        "b": 0,
+                        "c": 0,
+                        "d": 0
+                      }
+                    ],
+                    "road_marks": [
+                      {
+                        "s_offset": 0,
+                        "kind": "solid",
+                        "color": "white",
+                        "weight": "standard",
+                        "material": "standard",
+                        "width": 0.15,
+                        "height": 0,
+                        "lane_change": "none",
+                        "type_name": null,
+                        "type_width": null,
+                        "lines": [],
+                        "sway": []
+                      }
+                    ],
+                    "speeds": []
+                  }
+                },
+                {
+                  "spec": {
+                    "id": -3,
+                    "lane_type": "sidewalk",
+                    "level": false,
+                    "widths": [
+                      {
+                        "s0": 0,
+                        "a": 2,
+                        "b": 0,
+                        "c": 0,
+                        "d": 0
+                      }
+                    ],
+                    "road_marks": [],
+                    "speeds": []
+                  }
+                }
+              ]
+            }
+          ],
+          "signals": [],
+          "signal_references": [],
+          "objects": []
+        },
+        "auto_junctions": true,
+        "junction_crosswalk_width": 3
+      },
+      {
+        "spec": {
+          "id": "2",
+          "name": "Road 2",
+          "length": 280,
+          "junction_id": null,
+          "right_hand_traffic": true,
+          "types": [],
+          "predecessor": null,
+          "successor": null,
+          "geometries": [
+            {
+              "s": 0,
+              "x": 60,
+              "y": -140,
+              "hdg": 1.5707963267948966,
+              "length": 280,
+              "kind": "Line"
+            }
+          ],
+          "elevations": [],
+          "bank_angles": [],
+          "lane_offsets": [],
+          "lane_sections": [
+            {
+              "s": 0,
+              "center": {
+                "spec": {
+                  "id": 0,
+                  "lane_type": "none",
+                  "level": false,
+                  "widths": [],
+                  "road_marks": [
+                    {
+                      "s_offset": 0,
+                      "kind": "solid",
+                      "color": "yellow",
+                      "weight": "standard",
+                      "material": "standard",
+                      "width": 0.15,
+                      "height": 0,
+                      "lane_change": "none",
+                      "type_name": null,
+                      "type_width": null,
+                      "lines": [],
+                      "sway": []
+                    }
+                  ],
+                  "speeds": []
+                }
+              },
+              "left": [
+                {
+                  "spec": {
+                    "id": 1,
+                    "lane_type": "driving",
+                    "level": false,
+                    "widths": [
+                      {
+                        "s0": 0,
+                        "a": 3.5,
+                        "b": 0,
+                        "c": 0,
+                        "d": 0
+                      }
+                    ],
+                    "road_marks": [
+                      {
+                        "s_offset": 0,
+                        "kind": "broken",
+                        "color": "white",
+                        "weight": "standard",
+                        "material": "standard",
+                        "width": 0.15,
+                        "height": 0,
+                        "lane_change": "both",
+                        "type_name": null,
+                        "type_width": null,
+                        "lines": [],
+                        "sway": []
+                      }
+                    ],
+                    "speeds": []
+                  }
+                },
+                {
+                  "spec": {
+                    "id": 2,
+                    "lane_type": "driving",
+                    "level": false,
+                    "widths": [
+                      {
+                        "s0": 0,
+                        "a": 3.5,
+                        "b": 0,
+                        "c": 0,
+                        "d": 0
+                      }
+                    ],
+                    "road_marks": [
+                      {
+                        "s_offset": 0,
+                        "kind": "solid",
+                        "color": "white",
+                        "weight": "standard",
+                        "material": "standard",
+                        "width": 0.15,
+                        "height": 0,
+                        "lane_change": "none",
+                        "type_name": null,
+                        "type_width": null,
+                        "lines": [],
+                        "sway": []
+                      }
+                    ],
+                    "speeds": []
+                  }
+                },
+                {
+                  "spec": {
+                    "id": 3,
+                    "lane_type": "sidewalk",
+                    "level": false,
+                    "widths": [
+                      {
+                        "s0": 0,
+                        "a": 2,
+                        "b": 0,
+                        "c": 0,
+                        "d": 0
+                      }
+                    ],
+                    "road_marks": [],
+                    "speeds": []
+                  }
+                }
+              ],
+              "right": [
+                {
+                  "spec": {
+                    "id": -1,
+                    "lane_type": "driving",
+                    "level": false,
+                    "widths": [
+                      {
+                        "s0": 0,
+                        "a": 3.5,
+                        "b": 0,
+                        "c": 0,
+                        "d": 0
+                      }
+                    ],
+                    "road_marks": [
+                      {
+                        "s_offset": 0,
+                        "kind": "broken",
+                        "color": "white",
+                        "weight": "standard",
+                        "material": "standard",
+                        "width": 0.15,
+                        "height": 0,
+                        "lane_change": "both",
+                        "type_name": null,
+                        "type_width": null,
+                        "lines": [],
+                        "sway": []
+                      }
+                    ],
+                    "speeds": []
+                  }
+                },
+                {
+                  "spec": {
+                    "id": -2,
+                    "lane_type": "driving",
+                    "level": false,
+                    "widths": [
+                      {
+                        "s0": 0,
+                        "a": 3.5,
+                        "b": 0,
+                        "c": 0,
+                        "d": 0
+                      }
+                    ],
+                    "road_marks": [
+                      {
+                        "s_offset": 0,
+                        "kind": "solid",
+                        "color": "white",
+                        "weight": "standard",
+                        "material": "standard",
+                        "width": 0.15,
+                        "height": 0,
+                        "lane_change": "none",
+                        "type_name": null,
+                        "type_width": null,
+                        "lines": [],
+                        "sway": []
+                      }
+                    ],
+                    "speeds": []
+                  }
+                },
+                {
+                  "spec": {
+                    "id": -3,
+                    "lane_type": "sidewalk",
+                    "level": false,
+                    "widths": [
+                      {
+                        "s0": 0,
+                        "a": 2,
+                        "b": 0,
+                        "c": 0,
+                        "d": 0
+                      }
+                    ],
+                    "road_marks": [],
+                    "speeds": []
+                  }
+                }
+              ]
+            }
+          ],
+          "signals": [],
+          "signal_references": [],
+          "objects": []
+        },
+        "auto_junctions": true,
+        "junction_crosswalk_width": 3
+      }
+    ],
+    "junctions": []
+  },
+  "source": null,
+  "history": {
+    "undo": [],
+    "redo": []
+  },
+  "traffic": {
+    "current": {
+      "active": 0,
+      "plans": [
+        {
+          "population": {
+            "regulate": false,
+            "vehicles": [
+              {
+                "name": "ego",
+                "start": {
+                  "key": {
+                    "road_id": "1",
+                    "section_index": 0,
+                    "lane_id": -2
+                  },
+                  "x": -125,
+                  "y": -5.25
+                },
+                "speed_mps": 13.5,
+                "exit": null,
+                "curb_stop": null
+              },
+              {
+                "name": "lead",
+                "start": {
+                  "key": {
+                    "road_id": "1",
+                    "section_index": 0,
+                    "lane_id": -2
+                  },
+                  "x": -101,
+                  "y": -5.25
+                },
+                "speed_mps": 13.5,
+                "exit": null,
+                "curb_stop": null
+              }
+            ],
+            "walkers": []
+          },
+          "presets": [],
+          "events": [
+            {
+              "id": "lead-brake",
+              "trigger": {
+                "AtTime": {
+                  "time_s": 1
+                }
+              },
+              "edge": "Rising",
+              "max_fires": 1,
+              "cooldown_s": 0,
+              "target": {
+                "role": "LeadVehicle",
+                "filter": {
+                  "min_distance_m": null,
+                  "max_distance_m": null,
+                  "ahead_only": false
+                },
+                "resolution": "ExistingOnly"
+              },
+              "action": {
+                "HardBrake": {
+                  "decel_mps2": 7.5,
+                  "target_speed_mps": 0,
+                  "hold_s": 4
+                }
+              }
+            }
+          ],
+          "drivers": {
+            "classes": [
+              {
+                "name": "Standard",
+                "share": 1,
+                "style": "Standard",
+                "speed_scale": 1,
+                "headway_scale": 1,
+                "accel_scale": 1,
+                "reaction_delay_s": 0.4,
+                "variation": 0
+              }
+            ],
+            "heterogeneity": 0,
+            "queue_reaction_s": null,
+            "min_spawn_clearance_m": 14,
+            "cruise_speed_mps": 13.5
+          },
+          "environment": {
+            "wind_intensity": 0,
+            "puddle_cover": 0,
+            "fog_start_m": 0,
+            "sun_elevation_deg": 56,
+            "sun_azimuth_deg": 35,
+            "precipitation": "None",
+            "fog_visibility_m": 2000,
+            "cloud_cover": 0.15,
+            "road_wetness": 0,
+            "snow_cover": 0,
+            "sand_cover": 0,
+            "global_friction_scale": 1
+          },
+          "name": "前车急刹 · 反应 0.4 s",
+          "cars": 0,
+          "pedestrians": 0,
+          "walking_policy": {
+            "hurry_fraction": 1,
+            "walk_speed_mps": 1.325,
+            "run_speed_mps": 3.05
+          },
+          "cyclists": 0,
+          "cycling_policy": {
+            "shared": 0.23,
+            "electric": 0.42,
+            "delivery": 0.12,
+            "speed_scale": 1,
+            "variation": 0.55,
+            "gap_scale": 1,
+            "lateral_freedom": 0.9,
+            "overtaking": 0.72,
+            "filtering": 0.65,
+            "companionship": 0.28,
+            "borrowing": 0.48,
+            "sidewalk": 0.08,
+            "sidewalk_reverse": 0,
+            "red_gap_fraction": 0
+          },
+          "plaza_pedestrians": 0,
+          "ambient_pedestrians": false,
+          "seed": 42,
+          "model": "MovaraNative",
+          "timings": {},
+          "flows": []
+        },
+        {
+          "population": {
+            "regulate": false,
+            "vehicles": [
+              {
+                "name": "ego",
+                "start": {
+                  "key": {
+                    "road_id": "1",
+                    "section_index": 0,
+                    "lane_id": -2
+                  },
+                  "x": -125,
+                  "y": -5.25
+                },
+                "speed_mps": 13.5,
+                "exit": null,
+                "curb_stop": null
+              },
+              {
+                "name": "lead",
+                "start": {
+                  "key": {
+                    "road_id": "1",
+                    "section_index": 0,
+                    "lane_id": -2
+                  },
+                  "x": -101,
+                  "y": -5.25
+                },
+                "speed_mps": 13.5,
+                "exit": null,
+                "curb_stop": null
+              }
+            ],
+            "walkers": []
+          },
+          "presets": [],
+          "events": [
+            {
+              "id": "lead-brake",
+              "trigger": {
+                "AtTime": {
+                  "time_s": 1
+                }
+              },
+              "edge": "Rising",
+              "max_fires": 1,
+              "cooldown_s": 0,
+              "target": {
+                "role": "LeadVehicle",
+                "filter": {
+                  "min_distance_m": null,
+                  "max_distance_m": null,
+                  "ahead_only": false
+                },
+                "resolution": "ExistingOnly"
+              },
+              "action": {
+                "HardBrake": {
+                  "decel_mps2": 7.5,
+                  "target_speed_mps": 0,
+                  "hold_s": 4
+                }
+              }
+            }
+          ],
+          "drivers": {
+            "classes": [
+              {
+                "name": "Standard",
+                "share": 1,
+                "style": "Standard",
+                "speed_scale": 1,
+                "headway_scale": 1,
+                "accel_scale": 1,
+                "reaction_delay_s": 1.6,
+                "variation": 0
+              }
+            ],
+            "heterogeneity": 0,
+            "queue_reaction_s": null,
+            "min_spawn_clearance_m": 14,
+            "cruise_speed_mps": 13.5
+          },
+          "environment": {
+            "wind_intensity": 0,
+            "puddle_cover": 0,
+            "fog_start_m": 0,
+            "sun_elevation_deg": 56,
+            "sun_azimuth_deg": 35,
+            "precipitation": "None",
+            "fog_visibility_m": 2000,
+            "cloud_cover": 0.15,
+            "road_wetness": 0,
+            "snow_cover": 0,
+            "sand_cover": 0,
+            "global_friction_scale": 1
+          },
+          "name": "前车急刹 · 反应 1.6 s",
+          "cars": 0,
+          "pedestrians": 0,
+          "walking_policy": {
+            "hurry_fraction": 1,
+            "walk_speed_mps": 1.325,
+            "run_speed_mps": 3.05
+          },
+          "cyclists": 0,
+          "cycling_policy": {
+            "shared": 0.23,
+            "electric": 0.42,
+            "delivery": 0.12,
+            "speed_scale": 1,
+            "variation": 0.55,
+            "gap_scale": 1,
+            "lateral_freedom": 0.9,
+            "overtaking": 0.72,
+            "filtering": 0.65,
+            "companionship": 0.28,
+            "borrowing": 0.48,
+            "sidewalk": 0.08,
+            "sidewalk_reverse": 0,
+            "red_gap_fraction": 0
+          },
+          "plaza_pedestrians": 0,
+          "ambient_pedestrians": false,
+          "seed": 42,
+          "model": "MovaraNative",
+          "timings": {},
+          "flows": []
+        },
+        {
+          "population": {
+            "regulate": false,
+            "vehicles": [
+              {
+                "name": "ego",
+                "start": {
+                  "key": {
+                    "road_id": "1",
+                    "section_index": 0,
+                    "lane_id": -2
+                  },
+                  "x": -125,
+                  "y": -5.25
+                },
+                "speed_mps": 13.5,
+                "exit": null,
+                "curb_stop": null
+              },
+              {
+                "name": "lead",
+                "start": {
+                  "key": {
+                    "road_id": "1",
+                    "section_index": 0,
+                    "lane_id": -2
+                  },
+                  "x": -101,
+                  "y": -5.25
+                },
+                "speed_mps": 13.5,
+                "exit": null,
+                "curb_stop": null
+              },
+              {
+                "name": "rear",
+                "start": {
+                  "key": {
+                    "road_id": "1",
+                    "section_index": 0,
+                    "lane_id": -2
+                  },
+                  "x": -144,
+                  "y": -5.25
+                },
+                "speed_mps": 13.5,
+                "exit": null,
+                "curb_stop": null
+              }
+            ],
+            "walkers": []
+          },
+          "presets": [],
+          "events": [
+            {
+              "id": "lead-brake",
+              "trigger": {
+                "AtTime": {
+                  "time_s": 1
+                }
+              },
+              "edge": "Rising",
+              "max_fires": 1,
+              "cooldown_s": 0,
+              "target": {
+                "role": "LeadVehicle",
+                "filter": {
+                  "min_distance_m": null,
+                  "max_distance_m": null,
+                  "ahead_only": false
+                },
+                "resolution": "ExistingOnly"
+              },
+              "action": {
+                "HardBrake": {
+                  "decel_mps2": 7.5,
+                  "target_speed_mps": 0,
+                  "hold_s": 4
+                }
+              }
+            }
+          ],
+          "drivers": {
+            "classes": [
+              {
+                "name": "Standard",
+                "share": 1,
+                "style": "Standard",
+                "speed_scale": 1,
+                "headway_scale": 1,
+                "accel_scale": 1,
+                "reaction_delay_s": 1.6,
+                "variation": 0
+              }
+            ],
+            "heterogeneity": 0,
+            "queue_reaction_s": null,
+            "min_spawn_clearance_m": 14,
+            "cruise_speed_mps": 13.5
+          },
+          "environment": {
+            "wind_intensity": 0,
+            "puddle_cover": 0,
+            "fog_start_m": 0,
+            "sun_elevation_deg": 56,
+            "sun_azimuth_deg": 35,
+            "precipitation": "None",
+            "fog_visibility_m": 2000,
+            "cloud_cover": 0.15,
+            "road_wetness": 0,
+            "snow_cover": 0,
+            "sand_cover": 0,
+            "global_friction_scale": 1
+          },
+          "name": "连续追尾",
+          "cars": 0,
+          "pedestrians": 0,
+          "walking_policy": {
+            "hurry_fraction": 1,
+            "walk_speed_mps": 1.325,
+            "run_speed_mps": 3.05
+          },
+          "cyclists": 0,
+          "cycling_policy": {
+            "shared": 0.23,
+            "electric": 0.42,
+            "delivery": 0.12,
+            "speed_scale": 1,
+            "variation": 0.55,
+            "gap_scale": 1,
+            "lateral_freedom": 0.9,
+            "overtaking": 0.72,
+            "filtering": 0.65,
+            "companionship": 0.28,
+            "borrowing": 0.48,
+            "sidewalk": 0.08,
+            "sidewalk_reverse": 0,
+            "red_gap_fraction": 0
+          },
+          "plaza_pedestrians": 0,
+          "ambient_pedestrians": false,
+          "seed": 42,
+          "model": "MovaraNative",
+          "timings": {},
+          "flows": []
+        },
+        {
+          "population": {
+            "regulate": false,
+            "vehicles": [
+              {
+                "name": "ego",
+                "start": {
+                  "key": {
+                    "road_id": "1",
+                    "section_index": 0,
+                    "lane_id": -2
+                  },
+                  "x": -125,
+                  "y": -5.25
+                },
+                "speed_mps": 13.5,
+                "exit": null,
+                "curb_stop": null
+              },
+              {
+                "name": "other",
+                "start": {
+                  "key": {
+                    "road_id": "1",
+                    "section_index": 0,
+                    "lane_id": -1
+                  },
+                  "x": -108,
+                  "y": -1.75
+                },
+                "speed_mps": 13.5,
+                "exit": null,
+                "curb_stop": null
+              }
+            ],
+            "walkers": []
+          },
+          "presets": [],
+          "events": [
+            {
+              "id": "cut-in",
+              "trigger": {
+                "AtTime": {
+                  "time_s": 1
+                }
+              },
+              "edge": "Rising",
+              "max_fires": 1,
+              "cooldown_s": 0,
+              "target": {
+                "role": {
+                  "AdjacentVehicle": {
+                    "side": "Left"
+                  }
+                },
+                "filter": {
+                  "min_distance_m": null,
+                  "max_distance_m": null,
+                  "ahead_only": false
+                },
+                "resolution": "ExistingOnly"
+              },
+              "action": {
+                "CutIn": {
+                  "side": "Left",
+                  "target_speed_mps": 6,
+                  "post_brake_mps2": 5
+                }
+              }
+            }
+          ],
+          "drivers": {
+            "classes": [
+              {
+                "name": "Standard",
+                "share": 1,
+                "style": "Standard",
+                "speed_scale": 1,
+                "headway_scale": 1,
+                "accel_scale": 1,
+                "reaction_delay_s": 0.8,
+                "variation": 0
+              }
+            ],
+            "heterogeneity": 0,
+            "queue_reaction_s": null,
+            "min_spawn_clearance_m": 14,
+            "cruise_speed_mps": 13.5
+          },
+          "environment": {
+            "wind_intensity": 0,
+            "puddle_cover": 0,
+            "fog_start_m": 0,
+            "sun_elevation_deg": 56,
+            "sun_azimuth_deg": 35,
+            "precipitation": "None",
+            "fog_visibility_m": 2000,
+            "cloud_cover": 0.15,
+            "road_wetness": 0,
+            "snow_cover": 0,
+            "sand_cover": 0,
+            "global_friction_scale": 1
+          },
+          "name": "左侧切入急刹",
+          "cars": 0,
+          "pedestrians": 0,
+          "walking_policy": {
+            "hurry_fraction": 1,
+            "walk_speed_mps": 1.325,
+            "run_speed_mps": 3.05
+          },
+          "cyclists": 0,
+          "cycling_policy": {
+            "shared": 0.23,
+            "electric": 0.42,
+            "delivery": 0.12,
+            "speed_scale": 1,
+            "variation": 0.55,
+            "gap_scale": 1,
+            "lateral_freedom": 0.9,
+            "overtaking": 0.72,
+            "filtering": 0.65,
+            "companionship": 0.28,
+            "borrowing": 0.48,
+            "sidewalk": 0.08,
+            "sidewalk_reverse": 0,
+            "red_gap_fraction": 0
+          },
+          "plaza_pedestrians": 0,
+          "ambient_pedestrians": false,
+          "seed": 42,
+          "model": "MovaraNative",
+          "timings": {},
+          "flows": []
+        },
+        {
+          "population": {
+            "regulate": false,
+            "vehicles": [
+              {
+                "name": "ego",
+                "start": {
+                  "key": {
+                    "road_id": "1",
+                    "section_index": 0,
+                    "lane_id": -2
+                  },
+                  "x": -125,
+                  "y": -5.25
+                },
+                "speed_mps": 13.5,
+                "exit": null,
+                "curb_stop": null
+              }
+            ],
+            "walkers": []
+          },
+          "presets": [],
+          "events": [
+            {
+              "id": "walk-cross",
+              "trigger": {
+                "AtTime": {
+                  "time_s": 1
+                }
+              },
+              "edge": "Rising",
+              "max_fires": 1,
+              "cooldown_s": 0,
+              "target": {
+                "role": "WorldLocation",
+                "filter": {
+                  "min_distance_m": null,
+                  "max_distance_m": null,
+                  "ahead_only": false
+                },
+                "resolution": "ExistingOnly"
+              },
+              "action": {
+                "CrossFromSide": {
+                  "side": "Right",
+                  "cyclist": false,
+                  "ahead_distance_m": 22,
+                  "speed_mps": 1.6
+                }
+              }
+            }
+          ],
+          "drivers": {
+            "classes": [
+              {
+                "name": "Standard",
+                "share": 1,
+                "style": "Standard",
+                "speed_scale": 1,
+                "headway_scale": 1,
+                "accel_scale": 1,
+                "reaction_delay_s": 0.4,
+                "variation": 0
+              }
+            ],
+            "heterogeneity": 0,
+            "queue_reaction_s": null,
+            "min_spawn_clearance_m": 14,
+            "cruise_speed_mps": 13.5
+          },
+          "environment": {
+            "wind_intensity": 0,
+            "puddle_cover": 0,
+            "fog_start_m": 0,
+            "sun_elevation_deg": 56,
+            "sun_azimuth_deg": 35,
+            "precipitation": "None",
+            "fog_visibility_m": 2000,
+            "cloud_cover": 0.15,
+            "road_wetness": 0,
+            "snow_cover": 0,
+            "sand_cover": 0,
+            "global_friction_scale": 1
+          },
+          "name": "行人从右侧横穿",
+          "cars": 0,
+          "pedestrians": 0,
+          "walking_policy": {
+            "hurry_fraction": 1,
+            "walk_speed_mps": 1.325,
+            "run_speed_mps": 3.05
+          },
+          "cyclists": 0,
+          "cycling_policy": {
+            "shared": 0.23,
+            "electric": 0.42,
+            "delivery": 0.12,
+            "speed_scale": 1,
+            "variation": 0.55,
+            "gap_scale": 1,
+            "lateral_freedom": 0.9,
+            "overtaking": 0.72,
+            "filtering": 0.65,
+            "companionship": 0.28,
+            "borrowing": 0.48,
+            "sidewalk": 0.08,
+            "sidewalk_reverse": 0,
+            "red_gap_fraction": 0
+          },
+          "plaza_pedestrians": 0,
+          "ambient_pedestrians": false,
+          "seed": 42,
+          "model": "MovaraNative",
+          "timings": {},
+          "flows": []
+        },
+        {
+          "population": {
+            "regulate": false,
+            "vehicles": [
+              {
+                "name": "ego",
+                "start": {
+                  "key": {
+                    "road_id": "1",
+                    "section_index": 0,
+                    "lane_id": -2
+                  },
+                  "x": -125,
+                  "y": -5.25
+                },
+                "speed_mps": 13.5,
+                "exit": null,
+                "curb_stop": null
+              }
+            ],
+            "walkers": []
+          },
+          "presets": [],
+          "events": [
+            {
+              "id": "bike-cross",
+              "trigger": {
+                "AtTime": {
+                  "time_s": 1
+                }
+              },
+              "edge": "Rising",
+              "max_fires": 1,
+              "cooldown_s": 0,
+              "target": {
+                "role": "WorldLocation",
+                "filter": {
+                  "min_distance_m": null,
+                  "max_distance_m": null,
+                  "ahead_only": false
+                },
+                "resolution": "ExistingOnly"
+              },
+              "action": {
+                "CrossFromSide": {
+                  "side": "Right",
+                  "cyclist": true,
+                  "ahead_distance_m": 12,
+                  "speed_mps": 4.8
+                }
+              }
+            }
+          ],
+          "drivers": {
+            "classes": [
+              {
+                "name": "Standard",
+                "share": 1,
+                "style": "Standard",
+                "speed_scale": 1,
+                "headway_scale": 1,
+                "accel_scale": 1,
+                "reaction_delay_s": 0.4,
+                "variation": 0
+              }
+            ],
+            "heterogeneity": 0,
+            "queue_reaction_s": null,
+            "min_spawn_clearance_m": 14,
+            "cruise_speed_mps": 13.5
+          },
+          "environment": {
+            "wind_intensity": 0,
+            "puddle_cover": 0,
+            "fog_start_m": 0,
+            "sun_elevation_deg": 56,
+            "sun_azimuth_deg": 35,
+            "precipitation": "None",
+            "fog_visibility_m": 2000,
+            "cloud_cover": 0.15,
+            "road_wetness": 0,
+            "snow_cover": 0,
+            "sand_cover": 0,
+            "global_friction_scale": 1
+          },
+          "name": "骑行者从右侧横穿",
+          "cars": 0,
+          "pedestrians": 0,
+          "walking_policy": {
+            "hurry_fraction": 1,
+            "walk_speed_mps": 1.325,
+            "run_speed_mps": 3.05
+          },
+          "cyclists": 0,
+          "cycling_policy": {
+            "shared": 0.23,
+            "electric": 0.42,
+            "delivery": 0.12,
+            "speed_scale": 1,
+            "variation": 0.55,
+            "gap_scale": 1,
+            "lateral_freedom": 0.9,
+            "overtaking": 0.72,
+            "filtering": 0.65,
+            "companionship": 0.28,
+            "borrowing": 0.48,
+            "sidewalk": 0.08,
+            "sidewalk_reverse": 0,
+            "red_gap_fraction": 0
+          },
+          "plaza_pedestrians": 0,
+          "ambient_pedestrians": false,
+          "seed": 42,
+          "model": "MovaraNative",
+          "timings": {},
+          "flows": []
+        },
+        {
+          "population": {
+            "regulate": false,
+            "vehicles": [
+              {
+                "name": "ego",
+                "start": {
+                  "key": {
+                    "road_id": "1",
+                    "section_index": 0,
+                    "lane_id": -1
+                  },
+                  "x": -125,
+                  "y": -1.75
+                },
+                "speed_mps": 13.5,
+                "exit": null,
+                "curb_stop": null
+              }
+            ],
+            "walkers": []
+          },
+          "presets": [],
+          "events": [
+            {
+              "id": "walk-cross",
+              "trigger": {
+                "AtTime": {
+                  "time_s": 1
+                }
+              },
+              "edge": "Rising",
+              "max_fires": 1,
+              "cooldown_s": 0,
+              "target": {
+                "role": "WorldLocation",
+                "filter": {
+                  "min_distance_m": null,
+                  "max_distance_m": null,
+                  "ahead_only": false
+                },
+                "resolution": "ExistingOnly"
+              },
+              "action": {
+                "CrossFromSide": {
+                  "side": "Right",
+                  "cyclist": false,
+                  "ahead_distance_m": 22,
+                  "speed_mps": 3.4
+                }
+              }
+            }
+          ],
+          "drivers": {
+            "classes": [
+              {
+                "name": "Standard",
+                "share": 1,
+                "style": "Standard",
+                "speed_scale": 1,
+                "headway_scale": 1,
+                "accel_scale": 1,
+                "reaction_delay_s": 0.4,
+                "variation": 0
+              }
+            ],
+            "heterogeneity": 0,
+            "queue_reaction_s": null,
+            "min_spawn_clearance_m": 14,
+            "cruise_speed_mps": 13.5
+          },
+          "environment": {
+            "wind_intensity": 0,
+            "puddle_cover": 0,
+            "fog_start_m": 0,
+            "sun_elevation_deg": 56,
+            "sun_azimuth_deg": 35,
+            "precipitation": "None",
+            "fog_visibility_m": 2000,
+            "cloud_cover": 0.15,
+            "road_wetness": 0,
+            "snow_cover": 0,
+            "sand_cover": 0,
+            "global_friction_scale": 1
+          },
+          "name": "无遮挡横穿",
+          "cars": 0,
+          "pedestrians": 0,
+          "walking_policy": {
+            "hurry_fraction": 1,
+            "walk_speed_mps": 1.325,
+            "run_speed_mps": 3.05
+          },
+          "cyclists": 0,
+          "cycling_policy": {
+            "shared": 0.23,
+            "electric": 0.42,
+            "delivery": 0.12,
+            "speed_scale": 1,
+            "variation": 0.55,
+            "gap_scale": 1,
+            "lateral_freedom": 0.9,
+            "overtaking": 0.72,
+            "filtering": 0.65,
+            "companionship": 0.28,
+            "borrowing": 0.48,
+            "sidewalk": 0.08,
+            "sidewalk_reverse": 0,
+            "red_gap_fraction": 0
+          },
+          "plaza_pedestrians": 0,
+          "ambient_pedestrians": false,
+          "seed": 42,
+          "model": "MovaraNative",
+          "timings": {},
+          "flows": []
+        },
+        {
+          "population": {
+            "regulate": false,
+            "vehicles": [
+              {
+                "name": "ego",
+                "start": {
+                  "key": {
+                    "road_id": "1",
+                    "section_index": 0,
+                    "lane_id": -1
+                  },
+                  "x": -125,
+                  "y": -1.75
+                },
+                "speed_mps": 13.5,
+                "exit": null,
+                "curb_stop": null
+              },
+              {
+                "name": "parked",
+                "start": {
+                  "key": {
+                    "road_id": "1",
+                    "section_index": 0,
+                    "lane_id": -2
+                  },
+                  "x": -94,
+                  "y": -5.25
+                },
+                "speed_mps": 0,
+                "exit": null,
+                "curb_stop": {
+                  "seconds": 60,
+                  "loading": false
+                }
+              }
+            ],
+            "walkers": []
+          },
+          "presets": [],
+          "events": [
+            {
+              "id": "walk-cross",
+              "trigger": {
+                "AtTime": {
+                  "time_s": 1
+                }
+              },
+              "edge": "Rising",
+              "max_fires": 1,
+              "cooldown_s": 0,
+              "target": {
+                "role": "WorldLocation",
+                "filter": {
+                  "min_distance_m": null,
+                  "max_distance_m": null,
+                  "ahead_only": false
+                },
+                "resolution": "ExistingOnly"
+              },
+              "action": {
+                "CrossFromSide": {
+                  "side": "Right",
+                  "cyclist": false,
+                  "ahead_distance_m": 22,
+                  "speed_mps": 3.4
+                }
+              }
+            }
+          ],
+          "drivers": {
+            "classes": [
+              {
+                "name": "Standard",
+                "share": 1,
+                "style": "Standard",
+                "speed_scale": 1,
+                "headway_scale": 1,
+                "accel_scale": 1,
+                "reaction_delay_s": 0.4,
+                "variation": 0
+              }
+            ],
+            "heterogeneity": 0,
+            "queue_reaction_s": null,
+            "min_spawn_clearance_m": 14,
+            "cruise_speed_mps": 13.5
+          },
+          "environment": {
+            "wind_intensity": 0,
+            "puddle_cover": 0,
+            "fog_start_m": 0,
+            "sun_elevation_deg": 56,
+            "sun_azimuth_deg": 35,
+            "precipitation": "None",
+            "fog_visibility_m": 2000,
+            "cloud_cover": 0.15,
+            "road_wetness": 0,
+            "snow_cover": 0,
+            "sand_cover": 0,
+            "global_friction_scale": 1
+          },
+          "name": "停靠车辆遮挡横穿",
+          "cars": 0,
+          "pedestrians": 0,
+          "walking_policy": {
+            "hurry_fraction": 1,
+            "walk_speed_mps": 1.325,
+            "run_speed_mps": 3.05
+          },
+          "cyclists": 0,
+          "cycling_policy": {
+            "shared": 0.23,
+            "electric": 0.42,
+            "delivery": 0.12,
+            "speed_scale": 1,
+            "variation": 0.55,
+            "gap_scale": 1,
+            "lateral_freedom": 0.9,
+            "overtaking": 0.72,
+            "filtering": 0.65,
+            "companionship": 0.28,
+            "borrowing": 0.48,
+            "sidewalk": 0.08,
+            "sidewalk_reverse": 0,
+            "red_gap_fraction": 0
+          },
+          "plaza_pedestrians": 0,
+          "ambient_pedestrians": false,
+          "seed": 42,
+          "model": "MovaraNative",
+          "timings": {},
+          "flows": []
+        },
+        {
+          "population": {
+            "regulate": false,
+            "vehicles": [
+              {
+                "name": "ego",
+                "start": {
+                  "key": {
+                    "road_id": "1",
+                    "section_index": 0,
+                    "lane_id": -2
+                  },
+                  "x": -125,
+                  "y": -5.25
+                },
+                "speed_mps": 13.5,
+                "exit": null,
+                "curb_stop": null
+              }
+            ],
+            "walkers": []
+          },
+          "presets": [],
+          "events": [
+            {
+              "id": "cargo",
+              "trigger": {
+                "AtTime": {
+                  "time_s": 1
+                }
+              },
+              "edge": "Rising",
+              "max_fires": 1,
+              "cooldown_s": 0,
+              "target": {
+                "role": "WorldLocation",
+                "filter": {
+                  "min_distance_m": null,
+                  "max_distance_m": null,
+                  "ahead_only": false
+                },
+                "resolution": "ExistingOnly"
+              },
+              "action": {
+                "SpawnHazard": {
+                  "kind": "FallenCargo",
+                  "ahead_distance_m": 24,
+                  "pose": null
+                }
+              }
+            }
+          ],
+          "drivers": {
+            "classes": [
+              {
+                "name": "Standard",
+                "share": 1,
+                "style": "Standard",
+                "speed_scale": 1,
+                "headway_scale": 1,
+                "accel_scale": 1,
+                "reaction_delay_s": 0.7,
+                "variation": 0
+              }
+            ],
+            "heterogeneity": 0,
+            "queue_reaction_s": null,
+            "min_spawn_clearance_m": 14,
+            "cruise_speed_mps": 13.5
+          },
+          "environment": {
+            "wind_intensity": 0.35,
+            "puddle_cover": 0.4,
+            "fog_start_m": 0,
+            "sun_elevation_deg": -10,
+            "sun_azimuth_deg": 35,
+            "precipitation": {
+              "Rain": {
+                "intensity": 0.7
+              }
+            },
+            "fog_visibility_m": 350,
+            "cloud_cover": 0.85,
+            "road_wetness": 1,
+            "snow_cover": 0,
+            "sand_cover": 0,
+            "global_friction_scale": 0.68
+          },
+          "name": "雨夜遗撒物",
+          "cars": 0,
+          "pedestrians": 0,
+          "walking_policy": {
+            "hurry_fraction": 1,
+            "walk_speed_mps": 1.325,
+            "run_speed_mps": 3.05
+          },
+          "cyclists": 0,
+          "cycling_policy": {
+            "shared": 0.23,
+            "electric": 0.42,
+            "delivery": 0.12,
+            "speed_scale": 1,
+            "variation": 0.55,
+            "gap_scale": 1,
+            "lateral_freedom": 0.9,
+            "overtaking": 0.72,
+            "filtering": 0.65,
+            "companionship": 0.28,
+            "borrowing": 0.48,
+            "sidewalk": 0.08,
+            "sidewalk_reverse": 0,
+            "red_gap_fraction": 0
+          },
+          "plaza_pedestrians": 0,
+          "ambient_pedestrians": false,
+          "seed": 42,
+          "model": "MovaraNative",
+          "timings": {},
+          "flows": []
+        },
+        {
+          "population": {
+            "regulate": false,
+            "vehicles": [],
+            "walkers": []
+          },
+          "presets": [],
+          "events": [],
+          "drivers": {
+            "classes": [],
+            "heterogeneity": 0.85,
+            "queue_reaction_s": null,
+            "min_spawn_clearance_m": 14,
+            "cruise_speed_mps": 13.5
+          },
+          "environment": {
+            "wind_intensity": 0,
+            "puddle_cover": 0,
+            "fog_start_m": 0,
+            "sun_elevation_deg": 56,
+            "sun_azimuth_deg": 35,
+            "precipitation": "None",
+            "fog_visibility_m": 2000,
+            "cloud_cover": 0.15,
+            "road_wetness": 0,
+            "snow_cover": 0,
+            "sand_cover": 0,
+            "global_friction_scale": 1
+          },
+          "name": "高峰混行",
+          "cars": 36,
+          "pedestrians": 20,
+          "walking_policy": {
+            "hurry_fraction": 1,
+            "walk_speed_mps": 1.325,
+            "run_speed_mps": 3.05
+          },
+          "cyclists": 48,
+          "cycling_policy": {
+            "shared": 0.23,
+            "electric": 0.42,
+            "delivery": 0.12,
+            "speed_scale": 1,
+            "variation": 0.55,
+            "gap_scale": 1,
+            "lateral_freedom": 1,
+            "overtaking": 0.72,
+            "filtering": 0.94,
+            "companionship": 0.42,
+            "borrowing": 0.85,
+            "sidewalk": 0.18,
+            "sidewalk_reverse": 0.35,
+            "red_gap_fraction": 0.38
+          },
+          "plaza_pedestrians": 0,
+          "ambient_pedestrians": true,
+          "seed": 42,
+          "model": "MovaraNative",
+          "timings": {},
+          "flows": []
+        },
+        {
+          "population": {
+            "regulate": false,
+            "vehicles": [],
+            "walkers": []
+          },
+          "presets": [],
+          "events": [],
+          "drivers": {
+            "classes": [],
+            "heterogeneity": 0.85,
+            "queue_reaction_s": null,
+            "min_spawn_clearance_m": 14,
+            "cruise_speed_mps": 13.5
+          },
+          "environment": {
+            "wind_intensity": 0,
+            "puddle_cover": 0,
+            "fog_start_m": 0,
+            "sun_elevation_deg": 56,
+            "sun_azimuth_deg": 35,
+            "precipitation": "None",
+            "fog_visibility_m": 2000,
+            "cloud_cover": 0.15,
+            "road_wetness": 0,
+            "snow_cover": 0,
+            "sand_cover": 0,
+            "global_friction_scale": 1
+          },
+          "name": "同密度单列骑行",
+          "cars": 36,
+          "pedestrians": 20,
+          "walking_policy": {
+            "hurry_fraction": 1,
+            "walk_speed_mps": 1.325,
+            "run_speed_mps": 3.05
+          },
+          "cyclists": 48,
+          "cycling_policy": {
+            "shared": 0.23,
+            "electric": 0.42,
+            "delivery": 0.12,
+            "speed_scale": 1,
+            "variation": 0.55,
+            "gap_scale": 1,
+            "lateral_freedom": 0,
+            "overtaking": 0,
+            "filtering": 0,
+            "companionship": 0,
+            "borrowing": 0,
+            "sidewalk": 0.18,
+            "sidewalk_reverse": 0,
+            "red_gap_fraction": 0
+          },
+          "plaza_pedestrians": 0,
+          "ambient_pedestrians": true,
+          "seed": 42,
+          "model": "MovaraNative",
+          "timings": {},
+          "flows": []
+        }
+      ]
+    },
+    "undo": [],
+    "redo": []
+  },
+  "junction_ids": {
+    "auto:1+2": {
+      "next": 1,
+      "active": [
+        {
+          "ordinal": 0,
+          "number": 0,
+          "xy": [
+            60.00000000000001,
+            0
+          ]
+        }
+      ]
+    }
+  }
+}

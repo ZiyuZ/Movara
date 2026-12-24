@@ -91,6 +91,53 @@ export function ActionFields(props: Props) {
         <Numeric label={t('Duration')} value={value} unit="s" step={0.1} set={set} />
     )
     function fields() {
+        if ('CrossFromSide' in a) {
+            const p = a.CrossFromSide
+            const update = (change: Partial<typeof p>) =>
+                set({ CrossFromSide: { ...p, ...change } })
+            return (
+                <>
+                    <Choice
+                        label={t('Participant')}
+                        value={p.cyclist ? 'Cyclist' : 'Pedestrian'}
+                        choices={['Pedestrian', 'Cyclist'] as const}
+                        display={(s) => t(s)}
+                        set={(kind) =>
+                            update({
+                                cyclist: kind === 'Cyclist',
+                                speed_mps: kind === 'Cyclist' ? 4.5 : 1.6,
+                            })
+                        }
+                    />
+                    <Choice
+                        label={t('From side')}
+                        value={p.side}
+                        choices={['Left', 'Right', 'Either'] as const}
+                        display={(s) => t(s)}
+                        set={(side) => update({ side })}
+                    />
+                    <Numeric
+                        label={t('Distance ahead')}
+                        value={p.ahead_distance_m}
+                        min={3}
+                        max={100}
+                        unit="m"
+                        step={0.5}
+                        set={(ahead_distance_m) => update({ ahead_distance_m })}
+                    />
+                    <Numeric
+                        label={t('Crossing speed')}
+                        value={p.speed_mps}
+                        min={0.1}
+                        max={5.2}
+                        unit="m/s"
+                        step={0.1}
+                        set={(speed_mps) => update({ speed_mps })}
+                    />
+                    <p className="field-note">{t('Crossing placement hint')}</p>
+                </>
+            )
+        }
         if ('SuddenCross' in a) {
             const p = a.SuddenCross
             return (

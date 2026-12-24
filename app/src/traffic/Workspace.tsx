@@ -1,3 +1,5 @@
+import { InitialVehicles } from './InitialVehicles'
+import { SafetyStudy } from './SafetyStudy'
 import { CurbStops } from './CurbStops'
 import { useUI } from '@/store/uiStore'
 import { SignalInspector } from './SignalStudio'
@@ -413,6 +415,18 @@ export function TrafficInspector({ data }: Props) {
                                 plan={plan}
                                 state={state}
                                 editor={e}
+                            />
+                            {data.active && (
+                                <SafetyStudy
+                                    key={data.active.project_id}
+                                    id={data.active.project_id}
+                                    state={state}
+                                    pending={e.pending}
+                                />
+                            )}
+                            <InitialVehicles
+                                key={`vehicles-${data.active?.project_id}-${state.plans.active}`}
+                                data={data}
                             />
                             <CurbStops editor={e} />
                             <PlanFields

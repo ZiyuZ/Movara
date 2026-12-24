@@ -19,6 +19,7 @@ export type Context = {
 }
 export const actions = [
     'SuddenCross',
+    'CrossFromSide',
     'CutIn',
     'HardBrake',
     'SpawnHazard',
@@ -68,6 +69,15 @@ export function role(a: EventAction): TargetSelector {
 }
 export function action(k: Effect, ctx: Context): EventAction {
     switch (k) {
+        case 'CrossFromSide':
+            return {
+                CrossFromSide: {
+                    side: 'Right',
+                    cyclist: true,
+                    ahead_distance_m: 18,
+                    speed_mps: 4.5,
+                },
+            }
         case 'SuddenCross':
             return { SuddenCross: { speed_mps: 3 } }
         case 'CutIn':

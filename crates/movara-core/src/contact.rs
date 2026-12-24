@@ -305,3 +305,118 @@ pub(crate) fn pair_contact(a: &SweptEntity, b: &SweptEntity, start: f64, end: f6
         lo = hi;
     }
 }
+
+struct Projection {
+    body: SweptEntity,
+    kind: Option<crate::EntityKind>,
+    height: f64,
+    velocity: Vec3,
+    min: Vec2,
+    max: Vec2,
+}
+
+impl Projection {
+    fn motor(&self) -> bool {
+        matches!(
+            self.kind,
+            Some(crate::EntityKind::EgoVehicle | crate::EntityKind::BackgroundVehicle)
+        )
+    }
+}
+
+impl crate::WorldSnapshot {
+    /// Project motor vehicle conflicts over five seconds at fixed velocities
+    /// and headings. A missing second kind denotes a blocking road hazard.
+    /// This diagnostic never feeds back into driving.
+    pub fn projected_contacts(
+        &self,
+        mut visit: impl FnMut(EntityId, EntityId, Option<crate::EntityKind>, f64),
+    ) {
+        const HORIZON: f64 = 5.;
+        let mut candidates = Vec::with_capacity(self.entities.len() + self.hazards.len());
+        let mut add = |id, kind, footprint, pose: Pose3, height, velocity: Vec3| {
+            let r = match footprint {
+                Footprint::Rectangle { length, width } => length.hypot(width) * 0.5,
+                Footprint::Circle { radius } => radius,
+            };
+            let p = pose.position;
+            let mut end = pose;
+            end.position.x += HORIZON * velocity.x;
+            end.position.y += HORIZON * velocity.y;
+            let q = end.position;
+            candidates.push(Projection {
+                body: SweptEntity {
+                    id,
+                    footprint,
+                    samples: vec![
+                        PoseSample { t: 0., pose },
+                        PoseSample {
+                            t: HORIZON,
+                            pose: end,
+                        },
+                    ],
+                },
+                kind,
+                height,
+                velocity,
+                min: Vec2::new(p.x.min(q.x) - r, p.y.min(q.y) - r),
+                max: Vec2::new(p.x.max(q.x) + r, p.y.max(q.y) + r),
+            });
+        };
+        for e in &self.entities {
+            add(
+                e.id,
+                Some(e.kind),
+                e.footprint,
+                e.pose,
+                e.height,
+                e.linear_velocity,
+            );
+        }
+        for h in self.hazards.iter().filter(|h| h.kind.is_blocking()) {
+            add(
+                EntityId(h.id),
+                None,
+                h.footprint(),
+                h.pose,
+                h.height,
+                Vec3::ZERO,
+            );
+        }
+        // Sweep projected bounds once per tick, then use the same continuous
+        // footprint test as the simulator for each remaining unordered pair.
+        candidates
+            .sort_unstable_by(|a, b| a.min.x.total_cmp(&b.min.x).then(a.body.id.cmp(&b.body.id)));
+        for (i, first) in candidates.iter().enumerate() {
+            for second in &candidates[i + 1..] {
+                if second.min.x > first.max.x {
+                    break;
+                }
+                if second.min.y > first.max.y || first.min.y > second.max.y {
+                    continue;
+                }
+                let (a, b) = if first.motor() {
+                    (first, second)
+                } else if second.motor() {
+                    (second, first)
+                } else {
+                    continue;
+                };
+                let za = a.body.samples[0].pose.position.z;
+                let zb = b.body.samples[0].pose.position.z;
+                if !crate::are_vertically_separated(za, a.height, zb, b.height)
+                    && let Some(t) = pair_contact(&a.body, &b.body, 0., HORIZON)
+                    && t > 0.
+                    && !crate::are_vertically_separated(
+                        za + t * a.velocity.z,
+                        a.height,
+                        zb + t * b.velocity.z,
+                        b.height,
+                    )
+                {
+                    visit(a.body.id, b.body.id, b.kind, t);
+                }
+            }
+        }
+    }
+}

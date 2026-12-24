@@ -25,6 +25,7 @@ const plans = [
     'M-4 18H96M-4 43H96M21 -4V65M64 -4V65M36 65V43',
     'M-4 50C40 50 23 12 55 12H100M-4 16H18C56 16 34 47 69 47H100',
     'M45 -4V14M45 46V70M-4 30H29M61 30H99M29 30a16 16 0 1 0 32 0a16 16 0 1 0 -32 0',
+    'M-4 30H96M61 -4V64',
 ]
 function Welcome({ data }: { data: WorkspaceData }) {
     const { t } = useTranslation()

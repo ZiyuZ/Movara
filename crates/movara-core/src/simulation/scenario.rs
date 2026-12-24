@@ -241,8 +241,18 @@ impl World {
             start_crossing(p, route, speed, rng);
             return Some((*id, false, ActiveAction::Crossing(*id)));
         }
-        if event.target.resolution != TargetResolution::ExistingOrSpawn
-            || event.target.role != TargetRole::RoadsidePedestrianOrCyclist
+        let placement = match event.action {
+            EventAction::CrossFromSide {
+                side,
+                cyclist,
+                ahead_distance_m,
+                ..
+            } => Some((side, cyclist, ahead_distance_m)),
+            _ => None,
+        };
+        if placement.is_none()
+            && (event.target.resolution != TargetResolution::ExistingOrSpawn
+                || event.target.role != TargetRole::RoadsidePedestrianOrCyclist)
         {
             return None;
         }
@@ -253,11 +263,42 @@ impl World {
         let mut best = None;
         let mut best_distance = f64::INFINITY;
         for (index, path) in self.map.sidewalks.iter().enumerate() {
-            let mut s = 1.0 + offset;
-            while s < path.length() - 1.0 {
+            // Intersect the requested cross section with the actual walk path.
+            // Do not snap to a different distance if no sidewalk is present.
+            let exact = placement.into_iter().flat_map(|(_, _, ahead)| {
+                path.points
+                    .windows(2)
+                    .enumerate()
+                    .filter_map(move |(i, pair)| {
+                        let a = relative(ego.pose, pair[0]).0;
+                        let b = relative(ego.pose, pair[1]).0;
+                        let t = (ahead - a) / (b - a);
+                        (0.0..=1.).contains(&t).then(|| {
+                            path.stations[i] + t * (path.stations[i + 1] - path.stations[i])
+                        })
+                    })
+            });
+            let automatic = (0..)
+                .map(|i| 1. + offset + 2. * f64::from(i))
+                .take_while(|s| placement.is_none() && *s < path.length() - 1.);
+            for s in exact.chain(automatic) {
+                if s < 1. || s > path.length() - 1. {
+                    continue;
+                }
                 let pose = path.pose(s, 1.0).ok()?;
                 let (forward, lateral, distance) = relative(ego.pose, pose.position);
-                if (safe..=far).contains(&forward)
+                let at_site = match placement {
+                    Some((side, _, ahead)) => {
+                        (forward - ahead).abs() < 0.05
+                            && side.allows(if lateral > 0. {
+                                LaneSide::Left
+                            } else {
+                                LaneSide::Right
+                            })
+                    }
+                    None => (safe..=far).contains(&forward),
+                };
+                if at_site
                     && lateral.abs() <= 12.0
                     && (ego.pose.position.z - pose.position.z).abs() <= 1.0
                     && distance < best_distance
@@ -278,9 +319,10 @@ impl World {
                         direction: 1.0,
                         sudden_cross: None,
                         walk: Default::default(),
-                        cyclist: false,
+                        cyclist: placement.is_some_and(|(_, bike, _)| bike),
                     };
                     if let Some(route) = self.sudden_cross_route(&p)
+                        && (placement.is_none() || relative(ego.pose, route.end).1 * lateral < 0.)
                         && self.spawn_pose_clear(pose, p.footprint(), p.height())
                     {
                         start_crossing(&mut p, route, speed, rng);
@@ -288,12 +330,15 @@ impl World {
                         best = Some(p);
                     }
                 }
-                s += 2.0;
             }
         }
         let p = best?;
         let id = EntityId(p.id);
-        self.pedestrians.walkers.push(p);
+        if p.cyclist {
+            self.pedestrians.sidewalk_cyclists.push(p);
+        } else {
+            self.pedestrians.walkers.push(p);
+        }
         self.next_entity_id += 1;
         Some((id, true, ActiveAction::Crossing(id)))
     }
@@ -413,6 +458,9 @@ impl EventWorld for World {
     ) -> Option<(EntityId, bool, ActiveAction)> {
         let may_spawn = event.target.resolution == TargetResolution::ExistingOrSpawn;
         match event.action {
+            EventAction::CrossFromSide { speed_mps, .. } => {
+                self.activate_crossing(event, &[], rng, Some(speed_mps), false)
+            }
             EventAction::SuddenCross {
                 speed_mps,
                 allow_cyclist,

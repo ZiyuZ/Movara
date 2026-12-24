@@ -8,6 +8,8 @@ pub use roads::{RoadEdits, RoadHistory, RoadUpdate};
 pub mod protocol;
 mod runtime;
 mod scenario;
+mod study;
+pub use study::{TrialRequest, TrialResult};
 mod traffic;
 pub mod workspace;
 mod ws;

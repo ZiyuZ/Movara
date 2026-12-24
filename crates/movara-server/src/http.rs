@@ -254,6 +254,7 @@ impl Host {
                 "/api/projects/{id}/traffic-plans/history",
                 post(traffic::history),
             )
+            .route("/api/projects/{id}/safety-trial", post(crate::study::run))
             .route("/api/projects/{id}/route-preview", post(traffic::preview))
             .route(
                 "/api/projects/{id}/walk-preview",

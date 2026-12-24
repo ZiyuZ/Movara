@@ -50,6 +50,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     movara_server::RoutePreviewRequest::export_all(&cfg)?;
     movara_server::RoutePreviewResponse::export_all(&cfg)?;
     movara_server::TrafficWrite::export_all(&cfg)?;
+    movara_server::TrialRequest::export_all(&cfg)?;
+    movara_server::TrialResult::export_all(&cfg)?;
     movara_server::HistoryRequest::export_all(&cfg)?;
     Source::export_all(&cfg)?;
     ProjectInfo::export_all(&cfg)?;

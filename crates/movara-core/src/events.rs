@@ -278,6 +278,13 @@ pub enum TargetResolution {
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum EventAction {
+    /// Spawn a controlled crossing at a longitudinal offset from the ego centre.
+    CrossFromSide {
+        side: LaneSide,
+        cyclist: bool,
+        ahead_distance_m: f64,
+        speed_mps: f64,
+    },
     SuddenCross {
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         speed_mps: Option<f64>,
@@ -352,6 +359,17 @@ impl ScenarioEvent {
         )?;
         self.trigger.validate()?;
         match &self.action {
+            EventAction::CrossFromSide {
+                ahead_distance_m,
+                speed_mps,
+                ..
+            } => {
+                range(*ahead_distance_m, 3., 100.)?;
+                range(*speed_mps, 0.1, 5.2)?;
+                if self.target.role != TargetRole::WorldLocation {
+                    return Err(invalid("Controlled crossing requires a world location"));
+                }
+            }
             EventAction::SuddenCross { speed_mps, .. } => {
                 if let Some(speed) = speed_mps {
                     range(*speed, f64::MIN_POSITIVE, 5.2)?;
@@ -1095,8 +1113,10 @@ impl EventEngine {
             } else {
                 entry.phases[2] = Some(now);
                 let reason = if entry.event.target.resolution == TargetResolution::ExistingOrSpawn
-                    || matches!(entry.event.action, EventAction::SpawnHazard { .. })
-                {
+                    || matches!(
+                        entry.event.action,
+                        EventAction::SpawnHazard { .. } | EventAction::CrossFromSide { .. }
+                    ) {
                     "NoSafeSpawnPose"
                 } else {
                     "NoQualifyingTarget"

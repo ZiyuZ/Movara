@@ -93,3 +93,22 @@
     background: var(--primary);
     color: var(--primary-foreground);
 }
+.trial-table {
+    width: 100%;
+    font-size: 11px;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+.trial-table :is(td, th) {
+    padding: 6px 9px;
+    border-bottom: 1px solid var(--border);
+}
+.trial-table th {
+    position: sticky;
+    top: 0;
+    color: var(--muted-foreground);
+    background: var(--popover);
+}
+.trial-table :is(td, th):first-child { text-align: left; }
+.trial-table tbody tr:hover { background: var(--muted); }
