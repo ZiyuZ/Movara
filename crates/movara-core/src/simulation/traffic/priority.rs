@@ -12,12 +12,10 @@ impl World {
         let Some((id, group)) = lane.signal_junction_id.zip(lane.signal_group) else {
             return false;
         };
-        if !lane.right_turn_only || !signals.allows_right_turn_on_red(id) {
+        if !lane.right_turn_only || !signals.allows_right_turn_on_red(id, lane) {
             return false;
         }
-        if signals.lane_color(id, group, lane.approach_direction, lane.left_turn_only)
-            != SignalColor::Red
-        {
+        if signals.lane_color(id, group, lane) != SignalColor::Red {
             return false;
         }
         // Require slowing near the stop line before checking cross-traffic and pedestrians.
@@ -100,13 +98,8 @@ impl World {
                     .signal_junction_id
                     .zip(current.signal_group)
                     .is_some_and(|(id, group)| {
-                        signals.allows_right_turn_on_red(id)
-                            && signals.lane_color(
-                                id,
-                                group,
-                                current.approach_direction,
-                                current.left_turn_only,
-                            ) == SignalColor::Red
+                        signals.allows_right_turn_on_red(id, current)
+                            && signals.lane_color(id, group, current) == SignalColor::Red
                     })
         })
     }

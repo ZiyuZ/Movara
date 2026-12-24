@@ -30,7 +30,7 @@ const COMFORT_LATERAL_ACCEL: f64 = 2.4;
 const CURVE_APPROACH_DECEL: f64 = 1.5;
 pub(crate) const CURVE_LOOKAHEAD_M: f64 = 60.0;
 const MIN_EXIT_WIDTH_M: f64 = 2.0;
-const TURN_MIN_ANGLE_RAD: f64 = 25.0 * PI / 180.0;
+pub(super) const TURN_MIN_ANGLE_RAD: f64 = 25.0 * PI / 180.0;
 
 impl RoadNetwork {
     /// Build a runtime [`RoadNetwork`] from a parametric [`RoadLayout`].
@@ -259,6 +259,8 @@ impl RoadNetwork {
                                 approach_direction: None,
                                 left_turn_only: false,
                                 right_turn_only: false,
+                                closed_motor: false,
+                                closed_cycle: false,
                             });
                         } else {
                             network.sidewalk_keys.push(LaneKey {
@@ -472,6 +474,7 @@ impl RoadNetwork {
                             let pose = network.sample_lane_pose(i, lane.lane_station(signal.s)?)?;
                             if (pose.yaw - logical_heading).cos() > 0. {
                                 approach_lanes.push(super::SignalLane {
+                                    key: lane.key.clone(),
                                     lane_index: i,
                                     position: pose.position,
                                     left_turn_only: false,
@@ -771,6 +774,7 @@ impl RoadNetwork {
         }
         network.compile_corners(map)?;
         network.compile_turn_permissions(map, &indices)?;
+        network.compile_posted_access();
 
         network.validate_sidewalks()?;
         Ok(network)
@@ -1375,6 +1379,14 @@ fn traffic_sign(signal: &SignalSpec) -> Result<Option<TrafficSign>, CoreError> {
         return Ok((signal.signal_type == "1000008").then_some(TrafficSign::FlashingYellow));
     }
     Ok(match signal.signal_type.as_str() {
+        "267" => Some(TrafficSign::NoEntry),
+        "209-30" => Some(TrafficSign::StraightOnly),
+        "222" => Some(TrafficSign::KeepRight),
+        "237" => Some(TrafficSign::CyclePath),
+        "350" => Some(TrafficSign::PedestrianCrossing),
+        "283" => Some(TrafficSign::NoStopping),
+        "286" => Some(TrafficSign::NoParking),
+        "314" => Some(TrafficSign::Parking),
         "205" => Some(TrafficSign::Yield),
         "206" => Some(TrafficSign::Stop),
         "278" => Some(TrafficSign::EndSpeedLimit),

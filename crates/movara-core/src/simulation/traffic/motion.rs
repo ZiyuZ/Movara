@@ -75,7 +75,9 @@ impl World {
             self.traffic
                 .vehicles
                 .iter()
-                .filter(|v| v.accident.is_some() || Some(v.id) == external_ego)
+                .filter(|v| {
+                    v.accident.is_some() || v.curb_remaining > 0. || Some(v.id) == external_ego
+                })
                 .filter_map(|v| Some((v.id, self.traffic.native_drivers.get(&v.id)?.clone())))
                 .collect()
         } else {
@@ -88,8 +90,9 @@ impl World {
             let lane = &self.map.network.driving_lanes[original.lane_index];
             let is_cyclist = original.is_cyclist();
             let lane_signs = self.rules_for(is_cyclist);
-            if original.accident.is_some() {
+            if original.accident.is_some() || original.curb_remaining > 0. {
                 let mut vehicle = original.clone();
+                vehicle.curb_remaining = (vehicle.curb_remaining - dt).max(0.);
                 vehicle.longitudinal_step = None;
                 vehicle.realized_acceleration = Vec3::ZERO;
                 if is_cyclist {

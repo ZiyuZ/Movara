@@ -1176,12 +1176,19 @@ impl JunctionSignalController {
         &self,
         junction_id: u64,
         group: SignalGroup,
-        approach: Option<ApproachDirection>,
-        left_turn_only: bool,
+        lane: &crate::DirectedLane,
     ) -> SignalColor {
+        let approach = lane.approach_direction;
+        let left_turn_only = lane.left_turn_only;
         if let Some(state) = self.junctions.get(&junction_id) {
             match state.timing.phasing_scheme {
                 PhasingScheme::Custom => {
+                    if state
+                        .stage()
+                        .is_some_and(|s| s.held_lanes.contains(&lane.key))
+                    {
+                        return SignalColor::Red;
+                    }
                     return approach.map_or(SignalColor::Red, |a| {
                         state.stage_lamps(left_turn_only)[a.index()]
                     });
@@ -1211,11 +1218,16 @@ impl JunctionSignalController {
             .map_or(PhasingScheme::TwoPhase, |state| state.timing.phasing_scheme)
     }
 
-    pub(crate) fn allows_right_turn_on_red(&self, junction_id: u64) -> bool {
+    pub(crate) fn allows_right_turn_on_red(
+        &self,
+        junction_id: u64,
+        lane: &crate::DirectedLane,
+    ) -> bool {
         self.junctions.get(&junction_id).is_none_or(|state| {
             state.timing.right_turn_on_red
                 && state.stage().is_none_or(|stage| {
                     state.phase == CustomGreen
+                        && !stage.held_lanes.contains(&lane.key)
                         && (stage.through.contains(&true) || stage.left.contains(&true))
                 })
         })

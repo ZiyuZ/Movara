@@ -156,12 +156,9 @@ impl World {
             .filter_map(|l| {
                 Some((
                     l.index,
-                    self.signals.controller.lane_color(
-                        l.signal_junction_id?,
-                        l.signal_group?,
-                        l.approach_direction,
-                        l.left_turn_only,
-                    ),
+                    self.signals
+                        .controller
+                        .lane_color(l.signal_junction_id?, l.signal_group?, l),
                 ))
             })
             .collect();

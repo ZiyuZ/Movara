@@ -96,6 +96,8 @@ pub struct LaneContact {
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Serialize)]
 pub struct TurnOption {
+    source_key: movara_core::LaneKey,
+    permitted: bool,
     target_visit: usize,
     manual: bool,
     #[serde(skip)]
@@ -482,6 +484,12 @@ impl RoadState {
                                 |via| net.driving_lanes[via].polyline.clone(),
                             );
                             TurnOption {
+                                source_key: from.key.clone(),
+                                permitted: movement.via.is_some_and(|v| {
+                                    from.permits("passengerCar", 0., from.length)
+                                        .unwrap_or(false)
+                                        && net.motor_successors(from).any(|i| i == v)
+                                }),
                                 id: movement.id.clone(),
                                 target_visit: link.visits[1],
                                 manual: movement.manual,

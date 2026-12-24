@@ -16,10 +16,11 @@ import type {
     JunctionTiming,
     SignalMarker3D,
     SignalStage,
+    SignalLane,
 } from '@/generated'
 import { signalCycle, reviewSignals } from '@/api/http'
 import { diagnostic } from '@/i18n'
-import { directions } from './signalPreview'
+import { directions, sameLane } from './signalPreview'
 
 type Props = {
     project: string
@@ -33,6 +34,7 @@ type Group = 'through' | 'left' | 'walk'
 function blank(green_s: number): SignalStage {
     return {
         green_s,
+        held_lanes: [],
         through: [false, false, false, false],
         left: [false, false, false, false],
         walk: [false, false],
@@ -183,14 +185,35 @@ function Matrix({
         set(stages.toSpliced(active + 1, 0, s))
         select(active + 1)
     }
-    function toggle(group: Group, i: number, n: number) {
+    function members(group: Group, i: number) {
+        if (group === 'walk') return []
+        const lanes = new Map<number, SignalLane>()
+        for (const m of markers)
+            if (m.approach === directions[i])
+                for (const l of m.approach_lanes ?? [])
+                    if (l.left_turn_only === (group === 'left')) lanes.set(l.lane_index, l)
+        return [...lanes.values()].sort((a, b) => Math.abs(a.key.lane_id) - Math.abs(b.key.lane_id))
+    }
+    function toggle(group: Group, i: number, n: number, lane?: SignalLane) {
         const next = structuredClone(stages)
-        next[n][group][i] = !next[n][group][i]
+        const s = next[n],
+            lanes = members(group, i)
+        const on = s[group][i]
+        const released = lanes.filter((l) => on && !s.held_lanes.some((k) => sameLane(k, l.key)))
+        s.held_lanes = s.held_lanes.filter((k) => !lanes.some((l) => sameLane(k, l.key)))
+        if (!lane) s[group][i] = !on || released.length < lanes.length
+        else {
+            const now = lanes.filter((l) => released.includes(l) !== (l === lane))
+            s[group][i] = now.length > 0
+            if (now.length)
+                s.held_lanes.push(...lanes.filter((l) => !now.includes(l)).map((l) => l.key))
+        }
         set(next)
         select(n)
     }
     const rows = (group: Group, labels: string[]) =>
         labels.map((name, i) => {
+            const lanes = members(group, i)
             const absent =
                 group !== 'walk' &&
                 markers.length > 0 &&
@@ -203,7 +226,7 @@ function Matrix({
                 group === 'walk'
                     ? t(name)
                     : t(name) + ' · ' + t(group === 'left' ? 'Dedicated left' : 'General lanes')
-            return (
+            return [
                 <tr key={group + i} className={i === 0 ? 'matrix-divider' : ''}>
                     <th
                         scope="row"
@@ -224,12 +247,54 @@ function Matrix({
                                 aria-pressed={s[group][i]}
                                 onClick={() => toggle(group, i, n)}
                             >
-                                {s[group][i] ? <Check /> : '·'}
+                                {s[group][i] ? (
+                                    lanes.some((l) =>
+                                        s.held_lanes.some((k) => sameLane(k, l.key)),
+                                    ) ? (
+                                        '−'
+                                    ) : (
+                                        <Check />
+                                    )
+                                ) : (
+                                    '·'
+                                )}
                             </Button>
                         </td>
                     ))}
-                </tr>
-            )
+                </tr>,
+                ...(lanes.length < 2
+                    ? []
+                    : lanes.map((l) => (
+                          <tr key={l.lane_index}>
+                              <th
+                                  className="pl-4 font-mono text-muted-foreground"
+                                  title={l.key.road_id}
+                              >
+                                  ↳ {t('Lane')} {l.key.lane_id}
+                              </th>
+                              {stages.map((s, n) => {
+                                  const on =
+                                      s[group][i] && !s.held_lanes.some((k) => sameLane(k, l.key))
+                                  return (
+                                      <td key={n} data-selected={n === active}>
+                                          <Button
+                                              className="matrix-cell"
+                                              variant="ghost"
+                                              size="xs"
+                                              aria-label={
+                                                  label + ' · ' + l.key.lane_id + ' · ' + (n + 1)
+                                              }
+                                              aria-pressed={on}
+                                              onClick={() => toggle(group, i, n, l)}
+                                          >
+                                              {on ? <Check /> : '·'}
+                                          </Button>
+                                      </td>
+                                  )
+                              })}
+                          </tr>
+                      ))),
+            ]
         })
     const cycle = stages.reduce((sum, s) => sum + s.green_s + timing.yellow_s + timing.all_red_s, 0)
     return (

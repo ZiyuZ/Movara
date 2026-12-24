@@ -94,6 +94,11 @@ pub struct DirectedLane {
     pub left_turn_only: bool,
     #[serde(default)]
     pub right_turn_only: bool,
+    /// Static restrictions include entry into connectors without a legal exit.
+    #[serde(default)]
+    pub(crate) closed_motor: bool,
+    #[serde(default)]
+    pub(crate) closed_cycle: bool,
 }
 
 fn default_road_s_direction() -> f64 {
@@ -174,6 +179,11 @@ impl DirectedLane {
 
     /// Access over a directed lane interval. Both stations are measured from the lane entrance.
     pub fn permits(&self, participant: &str, from: f64, to: f64) -> Result<bool, CoreError> {
+        if (participant == "bicycle" && self.closed_cycle)
+            || (participant == "passengerCar" && self.closed_motor)
+        {
+            return Ok(false);
+        }
         let start = self.path.section_start;
         Ok(self.path.properties.permits(
             participant,
@@ -191,7 +201,11 @@ impl DirectedLane {
     }
 
     pub(crate) fn can_traverse_interval(&self, s: f64, end: f64, cyclist: bool) -> bool {
-        !self.path.zero_width()
+        !(if cyclist {
+            self.closed_cycle
+        } else {
+            self.closed_motor
+        }) && !self.path.zero_width()
             && (self.path.properties.access.is_empty()
                 || self.path.properties.permits(
                     if cyclist { "bicycle" } else { "passengerCar" },
@@ -280,6 +294,7 @@ pub struct SignalReference {
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SignalLane {
+    pub key: LaneKey,
     pub lane_index: usize,
     pub position: Vec3,
     pub left_turn_only: bool,
@@ -341,6 +356,14 @@ pub enum TrafficSign {
     Yield,
     SpeedLimit { mps: f64 },
     EndSpeedLimit,
+    NoEntry,
+    StraightOnly,
+    CyclePath,
+    KeepRight,
+    PedestrianCrossing,
+    Parking,
+    NoParking,
+    NoStopping,
 }
 
 /// A signalized junction and its incoming/outgoing lane indices, ordered by signal group.

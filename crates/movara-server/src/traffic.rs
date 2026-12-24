@@ -21,6 +21,12 @@ use uuid::Uuid;
 
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Serialize)]
+pub struct CurbSite {
+    start: movara_core::simulation::population::Location,
+    rule: movara_core::TrafficSign,
+}
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[derive(Serialize)]
 pub struct TrafficLaneOption {
     key: LaneKey,
     start: Vec3,
@@ -31,6 +37,7 @@ pub struct TrafficLaneOption {
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Serialize)]
 pub struct TrafficPlansState {
+    curb_sites: Vec<CurbSite>,
     version: TrafficVersion,
     plans: TrafficPlanSet,
     can_undo: bool,
@@ -158,7 +165,23 @@ fn plan_state(
             ..EnvironmentState::clear()
         },
     );
+    let mut curb_sites = Vec::new();
+    for (i, station, rule) in map.curb_sites() {
+        let p = net
+            .sample_lane_pose(i, station)
+            .map_err(ApiError::invalid)?
+            .position;
+        curb_sites.push(CurbSite {
+            start: movara_core::simulation::population::Location {
+                key: net.driving_lanes[i].key.clone(),
+                x: p.x,
+                y: p.y,
+            },
+            rule,
+        });
+    }
     Ok(Json(TrafficPlansState {
+        curb_sites,
         version,
         plans: plans.clone(),
         can_undo,

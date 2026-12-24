@@ -77,7 +77,7 @@ impl World {
         if native {
             jobs.reserve(by_lane.len());
             for (index, v) in by_lane.iter().enumerate() {
-                if !v.is_cyclist() && v.accident.is_none() {
+                if !v.is_cyclist() && v.accident.is_none() && v.curb_remaining <= 0. {
                     jobs.push(DriverJob {
                         index,
                         driver: self
@@ -116,7 +116,7 @@ impl World {
                         .successors
                         .contains(&i)
                 });
-            if vehicle.accident.is_some() {
+            if vehicle.accident.is_some() || vehicle.curb_remaining > 0. {
                 planned.push(vehicle);
                 continue;
             }
@@ -151,6 +151,8 @@ impl World {
                 && !vehicle.is_cyclist()
                 && !lane.is_junction_lane;
             let consider_change = bypass
+                || (vehicle.trip.is_none()
+                    && self.signals.lane_signs[lane.index].keep_right(station))
                 || if vehicle.trip.is_some() {
                     required.is_some() || alternative.is_some()
                 } else {

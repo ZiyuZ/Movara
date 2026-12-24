@@ -93,3 +93,136 @@ impl RoadNetwork {
         self.usable_successors(lane, false, approach)
     }
 }
+
+// Keep the physical graph for collision checks and editing. Legal movements
+// depend on the entrance: shared connectors must not lose another entry's turns.
+impl RoadNetwork {
+    pub(super) fn compile_posted_access(&mut self) {
+        use super::TrafficSign;
+        let mut straight = BTreeSet::new();
+        let mut changed = false;
+        for signal in &self.view.signals {
+            for (i, _) in signal.placements() {
+                let lane = &self.driving_lanes[i];
+                match signal.sign {
+                    Some(TrafficSign::NoEntry) => {
+                        self.driving_lanes[i].closed_motor = true;
+                        self.driving_lanes[i].closed_cycle = true;
+                        changed = true;
+                    }
+                    Some(TrafficSign::CyclePath) => {
+                        // With no separate bike lane the sign reserves the outside strip.
+                        if !lane.bicycle_only
+                            && lane.right_adjacent_lane.is_none()
+                            && !signal.placements().any(|(j, _)| {
+                                self.driving_lanes[j].bicycle_only
+                                    && self.driving_lanes[j].key.road_id == lane.key.road_id
+                            })
+                        {
+                            self.driving_lanes[i].closed_motor = true;
+                            changed = true;
+                        }
+                    }
+                    Some(TrafficSign::StraightOnly) => {
+                        let mut start = i;
+                        let mut visited = BTreeSet::new();
+                        while let [n] = self.driving_lanes[start].successors.as_slice() {
+                            if self.driving_lanes[*n].is_junction_lane
+                                || !visited.insert(start)
+                                || self.driving_lanes[start].signal_junction_id.is_some()
+                                || self.driving_lanes[*n].predecessors.len() != 1
+                            {
+                                break;
+                            }
+                            start = *n;
+                        }
+                        straight.insert(start);
+                    }
+                    _ => (),
+                }
+            }
+        }
+        for start in straight {
+            let lanes = &self.driving_lanes;
+            let source = &lanes[start];
+            if source.successors.is_empty() {
+                continue;
+            }
+            let angle = |l: &super::DirectedLane, i: usize| {
+                let a = l.polyline[i];
+                let b = l.polyline[i + 1];
+                (b.y - a.y).atan2(b.x - a.x)
+            };
+            let yaw = angle(source, source.polyline.len() - 2);
+            let mut stack = vec![start];
+            let mut inside = BTreeSet::new();
+            let mut reachable = BTreeSet::new();
+            while let Some(i) = stack.pop() {
+                if !inside.insert(i) {
+                    continue;
+                }
+                for &n in &lanes[i].successors {
+                    if self.restricted_turns.contains(&[start, i, n]) {
+                        continue;
+                    }
+                    if lanes[n].is_junction_lane {
+                        stack.push(n)
+                    } else if (angle(&lanes[n], 0) - yaw).cos()
+                        >= super::geometry::TURN_MIN_ANGLE_RAD.cos()
+                        && !lanes[n].closed_motor
+                    {
+                        reachable.insert(n);
+                    }
+                }
+            }
+            let mut stack: Vec<_> = reachable.iter().copied().collect();
+            while let Some(n) = stack.pop() {
+                for &p in &lanes[n].predecessors {
+                    if inside.contains(&p)
+                        && !self.restricted_turns.contains(&[start, p, n])
+                        && reachable.insert(p)
+                    {
+                        stack.push(p)
+                    }
+                }
+            }
+            for i in inside {
+                for &n in &lanes[i].successors {
+                    if !reachable.contains(&n) {
+                        self.restricted_turns.insert([start, i, n]);
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if !changed {
+            return;
+        }
+        // Never seed or route into a turn that terminates at a posted closure.
+        let mut stack: Vec<_> = (0..self.driving_lanes.len()).collect();
+        while let Some(i) = stack.pop() {
+            let lanes = &self.driving_lanes;
+            let lane = &lanes[i];
+            if lane.successors.is_empty() || lane.merge_into.is_some() {
+                continue;
+            }
+            let blocked = |n: usize| self.restricted_turns.contains(&[i, i, n]);
+            let motor = !lane.closed_motor
+                && !lane.bicycle_only
+                && lane
+                    .successors
+                    .iter()
+                    .all(|&n| blocked(n) || lanes[n].closed_motor || lanes[n].bicycle_only);
+            let cycle = !lane.closed_cycle
+                && lane
+                    .successors
+                    .iter()
+                    .all(|&n| blocked(n) || lanes[n].closed_cycle);
+            if motor || cycle {
+                stack.extend(lane.predecessors.iter().copied());
+                self.driving_lanes[i].closed_motor |= motor;
+                self.driving_lanes[i].closed_cycle |= cycle;
+            }
+        }
+    }
+}

@@ -1,24 +1,11 @@
 import { useLayoutEffect, useRef } from 'react'
 import { CanvasTexture, SRGBColorSpace, type MeshBasicMaterial } from 'three'
-import type { BoardFace, SignalMarker3D, TrafficSign } from '@/generated'
+import type { SignalMarker3D, TrafficSign } from '@/generated'
 
-export const signCodes: Record<string, BoardFace> = {
-    '205': 'yield',
-    '206': 'stop',
-    '267': 'no_entry',
-    '286': 'no_parking',
-    '283': 'no_stopping',
-    '222': 'keep_right',
-    '209-30': 'straight_only',
-    '237': 'cycle_path',
-    '314': 'parking',
-    '350': 'pedestrian_crossing',
-}
-export type SignFace = TrafficSign | { kind: BoardFace }
+export type SignFace = TrafficSign
 export function staticFace(s: SignalMarker3D): SignFace | undefined {
     if (s.dynamic || s.stop_line) return
-    const kind = Object.hasOwn(signCodes, s.signal_type) ? signCodes[s.signal_type] : undefined
-    return s.sign ?? (kind ? { kind } : undefined)
+    return s.sign ?? undefined
 }
 type Face = SignFace | { kind: 'walk' | 'wait' }
 const cache = new Map<string, { texture: CanvasTexture; users: number }>()

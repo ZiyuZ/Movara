@@ -153,6 +153,9 @@ impl World {
             ));
         }
         let enabled = mode != ControlMode::CoreRuleCruise;
+        if enabled {
+            self.traffic.vehicles[index].curb_remaining = 0.;
+        }
         if !enabled
             && self.ego.mode == ControlMode::ExternalControl
             && self.traffic.vehicles[index].speed < 0.

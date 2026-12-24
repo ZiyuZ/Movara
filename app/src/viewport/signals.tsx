@@ -8,7 +8,13 @@ import { toThree } from '@/lib/coords'
 import { selectJunction } from '@/store/camera'
 import { useUI } from '@/store/uiStore'
 import type { MapProps } from './RoadNetworkMesh'
-export function phase(s: SignalMarker3D, id: number | undefined, snap?: Lights, leftOnly = false) {
+export function phase(
+    s: SignalMarker3D,
+    id: number | undefined,
+    snap?: Lights,
+    leftOnly = false,
+    lane?: import('@/generated').LaneKey,
+) {
     if (!snap || !s.dynamic || !s.signal_group) return
     const j = snap.junction_signals.find((j) => j.junction_id === id)
     if (j?.phasing_scheme === 'ProtectedLeft' && leftOnly)
@@ -23,7 +29,7 @@ export function phase(s: SignalMarker3D, id: number | undefined, snap?: Lights, 
                 : Math.cos(s.heading) > 0
                   ? 'West'
                   : 'East')
-        return approachLamp(j, direction, leftOnly)
+        return approachLamp(j, direction, leftOnly, lane)
     }
     const pair = j ?? snap.signals
     if (!pair) return

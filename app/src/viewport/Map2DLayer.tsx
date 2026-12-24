@@ -219,6 +219,7 @@ function MapSymbols({ view, center, amount }: MapProps & { amount: React.RefObje
                         id,
                         anchor,
                         left,
+                        heads: lanes.map((l) => ({ lane: l, p: toThree(l.position).sub(center) })),
                         leftOffset: offset(true),
                         rightOffset: offset(false),
                         through: !left || lanes.some((l) => !l.left_turn_only),
@@ -278,7 +279,7 @@ function MapSymbols({ view, center, amount }: MapProps & { amount: React.RefObje
         const lamps = lightState(mode, snap)
         const total =
             points.length +
-            groups.length * 2 +
+            groups.reduce((n, g) => n + Math.max(2, g.heads.length), 0) +
             (snap?.entities.length ?? 0) +
             (snap?.hazards.length ?? 0)
         if (total > requested.current) {
@@ -287,9 +288,32 @@ function MapSymbols({ view, center, amount }: MapProps & { amount: React.RefObje
         }
         for (const { p, id } of points)
             put('center', colors.center, p, Math.max(0.65, 6 * px), undefined, 0, id)
-        for (const { s, id, anchor, left, leftOffset, rightOffset, through } of groups) {
+        for (const { s, id, anchor, left, leftOffset, rightOffset, through, heads } of groups) {
             const owner = id === undefined ? undefined : -1 - id
             const size = Math.max(1.12, px * 13)
+            if (
+                heads.length &&
+                lamps?.junction_signals.some(
+                    (j) =>
+                        j.junction_id === id && j.timing.stages.some((st) => st.held_lanes.length),
+                )
+            ) {
+                const width = Math.min(2.55, size)
+                for (const { lane, p } of heads) {
+                    const color = phase(s, id, lamps, lane.left_turn_only, lane.key)
+                    put('housing', dark, p, width, width, s.heading, owner)
+                    put(
+                        lane.left_turn_only ? 'turn' : 'through',
+                        color ? light[color] : inactive,
+                        p,
+                        width * 0.96,
+                        width * 0.96,
+                        s.heading,
+                        owner,
+                    )
+                }
+                continue
+            }
             const paired =
                 left &&
                 through &&

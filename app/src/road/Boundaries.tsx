@@ -196,6 +196,9 @@ export function TurnEditor({ j, editor }: { j: JunctionSummary; editor: RoadEdit
                                     size="xs"
                                     variant={turn.allowed ? 'secondary' : 'outline'}
                                     title={
+                                        (turn.allowed && !turn.permitted
+                                            ? t('Restricted by signs') + ' · '
+                                            : '') +
                                         (turn.manual ? t('Remove connection') + ' ' : '') +
                                         '→ ' +
                                         turn.to +
@@ -203,7 +206,13 @@ export function TurnEditor({ j, editor }: { j: JunctionSummary; editor: RoadEdit
                                         laneName(turn.target)
                                     }
                                     aria-pressed={turn.allowed}
-                                    className={turn.allowed ? '' : 'text-destructive line-through'}
+                                    className={
+                                        turn.allowed
+                                            ? turn.permitted
+                                                ? ''
+                                                : 'text-amber-600 line-through'
+                                            : 'text-destructive line-through'
+                                    }
                                     onFocus={() => highlight(turn)}
                                     onBlur={() => highlight()}
                                     onMouseEnter={() => highlight(turn)}

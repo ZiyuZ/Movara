@@ -1,3 +1,4 @@
+import { CurbStops } from './CurbStops'
 import { useUI } from '@/store/uiStore'
 import { SignalInspector } from './SignalStudio'
 import { PlanEvents, PlanEventEditor } from '@/events/PlanEvents'
@@ -413,6 +414,7 @@ export function TrafficInspector({ data }: Props) {
                                 state={state}
                                 editor={e}
                             />
+                            <CurbStops editor={e} />
                             <PlanFields
                                 key={state.plans.active}
                                 hasPlaza={!!data.network.data?.plaza_walks?.length}

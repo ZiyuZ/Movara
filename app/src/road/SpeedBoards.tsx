@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import type { RoadSummary, SpeedBoard, NetworkView, BoardFace } from '@/generated'
-import { staticFace, thumbnail, signCodes } from '@/viewport/signFaces'
+import { staticFace, thumbnail } from '@/viewport/signFaces'
 import type { RoadEditor } from './useRoad'
 import { Choice, Numeric } from '@/traffic/Fields'
 import { Button } from '@/components/ui/button'
@@ -27,7 +27,16 @@ export function BoardSymbols({ view, center }: { view: NetworkView; center: Vect
 const signs: (BoardFace | 'speed_limit' | 'end_speed_limit')[] = [
     'speed_limit',
     'end_speed_limit',
-    ...Object.values(signCodes),
+    'yield',
+    'stop',
+    'no_entry',
+    'no_parking',
+    'no_stopping',
+    'keep_right',
+    'straight_only',
+    'cycle_path',
+    'parking',
+    'pedestrian_crossing',
 ]
 export function SpeedBoards({ editor, road: r }: { editor: RoadEditor; road: RoadSummary }) {
     const { t } = useTranslation(),

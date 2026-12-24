@@ -1,3 +1,4 @@
+import { Transition } from './Transition'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { create } from 'zustand'
@@ -180,6 +181,7 @@ export function Templates({ editor, road }: { editor: RoadEditor; road: RoadSumm
                     set={choose}
                 />
                 <Diagram s={s} />
+                <Transition key={road.id} road={road} editor={editor} section={s} />
                 <p className="field-note">
                     {s.left} + {s.right} · {Array.from(new Set(s.widths)).join(' / ')} m ·{' '}
                     {t('Sidewalks')} {s.walk_widths.join(' / ')} m · {t('Cycle lanes')}{' '}

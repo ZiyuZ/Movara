@@ -138,10 +138,7 @@ impl World {
 pub(super) fn red_or_yellow(lane: &DirectedLane, signals: &JunctionSignalController) -> bool {
     lane.signal_junction_id
         .zip(lane.signal_group)
-        .is_some_and(|(id, group)| {
-            signals.lane_color(id, group, lane.approach_direction, lane.left_turn_only)
-                != SignalColor::Green
-        })
+        .is_some_and(|(id, group)| signals.lane_color(id, group, lane) != SignalColor::Green)
 }
 
 pub(super) type Occupant = (u64, f64, f64);

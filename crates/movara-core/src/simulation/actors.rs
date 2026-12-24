@@ -228,6 +228,7 @@ pub struct LongitudinalStep {
 /// Lightweight deterministic road-following vehicle managed by [`World`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Vehicle {
+    pub(super) curb_remaining: f64,
     #[serde(default)]
     pub planned: Option<usize>,
     pub id: u64,

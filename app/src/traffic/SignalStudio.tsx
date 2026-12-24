@@ -23,7 +23,7 @@ import type { WorkspaceData } from '@/shell/useWorkspace'
 import { navigate, selectJunction } from '@/store/camera'
 import { diagnostic } from '@/i18n'
 import { Choice, TimingFields } from './Fields'
-import { movementColor, useSignalPreview } from './signalPreview'
+import { approachLamp, movementColor, sameLane, useSignalPreview } from './signalPreview'
 import { StageEditor } from './StageEditor'
 import './signal.css'
 
@@ -64,6 +64,30 @@ export function SignalInspector({ data, id, timing }: Props) {
     const others = Object.keys(state.timings).filter((k) => Number(k) !== id)
     const patch = timingPatch({ data, id, timing })
     const from = others.includes(source) ? source : others[0]
+    const markers = data.network.data?.signals.filter((m) => m.dynamic) ?? []
+    // A lane index is local to its source junction. Copy by approach and lane rank only.
+    function copiedTiming() {
+        if (!from) return
+        const copy = structuredClone(state!.timings[from])
+        copy.offset_s = timing.offset_s
+        for (const stage of copy.stages)
+            for (const [i, key] of stage.held_lanes.entries()) {
+                const marker = markers.find(
+                    (m) =>
+                        m.junction_id === Number(from) &&
+                        m.approach_lanes?.some((l) => sameLane(l.key, key)),
+                )
+                if (!marker?.approach) return
+                const candidates = markers
+                    .filter((m) => m.junction_id === id && m.approach === marker.approach)
+                    .flatMap((m) => m.approach_lanes ?? [])
+                    .filter((l) => Math.abs(l.key.lane_id) === Math.abs(key.lane_id))
+                if (candidates.length !== 1) return
+                stage.held_lanes[i] = candidates[0].key
+            }
+        return copy
+    }
+    const copy = copiedTiming()
     return (
         <>
             <div className="flex items-center justify-between">
@@ -129,8 +153,9 @@ export function SignalInspector({ data, id, timing }: Props) {
                         className="w-full"
                         size="xs"
                         variant="outline"
-                        disabled={pending}
-                        onClick={() => patch({ ...state.timings[from], offset_s: timing.offset_s })}
+                        disabled={pending || !copy}
+                        title={!copy ? t('Different approaches') : undefined}
+                        onClick={() => copy && patch(copy)}
                     >
                         <Copy />
                         {t('Copy keeping offset')}
@@ -316,6 +341,45 @@ export default function SignalStudio({ data, id, timing }: Props) {
             <div className="signal-studio">{diagnostic(program.error)}</div>
         ) : null
     const custom = timing.phasing_scheme === 'Custom'
+    const tracks = channels(timing).flatMap((k) => {
+        const index = [
+            'north_approach',
+            'south_approach',
+            'east_approach',
+            'west_approach',
+            'leftN',
+            'leftS',
+            'leftE',
+            'leftW',
+        ].indexOf(k)
+        const direction = (['North', 'South', 'East', 'West'] as const)[index % 4]
+        const heads =
+            index < 0
+                ? []
+                : (data.network.data?.signals ?? [])
+                      .filter((m) => m.junction_id === id && m.approach === direction)
+                      .flatMap((m) => m.approach_lanes ?? [])
+                      .filter((l) => l.left_turn_only === index >= 4)
+        if (
+            custom &&
+            heads.some((l) =>
+                timing.stages.some((s) => s.held_lanes.some((v) => sameLane(v, l.key))),
+            )
+        )
+            return heads.map((l) => ({
+                key: k + l.lane_index,
+                name: t(labels[k]) + ' · ' + l.key.lane_id,
+                color: (s: JunctionSignalSnapshot) =>
+                    approachLamp(s, direction, l.left_turn_only, l.key),
+            }))
+        return [
+            {
+                key: k,
+                name: t(labels[k]),
+                color: (s: JunctionSignalSnapshot) => channelColor(s, k),
+            },
+        ]
+    })
     const greens = intervals.filter((v) => v.s.phase.endsWith('Green'))
     const active = greens.findLastIndex((v) => v.start <= elapsed + 1e-8)
     function move(delta: number) {
@@ -512,28 +576,23 @@ export default function SignalStudio({ data, id, timing }: Props) {
                         </button>
                     ))}
                 </div>
-                {channels(timing).map((k) => (
-                    <div className="contents" key={k}>
+                {tracks.map(({ key, name, color }) => (
+                    <div className="contents" key={key}>
                         <span className="truncate">
-                            <i style={{ background: lamp(channelColor(snapshot, k)) }} />
-                            {t(labels[k])}
+                            <i style={{ background: lamp(color(snapshot)) }} />
+                            {name}
                         </span>
                         <div className="intervals lamps">
                             {intervals.map(({ s, duration, start }) => (
                                 <button
                                     key={start}
-                                    data-color={channelColor(s, k)}
+                                    data-color={color(s)}
                                     style={{
                                         width: (duration / cycle) * 100 + '%',
-                                        background: lamp(channelColor(s, k)),
+                                        background: lamp(color(s)),
                                     }}
                                     title={
-                                        t(labels[k]) +
-                                        ' · ' +
-                                        t(channelColor(s, k)) +
-                                        ' · ' +
-                                        seconds(start) +
-                                        ' s'
+                                        name + ' · ' + t(color(s)) + ' · ' + seconds(start) + ' s'
                                     }
                                     tabIndex={-1}
                                     onClick={() => goto(start)}
@@ -545,7 +604,7 @@ export default function SignalStudio({ data, id, timing }: Props) {
                 <div className="scrub">
                     <div
                         style={{
-                            height: 24 + channels(timing).length * 18,
+                            height: 24 + tracks.length * 18,
                             left: (100 * elapsed) / cycle + '%',
                         }}
                     />

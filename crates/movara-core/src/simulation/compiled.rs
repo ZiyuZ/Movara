@@ -23,6 +23,22 @@ pub struct CompiledMap {
     pub(super) signal_samples: Vec<Vec<Vec3>>,
 }
 impl CompiledMap {
+    pub fn curb_sites(&self) -> impl Iterator<Item = (usize, f64, crate::TrafficSign)> + '_ {
+        self.network
+            .driving_lanes
+            .iter()
+            .filter(|l| {
+                !l.bicycle_only
+                    && !l.is_junction_lane
+                    && l.right_adjacent_lane.is_none()
+                    && l.can_traverse_from(0.)
+            })
+            .flat_map(|l| {
+                self.lane_signs[l.index]
+                    .curb_sites(l.length)
+                    .map(move |(station, rule)| (l.index, station, rule))
+            })
+    }
     pub fn network(&self) -> &RoadNetwork {
         &self.network
     }
@@ -74,7 +90,11 @@ impl CompiledMap {
                     "lane {index} has invalid indexing, geometry, or successors"
                 )));
             }
-            if !lane.bicycle_only && lane.taper_lane.is_none() && !lane.path.zero_width() {
+            if !lane.closed_motor
+                && !lane.bicycle_only
+                && lane.taper_lane.is_none()
+                && !lane.path.zero_width()
+            {
                 let priority = if preferred[index] {
                     0
                 } else if !lane.is_junction_lane && lane.length >= 12.0 {

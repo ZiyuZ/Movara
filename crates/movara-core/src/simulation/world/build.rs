@@ -239,6 +239,27 @@ impl World {
             {
                 return Err(map_error("Vehicle starting point is blocked"));
             }
+            if let Some(stop) = &item.curb_stop {
+                if item.speed_mps != 0.
+                    || !(0.1..=86400.).contains(&stop.seconds)
+                    || network.driving_lanes[lane].right_adjacent_lane.is_some()
+                {
+                    return Err(map_error(
+                        "Choose a stopped vehicle in a curb lane and a valid duration",
+                    ));
+                }
+                match map.lane_signs[lane].curb_rule(s) {
+                    Some(crate::TrafficSign::NoStopping) => {
+                        return Err(map_error("No stopping at this location"));
+                    }
+                    Some(crate::TrafficSign::NoParking) if !stop.loading => {
+                        return Err(map_error("Loading only at this location"));
+                    }
+                    _ => (),
+                }
+                car.curb_remaining = stop.seconds;
+                car.brake_light = true;
+            }
             car.planned = Some(i);
             car.speed = item.speed_mps;
             vehicles.push(car);

@@ -299,16 +299,13 @@ impl World {
         let overhang = station - self.signal_line(lane, length);
         // A moving vehicle that crossed on green may already be straddling
         // the line at the first yellow tick. Never pull a stopped bumper forward.
-        let past_line = overhang > 0.35
-            || (overhang > 0.0
-                && overhang + original.speed * dt > 0.35
-                && lane
-                    .signal_junction_id
-                    .zip(lane.signal_group)
-                    .is_some_and(|(id, group)| {
-                        signals.lane_color(id, group, lane.approach_direction, lane.left_turn_only)
-                            == SignalColor::Yellow
-                    }));
+        let past_line =
+            overhang > 0.35
+                || (overhang > 0.0
+                    && overhang + original.speed * dt > 0.35
+                    && lane.signal_junction_id.zip(lane.signal_group).is_some_and(
+                        |(id, group)| signals.lane_color(id, group, lane) == SignalColor::Yellow,
+                    ));
         let pass_signal =
             (rtor_permitted && model != TrafficModelPreset::CarlaTm) || rush_light || past_line;
         let mut stop_line = if pass_signal { None } else { light_stop(lane) };

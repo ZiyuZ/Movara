@@ -546,7 +546,7 @@ impl World {
         {
             let mut routes: Vec<_> = std::iter::once(lane)
                 .chain(adjacent.clone().filter(|target| permitted(target)))
-                .flat_map(|lane| lane.successors.iter().copied())
+                .flat_map(|lane| self.map.network.motor_successors(lane))
                 .filter(|&index| {
                     self.map.network.driving_lanes[index].is_junction_lane
                         && !self.map.network.driving_lanes[index].bicycle_only
@@ -986,6 +986,13 @@ impl World {
                         seconds.min((front.gap - secure).min(free) / (source_cruise - front.speed));
                 }
                 keep_right = vehicle.lc2013.prefer_right(dt, seconds, acceptance);
+            }
+            if self.signals.lane_signs[lane.index].keep_right(station) && !required && !bypass {
+                if lane.right_adjacent_lane != Some(target.index) {
+                    continue;
+                }
+                keep_right = front_gap > speed * params.time_headway_s + params.min_gap_m
+                    && target_accel >= -params.comfort_decel;
             }
             let priority = if required {
                 2

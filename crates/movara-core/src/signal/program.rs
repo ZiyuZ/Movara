@@ -2,7 +2,7 @@
 use super::*;
 
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SignalStage {
     pub green_s: f64,
@@ -12,6 +12,9 @@ pub struct SignalStage {
     pub left: [bool; 4],
     /// North-south and east-west.
     pub walk: [bool; 2],
+    /// Individual heads held red within a released approach group.
+    #[serde(default)]
+    pub held_lanes: Vec<crate::LaneKey>,
 }
 
 fn invalid(reason: impl Into<String>) -> CoreError {
@@ -22,7 +25,7 @@ fn invalid(reason: impl Into<String>) -> CoreError {
 }
 
 impl SignalStage {
-    fn validate(self, index: usize, minimum: f64) -> Result<(), CoreError> {
+    fn validate(&self, index: usize, minimum: f64) -> Result<(), CoreError> {
         bounded("green_s", self.green_s, minimum, 90.)?;
         let error = |reason: &str| invalid(format!("stage {}: {reason}", index + 1));
         let motor = |axis: usize| (axis * 2..axis * 2 + 2).any(|i| self.through[i] || self.left[i]);
@@ -70,6 +73,51 @@ impl JunctionTiming {
         if self.phasing_scheme != PhasingScheme::Custom {
             return Ok(());
         }
+        for (n, stage) in self.stages.iter().enumerate() {
+            let mut seen = std::collections::HashSet::new();
+            for key in &stage.held_lanes {
+                let Some(lane) = net.driving_lanes.iter().find(|l| {
+                    l.signal_junction_id == Some(id)
+                        && &l.key == key
+                        && l.signal_group.is_some()
+                        && !l.bicycle_only
+                }) else {
+                    return Err(invalid(format!(
+                        "stage {}: unknown signal lane {}:{}",
+                        n + 1,
+                        key.road_id,
+                        key.lane_id
+                    )));
+                };
+                let released = lane.approach_direction.is_some_and(|a| {
+                    if lane.left_turn_only {
+                        stage.left[a.index()]
+                    } else {
+                        stage.through[a.index()]
+                    }
+                });
+                if !released || !seen.insert(key) {
+                    return Err(invalid(format!("stage {}: invalid lane selection", n + 1)));
+                }
+            }
+            if !stage.held_lanes.is_empty()
+                && !stage.walk.contains(&true)
+                && !net.driving_lanes.iter().any(|l| {
+                    l.signal_junction_id == Some(id)
+                        && !l.bicycle_only
+                        && !seen.contains(&l.key)
+                        && l.approach_direction.is_some_and(|a| {
+                            if l.left_turn_only {
+                                stage.left[a.index()]
+                            } else {
+                                stage.through[a.index()]
+                            }
+                        })
+                })
+            {
+                return Err(invalid(format!("stage {}: empty release", n + 1)));
+            }
+        }
         for crossing in net
             .view
             .crosswalks
@@ -99,16 +147,18 @@ impl JunctionTiming {
                 } else {
                     s.through
                 };
-                mask[approach.index()]
+                mask[approach.index()] && !s.held_lanes.contains(&lane.key)
             });
             if !served {
                 return Err(invalid(format!(
-                    "missing green for {approach:?} {}",
+                    "missing green for {approach:?} {} ({}:{})",
                     if lane.left_turn_only {
                         "left"
                     } else {
                         "through"
-                    }
+                    },
+                    lane.key.road_id,
+                    lane.key.lane_id
                 )));
             }
         }

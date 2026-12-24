@@ -27,6 +27,15 @@ pub struct PlacedVehicle {
     pub start: Location,
     pub speed_mps: f64,
     pub exit: Option<LaneKey>,
+    /// Optional voluntary curb occupation at the initial position.
+    #[serde(default)]
+    pub curb_stop: Option<CurbStop>,
+}
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CurbStop {
+    pub seconds: f64,
+    pub loading: bool,
 }
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -124,6 +133,9 @@ impl Location {
             .ok_or_else(|| map_error("Missing vehicle lane"))?;
         if !d.is_finite() || d > 4. {
             return Err(map_error("Reposition the vehicle on its lane"));
+        }
+        if lane.closed_motor {
+            return Err(map_error("The vehicle lane is closed to motor traffic"));
         }
         Ok((lane.index, s))
     }

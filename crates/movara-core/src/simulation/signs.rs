@@ -213,7 +213,9 @@ impl LaneSigns {
                 TrafficSign::EndSpeedLimit if distance > 0. => {
                     (lane.speed_limit_at(marker.station), distance)
                 }
-                TrafficSign::FlashingYellow if distance >= -WARNING_RANGE => {
+                TrafficSign::FlashingYellow | TrafficSign::PedestrianCrossing
+                    if distance >= -WARNING_RANGE =>
+                {
                     (WARNING_SPEED, (distance - WARNING_RANGE).max(0.0))
                 }
                 _ => continue,
@@ -221,6 +223,38 @@ impl LaneSigns {
             limit = limit.min((target * target + 2.0 * decel * ahead).sqrt());
         }
         limit
+    }
+
+    pub(super) fn keep_right(&self, station: f64) -> bool {
+        self.markers.iter().any(|m| {
+            m.sign == TrafficSign::KeepRight && (-12.0..=75.0).contains(&(m.station - station))
+        })
+    }
+
+    pub(super) fn curb_sites(&self, length: f64) -> impl Iterator<Item = (f64, TrafficSign)> + '_ {
+        self.markers.iter().filter_map(move |m| {
+            let station = m.station + 5.;
+            (station < length - 3.
+                && matches!(
+                    m.sign,
+                    TrafficSign::Parking | TrafficSign::NoParking | TrafficSign::NoStopping
+                )
+                && self.curb_rule(station) == Some(m.sign))
+            .then_some((station, m.sign))
+        })
+    }
+    pub(super) fn curb_rule(&self, station: f64) -> Option<TrafficSign> {
+        self.markers
+            .iter()
+            .rev()
+            .find(|m| {
+                m.station <= station
+                    && matches!(
+                        m.sign,
+                        TrafficSign::Parking | TrafficSign::NoParking | TrafficSign::NoStopping
+                    )
+            })
+            .map(|m| m.sign)
     }
 
     pub fn carla_tm_target(&self, car: &Vehicle, s: f64, target: f64, offset: f64) -> f64 {
@@ -236,7 +270,8 @@ impl LaneSigns {
             let minimum = match marker.sign {
                 TrafficSign::Stop | TrafficSign::Yield => 10. / 3.6,
                 TrafficSign::SpeedLimit { mps } => car.carla_tm_cruise(mps, offset),
-                TrafficSign::FlashingYellow | TrafficSign::EndSpeedLimit => continue,
+                TrafficSign::PedestrianCrossing => WARNING_SPEED,
+                _ => continue,
             };
             cap = cap.min(landmark_speed(target, minimum, marker.station - s));
         }

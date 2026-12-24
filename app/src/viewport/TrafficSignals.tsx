@@ -107,13 +107,21 @@ function equipment(props: MapProps, fixtures: Fixture[]) {
         add(poles, 0, 0.065, 0, d * 2.45, 0.13, d * 2.45)
         add(poles, 0, 0.18, 0, d * 1.52, 0.15, d * 1.52)
     }
-    function head(f: Fixture, x: number, h: number, k: number, leftOnly = false) {
+    function head(
+        f: Fixture,
+        x: number,
+        h: number,
+        k: number,
+        lane?: import('@/generated').SignalLane,
+    ) {
         add(boxes, x, h, 0.14, 0.48 * k, 1.28 * k, 0.3)
         for (const [i, name] of bulbs.entries()) {
             const y = h + (1 - i) * 0.396 * k
             add(visors, x, y, 0.29 + 0.068 * k, k, k, k)
             add(lenses, x, y, 0.298, 0.16 * k, 0.16 * k, 1, (snap) =>
-                phase(f.s, f.id, snap, leftOnly) === name ? colors[name] : off,
+                phase(f.s, f.id, snap, lane?.left_turn_only, lane?.key) === name
+                    ? colors[name]
+                    : off,
             )
         }
     }
@@ -163,7 +171,7 @@ function equipment(props: MapProps, fixtures: Fixture[]) {
             if (!near) continue
             base(near, s.heading, id)
             pole(f.height, 0.134)
-            head(f, 0, f.height, 1, s.approach_lanes?.[0]?.left_turn_only)
+            head(f, 0, f.height, 1, s.approach_lanes?.[0])
             continue
         }
         // Rebase the suspended heads so they remain above the incoming lane axes.
@@ -176,7 +184,7 @@ function equipment(props: MapProps, fixtures: Fixture[]) {
         add(poles, (start + end) / 2, 6.93, 0, 0.18, end - start, 0.18, undefined, Math.PI / 2)
         for (const [i, x] of lanes.entries()) {
             add(poles, x, 6.57, 0, 0.084, 0.7, 0.084)
-            head(f, x, 6.05, 1.12, s.approach_lanes?.[i].left_turn_only)
+            head(f, x, 6.05, 1.12, s.approach_lanes?.[i])
         }
     }
     for (const l of crossingLamps(props.view, props.center)) {
