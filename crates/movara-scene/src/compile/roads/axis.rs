@@ -40,7 +40,15 @@ pub(crate) fn validate_axis(r: &AuthoredRoad) -> Result<[(f64, f64); 2], CoreErr
         || !r.bank_angles.is_empty()
         || !r.lateral_surface.is_flat()
         || !r.lane_offsets.is_empty()
-        || !r.signals.is_empty()
+        || r.signals.iter().any(|s| {
+            s.dynamic
+                || s.approach.is_some()
+                || !matches!(s.orientation.as_str(), "+" | "-")
+                || !matches!(
+                    (s.signal_type.as_str(), s.value),
+                    ("274", Some(_)) | ("278", None)
+                )
+        })
         || !r.signal_references.is_empty()
         || !r.infrastructure.is_empty()
         || r.junction_id.is_some()

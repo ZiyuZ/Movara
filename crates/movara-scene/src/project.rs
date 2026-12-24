@@ -24,7 +24,8 @@ use history::{HistoryEntry, HistoryOp, Inverse};
 
 use crate::model::{
     ApproachControl, ApproachLayout, ApproachSign, AuthoredRoad, JunctionControl, JunctionGeometry,
-    JunctionSettings, MovementRule, ProjectLayout, ReferenceControl, RoadSpan, RoadTangent,
+    JunctionSettings, MovementCurve, MovementRule, ProjectLayout, ReferenceControl, RoadSpan,
+    RoadTangent,
 };
 pub use access::{AccessMovement, AccessPreview};
 pub use build::{SceneBuild, TurnAdjustment};
@@ -228,6 +229,9 @@ impl RoadProject {
         crate::compile::resolve(&self.layout, &self.controls, &self.junction_ids)
     }
 
+    pub fn junction_curves(&self, id: &str) -> &[MovementCurve] {
+        self.controls.get(id).map_or(&[], |s| s.curves.as_slice())
+    }
     pub fn junction_approaches(&self, id: &str) -> &[ApproachLayout] {
         self.controls
             .get(id)

@@ -53,6 +53,10 @@ pub struct RoadSummary {
     median_guardrail: bool,
     bike_guardrail: bool,
     crossing: bool,
+    speed_boards: Vec<movara_scene::model::SpeedBoard>,
+    crossing_width: Option<f64>,
+    crossings: Vec<[f64; 2]>,
+    walk_widths: [f64; 2],
     profile: Option<ProfileGuide>,
     speed_mps: Option<f64>,
     imported: bool,
@@ -85,6 +89,7 @@ pub struct LaneContact {
     lane: i32,
     incoming: bool,
     point: Vec3,
+    heading: f64,
 }
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Serialize)]
@@ -115,6 +120,8 @@ pub struct JunctionSummary {
     center: Vec3,
     control: Option<JunctionControl>,
     geometry: Option<JunctionGeometry>,
+    layouts: Vec<movara_scene::ApproachLayout>,
+    curves: Vec<movara_scene::MovementCurve>,
     signalized: bool,
     read_only: bool,
     approaches: Vec<String>,
@@ -269,6 +276,19 @@ impl RoadSummary {
             median_guardrail: r.median_guardrail,
             bike_guardrail: r.bike_guardrail,
             crossing: r.junction_crosswalk_width.is_some(),
+            speed_boards: r.speed_boards(),
+            crossing_width: r.junction_crosswalk_width,
+            crossings: if imported {
+                vec![]
+            } else {
+                r.objects.iter().map(|w| [w.s, w.width]).collect()
+            },
+            walk_widths: [&section.left, &section.right].map(|ls| {
+                ls.iter()
+                    .find(|l| l.lane_type == "sidewalk")
+                    .and_then(|l| l.widths.first())
+                    .map_or(0., |w| w.a)
+            }),
             profile: b.topology.profile_guide(r),
             speed_mps,
             imported,
@@ -319,6 +339,8 @@ impl RoadState {
                     center,
                     control: None,
                     geometry: None,
+                    layouts: vec![],
+                    curves: vec![],
                     signalized: net
                         .signalized_junctions
                         .iter()
@@ -386,6 +408,14 @@ impl RoadState {
                             if let Some(&point) = pos {
                                 contacts.push(LaneContact {
                                     station: arm.station,
+                                    heading: if incoming {
+                                        lane.polyline.windows(2).next_back()
+                                    } else {
+                                        lane.polyline.windows(2).next()
+                                    }
+                                    .map_or(0., |pair| {
+                                        (pair[1].y - pair[0].y).atan2(pair[1].x - pair[0].x)
+                                    }),
                                     road: arm.key.road.clone(),
                                     visit: arm.key.visit,
                                     lane: lane.key.lane_id,
@@ -411,6 +441,8 @@ impl RoadState {
                     index,
                     center,
                     control: p.junction_control(id),
+                    layouts: p.junction_approaches(id).to_vec(),
+                    curves: p.junction_curves(id).to_vec(),
                     geometry: (!approaches.is_empty())
                         .then(|| p.junction_geometry(id).unwrap_or_default()),
                     signalized: net

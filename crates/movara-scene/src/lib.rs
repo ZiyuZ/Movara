@@ -7,7 +7,7 @@ mod project;
 pub use compile::construction::straight_road;
 pub use model::{
     ApproachControl, ApproachLayout, ApproachSign, AuthoredLane, AuthoredRoad, AuthoredSection,
-    JunctionControl, JunctionGeometry, MovementRule, ProjectLayout, RoadSpan,
+    JunctionControl, JunctionGeometry, MovementCurve, MovementRule, ProjectLayout, RoadSpan,
 };
 
 pub use boundary::{BoundaryInterval, BoundaryKey, BoundaryRole};

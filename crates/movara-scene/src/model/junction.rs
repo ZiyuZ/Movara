@@ -74,6 +74,7 @@ impl JunctionGeometry {
 }
 
 /// Geometry of one incoming arm, addressed independently of compiled cuts.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ApproachLayout {
@@ -99,11 +100,22 @@ pub struct MovementRule {
     pub target: i32,
 }
 
+/// Cubic control distances from the source and destination along the lane tangents.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MovementCurve {
+    pub link: MovementRule,
+    pub handles: [f64; 2],
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct JunctionSettings {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub approaches: Vec<ApproachLayout>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub curves: Vec<MovementCurve>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub links: BTreeSet<MovementRule>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -243,6 +243,12 @@ pub(super) fn connect(
     arms.sort_by(|a, b| a.bearing.total_cmp(&b.bearing));
     let mut prohibited = settings.map(|s| s.prohibited.clone()).unwrap_or_default();
     let mut links = settings.map(|s| s.links.clone()).unwrap_or_default();
+    let mut curves = std::collections::BTreeMap::new();
+    for c in settings.into_iter().flat_map(|s| &s.curves) {
+        if curves.insert(&c.link, c.handles).is_some() {
+            return Err(invalid("Use one curve per lane connection"));
+        }
+    }
     let same_axis = |a: &Arm, b: &Arm| a.source.id == b.source.id && a.visit == b.visit;
     let branch = |a: &Arm| arms.iter().filter(|b| same_axis(a, b)).count() == 1;
     // Each pair of adjacent arms shares a pedestrian corner, even if the
@@ -383,14 +389,16 @@ pub(super) fn connect(
                 };
                 for target in 1..=outgoing as i32 {
                     let dst = -b.inbound * target;
-                    let custom = !links.is_empty()
-                        && links.remove(&crate::model::MovementRule {
+                    let key = (!links.is_empty() || !curves.is_empty()).then(|| {
+                        crate::model::MovementRule {
                             visits: [a.visit, b.visit],
                             from: a.source.id.clone(),
                             lane: src,
                             to: b.source.id.clone(),
                             target: dst,
-                        });
+                        }
+                    });
+                    let custom = key.as_ref().is_some_and(|k| links.remove(k));
                     if !custom && !automatic.contains(&target) {
                         continue;
                     }
@@ -399,7 +407,11 @@ pub(super) fn connect(
                             "This lane connection is already generated automatically",
                         ));
                     }
-                    if straight {
+                    if let Some(handles) = key.as_ref().and_then(|k| curves.remove(k)) {
+                        let geometry = connectors::guided_path(from, src, to, dst, handles)?;
+                        let link = connection_road(&junction.id, from, src, to, dst, geometry);
+                        record_connection(junction, out, from, src, link);
+                    } else if straight {
                         let connector = connection_road(
                             &junction.id,
                             from,
@@ -475,6 +487,11 @@ pub(super) fn connect(
             }
             direction_arrow(&mut roads[a.road], src, allowed)?;
         }
+    }
+    if !curves.is_empty() {
+        return Err(invalid(
+            "Reset the edited connector before removing its lane",
+        ));
     }
     if let Some(link) = links.first() {
         return Err(invalid(format!(

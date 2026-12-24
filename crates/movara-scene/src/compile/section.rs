@@ -69,6 +69,14 @@ pub(crate) fn set_crossings(
     {
         return Err(invalid("Use a crosswalk width of 0.5 to 12 m"));
     }
+    let mut spans: Vec<_> = points
+        .iter()
+        .map(|[s, w]| (s - w / 2., s + w / 2.))
+        .collect();
+    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+    if spans.windows(2).any(|p| p[0].1 > p[1].0) {
+        return Err(invalid("Separate overlapping crosswalks"));
+    }
     road.junction_crosswalk_width = auto_width;
     road.objects = walks;
     Ok(())
@@ -376,4 +384,78 @@ pub(crate) fn finish_walks(part: &mut AuthoredRoad) -> Result<(), CoreError> {
         walk.t = (left - right) / 2.;
     }
     Ok(())
+}
+
+/// Regenerate the lateral position against the actual cross section after every cut.
+pub(crate) fn speed_boards(
+    road: &AuthoredRoad,
+    boards: &[crate::model::SpeedBoard],
+) -> Result<Vec<movara_core::road_layout::SignalSpec>, CoreError> {
+    let mut order = boards.to_vec();
+    order.sort_by(|a, b| {
+        a.side
+            .cmp(&b.side)
+            .then_with(|| a.station.total_cmp(&b.station))
+    });
+    if order
+        .windows(2)
+        .any(|p| p[0].side == p[1].side && p[1].station - p[0].station < 1.)
+    {
+        return Err(invalid("Space signs on the same side at least 1 m apart"));
+    }
+    boards
+        .iter()
+        .enumerate()
+        .map(|(i, b)| {
+            let s = b.station;
+            if !(0. ..=road.length).contains(&s)
+                || !matches!(b.side, -1 | 1)
+                || b.kph.is_some_and(|v| !(5. ..=160.).contains(&v))
+            {
+                return Err(invalid("Check sign station, side and speed (5–160 km/h)"));
+            }
+            let section = road
+                .lane_sections
+                .first()
+                .ok_or_else(|| invalid("Missing lane section"))?;
+            let lanes = if b.side > 0 {
+                &section.left
+            } else {
+                &section.right
+            };
+            if !lanes
+                .iter()
+                .any(|l| l.lane_type == "driving" && width_at(l, s) > 0.1)
+            {
+                return Err(invalid("Place speed signs beside an active carriageway"));
+            }
+            let (name, code) = if b.kph.is_some() {
+                ("Speed limit", "274")
+            } else {
+                ("End speed limit", "278")
+            };
+            Ok(movara_core::road_layout::SignalSpec {
+                details: Default::default(),
+                dependencies: vec![],
+                temporary: false,
+                invalidated: false,
+                approach: None,
+                stop_line: false,
+                id: format!("{}:limit:{i}", road.id),
+                name: name.into(),
+                s,
+                t: f64::from(b.side) * (carriageway(lanes, s) + 0.65),
+                z_offset: 0.,
+                h_offset: 0.,
+                orientation: if b.side > 0 { "-" } else { "+" }.into(),
+                dynamic: false,
+                signal_type: code.into(),
+                country: "DE".into(),
+                subtype: String::new(),
+                value: b.kph,
+                unit: b.kph.map(|_| "km/h".into()),
+                validity: vec![],
+            })
+        })
+        .collect()
 }

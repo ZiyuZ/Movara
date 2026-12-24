@@ -106,7 +106,10 @@ pub enum LayoutEdit {
         id: String,
         control: Option<JunctionControl>,
     },
-    #[cfg_attr(feature = "ts-export", ts(skip))]
+    JunctionCurves {
+        id: String,
+        curves: Vec<MovementCurve>,
+    },
     JunctionApproaches {
         id: String,
         approaches: Vec<ApproachLayout>,
@@ -153,6 +156,9 @@ pub enum LayoutEdit {
         radii: Vec<Option<f64>>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         tangents: Vec<Option<RoadTangent>>,
+    },
+    ExplicitPath {
+        id: String,
     },
     InsertRoadPoint {
         id: String,
@@ -257,6 +263,10 @@ pub enum LayoutEdit {
         road: String,
         lane: i32,
         points: Vec<[f64; 2]>,
+    },
+    SpeedBoards {
+        id: String,
+        boards: Vec<crate::model::SpeedBoard>,
     },
     RoadCrosswalks {
         id: String,

@@ -7,7 +7,17 @@ import * as api from '@/api/http'
 import { i18n } from '@/i18n'
 import { editFeedback, editHint } from '@/store/notices'
 
-export type RoadTool = 'select' | 'draw' | 'ring' | 'split' | 'taper' | 'prepend' | 'extend'
+export type RoadTool =
+    | 'select'
+    | 'draw'
+    | 'ring'
+    | 'split'
+    | 'taper'
+    | 'prepend'
+    | 'extend'
+    | 'insert'
+    | 'crosswalk'
+    | 'board'
 export function roadShortcut(e: KeyboardEvent) {
     if (e.defaultPrevented || e.isComposing || useUI.getState().palette) return false
     const selector =
@@ -42,6 +52,8 @@ export function useRoad(project: ProjectInfo | undefined, active: boolean) {
     })
     const state = query.data
     const [tool, setTool] = useState<RoadTool>('select')
+    const [curve, setCurve] = useState<string>()
+    const [anchor, setAnchor] = useState<number>()
     const [linkStart, setLinkStart] = useState<LaneContact | null>()
     const [profileOpen, showProfile] = useState(false)
     const [selected, select] = useState<string>()
@@ -49,6 +61,10 @@ export function useRoad(project: ProjectInfo | undefined, active: boolean) {
         left: 1,
         right: 1,
         crossing: true,
+        crossWidth: 3,
+        boardSide: -1,
+        limitEnd: false,
+        kph: 40,
         curve: false,
         to: 2,
         side: -1,
@@ -78,6 +94,10 @@ export function useRoad(project: ProjectInfo | undefined, active: boolean) {
     useEffect(() => {
         if (junctionId !== undefined) select(undefined)
     }, [junctionId])
+    useEffect(() => {
+        setCurve(undefined)
+        setAnchor(undefined)
+    }, [active, id, junctionId, selected, tool])
     useEffect(() => setLinkStart(undefined), [id, active, junctionId, state?.revision])
     useEffect(() => {
         if (tool !== 'select') setLinkStart(undefined)
@@ -118,6 +138,9 @@ export function useRoad(project: ProjectInfo | undefined, active: boolean) {
             else if (road && !next.roads.some((r) => r.id === road.id)) pick()
             if (junction && !next.junctions.some((j) => j.id === junction.id)) pick()
             if (
+                tool === 'board' ||
+                tool === 'insert' ||
+                tool === 'crosswalk' ||
                 tool === 'split' ||
                 tool === 'taper' ||
                 tool === 'ring' ||
@@ -154,7 +177,11 @@ export function useRoad(project: ProjectInfo | undefined, active: boolean) {
                 return
             }
             if (e.repeat) return
-            if (e.key === 'Escape') setLinkStart(undefined)
+            if (e.key === 'Escape') {
+                setLinkStart(undefined)
+                setCurve(undefined)
+                setAnchor(undefined)
+            }
             if (e.key.toLowerCase() === 'r') setTool('draw')
             if (e.key.toLowerCase() === 'v') setTool('select')
             if (e.key === 'Delete' || e.key === 'Backspace') {
@@ -171,6 +198,10 @@ export function useRoad(project: ProjectInfo | undefined, active: boolean) {
         tool,
         setTool,
         options,
+        curve,
+        setCurve,
+        anchor,
+        setAnchor,
         linkStart,
         setLinkStart,
         profileOpen,

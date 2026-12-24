@@ -1,3 +1,4 @@
+import {BoardSymbols} from '@/road/SpeedBoards'
 import { LanePins } from '@/road/LanePins'
 import { EventOverlay } from './EventOverlay'
 import { usePlacement } from '@/events/placement'
@@ -225,6 +226,7 @@ function Network({
             <CameraRig bookmark={bookmark} perspective={camera} view={view} center={center} />
             {(editor?.state || placing || walk || !!points?.length) && (
                 <LabelLayer>
+                    {editor?.state && !street && <BoardSymbols view={view} center={center} />}
                     {editor?.state && <RoadOverlay editor={editor} center={center} />}
                     {editor?.junction && editor.linkStart !== undefined && (
                         <LanePins editor={editor} junction={editor.junction} center={center} />
@@ -234,7 +236,7 @@ function Network({
                     {points?.length ? <Preview points={points} center={center} /> : null}
                 </LabelLayer>
             )}
-            <Junctions view={view} center={center} />
+            <Junctions view={view} center={center} highlight={!editor?.curve} />
             <TurnOverlay center={center} />
             <Map2DLayer {...props} active={!active} amount={amount} />
             <Suspense fallback={null}>

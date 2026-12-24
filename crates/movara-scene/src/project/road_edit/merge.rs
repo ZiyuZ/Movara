@@ -97,6 +97,12 @@ fn reverse(r: &mut AuthoredRoad, reverse_geometry: bool) -> Result<(), CoreError
     r.corner_radii.reverse();
     r.types = road_limits(r);
     reverse_steps(&mut r.spec.types, r.spec.length, |t| &mut t.s);
+    let length = r.length;
+    for sign in &mut r.signals {
+        sign.s = length - sign.s;
+        sign.orientation = if sign.orientation == "+" { "-" } else { "+" }.into();
+        sign.t = -sign.t;
+    }
     let walks = r
         .objects
         .iter()
@@ -246,6 +252,12 @@ pub(in crate::project) fn merge(
     }
     crate::compile::profile::join(&mut result, &a, &b, trim)?;
     let offset = result.length - b.length;
+    let mut boards = a.speed_boards();
+    boards.extend(b.speed_boards().into_iter().map(|mut sign| {
+        sign.station += offset;
+        sign
+    }));
+    result.signals = section::speed_boards(&result, &boards)?;
     let mut walks = section::manual_points(&a);
 
     walks.extend(b.objects.iter().map(|w| [w.s + offset, w.width]));

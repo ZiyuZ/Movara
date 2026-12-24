@@ -48,7 +48,9 @@ export function NumberInput({
             title={t('Drag to adjust')}
             disabled={disabled}
             inputMode="decimal"
-            value={draft ?? value}
+            value={
+                draft ?? Number(value.toFixed(Math.max(3, String(step).split('.')[1]?.length ?? 0)))
+            }
             onChange={(ev) => show(ev.target.value)}
             onPointerDown={(ev) => {
                 if (ev.button !== 0 || !ev.isPrimary || document.activeElement === ev.currentTarget)

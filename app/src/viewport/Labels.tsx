@@ -28,18 +28,20 @@ export function MapLabel({
     className,
     label,
     onPick,
+    onGrab,
     title,
 }: {
     position: Vector3
     className: string
     label?: string
+    onGrab?: (event: PointerEvent) => void
     onPick?: () => void
     title?: string
 }) {
     const scene = useContext(Labels)
     const object = useMemo(
-        () => new CSS2DObject(document.createElement(onPick ? 'button' : 'div')),
-        [!!onPick],
+        () => new CSS2DObject(document.createElement(onPick || onGrab ? 'button' : 'div')),
+        [!!onPick, !!onGrab],
     )
     useLayoutEffect(() => {
         scene?.add(object)
@@ -50,7 +52,8 @@ export function MapLabel({
     useLayoutEffect(() => {
         object.element.className = className
         object.element.title = title ?? ''
-        object.element.style.pointerEvents = onPick ? 'auto' : 'none'
+        object.element.style.pointerEvents = onPick || onGrab ? 'auto' : 'none'
+        object.element.onpointerdown = onGrab ?? null
         object.element.onclick = onPick
             ? (e) => {
                   e.stopPropagation()
@@ -60,7 +63,7 @@ export function MapLabel({
         const text = document.createElement('span')
         text.textContent = label ?? ''
         object.element.replaceChildren(...(label ? [text] : []))
-    }, [object, className, label, onPick, title])
+    }, [object, className, label, onPick, onGrab, title])
     useLayoutEffect(() => {
         object.position.copy(position)
     })

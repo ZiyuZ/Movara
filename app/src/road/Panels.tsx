@@ -1,3 +1,6 @@
+import { SpeedBoards } from './SpeedBoards'
+import { Alignment } from './Alignment'
+import { Walkways } from './Walkways'
 import { LaneProfiles } from './LaneProfiles'
 import { ProfileChart, fixedKnot } from './ProfileChart'
 import { Maximize2 } from 'lucide-react'
@@ -364,6 +367,7 @@ function RoadProperties({ editor, road: r }: { editor: RoadEditor; road: RoadSum
                         }}
                     />
                 </label>
+                <Alignment editor={editor} road={r} />
                 <h4>{t('Cross section')}</h4>
                 <fieldset disabled={r.imported}>
                     {!r.roundabout && (
@@ -514,6 +518,8 @@ function RoadProperties({ editor, road: r }: { editor: RoadEditor; road: RoadSum
                                 {t('Extend end')}
                             </Button>
                         </div>
+                        <Walkways editor={editor} road={r} />
+                        <SpeedBoards editor={editor} road={r} />
                         <LaneProfiles key={r.id} editor={editor} road={r} />
                         <details>
                             <summary>{t('Lane markings')}</summary>

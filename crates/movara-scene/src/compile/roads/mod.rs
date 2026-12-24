@@ -433,6 +433,21 @@ fn resolve_roads(
                 }
             }
             tapers::add_cuts(source, &mut cuts, &mut reserved)?;
+            for sign in &source.signals {
+                if !(0.5..=source.length - 0.5).contains(&sign.s)
+                    || reserved
+                        .iter()
+                        .any(|&(a, b)| sign.s > a - 0.5 && sign.s < b + 0.5)
+                    || source
+                        .objects
+                        .iter()
+                        .any(|w| (sign.s - w.s).abs() < w.width / 2. + 0.5)
+                {
+                    return Err(invalid(
+                        "Keep speed signs clear of road ends, crosswalks and junctions",
+                    ));
+                }
+            }
             for w in &source.objects {
                 let half = 0.5 * w.width + 0.5;
                 if w.s < half
@@ -647,6 +662,18 @@ fn resolve_roads(
                 imports::finish_walks(&mut part, original_objects);
             }
             check_approach_space(&part, original_signals, original_objects)?;
+            if source.auto_junctions
+                && part.signals[..original_signals].iter().any(|sign| {
+                    part.objects.iter().any(|w| {
+                        (w.object_type == "crosswalk" && (w.s - sign.s).abs() < w.width / 2. + 0.5)
+                            || (w.pavement.is_some() && (w.s - sign.s).abs() < 0.5)
+                    })
+                })
+            {
+                return Err(invalid(
+                    "Keep speed signs clear of road ends, crosswalks and junctions",
+                ));
+            }
             trim_dividers(&mut part, original_objects);
             ends[axis][1] = resolved.roads.len();
             spans.insert(part.id.clone(), span);

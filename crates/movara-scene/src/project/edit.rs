@@ -20,6 +20,7 @@ impl LayoutEdit {
         if matches!(
             self,
             Self::RoadLanes { .. }
+                | Self::SpeedBoards { .. }
                 | Self::RoadCycleways { .. }
                 | Self::RoadSidewalks { .. }
                 | Self::RoadLaneCount { .. }
@@ -199,6 +200,17 @@ impl LayoutEdit {
                 crate::compile::profile::set(r, points)?;
                 undo.push(HistoryOp::RoadElevations { id, elevations });
             }
+            Self::ExplicitPath { id } => {
+                let (points, tangents) =
+                    crate::compile::bezier::primitive_controls(&layout.roads[index(&id)?])?;
+                Self::RoadPath {
+                    id,
+                    points,
+                    tangents,
+                    radii: vec![],
+                }
+                .apply(layout, controls, undo, junction_ids)?;
+            }
             Self::InsertRoadPoint { id, station } => {
                 let road = &layout.roads[index(&id)?];
                 if !road.has_reference() {
@@ -261,6 +273,17 @@ impl LayoutEdit {
                     id,
                     control: previous,
                 })
+            }
+            Self::JunctionCurves { id, curves } => {
+                let settings = controls.entry(id.clone()).or_default();
+                let previous = std::mem::replace(&mut settings.curves, curves);
+                if *settings == JunctionSettings::default() {
+                    controls.remove(&id);
+                }
+                undo.push(Self::JunctionCurves {
+                    id,
+                    curves: previous,
+                });
             }
             Self::JunctionApproaches { id, approaches } => {
                 if layout.junctions.iter().any(|j| j.id == id) {
@@ -669,6 +692,19 @@ impl LayoutEdit {
                     lane,
                     points: previous,
                 })
+            }
+            Self::SpeedBoards { id, boards } => {
+                let at = index(&id)?;
+                let road = &mut layout.roads[at];
+                if !road.auto_junctions || road.roundabout {
+                    return Err(invalid("Choose a drawn road for speed signs"));
+                }
+                let previous = road.speed_boards();
+                road.signals = section::speed_boards(road, &boards)?;
+                undo.push(Self::SpeedBoards {
+                    id,
+                    boards: previous,
+                });
             }
             Self::RoadCrosswalks {
                 id,

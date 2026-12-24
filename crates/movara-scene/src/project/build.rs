@@ -209,6 +209,7 @@ impl RoadProject {
                         || edits.iter().any(|e| {
                             matches!(e,
                                 LayoutEdit::JunctionControl { id: k, .. }
+                                | LayoutEdit::JunctionCurves{id:k,..}
                                 | LayoutEdit::JunctionApproaches{id:k,..}
                                 | LayoutEdit::JunctionGeometry { id: k, .. }
                                 | LayoutEdit::JunctionMovements {id:k,..}
@@ -227,6 +228,12 @@ impl RoadProject {
                     inverse.push(LayoutEdit::JunctionControl {
                         id: id.clone(),
                         control: previous.control,
+                    });
+                }
+                if !previous.curves.is_empty() {
+                    inverse.push(LayoutEdit::JunctionCurves {
+                        id: id.clone(),
+                        curves: previous.curves,
                     });
                 }
                 if !previous.approaches.is_empty() {

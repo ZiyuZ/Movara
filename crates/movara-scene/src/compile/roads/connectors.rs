@@ -144,6 +144,46 @@ pub(super) fn connector(
     ))
 }
 
+/// Endpoints and bearings always follow the current physical lane cuts.
+pub(super) fn guided_path(
+    from: &AuthoredRoad,
+    src: i32,
+    to: &AuthoredRoad,
+    dst: i32,
+    handles: [f64; 2],
+) -> Result<Vec<PlanGeometry>, CoreError> {
+    let a = from.eval_lane_center(0, src, if src < 0 { from.length } else { 0. })?;
+    let b = to.eval_lane_center(0, dst, if dst < 0 { 0. } else { to.length })?;
+    if !handles.iter().all(|d| (0.1..=150.).contains(d)) {
+        return Err(invalid("Use connector handles between 0.1 and 150 m"));
+    }
+    let offset = |p: &movara_core::CurveSample3D, d: f64| {
+        [
+            p.position.x + d * p.heading.cos(),
+            p.position.y + d * p.heading.sin(),
+        ]
+    };
+    let mut geometry = Vec::new();
+    crate::compile::bezier::compile(
+        [
+            offset(&a, 0.),
+            offset(&a, handles[0]),
+            offset(&b, -handles[1]),
+            offset(&b, 0.),
+        ],
+        &mut geometry,
+        &mut 0.,
+    )?;
+    let half = a.width.max(b.width) * 0.5;
+    if geometry
+        .iter()
+        .any(|g| matches!(g.kind, PlanGeometryKind::Arc{curvature} if curvature.abs()*half>=1.))
+    {
+        return Err(invalid("Connector radius is too tight for the lane width"));
+    }
+    Ok(geometry)
+}
+
 pub(super) fn tangent_path(
     id: &str,
     a: movara_core::CurveSample3D,

@@ -132,6 +132,14 @@ pub(crate) fn segment(
             v.s_offset = (v.s_offset - start).max(0.);
         }
     }
+    if source.auto_junctions && !source.signals.is_empty() {
+        let mut boards = source.speed_boards();
+        boards.retain(|b| b.station >= start && (b.station < end || end == source.length));
+        for b in &mut boards {
+            b.station -= start;
+        }
+        part.signals = section::speed_boards(&part, &boards)?;
+    }
     Ok(part)
 }
 

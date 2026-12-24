@@ -1,3 +1,5 @@
+import { Connections, changeCurve } from './Connections'
+import { Switch } from '@/components/ui/switch'
 import { manualEdit, laneName } from './LanePins'
 import { navigate } from '@/store/camera'
 import { useEffect, useState } from 'react'
@@ -120,7 +122,14 @@ export function TurnEditor({ j, editor }: { j: JunctionSummary; editor: RoadEdit
         lane.push(m)
     }
     function toggle(m: TurnOption) {
-        if (m.manual) return editor.submit([manualEdit(j, m)])
+        if (m.manual) {
+            const reset = changeCurve(j, m)
+            return editor.submit(
+                reset.curves.length === j.curves.length
+                    ? [manualEdit(j, m)]
+                    : [reset, manualEdit(j, m)],
+            )
+        }
         const prohibited = j.movements
             .filter((v) => (v.id === m.id ? v.allowed : !v.allowed))
             .map((v) => v.id)
@@ -139,6 +148,7 @@ export function TurnEditor({ j, editor }: { j: JunctionSummary; editor: RoadEdit
                             if (editor.linkStart !== undefined)
                                 return editor.setLinkStart(undefined)
                             editor.setTool('select')
+                            editor.setCurve(undefined)
                             editor.setLinkStart(null)
                             navigate('focus')
                         }}
@@ -158,6 +168,7 @@ export function TurnEditor({ j, editor }: { j: JunctionSummary; editor: RoadEdit
                         : t('Pick inlet')}
                 </p>
             )}
+            <Connections j={j} editor={editor} />
             <p className="field-note">{t('Turn help')}</p>
             <fieldset disabled={editor.pending || j.read_only}>
                 {Object.entries(grouped).map(([key, list]) => {
@@ -207,8 +218,32 @@ export function TurnEditor({ j, editor }: { j: JunctionSummary; editor: RoadEdit
 
 export function JunctionLayout({ j, editor }: { j: JunctionSummary; editor: RoadEditor }) {
     const { t } = useTranslation()
-    const geometry = j.geometry
-    if (!geometry || j.read_only) return null
+    const [scope, choose] = useState('all')
+    if (!j.geometry || j.read_only) return null
+    const arms = new Map<string, TurnOption>()
+    for (const m of j.movements) arms.set(JSON.stringify([m.from, m.visit, Math.sign(m.lane)]), m)
+    const arm = arms.get(scope)
+    const road = editor.state?.roads.find((r) => r.id === arm?.from)
+    const prev =
+        arm &&
+        j.layouts.find(
+            (a) => a.road === arm.from && a.visit === arm.visit && a.side === Math.sign(arm.lane),
+        )
+    const geometry = prev?.geometry ?? j.geometry
+    const crossing = prev ? prev.crossing : (road?.crossing_width ?? null)
+    function apply(value: typeof geometry | null, width = crossing) {
+        if (!arm) return editor.submit([{ kind: 'junction_geometry', id: j.id, geometry: value }])
+        const approaches = j.layouts.filter((a) => a !== prev)
+        if (value)
+            approaches.push({
+                road: arm.from,
+                visit: arm.visit,
+                side: Math.sign(arm.lane),
+                geometry: value,
+                crossing: width,
+            })
+        editor.submit([{ kind: 'junction_approaches', id: j.id, approaches }])
+    }
     const fields = [
         ['clearance', 'Junction clearance', 2, 30],
         ['crossing_offset', 'Crosswalk setback', 0, 20],
@@ -218,6 +253,58 @@ export function JunctionLayout({ j, editor }: { j: JunctionSummary; editor: Road
         <details>
             <summary>{t('Junction geometry')}</summary>
             <fieldset disabled={editor.pending}>
+                <Choice
+                    label={t('Geometry scope')}
+                    value={arm ? scope : 'all'}
+                    choices={['all', ...arms.keys()]}
+                    set={(key) => {
+                        choose(key)
+                        const target = arms.get(key)?.path[0]
+                        navigate('focus', target ?? j.center, target ? 38 : 60)
+                    }}
+                    display={(key) => {
+                        const m = arms.get(key)
+                        if (!m) return t('Junction defaults')
+                        return (
+                            t(approach(m, j)) +
+                            ' · R' +
+                            m.from +
+                            (m.visit ? ' #' + (m.visit + 1) : '') +
+                            (j.layouts.some(
+                                (a) =>
+                                    a.road === m.from &&
+                                    a.side === Math.sign(m.lane) &&
+                                    a.visit === m.visit,
+                            )
+                                ? ' •'
+                                : '')
+                        )
+                    }}
+                />
+                {arm && road && !road.roundabout && (
+                    <>
+                        <label>
+                            <span>{t('Approach crossing')}</span>
+                            <Switch
+                                size="sm"
+                                checked={crossing !== null}
+                                disabled={!crossing && !road.sidewalks.every(Boolean)}
+                                onCheckedChange={(on) => apply(geometry, on ? 3 : null)}
+                            />
+                        </label>
+                        {crossing !== null && (
+                            <Numeric
+                                label={t('Crosswalk width')}
+                                value={crossing}
+                                min={0.5}
+                                max={12}
+                                step={0.1}
+                                unit="m"
+                                set={(v) => apply(geometry, v)}
+                            />
+                        )}
+                    </>
+                )}
                 {fields.map(([key, label, min, max]) => (
                     <Numeric
                         key={key}
@@ -227,26 +314,17 @@ export function JunctionLayout({ j, editor }: { j: JunctionSummary; editor: Road
                         step={0.1}
                         label={t(label)}
                         value={geometry[key]}
-                        set={(v) =>
-                            editor.submit([
-                                {
-                                    kind: 'junction_geometry',
-                                    id: j.id,
-                                    geometry: { ...geometry, [key]: v },
-                                },
-                            ])
-                        }
+                        set={(v) => apply({ ...geometry, [key]: v })}
                     />
                 ))}
                 <p className="field-note">{t('Setback help')}</p>
                 <Button
                     variant="outline"
                     size="xs"
-                    onClick={() =>
-                        editor.submit([{ kind: 'junction_geometry', id: j.id, geometry: null }])
-                    }
+                    disabled={!!arm && !prev}
+                    onClick={() => apply(null)}
                 >
-                    {t('Reset geometry')}
+                    {t(arm ? 'Use junction defaults' : 'Reset geometry')}
                 </Button>
             </fieldset>
         </details>

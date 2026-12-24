@@ -1,6 +1,8 @@
 import { useTranslation } from 'react-i18next'
 import { useLayoutEffect, useState, useRef, useMemo } from 'react'
 import { useThree } from '@react-three/fiber'
+import { Tangents } from './Alignment'
+import { ConnectorOverlay } from './Connections'
 import { DraftLine } from './DraftLine'
 import { MapLabel } from '@/viewport/Labels'
 import { Plane, Raycaster, Vector2, Vector3, ArcCurve } from 'three'
@@ -191,9 +193,14 @@ export function RoadOverlay({ editor, center }: { editor: RoadEditor; center: Ve
                 )
             })
         }
+        const stationTool = ['split', 'taper', 'insert', 'board', 'crosswalk'].includes(tool)
         function snap({ x, y, px }: { x: number; y: number; px: number }, shift: boolean): Cursor {
-            if ((tool === 'split' || tool === 'taper') && road) {
+            if (stationTool && road) {
                 const p = nearest(road, x, y)
+                if (
+                    p.distance > Math.max(px * 14, road.width * Math.max(road.left, road.right) + 4)
+                )
+                    return { point: [x, y], snapped: false }
                 return { point: p.point, station: p.station, snapped: true }
             }
             let limit = Math.min(px * 12, 8),
@@ -255,7 +262,10 @@ export function RoadOverlay({ editor, center }: { editor: RoadEditor; center: Ve
                 return
             }
             const p = locate(e)
-            if (p) hover(snap(p, e.shiftKey))
+            if (p) {
+                const next = snap(p, e.shiftKey)
+                hover(road && stationTool && !next.snapped ? undefined : next)
+            }
         }
         function up(e: PointerEvent) {
             if (e.button !== 0 || !pressed || (captured !== undefined && captured !== e.pointerId))
@@ -272,12 +282,16 @@ export function RoadOverlay({ editor, center }: { editor: RoadEditor; center: Ve
                 return
             }
             if (index !== undefined) {
-                if (road && travel > 2) move(ed, road, index, snap(hit, e.shiftKey).point)
+                if (road) {
+                    ed.setAnchor(index)
+                    if (travel > 2) move(ed, road, index, snap(hit, e.shiftKey).point)
+                }
                 clear()
                 return
             }
             if (travel > 5) return
             const { point, station } = snap(hit, e.shiftKey)
+            if (stationTool && station === undefined) return
             if (extending && road) {
                 ed.submit([
                     tool === 'prepend'
@@ -318,6 +332,28 @@ export function RoadOverlay({ editor, center }: { editor: RoadEditor; center: Ve
                     },
                 ])
                 clear()
+            } else if (tool === 'board' && road && station !== undefined) {
+                ed.submit([
+                    {
+                        kind: 'speed_boards',
+                        id: road.id,
+                        boards: [
+                            ...road.speed_boards,
+                            { station, side: opts.boardSide, kph: opts.limitEnd ? null : opts.kph },
+                        ],
+                    },
+                ])
+            } else if (tool === 'insert' && road && station !== undefined) {
+                ed.submit([{ kind: 'insert_road_point', id: road.id, station }])
+            } else if (tool === 'crosswalk' && road && station !== undefined) {
+                ed.submit([
+                    {
+                        kind: 'road_crosswalks',
+                        id: road.id,
+                        auto_width: road.crossing_width,
+                        crossings: [...road.crossings, [station, opts.crossWidth]],
+                    },
+                ])
             } else if (tool === 'split' && road && station !== undefined) {
                 let next = 1
                 const ids = new Set(roads.map((r) => r.id))
@@ -403,19 +439,22 @@ export function RoadOverlay({ editor, center }: { editor: RoadEditor; center: Ve
             window.removeEventListener('blur', clear)
         }
     }, [canvas, get, center, state, tool, road, o.curve])
-    const prompt = extending
-        ? t('Pick end')
-        : tool === 'ring'
-          ? t('Place center')
-          : tool === 'draw'
-            ? t(
-                  !points.length
-                      ? 'Pick start'
-                      : o.curve && points.length === 1
-                        ? 'Pick curve point'
-                        : 'Pick end',
-              )
-            : undefined
+    const prompt =
+        cursor?.station !== undefined
+            ? cursor.station.toFixed(1) + ' m'
+            : extending
+              ? t('Pick end')
+              : tool === 'ring'
+                ? t('Place center')
+                : tool === 'draw'
+                  ? t(
+                        !points.length
+                            ? 'Pick start'
+                            : o.curve && points.length === 1
+                              ? 'Pick curve point'
+                              : 'Pick end',
+                    )
+                  : undefined
     const ghost = points.map((p) => local(p))
     if (cursor && (tool === 'draw' || extending)) ghost.push(local(cursor.point))
     const draft = ghost.length === 3 ? arc(ghost) : ghost
@@ -443,6 +482,7 @@ export function RoadOverlay({ editor, center }: { editor: RoadEditor; center: Ve
         ) ?? []
     return (
         <>
+            {editor.curve && <ConnectorOverlay editor={editor} center={center} />}
             {tool !== 'draw' && tool !== 'ring' && line && (
                 <>
                     {draw(line, 3)}
@@ -457,7 +497,27 @@ export function RoadOverlay({ editor, center }: { editor: RoadEditor; center: Ve
                             2,
                             '#f7a920',
                         )}
-                    {handles.map((p, i) => marker(p, i, i === moving))}
+                    {road &&
+                        tool === 'select' &&
+                        editor.anchor !== undefined &&
+                        handles[editor.anchor] &&
+                        moving === undefined && (
+                            <Tangents
+                                key={editor.anchor}
+                                editor={editor}
+                                road={road}
+                                index={editor.anchor}
+                                origin={handles[editor.anchor]}
+                            />
+                        )}
+                    {handles.map((p, i) =>
+                        marker(
+                            p,
+                            i,
+                            i === moving || i === editor.anchor,
+                            i === editor.anchor ? 'P' + (i + 1) : undefined,
+                        ),
+                    )}
                 </>
             )}
             {(tool === 'draw' || extending) && draft.length > 1 && (
@@ -493,15 +553,43 @@ export function RoadOverlay({ editor, center }: { editor: RoadEditor; center: Ve
                     })}
                 </>
             )}
+            {tool === 'crosswalk' &&
+                road &&
+                cursor &&
+                cursor.station !== undefined &&
+                (() => {
+                    const i = Math.min(
+                        road.path.length - 2,
+                        Math.floor((cursor.station / road.length) * (road.path.length - 1)),
+                    )
+                    const a = road.path[i],
+                        b = road.path[i + 1]
+                    const right = new Vector3(b.y - a.y, 0, b.x - a.x).normalize()
+                    const p = local(cursor.point, nearest(road, ...cursor.point).z)
+                    const along = new Vector3(right.z, 0, -right.x)
+                    const outline = [
+                        [-1, -1],
+                        [-1, 1],
+                        [1, 1],
+                        [1, -1],
+                        [-1, -1],
+                    ].map(([u, v]) =>
+                        p
+                            .clone()
+                            .addScaledVector(along, (u * o.crossWidth) / 2)
+                            .addScaledVector(
+                                right,
+                                v *
+                                    (road.width * (v < 0 ? road.left : road.right) +
+                                        (road.cycleways[v < 0 ? 0 : 1] ?? 0)),
+                            ),
+                    )
+                    return draw(outline, 3, '#ffa720')
+                })()}
             {points.map((p, i) => marker(local(p), i, false))}
             {cursor &&
                 marker(
-                    local(
-                        cursor.point,
-                        road && moving !== undefined
-                            ? nearest(road, ...road.controls[moving]).z
-                            : 0,
-                    ),
+                    local(cursor.point, road ? nearest(road, ...cursor.point).z : 0),
                     -1,
                     cursor.snapped,
                     prompt,

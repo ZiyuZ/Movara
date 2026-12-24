@@ -4,7 +4,8 @@ mod span;
 use crate::invalid;
 pub(crate) use junction::JunctionSettings;
 pub use junction::{
-    ApproachControl, ApproachLayout, ApproachSign, JunctionControl, JunctionGeometry, MovementRule,
+    ApproachControl, ApproachLayout, ApproachSign, JunctionControl, JunctionGeometry,
+    MovementCurve, MovementRule,
 };
 use movara_core::{
     CoreError,
@@ -328,5 +329,32 @@ impl ProjectLayout {
             }
         }
         Ok(())
+    }
+}
+
+/// A physical speed sign on one carriageway, keyed by reference station and lane sign.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpeedBoard {
+    pub station: f64,
+    pub side: i32,
+    /// None lifts the posted limit.
+    pub kph: Option<f64>,
+}
+
+impl AuthoredRoad {
+    pub fn speed_boards(&self) -> Vec<SpeedBoard> {
+        if !self.auto_junctions {
+            return Vec::new();
+        }
+        self.signals
+            .iter()
+            .map(|sign| SpeedBoard {
+                station: sign.s,
+                side: if sign.orientation == "+" { -1 } else { 1 },
+                kph: sign.value,
+            })
+            .collect()
     }
 }

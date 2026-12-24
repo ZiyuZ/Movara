@@ -21,6 +21,7 @@ pub(in crate::project) fn automatic_movements(
     let mut automatic = settings.clone();
     for s in automatic.values_mut() {
         s.links.clear();
+        s.curves.clear();
         s.prohibited.clear();
     }
     let mut spans = BTreeMap::new();
@@ -133,7 +134,7 @@ pub(in crate::project) fn replace<const N: usize>(
             {
                 return Err(conflict());
             }
-            if !settings.links.is_empty() {
+            if !settings.links.is_empty() || !settings.curves.is_empty() {
                 for (src, i, dst, j, end) in [
                     (
                         &old.link.from,
@@ -160,21 +161,34 @@ pub(in crate::project) fn replace<const N: usize>(
                 prohibited.insert(new.id.clone());
             }
         }
-        for l in &settings.links {
+        let remap = |l: &MovementRule| -> Result<MovementRule, CoreError> {
             let &(from, lane, a) = endpoints
                 .get(&(&l.from, l.lane, 0, l.visits[0]))
                 .ok_or_else(conflict)?;
             let &(to, target, b) = endpoints
                 .get(&(&l.to, l.target, 1, l.visits[1]))
                 .ok_or_else(conflict)?;
-            links.insert(MovementRule {
+            Ok(MovementRule {
                 visits: [a, b],
                 from: from.clone(),
                 lane,
                 to: to.clone(),
                 target,
-            });
+            })
+        };
+        for l in &settings.links {
+            links.insert(remap(l)?);
         }
+        let curves = settings
+            .curves
+            .iter()
+            .map(|c| {
+                Ok(MovementCurve {
+                    link: remap(&c.link)?,
+                    handles: c.handles,
+                })
+            })
+            .collect::<Result<_, CoreError>>()?;
         let id = target.ok_or_else(conflict)?.clone();
         if prohibited.len() != settings.prohibited.len()
             || mapped
@@ -220,6 +234,7 @@ pub(in crate::project) fn replace<const N: usize>(
                                 })
                             })
                             .collect::<Result<_, CoreError>>()?,
+                        curves,
                         geometry: settings.geometry,
                         prohibited,
                         links,
@@ -249,6 +264,13 @@ pub(in crate::project) fn replace<const N: usize>(
             LayoutEdit::JunctionApproaches {
                 id: id.clone(),
                 approaches: next.approaches,
+            }
+            .apply(layout, controls, undo, junction_ids)?;
+        }
+        if old.curves != next.curves {
+            LayoutEdit::JunctionCurves {
+                id: id.clone(),
+                curves: next.curves,
             }
             .apply(layout, controls, undo, junction_ids)?;
         }

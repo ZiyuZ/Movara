@@ -215,6 +215,7 @@ function ProfileDraft({
     const [widths, setWidths] = useState<Point[]>()
     const [speeds, setSpeeds] = useState<Point[]>()
     const { lane } = profile
+    const [targets, choose] = useState<number[]>([])
     const reserved = reservedSpans(road)
     const blocked = widths?.some(([s, v], i) => {
         const next = widths[i + 1]
@@ -222,15 +223,17 @@ function ProfileDraft({
     })
     function save() {
         const edits: LayoutEdit[] = []
-        if (widths) edits.push({ kind: 'lane_widths', road: road.id, lane, points: widths })
-        if (speeds)
-            edits.push({
-                kind: 'lane_speeds',
-                road: road.id,
-                lane,
-                section: 0,
-                speeds: speeds.map(([s_offset, kph]) => ({ s_offset, mps: kph / 3.6 })),
-            })
+        for (const lane of [profile.lane, ...targets]) {
+            if (widths) edits.push({ kind: 'lane_widths', road: road.id, lane, points: widths })
+            if (speeds)
+                edits.push({
+                    kind: 'lane_speeds',
+                    road: road.id,
+                    lane,
+                    section: 0,
+                    speeds: speeds.map(([s_offset, kph]) => ({ s_offset, mps: kph / 3.6 })),
+                })
+        }
         editor.submit(edits)
     }
     return (
@@ -256,6 +259,32 @@ function ProfileDraft({
                 initial={Math.round((road.speed_mps ?? 13.89) * 3.6)}
                 apply={setSpeeds}
             />
+            {(widths || speeds) && road.lane_profiles.length > 1 && (
+                <>
+                    <p className="field-note">{t('Copy edited profiles')}</p>
+                    <div className="flex flex-wrap gap-1">
+                        {road.lane_profiles
+                            .filter((p) => p.lane !== lane)
+                            .map(({ lane: l }) => (
+                                <Button
+                                    size="xs"
+                                    variant={targets.includes(l) ? 'secondary' : 'outline'}
+                                    key={l}
+                                    aria-pressed={targets.includes(l)}
+                                    onClick={() =>
+                                        choose(
+                                            targets.includes(l)
+                                                ? targets.filter((v) => v !== l)
+                                                : [...targets, l],
+                                        )
+                                    }
+                                >
+                                    {laneName(l)}
+                                </Button>
+                            ))}
+                    </div>
+                </>
+            )}
             {(widths || speeds) && (
                 <div className="flex gap-1 my-2 justify-end">
                     <Button
@@ -265,6 +294,7 @@ function ProfileDraft({
                         onClick={() => {
                             setWidths(undefined)
                             setSpeeds(undefined)
+                            choose([])
                         }}
                     >
                         {t('Cancel')}

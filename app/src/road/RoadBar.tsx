@@ -131,6 +131,29 @@ export function RoadBar({ data }: Props) {
                         </Button>
                     </Hint>
                 )}
+                {tool === 'board' && (
+                    <span className="text-primary">
+                        {t('Board hint')} · {t(o.boardSide > 0 ? 'Left reverse' : 'Right forward')}{' '}
+                        · {o.limitEnd ? t('End limit') : o.kph + ' km/h'}
+                    </span>
+                )}
+                {tool === 'insert' && <span className="text-primary">{t('Insert hint')}</span>}
+                {tool === 'crosswalk' && (
+                    <>
+                        <span className="text-primary">{t('Crossing hint')}</span>
+                        <div className="traffic-fields">
+                            <Numeric
+                                label={t('Crosswalk width')}
+                                value={o.crossWidth}
+                                min={0.5}
+                                max={12}
+                                step={0.1}
+                                unit="m"
+                                set={(v) => configure({ ...o, crossWidth: v })}
+                            />
+                        </div>
+                    </>
+                )}
                 {tool === 'split' && (
                     <span className="text-primary">{t('Pick a split point')}</span>
                 )}

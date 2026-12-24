@@ -153,3 +153,34 @@
     font-size: 11px;
     margin: 3px 0;
 }
+
+.curve-handle {
+    width: 13px;
+    height: 13px;
+    padding: 0;
+    border-radius: 50%;
+    border: 2px solid #fff;
+    background: #ef9f21;
+    box-shadow: 0 0 0 1px #593b19;
+    cursor: grab;
+    touch-action: none;
+}
+.curve-handle:hover, .curve-handle:active { background: #05bfe5; cursor: grabbing; }
+.speed-board {
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    background: #fff;
+    border: 3px solid #ce373b;
+    border-radius: 50%;
+    color: #20232a;
+    font-size: 10px;
+    font-weight: 750;
+    box-shadow: 0 1px 3px #0004;
+}
+.speed-board.end-limit {border-color: #555; font-size: 14px}
+
+.road-fields .connector-options .field {
+    grid-template-columns: minmax(0, 1fr) 58%;
+}

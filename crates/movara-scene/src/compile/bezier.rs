@@ -322,6 +322,18 @@ fn spans(r: &AuthoredRoad, cut: Option<f64>) -> Result<(Vec<Cubic>, usize), Core
     Ok((result, k))
 }
 
+pub(crate) fn primitive_controls(r: &AuthoredRoad) -> Result<SmoothPath, CoreError> {
+    if !r.auto_junctions || r.roundabout || !r.control_points.is_empty() || r.geometries.is_empty()
+    {
+        return Err(invalid("Choose a drawn line or circular arc"));
+    }
+    let mut curves = Vec::new();
+    for &geometry in &r.geometries {
+        record_primitive(geometry, &mut |_, _, curve| curves.push(curve));
+    }
+    Ok(controls(&curves))
+}
+
 fn controls(curves: &[Cubic]) -> (Vec<Point>, Vec<Option<RoadTangent>>) {
     (0..=curves.len())
         .map(|i| {

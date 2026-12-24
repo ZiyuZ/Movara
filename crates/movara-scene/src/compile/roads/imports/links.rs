@@ -14,7 +14,9 @@ pub(in crate::compile::roads) fn apply(
         let Some(i) = layout.junctions.iter().position(|j| &j.id == id) else {
             continue;
         };
-        if settings.geometry.is_some()
+        if !settings.curves.is_empty()
+            || !settings.approaches.is_empty()
+            || settings.geometry.is_some()
             || settings.control.is_some()
             || !settings.prohibited.is_empty()
         {

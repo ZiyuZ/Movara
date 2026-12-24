@@ -55,7 +55,7 @@ export function useSignals({ view, center }: MapProps) {
     )
     return { points, fixtures }
 }
-export function Junctions({ view, center }: MapProps) {
+export function Junctions({ view, center, highlight }: MapProps & { highlight: boolean }) {
     const junctionId = useUI((s) => s.junctionId)
     const { points } = useSignals({ view, center })
     return (
@@ -66,7 +66,7 @@ export function Junctions({ view, center }: MapProps) {
                     <meshBasicMaterial visible={false} />
                 </mesh>
             ))}
-            {junctionId !== undefined && view.junction_centers[junctionId] && (
+            {highlight && junctionId !== undefined && view.junction_centers[junctionId] && (
                 <mesh
                     position={toThree(view.junction_centers[junctionId]).sub(center)}
                     rotation-x={-Math.PI / 2}
