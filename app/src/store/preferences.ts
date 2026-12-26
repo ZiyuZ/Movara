@@ -7,6 +7,7 @@ export type LightingQuality = 'performance' | 'balanced' | 'high' | 'ultra'
 interface Preferences {
     lighting: LightingQuality
     renderer: 'auto' | 'webgl'
+    enhancedWeather: boolean
     city: boolean
     scenery: 'project' | 'procedural'
     windows: 'auto' | 'on' | 'off'
@@ -23,6 +24,7 @@ export const usePreferences = create<Preferences>()(
         () => ({
             renderer: 'auto',
             lighting: 'balanced',
+            enhancedWeather: false,
             city: true,
             scenery: 'project',
             windows: 'auto',

@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react'
 import {
+    DataTexture,
+    LinearFilter,
+    LinearMipmapLinearFilter,
+    ImageLoader,
     EquirectangularReflectionMapping,
     RepeatWrapping,
     SRGBColorSpace,
@@ -12,7 +16,7 @@ import { growTree, species } from './foliage'
 
 const root = import.meta.env.BASE_URL + 'assets/cc0/'
 type Pbr = { diffuse: Texture; normal: Texture; rough: Texture }
-export type Scans = { asphalt: Pbr; paving: Pbr; grass: Pbr; wall: Pbr }
+export type Scans = { asphalt: DataTexture; paving: DataTexture; grass: DataTexture; wall: Pbr }
 export type Skies = { day: Texture; dusk: Texture }
 type Load = <T extends { dispose(): void }>(produce: () => Promise<T>) => Promise<T>
 
@@ -32,10 +36,42 @@ async function scans(load: Load): Promise<Scans> {
             rough: await map('Rough'),
         }
     }
+    // Pack normal XY, roughness and monochrome albedo into RGBA. Retain only the channels used
+    // by the material so cascades, headlamps and sky fit the 16-sampler limit.
+    async function groundMap(name: string) {
+        const loader = new ImageLoader()
+        const size = 1024
+        const context = new OffscreenCanvas(size, size).getContext('2d', {
+            willReadFrequently: true,
+        })!
+        context.translate(0, size)
+        context.scale(1, -1)
+        const pixels = new Uint8Array(size * size * 4)
+        for (const channel of ['nor_gl', 'Rough', 'Diffuse']) {
+            const image = await loader.loadAsync(root + name + '_' + channel + '.webp')
+            context.drawImage(image, 0, 0, size, size)
+            const { data } = context.getImageData(0, 0, size, size)
+            if (channel === 'nor_gl') pixels.set(data)
+            else {
+                const diffuse = channel === 'Diffuse'
+                for (let i = 0; i < data.length; i += 4)
+                    pixels[i + (diffuse ? 3 : 2)] = data[i + (diffuse ? 1 : 0)]
+            }
+            await new Promise(requestAnimationFrame)
+        }
+        const t = new DataTexture(pixels, size, size)
+        t.minFilter = LinearMipmapLinearFilter
+        t.magFilter = LinearFilter
+        t.generateMipmaps = true
+        t.wrapS = t.wrapT = RepeatWrapping
+        t.anisotropy = 8
+        t.needsUpdate = true
+        return t
+    }
     return {
-        asphalt: await surface('worn_asphalt'),
-        paving: await surface('concrete_pavement_02'),
-        grass: await surface('grass_ground'),
+        asphalt: await load(() => groundMap('worn_asphalt')),
+        paving: await load(() => groundMap('concrete_pavement_02')),
+        grass: await load(() => groundMap('grass_ground')),
         wall: await surface('concrete_wall_004'),
     }
 }
@@ -99,7 +135,7 @@ function useLibrary<T>(enabled: boolean, count: number, build: (load: Load) => P
     return enabled ? value : null
 }
 export function useStreetAssets(detailed: boolean, needTrees: boolean, hdr: boolean) {
-    const textures = useLibrary(detailed, 12, scans)
+    const textures = useLibrary(detailed, 6, scans)
     const environments = useLibrary(hdr, 2, skies)
     const trees = useLibrary(needTrees, species.length, grove)
     return {

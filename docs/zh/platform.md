@@ -18,7 +18,7 @@
 
 [世界的八组状态](core/core.md#共享地图与世界状态)分别管理车流、行人、需求、信号、环境、主车、接触和事件。`ExternalControl` 由核心按驾驶输入推进，`ExternalPhysics` 由外部同步运动状态。[工程事务](scene/README.md#工程模型与编译方向)用 `LayoutEdit` 接收公开命令，`HistoryOp` 仅供内部恢复历史。
 
-[共享运行库](../../crates/movara-runtime/src/lib.rs)负责工程发布、交通方案、道路摘要、会话初态与安全实验。HTTP 服务和[浏览器入口](../../crates/movara-wasm/src/lib.rs)共用这些计算。在线试玩将工程和会话保存在一个 Web Worker 中，只推进当前连接的实时会话，刷新页面会释放全部状态。多人共享、CLI 联动和本机模型库由服务端提供。
+[共享运行库](../../crates/movara-runtime/src/lib.rs)负责工程发布、交通方案、道路摘要、会话初态与安全实验。HTTP 服务和[浏览器入口](../../crates/movara-wasm/src/lib.rs)共用这些计算。在线试玩将工程和会话保存在一个 Web Worker 中，只推进当前连接的实时会话，刷新页面会释放全部状态。多人共享、CLI 联动和自动发现本机模型库由服务端提供。试玩版允许用户[手动选择本地模型目录](workbench.md#试玩版近景模型)。
 
 ### 模块调用关系
 

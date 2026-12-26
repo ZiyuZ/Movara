@@ -1,4 +1,5 @@
 import { useActorFolder } from '@/store/actorAssets'
+import { tireSpray } from './tireSpray'
 import { demo } from '@/wasm/transport'
 import { initInstanceColors } from './instanceColors'
 import { usePreferences } from '@/store/preferences'
@@ -775,6 +776,8 @@ export function DynamicActors({ center, active }: { center: Vector3; active: boo
         })
         return () => library.dispose()
     }, [quality, running, folder])
+    const spray = useMemo(tireSpray, [])
+    useEffect(() => () => spray.dispose(), [spray])
     const beams = useMemo(lowBeams, [])
     useEffect(() => () => beams.dispose(), [beams])
     const actors = useMemo(() => new Actors(), [])
@@ -793,6 +796,7 @@ export function DynamicActors({ center, active }: { center: Vector3; active: boo
         beams.reset()
         models?.begin()
         if (!sample) {
+            spray.mesh.visible = false
             models?.end()
             return
         }
@@ -808,6 +812,7 @@ export function DynamicActors({ center, active }: { center: Vector3; active: boo
             view === 'hood' || view === 'chase' ? observedActor(to, selection) : undefined
 
         const time = from.sim_time + (to.sim_time - from.sim_time) * alpha
+        spray.begin(time)
         const blink = time % 1 < 0.52
         const lowBeam = lowBeamsOn()
         const ego = entities.find((e) => e.id === to.ego_entity_id)?.pose.position
@@ -829,6 +834,15 @@ export function DynamicActors({ center, active }: { center: Vector3; active: boo
             actors.id = e.id
             const distance2 = root.position.distanceToSquared(camera.position)
             actors.close = distance2 < 38 ** 2
+            if ('Rectangle' in e.footprint && e.kind !== 'Cyclist' && distance2 < 48 ** 2) {
+                spray.emit(
+                    root,
+                    e.id,
+                    e.speed,
+                    e.footprint.Rectangle.length,
+                    e.footprint.Rectangle.width,
+                )
+            }
             // The eye is inside the car. Keep its light sources, but never draw
             // the exterior shell, driver or selection ring through the windscreen.
             if (
@@ -899,6 +913,7 @@ export function DynamicActors({ center, active }: { center: Vector3; active: boo
             }
         }
 
+        spray.finish()
         beams.aim()
         models?.end()
         for (const h of hazards) {
@@ -919,6 +934,7 @@ export function DynamicActors({ center, active }: { center: Vector3; active: boo
     })
     return (
         <>
+            <primitive object={spray.mesh} dispose={null} />
             {beams.nodes.map((node) => (
                 <primitive key={node.uuid} object={node} />
             ))}

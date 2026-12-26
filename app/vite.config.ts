@@ -8,6 +8,8 @@ export default defineConfig(({ mode }) => {
     return {
         plugins: [react(), tailwindcss()],
         optimizeDeps: {
+            // Keep AllWeatherJS's module-worker URLs relative to its source.
+            exclude: ['allweatherjs'],
             include: [
                 'three',
                 'three/webgpu',

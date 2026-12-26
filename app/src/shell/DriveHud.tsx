@@ -1,14 +1,47 @@
+import { useEffect } from 'react'
 import { observedActor } from '@/viewport/pose'
 import { useUI } from '@/store/uiStore'
 import { useTranslation } from 'react-i18next'
 import { ArrowLeft, ArrowRight, TriangleAlert, Keyboard } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { useCamera, changeView } from '@/store/camera'
+import { useCamera, changeView, cycleWipers } from '@/store/camera'
 import { useInput } from '@/store/driving'
 import { useFrameInfo, type WorkspaceData } from './useWorkspace'
 import { Takeover } from './Interventions'
 import { Hint } from './Actions'
+
+function WiperControl() {
+    const { t } = useTranslation()
+    const mode = useCamera((s) => s.wiper)
+    useEffect(() => {
+        function key(e: KeyboardEvent) {
+            if (
+                e.code !== 'KeyB' ||
+                e.ctrlKey ||
+                e.altKey ||
+                e.metaKey ||
+                e.repeat ||
+                e.defaultPrevented ||
+                document.querySelector('[role="dialog"]') ||
+                (e.target instanceof Element &&
+                    e.target.closest('input,select,textarea,[contenteditable],[role="combobox"]'))
+            )
+                return
+            e.preventDefault()
+            cycleWipers()
+        }
+        window.addEventListener('keydown', key)
+        return () => window.removeEventListener('keydown', key)
+    }, [])
+    return (
+        <Hint label={t('Cycle wipers')}>
+            <Button variant="ghost" size="xs" onClick={cycleWipers}>
+                {t('Wipers')} · {t(mode)}
+            </Button>
+        </Hint>
+    )
+}
 
 export function DriveHud({ data }: { data: WorkspaceData }) {
     const { t } = useTranslation()
@@ -107,6 +140,7 @@ export function DriveHud({ data }: { data: WorkspaceData }) {
                 <ToggleGroupItem value="hood">{t('Hood')}</ToggleGroupItem>
                 <ToggleGroupItem value="perspective">{t('Free')}</ToggleGroupItem>
             </ToggleGroup>
+            {motor && view === 'hood' && <WiperControl />}
             {motor && (
                 <>
                     <Takeover data={data} vehicle={vehicle} />

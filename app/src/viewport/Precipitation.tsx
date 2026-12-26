@@ -17,8 +17,9 @@ import {
 } from 'three/tsl'
 import { extend, useFrame } from '@react-three/fiber'
 import { useCamera } from '@/store/camera'
-import { sky, subscribeWeather, precipitationMask } from './weather'
-import { sampleForRender } from './pose'
+import { sky, lowBeamsOn, subscribeWeather, precipitationMask } from './weather'
+import { useUI } from '@/store/uiStore'
+import { observedActor, sampleForRender } from './pose'
 
 export function Precipitation() {
     const mask = useSyncExternalStore(subscribeWeather, precipitationMask)
@@ -34,6 +35,9 @@ export function Precipitation() {
 const Basic = extend(MeshBasicNodeMaterial)
 function particleNodes(snow: boolean) {
     const time = uniform(0),
+        speed = uniform(0),
+        day = uniform(1),
+        beam = uniform(0),
         wind = uniform(0),
         amount = uniform(0)
     const random = (channel: number) => hash(instanceIndex.mul(8).add(channel))
@@ -62,21 +66,36 @@ function particleNodes(snow: boolean) {
         .add(1)
         .mul(snow ? 0.024 : 0.008)
         .mul(random(7).add(0.55))
-    const streak = snow
-        ? vec2(0)
-        : cameraViewMatrix.mul(vec4(velocity, 0)).xy.mul(coord.y).mul(0.014)
-    const vertexNode = cameraProjectionMatrix.mul(
-        eye.add(vec4(coord.mul(radius).sub(streak), 0, 0)),
-    )
+    // Project the drop's relative velocity. Driving into rain produces
+    // outward streaks at the edges of the view, even without crosswind.
+    const v = cameraViewMatrix.mul(vec4(velocity, 0))
+    const apparent = v.xy.add(eye.xy.mul(v.z.add(speed)).div(depth.max(1)))
+    const axis = apparent.div(apparent.length().max(0.01))
+    const width = vec2(axis.y.negate(), axis.x).mul(coord.x).mul(radius)
+    const travelOnScreen = apparent.mul(random(4).mul(0.004).add(0.004)).mul(coord.y)
+    const shape = snow ? coord.mul(radius) : width.add(travelOnScreen)
+    const vertexNode = cameraProjectionMatrix.mul(eye.add(vec4(shape, 0, 0)))
+    const inBeam = smoothstep(0.16, 0.64, eye.x.abs().div(depth.max(1)))
+        .oneMinus()
+        .mul(smoothstep(0.21, 1, eye.y.negate()))
+        .mul(beam)
+    const radiance = varying(day.mul(0.77).add(0.105).add(inBeam.mul(0.68)))
     const opacityNode = smoothstep(0.12, 1, coord.dot(coord))
         .oneMinus()
         .mul(fade)
-        .mul(snow ? 0.95 : 0.52)
+        .mul(snow ? 0.95 : 0.36)
     return {
         amount,
+        day,
+        speed,
+        beam,
         wind,
         time,
-        nodes: { vertexNode, opacityNode, colorNode: snow ? vec3(1) : vec3(0.68, 0.81, 0.94) },
+        nodes: {
+            vertexNode,
+            opacityNode,
+            colorNode: (snow ? vec3(1) : vec3(0.68, 0.81, 0.94)).mul(radiance),
+        },
     }
 }
 function Particles({ snow }: { snow: boolean }) {
@@ -84,6 +103,20 @@ function Particles({ snow }: { snow: boolean }) {
     useFrame(({ clock }) => {
         if (!useCamera.getState().street) return
         const s = sampleForRender(clock.elapsedTime)
+        const view = useCamera.getState().view
+        const actor =
+            s && (view === 'hood' || view === 'chase')
+                ? observedActor(s.to, useUI.getState().entityId)
+                : undefined
+        uniforms.speed.value = actor?.speed ?? 0
+        uniforms.day.value = Math.max(0, Math.min(1, (sky.sun_elevation_deg + 5) / 30))
+        uniforms.beam.value = Number(
+            view === 'hood' &&
+                !!actor &&
+                actor.kind !== 'Pedestrian' &&
+                actor.kind !== 'Cyclist' &&
+                lowBeamsOn(),
+        )
         uniforms.amount.value = snow ? sky.snow : sky.rain
         uniforms.wind.value = sky.wind_intensity
         if (s) uniforms.time.value = s.from.sim_time + (s.to.sim_time - s.from.sim_time) * s.alpha

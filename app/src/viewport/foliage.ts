@@ -154,8 +154,10 @@ export async function growTree(
     Object.assign(branch.children, branch.levels === 2 ? { 0: 13, 1: 6 } : { 0: 7, 1: 4, 2: 2 })
     Object.assign(branch.sections, { 0: 8, 1: 5, 2: 3, 3: 2 })
     Object.assign(branch.segments, { 0: 7, 1: 5, 2: 3, 3: 3 })
+    // More, smaller sprays. Avoid huge flat leaf cards at pedestrian height.
     leaves.count = 12
-    leaves.size *= 2.55
+    leaves.size *= 2.56
+    leaves.sizeVariance = 0.38
     tree.generate()
     const box = new Box3().setFromObject(tree, true)
     const h = box.max.y - box.min.y
@@ -192,15 +194,50 @@ export async function growTree(
             geometry.computeBoundingBox()
             geometry.computeBoundingSphere()
         }
+        if (geometry === crown) {
+            // Blend card normals toward the crown envelope. A crossed pair
+            // of leaf cards should read as one spray, not two dark planes.
+            const n = geometry.getAttribute('normal'),
+                p = geometry.getAttribute('position')
+            const outward = new Vector3(),
+                normal = new Vector3()
+            for (let i = 0; i < p.count; i++) {
+                outward.set(p.getX(i), (p.getY(i) - 0.56) * 4.2, p.getZ(i)).normalize()
+                normal.fromBufferAttribute(n, i)
+                if (normal.dot(outward) < 0) normal.negate()
+                normal.lerp(outward, 0.65).normalize()
+                n.setXYZ(i, normal.x, normal.y, normal.z)
+            }
+        }
+        material.map.anisotropy = 4
         material.dispose()
         return { geometry, map: material.map }
     }
     const wood = extract(tree.branchesMesh),
         leaf = extract(tree.leavesMesh)
+    // Retain a distributed subset of the same sprays at distance. Expand
+    // each card around its centre to preserve projected canopy density.
+    const far = leaf.geometry.clone()
+    const pos = far.getAttribute('position')
+    const indices: number[] = []
+    const mid = new Vector3(),
+        point = new Vector3()
+    for (let i = 0; i + 3 < pos.count; i += 12) {
+        mid.fromBufferAttribute(pos, i).lerp(point.fromBufferAttribute(pos, i + 2), 0.5)
+        for (let j = i; j < i + 4; j++) {
+            point.fromBufferAttribute(pos, j).lerp(mid, -0.48)
+            pos.setXYZ(j, point.x, point.y, point.z)
+        }
+        indices.push(i, i + 1, i + 2, i, i + 2, i + 3)
+    }
+    far.setIndex(indices)
+    far.computeBoundingSphere()
     return {
+        far,
         wood,
         leaf,
         dispose() {
+            far.dispose()
             for (const part of [wood, leaf]) {
                 part.geometry.dispose()
                 part.map.dispose()

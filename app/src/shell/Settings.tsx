@@ -189,6 +189,23 @@ export function Settings() {
                                 onChange={(lighting) => save({ lighting })}
                             />
                             <label className="setting-row">
+                                <span>
+                                    {t('Enhanced weather')}
+                                    <span className="block text-xs text-muted-foreground">
+                                        {backend === 'WebGL2'
+                                            ? t('Standard weather on WebGL2')
+                                            : t(
+                                                  '3D only · Volumetric clouds, shadows and precipitation',
+                                              )}
+                                    </span>
+                                </span>
+                                <Switch
+                                    aria-label={t('Enhanced weather')}
+                                    checked={p.enhancedWeather}
+                                    onCheckedChange={(enhancedWeather) => save({ enhancedWeather })}
+                                />
+                            </label>
+                            <label className="setting-row">
                                 {t('Buildings and vegetation')}
                                 <Switch
                                     checked={p.city}

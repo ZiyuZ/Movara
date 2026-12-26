@@ -137,6 +137,9 @@ export default function Street3DLayer({
                     amount={amount}
                     camera={camera}
                     skies={skies}
+                    ground={layers[0].positions}
+                    floor={view.bounds_min.z - center.y - 0.06}
+                    probes={detailed ? scenery?.probes : undefined}
                 />
             )}
         </>

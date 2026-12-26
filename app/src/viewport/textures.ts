@@ -51,40 +51,70 @@ export function streetTextures() {
     return { lawn, stone: tile(stone, false) }
 }
 
-// A distant city panorama for view-dependent window reflections. The horizon
-// is shared by all facades, without rendering a cube camera per building.
-export function skyline() {
-    const ctx = canvas(1024),
-        rand = sequence(734)
-    ctx.canvas.height = 512
-    const sky = ctx.createLinearGradient(0, 0, 0, 512)
-    sky.addColorStop(0, '#799ab8')
-    sky.addColorStop(0.47, '#dae6ed')
-    sky.addColorStop(0.5, '#ced9db')
-    sky.addColorStop(0.51, '#606d6f')
-    sky.addColorStop(1, '#465259')
-    ctx.fillStyle = sky
-    ctx.fillRect(0, 0, 1024, 512)
-    for (let layer = 0; layer < 2; layer++) {
-        for (let x = 0; x < 1024;) {
-            const w = 13 + Math.floor(rand() * 52)
-            const h = 24 + Math.floor(rand() ** 2 * 118)
-            ctx.fillStyle = layer ? '#526777' : '#94a6af'
-            ctx.fillRect(x, 263 - h, w, h)
-            ctx.fillStyle = layer ? '#8296a0' : '#b6c5ce'
-            ctx.fillRect(x, 263 - h, w * 0.26, h)
-            for (let y = 266 - h; y < 260; y += 7) {
-                ctx.fillStyle = 'rgba(28,40,53,.38)'
-                ctx.fillRect(x + 1, y, w - 2, 4)
-            }
-            x += w + Math.floor(6 + rand() * 51)
+// One mipmapped atlas. Cracks, oil and litter use independent coordinates
+// and masks on the ground. No decal meshes or depth offsets.
+export function patina() {
+    const n = 1024,
+        ctx = canvas(n),
+        rand = sequence(20834)
+    ctx.fillStyle = 'black'
+    ctx.fillRect(0, 0, n, n)
+    ctx.globalCompositeOperation = 'lighter'
+    ctx.lineCap = ctx.lineJoin = 'round'
+    function fissure(x: number, y: number, a: number, length: number, thickness: number) {
+        const points = new Path2D()
+        points.moveTo(x, y)
+        for (let i = 0; i < length; i++) {
+            a += (rand() - 0.5) * 0.66
+            const t = a + (rand() - 0.5) * 1.12
+            const d = 2 + rand() * 7
+            x += d * Math.cos(t)
+            y += d * Math.sin(t)
+            if (x < 5 || y < 5 || x > n - 5 || y > n - 5) break
+            points.lineTo(x, y)
+            if (thickness > 1.1 && rand() < 0.064)
+                fissure(x, y, a + (rand() > 0.5 ? 1 : -1), length * 0.32, thickness * 0.5)
+        }
+        ctx.strokeStyle = '#360000'
+        ctx.lineWidth = thickness * 2.8
+        ctx.stroke(points)
+        ctx.strokeStyle = '#c20000'
+        ctx.lineWidth = thickness
+        ctx.stroke(points)
+    }
+    for (let i = 0; i < 19; i++)
+        fissure(rand() * n, rand() * n, rand() * 6.28, 15 + rand() * 51, 0.68 + rand() * 1.58)
+    for (let i = 0; i < 68; i++) {
+        const x = rand() * n,
+            y = rand() * n
+        for (let j = 0; j < 12; j++) {
+            const u = x + rand() * 35,
+                v = y + rand() * 42,
+                r = 3 + rand() * 21
+            const stain = ctx.createRadialGradient(u, v, 0, u, v, r)
+            stain.addColorStop(0, '#005000')
+            stain.addColorStop(1, '#000000')
+            ctx.fillStyle = stain
+            ctx.fillRect(u - r, v - r, r * 2, r * 2)
         }
     }
-    for (let i = 0; i < 240; i++) {
-        ctx.fillStyle = rand() > 0.5 ? '#435750' : '#324443'
-        ctx.beginPath()
-        ctx.arc(rand() * 1024, 247 + rand() * 17, 4 + rand() * 13, 0, Math.PI * 2)
-        ctx.fill()
+    for (let i = 0; i < 110; i++) {
+        const x = rand() * n,
+            y = rand() * n
+        for (let j = 0; j < 5; j++) {
+            ctx.save()
+            ctx.translate(x + rand() * 66, y + rand() * 48)
+            ctx.rotate(rand() * 6.28)
+            const size = 0.52 + rand() * 0.69
+            ctx.scale(size, size)
+            ctx.fillStyle = rand() < 0.5 ? '#0000ad' : '#0000f6'
+            ctx.beginPath()
+            ctx.moveTo(-5, 0)
+            ctx.quadraticCurveTo(-1, -5, 6, 0)
+            ctx.quadraticCurveTo(1, 4, -5, 0)
+            ctx.fill()
+            ctx.restore()
+        }
     }
-    return tile(ctx)
+    return tile(ctx, false)
 }

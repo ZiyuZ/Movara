@@ -120,6 +120,7 @@ export function cityLayout({ view, center, layers }: LayoutInput, detailed: bool
         architecture = sequence(8173)
     const batches: Record<
         | 'skyline'
+        | 'grass'
         | 'glass'
         | 'stone'
         | 'solid'
@@ -135,6 +136,7 @@ export function cityLayout({ view, center, layers }: LayoutInput, detailed: bool
         Batch
     > = {
         skyline: [],
+        grass: [],
         glass: [],
         stone: [],
         solid: [],
@@ -170,20 +172,29 @@ export function cityLayout({ view, center, layers }: LayoutInput, detailed: bool
         batch.push({ matrix: obj.matrix.clone(), color })
     }
     const { glass, stone, solid, leaf, pole, wood, light, pot } = batches
+    const finish = sequence(1632)
     function building(x: number, z: number, a: number, distance: number) {
         const back = distance > 30
         const w = 12 + Math.floor(random() * 5) * 3,
             d = 12 + Math.floor(random() * 4) * 3
         if (!grid.reserve(x, z, w + 4, d + 4, a)) return
-        site.plots.push({ x, z, a, w: w + 1, d: d + 1, frontage: back ? 0 : distance })
         const floors = 3 + Math.floor(random() ** 2 * (back ? 15 : 6))
         const h = 3.4 * floors,
             facade = random() < 0.36 ? glass : stone
+        site.plots.push({
+            x,
+            z,
+            a,
+            w: w + 1,
+            d: d + 1,
+            height: h + 4,
+            frontage: back ? 0 : distance,
+        })
         const color = ['#f5efe1', '#bac9d0', '#fcfafa', '#d3c6b3', '#93a4b0'][
             Math.floor(random() * 5)
         ]
         const setback = random() < 0.48 ? 3 : 0
-        add(glass, '#c2cfd4', x, z, 1.86, w + 1, d + 1, 3.72, a)
+        add(glass, finish() < 0.52 ? '#b4c5cf' : '#ded7cb', x, z, 1.86, w + 1, d + 1, 3.72, a)
         add(solid, '#8a939b', x, z, 3.83, w + 1.6, d + 1.6, 0.27, a)
         add(facade, color, x, z, 3.92 + h / 2, w, d, h, a)
         if (setback) {
@@ -228,6 +239,28 @@ export function cityLayout({ view, center, layers }: LayoutInput, detailed: bool
                 s = Math.sin(a)
             const front = (u: number, out: number) =>
                 [x + c * u - s * (d / 2 + out), z - s * u - c * (d / 2 + out)] as const
+            // Shallow bay frames and screened service risers stay inside
+            // the same setback as the entrance canopy.
+            if (facade === stone && finish() < 0.65) {
+                const panel = finish() < 0.5 ? '#836650' : '#555f64'
+                const u = (finish() < 0.5 ? -1 : 1) * (w / 2 - 1.45)
+                add(solid, panel, ...front(u, 0.21), 3.92 + h / 2, 2.52, 0.52, h, a)
+                for (let k = 0; k < floors; k++) {
+                    const y = 3.92 + (k + 0.46) * 3.4
+                    add(solid, '#333b40', ...front(u, 0.49), y, 2.08, 0.08, 1.72, a)
+                    for (let slat = -2; slat <= 2; slat++)
+                        add(
+                            solid,
+                            '#9b978a',
+                            ...front(u, 0.59),
+                            y + slat * 0.34,
+                            2.16,
+                            0.19,
+                            0.082,
+                            a,
+                        )
+                }
+            }
             // Individual recessed storefront bays, canopy and entrance frames.
             const trim = details() < 0.5 ? '#43515b' : '#675748'
             const canopy = details() < 0.4 ? '#58676b' : '#776453'
@@ -240,7 +273,7 @@ export function cityLayout({ view, center, layers }: LayoutInput, detailed: bool
             add(solid, '#375364', ...front(0, 0.72), 1.45, 3.2, 0.16, 2.9, a)
             for (const side of [-1, 1])
                 add(solid, '#c0bdaf', ...front(side * 0.22, 0.87), 1.12, 0.04, 0.08, 0.69, a)
-            if (detailed) {
+            if (detailed || distance < 25) {
                 add(solid, trim, ...front(0, 0.76), 3.61, 5.7, 0.2, 0.56, a)
                 add(batches.shop, '#ffffff', ...front(0, 0.875), 3.61, 4.32, 0.022, 0.49, a)
             }
@@ -416,6 +449,7 @@ export function cityLayout({ view, center, layers }: LayoutInput, detailed: bool
             )
         }
         site.beds.push({ x, z, a, w: 1.45, d: 1.45 })
+        add(batches.grass, '#7a934b', x, z, 0.086, 1.45, 1.45, 1, a)
         site.shadows.push({ x, z, a, w: 0.65, d: 0.65 })
     }
     function lamp(x: number, z: number, a: number) {
@@ -572,6 +606,18 @@ export function cityLayout({ view, center, layers }: LayoutInput, detailed: bool
                 )
             }
         }
+    }
+    // Fit small planted strips only after reserving all paths and buildings.
+    const gardens = sequence(6352)
+    for (const lot of lots) {
+        if (gardens() > 0.34) continue
+        const a = lot.a,
+            x = lot.x + Math.sin(a) * 5.7,
+            z = lot.z + Math.cos(a) * 5.7
+        if (!grid.reserve(x, z, 4.8, 2.4, a)) continue
+        site.beds.push({ x, z, a, w: 4.8, d: 2.4 })
+        add(batches.grass, '#78914e', x, z, -0.006, 4.8, 2.4, 1, a)
+        if (gardens() < 0.42) shrub(x, z, 0.2, 0.76, '#799354')
     }
     // A single unshadowed batch beyond the last detailed block. Each building
     // stays inside its tile; only the open ends can reach the outer ring.

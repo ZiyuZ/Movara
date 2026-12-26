@@ -6,7 +6,14 @@ import { useUI } from './uiStore'
 export type Projection = 'auto' | '2d' | '3d'
 export type ViewMode = 'perspective' | 'ortho' | 'chase' | 'hood'
 type Destination = 'fit' | 'focus' | 'north'
+const wipers = ['Auto', 'Slow wipe', 'Fast wipe', 'Wipers off'] as const
+export function cycleWipers() {
+    useCamera.setState(({ wiper }) => ({
+        wiper: wipers[(wipers.indexOf(wiper) + 1) % wipers.length],
+    }))
+}
 interface CameraState {
+    wiper: (typeof wipers)[number]
     view: ViewMode
     projection: Projection
     target: Destination | 'look' | null
@@ -33,6 +40,7 @@ function defaults(): Pick<CameraState, 'view' | 'projection' | 'street'> {
 }
 export const useCamera = create<CameraState>(() => ({
     ...defaults(),
+    wiper: 'Auto',
     target: null,
     request: 0,
 }))

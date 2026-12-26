@@ -1,3 +1,4 @@
+import { sampleForRender } from './pose'
 import type { Scans } from './streetAssets'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
 import { siteTexture, twilight, type SitePlan } from './streetscape'
@@ -6,7 +7,7 @@ import { groundNodes } from './terrain'
 import { sky } from './weather'
 import { useTheme } from '@/store/theme'
 import { useCamera } from '@/store/camera'
-import { streetTextures } from './textures'
+import { patina, streetTextures } from './textures'
 import { useRef, useEffect, useMemo } from 'react'
 import { extend, useFrame } from '@react-three/fiber'
 import { DoubleSide, type Vector3, Color, MathUtils } from 'three'
@@ -43,8 +44,9 @@ export function RoadNetworkMesh({
         },
         [lawn, stone],
     )
+    const wearMap = useMemo(() => (scans ? patina() : undefined), [scans])
+    useEffect(() => () => wearMap?.dispose(), [wearMap])
     const dark = useTheme((s) => s.theme === 'dark')
-    const pavement = useRef<MeshStandardNodeMaterial>(null)
     const {
         radiance,
         darkness,
@@ -54,21 +56,29 @@ export function RoadNetworkMesh({
         paint,
         paintLight,
         wet,
+        rain,
+        seconds,
         water,
         frost,
         terrain: grass,
         road,
-    } = useMemo(() => groundNodes(stone, lawn, land, scans), [stone, lawn, land, scans])
+    } = useMemo(
+        () => groundNodes(stone, lawn, land, scans, wearMap),
+        [stone, lawn, land, scans, wearMap],
+    )
     const terrain = useRef<MeshStandardNodeMaterial>(null)
-    useFrame(({ camera }) => {
+    useFrame(({ camera, clock }) => {
         if (!useCamera.getState().street) return
         const env = sky
         darkness.value = twilight(env?.sun_elevation_deg ?? 56)
+        const frame = sampleForRender(clock.elapsedTime)
+        seconds.value = frame
+            ? MathUtils.lerp(frame.from.sim_time, frame.to.sim_time, frame.alpha)
+            : clock.elapsedTime
+        rain.value = env.rain
         wet.value = env?.road_wetness ?? 0
         water.value = env?.puddle_cover ?? 0
         frost.value = env?.snow_cover ?? 0
-        if (pavement.current)
-            pavement.current.envMapIntensity = 0.36 + wet.value * 1.38 + water.value
         terrain.current?.color.lerpColors(
             dark ? landscape : day,
             dark ? map : paper,
@@ -88,7 +98,7 @@ export function RoadNetworkMesh({
             >
                 <planeGeometry args={[12000, 12000, 64, 64]} />
                 <Standard
-                    key={(land?.illumination.uuid ?? '') + scans?.grass.diffuse.uuid}
+                    key={(land?.illumination.uuid ?? '') + scans?.grass.uuid}
                     normalNode={lawnNormal}
                     roughnessNode={lawnRough}
                     ref={terrain}
@@ -111,8 +121,7 @@ export function RoadNetworkMesh({
                     </bufferGeometry>
                     {i === 0 ? (
                         <Standard
-                            key={(land?.illumination.uuid ?? '') + scans?.asphalt.diffuse.uuid}
-                            ref={pavement}
+                            key={(land?.illumination.uuid ?? '') + scans?.asphalt.uuid}
                             {...road}
                             side={DoubleSide}
                         />

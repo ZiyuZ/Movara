@@ -82,12 +82,14 @@ export function streetPipeline(
     const graded = mix(luminance(contrast), contrast, 1.15).saturate()
     const aa = ultra || quality === 'high' ? smaa(vec4(graded.rgb, 1)) : null
     if (aa) resources.push(aa)
+    const image = aa ?? vec4(graded.rgb, 1)
     const pipeline = new RenderPipeline(
         renderer,
-        renderOutput(aa ?? vec4(graded.rgb, 1), NoToneMapping, renderer.outputColorSpace),
+        renderOutput(image, NoToneMapping, renderer.outputColorSpace),
     )
     pipeline.outputColorTransform = false
     return {
+        image,
         exposure,
         prepare: () => base.compileAsync(renderer),
         render: () => pipeline.render(),

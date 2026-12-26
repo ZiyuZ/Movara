@@ -1,7 +1,7 @@
 import { demo } from '@/wasm/transport'
 import { notify } from '@/store/notices'
 import { useEffect, useState } from 'react'
-import { Mesh, Matrix4, Vector3, type Group } from 'three'
+import { Box3, Mesh, Matrix4, Vector3, type Group } from 'three'
 import i18n from 'i18next'
 import { apiBase } from '@/api/http'
 import type { AssetManifest } from '@/generated'
@@ -14,6 +14,7 @@ import { pack, type Batch, type cityLayout } from './cityLayout'
 import type { Layers, MapProps } from './RoadNetworkMesh'
 
 type Scenery = {
+    probes?: import('./skyVisibility').Visibility
     model?: Group
     layout?: ReturnType<typeof cityLayout>
     anchors?: ReturnType<typeof attachments>
@@ -22,10 +23,30 @@ type Scenery = {
 // Read world matrices after centering, including any nested Blender transforms.
 function attachments(model: Group) {
     const blocks = new Map<string, Batch[]>()
+    const buildings: import('./skyVisibility').Building[] = []
+    const box = new Box3()
     const lamps: import('./streetscape').SitePlan['lamps'] = []
     const origin = new Vector3()
     model.updateMatrixWorld(true)
     model.traverse((node) => {
+        // Ignore merged street furniture and map-wide batches. Only the
+        // envelopes of individual buildings contribute to the skyline.
+        if (node instanceof Mesh) {
+            if (!node.geometry.boundingBox) node.geometry.computeBoundingBox()
+            box.copy(node.geometry.boundingBox).applyMatrix4(node.matrixWorld)
+            const w = box.max.x - box.min.x,
+                d = box.max.z - box.min.z
+            if (w >= 5 && d >= 5 && w < 125 && d < 125 && box.max.y - box.min.y > 7) {
+                buildings.push({
+                    x: box.min.x + w / 2,
+                    z: box.min.z + d / 2,
+                    w,
+                    d,
+                    a: 0,
+                    height: box.max.y - model.position.y,
+                })
+            }
+        }
         const {
             movara,
             radius,
@@ -57,6 +78,7 @@ function attachments(model: Group) {
         }
     })
     return {
+        buildings,
         trees: blocks.size ? Array.from(blocks.values(), (block) => block.map(pack)) : undefined,
         site: lamps.length
             ? { lamps, plots: [], beds: [], outlets: [], shadows: [], project: true }
@@ -83,6 +105,23 @@ export function useScenery(
         let worker: Worker | undefined
         let model: Group | undefined
         set(undefined)
+        function startWorker(project: Scenery = {}) {
+            const task = new Worker(new URL('./cityLayout.worker.ts', import.meta.url), {
+                type: 'module',
+            })
+            worker = task
+            task.onmessage = ({ data }: MessageEvent<Pick<Scenery, 'layout' | 'probes'>>) => {
+                task.terminate()
+                if (!signal.aborted) set({ ...project, ...data })
+            }
+            task.onerror = (event) => {
+                task.terminate()
+                if (signal.aborted) return
+                notify('error', i18n.t('Could not build city layout'), event.message)
+                set(project)
+            }
+            return task
+        }
         async function prepare() {
             if (!city) {
                 set({})
@@ -108,7 +147,16 @@ export function useScenery(
                         model.traverse((o) => {
                             if (o instanceof Mesh) o.castShadow = o.receiveShadow = true
                         })
-                        set({ model, anchors: attachments(model) })
+                        const anchors = attachments(model)
+                        const project = { model, anchors }
+                        if (!anchors.buildings.length) set(project)
+                        else {
+                            const task = startWorker(project)
+                            task.postMessage({
+                                buildings: anchors.buildings,
+                                ground: model.position.y,
+                            })
+                        }
                         return
                     }
                 } catch (error) {
@@ -118,23 +166,10 @@ export function useScenery(
             }
             if (signal.aborted) return
             usePreparation.setState({ phase: 'Building city layout', progress: 21 })
-            worker = new Worker(new URL('./cityLayout.worker.ts', import.meta.url), {
-                type: 'module',
-            })
-            worker.onmessage = ({ data }: MessageEvent<Scenery['layout']>) => {
-                worker?.terminate()
-                if (!signal.aborted) set({ layout: data })
-            }
-            worker.onerror = (event) => {
-                worker?.terminate()
-                if (signal.aborted) return
-                notify('error', i18n.t('Could not build city layout'), event.message)
-                set({})
-            }
             const { bounds_min, bounds_max, road_surfaces, crosswalks, signals, junction_centers } =
                 view
             const geometry = layers.map(({ positions }) => ({ positions: positions.slice() }))
-            worker.postMessage(
+            startWorker().postMessage(
                 {
                     view: {
                         bounds_min,

@@ -1,0 +1,221 @@
+diff --git a/src/clouds/history.js b/src/clouds/history.js
+index 02dea130fbf1d21f922789f659e79c0183603fb6..76b915c523101c59d2d892ea6669eeac036f48d4 100644
+--- a/src/clouds/history.js
++++ b/src/clouds/history.js
+@@ -11,14 +11,14 @@ uniform sampler2D presentFrame,previousFrame;
+ uniform mat3 toPrevious,previousBasis;
+ uniform int scaledView;
+ uniform vec3 moved;
+-uniform vec2 oldLens,pixelSize,offset,scale;
++uniform vec2 oldLens,pixelSize;
+ uniform vec4 oldOffset;
+ uniform float retention;
+ vec4 tap(vec2 p){
+-  return texture2D(presentFrame,scale*clamp(p,pixelSize*.5,1.-pixelSize*.5));
++  return texture2D(presentFrame,clamp(p,pixelSize*.5,1.-pixelSize*.5));
+ }
+ void main(){
+-  vec2 p=uvSky-offset*pixelSize;
++  vec2 p=uvSky;
+   vec4 now=tap(p);
+   vec2 ds=pixelSize*.5;
+   vec3 a=tap(p+vec2(ds.x,ds.y)).rgb;
+@@ -48,17 +48,15 @@ void main(){
+   vec3 span=high-low;
+   vec3 guard=span*.43+.056*mean+.009;
+   vec3 limited=clamp(history.rgb,low-guard,high+guard);
+-  vec2 local=fract(p/pixelSize)-.5;
+-  float contribution=1.-smoothstep(.0,.62,dot(local,local));
+   float miss=length(limited-history.rgb)/(length(mean)+.14);
+-  float reuse=retention-.167*contribution;
++  float reuse=retention;
+   reuse*=1.-.81*smoothstep(.031,.28,miss);
+   // Very bright sources such as the small solar disc do not follow the wind.
+   reuse*=1.-.75*smoothstep(1.7,5.1,max(now.r,history.r));
+   // Accumulate extinction depth as well. A faint edge must not
+   // reveal a star for a single subpixel sample.
+   float depth=mix(now.a,history.a,clamp(reuse,0.,.77));
+-  gl_FragColor=vec4(mix(now.rgb,limited,reuse),depth);
++  gl_FragColor=vec4(mix(mix(now.rgb,mean,.38),limited,reuse),depth);
+ }`;
+ 
+ export function createSkyHistory(){
+@@ -70,15 +68,14 @@ export function createSkyHistory(){
+   const weights=new T.Vector2(),groundWind=new T.Vector2();
+   const timing=new T.Vector4(0,0,0,0),axis=new T.Vector4(0,0,0,0),disc=new T.Vector4(0,0,0,0),spin=new T.Vector4(0,0,0,0);
+   const toPrevious=new T.Matrix3(),moved=new T.Vector3(),turn=new T.Matrix3();
+-  const samples=[[-.25,.25],[.25,-.25],[-.25,-.25],[.25,.25]];
+   const resolve={
+     presentFrame:{value:null},previousFrame:{value:null},
+     toPrevious:{value:toPrevious},oldLens:{value:prevLens},oldOffset:{value:prevOffset},moved:{value:moved},
+     previousBasis:{value:new T.Matrix3()},scaledView:{value:0},
+-    retention:{value:0},scale:{value:new T.Vector2(1,1)},
++    retention:{value:0},
+   };
+   const stats={first:0,reused:0,stationary:0,traced:[0,0]};
+-  let time=-1,phase=0,mode=-1,noise,weather,cover,mist,night,evening,rain,snow,front,speed,previousKey;
++  let time=-1,mode=-1,noise,weather,cover,mist,night,evening,rain,snow,front,speed,previousKey;
+   function prepare(camera,u,width,height,key){
+     const same=previousKey===key&&noise===u.cloudNoise.value&&weather===u.weatherFieldMap.value&&mode===u.mode.value;
+     const shear=u.showerCell?.value.z>0?groundWind.distanceTo(u.groundWind.value):0;
+@@ -95,16 +92,16 @@ export function createSkyHistory(){
+     // rays. A changed focal length, shift or skew does.
+     const shift=Math.max(Math.abs(lens[8]-old[8]),Math.abs(lens[9]-old[9]),
+       Math.abs(lens[1]-old[1]),Math.abs(lens[4]-old[4]));
+-    if(same&&dt===0&&change===0&&(!u.stormTiming||timing.equals(u.stormTiming.value)&&axis.equals(u.stormAxis.value))&&
++    if(same&&change===0&&(!u.stormTiming||timing.equals(u.stormTiming.value)&&axis.equals(u.stormAxis.value))&&
+        (!u.vortexDisc||disc.equals(u.vortexDisc.value)&&spin.equals(u.vortexTurn.value))&&
+        wind.equals(u.flow.value)&&horizon.equals(u.horizonColor.value)&&
+        camera.matrixWorld.equals(world)&&shift<1.e-12&&
+        Math.abs(lens[0]-old[0])<1.e-12&&Math.abs(lens[5]-old[5])<1.e-12){
+-      stats.stationary++;return 'hold';
++      time=u.clock.value;stats.stationary++;return 'hold';
+     }
+     forward.setFromMatrixColumn(camera.matrixWorld,2);
+     if(camera.scaled)forward.normalize();
+-    const valid=same&&mode===0&&dt>0&&dt<.19&&change<.058&&wind.distanceToSquared(u.flow.value)<9&&
++    const valid=same&&mode===0&&dt>=0&&dt<.19&&change<.058&&wind.distanceToSquared(u.flow.value)<9&&
+       eye.distanceToSquared(u.origin.value)<36&&forward.dot(oldForward)>.925&&
+       shift<.25&&Math.abs(lens[5]/old[5]-1)<.13&&Math.abs(lens[0]/old[0]-1)<.13;
+     if(valid){
+@@ -119,21 +116,15 @@ export function createSkyHistory(){
+       resolve.scaledView.value=scaled?1:0;
+       if(scaled)resolve.previousBasis.value.setFromMatrix4(world);
+       moved.copy(u.origin.value).sub(eye).add(u.flow.value).sub(wind).applyMatrix3(turn);
+-      resolve.retention.value=Math.max(.56,.928-change*3.1-dt*.43);
+-      u.offset.value.fromArray(samples[phase%4]);
+-      phase++;
+-      u.jitter.value=(phase*.61803398875)%1;
++      // Reproject only for antialiasing, never to fill skipped rays.
++      resolve.retention.value=Math.max(.18,.55-change*3.1-dt*.43);
+       stats.reused++;
+     }else{
+-      phase=0;
+       resolve.retention.value=0;
+-      u.offset.value.set(0,0);
+-      u.jitter.value=0;
+       stats.first++;
+     }
+-    const w=valid?Math.ceil(width*.5):width,h=valid?Math.ceil(height*.5):height;
+-    u.pixelSize.value.set(1/w,1/h);resolve.scale.value.set(w/width,h/height);
+-    stats.traced[0]=w;stats.traced[1]=h;
++    u.pixelSize.value.set(1/width,1/height);
++    stats.traced[0]=width;stats.traced[1]=height;
+     return valid?'motion':'first';
+   }
+   function save(camera,u,key){
+diff --git a/src/clouds/march.js b/src/clouds/march.js
+index f8428fd37fc0f6bb1fb9719bbff172a049af720d..a905a2091dda0a7e562d0098f9bb6321ae9e6a86 100644
+--- a/src/clouds/march.js
++++ b/src/clouds/march.js
+@@ -35,8 +35,8 @@ export function makeCloudTrace({
+ precision highp float;
+ varying vec2 uvSky;
+ uniform mat4 cameraBasis;
+-uniform float aspect,tanFov,jitter;
+-uniform vec2 pixelSize,offset;
++uniform float aspect,tanFov;
++uniform vec2 pixelSize;
+ uniform int steps,mode,lightSteps;
+ uniform float sampleBudget,bow;
+ uniform vec4 discharge;
+@@ -112,30 +112,22 @@ vec4 trace(vec3 ray){
+   float trans=1.,distanceSum=0.;
+   vec3 colour=vec3(0.);
+   float span=bounds.y-bounds.x;
+-  float n=fract(52.9829*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715)))+jitter);
+-  ${layered?`// Scramble the first sample across rows. Thin, oblique decks
+-  // otherwise expose the repeating interleaved pattern at a camera cut.
+-  vec2 texel=gl_FragCoord.xy;
+-  vec3 rnd=fract(texel.xyx*vec3(.1031,.103,.0973));
+-  rnd+=dot(rnd,rnd.yzx+33.33);
+-  n=fract(n+(rnd.x+rnd.y)*rnd.z);`:''}
+   if(span>0.){
+     float slope=dot(skyAxis,sunDir);
+     float front=smoothstep(.43,.93,cloud);
+     float sunGain=(1.-.63*front)*(.92+.18*slope)*lightMix.x;
+-    float stepSize=span/float(steps);
+-    float distance=bounds.x+stepSize*(.054+.892*n);
+-    // At a grazing angle a step spans a long slanted segment. Keep
+-    // lateral detail when its footprint is still resolvable. The
+-    // resolved pixel spans twice a moving half-resolution sample grid.
+-    float lateral=halfPixel*(bounds.x+span*.245);
+-    // An additional integration sample at a cut must not change the
+-    // physical spectrum. The spatial LOD follows the nominal spacing.
++    // Match the volume mip to the integration interval at grazing angles.
+     float spacing=span/sampleBudget;
+-    float filterLevel=clamp(log2(max(spacing/14.,lateral*.57))*.55,0.,2.77);
++    float lateral=halfPixel*(bounds.x+span*.245);
++    float filterLevel=clamp(log2(max(spacing/8.,lateral*.57))*.87,0.,3.65);
+     float absorb=cloudExtinction();
+     for(int i=0;i<128;i++){
+       if(i>=steps||trans<.008)break;
++      // Stable midpoints. Concentrate samples near the visible cloud base;
++      // the derivative of the warp preserves the integrated optical depth.
++      float t=(float(i)+.5)/float(steps);
++      float distance=bounds.x+span*t*(.38+.62*t);
++      float stepSize=spacing*(.38+1.24*t);
+       float y=cloudLevel(distance,h,heightASL);
+       vec3 p=origin+ray*distance;
+       float density=cloudDensity(p,y,filterLevel,true);
+@@ -164,7 +156,6 @@ vec4 trace(vec3 ray){
+         distanceSum+=trans*mass*distance;
+         trans*=1.-mass;
+       }
+-      distance+=stepSize;
+     }
+   }
+   ${atmosphere?cloudAir:''}colour+=sky*trans;
+@@ -227,7 +218,7 @@ vec4 trace(vec3 ray){
+   return vec4(max(colour,vec3(0.)),depth);
+ }
+ void main(){
+-  vec2 screen=(uvSky+pixelSize*offset)*2.-1.;
++  vec2 screen=uvSky*2.-1.;
+   vec3 ray=normalize(mat3(cameraBasis)*vec3(screen*vec2(aspect,1.)*tanFov,-1.));
+   gl_FragColor=trace(ray);
+ }`;
+diff --git a/src/clouds/sky.js b/src/clouds/sky.js
+index b47ede603f09ed87c7aa9f632b6aca3efc0e3e45..baa09e927122a17ec63fe65419e548d7407dd284 100644
+--- a/src/clouds/sky.js
++++ b/src/clouds/sky.js
+@@ -10,9 +10,9 @@ import {createSkyLens,skyScreen,skyDisplay} from './lens.js';
+ 
+ 
+ const settings={
+-  low:{height:216,steps:24,lights:3},
+-  medium:{height:432,steps:48,lights:5},
+-  high:{height:768,steps:76,lights:6},
++  low:{height:180,steps:18,lights:3},
++  medium:{height:270,steps:28,lights:4},
++  high:{height:432,steps:48,lights:5},
+ };
+ 
+ export function webglPass(uniforms,fragmentShader,vertexShader=quadShader){
+@@ -79,7 +79,7 @@ export function createVolumeSky(scene,camera,renderer,shared,fields,backend=null
+     updraft:{value:new T.Vector3()},
+     cameraBasis:{value:new T.Matrix4()},aspect:{value:1},tanFov:{value:1},
+     steps:{value:0},sampleBudget:{value:1},lightSteps:{value:0},mode:{value:0},
+-    jitter:{value:0},pixelSize:{value:new T.Vector2()},offset:{value:new T.Vector2()},
++    pixelSize:{value:new T.Vector2()},
+   };
+   const shadow=createCloudShadow(uniforms,{makePass,target:backend?.target??webglTarget});
+   Object.assign(uniforms,shadow.uniforms);
+@@ -89,7 +89,7 @@ export function createVolumeSky(scene,camera,renderer,shared,fields,backend=null
+   const trace=createCloudPass(passScene,makePass,uniforms,
+     layered=>!layered&&!air?traceClouds:makeCloudTrace({atmosphere:!!air,layered}),air?'traceAir':'trace');
+   const history=createSkyHistory(),resolveScene=new T.Scene();
+-  const resolve=makePass({...history.resolve,pixelSize:uniforms.pixelSize,offset:uniforms.offset},resolveShader,quadShader,'resolve');
++  const resolve=makePass({...history.resolve,pixelSize:uniforms.pixelSize},resolveShader,quadShader,'resolve');
+   resolveScene.add(resolve);
+   let latest=target(),next=target();
+   history.resolve.presentFrame.value=raw.texture;
+@@ -146,7 +146,7 @@ export function createVolumeSky(scene,camera,renderer,shared,fields,backend=null
+       if(draw==='hold')return;
+       raw.setSize(width,height);latest.setSize(width,height);next.setSize(width,height);
+       raw.viewport.set(0,0,...history.stats.traced);
+-      uniforms.steps.value=draw==='first'?Math.round(p.steps*1.5):p.steps;
++      uniforms.steps.value=p.steps;
+       uniforms.sampleBudget.value=p.steps;
+       uniforms.lightSteps.value=p.lights;
+       history.resolve.previousFrame.value=draw==='first'?null:latest.texture;

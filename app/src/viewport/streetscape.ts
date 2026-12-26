@@ -3,7 +3,7 @@ import { canvas, sequence } from './textures'
 
 type Lot = { x: number; z: number; a: number; w: number; d: number }
 export type SitePlan = {
-    plots: (Lot & { frontage: number })[]
+    plots: (import('./skyVisibility').Building & { frontage: number })[]
     project?: boolean
     lamps: { x: number; z: number; a: number; radius?: number; intensity?: number }[]
     outlets: Lot[]
@@ -99,22 +99,32 @@ function lightMap(lamps: SitePlan['lamps'], span: number, res: number) {
         lit.save()
         lit.translate(x, z)
         lit.rotate(-a)
-        lit.scale(radius, radius * 0.72)
-        const falloff = lit.createRadialGradient(0, 0, 0, 0, 0, 1)
-        for (const [r, power] of [
-            [0, 0.94],
-            [0.26, 0.71],
-            [0.56, 0.28],
-            [0.84, 0.04],
-            [1, 0],
+        // Twin longitudinal lobes put more light between posts and retain
+        // a tighter pool on the footpath immediately under the luminaire.
+        lit.scale(radius, radius)
+        for (const [offset, lateral, width, depth, peak] of [
+            [-0.37, 0, 0.83, 0.62, 0.72],
+            [0.37, 0, 0.83, 0.62, 0.72],
+            [0, 0.18, 0.44, 0.38, 0.5],
         ]) {
-            falloff.addColorStop(
-                r,
-                'rgba(255,255,255,' + MathUtils.clamp(power * intensity, 0, 1) + ')',
-            )
+            lit.save()
+            lit.translate(offset, lateral)
+            lit.scale(width, depth)
+            const falloff = lit.createRadialGradient(0, 0, 0, 0, 0, 1)
+            for (const [r, power] of [
+                [0, 1],
+                [0.34, 0.74],
+                [0.72, 0.12],
+                [1, 0],
+            ])
+                falloff.addColorStop(
+                    r,
+                    'rgba(255,255,255,' + MathUtils.clamp(power * peak * intensity, 0, 1) + ')',
+                )
+            lit.fillStyle = falloff
+            lit.fillRect(-1, -1, 2, 2)
+            lit.restore()
         }
-        lit.fillStyle = falloff
-        lit.fillRect(-1, -1, 2, 2)
         lit.restore()
     }
     const pixels = lit.getImageData(0, 0, res, res).data

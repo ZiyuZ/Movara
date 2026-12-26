@@ -1,10 +1,11 @@
+import { rainGround } from './rainGround'
 import { notify } from '@/store/notices'
 import { Color as DustTint } from 'three'
 import i18n from 'i18next'
-import { usePreparation } from '@/store/loading'
+import { startLoading, usePreparation } from '@/store/loading'
 import { MapBlend } from './transition'
 import type { Skies } from './streetAssets'
-import { useMemo, useRef, useLayoutEffect } from 'react'
+import { useMemo, useRef, useLayoutEffect, useState } from 'react'
 import { extend, useThree, useFrame } from '@react-three/fiber'
 import { MeshBasicNodeMaterial, WebGPURenderer } from 'three/webgpu'
 import {
@@ -18,21 +19,79 @@ import {
     cameraPosition,
 } from 'three/tsl'
 import { streetPipeline } from './streetPipeline'
+import { enclosure } from './skyVisibility'
+import { streetLight, environmentLight } from './streetLight'
 import { skyProbe, sunlight } from './daylight'
 import { useBackend, usePreferences } from '@/store/preferences'
 import { fbm } from './terrain'
-import {
-    Scene,
-    BackSide,
-    type PerspectiveCamera,
-    Color,
-    HemisphereLight,
-    MathUtils,
-    Object3D,
-    Vector3,
-} from 'three'
+import { Scene, BackSide, type PerspectiveCamera, Color, MathUtils, Object3D, Vector3 } from 'three'
 import { Precipitation } from './Precipitation'
+import { plantTime, leafLight, sunlight as leafSun, breeze } from './vegetation'
+import { useUI } from '@/store/uiStore'
+import { leadingSpray, windshield } from './windshield'
+import { observedActor, sampleForRender } from './pose'
 import { sky } from './weather'
+import { useCamera } from '@/store/camera'
+import type { makeWeather } from './allWeather'
+
+type EnhancedWeather = Awaited<ReturnType<typeof makeWeather>>
+
+function useEnhancedWeather(
+    camera: PerspectiveCamera,
+    preparing: boolean,
+    groundAt: ReturnType<typeof rainGround>,
+) {
+    const renderer = useThree((s) => s.gl)
+    const enabled = usePreferences((s) => s.enhancedWeather)
+    const native = useBackend((s) => s.name === 'WebGPU')
+    const [weather, setWeather] = useState<EnhancedWeather>()
+    function fallback(error: unknown) {
+        setWeather(undefined)
+        notify(
+            'warning',
+            i18n.t('Enhanced weather unavailable. Using standard weather.'),
+            String(error),
+        )
+    }
+    useLayoutEffect(() => {
+        if (!enabled || !native || preparing || !(renderer instanceof WebGPURenderer)) return
+        const gpu = renderer
+        let retired = false
+        let instance: EnhancedWeather | undefined
+        async function load() {
+            const progress = startLoading('Loading enhanced weather')
+            try {
+                const { makeWeather } = await import('./allWeather')
+                if (retired) return
+                instance = await makeWeather(gpu, camera, groundAt)
+                if (retired) instance.dispose()
+                else setWeather(instance)
+            } catch (error) {
+                if (!retired) fallback(error)
+            } finally {
+                progress.finish()
+            }
+        }
+        // A preference change while the street is asleep must not fetch any assets.
+        const stop = useCamera.subscribe((s) => {
+            if (s.street) {
+                stop()
+                void load()
+            }
+        })
+        if (useCamera.getState().street) {
+            stop()
+            void load()
+        }
+        return () => {
+            retired = true
+            stop()
+            setWeather(undefined)
+            instance?.dispose()
+        }
+    }, [enabled, native, preparing, renderer, camera, groundAt])
+    return { weather: enabled && native ? weather : undefined, fallback }
+}
 
 const gold = new Color('#ffab5b'),
     white = new Color('#fff9ed'),
@@ -53,7 +112,7 @@ function skyNodes() {
     const d = dir.dot(solar).saturate(),
         h = dir.y.max(0)
     const sky = mix(zenith, horizon, h.mul(-5.35).exp())
-    const noise = fbm(dir.xz.mul(2.2).div(h.add(0.06)))
+    const noise = fbm(dir.xz.mul(2.2).div(h.add(0.06)), true)
     const layer = smoothstep(0.22, 0.57, noise.add(cover.mul(0.79)))
         .mul(smoothstep(0, 0.09, h))
         .mul(smoothstep(0, 0.14, cover))
@@ -91,48 +150,70 @@ export function SceneAtmosphere({
     compiled,
     camera: perspective,
     skies,
+    ground,
+    floor,
+    probes,
 }: {
     preparing: boolean
     compiled: () => void
     amount: React.RefObject<number>
     active: boolean
     camera: PerspectiveCamera
+    ground: Float32Array
+    floor: number
     skies?: Skies
+    probes?: import('./skyVisibility').Visibility
 }) {
     const blend = useMemo(() => new MapBlend(), [])
     useLayoutEffect(() => () => blend.dispose(), [blend])
     const environment = useMemo(skyProbe, [])
     useLayoutEffect(() => () => environment.map.dispose(), [environment])
     const quality = usePreferences((s) => s.lighting)
-    const sun = useMemo(() => sunlight(quality), [quality])
+    const groundAt = useMemo(() => rainGround(ground, floor), [ground, floor])
+    const { weather, fallback } = useEnhancedWeather(perspective, preparing, groundAt)
+    const sun = useMemo(() => {
+        const source = sunlight(quality)
+        if (weather) Object.assign(source.light, { colorNode: weather.lightColor })
+        return source
+    }, [quality, weather])
     useLayoutEffect(() => () => sun.dispose(), [sun])
     const gl = useThree((s) => s.gl)
+    const glass = useRef<ReturnType<typeof windshield> | null>(null)
     const pipeline = useRef<ReturnType<typeof streetPipeline> | null>(null)
-    const hemisphere = useRef<HemisphereLight>(null)
+    const fill = useMemo(() => streetLight(probes), [probes])
+    const fillColor = useMemo(() => new Color(), [])
+    const reflections = useMemo(
+        () => environmentLight(environment.map, skies, weather),
+        [environment, skies, weather],
+    )
+    useLayoutEffect(() => () => fill.dispose(), [fill])
+    useLayoutEffect(() => () => reflections.dispose(), [reflections])
     const scene = useThree((s) => s.scene)
     const dome = useRef<Object3D>(null)
     const uniforms = useMemo(skyNodes, [])
     useLayoutEffect(() => {
         if (!(gl instanceof WebGPURenderer)) throw new Error('Missing WebGPU renderer')
-        if (quality === 'performance') return
-        const render = streetPipeline(gl, scene, perspective, quality)
+        const render =
+            quality === 'performance' ? null : streetPipeline(gl, scene, perspective, quality)
         pipeline.current = render
         return () => {
             pipeline.current = null
-            render.dispose()
+            glass.current?.dispose()
+            glass.current = null
+            render?.dispose()
         }
     }, [gl, scene, perspective, quality])
     useLayoutEffect(() => {
         if (!active) return
-        scene.environment = environment.map
+        scene.environmentNode = reflections.node
         scene.fogNode = uniforms.haze
         return () => {
-            scene.environment = null
+            scene.environmentNode = null
             scene.environmentIntensity = 1
             scene.environmentRotation.y = 0
             scene.fogNode = null
         }
-    }, [active, scene, environment, uniforms])
+    }, [active, scene, reflections, uniforms])
     // Precompile with the actual fog, lighting and MRT layout. While the compiler
     // yields, keep the live map on the canvas, outside the street render pass.
     useLayoutEffect(() => {
@@ -179,11 +260,10 @@ export function SceneAtmosphere({
     }, [preparing, compiled, gl, perspective, scene, quality])
     const target = sun.light.target
     const forward = useMemo(() => new Vector3(), [])
-    useFrame(({ camera }) => {
+    const adapted = useRef(false)
+    useFrame(({ camera, clock }, delta) => {
         if (!active) return
-        const light = sun.light,
-            fill = hemisphere.current
-        if (!fill) return
+        const light = sun.light
         const env = sky
         const alt = MathUtils.degToRad(env?.sun_elevation_deg ?? 56)
         const az = MathUtils.degToRad(env?.sun_azimuth_deg ?? 35)
@@ -207,14 +287,43 @@ export function SceneAtmosphere({
             alt <= 0
                 ? 0
                 : (1.48 + 2.88 * noon) * (1 - cloud * 0.9) * MathUtils.smoothstep(alt, 0, 0.08)
+        const sample = sampleForRender(clock.elapsedTime)
+        plantTime.value = sample
+            ? MathUtils.lerp(sample.from.sim_time, sample.to.sim_time, sample.alpha)
+            : clock.elapsedTime
+        breeze.value = sky.wind_intensity
+        leafSun.value.copy(uniforms.solar.value)
+        leafLight.value = (0.12 + 0.88 * noon) * (1 - cloud * 0.76) * day
+        if (weather && camera === perspective) {
+            try {
+                weather.update(
+                    clock.elapsedTime,
+                    quality,
+                    uniforms.solar.value,
+                    light.color,
+                    light.intensity,
+                )
+            } catch (error) {
+                weather.dispose()
+                fallback(error)
+            }
+        }
         sun.update(perspective, cloud)
-        fill.color
+        fillColor
             .copy(moon)
             .lerp(horizon, day)
             .lerp(evening, day * warmth * 0.35)
-        fill.intensity = 0.36 + day * (0.08 + noon * 0.23 + cloud * 1.18)
-        scene.environment = skies ? (alt < 0.19 ? skies.dusk : skies.day) : environment.map
+        const ambient = 0.36 + day * (0.08 + noon * 0.23 + cloud * 1.18)
+        fill.update(
+            fillColor,
+            ambient,
+            uniforms.solar.value,
+            light.color,
+            light.intensity,
+            sky.road_wetness,
+        )
         scene.environmentIntensity = (skies ? 0.055 : 0.18) + day * (0.16 + noon * 0.12)
+        reflections.update(alt, cloud, scene.environmentIntensity)
         scene.environmentRotation.y = az
         uniforms.start.value = env?.fog_start_m ?? 0
         uniforms.visibility.value = Math.max(
@@ -242,26 +351,72 @@ export function SceneAtmosphere({
                 uniforms.zenith.value,
                 light.color,
             )
-        if (pipeline.current)
-            pipeline.current.exposure.value = 1.06 + (1 - noon) * 0.45 + cloud * 0.17
+        if (pipeline.current) {
+            // Meter sky access and glare, bounded so weather and signals
+            // remain legible. Adapt to darkness slower than to brightness.
+            const shade = enclosure(probes, camera.position, forward)
+            const glare = Math.max(0, forward.dot(uniforms.solar.value)) ** 9 * day * (1 - cloud)
+            const desired =
+                (1.04 + (1 - noon) * 0.53 + cloud * 0.18) * (1 + shade * 0.34 - glare * 0.16)
+            const ev = pipeline.current.exposure
+            ev.value = adapted.current
+                ? MathUtils.damp(ev.value, desired, desired > ev.value ? 2.1 : 4.8, delta)
+                : desired
+            adapted.current = true
+        }
         dome.current?.position.copy(camera.position)
     })
     // Keep the map on its direct path, without film grading or extra render targets.
-    useFrame(({ camera }) => {
+    useFrame(({ camera, clock }) => {
         if (preparing) {
             const map = scene.getObjectByName('map')
             if (map instanceof Scene) gl.render(map, camera)
             return
         }
-        if (active && camera === perspective && pipeline.current) pipeline.current.render()
-        else gl.render(scene, camera)
+        let throughGlass = false
+        const controls = useCamera.getState()
+        if (
+            active &&
+            camera === perspective &&
+            controls.view === 'hood' &&
+            gl instanceof WebGPURenderer
+        ) {
+            const sample = sampleForRender(clock.elapsedTime)
+            const vehicle = sample && observedActor(sample.to, useUI.getState().entityId)
+            if (sample && vehicle && vehicle.kind !== 'Pedestrian' && vehicle.kind !== 'Cyclist') {
+                const spray = leadingSpray(sample.to, vehicle)
+                if (
+                    glass.current ||
+                    sky.rain + spray > 0.005 ||
+                    controls.wiper === 'Slow wipe' ||
+                    controls.wiper === 'Fast wipe'
+                ) {
+                    glass.current ??= windshield(gl, scene, perspective, pipeline.current?.image)
+                    throughGlass = glass.current.render(
+                        sample.to.session_id + '/' + sample.to.run_id + '/' + vehicle.id,
+                        plantTime.value,
+                        Math.abs(vehicle.speed),
+                        perspective.aspect,
+                        spray,
+                    )
+                }
+            }
+        }
+        if (!throughGlass) {
+            if (glass.current) {
+                glass.current.dispose()
+                glass.current = null
+            }
+            if (active && camera === perspective && pipeline.current) pipeline.current.render()
+            else gl.render(scene, camera)
+        }
         if (active && gl instanceof WebGPURenderer) blend.draw(gl, scene, camera, amount.current)
     }, 1)
     return (
         <>
             <group visible={active}>
-                <Precipitation />
-                <mesh ref={dome} renderOrder={-2}>
+                {weather ? <primitive object={weather.layer} /> : <Precipitation />}
+                <mesh visible={!weather} ref={dome} renderOrder={-2}>
                     <sphereGeometry args={[8000, 32, 16]} />
                     <Basic
                         colorNode={uniforms.colorNode}
@@ -270,7 +425,7 @@ export function SceneAtmosphere({
                         fog={false}
                     />
                 </mesh>
-                <hemisphereLight ref={hemisphere} args={['#e4f3ff', '#a7ac96', 2]} />
+                <primitive object={fill.light} />
                 <primitive object={target} />
                 <primitive object={sun.light} />
             </group>

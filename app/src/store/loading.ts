@@ -1,6 +1,10 @@
 import { create } from 'zustand'
 
-type Phase = 'Initializing renderer' | 'Loading street scene' | 'Loading 3D assets'
+type Phase =
+    | 'Initializing renderer'
+    | 'Loading street scene'
+    | 'Loading 3D assets'
+    | 'Loading enhanced weather'
 type Progress = { phase: Phase; loaded: number; total: number; owner?: symbol }
 export const useLoading = create<Progress>(() => ({
     phase: 'Initializing renderer',
