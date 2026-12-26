@@ -1,3 +1,5 @@
+import { setSound } from '@/audio/playback'
+import { Slider } from '@/components/ui/slider'
 import { usePreparation } from '@/store/loading'
 import { languagePreference } from '@/i18n/language'
 import { DrivingKeys } from './DrivingKeys'
@@ -200,6 +202,30 @@ export function Settings() {
                                 ]}
                                 onChange={changeLanguage}
                             />
+                            <h4>{t('Sound')}</h4>
+                            <label className="setting-row">
+                                {t('Street sounds')}
+                                <Switch
+                                    aria-label={t('Street sounds')}
+                                    checked={p.sound}
+                                    onCheckedChange={setSound}
+                                />
+                            </label>
+                            <div className="setting-row">
+                                {t('Volume')}
+                                <div className="flex items-center gap-3">
+                                    <Slider
+                                        className="w-32"
+                                        aria-label={t('Volume')}
+                                        min={1}
+                                        max={100}
+                                        value={[p.volume]}
+                                        disabled={!p.sound}
+                                        onValueChange={([volume]) => save({ volume })}
+                                    />
+                                    <span className="w-9 text-right font-mono">{p.volume}%</span>
+                                </div>
+                            </div>
                         </TabsContent>
                         <TabsContent value="view">
                             <Choice
@@ -274,6 +300,15 @@ export function Settings() {
                                 ]}
                                 onChange={(modelQuality) => save({ modelQuality })}
                             />
+                            {p.modelQuality !== 'geometry' && (
+                                <label className="setting-row">
+                                    {t('Detailed vehicle in focus')}
+                                    <Switch
+                                        checked={p.detailedVehicle}
+                                        onCheckedChange={(detailedVehicle) => save({ detailedVehicle })}
+                                    />
+                                </label>
+                            )}
                             {p.modelQuality === 'auto' && <ActorFiles />}
                             <h4>{t('Map')}</h4>
                             <label className="setting-row">

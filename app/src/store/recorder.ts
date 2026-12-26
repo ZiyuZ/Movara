@@ -13,6 +13,7 @@ let first = 0,
     last = -1,
     participants = 0
 let cursor: number | undefined
+let replayEnd: number | undefined
 let speed = 1,
     raf = 0,
     wall = 0,
@@ -24,17 +25,25 @@ function notify() {
     listeners.forEach((fn) => fn())
 }
 function stop() {
+    replayEnd = undefined
     cancelAnimationFrame(raf)
     raf = 0
 }
 function advance(now: number) {
     if (cursor === undefined) return
-    playTime += ((now - wall) * speed) / 1000
+    playTime += (Math.max(0, now - wall) * (replayEnd === undefined ? speed : 0.5)) / 1000
     wall = now
     const prev = cursor
     while (cursor < last && frames.get(cursor + 1)!.sim_time <= playTime) cursor++
+    if (replayEnd !== undefined && cursor >= replayEnd) return live()
     raf = cursor === last ? 0 : requestAnimationFrame(advance)
     if (prev !== cursor || !raf) notify()
+}
+function play() {
+    playTime = frames.get(cursor ?? first)!.sim_time
+    wall = performance.now()
+    raf = requestAnimationFrame(advance)
+    notify()
 }
 function seek(index: number) {
     stop()
@@ -152,7 +161,15 @@ function download() {
         const { tick, sim_time, paused, waiting_for_view, faulted, ego_entity_id, snapshot } = f
         chunk +=
             (key === first ? '' : ',') +
-            JSON.stringify({ tick, sim_time, paused, waiting_for_view, faulted, ego_entity_id, snapshot })
+            JSON.stringify({
+                tick,
+                sim_time,
+                paused,
+                waiting_for_view,
+                faulted,
+                ego_entity_id,
+                snapshot,
+            })
         if (chunk.length > 1048576) {
             parts.push(new Blob([chunk]))
             chunk = ''
@@ -173,6 +190,29 @@ export const recorder = {
     download,
     curbFraction: (frame: Frame, i: number) => curbFractions.get(frame)?.[i] ?? 0,
     phase: (frame: Frame, i: number) => phases.get(frame)?.[i],
+    // The timeline and inspector select exact ticks. Render in between while playing.
+    sample() {
+        if (cursor === undefined) return
+        const from = frames.get(cursor)
+        if (!from) return
+        const to = (raf ? frames.get(cursor + 1) : undefined) ?? from
+        const span = to.sim_time - from.sim_time
+        const alpha = span > 0 ? Math.min(1, Math.max(0, (playTime - from.sim_time) / span)) : 1
+        return { from, to, alpha }
+    },
+    inClip: () => replayEnd !== undefined,
+    replayWindow(start: number, end: number) {
+        if (last <= first) return
+        let finish = last
+        while (finish > first && frames.get(finish)!.sim_time > end) finish--
+        let index = finish
+        while (index > first && frames.get(index)!.sim_time > start) index--
+        stop()
+        cursor = index
+        replayEnd = finish
+        useUI.setState({ reviewing: true })
+        play()
+    },
     selected: () => (cursor === undefined ? undefined : frames.get(cursor)),
     at: (index: number) => frames.get(index),
     logs: () => Array.from(entries.values()).flat(),
@@ -196,14 +236,12 @@ export const recorder = {
         }
         if (last <= first) return
         if (cursor === undefined || cursor === last) seek(first)
-        playTime = frames.get(cursor ?? first)!.sim_time
-        wall = performance.now()
-        raf = requestAnimationFrame(advance)
-        notify()
+        play()
     },
 }
 const detach = useUI.subscribe((s) => {
-    if (s.reviewing && s.mode !== 'simulate' && s.mode !== 'drive') live()
+    if (s.reviewing && s.mode !== 'drive' && (s.mode !== 'simulate' || replayEnd !== undefined))
+        live()
 })
 if (import.meta.hot)
     import.meta.hot.dispose(() => {

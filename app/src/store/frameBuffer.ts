@@ -5,11 +5,10 @@ const stopped = (f: Frame) => f.paused || f.waiting_for_view || f.faulted
 const interval = 125
 // References only (the recorder owns the snapshots). Keep enough history to
 // span a slow asset upload even at 50 Hz without discarding the interpolation pair.
-const slots: (Frame | undefined)[] = Array(20)
+const slots: (Frame | undefined)[] = Array(64)
 let origin = 0
 let presented = -Infinity
 let sampledAt = 0
-let frameMs = 16
 let head = -1
 let impact: ContactImpact | undefined
 let published: Frame | undefined
@@ -32,7 +31,7 @@ export const frameBuffer = {
         const changed = frame.run_id !== latest?.run_id || frame.session_id !== latest.session_id
         const interrupted = changed || stopped(frame) || stopped(latest)
         const measured = received - frame.sim_time * 1000
-        if (interrupted || Math.abs(measured - origin) > Math.max(400, 6000 * frame.dt)) {
+        if (interrupted || frame.tick < latest.tick) {
             slots.fill(undefined)
             head = -1
             origin = measured
@@ -86,24 +85,23 @@ export const frameBuffer = {
     // Reconstruct the realtime clock in simulation seconds. Commands at the same tick
     // replace data without retiming motion. Manual steps and paused frames are authoritative.
     sample(now = performance.now()) {
-        const selected = recorder.selected()
-        if (selected) return { from: selected, to: selected, alpha: 1 }
+        const replay = recorder.sample()
+        if (replay) return replay
         let right = slots[head]
         if (!right) return
         if (!stopped(right) && right.mode === 'realtime') {
+            // A delayed batch of messages must not reset the presentation clock.
+            // Steer its rate towards the buffered time, never step its phase per packet.
             const at = (now - origin) / 1000 - right.dt * 2.2
-            // After a stall, consume the backlog gradually rather than jumping on the next packet.
             const elapsed = Math.max(0, now - sampledAt)
-            // A single missed render should not apply the entire lost wall time
-            // as one translation. Adapt to a sustained lower display frame rate.
-            const step = Math.min(elapsed, Math.max(45, frameMs * 1.6))
-            if (presented !== -Infinity && elapsed > 0)
-                frameMs += (Math.min(180, elapsed) - frameMs) * 0.12
-            const limit = presented + step * 0.00108
-            presented = Math.min(
-                right.sim_time,
-                presented === -Infinity ? at : Math.max(presented, Math.min(at, limit)),
-            )
+            if (presented === -Infinity || elapsed > 1000) {
+                presented = at
+            } else if (elapsed > 0) {
+                const step = elapsed / 1000
+                const drift = at - (presented + step)
+                presented += step * (1 + Math.max(-0.08, Math.min(0.08, drift * 2)))
+            }
+            presented = Math.min(right.sim_time, presented)
             sampledAt = now
             for (let i = 1; i < slots.length; i++) {
                 const left = slots[(head + slots.length - i) % slots.length]

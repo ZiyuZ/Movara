@@ -1,5 +1,14 @@
 import type { WetLights } from './wetLights'
-import { useActorFolder } from '@/store/actorAssets'
+import {
+    carColor,
+    coatColor,
+    deliveryYellow,
+    frameColor,
+    jerseyColor,
+    sharedBlue,
+} from './actorMaterials'
+import { useActorFolder, useFleet } from '@/store/actorAssets'
+import { usePreparation } from '@/store/loading'
 import { tireSpray } from './tireSpray'
 import { initInstanceColors } from './instanceColors'
 import { usePreferences } from '@/store/preferences'
@@ -29,7 +38,7 @@ import { hasContact } from '@/store/frameBuffer'
 import { lowBeamsOn } from './weather'
 import { selectEntity, useCamera } from '@/store/camera'
 import { useUI } from '@/store/uiStore'
-import { interpolate, observedActor, sampleForRender } from './pose'
+import { followEye, interpolate, observedActor, sampleForRender } from './pose'
 
 const Shell = extend(VehicleGeometry)
 const Wheel = extend(WheelGeometry)
@@ -50,17 +59,6 @@ const basicBike = {
     hand: new Vector3(0.44, 1.053, 0.262),
     crank: new Vector3(0, 0.315, 0),
 }
-const coats = [
-    '#575b61',
-    '#c8b397',
-    '#755448',
-    '#394856',
-    '#637472',
-    '#8b4944',
-    '#c0c4cd',
-    '#264266',
-    '#575e44',
-].map((v) => new Color(v))
 const skinTones = ['#bd8968', '#cf9975', '#a76d50', '#e2b192', '#885738'].map((v) => new Color(v))
 const hairColors = ['#2a2320', '#49352e', '#231e1b', '#695a4d'].map((v) => new Color(v))
 const parts = {
@@ -88,7 +86,7 @@ const capacity = {
     trim: 32,
     cylinder: 4,
     rim: 2,
-    wheel: 4,
+    wheel: 6,
     lamp: 10,
     limb: 22,
     head: 19,
@@ -97,38 +95,29 @@ const capacity = {
     rubble: 1,
     halo: 1,
 }
-const paints = [
-    '#bcc9d1',
-    '#475f79',
-    '#737e89',
-    '#e2e7eb',
-    '#556b76',
-    '#414854',
-    '#91a3b6',
-    '#586575',
-].map((c) => new Color(c))
-const jerseys = ['#187f92', '#b94c34', '#3361a0', '#ce8521', '#594c84'].map((c) => new Color(c))
-const deliveryYellow = new Color('#e5a326')
-const sharedBlue = new Color('#1fa5cb')
 const sides = [-1, 1]
+const tandem = [-1, -0.62, 1]
 const neutral = new Color(1, 1, 1)
 const dark = new Color('#192431'),
     tire = new Color('#16191d')
-const red = new Color(11, 0.08, 0.01),
+const red = new Color(5.4, 0.004, 0.002),
     amber = new Color(6, 2, 0.012)
 const alert = new Color(1, 0.035, 0.01),
     selected = new Color(0.05, 1, 0.84)
 
 const colors = {
-    egoPaint: new Color('#386377'),
+    silver: new Color('#bcc9d1'),
+    steel: new Color('#737e89'),
+    denim: new Color('#475f79'),
     plate: new Color('#e4e1d1'),
     tail: new Color('#7f161f'),
     headlight: new Color('#e6f5ff'),
-    helmet: new Color('#e5b342'),
+    helmet: new Color('#e0ded8'),
     cone: new Color('#ff6615'),
     band: new Color('#fffbe2'),
     debris: new Color('#88482c'),
     pothole: new Color('#242328'),
+    transit: new Color('#218684'),
     cargo: new Color('#de8226'),
     egoRing: new Color('#32bcf5'),
 }
@@ -178,17 +167,116 @@ class Actors {
         const ids = this.ids.get(part)
         if (ids) ids[index] = this.id
     }
+    // Keep the silhouette and wheelbase of large vehicles while their GLB
+    // streams in, and when the user chooses the lightweight renderer.
+    commercial(
+        e: EntitySnapshot,
+        l: number,
+        w: number,
+        h: number,
+        blink: boolean,
+        travel: number,
+        steering: number,
+        lowBeam: boolean,
+    ) {
+        const bus = e.vehicle_body === 'CityBus'
+        const refuse = e.vehicle_body === 'GarbageTruck'
+        const mixer = e.vehicle_body === 'Mixer'
+        const heavy = refuse || mixer
+        const paint = bus ? colors.transit : heavy ? colors.cargo : colors.helmet
+        const radius = heavy || bus ? 0.49 : 0.355
+        const cab = bus ? l : 2.28
+        const top = bus ? h : h * 0.8
+        const x = (l - cab) / 2
+        this.add('trim', dark, 0, radius, 0, l * 0.98, 0.52, w * 0.83)
+        this.add('trim', paint, x, (top + 0.34) / 2, 0, cab, top - 0.34, w * 0.965)
+        this.add('trim', dark, x, top * 0.63, 0, cab + 0.02, top * 0.34, w * 0.98)
+        if (bus) {
+            for (let i = -4; i <= 4; i++)
+                this.add('trim', paint, i * l * 0.107, top * 0.63, 0, 0.085, top * 0.35, w)
+            this.add('trim', colors.silver, 0, top, 0, l * 0.55, 0.18, w * 0.72)
+        } else {
+            const cargoLength = l - cab - 0.16
+            this.add(
+                mixer ? 'cylinder' : 'trim',
+                paint,
+                -cab / 2,
+                (h + 0.78) / 2,
+                0,
+                mixer ? w * 0.95 : cargoLength,
+                mixer ? cargoLength : h - 0.78,
+                w * 0.96,
+                0,
+                mixer ? 1.34 : 0,
+            )
+            if (refuse || e.vehicle_body === 'Ambulance')
+                this.add(
+                    'trim',
+                    refuse ? colors.band : colors.tail,
+                    -cab / 2,
+                    h * 0.54,
+                    0,
+                    cargoLength + 0.025,
+                    0.2,
+                    w * 0.98,
+                )
+        }
+        for (const side of sides) {
+            for (const axle of heavy ? tandem : sides) {
+                this.add(
+                    'wheel',
+                    neutral,
+                    axle * l * 0.32,
+                    radius,
+                    side * w * 0.453,
+                    radius * 2,
+                    radius * 2,
+                    w * 0.11,
+                    0,
+                    -travel / radius,
+                    axle > 0 ? steering : 0,
+                )
+            }
+            const z = side * w * 0.36
+            this.add(
+                'lamp',
+                lowBeam ? whiteLight : colors.headlight,
+                l * 0.5,
+                0.77,
+                z,
+                0.03,
+                0.11,
+                0.34,
+            )
+            this.add(
+                'lamp',
+                e.brake_light ? red : lowBeam ? runningLight : colors.tail,
+                -l * 0.496,
+                0.67,
+                z,
+                0.06,
+                0.14,
+                0.3,
+            )
+            if (blink && (side < 0 ? e.left_blinker : e.right_blinker)) {
+                for (const end of sides)
+                    this.add('lamp', amber, end * 0.5 * l, 0.55, z, 0.04, 0.09, 0.2)
+            }
+            if (e.reverse_light) this.add('lamp', whiteLight, -0.5 * l, 0.82, z, 0.04, 0.07, 0.16)
+        }
+    }
     car(e: EntitySnapshot, blink: boolean, travel: number, steering: number, lowBeam: boolean) {
         if (!('Rectangle' in e.footprint)) return
         const { length: l, width: w } = e.footprint.Rectangle,
             h = e.height
-        const paint = e.kind === 'EgoVehicle' ? colors.egoPaint : paints[e.id % paints.length]
+        if (e.vehicle_body && h > 2) return this.commercial(e, l, w, h, blink, travel, steering, lowBeam)
+        const paint = carColor(e.id, e.kind === 'EgoVehicle' ? useFleet.getState().paint : undefined)
         this.add('body', paint, 0, 0, 0, l, h, w)
         this.add('cabin', dark, 0, 0, 0, l, h, w)
         this.add('trim', dark, 0, 0.155 * h, 0, 0.945 * l, 0.085 * h, 0.68 * w)
         this.add('trim', colors.plate, 0.507 * l, 0.3 * h, 0, 0.015, 0.113, 0.435)
         this.add('trim', dark, 0.501 * l, 0.396 * h, 0, 0.018, 0.056, w * 0.37)
-        this.add('trim', paints[0], 0.505 * l, 0.422 * h, 0, 0.014, 0.011, w * 0.37)
+        this.add('trim', colors.silver, 0.505 * l, 0.422 * h, 0, 0.014, 0.011, w * 0.37)
         this.add('trim', dark, -0.489 * l, 0.216 * h, 0, 0.063, 0.075, w * 0.75)
         this.add('trim', colors.plate, -0.499 * l, 0.34 * h, 0, 0.028, 0.106, 0.41)
         this.add('trim', dark, -0.5 * l, 0.48 * h, 0, 0.036, 0.083, 0.867 * w)
@@ -240,7 +328,7 @@ class Actors {
             for (const handle of [-0.19, 0.047]) {
                 this.add(
                     'trim',
-                    paints[0],
+                    colors.silver,
                     l * handle,
                     h * 0.531,
                     side * w * 0.489,
@@ -251,7 +339,7 @@ class Actors {
             }
             this.add(
                 'trim',
-                paints[0],
+                colors.silver,
                 -0.057 * l,
                 0.627 * h,
                 side * w * 0.45,
@@ -274,7 +362,7 @@ class Actors {
             this.add('head', paint, 0.16 * l, 0.687 * h, side * w * 0.543, 0.152, 0.107, 0.211)
             this.add(
                 'head',
-                paints[2],
+                colors.steel,
                 0.16 * l - 0.04,
                 0.687 * h,
                 side * w * 0.543,
@@ -387,8 +475,7 @@ class Actors {
         { seat, hand, crank }: Pick<BikeFit, 'seat' | 'hand' | 'crank'>,
     ) {
         const phase = (travel * 2 * Math.PI) / 3.7,
-            shirt =
-                e.rider?.kind === 'DeliveryBike' ? deliveryYellow : jerseys[e.id % jerseys.length]
+            shirt = jerseyColor(e)
         const x = seat.x + 0.065,
             y = seat.y + 0.025
         const shoulder = x + 0.286,
@@ -453,8 +540,7 @@ class Actors {
     }
     person(e: EntitySnapshot, travel: number) {
         if (e.kind === 'Cyclist') {
-            const paint =
-                e.rider?.kind === 'SharedBike' ? sharedBlue : paints[(e.id + 1) % paints.length]
+            const paint = frameColor(e)
             const a = (travel * 2 * Math.PI) / 3.7
             const tube = (
                 x: number,
@@ -520,7 +606,7 @@ class Actors {
             tube(-0.107, 0.731, 0.365, 0.827, 0, 0.039)
             tube(0.384, 0.76, 0.343, 1.035, 0, 0.056)
             tube(0.343, 1.035, 0.44, 1.053, 0, 0.039, dark)
-            this.add('trim', paints[2], 0.44, 1.053, 0, 0.022, 0.025, 0.555)
+            this.add('trim', colors.steel, 0.44, 1.053, 0, 0.022, 0.025, 0.555)
             this.add('head', dark, -0.15, 0.905, 0, 0.275, 0.078, 0.176)
             this.add('lamp', colors.tail, -0.215, 0.783, 0, 0.03, 0.042, 0.066)
             this.rider(e, travel, basicBike)
@@ -528,8 +614,8 @@ class Actors {
         }
         const h = e.height,
             skin = skinTones[e.id % skinTones.length]
-        const shirt = coats[e.id % coats.length],
-            pants = e.id % 3 === 0 ? paints[1] : dark
+        const shirt = coatColor(e.id),
+            pants = e.id % 3 === 0 ? colors.denim : dark
         const run = MathUtils.smoothstep(e.speed, 1.78, 3.6)
         const length = h * 0.79
         const phase = (travel * 2 * Math.PI) / length
@@ -617,7 +703,7 @@ class Actors {
                 Math.atan2(footX - knee, mid - footY),
             )
             this.add('head', tire, footX + 0.047, footY, z, 0.254, 0.111, 0.117)
-            this.add('head', paints[0], footX + 0.049, footY - 0.037, z, 0.25, 0.034, 0.119)
+            this.add('head', colors.silver, footX + 0.049, footY - 0.037, z, 0.25, 0.034, 0.119)
             const angle = -Math.cos(cycle * 2 * Math.PI) * amplitude * (0.42 + 0.35 * run) - 0.13
             const elbowX = shoulderX + Math.sin(angle) * h * 0.174,
                 elbowY = shoulderY - Math.cos(angle) * h * 0.174
@@ -676,7 +762,7 @@ class Actors {
 
 const whiteLight = new Color(4, 4.4, 5)
 const simpleLamp = new Vector3(0.5, 0.466, 0.285)
-const runningLight = new Color(1.36, 0.008, 0.003)
+const runningLight = new Color(1.3, 0.002, 0.001)
 
 // Keep a fixed light budget even in heavy traffic. Both beams illuminate the
 // road and other actors. Distant cars retain their luminous lenses.
@@ -762,17 +848,24 @@ function lowBeams() {
 export function DynamicActors({
     center,
     active,
+    preparing,
+    onPrepared,
     reflections,
 }: {
     center: Vector3
     active: boolean
+    preparing: boolean
+    onPrepared?: () => void
     reflections?: WetLights
 }) {
     const folder = useActorFolder((s) => s.folder)
     const quality = usePreferences((s) => s.modelQuality)
+    const detailedVehicle = usePreferences((s) => s.detailedVehicle)
     const running = useUI((s) => s.mode === 'drive' || s.mode === 'simulate')
     const [models, setModels] = useState<ModelLibrary>()
+    const staged = useRef(false)
     useEffect(() => {
+        staged.current = false
         if (quality === 'geometry' || !running) {
             setModels(undefined)
             return
@@ -787,17 +880,24 @@ export function DynamicActors({
     const beams = useMemo(lowBeams, [])
     useEffect(() => () => beams.dispose(), [beams])
     const actors = useMemo(() => new Actors(), [])
+    const nearby = useRef(-1)
+    const destination = useMemo(() => new Vector3(), [])
+    const forward = useMemo(() => new Vector3(), [])
+    const relative = useMemo(() => new Vector3(), [])
     const [limit, setLimit] = useState(128)
     const requested = useRef(limit)
     const refs = useMemo(
         () => keys.map((key) => (mesh: InstancedMesh | null) => actors.bind(key, mesh)),
         [actors],
     )
-    useFrame(({ clock, camera }) => {
-        if (!active) return
+    useFrame(({ camera }) => {
+        if (!active && !preparing) return
+        // While the map is still on screen, a prepared cast can sleep until
+        // street mode requests an up-to-date frame for shader compilation.
+        if (!active && staged.current && !useCamera.getState().street) return
         const mode = useUI.getState().mode
         const sample =
-            mode === 'simulate' || mode === 'drive' ? sampleForRender(clock.elapsedTime) : undefined
+            mode === 'simulate' || mode === 'drive' ? sampleForRender() : undefined
         for (const m of actors.meshes.values()) m.count = 0
         beams.reset()
         reflections?.reset(camera)
@@ -805,6 +905,7 @@ export function DynamicActors({
         if (!sample) {
             spray.mesh.visible = false
             models?.end()
+            onPrepared?.()
             return
         }
         const { from, to, alpha } = sample
@@ -817,12 +918,34 @@ export function DynamicActors({
         const view = useCamera.getState().view
         const tracked =
             view === 'hood' || view === 'chase' ? observedActor(to, selection) : undefined
+        const focus = tracked?.id ?? selection ?? to.ego_entity_id
+        // During a flight, choose meshes for the landing point. Lighting and
+        // spray still use the real eye throughout the approach.
+        const target =
+            tracked ??
+            (preparing && usePreparation.getState().preload ? observedActor(to, selection) : undefined)
+        if (target) {
+            const { position, yaw, pitch } = target.pose
+            const light = target.kind === 'Pedestrian' || target.kind === 'Cyclist'
+            toThree(position, relative).sub(center)
+            followEye(destination, forward, relative, yaw, pitch, view === 'hood', light, target)
+        } else {
+            destination.copy(camera.position)
+            camera.getWorldDirection(forward)
+        }
+        let closest = -1
+        let best = 42 ** 2
 
         const time = from.sim_time + (to.sim_time - from.sim_time) * alpha
         spray.begin(time)
         const blink = time % 1 < 0.52
         const lowBeam = lowBeamsOn()
-        const ego = entities.find((e) => e.id === to.ego_entity_id)?.pose.position
+        const egoCar = entities.find((e) => e.id === to.ego_entity_id)
+        const ego = egoCar?.pose.position
+        models?.pinCar(egoCar, detailedVehicle)
+        if (focus != null && focus !== egoCar?.id && (tracked || mode === 'drive'))
+            models?.pinCar(tracked ?? entities.find((e) => e.id === focus), detailedVehicle)
+        let hiddenCar: number | undefined
         const previous = from.snapshot.entities
         let i = 0
         const root = actors.root
@@ -840,28 +963,29 @@ export function DynamicActors({
             root.updateMatrix()
             actors.id = e.id
             const distance2 = root.position.distanceToSquared(camera.position)
-            actors.close = distance2 < 38 ** 2
-            if ('Rectangle' in e.footprint && e.kind !== 'Cyclist' && distance2 < 48 ** 2) {
-                spray.emit(
+            const modelDistanceSq = root.position.distanceToSquared(destination)
+            actors.close = modelDistanceSq < 38 ** 2
+            if ('Rectangle' in e.footprint && e.kind !== 'Cyclist') {
+                // Reserve one more detailed car for traffic in front of the camera.
+                // Choose next frame's candidate in this pass, favouring the current one.
+                if (detailedVehicle && models && e.id !== focus) {
+                    const score = modelDistanceSq * (e.id === nearby.current ? 0.64 : 1)
+                    if (
+                        score < best &&
+                        relative.subVectors(root.position, destination).dot(forward) >
+                            0.55 * Math.sqrt(modelDistanceSq)
+                    ) {
+                        closest = e.id
+                        best = score
+                    }
+                }
+                if (distance2 < 48 ** 2) spray.emit(
                     root,
                     e.id,
                     e.speed,
                     e.footprint.Rectangle.length,
                     e.footprint.Rectangle.width,
                 )
-            }
-            // The eye is inside the car. Keep its light sources, but never draw
-            // the exterior shell, driver or selection ring through the windscreen.
-            if (
-                view === 'hood' &&
-                e === tracked &&
-                'Rectangle' in e.footprint &&
-                e.kind !== 'Cyclist'
-            ) {
-                const { length, width } = e.footprint.Rectangle
-                if (lowBeam)
-                    beams.add(root, length, width, e.height, 0, models?.fixtures(e.id)?.origin)
-                continue
             }
             const b = recorder.phase(to, k) ?? 0
             const start = a === e ? b : (recorder.phase(from, i) ?? b)
@@ -873,13 +997,28 @@ export function DynamicActors({
                     travel,
                     a.steering_angle + (e.steering_angle - a.steering_angle) * alpha,
                     time,
-                    camera.position,
+                    modelDistanceSq,
                     lowBeam,
                     blink,
                     !!ego &&
                         (ego.x - e.pose.position.x) ** 2 + (ego.y - e.pose.position.y) ** 2 <=
                             25 ** 2,
+                    detailedVehicle && (e.id === focus || e.id === nearby.current),
                 ) ?? false
+            // The eye is inside the car. Keep its light sources, but never draw
+            // the exterior shell, driver or selection ring through the windscreen.
+            if (
+                view === 'hood' &&
+                e === tracked &&
+                'Rectangle' in e.footprint &&
+                e.kind !== 'Cyclist'
+            ) {
+                hiddenCar = e.id
+                const { length, width } = e.footprint.Rectangle
+                if (lowBeam)
+                    beams.add(root, length, width, e.height, 0, models?.fixtures(e.id)?.origin)
+                continue
+            }
             if (e.kind === 'Cyclist' || e.kind === 'Pedestrian') {
                 const bike = detailed && models?.bikeFit(e.id)
                 if (e.rider) actors.bikeDetails(e)
@@ -937,7 +1076,10 @@ export function DynamicActors({
 
         spray.finish()
         beams.aim()
-        models?.end()
+        staged.current = (quality === 'geometry' || !!models?.primed) && closest === nearby.current
+        if (staged.current) onPrepared?.()
+        nearby.current = closest
+        models?.end(hiddenCar)
         for (const h of hazards) {
             actors.id = 0
             toThree(h.pose.position, root.position).sub(center)

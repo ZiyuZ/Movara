@@ -1,3 +1,5 @@
+import { demo } from '@/wasm/transport'
+import { DemoIntro } from '@/wasm/DemoIntro'
 import { downloadSize } from '@/lib/bytes'
 import { useDownloads } from '@/store/downloads'
 import { ProfileChart } from '@/road/ProfileChart'
@@ -77,7 +79,8 @@ function LoadingProgress() {
     const { owner, phase, loaded, total } = useLoading()
     const preparing = usePreparation(preparingView)
     const { received, total: bytes, pending } = useDownloads()
-    const show = owner && !preparing
+    const preload = usePreparation((s) => s.preload)
+    const show = owner && !preparing && !preload
     return (
         <div
             aria-hidden={!show}
@@ -167,6 +170,7 @@ export function Viewport({ data }: { data: WorkspaceData }) {
                     large
                 />
             )}
+            {demo && <DemoIntro data={data} />}
             <LoadingProgress />
             <Preparation />
             {busy ? (
@@ -301,7 +305,10 @@ function Preparation() {
     const assets = phase === 'Loading materials and trees'
     const downloading =
         pending > 0 &&
-        (assets || phase === 'Loading project model' || phase === 'Building city layout')
+        (assets ||
+            phase === 'Loading 3D assets' ||
+            phase === 'Loading project model' ||
+            phase === 'Building city layout')
     const fraction = total ? Math.min(received / total, 1) : pending ? 0 : 1
     const percent =
         preparation.weather && preparation.active

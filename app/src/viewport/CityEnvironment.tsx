@@ -374,7 +374,7 @@ function Block({
     )
 }
 type Stands = ReturnType<typeof cityLayout>['trees']
-function Canopy({
+function TreeStand({
     tree,
     stand,
 }: {
@@ -382,7 +382,9 @@ function Canopy({
     stand: Stands[number]
 }) {
     const close = useRef<InstancedMesh>(null),
-        far = useRef<InstancedMesh>(null)
+        far = useRef<InstancedMesh>(null),
+        wood = useRef<InstancedMesh>(null),
+        trunk = useRef<InstancedMesh>(null)
     const last = useMemo(() => new Vector3(Infinity, 0, 0), [stand])
     const split = useMemo(() => new Uint8Array(stand.length), [stand])
     const map = tree.leaf.map
@@ -395,8 +397,18 @@ function Canopy({
             mesh.instanceMatrix.needsUpdate = true
             mesh.computeBoundingSphere()
         }
-        far.current!.count = 0
-    }, [stand])
+        // The two halves of a tree always change level together.
+        for (const [branches, leaves] of [
+            [wood.current!, close.current!],
+            [trunk.current!, far.current!],
+        ]) {
+            branches.instanceMatrix = leaves.instanceMatrix
+            branches.count = stand.length
+            branches.computeBoundingSphere()
+        }
+        far.current!.count = trunk.current!.count = 0
+        last.x = Infinity
+    }, [stand, last, tree])
     useFrame(({ camera }) => {
         if (!useCamera.getState().street || last.distanceToSquared(camera.position) < 4) return
         const first = !Number.isFinite(last.x)
@@ -423,29 +435,46 @@ function Canopy({
             mesh.instanceColor!.array.set(stand.colors.subarray(i * 3, i * 3 + 3), mesh.count * 3)
             mesh.count++
         }
+        wood.current!.count = near.count
+        trunk.current!.count = distant.count
         for (const mesh of [near, distant]) {
             mesh.instanceColor!.needsUpdate = true
             mesh.instanceMatrix.needsUpdate = true
         }
     })
     return [tree.leaf.geometry, tree.far].map((geometry, i) => (
-        <instancedMesh
-            key={geometry.uuid}
-            ref={i ? far : close}
-            args={[geometry, undefined, stand.length]}
-            castShadow
-            receiveShadow
-        >
-            <Standard
-                colorNode={tint}
-                map={map}
-                side={DoubleSide}
-                alphaTest={i ? 0.3 : 0.42}
-                roughness={0.89}
-                positionNode={i ? undefined : plantPosition.leaf}
-                emissiveNode={transmission}
-            />
-        </instancedMesh>
+        <Fragment key={geometry.uuid}>
+            <instancedMesh
+                ref={i ? trunk : wood}
+                name="tree-wood"
+                args={[i ? tree.trunk : tree.wood.geometry, undefined, stand.length]}
+                castShadow
+                receiveShadow
+            >
+                <Standard
+                    map={tree.wood.map}
+                    color="#b49a80"
+                    roughness={0.89}
+                    positionNode={i ? undefined : plantPosition.wood}
+                />
+            </instancedMesh>
+            <instancedMesh
+                ref={i ? far : close}
+                args={[geometry, undefined, stand.length]}
+                castShadow
+                receiveShadow
+            >
+                <Standard
+                    colorNode={tint}
+                    map={map}
+                    side={DoubleSide}
+                    alphaTest={i ? 0.3 : 0.42}
+                    roughness={0.89}
+                    positionNode={i ? undefined : plantPosition.leaf}
+                    emissiveNode={transmission}
+                />
+            </instancedMesh>
+        </Fragment>
     ))
 }
 
@@ -459,27 +488,7 @@ export function Trees({
     return trees.map(
         (tree, i) =>
             sites[i].length > 0 && (
-                <Fragment key={tree.wood.geometry.uuid}>
-                    <instancedMesh
-                        name="tree-wood"
-                        args={[tree.wood.geometry, undefined, sites[i].length]}
-                        castShadow
-                        receiveShadow
-                        onUpdate={(mesh) => {
-                            mesh.instanceMatrix.array.set(sites[i].matrices)
-                            mesh.instanceMatrix.needsUpdate = true
-                            mesh.computeBoundingSphere()
-                        }}
-                    >
-                        <Standard
-                            map={tree.wood.map}
-                            color="#b49a80"
-                            roughness={0.89}
-                            positionNode={plantPosition.wood}
-                        />
-                    </instancedMesh>
-                    <Canopy tree={tree} stand={sites[i]} />
-                </Fragment>
+                <TreeStand key={tree.wood.geometry.uuid} tree={tree} stand={sites[i]} />
             ),
     )
 }

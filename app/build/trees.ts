@@ -6,6 +6,7 @@ import {
     Vector3,
     type BufferGeometry,
 } from 'three'
+import { MeshoptSimplifier } from 'meshoptimizer'
 import { Document, NodeIO } from '@gltf-transform/core'
 import { species } from '../src/viewport/foliage'
 
@@ -19,6 +20,7 @@ export async function bakeTrees() {
         return map
     }
     try {
+        await MeshoptSimplifier.ready
         const library = await import('@dgreenheck/ez-tree')
         return await Promise.all(species.map((name) => growTree(library, name)))
     } finally {
@@ -102,25 +104,37 @@ async function growTree(
     // Retain a distributed subset of the same sprays at distance. Expand
     // each card around its centre to preserve projected canopy density.
     const far = leaf.geometry.clone()
+    const stride = 7
     const pos = far.getAttribute('position')
     const indices: number[] = []
     const mid = new Vector3(),
         point = new Vector3()
-    for (let i = 0; i + 3 < pos.count; i += 12) {
+    for (let i = 0; i + 3 < pos.count; i += 4 * stride) {
         mid.fromBufferAttribute(pos, i).lerp(point.fromBufferAttribute(pos, i + 2), 0.5)
         for (let j = i; j < i + 4; j++) {
-            point.fromBufferAttribute(pos, j).lerp(mid, -0.48)
+            point.fromBufferAttribute(pos, j).lerp(mid, -1.08)
             pos.setXYZ(j, point.x, point.y, point.z)
         }
-        const first = i / 3
+        const first = i / stride
         indices.push(first, first + 1, first + 2, first, first + 2, first + 3)
     }
     for (const attr of Object.values(far.attributes)) {
         const { array, itemSize } = attr
         const block = 4 * itemSize
-        for (let i = 0; i < array.length; i += block * 3) array.copyWithin(i / 3, i, i + block)
+        for (let i = 0; i < array.length; i += block * stride)
+            array.copyWithin(i / stride, i, i + block)
     }
     far.setIndex(indices)
+    // The distant trunk reuses the original vertex streams and bark texture.
+    // Only bake an alternative index buffer. No simplifier runs in the browser.
+    const [trunk] = MeshoptSimplifier.simplify(
+        new Uint32Array(wood.geometry.index!.array),
+        new Float32Array(wood.geometry.getAttribute('position').array),
+        3,
+        360 * 3,
+        0.018,
+        ['Permissive', 'Prune'],
+    )
     const doc = new Document()
     const scene = doc.createScene()
     const buffer = doc.createBuffer()
@@ -164,8 +178,13 @@ async function growTree(
             primitive.setMaterial(doc.createMaterial().setBaseColorTexture(image))
         }
         scene.addChild(doc.createNode(part).setMesh(doc.createMesh().addPrimitive(primitive)))
+        return primitive
     }
-    add('wood', wood.geometry, wood.map)
+    const branches = add('wood', wood.geometry, wood.map)
+    const proxy = branches
+        .clone()
+        .setIndices(doc.createAccessor().setBuffer(buffer).setArray(new Uint16Array(trunk)))
+    scene.addChild(doc.createNode('trunk').setMesh(doc.createMesh().addPrimitive(proxy)))
     add('leaf', leaf.geometry, leaf.map)
     add('far', far)
     return new NodeIO().writeBinary(doc)

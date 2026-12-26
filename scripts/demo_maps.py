@@ -14,7 +14,8 @@ for name in ("HarborAvenue", "RoadLab", "ConflictLab"):
             "name": "Harbor Avenue",
             "seed": 15,
             "model": "MovaraNative",
-            "cars": 18,
+            "cars": 24,
+            "urban_fleet": True,
             "flows": [],
             "timings": {},
             "environment": {
@@ -28,7 +29,20 @@ for name in ("HarborAvenue", "RoadLab", "ConflictLab"):
                 "global_friction_scale": 1,
             },
         }
-        project["traffic"] = {"current": {"active": 0, "plans": [plan]}, "undo": [], "redo": []}
+        # Reuse Conflict Lab's crossing experiment on the south approach of Harbor Avenue.
+        lab = json.loads(Path("assets/maps/ConflictLab.movara.json").read_text(encoding="utf-8"))
+        crossing = next(
+            p for p in lab["traffic"]["current"]["plans"]
+            if any(e["id"] == "walk-cross" for e in p.get("events", []))
+        )
+        crossing["population"]["vehicles"][0]["start"] = {
+            "key": {"road_id": "2", "section_index": 0, "lane_id": -2},
+            "x": -80.75,
+            "y": -133,
+        }
+        project["traffic"] = {
+            "current": {"active": 0, "plans": [plan, crossing]}, "undo": [], "redo": []
+        }
     elif name == "ConflictLab":
         current = project["traffic"]["current"]
         current["active"] = next(

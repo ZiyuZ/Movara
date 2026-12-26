@@ -314,13 +314,23 @@ export default function SignalStudio({ data, id, timing }: Props) {
     useLayoutEffect(() => setReview(0), [snapshot, turns])
     useLayoutEffect(() => {
         useSignalPreview.setState({
+            playCycle: (seconds, rate) => {
+                seek(timing.offset_s + seconds)
+                speed(rate)
+                play(true)
+            },
             lights: snapshot ? { junction_signals: [snapshot] } : undefined,
             turns,
             pair,
         })
         return () =>
-            useSignalPreview.setState({ lights: undefined, turns: undefined, pair: undefined })
-    }, [snapshot, turns, pair])
+            useSignalPreview.setState({
+                playCycle: undefined,
+                lights: undefined,
+                turns: undefined,
+                pair: undefined,
+            })
+    }, [snapshot, turns, pair, timing.offset_s])
     useEffect(() => {
         if (!playing || !cycle) return
         let last = performance.now()

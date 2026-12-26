@@ -24,12 +24,12 @@ import {
 import { Color, DoubleSide, InstancedMesh, Object3D, Shape, Vector3 } from 'three'
 import { toThree } from '@/lib/coords'
 import { selectEntity, selectJunction, useCamera } from '@/store/camera'
-import { frameBuffer, hasContact } from '@/store/frameBuffer'
+import { hasContact } from '@/store/frameBuffer'
 import { useTheme } from '@/store/theme'
 import { useUI } from '@/store/uiStore'
 import type { Layers, MapProps } from './RoadNetworkMesh'
 import { useSignals, phase } from './signals'
-import { interpolate } from './pose'
+import { interpolate, sampleForRender } from './pose'
 
 const Basic = extend(MeshBasicNodeMaterial)
 function paintNodes() {
@@ -276,7 +276,7 @@ function MapSymbols({ view, center, amount }: MapProps & { amount: React.RefObje
         const scale = 2 / Math.max(1, size.height) / camera.projectionMatrix.elements[5]
         const px = scale * ('isOrthographicCamera' in camera ? 1 : Math.max(1, camera.position.y))
         const mode = useUI.getState().mode
-        const sample = mode === 'simulate' || mode === 'drive' ? frameBuffer.sample() : undefined
+        const sample = mode === 'simulate' || mode === 'drive' ? sampleForRender() : undefined
         const snap = sample?.to.snapshot
         const lamps = lightState(mode, snap)
         const total =

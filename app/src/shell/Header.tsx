@@ -1,3 +1,4 @@
+import { setSound, useSoundActivation } from '@/audio/playback'
 import { demo } from '@/wasm/transport'
 import { report } from '@/store/notices'
 import { RoadBar, RoadFiles } from '@/road/RoadBar'
@@ -5,9 +6,11 @@ import { TrafficBar } from '@/traffic/TrafficBar'
 import { recorder } from '@/store/recorder'
 import { useTranslation } from 'react-i18next'
 import { Settings } from './Settings'
-import { usePreferences } from '@/store/preferences'
+import { demoPresets, usePreferences } from '@/store/preferences'
 import { useState } from 'react'
 import {
+    Volume2,
+    VolumeX,
     TrafficCone,
     ArrowRightLeft,
     ChevronDown,
@@ -33,6 +36,7 @@ import {
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import {
     DropdownMenu as Menu,
     DropdownMenuContent as Content,
@@ -247,9 +251,43 @@ function SessionMenu({ data }: { data: WorkspaceData }) {
     )
 }
 
+function DemoQuality() {
+    const { t } = useTranslation()
+    const selected = usePreferences((p) =>
+        Object.values(demoPresets).find(
+            (preset) =>
+                p.lighting === preset.lighting &&
+                p.enhancedWeather === preset.enhancedWeather &&
+                p.detailedVehicle === preset.detailedVehicle,
+        ),
+    )
+    return (
+        <ToggleGroup
+            data-demo-quality=""
+            type="single"
+            aria-label={t('Lighting quality')}
+            className="rounded-sm bg-muted p-0.5"
+            value={selected?.lighting ?? ''}
+            onValueChange={(value) => {
+                if (value === 'high' || value === 'performance')
+                    usePreferences.setState(demoPresets[value])
+            }}
+        >
+            <ToggleGroupItem value="high" title={t('Detailed cars and enhanced weather')}>
+                {t('Quality')}
+            </ToggleGroupItem>
+            <ToggleGroupItem value="performance" title={t('Reduce graphics load')}>
+                {t('Smooth')}
+            </ToggleGroupItem>
+        </ToggleGroup>
+    )
+}
+
 export function Header({ data }: { data: WorkspaceData }) {
     const { t, i18n } = useTranslation()
     const ui = useUI()
+    const sound = useSoundActivation()
+    const soundAction = t(sound ? 'Mute street sounds' : 'Enable street sounds')
     const defaultClock = usePreferences((s) => s.clock)
     const editor = ui.mode === 'road' || ui.mode === 'traffic'
 
@@ -382,6 +420,21 @@ export function Header({ data }: { data: WorkspaceData }) {
                     </TabsList>
                 </Tabs>
                 <div className="flex items-center justify-end gap-1">
+                    {demo && <DemoQuality />}
+                    {!editor && (
+                        <Hint label={soundAction}>
+                            <Button
+                                data-demo-sound=""
+                                variant="ghost"
+                                size="icon-xs"
+                                aria-pressed={sound}
+                                aria-label={soundAction}
+                                onClick={() => setSound(!sound)}
+                            >
+                                {sound ? <Volume2 /> : <VolumeX />}
+                            </Button>
+                        </Hint>
+                    )}
                     <Settings />
                     <Hint label={t('Command palette')}>
                         <Button

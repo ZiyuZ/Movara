@@ -1,10 +1,18 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { ClientRole, Mode, ModelQuality } from '@/generated'
+import { demo } from '@/wasm/transport'
 
 export type LightingQuality = 'performance' | 'balanced' | 'high' | 'ultra'
 
+export const demoPresets = {
+    high: { lighting: 'high', enhancedWeather: true, detailedVehicle: true },
+    performance: { lighting: 'performance', enhancedWeather: false, detailedVehicle: false },
+} as const
+
 interface Preferences {
+    sound: boolean
+    volume: number
     lighting: LightingQuality
     renderer: 'auto' | 'webgl'
     enhancedWeather: boolean
@@ -12,6 +20,7 @@ interface Preferences {
     scenery: 'project' | 'procedural'
     windows: 'auto' | 'on' | 'off'
     modelQuality: ModelQuality
+    detailedVehicle: boolean
     ortho: boolean
     scale: boolean
     clock: Mode
@@ -22,9 +31,12 @@ interface Preferences {
 export const usePreferences = create<Preferences>()(
     persist<Preferences>(
         () => ({
+            sound: false,
+            volume: 60,
             renderer: 'auto',
-            lighting: 'balanced',
-            enhancedWeather: false,
+            ...(demo
+                ? demoPresets.high
+                : { lighting: 'balanced' as const, enhancedWeather: false, detailedVehicle: true }),
             city: true,
             scenery: 'project',
             windows: 'auto',

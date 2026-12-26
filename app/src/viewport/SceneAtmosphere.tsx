@@ -3,13 +3,14 @@ import { notify } from '@/store/notices'
 import { Color as DustTint } from 'three'
 import i18n from 'i18next'
 import { usePreparation, type WeatherPhase } from '@/store/loading'
-import { MapBlend } from './transition'
+import { MapBlend, submitted } from './transition'
 import type { Skies } from './streetAssets'
 import { useMemo, useRef, useLayoutEffect, useState } from 'react'
 import { extend, useThree, useFrame } from '@react-three/fiber'
-import { MeshBasicNodeMaterial, WebGPURenderer } from 'three/webgpu'
+import { MeshBasicNodeMaterial, type Node, WebGPURenderer } from 'three/webgpu'
 import {
     uniform,
+    renderGroup,
     positionGeometry,
     mix,
     smoothstep,
@@ -48,7 +49,7 @@ function fallback(error: unknown) {
 function useEnhancedWeather(
     camera: PerspectiveCamera,
     groundAt: ReturnType<typeof rainGround>,
-    solar: Vector3,
+    atmosphere: ReturnType<typeof skyNodes>,
 ) {
     const renderer = useThree((s) => s.gl)
     const clock = useThree((s) => s.clock)
@@ -73,11 +74,19 @@ function useEnhancedWeather(
                 signal.throwIfAborted()
                 const { makeWeather } = await import('./allWeather')
                 signal.throwIfAborted()
-                instance = await makeWeather(gpu, camera, groundAt, signal, report, () => [
-                    clock.elapsedTime,
-                    usePreferences.getState().lighting,
-                    solar,
-                ])
+                instance = await makeWeather(
+                    gpu,
+                    camera,
+                    groundAt,
+                    signal,
+                    report,
+                    atmosphere.veil,
+                    () => [
+                        clock.elapsedTime,
+                        usePreferences.getState().lighting,
+                        atmosphere.solar.value,
+                    ],
+                )
                 if (signal.aborted) instance.dispose()
                 else setWeather(instance)
             } catch (error) {
@@ -91,7 +100,7 @@ function useEnhancedWeather(
             setWeather(undefined)
             instance?.dispose()
         }
-    }, [requested, renderer, camera, groundAt, clock, solar])
+    }, [requested, renderer, camera, groundAt, clock, atmosphere])
     return { weather: requested ? weather : undefined, pending: requested && !weather }
 }
 
@@ -105,11 +114,13 @@ const clearSky = new Color('#286cc2'),
     horizon = new Color('#d8e7f4')
 const Basic = extend(MeshBasicNodeMaterial)
 function skyNodes() {
-    const cover = uniform(0),
-        solar = uniform(new Vector3()),
-        sunColor = uniform(new Color()),
-        zenith = uniform(new Color()),
-        horizon = uniform(new Color())
+    // Fog belongs to the render pass. Object uniforms on static meshes can stay
+    // cached indefinitely after their first draw, even as the weather changes.
+    const cover = uniform(0).setGroup(renderGroup),
+        solar = uniform(new Vector3()).setGroup(renderGroup),
+        sunColor = uniform(new Color()).setGroup(renderGroup),
+        zenith = uniform(new Color()).setGroup(renderGroup),
+        horizon = uniform(new Color()).setGroup(renderGroup)
     const dir = positionGeometry.div(positionGeometry.length().max(0.0001))
     const d = dir.dot(solar).saturate(),
         h = dir.y.max(0)
@@ -122,25 +133,38 @@ function skyNodes() {
     const halo = sunColor
         .mul(d.pow(14).mul(0.37).add(d.pow(180).mul(1.3)).add(d.pow(4500).mul(10)))
         .mul(layer.oneMinus())
-    const start = uniform(0),
-        visibility = uniform(2000)
-    const depth = positionView.length().sub(start).max(0).div(visibility)
-    const density = positionWorld.y.max(0).mul(-0.018).exp().mul(0.35).add(0.65)
-    const extinction = depth.mul(density).mul(-0.32).sub(depth.mul(depth).mul(3.2)).exp().oneMinus()
+    const start = uniform(0).setGroup(renderGroup),
+        visibility = uniform(2000).setGroup(renderGroup)
+    const dense = smoothstep(85, 450, start.add(visibility)).oneMinus()
+    // In dense fog use optical distance (2% contrast at the visibility limit).
+    // Preserve clear-day aerial perspective over longer sight lines.
+    function transmission(distance: Node<'float'>) {
+        const depth = distance.sub(start).max(0).div(visibility)
+        const loss = mix(depth.mul(3.2).add(0.32), 3.91, dense)
+        return depth
+            .mul(loss)
+            .negate()
+            .exp()
+            .mul(smoothstep(0.75, 1, depth).oneMinus())
+    }
     const ray = positionWorld.sub(cameraPosition)
     const sunward = ray.dot(solar).div(ray.length().max(0.0001)).saturate()
-    const scatter = sunColor.mul(sunward.pow(9).mul(0.62).add(0.02))
-    const haze = fog(horizon.rgb.add(scatter), extinction.max(smoothstep(0.75, 1, depth)))
+    const scatter = sunColor.mul(sunward.pow(9).mul(0.62).add(0.02)).mul(dense.oneMinus())
+    const haze = fog(horizon.rgb.add(scatter), transmission(positionView.length()).oneMinus())
+    // At zero contrast even silhouettes against either sky must disappear.
+    const veil = (sky: Node<'vec3'>) => mix(sky, horizon.rgb, dense)
     return {
         start,
         visibility,
         haze,
+        veil,
+        transmission,
         cover,
         solar,
         sunColor,
         zenith,
         horizon,
-        colorNode: mix(sky, clouds, layer).add(halo),
+        colorNode: veil(mix(sky, clouds, layer).add(halo)),
     }
 }
 
@@ -150,6 +174,7 @@ export function SceneAtmosphere({
     amount,
     preparing,
     compiled,
+    onPresented,
     camera: perspective,
     skies,
     ground,
@@ -158,6 +183,7 @@ export function SceneAtmosphere({
 }: {
     preparing: boolean
     compiled: () => void
+    onPresented?: () => void
     amount: React.RefObject<number>
     active: boolean
     camera: PerspectiveCamera
@@ -173,7 +199,7 @@ export function SceneAtmosphere({
     const quality = usePreferences((s) => s.lighting)
     const groundAt = useMemo(() => rainGround(ground, floor), [ground, floor])
     const uniforms = useMemo(skyNodes, [])
-    const { weather, pending } = useEnhancedWeather(perspective, groundAt, uniforms.solar.value)
+    const { weather, pending } = useEnhancedWeather(perspective, groundAt, uniforms)
     const sun = useMemo(() => {
         const source = sunlight(quality)
         if (weather) Object.assign(source.light, { colorNode: weather.lightColor })
@@ -196,7 +222,9 @@ export function SceneAtmosphere({
     useLayoutEffect(() => {
         if (!(gl instanceof WebGPURenderer)) throw new Error('Missing WebGPU renderer')
         const render =
-            quality === 'performance' ? null : streetPipeline(gl, scene, perspective, quality)
+            quality === 'performance'
+                ? null
+                : streetPipeline(gl, scene, perspective, quality, uniforms.transmission)
         pipeline.current = render
         return () => {
             pipeline.current = null
@@ -204,7 +232,7 @@ export function SceneAtmosphere({
             glass.current = null
             render?.dispose()
         }
-    }, [gl, scene, perspective, quality])
+    }, [gl, scene, perspective, quality, uniforms])
     useLayoutEffect(() => {
         if (!active) return
         scene.environmentNode = reflections.node
@@ -311,7 +339,7 @@ export function SceneAtmosphere({
             alt <= 0
                 ? 0
                 : (1.48 + 2.88 * noon) * (1 - cloud * 0.9) * MathUtils.smoothstep(alt, 0, 0.08)
-        const sample = sampleForRender(clock.elapsedTime)
+        const sample = sampleForRender()
         plantTime.value = sample
             ? MathUtils.lerp(sample.from.sim_time, sample.to.sim_time, sample.alpha)
             : clock.elapsedTime
@@ -389,11 +417,17 @@ export function SceneAtmosphere({
         }
         dome.current?.position.copy(camera.position)
     })
+    const priming = useRef(false)
     // Keep the map on its direct path, without film grading or extra render targets.
-    useFrame(({ camera, clock }) => {
+    useFrame(({ camera }) => {
         // Keep the last frame on screen while the offscreen passes own the renderer.
         // Do not fill the GPU queue with copies of a costly first frame.
-        if (pending || (weather && (!weather.compiled || weather.presenting))) return
+        if (
+            (active && priming.current) ||
+            pending ||
+            (weather && (!weather.compiled || weather.presenting))
+        )
+            return
         if (preparing) {
             const map = scene.getObjectByName('map')
             if (map instanceof Scene) gl.render(map, camera)
@@ -407,7 +441,7 @@ export function SceneAtmosphere({
             controls.view === 'hood' &&
             gl instanceof WebGPURenderer
         ) {
-            const sample = sampleForRender(clock.elapsedTime)
+            const sample = sampleForRender()
             const vehicle = sample && observedActor(sample.to, useUI.getState().entityId)
             if (sample && vehicle && vehicle.kind !== 'Pedestrian' && vehicle.kind !== 'Cyclist') {
                 const spray = leadingSpray(sample.to, vehicle)
@@ -437,16 +471,24 @@ export function SceneAtmosphere({
             else gl.render(scene, camera)
         }
         if (active && gl instanceof WebGPURenderer) blend.draw(gl, scene, camera, amount.current)
-        if (active && weather && !weather.presented && camera === perspective) {
-            void weather.present().then(
-                () => {
-                    if (!weather.signal.aborted) usePreparation.setState({ weather: undefined })
-                },
-                (error) => {
-                    if (!weather.signal.aborted) fallback(error)
-                },
-            )
-        }
+        if (!active || camera !== perspective || !(gl instanceof WebGPURenderer)) return
+        const skyFrame = weather && !weather.presented ? weather : undefined
+        if (!onPresented && !skyFrame) return
+        priming.current = true
+        const ready = skyFrame ? skyFrame.present() : submitted(gl)
+        void ready.then(
+            () => {
+                priming.current = false
+                if (skyFrame?.signal.aborted) return
+                if (skyFrame) usePreparation.setState({ weather: undefined })
+                onPresented?.()
+            },
+            (error) => {
+                priming.current = false
+                if (skyFrame && !skyFrame.signal.aborted) fallback(error)
+                else useBackend.getState().recover?.()
+            },
+        )
     }, 1)
     return (
         <>

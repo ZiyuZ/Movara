@@ -9,6 +9,7 @@ import type {
 export type Lights = Pick<WorldSnapshot, 'junction_signals'> &
     Partial<Pick<WorldSnapshot, 'signals'>>
 type Preview = {
+    playCycle?: (seconds: number, rate: 1 | 4) => void
     lights?: Lights
     turns?: TurnOption[]
     highlight?: TurnOption

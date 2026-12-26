@@ -22,7 +22,7 @@ The four street meshes use simplified geometry, MikkTSpace tangents and WebP mat
 
 ## Near-field actors
 
-The following [tevy assets](https://tevy.dev/models.json) are [CC0 1.0](https://creativecommons.org/publicdomain/zero/). The files in `actors/` are derived from each model's v1, LOD1 GLB.
+The following [tevy assets](https://tevy.dev/models.json) are [CC0 1.0](https://creativecommons.org/publicdomain/zero/). The lightweight files in `actors/` use each model’s v1 LOD1 GLB. The three cars in `actors/detail/` use the same sources at v1 LOD0 with full interiors, body occlusion maps, tyre normals and the sedan’s paint texture. Both levels have fitted running lights, brake lights, indicators and reversing lights.
 
 | Source | Local file | Preparation |
 | --- | --- | --- |
@@ -36,3 +36,19 @@ The following [tevy assets](https://tevy.dev/models.json) are [CC0 1.0](https://
 | [Cyclist](https://tevy.dev/models/cyclist) | `cyclist.glb` | Rider |
 
 The human rigs use normalized joint names, a garment tint mask, the original idle and walking motions, and a running variant derived from the walking cycle. The files use meshopt compression and WebP textures where applicable.
+
+## Urban fleet
+
+The following [tevy models](https://tevy.dev/models.json) are [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). The browser versions use metre-scale body geometry, independent wheel pivots, a driver anchor, separate light channels, meshopt compression and WebP textures.
+
+- [City bus](https://tevy.dev/models/city-bus), [garbage truck](https://tevy.dev/models/garbage-truck) and [cement mixer truck](https://tevy.dev/models/cement-mixer-truck)
+- [Delivery van](https://tevy.dev/models/delivery-van), [pickup truck](https://tevy.dev/models/pickup-truck) and [ambulance](https://tevy.dev/models/ambulance)
+- [City taxi](https://tevy.dev/models/city-taxi) and [estate car](https://tevy.dev/models/estate-car)
+
+## Engine recordings
+
+The loops in `engines/` are filtered, level-matched, crossfaded excerpts of the following [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) field recordings.
+
+- AndrewAlexander, [car idle outside](https://freesound.org/people/AndrewAlexander/sounds/369054/) and [car idle inside](https://freesound.org/people/AndrewAlexander/sounds/369053/) for `petrol.wav` and `cabin.wav`
+- microman502, [Elantra Engine Idle and Rev](https://freesound.org/people/microman502/sounds/865228/) for `compact.wav` and `drive.wav`
+- qubodup, [Truck Engine Idle Loops](https://freesound.org/people/qubodup/sounds/187564/) for `truck.wav` and `diesel.wav`

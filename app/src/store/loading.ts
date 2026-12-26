@@ -48,6 +48,7 @@ export function startLoading(phase: Phase, total = 1) {
 }
 
 type PreparationPhase =
+    | 'Loading 3D assets'
     | 'Loading street scene'
     | 'Loading project model'
     | 'Building city layout'
@@ -63,10 +64,11 @@ export type WeatherPhase =
     | 'Rendering first frame'
 export const usePreparation = create<{
     weather?: { phase: WeatherPhase; progress: number }
+    preload: boolean
     active: boolean
     phase: PreparationPhase
     progress: number
-}>(() => ({ active: false, phase: 'Loading street scene', progress: 0 }))
+}>(() => ({ preload: false, active: false, phase: 'Loading street scene', progress: 0 }))
 
 export function preparingView(state: ReturnType<typeof usePreparation.getState>) {
     return state.active || !!state.weather

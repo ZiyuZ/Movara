@@ -2,6 +2,8 @@
 
 Open the [online demo](https://ziyuz.github.io/Movara/demo/). Traffic starts automatically on Harbor Avenue. Double-click a stopped vehicle to see whether it is waiting for a signal, a pedestrian or another vehicle.
 
+The demo starts in **Quality** mode. If motion stutters, select **Smooth** in the top bar. The tour continues and your browser remembers the choice.
+
 **Save your work before reloading or closing the tab.** Choose **Export project** from the project menu. Use **Open file** to resume editing a saved project.
 
 ## Drive a car

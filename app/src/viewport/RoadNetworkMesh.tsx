@@ -73,7 +73,7 @@ export function RoadNetworkMesh({
         if (!useCamera.getState().street) return
         const env = sky
         darkness.value = twilight(env?.sun_elevation_deg ?? 56)
-        const frame = sampleForRender(clock.elapsedTime)
+        const frame = sampleForRender()
         seconds.value = frame
             ? MathUtils.lerp(frame.from.sim_time, frame.to.sim_time, frame.alpha)
             : clock.elapsedTime

@@ -182,6 +182,16 @@
 .titlebar button {
     font-size: 12px;
 }
+.titlebar [data-demo-quality] button {
+    padding-inline: 8px;
+    border-radius: 2px;
+    color: var(--muted-foreground);
+}
+.titlebar [data-demo-quality] button[data-state='on'] {
+    color: var(--primary);
+    background: var(--card);
+    box-shadow: 0 1px 2px #0002;
+}
 .titlebar [role='tab'] {
     padding: 0 11px;
     gap: 7px;
@@ -425,6 +435,7 @@ button.tree {
 #inspector .sheet[inert] {
     transform: translateX(100%);
 }
+.demo-intro,
 .bottom-dock {
     left: var(--left);
     right: var(--right);

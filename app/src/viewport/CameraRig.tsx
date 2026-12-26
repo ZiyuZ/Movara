@@ -1,12 +1,12 @@
 import { useLayoutEffect, useMemo, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import { CameraControls, CameraControlsImpl } from '@react-three/drei/core/CameraControls.js'
-import { MathUtils, OrthographicCamera, PerspectiveCamera, Vector3 } from 'three'
+import { MathUtils, OrthographicCamera, PerspectiveCamera, Spherical, Vector3 } from 'three'
 import { toThree } from '@/lib/coords'
 import { frameBuffer } from '@/store/frameBuffer'
 import { useUI } from '@/store/uiStore'
 import { readouts, useCamera } from '@/store/camera'
-import { actorPose, sampleForRender } from './pose'
+import { actorPose, angle, followEye, sampleForRender } from './pose'
 import type { MapProps } from './RoadNetworkMesh'
 
 const fov = 52,
@@ -31,11 +31,13 @@ export function cameraBookmark(origin?: Vector3) {
 }
 export function CameraRig({
     bookmark,
+    warm,
     view,
     center,
     perspective,
 }: MapProps & {
     bookmark: ReturnType<typeof cameraBookmark>
+    warm: boolean
     perspective: PerspectiveCamera
 }) {
     const mode = useCamera((s) => s.view)
@@ -52,8 +54,18 @@ export function CameraRig({
             look: new Vector3(),
             eye: new Vector3(),
             forward: new Vector3(),
-            last: new Vector3(),
-            motion: new Vector3(),
+            startOrbit: new Spherical(),
+            orbit: new Spherical(),
+            relative: false,
+            startTarget: new Vector3(),
+            transition: 0,
+            interval: 1 / 60,
+            actor: undefined as number | undefined,
+            run: '',
+            hood: false,
+            time: 0,
+            yaw: 0,
+            heading: 0,
             adjusting: false,
             manualDistance: 0,
             bias: 0,
@@ -156,37 +168,84 @@ export function CameraRig({
         state.first = false
         state.following = false
     }, [center, view, state, request, ortho, perspective])
-    useFrame(({ clock }, dt) => {
+    useFrame((_, dt) => {
         const c = controls.current
         if (!c) return
         const { point, eye, look, forward } = state
-        const sample = follow && sampleForRender(clock.elapsedTime)
+        const sample = follow && sampleForRender()
         const pose = sample && actorPose(sample, center, point, useUI.getState().entityId)
         c.enabled = !pose
-        if (pose) {
+        if (pose && warm && sample) {
             const hood = mode === 'hood'
             const light = pose.kind === 'Pedestrian' || pose.kind === 'Cyclist'
-            const alpha = MathUtils.damp(0, 1, hood ? 19 : 9, dt)
-            forward.set(Math.cos(pose.yaw), -Math.sin(pose.pitch), -Math.sin(pose.yaw)).normalize()
-            eye.copy(point)
-                .addScaledVector(forward, hood ? 0.72 : light ? -4.1 : -8.6)
-                .addScaledVector(up, hood ? 1.47 : light ? 2.35 : 4.45)
+            const time = MathUtils.lerp(sample.from.sim_time, sample.to.sim_time, sample.alpha)
+            const elapsed = time - state.time
+            const actor = pose.id
+            const switching =
+                !state.following ||
+                state.hood !== hood ||
+                state.actor !== actor ||
+                state.run !== sample.to.run_id
+            if (switching) {
+                c.getTarget(state.startTarget, false)
+                state.startOrbit.setFromVector3(
+                    eye.copy(perspective.position).sub(state.startTarget),
+                )
+                state.relative =
+                    state.following && state.actor === actor && state.run === sample.to.run_id
+                if (state.relative) state.startTarget.sub(point)
+                state.interval = 1 / 60
+                state.transition = matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : 0
+                state.actor = actor
+                state.hood = hood
+                state.run = sample.to.run_id
+            }
+            // The hood is rigidly attached to the vehicle. For chase, integrate a
+            // continuously turning heading over the exact time the car travelled.
+            // Damping towards the end of each render step makes lag depend on FPS.
+            if (hood || switching || elapsed < 0 || elapsed > 1) {
+                state.heading = pose.yaw
+            } else if (elapsed > 0) {
+                const k = 9 * elapsed
+                const turn = angle(state.yaw, pose.yaw, 1) - state.yaw
+                const lag = angle(state.yaw, state.heading, 1) - state.yaw
+                state.heading = pose.yaw + lag * Math.exp(-k) + (turn * Math.expm1(-k)) / k
+            }
+            state.yaw = pose.yaw
+            state.time = time
+            const yaw = state.heading
+            followEye(eye, forward, point, yaw, pose.pitch, hood, light, pose.actor)
             look.copy(point)
                 .addScaledVector(forward, hood ? 12 : light ? 1 : 4.1)
-                .addScaledVector(up, hood ? 0.72 : 0.77)
-            // Damp the relative camera offset, not the car's translation. A hood camera must
-            // stay on the vehicle even at high speed or when the renderer skips a frame.
-            const shift = state.motion.subVectors(point, state.last)
-            state.last.copy(point)
-            if (!state.following || shift.lengthSq() > 100) shift.setScalar(0)
-            const blend =
-                perspective.position.distanceTo(eye) > 55 ? MathUtils.damp(0, 1, 13, dt) : alpha
-            eye.lerp(point.copy(perspective.position).add(shift), 1 - blend)
-            look.lerp(c.getTarget(point, false).add(shift), 1 - blend)
+                .addScaledVector(up, hood ? eye.y - point.y - 0.75 : 0.77)
+            if (state.transition < 1) {
+                // Zoom at a continuous apparent scale. Interpolating world coordinates
+                // sends most of the optical zoom and turn through the final few metres.
+                const { startOrbit: start, orbit } = state
+                const duration = start.radius > 55 ? 2.1 : 0.42
+                if (!switching) {
+                    // Ignore an isolated loading stall without stretching a flight
+                    // into dozens of seconds on a consistently slow device.
+                    const step = Math.min(dt, Math.max(0.06, state.interval * 1.6))
+                    state.interval += (Math.min(dt, 0.25) - state.interval) * 0.3
+                    state.transition = Math.min(1, state.transition + step / duration)
+                }
+                const t = MathUtils.smootherstep(state.transition, 0, 1)
+                orbit.setFromVector3(eye.sub(look))
+                const ratio = orbit.radius / Math.max(0.01, start.radius)
+                const scale = ratio ** t
+                orbit.radius = start.radius * scale
+                orbit.theta = angle(start.theta, orbit.theta, t)
+                orbit.phi = MathUtils.lerp(start.phi, orbit.phi, t)
+                if (state.relative) look.sub(point)
+                look.lerp(state.startTarget, (1 - t) * Math.min(1, scale))
+                if (state.relative) look.add(point)
+                eye.setFromSpherical(orbit).add(look)
+            }
             c.setLookAt(eye.x, eye.y, eye.z, look.x, look.y, look.z, false)
             c.update(0)
             state.following = true
-        } else if (!explicit) {
+        } else if (!pose && !explicit) {
             if (state.following) {
                 state.following = false
                 state.bias = 0
@@ -228,10 +287,10 @@ export function CameraRig({
         c.getPosition(bookmark.eye, false)
         c.getTarget(bookmark.target, false)
         // Orthographic zoom changes the orbit radius even when the eye is stationary.
-        bookmark.moving =
-            !pose &&
-            (c.getPosition(state.eye, true).distanceToSquared(bookmark.eye) > 1e-5 ||
-                c.getTarget(state.look, true).distanceToSquared(bookmark.target) > 1e-5)
+        bookmark.moving = pose
+            ? !warm || state.transition < 1
+            : c.getPosition(state.eye, true).distanceToSquared(bookmark.eye) > 1e-5 ||
+              c.getTarget(state.look, true).distanceToSquared(bookmark.target) > 1e-5
         bookmark.bias = state.bias
         bookmark.manualDistance = state.manualDistance
         bookmark.ready = true

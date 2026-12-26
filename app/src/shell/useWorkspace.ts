@@ -13,6 +13,7 @@ import { keyboard } from '@/store/driving'
 import { SessionClient } from '@/api/session'
 import type { ClientRole, Mode, Source } from '@/generated'
 import { frameBuffer } from '@/store/frameBuffer'
+import { recorder } from '@/store/recorder'
 import { sessionLink, useUI } from '@/store/uiStore'
 
 export const samples = [
@@ -82,13 +83,13 @@ export function useWorkspace() {
         }
     }, [client, driving, sessionId, role, attempt])
 
+    // Only the standalone demo owns its clock during instant replay.
     const hold =
-        preparing &&
+        ((preparing && !ui.reviewing) || (demo && ui.reviewing && recorder.inClip())) &&
         (mode === 'drive' || mode === 'simulate') &&
         ui.status === 'connected' &&
         ui.clock === 'realtime' &&
         role !== 'observer' &&
-        !ui.reviewing &&
         !ui.faulted
     useLayoutEffect(() => {
         if (!hold || !runId) return

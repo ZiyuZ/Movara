@@ -100,9 +100,9 @@ function particleNodes(snow: boolean) {
 }
 function Particles({ snow }: { snow: boolean }) {
     const uniforms = useMemo(() => particleNodes(snow), [snow])
-    useFrame(({ clock }) => {
+    useFrame(() => {
         if (!useCamera.getState().street) return
-        const s = sampleForRender(clock.elapsedTime)
+        const s = sampleForRender()
         const view = useCamera.getState().view
         const actor =
             s && (view === 'hood' || view === 'chase')

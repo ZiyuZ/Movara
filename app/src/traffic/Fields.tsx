@@ -276,6 +276,13 @@ export function PlanFields({
                 max={100}
                 set={(cars) => patch({ cars })}
             />
+            <Choice
+                label={t('Fleet')}
+                choices={['Passenger cars', 'Mixed urban traffic']}
+                display={(s) => t(s)}
+                value={p.urban_fleet ? 'Mixed urban traffic' : 'Passenger cars'}
+                set={(s) => patch({ urban_fleet: s === 'Mixed urban traffic' })}
+            />
             <Numeric
                 label={t('Target pedestrians')}
                 value={p.pedestrians ?? 0}

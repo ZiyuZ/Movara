@@ -1,9 +1,11 @@
+import { useStreetAudio } from '@/audio/useStreetAudio'
 import { WebGPURenderer } from 'three/webgpu'
 import { wetLights } from './wetLights'
 import { Bridges } from './Bridges'
 import { RoadDetails } from './RoadDetails'
 import { useStreetAssets } from './streetAssets'
 import { CityEnvironment, Trees } from './CityEnvironment'
+import { useCamera } from '@/store/camera'
 import { usePreferences } from '@/store/preferences'
 import { usePreparation } from '@/store/loading'
 import { useLayoutEffect, useCallback, useState, useMemo } from 'react'
@@ -26,6 +28,7 @@ export default function Street3DLayer({
     camera,
     amount,
     onReady,
+    onPresented,
     projectName,
 }: MapProps &
     Layers & {
@@ -33,10 +36,12 @@ export default function Street3DLayer({
         camera: PerspectiveCamera
         amount: React.RefObject<number>
         onReady: () => void
+        onPresented?: () => void
         projectName?: string
     }) {
     const [stage, setStage] = useState(0)
     useStreetWeather(active || stage === 6)
+    useStreetAudio(active, center)
     const gl = useThree((s) => s.gl)
     const quality = usePreferences((s) => s.lighting)
     const detailed = quality !== 'performance'
@@ -78,6 +83,10 @@ export default function Street3DLayer({
         setStage(7)
         onReady()
     }, [onReady])
+    const street = useCamera((s) => s.street)
+    const standby = stage === 5 && !street
+    const [actorsReady, setActorsReady] = useState(false)
+    const actorsPrepared = useCallback(() => setActorsReady(true), [])
     const preparing = stage === 6
     useLayoutEffect(() => {
         if (!scenery || stage >= 6) return
@@ -116,10 +125,19 @@ export default function Street3DLayer({
             frame = requestAnimationFrame(upload)
             return () => cancelAnimationFrame(frame)
         }
+        // Background loading stops before the street renderer takes over the canvas.
+        if (standby) return
+        // Fold the arrival models into the existing street compile. A missing
+        // asset or slow connection must never hold the camera indefinitely.
+        if (stage === 5 && !actorsReady) {
+            usePreparation.setState({ phase: 'Loading 3D assets', progress: 82 })
+            const timeout = window.setTimeout(actorsPrepared, 2400)
+            return () => clearTimeout(timeout)
+        }
         usePreparation.setState({ phase: 'Compiling 3D scene', progress: 63 + stage * 4 })
         const frame = requestAnimationFrame(() => setStage(stage + 1))
         return () => cancelAnimationFrame(frame)
-    }, [stage, scenery, settled, gl, scans, trees, skies, kit])
+    }, [stage, scenery, settled, gl, scans, trees, skies, kit, standby, actorsReady, actorsPrepared])
     useLayoutEffect(() => {
         gl.shadowMap.enabled = (active || preparing) && detailed
         return () => {
@@ -164,15 +182,20 @@ export default function Street3DLayer({
                         <Guardrails view={view} center={center} />
                     </>
                 )}
-                {stage >= 5 && (
-                    <DynamicActors reflections={reflections} center={center} active={active} />
-                )}
+                <DynamicActors
+                    reflections={reflections}
+                    center={center}
+                    active={active}
+                    preparing={stage < 7}
+                    onPrepared={stage === 5 && street && !actorsReady ? actorsPrepared : undefined}
+                />
             </group>
             {stage >= 6 && (
                 <SceneAtmosphere
                     active={active || preparing}
                     preparing={preparing}
                     compiled={compiled}
+                    onPresented={onPresented}
                     amount={amount}
                     camera={camera}
                     skies={skies}

@@ -1,4 +1,4 @@
-import { useFleet } from '@/store/actorAssets'
+import { finishes, useFleet, vehicleModel } from '@/store/actorAssets'
 import {
     Select,
     SelectContent,
@@ -261,7 +261,7 @@ const vehicleNames: Record<string, string> = {
 
 function VehicleAppearance({ id, ego }: { id: number; ego: boolean }) {
     const { t } = useTranslation()
-    const { vehicles, preferred, detail } = useFleet()
+    const { vehicles, preferred, detail, paint } = useFleet()
     const choices = detail ? [detail, ...vehicles] : vehicles
     if (!vehicles.length) return null
     const name = (path: string) => {
@@ -271,33 +271,59 @@ function VehicleAppearance({ id, ego }: { id: number; ego: boolean }) {
     const original = vehicles[(id - 1) % vehicles.length]
     if (!ego) return <Property label={t('Vehicle model')} value={name(original)} />
     return (
-        <div className="flex items-center justify-between gap-2 my-1">
-            <span className="text-muted-foreground">{t('Vehicle model')}</span>
-            <Select
-                value={preferred && choices.includes(preferred) ? preferred : 'auto'}
-                onValueChange={(v) =>
-                    useFleet.setState({ preferred: v === 'auto' ? undefined : v })
-                }
-            >
-                <SelectTrigger
-                    className="min-w-0 text-xs"
-                    size="sm"
-                    aria-label={t('Vehicle model')}
+        <>
+            <div className="flex items-center justify-between gap-2 my-1">
+                <span className="text-muted-foreground">{t('Vehicle model')}</span>
+                <Select
+                    value={preferred && choices.includes(preferred) ? preferred : 'auto'}
+                    onValueChange={(v) =>
+                        useFleet.setState({ preferred: v === 'auto' ? undefined : v })
+                    }
                 >
-                    <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                    <SelectItem value="auto">
-                        {t('Auto')} · {name(original)}
-                    </SelectItem>
-                    {choices.map((path) => (
-                        <SelectItem key={path} value={path}>
-                            {name(path)}
+                    <SelectTrigger
+                        className="min-w-0 text-xs"
+                        size="sm"
+                        aria-label={t('Vehicle model')}
+                    >
+                        <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                        <SelectItem value="auto">
+                            {t('Auto')} · {name(original)}
                         </SelectItem>
-                    ))}
-                </SelectContent>
-            </Select>
-        </div>
+                        {choices.map((path) => (
+                            <SelectItem key={path} value={path}>
+                                {name(path)}
+                            </SelectItem>
+                        ))}
+                    </SelectContent>
+                </Select>
+            </div>
+            {vehicleModel(vehicles, id).startsWith('assets/cc0/') && (
+                <div className="flex items-center justify-between my-1">
+                    <span className="text-muted-foreground">{t('Car paint')}</span>
+                    <div className="flex" role="group" aria-label={t('Car paint')}>
+                        {finishes.map(([name, color], index) => (
+                            <Hint key={name} label={t(name)}>
+                                <Button
+                                    size="icon-xs"
+                                    variant="ghost"
+                                    className="size-5 group"
+                                    aria-label={t(name)}
+                                    aria-pressed={paint === index}
+                                    onClick={() => useFleet.setState({ paint: index })}
+                                >
+                                    <span
+                                        className="size-3 rounded-[2px] border border-black/15 group-aria-pressed:ring-1 group-aria-pressed:ring-foreground group-aria-pressed:ring-offset-1 group-aria-pressed:ring-offset-background"
+                                        style={{ background: color }}
+                                    />
+                                </Button>
+                            </Hint>
+                        ))}
+                    </div>
+                </div>
+            )}
+        </>
     )
 }
 
@@ -501,7 +527,9 @@ export function Inspector({ data }: { data: WorkspaceData }) {
                                                 label={t('Steering')}
                                                 value={`${((180 * e.steering_angle) / Math.PI).toFixed(1)}°`}
                                             />
-                                            {drive && (
+                                            {e.vehicle_body ? (
+                                                <Property label={t('Vehicle model')} value={t(e.vehicle_body)} />
+                                            ) : drive && (
                                                 <VehicleAppearance
                                                     id={e.id}
                                                     ego={e.id === f?.ego_entity_id}

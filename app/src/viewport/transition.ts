@@ -58,3 +58,25 @@ export class MapBlend {
         this.material.dispose()
     }
 }
+
+// A single nonblocking fence on first use, never a synchronous gl.finish().
+export async function submitted(renderer: WebGPURenderer) {
+    const { backend } = renderer
+    if (
+        'device' in backend &&
+        typeof GPUDevice !== 'undefined' &&
+        backend.device instanceof GPUDevice
+    )
+        return backend.device.queue.onSubmittedWorkDone()
+    const gl = renderer.getContext()
+    if (!(gl instanceof WebGL2RenderingContext)) return
+    const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
+    if (!fence) return
+    gl.flush()
+    try {
+        while (!gl.isContextLost() && gl.clientWaitSync(fence, 0, 0) === gl.TIMEOUT_EXPIRED)
+            await new Promise(requestAnimationFrame)
+    } finally {
+        gl.deleteSync(fence)
+    }
+}

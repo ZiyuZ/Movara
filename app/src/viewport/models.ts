@@ -1,8 +1,8 @@
 import { downloads } from '@/store/downloads'
 import { parseModel } from './modelImages'
 import { demo } from '@/wasm/transport'
-import { actorPaths, passat, useFleet, vehicleModel, type ActorFolder } from '@/store/actorAssets'
-import { ActorMaterials } from './actorMaterials'
+import { actorPaths, passat, useFleet, vehiclePath, type ActorFolder } from '@/store/actorAssets'
+import { ActorMaterials, walkers } from './actorMaterials'
 import { seated } from './seated'
 import { cars } from './carCatalog'
 import { fitCar } from './carFixtures'
@@ -34,10 +34,15 @@ import type { AssetManifest, EntitySnapshot } from '@/generated'
 
 type Category = Exclude<keyof AssetManifest, 'animations' | 'scenes'>
 const bundled = 'assets/cc0/actors/'
+const stockDetail = bundled + 'detail/'
 const stock = (name: string) => bundled + name + '.glb'
+const stockRider = stock('cyclist')
+const detailedCars = new Map(
+    ['family-sedan', 'hatchback', 'suv'].map((name) => [stock(name), stock('detail/' + name)]),
+)
 const defaults = {
-    vehicles: ['family-sedan', 'hatchback', 'suv'].map(stock),
-    pedestrians: ['casual-walker', 'dog-walker', 'hiker'].map(stock),
+    vehicles: [...detailedCars.keys()],
+    pedestrians: walkers.map(([name]) => stock(name)),
     two_wheelers: [stock('city-bicycle')],
     animations: [],
     detail: undefined,
@@ -183,6 +188,15 @@ async function prepare(
     const [front, back] = names.map((n) => scene.getObjectByName(n))
     if (!front || !back) return
     const direction = front.getWorldPosition(new Vector3()).sub(back.getWorldPosition(point))
+    if (kind === 'vehicles') {
+        // Front and rear track widths can differ, especially on dual-tyre
+        // trucks. Measure heading between axle centres, not along one side.
+        const rightFront = scene.getObjectByName('Wheel_Front_Right')
+        const rightRear = scene.getObjectByName('Wheel_Rear_Right')
+        if (rightFront && rightRear) {
+            direction.add(rightFront.getWorldPosition(point)).sub(rightRear.getWorldPosition(point))
+        }
+    }
     const human = kind === 'pedestrians'
     const angle = human
         ? (Math.sign(direction.z) * Math.PI) / 2
@@ -211,6 +225,10 @@ async function prepare(
             }
             mat.metalness = Math.min(mat.metalness, human ? 0.05 : mat.metalnessMap ? 1 : 0.43)
             mat.roughness = Math.max(0.28, mat.roughness)
+            if (mat.name === 'Plate') {
+                mat.emissiveMap = mat.map
+                mat.emissive.setScalar(0.18)
+            }
             if (mat.name === 'MI_Glass') {
                 mat.roughness = 0.12
                 mat.transparent = true
@@ -407,11 +425,12 @@ function gait(body: Object3D, template: Template, id: number) {
     }
 }
 
-function instance(template: Template, id: number, factory: boolean) {
+function instance(template: Template, entity: EntitySnapshot) {
+    const { id } = entity
     const root = new Group(),
         basis = new Group(),
         body = clone(template.scene)
-    template.materials.apply(body, id, factory)
+    const repaint = template.materials.apply(body, entity)
     const walk = gait(body, template, id)
     const wheels: {
         node: Object3D
@@ -422,7 +441,7 @@ function instance(template: Template, id: number, factory: boolean) {
         front: boolean
     }[] = []
     body.traverse((node) => {
-        if (!/^(Wheel_(Front|Rear)_(Left|Right)|(Front|Rear)WheelGeo)$/.test(node.name)) return
+        if (!/^(Wheel_(Front|Middle|Rear)_(Left|Right)|(Front|Rear)WheelGeo)$/.test(node.name)) return
         const axis = new Vector3(0, 0, 1).applyQuaternion(
             node.getWorldQuaternion(new Quaternion()).invert(),
         )
@@ -457,6 +476,7 @@ function instance(template: Template, id: number, factory: boolean) {
     function occupy(human: Template | undefined, travel: number) {
         if (human && !person) {
             person = seated(human.scene, human.angle, template.bike)
+            human.materials.apply(person.root, entity)
             if (driver) {
                 person.root.position.add(driver.position)
                 driver.parent!.add(person.root)
@@ -478,7 +498,7 @@ function instance(template: Template, id: number, factory: boolean) {
         }
         return !!human
     }
-    return { root, body, walk, wheels, template, pedal, lamps, occupy, hasRider: false }
+    return { root, body, walk, wheels, template, pedal, lamps, repaint, occupy, hasRider: false }
 }
 type Instance = ReturnType<typeof instance>
 const spin = new Quaternion()
@@ -502,11 +522,19 @@ export class ModelLibrary {
     private instances = new Map<number, Instance>()
     private abort = new AbortController()
     private requested = new Set<string>()
+    private loading = new Set<string>()
     private animationFiles: string[] = []
     private clips?: Promise<AnimationClip[]>
-    private queue = { people: Promise.resolve(), transport: Promise.resolve() }
+    private started = false
+    get primed() {
+        return this.started && !this.loading.size && this.buildBudget > 0
+    }
+    private queue = {
+        people: Promise.resolve(),
+        transport: Promise.resolve(),
+        detail: Promise.resolve(),
+    }
     private progress?: ReturnType<typeof startLoading>
-    private pending = 0
     private enqueue(path: string, kind: Category) {
         const count =
             kind === 'pedestrians' && !this.requestedAnimations ? 1 + this.animationFiles.length : 1
@@ -514,8 +542,9 @@ export class ModelLibrary {
         this.requested.add(path)
         if (this.progress) this.progress.add(count)
         else this.progress = startLoading('Loading 3D assets', count)
-        this.pending++
-        const line = kind === 'pedestrians' ? 'people' : 'transport'
+        this.loading.add(path)
+        const line =
+            kind === 'pedestrians' ? 'people' : path.startsWith(stockDetail) ? 'detail' : 'transport'
         this.queue[line] = this.queue[line].then(async () => {
             try {
                 if (!this.abort.signal.aborted) await this.request(path, kind)
@@ -524,7 +553,8 @@ export class ModelLibrary {
                     console.warn('Optional GLB unavailable', path, error)
             } finally {
                 this.progress?.advance()
-                if (!--this.pending) {
+                this.loading.delete(path)
+                if (!this.loading.size) {
                     this.progress?.finish()
                     this.progress = undefined
                 }
@@ -541,6 +571,7 @@ export class ModelLibrary {
                 .catch(() => defaults)
         }
         if (this.abort.signal.aborted) return
+        this.started = true
         this.animationFiles = paths.animations
         for (const kind of Object.keys(this.available) as Category[]) {
             this.available[kind] = paths[kind].length ? paths[kind] : defaults[kind]
@@ -582,7 +613,7 @@ export class ModelLibrary {
             await yieldFrame()
             const model = !signal.aborted && (await prepare(scene, kind, clips, path, signal))
             if (!model) return
-            if (kind === 'pedestrians') {
+            if (kind === 'pedestrians' && path !== stockRider) {
                 model.strides = []
                 for (const clip of clips.slice(1)) {
                     await yieldFrame()
@@ -603,8 +634,24 @@ export class ModelLibrary {
         return actor?.hasRider ? undefined : actor?.template.bike
     }
     private buildBudget = 0
+    private pinned = new Map<number, string>()
+
+    // Resolve the ego and followed car before any background LOD requests.
+    // Request the selected quality directly, without first downloading another mesh.
+    pinCar(e: EntitySnapshot | undefined, detailed: boolean) {
+        const files = this.available.vehicles
+        if (!e || !files.length || !e.kind.endsWith('Vehicle')) return
+        const base = vehiclePath(e)
+        const high = detailed && detailedCars.get(base)
+        let path = high || base
+        if (high && this.requested.has(high) && !this.loading.has(high) && !this.templates.has(high))
+            path = base
+        if (!this.requested.has(path)) this.enqueue(path, 'vehicles')
+        this.pinned.set(e.id, path)
+    }
     begin() {
         this.buildBudget = 3
+        this.pinned.clear()
         for (const item of this.instances.values()) item.root.visible = false
     }
     show(
@@ -613,33 +660,51 @@ export class ModelLibrary {
         travel: number,
         steering: number,
         time: number,
-        camera: Vector3,
+        distanceSq: number,
         lowBeam: boolean,
         blink: boolean,
         nearEgo: boolean,
+        focus: boolean,
     ) {
         const human = e.kind === 'Pedestrian',
             bike = e.kind === 'Cyclist'
         const category = human ? 'pedestrians' : bike ? 'two_wheelers' : 'vehicles'
         const files = this.available[category]
-        const range = pose.position.distanceToSquared(camera)
         let item = this.instances.get(e.id)
-        const distance = (human ? 90 : bike ? 72 : 105) + (item ? 10 : 0)
-        if (!files.length || range > distance ** 2) return false
-        const key =
-            e.kind === 'EgoVehicle' ? vehicleModel(files, e.id) : files[(e.id - 1) % files.length]
+        const pinned = this.pinned.get(e.id)
+        let key = pinned
+        if (!key) {
+            // Decode small bundled models ahead of the visible range on a free zoom.
+            const distance = (human ? 120 : bike ? 135 : 155) + (item ? 20 : 0)
+            if (!files.length || distanceSq > (distance + 100) ** 2) return false
+            const base = human || bike ? files[(e.id - 1) % files.length] : vehiclePath(e)
+            const visible = distanceSq <= distance ** 2
+            if (!visible && !base.startsWith(bundled)) return false
+            if (!this.requested.has(base)) this.enqueue(base, category)
+            const closeup = focus ? detailedCars.get(base) : undefined
+            if (closeup && distanceSq < 140 ** 2 && !this.requested.has(closeup))
+                this.enqueue(closeup, 'vehicles')
+            if (!visible) {
+                if (bike && this.available.pedestrians[0]?.startsWith(bundled) && !this.requested.has(stockRider))
+                    this.enqueue(stockRider, 'pedestrians')
+                return false
+            }
+            key = closeup && distanceSq < (item?.root.name === closeup ? 95 : 80) ** 2 &&
+                this.templates.has(closeup) ? closeup : base
+        }
         const people = this.available.pedestrians
-        const close = nearEgo || range < ((bike ? 55 : 32) + (item?.hasRider ? 5 : 0)) ** 2
+        const close = pinned || bike || nearEgo || distanceSq < (item?.hasRider ? 65 : 50) ** 2
         const passenger =
             human || !close || !people.length
                 ? undefined
                 : bike && people[0].startsWith(bundled)
-                  ? stock('cyclist')
+                  ? stockRider
                   : people[(e.id - 1) % people.length]
         if (passenger && !this.requested.has(passenger)) this.enqueue(passenger, 'pedestrians')
-        if (!this.requested.has(key)) this.enqueue(key, category)
-        // Keep the previous exterior until its replacement is ready to mount.
-        const template = (this.buildBudget > 0 && this.templates.get(key)) || item?.template
+        // Keep the distant bicycle and its rider together until both are ready.
+        if (bike && passenger && this.loading.has(passenger)) return false
+        const ready = this.templates.get(key)
+        const template = ((pinned || this.buildBudget > 0) && ready) || item?.template
         if (!template) return false
         if (item && item.template !== template) {
             this.remove(e.id, item)
@@ -647,7 +712,7 @@ export class ModelLibrary {
         }
         if (!item) {
             const start = performance.now()
-            item = instance(template, e.id, e.kind === 'EgoVehicle')
+            item = instance(template, e)
             this.instances.set(e.id, item)
             this.group.add(item.root)
             item.root.name = key
@@ -657,6 +722,7 @@ export class ModelLibrary {
             this.buildBudget -= performance.now() - start
         }
         const { root, wheels, walk, lamps } = item
+        item.repaint?.(e.kind === 'EgoVehicle' ? useFleet.getState().paint : undefined)
         lamps?.(e, lowBeam, blink)
         root.visible = true
         root.position.copy(pose.position)
@@ -671,7 +737,7 @@ export class ModelLibrary {
         if (!human) {
             const occupant = passenger ? this.templates.get(passenger) : undefined
             const creating = occupant && !item.hasRider
-            if (!creating || this.buildBudget > 0) {
+            if (!creating || bike || this.buildBudget > 0) {
                 const start = creating ? performance.now() : 0
                 item.hasRider = item.occupy(occupant, travel)
                 if (creating) this.buildBudget -= performance.now() - start
@@ -699,8 +765,11 @@ export class ModelLibrary {
         this.group.remove(item.root)
         this.instances.delete(id)
     }
-    end() {
-        for (const [id, item] of this.instances) if (!item.root.visible) this.remove(id, item)
+    end(hiddenCar?: number) {
+        for (const [id, item] of this.instances) {
+            if (!item.root.visible) this.remove(id, item)
+            else if (id === hiddenCar) item.root.visible = false
+        }
     }
     dispose() {
         if (this.abort.signal.aborted) return

@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { AssetManifest } from '@/generated'
+import type { AssetManifest, EntitySnapshot, VehicleBody } from '@/generated'
 import { catalog } from '@/lib/actorCatalog'
 
 export const passat = 'volkswagen_passat_b5.glb'
@@ -62,17 +62,47 @@ export function selectActorFolder(list: FileList) {
     return true
 }
 
+export const finishes = [
+    ['Ice silver', '#abbfd4'],
+    ['Ocean blue', '#36597b'],
+    ['Pearl white', '#e6e5df'],
+    ['Garnet red', '#a32332'],
+    ['Titanium grey', '#575c62'],
+    ['Midnight blue', '#253548'],
+    ['Champagne', '#b3a698'],
+] as const
+
 // The local or bundled library can change while a run is live. A visual choice
 // never changes the simulation vehicle, footprint, or authority.
 export const useFleet = create<{
     vehicles: string[]
     detail?: string
     preferred?: string
-}>(() => ({ vehicles: [] }))
+    paint: number
+}>(() => ({ vehicles: [], paint: 0 }))
 
 export function vehicleModel(vehicles: string[], id: number) {
     const { preferred, detail } = useFleet.getState()
     return preferred && (preferred === detail || vehicles.includes(preferred))
         ? preferred
         : vehicles[(id - 1) % vehicles.length]
+}
+
+const urbanModels: Record<VehicleBody, string> = {
+    CityBus: 'assets/cc0/actors/city-bus.glb',
+    GarbageTruck: 'assets/cc0/actors/garbage-truck.glb',
+    DeliveryVan: 'assets/cc0/actors/delivery-van.glb',
+    Pickup: 'assets/cc0/actors/pickup-truck.glb',
+    Estate: 'assets/cc0/actors/estate-car.glb',
+    Taxi: 'assets/cc0/actors/city-taxi.glb',
+    Mixer: 'assets/cc0/actors/cement-mixer-truck.glb',
+    Ambulance: 'assets/cc0/actors/ambulance.glb',
+}
+
+export function vehiclePath(e: EntitySnapshot) {
+    if (e.vehicle_body) return urbanModels[e.vehicle_body]
+    const { vehicles } = useFleet.getState()
+    return e.kind === 'EgoVehicle'
+        ? vehicleModel(vehicles, e.id)
+        : vehicles[(e.id - 1) % vehicles.length]
 }

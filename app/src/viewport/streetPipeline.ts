@@ -1,6 +1,8 @@
 import { Vector2, AgXToneMapping, NoToneMapping, type PerspectiveCamera, type Scene } from 'three'
-import { RenderPipeline, type WebGPURenderer } from 'three/webgpu'
+import { RenderPipeline, type Node, type WebGPURenderer } from 'three/webgpu'
 import {
+    getViewPosition,
+    uv,
     mix,
     luminance,
     sample,
@@ -26,6 +28,7 @@ export function streetPipeline(
     scene: Scene,
     camera: PerspectiveCamera,
     quality: Exclude<LightingQuality, 'performance'>,
+    transmission: (distance: Node<'float'>) => Node<'float'>,
 ) {
     const ultra = quality === 'ultra'
     // The main pass has two HDR attachments. SMAA resolves edges in the
@@ -45,6 +48,9 @@ export function streetPipeline(
     base.setMRT(mrt({ output, surface: vec4(normalView, roughness) }))
     const surface = base.getTextureNode('surface')
     const depth = base.getTextureNode('depth')
+    // Apply the same sight range to screen-space detail added after material fog.
+    const position = getViewPosition(uv(), depth, uniform(camera.projectionMatrixInverse))
+    const contrastLeft = transmission(position.length())
     const occlusion = ao(depth, surface, camera)
     occlusion.resolutionScale = ultra ? 0.75 : 0.5
     occlusion.samples.value = ultra ? 15 : 9
@@ -54,7 +60,7 @@ export function streetPipeline(
     const visibility = occlusion.getTextureNode().r
     // Leave direct highlights and emissive lamps intact.
     const ambient = smoothstep(0.4, 1.6, safe.r.max(safe.g).max(safe.b)).oneMinus()
-    light = light.mul(mix(1, visibility, ambient.mul(0.58)))
+    light = light.mul(mix(1, visibility, ambient.mul(0.58).mul(contrastLeft)))
     if (ultra) {
         // Only glossy surfaces contribute. Basic/unlit materials have no roughness.
         const gloss = smoothstep(0.22, 0.42, surface.a)
@@ -72,7 +78,7 @@ export function streetPipeline(
         reflections.quality.value = 0.46
         reflections.intensity.value = 0.38
         resources.push(reflections)
-        light = light.add(reflections.getTextureNode().rgb.mul(gloss))
+        light = light.add(reflections.getTextureNode().rgb.mul(gloss).mul(contrastLeft))
     }
     const glow = bloom(safe, 0.29, 0.24, 2.1)
     glow.smoothWidth.value = 0.16

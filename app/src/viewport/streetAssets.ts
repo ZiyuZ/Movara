@@ -183,6 +183,7 @@ async function grove(load: Load, read: Read) {
                     wood: mapped('wood'),
                     leaf: mapped('leaf'),
                     far: part('far').geometry,
+                    trunk: part('trunk').geometry,
                     dispose: () => release(scene),
                 }
             }),

@@ -1,3 +1,4 @@
+import { submitted } from './transition'
 import { createWeather, createWeatherSky, createPrecipitation, prepareSky } from 'allweatherjs'
 import { createCloudShadow } from 'allweatherjs/shadow-gpu'
 import { Color, MathUtils, Scene, type PerspectiveCamera, type Vector3 } from 'three'
@@ -83,21 +84,13 @@ function skyPasses(renderer: WebGPURenderer) {
     }
 }
 
-async function submitted({ backend }: WebGPURenderer) {
-    if (
-        'device' in backend &&
-        typeof GPUDevice !== 'undefined' &&
-        backend.device instanceof GPUDevice
-    )
-        await backend.device.queue.onSubmittedWorkDone()
-}
-
 export async function makeWeather(
     renderer: WebGPURenderer,
     camera: PerspectiveCamera,
     groundAt: (x: number, z: number) => number,
     signal: AbortSignal,
     report: (phase: WeatherPhase, percent: number) => void,
+    veil: (sky: Node<'vec3'>) => Node<'vec3'>,
     initial: () => [number, LightingQuality, Vector3],
 ) {
     // Keep the asynchronous construction detached from the live scene.
@@ -118,7 +111,9 @@ export async function makeWeather(
         throw new Error('Missing native sky material')
     }
     material.fog = false
-    material.outputNode = material.fragmentNode
+    // The external WGSL sky returns RGBA, while NodeMaterial erases its output type.
+    const skyColor = material.fragmentNode as Node<'vec4'>
+    material.outputNode = vec4(veil(skyColor.rgb), skyColor.a)
     material.fragmentNode = null
     let weather: ReturnType<typeof climate> | undefined
     let particles: ReturnType<typeof createPrecipitation> | undefined
@@ -150,7 +145,7 @@ export async function makeWeather(
         color: Color,
         intensity: number,
     ) {
-        const sample = sampleForRender(elapsed)
+        const sample = sampleForRender()
         const time = sample
             ? MathUtils.lerp(sample.from.sim_time, sample.to.sim_time, sample.alpha)
             : elapsed

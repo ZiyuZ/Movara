@@ -105,11 +105,13 @@ export function fitCar(
     const slot = scene.children.length
     const group = new Group()
     if (fit) group.position.copy(center)
+    const seat = scene.getObjectByName('DriverSeat')
     const driver = occupant()
     if (fit) driver.position.set(...fit.seat)
-    else driver.position.copy(scene.getObjectByName('DriverSeat')!.position)
+    else driver.position.copy(seat!.position)
     group.add(driver)
-    if (!glass) {
+    const separateTail = !!scene.getObjectByName('Tail')
+    if (!glass && !seat?.userData.steeringWheel) {
         const wheel = new Mesh(
             new TorusGeometry(0.17, 0.016, 6, 32).rotateY(1.26).translate(0.37, -0.3, 0),
             new MeshStandardMaterial({ color: '#252326' }),
@@ -118,7 +120,7 @@ export function fitCar(
         group.add(wheel)
     }
     // Bundled meshes have pre-cut lens sections. Imported cars use their
-    // measured shell profiles for the same six lamp channels.
+    // measured shell profiles for the lamp channels.
     function panel(name: string) {
         const original = glass?.get(name)
         if (original) return original
@@ -145,8 +147,12 @@ export function fitCar(
         return group.children.length - 1
     }
     const pair = (strip?: Strip) => strip && [-1, 1].map((side) => lens(strip, side))
-    const brake = lamp('Brake', new Color(11, 0.042, 0.01), pair(fit?.brake))
-    const tail = lamp('Brake', new Color(2.1, 0.012, 0.004), pair(fit?.brake))
+    const brake = lamp('Brake', new Color(5.4, 0.004, 0.002), pair(fit?.brake))
+    const tail = lamp(
+        separateTail ? 'Tail' : 'Brake',
+        new Color(1.3, 0.002, 0.001),
+        pair(fit?.brake),
+    )
     const reverse = lamp('Reverse', new Color(3.3, 3.5, 3.8), pair(fit?.reverse))
     const beam = lamp('LowBeam', new Color(7, 8, 9.5), pair(fit?.beam))
     const [left, right] = [-1, 1].map((side) =>
@@ -157,7 +163,7 @@ export function fitCar(
         ),
     )
     const stop =
-        !fit && scene.getObjectByName('Stop') ? lamp('Stop', new Color(9, 0.02, 0.01)) : undefined
+        !fit && scene.getObjectByName('Stop') ? lamp('Stop', new Color(4, 0.004, 0.001)) : undefined
     scene.add(group)
     // Use the middle lens section in normalized vehicle coordinates.
     function centerOf(strip: Strip) {
@@ -185,14 +191,24 @@ export function fitCar(
         rear = fit ? centerOf(fit.brake) : midpoint('Brake')
     function bind(body: Object3D) {
         const lamps = body.children[slot].children
+        // The bundled models have physical lens meshes. Draw either the dark
+        // lens or the lit one, never two coplanar faces at the same depth.
+        const covers =
+            fit || glass
+                ? []
+                : body.children.slice(0, slot).flatMap((mesh) => {
+                      const lit = lamps.find((lamp) => lamp.name && lamp.name === mesh.name)
+                      return lit ? [{ mesh, lit }] : []
+                  })
         return (e: EntitySnapshot, lowBeam: boolean, blink: boolean) => {
             if (stop !== undefined) lamps[stop].visible = e.brake_light
             lamps[brake].visible = e.brake_light
-            lamps[tail].visible = lowBeam && !e.brake_light
+            lamps[tail].visible = lowBeam && (separateTail || !e.brake_light)
             lamps[reverse].visible = e.reverse_light
             lamps[beam].visible = lowBeam
             lamps[left].visible = blink && e.left_blinker
             lamps[right].visible = blink && e.right_blinker
+            for (const { mesh, lit } of covers) mesh.visible = !lit.visible
         }
     }
     return { origin, rear, bind, driver: (body: Object3D) => body.children[slot].children[0] }

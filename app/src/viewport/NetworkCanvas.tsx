@@ -28,7 +28,7 @@ import {
 } from 'react'
 
 import { mountViewport } from '@/store/viewport'
-import { Canvas, useFrame, useThree, events as pointerEvents } from '@react-three/fiber'
+import { Canvas, useThree, events as pointerEvents } from '@react-three/fiber'
 import type { NetworkView, Vec3 } from '@/generated'
 import { toThree } from '@/lib/coords'
 import { useUI } from '@/store/uiStore'
@@ -182,6 +182,7 @@ function Network({
 }) {
     const placing = usePlacement((s) => !!s.event)
     const street = useCamera((s) => s.street)
+    const preload = usePreparation((s) => s.preload)
     const center = useMemo(
         () => bookmark.origin ?? toThree(view.bounds_min).lerp(toThree(view.bounds_max), 0.5),
         [bookmark],
@@ -198,17 +199,11 @@ function Network({
         retain(true)
     }, [])
     const ortho = useCamera((s) => s.view === 'ortho')
-    const transition = useLevelTransition(street && warm)
-    // Street materials and their light pass use the perspective camera.
-    // Never compile them with the editor's orthographic projection during a fade.
-    const active = transition.active && !ortho
+    const transition = useLevelTransition(street && presented)
+    // Run a real street frame under the opaque map before either camera or fade moves.
+    const active = (transition.active || (street && warm)) && !ortho
     const amount = transition.amount
-    // Compilation finishes before the renderer has displayed its first street frame.
-    // Optional vehicle models continue streaming after the first usable view.
-    useFrame(() => {
-        if (!warm || presented) return
-        if (!street || amount.current >= 1) markPresented(true)
-    })
+    const onPresented = useCallback(() => markPresented(true), [])
     const eye = useThree((s) => s.camera.position)
     const canvas = useThree((s) => s.gl.domElement)
     useLayoutEffect(
@@ -223,19 +218,29 @@ function Network({
             }),
         [eye, canvas, view, center, bookmark, amount],
     )
+    const requested = street || preload
     useLayoutEffect(() => {
+        if (!requested || warm) return
         usePreparation.setState({
-            active: street && !presented,
             phase: 'Loading street scene',
             progress: 5,
         })
+    }, [requested, warm])
+    useLayoutEffect(() => {
+        usePreparation.setState({ active: street && !presented })
         return () => usePreparation.setState({ active: false })
     }, [street, presented])
     const props = { center, view, layers }
 
     return (
         <>
-            <CameraRig bookmark={bookmark} perspective={camera} view={view} center={center} />
+            <CameraRig
+                warm={presented}
+                bookmark={bookmark}
+                perspective={camera}
+                view={view}
+                center={center}
+            />
             {(editor?.state || placing || walk || !!points?.length) && (
                 <LabelLayer>
                     {editor?.state && !street && <BoardSymbols view={view} center={center} />}
@@ -261,7 +266,7 @@ function Network({
             <RoadText view={view} center={center} />
             <Map2DLayer {...props} active={!active} amount={amount} />
             <Suspense fallback={null}>
-                {(street || warm) && (
+                {(requested || warm) && (
                     <Street3DLayer
                         {...props}
                         projectName={projectName}
@@ -269,6 +274,7 @@ function Network({
                         active={active}
                         amount={amount}
                         onReady={onReady}
+                        onPresented={presented ? undefined : onPresented}
                     />
                 )}
             </Suspense>
