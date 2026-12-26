@@ -1,7 +1,6 @@
 export const en = {
-    'WASM Demo': 'WASM Demo',
-    'Return to docs': 'Return to docs',
-    'Local simulation': 'Local simulation',
+    Docs: 'Docs',
+    'Online demo': 'Online demo',
     'Safety experiments': 'Safety experiments',
     'CrossFromSide': 'Controlled crossing',
     'Crossing placement hint': 'Measured from the ego center along its heading. Needs free sidewalk space on both sides and no active sudden crossing.',
@@ -1025,8 +1024,6 @@ export const en = {
     Paused: 'Paused',
     Running: 'Running',
     'View only': 'View only',
-    'Z-up · m': 'Z-up · m',
-    Protocol: 'Protocol',
     Ego: 'Ego',
     Chase: 'Chase',
     'Wipers': 'Wipers',

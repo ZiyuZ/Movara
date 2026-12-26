@@ -1,6 +1,10 @@
 # 开发指南
 
-本指南面向 Movara 贡献者。日常开发、测试和文档构建使用 Linux 工具链。
+## 在本机运行
+
+在 Linux 上准备 Rust stable、C 链接器、just、Bun、Node.js 和 curl。在仓库根目录执行 `just`，然后打开[本地工作台](http://127.0.0.1:5173/)。从工程菜单选择港湾大道，点击播放。按 Ctrl+C 结束运行。
+
+使用命令行控制同一次仿真时，在另一终端运行 `cargo movara status` 检查连接。详见[命令行指南](cli.md)。
 
 组件职责见[平台架构](platform.md#rust-组件)，道路事务见[场景制作与编译](scene/README.md)。
 
@@ -8,11 +12,11 @@
 
 在 Linux 原生文件系统中使用 Bash、Rust stable（2024 edition）、C 链接器、just、uv 和 Python 3.14 或更新版本。检查代码需要 rustfmt 与 Clippy。文档维护使用 rumdl 和 Bun。[工作台](workbench.md)优先在 Windows 浏览器中联调。目标模块与接口见[平台架构](platform.md)。
 
-### 纯浏览器试玩
+### 构建在线 Demo
 
-执行 `rustup target add wasm32-unknown-unknown` 和 `cargo install wasm-bindgen-cli --version '=0.2.130' --locked`。运行 `just demo-build` 将试玩版生成到 `.local/docs-site/dist/demo/`，再运行 `just demo-preview`，访问 <http://127.0.0.1:5219/Movara/demo/>。预览只提供静态文件。
+执行 `rustup target add wasm32-unknown-unknown` 和 `cargo install wasm-bindgen-cli --version '=0.2.130' --locked`。运行 `just demo-build` 将在线 Demo 生成到 `.local/docs-site/dist/demo/`，再运行 `just demo-preview`，访问 <http://127.0.0.1:5219/Movara/demo/>。预览只提供静态文件。
 
-文档站发布时先构建 VitePress，再构建试玩版。部署到其他仓库时将 `DEMO_BASE` 设为对应的 `/<仓库名>/demo/`。更新 wasm-bindgen 时同时调整 Rust 依赖、构建配方和发布工作流中的 CLI 版本。
+文档站发布时先构建 VitePress，再构建在线 Demo。部署到其他仓库时将 `DEMO_BASE` 设为对应的 `/<仓库名>/demo/`。更新 wasm-bindgen 时同时调整 Rust 依赖、构建配方和发布工作流中的 CLI 版本。
 
 ### 共享仿真服务
 
@@ -61,4 +65,4 @@ Linux 调试构建通过临时文件移交工程文档和会话配置。工作�
 
 ## 文档维护
 
-面向读者说明稳定的设计和接口。进度见[工程待办](TODO.md)，双语发布计划见[路线图](ROADMAP.md)。本机工作记录放在 `.local/notes/`。图表源码位于 `docs/diagrams/`。
+首页和 README 说明用途和入口。使用指南按操作组织，保留影响用户决策的限制和保存提示。实现细节、构建命令与验证方法归入开发参考。工程待办在仓库的 `docs/zh/TODO.md` 中维护。本机工作记录放在 `.local/notes/`。图表源码位于 `docs/diagrams/`。

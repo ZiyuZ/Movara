@@ -1,6 +1,6 @@
 # 工程待办
 
-本页集中维护当前活跃的工程任务与验收项。长期目标见[路线图](ROADMAP.md)，前端架构见[前端应用架构](workbench.md)，服务端协议见[平台架构](platform.md)。历史变更见 Git 记录。
+本页集中维护当前活跃的工程任务与验收项。长期目标见[路线图](ROADMAP.md)，前端架构见[前端与渲染](frontend.md)，服务端协议见[平台架构](platform.md)。历史变更见 Git 记录。
 
 ## 已完成的重构基线
 
@@ -9,7 +9,7 @@
 - [x] **M2 · 场景分层与单向依赖**：移除 `movara-core::road_layout` 中全部 13 个场景编辑字段，建立 `movara-core` ← `model` ← `compile` ← `project`/`exchange` 严格单向依赖，拆分对外 `LayoutEdit` 与私有 `HistoryOp`，随库地图升级至 v3 并通过 OpenDRIVE 1.9 XSD 1.1 校验。
 - [x] **M3 · 统一配置与共享服务**：收口环境、路障与世界配置至核心唯一 Schema，用 `tokio` + `axum` + `tower-http` + `clap` 重构 `movara-server` 为空载多工程、多窗口共享 HTTP/WebSocket 服务，强制 `run_id` 过期写入校验。
 
-## 下一阶段 · 单一前端应用 `app/`（按 F1 → F4 推进）
+## 工作台功能与验收
 
 ### F1 · 统一骨架与 3D/2D 实时模拟驾驶闭环
 
@@ -68,7 +68,9 @@
 - [x] 增强非机动车混行（`CyclingPolicy`：普通/共享/电动/外卖、横向穿插、结伴骑行、借道让行与非规范骑行）及 `ConflictLab` 11 套事故对照实验与参数扫描导出。
 - [x] **补齐 `movara-cli` 覆盖**：将 `/safety-trial` 批量扫描与 CSV 导出（`movara study run`）、`/signal-cycle`、`/review/signals`、`/walk-preview`、全部交通模型预设、自定义配时与 `CyclingPolicy` 完整接入在线命令行。
 - [x] **升级安全研究指标**：修复 `t == 0` 初始重叠在冲突预测中的漏报，补齐适配弯道与路口转向的 PET（后侵入时间）与 DRAC（避撞所需减速度）指标并接入工作台与 CSV 导出。
-- [ ] **WASM 轻量在线试玩版（GitHub Pages）**：基于 `movara-core` / `movara-scene` 的 `wasm32` 目标构建纯浏览器零安装试玩模式，配备 WASM 与场景加载进度条，直接随文档站部署至 GitHub Pages。
+- [x] 在文档站提供[在线 Demo](https://ziyuz.github.io/Movara/demo/)，支持在浏览器中运行仿真和导出工程。
+- [ ] 在实机上核对车前相机遮挡、风挡雨刷、轮胎水雾、车灯反射、近景人物和轮胎贴地。分别比较两种渲染后端，记录驾驶帧时。
+- [ ] 用实测水深、车速与制动距离标定积水对轮胎附着的影响。
 - [ ] 在目标设备验证 LOD、阴影与后处理帧时间预算，标定方向盘、踏板与座舱视角。
 - [ ] 按实机实验需求评估并接入 Tauri 桌面封装与跨平台打包。
 

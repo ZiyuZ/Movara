@@ -9,18 +9,28 @@ const workspace = resolve(process.env.MOVARA_REPOSITORY, '.local/docs-site');
 const base = process.env.VITEPRESS_BASE || '/Movara/';
 
 const link = (text, file) => ({ text, link: `/${file}.html` });
+const guide = [
+    link('开始使用', 'docs/zh/workbench'),
+    link('道路编辑', 'docs/zh/roads'),
+    link('交通与信号', 'docs/zh/traffic'),
+    link('实验与回放', 'docs/zh/experiments'),
+];
+const development = [
+    link('本地运行与开发', 'docs/zh/development'),
+    link('命令行', 'docs/zh/cli'),
+    link('平台与服务接口', 'docs/zh/platform'),
+    link('前端与渲染', 'docs/zh/frontend'),
+];
 const platform = [
+    { text: '使用指南', items: guide },
+    { text: '开发参考', collapsed: true, items: development },
     {
-        text: '平台与工程',
+        text: '项目资料',
+        collapsed: true,
         items: [
             link('平台需求', 'docs/zh/requirements'),
-            link('平台架构与工程生命周期', 'docs/zh/platform'),
-            link('前端应用架构', 'docs/zh/workbench'),
-            link('路线图', 'docs/zh/ROADMAP'),
-            link('工程待办', 'docs/zh/TODO'),
-            link('开发指南', 'docs/zh/development'),
-            link('在线命令行', 'docs/zh/cli'),
             link('同类工具对比', 'docs/zh/comparisons'),
+            link('路线图', 'docs/zh/ROADMAP'),
         ],
     },
 ];
@@ -82,14 +92,14 @@ const python = [{
 const enDocs = [{
     text: 'English Documentation',
     items: [
-        link('Overview', 'docs/en/README'),
+        link('Getting started', 'docs/en/README'),
     ],
 }];
 
 const config = defineConfig({
     lang: 'zh-CN',
     title: 'Movara',
-    description: '面向自主式交通系统多主体交互的交通仿真平台',
+    description: '道路交通仿真与驾驶实验',
     base,
     head: [['link', { rel: 'icon', type: 'image/svg+xml', href: `${base}logo.svg` }]],
     srcDir: resolve(workspace, 'project/content'),
@@ -134,11 +144,12 @@ const config = defineConfig({
     themeConfig: {
         logo: '/logo.svg',
         nav: [
-            link('平台总览', 'docs/zh/requirements'),
-            link('仿真核心', 'docs/zh/core/core'),
-            link('场景制作与编译', 'docs/zh/scene/README'),
-            link('工作台', 'docs/zh/workbench'),
-            link('Python API 规划', 'docs/zh/python-api/README'),
+            { text: '使用指南', items: guide },
+            { text: '参考资料', items: [
+                link('仿真模型', 'docs/zh/core/core'),
+                link('场景与道路规则', 'docs/zh/scene/README'),
+                ...development,
+            ] },
             link('English', 'docs/en/README'),
         ],
         sidebar: {

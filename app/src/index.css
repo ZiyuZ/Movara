@@ -827,8 +827,7 @@ footer > span.online::before {
 }
 .drive-bar :is(b, strong, .vehicle-tag),
 .drawer span,
-.setting-row input,
-footer > span:last-child {
+.setting-row input {
     font-family: 'JetBrains Mono Variable', monospace;
 }
 .drive-bar b {

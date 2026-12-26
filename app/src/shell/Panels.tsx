@@ -10,7 +10,6 @@ import { demo } from '@/wasm/transport'
 import { WaitChain } from '@/simulation/WaitChain'
 import { notify, report } from '@/store/notices'
 import { StatusMessages } from './Messages'
-import { useBackend } from '@/store/preferences'
 import { lazy, Suspense } from 'react'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { observedActor } from '@/viewport/pose'
@@ -641,7 +640,6 @@ export function Inspector({ data }: { data: WorkspaceData }) {
 }
 
 export function Status({ data }: { data: WorkspaceData }) {
-    const backend = useBackend((s) => s.name)
     const { t } = useTranslation()
     const { status, paused, waitingForView, faulted, mode, reviewing } = useUI()
     return (
@@ -649,7 +647,7 @@ export function Status({ data }: { data: WorkspaceData }) {
             <span className={data.health.isSuccess ? 'online' : 'offline'}>
                 {data.health.isSuccess
                     ? demo
-                        ? t('Local simulation')
+                        ? t('Online demo')
                         : t('Server online')
                     : data.health.isLoading
                       ? t('Connecting')
@@ -674,13 +672,6 @@ export function Status({ data }: { data: WorkspaceData }) {
             </span>
 
             <StatusMessages />
-            <span>{backend}</span>
-            <span>{t('Z-up · m')}</span>
-            {data.health.data && (
-                <span>
-                    {t('Protocol')} v{data.health.data.protocol_version}
-                </span>
-            )}
         </footer>
     )
 }

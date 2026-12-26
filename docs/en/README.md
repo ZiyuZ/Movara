@@ -1,10 +1,40 @@
-# Movara documentation
+# Getting started
 
-The current Linux workspace includes the Rust simulation core, scene compiler, standalone server, and Python API. The graphical workbench is a local prototype and is excluded from the source distribution. English documentation will be expanded for the first release.
+Open the [online demo](https://ziyuz.github.io/Movara/demo/). Traffic starts automatically on Harbor Avenue. Double-click a stopped vehicle to see whether it is waiting for a signal, a pedestrian or another vehicle.
 
-- [Development guide](../zh/development.md)
-- [Simulation core](../zh/core/core.md)
-- [Scene authoring](../zh/scene/README.md)
-- [Platform architecture](../zh/platform.md)
-- [Workbench design](../zh/workbench.md)
-- [Python API plans (paused)](../zh/python-api/README.md)
+**Save your work before reloading or closing the tab.** Choose **Export project** from the project menu. Use **Open file** to resume editing a saved project.
+
+## Drive a car
+
+Select a car, switch to **Drive** and click **Take Over**. Use **Chase** to see the car and its surroundings or **Hood** to look ahead. Click **Weather** on the driving bar to change conditions without leaving the car.
+
+| Action | Keys |
+| --- | --- |
+| Accelerate and brake | W and S, or ↑ and ↓ |
+| Steer left and right | A and D, or ← and → |
+| Emergency brake | Space |
+| Toggle reverse | R |
+| Left indicator, right indicator, hazard lights | Q, E, H |
+| Cycle wipers | B |
+
+Tap to make a small adjustment. Hold to increase pressure and release to clear the input. After a collision, use **Clear Contact** to resume driving. To return control, align the car with its lane and click **Hand Back**.
+
+## Build a road
+
+Choose a blank project from the project menu. In **Road**, press R and click twice to draw a road. Draw a second road across the first to create an intersection. Press V to select the intersection and set its signal control.
+
+## Compare traffic plans
+
+In **Traffic**, duplicate a plan. Change the green time for one approach while keeping the traffic volumes and random seed the same. Use **Run this plan** for each plan. Compare the number of stopped vehicles at the same simulation time in **Telemetry**.
+
+To investigate a close call, open **Conflict Lab** from the project menu. In **Traffic**, open **Safety study**, choose **All plans** and click **Run trials**. Check which events ran before comparing the results. Export the table as CSV.
+
+## Review a run
+
+In **Simulate**, open **Replay** and drag the timeline or click an event marker. Live traffic continues while you review earlier frames. Click **Return to live** to catch up.
+
+Use **Export recording** before resetting or switching sessions. The recording contains recent movements and events. The project file stores roads and traffic plans.
+
+## Run locally
+
+For shared sessions or command-line control, follow the [Linux setup instructions](https://github.com/ZiyuZ/Movara#run-locally). The online demo runs each browser tab independently.

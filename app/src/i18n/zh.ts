@@ -1,8 +1,7 @@
 import type { en } from './en'
 export const zh = {
-    'WASM Demo': 'WASM 试玩',
-    'Return to docs': '返回文档站',
-    'Local simulation': '浏览器本地仿真',
+    Docs: '文档',
+    'Online demo': '在线 Demo',
     'Safety experiments': '事故与混行实验',
     'CrossFromSide': '定距横穿',
     'Crossing placement hint': '从主车中心沿当前航向量距，在指定侧人行道生成。位置被占用、缺少对侧落点或已有横穿时跳过。',
@@ -1019,8 +1018,6 @@ export const zh = {
     Paused: '已暂停',
     Running: '运行中',
     'View only': '只读',
-    'Z-up · m': 'Z 轴向上 · 米',
-    Protocol: '协议',
     Ego: '主车',
     Chase: '追尾',
     'Wipers': '雨刷',

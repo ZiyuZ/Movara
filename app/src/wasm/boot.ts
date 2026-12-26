@@ -5,15 +5,15 @@ const saved = localStorage.getItem('movara.language')
 const zh = saved === 'zh' || (!saved && navigator.language.startsWith('zh'))
 const labels = zh
     ? {
-          download: '下载 WASM 仿真引擎',
-          init: '在后台初始化仿真引擎',
-          map: '加载并编译港湾大道',
+          download: '下载仿真资源',
+          init: '启动仿真',
+          map: '加载港湾大道',
           ready: '准备工作台',
       }
     : {
-          download: 'Downloading simulation engine',
-          init: 'Initializing engine in worker',
-          map: 'Compiling Harbor Avenue',
+          download: 'Downloading resources',
+          init: 'Starting simulation',
+          map: 'Loading Harbor Avenue',
           ready: 'Preparing workspace',
       }
 
@@ -21,7 +21,7 @@ export async function boot() {
     const root = document.getElementById('root')!
     root.innerHTML = `<div id="startup">
         <section>
-            <div class="wordmark"><img width="28" height="26" alt="" src="${import.meta.env.BASE_URL}movara.svg">Movara <small>WASM DEMO</small></div>
+            <div class="wordmark"><img width="28" height="26" alt="" src="${import.meta.env.BASE_URL}movara.svg">Movara</div>
             <div class="phase"><span role="status"></span><small>1 / 3</small></div>
             <progress max="100"></progress>
             <div class="meta"><output></output><a href="../">${zh ? '返回文档' : 'Documentation'} ↗</a></div>
@@ -62,7 +62,12 @@ export async function boot() {
         app.mount(initial)
     } catch (error) {
         status.textContent = zh ? '启动失败，请刷新重试' : 'Startup failed. Reload to retry.'
-        detail.textContent = String(error)
+        console.error(error)
+        detail.textContent = navigator.onLine
+            ? ''
+            : zh
+              ? '请检查网络连接'
+              : 'Check your connection.'
         progress.value = 0
     }
 }

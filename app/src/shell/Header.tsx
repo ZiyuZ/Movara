@@ -248,7 +248,7 @@ function SessionMenu({ data }: { data: WorkspaceData }) {
 }
 
 export function Header({ data }: { data: WorkspaceData }) {
-    const { t } = useTranslation()
+    const { t, i18n } = useTranslation()
     const ui = useUI()
     const defaultClock = usePreferences((s) => s.clock)
     const editor = ui.mode === 'road' || ui.mode === 'traffic'
@@ -275,12 +275,16 @@ export function Header({ data }: { data: WorkspaceData }) {
                         <b>Movara</b>
                         {demo && (
                             <a
-                                href="../"
+                                href={
+                                    i18n.language === 'zh'
+                                        ? '../docs/zh/workbench.html'
+                                        : '../docs/en/README.html'
+                                }
+                                target="_blank"
+                                rel="noopener"
                                 className="text-xs text-primary hover:underline whitespace-nowrap"
-                                aria-label={t('Return to docs')}
-                                title={t('Return to docs')}
                             >
-                                {t('WASM Demo')} ↗
+                                {t('Docs')} ↗
                             </a>
                         )}
                     </span>

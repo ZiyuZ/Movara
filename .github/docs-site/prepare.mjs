@@ -13,7 +13,7 @@ await mkdir(target, { recursive: true });
 for (const source of sources) {
     await cp(resolve(root, source), resolve(target, source), {
         recursive: true,
-        filter: (file) => !['archive', '.local', 'notes', 'diagrams'].includes(basename(file))
+        filter: (file) => !['archive', '.local', 'notes', 'diagrams', 'TODO.md'].includes(basename(file))
             && !basename(file).endsWith('-task-prompt.md'),
     });
 }
