@@ -56,6 +56,7 @@ type PreparationPhase =
     | 'Loading project model'
     | 'Building city layout'
     | 'Loading materials and trees'
+    | 'Processing materials'
     | 'Compiling 3D scene'
     | 'Rendering first frame'
 export const usePreparation = create<{

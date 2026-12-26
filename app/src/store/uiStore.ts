@@ -53,6 +53,15 @@ const detached = {
     junctionId: undefined,
 }
 const initialSession = query.get('session') || undefined
+export function nextCar(frame: Frame, current?: number) {
+    const cars = frame.snapshot.entities.filter(
+        (e) => e.kind.endsWith('Vehicle') && e.motion_status === 'Active' && e.id !== current,
+    )
+    const moving = cars.filter((e) => e.speed > 1)
+    const choices = moving.length ? moving : cars
+    return choices.find((e) => e.id > (current ?? 0)) ?? choices[0]
+}
+
 export const useUI = create<UI>((set, get) => ({
     ...detached,
     reviewing: false,
@@ -108,7 +117,21 @@ export const useUI = create<UI>((set, get) => ({
         const prev = get()
         if (prev.sessionId !== frame.session_id) return
         const { run_id: runId, ego_entity_id: egoEntityId, paused, faulted } = frame
+        // Keep a chosen car through stops. Only switch the camera when it leaves.
+        const lost =
+            demo &&
+            prev.mode === 'drive' &&
+            !prev.reviewing &&
+            (prev.entityId != null
+                ? !frame.snapshot.entities.some((e) => e.id === prev.entityId)
+                : prev.egoEntityId != null && prev.egoEntityId !== egoEntityId)
+        const follow =
+            lost &&
+            prev.runId === runId &&
+            frame.snapshot.entities.find((e) => e.id === egoEntityId)?.control_mode !==
+                'ExternalControl'
         if (
+            !follow &&
             prev.status === 'connected' &&
             prev.runId === runId &&
             prev.egoEntityId === egoEntityId &&
@@ -126,6 +149,7 @@ export const useUI = create<UI>((set, get) => ({
             projectId: frame.project_id,
             clock: frame.mode,
             status: 'connected',
+            ...(follow ? { entityId: nextCar(frame)?.id, selected: 'entity' as const } : {}),
             ...(runId !== prev.runId
                 ? { entityId: undefined, junctionId: undefined, selected: 'session' as const }
                 : {}),

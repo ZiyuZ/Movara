@@ -79,9 +79,7 @@ footer > span {
 .message-line small,
 .message-log time,
 .message-log small {
-    font:
-        10.5px 'JetBrains Mono Variable',
-        monospace;
+    font: 10.5px var(--data-font);
     color: var(--muted-foreground);
 }
 :is(.message-line, .message-log) [data-level='error'] > svg {

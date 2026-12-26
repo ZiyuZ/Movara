@@ -1,4 +1,4 @@
-import { cp, copyFile, mkdir, rm } from 'node:fs/promises';
+import { cp, copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { resolve, basename } from 'node:path';
 if (!process.env.MOVARA_REPOSITORY) {
     throw new Error('MOVARA_REPOSITORY must point to the repository root');
@@ -17,7 +17,10 @@ for (const source of sources) {
             && !basename(file).endsWith('-task-prompt.md'),
     });
 }
-await copyFile(new URL('./home.md', import.meta.url), resolve(target, 'index.md'));
+const home = await readFile(new URL('./home.md', import.meta.url), 'utf8');
+const version = process.env.GITHUB_SHA?.slice(0, 10);
+await writeFile(resolve(target, 'index.md'),
+    version ? home.replace('link: /demo/', `link: /demo/?v=${version}`) : home);
 await mkdir(resolve(target, 'public'), { recursive: true });
 await copyFile(resolve(root, 'docs/assets/movara.svg'), resolve(target, 'public/logo.svg'));
 await copyFile(resolve(root, 'LICENSE'), resolve(target, 'public/LICENSE.txt'));

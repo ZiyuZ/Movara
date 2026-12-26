@@ -1,3 +1,5 @@
+import '@/store/theme'
+import { downloadSize } from '@/lib/bytes'
 import { bind, type Progress, type Startup } from './transport'
 import './boot.css'
 
@@ -5,19 +7,20 @@ const saved = localStorage.getItem('movara.language')
 const zh = saved === 'zh' || (!saved && navigator.language.startsWith('zh'))
 const labels = zh
     ? {
-          download: '下载仿真资源',
+          download: '下载仿真引擎',
           init: '启动仿真',
           map: '加载港湾大道',
           ready: '准备工作台',
       }
     : {
-          download: 'Downloading resources',
+          download: 'Downloading simulation engine',
           init: 'Starting simulation',
           map: 'Loading Harbor Avenue',
           ready: 'Preparing workspace',
       }
 
 export async function boot() {
+    document.documentElement.lang = zh ? 'zh-CN' : 'en'
     const root = document.getElementById('root')!
     root.innerHTML = `<div id="startup">
         <section>
@@ -32,6 +35,7 @@ export async function boot() {
     const progress = root.querySelector('progress')!
     const detail = root.querySelector('output')!
     status.textContent = labels.download
+    detail.textContent = downloadSize(0, Number(import.meta.env.VITE_WASM_SIZE))
     try {
         const engine = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })
         bind(engine)
@@ -53,9 +57,10 @@ export async function boot() {
                 if (stage !== 'download' || total)
                     progress.value = stage === 'map' ? 91 : stage === 'init' ? 80 : fraction * 74
                 detail.textContent =
-                    (loaded / 1048576).toFixed(2) +
-                    ' MiB' +
-                    (total ? '   ·   ' + Math.floor(fraction * 100) + '%' : '')
+                    downloadSize(loaded, total) +
+                    (stage === 'download' && total
+                        ? '   ·   ' + Math.floor(fraction * 100) + '%'
+                        : '')
             }
         })
         const [initial, app] = await Promise.all([ready, import('../main')])

@@ -1,3 +1,5 @@
+import { downloadSize } from '@/lib/bytes'
+import { useDownloads } from '@/store/downloads'
 import { ProfileChart } from '@/road/ProfileChart'
 import { useLoading, usePreparation } from '@/store/loading'
 import { useTranslation } from 'react-i18next'
@@ -73,10 +75,13 @@ function Welcome({ data }: { data: WorkspaceData }) {
 function LoadingProgress() {
     const { t } = useTranslation()
     const { owner, phase, loaded, total } = useLoading()
+    const preparing = usePreparation((s) => s.active)
+    const { received, total: bytes, pending } = useDownloads()
+    const show = owner && !preparing
     return (
         <div
-            aria-hidden={!owner}
-            className={`pointer-events-none absolute inset-x-0 top-0 z-30 transition-opacity duration-300 ${owner ? 'opacity-100' : 'opacity-0'}`}
+            aria-hidden={!show}
+            className={`pointer-events-none absolute inset-x-0 top-0 z-30 transition-opacity duration-300 ${show ? 'opacity-100' : 'opacity-0'}`}
         >
             <div
                 className="h-0.5 bg-muted"
@@ -92,7 +97,11 @@ function LoadingProgress() {
             </div>
             <span className="mx-auto block w-fit bg-background/90 px-2 py-1 text-[11px] tabular-nums text-foreground">
                 {t(phase)}
-                {total > 1 && `  ${loaded} / ${total}`}
+                {pending ? (
+                    <span className="ml-2 font-mono">{downloadSize(received, bytes)}</span>
+                ) : (
+                    total > 1 && `  ${loaded} / ${total}`
+                )}
             </span>
         </div>
     )
@@ -286,7 +295,18 @@ function Preparation() {
     const { t } = useTranslation()
     const { active, phase, progress } = usePreparation()
     const waiting = useUI((s) => s.waitingForView && !s.paused && !s.faulted)
-    const loading = useLoading((s) => s.owner ? s.phase : null)
+    const { received, total, pending } = useDownloads()
+    const assets = phase === 'Loading materials and trees'
+    const downloading =
+        pending > 0 &&
+        (assets || phase === 'Loading project model' || phase === 'Building city layout')
+    const fraction = total ? Math.min(received / total, 1) : pending ? 0 : 1
+    const percent = assets ? 39 + Math.floor(fraction * 23) : progress
+    const label = assets
+        ? fraction === 1
+            ? 'Processing materials'
+            : 'Downloading scene assets'
+        : phase
     return (
         <div
             aria-hidden={!active}
@@ -294,21 +314,40 @@ function Preparation() {
         >
             <div
                 role="status"
-                className="w-60 border bg-popover/95 px-4 py-3 text-xs font-medium shadow-sm"
+                className="w-72 border bg-popover/95 px-4 py-3 text-xs font-medium shadow-sm"
             >
                 <div className="flex items-center justify-between">
-                    {t(phase === 'Rendering first frame' && loading ? loading : phase)}
+                    {t(label)}
                     <LoaderCircle className="size-3 animate-spin text-muted-foreground" />
                 </div>
-                {waiting && (
-                    <p className="mt-1 text-[11px] text-muted-foreground">{t('Resume when ready')}</p>
-                )}
-                <div className="mt-2 h-0.5 overflow-hidden bg-muted">
+                <div className="mt-2 flex justify-between font-mono text-[11px] text-muted-foreground">
+                    <span>{downloading ? downloadSize(received, total) : ''}</span>
+                    <span>
+                        {t('Overall progress')} {percent}%
+                    </span>
+                </div>
+                <div className="mt-1 mb-2 h-1 overflow-hidden bg-muted">
                     <div
-                        className="h-full origin-left bg-primary transition-transform duration-300"
-                        style={{ transform: `scaleX(${active ? progress / 100 : 1})` }}
+                        className="h-full origin-left bg-primary transition-transform duration-200"
+                        role="progressbar"
+                        aria-label={t(label)}
+                        aria-valuenow={percent}
+                        style={{ transform: `scaleX(${active ? percent / 100 : 1})` }}
                     />
                 </div>
+                {waiting && (
+                    <p className="mt-1 text-[11px] text-muted-foreground">
+                        {t('Resume when ready')}
+                    </p>
+                )}
+                {active && (
+                    <button
+                        className="pointer-events-auto mt-2 text-[11px] text-primary hover:underline"
+                        onClick={() => setProjection('2d')}
+                    >
+                        {t('Return to 2D')}
+                    </button>
+                )}
             </div>
         </div>
     )

@@ -225,16 +225,15 @@ export function SceneAtmosphere({
                 mrt = gl.getMRT()
             try {
                 if (map) map.visible = false
-                const work =
-                    pipeline.current?.prepare() ??
-                    gl.compileAsync(scene, perspective, null, (event) => {
-                        if (!cancelled && event.total)
-                            usePreparation.setState({
-                                progress: 85 + Math.round((14 * event.loaded) / event.total),
-                            })
-                    })
-                // PassNode leaves its target bound across await. Restore it for
-                // the interactive map as soon as Three captures the pass state.
+                pipeline.current?.bindForCompile()
+                let last = 85
+                const work = gl.compileAsync(scene, perspective, null, (event) => {
+                    if (cancelled || !event.total) return
+                    const progress = 85 + Math.floor((13 * event.loaded) / event.total)
+                    if (last !== progress) usePreparation.setState({ progress })
+                    last = progress
+                })
+                // Restore the interactive map as soon as Three captures the pass state.
                 gl.setRenderTarget(target)
                 gl.setMRT(mrt)
                 if (map) map.visible = true

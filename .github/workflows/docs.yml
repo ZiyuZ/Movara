@@ -11,6 +11,7 @@ on:
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'justfile'
+      - 'scripts/demo_maps.py'
       - '.cargo/config.toml'
       - 'crates/**'
       - '.github/docs-site/**'
@@ -25,6 +26,7 @@ on:
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'justfile'
+      - 'scripts/demo_maps.py'
       - '.cargo/config.toml'
       - 'crates/**'
       - '.github/docs-site/**'
@@ -66,7 +68,7 @@ jobs:
         run: |
           rustup target add wasm32-unknown-unknown
           cargo install wasm-bindgen-cli --version '=0.2.130' --locked
-      - name: 构建在线试玩
+      - name: 构建在线 Demo
         env:
           DEMO_BASE: /${{ github.event.repository.name }}/demo/
         run: just demo-build

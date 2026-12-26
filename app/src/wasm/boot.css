@@ -3,11 +3,13 @@
     inset: 0;
     display: grid;
     place-items: center;
-    background: #12161c;
-    color: #dae1e9;
-    font:
-        13px/1.5 system-ui,
-        sans-serif;
+    background: light-dark(#f2f5f8, #161a21);
+    color: light-dark(#203040, #dae1e9);
+    color-scheme: light;
+    font: 13px/1.5 var(--ui-font);
+}
+html.dark #startup {
+    color-scheme: dark;
 }
 #startup section {
     width: min(350px, 84vw);
@@ -16,12 +18,13 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    font-size: 21px;
+    font-size: 20px;
+    letter-spacing: -0.035em;
     font-weight: 600;
 }
 #startup small {
-    color: #8cc8ef;
-    font-size: 10px;
+    color: light-dark(#00766e, #76dac9);
+    font: 11px var(--data-font);
     letter-spacing: 0.1em;
 }
 #startup .phase {
@@ -36,30 +39,31 @@
     height: 4px;
     border: 0;
     display: block;
-    background: #323c47;
+    background: light-dark(#d7dfe6, #323c47);
 }
 #startup progress::-webkit-progress-bar {
-    background: #323c47;
+    background: light-dark(#d7dfe6, #323c47);
 }
 #startup progress::-webkit-progress-value {
-    background: #72bdf1;
-    transition: width 120ms;
+    background: light-dark(#00766e, #76dac9);
+
 }
 #startup progress::-moz-progress-bar {
-    background: #72bdf1;
+    background: light-dark(#00766e, #76dac9);
 }
 #startup .meta {
     display: flex;
     justify-content: space-between;
     margin-top: 10px;
     font-size: 12px;
-    color: #a2afbf;
+    color: light-dark(#516475, #a2afbf);
 }
 #startup output {
-    font-family: monospace;
+    font-family: var(--data-font);
     overflow-wrap: anywhere;
 }
 #startup a {
     color: inherit;
     flex-shrink: 0;
+    text-decoration: none;
 }

@@ -1,0 +1,172 @@
+import {
+    Box3,
+    MeshPhongMaterial,
+    TextureLoader,
+    Texture,
+    Vector3,
+    type BufferGeometry,
+} from 'three'
+import { Document, NodeIO } from '@gltf-transform/core'
+import { species } from '../src/viewport/foliage'
+
+// ez-tree normally loads every preset via HTMLImageElement when imported.
+// Capture the embedded image URLs in the build process, keeping only the maps we use.
+export async function bakeTrees() {
+    const load = TextureLoader.prototype.load
+    TextureLoader.prototype.load = (url) => {
+        const map = new Texture<HTMLImageElement>()
+        map.userData.src = url
+        return map
+    }
+    try {
+        const library = await import('@dgreenheck/ez-tree')
+        return await Promise.all(species.map((name) => growTree(library, name)))
+    } finally {
+        TextureLoader.prototype.load = load
+    }
+}
+
+async function growTree(
+    { Tree, TreePreset }: typeof import('@dgreenheck/ez-tree'),
+    name: (typeof species)[number],
+) {
+    const tree = new Tree()
+    Object.assign(tree.options, structuredClone(TreePreset[name]))
+    const { branch, leaves } = tree.options
+    branch.start[1] = Math.max(0.45, branch.start[1])
+    if (name === 'Aspen Medium') branch.radius[0] *= 1.52
+    Object.assign(branch.children, branch.levels === 2 ? { 0: 13, 1: 6 } : { 0: 7, 1: 4, 2: 2 })
+    Object.assign(branch.sections, { 0: 8, 1: 5, 2: 3, 3: 2 })
+    Object.assign(branch.segments, { 0: 7, 1: 5, 2: 3, 3: 3 })
+    // More, smaller sprays. Avoid huge flat leaf cards at pedestrian height.
+    leaves.count = 12
+    leaves.size *= 2.56
+    leaves.sizeVariance = 0.38
+    tree.generate()
+    const box = new Box3().setFromObject(tree, true)
+    const h = box.max.y - box.min.y
+    let spread = 0
+    for (const mesh of [tree.branchesMesh, tree.leavesMesh]) {
+        const pos = mesh.geometry.getAttribute('position')
+        for (let i = 0; i < pos.count; i++)
+            spread = Math.max(spread, Math.hypot(pos.getX(i), pos.getZ(i)))
+    }
+    // Normalize height and bound the canopy even after an arbitrary yaw.
+    const radius = 1 / spread
+    const crown = tree.leavesMesh.geometry
+    crown.computeBoundingBox()
+    const pivot = (crown.boundingBox!.min.y - box.min.y) / h
+    function extract({ geometry, material }: typeof tree.leavesMesh) {
+        if (!(material instanceof MeshPhongMaterial) || !material.map)
+            throw new Error('Missing tree texture')
+        geometry.translate(0, -box.min.y, 0)
+        geometry.scale(radius, 1 / h, radius)
+        // Keep the first leaf above the clear trunk while preserving branch joins.
+        const clear = 0.345
+        if (pivot > 0 && pivot < clear) {
+            const points = geometry.getAttribute('position')
+            for (let i = 0; i < points.count; i++) {
+                const y = points.getY(i)
+                points.setY(
+                    i,
+                    y <= pivot
+                        ? (y * clear) / pivot
+                        : clear + ((y - pivot) * (1 - clear)) / (1 - pivot),
+                )
+            }
+            geometry.computeVertexNormals()
+            geometry.computeBoundingBox()
+            geometry.computeBoundingSphere()
+        }
+        if (geometry === crown) {
+            // Blend card normals toward the crown envelope. A crossed pair
+            // of leaf cards should read as one spray, not two dark planes.
+            const n = geometry.getAttribute('normal'),
+                p = geometry.getAttribute('position')
+            const outward = new Vector3(),
+                normal = new Vector3()
+            for (let i = 0; i < p.count; i++) {
+                outward.set(p.getX(i), (p.getY(i) - 0.56) * 4.2, p.getZ(i)).normalize()
+                normal.fromBufferAttribute(n, i)
+                if (normal.dot(outward) < 0) normal.negate()
+                normal.lerp(outward, 0.65).normalize()
+                n.setXYZ(i, normal.x, normal.y, normal.z)
+            }
+        }
+        material.map.anisotropy = 4
+        material.dispose()
+        return { geometry, map: material.map }
+    }
+    const wood = extract(tree.branchesMesh),
+        leaf = extract(tree.leavesMesh)
+    // Retain a distributed subset of the same sprays at distance. Expand
+    // each card around its centre to preserve projected canopy density.
+    const far = leaf.geometry.clone()
+    const pos = far.getAttribute('position')
+    const indices: number[] = []
+    const mid = new Vector3(),
+        point = new Vector3()
+    for (let i = 0; i + 3 < pos.count; i += 12) {
+        mid.fromBufferAttribute(pos, i).lerp(point.fromBufferAttribute(pos, i + 2), 0.5)
+        for (let j = i; j < i + 4; j++) {
+            point.fromBufferAttribute(pos, j).lerp(mid, -0.48)
+            pos.setXYZ(j, point.x, point.y, point.z)
+        }
+        const first = i / 3
+        indices.push(first, first + 1, first + 2, first, first + 2, first + 3)
+    }
+    for (const attr of Object.values(far.attributes)) {
+        const { array, itemSize } = attr
+        const block = 4 * itemSize
+        for (let i = 0; i < array.length; i += block * 3) array.copyWithin(i / 3, i, i + block)
+    }
+    far.setIndex(indices)
+    const doc = new Document()
+    const scene = doc.createScene()
+    const buffer = doc.createBuffer()
+    function add(part: string, geometry: BufferGeometry, map?: Texture) {
+        const primitive = doc.createPrimitive()
+        for (const [attribute, semantic] of [
+            ['position', 'POSITION'],
+            ['normal', 'NORMAL'],
+            ['uv', 'TEXCOORD_0'],
+        ]) {
+            const a = geometry.getAttribute(attribute)
+            const values = new Float32Array(
+                geometry === far
+                    ? a.array.subarray(0, (indices.length / 6) * 4 * a.itemSize)
+                    : a.array,
+            )
+            if (attribute === 'uv') {
+                for (let i = 0; i < values.length; i += 2) {
+                    values[i] *= map?.repeat.x ?? 1
+                    values[i + 1] = 1 - values[i + 1] * (map?.repeat.y ?? 1)
+                }
+            }
+            primitive.setAttribute(
+                semantic,
+                doc
+                    .createAccessor()
+                    .setBuffer(buffer)
+                    .setType(a.itemSize === 2 ? 'VEC2' : 'VEC3')
+                    .setArray(values),
+            )
+        }
+        primitive.setIndices(
+            doc.createAccessor().setBuffer(buffer).setArray(new Uint16Array(geometry.index!.array)),
+        )
+        if (map) {
+            const [header, data] = map.userData.src.split(',')
+            const image = doc
+                .createTexture()
+                .setImage(Buffer.from(data, 'base64'))
+                .setMimeType(header.slice(5, -7))
+            primitive.setMaterial(doc.createMaterial().setBaseColorTexture(image))
+        }
+        scene.addChild(doc.createNode(part).setMesh(doc.createMesh().addPrimitive(primitive)))
+    }
+    add('wood', wood.geometry, wood.map)
+    add('leaf', leaf.geometry, leaf.map)
+    add('far', far)
+    return new NodeIO().writeBinary(doc)
+}

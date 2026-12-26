@@ -119,7 +119,7 @@ demo-build:
         --base "${DEMO_BASE:-/Movara/demo/}" --outDir "$out" --emptyOutDir)
     mkdir -p "$out/engine" "$out/maps"
     cp "$glue"/movara_wasm{.js,_bg.wasm} "$out/engine/"
-    cp assets/maps/{HarborAvenue,ConflictLab,RoadLab}.movara.json "$out/maps/"
+    python3 scripts/demo_maps.py "$out/maps/"
 
 demo-preview port="5219":
     #!/usr/bin/env bash

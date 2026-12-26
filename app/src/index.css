@@ -2,6 +2,8 @@
 @import 'tw-animate-css';
 @custom-variant dark (&:is(.dark *));
 @theme inline {
+    --font-sans: var(--ui-font);
+    --font-mono: var(--data-font);
     --color-background: var(--background);
     --color-foreground: var(--foreground);
     --color-card: var(--card);
@@ -67,13 +69,7 @@
     body {
         background: var(--background);
         color: var(--foreground);
-        font:
-            12px/1.4 'Inter Variable',
-            'PingFang SC',
-            'HarmonyOS Sans SC',
-            'Noto Sans SC',
-            'Microsoft YaHei',
-            sans-serif;
+        font: 12px/1.4 var(--ui-font);
         font-variant-numeric: tabular-nums;
         user-select: none;
         overflow: hidden;
@@ -98,7 +94,7 @@
     time,
     code,
     .property span:last-child {
-        font-family: 'JetBrains Mono Variable', monospace;
+        font-family: var(--data-font);
         font-variant-numeric: tabular-nums;
     }
     h2,
@@ -578,9 +574,7 @@ button.example:hover {
     flex: none;
     margin-left: 4px;
     margin-right: auto;
-    font:
-        11px 'JetBrains Mono Variable',
-        monospace;
+    font: 11px var(--data-font);
     text-align: center;
     pointer-events: none;
     white-space: nowrap;
@@ -828,7 +822,7 @@ footer > span.online::before {
 .drive-bar :is(b, strong, .vehicle-tag),
 .drawer span,
 .setting-row input {
-    font-family: 'JetBrains Mono Variable', monospace;
+    font-family: var(--data-font);
 }
 .drive-bar b {
     font-size: 20px;

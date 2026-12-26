@@ -124,7 +124,8 @@ export function useWorkspace() {
         active?.revision,
     )
     const road = useRoad(active, mode === 'road')
-    const running = mode === 'simulate' || mode === 'drive' ? sessionId : undefined
+    const runningMode = mode === 'simulate' || mode === 'drive'
+    const running = runningMode ? sessionId : undefined
     const network = useQuery({
         queryKey: running ? ['session-view', running] : ['network', projectId, active?.revision],
         queryFn: () => {
@@ -173,6 +174,44 @@ export function useWorkspace() {
             void cache.invalidateQueries({ queryKey: ['sessions'] })
         },
     })
+    // Demonstration maps open directly into traffic. Revisit the same run when possible.
+    const opened = useRef<string | undefined>(undefined)
+    const { isPending: starting, mutate: start } = create
+    useEffect(() => {
+        if (
+            !demo ||
+            !projectId ||
+            !active?.driving_lanes ||
+            !runningMode ||
+            !Array.from(loadedSamples.values()).includes(projectId)
+        ) {
+            opened.current = undefined
+            return
+        }
+        const key = projectId + ':' + active.revision
+        if (sessionId || opened.current === key) {
+            opened.current = key
+            return
+        }
+        if (!sessions.data || starting) return
+        opened.current = key
+        const existing = sessions.data.find(
+            (s) => s.project_id === projectId && s.revision === active.revision,
+        )
+        if (existing) join(existing.session_id, projectId)
+        else start('realtime')
+    }, [
+        active,
+        runningMode,
+        projectId,
+        sessionId,
+        loadedSamples,
+        sessions.data,
+        starting,
+        start,
+        join,
+    ])
+
     function connect(id: string, nextRole: ClientRole = role) {
         if (id !== sessionId) join(id, sessions.data?.find((s) => s.session_id === id)?.project_id)
         else if (nextRole === role) retry((n) => n + 1)

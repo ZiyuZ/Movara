@@ -1,3 +1,4 @@
+import { WebGPURenderer } from 'three/webgpu'
 import { wetLights } from './wetLights'
 import { Bridges } from './Bridges'
 import { RoadDetails } from './RoadDetails'
@@ -80,13 +81,45 @@ export default function Street3DLayer({
     const preparing = stage === 6
     useLayoutEffect(() => {
         if (!scenery || stage >= 6) return
-        if (stage === 0)
+        if (!settled) {
             usePreparation.setState({ phase: 'Loading materials and trees', progress: 39 })
-        if (!settled) return
-        usePreparation.setState({ phase: 'Compiling 3D scene', progress: 50 + stage * 7 })
+            return
+        }
+        if (!stage && gl instanceof WebGPURenderer) {
+            // Spread initial uploads and mipmap generation across frames. Otherwise
+            // the first draw has to transfer every large texture in one submission.
+            const queue = [
+                ...(scans
+                    ? [scans.asphalt, scans.paving, scans.grass, ...Object.values(scans.wall)]
+                    : []),
+                ...(trees?.flatMap((t) => [t.wood.map, t.leaf.map]) ?? []),
+                ...(skies ? [skies.day, skies.dusk] : []),
+                ...(kit ? [kit.color, kit.surface] : []),
+            ]
+            let index = 0
+            let frame: number
+            const upload = () => {
+                if (index === queue.length) return setStage(1)
+                usePreparation.setState({
+                    phase: 'Processing materials',
+                    progress: 62 + Math.floor((5 * index) / queue.length),
+                })
+                try {
+                    gl.initTexture(queue[index++])
+                } catch {
+                    // Defer to the normal render path and its device-loss recovery.
+                    setStage(1)
+                    return
+                }
+                frame = requestAnimationFrame(upload)
+            }
+            frame = requestAnimationFrame(upload)
+            return () => cancelAnimationFrame(frame)
+        }
+        usePreparation.setState({ phase: 'Compiling 3D scene', progress: 63 + stage * 4 })
         const frame = requestAnimationFrame(() => setStage(stage + 1))
         return () => cancelAnimationFrame(frame)
-    }, [stage, scenery, settled])
+    }, [stage, scenery, settled, gl, scans, trees, skies, kit])
     useLayoutEffect(() => {
         gl.shadowMap.enabled = (active || preparing) && detailed
         return () => {

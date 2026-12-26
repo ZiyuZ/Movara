@@ -6,7 +6,7 @@ import { usePlacement } from '@/events/placement'
 import { WalkOverlay, type WalkOverlayProps } from './WalkOverlay'
 import { i18n } from '@/i18n'
 import { notify } from '@/store/notices'
-import { startLoading, useLoading, usePreparation } from '@/store/loading'
+import { startLoading, usePreparation } from '@/store/loading'
 import { PCFShadowMap } from 'three'
 import { useBackend, usePreferences } from '@/store/preferences'
 import { WebGPURenderer } from 'three/webgpu'
@@ -204,10 +204,10 @@ function Network({
     const active = transition.active && !ortho
     const amount = transition.amount
     // Compilation finishes before the renderer has displayed its first street frame.
-    // Wait through the initial fade and asset jobs, never for later streaming models.
+    // Optional vehicle models and weather continue streaming after the first usable view.
     useFrame(() => {
         if (!warm || presented) return
-        if (!street || (amount.current >= 1 && !useLoading.getState().owner)) markPresented(true)
+        if (!street || amount.current >= 1) markPresented(true)
     })
     const eye = useThree((s) => s.camera.position)
     const canvas = useThree((s) => s.gl.domElement)

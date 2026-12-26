@@ -1,3 +1,4 @@
+import { streetAssets } from './build/assets'
 import { fileURLToPath, URL } from 'node:url'
 import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
@@ -6,7 +7,7 @@ import tailwindcss from '@tailwindcss/vite'
 export default defineConfig(({ mode }) => {
     const { VITE_SERVER_URL } = loadEnv(mode, process.cwd())
     return {
-        plugins: [react(), tailwindcss()],
+        plugins: [react(), tailwindcss(), streetAssets()],
         optimizeDeps: {
             // Keep AllWeatherJS's module-worker URLs relative to its source.
             exclude: ['allweatherjs'],

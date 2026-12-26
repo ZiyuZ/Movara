@@ -284,7 +284,7 @@ export function Header({ data }: { data: WorkspaceData }) {
                                 rel="noopener"
                                 className="text-xs text-primary hover:underline whitespace-nowrap"
                             >
-                                {t('Docs')} ↗
+                                {t('User guide')} ↗
                             </a>
                         )}
                     </span>

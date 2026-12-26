@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { observedActor } from '@/viewport/pose'
-import { useUI } from '@/store/uiStore'
+import { nextCar, useUI } from '@/store/uiStore'
 import { useTranslation } from 'react-i18next'
 import {
     ArrowLeft,
@@ -15,7 +15,7 @@ import {
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { useCamera, changeView, cycleWipers } from '@/store/camera'
+import { useCamera, changeView, cycleWipers, selectEntity } from '@/store/camera'
 import { useInput } from '@/store/driving'
 import { useFrameInfo, type WorkspaceData } from './useWorkspace'
 import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover'
@@ -150,15 +150,38 @@ export function DriveHud({ data }: { data: WorkspaceData }) {
     const { t } = useTranslation()
     const f = useFrameInfo()
     const view = useCamera((s) => s.view)
-    const { entityId, reviewing } = useUI()
+    const { entityId, reviewing, sessionId, role, switchMode } = useUI()
     const vehicle = f && observedActor(f, entityId)
-    if (!f) return null
+    if (!f || f.session_id !== sessionId)
+        return (
+            <div className="drive-bar">
+                {sessionId || data.create.isPending ? (
+                    t('Connecting to simulation')
+                ) : (
+                    <>
+                        <span>{t('Simulation not started')}</span>
+                        {role !== 'observer' && (
+                            <Button size="xs" onClick={() => data.create.mutate('realtime')}>
+                                {t('Start simulation')}
+                            </Button>
+                        )}
+                    </>
+                )}
+            </div>
+        )
     if (!vehicle)
         return (
             <div className="drive-bar">
+                <span>{t('No vehicles available to drive')}</span>
+                {!reviewing && role !== 'observer' && (
+                    <Button size="xs" variant="outline" onClick={() => switchMode('traffic')}>
+                        {t('Choose traffic plan')}
+                    </Button>
+                )}
                 <DriveWeather data={data} frame={f} />
             </div>
         )
+    const next = nextCar(f, vehicle.id)
     const motor = vehicle.kind !== 'Pedestrian' && vehicle.kind !== 'Cyclist'
     const manual = !reviewing && vehicle.control_mode === 'ExternalControl'
     return (
@@ -167,6 +190,18 @@ export function DriveHud({ data }: { data: WorkspaceData }) {
                 {vehicle.id === f?.ego_entity_id ? t('Ego') : t('Watching')}{' '}
                 <bdi>#{vehicle.id}</bdi>
             </span>
+            {next && !manual && (
+                <Button
+                    size="xs"
+                    variant="ghost"
+                    onClick={() => {
+                        selectEntity(next.id)
+                        if (view !== 'hood') changeView('chase')
+                    }}
+                >
+                    {t('Switch vehicle')}
+                </Button>
+            )}
             <b>
                 {Math.abs(vehicle.speed * 3.6).toFixed(0)} <small>km/h</small>
             </b>

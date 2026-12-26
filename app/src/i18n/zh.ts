@@ -1,6 +1,16 @@
 import type { en } from './en'
 export const zh = {
-    Docs: '文档',
+    'Overall progress': '总进度',
+    'User guide': '使用指南',
+    'Start simulation': '启动仿真',
+    'Simulation not started': '尚未启动仿真',
+    'No vehicles available to drive': '当前没有可驾驶的车辆',
+    'Choose traffic plan': '选择交通方案',
+    'Switch vehicle': '换辆车',
+    'Return to 2D': '返回 2D',
+    'Downloading scene assets': '下载场景资源',
+    'Processing materials': '处理材质',
+    'Connecting to simulation': '正在连接仿真',
     'Online demo': '在线 Demo',
     'Safety experiments': '事故与混行实验',
     'CrossFromSide': '定距横穿',

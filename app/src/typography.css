@@ -1,0 +1,21 @@
+@import '@fontsource-variable/inter/index.css';
+@import '@fontsource-variable/jetbrains-mono/index.css';
+
+/* Noto Sans SC variable, subset to the Chinese UI strings. See fonts/OFL.txt.
+   https://github.com/google/fonts/tree/main/ofl/notosanssc */
+@font-face {
+    font-family: 'Movara UI SC';
+    src: url('./fonts/noto-ui-sc.woff2') format('woff2');
+    font-weight: 100 900;
+    font-display: swap;
+    unicode-range: U+3000-9FFF, U+FF00-FFEF;
+}
+
+:root {
+    --ui-font:
+        'Inter Variable', 'Movara UI SC', 'PingFang SC', 'HarmonyOS Sans SC', 'Noto Sans SC',
+        'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif;
+    --data-font: 'JetBrains Mono Variable', var(--ui-font);
+    font-family: var(--ui-font);
+    font-variant-numeric: tabular-nums;
+}

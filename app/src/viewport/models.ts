@@ -1,3 +1,4 @@
+import { downloads } from '@/store/downloads'
 import { parseModel } from './modelImages'
 import { demo } from '@/wasm/transport'
 import { actorPaths, passat, useFleet, vehicleModel, type ActorFolder } from '@/store/actorAssets'
@@ -84,11 +85,14 @@ const yieldFrame = () => new Promise<void>((resolve) => requestAnimationFrame(()
 export async function load(path: string, signal: AbortSignal, file?: File) {
     async function remote() {
         const url = path.startsWith(bundled)
-            ? import.meta.env.BASE_URL + path
+            ? path
             : new URL('assets/' + path.split('/').map(encodeURIComponent).join('/'), apiBase)
-        const result = await fetch(url, { signal })
-        if (!result.ok) throw Error('Unavailable model')
-        return result.arrayBuffer()
+        const batch = downloads(signal, [path])
+        try {
+            return await batch.read(url)
+        } finally {
+            batch.finish()
+        }
     }
     const manager = new LoadingManager()
     manager.setURLModifier((uri) => {

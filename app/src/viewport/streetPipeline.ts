@@ -1,4 +1,4 @@
-import { AgXToneMapping, NoToneMapping, type PerspectiveCamera, type Scene } from 'three'
+import { Vector2, AgXToneMapping, NoToneMapping, type PerspectiveCamera, type Scene } from 'three'
 import { RenderPipeline, type WebGPURenderer } from 'three/webgpu'
 import {
     mix,
@@ -28,7 +28,10 @@ export function streetPipeline(
     quality: Exclude<LightingQuality, 'performance'>,
 ) {
     const ultra = quality === 'ultra'
-    const base = pass(scene, camera)
+    // The main pass has two HDR attachments. SMAA resolves edges in the
+    // high presets, so avoid multisampling those buffers a second time.
+    const samples = quality === 'balanced' ? renderer.samples : 0
+    const base = pass(scene, camera, { samples })
     const hdr = base.getTextureNode()
     // Reject invalid HDR samples before they spread into neighbouring pixels.
     const safe = hdr.rgb
@@ -91,7 +94,15 @@ export function streetPipeline(
     return {
         image,
         exposure,
-        prepare: () => base.compileAsync(renderer),
+        // PassNode.compileAsync omits the renderer progress callback. Bind the same
+        // targets here, then let the caller restore the map while compilation yields.
+        bindForCompile() {
+            const size = renderer.getDrawingBufferSize(new Vector2())
+            base.renderTarget.samples = samples
+            base.setSize(size.width, size.height)
+            renderer.setRenderTarget(base.renderTarget)
+            renderer.setMRT(base.getMRT())
+        },
         render: () => pipeline.render(),
         dispose() {
             pipeline.dispose()
