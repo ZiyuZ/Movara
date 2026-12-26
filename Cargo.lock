@@ -688,6 +688,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "movara-runtime"
+version = "0.1.0"
+dependencies = [
+ "movara-core",
+ "movara-scene",
+ "serde",
+ "serde_json",
+ "ts-rs",
+ "uuid",
+]
+
+[[package]]
 name = "movara-scene"
 version = "0.1.0"
 dependencies = [
@@ -707,6 +719,7 @@ dependencies = [
  "clap",
  "futures-util",
  "movara-core",
+ "movara-runtime",
  "movara-scene",
  "reqwest",
  "serde",
@@ -717,6 +730,19 @@ dependencies = [
  "tower-http",
  "ts-rs",
  "uuid",
+]
+
+[[package]]
+name = "movara-wasm"
+version = "0.1.0"
+dependencies = [
+ "movara-core",
+ "movara-runtime",
+ "movara-scene",
+ "serde",
+ "serde_json",
+ "uuid",
+ "wasm-bindgen",
 ]
 
 [[package]]

@@ -10,6 +10,10 @@ hero:
     alt: Movara 燕子标志
   actions:
     - theme: brand
+      text: 在线试玩（WASM Demo）
+      link: /demo/
+      target: _self
+    - theme: alt
       text: 平台总览
       link: /docs/zh/requirements.html
     - theme: alt
@@ -33,8 +37,8 @@ hero:
 
 Movara 面向自主式交通系统研究，组织机动车、非机动车与行人的多主体交互，提供统一的路网仿真核心、场景制作与编译工具和独立服务器。
 
-> [!IMPORTANT]
-> Rust 核心、场景库与共享 HTTP/WebSocket 服务已完成系统架构重构，单一前端应用 `app/` 即将按新架构启动建设。架构、接口与数据格式仍在演进。
+> [!TIP]
+> 在线试玩会在浏览器内启动港湾大道实时车流。可切换到驾驶视角接管车辆，也可打开 Conflict Lab，在交通工作区运行安全对照实验。工程和会话保存在当前页面内，刷新前请导出需要保留的内容。
 
 平台总览说明需求、平台架构、前端应用架构、路线图、开发指南与工程待办。核心设计说明世界模型、路网、主体、执行与记录分支。场景制作与编译说明工程数据、编译产物、命令行与编辑接口。Python API 暂停开发，待运行接口稳定后统一重接。
 

@@ -1,3 +1,4 @@
+import { demo } from '@/wasm/transport'
 import { notify, report } from '@/store/notices'
 import { useRoad } from '@/road/useRoad'
 import { useTraffic } from '@/traffic/useTraffic'
@@ -16,8 +17,10 @@ import { sessionLink, useUI } from '@/store/uiStore'
 export const samples = [
     { file: 'HarborAvenue', name: 'Harbor Avenue', subtitle: 'Urban grid' },
     { file: 'RoadLab', name: 'Road Lab', subtitle: 'Lane transitions' },
-    { file: 'XinjiekouSquare', name: 'Xinjiekou Square', subtitle: 'Nanjing roundabout' },
     { file: 'ConflictLab', name: 'Conflict Lab', subtitle: 'Safety experiments' },
+    ...(demo
+        ? []
+        : [{ file: 'XinjiekouSquare', name: 'Xinjiekou Square', subtitle: 'Nanjing roundabout' }]),
 ]
 export const roleName = {
     controller: 'Controller',
@@ -76,6 +79,7 @@ export function useWorkspace() {
         }
     }, [client, driving, sessionId, role, attempt])
     useEffect(() => {
+        if (demo) return
         const url = new URL(location.href)
         if (sessionId) history.replaceState(null, '', sessionLink(sessionId, role, mode))
         else if (url.searchParams.has('session')) {
@@ -114,12 +118,17 @@ export function useWorkspace() {
         staleTime: Infinity,
         structuralSharing: false,
     })
-    const loadedSamples = useRef(new Map<string, string>())
+    const [loadedSamples] = useState(
+        () =>
+            new Map<string, string>(
+                demo && projectId ? [['assets/maps/HarborAvenue.movara.json', projectId]] : [],
+            ),
+    )
     const load = useMutation({
         mutationFn: api.loadProject,
         onError: report,
         onSuccess(data, source) {
-            if ('path' in source) loadedSamples.current.set(source.path, data.project_id)
+            if ('path' in source) loadedSamples.set(source.path, data.project_id)
             if ('blank' in source) useUI.getState().switchMode('road')
             project(data.project_id)
             void cache.invalidateQueries({ queryKey: ['projects'] })
@@ -153,11 +162,15 @@ export function useWorkspace() {
     }
     function sample(name: string) {
         const path = `assets/maps/${name}.movara.json`
-        const id = loadedSamples.current.get(path)
+        const id = loadedSamples.get(path)
         if (id && projects.data?.some((p) => p.project_id === id)) project(id)
         else load.mutate({ path })
     }
     async function openLocal(input: File) {
+        if (demo) {
+            load.mutate(input)
+            return
+        }
         const text = await input.text()
         let source: Source
         if (input.name.toLowerCase().endsWith('.xodr')) source = { xodr: text }

@@ -1,5 +1,6 @@
 import { v4 as uuid } from 'uuid'
 import type { ClientMessage, ClientRole, Command, Request, ServerMessage } from '@/generated'
+import * as local from '@/wasm/transport'
 import { apiBase } from './http'
 
 type Update = Exclude<ServerMessage, { type: 'Error' }>
@@ -11,7 +12,7 @@ type Pending = {
 
 // One socket per window. Never queue writes for a future connection or run.
 export class SessionClient {
-    private socket?: WebSocket
+    private socket?: WebSocket | ReturnType<typeof local.connect>
     private run?: string
     private retry?: number
     private pending = new Map<string, Pending>()
@@ -34,8 +35,8 @@ export class SessionClient {
         const url = new URL(`sessions/${encodeURIComponent(id)}/ws`, apiBase)
         url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
         url.searchParams.set('role', role)
-        const socket = (this.socket = new WebSocket(url))
-        socket.onmessage = ({ data }) => {
+        const socket = (this.socket = local.demo ? local.connect(id) : new WebSocket(url))
+        socket.onmessage = ({ data }: MessageEvent<string>) => {
             if (socket !== this.socket) return
             try {
                 const message: ServerMessage = JSON.parse(data)

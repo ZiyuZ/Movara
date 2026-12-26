@@ -80,13 +80,13 @@ impl ScenarioConfig {
 
 /// A session retains exactly one immutable source of initial conditions across resets.
 #[derive(serde::Serialize, Deserialize)]
-pub(crate) enum InitialState {
+pub enum InitialState {
     Scenario(Arc<ScenarioConfig>),
     Plan(Box<TrafficPlan>),
 }
 
 impl InitialState {
-    pub(crate) fn start(&self, map: Arc<CompiledMap>) -> Result<Session, CoreError> {
+    pub fn start(&self, map: Arc<CompiledMap>) -> Result<Session, CoreError> {
         let mut world = match self {
             Self::Scenario(config) => config.start(map)?,
             Self::Plan(plan) => start_plan(plan, map)?,

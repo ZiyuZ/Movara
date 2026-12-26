@@ -1,3 +1,4 @@
+import { demo } from '@/wasm/transport'
 import { initInstanceColors } from './instanceColors'
 import { usePreferences } from '@/store/preferences'
 import { ModelLibrary, type BikeFit } from './models'
@@ -574,7 +575,7 @@ export function DynamicActors({ center, active }: { center: Vector3; active: boo
     const running = useUI((s) => s.mode === 'drive' || s.mode === 'simulate')
     const [models, setModels] = useState<ModelLibrary>()
     useEffect(() => {
-        if (quality !== 'auto' || !running) {
+        if (demo || quality !== 'auto' || !running) {
             setModels(undefined)
             return
         }

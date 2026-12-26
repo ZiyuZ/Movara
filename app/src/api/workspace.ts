@@ -1,3 +1,4 @@
+import { demo } from '@/wasm/transport'
 import type { QueryClient } from '@tanstack/react-query'
 import type {
     NetworkView,
@@ -190,6 +191,7 @@ async function execute(cache: QueryClient, c: ViewCommand, signal: AbortSignal) 
 }
 
 export function connectWorkspace(cache: QueryClient) {
+    if (demo) return
     let socket: WebSocket,
         timer: number | undefined,
         attempt = 0

@@ -1,0 +1,21 @@
+[package]
+name = "movara-runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+movara-scene = { path = "../movara-scene" }
+movara-core = { path = "../movara-core" }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+uuid = { version = "1", features = ["serde", "v4", "js"] }
+
+[features]
+ts-export = ["movara-scene/ts-export", "movara-core/ts-export", "dep:ts-rs"]
+
+[dependencies.ts-rs]
+version = "12"
+optional = true
+features = ["uuid-impl", "no-serde-warnings"]

@@ -1,3 +1,4 @@
+import { demo } from '@/wasm/transport'
 import { report } from '@/store/notices'
 import { RoadBar, RoadFiles } from '@/road/RoadBar'
 import { TrafficBar } from '@/traffic/TrafficBar'
@@ -171,14 +172,16 @@ function SessionMenu({ data }: { data: WorkspaceData }) {
                         <StepForward />
                         {t('New lockstep session')}
                     </Item>
-                    <Item onSelect={() => setOpen(true)}>
-                        <ArrowRightLeft />
-                        {t('Connect by ID…')}
-                    </Item>
+                    {!demo && (
+                        <Item onSelect={() => setOpen(true)}>
+                            <ArrowRightLeft />
+                            {t('Connect by ID…')}
+                        </Item>
+                    )}
                     {data.sessions.length > 0 && (
                         <>
                             <Divider />
-                            <Label>{t('Shared sessions')}</Label>
+                            <Label>{t(demo ? 'Sessions' : 'Shared sessions')}</Label>
                         </>
                     )}
                     {data.sessions.map((s) => (
@@ -270,6 +273,16 @@ export function Header({ data }: { data: WorkspaceData }) {
                             />
                         </svg>
                         <b>Movara</b>
+                        {demo && (
+                            <a
+                                href="../"
+                                className="text-xs text-primary hover:underline whitespace-nowrap"
+                                aria-label={t('Return to docs')}
+                                title={t('Return to docs')}
+                            >
+                                {t('WASM Demo')} ↗
+                            </a>
+                        )}
                     </span>
                     <Separator orientation="vertical" />
                     <Menu>
@@ -434,17 +447,19 @@ export function Header({ data }: { data: WorkspaceData }) {
                     <Transport data={data} />
                     <div className="flex justify-end items-center gap-1">
                         {ui.role !== 'controller' && <small>{t(roleName[ui.role])}</small>}
-                        <Hint label={t('Copy driving link')}>
-                            <Button
-                                variant="ghost"
-                                size="icon-xs"
-                                disabled={!ui.sessionId}
-                                aria-label={t('Copy driving link')}
-                                onClick={() => data.copyLink().catch(report)}
-                            >
-                                <Link2 />
-                            </Button>
-                        </Hint>
+                        {!demo && (
+                            <Hint label={t('Copy driving link')}>
+                                <Button
+                                    variant="ghost"
+                                    size="icon-xs"
+                                    disabled={!ui.sessionId}
+                                    aria-label={t('Copy driving link')}
+                                    onClick={() => data.copyLink().catch(report)}
+                                >
+                                    <Link2 />
+                                </Button>
+                            </Hint>
+                        )}
                     </div>
                 </div>
             )}

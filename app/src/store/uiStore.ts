@@ -1,3 +1,4 @@
+import { demo } from '@/wasm/transport'
 import { usePreferences } from './preferences'
 import { create } from 'zustand'
 import type { ClientRole, EntityId, Frame, Mode } from '@/generated'
@@ -10,7 +11,7 @@ export const roles = [
 ] as const satisfies readonly ClientRole[]
 export type Workspace = (typeof modes)[number]
 export type Panel = 'outline' | 'inspector' | 'drawer' | 'palette'
-const query = new URLSearchParams(location.search)
+const query = new URLSearchParams(demo ? '' : location.search)
 
 interface UI {
     mode: Workspace
@@ -54,7 +55,9 @@ export const useUI = create<UI>((set, get) => ({
     ...detached,
     reviewing: false,
     sessionId: initialSession,
-    role: roles.find((v) => v === query.get('role')) ?? usePreferences.getState().role,
+    role: demo
+        ? 'controller'
+        : (roles.find((v) => v === query.get('role')) ?? usePreferences.getState().role),
     mode: modes.find((v) => v === query.get('mode')) ?? 'simulate',
     status: initialSession ? 'connecting' : 'idle',
     selected: initialSession ? 'session' : 'project',

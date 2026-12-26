@@ -1,3 +1,4 @@
+import { demo } from '@/wasm/transport'
 import { notify } from '@/store/notices'
 import { useEffect, useState } from 'react'
 import { Mesh, Matrix4, Vector3, type Group } from 'three'
@@ -87,7 +88,7 @@ export function useScenery(
                 set({})
                 return
             }
-            if (source === 'project' && name) {
+            if (!demo && source === 'project' && name) {
                 usePreparation.setState({ phase: 'Loading project model', progress: 12 })
                 try {
                     const reply = await fetch(new URL('assets/manifest', apiBase), { signal })

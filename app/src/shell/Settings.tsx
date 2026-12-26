@@ -1,3 +1,4 @@
+import { demo } from '@/wasm/transport'
 import { useGamepad } from '@/store/gamepad'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -147,7 +148,7 @@ export function Settings() {
                                     onCheckedChange={(city) => save({ city })}
                                 />
                             </label>
-                            {p.city && (
+                            {!demo && p.city && (
                                 <Choice
                                     label={t('Scenery')}
                                     value={p.scenery}
@@ -170,15 +171,17 @@ export function Settings() {
                                     onChange={(windows) => save({ windows })}
                                 />
                             )}
-                            <Choice
-                                label={t('3D models')}
-                                value={p.modelQuality}
-                                options={[
-                                    ['auto', t('Automatic')],
-                                    ['geometry', t('Simple geometry')],
-                                ]}
-                                onChange={(modelQuality) => save({ modelQuality })}
-                            />
+                            {!demo && (
+                                <Choice
+                                    label={t('3D models')}
+                                    value={p.modelQuality}
+                                    options={[
+                                        ['auto', t('Automatic')],
+                                        ['geometry', t('Simple geometry')],
+                                    ]}
+                                    onChange={(modelQuality) => save({ modelQuality })}
+                                />
+                            )}
                             <h4>{t('Map')}</h4>
                             <label className="setting-row">
                                 {t('Orthographic by default')}
@@ -221,24 +224,28 @@ export function Settings() {
                                     ms
                                 </span>
                             </label>
-                            <h4>{t('Connection')}</h4>
-                            {(['critical_driver', 'observer'] as const).map((r) => (
-                                <label key={r} className="setting-row">
-                                    {r === 'observer'
-                                        ? t('Read-only observation')
-                                        : t('Freeze on disconnect')}
-                                    <Switch
-                                        checked={role === r}
-                                        onCheckedChange={(enabled) => {
-                                            const next = enabled ? r : 'controller'
-                                            save({ role: next })
-                                            useUI.setState({ role: next })
-                                        }}
-                                    />
-                                </label>
-                            ))}
-                            {role === 'critical_driver' && (
-                                <p>{t('Disconnecting freezes this session.')}</p>
+                            {!demo && (
+                                <>
+                                    <h4>{t('Connection')}</h4>
+                                    {(['critical_driver', 'observer'] as const).map((r) => (
+                                        <label key={r} className="setting-row">
+                                            {r === 'observer'
+                                                ? t('Read-only observation')
+                                                : t('Freeze on disconnect')}
+                                            <Switch
+                                                checked={role === r}
+                                                onCheckedChange={(enabled) => {
+                                                    const next = enabled ? r : 'controller'
+                                                    save({ role: next })
+                                                    useUI.setState({ role: next })
+                                                }}
+                                            />
+                                        </label>
+                                    ))}
+                                    {role === 'critical_driver' && (
+                                        <p>{t('Disconnecting freezes this session.')}</p>
+                                    )}
+                                </>
                             )}
                             <h4>
                                 {t('Gamepad')} · {pad?.id ?? t('Disconnected pad')}

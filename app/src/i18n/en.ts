@@ -1,4 +1,7 @@
 export const en = {
+    'WASM Demo': 'WASM Demo',
+    'Return to docs': 'Return to docs',
+    'Local simulation': 'Local simulation',
     'Safety experiments': 'Safety experiments',
     'CrossFromSide': 'Controlled crossing',
     'Crossing placement hint': 'Measured from the ego center along its heading. Needs free sidewalk space on both sides and no active sudden crossing.',

@@ -181,7 +181,7 @@
 
 工程文件决定路网，实验文件决定初始条件。在仓库根目录执行 `just run-server --scene assets/maps/HarborAvenue.movara.json --scenario scenario.json --lockstep`，可在港湾大道加载实验。
 
-以下[实验配置](../../../crates/movara-server/src/scenario.rs)设定雨天、车辆模型和一处路障。
+以下[实验配置](../../../crates/movara-runtime/src/scenario.rs)设定雨天、车辆模型和一处路障。
 
 ```json
 {

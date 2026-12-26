@@ -100,19 +100,7 @@ impl Handle {
         } = *spec;
         let interval = period(dt)?;
         let session = spec.initial.start(map).map_err(|e| e.to_string())?;
-        let info = SessionInfo {
-            session_id,
-            project_id,
-            revision,
-            run_id: Uuid::new_v4(),
-            dt,
-            mode,
-            paused: mode == Mode::Lockstep,
-            faulted: false,
-            ego_entity_id: session.ego_entity_id(),
-            tick: 0,
-            sim_time: 0.,
-        };
+        let info = SessionInfo::new(session_id, project_id, revision, mode, dt, &session);
         let first = Arc::new(Frame {
             info: info.clone(),
             snapshot: session.snapshot(),
@@ -345,15 +333,10 @@ impl Runtime {
 
     fn reset(&mut self, run_id: Uuid, reply: Option<ReplyTo>) -> Result<Snapshot, String> {
         self.check_run(run_id)?;
-        self.session = self
-            .spec
-            .initial
-            .start(self.session.traffic().compiled_map().clone())
+        self.info
+            .restart(&self.spec.initial, &mut self.session)
             .map_err(|e| e.to_string())?;
         self.input_owner = None;
-        self.info.run_id = Uuid::new_v4();
-        self.info.paused = self.info.mode == Mode::Lockstep;
-        self.info.faulted = false;
         self.publish(reply, None, true);
         self.workspace
             .publish(crate::workspace::WorkspaceEvent::SessionListChanged);
@@ -361,14 +344,7 @@ impl Runtime {
     }
 
     fn update(&mut self) -> Snapshot {
-        let snapshot = self.session.snapshot();
-        self.info.tick = snapshot.tick;
-        self.info.sim_time = snapshot.sim_time;
-        self.info.ego_entity_id = self.session.ego_entity_id();
-        let frame = Arc::new(Frame {
-            info: self.info.clone(),
-            snapshot,
-        });
+        let frame = Arc::new(self.info.frame(&self.session));
         self.latest.send_replace(frame.clone());
         frame
     }

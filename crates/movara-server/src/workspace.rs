@@ -1,5 +1,5 @@
 //! Workspace notifications and one-shot, client-bound viewport calls.
-use crate::{ApiError, Host, traffic::TrafficVersion};
+use crate::{ApiError, Host, TrafficVersion};
 use axum::{
     Json, Router,
     body::Bytes,

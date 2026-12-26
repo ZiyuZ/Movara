@@ -6,7 +6,7 @@ use crate::{
     protocol::*,
     roads,
     runtime::{self, Action, Handle, Snapshot},
-    scenario::{InitialState, ScenarioConfig},
+    scenario::ScenarioConfig,
     traffic, ws,
 };
 use axum::{
@@ -58,19 +58,15 @@ impl std::fmt::Display for ApiError {
 }
 impl std::error::Error for ApiError {}
 
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SessionRequest {
-    pub project_id: Uuid,
-    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
-    pub plan_index: Option<usize>,
-    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
-    pub scenario: Option<ScenarioConfig>,
-    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
-    pub mode: Option<Mode>,
-    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
-    pub dt: Option<f64>,
+impl From<movara_runtime::Error> for ApiError {
+    fn from(err: movara_runtime::Error) -> Self {
+        use movara_runtime::Error;
+        match err {
+            Error::Invalid(s) => Self::invalid(s),
+            Error::Conflict(s) => Self::conflict(s),
+            Error::Internal(s) => Self::internal(s),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -110,10 +106,31 @@ impl Host {
     }
 
     pub async fn load(&self, source: Source) -> Result<ProjectInfo, ApiError> {
-        let project = tokio::task::spawn_blocking(move || Project::load(source))
-            .await
-            .map_err(ApiError::internal)?
-            .map_err(ApiError::invalid)?;
+        let project = tokio::task::spawn_blocking(move || {
+            let source = match source {
+                Source::Path(path) if path.to_string_lossy().ends_with(".movara.json") => {
+                    Source::Project(
+                        serde_json::from_slice(&std::fs::read(path).map_err(ApiError::invalid)?)
+                            .map_err(ApiError::invalid)?,
+                    )
+                }
+                Source::Path(path) if path.extension().is_some_and(|e| e == "xodr") => {
+                    Source::Project(Box::new(
+                        movara_scene::RoadProject::import_xodr(&path).map_err(ApiError::invalid)?,
+                    ))
+                }
+                Source::Path(path) => {
+                    return Err(ApiError::invalid(format!(
+                        "unsupported map source: {}",
+                        path.display()
+                    )));
+                }
+                other => other,
+            };
+            Project::load(source).map_err(ApiError::from)
+        })
+        .await
+        .map_err(ApiError::internal)??;
         let info = project.info.clone();
         self.registry
             .write()
@@ -140,21 +157,9 @@ impl Host {
         let project = self.project(id).await?;
         let project = project.read().await;
         let map = project.map()?.clone();
-        let view = project.view.clone();
+        let view = axum::body::Bytes::from_owner(project.view.clone());
         let revision = project.info.revision;
-        let scenario = if let Some(custom) = request.scenario {
-            custom.validate().map_err(ApiError::invalid)?;
-            InitialState::Scenario(Arc::new(custom))
-        } else if let (None, Some(default)) = (request.plan_index, &self.scenario) {
-            InitialState::Scenario(default.clone())
-        } else {
-            let plans = project.traffic().traffic_plans();
-            let plan = plans
-                .plans
-                .get(request.plan_index.unwrap_or(plans.active))
-                .ok_or_else(|| ApiError::invalid("Unknown traffic plan"))?;
-            InitialState::Plan(Box::new(plan.clone()))
-        };
+        let scenario = request.initial(&project, self.scenario.as_ref())?;
         drop(project);
         let dt = request.dt.unwrap_or(self.dt);
         let mode = request.mode.unwrap_or(self.mode);
@@ -283,16 +288,6 @@ impl Host {
     }
 }
 
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[derive(serde::Serialize)]
-pub struct HealthResponse {
-    pub status: &'static str,
-    pub protocol_version: u32,
-    pub projects: usize,
-    pub sessions: usize,
-    pub viewports: usize,
-}
-
 async fn health(State(host): State<Host>) -> Json<HealthResponse> {
     let reg = host.registry.read().await;
     Json(HealthResponse {
@@ -333,7 +328,10 @@ async fn view(
 ) -> Result<impl IntoResponse, ApiError> {
     let project = host.project(id).await?;
     let project = project.read().await;
-    Ok(([(CONTENT_TYPE, "application/json")], project.view.clone()))
+    Ok((
+        [(CONTENT_TYPE, "application/json")],
+        axum::body::Bytes::from_owner(project.view.clone()),
+    ))
 }
 
 async fn unload(State(host): State<Host>, Path(id): Path<Uuid>) -> Result<StatusCode, ApiError> {
@@ -403,13 +401,6 @@ async fn get_session(
     Path(id): Path<Uuid>,
 ) -> Result<Json<Snapshot>, ApiError> {
     Ok(Json(host.session(id).await?.frame()))
-}
-
-#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ResetRequest {
-    run_id: Uuid,
 }
 
 async fn reset(

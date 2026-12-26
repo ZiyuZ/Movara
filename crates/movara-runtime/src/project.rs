@@ -1,6 +1,5 @@
 //! A published revision owns its authoring document, compiled indices and rendering snapshot.
-use crate::{ApiError, roads::RoadState};
-use axum::body::Bytes;
+use crate::{Error, roads::RoadState};
 use movara_core::{CompiledMap, NetworkView, RoadNetwork, Vec3};
 use movara_scene::{PlanHistory, RoadProject, SceneBuild};
 use serde::{Deserialize, Serialize};
@@ -34,52 +33,36 @@ pub struct ProjectInfo {
     pub signalized_junctions: usize,
 }
 
-pub(crate) struct Project {
+pub struct Project {
     pub info: ProjectInfo,
     pub state: Arc<RoadState>,
     pub map: Option<Arc<CompiledMap>>,
     pub traffic_revision: u64,
-    pub view: Bytes,
+    pub view: Arc<[u8]>,
     document: Box<RoadProject>,
 }
 
 impl Project {
-    pub fn load(source: Source) -> Result<Self, ApiError> {
+    pub fn load(source: Source) -> Result<Self, Error> {
         let id = Uuid::new_v4();
         let project = match source {
-            Source::Path(path) if path.to_string_lossy().ends_with(".movara.json") => {
-                serde_json::from_slice(&std::fs::read(path).map_err(ApiError::invalid)?)
-                    .map_err(ApiError::invalid)?
-            }
-            Source::Path(path) if path.extension().is_some_and(|e| e == "xodr") => {
-                Box::new(RoadProject::import_xodr(&path).map_err(ApiError::invalid)?)
-            }
-            Source::Path(path) => {
-                return Err(ApiError::invalid(format!(
-                    "unsupported map source: {}",
-                    path.display()
-                )));
-            }
+            Source::Path(_) => return Err(Error::invalid("Expected an in-memory map")),
             Source::Project(p) => p,
             Source::Xodr(xml) => {
-                Box::new(RoadProject::from_xodr("OpenDRIVE", xml).map_err(ApiError::invalid)?)
+                Box::new(RoadProject::from_xodr("OpenDRIVE", xml).map_err(Error::invalid)?)
             }
             Source::Blank { name } => {
                 if name.trim().is_empty() {
-                    return Err(ApiError::invalid("Enter a project name"));
+                    return Err(Error::invalid("Enter a project name"));
                 }
                 Box::new(RoadProject::blank(name.trim().to_owned()))
             }
         };
-        let build = project.build().map_err(ApiError::invalid)?;
+        let build = project.build().map_err(Error::invalid)?;
         Self::publish(id, project, build)
     }
 
-    pub fn publish(
-        id: Uuid,
-        project: Box<RoadProject>,
-        build: SceneBuild,
-    ) -> Result<Self, ApiError> {
+    pub fn publish(id: Uuid, project: Box<RoadProject>, build: SceneBuild) -> Result<Self, Error> {
         let mut state = RoadState::from_build(&project, &build)?;
         let net: Option<RoadNetwork> = build.network;
         let info = ProjectInfo {
@@ -97,12 +80,12 @@ impl Project {
                 .map(|n| &n.view)
                 .unwrap_or_else(|| empty_view()),
         )
-        .map_err(ApiError::internal)?
+        .map_err(Error::internal)?
         .into();
         let map = net
             .map(CompiledMap::new)
             .transpose()
-            .map_err(ApiError::invalid)?
+            .map_err(Error::invalid)?
             .map(Arc::new);
         if let Some(map) = &map {
             state.bind_conflicts(map);
@@ -117,13 +100,13 @@ impl Project {
         })
     }
 
-    pub fn source(&self) -> Result<&RoadProject, ApiError> {
-        Ok(&self.document)
+    pub fn source(&self) -> &RoadProject {
+        &self.document
     }
-    pub fn map(&self) -> Result<&Arc<CompiledMap>, ApiError> {
+    pub fn map(&self) -> Result<&Arc<CompiledMap>, Error> {
         self.map
             .as_ref()
-            .ok_or_else(|| ApiError::invalid("Draw a road first"))
+            .ok_or_else(|| Error::invalid("Draw a road first"))
     }
     pub fn traffic(&self) -> &PlanHistory {
         self.document.traffic_history()
@@ -132,7 +115,7 @@ impl Project {
         self.document.traffic_history_mut()
     }
 }
-pub(crate) fn empty_view() -> &'static NetworkView {
+pub fn empty_view() -> &'static NetworkView {
     static EMPTY: std::sync::LazyLock<NetworkView> = std::sync::LazyLock::new(|| NetworkView {
         bounds_min: Vec3::new(-100., -75., 0.),
         bounds_max: Vec3::new(100., 75., 0.),

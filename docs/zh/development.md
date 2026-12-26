@@ -8,6 +8,12 @@
 
 在 Linux 原生文件系统中使用 Bash、Rust stable（2024 edition）、C 链接器、just、uv 和 Python 3.14 或更新版本。检查代码需要 rustfmt 与 Clippy。文档维护使用 rumdl 和 Bun。[工作台](workbench.md)优先在 Windows 浏览器中联调。目标模块与接口见[平台架构](platform.md)。
 
+### 纯浏览器试玩
+
+执行 `rustup target add wasm32-unknown-unknown` 和 `cargo install wasm-bindgen-cli --version '=0.2.130' --locked`。运行 `just demo-build` 将试玩版生成到 `.local/docs-site/dist/demo/`，再运行 `just demo-preview`，访问 <http://127.0.0.1:5219/Movara/demo/>。预览只提供静态文件。
+
+文档站发布时先构建 VitePress，再构建试玩版。部署到其他仓库时将 `DEMO_BASE` 设为对应的 `/<仓库名>/demo/`。更新 wasm-bindgen 时同时调整 Rust 依赖、构建配方和发布工作流中的 CLI 版本。
+
 ### 共享仿真服务
 
 在仓库根目录运行 `cargo server`，另开终端执行 `curl http://127.0.0.1:8765/api/health`。预加载并实时运行港湾大道可使用以下命令。

@@ -1,3 +1,4 @@
+import { demo } from '@/wasm/transport'
 import { report } from '@/store/notices'
 import { useTranslation } from 'react-i18next'
 import { useEffect, type ReactElement } from 'react'
@@ -85,7 +86,7 @@ export function Palette({ data }: { data: WorkspaceData }) {
                                     {t('Connect to')} {s.session_id}
                                 </CommandItem>
                             ))}
-                        {sessionId && (
+                        {!demo && sessionId && (
                             <CommandItem onSelect={run(() => data.copyLink().catch(report))}>
                                 <Link2 />
                                 {t('Copy driving link')}

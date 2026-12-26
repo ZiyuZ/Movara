@@ -28,7 +28,7 @@ impl Host {
         };
         for (id, project) in projects {
             let p = project.read().await;
-            let doc = Box::new(p.source()?.clone());
+            let doc = Box::new(p.source().clone());
             state.projects.insert(id, (p.traffic_revision, doc));
         }
         let bytes = serde_json::to_vec(&state).map_err(ApiError::internal)?;
@@ -61,7 +61,7 @@ impl Host {
             let id = spec.session_id;
             let (handle, _) = Handle::start(
                 spec,
-                project.view.clone(),
+                axum::body::Bytes::from_owner(project.view.clone()),
                 project.map()?.clone(),
                 self.workspace.clone(),
             )

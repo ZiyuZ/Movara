@@ -1,3 +1,4 @@
+import { demo } from '@/wasm/transport'
 import { WaitChain } from '@/simulation/WaitChain'
 import { notify, report } from '@/store/notices'
 import { StatusMessages } from './Messages'
@@ -490,7 +491,7 @@ export function Inspector({ data }: { data: WorkspaceData }) {
                             <section>
                                 <h3>
                                     <Radio />
-                                    {t('Shared session')}
+                                    {t(demo ? 'Session' : 'Shared session')}
                                 </h3>
                                 <Identifier label={t('Session')} value={f.session_id} />
                                 <Identifier label={t('Run')} value={f.run_id} />
@@ -577,7 +578,7 @@ export function Status({ data }: { data: WorkspaceData }) {
         <footer>
             <span className={data.health.isSuccess ? 'online' : 'offline'}>
                 {data.health.isSuccess
-                    ? t('Server online')
+                    ? demo ? t('Local simulation') : t('Server online')
                     : data.health.isLoading
                       ? t('Connecting')
                       : t('Server offline')}

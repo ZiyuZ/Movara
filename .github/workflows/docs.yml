@@ -6,7 +6,12 @@ on:
     paths:
       - 'docs/**'
       - '!docs/archive/**'
-      - 'app/src/generated/**'
+      - 'app/**'
+      - 'assets/maps/*.movara.json'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'justfile'
+      - '.cargo/config.toml'
       - 'crates/**'
       - '.github/docs-site/**'
       - '.github/workflows/docs.yml'
@@ -15,7 +20,12 @@ on:
     paths:
       - 'docs/**'
       - '!docs/archive/**'
-      - 'app/src/generated/**'
+      - 'app/**'
+      - 'assets/maps/*.movara.json'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'justfile'
+      - '.cargo/config.toml'
       - 'crates/**'
       - '.github/docs-site/**'
       - '.github/workflows/docs.yml'
@@ -42,7 +52,7 @@ jobs:
           cp -R .github/docs-site/. .local/docs-site/project/
       - uses: oven-sh/setup-bun@v2.2.0
         with:
-          bun-version: '1.4.4'
+          bun-version: '1.5.0'
       - name: 安装文档构建依赖
         working-directory: .local/docs-site/project
         run: bun install --frozen-lockfile
@@ -51,6 +61,15 @@ jobs:
         env:
           VITEPRESS_BASE: /${{ github.event.repository.name }}/
         run: bun run docs:build
+      - uses: taiki-e/install-action@just
+      - name: 准备 WASM 工具链
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo install wasm-bindgen-cli --version '=0.2.130' --locked
+      - name: 构建在线试玩
+        env:
+          DEMO_BASE: /${{ github.event.repository.name }}/demo/
+        run: just demo-build
       - name: 上传站点产物
         uses: actions/upload-pages-artifact@v5.0.0
         with:

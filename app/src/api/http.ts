@@ -1,7 +1,8 @@
 import type {
     Frame,
     WaitTrace,
-    JunctionTiming,JunctionSignalSnapshot,
+    JunctionTiming,
+    JunctionSignalSnapshot,
     ScenarioEvent,
     TaperReview,
     RoadState,
@@ -27,6 +28,8 @@ import type {
     Source,
 } from '@/generated'
 
+import * as local from '@/wasm/transport'
+
 export const apiBase = new URL('/api/', import.meta.env.VITE_SERVER_URL || window.location.origin)
 
 export class InvalidRequest extends Error {}
@@ -38,6 +41,7 @@ export const sameTrafficVersion = (a: TrafficVersion, b: TrafficVersion) =>
 type RequestBody =
     | JunctionTiming
     | Source
+    | File
     | SessionRequest
     | ResetRequest
     | TrialRequest
@@ -49,12 +53,14 @@ type RequestBody =
     | RoadHistory
 
 async function request(path: string, method = 'GET', body?: RequestBody, signal?: AbortSignal) {
-    const response = await fetch(new URL(path, apiBase), {
-        method,
-        signal,
-        headers: body ? { 'Content-Type': 'application/json' } : undefined,
-        body: JSON.stringify(body),
-    })
+    const response = local.demo
+        ? await local.request(path, method, body, signal)
+        : await fetch(new URL(path, apiBase), {
+              method,
+              signal,
+              headers: body ? { 'Content-Type': 'application/json' } : undefined,
+              body: JSON.stringify(body),
+          })
     if (!response.ok) {
         const detail = response.headers.get('content-type')?.includes('application/json')
             ? (await response.json()).error
@@ -85,7 +91,7 @@ export async function safetyTrial(
 }
 export const health = () => get<HealthResponse>('health')
 export const projects = () => get<ProjectInfo[]>('projects')
-export const loadProject = (source: Source) => post<ProjectInfo>('projects', source)
+export const loadProject = (source: Source | File) => post<ProjectInfo>('projects', source)
 export const getNetworkView = (id: string) => get<NetworkView>(`projects/${id}/network-view`)
 export async function deleteProject(id: string) {
     await request(`projects/${id}`, 'DELETE')
@@ -128,5 +134,7 @@ export const exportXodr = (id: string) => get<XodrExport>(`projects/${id}/export
 export const reviewTapers = (id: string, revision: number, speed: number) =>
     get<TaperReview[]>(`projects/${id}/review/tapers?design_kmh=${speed}&revision=${revision}`)
 
-export const reviewSignals=(id:string,junction:number,timing:JunctionTiming)=>post<string|null>(`projects/${id}/review/signals/${junction}`,timing)
-export const signalCycle=(id:string,junction:number,timing:JunctionTiming)=>post<JunctionSignalSnapshot[]>(`projects/${id}/signal-cycle/${junction}`,timing)
+export const reviewSignals = (id: string, junction: number, timing: JunctionTiming) =>
+    post<string | null>(`projects/${id}/review/signals/${junction}`, timing)
+export const signalCycle = (id: string, junction: number, timing: JunctionTiming) =>
+    post<JunctionSignalSnapshot[]>(`projects/${id}/signal-cycle/${junction}`, timing)

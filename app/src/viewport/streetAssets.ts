@@ -10,7 +10,7 @@ import { HDRLoader } from 'three/addons/loaders/HDRLoader.js'
 import { startLoading } from '@/store/loading'
 import { growTree, species } from './foliage'
 
-const root = '/assets/cc0/'
+const root = import.meta.env.BASE_URL + 'assets/cc0/'
 type Pbr = { diffuse: Texture; normal: Texture; rough: Texture }
 export type Scans = { asphalt: Pbr; paving: Pbr; grass: Pbr; wall: Pbr }
 export type Skies = { day: Texture; dusk: Texture }

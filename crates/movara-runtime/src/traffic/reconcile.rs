@@ -1,6 +1,6 @@
 //! Explicit plan writes reject invalid references. A new map (or an old history
 //! entry restored onto it) keeps the valid subset, without creating a user edit.
-use super::{ApiError, CompiledMap, PlanHistory, TrafficPlan, TrafficPlanSet, endpoint};
+use super::{CompiledMap, Error, PlanHistory, TrafficPlan, TrafficPlanSet, endpoint};
 use crate::scenario::start_plan;
 use movara_scene::PlannedFlow;
 use std::{
@@ -10,7 +10,7 @@ use std::{
 
 type Routes = BTreeMap<usize, BTreeSet<usize>>;
 
-fn reachable(map: &CompiledMap, flow: &PlannedFlow, routes: &mut Routes) -> Result<bool, ApiError> {
+fn reachable(map: &CompiledMap, flow: &PlannedFlow, routes: &mut Routes) -> Result<bool, Error> {
     let (Ok(entry), Ok(exit)) = (
         endpoint(map, &flow.entry, true),
         endpoint(map, &flow.exit, false),
@@ -20,7 +20,7 @@ fn reachable(map: &CompiledMap, flow: &PlannedFlow, routes: &mut Routes) -> Resu
     if let std::collections::btree_map::Entry::Vacant(slot) = routes.entry(entry) {
         slot.insert(
             map.motor_routes(entry)
-                .map_err(ApiError::invalid)?
+                .map_err(Error::invalid)?
                 .into_iter()
                 .map(|r| r.exit)
                 .collect(),
@@ -40,30 +40,28 @@ fn populated(p: &TrafficPlan) -> bool {
     !p.population.vehicles.is_empty() || !p.population.walkers.is_empty()
 }
 
-pub(super) fn validate(map: &Arc<CompiledMap>, plans: &TrafficPlanSet) -> Result<(), ApiError> {
-    plans.validate().map_err(ApiError::invalid)?;
+pub(super) fn validate(map: &Arc<CompiledMap>, plans: &TrafficPlanSet) -> Result<(), Error> {
+    plans.validate().map_err(Error::invalid)?;
     let mut routes = Routes::new();
     for p in &plans.plans {
         if let Some(calendar) = &p.calendar {
-            calendar
-                .validate(map.network())
-                .map_err(ApiError::invalid)?;
+            calendar.validate(map.network()).map_err(Error::invalid)?;
         }
         if p.timings.keys().any(|id| !signal(map, id)) {
-            return Err(ApiError::invalid("Unknown signalized junction"));
+            return Err(Error::invalid("Unknown signalized junction"));
         }
         for (id, timing) in &p.timings {
             timing
-                .validate_coverage(map.network(), id.parse().map_err(ApiError::invalid)?)
-                .map_err(ApiError::invalid)?;
+                .validate_coverage(map.network(), id.parse().map_err(Error::invalid)?)
+                .map_err(Error::invalid)?;
         }
         for f in &p.flows {
             if !reachable(map, f, &mut routes)? {
-                return Err(ApiError::invalid("No route to this exit"));
+                return Err(Error::invalid("No route to this exit"));
             }
         }
         if populated(p) {
-            start_plan(p, map.clone()).map_err(ApiError::invalid)?;
+            start_plan(p, map.clone()).map_err(Error::invalid)?;
         }
     }
     Ok(())
@@ -71,14 +69,14 @@ pub(super) fn validate(map: &Arc<CompiledMap>, plans: &TrafficPlanSet) -> Result
 
 // A retained lane key alone cannot validate stations, curb clearance, walking
 // destinations or interactions between placements. Use the runtime admission path.
-fn repair_population(map: &Arc<CompiledMap>, plan: &mut TrafficPlan) -> Result<(), ApiError> {
+fn repair_population(map: &Arc<CompiledMap>, plan: &mut TrafficPlan) -> Result<(), Error> {
     if !populated(plan) || start_plan(plan, map.clone()).is_ok() {
         return Ok(());
     }
     let cars = std::mem::take(&mut plan.population.vehicles);
     let walkers = std::mem::take(&mut plan.population.walkers);
     // Do not discard placements to hide an unrelated configuration failure.
-    start_plan(plan, map.clone()).map_err(ApiError::invalid)?;
+    start_plan(plan, map.clone()).map_err(Error::invalid)?;
     for car in cars {
         plan.population.vehicles.push(car);
         if start_plan(plan, map.clone()).is_err() {
@@ -97,7 +95,7 @@ fn repair_population(map: &Arc<CompiledMap>, plan: &mut TrafficPlan) -> Result<(
 pub(crate) fn repair(
     map: Option<&Arc<CompiledMap>>,
     history: &mut PlanHistory,
-) -> Result<bool, ApiError> {
+) -> Result<bool, Error> {
     let mut plans = history.traffic_plans().clone();
     let mut routes = Routes::new();
     for plan in &mut plans.plans {
@@ -120,7 +118,7 @@ pub(crate) fn repair(
                 })
             });
             if let Some(m) = map {
-                calendar.validate(m.network()).map_err(ApiError::invalid)?;
+                calendar.validate(m.network()).map_err(Error::invalid)?;
             }
         }
         if let Some(map) = map {
@@ -139,8 +137,6 @@ pub(crate) fn repair(
     if history.traffic_plans() == &plans {
         return Ok(false);
     }
-    history
-        .reconcile_current(plans)
-        .map_err(ApiError::invalid)?;
+    history.reconcile_current(plans).map_err(Error::invalid)?;
     Ok(true)
 }

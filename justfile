@@ -80,7 +80,7 @@ run-server *args:
     cargo server "$@"
 
 check-wasm:
-    cargo build --locked --target wasm32-unknown-unknown -p movara-core -p movara-scene --lib
+    cargo build --locked --target wasm32-unknown-unknown -p movara-core -p movara-scene -p movara-wasm --lib
 
 gen-types:
     cargo run --locked -p movara-server --features ts-export --bin export-types
@@ -94,3 +94,33 @@ dev-app *args:
 [positional-arguments]
 movara *args:
     cargo movara "$@"
+
+# Build after VitePress, which clears the shared distribution directory.
+demo-build:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export PATH="$PWD/.cache/wasm-tools/bin:$PATH"
+    [[ "$(wasm-bindgen --version)" == 'wasm-bindgen 0.2.130' ]] || {
+        echo "Install wasm-bindgen-cli 0.2.130 (see docs/zh/development.md)" >&2
+        exit 1
+    }
+    out="$PWD/.local/docs-site/dist/demo"
+    glue="$PWD/.cache/demo-engine"
+    cargo build --locked --profile demo -p movara-wasm --target wasm32-unknown-unknown
+    wasm-bindgen --target web --remove-name-section --remove-producers-section --no-typescript --out-dir "$glue" \
+        "${CARGO_TARGET_DIR:-.cache/target}/wasm32-unknown-unknown/demo/movara_wasm.wasm"
+    export VITE_WASM_SIZE=$(wc -c < "$glue/movara_wasm_bg.wasm")
+    (cd app && bun install --frozen-lockfile && bun run vite build --mode demo \
+        --base "${DEMO_BASE:-/Movara/demo/}" --outDir "$out" --emptyOutDir)
+    mkdir -p "$out/engine" "$out/maps"
+    cp "$glue"/movara_wasm{.js,_bg.wasm} "$out/engine/"
+    cp assets/maps/{HarborAvenue,ConflictLab,RoadLab}.movara.json "$out/maps/"
+
+demo-preview port="5219":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    test -f .local/docs-site/dist/demo/index.html || { echo "Run just demo-build first" >&2; exit 1; }
+    mkdir -p .cache/demo-preview
+    ln -sfn "$PWD/.local/docs-site/dist" .cache/demo-preview/Movara
+    echo "http://127.0.0.1:{{port}}/Movara/demo/"
+    exec python3 -m http.server {{port}} --bind 127.0.0.1 --directory .cache/demo-preview

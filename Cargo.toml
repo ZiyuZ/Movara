@@ -5,6 +5,8 @@ members = [
     "crates/movara-scene",
     "crates/movara-server",
     "crates/movara-cli",
+    "crates/movara-runtime",
+    "crates/movara-wasm",
 ]
 
 [workspace.package]
@@ -19,3 +21,11 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = 0
 opt-level = 1
+
+[profile.demo]
+inherits = "release"
+opt-level = "s"
+codegen-units = 1
+lto = true
+strip = "debuginfo"
+panic = "abort"

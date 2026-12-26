@@ -18,11 +18,13 @@
 
 [世界的八组状态](core/core.md#共享地图与世界状态)分别管理车流、行人、需求、信号、环境、主车、接触和事件。`ExternalControl` 由核心按驾驶输入推进，`ExternalPhysics` 由外部同步运动状态。[工程事务](scene/README.md#工程模型与编译方向)用 `LayoutEdit` 接收公开命令，`HistoryOp` 仅供内部恢复历史。
 
+[共享运行库](../../crates/movara-runtime/src/lib.rs)负责工程发布、交通方案、道路摘要、会话初态与安全实验。HTTP 服务和[浏览器入口](../../crates/movara-wasm/src/lib.rs)共用这些计算。在线试玩将工程和会话保存在一个 Web Worker 中，只推进当前连接的实时会话，刷新页面会释放全部状态。多人共享、CLI 联动和本机模型库由服务端提供。
+
 ### 模块调用关系
 
 - [工程层](../../crates/movara-scene/src/project.rs)统一校验批量操作并更新修订和历史，在线操作通过[命令行工具](cli.md)对接服务端。
 - [道路编译器](../../crates/movara-scene/src/compile/mod.rs)和 [OpenDRIVE 入口](../../crates/movara-scene/src/lib.rs)已经能生成同一种 `RoadNetwork`。先保留已验证的几何和连接计算。外部文件解析、单位和坐标转换归入导入环节，运行接口只接收内部数据。
-- [服务入口](../../crates/movara-server/src/main.rs)负责启动参数。[HTTP 服务](../../crates/movara-server/src/http.rs)管理工程和会话。[情境构造](../../crates/movara-server/src/scenario.rs)使用核心配置创建独立世界。
+- [服务入口](../../crates/movara-server/src/main.rs)负责启动参数。[HTTP 服务](../../crates/movara-server/src/http.rs)管理工程和会话。[情境构造](../../crates/movara-runtime/src/scenario.rs)使用核心配置创建独立世界。
 - [运行模型](core/core.md#共享地图与世界状态)将 `RoadNetwork` 编译为共享的 `CompiledMap`。[运行任务](../../crates/movara-server/src/runtime.rs)串行执行时钟调度、指令与广播。[Session](../../crates/movara-core/src/session.rs) 维护逻辑时间、状态版本和命令结果。
 
 ## 工程导入与保存
