@@ -278,9 +278,10 @@ GLB 节点的 `extras.movara` 可指定 `tree` 或 `lamp`。工作台用节点�
 ```
 
 - `Step` 仅用于锁步，省略 `dt` 时采用会话步长。实时会话通过 `{"type":"SetPaused","run_id":"0f037d27-e6a1-4705-a893-20ca2318a892","paused":true}` 暂停，传 `false` 恢复。
+- 实时控制端发送 `{"type":"SetViewLoading","run_id":"0f037d27-e6a1-4705-a893-20ca2318a892","loading":true}` 临时挂起时钟。加载结束或取消时发送 `loading: false`。服务按连接记录等待状态，断开连接会释放该窗口的等待，重置会清空旧运行的记录。当任一窗口仍在准备时，快照中的 `waiting_for_view` 为真。实时推进要求 `paused`、`waiting_for_view`、`faulted` 均为假，恢复时从当前步号重新计时。
 - 连接后立即收到 `Snapshot`。每次推进、暂停状态变更和成功提交[领域命令](../../crates/movara-core/src/schema.rs)都会广播完整快照。只有发起端收到命令结果 `result`，包含生效步、版本及执行结果。`GetSnapshot` 和 `Error` 只发给请求端。
 - `snapshot.event_statuses` 按注册顺序列出事件 ID 与当前阶段，包含待触发、等待下一步、执行中、已取消、已完成和已跳过。空列表省略。每项包含尝试次数 `attempts`、最近一次尝试的仿真时刻 `last_attempt_s`、目标 `target_id` 和跳过原因 `skip_reason`。后三项没有对应值时为 `null`。使用 `RegisterScenarioEvents`、`TriggerScenarioEventNow` 和 `CancelScenarioEvent` 管理当前运行的事件。步骤结果见 `snapshot.events`，接触发生时刻和相对速度见 `snapshot.impacts`。历史记录仅由客户端保留。
-- `GetSnapshot` 无需 `run_id`。`Step`、`SetPaused`、`Reset` 和 `SubmitCommand` 必须带当前 `run_id`。`Reset` 广播新运行身份和首帧。并发重置同一运行时，只有第一条成功，其他请求的运行身份随即过期。
+- `GetSnapshot` 无需 `run_id`。`Step`、`SetPaused`、`SetViewLoading`、`Reset` 和 `SubmitCommand` 必须带当前 `run_id`。`Reset` 广播新运行身份和首帧。并发重置同一运行时，只有第一条成功，其他请求的运行身份随即过期。
 - 每条请求可附带独立的 UUID `request_id`。服务只向发起端回传该标识。其他订阅者收到的快照和重置通知仅包含共享状态。
 - 每个连接优先按序发送首帧、回执、错误、重置、故障通知和带事件或碰撞的快照。锁步模式逐步发送，实时模式的普通广播只保留最新一帧，慢连接可跳过中间步号。可靠队列上限为 128 条，溢出时记录错误并断开该连接。普通连接断开只影响自身。关键驾驶端断线或失去订阅时广播 `Faulted`，此时 `faulted` 和 `paused` 均为真。控制端显式重置后恢复。
 

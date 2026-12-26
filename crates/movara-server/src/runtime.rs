@@ -32,6 +32,7 @@ pub(crate) struct Handle {
 
 pub(crate) enum Action {
     Tick,
+    Leave(Uuid),
     EventDefinitions(oneshot::Sender<Vec<movara_core::ScenarioEvent>>),
     WaitTrace {
         entity: u64,
@@ -60,6 +61,7 @@ struct ReplyTo {
 }
 
 struct Client {
+    loading: bool,
     role: ClientRole,
     output: Output,
 }
@@ -146,21 +148,15 @@ impl Runtime {
         timer.set_missed_tick_behavior(MissedTickBehavior::Skip);
         loop {
             let previous_run = self.info.run_id;
-            let was_paused = self.info.paused;
+            let was_running = self.info.running();
             // A disconnect has priority. Otherwise give the clock and the inbox
             // a fair turn even if computing a tick takes longer than the interval.
             let action = tokio::select! {
                 biased;
-                Some(id) = left.recv() => {
-                    if self.clients.remove(&id).is_some_and(|c| c.role == ClientRole::CriticalDriver) {
-                        self.fault("Critical driver disconnected");
-                    }
-                    self.release_disconnected_driver();
-                    continue;
-                }
+                Some(id) = left.recv() => Some(Action::Leave(id)),
                 action = async {
                     tokio::select! {
-                        _ = timer.tick(), if !self.info.paused => Some(Action::Tick),
+                        _ = timer.tick(), if self.info.running() => Some(Action::Tick),
                         action = input.recv() => action,
                     }
                 } => action,
@@ -185,8 +181,24 @@ impl Runtime {
                     let _ = done.send(());
                     break;
                 }
+                Some(Action::Leave(id)) => {
+                    if self
+                        .clients
+                        .remove(&id)
+                        .is_some_and(|c| c.role == ClientRole::CriticalDriver)
+                    {
+                        self.fault("Critical driver disconnected");
+                    }
+                }
                 Some(Action::Join { id, role, output }) => {
-                    self.clients.insert(id, Client { role, output });
+                    self.clients.insert(
+                        id,
+                        Client {
+                            role,
+                            output,
+                            loading: false,
+                        },
+                    );
                     self.send_snapshot(id, None);
                 }
                 Some(Action::Input { id, message }) => {
@@ -207,7 +219,13 @@ impl Runtime {
             }
             // A full outgoing channel can also evict a controller.
             self.release_disconnected_driver();
-            if previous_run != self.info.run_id || (was_paused && !self.info.paused) {
+            // A departing window must release only its own hold, including
+            // when it was evicted during publication rather than by Leave.
+            if self.info.waiting_for_view && !self.clients.values().any(|c| c.loading) {
+                self.info.waiting_for_view = false;
+                self.publish(None, None, false);
+            }
+            if previous_run != self.info.run_id || (!was_running && self.info.running()) {
                 timer.reset();
             }
         }
@@ -267,6 +285,7 @@ impl Runtime {
             }
             ClientMessage::Step { run_id, .. }
             | ClientMessage::SetPaused { run_id, .. }
+            | ClientMessage::SetViewLoading { run_id, .. }
             | ClientMessage::Reset { run_id }
             | ClientMessage::SubmitCommand { run_id, .. } => *run_id,
         };
@@ -299,6 +318,14 @@ impl Runtime {
                     return Err("SetPaused requires realtime mode".into());
                 }
                 self.info.paused = paused;
+                None
+            }
+            ClientMessage::SetViewLoading { loading, .. } => {
+                if self.info.mode != Mode::Realtime {
+                    return Err("SetViewLoading requires realtime mode".into());
+                }
+                self.clients.get_mut(&id).unwrap().loading = loading;
+                self.info.waiting_for_view = self.clients.values().any(|c| c.loading);
                 None
             }
             ClientMessage::SubmitCommand { command, .. } => {
@@ -337,6 +364,9 @@ impl Runtime {
             .restart(&self.spec.initial, &mut self.session)
             .map_err(|e| e.to_string())?;
         self.input_owner = None;
+        for client in self.clients.values_mut() {
+            client.loading = false;
+        }
         self.publish(reply, None, true);
         self.workspace
             .publish(crate::workspace::WorkspaceEvent::SessionListChanged);

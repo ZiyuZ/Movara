@@ -126,6 +126,15 @@ export class SessionClient {
     step(dt?: number) {
         return this.send((run_id) => ({ type: 'Step', run_id, dt }))
     }
+    async setViewLoading(run_id: string, loading: boolean) {
+        // Cleanup of a retired canvas must never release the next run's clock.
+        if (this.run !== run_id) return
+        try {
+            await this.send(() => ({ type: 'SetViewLoading', run_id, loading }))
+        } catch (e) {
+            if (this.run === run_id && e instanceof Error) this.events.error(e.message)
+        }
+    }
     setPaused(paused: boolean) {
         return this.send((run_id) => ({ type: 'SetPaused', run_id, paused }))
     }

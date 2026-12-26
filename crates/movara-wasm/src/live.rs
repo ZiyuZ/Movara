@@ -59,6 +59,7 @@ impl Live {
             ("GET", ["wait-trace", id]) => encode(world.wait_trace(id.parse()?)?),
             ("POST", ["reset"]) => encode(self.reset(from_str::<ResetRequest>(body)?.run_id)?),
             ("POST", ["detach"]) => {
+                self.info.waiting_for_view = false;
                 if let Some(entity_id) = self.info.ego_entity_id
                     && world.entity_snapshots().iter().any(|e| {
                         e.id == entity_id && e.control_mode == ControlMode::ExternalControl
@@ -72,8 +73,7 @@ impl Live {
                 encode(())
             }
             ("POST", ["tick"]) => {
-                if !self.info.paused
-                    && !self.info.faulted
+                if self.info.running()
                     && let Err(error) = self.session.step(self.info.dt)
                 {
                     self.info.faulted = true;
@@ -118,6 +118,12 @@ impl Live {
                 if run_id == self.info.run_id && self.info.mode == Mode::Realtime =>
             {
                 self.info.paused = paused;
+                None
+            }
+            ClientMessage::SetViewLoading { run_id, loading }
+                if run_id == self.info.run_id && self.info.mode == Mode::Realtime =>
+            {
+                self.info.waiting_for_view = loading;
                 None
             }
             ClientMessage::SubmitCommand { run_id, command } if run_id == self.info.run_id => {

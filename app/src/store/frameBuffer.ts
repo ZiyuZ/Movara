@@ -2,6 +2,7 @@ import type { Frame, ContactImpact, ActiveContact } from '@/generated'
 
 import { recorder } from './recorder'
 type Timed = { frame: Frame; received: number }
+const stopped = (f: Frame) => f.paused || f.waiting_for_view || f.faulted
 const interval = 125
 const slots: (Timed | undefined)[] = Array(6)
 let origin = 0
@@ -27,8 +28,7 @@ export const frameBuffer = {
         recorder.capture(frame)
         const latest = slots[head]?.frame
         const changed = frame.run_id !== latest?.run_id || frame.session_id !== latest.session_id
-        const interrupted =
-            changed || frame.paused || frame.faulted || latest.paused || latest.faulted
+        const interrupted = changed || stopped(frame) || stopped(latest)
         const measured = received - frame.sim_time * 1000
         if (interrupted || Math.abs(measured - origin) > 1000 * frame.dt * slots.length) {
             slots.fill(undefined)
@@ -55,6 +55,7 @@ export const frameBuffer = {
             remaining <= 0 ||
             contacts.length !== latest.snapshot.active_contacts.length ||
             frame.faulted !== latest.faulted ||
+            frame.waiting_for_view !== latest.waiting_for_view ||
             frame.paused !== latest.paused
         )
             publish()
@@ -87,7 +88,7 @@ export const frameBuffer = {
         if (selected) return { from: selected, to: selected, alpha: 1 }
         let right = slots[head]?.frame
         if (!right) return
-        if (!right.paused && !right.faulted && right.mode === 'realtime') {
+        if (!stopped(right) && right.mode === 'realtime') {
             const at = (now - origin) / 1000 - right.dt * 2.2
             // After a stall, consume the backlog gradually rather than jumping on the next packet.
             const limit = presented + Math.max(0, now - sampledAt) * 0.00106

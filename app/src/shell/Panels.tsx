@@ -573,7 +573,7 @@ export function Inspector({ data }: { data: WorkspaceData }) {
 export function Status({ data }: { data: WorkspaceData }) {
     const backend = useBackend((s) => s.name)
     const { t } = useTranslation()
-    const { status, paused, faulted, mode, reviewing } = useUI()
+    const { status, paused, waitingForView, faulted, mode, reviewing } = useUI()
     return (
         <footer>
             <span className={data.health.isSuccess ? 'online' : 'offline'}>
@@ -593,7 +593,9 @@ export function Status({ data }: { data: WorkspaceData }) {
                             ? t('Faulted')
                             : paused
                               ? t('Paused')
-                              : t('Running')
+                              : waitingForView
+                                ? t('Waiting for 3D view')
+                                : t('Running')
                         : status === 'idle'
                           ? t('No active session')
                           : t(status)}

@@ -4,4 +4,4 @@ import type { Command } from "./Command";
 /**
  * Only the sender sees this correlation ID. Writes always name their run.
  */
-export type Request = { request_id?: string | null, } & ({ "type": "GetSnapshot" } | { "type": "Step", run_id: string, dt?: number | null, } | { "type": "SetPaused", run_id: string, paused: boolean, } | { "type": "Reset", run_id: string, } | { "type": "SubmitCommand", run_id: string, command: Command, });
+export type Request = { request_id?: string | null, } & ({ "type": "GetSnapshot" } | { "type": "Step", run_id: string, dt?: number | null, } | { "type": "SetPaused", run_id: string, paused: boolean, } | { "type": "SetViewLoading", run_id: string, loading: boolean, } | { "type": "Reset", run_id: string, } | { "type": "SubmitCommand", run_id: string, command: Command, });

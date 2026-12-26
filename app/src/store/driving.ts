@@ -114,6 +114,7 @@ export function keyboard(client: SessionClient) {
         return (
             document.hidden ||
             ui.reviewing ||
+            ui.waitingForView ||
             ui.faulted ||
             (ui.entityId != null && ui.entityId !== driver) ||
             ui.palette ||
@@ -242,6 +243,7 @@ export function keyboard(client: SessionClient) {
             if (
                 ui.mode !== prev.mode ||
                 ui.reviewing !== prev.reviewing ||
+                ui.waitingForView ||
                 ui.entityId !== prev.entityId ||
                 ui.palette ||
                 ui.role !== prev.role ||

@@ -60,6 +60,10 @@ pub enum ClientMessage {
         run_id: Uuid,
         paused: bool,
     },
+    SetViewLoading {
+        run_id: Uuid,
+        loading: bool,
+    },
     Reset {
         run_id: Uuid,
     },
@@ -89,6 +93,8 @@ pub struct SessionInfo {
     pub mode: Mode,
     pub dt: f64,
     pub paused: bool,
+    /// Temporary realtime hold, independent of the operator's pause switch.
+    pub waiting_for_view: bool,
     pub faulted: bool,
     pub ego_entity_id: Option<EntityId>,
     pub tick: u64,
@@ -193,11 +199,16 @@ impl SessionInfo {
             dt,
             mode,
             paused: mode == Mode::Lockstep,
+            waiting_for_view: false,
             faulted: false,
             ego_entity_id: session.ego_entity_id(),
             tick: 0,
             sim_time: 0.,
         }
+    }
+
+    pub fn running(&self) -> bool {
+        !self.paused && !self.waiting_for_view && !self.faulted
     }
 
     pub fn restart(
@@ -209,6 +220,7 @@ impl SessionInfo {
         self.run_id = Uuid::new_v4();
         self.paused = self.mode == Mode::Lockstep;
         self.faulted = false;
+        self.waiting_for_view = false;
         Ok(())
     }
 

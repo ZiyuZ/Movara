@@ -4,7 +4,8 @@ import { useRoad } from '@/road/useRoad'
 import { useTraffic } from '@/traffic/useTraffic'
 import { usePreferences } from '@/store/preferences'
 import { i18n } from '@/i18n'
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { usePreparation } from '@/store/loading'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { connectWorkspace } from '@/api/workspace'
 import * as api from '@/api/http'
@@ -34,7 +35,9 @@ export function useFrameInfo(active = true) {
 export function useWorkspace() {
     const cache = useQueryClient()
     useEffect(() => connectWorkspace(cache), [cache])
-    const { projectId, sessionId, role, mode, project, join } = useUI()
+    const ui = useUI()
+    const { projectId, sessionId, role, mode, project, join, runId } = ui
+    const preparing = usePreparation((s) => s.active)
     const file = useRef<HTMLInputElement>(null)
     const [attempt, retry] = useState(0)
     const { client, driving } = useMemo(() => {
@@ -78,6 +81,21 @@ export function useWorkspace() {
             frameBuffer.clear()
         }
     }, [client, driving, sessionId, role, attempt])
+
+    const hold =
+        preparing &&
+        (mode === 'drive' || mode === 'simulate') &&
+        ui.status === 'connected' &&
+        ui.clock === 'realtime' &&
+        role !== 'observer' &&
+        !ui.reviewing &&
+        !ui.faulted
+    useLayoutEffect(() => {
+        if (!hold || !runId) return
+        void client.setViewLoading(runId, true)
+        return () => void client.setViewLoading(runId, false)
+    }, [client, hold, runId])
+
     useEffect(() => {
         if (demo) return
         const url = new URL(location.href)

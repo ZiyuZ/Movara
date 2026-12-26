@@ -100,7 +100,12 @@ function attach(id: string, port: MessagePort) {
         const message: ServerMessage = JSON.parse(json)
         port.postMessage(json)
         if (message.type === 'Error') return
-        if (message.paused || message.faulted || message.mode === 'lockstep') {
+        if (
+            message.paused ||
+            message.waiting_for_view ||
+            message.faulted ||
+            message.mode === 'lockstep'
+        ) {
             clearTimeout(timer)
             deadline = 0
             timer = undefined

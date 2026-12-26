@@ -6,7 +6,7 @@ import { usePlacement } from '@/events/placement'
 import { WalkOverlay, type WalkOverlayProps } from './WalkOverlay'
 import { i18n } from '@/i18n'
 import { notify } from '@/store/notices'
-import { startLoading, usePreparation } from '@/store/loading'
+import { startLoading, useLoading, usePreparation } from '@/store/loading'
 import { PCFShadowMap } from 'three'
 import { useBackend, usePreferences } from '@/store/preferences'
 import { WebGPURenderer } from 'three/webgpu'
@@ -28,7 +28,7 @@ import {
 } from 'react'
 
 import { mountViewport } from '@/store/viewport'
-import { Canvas, useThree, events as pointerEvents } from '@react-three/fiber'
+import { Canvas, useFrame, useThree, events as pointerEvents } from '@react-three/fiber'
 import type { NetworkView, Vec3 } from '@/generated'
 import { toThree } from '@/lib/coords'
 import { useUI } from '@/store/uiStore'
@@ -192,13 +192,23 @@ function Network({
     const layers = useMemo(() => surfaces(view, center), [view, center])
     const camera = useMemo(makePerspective, [])
     const [warm, retain] = useState(false)
-    const onReady = useCallback(() => retain(true), [])
+    const [presented, markPresented] = useState(false)
+    const onReady = useCallback(() => {
+        usePreparation.setState({ phase: 'Rendering first frame', progress: 99 })
+        retain(true)
+    }, [])
     const ortho = useCamera((s) => s.view === 'ortho')
     const transition = useLevelTransition(street && warm)
     // Street materials and their light pass use the perspective camera.
     // Never compile them with the editor's orthographic projection during a fade.
     const active = transition.active && !ortho
     const amount = transition.amount
+    // Compilation finishes before the renderer has displayed its first street frame.
+    // Wait through the initial fade and asset jobs, never for later streaming models.
+    useFrame(() => {
+        if (!warm || presented) return
+        if (!street || (amount.current >= 1 && !useLoading.getState().owner)) markPresented(true)
+    })
     const eye = useThree((s) => s.camera.position)
     const canvas = useThree((s) => s.gl.domElement)
     useLayoutEffect(
@@ -215,12 +225,12 @@ function Network({
     )
     useLayoutEffect(() => {
         usePreparation.setState({
-            active: street && !warm,
+            active: street && !presented,
             phase: 'Loading street scene',
             progress: 5,
         })
         return () => usePreparation.setState({ active: false })
-    }, [street, warm])
+    }, [street, presented])
     const props = { center, view, layers }
 
     return (

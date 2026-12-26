@@ -53,6 +53,7 @@ type PreparationPhase =
     | 'Building city layout'
     | 'Loading materials and trees'
     | 'Compiling 3D scene'
+    | 'Rendering first frame'
 export const usePreparation = create<{
     active: boolean
     phase: PreparationPhase

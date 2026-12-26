@@ -149,10 +149,10 @@ function download() {
     // Encode in chunks to avoid a second monolithic copy of the run.
     let chunk = ''
     for (const [key, f] of frames) {
-        const { tick, sim_time, paused, faulted, ego_entity_id, snapshot } = f
+        const { tick, sim_time, paused, waiting_for_view, faulted, ego_entity_id, snapshot } = f
         chunk +=
             (key === first ? '' : ',') +
-            JSON.stringify({ tick, sim_time, paused, faulted, ego_entity_id, snapshot })
+            JSON.stringify({ tick, sim_time, paused, waiting_for_view, faulted, ego_entity_id, snapshot })
         if (chunk.length > 1048576) {
             parts.push(new Blob([chunk]))
             chunk = ''

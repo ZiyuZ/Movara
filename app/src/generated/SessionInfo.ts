@@ -2,4 +2,8 @@
 import type { EntityId } from "./EntityId";
 import type { Mode } from "./Mode";
 
-export type SessionInfo = { session_id: string, project_id: string, revision: number, run_id: string, mode: Mode, dt: number, paused: boolean, faulted: boolean, ego_entity_id: EntityId | null, tick: number, sim_time: number, };
+export type SessionInfo = { session_id: string, project_id: string, revision: number, run_id: string, mode: Mode, dt: number, paused: boolean,
+/**
+ * Temporary realtime hold, independent of the operator's pause switch.
+ */
+waiting_for_view: boolean, faulted: boolean, ego_entity_id: EntityId | null, tick: number, sim_time: number, };

@@ -284,6 +284,8 @@ function ViewTools({ editor }: { editor?: WorkspaceData['road'] }) {
 function Preparation() {
     const { t } = useTranslation()
     const { active, phase, progress } = usePreparation()
+    const waiting = useUI((s) => s.waitingForView && !s.paused && !s.faulted)
+    const loading = useLoading((s) => s.owner ? s.phase : null)
     return (
         <div
             aria-hidden={!active}
@@ -293,7 +295,13 @@ function Preparation() {
                 role="status"
                 className="w-60 border bg-popover/95 px-4 py-3 text-xs font-medium shadow-sm"
             >
-                {t(phase)}
+                <div className="flex items-center justify-between">
+                    {t(phase === 'Rendering first frame' && loading ? loading : phase)}
+                    <LoaderCircle className="size-3 animate-spin text-muted-foreground" />
+                </div>
+                {waiting && (
+                    <p className="mt-1 text-[11px] text-muted-foreground">{t('Resume when ready')}</p>
+                )}
                 <div className="mt-2 h-0.5 overflow-hidden bg-muted">
                     <div
                         className="h-full origin-left bg-primary transition-transform duration-300"

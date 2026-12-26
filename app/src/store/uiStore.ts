@@ -31,6 +31,7 @@ interface UI {
     egoEntityId?: EntityId | null
     reviewing: boolean
     paused: boolean
+    waitingForView: boolean
     faulted: boolean
     status: 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'disconnected'
     switchMode: (mode: Workspace) => void
@@ -45,6 +46,7 @@ const detached = {
     runId: undefined,
     clock: undefined,
     paused: true,
+    waitingForView: false,
     faulted: false,
     egoEntityId: undefined,
     entityId: undefined,
@@ -111,6 +113,7 @@ export const useUI = create<UI>((set, get) => ({
             prev.runId === runId &&
             prev.egoEntityId === egoEntityId &&
             prev.paused === paused &&
+            prev.waitingForView === frame.waiting_for_view &&
             prev.faulted === faulted
         )
             return
@@ -118,6 +121,7 @@ export const useUI = create<UI>((set, get) => ({
             runId,
             egoEntityId,
             paused,
+            waitingForView: frame.waiting_for_view,
             faulted,
             projectId: frame.project_id,
             clock: frame.mode,
