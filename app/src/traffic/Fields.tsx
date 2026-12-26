@@ -1,3 +1,4 @@
+import { WeatherPresets } from '@/simulation/WeatherPresets'
 import { flowKey } from './useTraffic'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -410,26 +411,13 @@ export function PlanFields({
         </>
     )
 }
-export const weatherPresets = [
-    'Clear',
-    'Overcast',
-    'Rain',
-    'Snow',
-    'Fog',
-    'Sandstorm',
-    'Dusk',
-    'Night',
-] as const
-
-export function WeatherFields({
-    env,
-    weather,
-    sky,
-}: {
+type WeatherProps = {
     env: EnvironmentState
     weather: Record<string, EnvironmentState>
     sky: (change: Partial<EnvironmentState>) => void
-}) {
+}
+
+export function WeatherFields({ env, weather, sky }: WeatherProps) {
     const { t } = useTranslation()
     const rain = env.precipitation
     const kind =
@@ -455,18 +443,8 @@ export function WeatherFields({
     }
     return (
         <>
-            <div className="grid grid-cols-4 gap-1 mb-2 weather-presets">
-                {weatherPresets.map((name) => (
-                    <Button
-                        key={name}
-                        variant="outline"
-                        size="xs"
-                        aria-pressed={JSON.stringify(env) === JSON.stringify(weather[name])}
-                        onClick={() => sky(weather[name])}
-                    >
-                        {t(name === 'Clear' ? 'Sunny' : name === 'Sandstorm' ? 'Dust' : name)}
-                    </Button>
-                ))}
+            <div className="mb-2">
+                <WeatherPresets env={env} weather={weather} apply={sky} />
             </div>
             <h4>{t('Sky and light')}</h4>
             <Numeric

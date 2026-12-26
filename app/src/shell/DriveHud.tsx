@@ -1,15 +1,83 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { observedActor } from '@/viewport/pose'
 import { useUI } from '@/store/uiStore'
 import { useTranslation } from 'react-i18next'
-import { ArrowLeft, ArrowRight, TriangleAlert, Keyboard } from 'lucide-react'
+import {
+    ArrowLeft,
+    ArrowRight,
+    TriangleAlert,
+    Keyboard,
+    CloudSun,
+    CloudRain,
+    CloudSnow,
+    CloudFog,
+    Moon,
+} from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { useCamera, changeView, cycleWipers } from '@/store/camera'
 import { useInput } from '@/store/driving'
 import { useFrameInfo, type WorkspaceData } from './useWorkspace'
-import { Takeover } from './Interventions'
+import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover'
+import type { Frame } from '@/generated'
+import { Takeover, useWritable, submit } from './Interventions'
 import { Hint } from './Actions'
+import { DrivingKeys } from './DrivingKeys'
+import { useWeather, WeatherPresets } from '@/simulation/WeatherPresets'
+
+function DriveWeather({ data, frame }: { data: WorkspaceData; frame: Frame }) {
+    const { t } = useTranslation()
+    const writable = useWritable()
+    const [open, setOpen] = useState(false)
+    const weather = useWeather(frame.project_id, open && writable)
+    const { precipitation: rain, sun_elevation_deg, fog_visibility_m } = frame.snapshot.environment
+    const Icon =
+        rain !== 'None'
+            ? 'Rain' in rain
+                ? CloudRain
+                : 'Snow' in rain
+                  ? CloudSnow
+                  : CloudFog
+            : fog_visibility_m < 500
+              ? CloudFog
+              : sun_elevation_deg < 0
+                ? Moon
+                : CloudSun
+    return (
+        <Popover open={open && writable} onOpenChange={setOpen}>
+            <PopoverTrigger asChild>
+                <Button size="xs" variant="ghost" disabled={!writable}>
+                    <Icon />
+                    {t('Weather')}
+                </Button>
+            </PopoverTrigger>
+            <PopoverContent
+                side="top"
+                sideOffset={10}
+                className="w-72 p-0"
+                aria-label={t('Weather presets')}
+                onOpenAutoFocus={(e) => e.preventDefault()}
+            >
+                <div className="p-3 text-xs">
+                    <div className="mb-2 font-medium">{t('Weather presets')}</div>
+                    {weather.data ? (
+                        <WeatherPresets
+                            driving
+                            env={frame.snapshot.environment}
+                            weather={weather.data}
+                            apply={(environment) => {
+                                submit(data, { SetEnvironment: { environment } })
+                                setOpen(false)
+                            }}
+                        />
+                    ) : (
+                        t(weather.isError ? 'Request failed' : 'Loading')
+                    )}
+                </div>
+            </PopoverContent>
+        </Popover>
+    )
+}
 
 function WiperControl() {
     const { t } = useTranslation()
@@ -43,14 +111,54 @@ function WiperControl() {
     )
 }
 
+function Gauges({
+    manual,
+    steering,
+    braking,
+}: {
+    manual: boolean
+    steering: number
+    braking: boolean
+}) {
+    const { t } = useTranslation()
+    const controls = useInput()
+    const steer = manual ? controls.steer : Math.max(-1, Math.min(1, steering / 0.6))
+    return (
+        <div className="gauges">
+            <span data-label={t('STR')} aria-label={t('Steering')}>
+                <i
+                    style={{
+                        left: 50 - 46 * steer + '%',
+                    }}
+                />
+            </span>
+            <span data-label={t('THR')} aria-label={t('Throttle')}>
+                <i style={{ width: (manual ? controls.throttle : 0) * 100 + '%' }} />
+            </span>
+            <span data-label={t('BRK')} aria-label={t('Brake')}>
+                <i
+                    style={{
+                        width: (manual ? controls.brake : Number(braking)) * 100 + '%',
+                    }}
+                />
+            </span>
+        </div>
+    )
+}
+
 export function DriveHud({ data }: { data: WorkspaceData }) {
     const { t } = useTranslation()
     const f = useFrameInfo()
     const view = useCamera((s) => s.view)
-    const controls = useInput()
-    const { entityId, mode, reviewing } = useUI()
+    const { entityId, reviewing } = useUI()
     const vehicle = f && observedActor(f, entityId)
-    if (!vehicle || (mode === 'simulate' && vehicle.id !== entityId)) return null
+    if (!f) return null
+    if (!vehicle)
+        return (
+            <div className="drive-bar">
+                <DriveWeather data={data} frame={f} />
+            </div>
+        )
     const motor = vehicle.kind !== 'Pedestrian' && vehicle.kind !== 'Cyclist'
     const manual = !reviewing && vehicle.control_mode === 'ExternalControl'
     return (
@@ -88,35 +196,11 @@ export function DriveHud({ data }: { data: WorkspaceData }) {
                             />
                         </span>
                     </Hint>
-                    <div className="gauges">
-                        <span data-label={t('STR')} aria-label={t('Steering')}>
-                            <i
-                                style={{
-                                    left:
-                                        50 -
-                                        46 *
-                                            Math.max(
-                                                -1,
-                                                Math.min(1, vehicle.steering_angle / 0.55),
-                                            ) +
-                                        '%',
-                                }}
-                            />
-                        </span>
-                        <span data-label={t('THR')} aria-label={t('Throttle')}>
-                            <i style={{ width: (manual ? controls.throttle : 0) * 100 + '%' }} />
-                        </span>
-                        <span data-label={t('BRK')} aria-label={t('Brake')}>
-                            <i
-                                style={{
-                                    width:
-                                        (manual ? controls.brake : Number(vehicle.brake_light)) *
-                                            100 +
-                                        '%',
-                                }}
-                            />
-                        </span>
-                    </div>
+                    <Gauges
+                        manual={manual}
+                        steering={vehicle.steering_angle}
+                        braking={vehicle.brake_light}
+                    />
                 </>
             ) : (
                 <span>
@@ -140,25 +224,34 @@ export function DriveHud({ data }: { data: WorkspaceData }) {
                 <ToggleGroupItem value="hood">{t('Hood')}</ToggleGroupItem>
                 <ToggleGroupItem value="perspective">{t('Free')}</ToggleGroupItem>
             </ToggleGroup>
+            <DriveWeather key={f.run_id} data={data} frame={f} />
             {motor && view === 'hood' && <WiperControl />}
             {motor && (
                 <>
                     <Takeover data={data} vehicle={vehicle} />
-                    <Hint
-                        label={
-                            manual
-                                ? t('Indicator keys') +
-                                  ' · ' +
-                                  t(
-                                      'W · Throttle    S · Brake    A/D · Steer    R · Reverse    Space · Emergency brake',
-                                  )
-                                : t('Take over to drive with the keyboard')
-                        }
-                    >
-                        <Button aria-label={t('Driving keys')} size="icon-xs" variant="ghost">
-                            <Keyboard />
-                        </Button>
-                    </Hint>
+                    <Popover>
+                        <PopoverTrigger asChild>
+                            <Button aria-label={t('Driving keys')} size="icon-xs" variant="ghost">
+                                <Keyboard />
+                            </Button>
+                        </PopoverTrigger>
+                        <PopoverContent
+                            side="top"
+                            align="end"
+                            sideOffset={10}
+                            className="w-56 p-3"
+                            aria-label={t('Driving keys')}
+                            onOpenAutoFocus={(e) => e.preventDefault()}
+                        >
+                            <div className="mb-2 text-xs font-medium">{t('Keyboard controls')}</div>
+                            <DrivingKeys />
+                            {!manual && (
+                                <p className="mt-2 border-t pt-2 text-xs text-muted-foreground">
+                                    {t('Take over to drive with the keyboard')}
+                                </p>
+                            )}
+                        </PopoverContent>
+                    </Popover>
                 </>
             )}
         </div>

@@ -1,3 +1,4 @@
+import { wetLights } from './wetLights'
 import { Bridges } from './Bridges'
 import { RoadDetails } from './RoadDetails'
 import { useStreetAssets } from './streetAssets'
@@ -39,6 +40,7 @@ export default function Street3DLayer({
     const quality = usePreferences((s) => s.lighting)
     const detailed = quality !== 'performance'
     const full = quality === 'high' || quality === 'ultra'
+    const reflections = useMemo(() => (full ? wetLights() : undefined), [full])
     const scenery = useScenery({ view, center, layers }, projectName, full)
     // Only materials explicitly labelled by a scene author follow the window switch.
     const windows = useMemo(() => {
@@ -65,7 +67,7 @@ export default function Street3DLayer({
             m.emissiveIntensity = (lamp ? twilight(sun) : factor) * intensity
         }
     })
-    const { scans, skies, trees, settled } = useStreetAssets(
+    const { scans, skies, trees, kit, settled } = useStreetAssets(
         detailed,
         !!scenery?.anchors?.trees || (detailed && !!scenery?.layout),
         full,
@@ -96,6 +98,7 @@ export default function Street3DLayer({
             <group name="street" visible={active || preparing}>
                 {stage >= 1 && (
                     <RoadNetworkMesh
+                        reflections={reflections}
                         view={view}
                         center={center}
                         layers={layers}
@@ -113,6 +116,7 @@ export default function Street3DLayer({
                     ))}
                 {stage >= 2 && scenery?.layout && (
                     <CityEnvironment
+                        kit={kit}
                         stage={stage}
                         layout={scenery.layout}
                         trees={trees}
@@ -122,12 +126,14 @@ export default function Street3DLayer({
                 )}
                 {stage >= 4 && (
                     <>
-                        {full && <RoadDetails view={view} center={center} />}
+                        {full && <RoadDetails kit={kit} view={view} center={center} />}
                         <TrafficSignals view={view} center={center} />
                         <Guardrails view={view} center={center} />
                     </>
                 )}
-                {stage >= 5 && <DynamicActors center={center} active={active} />}
+                {stage >= 5 && (
+                    <DynamicActors reflections={reflections} center={center} active={active} />
+                )}
             </group>
             {stage >= 6 && (
                 <SceneAtmosphere

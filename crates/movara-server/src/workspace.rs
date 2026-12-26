@@ -78,6 +78,7 @@ pub enum Windows {
 #[serde(rename_all = "lowercase")]
 pub enum ModelQuality {
     Auto,
+    Bundled,
     Geometry,
 }
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]

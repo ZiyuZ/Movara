@@ -1,5 +1,5 @@
 import { MathUtils, Vector3 } from 'three'
-import type { EntitySnapshot, Pose3, Frame } from '@/generated'
+import type { EntitySnapshot, Frame } from '@/generated'
 import { toThree } from '@/lib/coords'
 import { frameBuffer } from '@/store/frameBuffer'
 export type Sample = NonNullable<ReturnType<typeof frameBuffer.sample>>
@@ -23,9 +23,42 @@ const angles: { yaw: number; roll: number; pitch: number; kind?: EntitySnapshot[
     pitch: 0,
 }
 const temp = new Vector3()
-export function interpolate(a: Pose3, b: Pose3, t: number, center: Vector3, position: Vector3) {
+export function interpolate(
+    previous: EntitySnapshot,
+    next: EntitySnapshot,
+    sample: Sample,
+    center: Vector3,
+    position: Vector3,
+) {
+    const a = previous.pose,
+        b = next.pose,
+        t = sample.alpha
     toThree(a.position, position).lerp(toThree(b.position, temp), t).sub(center)
-    angles.yaw = angle(a.yaw, b.yaw, t)
+    const yawDelta = angle(a.yaw, b.yaw, 1) - a.yaw
+    angles.yaw = a.yaw + yawDelta * t
+    // Only the driven car reports true body-centre velocity and yaw rate.
+    // Hermite interpolation preserves the turn-in tangent at both ends of a tick.
+    const dt = sample.to.sim_time - sample.from.sim_time
+    if (
+        previous !== next &&
+        dt > 0 &&
+        dt <= 0.15 &&
+        previous.control_mode === 'ExternalControl' &&
+        next.control_mode === 'ExternalControl' &&
+        previous.motion_status === 'Active' &&
+        next.motion_status === 'Active'
+    ) {
+        const k = t * (1 - t)
+        const start = dt * k * (1 - t),
+            end = -dt * k * t,
+            delta = k * (2 * t - 1)
+        position.addScaledVector(toThree(previous.linear_velocity, temp), start)
+        position.addScaledVector(toThree(next.linear_velocity, temp), end)
+        position.addScaledVector(toThree(b.position, temp), delta)
+        position.addScaledVector(toThree(a.position, temp), -delta)
+        angles.yaw +=
+            start * previous.angular_velocity.z + end * next.angular_velocity.z + delta * yawDelta
+    }
     angles.roll = angle(a.roll, b.roll, t)
     angles.pitch = MathUtils.lerp(a.pitch, b.pitch, t)
     return angles
@@ -44,9 +77,9 @@ export function actorPose(sample: Sample, center: Vector3, position: Vector3, se
     const matches = (e: EntitySnapshot) => e.id === id
     if (!b) return
     const pose = interpolate(
-        sample.from.snapshot.entities.find(matches)?.pose ?? b.pose,
-        b.pose,
-        sample.alpha,
+        sample.from.snapshot.entities.find(matches) ?? b,
+        b,
+        sample,
         center,
         position,
     )

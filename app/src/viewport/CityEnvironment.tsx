@@ -331,7 +331,7 @@ function Block({
                 <primitive object={crown} attach="geometry" />
             ) : kind === 'pot' ? (
                 <cylinderGeometry args={[0.5, 0.37, 1, 16]} />
-            ) : kind === 'wood' || kind === 'pole' ? (
+            ) : kind === 'wood' || kind === 'pole' || kind === 'proxyPole' ? (
                 <cylinderGeometry args={[0.37, 0.55, 1, kind === 'wood' ? 5 : 8]} />
             ) : (
                 <boxGeometry>
@@ -484,6 +484,7 @@ export function Trees({
     )
 }
 export function CityEnvironment({
+    kit,
     layout,
     stage,
     trees,
@@ -491,6 +492,7 @@ export function CityEnvironment({
     active,
 }: {
     stage: number
+    kit?: ReturnType<typeof useStreetAssets>['kit']
     layout: ReturnType<typeof cityLayout>
     trees: ReturnType<typeof useStreetAssets>['trees']
     wall?: Scans['wall']
@@ -558,20 +560,41 @@ export function CityEnvironment({
                 <primitive key={lamp.uuid} object={lamp} />
             ))}
             {stage >= 3 && trees && <Trees trees={trees} sites={layout.trees} />}
-            {(Object.keys(batches) as (keyof Batches)[]).map(
-                (kind) =>
+            {(Object.keys(batches) as (keyof Batches)[]).map((kind) => {
+                const items = batches[kind]
+                if (!items.length) return null
+                if (kind === 'seat' || kind === 'hydrant' || kind === 'utility') {
+                    if (!kit || stage < 4) return null
+                    const model = kit[kind]
+                    return (
+                        <instancedMesh
+                            key={kind}
+                            name={'street-' + kind}
+                            castShadow
+                            receiveShadow
+                            args={[model.geometry, model.material, items.length]}
+                            onUpdate={(mesh) => {
+                                mesh.instanceMatrix.array.set(items.matrices)
+                                mesh.instanceMatrix.needsUpdate = true
+                                mesh.computeBoundingSphere()
+                            }}
+                        />
+                    )
+                }
+                if (kit && (kind === 'proxy' || kind === 'proxyPole')) return null
+                return (
                     (stage >= 4 || ['glass', 'stone', 'skyline'].includes(kind)) &&
-                    !(trees && (kind === 'wood' || kind === 'crown')) &&
-                    batches[kind].length > 0 && (
+                    !(trees && (kind === 'wood' || kind === 'crown')) && (
                         <Block
                             wall={wall}
                             key={kind}
                             kind={kind}
-                            items={batches[kind]}
+                            items={items}
                             material={materials[kind]}
                         />
-                    ),
-            )}
+                    )
+                )
+            })}
         </>
     )
 }

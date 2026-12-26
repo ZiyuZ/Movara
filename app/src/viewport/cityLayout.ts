@@ -123,6 +123,11 @@ export function cityLayout({ view, center, layers }: LayoutInput, detailed: bool
         | 'grass'
         | 'glass'
         | 'stone'
+        | 'seat'
+        | 'utility'
+        | 'hydrant'
+        | 'proxy'
+        | 'proxyPole'
         | 'solid'
         | 'pole'
         | 'light'
@@ -139,6 +144,11 @@ export function cityLayout({ view, center, layers }: LayoutInput, detailed: bool
         grass: [],
         glass: [],
         stone: [],
+        seat: [],
+        utility: [],
+        hydrant: [],
+        proxy: [],
+        proxyPole: [],
         solid: [],
         pole: [],
         light: [],
@@ -352,17 +362,18 @@ export function cityLayout({ view, center, layers }: LayoutInput, detailed: bool
         }
     }
     function bench(x: number, z: number, a: number) {
+        add(batches.seat, '#ffffff', x, z, 0, 0.86, 0.87, 1, a)
         const at = (u: number, t: number) =>
             [x + u * Math.cos(a) + t * Math.sin(a), z - u * Math.sin(a) + t * Math.cos(a)] as const
         const metal = '#424e53'
         for (const u of [-0.82, 0.82]) {
-            add(solid, metal, ...at(u, 0), 0.2, 0.09, 0.49, 0.4, a)
-            add(solid, metal, ...at(u, 0.25), 0.56, 0.08, 0.08, 0.68, a)
+            add(batches.proxy, metal, ...at(u, 0), 0.2, 0.09, 0.49, 0.4, a)
+            add(batches.proxy, metal, ...at(u, 0.25), 0.56, 0.08, 0.08, 0.68, a)
         }
         for (let j = 0; j < 4; j++)
-            add(solid, '#ac7750', ...at(0, -0.225 + 0.14 * j), 0.44, 2.12, 0.12, 0.08, a)
+            add(batches.proxy, '#ac7750', ...at(0, -0.225 + 0.14 * j), 0.44, 2.12, 0.12, 0.08, a)
         for (let j = 0; j < 3; j++)
-            add(solid, '#b68055', ...at(0, 0.19), 0.6 + 0.125 * j, 2.12, 0.06, 0.105, a)
+            add(batches.proxy, '#b68055', ...at(0, 0.19), 0.6 + 0.125 * j, 2.12, 0.06, 0.105, a)
         site.shadows.push({ x, z, w: 1.95, d: 0.6, a })
         for (const side of [-1, 1]) planter(...at(side * 1.85, 0), a)
     }
@@ -497,16 +508,19 @@ export function cityLayout({ view, center, layers }: LayoutInput, detailed: bool
                 add(solid, '#152123', ...at(side * 0.31, -0.27), 0.83, 0.36, 0.04, 0.13, a)
             }
         } else if (kind === 2) {
-            add(pole, '#ad3c25', x, z, 0.39, 0.29, 0.29, 0.78)
-            for (const h of [0.12, 0.64, 0.79]) add(pole, '#cc4a30', x, z, h, 0.39, 0.39, 0.09)
-            add(solid, '#b2442f', x, z, 0.47, 0.51, 0.16, 0.17, a)
+            add(batches.hydrant, '#ffffff', x, z, 0, 1, 1, 1, a)
+            add(batches.proxyPole, '#ad3c25', x, z, 0.39, 0.29, 0.29, 0.78)
+            for (const h of [0.12, 0.64, 0.79])
+                add(batches.proxyPole, '#cc4a30', x, z, h, 0.39, 0.39, 0.09)
+            add(batches.proxy, '#b2442f', x, z, 0.47, 0.51, 0.16, 0.17, a)
             for (const side of [-1, 1])
                 add(pole, '#c0b8a3', ...at(side * 0.77, 0), 0.33, 0.32, 0.32, 0.66)
         } else if (kind === 3) {
-            add(solid, '#909c92', x, z, 0.69, 1.28, 0.64, 1.38, a)
-            add(solid, metal, x, z, 1.41, 1.35, 0.69, 0.08, a)
+            add(batches.utility, '#ffffff', x, z, 0, 1, 1, 1, a)
+            add(batches.proxy, '#909c92', x, z, 0.69, 1.28, 0.64, 1.38, a)
+            add(batches.proxy, metal, x, z, 1.41, 1.35, 0.69, 0.08, a)
             for (let i = 0; i < 5; i++)
-                add(solid, metal, ...at(0, -0.33), 1 - i * 0.06, 0.68, 0.04, 0.025, a)
+                add(batches.proxy, metal, ...at(0, -0.33), 1 - i * 0.06, 0.68, 0.04, 0.025, a)
         } else {
             for (const u of [-1.5, 0, 1.5]) add(pole, metal, ...at(u, 0), 0.51, 0.09, 0.09, 1.02)
             for (const y of [0.45, 0.98]) add(solid, metal, x, z, y, 3.15, 0.07, 0.075, a)

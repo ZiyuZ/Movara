@@ -1,3 +1,4 @@
+import type { WetLights } from './wetLights'
 import { sandCover } from './weather'
 import type { Scans } from './streetAssets'
 import type { Texture } from 'three'
@@ -94,6 +95,7 @@ export function groundNodes(
     land?: { map?: Texture; span: number; illumination: Texture },
     scans?: Scans,
     patina?: Texture,
+    reflections?: WetLights,
 ) {
     const rain = uniform(0),
         seconds = uniform(0)
@@ -286,6 +288,10 @@ export function groundNodes(
               .mul(darkness)
               .mul(vec3(1.24, 0.87, 0.47))
         : vec3(0)
+    const lampLight = reflections?.highlight(
+        normalNode,
+        asphalt.select(wet.mul(0.18).add(pool.mul(0.66)).mul(snow.oneMinus()).mul(near), 0),
+    )
     return {
         wet,
         rain,
@@ -300,6 +306,11 @@ export function groundNodes(
         radiance,
         lawnLight: radiance.mul(terrain),
         paintLight: radiance.mul(paint),
-        road: { colorNode, roughnessNode, normalNode, emissiveNode: radiance.mul(colorNode) },
+        road: {
+            colorNode,
+            roughnessNode,
+            normalNode,
+            emissiveNode: radiance.mul(colorNode).add(lampLight ?? vec3(0)),
+        },
     }
 }

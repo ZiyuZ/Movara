@@ -1,4 +1,7 @@
-import { actorPaths, type ActorFolder } from '@/store/actorAssets'
+import { parseModel } from './modelImages'
+import { demo } from '@/wasm/transport'
+import { actorPaths, passat, useFleet, vehicleModel, type ActorFolder } from '@/store/actorAssets'
+import { ActorMaterials } from './actorMaterials'
 import { seated } from './seated'
 import { cars } from './carCatalog'
 import { fitCar } from './carFixtures'
@@ -19,6 +22,7 @@ import {
     Object3D,
     Quaternion,
     SkinnedMesh,
+    Sphere,
     Texture,
     Vector3,
 } from 'three'
@@ -28,6 +32,15 @@ import { apiBase } from '@/api/http'
 import type { AssetManifest, EntitySnapshot } from '@/generated'
 
 type Category = Exclude<keyof AssetManifest, 'animations' | 'scenes'>
+const bundled = 'assets/cc0/actors/'
+const stock = (name: string) => bundled + name + '.glb'
+const defaults = {
+    vehicles: ['family-sedan', 'hatchback', 'suv'].map(stock),
+    pedestrians: ['casual-walker', 'dog-walker', 'hiker'].map(stock),
+    two_wheelers: [stock('city-bicycle')],
+    animations: [],
+    detail: undefined,
+}
 export type BikeFit = {
     seat: Vector3
     hand: Vector3
@@ -41,9 +54,10 @@ type Template = {
     offset: Vector3
     angle: number
     clips: AnimationClip[]
-    strides?: ReturnType<typeof measureStride>[]
+    strides?: Awaited<ReturnType<typeof measureStride>>[]
     bike?: BikeFit
     fixtures?: ReturnType<typeof fitCar>
+    materials: ActorMaterials
 }
 export function release(scene: Object3D, shared = false) {
     const textures = new Set<Texture>(),
@@ -64,10 +78,14 @@ export function release(scene: Object3D, shared = false) {
         if (t.image instanceof ImageBitmap) t.image.close()
     }
 }
+let decoder: typeof import('three/addons/libs/meshopt_decoder.module.js').MeshoptDecoder | undefined
+let decoderUsers = 0
 const yieldFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
 export async function load(path: string, signal: AbortSignal, file?: File) {
     async function remote() {
-        const url = new URL('assets/' + path.split('/').map(encodeURIComponent).join('/'), apiBase)
+        const url = path.startsWith(bundled)
+            ? import.meta.env.BASE_URL + path
+            : new URL('assets/' + path.split('/').map(encodeURIComponent).join('/'), apiBase)
         const result = await fetch(url, { signal })
         if (!result.ok) throw Error('Unavailable model')
         return result.arrayBuffer()
@@ -80,17 +98,75 @@ export async function load(path: string, signal: AbortSignal, file?: File) {
     const bytes = await (file ? file.arrayBuffer() : remote())
     await yieldFrame()
     signal.throwIfAborted()
-    return new GLTFLoader(manager).parseAsync(bytes, '')
+    const loader = new GLTFLoader(manager)
+    if (path.startsWith(bundled)) {
+        const { MeshoptDecoder } = await import('three/addons/libs/meshopt_decoder.module.js')
+        signal.throwIfAborted()
+        if (!decoder) {
+            MeshoptDecoder.useWorkers(1)
+            decoder = MeshoptDecoder
+        }
+        loader.setMeshoptDecoder(decoder)
+    }
+    return parseModel(loader, bytes, signal)
 }
 
 const point = new Vector3(),
     up = new Vector3(0, 1, 0)
-function prepare(
+// Measure each vertex once, before the template is published. In particular,
+// never run a full skinning pass inside the first visible frame of a walker.
+async function bounds(scene: Group, human: boolean, signal: AbortSignal) {
+    const meshes: Mesh[] = []
+    scene.traverse((node) => {
+        if (node instanceof Mesh) meshes.push(node)
+    })
+    const box = new Box3()
+    let deadline = performance.now() + 3
+    for (const mesh of meshes) {
+        const local = new Box3()
+        const samples: number[] = []
+        const feet = human && mesh instanceof SkinnedMesh
+        const count = mesh.geometry.attributes.position.count
+        for (let i = 0; i < count; i++) {
+            if (i % 1024 === 0 && performance.now() >= deadline) {
+                await yieldFrame()
+                signal.throwIfAborted()
+                deadline = performance.now() + 3
+            }
+            mesh.getVertexPosition(i, point)
+            local.expandByPoint(point)
+            point.applyMatrix4(mesh.matrixWorld)
+            box.expandByPoint(point)
+            if (feet && point.y < 0.035) samples.push(i)
+        }
+        // SkinnedMesh.copy carries the sphere to each clone. Otherwise Three skins
+        // the entire mesh synchronously on the first frustum test of every actor.
+        if (mesh instanceof SkinnedMesh) {
+            mesh.boundingSphere = local.getBoundingSphere(new Sphere())
+            mesh.boundingSphere.radius *= human ? 1.5 : 1.1
+        }
+        if (feet) {
+            const stride = Math.max(1, Math.ceil(samples.length / 60))
+            soleCache.set(
+                mesh.geometry,
+                samples.filter((_, i) => i % stride === 0),
+            )
+        }
+    }
+    return box
+}
+
+async function prepare(
     scene: Group,
     kind: Category,
     clips: AnimationClip[],
     path: string,
-): Template | undefined {
+    signal: AbortSignal,
+): Promise<Template | undefined> {
+    const panels =
+        kind === 'vehicles' && path.endsWith('/' + passat)
+            ? (await import('./passat')).preparePassat(scene)
+            : undefined
     const car = kind === 'vehicles' ? cars[path.slice(path.lastIndexOf('/') + 1, -4)] : undefined
     scene.updateMatrixWorld(true)
     // Bounding boxes have no front/back polarity. Measure semantic joints in bind space.
@@ -107,7 +183,7 @@ function prepare(
     const angle = human
         ? (Math.sign(direction.z) * Math.PI) / 2
         : Math.atan2(direction.z, direction.x)
-    const box = new Box3().setFromObject(scene, true)
+    const box = await bounds(scene, human, signal)
     const size = box.getSize(new Vector3()),
         offset = box.getCenter(new Vector3()).negate()
     offset.y = -box.min.y
@@ -120,6 +196,7 @@ function prepare(
             return
         offset.x = offset.z = 0
     }
+    const materials = new ActorMaterials()
     scene.traverse((o) => {
         if (!(o instanceof Mesh)) return
         o.castShadow = o.receiveShadow = true
@@ -145,9 +222,13 @@ function prepare(
                 if (!mat.map) mat.color.set(car.paint)
                 mat.roughness = 0.255
             }
+            materials.prepare(o, human, kind === 'vehicles')
         }
     })
-    const fixtures = car && fitCar(scene, car, box.getCenter(new Vector3()), size)
+    const fixtures =
+        kind === 'vehicles'
+            ? fitCar(scene, car, box.getCenter(new Vector3()), size, panels)
+            : undefined
     const anchor = (name: string) =>
         scene
             .getObjectByName(name)
@@ -155,7 +236,7 @@ function prepare(
             .add(offset)
             .applyAxisAngle(up, angle)
             .multiplyScalar(Math.min(1.85 / size.x, 1.065 / size.y))
-    if (kind !== 'two_wheelers') return { scene, size, offset, angle, clips, fixtures }
+    if (kind !== 'two_wheelers') return { scene, size, offset, angle, clips, fixtures, materials }
     const seat = anchor('Seat'),
         hand = anchor('HandlerRightSocket'),
         crank = anchor('PedalsGeo'),
@@ -170,6 +251,7 @@ function prepare(
         offset,
         angle,
         clips,
+        materials,
         bike,
     }
 }
@@ -179,7 +261,12 @@ function prepare(
 const soleCache = new WeakMap<SkinnedMesh['geometry'], number[]>()
 // Integrate the supporting foot's backwards travel over the *whole* clip.
 // Gen2 clips contain multiple steps and their stance speed is not uniform.
-function measureStride(body: Object3D, clip: AnimationClip, angle: number) {
+async function measureStride(
+    body: Object3D,
+    clip: AnimationClip,
+    angle: number,
+    signal: AbortSignal,
+) {
     const feet = ['crl_foot__L', 'crl_foot__R'].map((name) => body.getObjectByName(name))
     if (!feet[0] || !feet[1]) throw new Error('Missing foot bone')
     const mixer = new AnimationMixer(body)
@@ -187,11 +274,20 @@ function measureStride(body: Object3D, clip: AnimationClip, angle: number) {
     // The clips have different lengths. Include each original keyframe and
     // two intermediate poses so the distance table follows the actual spline.
     const frames = 3 * Math.max(...clip.tracks.map((track) => track.times.length - 1))
-    const samples = Array.from({ length: frames }, (_, i) => {
+    const samples: Vector3[][] = []
+    let deadline = performance.now() + 3
+    for (let i = 0; i < frames; i++) {
+        if (performance.now() >= deadline) {
+            await yieldFrame()
+            signal.throwIfAborted()
+            deadline = performance.now() + 3
+        }
         action.time = (clip.duration * i) / frames
         mixer.update(0)
-        return feet.map((foot) => foot!.getWorldPosition(new Vector3()).applyAxisAngle(up, angle))
-    })
+        samples.push(
+            feet.map((foot) => foot!.getWorldPosition(new Vector3()).applyAxisAngle(up, angle)),
+        )
+    }
     mixer.stopAllAction()
     mixer.uncacheRoot(body)
     const floor = Math.min(...samples.flat().map((foot) => foot.y))
@@ -247,11 +343,12 @@ function measureStride(body: Object3D, clip: AnimationClip, angle: number) {
         },
     }
 }
-function gait(body: Object3D, template: Template) {
+function gait(body: Object3D, template: Template, id: number) {
     const { clips, angle, strides } = template
     if (!strides) return
     const [walking, running] = strides
-    let phase = 0,
+    const offset = MathUtils.euclideanModulo(id * 0.618033989, 1)
+    let phase = offset,
         previous = 0,
         lastTime = -Infinity,
         moving = 0,
@@ -261,17 +358,8 @@ function gait(body: Object3D, template: Template) {
     body.updateMatrixWorld(true)
     body.traverse((mesh) => {
         if (!(mesh instanceof SkinnedMesh)) return
-        let indices = soleCache.get(mesh.geometry)
-        if (!indices) {
-            const samples: number[] = []
-            for (let i = 0; i < mesh.geometry.attributes.position.count; i++) {
-                if (mesh.getVertexPosition(i, point).applyMatrix4(mesh.matrixWorld).y < 0.035)
-                    samples.push(i)
-            }
-            indices = samples.filter((_, i) => i % Math.ceil(samples.length / 60) === 0)
-            soleCache.set(mesh.geometry, indices)
-        }
-        if (indices.length) soles.push({ mesh, indices })
+        const indices = soleCache.get(mesh.geometry)
+        if (indices?.length) soles.push({ mesh, indices })
     })
     const mixer = new AnimationMixer(body)
     const actions = clips.map((c) => mixer.clipAction(c).play())
@@ -290,7 +378,7 @@ function gait(body: Object3D, template: Template) {
             const stride = scale * MathUtils.lerp(walking.stride, running.stride, run)
             phase = MathUtils.euclideanModulo(phase + (travel - previous) / stride, 1)
             previous = travel
-            actions[0].time = time % clips[0].duration
+            actions[0].time = (time + offset * clips[0].duration) % clips[0].duration
             const walkShift = walking.sample(phase, actions[1])
             const runShift = running.sample(phase, actions[2])
             body.position.z = Math.sign(angle) * (actions[1].weight * walkShift + run * runShift)
@@ -315,11 +403,12 @@ function gait(body: Object3D, template: Template) {
     }
 }
 
-function instance(template: Template) {
+function instance(template: Template, id: number, factory: boolean) {
     const root = new Group(),
         basis = new Group(),
         body = clone(template.scene)
-    const walk = gait(body, template)
+    template.materials.apply(body, id, factory)
+    const walk = gait(body, template, id)
     const wheels: {
         node: Object3D
         rest: Quaternion
@@ -391,10 +480,12 @@ type Instance = ReturnType<typeof instance>
 const spin = new Quaternion()
 
 export class ModelLibrary {
-    constructor(private folder?: ActorFolder) {}
+    constructor(private folder?: ActorFolder) {
+        decoderUsers++
+    }
     private read(path: string) {
         const file = this.folder?.files.get(path)
-        if (this.folder && !file) throw Error('Missing local model')
+        if (this.folder && !file && !path.startsWith(bundled)) throw Error('Missing local model')
         return load(path, this.abort.signal, file)
     }
     group = new Group()
@@ -437,12 +528,20 @@ export class ModelLibrary {
         })
     }
     private requestedAnimations = false
-    async start() {
-        const paths = this.folder?.paths ?? actorPaths(await this.remoteManifest())
+    async start(bundledOnly = false) {
+        let paths: ActorFolder['paths'] = defaults
+        if (!bundledOnly && this.folder) paths = this.folder.paths
+        else if (!bundledOnly && !demo) {
+            paths = await this.remoteManifest()
+                .then(actorPaths)
+                .catch(() => defaults)
+        }
+        if (this.abort.signal.aborted) return
         this.animationFiles = paths.animations
-        this.available.pedestrians = paths.pedestrians
-        this.available.vehicles = paths.vehicles
-        this.available.two_wheelers = paths.two_wheelers
+        for (const kind of Object.keys(this.available) as Category[]) {
+            this.available[kind] = paths[kind].length ? paths[kind] : defaults[kind]
+        }
+        useFleet.setState({ vehicles: this.available.vehicles, detail: paths.detail })
     }
     private async remoteManifest(): Promise<AssetManifest> {
         const response = await fetch(new URL('assets/manifest', apiBase), {
@@ -469,19 +568,22 @@ export class ModelLibrary {
     }
     private async request(path: string, kind: Category) {
         const signal = this.abort.signal
-        const clips = kind === 'pedestrians' ? await (this.clips ??= this.motions()) : []
+        const embedded = kind === 'pedestrians' && path.startsWith(bundled)
+        const external =
+            kind === 'pedestrians' && !embedded ? await (this.clips ??= this.motions()) : []
         if (signal.aborted) return
-        const { scene } = await this.read(path)
+        const { scene, animations } = await this.read(path)
+        const clips = embedded ? animations : external
         try {
             await yieldFrame()
-            const model = !signal.aborted && prepare(scene, kind, clips, path)
+            const model = !signal.aborted && (await prepare(scene, kind, clips, path, signal))
             if (!model) return
             if (kind === 'pedestrians') {
                 model.strides = []
                 for (const clip of clips.slice(1)) {
                     await yieldFrame()
                     if (signal.aborted) return
-                    model.strides.push(measureStride(scene, clip, model.angle))
+                    model.strides.push(await measureStride(scene, clip, model.angle, signal))
                 }
             }
             this.templates.set(path, model)
@@ -489,14 +591,16 @@ export class ModelLibrary {
             if (!this.templates.has(path)) release(scene)
         }
     }
-    headlight(id: number) {
-        return this.instances.get(id)?.template.fixtures?.origin
+    fixtures(id: number) {
+        return this.instances.get(id)?.template.fixtures
     }
     bikeFit(id: number) {
         const actor = this.instances.get(id)
         return actor?.hasRider ? undefined : actor?.template.bike
     }
+    private buildBudget = 0
     begin() {
+        this.buildBudget = 3
         for (const item of this.instances.values()) item.root.visible = false
     }
     show(
@@ -515,34 +619,38 @@ export class ModelLibrary {
         const category = human ? 'pedestrians' : bike ? 'two_wheelers' : 'vehicles'
         const files = this.available[category]
         const range = pose.position.distanceToSquared(camera)
-        if (!files.length || range > (human ? 90 : bike ? 72 : 105) ** 2) return false
-        const key = files[(e.id - 1) % files.length]
-        const people = this.available.pedestrians
-        const close = nearEgo || range < (bike ? 55 : 32) ** 2
-        const passenger =
-            !human && close && people.length
-                ? people[(e.id - 1) % Math.min(2, people.length)]
-                : undefined
-        if (passenger && !this.requested.has(passenger)) this.enqueue(passenger, 'pedestrians')
-        const template = this.templates.get(key)
-        if (!template) {
-            // Only request a model the first time an actor enters its near field.
-            if (!this.requested.has(key)) this.enqueue(key, category)
-            return false
-        }
         let item = this.instances.get(e.id)
+        const distance = (human ? 90 : bike ? 72 : 105) + (item ? 10 : 0)
+        if (!files.length || range > distance ** 2) return false
+        const key =
+            e.kind === 'EgoVehicle' ? vehicleModel(files, e.id) : files[(e.id - 1) % files.length]
+        const people = this.available.pedestrians
+        const close = nearEgo || range < ((bike ? 55 : 32) + (item?.hasRider ? 5 : 0)) ** 2
+        const passenger =
+            human || !close || !people.length
+                ? undefined
+                : bike && people[0].startsWith(bundled)
+                  ? stock('cyclist')
+                  : people[(e.id - 1) % people.length]
+        if (passenger && !this.requested.has(passenger)) this.enqueue(passenger, 'pedestrians')
+        if (!this.requested.has(key)) this.enqueue(key, category)
+        // Keep the previous exterior until its replacement is ready to mount.
+        const template = (this.buildBudget > 0 && this.templates.get(key)) || item?.template
+        if (!template) return false
         if (item && item.template !== template) {
             this.remove(e.id, item)
             item = undefined
         }
         if (!item) {
-            item = instance(template)
+            const start = performance.now()
+            item = instance(template, e.id, e.kind === 'EgoVehicle')
             this.instances.set(e.id, item)
             this.group.add(item.root)
             item.root.name = key
             item.root.traverse((o) => {
                 o.userData.actor = e.id
             })
+            this.buildBudget -= performance.now() - start
         }
         const { root, wheels, walk, lamps } = item
         lamps?.(e, lowBeam, blink)
@@ -556,11 +664,15 @@ export class ModelLibrary {
             if (bike) root.scale.setScalar(Math.min(length / size.x, 1.065 / size.y))
             else root.scale.set(length / size.x, e.height / size.y, width / size.z)
         }
-        if (!human)
-            item.hasRider = item.occupy(
-                passenger ? this.templates.get(passenger) : undefined,
-                travel,
-            )
+        if (!human) {
+            const occupant = passenger ? this.templates.get(passenger) : undefined
+            const creating = occupant && !item.hasRider
+            if (!creating || this.buildBudget > 0) {
+                const start = creating ? performance.now() : 0
+                item.hasRider = item.occupy(occupant, travel)
+                if (creating) this.buildBudget -= performance.now() - start
+            }
+        }
         for (const w of wheels) {
             w.node.quaternion
                 .copy(w.rest)
@@ -587,10 +699,20 @@ export class ModelLibrary {
         for (const [id, item] of this.instances) if (!item.root.visible) this.remove(id, item)
     }
     dispose() {
+        if (this.abort.signal.aborted) return
         this.abort.abort()
+        if (useFleet.getState().vehicles === this.available.vehicles)
+            useFleet.setState({ vehicles: [], detail: undefined })
+        if (--decoderUsers === 0) {
+            decoder?.useWorkers(0)
+            decoder = undefined
+        }
         this.progress?.finish()
         for (const [id, item] of this.instances) this.remove(id, item)
-        for (const model of this.templates.values()) release(model.scene)
+        for (const model of this.templates.values()) {
+            release(model.scene)
+            model.materials.dispose()
+        }
         this.templates.clear()
     }
 }

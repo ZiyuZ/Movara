@@ -1,3 +1,4 @@
+import { DrivingKeys } from './DrivingKeys'
 import { useActorFolder, selectActorFolder } from '@/store/actorAssets'
 import { notify } from '@/store/notices'
 import { demo } from '@/wasm/transport'
@@ -61,7 +62,8 @@ function ActorFiles() {
                     {t('Local models')}
                     {paths &&
                         ' · ' +
-                            (paths.vehicles.length +
+                            (Number(!!paths.detail) +
+                                paths.vehicles.length +
                                 paths.two_wheelers.length +
                                 paths.pedestrians.length)}
                 </span>
@@ -89,7 +91,7 @@ function ActorFiles() {
                     paths ? useActorFolder.setState({ folder: undefined }) : picker.current?.click()
                 }
             >
-                {paths ? t('Unload models') : t('Choose CARLA folder')}
+                {paths ? t('Unload models') : t('Choose model folder')}
             </Button>
         </div>
     )
@@ -235,19 +237,17 @@ export function Settings() {
                                     onChange={(windows) => save({ windows })}
                                 />
                             )}
-                            {demo ? (
-                                <ActorFiles />
-                            ) : (
-                                <Choice
-                                    label={t('3D models')}
-                                    value={p.modelQuality}
-                                    options={[
-                                        ['auto', t('Automatic')],
-                                        ['geometry', t('Simple geometry')],
-                                    ]}
-                                    onChange={(modelQuality) => save({ modelQuality })}
-                                />
-                            )}
+                            <Choice
+                                label={t('3D models')}
+                                value={p.modelQuality}
+                                options={[
+                                    ['auto', t('Automatic')],
+                                    ['bundled', t('Bundled')],
+                                    ['geometry', t('Simple geometry')],
+                                ]}
+                                onChange={(modelQuality) => save({ modelQuality })}
+                            />
+                            {p.modelQuality === 'auto' && <ActorFiles />}
                             <h4>{t('Map')}</h4>
                             <label className="setting-row">
                                 {t('Orthographic by default')}
@@ -318,12 +318,7 @@ export function Settings() {
                             </h4>
                             <p>{t('Pad bindings')}</p>
                             <h4>{t('Driving keys')}</h4>
-                            <p>
-                                {t(
-                                    'W · Throttle    S · Brake    A/D · Steer    R · Reverse    Space · Emergency brake',
-                                )}
-                            </p>
-                            <p>{t('Indicator keys')}</p>
+                            <DrivingKeys />
                         </TabsContent>
                     </Tabs>
                 </DialogContent>

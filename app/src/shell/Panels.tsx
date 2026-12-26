@@ -1,3 +1,11 @@
+import { useFleet } from '@/store/actorAssets'
+import {
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+} from '@/components/ui/select'
 import { demo } from '@/wasm/transport'
 import { WaitChain } from '@/simulation/WaitChain'
 import { notify, report } from '@/store/notices'
@@ -239,6 +247,61 @@ export function Outline({ data }: { data: WorkspaceData }) {
     )
 }
 
+const vehicleNames: Record<string, string> = {
+    volkswagen_passat_b5: 'VW Passat B5',
+    audietron: 'Audi e-tron',
+    toyotaprius: 'Toyota Prius',
+    bmwgrantourer: 'BMW Gran Tourer',
+    audia2: 'Audi A2',
+    citroenc3: 'Citroën C3',
+    nissanmicra: 'Nissan Micra',
+    'family-sedan': 'Sedan',
+    hatchback: 'Hatchback',
+    suv: 'SUV',
+}
+
+function VehicleAppearance({ id, ego }: { id: number; ego: boolean }) {
+    const { t } = useTranslation()
+    const { vehicles, preferred, detail } = useFleet()
+    const choices = detail ? [detail, ...vehicles] : vehicles
+    if (!vehicles.length) return null
+    const name = (path: string) => {
+        const key = path.slice(path.lastIndexOf('/') + 1, -4)
+        return path.startsWith('assets/cc0/') ? t(vehicleNames[key]) : vehicleNames[key]
+    }
+    const original = vehicles[(id - 1) % vehicles.length]
+    if (!ego) return <Property label={t('Vehicle model')} value={name(original)} />
+    return (
+        <div className="flex items-center justify-between gap-2 my-1">
+            <span className="text-muted-foreground">{t('Vehicle model')}</span>
+            <Select
+                value={preferred && choices.includes(preferred) ? preferred : 'auto'}
+                onValueChange={(v) =>
+                    useFleet.setState({ preferred: v === 'auto' ? undefined : v })
+                }
+            >
+                <SelectTrigger
+                    className="min-w-0 text-xs"
+                    size="sm"
+                    aria-label={t('Vehicle model')}
+                >
+                    <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                    <SelectItem value="auto">
+                        {t('Auto')} · {name(original)}
+                    </SelectItem>
+                    {choices.map((path) => (
+                        <SelectItem key={path} value={path}>
+                            {name(path)}
+                        </SelectItem>
+                    ))}
+                </SelectContent>
+            </Select>
+        </div>
+    )
+}
+
 function Property({ label, value }: { label: string; value: ReactNode }) {
     return (
         <div className="property">
@@ -386,7 +449,10 @@ export function Inspector({ data }: { data: WorkspaceData }) {
                                     />
                                     {e.rider && (
                                         <>
-                                            <Property label={t('Rider class')} value={t(e.rider.kind)} />
+                                            <Property
+                                                label={t('Rider class')}
+                                                value={t(e.rider.kind)}
+                                            />
                                             {companion != null && (
                                                 <Property
                                                     label={t('Companion')}
@@ -405,19 +471,29 @@ export function Inspector({ data }: { data: WorkspaceData }) {
                                                 />
                                             )}
                                             {e.rider.borrowing && (
-                                                <Property label={t('Road position')} value={t('Across the lane line')} />
+                                                <Property
+                                                    label={t('Road position')}
+                                                    value={t('Across the lane line')}
+                                                />
                                             )}
-                                            <Property label={t('Desired pace')} value={`${(e.rider.desired_speed_mps * 3.6).toFixed(1)} km/h`} />
-                                            <Property label={t('Lateral position')} value={`${e.rider.offset_m.toFixed(2)} m`} />
+                                            <Property
+                                                label={t('Desired pace')}
+                                                value={`${(e.rider.desired_speed_mps * 3.6).toFixed(1)} km/h`}
+                                            />
+                                            <Property
+                                                label={t('Lateral position')}
+                                                value={`${e.rider.offset_m.toFixed(2)} m`}
+                                            />
                                         </>
                                     )}
                                     {e.kind === 'Pedestrian' || e.kind === 'Cyclist' ? (
                                         <Property
                                             label={t('Activity')}
                                             value={t(
-                                                e.rider?.action ?? (e.pedestrian_behavior
-                                                    ? Object.keys(e.pedestrian_behavior)[0]
-                                                    : e.kind),
+                                                e.rider?.action ??
+                                                    (e.pedestrian_behavior
+                                                        ? Object.keys(e.pedestrian_behavior)[0]
+                                                        : e.kind),
                                             )}
                                         />
                                     ) : (
@@ -426,7 +502,13 @@ export function Inspector({ data }: { data: WorkspaceData }) {
                                                 label={t('Steering')}
                                                 value={`${((180 * e.steering_angle) / Math.PI).toFixed(1)}°`}
                                             />
-                                            {(mode === 'simulate' || mode === 'drive') && (
+                                            {drive && (
+                                                <VehicleAppearance
+                                                    id={e.id}
+                                                    ego={e.id === f?.ego_entity_id}
+                                                />
+                                            )}
+                                            {mode === 'simulate' && (
                                                 <Takeover data={data} vehicle={e} />
                                             )}
                                             {mode === 'simulate' &&
@@ -551,18 +633,6 @@ export function Inspector({ data }: { data: WorkspaceData }) {
                                 <Takeover data={data} vehicle={candidate} />
                             </section>
                         )}
-                        {drive && e?.kind !== 'Pedestrian' && e?.kind !== 'Cyclist' && (
-                            <section>
-                                <h4>{t('Keyboard controls')}</h4>
-                                <Property label={t('Throttle')} value="W · ↑" />
-                                <Property label={t('Brake')} value="S · ↓" />
-                                <Property label={t('Steering')} value="A/D · ←/→" />
-                                <Property label={t('Turn indicators')} value="Q / E" />
-                                <Property label={t('Hazard lights')} value="H" />
-                                <Property label={t('Reverse')} value="R" />
-                                <Property label={t('Emergency brake')} value={t('Space')} />
-                            </section>
-                        )}
                     </>
                 )}
             </ScrollArea>
@@ -578,7 +648,9 @@ export function Status({ data }: { data: WorkspaceData }) {
         <footer>
             <span className={data.health.isSuccess ? 'online' : 'offline'}>
                 {data.health.isSuccess
-                    ? demo ? t('Local simulation') : t('Server online')
+                    ? demo
+                        ? t('Local simulation')
+                        : t('Server online')
                     : data.health.isLoading
                       ? t('Connecting')
                       : t('Server offline')}

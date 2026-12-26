@@ -2,6 +2,8 @@ import { create } from 'zustand'
 import type { AssetManifest } from '@/generated'
 import { catalog } from '@/lib/actorCatalog'
 
+export const passat = 'volkswagen_passat_b5.glb'
+
 export function actorPaths(manifest: AssetManifest) {
     const paths = (kind: keyof typeof catalog) =>
         catalog[kind].flatMap((name) =>
@@ -10,6 +12,7 @@ export function actorPaths(manifest: AssetManifest) {
     const animations = paths('animations')
     return {
         animations,
+        detail: manifest.vehicles.find((path) => path.endsWith('/' + passat)),
         pedestrians: animations.length === catalog.animations.length ? paths('pedestrians') : [],
         vehicles: paths('vehicles'),
         two_wheelers: paths('two_wheelers'),
@@ -35,6 +38,11 @@ export function selectActorFolder(list: FileList) {
     for (const file of list) {
         if (!file.name.endsWith('.glb')) continue
         const path = '/' + file.webkitRelativePath
+        if (file.name === passat && path.includes('/vehicles/')) {
+            files.set(path, file)
+            manifest.vehicles.push(path)
+            continue
+        }
         for (const kind of Object.keys(catalog) as (keyof typeof catalog)[]) {
             if (!path.includes('/' + kind + '/') || !catalog[kind].includes(file.name.slice(0, -4)))
                 continue
@@ -43,8 +51,28 @@ export function selectActorFolder(list: FileList) {
         }
     }
     const paths = actorPaths(manifest)
-    if (!paths.vehicles.length && !paths.pedestrians.length && !paths.two_wheelers.length)
+    if (
+        !paths.detail &&
+        !paths.vehicles.length &&
+        !paths.pedestrians.length &&
+        !paths.two_wheelers.length
+    )
         return false
     useActorFolder.setState({ folder: { paths, files } })
     return true
+}
+
+// The local or bundled library can change while a run is live. A visual choice
+// never changes the simulation vehicle, footprint, or authority.
+export const useFleet = create<{
+    vehicles: string[]
+    detail?: string
+    preferred?: string
+}>(() => ({ vehicles: [] }))
+
+export function vehicleModel(vehicles: string[], id: number) {
+    const { preferred, detail } = useFleet.getState()
+    return preferred && (preferred === detail || vehicles.includes(preferred))
+        ? preferred
+        : vehicles[(id - 1) % vehicles.length]
 }

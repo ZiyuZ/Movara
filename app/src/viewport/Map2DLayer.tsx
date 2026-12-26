@@ -357,9 +357,9 @@ function MapSymbols({ view, center, amount }: MapProps & { amount: React.RefObje
             for (const e of snap.entities) {
                 while (j < prev.length && prev[j].id < e.id) j++
                 const { yaw } = interpolate(
-                    prev[j]?.id === e.id ? prev[j].pose : e.pose,
-                    e.pose,
-                    sample.alpha,
+                    prev[j]?.id === e.id ? prev[j] : e,
+                    e,
+                    sample,
                     center,
                     position,
                 )

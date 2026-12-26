@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
-import type { ClientRole, Mode } from '@/generated'
+import type { ClientRole, Mode, ModelQuality } from '@/generated'
 
 export type LightingQuality = 'performance' | 'balanced' | 'high' | 'ultra'
 
@@ -11,7 +11,7 @@ interface Preferences {
     city: boolean
     scenery: 'project' | 'procedural'
     windows: 'auto' | 'on' | 'off'
-    modelQuality: 'auto' | 'geometry'
+    modelQuality: ModelQuality
     ortho: boolean
     scale: boolean
     clock: Mode

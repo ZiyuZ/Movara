@@ -23,6 +23,8 @@ class Glass {
     readonly map = new CanvasTexture(this.field.canvas)
     private drops: Drop[] = []
     private grid = new Int32Array(128 * 69)
+    // Water carried along each rubber blade, bucketed from heel to tip.
+    private blades = pivots.map(() => new Float32Array(48))
     private cycle = 0
     private rest = 0
     private previousRain = 0
@@ -42,6 +44,7 @@ class Glass {
     }
     reset() {
         this.drops.length = 0
+        for (const blade of this.blades) blade.fill(0)
         this.cycle = this.rest = this.pending = 0
         this.previousRain = 0
         this.seed = 7
@@ -131,32 +134,50 @@ class Glass {
         drops.length = count
         if (wiping) {
             film.save()
-            for (const x of pivots) {
+            for (const [i, x] of pivots.entries()) {
                 const y = 561
+                const load = this.blades[i]
+                // The same sweep removes old film and collects the intercepted
+                // beads. Dry wipes must not create water.
                 film.beginPath()
                 film.arc(x, y, radius * 0.57, Math.PI + low - 0.018, Math.PI + high + 0.018)
                 film.lineWidth = radius * 0.86
-                film.strokeStyle = '#000600'
+                film.strokeStyle = 'black'
                 film.stroke()
-                // Thin residual lines follow the wiping arc and fade with the film.
-                film.strokeStyle = '#002600'
-                film.lineWidth = 1.4
-                for (const r of [0.31, 0.53, 0.54, 0.82, 0.95]) {
-                    film.beginPath()
-                    film.arc(x, y, radius * r, Math.PI + low, Math.PI + high)
-                    film.stroke()
-                }
-                // Drop removal uses the very same annular sector as the blade.
                 let kept = 0
                 for (const drop of drops) {
                     const u = x - drop.x,
                         v = y - drop.y
                     const a = Math.atan2(v, u),
                         d = Math.hypot(u, v) / radius
-                    if (a >= low - 0.018 && a <= high + 0.018 && d >= 0.14 && d <= 1) continue
-                    drops[kept++] = drop
+                    if (a >= low - 0.018 && a <= high + 0.018 && d >= 0.14 && d <= 1) {
+                        const index = Math.round(((d - 0.14) * (load.length - 1)) / 0.86)
+                        load[index] = Math.min(1, load[index] + drop.radius ** 3 / 78)
+                    } else drops[kept++] = drop
                 }
                 drops.length = kept
+                // Surface tension spreads water into adjacent sections, with a
+                // slight outward bias. Only wet rubber leaves fine trailing arcs.
+                const decay = Math.exp(-dt * 3.1)
+                const spread = 1 - Math.exp(-dt * 12)
+                let previousLoad = 0
+                for (let j = 0; j < load.length; j++) {
+                    const current = load[j]
+                    load[j] =
+                        decay *
+                        (current * (1 - spread) +
+                            spread * (previousLoad * 0.62 + (load[j + 1] ?? 0) * 0.38))
+                    previousLoad = current
+                    if (load[j] < 0.035) continue
+                    const r = radius * (0.14 + (0.86 * j) / (load.length - 1))
+                    film.globalAlpha = Math.min(1, load[j] * 1.8)
+                    film.lineWidth = 0.8 + load[j]
+                    film.strokeStyle = '#0b4800'
+                    film.beginPath()
+                    film.arc(x, y, r, Math.PI + low, Math.PI + high)
+                    film.stroke()
+                }
+                film.globalAlpha = 1
             }
             film.restore()
         }
@@ -174,10 +195,23 @@ class Glass {
             const theta = angle(this.cycle)
             field.save()
             field.lineCap = 'round'
-            for (const x of pivots) {
+            for (const [i, x] of pivots.entries()) {
                 const y = 561,
                     dx = Math.cos(theta) * radius,
                     dy = Math.sin(theta) * radius
+                // A broken ridge of water travels immediately ahead of the blade.
+                const side = ((this.cycle < 0.5 ? 1 : -1) * 6) / radius
+                const load = this.blades[i]
+                for (let j = 0; j < load.length; j++) {
+                    if (load[j] < 0.03) continue
+                    const t = 0.14 + (0.86 * j) / (load.length - 1)
+                    const u = x - t * dx + side * dy,
+                        v = y - t * dy - side * dx
+                    const r = 2 + 5 * load[j]
+                    field.globalAlpha = Math.min(1, load[j] * 2)
+                    field.drawImage(this.bead.canvas, u - r, v - r, 2 * r, 2 * r)
+                }
+                field.globalAlpha = 1
                 field.strokeStyle = '#0000ff'
                 field.lineWidth = 5
                 field.beginPath()
@@ -198,6 +232,7 @@ class Glass {
             field.restore()
             if (this.cycle >= 1) {
                 this.cycle = 0
+                for (const blade of this.blades) blade.fill(0)
                 this.rest = wiper === 'Auto' ? Math.max(0, 2.4 - 4 * rain) : 0
             }
         }
@@ -220,7 +255,10 @@ export function windshield(renderer: WebGPURenderer, scene: Scene, camera: Camer
         field.sample(p.add(dx)).r.sub(field.sample(p.sub(dx)).r),
         field.sample(p.add(dy)).r.sub(field.sample(p.sub(dy)).r),
     )
-    const bent = p.add(slope.mul(vec2(0.012, 0.021)))
+    // The thick centre and steep meniscus bend rays by different amounts.
+    // Sample the actual view for the small inverted highlights in each bead.
+    const bending = slope.mul(vec2(0.016, 0.028)).mul(field.r.mul(1.7).add(0.85))
+    const bent = p.add(bending)
     const center = mix(source.rgb, source.sample(bent).rgb, field.r.mul(3).saturate())
     const fringe = field.g.mul(0.55).add(slope.length().mul(0.42)).saturate()
     const blur = source
@@ -231,7 +269,10 @@ export function windshield(renderer: WebGPURenderer, scene: Scene, camera: Camer
         .mul(0.25)
     const rim = smoothstep(0.17, 0.98, slope.y.negate().add(slope.x.mul(0.21)))
     // Glass rims pick up incident sky and streetlights. Keep them dark in unlit streets.
-    const reflection = blur.add(center).mul(0.38).add(0.034)
+    const reflection = source
+        .sample(p.sub(bending.mul(2.8)))
+        .rgb.mul(0.48)
+        .add(blur.mul(0.21))
     const water = mix(center, blur, fringe)
         .mul(field.r.mul(-0.18).add(1))
         .add(blur.mul(fringe.mul(0.55)))

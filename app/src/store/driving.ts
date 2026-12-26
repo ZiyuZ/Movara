@@ -1,4 +1,5 @@
 import { notify } from '@/store/notices'
+import { KeyboardAxes } from './keyboardAxes'
 import { useGamepad } from './gamepad'
 import { diagnostic } from '@/i18n'
 import { create } from 'zustand'
@@ -29,9 +30,14 @@ const bindings = [
 const editable =
     'input,textarea,select,[contenteditable=true],[role=combobox],[role=slider],[role=menu],[role=listbox],[role=dialog]'
 
-// Input is held by the host. Send edges rather than repeating keys or waiting for a rendered frame.
+// Send key edges immediately. Sample sustained pressure independently of incoming frames.
 // A passive second window must never replace another driver's input with its own idle state.
 export function keyboard(client: SessionClient) {
+    const axes = new KeyboardAxes()
+    let keyTimer: number | undefined
+    let elapsed = 0
+    let runningSince: number | undefined
+    const keyTime = () => elapsed + (runningSince === undefined ? 0 : performance.now() - runningSince)
     const keys = new Set<string>()
     let driver: number | undefined, run: string | undefined
     let active = false,
@@ -60,12 +66,20 @@ export function keyboard(client: SessionClient) {
         if (reverseSource === 'gamepad') reverseSource = undefined
         pad = neutral
     }
+    function clearKeyboard() {
+        window.clearInterval(keyTimer)
+        keyTimer = undefined
+        keys.clear()
+        axes.clear()
+    }
     function invalidate() {
         stopSampling()
         reverseSource = undefined
         indicator = 'Off'
         epoch++
-        keys.clear()
+        clearKeyboard()
+        elapsed = 0
+        runningSince = undefined
         pending = active = locked = false
         queued = driver = run = undefined
         useInput.setState(neutral)
@@ -103,7 +117,7 @@ export function keyboard(client: SessionClient) {
         void transmit(control)
     }
     const release = () => {
-        keys.clear()
+        clearKeyboard()
         stopSampling()
         reverseSource = undefined
         indicator = 'Off'
@@ -139,16 +153,29 @@ export function keyboard(client: SessionClient) {
         const signal = signals.get(e.code)
         if (signal && down) toggleSignal(signal, 'keyboard')
         if (e.code === 'KeyR' && !down) return
-        mix(e.code === 'KeyR' ? 'keyboard' : undefined)
+        sampleKeys(e.code === 'KeyR' ? 'keyboard' : undefined)
+    }
+    function sampleKeys(toggle?: 'keyboard') {
+        if (blocked() || locked || driver === undefined) return release()
+        axes.sample(keys, keyTime())
+        mix(toggle)
+        const sampling =
+            runningSince !== undefined &&
+            (axes.steer || (axes.throttle && axes.throttle < 1) || (axes.brake && axes.brake < 1))
+        if (sampling && keyTimer === undefined)
+            keyTimer = window.setInterval(sampleKeys, 1000 / 30)
+        else if (!sampling && keyTimer !== undefined) {
+            window.clearInterval(keyTimer)
+            keyTimer = undefined
+        }
     }
     function mix(toggle?: 'keyboard' | 'gamepad') {
-        const has = (a: string, b: string) => Number(keys.has(a) || keys.has(b))
-        const brake = Math.max(pad.brake, keys.has('Space') ? 1 : has('KeyS', 'ArrowDown') * 0.7)
+        const brake = Math.max(pad.brake, axes.brake)
         const prev = useInput.getState()
         if (toggle) reverseSource = reverseSource ? undefined : toggle
         const reverse = reverseSource !== undefined
-        const throttle = brake ? 0 : Math.max(pad.throttle, has('KeyW', 'ArrowUp'))
-        const steer = has('KeyA', 'ArrowLeft') - has('KeyD', 'ArrowRight') || pad.steer
+        const throttle = brake ? 0 : Math.max(pad.throttle, axes.throttle)
+        const steer = Math.round(axes.steer * 1000) / 1000 || pad.steer
         if (
             prev.turn_signal !== indicator ||
             prev.reverse !== reverse ||
@@ -207,12 +234,13 @@ export function keyboard(client: SessionClient) {
     function sync(f: Frame) {
         const ui = useUI.getState()
         const id = f.ego_entity_id
+        const car = f.snapshot.entities.find((e) => e.id === id)
         const next =
             !f.faulted &&
             ui.role !== 'observer' &&
             f.session_id === ui.sessionId &&
             id !== null &&
-            f.snapshot.entities.some((e) => e.id === id && e.control_mode === 'ExternalControl')
+            car?.control_mode === 'ExternalControl'
                 ? id
                 : undefined
         if (run !== f.run_id || next !== driver) {
@@ -222,7 +250,21 @@ export function keyboard(client: SessionClient) {
         }
         locked = !!f.snapshot.active_contacts.length
         if (locked) release()
-        else schedule()
+        else if (driver !== undefined && car && 'Rectangle' in car.footprint) {
+            axes.motion(car.speed, car.footprint.Rectangle.length)
+            // A pause must not build up pressure. In lockstep only explicit steps
+            // advance the clock, regardless of time spent inspecting the scene.
+            if (f.mode === 'lockstep') {
+                const previous = elapsed
+                elapsed = f.sim_time * 1000
+                if (keys.size && elapsed !== previous) sampleKeys()
+            } else if (f.paused !== (runningSince === undefined)) {
+                elapsed = keyTime()
+                runningSince = f.paused ? undefined : performance.now()
+                if (keys.size) sampleKeys()
+            }
+            schedule()
+        }
     }
     const focus = () => {
         if (blocked()) release()

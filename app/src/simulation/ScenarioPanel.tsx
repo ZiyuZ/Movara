@@ -1,11 +1,10 @@
 import { report } from '@/store/notices'
 import { useRef, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useWeather } from './WeatherPresets'
 import { useTranslation } from 'react-i18next'
 import { LiveEvents } from '@/events/LiveEvents'
 import { useWritable } from '@/shell/Interventions'
 import type { WorkspaceData } from '@/shell/useWorkspace'
-import { getTrafficPlans } from '@/api/http'
 import { WeatherFields, WalkingFields } from '@/traffic/Fields'
 import type { EnvironmentState, Frame } from '@/generated'
 import '@/traffic/traffic.css'
@@ -21,13 +20,8 @@ export function ScenarioPanel({
 }) {
     const { t } = useTranslation()
     const writable = useWritable()
-    const id = frame.project_id
-    const query = useQuery({
-        queryKey: ['traffic', id],
-        queryFn: () => getTrafficPlans(id),
-        staleTime: 60000,
-    })
-    const weather = query.data?.weather
+    const query = useWeather(frame.project_id)
+    const weather = query.data
     if (!weather) return <p className="p-3">{query.isError ? t('Request failed') : t('Loading')}</p>
 
     return (

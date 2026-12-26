@@ -1,3 +1,4 @@
+import type { WetLights } from './wetLights'
 import { sampleForRender } from './pose'
 import type { Scans } from './streetAssets'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
@@ -27,7 +28,8 @@ export function RoadNetworkMesh({
     layers,
     site,
     scans,
-}: MapProps & Layers & { site?: SitePlan; scans?: Scans }) {
+    reflections,
+}: MapProps & Layers & { site?: SitePlan; scans?: Scans; reflections?: WetLights }) {
     const land = useMemo(() => (site ? siteTexture(site) : undefined), [site])
     useEffect(
         () => () => {
@@ -63,8 +65,8 @@ export function RoadNetworkMesh({
         terrain: grass,
         road,
     } = useMemo(
-        () => groundNodes(stone, lawn, land, scans, wearMap),
-        [stone, lawn, land, scans, wearMap],
+        () => groundNodes(stone, lawn, land, scans, wearMap, reflections),
+        [stone, lawn, land, scans, wearMap, reflections],
     )
     const terrain = useRef<MeshStandardNodeMaterial>(null)
     useFrame(({ camera, clock }) => {
@@ -121,7 +123,11 @@ export function RoadNetworkMesh({
                     </bufferGeometry>
                     {i === 0 ? (
                         <Standard
-                            key={(land?.illumination.uuid ?? '') + scans?.asphalt.uuid}
+                            key={
+                                (land?.illumination.uuid ?? '') +
+                                scans?.asphalt.uuid +
+                                Boolean(reflections)
+                            }
                             {...road}
                             side={DoubleSide}
                         />

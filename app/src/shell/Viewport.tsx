@@ -193,7 +193,8 @@ function ViewTools({ editor }: { editor?: WorkspaceData['road'] }) {
     const showScale = usePreferences((s) => s.scale)
     const { view, street, projection } = useCamera()
     const follow = view === 'chase' || view === 'hood'
-    const { entityId, junctionId } = useUI()
+    const { entityId, junctionId, mode, egoEntityId } = useUI()
+    if (follow && mode === 'drive' && (egoEntityId != null || entityId != null)) return null
     return (
         <>
             <div

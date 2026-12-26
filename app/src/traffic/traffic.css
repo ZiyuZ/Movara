@@ -89,10 +89,6 @@
 .traffic-fields .field:has([data-disabled]) {
     opacity: 0.55;
 }
-.weather-presets button[aria-pressed='true'] {
-    background: var(--primary);
-    color: var(--primary-foreground);
-}
 .trial-table {
     width: 100%;
     font-size: 11px;

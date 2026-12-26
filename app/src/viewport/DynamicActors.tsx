@@ -1,6 +1,6 @@
+import type { WetLights } from './wetLights'
 import { useActorFolder } from '@/store/actorAssets'
 import { tireSpray } from './tireSpray'
-import { demo } from '@/wasm/transport'
 import { initInstanceColors } from './instanceColors'
 import { usePreferences } from '@/store/preferences'
 import { ModelLibrary, type BikeFit } from './models'
@@ -759,21 +759,27 @@ function lowBeams() {
     }
 }
 
-export function DynamicActors({ center, active }: { center: Vector3; active: boolean }) {
+export function DynamicActors({
+    center,
+    active,
+    reflections,
+}: {
+    center: Vector3
+    active: boolean
+    reflections?: WetLights
+}) {
     const folder = useActorFolder((s) => s.folder)
     const quality = usePreferences((s) => s.modelQuality)
     const running = useUI((s) => s.mode === 'drive' || s.mode === 'simulate')
     const [models, setModels] = useState<ModelLibrary>()
     useEffect(() => {
-        if ((demo && !folder) || quality !== 'auto' || !running) {
+        if (quality === 'geometry' || !running) {
             setModels(undefined)
             return
         }
         const library = new ModelLibrary(folder)
         setModels(library)
-        void library.start().catch(() => {
-            /* Offline or no optional library. */
-        })
+        void library.start(quality === 'bundled')
         return () => library.dispose()
     }, [quality, running, folder])
     const spray = useMemo(tireSpray, [])
@@ -794,6 +800,7 @@ export function DynamicActors({ center, active }: { center: Vector3; active: boo
             mode === 'simulate' || mode === 'drive' ? sampleForRender(clock.elapsedTime) : undefined
         for (const m of actors.meshes.values()) m.count = 0
         beams.reset()
+        reflections?.reset(camera)
         models?.begin()
         if (!sample) {
             spray.mesh.visible = false
@@ -823,7 +830,7 @@ export function DynamicActors({ center, active }: { center: Vector3; active: boo
             const e = entities[k]
             while (i < previous.length && previous[i].id < e.id) i++
             const a = previous[i]?.id === e.id ? previous[i] : e
-            const pose = interpolate(a.pose, e.pose, alpha, center, root.position)
+            const pose = interpolate(a, e, sample, center, root.position)
             if (e.pedestrian_behavior) {
                 const lift = recorder.curbFraction(to, k)
                 const start = a === e ? lift : recorder.curbFraction(from, i)
@@ -852,7 +859,8 @@ export function DynamicActors({ center, active }: { center: Vector3; active: boo
                 e.kind !== 'Cyclist'
             ) {
                 const { length, width } = e.footprint.Rectangle
-                if (lowBeam) beams.add(root, length, width, e.height, 0, models?.headlight(e.id))
+                if (lowBeam)
+                    beams.add(root, length, width, e.height, 0, models?.fixtures(e.id)?.origin)
                 continue
             }
             const b = recorder.phase(to, k) ?? 0
@@ -885,16 +893,30 @@ export function DynamicActors({ center, active }: { center: Vector3; active: boo
                     a.steering_angle + (e.steering_angle - a.steering_angle) * alpha,
                     lowBeam,
                 )
-            if (lowBeam && 'Rectangle' in e.footprint && e.kind !== 'Cyclist') {
+            if ('Rectangle' in e.footprint && e.kind !== 'Cyclist' && distance2 < 60 ** 2) {
                 const { length, width } = e.footprint.Rectangle
-                beams.add(
-                    root,
-                    length,
-                    width,
-                    e.height,
-                    tracked === e ? 0 : distance2,
-                    models?.headlight(e.id),
-                )
+                const lamps = models?.fixtures(e.id)
+                if (distance2 < 48 ** 2)
+                    reflections?.offer(
+                        root,
+                        camera.position,
+                        length,
+                        width,
+                        e.height,
+                        e.brake_light,
+                        lowBeam,
+                        lamps?.origin,
+                        lamps?.rear,
+                    )
+                if (lowBeam)
+                    beams.add(
+                        root,
+                        length,
+                        width,
+                        e.height,
+                        tracked === e ? 0 : distance2,
+                        lamps?.origin,
+                    )
             }
             const hit = hasContact(active_contacts, e.id)
             if (hit || (!tracked && (selection === e.id || e.kind === 'EgoVehicle'))) {

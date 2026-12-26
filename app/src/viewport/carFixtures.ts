@@ -95,58 +95,98 @@ function occupant() {
 }
 // Resolve the fixture slots once on import. SkeletonUtils copies the group
 // hierarchy in order and shares geometry/materials with the template.
-export function fitCar(scene: Group, fit: Fit, center: Vector3, size: Vector3) {
+export function fitCar(
+    scene: Group,
+    fit: Fit | undefined,
+    center: Vector3,
+    size: Vector3,
+    glass?: Map<string, BufferGeometry>,
+) {
     const slot = scene.children.length
     const group = new Group()
-    group.position.copy(center)
+    if (fit) group.position.copy(center)
     const driver = occupant()
-    driver.position.set(...fit.seat)
-    const wheel = new Mesh(
-        new TorusGeometry(0.17, 0.016, 6, 32).rotateY(1.26).translate(0.37, -0.3, 0),
-        new MeshStandardMaterial({ color: '#252326' }),
-    )
-    wheel.position.copy(driver.position)
-    group.add(driver, wheel)
-    function lamp(name: string, color: Color, panels: BufferGeometry[]) {
+    if (fit) driver.position.set(...fit.seat)
+    else driver.position.copy(scene.getObjectByName('DriverSeat')!.position)
+    group.add(driver)
+    if (!glass) {
+        const wheel = new Mesh(
+            new TorusGeometry(0.17, 0.016, 6, 32).rotateY(1.26).translate(0.37, -0.3, 0),
+            new MeshStandardMaterial({ color: '#252326' }),
+        )
+        wheel.position.copy(driver.position)
+        group.add(wheel)
+    }
+    // Bundled meshes have pre-cut lens sections. Imported cars use their
+    // measured shell profiles for the same six lamp channels.
+    function panel(name: string) {
+        const original = glass?.get(name)
+        if (original) return original
+        const mesh = scene.getObjectByName(name)
+        if (!(mesh instanceof Mesh)) throw Error('Missing lens: ' + name)
+        return mesh.geometry as BufferGeometry
+    }
+    function lamp(name: string, color: Color, panels?: BufferGeometry[]) {
         const mesh = new Mesh(
-            mergeGeometries(panels),
+            panels ? mergeGeometries(panels) : panel(name),
             new MeshBasicMaterial({
                 color,
-                vertexColors: true,
+                vertexColors: !!panels,
                 side: DoubleSide,
                 polygonOffset: true,
                 polygonOffsetFactor: -1,
                 polygonOffsetUnits: -1,
             }),
         )
-        for (const g of panels) g.dispose()
+        panels?.forEach((g) => g.dispose())
         mesh.name = name
         mesh.visible = false
         group.add(mesh)
         return group.children.length - 1
     }
-    const pair = (strip: Strip) => [-1, 1].map((side) => lens(strip, side))
-    const brake = lamp('Brake', new Color(11, 0.042, 0.01), pair(fit.brake))
-    const tail = lamp('Running', new Color(2.1, 0.012, 0.004), pair(fit.brake))
-    const reverse = lamp('Reverse', new Color(3.3, 3.5, 3.8), pair(fit.reverse))
-    const beam = lamp('LowBeam', new Color(7, 8, 9.5), pair(fit.beam))
+    const pair = (strip?: Strip) => strip && [-1, 1].map((side) => lens(strip, side))
+    const brake = lamp('Brake', new Color(11, 0.042, 0.01), pair(fit?.brake))
+    const tail = lamp('Brake', new Color(2.1, 0.012, 0.004), pair(fit?.brake))
+    const reverse = lamp('Reverse', new Color(3.3, 3.5, 3.8), pair(fit?.reverse))
+    const beam = lamp('LowBeam', new Color(7, 8, 9.5), pair(fit?.beam))
     const [left, right] = [-1, 1].map((side) =>
-        lamp(side < 0 ? 'LeftSignal' : 'RightSignal', new Color(8, 1.65, 0.012), [
-            lens(fit.turn, side),
-            lens(fit.frontTurn, side),
-        ]),
+        lamp(
+            side < 0 ? 'LeftSignal' : 'RightSignal',
+            new Color(8, 1.65, 0.012),
+            fit && [lens(fit.turn, side), lens(fit.frontTurn, side)],
+        ),
     )
+    const stop =
+        !fit && scene.getObjectByName('Stop') ? lamp('Stop', new Color(9, 0.02, 0.01)) : undefined
     scene.add(group)
-    // Beam origin in normalized vehicle coordinates, from the middle lens section.
-    const [inner, outer, y0, y1] = fit.beam
-    const origin = new Vector3(
-        (fit.beam[9] + fit.beam[10]) / 2,
-        (y0 + y1 + size.y) / 2,
-        (inner + outer) / 2,
-    ).divide(size)
+    // Use the middle lens section in normalized vehicle coordinates.
+    function centerOf(strip: Strip) {
+        const [inner, outer, y0, y1] = strip
+        return new Vector3(
+            (strip[9] + strip[10]) / 2,
+            (y0 + y1 + size.y) / 2,
+            (inner + outer) / 2,
+        ).divide(size)
+    }
+    function midpoint(name: string) {
+        const geometry = panel(name)
+        geometry.computeBoundingBox()
+        const bounds = geometry.boundingBox!
+        let inner = Infinity
+        const positions = geometry.getAttribute('position')
+        for (let i = 0; i < positions.count; i++)
+            inner = Math.min(inner, Math.abs(positions.getZ(i)))
+        const mid = bounds.getCenter(new Vector3()).sub(center)
+        mid.y += size.y / 2
+        mid.z = (bounds.max.z + inner) / 2
+        return mid.divide(size)
+    }
+    const origin = fit ? centerOf(fit.beam) : midpoint('LowBeam'),
+        rear = fit ? centerOf(fit.brake) : midpoint('Brake')
     function bind(body: Object3D) {
         const lamps = body.children[slot].children
         return (e: EntitySnapshot, lowBeam: boolean, blink: boolean) => {
+            if (stop !== undefined) lamps[stop].visible = e.brake_light
             lamps[brake].visible = e.brake_light
             lamps[tail].visible = lowBeam && !e.brake_light
             lamps[reverse].visible = e.reverse_light
@@ -155,5 +195,5 @@ export function fitCar(scene: Group, fit: Fit, center: Vector3, size: Vector3) {
             lamps[right].visible = blink && e.right_blinker
         }
     }
-    return { origin, bind, driver: (body: Object3D) => body.children[slot].children[0] }
+    return { origin, rear, bind, driver: (body: Object3D) => body.children[slot].children[0] }
 }
