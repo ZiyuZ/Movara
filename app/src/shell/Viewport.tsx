@@ -1,7 +1,7 @@
 import { downloadSize } from '@/lib/bytes'
 import { useDownloads } from '@/store/downloads'
 import { ProfileChart } from '@/road/ProfileChart'
-import { useLoading, usePreparation } from '@/store/loading'
+import { preparingView, useLoading, usePreparation } from '@/store/loading'
 import { useTranslation } from 'react-i18next'
 import { diagnostic } from '@/i18n'
 import { Collision } from './Interventions'
@@ -75,7 +75,7 @@ function Welcome({ data }: { data: WorkspaceData }) {
 function LoadingProgress() {
     const { t } = useTranslation()
     const { owner, phase, loaded, total } = useLoading()
-    const preparing = usePreparation((s) => s.active)
+    const preparing = usePreparation(preparingView)
     const { received, total: bytes, pending } = useDownloads()
     const show = owner && !preparing
     return (
@@ -293,7 +293,9 @@ function ViewTools({ editor }: { editor?: WorkspaceData['road'] }) {
 
 function Preparation() {
     const { t } = useTranslation()
-    const { active, phase, progress } = usePreparation()
+    const preparation = usePreparation()
+    const { phase, progress } = preparation.weather ?? preparation
+    const active = preparingView(preparation)
     const waiting = useUI((s) => s.waitingForView && !s.paused && !s.faulted)
     const { received, total, pending } = useDownloads()
     const assets = phase === 'Loading materials and trees'
@@ -301,7 +303,12 @@ function Preparation() {
         pending > 0 &&
         (assets || phase === 'Loading project model' || phase === 'Building city layout')
     const fraction = total ? Math.min(received / total, 1) : pending ? 0 : 1
-    const percent = assets ? 39 + Math.floor(fraction * 23) : progress
+    const percent =
+        preparation.weather && preparation.active
+            ? 83 + Math.floor(progress * 0.16)
+            : assets
+              ? 39 + Math.floor(fraction * 23)
+              : progress
     const label = assets
         ? fraction === 1
             ? 'Processing materials'
@@ -343,9 +350,13 @@ function Preparation() {
                 {active && (
                     <button
                         className="pointer-events-auto mt-2 text-[11px] text-primary hover:underline"
-                        onClick={() => setProjection('2d')}
+                        onClick={() =>
+                            preparation.weather
+                                ? usePreferences.setState({ enhancedWeather: false })
+                                : setProjection('2d')
+                        }
                     >
-                        {t('Return to 2D')}
+                        {preparation.weather ? t('Use standard weather') : t('Return to 2D')}
                     </button>
                 )}
             </div>

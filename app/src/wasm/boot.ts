@@ -1,10 +1,10 @@
+import { currentLanguage } from '@/i18n/language'
 import '@/store/theme'
 import { downloadSize } from '@/lib/bytes'
 import { bind, type Progress, type Startup } from './transport'
 import './boot.css'
 
-const saved = localStorage.getItem('movara.language')
-const zh = saved === 'zh' || (!saved && navigator.language.startsWith('zh'))
+const zh = currentLanguage() === 'zh'
 const labels = zh
     ? {
           download: '下载仿真引擎',

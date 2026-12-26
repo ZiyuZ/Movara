@@ -4,7 +4,7 @@ import { useRoad } from '@/road/useRoad'
 import { useTraffic } from '@/traffic/useTraffic'
 import { usePreferences } from '@/store/preferences'
 import { i18n } from '@/i18n'
-import { usePreparation } from '@/store/loading'
+import { preparingView, usePreparation } from '@/store/loading'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { connectWorkspace } from '@/api/workspace'
@@ -37,7 +37,7 @@ export function useWorkspace() {
     useEffect(() => connectWorkspace(cache), [cache])
     const ui = useUI()
     const { projectId, sessionId, role, mode, project, join, runId } = ui
-    const preparing = usePreparation((s) => s.active)
+    const preparing = usePreparation(preparingView)
     const file = useRef<HTMLInputElement>(null)
     const [attempt, retry] = useState(0)
     const { client, driving } = useMemo(() => {

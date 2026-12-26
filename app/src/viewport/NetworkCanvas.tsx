@@ -204,7 +204,7 @@ function Network({
     const active = transition.active && !ortho
     const amount = transition.amount
     // Compilation finishes before the renderer has displayed its first street frame.
-    // Optional vehicle models and weather continue streaming after the first usable view.
+    // Optional vehicle models continue streaming after the first usable view.
     useFrame(() => {
         if (!warm || presented) return
         if (!street || amount.current >= 1) markPresented(true)

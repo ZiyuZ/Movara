@@ -2,26 +2,29 @@ import i18n from 'i18next'
 import { initReactI18next } from 'react-i18next'
 import { en } from './en'
 import { zh } from './zh'
+import { currentLanguage, languagePreference, saveLanguage } from './language'
 
-const key = 'movara.language'
-const saved = localStorage.getItem(key)
-const lng =
-    saved === 'zh' || saved === 'en' ? saved : navigator.language.startsWith('zh') ? 'zh' : 'en'
 i18n.on('languageChanged', (language) => {
     document.documentElement.lang = language === 'zh' ? 'zh-CN' : 'en'
 })
 void i18n.use(initReactI18next).init({
     resources: { en: { translation: en }, zh: { translation: zh } },
-    lng,
+    lng: currentLanguage(),
     fallbackLng: 'en',
     keySeparator: false,
     nsSeparator: false,
     interpolation: { escapeValue: false },
 })
 export function changeLanguage(language: string) {
-    localStorage.setItem(key, language)
-    void i18n.changeLanguage(language)
+    saveLanguage(language)
+    void i18n.changeLanguage(currentLanguage())
 }
+function followBrowser() {
+    if (languagePreference() === 'auto') void i18n.changeLanguage(currentLanguage())
+}
+window.addEventListener('languagechange', followBrowser)
+if (import.meta.hot) import.meta.hot.dispose(() => window.removeEventListener('languagechange', followBrowser))
+
 export function diagnostic(reason: unknown) {
     const message = (reason instanceof Error ? reason.message : String(reason)).replace(
         /^(?:(?:invalid state transition(?: for entity \d+)?|map validation failed|invalid parameter(?: [^:]+)?|edit \d+):\s*)+/i,

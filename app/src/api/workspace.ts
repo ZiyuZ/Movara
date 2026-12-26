@@ -19,7 +19,7 @@ import {
 import { cameraReady, capture, rendered, settled, viewportState } from '@/store/viewport'
 import { frameBuffer } from '@/store/frameBuffer'
 import { usePreferences, useBackend } from '@/store/preferences'
-import { usePreparation, useLoading } from '@/store/loading'
+import { preparingView, usePreparation, useLoading } from '@/store/loading'
 import { changeLanguage } from '@/i18n'
 import { chooseTheme } from '@/store/theme'
 import { apiBase, getSession, roadState, projects } from './http'
@@ -156,7 +156,7 @@ async function execute(cache: QueryClient, c: ViewCommand, signal: AbortSignal) 
                 await waitFor(() => {
                     stable =
                         ready(cache) &&
-                        !usePreparation.getState().active &&
+                        !preparingView(usePreparation.getState()) &&
                         !useLoading.getState().owner &&
                         settled()
                             ? stable + 1

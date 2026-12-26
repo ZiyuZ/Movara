@@ -1,3 +1,5 @@
+import { usePreparation } from '@/store/loading'
+import { languagePreference } from '@/i18n/language'
 import { DrivingKeys } from './DrivingKeys'
 import { useActorFolder, selectActorFolder } from '@/store/actorAssets'
 import { notify } from '@/store/notices'
@@ -17,6 +19,36 @@ import { useBackend, usePreferences } from '@/store/preferences'
 import { useUI } from '@/store/uiStore'
 import { changeLanguage } from '@/i18n'
 import { Hint } from './Actions'
+
+function WeatherStatus() {
+    const { t } = useTranslation()
+    const weather = usePreparation((s) => s.weather)
+    const backend = useBackend((s) => s.name)
+    return (
+        <span className="block text-xs text-muted-foreground" role="status">
+            {weather ? (
+                <>
+                    {t(weather.phase)} · <span className="font-mono">{weather.progress}%</span>
+                    <span
+                        className="mt-0.5 block h-0.5 overflow-hidden bg-muted"
+                        role="progressbar"
+                        aria-label={t(weather.phase)}
+                        aria-valuenow={weather.progress}
+                    >
+                        <span
+                            className="block h-full origin-left bg-primary transition-transform"
+                            style={{ transform: `scaleX(${weather.progress / 100})` }}
+                        />
+                    </span>
+                </>
+            ) : backend === 'WebGL2' ? (
+                t('Standard weather on WebGL2')
+            ) : (
+                t('3D only · Volumetric clouds, shadows and precipitation')
+            )}
+        </span>
+    )
+}
 
 function Choice<T extends string>({
     label,
@@ -98,7 +130,7 @@ function ActorFiles() {
 }
 
 export function Settings() {
-    const { t, i18n } = useTranslation()
+    const { t } = useTranslation()
     const [open, setOpen] = useState(false)
     const preference = useTheme((s) => s.preference)
     const pad = useGamepad((s) => s.pad)
@@ -160,8 +192,9 @@ export function Settings() {
                             />
                             <Choice
                                 label={t('Language')}
-                                value={i18n.language}
+                                value={languagePreference()}
                                 options={[
+                                    ['auto', t('Follow browser')],
                                     ['en', 'English'],
                                     ['zh', '简体中文'],
                                 ]}
@@ -193,13 +226,7 @@ export function Settings() {
                             <label className="setting-row">
                                 <span>
                                     {t('Enhanced weather')}
-                                    <span className="block text-xs text-muted-foreground">
-                                        {backend === 'WebGL2'
-                                            ? t('Standard weather on WebGL2')
-                                            : t(
-                                                  '3D only · Volumetric clouds, shadows and precipitation',
-                                              )}
-                                    </span>
+                                    <WeatherStatus />
                                 </span>
                                 <Switch
                                     aria-label={t('Enhanced weather')}

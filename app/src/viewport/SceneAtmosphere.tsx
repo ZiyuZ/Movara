@@ -2,7 +2,7 @@ import { rainGround } from './rainGround'
 import { notify } from '@/store/notices'
 import { Color as DustTint } from 'three'
 import i18n from 'i18next'
-import { startLoading, usePreparation } from '@/store/loading'
+import { usePreparation, type WeatherPhase } from '@/store/loading'
 import { MapBlend } from './transition'
 import type { Skies } from './streetAssets'
 import { useMemo, useRef, useLayoutEffect, useState } from 'react'
@@ -36,61 +36,63 @@ import type { makeWeather } from './allWeather'
 
 type EnhancedWeather = Awaited<ReturnType<typeof makeWeather>>
 
+function fallback(error: unknown) {
+    usePreferences.setState({ enhancedWeather: false })
+    notify(
+        'warning',
+        i18n.t('Enhanced weather unavailable. Using standard weather.'),
+        String(error),
+    )
+}
+
 function useEnhancedWeather(
     camera: PerspectiveCamera,
-    preparing: boolean,
     groundAt: ReturnType<typeof rainGround>,
+    solar: Vector3,
 ) {
     const renderer = useThree((s) => s.gl)
+    const clock = useThree((s) => s.clock)
     const enabled = usePreferences((s) => s.enhancedWeather)
     const native = useBackend((s) => s.name === 'WebGPU')
+    const street = useCamera((s) => s.street)
     const [weather, setWeather] = useState<EnhancedWeather>()
-    function fallback(error: unknown) {
-        setWeather(undefined)
-        notify(
-            'warning',
-            i18n.t('Enhanced weather unavailable. Using standard weather.'),
-            String(error),
-        )
-    }
+    const requested = enabled && native && (street || !!weather?.presented)
     useLayoutEffect(() => {
-        if (!enabled || !native || preparing || !(renderer instanceof WebGPURenderer)) return
+        if (!requested || !(renderer instanceof WebGPURenderer)) return
         const gpu = renderer
-        let retired = false
+        const controller = new AbortController()
+        const { signal } = controller
         let instance: EnhancedWeather | undefined
+        function report(phase: WeatherPhase, progress: number) {
+            if (!signal.aborted) usePreparation.setState({ weather: { phase, progress } })
+        }
         async function load() {
-            const progress = startLoading('Loading enhanced weather')
             try {
+                report('Loading enhanced weather', 2)
+                await new Promise(requestAnimationFrame)
+                signal.throwIfAborted()
                 const { makeWeather } = await import('./allWeather')
-                if (retired) return
-                instance = await makeWeather(gpu, camera, groundAt)
-                if (retired) instance.dispose()
+                signal.throwIfAborted()
+                instance = await makeWeather(gpu, camera, groundAt, signal, report, () => [
+                    clock.elapsedTime,
+                    usePreferences.getState().lighting,
+                    solar,
+                ])
+                if (signal.aborted) instance.dispose()
                 else setWeather(instance)
             } catch (error) {
-                if (!retired) fallback(error)
-            } finally {
-                progress.finish()
+                if (!signal.aborted) fallback(error)
             }
         }
-        // A preference change while the street is asleep must not fetch any assets.
-        const stop = useCamera.subscribe((s) => {
-            if (s.street) {
-                stop()
-                void load()
-            }
-        })
-        if (useCamera.getState().street) {
-            stop()
-            void load()
-        }
+        void load()
         return () => {
-            retired = true
-            stop()
+            controller.abort()
+            usePreparation.setState({ weather: undefined })
             setWeather(undefined)
             instance?.dispose()
         }
-    }, [enabled, native, preparing, renderer, camera, groundAt])
-    return { weather: enabled && native ? weather : undefined, fallback }
+    }, [requested, renderer, camera, groundAt, clock, solar])
+    return { weather: requested ? weather : undefined, pending: requested && !weather }
 }
 
 const gold = new Color('#ffab5b'),
@@ -170,7 +172,8 @@ export function SceneAtmosphere({
     useLayoutEffect(() => () => environment.map.dispose(), [environment])
     const quality = usePreferences((s) => s.lighting)
     const groundAt = useMemo(() => rainGround(ground, floor), [ground, floor])
-    const { weather, fallback } = useEnhancedWeather(perspective, preparing, groundAt)
+    const uniforms = useMemo(skyNodes, [])
+    const { weather, pending } = useEnhancedWeather(perspective, groundAt, uniforms.solar.value)
     const sun = useMemo(() => {
         const source = sunlight(quality)
         if (weather) Object.assign(source.light, { colorNode: weather.lightColor })
@@ -190,7 +193,6 @@ export function SceneAtmosphere({
     useLayoutEffect(() => () => reflections.dispose(), [reflections])
     const scene = useThree((s) => s.scene)
     const dome = useRef<Object3D>(null)
-    const uniforms = useMemo(skyNodes, [])
     useLayoutEffect(() => {
         if (!(gl instanceof WebGPURenderer)) throw new Error('Missing WebGPU renderer')
         const render =
@@ -214,31 +216,54 @@ export function SceneAtmosphere({
             scene.fogNode = null
         }
     }, [active, scene, reflections, uniforms])
-    // Precompile with the actual fog, lighting and MRT layout. While the compiler
-    // yields, keep the live map on the canvas, outside the street render pass.
+    // Include the selected sky in the first compile. Later weather changes need
+    // the same asynchronous pass because they also alter street reflections.
     useLayoutEffect(() => {
-        if (!preparing || !(gl instanceof WebGPURenderer)) return
+        if (pending || !active || !(gl instanceof WebGPURenderer)) return
+        if (!preparing && (!weather || weather.compiled)) return
         let cancelled = false
         const frame = requestAnimationFrame(async () => {
             const map = scene.getObjectByName('map')
+            const visible = map?.visible ?? false
             const target = gl.getRenderTarget(),
                 mrt = gl.getMRT()
             try {
                 if (map) map.visible = false
                 pipeline.current?.bindForCompile()
-                let last = 85
+                const report = (fraction: number) => {
+                    if (cancelled) return
+                    if (weather) {
+                        const progress = 60 + Math.floor(fraction * 36)
+                        if (usePreparation.getState().weather?.progress !== progress)
+                            usePreparation.setState({
+                                weather: { phase: 'Updating reflections and shadows', progress },
+                            })
+                    } else {
+                        const progress = 85 + Math.floor(fraction * 13)
+                        if (usePreparation.getState().progress !== progress)
+                            usePreparation.setState({ progress })
+                    }
+                }
+                report(0)
                 const work = gl.compileAsync(scene, perspective, null, (event) => {
-                    if (cancelled || !event.total) return
-                    const progress = 85 + Math.floor((13 * event.loaded) / event.total)
-                    if (last !== progress) usePreparation.setState({ progress })
-                    last = progress
+                    if (event.total) report(event.loaded / event.total)
                 })
                 // Restore the interactive map as soon as Three captures the pass state.
                 gl.setRenderTarget(target)
                 gl.setMRT(mrt)
-                if (map) map.visible = true
+                if (map) map.visible = visible
                 await work
+                if (!cancelled && weather) {
+                    weather.compiled = true
+                    usePreparation.setState({
+                        weather: { phase: 'Rendering first frame', progress: 98 },
+                    })
+                }
             } catch (error) {
+                if (!cancelled && weather) {
+                    fallback(error)
+                    return
+                }
                 const recover = useBackend.getState().recover
                 if (!cancelled && recover) recover()
                 else if (!cancelled)
@@ -247,8 +272,8 @@ export function SceneAtmosphere({
                 if (!cancelled) {
                     gl.setRenderTarget(target)
                     gl.setMRT(mrt)
-                    if (map) map.visible = true
-                    compiled()
+                    if (map) map.visible = visible
+                    if (preparing && (!weather || weather.compiled)) compiled()
                 }
             }
         })
@@ -256,7 +281,7 @@ export function SceneAtmosphere({
             cancelled = true
             cancelAnimationFrame(frame)
         }
-    }, [preparing, compiled, gl, perspective, scene, quality])
+    }, [preparing, pending, weather, active, compiled, gl, perspective, scene, quality])
     const target = sun.light.target
     const forward = useMemo(() => new Vector3(), [])
     const adapted = useRef(false)
@@ -293,7 +318,7 @@ export function SceneAtmosphere({
         breeze.value = sky.wind_intensity
         leafSun.value.copy(uniforms.solar.value)
         leafLight.value = (0.12 + 0.88 * noon) * (1 - cloud * 0.76) * day
-        if (weather && camera === perspective) {
+        if (weather?.compiled && !weather.presenting && camera === perspective && !preparing) {
             try {
                 weather.update(
                     clock.elapsedTime,
@@ -303,7 +328,6 @@ export function SceneAtmosphere({
                     light.intensity,
                 )
             } catch (error) {
-                weather.dispose()
                 fallback(error)
             }
         }
@@ -367,6 +391,9 @@ export function SceneAtmosphere({
     })
     // Keep the map on its direct path, without film grading or extra render targets.
     useFrame(({ camera, clock }) => {
+        // Keep the last frame on screen while the offscreen passes own the renderer.
+        // Do not fill the GPU queue with copies of a costly first frame.
+        if (pending || (weather && (!weather.compiled || weather.presenting))) return
         if (preparing) {
             const map = scene.getObjectByName('map')
             if (map instanceof Scene) gl.render(map, camera)
@@ -410,6 +437,16 @@ export function SceneAtmosphere({
             else gl.render(scene, camera)
         }
         if (active && gl instanceof WebGPURenderer) blend.draw(gl, scene, camera, amount.current)
+        if (active && weather && !weather.presented && camera === perspective) {
+            void weather.present().then(
+                () => {
+                    if (!weather.signal.aborted) usePreparation.setState({ weather: undefined })
+                },
+                (error) => {
+                    if (!weather.signal.aborted) fallback(error)
+                },
+            )
+        }
     }, 1)
     return (
         <>

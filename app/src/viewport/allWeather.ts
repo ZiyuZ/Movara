@@ -1,8 +1,9 @@
-import { createWeather, createWeatherSky, createPrecipitation } from 'allweatherjs'
+import { createWeather, createWeatherSky, createPrecipitation, prepareSky } from 'allweatherjs'
 import { createCloudShadow } from 'allweatherjs/shadow-gpu'
 import { Color, MathUtils, Scene, type PerspectiveCamera, type Vector3 } from 'three'
 import { type Node, NodeMaterial, type WebGPURenderer } from 'three/webgpu'
 import { float, uniform, texture, cameraViewMatrix, vec4, smoothstep } from 'three/tsl'
+import type { WeatherPhase } from '@/store/loading'
 import type { LightingQuality } from '@/store/preferences'
 import { useCamera } from '@/store/camera'
 import { sampleForRender } from './pose'
@@ -26,14 +27,89 @@ const climate = () =>
         seed,
     })
 
+// AllWeather creates its private shadow, ray-march and resolve passes on the
+// first update. Collect just that submission without changing the live renderer.
+// Each pass must compile with its own target and finish before its consumer.
+function skyPasses(renderer: WebGPURenderer) {
+    type Pass = Parameters<WebGPURenderer['render']>
+    const passes: { args: Pass; target: ReturnType<WebGPURenderer['getRenderTarget']> }[] = []
+    let collecting = true
+    const methods = new Map<PropertyKey, unknown>()
+    const capture = (...args: Pass) => passes.push({ args, target: renderer.getRenderTarget() })
+    const skyRenderer = new Proxy(renderer, {
+        get(target, key) {
+            if (collecting && key === 'render') return capture
+            if (methods.has(key)) return methods.get(key)
+            const value = Reflect.get(target, key)
+            if (typeof value !== 'function') return value
+            const bound = value.bind(target)
+            methods.set(key, bound)
+            return bound
+        },
+    })
+    return {
+        skyRenderer,
+        async prepare(signal: AbortSignal, progress: (fraction: number) => void) {
+            collecting = false
+            const previous = renderer.getRenderTarget()
+            const mrt = renderer.getMRT()
+            const depth = renderer.depth
+            const restore = () => {
+                renderer.depth = depth
+                renderer.setRenderTarget(previous)
+                renderer.setMRT(mrt)
+            }
+            signal.addEventListener('abort', restore, { once: true })
+            try {
+                renderer.setMRT(null)
+                for (const [i, { args, target }] of passes.entries()) {
+                    signal.throwIfAborted()
+                    // compileAsync uses renderer.depth, render uses the target's depth.
+                    // Match them to avoid compiling a second pipeline on the first draw.
+                    renderer.depth = target?.depthBuffer ?? depth
+                    renderer.setRenderTarget(target)
+                    await renderer.compileAsync(...args)
+                    signal.throwIfAborted()
+                    renderer.render(...args)
+                    await submitted(renderer)
+                    progress((i + 1) / passes.length)
+                }
+            } finally {
+                signal.removeEventListener('abort', restore)
+                if (!signal.aborted) restore()
+                passes.length = 0
+            }
+        },
+    }
+}
+
+async function submitted({ backend }: WebGPURenderer) {
+    if (
+        'device' in backend &&
+        typeof GPUDevice !== 'undefined' &&
+        backend.device instanceof GPUDevice
+    )
+        await backend.device.queue.onSubmittedWorkDone()
+}
+
 export async function makeWeather(
     renderer: WebGPURenderer,
     camera: PerspectiveCamera,
     groundAt: (x: number, z: number) => number,
+    signal: AbortSignal,
+    report: (phase: WeatherPhase, percent: number) => void,
+    initial: () => [number, LightingQuality, Vector3],
 ) {
     // Keep the asynchronous construction detached from the live scene.
     const layer = new Scene()
-    const clouds = await createWeatherSky({ scene: layer, renderer, camera })
+    report('Preparing clouds', 10)
+    const fields = await prepareSky()
+    signal.throwIfAborted()
+    const { skyRenderer, prepare } = skyPasses(renderer)
+    report('Preparing sky lighting', 25)
+    await new Promise(requestAnimationFrame)
+    signal.throwIfAborted()
+    const clouds = await createWeatherSky({ scene: layer, renderer: skyRenderer, camera, fields })
     // The street pipeline also writes normals and roughness. Route sky colour
     // through Three's normal output path so it fills every bound target.
     const material = clouds.sky.material
@@ -118,7 +194,17 @@ export async function makeWeather(
             particles = undefined
         }
     }
-    return {
+    const instance = {
+        compiled: false,
+        presenting: false,
+        presented: false,
+        signal,
+        async present() {
+            instance.presenting = true
+            await submitted(renderer)
+            instance.presenting = false
+            instance.presented = true
+        },
         layer,
         lightColor,
         reflection,
@@ -127,5 +213,17 @@ export async function makeWeather(
             particles?.dispose()
             clouds.dispose()
         },
+    }
+    try {
+        await new Promise(requestAnimationFrame)
+        signal.throwIfAborted()
+        update(...initial(), new Color(), 0)
+        await prepare(signal, (fraction) =>
+            report('Preparing sky lighting', 30 + Math.floor(30 * fraction)),
+        )
+        return instance
+    } catch (error) {
+        instance.dispose()
+        throw error
     }
 }

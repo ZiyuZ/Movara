@@ -1,10 +1,6 @@
 import { create } from 'zustand'
 
-type Phase =
-    | 'Initializing renderer'
-    | 'Loading street scene'
-    | 'Loading 3D assets'
-    | 'Loading enhanced weather'
+type Phase = 'Initializing renderer' | 'Loading street scene' | 'Loading 3D assets'
 type Progress = { phase: Phase; loaded: number; total: number; owner?: symbol }
 export const useLoading = create<Progress>(() => ({
     phase: 'Initializing renderer',
@@ -59,8 +55,19 @@ type PreparationPhase =
     | 'Processing materials'
     | 'Compiling 3D scene'
     | 'Rendering first frame'
+export type WeatherPhase =
+    | 'Loading enhanced weather'
+    | 'Preparing clouds'
+    | 'Preparing sky lighting'
+    | 'Updating reflections and shadows'
+    | 'Rendering first frame'
 export const usePreparation = create<{
+    weather?: { phase: WeatherPhase; progress: number }
     active: boolean
     phase: PreparationPhase
     progress: number
 }>(() => ({ active: false, phase: 'Loading street scene', progress: 0 }))
+
+export function preparingView(state: ReturnType<typeof usePreparation.getState>) {
+    return state.active || !!state.weather
+}

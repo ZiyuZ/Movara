@@ -31,7 +31,10 @@ declare module 'allweatherjs' {
         setHour(hour: number): void
         update(seconds: number): State
     }
+    type SkyFields = { daylight: Uint8Array; noise: Uint8Array }
+    export function prepareSky(): Promise<SkyFields>
     export function createWeatherSky(options: {
+        fields: SkyFields
         scene: Scene
         renderer: WebGPURenderer
         camera: PerspectiveCamera
