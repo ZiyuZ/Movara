@@ -1,6 +1,8 @@
+import { useActorFolder, selectActorFolder } from '@/store/actorAssets'
+import { notify } from '@/store/notices'
 import { demo } from '@/wasm/transport'
 import { useGamepad } from '@/store/gamepad'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Settings2, Settings as Gear, Monitor, SlidersHorizontal } from 'lucide-react'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
@@ -44,6 +46,51 @@ function Choice<T extends string>({
                     </ToggleGroupItem>
                 ))}
             </ToggleGroup>
+        </div>
+    )
+}
+
+function ActorFiles() {
+    const { t } = useTranslation()
+    const picker = useRef<HTMLInputElement>(null)
+    const paths = useActorFolder((s) => s.folder?.paths)
+    return (
+        <div className="setting-row">
+            <Hint label={t('Local models hint')}>
+                <span>
+                    {t('Local models')}
+                    {paths &&
+                        ' · ' +
+                            (paths.vehicles.length +
+                                paths.two_wheelers.length +
+                                paths.pedestrians.length)}
+                </span>
+            </Hint>
+            <input
+                type="file"
+                hidden
+                webkitdirectory=""
+                multiple
+                ref={picker}
+                onChange={(e) => {
+                    const list = e.currentTarget.files
+                    if (list?.length) {
+                        if (selectActorFolder(list))
+                            usePreferences.setState({ modelQuality: 'auto' })
+                        else notify('warning', t('No compatible models'))
+                    }
+                    e.currentTarget.value = ''
+                }}
+            />
+            <Button
+                size="xs"
+                variant="outline"
+                onClick={() =>
+                    paths ? useActorFolder.setState({ folder: undefined }) : picker.current?.click()
+                }
+            >
+                {paths ? t('Unload models') : t('Choose CARLA folder')}
+            </Button>
         </div>
     )
 }
@@ -171,7 +218,9 @@ export function Settings() {
                                     onChange={(windows) => save({ windows })}
                                 />
                             )}
-                            {!demo && (
+                            {demo ? (
+                                <ActorFiles />
+                            ) : (
                                 <Choice
                                     label={t('3D models')}
                                     value={p.modelQuality}

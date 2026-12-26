@@ -48,6 +48,9 @@ export const sky: Sky = {
     snow: 0,
     dust: 0,
 }
+export function lowBeamsOn() {
+    return sky.sun_elevation_deg < 10 || sky.fog_visibility_m < 180 || sky.rain >= 0.5
+}
 const defaults = { ...sky }
 export const snowCover = uniform(0),
     sandCover = uniform(0)

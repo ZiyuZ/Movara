@@ -1,3 +1,4 @@
+import { useActorFolder } from '@/store/actorAssets'
 import { demo } from '@/wasm/transport'
 import { initInstanceColors } from './instanceColors'
 import { usePreferences } from '@/store/preferences'
@@ -6,7 +7,7 @@ import { curbHeight } from './surfaces'
 import { recorder } from '@/store/recorder'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { extend, useFrame, type ThreeEvent } from '@react-three/fiber'
-import { VehicleGeometry } from './VehicleGeometry'
+import { VehicleGeometry, WheelGeometry } from './VehicleGeometry'
 import {
     SpotLight,
     MathUtils,
@@ -19,25 +20,60 @@ import {
     InstancedMesh,
     Object3D,
     Vector3,
+    Vector2,
 } from 'three'
 import type { EntitySnapshot, RoadHazard } from '@/generated'
 import { toEuler, toThree } from '@/lib/coords'
 import { hasContact } from '@/store/frameBuffer'
-import { sky } from './weather'
+import { lowBeamsOn } from './weather'
 import { selectEntity, useCamera } from '@/store/camera'
 import { useUI } from '@/store/uiStore'
-import { interpolate, sampleForRender } from './pose'
+import { interpolate, observedActor, sampleForRender } from './pose'
 
 const Shell = extend(VehicleGeometry)
+const Wheel = extend(WheelGeometry)
+const jacket = [
+    [0, -0.49],
+    [0.38, -0.49],
+    [0.43, -0.39],
+    [0.39, -0.16],
+    [0.46, 0.13],
+    [0.49, 0.27],
+    [0.454, 0.35],
+    [0.285, 0.421],
+    [0.185, 0.49],
+    [0, 0.49],
+].map(([r, y]) => new Vector2(r, y))
+const basicBike = {
+    seat: new Vector3(-0.15, 0.91, 0),
+    hand: new Vector3(0.44, 1.053, 0.262),
+    crank: new Vector3(0, 0.315, 0),
+}
+const coats = [
+    '#575b61',
+    '#c8b397',
+    '#755448',
+    '#394856',
+    '#637472',
+    '#8b4944',
+    '#c0c4cd',
+    '#264266',
+    '#575e44',
+].map((v) => new Color(v))
+const skinTones = ['#bd8968', '#cf9975', '#a76d50', '#e2b192', '#885738'].map((v) => new Color(v))
+const hairColors = ['#2a2320', '#49352e', '#231e1b', '#695a4d'].map((v) => new Color(v))
 const parts = {
+    jacket: <latheGeometry args={[jacket, 16]} />,
     body: <Shell args={['body']} />,
     cabin: <Shell args={['glass']} />,
     trim: <boxGeometry />,
-    wheel: <cylinderGeometry args={[0.5, 0.5, 1, 16]} />,
+    cylinder: <cylinderGeometry args={[0.5, 0.5, 1, 14]} />,
+    rim: <torusGeometry args={[0.458, 0.042, 4, 16]} />,
+    wheel: <Wheel args={[false]} />,
     lamp: <boxGeometry />,
-    limb: <cylinderGeometry args={[0.5, 0.39, 1, 7]} />,
-    head: <dodecahedronGeometry args={[0.5]} />,
-    tire: <torusGeometry args={[0.46, 0.04, 5, 20]} />,
+    limb: <cylinderGeometry args={[0.47, 0.39, 1, 12]} />,
+    head: <sphereGeometry args={[0.5, 12, 9]} />,
+    tire: <Wheel args={[true]} />,
     cone: <cylinderGeometry args={[0.08, 0.5, 1, 10]} />,
     rubble: <dodecahedronGeometry args={[0.5]} />,
     halo: <ringGeometry args={[0.957, 1, 64]} />,
@@ -45,14 +81,16 @@ const parts = {
 type Part = keyof typeof parts
 const keys = Object.keys(parts) as Part[]
 const capacity = {
+    jacket: 1,
     body: 1,
     cabin: 1,
-    trim: 28,
-    wheel: 8,
+    trim: 32,
+    cylinder: 4,
+    rim: 2,
+    wheel: 4,
     lamp: 10,
-    // A detailed rider has a torso, eight limb segments, hips, head, helmet and two hands.
-    limb: 9,
-    head: 5,
+    limb: 22,
+    head: 19,
     tire: 2,
     cone: 1,
     rubble: 1,
@@ -72,7 +110,7 @@ const jerseys = ['#187f92', '#b94c34', '#3361a0', '#ce8521', '#594c84'].map((c) 
 const deliveryYellow = new Color('#e5a326')
 const sharedBlue = new Color('#1fa5cb')
 const sides = [-1, 1]
-const amberReflector = new Color('#ffc45d')
+const neutral = new Color(1, 1, 1)
 const dark = new Color('#192431'),
     tire = new Color('#16191d')
 const red = new Color(11, 0.08, 0.01),
@@ -81,13 +119,11 @@ const alert = new Color(1, 0.035, 0.01),
     selected = new Color(0.05, 1, 0.84)
 
 const colors = {
-    egoPaint: new Color('#0895cb'),
+    egoPaint: new Color('#386377'),
     plate: new Color('#e4e1d1'),
     tail: new Color('#7f161f'),
     headlight: new Color('#e6f5ff'),
     helmet: new Color('#e5b342'),
-    skin: new Color('#bf8866'),
-    bikeFrame: new Color('#477599'),
     cone: new Color('#ff6615'),
     band: new Color('#fffbe2'),
     debris: new Color('#88482c'),
@@ -101,6 +137,7 @@ class Actors {
     root = new Object3D()
     piece = new Object3D()
 
+    close = true
     id = 0
     bind(key: Part, mesh: InstancedMesh | null) {
         if (!mesh) {
@@ -147,8 +184,11 @@ class Actors {
         const paint = e.kind === 'EgoVehicle' ? colors.egoPaint : paints[e.id % paints.length]
         this.add('body', paint, 0, 0, 0, l, h, w)
         this.add('cabin', dark, 0, 0, 0, l, h, w)
-        this.add('trim', paint, -0.076 * l, 0.971 * h, 0, 0.268 * l, 0.026 * h, 0.67 * w)
-        this.add('trim', dark, 0, 0.155 * h, 0, 0.945 * l, 0.085 * h, 0.927 * w)
+        this.add('trim', dark, 0, 0.155 * h, 0, 0.945 * l, 0.085 * h, 0.68 * w)
+        this.add('trim', colors.plate, 0.507 * l, 0.3 * h, 0, 0.015, 0.113, 0.435)
+        this.add('trim', dark, 0.501 * l, 0.396 * h, 0, 0.018, 0.056, w * 0.37)
+        this.add('trim', paints[0], 0.505 * l, 0.422 * h, 0, 0.014, 0.011, w * 0.37)
+        this.add('trim', dark, -0.489 * l, 0.216 * h, 0, 0.063, 0.075, w * 0.75)
         this.add('trim', colors.plate, -0.499 * l, 0.34 * h, 0, 0.028, 0.106, 0.41)
         this.add('trim', dark, -0.5 * l, 0.48 * h, 0, 0.036, 0.083, 0.867 * w)
         this.add('trim', dark, 0.497 * l, 0.31 * h, 0, 0.019, 0.13, 0.69 * w)
@@ -165,50 +205,59 @@ class Actors {
         for (const side of sides) {
             for (const axle of sides) {
                 const steer = axle > 0 ? steering : 0
-                const spin = -travel / (h * 0.205)
-                const rim = side * w * 0.069
-                for (let spoke = 0; spoke < 3; spoke++) {
+                if (!this.close) {
                     this.add(
-                        'trim',
-                        colors.plate,
-                        axle * l * 0.32 + Math.sin(steer) * rim,
+                        'cylinder',
+                        tire,
+                        axle * l * 0.32,
                         h * 0.205,
-                        side * w * 0.465 + Math.cos(steer) * rim,
-                        0.26 * h,
-                        0.027,
-                        0.01,
+                        side * w * 0.434,
+                        h * 0.41,
+                        w * 0.115,
+                        h * 0.41,
+                        Math.PI / 2,
                         0,
-                        spin + (spoke * Math.PI) / 3,
                         steer,
                     )
+                    continue
                 }
+                const spin = -travel / (h * 0.205)
                 this.add(
                     'wheel',
-                    tire,
+                    neutral,
                     axle * l * 0.32,
                     h * 0.205,
-                    side * w * 0.465,
+                    side * w * 0.434,
                     h * 0.41,
-                    w * 0.117,
                     h * 0.41,
-                    Math.PI / 2,
-                    spin,
-                    steer,
-                )
-                this.add(
-                    'wheel',
-                    paints[2],
-                    axle * l * 0.32 + Math.sin(steer) * side * w * 0.06,
-                    h * 0.205,
-                    side * w * (0.465 + 0.06 * Math.cos(steer)),
-                    h * 0.275,
-                    0.018,
-                    h * 0.275,
-                    Math.PI / 2,
+                    w * 0.115,
+                    0,
                     spin,
                     steer,
                 )
             }
+            for (const handle of [-0.19, 0.047]) {
+                this.add(
+                    'trim',
+                    paints[0],
+                    l * handle,
+                    h * 0.531,
+                    side * w * 0.489,
+                    0.133,
+                    0.026,
+                    0.024,
+                )
+            }
+            this.add(
+                'trim',
+                paints[0],
+                -0.057 * l,
+                0.627 * h,
+                side * w * 0.45,
+                0.505 * l,
+                0.017,
+                0.022,
+            )
             this.add(
                 'trim',
                 paint,
@@ -220,7 +269,18 @@ class Actors {
                 0.028,
                 -side * 0.28,
             )
-            this.add('trim', dark, 0.165 * l, 0.657 * h, side * w * 0.498, 0.145, 0.085, 0.185)
+            this.add('trim', dark, 0.164 * l, 0.649 * h, side * w * 0.472, 0.05, 0.038, 0.155)
+            this.add('head', paint, 0.16 * l, 0.687 * h, side * w * 0.543, 0.152, 0.107, 0.211)
+            this.add(
+                'head',
+                paints[2],
+                0.16 * l - 0.04,
+                0.687 * h,
+                side * w * 0.543,
+                0.091,
+                0.081,
+                0.183,
+            )
             this.add('trim', dark, 0, 0.207 * h, side * w * 0.479, l * 0.5, 0.04, 0.024)
             this.add(
                 'lamp',
@@ -280,17 +340,74 @@ class Actors {
         if (kind === 'DeliveryBike' || kind === 'ElectricBike')
             this.add('trim', dark, -0.13, 0.46, 0, 0.19, 0.36, 0.16)
     }
-    rider(e: EntitySnapshot, travel: number, { seat, hand, crank }: BikeFit) {
+    face(id: number, x: number, y: number, helmet = false) {
+        const skin = skinTones[id % skinTones.length],
+            hair = hairColors[id % hairColors.length]
+        this.add('head', skin, x, y, 0, 0.194, 0.231, 0.166, 0, -0.15)
+        if (!this.close) {
+            this.add(
+                'head',
+                helmet ? colors.helmet : hair,
+                x - 0.011,
+                y + 0.063,
+                0,
+                0.222,
+                0.153,
+                0.194,
+            )
+            return
+        }
+        this.add('head', skin, x + 0.034, y - 0.047, 0, 0.121, 0.121, 0.139)
+        this.add('head', skin, x + 0.089, y - 0.009, 0, 0.039, 0.061, 0.033, 0, 0.15)
+        this.add('head', hair, x - 0.039, y + 0.015, 0, 0.137, 0.222, 0.179)
+        this.add(
+            'head',
+            helmet ? colors.helmet : hair,
+            x - 0.012,
+            y + 0.066,
+            0,
+            helmet ? 0.262 : 0.206,
+            helmet ? 0.161 : 0.124,
+            helmet ? 0.214 : 0.183,
+            0,
+            -0.08,
+        )
+        for (const side of sides) {
+            this.add('head', skin, x - 0.013, y - 0.009, 0.081 * side, 0.033, 0.054, 0.024)
+            this.add('head', hair, x + 0.086, y + 0.02, 0.033 * side, 0.011, 0.009, 0.024)
+        }
+        if (helmet) this.add('head', dark, x + 0.047, y + 0.029, 0, 0.138, 0.043, 0.186)
+        else if (id % 4 === 1)
+            this.add('head', hair, x - 0.11, y - 0.039, 0, 0.093, 0.217, 0.105, 0, -0.19)
+    }
+    rider(
+        e: EntitySnapshot,
+        travel: number,
+        { seat, hand, crank }: Pick<BikeFit, 'seat' | 'hand' | 'crank'>,
+    ) {
         const phase = (travel * 2 * Math.PI) / 3.7,
-            shirt = e.rider?.kind === 'DeliveryBike' ? deliveryYellow : jerseys[e.id % jerseys.length]
+            shirt =
+                e.rider?.kind === 'DeliveryBike' ? deliveryYellow : jerseys[e.id % jerseys.length]
         const x = seat.x + 0.065,
             y = seat.y + 0.025
         const shoulder = x + 0.286,
             top = y + 0.4
         this.add('head', dark, x - 0.028, y, 0, 0.255, 0.205, 0.35)
-        this.add('limb', shirt, (x + shoulder) / 2, (y + top) / 2, 0, 0.268, 0.55, 0.38, 0, -0.62)
-        this.add('head', colors.skin, shoulder + 0.08, top + 0.118, 0, 0.202, 0.254, 0.207)
-        this.add('head', colors.helmet, shoulder + 0.073, top + 0.205, 0, 0.275, 0.16, 0.236)
+        this.add(
+            'jacket',
+            shirt,
+            (x + shoulder) / 2,
+            (y + top) / 2,
+            0,
+            0.269,
+            0.568,
+            0.419,
+            0,
+            -0.62,
+        )
+        const skin = skinTones[e.id % skinTones.length]
+        this.add('limb', skin, shoulder + 0.033, top + 0.024, 0, 0.127, 0.15, 0.125, 0, -0.47)
+        this.face(e.id, shoulder + 0.078, top + 0.145, true)
         const limb = (
             x1: number,
             y1: number,
@@ -324,153 +441,214 @@ class Actors {
             const kneeY = (y + footY) / 2 + (bend * (footX - x)) / reach
             limb(x, y, kneeX, kneeY, 0.113 * side, 0.157, dark)
             limb(kneeX, kneeY, footX, footY, 0.113 * side, 0.11, dark)
-            this.add('trim', tire, footX + 0.044, footY, 0.114 * side, 0.224, 0.09, 0.105)
+            this.add('head', tire, footX + 0.044, footY, 0.114 * side, 0.224, 0.09, 0.105)
             const elbow = shoulder - 0.024,
                 mid = (top + hand.y) / 2 - 0.052,
                 z = side * 0.164
             limb(shoulder, top, elbow, mid, z, 0.115, shirt)
-            limb(elbow, mid, hand.x, hand.y, z, 0.085, colors.skin, side * Math.abs(hand.z))
+            limb(elbow, mid, hand.x, hand.y, z, 0.085, skin, side * Math.abs(hand.z))
             this.add('head', dark, hand.x, hand.y, side * Math.abs(hand.z), 0.09, 0.1, 0.088)
         }
     }
     person(e: EntitySnapshot, travel: number) {
-        const bike = e.kind === 'Cyclist'
-        const length = e.height * 0.79
-        const phase = (travel * 2 * Math.PI) / (bike ? 3.7 : length)
+        if (e.kind === 'Cyclist') {
+            const paint =
+                e.rider?.kind === 'SharedBike' ? sharedBlue : paints[(e.id + 1) % paints.length]
+            const a = (travel * 2 * Math.PI) / 3.7
+            const tube = (
+                x: number,
+                y: number,
+                endX: number,
+                endY: number,
+                z: number,
+                r: number,
+                color = paint,
+            ) => {
+                this.add(
+                    'limb',
+                    color,
+                    (x + endX) / 2,
+                    (y + endY) / 2,
+                    z,
+                    r,
+                    Math.hypot(endX - x, endY - y) + 0.012,
+                    r,
+                    0,
+                    Math.atan2(x - endX, endY - y),
+                )
+            }
+            for (const side of sides) {
+                this.add(
+                    this.close ? 'tire' : 'rim',
+                    this.close ? neutral : tire,
+                    side * 0.53,
+                    0.34,
+                    0,
+                    0.68,
+                    0.68,
+                    0.68,
+                    0,
+                    -travel / 0.34,
+                )
+                tube(-0.53, 0.34, -0.11, 0.74, side * 0.048, 0.026)
+                tube(-0.53, 0.34, 0, 0.315, side * 0.048, 0.033)
+                tube(0.53, 0.34, 0.375, 0.789, side * 0.047, 0.037)
+                tube(
+                    0,
+                    0.315,
+                    side * 0.179 * Math.cos(a),
+                    0.315 - side * 0.179 * Math.sin(a),
+                    side * 0.091,
+                    0.031,
+                    dark,
+                )
+                this.add(
+                    'trim',
+                    tire,
+                    side * 0.179 * Math.cos(a),
+                    0.315 - side * 0.179 * Math.sin(a),
+                    side * 0.12,
+                    0.081,
+                    0.025,
+                    0.106,
+                )
+                this.add('trim', dark, 0.44, 1.053, side * 0.257, 0.041, 0.043, 0.118)
+            }
+            tube(0, 0.315, -0.15, 0.91, 0, 0.048)
+            tube(0, 0.315, 0.365, 0.827, 0, 0.059)
+            tube(-0.107, 0.731, 0.365, 0.827, 0, 0.039)
+            tube(0.384, 0.76, 0.343, 1.035, 0, 0.056)
+            tube(0.343, 1.035, 0.44, 1.053, 0, 0.039, dark)
+            this.add('trim', paints[2], 0.44, 1.053, 0, 0.022, 0.025, 0.555)
+            this.add('head', dark, -0.15, 0.905, 0, 0.275, 0.078, 0.176)
+            this.add('lamp', colors.tail, -0.215, 0.783, 0, 0.03, 0.042, 0.066)
+            this.rider(e, travel, basicBike)
+            return
+        }
         const h = e.height,
-            hip = bike ? 0.86 : 0.51 * h
-        const shirt = e.rider?.kind === 'DeliveryBike' ? deliveryYellow : jerseys[e.id % jerseys.length]
-        const amplitude = bike
-            ? Math.min(1.45, Math.max(0, e.speed) / 1.25)
-            : MathUtils.smoothstep(e.speed, 0.03, 0.24)
-        const stride = Math.sin(phase) * amplitude
-        const x = bike ? 0.24 : 0.025
-        this.add('head', colors.skin, x, hip + 0.4 * h, 0, 0.21, 0.267, 0.207)
+            skin = skinTones[e.id % skinTones.length]
+        const shirt = coats[e.id % coats.length],
+            pants = e.id % 3 === 0 ? paints[1] : dark
+        const run = MathUtils.smoothstep(e.speed, 1.78, 3.6)
+        const length = h * 0.79
+        const phase = (travel * 2 * Math.PI) / length
+        const amplitude = MathUtils.smoothstep(e.speed, 0.03, 0.24)
+        const hip = h * (0.506 - 0.012 * amplitude * Math.cos(phase * 2))
+        const lean = 0.035 + run * 0.26
+        const shoulderX = lean * h * 0.29,
+            shoulderY = hip + h * 0.265
+        this.add('head', pants, 0, hip, 0, 0.242, 0.211, 0.344)
         this.add(
-            'head',
-            bike ? colors.helmet : dark,
-            x - 0.017,
-            hip + 0.445 * h,
-            0,
-            0.24,
-            0.164,
-            0.224,
-        )
-        this.add(
-            'limb',
+            'jacket',
             shirt,
-            bike ? 0.1 : 0,
-            hip + 0.16 * h,
+            shoulderX * 0.5,
+            hip + h * 0.137,
             0,
-            0.29,
-            0.34 * h,
-            0.45,
+            h * 0.157,
+            h * 0.36,
+            h * 0.241,
             0,
-            bike ? -0.36 : -0.04,
+            -lean,
         )
+        this.add('limb', skin, shoulderX, hip + h * 0.328, 0, 0.133, 0.154, 0.121, 0, -lean)
+        this.face(e.id, shoulderX + 0.027, hip + h * 0.41)
+        if (e.id % 3 === 1) {
+            this.add(
+                'head',
+                dark,
+                shoulderX * 0.4 - 0.154,
+                hip + h * 0.163,
+                0,
+                0.167,
+                0.414,
+                0.346,
+                0,
+                -lean,
+            )
+            for (const side of sides)
+                this.add(
+                    'trim',
+                    dark,
+                    shoulderX * 0.5 + 0.112,
+                    hip + h * 0.193,
+                    side * 0.119,
+                    0.023,
+                    0.281,
+                    0.039,
+                    0,
+                    -lean,
+                )
+        }
         for (const side of sides) {
-            const z = side * 0.105
-            const swing = stride * side
-            // A planted foot moves back exactly as far as the root advances.
+            const z = side * 0.091
             const cycle = (travel / length + (side < 0 ? 0.5 : 0)) % 1
             const flight = Math.max(0, cycle * 2 - 1)
-            const footX = bike
-                ? 0.12 * swing
-                : amplitude *
-                  length *
-                  (cycle <= 0.5 ? 0.25 - cycle : -0.25 + 0.5 * MathUtils.smoothstep(flight, 0, 1))
-            const footY = bike
-                ? 0.34 + side * 0.125 * Math.cos(phase)
-                : 0.06 + 0.11 * amplitude * Math.sin(Math.PI * flight)
-            const knee = footX * 0.5 + (bike ? 0.244 : 0.05)
+            const footX =
+                amplitude *
+                length *
+                (cycle <= 0.5 ? 0.25 - cycle : -0.25 + 0.5 * MathUtils.smoothstep(flight, 0, 1))
+            const footY = 0.056 + (0.127 + 0.16 * run) * amplitude * Math.sin(Math.PI * flight)
+            const knee =
+                footX * 0.5 + 0.024 + amplitude * (0.066 + 0.146 * Math.sin(Math.PI * flight))
             const mid = (hip + footY) * 0.5
             this.add(
                 'limb',
-                dark,
+                pants,
                 knee * 0.5,
                 (hip + mid) * 0.5,
                 z,
-                0.162,
-                Math.hypot(knee, hip - mid) + 0.035,
-                0.156,
+                0.168,
+                Math.hypot(knee, hip - mid) + 0.049,
+                0.163,
                 0,
                 Math.atan2(knee, hip - mid),
             )
             this.add(
                 'limb',
-                dark,
+                pants,
                 (knee + footX) * 0.5,
                 (mid + footY) * 0.5,
                 z,
+                0.13,
+                Math.hypot(footX - knee, mid - footY) + 0.042,
                 0.124,
-                Math.hypot(footX - knee, mid - footY) + 0.02,
-                0.129,
                 0,
                 Math.atan2(footX - knee, mid - footY),
             )
-            this.add('trim', tire, footX + 0.048, footY, z, 0.224, 0.091, 0.105)
+            this.add('head', tire, footX + 0.047, footY, z, 0.254, 0.111, 0.117)
+            this.add('head', paints[0], footX + 0.049, footY - 0.037, z, 0.25, 0.034, 0.119)
+            const angle = -Math.cos(cycle * 2 * Math.PI) * amplitude * (0.42 + 0.35 * run) - 0.13
+            const elbowX = shoulderX + Math.sin(angle) * h * 0.174,
+                elbowY = shoulderY - Math.cos(angle) * h * 0.174
+            const bend = angle + 0.29 + 0.94 * run
+            const handX = elbowX + Math.sin(bend) * h * 0.164,
+                handY = elbowY - Math.cos(bend) * h * 0.164
+            const arm = side * h * 0.12
             this.add(
                 'limb',
                 shirt,
-                bike ? 0.29 : -swing * 0.11,
-                hip + 0.15,
-                side * 0.213,
-                0.106,
-                0.335 * h,
-                0.115,
+                (shoulderX + elbowX) / 2,
+                (shoulderY + elbowY) / 2,
+                arm,
+                0.123,
+                h * 0.174 + 0.052,
+                0.114,
                 0,
-                bike ? 0.58 : -swing * 0.4,
+                angle,
             )
-            if (bike) {
-                this.add('head', dark, 0.455, hip - 0.08, side * 0.213, 0.097, 0.092, 0.09)
-                const spin = -travel / 0.34
-                this.add('tire', tire, side * 0.53, 0.34, 0, 0.68, 0.68, 0.68, 0, spin)
-                for (let spoke = 0; spoke < 5; spoke++)
-                    this.add(
-                        'trim',
-                        paints[0],
-                        side * 0.53,
-                        0.34,
-                        0,
-                        0.615,
-                        0.008,
-                        0.008,
-                        0,
-                        spin + (spoke * Math.PI) / 5,
-                    )
-                this.add(
-                    'trim',
-                    amberReflector,
-                    side * 0.53 + 0.23 * Math.cos(spin),
-                    0.34 + 0.23 * Math.sin(spin),
-                    0,
-                    0.065,
-                    0.025,
-                    0.025,
-                    0,
-                    spin,
-                )
-                this.add(
-                    'trim',
-                    colors.bikeFrame,
-                    side * 0.22,
-                    0.53,
-                    0,
-                    0.044,
-                    0.625,
-                    0.045,
-                    0,
-                    side * 0.89,
-                )
-                this.add('trim', dark, side * 0.53, 0.34, 0, 0.045, 0.045, 0.103)
-            }
-        }
-        if (bike) {
-            this.add('trim', colors.bikeFrame, -0.21, 0.35, 0, 0.65, 0.055, 0.055)
-            this.add('trim', colors.bikeFrame, 0.149, 0.74, 0, 0.58, 0.053, 0.057)
-            this.add('trim', dark, -0.045, 0.57, 0, 0.048, 0.515, 0.049, 0, 0.28)
-            this.add('trim', dark, 0.47, 0.74, 0, 0.053, 0.845, 0.06, 0, 0.18)
-            this.add('trim', dark, 0.4, 1.13, 0, 0.047, 0.046, 0.56)
+            this.add(
+                'limb',
+                shirt,
+                (elbowX + handX) / 2,
+                (elbowY + handY) / 2,
+                arm,
+                0.096,
+                h * 0.164 + 0.026,
+                0.097,
+                0,
+                bend,
+            )
+            this.add('head', skin, handX, handY, arm, 0.083, 0.148, 0.075, 0, bend)
         }
     }
     hazard(h: RoadHazard) {
@@ -478,14 +656,14 @@ class Actors {
         switch (h.kind) {
             case 'Cone':
                 this.add('cone', colors.cone, 0, y * 0.5, 0, l, y, w)
-                this.add('wheel', colors.band, 0, y * 0.56, 0, l * 0.61, y * 0.19, w * 0.61)
+                this.add('cylinder', colors.band, 0, y * 0.56, 0, l * 0.61, y * 0.19, w * 0.61)
                 this.add('trim', dark, 0, 0.035, 0, l, 0.07, w)
                 break
             case 'Debris':
                 this.add('rubble', colors.debris, 0, y * 0.45, 0, l, y, w)
                 break
             case 'Pothole':
-                this.add('wheel', colors.pothole, 0, 0.012, 0, l, 0.015, w)
+                this.add('cylinder', colors.pothole, 0, 0.012, 0, l, 0.015, w)
                 break
             case 'FallenCargo':
                 this.add('trim', colors.cargo, 0, y * 0.5, 0, l, y, w)
@@ -502,19 +680,24 @@ const runningLight = new Color(1.36, 0.008, 0.003)
 // Keep a fixed light budget even in heavy traffic. Both beams illuminate the
 // road and other actors. Distant cars retain their luminous lenses.
 function lowBeams() {
-    // Angular intensity profile in projector space. Spread across the lane,
-    // attenuate near the bumper and cut off above the dipped beam.
-    const pixels = new Uint8Array(128 * 128 * 4)
-    for (let y = 0; y < 128; y++) {
-        const v = (y - 63.5) / 64
-        const vertical = v < 0 ? 1 / (1 + (v / 0.108) ** 2) : Math.exp(-((v / 0.068) ** 2))
-        for (let x = 0; x < 128; x++) {
-            const u = (x - 63.5) / 64
-            const power = Math.round(255 * vertical * Math.exp(-3.9 * u * u))
-            pixels.set([power, power, power, 255], (y * 128 + x) * 4)
+    // Right-hand traffic. Project two lobes below a dipped cutoff, flat
+    // towards opposing traffic and rising at the verge. Coordinates are
+    // tangent slopes, shared with the spotlight's projection matrix.
+    const resolution = 256,
+        aperture = 0.64
+    const pixels = new Uint8Array(resolution * resolution * 4)
+    for (let y = 0; y < resolution; y++)
+        for (let x = 0; x < resolution; x++) {
+            const u = (((x + 0.5) * 2) / resolution - 1) * Math.tan(aperture)
+            const v = (((y + 0.5) * 2) / resolution - 1) * Math.tan(aperture)
+            const cutoff = 0.032 + Math.min(0.046, Math.max(0, u) * 0.24)
+            const mask = 1 - MathUtils.smoothstep(cutoff - 0.013, cutoff + 0.009, v)
+            const beam = Math.exp(-(((u - 0.035) / 0.205) ** 2 + ((v - 0.008) / 0.044) ** 2))
+            const verge = Math.exp(-(((u - 0.093) / 0.49) ** 2 + ((v + 0.033) / 0.134) ** 2))
+            const power = Math.round(255 * mask * (0.78 * beam + 0.22 * verge))
+            pixels.set([power, power, power, 255], (y * resolution + x) * 4)
         }
-    }
-    const profile = new DataTexture(pixels, 128, 128)
+    const profile = new DataTexture(pixels, resolution, resolution)
     profile.minFilter = profile.magFilter = LinearFilter
     profile.needsUpdate = true
     const cars = [0, 1].map(() => ({
@@ -524,13 +707,16 @@ function lowBeams() {
         width: 0,
         height: 0,
         lights: sides.map(() => {
-            const lamp = new SpotLight(0xe3eeff, 0, 38, 0.58, 1, 1.4)
+            const lamp = new SpotLight(0xfff4dd, 0, 57, aperture, 0.86, 1.65)
             lamp.map = profile
             return lamp
         }),
     }))
     return {
-        dispose: () => profile.dispose(),
+        dispose() {
+            profile.dispose()
+            for (const car of cars) for (const lamp of car.lights) lamp.dispose()
+        },
         nodes: cars.flatMap((c) => c.lights.flatMap((light) => [light, light.target])),
         reset() {
             for (const c of cars) {
@@ -562,8 +748,10 @@ function lowBeams() {
                     const lamp = c.lights[i]
                     const z = sides[i] * c.width
                     lamp.position.set(c.front, c.height, z).applyMatrix4(c.pose)
-                    lamp.target.position.set(c.front + 14, -0.29, z * 1.45).applyMatrix4(c.pose)
-                    lamp.intensity = 120 * Math.min(1, (3600 - c.distance) / 1800)
+                    lamp.target.position
+                        .set(c.front + 16, c.height - 0.736, z * 1.32)
+                        .applyMatrix4(c.pose)
+                    lamp.intensity = 315 * Math.min(1, (3600 - c.distance) / 1800)
                 }
             }
         },
@@ -571,21 +759,22 @@ function lowBeams() {
 }
 
 export function DynamicActors({ center, active }: { center: Vector3; active: boolean }) {
+    const folder = useActorFolder((s) => s.folder)
     const quality = usePreferences((s) => s.modelQuality)
     const running = useUI((s) => s.mode === 'drive' || s.mode === 'simulate')
     const [models, setModels] = useState<ModelLibrary>()
     useEffect(() => {
-        if (demo || quality !== 'auto' || !running) {
+        if ((demo && !folder) || quality !== 'auto' || !running) {
             setModels(undefined)
             return
         }
-        const library = new ModelLibrary()
+        const library = new ModelLibrary(folder)
         setModels(library)
         void library.start().catch(() => {
             /* Offline or no optional library. */
         })
         return () => library.dispose()
-    }, [quality, running])
+    }, [quality, running, folder])
     const beams = useMemo(lowBeams, [])
     useEffect(() => () => beams.dispose(), [beams])
     const actors = useMemo(() => new Actors(), [])
@@ -603,7 +792,10 @@ export function DynamicActors({ center, active }: { center: Vector3; active: boo
         for (const m of actors.meshes.values()) m.count = 0
         beams.reset()
         models?.begin()
-        if (!sample) return
+        if (!sample) {
+            models?.end()
+            return
+        }
         const { from, to, alpha } = sample
         const { entities, hazards, active_contacts } = to.snapshot
         if (entities.length + hazards.length > requested.current) {
@@ -612,13 +804,12 @@ export function DynamicActors({ center, active }: { center: Vector3; active: boo
         }
         const selection = useUI.getState().entityId
         const view = useCamera.getState().view
-        const following = view === 'hood' || view === 'chase'
+        const tracked =
+            view === 'hood' || view === 'chase' ? observedActor(to, selection) : undefined
 
         const time = from.sim_time + (to.sim_time - from.sim_time) * alpha
         const blink = time % 1 < 0.52
-        const weather = sky
-        const lowBeam =
-            weather.sun_elevation_deg < 10 || weather.fog_visibility_m < 180 || weather.rain >= 0.5
+        const lowBeam = lowBeamsOn()
         const ego = entities.find((e) => e.id === to.ego_entity_id)?.pose.position
         const previous = from.snapshot.entities
         let i = 0
@@ -636,6 +827,20 @@ export function DynamicActors({ center, active }: { center: Vector3; active: boo
             toEuler(pose, root.rotation)
             root.updateMatrix()
             actors.id = e.id
+            const distance2 = root.position.distanceToSquared(camera.position)
+            actors.close = distance2 < 38 ** 2
+            // The eye is inside the car. Keep its light sources, but never draw
+            // the exterior shell, driver or selection ring through the windscreen.
+            if (
+                view === 'hood' &&
+                e === tracked &&
+                'Rectangle' in e.footprint &&
+                e.kind !== 'Cyclist'
+            ) {
+                const { length, width } = e.footprint.Rectangle
+                if (lowBeam) beams.add(root, length, width, e.height, 0, models?.headlight(e.id))
+                continue
+            }
             const b = recorder.phase(to, k) ?? 0
             const start = a === e ? b : (recorder.phase(from, i) ?? b)
             const travel = start + (b - start) * alpha
@@ -668,18 +873,17 @@ export function DynamicActors({ center, active }: { center: Vector3; active: boo
                 )
             if (lowBeam && 'Rectangle' in e.footprint && e.kind !== 'Cyclist') {
                 const { length, width } = e.footprint.Rectangle
-                const tracked = following && e.id === (selection ?? to.ego_entity_id)
                 beams.add(
                     root,
                     length,
                     width,
                     e.height,
-                    tracked ? 0 : root.position.distanceToSquared(camera.position),
+                    tracked === e ? 0 : distance2,
                     models?.headlight(e.id),
                 )
             }
             const hit = hasContact(active_contacts, e.id)
-            if (hit || (!following && (selection === e.id || e.kind === 'EgoVehicle'))) {
+            if (hit || (!tracked && (selection === e.id || e.kind === 'EgoVehicle'))) {
                 const size = 'Circle' in e.footprint ? 0.72 : e.footprint.Rectangle.length * 0.64
                 actors.add(
                     'halo',
@@ -741,6 +945,7 @@ export function DynamicActors({ center, active }: { center: Vector3; active: boo
                     ref={refs[i]}
                     frustumCulled={false}
                     args={[undefined, undefined, limit * capacity[key]]}
+                    receiveShadow={key !== 'halo' && key !== 'lamp'}
                     castShadow={key !== 'halo' && key !== 'lamp'}
                     onClick={(event) => {
                         const id = actors.ids.get(key)?.[event.instanceId ?? -1]
@@ -754,9 +959,9 @@ export function DynamicActors({ center, active }: { center: Vector3; active: boo
                         <meshBasicMaterial side={DoubleSide} toneMapped={false} />
                     ) : (
                         <meshStandardMaterial
-                            flatShading={key === 'body' || key === 'cabin'}
-                            roughness={key === 'cabin' ? 0.21 : 0.59}
-                            metalness={key === 'body' ? 0.24 : 0.08}
+                            vertexColors={key === 'wheel' || key === 'tire'}
+                            roughness={key === 'cabin' ? 0.13 : key === 'body' ? 0.265 : 0.59}
+                            metalness={key === 'body' ? 0.36 : key === 'cabin' ? 0.49 : 0.08}
                         />
                     )}
                 </instancedMesh>

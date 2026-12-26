@@ -85,6 +85,11 @@ check-wasm:
 gen-types:
     cargo run --locked -p movara-server --features ts-export --bin export-types
 
+# Prepare a private, standalone actor folder for the WASM demo or --assets-dir.
+[positional-arguments]
+pack-actors *names:
+    bun scripts/pack-actors.ts "$@"
+
 app-check:
     cd app && bun run tsc --noEmit && bun run build
 

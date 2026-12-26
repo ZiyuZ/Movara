@@ -1,3 +1,4 @@
+import { actorPaths, type ActorFolder } from '@/store/actorAssets'
 import { seated } from './seated'
 import { cars } from './carCatalog'
 import { fitCar } from './carFixtures'
@@ -26,12 +27,6 @@ import { clone } from 'three/addons/utils/SkeletonUtils.js'
 import { apiBase } from '@/api/http'
 import type { AssetManifest, EntitySnapshot } from '@/generated'
 
-const library = {
-    vehicles: Object.keys(cars),
-    two_wheelers: ['roadbike', 'crossbike'],
-    pedestrians: ['asiaf01_g2', 'asiam01_g2', 'afrom01_g2', 'eurof01_g2'],
-    animations: ['AS_GEN2_idle', 'AS_male2_WalkCicle0E', 'AS_Girl_runCicle0E'],
-}
 type Category = Exclude<keyof AssetManifest, 'animations' | 'scenes'>
 export type BikeFit = {
     seat: Vector3
@@ -70,16 +65,19 @@ export function release(scene: Object3D, shared = false) {
     }
 }
 const yieldFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
-export async function load(path: string, signal: AbortSignal) {
-    const url = new URL('assets/' + path.split('/').map(encodeURIComponent).join('/'), apiBase)
-    const result = await fetch(url, { signal })
-    if (!result.ok) throw Error('Unavailable model')
+export async function load(path: string, signal: AbortSignal, file?: File) {
+    async function remote() {
+        const url = new URL('assets/' + path.split('/').map(encodeURIComponent).join('/'), apiBase)
+        const result = await fetch(url, { signal })
+        if (!result.ok) throw Error('Unavailable model')
+        return result.arrayBuffer()
+    }
     const manager = new LoadingManager()
     manager.setURLModifier((uri) => {
         if (!/^(blob:|data:)/.test(uri)) throw Error('Expected a self-contained GLB')
         return uri
     })
-    const bytes = await result.arrayBuffer()
+    const bytes = await (file ? file.arrayBuffer() : remote())
     await yieldFrame()
     signal.throwIfAborted()
     return new GLTFLoader(manager).parseAsync(bytes, '')
@@ -127,9 +125,13 @@ function prepare(
         o.castShadow = o.receiveShadow = true
         const mat = o.material
         if (mat instanceof MeshStandardMaterial) {
-            mat.metalness = Math.min(mat.metalness, human ? 0.05 : 0.43)
+            for (const map of [mat.map, mat.normalMap, mat.roughnessMap]) {
+                if (map) map.anisotropy = 4
+            }
+            mat.metalness = Math.min(mat.metalness, human ? 0.05 : mat.metalnessMap ? 1 : 0.43)
             mat.roughness = Math.max(0.28, mat.roughness)
             if (mat.name === 'MI_Glass') {
+                mat.roughness = 0.12
                 mat.transparent = true
                 mat.opacity = 0.26
                 mat.depthWrite = false
@@ -139,7 +141,10 @@ function prepare(
                 mat.color.set('#48728c')
                 mat.roughness = Math.max(mat.roughness, 0.35)
             }
-            if (car && /CarPaint/i.test(mat.name) && !mat.map) mat.color.set(car.paint)
+            if (car && /CarPaint/i.test(mat.name)) {
+                if (!mat.map) mat.color.set(car.paint)
+                mat.roughness = 0.255
+            }
         }
     })
     const fixtures = car && fitCar(scene, car, box.getCenter(new Vector3()), size)
@@ -386,6 +391,12 @@ type Instance = ReturnType<typeof instance>
 const spin = new Quaternion()
 
 export class ModelLibrary {
+    constructor(private folder?: ActorFolder) {}
+    private read(path: string) {
+        const file = this.folder?.files.get(path)
+        if (this.folder && !file) throw Error('Missing local model')
+        return load(path, this.abort.signal, file)
+    }
     group = new Group()
     private templates = new Map<string, Template>()
     private available: Record<Category, string[]> = {
@@ -427,24 +438,23 @@ export class ModelLibrary {
     }
     private requestedAnimations = false
     async start() {
+        const paths = this.folder?.paths ?? actorPaths(await this.remoteManifest())
+        this.animationFiles = paths.animations
+        this.available.pedestrians = paths.pedestrians
+        this.available.vehicles = paths.vehicles
+        this.available.two_wheelers = paths.two_wheelers
+    }
+    private async remoteManifest(): Promise<AssetManifest> {
         const response = await fetch(new URL('assets/manifest', apiBase), {
             signal: this.abort.signal,
         })
-        if (!response.ok) return
-        const manifest: AssetManifest = await response.json()
-        const paths = (kind: keyof typeof library) =>
-            library[kind].flatMap((name) =>
-                manifest[kind].filter((s) => s.endsWith('/' + name + '.glb')).slice(0, 1),
-            )
-        this.animationFiles = paths('animations')
-        if (this.animationFiles.length === 3) this.available.pedestrians = paths('pedestrians')
-        this.available.vehicles = paths('vehicles')
-        this.available.two_wheelers = paths('two_wheelers')
+        if (!response.ok) throw Error('Unavailable model library')
+        return response.json()
     }
     private async motions() {
         const clips: AnimationClip[] = []
         for (const path of this.animationFiles) {
-            const gltf = await load(path, this.abort.signal)
+            const gltf = await this.read(path)
             release(gltf.scene)
             this.progress?.advance()
             await yieldFrame()
@@ -461,7 +471,7 @@ export class ModelLibrary {
         const signal = this.abort.signal
         const clips = kind === 'pedestrians' ? await (this.clips ??= this.motions()) : []
         if (signal.aborted) return
-        const { scene } = await load(path, signal)
+        const { scene } = await this.read(path)
         try {
             await yieldFrame()
             const model = !signal.aborted && prepare(scene, kind, clips, path)
@@ -508,7 +518,7 @@ export class ModelLibrary {
         if (!files.length || range > (human ? 90 : bike ? 72 : 105) ** 2) return false
         const key = files[(e.id - 1) % files.length]
         const people = this.available.pedestrians
-        const close = nearEgo || range < (bike ? 55 : 28) ** 2
+        const close = nearEgo || range < (bike ? 55 : 32) ** 2
         const passenger =
             !human && close && people.length
                 ? people[(e.id - 1) % Math.min(2, people.length)]
