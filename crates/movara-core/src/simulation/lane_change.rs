@@ -115,7 +115,7 @@ impl World {
             // Bound the scan by the maneuver envelope. A reused frame must
             // also cover travel between sensing and the decision.
             let params = driver_parameters(self.traffic_model_params(), car.driver_profile);
-            let margin = self.config.vehicle_length + params.min_gap_m;
+            let margin = car.dimensions(self.config).0 + params.min_gap_m;
             let age = if config.sample_period_s == 0. && config.reaction_delay_s == 0. {
                 0.
             } else {

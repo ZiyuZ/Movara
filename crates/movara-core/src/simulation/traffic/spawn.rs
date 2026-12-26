@@ -1,4 +1,35 @@
 use super::*;
+
+impl Vehicle {
+    // A repeating mix keeps rare service vehicles sparse even in small scenes.
+    // No draws from the driver or route RNG. Reserve the first car for the tour.
+    pub(in crate::simulation) fn assign_body(
+        &mut self,
+        config: WorldConfig,
+        lane: &crate::DirectedLane,
+    ) {
+        use crate::VehicleBody::*;
+        if !config.urban_fleet || lane.is_junction_lane {
+            return;
+        }
+        let body = match self.id % 32 {
+            17 => CityBus,
+            5 | 19 => DeliveryVan,
+            7 => GarbageTruck,
+            9 | 24 => Pickup,
+            2 | 11 | 22 | 29 => Taxi,
+            13 | 27 => Estate,
+            8 => Mixer,
+            21 => Ambulance,
+            _ => return,
+        };
+        let (length, width, _) = body.dimensions();
+        if lane.length >= length * 2. && lane.widths.iter().all(|w| *w >= width + 0.35) {
+            self.vehicle_body = Some(body);
+        }
+    }
+}
+
 impl World {
     /// Re-evaluate speeds after initial configuration. Runtime edits never reset traffic.
     pub fn refresh_initial_traffic_speeds(&mut self) -> Result<(), CoreError> {
@@ -32,8 +63,9 @@ impl World {
         }
         for (index, lane_index, station) in order {
             let car = &self.traffic.vehicles[index];
+            let half = 0.5 * car.dimensions(self.config).0;
             if self.ego.drives(car.id) || car.planned.is_some() {
-                ahead[lane_index] = Some((station, car.speed, self.apparent_decel(car)));
+                ahead[lane_index] = Some((station - half, car.speed, self.apparent_decel(car)));
                 continue;
             }
             let lane = &self.map.network.driving_lanes[lane_index];
@@ -57,7 +89,7 @@ impl World {
                     params,
                     speed,
                     Leader {
-                        gap: position - station - self.config.vehicle_length,
+                        gap: position - station - half,
                         speed: leader_speed,
                         apparent_decel,
                     },
@@ -76,7 +108,7 @@ impl World {
                 );
             }
             ensure_finite("initial_speed", speed)?;
-            ahead[lane.index] = Some((station, speed, params.comfort_decel * friction));
+            ahead[lane.index] = Some((station - half, speed, params.comfort_decel * friction));
             self.traffic.vehicles[index].speed = speed;
         }
         Ok(())
@@ -166,6 +198,7 @@ impl World {
                         lane.index,
                         s,
                     )?;
+                    candidate.assign_body(self.config, lane);
                     if !spawn_is_clear(self.config, &candidate, road_users())
                         || self.spawn_obstructed(
                             &candidate,
@@ -287,6 +320,7 @@ impl World {
             lane_index,
             0.0,
         )?;
+        candidate.assign_body(self.config, &self.map.network.driving_lanes[lane_index]);
         // An entry may begin inside a crossing. Two non-overlapping
         // cars inserted there can still block each other's exits.
         if self
@@ -324,7 +358,9 @@ impl World {
                 candidate.speed,
                 Leader {
                     gap: station
-                        - 0.5 * (self.config.vehicle_length + front.dimensions(self.config).0),
+                        - 0.5
+                            * (candidate.dimensions(self.config).0
+                                + front.dimensions(self.config).0),
                     speed,
                     apparent_decel: self.apparent_decel(front),
                 },
@@ -464,6 +500,7 @@ pub(in crate::simulation) fn spawn_vehicle(
             0.0,
         ));
     Ok(Vehicle {
+        vehicle_body: None,
         planned: None,
         curb_remaining: 0.,
         rider: None,

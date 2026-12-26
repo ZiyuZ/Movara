@@ -279,7 +279,7 @@ impl World {
                     break;
                 }
                 let id = vehicles.len() as u64 + 1;
-                let candidate = spawn_vehicle(
+                let mut candidate = spawn_vehicle(
                     network,
                     &map.curve_limits,
                     &map.lane_signs,
@@ -289,6 +289,7 @@ impl World {
                     s,
                 )?;
                 let lane = &network.driving_lanes[lane_index];
+                candidate.assign_body(config, lane);
                 if lane_permissions.can_spawn(lane.index, s)
                     && (lane.speed_limit_at(s) == 0. || lane.can_traverse_from(s))
                     && !network.has_oncoming_traffic(lane.index, |opposite| {

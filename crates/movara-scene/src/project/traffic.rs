@@ -79,6 +79,8 @@ pub struct TrafficPlan {
     pub environment: EnvironmentState,
     pub name: String,
     pub cars: usize,
+    #[serde(default)]
+    pub urban_fleet: bool,
     #[serde(default = "one_pedestrian")]
     pub pedestrians: Option<usize>,
     #[serde(default)]
@@ -112,6 +114,7 @@ impl Default for TrafficPlan {
             drivers: Default::default(),
             environment: EnvironmentState::default(),
             cars: 18,
+            urban_fleet: false,
             pedestrians: one_pedestrian(),
             walking_policy: Default::default(),
             cyclists: None,
@@ -130,6 +133,7 @@ impl TrafficPlan {
     pub fn world_config(&self) -> WorldConfig {
         WorldConfig {
             target_vehicle_count: self.cars,
+            urban_fleet: self.urban_fleet,
             target_pedestrian_count: self.pedestrians,
             walking_policy: self.walking_policy,
             target_cyclist_count: self.cyclists,

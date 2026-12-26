@@ -175,7 +175,7 @@ impl World {
                         let target = &self.network().driving_lanes[index];
                         let end = lane.parallel_station(target, block.station)
                             + block.half_length
-                            + self.config.vehicle_length;
+                            + vehicle.dimensions(self.config).0;
                         if target.bicycle_only
                             || target.is_junction_lane
                             || end >= target.length
@@ -221,7 +221,7 @@ impl World {
                 {
                     let station = change.target_station(&self.map.network, vehicle.s_along_lane);
                     let horizon = change.signal_lead_s + change.duration_s;
-                    let margin = self.config.vehicle_length
+                    let margin = vehicle.dimensions(self.config).0
                         + driver_parameters(self.traffic_model_params(), vehicle.driver_profile)
                             .min_gap_m;
                     let unsafe_gap = |s: f64, v: f64| {

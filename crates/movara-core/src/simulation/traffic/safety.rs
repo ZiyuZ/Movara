@@ -171,10 +171,7 @@ impl World {
         let ego = self
             .ego_vehicle()
             .ok_or_else(|| crate::simulation::ego_transition_error("no ego vehicle"))?;
-        let footprint = Footprint::Rectangle {
-            length: self.config.vehicle_length,
-            width: self.config.vehicle_width,
-        };
+        let (_, footprint, height) = body(ego, self.config);
         let occupied = self
             .road_users()
             .filter(|car| car.id != ego.id)
@@ -183,7 +180,7 @@ impl World {
         let safety = SweptObbSafetyFilter {
             footprint,
             clearance: footprint,
-            height: self.config.vehicle_height,
+            height,
             vehicles: &occupied,
             external_ego: None,
             pedestrians: &[],
@@ -226,7 +223,7 @@ impl World {
                         .any(|p| {
                             !are_vertically_separated(
                                 sample_pose.position.z,
-                                self.config.vehicle_height,
+                                height,
                                 p.pose.position.z,
                                 p.height(),
                             ) && footprints_overlap(footprint, sample_pose, p.footprint(), p.pose)

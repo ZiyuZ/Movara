@@ -25,6 +25,8 @@ impl Vehicle {
     pub(super) fn dimensions(&self, config: super::WorldConfig) -> (f64, f64, f64) {
         if self.is_cyclist() {
             (LENGTH, WIDTH, HEIGHT)
+        } else if let Some(body) = self.vehicle_body {
+            body.dimensions()
         } else {
             (
                 config.vehicle_length,

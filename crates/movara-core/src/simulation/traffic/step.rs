@@ -220,17 +220,13 @@ impl World {
         pedestrians: &[Pedestrian],
         impacts: &[crate::simulation::ContactImpact],
     ) {
-        let car_shape = Footprint::Rectangle {
-            length: self.config.vehicle_length,
-            width: self.config.vehicle_width,
-        };
-        let car_height = self.config.vehicle_height;
         self.contacts.next_impact_id += impacts.len() as u64;
         let mut still_overlapping = HashSet::new();
         if let Some(ego) = vehicles
             .iter()
             .find(|v| self.ego.entity_id == Some(EntityId(v.id)))
         {
+            let (_, car_shape, car_height) = body(ego, self.config);
             // The sweep assigns increasing IDs even to simultaneous hits.
             for hit in impacts
                 .iter()

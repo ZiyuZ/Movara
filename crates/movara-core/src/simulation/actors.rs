@@ -60,6 +60,9 @@ pub struct WorldConfig {
     /// Desired total number of background vehicles kept active in the network.
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub target_vehicle_count: usize,
+    /// Vary the dimensions of generated vehicles, leaving explicit placements unchanged.
+    #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+    pub urban_fleet: bool,
     /// Minimum longitudinal clearance required before spawning a new vehicle at an entry lane (m).
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub min_spawn_clearance_m: f64,
@@ -139,6 +142,7 @@ impl Default for WorldConfig {
     fn default() -> Self {
         Self {
             target_vehicle_count: 24,
+            urban_fleet: false,
             min_spawn_clearance_m: 14.0,
             cruise_speed_mps: 11.0,
             vehicle_length: 4.4,
@@ -233,6 +237,8 @@ pub struct LongitudinalStep {
 /// Lightweight deterministic road-following vehicle managed by [`World`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Vehicle {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vehicle_body: Option<crate::VehicleBody>,
     pub(super) curb_remaining: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) rider: Option<super::riding::Rider>,

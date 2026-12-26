@@ -387,7 +387,7 @@ impl World {
                         &self.map.network,
                         &path,
                         0.,
-                        self.config.vehicle_length + params.min_gap_m,
+                        car.dimensions(self.config).0 + params.min_gap_m,
                     ) {
                         let braking =
                             params.comfort_decel * self.effective_friction_at(car.pose.position);

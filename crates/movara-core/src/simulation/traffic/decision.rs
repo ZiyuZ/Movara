@@ -505,7 +505,7 @@ impl World {
                     &self.map.network,
                     path,
                     &window,
-                    self.config.vehicle_length + parameters.min_gap_m,
+                    length + parameters.min_gap_m,
                 )
             };
             consider_stop((limit - station).max(0.), StopReason::LaneChange);
@@ -531,7 +531,7 @@ impl World {
                 &self.map.network,
                 trip.remaining(),
                 station,
-                self.config.vehicle_length + parameters.min_gap_m,
+                length + parameters.min_gap_m,
             )
         {
             consider_stop(distance, StopReason::LaneChange);

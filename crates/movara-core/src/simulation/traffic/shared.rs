@@ -94,7 +94,13 @@ impl World {
                         self.map.network.driving_lanes[i].opposing_lane.is_none()
                             && occupants[i].iter().any(|&(id, s, _)| {
                                 id != r.id
-                                    && s < 0.5 * self.config.vehicle_length + FOLLOW_CLEARANCE_M
+                                    && s < 0.5
+                                        * self
+                                            .vehicle_by_id(id)
+                                            .map_or(self.config.vehicle_length, |v| {
+                                                v.dimensions(self.config).0
+                                            })
+                                        + FOLLOW_CLEARANCE_M
                             })
                     });
                 if exiting {

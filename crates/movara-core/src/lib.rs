@@ -20,7 +20,7 @@ pub mod simulation;
 pub use contact::ActiveContact;
 pub use entity::{
     ContactId, ControlMode, EntityId, EntityKind, EntitySnapshot, Footprint, MotionStatus,
-    PedestrianBehaviorState,
+    PedestrianBehaviorState, VehicleBody,
 };
 pub use environment::{
     EnvironmentState, HazardKind, Precipitation, RoadHazard, RoadHazardSpec, SurfacePatch,

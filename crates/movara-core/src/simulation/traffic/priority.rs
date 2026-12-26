@@ -162,7 +162,7 @@ impl World {
                 let length = self
                     .vehicle_by_id(id)
                     .map_or(self.config.vehicle_length, |v| v.dimensions(self.config).0);
-                let gap = s + offset - 0.5 * (length + self.config.vehicle_length);
+                let gap = s + offset - 0.5 * (length + car.dimensions(self.config).0);
                 speed = speed.min(
                     (2. * params.comfort_decel * friction * (gap - params.min_gap_m).max(0.)
                         + v * v)

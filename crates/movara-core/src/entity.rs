@@ -80,10 +80,43 @@ pub enum PedestrianBehaviorState {
     SidewalkRide { waypoint_index: usize },
 }
 
+/// Physical body assigned to a mixed urban fleet vehicle.
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum VehicleBody {
+    CityBus,
+    GarbageTruck,
+    DeliveryVan,
+    Pickup,
+    Taxi,
+    Estate,
+    Mixer,
+    Ambulance,
+}
+
+impl VehicleBody {
+    /// Length, width and height in metres.
+    pub fn dimensions(self) -> (f64, f64, f64) {
+        match self {
+            Self::CityBus => (11.9, 2.55, 3.1),
+            Self::GarbageTruck => (9.8, 2.5, 3.55),
+            Self::DeliveryVan => (5.95, 2.08, 2.55),
+            Self::Pickup => (5.3, 1.98, 1.82),
+            Self::Taxi => (4.7, 1.75, 1.72),
+            Self::Estate => (4.7, 1.87, 1.5),
+            Self::Mixer => (9.5, 2.5, 3.9),
+            Self::Ambulance => (7.2, 2.3, 2.95),
+        }
+    }
+}
+
 /// Flat read-only entity snapshot shared by local and remote sessions.
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct EntitySnapshot {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts-export", ts(optional))]
+    pub vehicle_body: Option<VehicleBody>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts-export", ts(optional))]
     pub rider: Option<crate::RiderSnapshot>,

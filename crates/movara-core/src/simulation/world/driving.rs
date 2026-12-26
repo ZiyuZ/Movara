@@ -25,7 +25,7 @@ impl World {
             .expect("controlled car retained");
         let input = state.control;
         let old_velocity = state.velocity;
-        let wheelbase = self.config.vehicle_length * 0.62;
+        let wheelbase = car.dimensions(self.config).0 * 0.62;
         let locked = car.accident.is_some() || !self.contacts.ego_contacts.is_empty();
         samples.push(PoseSample {
             t: 0.,

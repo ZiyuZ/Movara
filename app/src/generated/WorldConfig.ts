@@ -14,6 +14,10 @@ export type WorldConfig = {
  */
 target_vehicle_count?: number,
 /**
+ * Vary the dimensions of generated vehicles, leaving explicit placements unchanged.
+ */
+urban_fleet?: boolean,
+/**
  * Minimum longitudinal clearance required before spawning a new vehicle at an entry lane (m).
  */
 min_spawn_clearance_m?: number,
