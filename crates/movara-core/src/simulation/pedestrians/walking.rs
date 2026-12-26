@@ -192,7 +192,6 @@ impl RoadNetwork {
 pub(in crate::simulation) fn connect_sidewalks(
     network: &RoadNetwork,
 ) -> Result<Vec<WalkingPath>, CoreError> {
-    network.validate_sidewalks()?;
     let mut paths = Vec::new();
     let mut ends = BTreeMap::<(i64, i64), Vec<(usize, f64, Pose3)>>::new();
     for (i, points) in network.view.sidewalks.iter().enumerate() {

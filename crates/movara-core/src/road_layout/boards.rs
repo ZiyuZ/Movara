@@ -3,7 +3,7 @@
 use super::*;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct BoardLinks {
     pub validity: Vec<(i32, i32)>,
     pub dependencies: Vec<SignalTarget>,
@@ -11,13 +11,11 @@ pub struct BoardLinks {
     pub user_data: Vec<UserAttribute>,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct StaticBoard {
     pub links: BoardLinks,
     pub signs: Vec<BoardSign>,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct BoardSign {
     pub v: Option<f64>,
     pub z: Option<f64>,
@@ -25,7 +23,6 @@ pub struct BoardSign {
     pub signal: SignalSpec,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct MessageBoard {
     pub links: BoardLinks,
     pub display_type: Option<String>,
@@ -36,7 +33,6 @@ pub struct MessageBoard {
     pub areas: Vec<DisplayArea>,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct DisplayArea {
     pub index: Option<i32>,
     pub width: Option<String>,

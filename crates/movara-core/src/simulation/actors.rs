@@ -3,7 +3,6 @@ use super::*;
 /// Behaviour of autonomous walkers. Explicit scenario instructions take precedence.
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct WalkingPolicy {
     pub hurry_fraction: f64,
     pub walk_speed_mps: f64,
@@ -193,7 +192,6 @@ pub enum StopReason {
 /// One local policy proposal. Acceleration expires after one tick. A supplied
 /// outgoing lane stays selected until the vehicle enters it or the model changes.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct AgentAction {
     pub vehicle_id: u64,
     pub acceleration_mps2: f64,

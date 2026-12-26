@@ -2,7 +2,7 @@
 //! the boundary to georeferenced data, never twice during a round trip.
 use super::*;
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields, default)]
+#[serde(default)]
 pub struct MapContext {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub user_data: Vec<UserAttribute>,
@@ -26,7 +26,6 @@ impl MapContext {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct MapOffset {
     pub x: f64,
     pub y: f64,
@@ -50,7 +49,6 @@ impl MapOffset {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct SignalController {
     pub id: String,
     pub name: Option<String>,
@@ -59,14 +57,12 @@ pub struct SignalController {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct SignalTarget {
     pub signal_id: String,
     pub kind: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ControllerBinding {
     pub id: String,
     pub kind: Option<String>,
@@ -74,7 +70,6 @@ pub struct ControllerBinding {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct VirtualJunction {
     pub main_road: String,
     pub start: f64,
@@ -82,7 +77,6 @@ pub struct VirtualJunction {
     pub orientation: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct CrossPath {
     pub id: String,
     pub crossing_road: String,
@@ -91,14 +85,12 @@ pub struct CrossPath {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct CrossPathEnd {
     pub road: String,
     pub links: Vec<CrossPathLink>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct CrossPathLink {
     pub station: f64,
     pub from: i32,
@@ -106,7 +98,7 @@ pub struct CrossPathLink {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct JunctionContext {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub surfaces: Vec<SurfaceFile>,
@@ -282,7 +274,7 @@ impl RoadLayout {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct SignalDetails {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub boards: Vec<StaticBoard>,
@@ -317,7 +309,6 @@ pub enum DeviceKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct DeviceReference {
     pub element: DeviceKind,
     pub id: String,
@@ -325,7 +316,6 @@ pub struct DeviceReference {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct UserAttribute {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub records: Vec<SourceRecord>,
@@ -334,7 +324,6 @@ pub struct UserAttribute {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct JunctionGroup {
     pub id: String,
     pub name: Option<String>,
@@ -344,7 +333,7 @@ pub struct JunctionGroup {
 
 /// Physical installation independent of the logical station and applicability.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SignalPosition {
     Road {
         road: String,

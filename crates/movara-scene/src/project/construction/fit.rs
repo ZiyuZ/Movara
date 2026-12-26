@@ -5,7 +5,6 @@ use serde::Serialize;
 type Point = [f64; 2];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct FitReport {
     pub tolerance_m: f64,
     pub max_vertex_error_m: f64,

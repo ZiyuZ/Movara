@@ -236,16 +236,17 @@ impl World {
             if bike.accident.is_some() {
                 continue;
             }
-            let others: Vec<_> = pedestrians
-                .iter()
-                .chain(earlier.iter())
-                .chain(later.iter())
-                .cloned()
-                .collect();
             if bike.sudden_cross.is_some() {
+                let others: Vec<_> = pedestrians
+                    .iter()
+                    .chain(earlier.iter())
+                    .chain(later.iter())
+                    .cloned()
+                    .collect();
                 self.advance_sudden_cross(bike, &others, dt)?;
                 continue;
             }
+            let others = || pedestrians.iter().chain(earlier.iter()).chain(later.iter());
             let path = &self.map.sidewalks[bike.sidewalk_index];
             let station = bike.s_along_path;
             let mut direction = bike.direction;
@@ -260,7 +261,7 @@ impl World {
                             | PedestrianBehaviorState::SidewalkRide { .. }
                     )
             };
-            let approaching = others.iter().filter(nearby).any(|other| {
+            let approaching = others().filter(nearby).any(|other| {
                 (0.0..4.0).contains(&((other.s_along_path - station) * direction))
                     && other.direction != direction
                     && other.speed > 0.0
@@ -271,8 +272,7 @@ impl World {
             {
                 direction = -direction;
             }
-            let room = others
-                .iter()
+            let room = others()
                 .filter(nearby)
                 .filter_map(|other| {
                     let gap = (other.s_along_path - station) * direction;
@@ -290,7 +290,7 @@ impl World {
                     .clamp(0.0, path.length());
                 let pose = path.pose(next, direction)?;
                 if self.crossing_body_blocked(bike, pose)
-                    || others.iter().any(|other| bike.overlaps_user(pose, other))
+                    || others().any(|other| bike.overlaps_user(pose, other))
                 {
                     break;
                 }

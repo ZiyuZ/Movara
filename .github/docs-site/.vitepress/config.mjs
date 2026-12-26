@@ -71,7 +71,6 @@ const scene = [{
         link('设计与组件边界', 'docs/zh/scene/README'),
         link('道路模型', 'docs/zh/scene/road-model'),
         link('工程编辑与 Agent 接口', 'docs/zh/scene/authoring'),
-        link('命令行场景编辑', 'docs/zh/scene/cli'),
     ],
 }];
 const python = [{

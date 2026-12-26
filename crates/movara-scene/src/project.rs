@@ -45,7 +45,6 @@ use crate::{
 use movara_core::road_layout::{LaneSpeed, RoadType};
 use movara_core::{CoreError, RoadNetwork, parse_xodr};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
@@ -54,7 +53,6 @@ use std::{
 use uuid::Uuid;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ProjectRevision {
     pub project_id: Uuid,
     pub revision: u64,
@@ -68,14 +66,12 @@ pub enum ProjectAction {
 }
 
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct History {
     undo: Vec<HistoryEntry>,
     redo: Vec<HistoryEntry>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct RoadProject {
     version: u32,
     project_id: Uuid,
@@ -93,7 +89,7 @@ pub struct RoadProject {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "format", deny_unknown_fields)]
+#[serde(tag = "format")]
 enum SourceDocument {
     Polyline {
         points: Vec<[f64; 2]>,
@@ -101,7 +97,6 @@ enum SourceDocument {
     },
     Xodr {
         revision: [u16; 2],
-        sha256: String,
         xml: String,
         source_only: BTreeMap<String, usize>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -191,7 +186,6 @@ impl RoadProject {
             layout,
             source: Some(Arc::new(SourceDocument::Xodr {
                 revision: [map.rev_major, map.rev_minor],
-                sha256: format!("{:x}", Sha256::digest(xml.as_bytes())),
                 xml,
                 source_only: map.source_only,
                 warnings: map.warnings,
@@ -299,25 +293,12 @@ impl RoadProject {
     }
 
     fn validate_metadata(&self) -> Result<(), CoreError> {
-        self.traffic.validate()?;
-        if self.project_id.is_nil()
-            || self.cloned_from.is_some_and(|origin| {
-                origin.project_id.is_nil() || origin.project_id == self.project_id
-            })
-        {
-            return Err(invalid("Invalid project identity"));
-        }
         if self.version != Self::FORMAT_VERSION {
             return Err(invalid(format!(
                 "Unsupported road project version {}",
                 self.version
             )));
         }
-        if let Some(SourceDocument::Xodr { xml, sha256, .. }) = self.source.as_deref()
-            && format!("{:x}", Sha256::digest(xml.as_bytes())) != *sha256
-        {
-            return Err(invalid("OpenDRIVE source checksum mismatch"));
-        }
-        Ok(())
+        self.traffic.validate()
     }
 }

@@ -2,7 +2,7 @@
 use super::*;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[serde(rename_all = "snake_case")]
 pub enum LateralSurface {
     #[default]
     Flat,
@@ -14,7 +14,6 @@ pub enum LateralSurface {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ShapeSection {
     pub s: f64,
     /// Cubic origins are transverse coordinates, including negative t.
@@ -22,7 +21,6 @@ pub struct ShapeSection {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct SurfaceStrip {
     pub id: i8,
     pub relative: Option<bool>,

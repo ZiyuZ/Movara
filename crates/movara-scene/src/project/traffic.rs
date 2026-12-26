@@ -15,7 +15,6 @@ use std::{
 
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct PlannedFlow {
     pub entry: LaneKey,
     pub exit: LaneKey,
@@ -34,7 +33,6 @@ pub struct PlannedFlow {
 }
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct DriverSettings {
     #[serde(default)]
     pub classes: Vec<movara_core::simulation::models::DriverClass>,
@@ -59,7 +57,6 @@ impl Default for DriverSettings {
 
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct WeatherPreset {
     pub name: String,
     pub environment: EnvironmentState,
@@ -179,7 +176,6 @@ impl TrafficPlan {
 }
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct TrafficPlanSet {
     pub active: usize,
     pub plans: Vec<TrafficPlan>,
@@ -317,7 +313,6 @@ impl TrafficPlanSet {
     }
 }
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct PlanHistory {
     current: TrafficPlanSet,
     undo: Vec<TrafficPlanSet>,

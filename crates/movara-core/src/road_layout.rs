@@ -41,7 +41,6 @@ use crate::math::Vec3;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct RoadLayout {
     #[serde(default, skip_serializing_if = "MapContext::is_empty")]
     pub context: MapContext,
@@ -55,7 +54,6 @@ pub(crate) const STATION_TOLERANCE: f64 = 1e-4;
 /// Cubic polynomial `a + b*ds + c*ds^2 + d*ds^3` valid for `s >= s0`.
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct CubicPoly {
     pub s0: f64,
     pub a: f64,
@@ -103,7 +101,6 @@ pub enum PlanGeometryKind {
 
 /// One `<geometry>` element in `<planView>`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct PlanGeometry {
     pub s: f64,
     pub x: f64,
@@ -126,7 +123,6 @@ pub enum ContactPoint {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct RoadLinkTarget {
     pub element_type: LinkElementType,
     pub element_id: String,
@@ -135,7 +131,6 @@ pub struct RoadLinkTarget {
 
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct LaneSpeed {
     pub s_offset: f64,
     pub mps: f64,
@@ -151,7 +146,6 @@ pub enum RoadSpeed {
 
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct RoadType {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub country: Option<String>,
@@ -161,7 +155,6 @@ pub struct RoadType {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct LaneSpec {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub user_data: Vec<UserAttribute>,
@@ -189,7 +182,6 @@ pub struct LaneSpec {
 
 /// Stations are in reference order. Either end can be the wide end.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct LaneTaper {
     pub wide: f64,
     pub tip: f64,
@@ -284,7 +276,6 @@ impl LaneSpec {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 #[serde(bound(serialize = "L: Serialize", deserialize = "L: Deserialize<'de>"))]
 pub struct LaneSection<L = LaneSpec> {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -302,7 +293,6 @@ pub struct LaneSection<L = LaneSpec> {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct SignalSpec {
     #[serde(default, skip_serializing_if = "SignalDetails::is_empty")]
     pub details: SignalDetails,
@@ -338,7 +328,6 @@ pub struct SignalSpec {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct SignalReferenceSpec {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub user_data: Vec<UserAttribute>,
@@ -421,7 +410,6 @@ pub enum CrossingOwner {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct RoadObjectSpec {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub temporary: bool,
@@ -448,7 +436,6 @@ pub struct RoadObjectSpec {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct RoadSpec<L = LaneSpec> {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub shifted_reference: bool,
@@ -485,7 +472,6 @@ pub struct RoadSpec<L = LaneSpec> {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct JunctionLaneLink {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub overlap_zone: Option<f64>,
@@ -494,7 +480,6 @@ pub struct JunctionLaneLink {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct JunctionConnection {
     /// Ordinals of the incoming and outgoing passes at a generated crossing.
     #[serde(default)]
@@ -507,7 +492,6 @@ pub struct JunctionConnection {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct JunctionSpec {
     #[serde(default, skip_serializing_if = "JunctionContext::is_empty")]
     pub context: JunctionContext,
@@ -529,7 +513,6 @@ pub struct JunctionSpec {
 /// OpenDRIVE roadMark attributes and ordered stroke definitions. Offsets are in metres.
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct RoadMarkSpec {
     pub s_offset: f64,
     pub kind: String,
@@ -549,7 +532,6 @@ pub struct RoadMarkSpec {
 /// A repeating type/line or a single explicit/line, relative to the parent roadMark.
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct RoadMarkLine {
     pub explicit: bool,
     pub length: f64,
@@ -563,7 +545,6 @@ pub struct RoadMarkLine {
 
 /// Evaluated 3D pose on a road reference line or lane centerline.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct CurveSample3D {
     pub position: Vec3,
     pub heading: f64,

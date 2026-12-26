@@ -18,7 +18,6 @@ use serde::{Deserialize, Serialize};
 pub use span::RoadSpan;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ProjectLayout {
     #[serde(default, skip_serializing_if = "MapContext::is_empty")]
     pub context: MapContext,
@@ -33,7 +32,6 @@ pub struct ProjectLayout {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct DividedRoad {
     pub forward: String,
     pub reverse: String,
@@ -41,7 +39,6 @@ pub struct DividedRoad {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct RampAnchor {
     pub road: String,
     pub station: f64,
@@ -50,7 +47,6 @@ pub struct RampAnchor {
 }
 /// A displacement in world XY at a fixed station on the original analytic axis.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ReferenceControl {
     pub s: f64,
     pub dx: f64,
@@ -78,7 +74,6 @@ impl RoadTangent {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct AuthoredRoad {
     pub spec: RoadSpec<AuthoredLane>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -143,7 +138,6 @@ impl AuthoredRoad {
 pub type AuthoredSection = LaneSection<AuthoredLane>;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct AuthoredLane {
     pub spec: LaneSpec,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -338,7 +332,6 @@ impl ProjectLayout {
 /// A physical speed sign on one carriageway, keyed by reference station and lane sign.
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct SpeedBoard {
     pub station: f64,
     pub side: i32,
@@ -417,7 +410,6 @@ impl BoardFace {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
-#[serde(deny_unknown_fields)]
 pub struct LaneStencil {
     pub station: f64,
     pub lane: i32,

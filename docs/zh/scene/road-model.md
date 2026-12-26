@@ -44,7 +44,7 @@ v3 工程在 `ProjectLayout` 中保存作者参数。[公开编辑命令](README
 
 - [道路交通安全法第四十五、四十七条](https://www.samr.gov.cn/zw/zfxxgk/fdzdgknr/bgt/art/2023/art_79dc72ea621f4a9b8adec327abf5d0e1.html)和[实施条例第四十四、五十一至五十三、五十七条](https://www.samr.gov.cn/zw/zfxxgk/fdzdgknr/bgt/art/2023/art_92d27a3736be4585af2357930349374c.html)区分普通变道、车道减少时排队或缓行、路口通行和转向示意。普通变道需避免妨碍相关车道正常行驶。拥堵缩道时各车道逐辆交替。车辆遇行人正在通过横道时应停车让行。仿真验收应分别记录相邻车制动、各入口通过顺序、停止位置和行人冲突。
 - [GB 55011—2021《城市道路交通工程项目规范》发布公告](https://www.mohurd.gov.cn/gongkai/zc/wjk/art/2021/art_17339_761190.html)与[GB 5768.3—2025《道路交通标志和标线 第 3 部分》标准信息](https://openstd.samr.gov.cn/bzgk/std/newGbInfo?hcno=A9BE85F3DDD0EC531B98C84B3312E240&refer=outter)用于确定规范版本。工程审查需另行核对适用条文与当地要求。
-- [武汉市 DB 4201/T 702—2024 附录 C.2.8.2](https://scjgj.wuhan.gov.cn/jggg/tzgg/202407/P020250107541705744201.pdf#page=79)针对车道数变化列出渐变线长度、边缘实线、过渡标线和预告标志。表 C.2.4 对设计速度不超过 40、60、80、至少 100 km/h 分别给出 25、60、85、100 米。设计速度达到 60 km/h 时终点标线延长 40 米，较低时延长 20 米。预告标志位置还要检查停车视距。[命令行初筛](cli.md#渐变长度初筛)只使用这份地方标准指定的速度档位。
+- [武汉市 DB 4201/T 702—2024 附录 C.2.8.2](https://scjgj.wuhan.gov.cn/jggg/tzgg/202407/P020250107541705744201.pdf#page=79)针对车道数变化列出渐变线长度、边缘实线、过渡标线和预告标志。表 C.2.4 对设计速度不超过 40、60、80、至少 100 km/h 分别给出 25、60、85、100 米。设计速度达到 60 km/h 时终点标线延长 40 米，较低时延长 20 米。预告标志位置还要检查停车视距。渐变长度初筛（`review/tapers` 接口）只使用这份地方标准指定的速度档位。
 - [湖北省施工图审查资料的交叉口进口展宽示例](https://zjt.hubei.gov.cn/zfxxgk/zc/qtzdgkwj/202504/P020250616635431532630.pdf#page=104)将进口展宽段和渐变段分开计算。渐变段按设计速度的 70% 行驶 3 秒估算，再按道路等级核对最小长度。60 km/h 的示例得到 35 米。该数值用于进口展宽，适用场景与前述车道数变化标线不同。
 
 ### 通行权限预览
@@ -65,7 +65,7 @@ v3 工程在 `ProjectLayout` 中保存作者参数。[公开编辑命令](README
 - [普通路口](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.9.0/specification/12_junctions/12_02_common_junctions.html)使用连接道路表达转向。[直接路口](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.9.0/specification/12_junctions/12_06_direct_junctions.html)适用于满足规范条件的无交叉分合流。直接路口的入口通过 `linkedRoad`、接触端和车道对指向出口，保留重叠长度 `overlapZone`。禁转作用于入口和出口之间的边。路段内部一般宽度变化保留在横断面中。
 - [对象轮廓](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.9.0/specification/13_objects/13_02_object_outline.html)可记录道路坐标角点、局部角点和局部曲线。圆柱体用半径表示。信号和对象可分别标记为临时或失效。模型保留失效记录，编译时排除失效设施及其信号引用。
 
-导出以当前修订的物理路网为准。验证分为 XML 结构检查、重导入后的几何与通行比较、第三方工具语义检查。三者覆盖范围不同。具体支持项和失败条件见[静态路网导出](cli.md#静态路网导出)。
+导出以当前修订的物理路网为准，可通过工作台或 `GET /api/projects/{id}/export/xodr` 生成静态 OpenDRIVE 1.9 路网。
 
 ### 车道属性与坐标
 
@@ -87,7 +87,7 @@ Movara 用车道内外缘的高度点表示路缘坡道，沿程线性插值。�
 
 停车、让行、最高限速和解除限速优先使用[标志语义](https://publications.pages.asam.net/standards/ASAM_OpenDRIVE/ASAM_OpenDRIVE_Specification/v1.9.0/specification/14_signals/14_08_signal_semantics.html)。缺少显式语义时按已识别的地区目录解释。限速值仅见于主规则时，编辑只更新该值。目录与主规则都有限速时，需先核对单位和值再同步更新。停车和让行类型的切换要求已知目录编号。编辑保留附加条件、单位与顺序。
 
-运行会话按汽车和自行车分别计算规则。限制对象由 `supplementaryProhibits` 指定，豁免对象由 `supplementaryAllows` 指定。雨、雪、雾满足其中一项即可，主体、天气和时段需同时符合。限速沿同一道路上具有唯一前驱的同向接续车道传播。道路边界或汇流处结束继承，解除限速标志恢复路网限速。多个主规则或暂时无法判断的附加条件保留用于交换，避免将有条件的主规则错误地施加给全部参与者。时段配置见[核对标志生效条件](cli.md#核对标志生效条件)。
+运行会话按汽车和自行车分别计算规则。限制对象由 `supplementaryProhibits` 指定，豁免对象由 `supplementaryAllows` 指定。雨、雪、雾满足其中一项即可，主体、天气和时段需同时符合。限速沿同一道路上具有唯一前驱的同向接续车道传播。道路边界或汇流处结束继承，解除限速标志恢复路网限速。多个主规则或暂时无法判断的附加条件保留用于交换，避免将有条件的主规则错误地施加给全部参与者。时段配置见[交通方案与标志日历](../workbench.md)。
 
 静态板上的各个标志拥有独立编号和局部坐标。可变信息板记录显示区域、尺寸和索引。板面内容与切换时间由实验控制方案确定。导入板面不会增加路口灯组或给每个子标志各生成一个实体。
 

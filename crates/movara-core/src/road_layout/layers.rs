@@ -8,7 +8,6 @@ use super::*;
 use selection::{Mask, select_sections};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct LaneLinks {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub permanent: Vec<i32>,
@@ -39,7 +38,6 @@ impl LaneLinks {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct LaneLayer {
     pub lane_offsets: Vec<CubicPoly>,
     pub lane_sections: Vec<LaneSection>,

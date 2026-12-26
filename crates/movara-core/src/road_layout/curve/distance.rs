@@ -179,23 +179,4 @@ impl LaneDistances {
         let i = self.0.partition_point(|p| p.distance[1] < s);
         self.0[i.min(self.0.len() - 1)].road_at(s)
     }
-
-    pub fn validate(&self, path: &LanePath) -> Result<(), CoreError> {
-        let mut previous = (path.section_start, 0.);
-        for p in &self.0 {
-            if previous != (p.road[0], p.distance[0])
-                || !p.monotone()
-                || p.road[0] >= p.road[1]
-                || p.distance[0] >= p.distance[1]
-                || (p.increasing_distance(p.road[1]) - p.distance[1]).abs() > 1e-8
-            {
-                return Err(map_error("Invalid lane distance span"));
-            }
-            previous = (p.road[1], p.distance[1]);
-        }
-        if self.0.is_empty() || previous.0 != path.section_end {
-            return Err(map_error("Incomplete lane distance table"));
-        }
-        Ok(())
-    }
 }

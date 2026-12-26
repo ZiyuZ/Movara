@@ -2,7 +2,6 @@
 use super::*;
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct RoadSettings {
     pub name: Option<String>,
     pub types: Option<Vec<RoadType>>,

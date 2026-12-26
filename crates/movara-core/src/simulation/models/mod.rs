@@ -514,7 +514,6 @@ impl FromStr for TrafficModelPreset {
 /// for its lifetime, independent of route choices and admission retries.
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct DriverClass {
     pub name: String,
     pub share: f64,

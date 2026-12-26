@@ -135,7 +135,6 @@ pub(super) fn contacts(
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Anchor {
     ordinal: usize,
     number: usize,
@@ -149,7 +148,6 @@ impl Anchor {
 }
 
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Series {
     next: usize,
     active: Vec<Anchor>,

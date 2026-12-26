@@ -15,7 +15,7 @@ struct Restriction {
     end: f64,
 }
 
-/// Indexed once per world, including worlds restored from compiled scene packages.
+/// Indexed once per compiled road network.
 #[derive(Debug, Clone)]
 pub(crate) struct LanePermissions {
     restrictions: Vec<Vec<Restriction>>,

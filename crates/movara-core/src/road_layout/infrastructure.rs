@@ -3,7 +3,7 @@
 use super::*;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Infrastructure {
     pub references: Vec<ObjectReference>,
     pub structures: Vec<RoadStructure>,
@@ -11,7 +11,6 @@ pub struct Infrastructure {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ObjectReference {
     pub id: String,
     pub s: f64,
@@ -23,7 +22,6 @@ pub struct ObjectReference {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct RoadStructure {
     pub id: String,
     pub name: Option<String>,
@@ -34,7 +32,7 @@ pub struct RoadStructure {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum StructureKind {
     Bridge {
         material: String,
@@ -48,7 +46,6 @@ pub enum StructureKind {
 
 /// OpenCRG reference only. Loading external resources is a host decision.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct SurfaceFile {
     pub file: String,
     pub start: f64,

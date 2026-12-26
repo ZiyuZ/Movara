@@ -156,11 +156,7 @@
 
 实验先用 `EntityById` 和 `ExistingOnly` 指定现有行人，注册手动 `SuddenCross`。查询确认指定车辆遮挡该行人后，提交 `TriggerScenarioEventNow`。行人沿既有横穿路径连续移动。`MovaraNative` 按[感知与反应](agents/braking.md#感知与反应)决定何时能使用行人的位置和横穿方向。接触检测始终采用实际运动。
 
-[对照实验](../../../crates/movara-core/tests/occluded_crossing.rs) 使用种子 0、步长 0.02 秒。观察车以 4 米/秒行驶，行人以 3.2 米/秒从路肩停车前方横穿。第 39 步结束时视线恢复，第 40 步观察车开始制动。保持观察车和行人的初始位置不变，移除停放车辆或将其抬高 6 米，观察车均在第 1 步制动。将同一观察车的反应延迟单独增至 1.5 秒，车辆在 0.78 秒发现行人，2.28 秒请求制动，约 2.46 秒发生接触。接触前车速约 3.19 米/秒。以下命令同时检查重复轨迹和移动车辆驶离视线的情况。
-
-```sh
-cargo test -p movara-core --test occluded_crossing -- --nocapture
-```
+无遮挡与停靠车辆遮挡下的横穿对照方案已收录在 `assets/maps/ConflictLab.movara.json`（“无遮挡横穿”与“停靠车辆遮挡横穿”），可在工作台安全研究面板或服务端 `/api/projects/{id}/safety-trial` 中复现并对比 TTC、制动与碰撞结果。
 
 ### 世界与设施动作
 
@@ -208,7 +204,7 @@ cargo test -p movara-core --test occluded_crossing -- --nocapture
 
 ### 事件复现
 
-[路网事件测试](../../../crates/movara-core/tests/scenario_events.rs)覆盖分层区域天气、事件链、车辆切入与行人突穿。[会话测试](../../../crates/movara-server/tests/road_session.rs)核对初始事件和 WebSocket 命令共用注册表，重置时只恢复启动输入。
+[会话测试](../../../crates/movara-server/tests/road_session.rs)核对初始事件和 WebSocket 命令共用注册表，重置时只恢复启动输入；具体事件与遮挡对照方案见 `assets/maps/ConflictLab.movara.json`。
 
 ## 工作台与会话
 

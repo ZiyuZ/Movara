@@ -9,7 +9,7 @@ Python API 当前处于暂停状态。旧 PyO3 绑定与软件包已清理，根
 
 ## 当前可用入口
 
-- 场景验证与编译命令行见[命令行工具](../scene/cli.md)。
+- 在线工程编辑与仿真命令行见[在线命令行](../cli.md)。
 - 独立共享 HTTP/WebSocket 运行服务见[平台架构](../platform.md#共享运行服务)与[最小可复现实验](../core/prototype.md)。
 - 核心仿真模型与执行语义见[核心设计](../core/core.md)与[执行与记录](../core/execution.md)。
 

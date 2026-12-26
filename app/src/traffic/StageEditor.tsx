@@ -131,7 +131,11 @@ function Matrix({
         let stale = false
         signalCycle(project, id, timing).then(
             (program) => {
-                if (!stale) set(initialStages(timing, initial, program))
+                if (!stale) {
+                    const next = initialStages(timing, initial, program)
+                    set(next)
+                    select((cur) => Math.min(cur, Math.max(0, next.length - 1)))
+                }
             },
             (e) => {
                 if (!stale) report(diagnostic(e))
@@ -147,7 +151,7 @@ function Matrix({
             phasing_scheme: 'Custom',
             phase_order: null,
             stages: values,
-            right_turn_on_red: timing.phasing_scheme === 'Custom' && timing.right_turn_on_red,
+            right_turn_on_red: timing.right_turn_on_red,
         }
     }
     useEffect(() => {
@@ -173,7 +177,7 @@ function Matrix({
         }
     }, [project, id, stages, timing])
     if (!stages.length) return <p>{error || t('Checking cycle')}</p>
-    const stage = stages[active]
+    const stage = stages[Math.min(active, stages.length - 1)]
     function move(to: number) {
         const next = stages.slice()
         next.splice(active, 1)

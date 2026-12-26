@@ -9,10 +9,8 @@ publish.workspace = true
 movara-core = { path = "../movara-core" }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
-sha2 = "0.10"
 uuid = { version = "1.29.3", features = ["v4", "serde", "js"] }
 xmlwriter = "0.1.0"
-roxmltree = "0.21"
 
 [features]
 ts-export = ["movara-core/ts-export", "dep:ts-rs"]

@@ -10,7 +10,7 @@
 
 误差范围随工况和研究问题设定。例如在初速 10 米/秒的双车汇入实验里，一秒请求时差对应约 10 米的行驶距离。研究突发切入时，还需根据剩余碰撞时间设定更窄的响应窗口。已有内核数值回归继续保留，用来定位公式和积分变化。
 
-在仓库根目录运行 `just verify-traffic`。默认使用随库地图、合成道路和参考轨迹，覆盖交通模型、换道与发车、路口放行、感知制动、行人通行、编译包一致性和多端会话。
+在仓库根目录运行 `just test` 可运行 SUMO、CARLA 参考对照及端到端会话回归。
 
 ### 检查任意导入地图
 
@@ -42,7 +42,7 @@ SUMO 的默认换道模型 [LC2013](https://sumo.dlr.de/docs/Definition_of_Vehic
 
 ### 地图换道许可与模型对照
 
-换道规划遵守[地图换道许可](network.md#换道许可)。[车流测试](../../../crates/movara-core/tests/demand.rs)要求固定路线经过两次换道抵达目标出口。[驾驶人测试](../../../crates/movara-core/tests/native_lane_change.rs)检查后方遮挡、观测延迟和快速接近的后车对并线决策的影响。
+换道规划遵守[地图换道许可](network.md#换道许可)，并结合后方遮挡、观测延迟与快速接近的后车综合判断并线空间。
 
 [CARLA 的路网构建](https://github.com/carla-simulator/carla/blob/3ea166118d2c3c094b13b15c5b7a66a9a279998d/LibCarla/source/carla/trafficmanager/InMemoryMap.cpp)按航点的可换道方向建立相邻连接。SUMO 1.24.0 的 `netconvert` 默认导入双向各两车道直路时，单独切换 `laneChange` 的四种取值或省略该属性，生成的车道均未写出 `changeLeft` 和 `changeRight`。对照换道策略时应先核对两侧实际允许的方向和区间。以上绕障实验检验 Movara 的路网约束，LC2013 请求时机和后车响应另见[换道对照](sumo.md)。
 
@@ -64,7 +64,7 @@ SUMO 的默认换道模型 [LC2013](https://sumo.dlr.de/docs/Definition_of_Vehic
 
 场景导入时将道路转换为有向车道和连接关系，保留路口归属、信号控制与三维几何。运行时依据已编译的路网建立冲突关系。相同路口编号下可能同时有交叉口、旁通车道与不同标高的道路。只有通往同层机动车交叉冲突的无灯连接车道参加队列。车辆途经分段连接车道时，在入口处执行停车规则。缺少路口归属时，车辆继续遵守几何冲突让行规则。
 
-[路口验收](../../../crates/movara-core/tests/junction.rs)检查 MovaraNative 红灯停车时车头到停止线的有符号距离，并用 IDM 核对红灯右转时的横向通行、停车和汇入。[场景验收](../../../crates/movara-scene/tests/traffic_scene_acceptance.rs)检查让行线停车、环岛优先权和分层通行。
+无灯与信号路口的停车、让行和环岛优先权可通过随库地图（`HarborAvenue`、`XinjiekouSquare`、`ConflictLab`）结合 `movara-server` 与在线命令行复核。
 
 ## 按风险安排验证
 

@@ -7,7 +7,7 @@ use std::num::NonZeroU32;
 
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Population {
     pub regulate: bool,
     pub vehicles: Vec<PlacedVehicle>,

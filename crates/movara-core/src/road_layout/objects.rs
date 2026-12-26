@@ -4,7 +4,7 @@ use super::*;
 use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct ObjectDetails {
     pub user_data: Vec<UserAttribute>,
     pub subtype: Option<String>,
@@ -31,7 +31,6 @@ impl ObjectDetails {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ObjectRepeat {
     pub s: f64,
     pub length: f64,
@@ -48,7 +47,6 @@ pub struct ObjectRepeat {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ObjectMaterial {
     pub surface: Option<String>,
     pub friction: Option<f64>,
@@ -57,14 +55,12 @@ pub struct ObjectMaterial {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ParkingSpace {
     pub access: String,
     pub restrictions: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ObjectOutline {
     pub id: Option<u64>,
     pub fill_type: Option<String>,
@@ -76,7 +72,6 @@ pub struct ObjectOutline {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ObjectMarking {
     pub side: Option<String>,
     pub weight: Option<String>,
@@ -91,7 +86,6 @@ pub struct ObjectMarking {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ObjectBorder {
     pub width: f64,
     pub kind: String,
@@ -101,7 +95,6 @@ pub struct ObjectBorder {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ObjectSurface {
     pub file: Option<String>,
     pub hide_road_surface: Option<bool>,
@@ -109,14 +102,12 @@ pub struct ObjectSurface {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ObjectPolyline {
     pub id: Option<u64>,
     pub vertices: Vec<ObjectVertex>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ObjectVertex {
     pub id: Option<u64>,
     pub radius: Option<f64>,

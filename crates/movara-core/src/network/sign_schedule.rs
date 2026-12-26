@@ -9,7 +9,6 @@ use std::collections::BTreeMap;
 
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct SignWindow {
     /// ISO weekday of the start, Monday=1. An empty list selects every day.
     #[serde(default)]
@@ -42,7 +41,7 @@ impl SignWindow {
 
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct SignCalendar {
     /// Seconds since Monday at 00:00 at the start of the simulation.
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]

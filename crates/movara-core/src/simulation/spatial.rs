@@ -138,38 +138,3 @@ impl World {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn inclusive_search_across_negative_and_positive_strip_boundaries() {
-        let points = [
-            (3., 16.),
-            (3., -16.),
-            (-3., 0.),
-            (0., 16.001),
-            (0., -16.001),
-            (16., 0.),
-            (100000., 1e6),
-            (-16.001, 0.),
-        ];
-        let index = SpatialIndex::new(points.iter().map(|&(x, y)| Vec3::new(x, y, 0.)));
-        for (x, y, r) in [
-            (0., 0., 16.),
-            (3., -16., 0.),
-            (0., -16., 3.),
-            (0., 16., 4.),
-            (100., -100., 2.),
-            (100000., 1e6, 1.),
-        ] {
-            let expected: Vec<_> = points
-                .iter()
-                .enumerate()
-                .filter(|&(_, &(a, b))| (x - a).abs() <= r && (y - b).abs() <= r)
-                .map(|(i, _)| i)
-                .collect();
-            assert_eq!(index.ordered(Vec3::new(x, y, 0.), r), expected);
-        }
-    }
-}

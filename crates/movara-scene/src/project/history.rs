@@ -1,7 +1,7 @@
 //! Exact inverse records stay private to the project transaction.
 use super::*;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub(super) enum HistoryOp {
     Edit {
         command: LayoutEdit,
@@ -56,7 +56,6 @@ impl From<LayoutEdit> for HistoryOp {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(super) struct HistoryEntry {
     pub edits: Vec<HistoryOp>,
     #[serde(skip_serializing_if = "Option::is_none")]

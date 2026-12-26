@@ -10,7 +10,7 @@ use crate::{CoreError, Pose3, RoadHazard, Vec3};
 
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct PerceptionConfig {
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub range_m: f64,

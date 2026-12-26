@@ -8,7 +8,7 @@ use axum::{
     extract::{Path, Query, State},
 };
 use movara_core::{
-    RoadNetwork, Vec3,
+    Vec3,
     road_layout::{LaneSpec, RoadSpeed},
 };
 use movara_scene::{
@@ -330,41 +330,6 @@ impl RoadState {
         }
     }
 
-    pub fn package(net: &RoadNetwork) -> Self {
-        Self {
-            next_road_id: None,
-            editable: false,
-            revision: 0,
-            can_undo: false,
-            can_redo: false,
-            roads: vec![],
-            warnings: vec![],
-            junctions: net
-                .view
-                .junction_centers
-                .iter()
-                .map(|(&index, &center)| JunctionSummary {
-                    id: index.to_string(),
-                    index,
-                    center,
-                    control: None,
-                    geometry: None,
-                    layouts: vec![],
-                    curves: vec![],
-                    signalized: net
-                        .signalized_junctions
-                        .iter()
-                        .any(|s| s.junction_id == index),
-                    read_only: true,
-                    approaches: vec![],
-                    turns: 0,
-                    prohibited: 0,
-                    contacts: vec![],
-                    movements: vec![],
-                })
-                .collect(),
-        }
-    }
     pub fn from_build(p: &RoadProject, b: &SceneBuild) -> Result<Self, ApiError> {
         let roads: Vec<_> = p
             .layout()

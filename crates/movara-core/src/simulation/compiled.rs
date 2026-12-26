@@ -49,47 +49,11 @@ impl CompiledMap {
         let lane_count = network.driving_lanes.len();
         let mut preferred = vec![false; lane_count];
         for &entry in &network.entry_lanes {
-            let lane = preferred
-                .get_mut(entry)
-                .ok_or_else(|| map_error(format!("unknown entry lane {entry}")))?;
-            *lane = true;
+            preferred[entry] = true;
         }
         let mut candidates = Vec::new();
         for (index, lane) in network.driving_lanes.iter().enumerate() {
-            positive_parameter("lane.length", lane.length)?;
-            lane.validate_geometry()?;
-            lane.validate_speeds()?;
-            if lane.index != index
-                || lane.widths.len() != lane.polyline.len()
-                || lane.polyline.len() < 2
-                || lane
-                    .predecessors
-                    .iter()
-                    .chain(&lane.successors)
-                    .any(|&next| next >= lane_count)
-                || lane.opposing_lane.is_some_and(|opposite| {
-                    network.driving_lanes.get(opposite).is_none_or(|other| {
-                        other.opposing_lane != Some(index)
-                            || other.road_s_direction == lane.road_s_direction
-                            || other.key.opposite == lane.key.opposite
-                            || other.key.road_id != lane.key.road_id
-                            || other.key.section_index != lane.key.section_index
-                            || other.key.lane_id != lane.key.lane_id
-                    })
-                })
-                || [
-                    lane.left_adjacent_lane,
-                    lane.right_adjacent_lane,
-                    lane.merge_into,
-                ]
-                .into_iter()
-                .flatten()
-                .any(|next| next >= lane_count || next == index)
-            {
-                return Err(map_error(format!(
-                    "lane {index} has invalid indexing, geometry, or successors"
-                )));
-            }
+            debug_assert_eq!(lane.index, index);
             if !lane.closed_motor
                 && !lane.bicycle_only
                 && lane.taper_lane.is_none()

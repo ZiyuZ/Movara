@@ -4,7 +4,7 @@
 
 ## 已完成的重构基线
 
-- [x] **核心瘦身与命名清洗**：移除旧标准路口 `Simulation`、废弃 `motion.rs`、旧 `movara-py` 绑定、v1 旧街区格式及全部静默空跑测试，将 Rust 测试由 28.5k 行精简为 ~5.3k 行硬断言端到端套件。
+- [x] **核心瘦身与边界收口**：移除旧标准路口 `Simulation`、废弃 `motion.rs`、旧 `movara-py` 绑定、v1 旧街区格式、旧离线 `movara-scene` CLI、`.movara.scene` 摘要包、`sha2` 与 `cap-std`、线上 CI 门禁及低价值微观单元测试，保留 SUMO/CARLA 对标回归与 `movara-server` 端到端会话测试。
 - [x] **M1 · 核心仿真层解耦**：拆分 `RoadNetwork.view`（`NetworkView`）与只读共享 `Arc<CompiledMap>`，将 `World` 拆分为 8 个清晰子状态模块，提升 `Ego` 为一等公民并补通 `ExternalControl` 权威运动学推进与多接触恢复。
 - [x] **M2 · 场景分层与单向依赖**：移除 `movara-core::road_layout` 中全部 13 个场景编辑字段，建立 `movara-core` ← `model` ← `compile` ← `project`/`exchange` 严格单向依赖，拆分对外 `LayoutEdit` 与私有 `HistoryOp`，随库地图升级至 v3 并通过 OpenDRIVE 1.9 XSD 1.1 校验。
 - [x] **M3 · 统一配置与共享服务**：收口环境、路障与世界配置至核心唯一 Schema，用 `tokio` + `axum` + `tower-http` + `clap` 重构 `movara-server` 为空载多工程、多窗口共享 HTTP/WebSocket 服务，强制 `run_id` 过期写入校验。
@@ -65,6 +65,10 @@
 - [x] 街景按路网布设建筑、树木与路灯，接入程序化地表纹理及昼夜亮灯。
 - [x] 接入可选本地 GLB 车辆、自行车和行人骨骼动画，提供极简几何模式。
 - [x] 标准手柄通过浏览器 Gamepad API 驾驶，失焦或断开时释放输入。
+- [x] 增强非机动车混行（`CyclingPolicy`：普通/共享/电动/外卖、横向穿插、结伴骑行、借道让行与非规范骑行）及 `ConflictLab` 11 套事故对照实验与参数扫描导出。
+- [ ] **补齐 `movara-cli` 覆盖**：将 `/safety-trial` 批量扫描与 CSV 导出、`/signal-cycle`、`/review/signals`、自定义配时与 `CyclingPolicy` 等新接口完整接入在线命令行。
+- [ ] **升级安全研究指标**：修复 `t == 0` 初始重叠在冲突预测中的漏报，补齐适配弯道与路口转向的 PET 与 DRAC 指标。
+- [ ] **WASM 轻量在线试玩版（GitHub Pages）**：基于 `movara-core` / `movara-scene` 的 `wasm32` 目标构建纯浏览器零安装试玩模式，配备 WASM 与场景加载进度条，直接随文档站部署至 GitHub Pages。
 - [ ] 在目标设备验证 LOD、阴影与后处理帧时间预算，标定方向盘、踏板与座舱视角。
 - [ ] 按实机实验需求评估并接入 Tauri 桌面封装与跨平台打包。
 

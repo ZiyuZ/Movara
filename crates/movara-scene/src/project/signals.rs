@@ -3,7 +3,7 @@
 use super::*;
 
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct SignalSettings {
     pub s: Option<f64>,
     pub t: Option<f64>,
@@ -192,7 +192,7 @@ impl SignalSettings {
 /// Source-owned, rectangular road objects. Objects with a world-space
 /// outline require an outline edit, not just a change of their anchor.
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct RoadObjectSettings {
     pub s: Option<f64>,
     pub t: Option<f64>,

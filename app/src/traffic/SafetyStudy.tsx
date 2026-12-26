@@ -68,7 +68,12 @@ export function SafetyStudy({ id, state, pending }: Props) {
     const [rows, results] = useState<TrialResult[]>([])
     const [total, running] = useState(0)
     const active = useRef<AbortController | null>(null)
-    useEffect(() => () => active.current?.abort(), [])
+    function stop() {
+        active.current?.abort()
+        active.current = null
+        running(0)
+    }
+    useEffect(() => stop, [])
     const stale = rows.length > 0 && !sameTrafficVersion(rows[0].request.version, state.version)
     const { plans, active: index } = state.plans
     const current = plans[index]
@@ -120,8 +125,10 @@ export function SafetyStudy({ id, state, pending }: Props) {
         } catch (error) {
             if (!controller.signal.aborted) report(error)
         } finally {
-            active.current = null
-            running(0)
+            if (active.current === controller) {
+                active.current = null
+                running(0)
+            }
         }
     }
     return (
@@ -139,7 +146,7 @@ export function SafetyStudy({ id, state, pending }: Props) {
             <Dialog
                 open={open}
                 onOpenChange={(v) => {
-                    if (!v) active.current?.abort()
+                    if (!v) stop()
                     show(v)
                 }}
             >
@@ -238,11 +245,7 @@ export function SafetyStudy({ id, state, pending }: Props) {
                         </fieldset>
                         <div className="flex items-center gap-3 border-y bg-muted/40 px-3 py-2 text-xs">
                             {total ? (
-                                <Button
-                                    size="xs"
-                                    variant="outline"
-                                    onClick={() => active.current?.abort()}
-                                >
+                                <Button size="xs" variant="outline" onClick={stop}>
                                     <Square />
                                     {t('Stop trials')} {rows.length}/{total}
                                 </Button>

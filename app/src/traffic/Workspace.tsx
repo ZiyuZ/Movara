@@ -418,7 +418,7 @@ export function TrafficInspector({ data }: Props) {
                             />
                             {data.active && (
                                 <SafetyStudy
-                                    key={data.active.project_id}
+                                    key={`${data.active.project_id}:${state.plans.active}`}
                                     id={data.active.project_id}
                                     state={state}
                                     pending={e.pending}

@@ -12,7 +12,6 @@ pub struct SourceRecord {
     attributes: BTreeMap<String, String>,
 }
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Record {
     #[serde(default)]
     children: Vec<SourceChild>,
@@ -22,7 +21,6 @@ struct Record {
 // These are vendor identifiers, including the links in the source file's
 // namespace. Only lane/link defines the editable OpenDRIVE topology.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct SourceChild {
     pub(crate) tag: String,
     pub(crate) attributes: BTreeMap<String, String>,

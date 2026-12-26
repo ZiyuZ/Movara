@@ -1,22 +1,15 @@
 //! Local development handoff only. Rebuild the authoring documents and start
 //! new runs under the same URLs. No live driver inputs or physics state cross builds.
 use super::{ApiError, Handle, Host, Project, runtime::SessionSpec};
-use movara_core::RoadNetwork;
-use movara_scene::{PlanHistory, RoadProject};
+use movara_scene::RoadProject;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::Path, sync::Arc};
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
 #[derive(Serialize, Deserialize)]
-enum Saved {
-    Source(Box<RoadProject>),
-    Package(Box<RoadNetwork>, Box<PlanHistory>),
-}
-
-#[derive(Serialize, Deserialize)]
 struct Handoff {
-    projects: BTreeMap<Uuid, (u64, Saved)>,
+    projects: BTreeMap<Uuid, (u64, Box<RoadProject>)>,
     sessions: Vec<Arc<SessionSpec>>,
 }
 
@@ -35,14 +28,8 @@ impl Host {
         };
         for (id, project) in projects {
             let p = project.read().await;
-            let saved = match p.source() {
-                Ok(doc) => Saved::Source(Box::new(doc.clone())),
-                Err(_) => Saved::Package(
-                    Box::new(p.map()?.network().clone()),
-                    Box::new(p.traffic().clone()),
-                ),
-            };
-            state.projects.insert(id, (p.traffic_revision, saved));
+            let doc = Box::new(p.source()?.clone());
+            state.projects.insert(id, (p.traffic_revision, doc));
         }
         let bytes = serde_json::to_vec(&state).map_err(ApiError::internal)?;
         std::fs::write(path, bytes).map_err(ApiError::internal)
@@ -53,14 +40,9 @@ impl Host {
             serde_json::from_slice(&std::fs::read(path).map_err(ApiError::internal)?)
                 .map_err(ApiError::internal)?;
         let mut projects = BTreeMap::new();
-        for (id, (revision, source)) in state.projects {
-            let mut p = match source {
-                Saved::Source(doc) => {
-                    let build = doc.build().map_err(ApiError::invalid)?;
-                    Project::publish(id, doc, build)?
-                }
-                Saved::Package(net, history) => Project::package(id, *net, *history)?,
-            };
+        for (id, (revision, doc)) in state.projects {
+            let build = doc.build().map_err(ApiError::invalid)?;
+            let mut p = Project::publish(id, doc, build)?;
             p.traffic_revision = revision;
             projects.insert(id, p);
         }

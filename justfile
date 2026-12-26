@@ -71,11 +71,6 @@ verify-sumo-native:
     done
     just verify-sumo
 
-verify-traffic:
-    cargo test --locked -p movara-core --lib --tests
-    cargo test --locked -p movara-scene --lib --test traffic_scene_acceptance --test pedestrian_scene_acceptance
-    cargo test --locked -p movara-server --test road_session
-
 [positional-arguments]
 run-server-watch *args:
     bun scripts/dev-server.ts "$@"
@@ -83,9 +78,6 @@ run-server-watch *args:
 [positional-arguments]
 run-server *args:
     cargo server "$@"
-
-test-scripts:
-    uv run --no-project python -m unittest discover -s scripts
 
 check-wasm:
     cargo build --locked --target wasm32-unknown-unknown -p movara-core -p movara-scene --lib

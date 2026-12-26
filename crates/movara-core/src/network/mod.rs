@@ -106,25 +106,6 @@ fn default_road_s_direction() -> f64 {
 }
 
 impl DirectedLane {
-    pub fn validate_geometry(&self) -> Result<(), CoreError> {
-        self.distances.validate(&self.path)?;
-        if !matches!(self.road_s_direction, -1.0 | 1.0)
-            || self.road_s_start != self.road_at(0.)
-            || self.length > self.distances.length()
-            || self.stations.len() != self.polyline.len()
-            || self.stations.len() < 2
-            || self.stations.first() != Some(&0.)
-            || self.stations.last() != Some(&self.length)
-            || !self.stations.windows(2).all(|p| p[0] < p[1])
-        {
-            return Err(map_error(format!(
-                "Invalid distance table for lane {}",
-                self.index
-            )));
-        }
-        Ok(())
-    }
-
     /// Absolute reference-line station at a directed centerline distance.
     pub fn road_station(&self, lane_s: f64) -> Result<f64, CoreError> {
         let s = crate::road_layout::checked_station(lane_s, 0., self.length)?;

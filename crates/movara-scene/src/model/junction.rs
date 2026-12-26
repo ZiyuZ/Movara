@@ -2,7 +2,7 @@ use super::*;
 use std::collections::BTreeSet;
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[serde(rename_all = "snake_case")]
 pub enum ApproachControl {
     Stop,
     Yield,
@@ -10,7 +10,6 @@ pub enum ApproachControl {
 
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ApproachSign {
     pub road: String,
     #[serde(default)]
@@ -22,7 +21,7 @@ pub struct ApproachSign {
 
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[serde(rename_all = "snake_case")]
 pub enum JunctionControl {
     Uncontrolled,
     Approaches {
@@ -39,7 +38,6 @@ pub enum JunctionControl {
 /// Distances in metres, shared by the arms of a generated junction.
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct JunctionGeometry {
     /// Extra clearance beyond the widest carriageway before angle correction.
     pub clearance: f64,
@@ -76,7 +74,6 @@ impl JunctionGeometry {
 /// Geometry of one incoming arm, addressed independently of compiled cuts.
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ApproachLayout {
     pub road: String,
     #[serde(default)]
@@ -89,7 +86,6 @@ pub struct ApproachLayout {
 /// Lane numbers follow each axis even when the compiled road has been split.
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct MovementRule {
     /// Passage along each source axis at this junction, in reference order.
     #[serde(default)]
@@ -103,14 +99,12 @@ pub struct MovementRule {
 /// Cubic control distances from the source and destination along the lane tangents.
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct MovementCurve {
     pub link: MovementRule,
     pub handles: [f64; 2],
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct JunctionSettings {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub approaches: Vec<ApproachLayout>,

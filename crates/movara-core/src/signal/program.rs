@@ -3,7 +3,6 @@ use super::*;
 
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct SignalStage {
     pub green_s: f64,
     /// North, south, east and west. Includes shared turn lanes.

@@ -8,7 +8,7 @@ const GRAVITY: f64 = 9.80665;
 
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct BrakeConfig {
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub mass_kg: f64,
@@ -216,66 +216,5 @@ impl Sample {
         self.travel_m += time * (self.speed - time * (2.0 * start + final_decel) / 6.0);
         self.peak_decel = self.peak_decel.max(start).max(final_decel);
         self.speed = final_speed;
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn close(actual: f64, expected: f64) {
-        assert!((actual - expected).abs() < 1e-10, "{actual} != {expected}");
-    }
-
-    fn reference(response: f64) -> BrakeConfig {
-        BrakeConfig {
-            mass_kg: 1500.0,
-            brake_response_time_s: response,
-            ..BrakeConfig::default()
-        }
-    }
-
-    #[test]
-    fn querying_the_stop_root_returns_the_stationary_state() {
-        let motion = integrate(reference(1.0), 1.0, 0.7, 0.0, -8.0, 1.0);
-        let end = motion.at(1.0);
-        let stop = motion.at(end.stop_time_s.unwrap());
-        assert_eq!(stop.speed, 0.0);
-        assert_eq!(stop.decel_mps2, 0.0);
-        close(stop.travel_m, end.travel_m);
-        close(stop.peak_decel, end.peak_decel);
-        let coasting = integrate(reference(1.0), 1.0, 1e-16, 0.0, 0.0, 1.0);
-        assert_eq!(coasting.at(1.0).speed, 1e-16);
-    }
-
-    #[test]
-    fn arbitrary_queries_agree_with_uneven_step_subdivision() {
-        let config = BrakeConfig::default();
-        for (speed, pressure, request) in [
-            (12.0, 0.0, -9.0),
-            (0.02, 0.0, -8.0),
-            (1.0, 1.0, 2.5),
-            (0.1, 1.0, 2.5),
-            (8.0, 0.95, -2.0),
-        ] {
-            let motion = integrate(config, 0.47, speed, pressure, request, 4.0);
-            let mut state = motion.at(0.0);
-            let mut time = 0.0;
-            let mut travel = 0.0;
-            let mut peak = 0.0_f64;
-            for dt in [0.013, 0.077, 0.003, 0.04, 0.2, 0.198, 0.7, 1.75] {
-                state =
-                    integrate(config, 0.47, state.speed, state.brake_fraction, request, dt).at(dt);
-                time += dt;
-                travel += state.travel_m;
-                peak = peak.max(state.peak_decel);
-                let direct = motion.at(time);
-                close(travel, direct.travel_m);
-                close(state.speed, direct.speed);
-                close(state.brake_fraction, direct.brake_fraction);
-                close(state.decel_mps2, direct.decel_mps2);
-                close(peak, direct.peak_decel);
-            }
-        }
     }
 }

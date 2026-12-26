@@ -6,14 +6,18 @@ use axum::{
     response::IntoResponse,
     routing::get,
 };
-use cap_std::fs::Dir;
-use std::{io, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashMap},
+    fs, io,
+    path::{Component, Path as StdPath, PathBuf},
+    sync::Arc,
+};
 use tokio_util::io::ReaderStream;
 
 #[derive(Default, serde::Serialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub struct AssetManifest {
-    scenes: std::collections::BTreeMap<String, String>,
+    scenes: BTreeMap<String, String>,
     vehicles: Vec<String>,
     two_wheelers: Vec<String>,
     pedestrians: Vec<String>,
@@ -22,11 +26,11 @@ pub struct AssetManifest {
 
 #[derive(Default)]
 pub(crate) struct Library {
-    local: Option<std::path::PathBuf>,
+    local: Option<PathBuf>,
 }
 
 impl Library {
-    pub fn new(root: &std::path::Path) -> io::Result<Self> {
+    pub fn new(root: &StdPath) -> io::Result<Self> {
         let library = Self {
             local: Some(root.to_owned()),
         };
@@ -40,50 +44,45 @@ impl Library {
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
     }
-}
 
-#[derive(Default)]
-struct Catalog {
-    root: Option<Dir>,
-    scenes: std::collections::HashMap<String, Arc<Dir>>,
-    manifest: AssetManifest,
-}
-
-impl Library {
     fn scan(&self) -> io::Result<Catalog> {
-        let mut library = Catalog::default();
+        let mut catalog = Catalog::default();
         let mut m = AssetManifest::default();
-        // Keep a capability to the exact directory that supplied each scene.
-        // Discover bundled assets first so local projects override matching names.
-        for path in std::iter::once(std::path::Path::new("assets")).chain(self.local.as_deref()) {
-            let dir = match Dir::open_ambient_dir(path, cap_std::ambient_authority()) {
-                Ok(dir) => dir,
+        // Discover bundled assets first so local assets override matching scene names.
+        for base in std::iter::once(StdPath::new("assets")).chain(self.local.as_deref()) {
+            let scenes_dir = base.join("scenes");
+            let meta = match fs::symlink_metadata(&scenes_dir) {
+                Ok(meta) if meta.is_dir() => meta,
+                Ok(_) => continue,
                 Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
                 Err(e) => return Err(e),
             };
-            if dir.symlink_metadata("scenes").is_ok_and(|m| m.is_dir()) {
-                let scenes = Arc::new(dir.open_dir("scenes")?);
-                for entry in scenes.entries()? {
-                    let entry = entry?;
-                    let Ok(file) = entry.file_name().into_string() else {
-                        continue;
-                    };
-                    if !file.starts_with('.')
-                        && !file.contains(['/', '\\'])
-                        && entry.file_type()?.is_file()
-                        && let Some(name) = file.strip_suffix(".glb")
-                    {
+            let _ = meta;
+            let root_canon = fs::canonicalize(&scenes_dir)?;
+            for entry in fs::read_dir(&scenes_dir)? {
+                let entry = entry?;
+                let Ok(file) = entry.file_name().into_string() else {
+                    continue;
+                };
+                if file.starts_with('.') || !entry.file_type()?.is_file() {
+                    continue;
+                }
+                if let Some(name) = file.strip_suffix(".glb") {
+                    let path = entry.path();
+                    if fs::canonicalize(&path).is_ok_and(|c| c.starts_with(&root_canon)) {
                         let key = format!("scenes/{file}");
-                        library.scenes.insert(key.clone(), scenes.clone());
+                        catalog
+                            .files
+                            .insert(key.clone(), (root_canon.clone(), path));
                         m.scenes.insert(name.to_owned(), key);
                     }
                 }
             }
-            if Some(path) == self.local.as_deref() {
-                library.root = Some(dir);
-            }
         }
-        if let Some(root) = &library.root {
+        if let Some(root) = &self.local
+            && fs::symlink_metadata(root).is_ok_and(|meta| meta.is_dir())
+        {
+            let root_canon = fs::canonicalize(root)?;
             for (kind, items) in [
                 ("vehicles", &mut m.vehicles),
                 ("two_wheelers", &mut m.two_wheelers),
@@ -91,34 +90,57 @@ impl Library {
                 ("animations", &mut m.animations),
             ] {
                 for prefix in ["", "carla/"] {
-                    let path = format!("{prefix}{kind}");
-                    if root.symlink_metadata(&path).is_ok_and(|meta| meta.is_dir()) {
-                        collect(&root.open_dir(&path)?, &path, items, 0)?;
+                    let rel = format!("{prefix}{kind}");
+                    let dir = root.join(&rel);
+                    match fs::symlink_metadata(&dir) {
+                        Ok(meta) if meta.is_dir() => {
+                            collect(&root_canon, &dir, &rel, items, &mut catalog.files, 0)?;
+                        }
+                        Ok(_) => continue,
+                        Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                        Err(e) => return Err(e),
                     }
                 }
                 items.sort();
             }
         }
-        library.manifest = m;
-        Ok(library)
+        catalog.manifest = m;
+        Ok(catalog)
     }
 }
 
-fn collect(dir: &Dir, prefix: &str, out: &mut Vec<String>, depth: u8) -> io::Result<()> {
-    for entry in dir.entries()? {
+#[derive(Default)]
+struct Catalog {
+    files: HashMap<String, (PathBuf, PathBuf)>,
+    manifest: AssetManifest,
+}
+
+fn collect(
+    root_canon: &StdPath,
+    dir: &StdPath,
+    prefix: &str,
+    out: &mut Vec<String>,
+    files: &mut HashMap<String, (PathBuf, PathBuf)>,
+    depth: u8,
+) -> io::Result<()> {
+    for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let Ok(name) = entry.file_name().into_string() else {
             continue;
         };
-        if name.starts_with('.') || name.contains(['/', '\\']) {
+        if name.starts_with('.') {
             continue;
         }
-        let path = format!("{prefix}/{name}");
+        let rel = format!("{prefix}/{name}");
         let kind = entry.file_type()?;
         if kind.is_dir() && depth < 3 {
-            collect(&entry.open_dir()?, &path, out, depth + 1)?;
+            collect(root_canon, &entry.path(), &rel, out, files, depth + 1)?;
         } else if kind.is_file() && name.to_ascii_lowercase().ends_with(".glb") {
-            out.push(path);
+            let path = entry.path();
+            if fs::canonicalize(&path).is_ok_and(|c| c.starts_with(root_canon)) {
+                files.insert(rel.clone(), (root_canon.to_owned(), path));
+                out.push(rel);
+            }
         }
     }
     Ok(())
@@ -145,27 +167,23 @@ async fn model(
     Extension(lib): Extension<Arc<Library>>,
     Path(path): Path<String>,
 ) -> Result<impl IntoResponse, StatusCode> {
-    let lib = lib.current().await?;
-    let m = &lib.manifest;
-    if !lib.scenes.contains_key(&path)
-        && ![&m.vehicles, &m.two_wheelers, &m.pedestrians, &m.animations]
-            .iter()
-            .any(|paths| paths.binary_search(&path).is_ok())
+    if StdPath::new(&path)
+        .components()
+        .any(|c| !matches!(c, Component::Normal(_)))
     {
         return Err(StatusCode::NOT_FOUND);
     }
-    // Keep resolution confined to the open directory even if a file changes after discovery.
-    let file = tokio::task::spawn_blocking(move || {
-        if let Some(dir) = lib.scenes.get(&path) {
-            let name = path.strip_prefix("scenes/")?;
-            return dir.open(name).ok();
-        }
-        lib.root.as_ref()?.open(path).ok()
-    })
-    .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-    .ok_or(StatusCode::NOT_FOUND)?;
-    let file = tokio::fs::File::from_std(file.into_std());
+    let catalog = lib.current().await?;
+    let (root_canon, file_path) = catalog.files.get(&path).ok_or(StatusCode::NOT_FOUND)?;
+    let canon = tokio::fs::canonicalize(file_path)
+        .await
+        .map_err(|_| StatusCode::NOT_FOUND)?;
+    if !canon.starts_with(root_canon) {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    let file = tokio::fs::File::open(&canon)
+        .await
+        .map_err(|_| StatusCode::NOT_FOUND)?;
     let meta = file.metadata().await.map_err(|_| StatusCode::NOT_FOUND)?;
     if !meta.is_file() {
         return Err(StatusCode::NOT_FOUND);

@@ -142,9 +142,14 @@ process.chdir(root)
 process.on('SIGINT', requestStop)
 process.on('SIGTERM', requestStop)
 const stateDir = mkdtempSync(join(tmpdir(), 'movara-dev-'))
+let exitCode = 1
 try {
-    const code = await supervise(stateDir)
-    process.exitCode = code
+    exitCode = await supervise(stateDir)
+    process.exitCode = exitCode
 } finally {
-    rmSync(stateDir, { recursive: true, force: true })
+    if (exitCode === 0) {
+        rmSync(stateDir, { recursive: true, force: true })
+    } else {
+        console.error(`[dev] Preserved handoff state at ${stateDir}`)
+    }
 }

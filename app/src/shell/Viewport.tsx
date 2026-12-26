@@ -120,15 +120,13 @@ export function Viewport({ data }: { data: WorkspaceData }) {
                     projectName={data.active?.name}
                     editor={mode === 'road' ? data.road : undefined}
                     view={view}
-                    points={route}
+                    points={walking && walking.picking ? undefined : route}
                     walk={
                         walking && (walking.picking || !route?.length)
                             ? {
                                   pick: walking.picking ? pick : undefined,
-                                  start: !route?.length ? walking.draft.start : undefined,
-                                  destination: !route?.length
-                                      ? walking.draft.destination
-                                      : undefined,
+                                  start: walking.draft.start,
+                                  destination: walking.draft.destination,
                               }
                             : undefined
                     }

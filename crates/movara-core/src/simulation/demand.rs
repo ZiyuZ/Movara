@@ -7,7 +7,6 @@ use std::collections::{BTreeMap, BTreeSet};
 type Result<T> = std::result::Result<T, CoreError>;
 
 #[derive(Deserialize, Serialize, Debug, Clone)]
-#[serde(deny_unknown_fields)]
 pub struct Flow {
     pub entry: usize,
     pub exit: usize,

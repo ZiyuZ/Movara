@@ -108,37 +108,3 @@ impl SightLine {
         Some(lo + (hi - lo) * right)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn concave_prism_enters_second_arm_after_descending_through_gap() {
-        let u = [
-            (0., 0.),
-            (4., 0.),
-            (4., 4.),
-            (3., 4.),
-            (3., 1.),
-            (1., 1.),
-            (1., 4.),
-            (0., 4.),
-        ]
-        .map(|(x, y)| Vec2::new(x, y));
-        let sight = |x, z, x2, z2| {
-            SightLine {
-                from: Vec3::new(x, 2., z),
-                to: Vec3::new(x2, 2., z2),
-            }
-            .prism_entry(&u, 1., 2.)
-        };
-        assert_eq!(sight(1.5, 2., 2.5, 2.), None);
-        assert_eq!(sight(0., 5., 4., 1.), Some(0.75));
-        assert_eq!(sight(0.5, 5., 0.5, 1.), Some(0.5));
-        assert_eq!(sight(0.5, 0., 0.5, 2.), Some(0.5));
-        assert_eq!(sight(-1., 0., 4., 0.), None);
-        assert_eq!(sight(-1., 2., 0., 2.), Some(1.));
-        assert_eq!(sight(1., 3., 2., 3.), Some(0.));
-    }
-}

@@ -34,18 +34,13 @@ pub struct ProjectInfo {
     pub signalized_junctions: usize,
 }
 
-enum Document {
-    Source(Box<RoadProject>),
-    Package(PlanHistory),
-}
-
 pub(crate) struct Project {
     pub info: ProjectInfo,
     pub state: Arc<RoadState>,
     pub map: Option<Arc<CompiledMap>>,
     pub traffic_revision: u64,
     pub view: Bytes,
-    document: Document,
+    document: Box<RoadProject>,
 }
 
 impl Project {
@@ -60,8 +55,10 @@ impl Project {
                 Box::new(RoadProject::import_xodr(&path).map_err(ApiError::invalid)?)
             }
             Source::Path(path) => {
-                let net = movara_scene::load_network(&path).map_err(ApiError::invalid)?;
-                return Self::package(id, net, PlanHistory::default());
+                return Err(ApiError::invalid(format!(
+                    "unsupported map source: {}",
+                    path.display()
+                )));
             }
             Source::Project(p) => p,
             Source::Xodr(xml) => {
@@ -83,28 +80,13 @@ impl Project {
         project: Box<RoadProject>,
         build: SceneBuild,
     ) -> Result<Self, ApiError> {
-        let state = RoadState::from_build(&project, &build)?;
-        Self::assemble(
-            id,
-            project.layout().name.clone(),
-            Document::Source(project),
-            state,
-            build.network,
-        )
-    }
-
-    fn assemble(
-        id: Uuid,
-        name: String,
-        document: Document,
-        mut state: RoadState,
-        net: Option<RoadNetwork>,
-    ) -> Result<Self, ApiError> {
+        let mut state = RoadState::from_build(&project, &build)?;
+        let net: Option<RoadNetwork> = build.network;
         let info = ProjectInfo {
             project_id: id,
             revision: state.revision,
             editable: state.editable,
-            name,
+            name: project.layout().name.clone(),
             driving_lanes: net.as_ref().map_or(0, |n| n.driving_lanes.len()),
             entry_lanes: net.as_ref().map_or(0, |n| n.entry_lanes.len()),
             exit_lanes: net.as_ref().map_or(0, |n| n.exit_lanes.len()),
@@ -131,29 +113,12 @@ impl Project {
             state: Arc::new(state),
             map,
             view,
-            document,
+            document: project,
         })
     }
 
-    pub(crate) fn package(
-        id: Uuid,
-        net: RoadNetwork,
-        history: PlanHistory,
-    ) -> Result<Self, ApiError> {
-        Self::assemble(
-            id,
-            net.name.clone(),
-            Document::Package(history),
-            RoadState::package(&net),
-            Some(net),
-        )
-    }
-
     pub fn source(&self) -> Result<&RoadProject, ApiError> {
-        match &self.document {
-            Document::Source(p) => Ok(p),
-            Document::Package(_) => Err(ApiError::invalid("Compiled scenes are read-only")),
-        }
+        Ok(&self.document)
     }
     pub fn map(&self) -> Result<&Arc<CompiledMap>, ApiError> {
         self.map
@@ -161,16 +126,10 @@ impl Project {
             .ok_or_else(|| ApiError::invalid("Draw a road first"))
     }
     pub fn traffic(&self) -> &PlanHistory {
-        match &self.document {
-            Document::Source(p) => p.traffic_history(),
-            Document::Package(h) => h,
-        }
+        self.document.traffic_history()
     }
     pub fn traffic_mut(&mut self) -> &mut PlanHistory {
-        match &mut self.document {
-            Document::Source(p) => p.traffic_history_mut(),
-            Document::Package(h) => h,
-        }
+        self.document.traffic_history_mut()
     }
 }
 pub(crate) fn empty_view() -> &'static NetworkView {

@@ -20,7 +20,7 @@
 
 ### 模块调用关系
 
-- [工程命令行](../../crates/movara-scene/src/bin/movara-scene/main.rs)负责文件与 JSON 输入输出。[工程层](../../crates/movara-scene/src/project.rs)统一校验批量操作并更新修订和历史。
+- [工程层](../../crates/movara-scene/src/project.rs)统一校验批量操作并更新修订和历史，在线操作通过[命令行工具](cli.md)对接服务端。
 - [道路编译器](../../crates/movara-scene/src/compile/mod.rs)和 [OpenDRIVE 入口](../../crates/movara-scene/src/lib.rs)已经能生成同一种 `RoadNetwork`。先保留已验证的几何和连接计算。外部文件解析、单位和坐标转换归入导入环节，运行接口只接收内部数据。
 - [服务入口](../../crates/movara-server/src/main.rs)负责启动参数。[HTTP 服务](../../crates/movara-server/src/http.rs)管理工程和会话。[情境构造](../../crates/movara-server/src/scenario.rs)使用核心配置创建独立世界。
 - [运行模型](core/core.md#共享地图与世界状态)将 `RoadNetwork` 编译为共享的 `CompiledMap`。[运行任务](../../crates/movara-server/src/runtime.rs)串行执行时钟调度、指令与广播。[Session](../../crates/movara-core/src/session.rs) 维护逻辑时间、状态版本和命令结果。
@@ -54,7 +54,7 @@ OpenDRIVE 和后续的 SUMO 路网各自转换到同一套内部定义。导入�
 
 路口连接道路完整参与导入。保留连接道路自身的几何与各类车道，以及入口道路、连接端点、逐车道映射和出口关系。对每条行车连接沿实际行驶方向核对入口、连接段和出口。人行道、路肩和分隔带分别检查几何与关联。仅含这些要素的连接道路仍属于工程。
 
-[参数化道路工程](scene/cli.md)保存内部 `ProjectLayout` 和独立的来源记录。首批导入沿用源道路和路口的标识作为工程内初始键。名称可独立修改。编辑与编译使用内部定义。来源记录提供原文、摘要、格式版本和部分只保留在原文中的要素统计。
+参数化道路工程保存内部 `ProjectLayout` 和独立的来源记录。首批导入沿用源道路和路口的标识作为工程内初始键。名称可独立修改。编辑与编译使用内部定义。来源记录提供原文、格式版本和部分只保留在原文中的要素统计。
 
 评估导入质量时分别核对源对象的保留、拆分、合并、可编辑范围和运行结果。对于[行人导航](core/pedestrians.md)，应同时保留过街设施和沿道路连续分布的可达空间。后续可按行为和实验条件生成斑马线以外的过街路径。
 
@@ -191,15 +191,15 @@ Rust 的 `RoadProject::build` 和 `transact_build` 返回 `SceneBuild`。工作�
 
 资产根目录由 `--assets-dir <PATH>` 指定，默认使用服务进程工作目录下的 `.local/assets`。请求清单或模型时扫描根目录及 `carla/` 下的四类子目录，本地目录缺失时这四类列表为空。新增、删除或重新导出模型后，刷新浏览器即可获取最新清单。服务仅流式读取清单内的普通文件，打开时将路径解析限制在资产根目录内。可访问该服务的客户端都能下载清单中的文件，部署时应使用有权向这些客户端分发的资产。
 
-服务从工作目录的 `assets/scenes/*.glb` 读取随库场景，再扫描 `--assets-dir` 下的 `scenes/*.glb`。同名文件优先使用本地版本。两个目录各自维护只读目录句柄，场景清单只收录直接子文件，排除隐藏文件和符号链接。清单键为去掉扩展名的文件名。工作台匹配工程名时忽略大小写、空格、连字符与下划线。请为各工程使用唯一的名称。模型使用米制单位，与工程共用原点，贴图随 GLB 内嵌。Blender 按默认 Y 向上导出，保留 Z 向上的文件需要在 glTF 场景的 extras 中声明 `upAxis` 为 `Z`。
+服务从工作目录的 `assets/scenes/*.glb` 读取随库场景，再扫描 `--assets-dir` 下的 `scenes/*.glb`。同名文件优先使用本地版本。场景清单只收录直接普通文件，排除隐藏文件和指向根目录外的符号链接。清单键为去掉扩展名的文件名。工作台匹配工程名时忽略大小写、空格、连字符与下划线。请为各工程使用唯一的名称。模型使用米制单位，与工程共用原点，贴图随 GLB 内嵌。Blender 按默认 Y 向上导出，保留 Z 向上的文件需要在 glTF 场景的 extras 中声明 `upAxis` 为 `Z`。
 
 GLB 节点的 `extras.movara` 可指定 `tree` 或 `lamp`。工作台用节点的世界位置布置树木或路灯光照。锚点只影响视景，参数和重建命令见[专属场景说明](workbench.md)。
 
 `road_cycleways` 事务接收道路 `id`、参考线左侧和右侧的骑行道宽度 `left` 与 `right`（1 至 4 米，`null` 表示关闭），以及 `median_guardrail` 和 `bike_guardrail`。道路摘要在 `cycleways` 中按左右顺序返回宽度。共享端点的道路按参考线方向延续骑行道。编译结果用 `biking` 标识专用车道，在 `NetworkView.guardrails` 中逐段返回 `GuardrailRun`。其中 `kind` 为 `Median`（中央护栏）或 `Bike`（机非护栏），`points` 按顺序给出三维折线坐标。护栏供视口显示，仿真依据车道类型与连接关系选路。
 
-加载时提交 `{"path":"assets/maps/HarborAvenue.movara.json"}`，路径由服务端解析。可用后缀为 `.movara.json`、`.xodr` 和 `.movara.scene`。直接提交内容时，用 `project` 字段传 v3 工程对象或用 `xodr` 字段传 XML 字符串。请求体上限为 64 MiB。
+加载时提交 `{"path":"assets/maps/HarborAvenue.movara.json"}`，路径由服务端解析。可用后缀为 `.movara.json` 和 `.xodr`。直接提交内容时，用 `project` 字段传 v3 工程对象或用 `xodr` 字段传 XML 字符串。请求体上限为 64 MiB。
 
-新建工程时提交 `{"blank":{"name":"Campus"}}`。空工程的道路列表与视图几何为空，可以保存工程，画出可运行路网后再创建会话。v3 工程和 OpenDRIVE 持有可编辑的 `RoadProject`。编译包 `.movara.scene` 提供只读道路视图。
+新建工程时提交 `{"blank":{"name":"Campus"}}`。空工程的道路列表与视图几何为空，可以保存工程，画出可运行路网后再创建会话。v3 工程和 OpenDRIVE 均持有可编辑的 `RoadProject`。
 
 道路摘要提供平面控制点、切线、分侧步道宽度、路段横道和固定交通标志。对绘制的普通道路，`explicit_path` 把参数化线形转换为控制点，`speed_boards` 按道路替换标志列表。`station` 为米制桩号，`side` 为左侧 1 或右侧 -1，`kph` 取 5 至 160，省略 `face` 且 `kph` 为 `null` 表示解除限速。其余固定标志用 `face` 指定牌面并将 `kph` 设为 `null`。
 

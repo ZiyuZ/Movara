@@ -4,12 +4,10 @@ use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Railroad {
     pub switches: Vec<TrackSwitch>,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct TrackSwitch {
     pub id: String,
     pub name: String,
@@ -26,20 +24,17 @@ pub enum SwitchPosition {
     Turn,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct TrackContact {
     pub road: String,
     pub s: f64,
     pub forward: bool,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct SwitchPartner {
     pub id: String,
     pub name: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct RailStation {
     pub id: String,
     pub name: String,
@@ -54,14 +49,12 @@ pub enum StationSize {
     Large,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Platform {
     pub id: String,
     pub name: Option<String>,
     pub segments: Vec<PlatformSegment>,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct PlatformSegment {
     pub road: String,
     pub start: f64,

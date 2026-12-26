@@ -38,7 +38,6 @@ impl Precipitation {
 
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct EnvironmentState {
     #[serde(default)]
     pub wind_intensity: f64,
@@ -275,7 +274,6 @@ pub enum HazardKind {
 /// Initial road hazard before the simulation allocates an entity ID.
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct RoadHazardSpec {
     pub kind: HazardKind,
     pub position: Vec3,

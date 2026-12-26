@@ -49,26 +49,9 @@ Linux 调试构建通过临时文件移交工程文档和会话配置。工作�
 | 地图包热加载 | RoadRunner 导出的 glTF 2.0 + `.xodr` + `.geojson` 运行期动态导入与代理碰撞生成 |
 | 坐标对齐 | 核心公制 Z-up 坐标、模型资源和碰撞代理的方向与位置一致 |
 
-### 批量复核 OpenDRIVE
+### 重新生成三互通环线样例
 
-在本地解压 ASAM OpenDRIVE 1.9 的 XSD 包和样例包。将 `ODR` 设为包含以下两个目录的路径。脚本使用项目 CLI 和独立的 XSD 1.1 读取器，临时工程放在 `.cache/`。
-
-```sh
-cargo build --locked -p movara-scene --bin movara-scene
-uv run scripts/audit_opendrive.py --strict-semantics --schema "$ODR/xsd_schema_files/OpenDRIVE_Core.xsd" \
-  "$ODR/examples_and_use-cases" assets/maps/Town10HD_Opt/Town10HD_Opt.xodr \
-  assets/maps/RoadLab.movara.json assets/maps/Interchanges.xodr \
-  crates/movara-scene/tests/fixtures/{signals,walking,direct_fork,structures}.xodr \
-  > .cache/opendrive-audit.json
-```
-
-三互通环线的路网由 `uv run --no-project python scripts/generate_interchanges.py` 生成。该命令会覆盖 `assets/maps/Interchanges.xodr`。修改生成器后运行 `cargo test --locked -p movara-scene --test traffic_scene_acceptance`，核对接缝、路线、桥面高差与交通试跑。再用上面的命令检查交换结果。
-
-`stage` 指出失败阶段。导入时也会编译工程。`passed` 表示工程通过校验、导出、同库回读和输出 XSD 检查。原始文件的 `input_xsd_errors` 单独列出，旧版本输入可能不符合 1.9 结构。施工层校验失败单独计入 `roadworks_errors`。主流程或施工校验失败时进程退出码为 1。
-
-`input_semantic_issues` 和 `output_semantic_issues` 由独立脚本直接读取 XML 产生。检查车道编号及相邻段双向接缝、对象与设备引用、过街落点的里程与车道类型、施工层接缝和宽度包络。比较桥隧、重复对象、路面文件、信号安装位置和板面等记录数量，避免部分实例丢失。每项给出位置或对象标识及处理建议。`--strict-semantics` 在输出存在这些问题时返回 1。输入问题单独报告，便于复核导入修正。
-
-结合 `source_only`、`import_warnings` 和 `paths_absent_from_export` 复核缺失与规范化转换。路径比较无法证明数值、通行权限或仿真行为一致。
+三互通环线的路网由 `uv run --no-project python scripts/generate_interchanges.py` 生成，会覆盖 `assets/maps/Interchanges.xodr`。修改后可用 `cargo server --scene assets/maps/Interchanges.xodr` 或工作台直接加载复核。
 
 ## 文档维护
 

@@ -2,7 +2,7 @@
 use super::*;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct LaneProperties {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub materials: Vec<LaneMaterial>,
@@ -15,7 +15,6 @@ pub struct LaneProperties {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct LaneMaterial {
     pub s_offset: f64,
     pub surface: Option<String>,
@@ -23,20 +22,17 @@ pub struct LaneMaterial {
     pub roughness: Option<f64>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct LaneHeight {
     pub s_offset: f64,
     pub inner: f64,
     pub outer: f64,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct LaneRule {
     pub s_offset: f64,
     pub value: String,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct LaneAccess {
     pub s_offset: f64,
     pub allow: bool,

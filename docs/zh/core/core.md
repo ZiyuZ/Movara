@@ -17,7 +17,7 @@
 | 信号控制 | `movara_core::signal` | 信号状态、相位、控制器和干预 |
 | 独立服务端 | `crates/movara-server` | 无界面命令行入口与局域网多终端托管服务 |
 | 运行会话 | `movara_core::Session` | 管理单一路网世界的时钟、命令和状态版本 |
-| [场景制作与编译](../scene/README.md) | `crates/movara-scene` | 工程编辑、道路编译、源地图与场景包路网读取 |
+| [场景制作与编译](../scene/README.md) | `crates/movara-scene` | 工程编辑、道路编译、OpenDRIVE 交换与路网读取 |
 | Python 接口 | [接入规划](../python-api/README.md) | 暂停开发 |
 
 `WorldConfig` 指定参与者数量、车辆尺寸与驾驶模型。`World::vehicles()` 和 `World::pedestrians()` 分别返回 `Vehicle` 与 `Pedestrian` 切片。[驾驶模型](../../../crates/movara-core/src/simulation/models/mod.rs)包含 SUMO 对照与 CARLA TM。[行人模块](../../../crates/movara-core/src/simulation/pedestrians/mod.rs)负责步行路径、面内移动和过街避让。

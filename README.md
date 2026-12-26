@@ -26,7 +26,7 @@
 ---
 
 > [!IMPORTANT]
-> Movara is in a platform redesign. The HTTP and WebSocket server hosts multiple road projects and shared simulation sessions. Start empty or preload a project, scene package or OpenDRIVE file. See the [workbench design](docs/zh/workbench.md). Architecture, APIs, and data formats are actively evolving. Complete English documentation will be synced for the first release. Active design specifications are currently maintained in Simplified Chinese.
+> Movara is in a platform redesign. The HTTP and WebSocket server hosts multiple road projects and shared simulation sessions. Start empty or preload a `.movara.json` project or OpenDRIVE `.xodr` file. See the [workbench design](docs/zh/workbench.md). Architecture, APIs, and data formats are actively evolving. Complete English documentation will be synced for the first release. Active design specifications are currently maintained in Simplified Chinese.
 
 ## Overview
 
@@ -38,10 +38,9 @@ The world is grounded in physical space, object geometry, and continuous motion,
 
 With stable Rust, a native linker, just, Bun, Node.js and curl installed, run `just` from the repository root. Open [the workbench](http://127.0.0.1:5173/) and choose a project. Press Ctrl+C to stop both Vite and the simulation server.
 
-To run the backend on its own, use `cargo server`. To validate Harbor Avenue and preload it in lockstep mode, run the following commands. See the [development guide](docs/zh/development.md) for test dependencies.
+To run the backend on its own, use `cargo server`. To preload Harbor Avenue in lockstep mode, run:
 
 ```sh
-cargo run --locked -p movara-scene -- assets/maps/HarborAvenue.movara.json validate
 cargo server --lockstep --scene assets/maps/HarborAvenue.movara.json
 ```
 
@@ -56,7 +55,7 @@ Use `SetEgoControlMode` to take over a vehicle. In `ExternalControl`, the core i
 | Path | Role |
 | --- | --- |
 | `crates/movara-core` | Simulation core, road network, agent logic, and contact detection |
-| [`crates/movara-scene`](docs/zh/scene/README.md) | Scene authoring CLI, road compilation and network loading |
+| [`crates/movara-scene`](docs/zh/scene/README.md) | Road project authoring, compilation, OpenDRIVE exchange and network loading |
 | `crates/movara-server` | Shared HTTP and WebSocket host for projects and simulation sessions |
 | `scripts/` | Standalone scene and OpenDRIVE tools |
 | [`python/`](python/README.md) | Placeholder for the Python API, paused until the core and session interfaces stabilize |

@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct NativeDriverConfig {
     #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
     pub braking: BrakeConfig,
