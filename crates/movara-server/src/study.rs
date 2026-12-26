@@ -5,9 +5,15 @@ use axum::{
     Json,
     extract::{Path, State},
 };
-use movara_core::{ContactImpact, DomainEvent, EntityId, Session};
+use movara_core::{
+    ContactImpact, DomainEvent, EntityId, Footprint, Pose3, Session, Vec3,
+    are_vertically_separated, contact::footprints_overlap,
+};
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet, VecDeque};
 use uuid::Uuid;
+
+const PET_WINDOW_S: f64 = 5.0;
 
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Deserialize, Serialize)]
@@ -44,7 +50,13 @@ impl TrialSetting {
     // A sweep must have exactly one unambiguous target. The session builder
     // validates the modified driver class or event with its normal rules.
     fn apply(&self, plan: &mut movara_scene::TrafficPlan) -> Result<(), ApiError> {
+        if !self.value.is_finite() {
+            return Err(ApiError::invalid("Sweep value must be finite"));
+        }
         if matches!(self.factor, TrialFactor::ReactionDelay) {
+            if !(0.0..=3.0).contains(&self.value) {
+                return Err(ApiError::invalid("Reaction delay must be in 0..=3 s"));
+            }
             let [class] = plan.drivers.classes.as_mut_slice() else {
                 return Err(ApiError::invalid("Expected one driver class"));
             };
@@ -75,6 +87,45 @@ impl TrialSetting {
     }
 }
 
+#[derive(Clone, Copy)]
+struct TrailSample {
+    t: f64,
+    pose: Pose3,
+    footprint: Footprint,
+    height: f64,
+    radius: f64,
+}
+
+impl TrailSample {
+    fn new(t: f64, pose: Pose3, footprint: Footprint, height: f64) -> Self {
+        let radius = match footprint {
+            Footprint::Rectangle { length, width } => length.hypot(width) * 0.5,
+            Footprint::Circle { radius } => radius,
+        };
+        Self {
+            t,
+            pose,
+            footprint,
+            height,
+            radius,
+        }
+    }
+
+    fn overlaps(&self, other: &Self) -> bool {
+        let dx = self.pose.position.x - other.pose.position.x;
+        let dy = self.pose.position.y - other.pose.position.y;
+        let bound = self.radius + other.radius;
+        dx * dx + dy * dy <= bound * bound
+            && !are_vertically_separated(
+                self.pose.position.z,
+                self.height,
+                other.pose.position.z,
+                other.height,
+            )
+            && footprints_overlap(self.footprint, self.pose, other.footprint, other.pose)
+    }
+}
+
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Serialize)]
 pub struct TrialResult {
@@ -85,6 +136,9 @@ pub struct TrialResult {
     min_ttc_s: Option<f64>,
     critical_tick: Option<u32>,
     other_id: Option<EntityId>,
+    min_pet_s: Option<f64>,
+    pet_other_id: Option<EntityId>,
+    max_drac_mps2: Option<f64>,
     exposed_s: f64,
     peak_braking_mps2: f64,
     first_ego_impact: Option<ContactImpact>,
@@ -114,6 +168,9 @@ impl TrialResult {
             min_ttc_s: None,
             critical_tick: None,
             other_id: None,
+            min_pet_s: None,
+            pet_other_id: None,
+            max_drac_mps2: None,
             exposed_s: 0.,
             peak_braking_mps2: 0.,
             first_ego_impact: None,
@@ -126,9 +183,12 @@ impl TrialResult {
             unattempted: vec![],
             skip_reasons: vec![],
         };
-        let mut pairs = std::collections::HashSet::new();
+        let mut pairs = HashSet::new();
+        let mut ego_trail: VecDeque<TrailSample> = VecDeque::new();
+        let mut other_trails: HashMap<EntityId, VecDeque<TrailSample>> = HashMap::new();
         let mut frame = session.snapshot();
         for tick in 0..result.request.steps {
+            let now = frame.sim_time;
             let subject = ego_id
                 .filter(|_| result.first_ego_impact.is_none())
                 .and_then(|id| frame.entities.iter().find(|e| e.id == id));
@@ -140,6 +200,21 @@ impl TrialResult {
                     let other = if e.id == a { b } else { a };
                     if prediction.is_none_or(|(id, min)| (t, other) < (min, id)) {
                         prediction = Some((other, t));
+                    }
+                    if t > 1e-3 {
+                        let other_vel = frame
+                            .entities
+                            .iter()
+                            .find(|o| o.id == other)
+                            .map_or(Vec3::ZERO, |o| o.linear_velocity);
+                        let rel = (e.linear_velocity.x - other_vel.x)
+                            .hypot(e.linear_velocity.y - other_vel.y);
+                        if rel > 0.1 {
+                            let drac = rel / (2.0 * t);
+                            if result.max_drac_mps2.is_none_or(|m| drac > m) {
+                                result.max_drac_mps2 = Some(drac);
+                            }
+                        }
                     }
                 }
                 if t <= result.request.threshold_s
@@ -159,6 +234,45 @@ impl TrialResult {
                 result.min_ttc_s = Some(t);
                 result.critical_tick = Some(tick);
                 result.other_id = Some(id);
+            }
+            if let Some(e) = subject {
+                let cutoff = now - PET_WINDOW_S;
+                while ego_trail.front().is_some_and(|s| s.t < cutoff) {
+                    ego_trail.pop_front();
+                }
+                let ego_now = TrailSample::new(now, e.pose, e.footprint, e.height);
+                for other in &frame.entities {
+                    if other.id == e.id {
+                        continue;
+                    }
+                    let other_now =
+                        TrailSample::new(now, other.pose, other.footprint, other.height);
+                    let trail = other_trails.entry(other.id).or_default();
+                    while trail.front().is_some_and(|s| s.t < cutoff) {
+                        trail.pop_front();
+                    }
+                    if !ego_now.overlaps(&other_now) {
+                        // Ego passed first, other enters ego's vacated footprint.
+                        if let Some(prev) = ego_trail.iter().rev().find(|s| s.overlaps(&other_now))
+                        {
+                            let pet = now - prev.t;
+                            if pet > 0.0 && result.min_pet_s.is_none_or(|m| pet < m) {
+                                result.min_pet_s = Some(pet);
+                                result.pet_other_id = Some(other.id);
+                            }
+                        }
+                        // Other passed first, ego enters other's vacated footprint.
+                        if let Some(prev) = trail.iter().rev().find(|s| s.overlaps(&ego_now)) {
+                            let pet = now - prev.t;
+                            if pet > 0.0 && result.min_pet_s.is_none_or(|m| pet < m) {
+                                result.min_pet_s = Some(pet);
+                                result.pet_other_id = Some(other.id);
+                            }
+                        }
+                    }
+                    trail.push_back(other_now);
+                }
+                ego_trail.push_back(ego_now);
             }
             session.step(dt)?;
             let next = session.snapshot();

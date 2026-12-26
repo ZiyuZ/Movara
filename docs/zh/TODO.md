@@ -66,8 +66,8 @@
 - [x] 接入可选本地 GLB 车辆、自行车和行人骨骼动画，提供极简几何模式。
 - [x] 标准手柄通过浏览器 Gamepad API 驾驶，失焦或断开时释放输入。
 - [x] 增强非机动车混行（`CyclingPolicy`：普通/共享/电动/外卖、横向穿插、结伴骑行、借道让行与非规范骑行）及 `ConflictLab` 11 套事故对照实验与参数扫描导出。
-- [ ] **补齐 `movara-cli` 覆盖**：将 `/safety-trial` 批量扫描与 CSV 导出、`/signal-cycle`、`/review/signals`、自定义配时与 `CyclingPolicy` 等新接口完整接入在线命令行。
-- [ ] **升级安全研究指标**：修复 `t == 0` 初始重叠在冲突预测中的漏报，补齐适配弯道与路口转向的 PET 与 DRAC 指标。
+- [x] **补齐 `movara-cli` 覆盖**：将 `/safety-trial` 批量扫描与 CSV 导出（`movara study run`）、`/signal-cycle`、`/review/signals`、`/walk-preview`、全部交通模型预设、自定义配时与 `CyclingPolicy` 完整接入在线命令行。
+- [x] **升级安全研究指标**：修复 `t == 0` 初始重叠在冲突预测中的漏报，补齐适配弯道与路口转向的 PET（后侵入时间）与 DRAC（避撞所需减速度）指标并接入工作台与 CSV 导出。
 - [ ] **WASM 轻量在线试玩版（GitHub Pages）**：基于 `movara-core` / `movara-scene` 的 `wasm32` 目标构建纯浏览器零安装试玩模式，配备 WASM 与场景加载进度条，直接随文档站部署至 GitHub Pages。
 - [ ] 在目标设备验证 LOD、阴影与后处理帧时间预算，标定方向盘、踏板与座舱视角。
 - [ ] 按实机实验需求评估并接入 Tauri 桌面封装与跨平台打包。

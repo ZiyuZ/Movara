@@ -67,13 +67,15 @@ export function SafetyStudy({ id, state, pending }: Props) {
     const [seed, base] = useState(state.plans.plans[state.plans.active].seed)
     const [rows, results] = useState<TrialResult[]>([])
     const [total, running] = useState(0)
+    const [aborted, setAborted] = useState(false)
     const active = useRef<AbortController | null>(null)
-    function stop() {
+    function stop(canceled = false) {
+        if (canceled && active.current) setAborted(true)
         active.current?.abort()
         active.current = null
         running(0)
     }
-    useEffect(() => stop, [])
+    useEffect(() => () => stop(false), [])
     const stale = rows.length > 0 && !sameTrafficVersion(rows[0].request.version, state.version)
     const { plans, active: index } = state.plans
     const current = plans[index]
@@ -101,6 +103,7 @@ export function SafetyStudy({ id, state, pending }: Props) {
         if (active.current) return
         const controller = new AbortController()
         active.current = controller
+        setAborted(false)
         running(count)
         results([])
         try {
@@ -146,7 +149,7 @@ export function SafetyStudy({ id, state, pending }: Props) {
             <Dialog
                 open={open}
                 onOpenChange={(v) => {
-                    if (!v) stop()
+                    if (!v) stop(true)
                     show(v)
                 }}
             >
@@ -245,7 +248,7 @@ export function SafetyStudy({ id, state, pending }: Props) {
                         </fieldset>
                         <div className="flex items-center gap-3 border-y bg-muted/40 px-3 py-2 text-xs">
                             {total ? (
-                                <Button size="xs" variant="outline" onClick={stop}>
+                                <Button size="xs" variant="outline" onClick={() => stop(true)}>
                                     <Square />
                                     {t('Stop trials')} {rows.length}/{total}
                                 </Button>
@@ -283,6 +286,11 @@ export function SafetyStudy({ id, state, pending }: Props) {
                                 {t('Previous revision')}
                             </div>
                         )}
+                        {aborted && !total && rows.length > 0 && (
+                            <div className="p-2 text-xs text-amber-700 dark:text-amber-400">
+                                {t('Partial results')} ({rows.length}/{count})
+                            </div>
+                        )}
                         <div className="max-h-[44vh] overflow-auto">
                             <table className="trial-table">
                                 <thead>
@@ -293,6 +301,8 @@ export function SafetyStudy({ id, state, pending }: Props) {
                                             'Random seed',
                                             'Trial outcome',
                                             'Min TTC',
+                                            'Min PET',
+                                            'Max DRAC',
                                             'Critical time',
                                             'Exposed',
                                             'Peak braking',
@@ -361,6 +371,19 @@ export function SafetyStudy({ id, state, pending }: Props) {
                                                         : row.min_ttc_s < 0.001
                                                           ? '<0.001'
                                                           : row.min_ttc_s.toFixed(3)}
+                                                </td>
+                                                <td>
+                                                    {row.min_pet_s == null
+                                                        ? '—'
+                                                        : row.min_pet_s.toFixed(2) +
+                                                          (row.pet_other_id != null
+                                                              ? ' · #' + row.pet_other_id
+                                                              : '')}
+                                                </td>
+                                                <td>
+                                                    {row.max_drac_mps2 == null
+                                                        ? '—'
+                                                        : row.max_drac_mps2.toFixed(2)}
                                                 </td>
                                                 <td>
                                                     {row.critical_tick == null

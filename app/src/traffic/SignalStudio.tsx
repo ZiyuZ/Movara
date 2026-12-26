@@ -359,7 +359,7 @@ export default function SignalStudio({ data, id, timing }: Props) {
                 : (data.network.data?.signals ?? [])
                       .filter((m) => m.junction_id === id && m.approach === direction)
                       .flatMap((m) => m.approach_lanes ?? [])
-                      .filter((l) => l.left_turn_only === index >= 4)
+                      .filter((l) => l.left_turn_only === (index >= 4))
         if (
             custom &&
             heads.some((l) =>

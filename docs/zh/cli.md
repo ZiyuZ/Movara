@@ -62,9 +62,21 @@ movara view capture --timeout-ms 90000 --out intersection.png
 
 `open` 默认读取服务端路径，`--upload` 从客户端上传工程 JSON 或 XODR。纵断面的首尾桩号须覆盖全路。路口控制使用 `query junctions` 的字符串 ID，让行道路用 `--road` 指定。`edit` 和 `review-lanes` 读取 [布局命令](../../app/src/generated/LayoutEdit.ts) 数组。预览只编译候选工程。
 
-### 交通方案
+### 交通方案与安全实验
 
-车流、模型、天气与配时命令接受 `--plan INDEX`，默认索引为 0。`get` 返回的入口和出口使用编译后的道路编号。多段道路可用 `ROAD:SECTION:LANE`，反向车道追加 `:opposite`。发车率单位为辆每小时。配时使用 `timings` 中的路口键。
+车流、模型、天气、骑行策略与配时命令接受 `--plan INDEX`，默认索引为 0。`get` 返回的入口和出口使用编译后的道路编号。多段道路可用 `ROAD:SECTION:LANE`，反向车道追加 `:opposite`。发车率单位为辆每小时。
+
+- `traffic model` 支持 `native`、`idm`、`idm-cautious`、`idm-aggressive`、`krauss`、`gipps`、`carla-tm`。
+- `traffic timing` 支持 `--green`、`--south-green`、`--west-green`、`--ns-left-green`、`--ew-left-green`、`--min-green`、`--yellow`、`--all-red`、`--offset`、`--right-on-red`、`--phasing`（含 `custom`）及 `--stages-file`。用 `traffic signal-cycle` 和 `traffic review-signals` 可离线检查指定路口周期与冲突。
+- `traffic cycling` 支持预设 `--preset single-file|urban|peak` 及逐项骑行参数（`--count`、`--borrowing`、`--filtering`、`--companionship`、`--sidewalk`、`--red-gap` 等）。`traffic walk-preview` 预览行人路线。
+- `study run` 调用 `/api/projects/{id}/safety-trial` 运行独立安全对照与参数扫描，返回 TTC、PET、DRAC、暴露时长、峰值制动与全场冲突对统计，可用 `--csv` 直接导出表格：
+
+```bash
+movara traffic cycling --preset peak --count 24
+movara traffic signal-cycle --junction 0
+movara study run --all-plans --duration 15 --csv trials.csv
+movara study run --plan 0 --factor reaction-delay --from 0.4 --to 1.6 --levels 5 --repeat 2
+```
 
 ### 会话与驾驶
 

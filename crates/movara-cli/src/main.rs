@@ -1,6 +1,7 @@
 mod query;
 mod road;
 mod sim;
+mod study;
 mod traffic;
 mod view;
 use clap::Parser;
@@ -51,6 +52,8 @@ enum Action {
     Road(road::Road),
     #[command(subcommand)]
     Traffic(traffic::Traffic),
+    #[command(subcommand)]
+    Study(study::Study),
     #[command(subcommand)]
     Sim(sim::Sim),
     #[command(subcommand)]
@@ -241,6 +244,7 @@ async fn run(cli: Cli) -> Result<V> {
         Action::Project(c) => c.run(&api).await,
         Action::Road(c) => c.run(&api).await,
         Action::Traffic(c) => c.run(&api).await,
+        Action::Study(c) => c.run(&api).await,
         Action::Sim(c) => c.run(&api).await,
         Action::Drive(c) => c.run(&api).await,
         Action::Query(c) => c.run(&api).await,

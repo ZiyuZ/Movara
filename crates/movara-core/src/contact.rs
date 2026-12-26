@@ -406,7 +406,7 @@ impl crate::WorldSnapshot {
                 let zb = b.body.samples[0].pose.position.z;
                 if !crate::are_vertically_separated(za, a.height, zb, b.height)
                     && let Some(t) = pair_contact(&a.body, &b.body, 0., HORIZON)
-                    && t > 0.
+                    && t >= 0.
                     && !crate::are_vertically_separated(
                         za + t * a.velocity.z,
                         a.height,

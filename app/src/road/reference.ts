@@ -142,7 +142,14 @@ export function terrainProfile(
     layer: Reference,
     road: RoadSummary,
 ): ProfileGuide['points'] | undefined {
-    if (!road.profile || !('canvas' in layer.data) || !layer.data.heights) return
+    if (
+        !road.profile ||
+        road.path.length < 2 ||
+        road.length <= 0 ||
+        !('canvas' in layer.data) ||
+        !layer.data.heights
+    )
+        return
     const {
         canvas: { width: w, height: h },
         heights,
