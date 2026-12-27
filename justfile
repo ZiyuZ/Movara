@@ -40,6 +40,20 @@ diagrams *args="":
 fmt:
     cargo fmt --all
 
+# Opt in once per checkout. Cargo also uses this for direct builds and hot reloads.
+setup-cache:
+    #!/usr/bin/env bash
+    set -eu
+    cargo install cargo-autoprune --version '=0.1.2' --locked --root .local/cargo-autoprune
+    cat > .local/cargo-autoprune/settings.toml <<'TOML'
+    [build]
+    rustc-wrapper = "cargo-autoprune/bin/cargo-autoprune"
+
+    [env]
+    CARGO_AUTOPRUNE_MAX_SIZE = "4G"
+    CARGO_AUTOPRUNE_GRACE = "86400"
+    TOML
+
 build:
     cargo build --workspace --locked
 

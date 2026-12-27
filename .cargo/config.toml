@@ -1,3 +1,5 @@
+include = [{ path = "../.local/cargo-autoprune/settings.toml", optional = true }]
+
 [build]
 target-dir = ".cache/target"
 

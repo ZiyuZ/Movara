@@ -12,6 +12,12 @@
 
 在 Linux 原生文件系统中使用 Bash、Rust stable（2024 edition）、C 链接器、just、uv 和 Python 3.14 或更新版本。检查代码需要 rustfmt 与 Clippy。文档维护使用 rumdl 和 Bun。[工作台](workbench.md)优先在 Windows 浏览器中联调。目标模块与接口见[平台架构](platform.md)。
 
+### 控制编译缓存
+
+在仓库根目录执行一次 `just setup-cache`，为当前工作区启用 [cargo-autoprune](https://docs.rs/crate/cargo-autoprune/0.1.2)。之后直接运行 Cargo 或使用 `just` 都会生效。工具在编译结束后按需清理过时产物，每个构建目录的容量目标为 4 GiB。本机开发、浏览器目标和发布构建分别计量。可用 `du -sh .cache/target` 查看总占用。
+
+日常开发启用增量编译，加快修改代码后的重新构建。测试和发布构建关闭增量编译，仍会复用已编译的依赖。开发和测试默认关闭调试信息，需要源码调试时可临时运行 `CARGO_PROFILE_DEV_DEBUG=1 cargo server`。
+
 ### 构建在线 Demo
 
 执行 `rustup target add wasm32-unknown-unknown` 和 `cargo install wasm-bindgen-cli --version '=0.2.130' --locked`。运行 `just demo-build` 将在线 Demo 生成到 `.local/docs-site/dist/demo/`，再运行 `just demo-preview`，访问 <http://127.0.0.1:5219/Movara/demo/>。预览只提供静态文件。

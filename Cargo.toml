@@ -16,11 +16,14 @@ license = "Apache-2.0"
 publish = false
 
 [profile.dev]
-debug = "line-tables-only"
+incremental = true
+debug = 0
 
 [profile.dev.package."*"]
-debug = 0
 opt-level = 1
+
+[profile.test]
+incremental = false
 
 [profile.demo]
 inherits = "release"
