@@ -1,11 +1,15 @@
 import { useTranslation } from 'react-i18next'
 
-const bindings = [
+export const drivingBasics = [
     ['Throttle', 'W · ↑'],
     ['Brake', 'S · ↓'],
     ['Steering', 'A/D · ←/→'],
-    ['Reverse', 'R'],
     ['Emergency brake', 'Space'],
+] as const
+
+const bindings = [
+    ...drivingBasics,
+    ['Reverse', 'R'],
     ['Turn indicators', 'Q / E'],
     ['Hazard lights', 'H'],
     ['Wipers', 'B'],

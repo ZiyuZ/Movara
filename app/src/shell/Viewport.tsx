@@ -1,5 +1,5 @@
 import { demo } from '@/wasm/transport'
-import { DemoIntro } from '@/wasm/DemoIntro'
+import { DemoHandoff, DemoIntro } from '@/wasm/DemoIntro'
 import { downloadSize } from '@/lib/bytes'
 import { useDownloads } from '@/store/downloads'
 import { ProfileChart } from '@/road/ProfileChart'
@@ -13,7 +13,7 @@ import { Grid2x2, LocateFixed } from 'lucide-react'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { usePreferences } from '@/store/preferences'
 import { readouts, navigate, changeView, useCamera, setProjection } from '@/store/camera'
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, useCallback, useState } from 'react'
 import { ArrowUpRight, FolderOpen, Maximize, LoaderCircle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useUI } from '@/store/uiStore'
@@ -112,6 +112,8 @@ function LoadingProgress() {
 export function Viewport({ data }: { data: WorkspaceData }) {
     const { t } = useTranslation()
     const { projectId, mode } = useUI()
+    const [tourRun, setTourRun] = useState<string>()
+    const dismissTour = useCallback(() => setTourRun(undefined), [])
     const view = data.network.data
     const { edit, preview, pick } = data.traffic.walk
     const walking = mode === 'traffic' && edit
@@ -171,7 +173,7 @@ export function Viewport({ data }: { data: WorkspaceData }) {
                 />
             )}
             <MirrorFrame />
-            {demo && <DemoIntro data={data} />}
+            {demo && <DemoIntro data={data} onFinish={setTourRun} />}
             <LoadingProgress />
             <Preparation />
             {busy ? (
@@ -196,6 +198,9 @@ export function Viewport({ data }: { data: WorkspaceData }) {
                     <EditorFeedback />
                     <ViewTools editor={mode === 'road' ? data.road : undefined} />
                     {mode === 'drive' && <DriveHud data={data} />}
+                    {demo && tourRun && (
+                        <DemoHandoff run={tourRun} dismiss={dismissTour} />
+                    )}
                 </div>
             )}
             {view && (mode === 'simulate' || mode === 'drive') && <Collision data={data} compact />}

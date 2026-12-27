@@ -443,6 +443,75 @@ button.tree {
         left var(--slide),
         right var(--slide);
 }
+.demo-welcome {
+    position: absolute;
+    inset-block: 0 var(--bottom);
+    padding: 12px;
+    display: grid;
+    place-items: center;
+    background: radial-gradient(ellipse at center, #09192736, #09192708 75%);
+    pointer-events: none;
+}
+.demo-card {
+    position: relative;
+    pointer-events: auto;
+    background: color-mix(in srgb, var(--popover) 96%, transparent);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    box-shadow: 0 6px 28px #08182729;
+    animation: demo-arrival 220ms ease-out;
+}
+.demo-welcome .demo-card {
+    width: min(100%, 368px);
+    padding: 20px;
+    overflow: hidden;
+}
+.demo-welcome .demo-card h2 {
+    padding: 0;
+    font-size: 18px;
+    letter-spacing: normal;
+    text-transform: none;
+    color: var(--foreground);
+}
+.demo-card p {
+    padding: 0;
+    text-wrap: balance;
+}
+.demo-countdown {
+    position: absolute;
+    inset: auto 0 0;
+    height: 3px;
+    background: var(--primary);
+    transform-origin: left;
+    animation: demo-start linear both;
+}
+.demo-handoff {
+    position: absolute;
+    bottom: calc(100% + 12px);
+    left: 50%;
+    translate: -50% 0;
+    width: max-content;
+    max-width: 100%;
+    padding: 12px 32px 12px 16px;
+    font-size: 13px;
+}
+.demo-handoff kbd {
+    display: inline-block;
+    margin-right: 5px;
+    min-width: 21px;
+    padding: 2px 5px;
+    border: 1px solid var(--input);
+    background: var(--muted);
+    border-radius: 3px;
+    font: 11px var(--data-font);
+    text-align: center;
+}
+@keyframes demo-arrival {
+    from { opacity: 0; transform: translateY(5px); }
+}
+@keyframes demo-start {
+    from { transform: scaleX(0); }
+}
 .bottom-dock[inert] .drawer {
     transform: translateY(100%);
 }

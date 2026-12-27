@@ -54,6 +54,7 @@ export async function playTour(
     show: (shot: Shot) => void,
     signal: AbortSignal,
     driveOnly: boolean,
+    welcome: () => Promise<void>,
 ) {
     const { projectId: harbor, sessionId: original } = ui()
     if (!harbor || !original || ui().mode !== 'simulate') return
@@ -103,6 +104,8 @@ export async function playTour(
     const city = current().network.data!
     const sunshine = frameBuffer.latest()!.snapshot.environment
     if (!driveOnly) {
+        await welcome()
+        signal.throwIfAborted()
         await watch('Live traffic', 2000)
         await workshop()
         signal.throwIfAborted()
@@ -110,10 +113,15 @@ export async function playTour(
         await until(() => connected() && rendered(city))
     }
     try {
-        await drive(harbor, original)
+        await drive(harbor)
     } finally {
         setDoorScene()
     }
+
+    // Only hand off after the original live car and its chase camera are back.
+    if (ui().sessionId !== original) await dissolve(() => ui().join(original, harbor))
+    await afterViewChange()
+    return frameBuffer.latest()?.run_id
 
     async function workshop() {
         let info = await api.loadProject({ blank: { name: i18n.t('Intersection workshop') } })
@@ -259,7 +267,7 @@ export async function playTour(
         show({ title: 'Run the intersection' })
         await until(() => (frameBuffer.latest()?.sim_time ?? 0) >= 4.8)
     }
-    async function drive(harbor: string, original: string) {
+    async function drive(harbor: string) {
         const { plans, version, weather } = await api.getTrafficPlans(harbor)
         signal.throwIfAborted()
         const connection = 'connection' in navigator ? navigator.connection : undefined
@@ -291,7 +299,10 @@ export async function playTour(
         // A separate, seeded run keeps the cruise intact. Evaluate the very same
         // plan and time window with the safety study engine, then replay actual frames.
         const index = plans.plans.findIndex((p) => p.events.some((e) => e.id === 'walk-cross'))
-        if (index < 0) return
+        if (index < 0) {
+            await current().client.submit({ SetEnvironment: { environment: sunshine } })
+            return
+        }
         const steps = 130
         const result = await api.safetyTrial(
             harbor,
@@ -397,14 +408,11 @@ export async function playTour(
                         })
                         const end = performance.now() + 8600
                         await until(() => performance.now() >= end)
-                        await dissolve(() => ui().join(original, harbor))
-                        return
                     } finally {
                         setAfterCrash()
                     }
                 }
             }
         }
-        await dissolve(() => ui().join(original, harbor))
     }
 }

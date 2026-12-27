@@ -58,10 +58,12 @@ export function rearMirror(pipeline: Pipeline) {
         actor = -1,
         lastTime = 0,
         pending = 0,
+        filled = 0,
         next = 0
     let progress = 0
     function hide() {
         progress = 0
+        filled = 0
         if (readouts.mirror?.dataset.ready) delete readouts.mirror.dataset.ready
     }
     return {
@@ -75,7 +77,10 @@ export function rearMirror(pipeline: Pipeline) {
             dt: number,
             hiddenBody?: Object3D,
         ) {
-            if (!enabled && !progress) return
+            if (!enabled && !progress) {
+                if (filled) hide()
+                return
+            }
             const slot = readouts.mirror
             const sample = sampleForRender()
             if (!slot || !sample) return hide()
@@ -91,12 +96,6 @@ export function rearMirror(pipeline: Pipeline) {
                 return hide()
             const { length, width } = vehicle.footprint.Rectangle
             const now = performance.now()
-            // The glass lives on the GPU, its rim in the DOM. Both use one
-            // reversible clock, including when the simulation is paused.
-            progress = advanceFade(progress, enabled, dt, enabled ? 0.32 : 0.22)
-            if (!enabled && !progress) return hide()
-            const reveal = MathUtils.smoothstep(progress, 0, 1)
-            const scale = 0.82 + 0.18 * reveal
             const time = sample.time
             const clear = gl.autoClear,
                 color = gl.outputColorSpace,
@@ -105,15 +104,13 @@ export function rearMirror(pipeline: Pipeline) {
                 mrt = gl.getMRT()
             gl.getViewport(viewport)
             try {
-                const fresh =
-                    !slot.dataset.ready ||
-                    run !== sample.to.run_id ||
-                    actor !== vehicle.id ||
-                    time < lastTime
+                // Fill one mirror per frame even on entry. Never present a
+                // previous vehicle's image while the other views are warming.
+                if (run !== sample.to.run_id || actor !== vehicle.id || time < lastTime) hide()
                 // Drain the other two views after the last tick of a pause, seek or single step.
                 if (time !== lastTime) pending = views.length
-                if (enabled && (fresh || (pending && now - last >= 15))) {
-                    pending = fresh ? 0 : pending - 1
+                if (enabled && (filled < views.length || (pending && now - last >= 15))) {
+                    pending = Math.max(0, pending - 1)
                     last = now
                     lastTime = time
                     run = sample.to.run_id
@@ -126,20 +123,19 @@ export function rearMirror(pipeline: Pipeline) {
                     // The bonnet view hides the car only from the forward eye.
                     if (hiddenBody) hiddenBody.visible = true
                     try {
-                        for (let i = 0; i < (fresh ? views.length : 1); i++) {
-                            const { side, camera, target } = views[next]
-                            next = (next + 1) % views.length
-                            camera.position
-                                .copy(point)
-                                .addScaledVector(rear, side ? -length * 0.17 : length / 2 + 0.15)
-                                .addScaledVector(right, side * (width / 2 + 0.19))
-                            camera.position.y += Math.min(2.3, vehicle.height * (side ? 0.74 : 0.9))
-                            aim.copy(rear).addScaledVector(right, 0.38 * side)
-                            aim.y -= side ? 0.15 : 0.072
-                            camera.lookAt(aim.add(camera.position))
-                            gl.setRenderTarget(target)
-                            gl.render(scene, camera)
-                        }
+                        const { side, camera, target } = views[next]
+                        next = (next + 1) % views.length
+                        camera.position
+                            .copy(point)
+                            .addScaledVector(rear, side ? -length * 0.17 : length / 2 + 0.15)
+                            .addScaledVector(right, side * (width / 2 + 0.19))
+                        camera.position.y += Math.min(2.3, vehicle.height * (side ? 0.74 : 0.9))
+                        aim.copy(rear).addScaledVector(right, 0.38 * side)
+                        aim.y -= side ? 0.15 : 0.072
+                        camera.lookAt(aim.add(camera.position))
+                        gl.setRenderTarget(target)
+                        gl.render(scene, camera)
+                        if (filled < views.length) filled++
                     } finally {
                         if (hiddenBody) hiddenBody.visible = false
                         sun.shadowUpdates(true)
@@ -147,6 +143,12 @@ export function rearMirror(pipeline: Pipeline) {
                     gl.setMRT(mrt)
                     gl.setRenderTarget(previous)
                 }
+                if (filled < views.length) return
+                // The glass and DOM rim share one reversible fade clock.
+                progress = advanceFade(progress, enabled, dt, enabled ? 0.32 : 0.22)
+                if (!progress) return hide()
+                const reveal = MathUtils.smoothstep(progress, 0, 1)
+                const scale = 0.82 + 0.18 * reveal
                 gl.toneMapping = NoToneMapping
                 gl.outputColorSpace = LinearSRGBColorSpace
                 gl.autoClear = false

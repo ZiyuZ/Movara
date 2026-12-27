@@ -53,8 +53,12 @@ export const sky: Sky = {
     snow: 0,
     dust: 0,
 }
+let beams = false
 export function lowBeamsOn() {
-    return sky.sun_elevation_deg < 10 || sky.fog_visibility_m < 180 || sky.rain >= 0.5
+    return beams
+}
+function needsLights(sun: number, visibility: number, rain: number) {
+    return sun < 10 || visibility < 180 || rain >= 0.5
 }
 const defaults = { ...sky }
 export const snowCover = uniform(0),
@@ -71,7 +75,6 @@ function effectFor(env: EnvironmentState | undefined): EffectPhase | undefined {
             return useCamera.getState().view === 'hood' ? 'Preparing windshield' : 'Preparing rain'
         if ('Snow' in p && p.Snow.intensity > 0) return 'Preparing snow'
     }
-    if (env && env.fog_visibility_m < 300) return 'Adjusting visibility'
 }
 
 // Report actual work (target received, uniforms updated, first frame submitted).
@@ -125,7 +128,12 @@ export function useStreetWeather(active: boolean) {
         sky.fog_start_m = Math.min(sky.fog_start_m, sky.fog_visibility_m * 0.999)
         const p = env?.precipitation
         const amounts = p && p !== 'None' ? p : null
-        sky.rain = approach(sky.rain, amounts && 'Rain' in amounts ? amounts.Rain.intensity : 0)
+        const rain = amounts && 'Rain' in amounts ? amounts.Rain.intensity : 0
+        sky.rain = approach(sky.rain, rain)
+        // Sunlight can return before the fog closes in. Keep the lamps on
+        // across that gap when both presets require dipped beams.
+        beams = needsLights(sky.sun_elevation_deg, sky.fog_visibility_m, sky.rain) ||
+            (!instant && beams && !!env && needsLights(env.sun_elevation_deg, env.fog_visibility_m, rain))
         sky.snow = approach(sky.snow, amounts && 'Snow' in amounts ? amounts.Snow.intensity : 0)
         sky.dust = approach(
             sky.dust,

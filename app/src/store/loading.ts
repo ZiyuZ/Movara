@@ -62,11 +62,7 @@ export type WeatherPhase =
     | 'Preparing sky lighting'
     | 'Updating reflections and shadows'
     | 'Rendering first frame'
-export type EffectPhase =
-    | 'Preparing rain'
-    | 'Preparing snow'
-    | 'Preparing windshield'
-    | 'Adjusting visibility'
+export type EffectPhase = 'Preparing rain' | 'Preparing snow' | 'Preparing windshield'
 
 export const usePreparation = create<{
     effect?: { phase: EffectPhase; stage: 'requested' | 'rendering' | 'submitted' }

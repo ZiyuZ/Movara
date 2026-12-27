@@ -34,7 +34,7 @@ export const usePreferences = create<Preferences>()(
     persist<Preferences, [], [], Partial<Preferences>>(
         () => ({
             rearMirror: true,
-            sound: false,
+            sound: true,
             volume: 60,
             renderer: 'auto',
             ...(demo

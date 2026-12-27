@@ -1,6 +1,6 @@
 # Getting started
 
-Open the [online demo](https://ziyuz.github.io/Movara/demo/). Traffic starts automatically on Harbor Avenue. Double-click a stopped vehicle to see whether it is waiting for a signal, a pedestrian or another vehicle.
+Open the [online demo](https://ziyuz.github.io/Movara/demo/). The tour starts automatically after a few seconds. Choose **Start now** to begin immediately or **Skip tour** to explore Harbor Avenue on your own. When the tour ends, traffic keeps moving. Click **Take Over** on the driving bar to drive the car. Double-click a stopped vehicle to see whether it is waiting for a signal, a pedestrian or another vehicle.
 
 The demo starts in **Quality** mode. If motion stutters, select **Smooth** in the top bar. The tour continues and your browser remembers the choice.
 

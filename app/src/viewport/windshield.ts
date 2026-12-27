@@ -310,7 +310,8 @@ export function windshield(source: TextureNode) {
         update(id: string, time: number, speed: number, aspect: number, spray: number) {
             const wiper = useCamera.getState().wiper
             const wet = sky.rain + spray > 0.005 || wiper === 'Fast wipe' || wiper === 'Slow wipe'
-            if (id !== owner || time < last || time - last > 1) {
+            // A dry windshield has no history to clear on subsequent frames.
+            if (id !== owner || (last >= 0 && (time < last || time - last > 1))) {
                 glass.reset()
                 owner = id
                 last = -1
