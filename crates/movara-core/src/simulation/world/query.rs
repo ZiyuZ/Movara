@@ -16,22 +16,24 @@ impl World {
     }
 
     pub(in crate::simulation) fn road_users(&self) -> impl Iterator<Item = &Vehicle> {
-        self.traffic.vehicles.iter().chain(&self.traffic.cyclists)
+        self.traffic
+            .vehicles
+            .iter()
+            .chain(self.traffic.cyclists.iter().filter(|b| !b.on_path()))
     }
 
     pub fn pedestrians(&self) -> &[Pedestrian] {
         &self.pedestrians.walkers
     }
 
-    pub fn sidewalk_cyclists(&self) -> &[Pedestrian] {
-        &self.pedestrians.sidewalk_cyclists
-    }
-
     /// Entity state shared by local and remote road network sessions.
     pub fn entity_snapshots(&self) -> Vec<EntitySnapshot> {
         let ego = self.ego.entity_id;
         let mut entities: Vec<_> = self
-            .road_users()
+            .traffic
+            .vehicles
+            .iter()
+            .chain(&self.traffic.cyclists)
             .map(|vehicle| {
                 let is_ego = ego == Some(EntityId(vehicle.id));
                 let (length, width, height) = vehicle.dimensions(self.config);
@@ -39,7 +41,7 @@ impl World {
                     id: EntityId(vehicle.id),
                     vehicle_body: vehicle.vehicle_body,
                     rider: vehicle.rider.map(|r| r.snapshot),
-                    kind: if is_ego {
+                    kind: if is_ego && !vehicle.is_cyclist() {
                         EntityKind::EgoVehicle
                     } else {
                         vehicle.kind
@@ -87,45 +89,50 @@ impl World {
                         || (is_ego
                             && self.ego.mode == ControlMode::ExternalControl
                             && self.ego.control.reverse),
-                    pedestrian_behavior: None,
+                    pedestrian_behavior: vehicle.rider.and_then(|r| r.path).map(|p| p.behavior),
                 }
             })
             .collect();
-        entities.extend(
-            self.pedestrians
-                .walkers
-                .iter()
-                .chain(&self.pedestrians.sidewalk_cyclists)
-                .map(|pedestrian| EntitySnapshot {
-                    id: EntityId(pedestrian.id),
-                    vehicle_body: None,
-                    rider: None,
-                    kind: if pedestrian.is_sidewalk_cyclist() {
-                        EntityKind::Cyclist
-                    } else {
-                        EntityKind::Pedestrian
-                    },
-                    control_mode: ControlMode::CoreRuleCruise,
-                    motion_status: pedestrian
-                        .accident
-                        .map_or(MotionStatus::Active, |contact_id| {
-                            MotionStatus::AccidentStopped { contact_id }
-                        }),
-                    footprint: pedestrian.footprint(),
-                    height: pedestrian.height(),
-                    pose: pedestrian.pose,
-                    linear_velocity: walking_velocity(pedestrian.pose, pedestrian.speed),
-                    angular_velocity: Vec3::ZERO,
-                    acceleration: Vec3::ZERO,
-                    speed: pedestrian.speed,
-                    steering_angle: 0.0,
-                    brake_light: false,
-                    left_blinker: false,
-                    right_blinker: false,
-                    reverse_light: false,
-                    pedestrian_behavior: Some(pedestrian.behavior),
-                }),
-        );
+        entities.extend(self.pedestrians.walkers.iter().map(|pedestrian| {
+            EntitySnapshot {
+                id: EntityId(pedestrian.id),
+                vehicle_body: None,
+                rider: None,
+                kind: EntityKind::Pedestrian,
+                control_mode: if self.ego.drives(pedestrian.id) {
+                    self.ego.mode
+                } else {
+                    ControlMode::CoreRuleCruise
+                },
+                motion_status: pedestrian
+                    .accident
+                    .map_or(MotionStatus::Active, |contact_id| {
+                        MotionStatus::AccidentStopped { contact_id }
+                    }),
+                footprint: pedestrian.footprint(),
+                height: pedestrian.height(),
+                pose: pedestrian.pose,
+                linear_velocity: walking_velocity(pedestrian.pose, pedestrian.speed),
+                angular_velocity: if self.ego.drives(pedestrian.id) {
+                    self.ego.angular_velocity
+                } else {
+                    Vec3::ZERO
+                },
+                acceleration: Vec3::ZERO,
+                speed: pedestrian.speed,
+                steering_angle: if self.ego.drives(pedestrian.id) {
+                    self.ego.steering
+                } else {
+                    0.
+                },
+                brake_light: false,
+                left_blinker: false,
+                right_blinker: false,
+                reverse_light: false,
+                pedestrian_behavior: (!self.ego.drives(pedestrian.id) || self.ego.on_sidewalk)
+                    .then_some(pedestrian.behavior),
+            }
+        }));
         entities.sort_unstable_by_key(|entity| entity.id);
         entities
     }

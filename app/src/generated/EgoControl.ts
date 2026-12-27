@@ -2,6 +2,7 @@
 import type { TurnSignal } from "./TurnSignal";
 
 /**
- * Normalized driving input held until replaced. Positive steering turns left.
+ * Held until replaced. Positive steering turns left. A walker uses steer as yaw
+ * rate and throttle as pace (0.5 walking, 1 running), with reverse for backsteps.
  */
 export type EgoControl = { throttle: number, brake: number, steer: number, reverse: boolean, turn_signal: TurnSignal, };

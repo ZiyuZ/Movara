@@ -4,7 +4,7 @@ import { usePreferences } from '@/store/preferences'
 import { nextCar, useUI } from '@/store/uiStore'
 import { useTranslation } from 'react-i18next'
 import {
-    RectangleHorizontal,
+    Bike, Car, Footprints, RectangleHorizontal,
     ArrowLeft,
     ArrowRight,
     TriangleAlert,
@@ -184,7 +184,20 @@ export function DriveHud({ data }: { data: WorkspaceData }) {
                 <DriveWeather data={data} frame={f} />
             </div>
         )
-    const next = nextCar(f, vehicle.id)
+    const other = (kind: 'Pedestrian' | 'Cyclist') => {
+        let first
+        for (const e of f.snapshot.entities) {
+            if (e.kind !== kind || e.id === vehicle.id || e.motion_status !== 'Active') continue
+            if (e.id > vehicle.id) return e
+            first ??= e
+        }
+        return first
+    }
+    const switches = [
+        [Car, 'Switch vehicle', nextCar(f, vehicle.id)],
+        [Bike, 'Switch cyclist', other('Cyclist')],
+        [Footprints, 'Switch pedestrian', other('Pedestrian')],
+    ] as const
     const motor = vehicle.kind !== 'Pedestrian' && vehicle.kind !== 'Cyclist'
     const manual = !reviewing && vehicle.control_mode === 'ExternalControl'
     const amber = indicatorLit(sampleForRender()?.time ?? f.sim_time)
@@ -193,21 +206,24 @@ export function DriveHud({ data }: { data: WorkspaceData }) {
     return (
         <div className="drive-bar">
             <span className="vehicle-tag">
-                {vehicle.id === f?.ego_entity_id ? t('Ego') : t('Watching')}{' '}
+                {motor ? t(vehicle.id === f.ego_entity_id ? 'Ego' : 'Watching') : t(vehicle.kind)}{' '}
                 <bdi>#{vehicle.id}</bdi>
             </span>
-            {next && !manual && (
-                <Button
-                    size="xs"
-                    variant="ghost"
-                    onClick={() => {
-                        selectEntity(next.id)
-                        if (view !== 'hood') changeView('chase')
-                    }}
-                >
-                    {t('Switch vehicle')}
-                </Button>
-            )}
+            {!manual && switches.map(([Icon, label, next]) => next && (
+                <Hint key={label} label={t(label)}>
+                    <Button
+                        size="icon-xs"
+                        aria-label={t(label)}
+                        variant="ghost"
+                        onClick={() => {
+                            selectEntity(next.id)
+                            if (view !== 'hood') changeView('chase')
+                        }}
+                    >
+                        <Icon />
+                    </Button>
+                </Hint>
+            ))}
             <b>
                 {Math.abs(vehicle.speed * 3.6).toFixed(0)} <small>km/h</small>
             </b>
@@ -245,11 +261,11 @@ export function DriveHud({ data }: { data: WorkspaceData }) {
                 </>
             ) : (
                 <span>
-                    {t(
-                        vehicle.pedestrian_behavior
+                    {manual
+                        ? t(vehicle.kind === 'Cyclist' ? 'Cycle keys' : 'Walk keys')
+                        : t(vehicle.rider?.action ?? (vehicle.pedestrian_behavior
                             ? Object.keys(vehicle.pedestrian_behavior)[0]
-                            : vehicle.kind,
-                    )}
+                            : vehicle.kind))}
                 </span>
             )}
             <ToggleGroup
@@ -261,8 +277,8 @@ export function DriveHud({ data }: { data: WorkspaceData }) {
                     if (v === 'chase' || v === 'hood' || v === 'perspective') changeView(v)
                 }}
             >
-                <ToggleGroupItem value="chase">{t('Chase')}</ToggleGroupItem>
-                <ToggleGroupItem value="hood">{t('Hood')}</ToggleGroupItem>
+                <ToggleGroupItem value="chase">{t(motor ? 'Chase' : 'Follow actor')}</ToggleGroupItem>
+                <ToggleGroupItem value="hood">{t(motor ? 'Hood' : 'First person')}</ToggleGroupItem>
                 <ToggleGroupItem value="perspective">{t('Free')}</ToggleGroupItem>
             </ToggleGroup>
             <DriveWeather key={f.run_id} data={data} frame={f} />
@@ -281,34 +297,30 @@ export function DriveHud({ data }: { data: WorkspaceData }) {
                 </Hint>
             )}
             {motor && view === 'hood' && <WiperControl />}
-            {motor && (
-                <>
-                    <Takeover data={data} vehicle={vehicle} />
-                    <Popover>
-                        <PopoverTrigger asChild>
-                            <Button aria-label={t('Driving keys')} size="icon-xs" variant="ghost">
-                                <Keyboard />
-                            </Button>
-                        </PopoverTrigger>
-                        <PopoverContent
-                            side="top"
-                            align="end"
-                            sideOffset={10}
-                            className="w-56 p-3"
-                            aria-label={t('Driving keys')}
-                            onOpenAutoFocus={(e) => e.preventDefault()}
-                        >
-                            <div className="mb-2 text-xs font-medium">{t('Keyboard controls')}</div>
-                            <DrivingKeys />
-                            {!manual && (
-                                <p className="mt-2 border-t pt-2 text-xs text-muted-foreground">
-                                    {t('Take over to drive with the keyboard')}
-                                </p>
-                            )}
-                        </PopoverContent>
-                    </Popover>
-                </>
-            )}
+            <Takeover data={data} vehicle={vehicle} />
+            <Popover>
+                <PopoverTrigger asChild>
+                    <Button aria-label={t('Driving keys')} size="icon-xs" variant="ghost">
+                        <Keyboard />
+                    </Button>
+                </PopoverTrigger>
+                <PopoverContent
+                    side="top"
+                    align="end"
+                    sideOffset={10}
+                    className="w-56 p-3"
+                    aria-label={t('Driving keys')}
+                    onOpenAutoFocus={(e) => e.preventDefault()}
+                >
+                    <div className="mb-2 text-xs font-medium">{t('Keyboard controls')}</div>
+                    <DrivingKeys kind={vehicle.kind} />
+                    {!manual && (
+                        <p className="mt-2 border-t pt-2 text-xs text-muted-foreground">
+                            {t('Take over to drive with the keyboard')}
+                        </p>
+                    )}
+                </PopoverContent>
+            </Popover>
         </div>
     )
 }

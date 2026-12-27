@@ -227,7 +227,7 @@ GLB 节点的 `extras.movara` 可指定 `tree` 或 `lamp`。工作台用节点�
 
 `cycling_policy.companionship`（默认 0.28）和 `cycling_policy.borrowing`（默认 0.48）分别调节结伴和越线穿插意愿。两者均取 0 至 1，实际发生率还受交通和空间条件影响。
 
-车道内骑行者的 `EntitySnapshot.rider` 提供 `kind`、`desired_speed_mps`、`offset_m`（向左为正）和 `action`。结伴时 `companion_id` 指向同伴，其余时间为 `null`。`RidingTogether` 表示正在结伴骑行。`borrowing` 按车身实际跨线情况返回布尔值，可与穿插意图区分统计。人行道骑行者沿用 `SidewalkRide`，`rider` 为空。详见[非机动车运动](core/agents/motion.md#非机动车)。
+所有骑行者的 `EntitySnapshot.rider` 提供 `kind`、`desired_speed_mps`、`offset_m`（向左为正）和 `action`。结伴时 `companion_id` 指向同伴，其余时间为 `null`。`RidingTogether` 表示正在结伴骑行。`borrowing` 按车身实际跨线情况返回布尔值，可与穿插意图区分统计。在人行道骑行时，`pedestrian_behavior` 另标记为 `SidewalkRide`，进入车道后保留原编号和 `rider`。详见[非机动车运动](core/agents/motion.md#非机动车)。
 
 交通方案的 `events` 保存有序的 [ScenarioEvent](core/scenario_events.md) 定义。写入时检查重复名称、缺失的前序事件和循环依赖。形如 `weather-0` 的编号留给定时天气。创建会话时复制选定方案的事件，重置时重新注册这份副本。
 
@@ -277,6 +277,8 @@ GLB 节点的 `extras.movara` 可指定 `tree` 或 `lamp`。工作台用节点�
 {"type":"Reset","run_id":"0f037d27-e6a1-4705-a893-20ca2318a892"}
 ```
 
+- `ExternalControl` 可接管机动车、骑行者或行人。用 `ego_entity_id` 识别当前控制对象。骑行者与行人的 `kind` 保留为 `Cyclist` 和 `Pedestrian`。切换对象前，先向原对象发送 `CoreRuleCruise` 交还控制。
+- 骑行用 `throttle` 蹬车，`brake` 制动，`steer` 控制前轮，不支持倒挡。步行用 `steer` 控制转身，`throttle` 为 0.5 时步行、为 1 时跑步，`reverse` 表示后退。转向灯和 `ExternalPhysics` 仅适用于机动车。
 - `Step` 仅用于锁步，省略 `dt` 时采用会话步长。实时会话通过 `{"type":"SetPaused","run_id":"0f037d27-e6a1-4705-a893-20ca2318a892","paused":true}` 暂停，传 `false` 恢复。
 - 实时控制端发送 `{"type":"SetViewLoading","run_id":"0f037d27-e6a1-4705-a893-20ca2318a892","loading":true}` 临时挂起时钟。加载结束或取消时发送 `loading: false`。服务按连接记录等待状态，断开连接会释放该窗口的等待，重置会清空旧运行的记录。当任一窗口仍在准备时，快照中的 `waiting_for_view` 为真。实时推进要求 `paused`、`waiting_for_view`、`faulted` 均为假，恢复时从当前步号重新计时。
 - 连接后立即收到 `Snapshot`。每次推进、暂停状态变更和成功提交[领域命令](../../crates/movara-core/src/schema.rs)都会广播完整快照。只有发起端收到命令结果 `result`，包含生效步、版本及执行结果。`GetSnapshot` 和 `Error` 只发给请求端。

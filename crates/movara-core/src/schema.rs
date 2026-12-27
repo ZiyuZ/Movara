@@ -68,7 +68,7 @@ pub enum Command {
     CancelScenarioEvent {
         event_id: String,
     },
-    /// Select an active motor vehicle and its control mode.
+    /// Select a participant. External physics is restricted to motor vehicles.
     SetEgoControlMode {
         entity_id: EntityId,
         mode: ControlMode,

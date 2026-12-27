@@ -36,6 +36,7 @@ impl World {
         if self.scenario.event_time > 0.0 {
             return Ok(());
         }
+        let path_riders: Vec<_> = self.path_riders().collect();
         let synced = self.ego.mode == crate::ControlMode::ExternalPhysics;
         let mut order: Vec<_> = self
             .traffic
@@ -101,10 +102,7 @@ impl World {
                     car,
                     speed,
                     &initial,
-                    self.pedestrians
-                        .walkers
-                        .iter()
-                        .chain(&self.pedestrians.sidewalk_cyclists),
+                    self.pedestrians.walkers.iter().chain(&path_riders),
                 );
             }
             ensure_finite("initial_speed", speed)?;
@@ -128,6 +126,7 @@ impl World {
         &mut self,
         target: usize,
     ) -> Result<(), CoreError> {
+        let path_riders: Vec<_> = self.path_riders().collect();
         if self.traffic.vehicles.len() >= target {
             return Ok(());
         }
@@ -202,10 +201,7 @@ impl World {
                     if !spawn_is_clear(self.config, &candidate, road_users())
                         || self.spawn_obstructed(
                             &candidate,
-                            self.pedestrians
-                                .walkers
-                                .iter()
-                                .chain(&self.pedestrians.sidewalk_cyclists),
+                            self.pedestrians.walkers.iter().chain(&path_riders),
                         )
                     {
                         continue;
@@ -249,6 +245,7 @@ impl World {
     /// target_vehicle_count = 0 and retry the same departure if blocked.
     /// Failed attempts consume neither an entity ID nor a random draw.
     pub fn try_enter_vehicle(&mut self, lane_index: usize) -> Result<Option<u64>, CoreError> {
+        let path_riders: Vec<_> = self.path_riders().collect();
         if !self.map.network.is_motor_entry(lane_index) {
             return Err(parameter_error(
                 "lane_index",
@@ -266,10 +263,7 @@ impl World {
             &occupants,
             &self.traffic.vehicles,
             &self.traffic.cyclists,
-            self.pedestrians
-                .walkers
-                .iter()
-                .chain(&self.pedestrians.sidewalk_cyclists),
+            self.pedestrians.walkers.iter().chain(&path_riders),
         )?
         else {
             return Ok(None);
@@ -499,44 +493,57 @@ pub(in crate::simulation) fn spawn_vehicle(
             s,
             0.0,
         ));
-    Ok(Vehicle {
-        vehicle_body: None,
-        planned: None,
-        curb_remaining: 0.,
-        rider: None,
-        id,
-        kind: EntityKind::BackgroundVehicle,
-        steering_angle: 0.,
-        lane_index,
-        s_along_lane: s,
-        speed,
-        pose,
-        driver_profile,
-        lane_change: None,
-        lane_change_cooldown_s: 0.0,
-        stopped_s: 0.0,
-        queue_time_s: 0.,
-        stop_hold: None,
-        clearance_from: None,
-        departure_delay_s: None,
-        planned_successor: None,
-        lateral: None,
-        junction_grant: None,
-        request_since: None,
-        trip: None,
-        approach: None,
-        perceived_accel_timer: driver_profile.reaction_delay_s,
-        held_accel: 0.0,
-        positive_accel: 0.0,
-        lc2013: Default::default(),
-        brake_fraction: 0.0,
-        accident: None,
-        realized_acceleration: Vec3::ZERO,
-        longitudinal_step: None,
-        carla_tm: None,
-        yielding_time: 0.0,
-        brake_light: false,
-        left_blinker: false,
-        right_blinker: false,
-    })
+    Ok(Vehicle::at(id, pose, speed, lane_index, s, driver_profile))
+}
+
+impl Vehicle {
+    pub(in crate::simulation) fn at(
+        id: u64,
+        pose: Pose3,
+        speed: f64,
+        lane_index: usize,
+        s: f64,
+        driver_profile: DriverProfile,
+    ) -> Self {
+        Self {
+            vehicle_body: None,
+            planned: None,
+            curb_remaining: 0.,
+            rider: None,
+            id,
+            kind: EntityKind::BackgroundVehicle,
+            steering_angle: 0.,
+            lane_index,
+            s_along_lane: s,
+            speed,
+            pose,
+            driver_profile,
+            lane_change: None,
+            lane_change_cooldown_s: 0.0,
+            stopped_s: 0.0,
+            queue_time_s: 0.,
+            stop_hold: None,
+            clearance_from: None,
+            departure_delay_s: None,
+            planned_successor: None,
+            lateral: None,
+            junction_grant: None,
+            request_since: None,
+            trip: None,
+            approach: None,
+            perceived_accel_timer: driver_profile.reaction_delay_s,
+            held_accel: 0.0,
+            positive_accel: 0.0,
+            lc2013: Default::default(),
+            brake_fraction: 0.0,
+            accident: None,
+            realized_acceleration: Vec3::ZERO,
+            longitudinal_step: None,
+            carla_tm: None,
+            yielding_time: 0.0,
+            brake_light: false,
+            left_blinker: false,
+            right_blinker: false,
+        }
+    }
 }

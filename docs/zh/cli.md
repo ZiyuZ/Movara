@@ -82,7 +82,7 @@ movara study run --plan 0 --factor reaction-delay --from 0.4 --to 1.6 --levels 5
 
 `start` 默认锁步，步长 0.02 秒。信号控制使用 `query signals` 的数字编号。`yellow` 从自动绿灯推进到黄灯。`green` 可指定 `ns`、`ew`、`ns-left`、`ew-left` 或单进口 `north`、`south`、`east`、`west`。命令 JSON 采用 [Command](../../app/src/generated/Command.ts) 格式，例如 `movara sim command --json '"ClearHazards"'`。
 
-驾驶输入在同一连接内生效。锁步模式默认推进一步，实时模式默认保持 250 毫秒。断开时服务端释放该连接最后持有的输入。交还规则驾驶需满足车道位置和航向要求。
+驾驶输入在同一连接内生效。锁步模式默认推进一步，实时模式默认保持 250 毫秒。断开时服务端释放该连接最后持有的输入。`drive take` 可指定机动车、骑行者或行人的编号。交还时，机动车需对准车道，骑行者需回到顺向可骑行车道或人行道，行人需回到人行道或斑马线。
 
 ### 结构化查询与视口
 

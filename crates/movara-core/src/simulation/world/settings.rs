@@ -84,9 +84,8 @@ impl World {
         distance_m: f64,
     ) -> Result<u64, CoreError> {
         let ego = self
-            .ego_vehicle()
-            .ok_or_else(|| ego_transition_error("no ego vehicle"))?
-            .pose;
+            .ego_pose()
+            .ok_or_else(|| ego_transition_error("no ego vehicle"))?;
         let position = RoadHazard::position_ahead(ego, distance_m)?;
         self.spawn_road_hazard(kind, position, ego.yaw)
     }

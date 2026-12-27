@@ -12,6 +12,8 @@ impl World {
     pub(in crate::simulation) fn drive_ego(
         &self,
         vehicles: &mut [Vehicle],
+        cyclists: &mut [Vehicle],
+        pedestrians: &mut [Pedestrian],
         dt: f64,
     ) -> Result<(EgoState, Vec<PoseSample>), CoreError> {
         let mut state = self.ego.clone();
@@ -19,10 +21,9 @@ impl World {
         if state.mode != ControlMode::ExternalControl {
             return Ok((state, samples));
         }
-        let car = vehicles
-            .iter_mut()
-            .find(|v| state.drives(v.id))
-            .expect("controlled car retained");
+        let Some(car) = vehicles.iter_mut().find(|v| state.drives(v.id)) else {
+            return self.move_active_user(state, cyclists, pedestrians, dt);
+        };
         let input = state.control;
         let old_velocity = state.velocity;
         let wheelbase = car.dimensions(self.config).0 * 0.62;

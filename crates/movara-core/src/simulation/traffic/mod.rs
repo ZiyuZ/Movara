@@ -173,6 +173,9 @@ struct ProposedMotion {
 }
 
 fn occupy(network: &RoadNetwork, occupants: &mut LaneOccupants, vehicle: &Vehicle) {
+    if vehicle.on_path() {
+        return;
+    }
     let occupant = (vehicle.id, vehicle.s_along_lane, vehicle.speed);
     occupants[vehicle.lane_index].push(occupant);
     if let Some(change) = vehicle.lane_change.filter(|_| vehicle.accident.is_none()) {
@@ -203,6 +206,9 @@ fn vacate(occupants: &mut LaneOccupants, vehicle: &Vehicle) {
 
 impl Vehicle {
     pub(super) fn occupied_station(&self, network: &RoadNetwork, index: usize) -> Option<f64> {
+        if self.on_path() {
+            return None;
+        }
         if self.lane_index == index {
             return Some(self.s_along_lane);
         }

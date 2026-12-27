@@ -73,13 +73,15 @@ impl World {
         let mut engine = std::mem::take(&mut self.scenario.event_engine);
         let intents = if !engine.needs_step() {
             engine.observe(
-                self.road_users()
+                self.traffic
+                    .vehicles
+                    .iter()
+                    .chain(&self.traffic.cyclists)
                     .map(|car| (EntityId(car.id), car.pose.position))
                     .chain(
                         self.pedestrians
                             .walkers
                             .iter()
-                            .chain(&self.pedestrians.sidewalk_cyclists)
                             .map(|user| (EntityId(user.id), user.pose.position)),
                     ),
             );

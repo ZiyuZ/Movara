@@ -9,7 +9,7 @@ impl World {
         let blocked_by_body = |user: &Pedestrian, pose: Pose3| {
             near.vehicles
                 .within(pose.position, near.radius + Pedestrian::RADIUS)
-                .any(|i| user.overlaps_vehicle(pose, self.road_user_at(i), self.config))
+                .any(|i| user.overlaps_vehicle(pose, near.road_user_at(self, i), self.config))
                 || self.environment.hazards.iter().any(|h| {
                     h.kind.is_blocking() && h.overlaps(pose, user.footprint(), user.height())
                 })
@@ -26,7 +26,7 @@ impl World {
         for i in 0..pedestrians.len() {
             let (moved, rest) = pedestrians.split_at_mut(i);
             let (pedestrian, pending) = rest.split_first_mut().unwrap();
-            if pedestrian.accident.is_some() {
+            if self.ego.drives(pedestrian.id) || pedestrian.accident.is_some() {
                 continue;
             }
             if pedestrian.walk.instruction == crate::simulation::PedestrianPace::Hold
@@ -55,8 +55,8 @@ impl World {
                         .pedestrians
                         .walkers
                         .iter()
-                        .chain(&self.pedestrians.sidewalk_cyclists)
                         .cloned()
+                        .chain(self.path_riders())
                         .collect();
                     self.advance_sudden_cross(pedestrian, &others, dt)?;
                 }
@@ -351,9 +351,7 @@ impl World {
                 .within(from, reach)
                 .filter(|&j| j != i && j < count)
                 .any(|j| swept_walk_overlap(previous.pose, pedestrian.pose, other_at(j).pose))
-                || self
-                    .pedestrians
-                    .sidewalk_cyclists
+                || near.people[count..]
                     .iter()
                     .any(|other| pedestrian.overlaps_user(pedestrian.pose, other))
                 || group

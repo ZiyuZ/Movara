@@ -145,7 +145,7 @@ impl World {
             )
             .into_iter()
             .filter_map(|i| {
-                let car = self.road_user_at(i);
+                let car = near.road_user_at(self, i);
                 let pos = car.pose.position;
                 let (length, width, height) = car.dimensions(self.config);
                 let dx = pos.x - p.pose.position.x;

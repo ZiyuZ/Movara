@@ -263,7 +263,8 @@ impl World {
             return Ok(());
         }
         self.pedestrians.walkers.retain(|p| {
-            !p.has_arrived()
+            self.ego.drives(p.id)
+                || !p.has_arrived()
                 || !self
                     .pedestrians
                     .walk_streams
@@ -295,8 +296,10 @@ impl World {
                 .pedestrians
                 .walkers
                 .iter()
-                .chain(&self.pedestrians.sidewalk_cyclists)
                 .any(|other| person.overlaps_user(person.pose, other))
+                || self
+                    .path_riders()
+                    .any(|other| person.overlaps_user(person.pose, &other))
                 || self.crossing_body_blocked(&person, person.pose)
             {
                 continue;

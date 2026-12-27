@@ -28,7 +28,13 @@ impl World {
         if !lane.bicycle_only || s < 4. || lane.length - s <= 10. || offset < MIN_HALF_SPACING {
             return Ok(None);
         }
-        let b = Rider::new(self.traffic.dawdle_seed, first.id + 1, policy, lane, s);
+        let b = Rider::new(
+            self.traffic.dawdle_seed,
+            first.id + 1,
+            policy,
+            Some(lane),
+            s,
+        );
         if !b.social
             || (a.snapshot.desired_speed_mps - b.snapshot.desired_speed_mps).abs() > PACE_DIFFERENCE
         {

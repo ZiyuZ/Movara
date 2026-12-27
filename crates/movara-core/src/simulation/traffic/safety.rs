@@ -169,11 +169,14 @@ impl World {
         &self,
     ) -> Result<(usize, f64, Pose3), CoreError> {
         let ego = self
-            .ego_vehicle()
+            .external_ego()
             .ok_or_else(|| crate::simulation::ego_transition_error("no ego vehicle"))?;
         let (_, footprint, height) = body(ego, self.config);
         let occupied = self
-            .road_users()
+            .traffic
+            .vehicles
+            .iter()
+            .chain(&self.traffic.cyclists)
             .filter(|car| car.id != ego.id)
             .map(|car| (car.id, body(car, self.config)))
             .collect();
@@ -193,7 +196,9 @@ impl World {
             let lane = &self.map.network.driving_lanes[candidate.lane];
             let station = candidate.station;
             let distance = candidate.distance_squared.sqrt();
-            if !lane.can_traverse_from(station) {
+            if !lane.can_traverse_as(station, ego.is_cyclist())
+                || (ego.is_cyclist() && (lane.merge_into.is_some() || lane.taper_lane.is_some()))
+            {
                 continue;
             }
             let pose = self.map.network.sample_lane_pose(lane.index, station)?;
@@ -215,19 +220,14 @@ impl World {
                     ..pose
                 };
                 safety.blocks(ego, sample_pose)
-                    || self
-                        .pedestrians
-                        .walkers
-                        .iter()
-                        .chain(&self.pedestrians.sidewalk_cyclists)
-                        .any(|p| {
-                            !are_vertically_separated(
-                                sample_pose.position.z,
-                                height,
-                                p.pose.position.z,
-                                p.height(),
-                            ) && footprints_overlap(footprint, sample_pose, p.footprint(), p.pose)
-                        })
+                    || self.pedestrians.walkers.iter().any(|p| {
+                        !are_vertically_separated(
+                            sample_pose.position.z,
+                            height,
+                            p.pose.position.z,
+                            p.height(),
+                        ) && footprints_overlap(footprint, sample_pose, p.footprint(), p.pose)
+                    })
             }) {
                 continue;
             }

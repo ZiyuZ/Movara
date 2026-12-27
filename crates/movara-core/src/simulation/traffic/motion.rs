@@ -39,7 +39,13 @@ impl World {
         let mut trip_events = Vec::new();
         let mut vehicles = Vec::with_capacity(self.traffic.vehicles.len());
         let mut cyclists = Vec::with_capacity(self.traffic.cyclists.len());
-        vehicles.extend(self.external_ego().cloned());
+        if let Some(actor) = self.external_ego() {
+            if actor.is_cyclist() {
+                cyclists.push(actor.clone());
+            } else {
+                vehicles.push(actor.clone());
+            }
+        }
         let mut despawned_count = 0;
         // Following uses the same time slice for every driver, including new lane
         // reservations. Keep live occupancy for conflict and collision resolution.

@@ -18,6 +18,75 @@ const MIN_SPEED: f64 = 4.2;
 const COMFORT_DECEL: f64 = 1.6;
 
 impl Vehicle {
+    pub(super) fn on_path(&self) -> bool {
+        self.rider.is_some_and(|r| r.path.is_some())
+    }
+
+    pub(super) fn path_user(&self) -> Option<Pedestrian> {
+        let path = self.rider?.path?;
+        Some(Pedestrian {
+            id: self.id,
+            pose: self.pose,
+            speed: self.speed,
+            accident: self.accident.map(|a| a.0),
+            planned: None,
+            behavior: path.behavior,
+            running: false,
+            sidewalk_index: path.index,
+            s_along_path: self.s_along_lane,
+            direction: path.direction,
+            cyclist: true,
+            sudden_cross: path.crossing,
+            walk: Default::default(),
+        })
+    }
+
+    pub(super) fn ride_sidewalk(&mut self, index: usize, s: f64, center: Pose3) {
+        self.s_along_lane = s;
+        let rider = self.rider.as_mut().expect("bicycle");
+        rider.path = Some(super::riding::PathRide {
+            index,
+            direction: (self.pose.yaw - center.yaw).cos().signum(),
+            crossing: None,
+            behavior: PedestrianBehaviorState::SidewalkRide {
+                waypoint_index: index,
+            },
+        });
+        let mut oriented = center;
+        if (self.pose.yaw - center.yaw).cos() < 0. {
+            oriented.yaw += std::f64::consts::PI;
+        }
+        rider.align(oriented, self.pose);
+    }
+
+    pub(super) fn follow_path(&mut self, p: &Pedestrian) {
+        let rider = self.rider.as_mut().expect("bicycle");
+        if rider.path.is_some_and(|r| {
+            r.index == p.sidewalk_index && r.direction == p.direction && r.crossing.is_none()
+        }) && p.sudden_cross.is_none()
+        {
+            rider.advance_offset((p.s_along_path - self.s_along_lane).abs());
+        } else {
+            rider.align(p.pose, p.pose);
+        }
+        self.pose = p.pose;
+        self.speed = p.speed;
+        self.s_along_lane = p.s_along_path;
+        rider.path = Some(super::riding::PathRide {
+            index: p.sidewalk_index,
+            direction: p.direction,
+            behavior: p.behavior,
+            crossing: p.sudden_cross,
+        });
+        rider.snapshot.companion_id = None;
+        rider.snapshot.borrowing = false;
+        rider.snapshot.action = if p.speed > 0. {
+            super::riding::RidingAction::Riding
+        } else {
+            super::riding::RidingAction::Waiting
+        };
+    }
+
     pub(super) fn is_cyclist(&self) -> bool {
         self.kind == EntityKind::Cyclist
     }
@@ -165,10 +234,36 @@ pub(super) fn parameters() -> TrafficModelParams {
 }
 
 impl World {
+    pub(super) fn path_bike(&self, p: &Pedestrian) -> Vehicle {
+        let mut b = Vehicle::at(
+            p.id,
+            p.pose,
+            p.speed,
+            0,
+            p.s_along_path,
+            DriverProfile::default(),
+        );
+        b.kind = EntityKind::Cyclist;
+        b.rider = Some(super::riding::Rider::new(
+            self.traffic.dawdle_seed,
+            p.id,
+            self.config.cycling_policy,
+            None,
+            p.s_along_path,
+        ));
+        b.follow_path(p);
+        b
+    }
+
+    // Project onto the walking solver only for interaction on a shared path.
+    pub(super) fn path_riders(&self) -> impl Iterator<Item = Pedestrian> {
+        self.traffic.cyclists.iter().filter_map(Vehicle::path_user)
+    }
+
     pub(super) fn spawn_sidewalk_cyclists(
         &self,
         next_id: &mut u64,
-    ) -> Result<Vec<Pedestrian>, CoreError> {
+    ) -> Result<Vec<Vehicle>, CoreError> {
         let policy = self.config.cycling_policy;
         let count = (self.traffic.cyclist_target as f64 * policy.sidewalk).round() as usize;
         let mut rng = DeterministicRng::from_seed_and_entity(self.traffic.dawdle_seed, u64::MAX);
@@ -223,7 +318,7 @@ impl World {
                 break;
             }
         }
-        Ok(bikes)
+        Ok(bikes.iter().map(|p| self.path_bike(p)).collect())
     }
 
     pub(super) fn advance_sidewalk_cyclists(
@@ -231,11 +326,11 @@ impl World {
         pedestrians: &[Pedestrian],
         dt: f64,
     ) -> Result<Vec<Pedestrian>, CoreError> {
-        let mut bikes = self.pedestrians.sidewalk_cyclists.clone();
+        let mut bikes: Vec<_> = self.path_riders().collect();
         for index in 0..bikes.len() {
             let (earlier, rest) = bikes.split_at_mut(index);
             let (bike, later) = rest.split_first_mut().expect("valid bike index");
-            if bike.accident.is_some() {
+            if self.ego.drives(bike.id) || bike.accident.is_some() {
                 continue;
             }
             if bike.sudden_cross.is_some() {
@@ -252,8 +347,14 @@ impl World {
             let path = &self.map.sidewalks[bike.sidewalk_index];
             let station = bike.s_along_path;
             let mut direction = bike.direction;
-            let pace =
-                DeterministicRng::from_seed_and_entity(0xb1ce, bike.id).next_range_f64(2.8, 4.6);
+            let rider = self
+                .vehicle_by_id(bike.id)
+                .and_then(|b| b.rider)
+                .expect("path rider");
+            let target = rider.snapshot.desired_speed_mps.min(4.2);
+            let pace = bike.speed
+                + (target - bike.speed)
+                    .clamp(-COMFORT_DECEL * dt, rider.parameters().max_accel * dt);
             let nearby = |other: &&Pedestrian| {
                 other.sidewalk_index == bike.sidewalk_index
                     && matches!(
@@ -290,7 +391,12 @@ impl World {
             for step in 1..=samples {
                 let next = (station + direction * travel * (step as f64 / samples as f64))
                     .clamp(0.0, path.length());
-                let pose = path.pose(next, direction)?;
+                let mut pose = path.pose(next, direction)?;
+                if direction == bike.direction {
+                    let mut lateral = rider;
+                    lateral.advance_offset((next - station).abs());
+                    lateral.apply(&mut pose);
+                }
                 if self.crossing_body_blocked(bike, pose)
                     || others().any(|other| bike.overlaps_user(pose, other))
                 {
@@ -381,7 +487,7 @@ impl World {
                 self.traffic.dawdle_seed,
                 *next_id,
                 self.config.cycling_policy,
-                &network.driving_lanes[index],
+                Some(&network.driving_lanes[index]),
                 station,
             ));
             candidate.driver_profile = DriverProfile::default();

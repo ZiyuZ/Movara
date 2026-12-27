@@ -535,9 +535,6 @@ export function Inspector({ data }: { data: WorkspaceData }) {
                                                     ego={e.id === f?.ego_entity_id}
                                                 />
                                             )}
-                                            {mode === 'simulate' && (
-                                                <Takeover data={data} vehicle={e} />
-                                            )}
                                             {mode === 'simulate' &&
                                                 f &&
                                                 !ui.reviewing &&
@@ -547,6 +544,7 @@ export function Inspector({ data }: { data: WorkspaceData }) {
                                                 )}
                                         </>
                                     )}{' '}
+                                    {mode === 'simulate' && <Takeover data={data} vehicle={e} />}
                                     <h4>{t('World pose')}</h4>
                                     {(['x', 'y', 'z'] as const).map((axis) => (
                                         <Property

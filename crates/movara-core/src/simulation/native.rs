@@ -423,7 +423,7 @@ impl Driver {
             sampling && sight.visible
         };
         for &i in &vision.vehicles {
-            let other = world.road_user_at(i);
+            let other = near.road_user_at(world, i);
             if other.id == car.id || !track(other.id, vision.observes_index(i)) {
                 continue;
             }

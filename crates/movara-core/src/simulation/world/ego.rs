@@ -17,7 +17,8 @@ impl Vehicle {
     }
 }
 
-/// Normalized driving input held until replaced. Positive steering turns left.
+/// Held until replaced. Positive steering turns left. A walker uses steer as yaw
+/// rate and throttle as pace (0.5 walking, 1 running), with reverse for backsteps.
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -36,6 +37,8 @@ pub(in crate::simulation) struct EgoState {
     pub(in crate::simulation) mode: ControlMode,
     pub(super) control: EgoControl,
     pub(in crate::simulation) sweep: Option<(Pose3, Vec3)>,
+    pub(super) return_to: Option<EntityId>,
+    pub(super) on_sidewalk: bool,
     synced: bool,
     pub(super) velocity: Vec3,
     pub(super) angular_velocity: Vec3,
@@ -55,6 +58,8 @@ impl EgoState {
             mode: ControlMode::CoreRuleCruise,
             control: EgoControl::default(),
             sweep: None,
+            return_to: None,
+            on_sidewalk: false,
             synced: false,
             velocity: Vec3::ZERO,
             angular_velocity: Vec3::ZERO,
@@ -75,6 +80,16 @@ impl World {
     pub fn ego_entity_id(&self) -> Option<EntityId> {
         self.ego.entity_id
     }
+    pub(in crate::simulation) fn ego_pose(&self) -> Option<Pose3> {
+        let id = self.ego.entity_id?.0;
+        self.vehicle_by_id(id).map(|v| v.pose).or_else(|| {
+            self.pedestrians
+                .walkers
+                .iter()
+                .find(|p| p.id == id)
+                .map(|p| p.pose)
+        })
+    }
     pub(in crate::simulation) fn ego_index(&self) -> Option<usize> {
         let id = self.ego.entity_id?;
         self.traffic
@@ -86,10 +101,10 @@ impl World {
         self.ego_index().map(|i| &self.traffic.vehicles[i])
     }
     pub(in crate::simulation) fn external_ego(&self) -> Option<&Vehicle> {
-        self.ego_vehicle().filter(|_| self.ego.external())
+        self.vehicle_by_id(self.ego.external_id()?)
     }
     pub(in crate::simulation) fn refresh_ego(&mut self) {
-        if self.ego_index().is_none() {
+        if !self.ego.external() && self.ego_index().is_none() {
             self.ego = EgoState::new(self.traffic.vehicles.first().map(|v| EntityId(v.id)));
             self.contacts.cleared_contact_ids.clear();
             self.contacts.ego_contacts.clear();
@@ -111,6 +126,18 @@ impl World {
         if self.ego.mode != ControlMode::ExternalControl {
             return Err(ego_transition_error("ExternalControl required"));
         }
+        if self.ego_index().is_none() {
+            let walking = self
+                .pedestrians
+                .walkers
+                .iter()
+                .any(|p| self.ego.drives(p.id));
+            if control.turn_signal != TurnSignal::Off || (!walking && control.reverse) {
+                return Err(ego_transition_error(
+                    "unsupported control for this participant",
+                ));
+            }
+        }
         self.ego.control = control;
         if let Some(index) = self.ego_index()
             && self.contacts.ego_contacts.is_empty()
@@ -123,20 +150,12 @@ impl World {
         Ok(())
     }
 
-    /// Select an in-world motor vehicle. Release an existing takeover before switching actors.
+    /// A session has one controlled participant. Hand back before switching.
     pub fn set_ego_control_mode(
         &mut self,
         entity_id: EntityId,
         mode: ControlMode,
     ) -> Result<(), CoreError> {
-        let index = self
-            .traffic
-            .vehicles
-            .binary_search_by_key(&entity_id.0, |v| v.id)
-            .map_err(|_| CoreError::InvalidStateTransition {
-                entity_id: Some(entity_id),
-                reason: "expected a motor vehicle in the world".into(),
-            })?;
         let switching = self.ego.entity_id != Some(entity_id);
         if switching && self.ego.external() {
             return Err(ego_transition_error(
@@ -146,6 +165,13 @@ impl World {
         if !switching && mode == self.ego.mode {
             return Ok(());
         }
+        let Ok(index) = self
+            .traffic
+            .vehicles
+            .binary_search_by_key(&entity_id.0, |v| v.id)
+        else {
+            return self.active_control_mode(entity_id, mode);
+        };
         if !self.contacts.ego_contacts.is_empty() || self.traffic.vehicles[index].accident.is_some()
         {
             return Err(ego_transition_error(
@@ -282,12 +308,7 @@ impl World {
                 car.brake_light = false;
             }
         }
-        for p in self
-            .pedestrians
-            .walkers
-            .iter_mut()
-            .chain(&mut self.pedestrians.sidewalk_cyclists)
-        {
+        for p in self.pedestrians.walkers.iter_mut() {
             if p.accident.is_some_and(released) {
                 p.accident = None;
             }

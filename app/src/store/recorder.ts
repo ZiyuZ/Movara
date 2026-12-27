@@ -100,7 +100,10 @@ function motionPhases(frame: Frame, prev?: Frame) {
                 q = a.pose.position
             const d = Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z)
             // Roll off the curb over a short distance, independent of rendering fps.
-            if (priorLift && behavior && !onCurb) {
+            if (priorLift && e.control_mode === 'ExternalControl' && !e.kind.endsWith('Vehicle')) {
+                const rise = d / 0.45
+                lift[i] = onCurb ? Math.min(1, priorLift[j] + rise) : Math.max(0, priorLift[j] - rise)
+            } else if (priorLift && behavior && !onCurb) {
                 lift[i] = Math.max(0, priorLift[j] - d / 0.45)
                 if ('Crossing' in behavior) {
                     const end = behavior.Crossing.target
@@ -110,7 +113,8 @@ function motionPhases(frame: Frame, prev?: Frame) {
             }
             const forward = (p.x - q.x) * Math.cos(e.pose.yaw) + (p.y - q.y) * Math.sin(e.pose.yaw)
             // The renderer knows the loaded skeleton's stride. Store metres only.
-            phase = old[j] + (e.kind !== 'Pedestrian' && forward < 0 ? -d : d)
+            const backwards = e.kind === 'Pedestrian' ? e.speed < 0 : forward < 0
+            phase = old[j] + (backwards ? -d : d)
         }
         values[i] = phase
     })

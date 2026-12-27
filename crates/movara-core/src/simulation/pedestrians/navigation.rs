@@ -297,7 +297,8 @@ impl World {
             .position(|p| p.id == id)
             .ok_or_else(|| parameter_error("pedestrian", format!("Unknown pedestrian {id}")))?;
         let p = &self.pedestrians.walkers[index];
-        if p.accident.is_some()
+        if self.ego.drives(id)
+            || p.accident.is_some()
             || !matches!(
                 p.behavior,
                 PedestrianBehaviorState::SidewalkWalk { .. }

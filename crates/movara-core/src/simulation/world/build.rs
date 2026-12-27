@@ -398,7 +398,6 @@ impl World {
             },
             pedestrians: PedestrianState {
                 walkers: pedestrians,
-                sidewalk_cyclists: Vec::new(),
                 walk_streams: vec![],
             },
             demand: DemandState {
@@ -425,12 +424,11 @@ impl World {
             map,
         };
         let mut next_id = world.next_entity_id;
-        world.pedestrians.sidewalk_cyclists = world.spawn_sidewalk_cyclists(&mut next_id)?;
-        world.traffic.cyclist_target -= world.pedestrians.sidewalk_cyclists.len();
+        let bikes = world.spawn_sidewalk_cyclists(&mut next_id)?;
         world.traffic.cyclists = world.replenish_cyclists(
             &mut next_id,
             &world.traffic.vehicles,
-            Vec::new(),
+            bikes,
             &world.pedestrians.walkers,
         )?;
         // Initial density is distributed. Subsequent demand enters at open

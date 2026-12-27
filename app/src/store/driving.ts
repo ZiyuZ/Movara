@@ -4,7 +4,7 @@ import { useGamepad } from './gamepad'
 import { diagnostic } from '@/i18n'
 import { create } from 'zustand'
 import type { SessionClient } from '@/api/session'
-import type { EgoControl, Frame, TurnSignal } from '@/generated'
+import type { EgoControl, EntityKind, Frame, TurnSignal } from '@/generated'
 import { useUI } from './uiStore'
 
 const neutral: EgoControl = { throttle: 0, brake: 0, steer: 0, reverse: false, turn_signal: 'Off' }
@@ -16,6 +16,8 @@ const signals = new Map<string, TurnSignal>([
 ])
 const bindings = [
     ...signals.keys(),
+    'ShiftLeft',
+    'ShiftRight',
     'KeyW',
     'ArrowUp',
     'KeyS',
@@ -39,6 +41,7 @@ export function keyboard(client: SessionClient) {
     let runningSince: number | undefined
     const keyTime = () => elapsed + (runningSince === undefined ? 0 : performance.now() - runningSince)
     const keys = new Set<string>()
+    let kind: EntityKind | undefined
     let driver: number | undefined, run: string | undefined
     let active = false,
         locked = false
@@ -140,6 +143,8 @@ export function keyboard(client: SessionClient) {
     }
     function input(e: KeyboardEvent) {
         if (driver === undefined || !bindings.includes(e.code)) return
+        if (kind !== 'Pedestrian' && e.code.startsWith('Shift')) return
+        if ((kind === 'Cyclist' || kind === 'Pedestrian') && (signals.has(e.code) || e.code === 'KeyR')) return
         if (locked || blocked()) {
             release()
             return
@@ -157,6 +162,10 @@ export function keyboard(client: SessionClient) {
     }
     function sampleKeys(toggle?: 'keyboard') {
         if (blocked() || locked || driver === undefined) return release()
+        if (kind === 'Pedestrian') {
+            mix()
+            return
+        }
         axes.sample(keys, keyTime())
         mix(toggle)
         const sampling =
@@ -170,8 +179,24 @@ export function keyboard(client: SessionClient) {
         }
     }
     function mix(toggle?: 'keyboard' | 'gamepad') {
-        const brake = Math.max(pad.brake, axes.brake)
         const prev = useInput.getState()
+        if (kind === 'Pedestrian') {
+            const forward = keys.has('KeyW') || keys.has('ArrowUp')
+            const back = keys.has('KeyS') || keys.has('ArrowDown')
+            const running = keys.has('ShiftLeft') || keys.has('ShiftRight')
+            const brake = keys.has('Space') ? 1 : pad.brake
+            const reverse = !brake && (forward || back ? back && !forward : pad.reverse)
+            let throttle = pad.throttle
+            if (brake || (forward && back)) throttle = 0
+            else if (back) throttle = 1
+            else if (forward) throttle = running ? 1 : 0.5
+            const steer = Number(keys.has('KeyA') || keys.has('ArrowLeft')) -
+                Number(keys.has('KeyD') || keys.has('ArrowRight')) || pad.steer
+            if (prev.reverse !== reverse || prev.steer !== steer || prev.throttle !== throttle || prev.brake !== brake)
+                send({ ...neutral, throttle, brake, steer, reverse })
+            return
+        }
+        const brake = Math.max(pad.brake, axes.brake)
         if (toggle) reverseSource = reverseSource ? undefined : toggle
         const reverse = reverseSource !== undefined
         const throttle = brake ? 0 : Math.max(pad.throttle, axes.throttle)
@@ -204,6 +229,16 @@ export function keyboard(client: SessionClient) {
             steer: (-Math.sign(x) * Math.round(axis * (0.45 + 0.55 * axis) * 100)) / 100,
             throttle: button(7),
             brake: button(1) > 0.5 ? 1 : button(6),
+        }
+        if (kind === 'Pedestrian') {
+            pad.reverse = button(6) > button(7)
+            pad.throttle = Math.abs(button(7) - button(6))
+            pad.brake = button(1) > 0.5 ? 1 : 0
+        }
+        if (kind === 'Cyclist' || kind === 'Pedestrian') {
+            mix()
+            schedule()
+            return
         }
         const signal =
             button(3) > 0.5
@@ -245,13 +280,14 @@ export function keyboard(client: SessionClient) {
                 : undefined
         if (run !== f.run_id || next !== driver) {
             invalidate()
+            kind = car?.kind
             driver = next
             run = f.run_id
         }
         locked = !!f.snapshot.active_contacts.length
         if (locked) release()
-        else if (driver !== undefined && car && 'Rectangle' in car.footprint) {
-            axes.motion(car.speed, car.footprint.Rectangle.length)
+        else if (driver !== undefined && car) {
+            if ('Rectangle' in car.footprint) axes.motion(car.speed, car.footprint.Rectangle.length)
             // A pause must not build up pressure. In lockstep only explicit steps
             // advance the clock, regardless of time spent inspecting the scene.
             if (f.mode === 'lockstep') {

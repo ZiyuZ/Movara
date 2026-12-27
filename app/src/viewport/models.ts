@@ -831,7 +831,7 @@ export class ModelLibrary {
             spin.invert()
             for (const { node, rest } of pedal.platforms) node.quaternion.copy(spin).multiply(rest)
         }
-        walk?.update(e.speed, travel, time, root.scale.y)
+        walk?.update(Math.abs(e.speed), travel, time, root.scale.y)
         return true
     }
     private remove(id: number, item: Instance) {

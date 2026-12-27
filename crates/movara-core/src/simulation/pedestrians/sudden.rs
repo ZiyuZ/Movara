@@ -5,14 +5,15 @@ impl World {
         self.trigger_crossing_for(None)
     }
     pub(crate) fn trigger_crossing_for(&mut self, pedestrian: Option<u64>) -> bool {
-        let Some(ego) = self.ego_vehicle() else {
+        let Some(ego) = self.ego_pose() else {
             return false;
         };
+        let riders: Vec<_> = self.path_riders().collect();
         if self
             .pedestrians
             .walkers
             .iter()
-            .chain(&self.pedestrians.sidewalk_cyclists)
+            .chain(&riders)
             .any(|user| user.sudden_cross.is_some())
         {
             return false;
@@ -21,7 +22,8 @@ impl World {
             .pedestrians
             .walkers
             .iter()
-            .chain(&self.pedestrians.sidewalk_cyclists)
+            .chain(&riders)
+            .filter(|user| !self.ego.drives(user.id))
             .filter(|user| pedestrian.is_none_or(|id| id == user.id && !user.cyclist))
             .filter(|user| {
                 matches!(
@@ -31,10 +33,10 @@ impl World {
                         | PedestrianBehaviorState::SidewalkRide { .. }
                 )
             })
-            .filter(|user| (user.pose.position.z - ego.pose.position.z).abs() <= 1.0)
+            .filter(|user| (user.pose.position.z - ego.position.z).abs() <= 1.0)
             .filter_map(|user| {
                 let route = self.sudden_cross_route(user)?;
-                let (preferred, distance) = sudden_cross_priority(ego.pose, user.pose.position);
+                let (preferred, distance) = sudden_cross_priority(ego, user.pose.position);
                 Some((preferred, distance, user.id, route))
             })
             .min_by(|a, b| {
@@ -45,27 +47,13 @@ impl World {
         let Some((_, _, id, route)) = selected else {
             return false;
         };
-        let user = self
-            .pedestrians
-            .walkers
-            .iter_mut()
-            .chain(&mut self.pedestrians.sidewalk_cyclists)
-            .find(|user| user.id == id)
-            .expect("selected sidewalk user exists");
-        let mut rng = DeterministicRng::from_seed_and_entity(0xc2055, id);
-        let speed = if user.cyclist {
-            rng.next_range_f64(4.0, 5.2)
-        } else {
-            rng.next_range_f64(2.8, 3.5)
-        };
-        user.behavior = PedestrianBehaviorState::SuddenCross {
-            target: route.end.xy(),
-            speed,
-        };
-        user.sudden_cross = Some(route);
-        user.walk.journey = None;
-        user.running = !user.cyclist;
-        true
+        self.begin_crossing(
+            id,
+            route,
+            None,
+            &mut DeterministicRng::from_seed_and_entity(0xc2055, id),
+        )
+        .is_some()
     }
 
     pub(in crate::simulation) fn sudden_cross_route(

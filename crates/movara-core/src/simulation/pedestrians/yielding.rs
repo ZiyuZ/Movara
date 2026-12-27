@@ -16,7 +16,7 @@ impl World {
             path.points[0],
             path.length() + 80. + near.radius + Pedestrian::RADIUS,
         ) {
-            let car = self.road_user_at(i);
+            let car = near.road_user_at(self, i);
             if car.speed < 0.15 {
                 continue;
             }
@@ -103,7 +103,7 @@ impl World {
             )
             .any(|i| {
                 crossing.occupied_by(crate::simulation::lateral::Body::observed(
-                    self.road_user_at(i),
+                    near.road_user_at(self, i),
                     self.config,
                 ))
             })

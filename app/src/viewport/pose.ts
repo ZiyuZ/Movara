@@ -85,7 +85,7 @@ export function observedActor(frame: Frame, selected?: number) {
         if (entity.id === selected) return entity
         if (entity.id === frame.ego_entity_id) ego = entity
     }
-    return ego
+    return ego ?? frame.snapshot.entities.find((e) => e.motion_status === 'Active')
 }
 export function actorPose(sample: Sample, center: Vector3, position: Vector3, selected?: number) {
     const b = observedActor(sample.to, selected)

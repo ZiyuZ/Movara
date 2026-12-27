@@ -107,8 +107,17 @@ pub struct RiderSnapshot {
     /// The left edge of the bicycle occupies part of the next motor lane.
     pub borrowing: bool,
 }
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct PathRide {
+    pub index: usize,
+    pub direction: f64,
+    pub crossing: Option<super::pedestrians::SuddenCrossing>,
+    pub behavior: crate::entity::PedestrianBehaviorState,
+}
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub(super) struct Rider {
+    #[serde(skip)]
+    pub path: Option<PathRide>,
     pub snapshot: RiderSnapshot,
     home: f64,
     goal: f64,
@@ -137,7 +146,36 @@ fn limit(lane: &DirectedLane, s: f64) -> f64 {
     (lane.widths[i].min(lane.widths[i.saturating_sub(1)]) * 0.5 - WIDTH * 0.5 - 0.08).max(0.)
 }
 impl Rider {
-    pub(super) fn new(seed: u64, id: u64, p: CyclingPolicy, lane: &DirectedLane, s: f64) -> Self {
+    pub(super) fn rejoin(&mut self, lane: &DirectedLane, s: f64, center: Pose3, pose: Pose3) {
+        self.path = None;
+        self.align(center, pose);
+        self.update_overlap(lane, s);
+    }
+
+    pub(super) fn align(&mut self, center: Pose3, pose: Pose3) {
+        let (sy, cy) = center.yaw.sin_cos();
+        self.snapshot.offset_m =
+            (pose.position.y - center.position.y) * cy - (pose.position.x - center.position.x) * sy;
+        self.slope = (pose.yaw - center.yaw).tan().clamp(-0.75, 0.75);
+        self.goal = if self.path.is_some() {
+            0.
+        } else {
+            self.snapshot.offset_m
+        };
+        self.snapshot.borrowing = false;
+        self.snapshot.companion_id = None;
+        self.snapshot.action = RidingAction::Riding;
+        self.hold_until = 0.;
+        self.pace = self.snapshot.desired_speed_mps;
+    }
+
+    pub(super) fn new(
+        seed: u64,
+        id: u64,
+        p: CyclingPolicy,
+        lane: Option<&DirectedLane>,
+        s: f64,
+    ) -> Self {
         let mut rng = DeterministicRng::from_seed_and_entity(seed, id);
         let mut u = || rng.next_range_f64(0., 1.);
         let draw = u();
@@ -153,14 +191,15 @@ impl Rider {
         let style = (u() + u() - 1.) * p.variation;
         let speed = (pace * p.speed_scale * (1. + style * 0.46))
             .clamp(2., crate::entity::CYCLIST_MAX_SPEED);
-        let home = if lane.bicycle_only {
+        let home = if lane.is_none_or(|l| l.bicycle_only) {
             (2. * u() - 1.) * p.lateral_freedom
         } else {
             -0.68 + (u() - 0.5) * 0.54 * p.lateral_freedom
         };
-        let offset = home * limit(lane, s);
+        let offset = lane.map_or(0., |l| home * limit(l, s));
         let tendency = |q: f64| (q + 4. * q * (1. - q) * (bias + style * 0.18)).clamp(0., 1.);
         Self {
+            path: None,
             snapshot: RiderSnapshot {
                 kind,
                 desired_speed_mps: speed,
@@ -197,12 +236,16 @@ impl Rider {
     }
 
     // Steering depends on forward distance, never instantaneous lateral displacement at rest.
-    pub(super) fn advance(mut self, distance: f64, lane: &DirectedLane, s: f64) -> Self {
+    pub(super) fn advance_offset(&mut self, distance: f64) {
         let d = self.goal - self.snapshot.offset_m;
         let slope = (d * 0.52).clamp(-0.27, 0.27);
         let alpha = 1. - (-distance * 2.6).exp();
         self.slope += (slope - self.slope) * alpha;
         let step = (self.slope * distance).clamp(d.min(0.), d.max(0.));
+        self.snapshot.offset_m += step;
+    }
+    pub(super) fn advance(mut self, distance: f64, lane: &DirectedLane, s: f64) -> Self {
+        self.advance_offset(distance);
         let edge = limit(lane, s);
         // A rider returning to the outer lane must not snap back to its edge.
         let left = if lane.bicycle_only {
@@ -210,7 +253,7 @@ impl Rider {
         } else {
             edge + MAX_EXTENSION
         };
-        self.snapshot.offset_m = (self.snapshot.offset_m + step).clamp(-edge, left);
+        self.snapshot.offset_m = self.snapshot.offset_m.clamp(-edge, left);
         self.update_overlap(lane, s);
         self
     }

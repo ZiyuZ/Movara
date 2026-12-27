@@ -619,7 +619,7 @@ class Actors {
         const run = MathUtils.smoothstep(e.speed, 1.78, 3.6)
         const length = h * 0.79
         const phase = (travel * 2 * Math.PI) / length
-        const amplitude = MathUtils.smoothstep(e.speed, 0.03, 0.24)
+        const amplitude = MathUtils.smoothstep(Math.abs(e.speed), 0.03, 0.24)
         const hip = h * (0.506 - 0.012 * amplitude * Math.cos(phase * 2))
         const lean = 0.035 + run * 0.26
         const shoulderX = lean * h * 0.29,

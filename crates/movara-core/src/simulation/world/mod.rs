@@ -1,3 +1,4 @@
+mod active;
 mod build;
 mod driving;
 mod ego;
@@ -56,7 +57,6 @@ pub(super) struct ContactState {
 #[derive(Debug, Clone)]
 pub(super) struct PedestrianState {
     pub(super) walkers: Vec<Pedestrian>,
-    pub(super) sidewalk_cyclists: Vec<Pedestrian>,
     pub(super) walk_streams: Vec<population::WalkStream>,
 }
 #[derive(Debug, Clone)]

@@ -192,6 +192,27 @@ impl World {
         None
     }
 
+    pub(super) fn begin_crossing(
+        &mut self,
+        id: u64,
+        route: super::pedestrians::SuddenCrossing,
+        speed: Option<f64>,
+        rng: &mut DeterministicRng,
+    ) -> Option<()> {
+        if self.ego.drives(id) {
+            return None;
+        }
+        if let Some(p) = self.pedestrians.walkers.iter_mut().find(|p| p.id == id) {
+            start_crossing(p, route, speed, rng);
+        } else {
+            let b = self.traffic.cyclists.iter_mut().find(|b| b.id == id)?;
+            let mut p = b.path_user()?;
+            start_crossing(&mut p, route, speed, rng);
+            b.follow_path(&p);
+        }
+        Some(())
+    }
+
     fn activate_crossing(
         &mut self,
         event: &ScenarioEvent,
@@ -200,11 +221,12 @@ impl World {
         speed: Option<f64>,
         allow_cyclist: bool,
     ) -> Option<(EntityId, bool, ActiveAction)> {
+        let riders: Vec<_> = self.path_riders().collect();
         if self
             .pedestrians
             .walkers
             .iter()
-            .chain(&self.pedestrians.sidewalk_cyclists)
+            .chain(&riders)
             .any(|p| p.sudden_cross.is_some())
         {
             return None;
@@ -214,12 +236,13 @@ impl World {
                 .pedestrians
                 .walkers
                 .iter()
-                .chain(&self.pedestrians.sidewalk_cyclists)
+                .chain(&riders)
                 .find(|p| p.id == id.0)
             else {
                 continue;
             };
-            if (p.cyclist && !allow_cyclist)
+            if self.ego.drives(p.id)
+                || (p.cyclist && !allow_cyclist)
                 || !matches!(
                     p.behavior,
                     PedestrianBehaviorState::SidewalkWalk { .. }
@@ -232,13 +255,7 @@ impl World {
             let Some(route) = self.sudden_cross_route(p) else {
                 continue;
             };
-            let p = self
-                .pedestrians
-                .walkers
-                .iter_mut()
-                .chain(&mut self.pedestrians.sidewalk_cyclists)
-                .find(|p| p.id == id.0)?;
-            start_crossing(p, route, speed, rng);
+            self.begin_crossing(id.0, route, speed, rng)?;
             return Some((*id, false, ActiveAction::Crossing(*id)));
         }
         let placement = match event.action {
@@ -335,7 +352,7 @@ impl World {
         let p = best?;
         let id = EntityId(p.id);
         if p.cyclist {
-            self.pedestrians.sidewalk_cyclists.push(p);
+            self.traffic.cyclists.push(self.path_bike(&p));
         } else {
             self.pedestrians.walkers.push(p);
         }
@@ -381,7 +398,7 @@ impl EventWorld for World {
         self.entity_snapshots()
     }
     fn event_ego(&self) -> Option<EntityId> {
-        self.ego_vehicle().map(|car| EntityId(car.id))
+        self.ego_entity_id()
     }
     fn event_signals(&self) -> Vec<JunctionSignalSnapshot> {
         self.junction_signals()

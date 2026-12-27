@@ -85,7 +85,7 @@ impl Session {
         {
             return Err(CoreError::InvalidStateTransition {
                 entity_id: Some(*entity_id),
-                reason: format!("entity {} is not the ego vehicle", entity_id.0),
+                reason: format!("entity {} is not the controlled participant", entity_id.0),
             });
         }
         let traffic = &mut self.traffic;

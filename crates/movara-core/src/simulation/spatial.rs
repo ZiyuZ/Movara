@@ -59,6 +59,7 @@ impl SpatialIndex {
 
 pub(super) struct Neighborhood {
     pub vehicles: SpatialIndex,
+    lane_bikes: Vec<usize>,
     pub boxes: std::sync::Arc<[super::visibility::SightBox]>,
     pub walkers: SpatialIndex,
     pub ids: std::sync::Arc<[u64]>,
@@ -82,30 +83,24 @@ impl Neighborhood {
             v.pose.position
         }));
         let mut walk_speed = 0_f64;
-        let walkers = SpatialIndex::new(
-            world
-                .pedestrians
-                .walkers
-                .iter()
-                .chain(&world.pedestrians.sidewalk_cyclists)
-                .map(|p| {
-                    walk_speed = walk_speed.max(p.speed);
-                    p.pose.position
-                }),
-        );
+        let people: Vec<_> = world
+            .pedestrians
+            .walkers
+            .iter()
+            .cloned()
+            .chain(world.path_riders())
+            .map(std::sync::Arc::new)
+            .collect();
+        let walkers = SpatialIndex::new(people.iter().map(|p| {
+            walk_speed = walk_speed.max(p.speed);
+            p.pose.position
+        }));
         // One actor-to-diagnostic mapping for every observer, including
         // objects outside the current sensor range.
         let mut ids: Vec<_> = world
             .road_users()
             .map(|v| v.id)
-            .chain(
-                world
-                    .pedestrians
-                    .walkers
-                    .iter()
-                    .chain(&world.pedestrians.sidewalk_cyclists)
-                    .map(|p| p.id),
-            )
+            .chain(people.iter().map(|p| p.id))
             .chain(world.environment.hazards.iter().map(|h| h.id))
             .collect();
         ids.sort_unstable();
@@ -113,13 +108,13 @@ impl Neighborhood {
             ids: ids.into(),
             boxes: boxes.into(),
             vehicles,
-            people: world
-                .pedestrians
-                .walkers
+            people,
+            lane_bikes: world
+                .traffic
+                .cyclists
                 .iter()
-                .chain(&world.pedestrians.sidewalk_cyclists)
-                .cloned()
-                .map(std::sync::Arc::new)
+                .enumerate()
+                .filter_map(|(i, b)| (!b.on_path()).then_some(i))
                 .collect(),
             walkers,
             radius,
@@ -127,14 +122,12 @@ impl Neighborhood {
             walk_speed,
         }
     }
-}
 
-impl World {
-    pub(super) fn road_user_at(&self, i: usize) -> &super::Vehicle {
-        if i < self.traffic.vehicles.len() {
-            &self.traffic.vehicles[i]
-        } else {
-            &self.traffic.cyclists[i - self.traffic.vehicles.len()]
-        }
+    pub fn road_user_at<'a>(&self, world: &'a World, i: usize) -> &'a super::Vehicle {
+        let traffic = &world.traffic;
+        traffic
+            .vehicles
+            .get(i)
+            .unwrap_or_else(|| &traffic.cyclists[self.lane_bikes[i - traffic.vehicles.len()]])
     }
 }

@@ -51,13 +51,13 @@ export function Takeover({ data, vehicle }: { data: WorkspaceData; vehicle: Enti
     const f = useFrameInfo()
     const writable = useWritable()
     const simulate = useUI((s) => s.mode === 'simulate')
-    if (!f || !['EgoVehicle', 'BackgroundVehicle'].includes(vehicle.kind)) return null
+    if (!f) return null
     const ego = f.snapshot.entities.find((e) => e.id === f.ego_entity_id)
     const driving = vehicle.control_mode === 'ExternalControl'
     const disabled =
         !writable ||
         vehicle.motion_status !== 'Active' ||
-        (ego?.control_mode !== 'CoreRuleCruise' && !driving)
+        (!!ego && ego.control_mode !== 'CoreRuleCruise' && !driving)
     return (
         <Button
             size="xs"

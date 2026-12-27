@@ -27,7 +27,20 @@ impl World {
         let plan = plan?;
         let mut motion =
             self.propose_road_motion(dt, plan, &signals, &pedestrians, intents, proposals)?;
-        let (ego, samples) = self.drive_ego(&mut motion.vehicles, dt)?;
+        for p in pedestrians.drain(pedestrian_count..) {
+            if !self.ego.drives(p.id) {
+                let mut b = self.vehicle_by_id(p.id).expect("path rider").clone();
+                b.follow_path(&p);
+                motion.cyclists.push(b);
+            }
+        }
+        motion.cyclists.sort_unstable_by_key(|b| b.id);
+        let (ego, samples) = self.drive_ego(
+            &mut motion.vehicles,
+            &mut motion.cyclists,
+            &mut pedestrians,
+            dt,
+        )?;
         let impacts = self.settle_motion(dt, &mut motion, &mut pedestrians, samples)?;
         for car in &mut motion.vehicles {
             car.commit_trip(self, &mut motion.trip_events)?;
@@ -78,7 +91,6 @@ impl World {
         self.traffic.vehicles = vehicles;
         self.refresh_ego();
         self.traffic.cyclists = cyclists;
-        self.pedestrians.sidewalk_cyclists = pedestrians.split_off(pedestrian_count);
         self.pedestrians.walkers = pedestrians;
         Ok(TrafficStepStats {
             active_count: self.traffic.vehicles.len(),
@@ -202,11 +214,11 @@ impl World {
         *despawned_count += before - vehicles.len();
         if !impacts.is_empty() || !leaving.is_empty() {
             occupants.iter_mut().for_each(Vec::clear);
-            for v in vehicles
-                .iter()
-                .filter(|v| !self.ego.drives(v.id))
-                .chain(cyclists.iter())
-            {
+            for v in vehicles.iter().filter(|v| !self.ego.drives(v.id)).chain(
+                cyclists
+                    .iter()
+                    .filter(|b| !b.on_path() && !self.ego.drives(b.id)),
+            ) {
                 occupy(&self.map.network, occupants, v);
             }
         }
@@ -222,17 +234,27 @@ impl World {
     ) {
         self.contacts.next_impact_id += impacts.len() as u64;
         let mut still_overlapping = HashSet::new();
-        if let Some(ego) = vehicles
+        let Some(EntityId(ego_id)) = self.ego.entity_id else {
+            return;
+        };
+        let ego = vehicles
             .iter()
-            .find(|v| self.ego.entity_id == Some(EntityId(v.id)))
-        {
-            let (_, car_shape, car_height) = body(ego, self.config);
+            .chain(cyclists)
+            .find(|v| v.id == ego_id)
+            .map(|v| body(v, self.config))
+            .or_else(|| {
+                pedestrians
+                    .iter()
+                    .find(|p| p.id == ego_id)
+                    .map(|p| (p.pose, p.footprint(), p.height()))
+            });
+        if let Some((ego_pose, car_shape, car_height)) = ego {
             // The sweep assigns increasing IDs even to simultaneous hits.
             for hit in impacts
                 .iter()
-                .filter(|h| h.first == ego.id || h.second == ego.id)
+                .filter(|h| h.first == ego_id || h.second == ego_id)
             {
-                let other = if hit.first == ego.id {
+                let other = if hit.first == ego_id {
                     hit.second
                 } else {
                     hit.first
@@ -241,7 +263,7 @@ impl World {
                 let b = hit.second_position;
                 self.contacts.ego_contacts.push(ActiveContact {
                     id: hit.id,
-                    first: EntityId(ego.id),
+                    first: EntityId(ego_id),
                     second: EntityId(other),
                     contact_point: Some(Vec3::new(
                         a.x.midpoint(b.x),
@@ -252,16 +274,16 @@ impl World {
             }
             let overlapping = |pose: Pose3, footprint, other_height| {
                 !are_vertically_separated(
-                    ego.pose.position.z,
+                    ego_pose.position.z,
                     car_height,
                     pose.position.z,
                     other_height,
-                ) && footprints_overlap(car_shape, ego.pose, footprint, pose)
+                ) && footprints_overlap(car_shape, ego_pose, footprint, pose)
             };
             let cars = vehicles
                 .iter()
-                .filter(|v| v.id != ego.id)
                 .chain(cyclists)
+                .filter(|v| v.id != ego_id)
                 .filter(|other| {
                     let (pose, shape, height) = body(other, self.config);
                     overlapping(pose, shape, height)
@@ -269,13 +291,15 @@ impl World {
                 .map(|other| (other.id, other.pose.position, true));
             let pedestrians = pedestrians
                 .iter()
-                .filter(|other| overlapping(other.pose, other.footprint(), other.height()))
+                .filter(|other| {
+                    other.id != ego_id && overlapping(other.pose, other.footprint(), other.height())
+                })
                 .map(|other| (other.id, other.pose.position, true));
             let hazards = self
                 .environment
                 .hazards
                 .iter()
-                .filter(|hazard| hazard.overlaps(ego.pose, car_shape, car_height))
+                .filter(|hazard| hazard.overlaps(ego_pose, car_shape, car_height))
                 .map(|hazard| {
                     (
                         hazard.id,
@@ -294,12 +318,12 @@ impl World {
                         .iter()
                         .any(|c| c.second.0 == other_id)
                 {
-                    let a = ego.pose.position;
+                    let a = ego_pose.position;
                     let id = ContactId(self.contacts.next_impact_id);
                     self.contacts.next_impact_id += 1;
                     self.contacts.ego_contacts.push(ActiveContact {
                         id,
-                        first: EntityId(ego.id),
+                        first: EntityId(ego_id),
                         second: EntityId(other_id),
                         contact_point: Some(Vec3::new(
                             a.x.midpoint(point.x),

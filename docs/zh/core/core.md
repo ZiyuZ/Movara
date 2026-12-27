@@ -20,7 +20,7 @@
 | [场景制作与编译](../scene/README.md) | `crates/movara-scene` | 工程编辑、道路编译、OpenDRIVE 交换与路网读取 |
 | Python 接口 | [接入规划](../python-api/README.md) | 暂停开发 |
 
-`WorldConfig` 指定参与者数量、车辆尺寸与驾驶模型。`World::vehicles()` 和 `World::pedestrians()` 分别返回 `Vehicle` 与 `Pedestrian` 切片。[驾驶模型](../../../crates/movara-core/src/simulation/models/mod.rs)包含 SUMO 对照与 CARLA TM。[行人模块](../../../crates/movara-core/src/simulation/pedestrians/mod.rs)负责步行路径、面内移动和过街避让。
+`WorldConfig` 指定参与者数量、车辆尺寸与驾驶模型。`World::vehicles()`、`World::cyclists()` 和 `World::pedestrians()` 分别返回机动车、全部骑行者和行人。[驾驶模型](../../../crates/movara-core/src/simulation/models/mod.rs)包含 SUMO 对照与 CARLA TM。[行人模块](../../../crates/movara-core/src/simulation/pedestrians/mod.rs)负责步行路径、面内移动和过街避让。
 
 `WorldConfig.native_driver` 保存 `NativeDriverConfig`。会话通过 `Command::SetNativeDriverConfig` 调整驾驶参数。`World::native_driver_observations` 返回 `NativeDriverObservation`，`LongitudinalStep.native_driver` 记录本步的 `NativeDriverStep`。`World::impacts()` 返回最近一步开始的接触记录 `ContactImpact`。
 

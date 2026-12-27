@@ -478,21 +478,20 @@ impl World {
             body.sampled_velocity = driving || path.is_some_and(|p| p.change.is_some());
             bodies.push(body);
         }
-        let walkers: BTreeMap<_, _> = self
-            .pedestrians
-            .walkers
-            .iter()
-            .chain(&self.pedestrians.sidewalk_cyclists)
-            .map(|p| (p.id, p))
-            .collect();
+        let walkers: BTreeMap<_, _> = self.pedestrians.walkers.iter().map(|p| (p.id, p)).collect();
         for p in pedestrians.iter() {
             let start = walkers[&p.id];
-            let mut body = Body::new(
-                p.id,
-                p.footprint(),
-                p.height(),
-                linear_samples(start.pose, p.pose, dt),
-            );
+            let driving = Some(p.id) == external;
+            let samples = if driving {
+                std::mem::take(&mut controlled)
+            } else {
+                linear_samples(start.pose, p.pose, dt)
+            };
+            let mut body = Body::new(p.id, p.footprint(), p.height(), samples);
+            body.native_motor = driving;
+            body.is_ego = driving;
+            body.external = driving;
+            body.sampled_velocity = driving;
             body.released_from_ego = self.contacts.cleared_contact_ids.contains(&p.id);
             body.can_stop = start.accident.is_none();
             bodies.push(body);
