@@ -62,7 +62,14 @@ export type WeatherPhase =
     | 'Preparing sky lighting'
     | 'Updating reflections and shadows'
     | 'Rendering first frame'
+export type EffectPhase =
+    | 'Preparing rain'
+    | 'Preparing snow'
+    | 'Preparing windshield'
+    | 'Adjusting visibility'
+
 export const usePreparation = create<{
+    effect?: { phase: EffectPhase; stage: 'requested' | 'rendering' | 'submitted' }
     weather?: { phase: WeatherPhase; progress: number }
     preload: boolean
     active: boolean

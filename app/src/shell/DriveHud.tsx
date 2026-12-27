@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
-import { observedActor } from '@/viewport/pose'
+import { indicatorLit, observedActor, sampleForRender } from '@/viewport/pose'
+import { usePreferences } from '@/store/preferences'
 import { nextCar, useUI } from '@/store/uiStore'
 import { useTranslation } from 'react-i18next'
 import {
+    RectangleHorizontal,
     ArrowLeft,
     ArrowRight,
     TriangleAlert,
@@ -150,6 +152,7 @@ export function DriveHud({ data }: { data: WorkspaceData }) {
     const { t } = useTranslation()
     const f = useFrameInfo()
     const view = useCamera((s) => s.view)
+    const mirror = usePreferences((s) => s.rearMirror)
     const { entityId, reviewing, sessionId, role, switchMode } = useUI()
     const vehicle = f && observedActor(f, entityId)
     if (!f || f.session_id !== sessionId)
@@ -184,6 +187,9 @@ export function DriveHud({ data }: { data: WorkspaceData }) {
     const next = nextCar(f, vehicle.id)
     const motor = vehicle.kind !== 'Pedestrian' && vehicle.kind !== 'Cyclist'
     const manual = !reviewing && vehicle.control_mode === 'ExternalControl'
+    const amber = indicatorLit(sampleForRender()?.time ?? f.sim_time)
+        ? 'text-amber-500'
+        : 'text-amber-500/40'
     return (
         <div className="drive-bar">
             <span className="vehicle-tag">
@@ -215,7 +221,7 @@ export function DriveHud({ data }: { data: WorkspaceData }) {
                         >
                             <ArrowLeft
                                 size={15}
-                                className={vehicle.left_blinker ? 'text-amber-500' : ''}
+                                className={vehicle.left_blinker ? amber : ''}
                             />
                             <TriangleAlert
                                 size={14}
@@ -227,7 +233,7 @@ export function DriveHud({ data }: { data: WorkspaceData }) {
                             />
                             <ArrowRight
                                 size={15}
-                                className={vehicle.right_blinker ? 'text-amber-500' : ''}
+                                className={vehicle.right_blinker ? amber : ''}
                             />
                         </span>
                     </Hint>
@@ -260,6 +266,20 @@ export function DriveHud({ data }: { data: WorkspaceData }) {
                 <ToggleGroupItem value="perspective">{t('Free')}</ToggleGroupItem>
             </ToggleGroup>
             <DriveWeather key={f.run_id} data={data} frame={f} />
+            {motor && view === 'hood' && (
+                <Hint label={t('Rear-view mirrors')}>
+                    <Button
+                        variant="ghost"
+                        size="icon-xs"
+                        aria-label={t('Rear-view mirrors')}
+                        aria-pressed={mirror}
+                        className={mirror ? 'bg-accent text-primary' : ''}
+                        onClick={() => usePreferences.setState({ rearMirror: !mirror })}
+                    >
+                        <RectangleHorizontal />
+                    </Button>
+                </Hint>
+            )}
             {motor && view === 'hood' && <WiperControl />}
             {motor && (
                 <>

@@ -1,3 +1,5 @@
+import { rearMirror } from './rearMirror'
+import { useStreetAudio } from '@/audio/useStreetAudio'
 import { rainGround } from './rainGround'
 import { notify } from '@/store/notices'
 import { Color as DustTint } from 'three'
@@ -12,6 +14,7 @@ import {
     uniform,
     renderGroup,
     positionGeometry,
+    vec3,
     mix,
     smoothstep,
     fog,
@@ -22,16 +25,16 @@ import {
 import { streetPipeline } from './streetPipeline'
 import { enclosure } from './skyVisibility'
 import { streetLight, environmentLight } from './streetLight'
-import { skyProbe, sunlight } from './daylight'
+import { sunlight } from './daylight'
 import { useBackend, usePreferences } from '@/store/preferences'
 import { fbm } from './terrain'
 import { Scene, BackSide, type PerspectiveCamera, Color, MathUtils, Object3D, Vector3 } from 'three'
 import { Precipitation } from './Precipitation'
 import { plantTime, leafLight, sunlight as leafSun, breeze } from './vegetation'
 import { useUI } from '@/store/uiStore'
-import { leadingSpray, windshield } from './windshield'
+import { leadingSpray, rainPipeline } from './windshield'
 import { observedActor, sampleForRender } from './pose'
-import { sky } from './weather'
+import { finishWeatherFrame, sky } from './weather'
 import { useCamera } from '@/store/camera'
 import type { makeWeather } from './allWeather'
 
@@ -147,6 +150,18 @@ function skyNodes() {
             .exp()
             .mul(smoothstep(0.75, 1, depth).oneMinus())
     }
+    // For the lightweight sky evaluate the reflection lobe analytically.
+    // Changing mist or sun angle never requires baking another environment map.
+    function reflection(ray: Node<'vec3'>, rough: Node<'float'>) {
+        const blur = rough.mul(rough)
+        const y = ray.y.max(0)
+        const sky = mix(zenith, horizon, y.mul(-3).exp()).mul(1.65)
+        const ground = vec3(0.17, 0.155, 0.122).mul(horizon.r.add(0.08))
+        const edge = blur.mul(0.4).add(0.015)
+        const lobe = ray.dot(solar).saturate().pow(blur.mul(0.24).add(0.002).reciprocal())
+        const direct = sunColor.mul(lobe).mul(cover.oneMinus()).mul(blur.mul(90).add(1).reciprocal()).mul(18)
+        return mix(ground, sky.add(direct), smoothstep(edge.negate(), edge, ray.y))
+    }
     const ray = positionWorld.sub(cameraPosition)
     const sunward = ray.dot(solar).div(ray.length().max(0.0001)).saturate()
     const scatter = sunColor.mul(sunward.pow(9).mul(0.62).add(0.02)).mul(dense.oneMinus())
@@ -159,6 +174,7 @@ function skyNodes() {
         haze,
         veil,
         transmission,
+        reflection,
         cover,
         solar,
         sunColor,
@@ -170,6 +186,8 @@ function skyNodes() {
 
 const dustTint = new DustTint('#caa67c')
 export function SceneAtmosphere({
+    hiddenBody,
+    center,
     active,
     amount,
     preparing,
@@ -181,6 +199,8 @@ export function SceneAtmosphere({
     floor,
     probes,
 }: {
+    hiddenBody: React.RefObject<Object3D | undefined>
+    center: Vector3
     preparing: boolean
     compiled: () => void
     onPresented?: () => void
@@ -193,9 +213,8 @@ export function SceneAtmosphere({
     probes?: import('./skyVisibility').Visibility
 }) {
     const blend = useMemo(() => new MapBlend(), [])
+    const blade = useStreetAudio(active, center)
     useLayoutEffect(() => () => blend.dispose(), [blend])
-    const environment = useMemo(skyProbe, [])
-    useLayoutEffect(() => () => environment.map.dispose(), [environment])
     const quality = usePreferences((s) => s.lighting)
     const groundAt = useMemo(() => rainGround(ground, floor), [ground, floor])
     const uniforms = useMemo(skyNodes, [])
@@ -207,13 +226,14 @@ export function SceneAtmosphere({
     }, [quality, weather])
     useLayoutEffect(() => () => sun.dispose(), [sun])
     const gl = useThree((s) => s.gl)
-    const glass = useRef<ReturnType<typeof windshield> | null>(null)
+    const mirror = useRef<ReturnType<typeof rearMirror> | null>(null)
+    const rain = useRef<ReturnType<typeof rainPipeline> | null>(null)
     const pipeline = useRef<ReturnType<typeof streetPipeline> | null>(null)
     const fill = useMemo(() => streetLight(probes), [probes])
     const fillColor = useMemo(() => new Color(), [])
     const reflections = useMemo(
-        () => environmentLight(environment.map, skies, weather),
-        [environment, skies, weather],
+        () => environmentLight(uniforms.reflection, skies, weather),
+        [uniforms, skies, weather],
     )
     useLayoutEffect(() => () => fill.dispose(), [fill])
     useLayoutEffect(() => () => reflections.dispose(), [reflections])
@@ -228,8 +248,10 @@ export function SceneAtmosphere({
         pipeline.current = render
         return () => {
             pipeline.current = null
-            glass.current?.dispose()
-            glass.current = null
+            mirror.current?.dispose()
+            mirror.current = null
+            rain.current?.dispose()
+            rain.current = null
             render?.dispose()
         }
     }, [gl, scene, perspective, quality, uniforms])
@@ -340,9 +362,7 @@ export function SceneAtmosphere({
                 ? 0
                 : (1.48 + 2.88 * noon) * (1 - cloud * 0.9) * MathUtils.smoothstep(alt, 0, 0.08)
         const sample = sampleForRender()
-        plantTime.value = sample
-            ? MathUtils.lerp(sample.from.sim_time, sample.to.sim_time, sample.alpha)
-            : clock.elapsedTime
+        plantTime.value = sample?.time ?? clock.elapsedTime
         breeze.value = sky.wind_intensity
         leafSun.value.copy(uniforms.solar.value)
         leafLight.value = (0.12 + 0.88 * noon) * (1 - cloud * 0.76) * day
@@ -394,14 +414,6 @@ export function SceneAtmosphere({
             .lerp(night, 1 - day)
             .multiplyScalar(0.38 + day * 0.62)
         uniforms.sunColor.value.copy(light.color).multiplyScalar(day * (1 - cloud) * 0.8)
-        if (!skies)
-            environment.update(
-                alt,
-                cloud,
-                uniforms.horizon.value,
-                uniforms.zenith.value,
-                light.color,
-            )
         if (pipeline.current) {
             // Meter sky access and glare, bounded so weather and signals
             // remain legible. Adapt to darkness slower than to brightness.
@@ -419,7 +431,8 @@ export function SceneAtmosphere({
     })
     const priming = useRef(false)
     // Keep the map on its direct path, without film grading or extra render targets.
-    useFrame(({ camera }) => {
+    useFrame(({ camera }, dt) => {
+        blade.current = undefined
         // Keep the last frame on screen while the offscreen passes own the renderer.
         // Do not fill the GPU queue with copies of a costly first frame.
         if (
@@ -433,12 +446,15 @@ export function SceneAtmosphere({
             if (map instanceof Scene) gl.render(map, camera)
             return
         }
+        const integrated = pipeline.current?.glass
+        if (integrated) integrated.enabled.value = 0
         let throughGlass = false
         const controls = useCamera.getState()
         if (
             active &&
             camera === perspective &&
             controls.view === 'hood' &&
+            usePreparation.getState().effect?.stage !== 'requested' &&
             gl instanceof WebGPURenderer
         ) {
             const sample = sampleForRender()
@@ -446,32 +462,41 @@ export function SceneAtmosphere({
             if (sample && vehicle && vehicle.kind !== 'Pedestrian' && vehicle.kind !== 'Cyclist') {
                 const spray = leadingSpray(sample.to, vehicle)
                 if (
-                    glass.current ||
+                    integrated || rain.current ||
                     sky.rain + spray > 0.005 ||
                     controls.wiper === 'Slow wipe' ||
                     controls.wiper === 'Fast wipe'
                 ) {
-                    glass.current ??= windshield(gl, scene, perspective, pipeline.current?.image)
-                    throughGlass = glass.current.render(
+                    if (!integrated && !rain.current)
+                        rain.current = rainPipeline(gl, scene, perspective, pipeline.current?.image)
+                    const glass = integrated ?? rain.current!.glass
+                    throughGlass = glass.update(
                         sample.to.session_id + '/' + sample.to.run_id + '/' + vehicle.id,
                         plantTime.value,
                         Math.abs(vehicle.speed),
                         perspective.aspect,
                         spray,
                     )
+                    if (throughGlass) blade.current = glass.blade
                 }
             }
         }
-        if (!throughGlass) {
-            if (glass.current) {
-                glass.current.dispose()
-                glass.current = null
-            }
-            if (active && camera === perspective && pipeline.current) pipeline.current.render()
-            else gl.render(scene, camera)
-        }
+        if (throughGlass && rain.current) rain.current.render()
+        else if (active && camera === perspective && pipeline.current) pipeline.current.render()
+        else gl.render(scene, camera)
         if (active && gl instanceof WebGPURenderer) blend.draw(gl, scene, camera, amount.current)
-        if (!active || camera !== perspective || !(gl instanceof WebGPURenderer)) return
+        if (!active || camera !== perspective || !(gl instanceof WebGPURenderer)) {
+            mirror.current?.hide()
+            return
+        }
+        const showMirrors =
+            useUI.getState().mode === 'drive' &&
+            usePreferences.getState().rearMirror &&
+            controls.view === 'hood' &&
+            amount.current >= 1
+        if (showMirrors) mirror.current ??= rearMirror(pipeline.current)
+        mirror.current?.draw(gl, scene, center, sun, showMirrors, dt, hiddenBody.current)
+        finishWeatherFrame(gl)
         const skyFrame = weather && !weather.presented ? weather : undefined
         if (!onPresented && !skyFrame) return
         priming.current = true

@@ -1,3 +1,6 @@
+import { setAfterCrash, setDoorScene } from '@/store/afterCrash'
+import { usePreferences } from '@/store/preferences'
+import { reveal } from '@/lib/reveal'
 import type { QueryClient } from '@tanstack/react-query'
 import * as api from '@/api/http'
 import type { Frame, LayoutEdit, NetworkView, ProjectInfo, TrialResult } from '@/generated'
@@ -33,6 +36,10 @@ export const chapters = [
     'Drive in fog',
     'Pedestrian crossing',
     'Half-speed replay',
+    'Hard braking',
+    'Rear-end collision',
+    'Impact replay',
+    'After the collision',
 ] as const
 export type Shot = { title: (typeof chapters)[number]; result?: TrialResult }
 
@@ -68,11 +75,23 @@ export async function playTour(
     const ready = () =>
         !!settled() && !ui().waitingForView && !preparingView(usePreparation.getState())
     const street = () => connected() && useCamera.getState().street && ready()
+    async function afterViewChange() {
+        // Let React commit and the scene submit a frame before testing readiness.
+        await new Promise(requestAnimationFrame)
+        await new Promise(requestAnimationFrame)
+        await until(() => street() && !usePreparation.getState().effect)
+    }
     async function watch(title: Shot['title'], ms: number) {
         show({ title })
         // Do not spend the shot's dwell time on a lazy panel mount or first paint.
         await new Promise<number>((resolve) => requestAnimationFrame(resolve))
         await wait(ms)
+    }
+    async function dissolve(update: () => void) {
+        await reveal(() => {
+            if (!signal.aborted) update()
+        })
+        signal.throwIfAborted()
     }
     function join(frame: Frame, view: NetworkView) {
         cache.setQueryData(['session-view', frame.session_id], view)
@@ -87,10 +106,14 @@ export async function playTour(
         await watch('Live traffic', 2000)
         await workshop()
         signal.throwIfAborted()
-        ui().join(original, harbor)
+        await dissolve(() => ui().join(original, harbor))
         await until(() => connected() && rendered(city))
     }
-    await drive(harbor, original)
+    try {
+        await drive(harbor, original)
+    } finally {
+        setDoorScene()
+    }
 
     async function workshop() {
         let info = await api.loadProject({ blank: { name: i18n.t('Intersection workshop') } })
@@ -107,10 +130,20 @@ export async function playTour(
             await cache.cancelQueries({ queryKey: ['projects'] })
             cache.setQueryData(['network', id, info.revision], view)
             cache.setQueryData(['road', id, info.revision], update.state)
-            cache.setQueryData<ProjectInfo[]>(['projects'], (list) => [
-                ...(list ?? []).filter((p) => p.project_id !== id),
-                info,
-            ])
+            const opening = ui().projectId !== id
+            await reveal(
+                () => {
+                    cache.setQueryData<ProjectInfo[]>(['projects'], (list) => [
+                        ...(list ?? []).filter((p) => p.project_id !== id),
+                        info,
+                    ])
+                    if (!signal.aborted && opening) {
+                        ui().switchMode('road')
+                        ui().project(id)
+                    }
+                },
+                opening ? undefined : edits,
+            )
             signal.throwIfAborted()
             return update.state
         }
@@ -124,8 +157,6 @@ export async function playTour(
             through: null,
         })
         const first = await edit([draw(100, 0)])
-        ui().switchMode('road')
-        ui().project(id)
         const visible = () =>
             current().active?.project_id === id &&
             current().road.state?.revision === info.revision &&
@@ -136,8 +167,11 @@ export async function playTour(
         const cross = await edit([draw(0, 72)])
         await until(visible)
         const junction = cross.junctions[0]
-        current().road.junctionAt(junction.index, true)
-        await watch('Connect a side street', 1850)
+        current().road.junctionAt(junction.index)
+        // Keep the map registered until the new road has unfolded.
+        await watch('Connect a side street', 550)
+        navigate('focus')
+        await wait(1400)
         const main = first.roads[0].id
         const widened = await edit([
             { kind: 'road_lanes', id: main, forward: 2, reverse: 2 },
@@ -204,7 +238,7 @@ export async function playTour(
         })
         cache.setQueryData(['traffic', id, info.revision], traffic)
         signal.throwIfAborted()
-        ui().switchMode('traffic')
+        await dissolve(() => ui().switchMode('traffic'))
         await until(() => current().traffic.plan?.name === plan.name)
         current().traffic.inspect(0)
         await until(() => !!current().traffic.preview.data?.reachable)
@@ -215,9 +249,11 @@ export async function playTour(
         await watch('Preview the signal cycle', 3400)
         const frame = await api.createSession({ project_id: id, mode: 'realtime', dt })
         signal.throwIfAborted()
-        join(frame, current().network.data!)
-        ui().switchMode('simulate')
-        setProjection('2d')
+        await dissolve(() => {
+            join(frame, current().network.data!)
+            ui().switchMode('simulate')
+            setProjection('2d')
+        })
         await until(connected)
         navigate('focus', junction.center, 66)
         show({ title: 'Run the intersection' })
@@ -243,11 +279,13 @@ export async function playTour(
             ['Night drive', 'chase', 'Night'],
             ['Drive in fog', 'hood', 'Fog'],
         ] as const) {
-            await current().client.submit({ SetEnvironment: { environment: weather[preset] } })
-            signal.throwIfAborted()
+            // Finish the camera move before changing visibility and wet optics.
             changeView(view)
-            await watch(title, 3650)
-            await until(street)
+            await afterViewChange()
+            show({ title })
+            await current().client.submit({ SetEnvironment: { environment: weather[preset] } })
+            await afterViewChange()
+            await wait(3000)
         }
 
         // A separate, seeded run keeps the cruise intact. Evaluate the very same
@@ -278,7 +316,7 @@ export async function playTour(
         })
         signal.throwIfAborted()
         show({ title: 'Pedestrian crossing' })
-        join(trial, city)
+        await dissolve(() => join(trial, city))
         await until(() => connected() && frameBuffer.latest()!.tick >= steps && street())
         show({ title: 'Half-speed replay', result })
         const peak = (result.critical_tick ?? 40) * dt
@@ -290,10 +328,83 @@ export async function playTour(
         if (start && pedestrian) {
             const x = start.pose.position.x
             const { y, z } = pedestrian.pose.position
-            lookAt({ x: x - 11, y: y - 13, z: z + 19 }, { x, y: y - 9, z })
+            await dissolve(() => {
+                lookAt({ x: x - 11, y: y - 13, z: z + 19 }, { x, y: y - 9, z })
+                recorder.replayWindow(Math.max(0, peak - 0.45), peak + 2.05)
+            })
         }
-        recorder.replayWindow(Math.max(0, peak - 0.45), peak + 2.05)
         await until(() => !recorder.inClip())
-        ui().join(original, harbor)
+        const braking = plans.plans.findIndex((p) => p.events.some((e) => e.id === 'lead-brake'))
+        if (braking >= 0) {
+            const run = await api.createSession({
+                project_id: harbor,
+                plan_index: braking,
+                mode: 'realtime',
+                dt,
+            })
+            signal.throwIfAborted()
+            setDoorScene(run.run_id)
+            show({ title: 'Hard braking' })
+            await dissolve(() => join(run, city))
+            // Use the actual contact, never a scripted crash time. If the cars
+            // avoided contact (e.g. after editing the plan), skip the crash shot.
+            await until(
+                () => street() && (!!frameBuffer.impact() || frameBuffer.latest()!.sim_time > 7),
+            )
+            const impact = frameBuffer.impact()
+            if (impact) {
+                show({ title: 'Rear-end collision' })
+                await wait(2200)
+                await until(() => frameBuffer.latest()!.sim_time >= impact.time_s + 0.9)
+                const { x, y, z } = impact.first_position
+                await dissolve(() => {
+                    show({ title: 'Impact replay' })
+                    lookAt({ x: x - 12, y: y - 6, z: z + 7 }, { x, y: y - 1, z })
+                    recorder.replayWindow(impact.time_s - 1.7, impact.time_s + 0.9)
+                })
+                await until(() => !recorder.inClip())
+                // A short visual epilogue, confined to the two stopped drivers.
+                signal.throwIfAborted()
+                const frame = frameBuffer.latest()!
+                const car = (id: number) =>
+                    frame.snapshot.entities.find(
+                        (e) => e.id === id && e.kind.endsWith('Vehicle') && e.speed < 0.1,
+                    )
+                const first = car(impact.first),
+                    second = car(impact.second)
+                if (first && second && usePreferences.getState().modelQuality !== 'geometry') {
+                    const { yaw } = first.pose
+                    const dx = Math.cos(yaw),
+                        dy = Math.sin(yaw)
+                    const ahead =
+                        (impact.second_position.x - x) * dx + (impact.second_position.y - y) * dy >
+                        0
+                    const mx = (impact.second_position.x + x) / 2
+                    const my = (impact.second_position.y + y) / 2
+                    try {
+                        await dissolve(() => {
+                            lookAt(
+                                { x: mx - 6 * dy - dx, y: my + 6 * dx - dy, z: z + 1.8 },
+                                { x: mx - dy, y: my + dx, z: z + 1 },
+                            )
+                            show({ title: 'After the collision' })
+                            setAfterCrash({
+                                run: frame.run_id,
+                                rear: ahead ? first.id : second.id,
+                                front: ahead ? second.id : first.id,
+                                start: performance.now(),
+                            })
+                        })
+                        const end = performance.now() + 8600
+                        await until(() => performance.now() >= end)
+                        await dissolve(() => ui().join(original, harbor))
+                        return
+                    } finally {
+                        setAfterCrash()
+                    }
+                }
+            }
+        }
+        await dissolve(() => ui().join(original, harbor))
     }
 }

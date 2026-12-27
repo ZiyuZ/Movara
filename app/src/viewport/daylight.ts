@@ -1,76 +1,6 @@
-import {
-    type PerspectiveCamera,
-    Color,
-    DataTexture,
-    DataUtils,
-    DirectionalLight,
-    EquirectangularReflectionMapping,
-    HalfFloatType,
-    MathUtils,
-    RGBAFormat,
-} from 'three'
+import { type PerspectiveCamera, DirectionalLight, MathUtils } from 'three'
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js'
 import type { LightingQuality } from '@/store/preferences'
-
-// Radiance in linear RGB. Rotate the environment with the sun's azimuth
-// without rebuilding its filtered mip chain on every camera frame.
-export function skyProbe() {
-    const w = 256,
-        h = 128
-    const pixels = new Uint16Array(w * h * 4)
-    const map = new DataTexture(pixels, w, h, RGBAFormat, HalfFloatType)
-    map.mapping = EquirectangularReflectionMapping
-    const sky = new Color(),
-        ground = new Color('#736e62')
-    const horizontal = Float32Array.from({ length: w }, (_, i) =>
-        Math.cos(((i + 0.5) / w - 0.5) * 2 * Math.PI),
-    )
-    let altitude = NaN,
-        cover = NaN,
-        lastUpdate = -Infinity
-    function update(angle: number, cloud: number, horizon: Color, zenith: Color, sun: Color) {
-        if (altitude === angle && cover === cloud) return
-        // Coalesce small slider changes. Always bake the last value once input settles.
-        const now = performance.now()
-        if (
-            now - lastUpdate < 120 &&
-            Math.abs(altitude - angle) < 0.045 &&
-            Math.abs(cover - cloud) < 0.06
-        )
-            return
-        lastUpdate = now
-        altitude = angle
-        cover = cloud
-        const direct = MathUtils.smoothstep(angle, 0, 0.14) * (1 - cloud) ** 2
-        const day = MathUtils.smoothstep(angle, -0.16, 0.27)
-        const sx = Math.cos(angle),
-            sy = Math.sin(angle)
-        for (let j = 0; j < h; j++) {
-            const latitude = ((j + 0.5) / h - 0.5) * Math.PI
-            const y = Math.sin(latitude),
-                r = Math.cos(latitude)
-            if (y < 0) sky.copy(ground).multiplyScalar(0.075 + day * 0.71)
-            else
-                sky.copy(horizon)
-                    .lerp(zenith, 1 - Math.exp(-3 * y))
-                    .multiplyScalar(1.65)
-            for (let i = 0; i < w; i++) {
-                const x = r * horizontal[i]
-                const d = Math.max(0, x * sx + y * sy)
-                const highlight =
-                    y > 0 ? direct * (Math.pow(d, 32) * 1.6 + Math.pow(d, 950) * 22) : 0
-                const k = (j * w + i) * 4
-                pixels[k] = DataUtils.toHalfFloat(sky.r + sun.r * highlight)
-                pixels[k + 1] = DataUtils.toHalfFloat(sky.g + sun.g * highlight)
-                pixels[k + 2] = DataUtils.toHalfFloat(sky.b + sun.b * highlight)
-                pixels[k + 3] = DataUtils.toHalfFloat(1)
-            }
-        }
-        map.needsUpdate = true
-        map.needsPMREMUpdate = true
-    }
-    return { map, update }
-}
 
 export function sunlight(quality: LightingQuality) {
     const light = new DirectionalLight()
@@ -131,5 +61,10 @@ export function sunlight(quality: LightingQuality) {
         }
         light.dispose()
     }
-    return { light, update, dispose }
+    function shadowUpdates(enabled: boolean) {
+        shadow.autoUpdate = enabled
+        if (!cascades) return
+        for (const slice of cascades.lights) if (slice.shadow) slice.shadow.autoUpdate = enabled
+    }
+    return { light, update, shadowUpdates, dispose }
 }

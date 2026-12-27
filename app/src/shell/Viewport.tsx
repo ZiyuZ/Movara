@@ -98,7 +98,7 @@ function LoadingProgress() {
                     style={{ transform: `scaleX(${(loaded + 0.25) / (total + 0.25)})` }}
                 />
             </div>
-            <span className="mx-auto block w-fit bg-background/90 px-2 py-1 text-[11px] tabular-nums text-foreground">
+            <span className="asset-status mx-auto block w-fit bg-background/90 px-2 py-1 text-[11px] tabular-nums text-foreground">
                 {t(phase)}
                 {pending ? (
                     <span className="ml-2 font-mono">{downloadSize(received, bytes)}</span>
@@ -170,6 +170,7 @@ export function Viewport({ data }: { data: WorkspaceData }) {
                     large
                 />
             )}
+            <MirrorFrame />
             {demo && <DemoIntro data={data} />}
             <LoadingProgress />
             <Preparation />
@@ -201,6 +202,16 @@ export function Viewport({ data }: { data: WorkspaceData }) {
         </div>
     )
 }
+function MirrorFrame() {
+    return (
+        <div className="mirrors" aria-hidden ref={(el) => { readouts.mirror = el }}>
+            <div className="mirror-frame center" />
+            <div className="mirror-frame wing left" />
+            <div className="mirror-frame wing right" />
+        </div>
+    )
+}
+
 function ViewTools({ editor }: { editor?: WorkspaceData['road'] }) {
     const { t } = useTranslation()
     const showScale = usePreferences((s) => s.scale)
@@ -302,6 +313,24 @@ function Preparation() {
     const active = preparingView(preparation)
     const waiting = useUI((s) => s.waitingForView && !s.paused && !s.faulted)
     const { received, total, pending } = useDownloads()
+    if (!active && preparation.effect) {
+        const { phase, stage } = preparation.effect
+        const progress = { requested: 15, rendering: 55, submitted: 85 }[stage]
+        return (
+            <div
+                key="weather-effect"
+                role="progressbar"
+                aria-label={t(phase)}
+                aria-valuenow={progress}
+                className="pointer-events-none absolute inset-x-0 top-0 z-10 text-[11px]"
+            >
+                <div className="h-0.5 bg-primary transition-[width]" style={{ width: progress + '%' }} />
+                <span className="weather-status mx-auto mt-14 block w-fit rounded-sm bg-popover/90 px-2 py-1">
+                    {t(phase)}
+                </span>
+            </div>
+        )
+    }
     const assets = phase === 'Loading materials and trees'
     const downloading =
         pending > 0 &&

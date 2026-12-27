@@ -1,3 +1,4 @@
+import { reduceMotion } from '@/lib/reveal'
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { CarFront, Route, RotateCcw, Waypoints, FastForward } from 'lucide-react'
@@ -77,7 +78,7 @@ export function DemoIntro({ data }: { data: WorkspaceData }) {
     })
     const mode = useUI((s) => s.mode)
     useEffect(() => {
-        if (matchMedia('(prefers-reduced-motion: reduce)').matches) return
+        if (reduceMotion.matches) return
         const controller = new AbortController()
         const { signal } = controller
         function stop() {
@@ -115,7 +116,7 @@ export function DemoIntro({ data }: { data: WorkspaceData }) {
     }, [cache, driveOnly, home, city])
     if (!shot) return null
     const index = chapters.indexOf(shot.title)
-    const Icon = shot.result
+    const Icon = shot.result || shot.title === 'Impact replay'
         ? RotateCcw
         : mode === 'drive'
           ? CarFront
@@ -123,7 +124,10 @@ export function DemoIntro({ data }: { data: WorkspaceData }) {
             ? Waypoints
             : Route
     return (
-        <div className="demo-intro absolute top-3 flex justify-center pointer-events-none">
+        <div
+            className="demo-intro absolute top-3 flex justify-center pointer-events-none"
+            data-epilogue={shot.title === 'After the collision' || undefined}
+        >
             {shot.title === 'Follow a car' && mode === 'simulate' && <Transfer />}
             <div className={bar}>
                 <Icon className="ml-1 size-3.5 shrink-0 text-primary" />

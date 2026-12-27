@@ -1,3 +1,4 @@
+import { reduceMotion } from '@/lib/reveal'
 import { useLayoutEffect, useMemo, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import { CameraControls, CameraControlsImpl } from '@react-three/drei/core/CameraControls.js'
@@ -178,7 +179,7 @@ export function CameraRig({
         if (pose && warm && sample) {
             const hood = mode === 'hood'
             const light = pose.kind === 'Pedestrian' || pose.kind === 'Cyclist'
-            const time = MathUtils.lerp(sample.from.sim_time, sample.to.sim_time, sample.alpha)
+            const time = sample.time
             const elapsed = time - state.time
             const actor = pose.id
             const switching =
@@ -195,7 +196,8 @@ export function CameraRig({
                     state.following && state.actor === actor && state.run === sample.to.run_id
                 if (state.relative) state.startTarget.sub(point)
                 state.interval = 1 / 60
-                state.transition = matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : 0
+                const cut = state.run !== '' && state.run !== sample.to.run_id
+                state.transition = cut || reduceMotion.matches ? 1 : 0
                 state.actor = actor
                 state.hood = hood
                 state.run = sample.to.run_id
@@ -222,7 +224,7 @@ export function CameraRig({
                 // Zoom at a continuous apparent scale. Interpolating world coordinates
                 // sends most of the optical zoom and turn through the final few metres.
                 const { startOrbit: start, orbit } = state
-                const duration = start.radius > 55 ? 2.1 : 0.42
+                const duration = start.radius > 55 ? 2.1 : 0.65
                 if (!switching) {
                     // Ignore an isolated loading stall without stretching a flight
                     // into dozens of seconds on a consistently slow device.

@@ -6,7 +6,6 @@ import { type Node, NodeMaterial, type WebGPURenderer } from 'three/webgpu'
 import { float, uniform, texture, cameraViewMatrix, vec4, smoothstep } from 'three/tsl'
 import type { WeatherPhase } from '@/store/loading'
 import type { LightingQuality } from '@/store/preferences'
-import { useCamera } from '@/store/camera'
 import { sampleForRender } from './pose'
 import { windBearing } from './vegetation'
 import { sky, precipitationMask } from './weather'
@@ -119,7 +118,6 @@ export async function makeWeather(
     let particles: ReturnType<typeof createPrecipitation> | undefined
     let previous: number | undefined
     let run: string | undefined
-    let view = useCamera.getState().view
     let level: (typeof levels)[LightingQuality] | undefined
     const image = texture(clouds.reflection.skyTexture.value)
     const toSky = uniform(clouds.reflection.toSky.value)
@@ -146,21 +144,18 @@ export async function makeWeather(
         intensity: number,
     ) {
         const sample = sampleForRender()
-        const time = sample
-            ? MathUtils.lerp(sample.from.sim_time, sample.to.sim_time, sample.alpha)
-            : elapsed
+        const time = sample?.time ?? elapsed
         const id = sample?.to.run_id
-        const nextView = useCamera.getState().view
         const dt = time - (previous ?? time)
         const seek = previous === undefined || run !== id || dt < 0 || dt > 0.5
-        if (seek || view !== nextView || level !== levels[quality]) {
-            clouds.invalidateHistory()
+        if (seek || level !== levels[quality]) clouds.invalidateHistory()
+        // Camera moves and dry spells shouldn't tear down GPU particle buffers.
+        if (level !== levels[quality]) {
             particles?.dispose()
-            particles = undefined
+            particles = createPrecipitation({ scene: layer, quality: levels[quality], seed, groundAt })
         }
         if (seek || !weather) weather = climate()
         level = levels[quality]
-        view = nextView
         previous = time
         run = id
         weather.set({
@@ -181,12 +176,9 @@ export async function makeWeather(
         direct.value.copy(color).multiplyScalar(intensity)
         clouds.update(state, level)
         image.value = clouds.reflection.skyTexture.value
-        if (precipitationMask()) {
-            particles ??= createPrecipitation({ scene: layer, quality: level, seed, groundAt })
-            particles.update(camera, state, seek ? 0 : dt)
-        } else if (particles) {
-            particles.dispose()
-            particles = undefined
+        if (particles) {
+            particles.group.visible = precipitationMask() !== 0
+            if (particles.group.visible) particles.update(camera, state, seek ? 0 : dt)
         }
     }
     const instance = {
@@ -213,6 +205,12 @@ export async function makeWeather(
         await new Promise(requestAnimationFrame)
         signal.throwIfAborted()
         update(...initial(), new Color(), 0)
+        // Empty draws participate in the initial async scene compile only.
+        if (particles) {
+            particles.group.visible = true
+            for (const mesh of particles.group.children) mesh.visible = true
+            groundAt(camera.position.x, camera.position.z)
+        }
         await prepare(signal, (fraction) =>
             report('Preparing sky lighting', 30 + Math.floor(30 * fraction)),
         )

@@ -6,10 +6,10 @@ import { bakeTrees } from './trees'
 // report a total even when the CDN compresses files or omits Content-Length.
 export async function streetAssets(): Promise<Plugin> {
     const sizes: Record<string, number> = {}
-    const base = new URL('../public/assets/cc0/', import.meta.url)
+    const base = new URL('../public/assets/', import.meta.url)
     for (const file of readdirSync(base, { recursive: true, encoding: 'utf8' })) {
         const stat = statSync(new URL(file, base))
-        if (stat.isFile()) sizes['assets/cc0/' + file.replaceAll('\\', '/')] = stat.size
+        if (stat.isFile()) sizes['assets/' + file.replaceAll('\\', '/')] = stat.size
     }
     const trees = new Map<string, Uint8Array>()
     for (const [i, bytes] of (await bakeTrees()).entries()) {

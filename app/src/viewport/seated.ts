@@ -1,4 +1,4 @@
-import { Group, Object3D, Quaternion, Vector3 } from 'three'
+import { MathUtils, Group, Object3D, Quaternion, Vector3 } from 'three'
 import { clone } from 'three/addons/utils/SkeletonUtils.js'
 import type { BikeFit } from './models'
 
@@ -25,7 +25,7 @@ function limb(upper: Object3D, lower: Object3D, end: Object3D, bend: Vector3) {
         qb = new Quaternion()
     return (target: Vector3, orientation = restEnd) => {
         axis.subVectors(target, origin)
-        const d = Math.max(0.001, axis.length())
+        const d = MathUtils.clamp(axis.length(), Math.abs(a - b) + 1e-5, a + b - 1e-5)
         axis.normalize()
         const along = Math.min(a, (d * d + a * a - b * b) / (2 * d))
         joint
@@ -36,7 +36,7 @@ function limb(upper: Object3D, lower: Object3D, end: Object3D, bend: Vector3) {
         qa.setFromUnitVectors(first, dir.copy(joint).normalize()).multiply(restA)
         qb.setFromUnitVectors(
             second,
-            dir.subVectors(target, origin).sub(joint).normalize(),
+            dir.copy(axis).multiplyScalar(d).sub(joint).normalize(),
         ).multiply(restB)
         upper.quaternion.copy(parent).multiply(qa)
         lower.quaternion.copy(qa.invert()).multiply(qb)
@@ -56,13 +56,25 @@ export function seated(scene: Group, angle: number, bike?: BikeFit) {
     const neck = bone('neck__C')
     const neckRest = rotation(neck)
     root.rotation.z = lean
-    root.scale.setScalar(bike ? 1 : 0.94)
+    // Fit the rider to the bottom of the crank stroke, including shorter rigs.
+    if (bike) {
+        const thigh = position(bone('thigh__L'))
+        const knee = position(bone('leg__L'))
+        const leg = thigh.distanceTo(knee) + knee.distanceTo(position(bone('foot__L')))
+        const stroke = Math.hypot(bike.seat.x + 0.13 - bike.crank.x, bike.seat.y - bike.crank.y)
+        const reach = stroke + bike.left.distanceTo(bike.crank) - 0.04
+        root.scale.setScalar(MathUtils.clamp(reach / (leg * 0.96), 0.95, 1.16))
+    } else root.scale.setScalar(0.94)
     neck.quaternion.copy(rotation(neck.parent!).invert()).multiply(neckRest)
     const anchor = bike
-        ? bike.seat.clone().add(new Vector3(0.045, 0.145, 0))
+        ? bike.seat.clone().add(new Vector3(0.045, 0.104, 0))
         : new Vector3(0, -0.065, 0)
-    root.position.copy(anchor.sub(position(bike ? hips : head)))
-    const legs: ((c: number, s: number) => void)[] = []
+    root.position.subVectors(anchor, position(bike ? hips : head))
+    const sway = new Group()
+    const inverse = new Quaternion()
+    const limbs: ((c: number, s: number, stop: number) => void)[] = []
+    const lateral = new Vector3(0, 0, 1)
+    const local = (v: Vector3) => v.sub(sway.position).applyQuaternion(inverse)
     for (const side of [-1, 1]) {
         const joint = (name: string) => bone(name + (side < 0 ? '__L' : '__R'))
         const wrist = joint('hand')
@@ -74,7 +86,8 @@ export function seated(scene: Group, angle: number, bike?: BikeFit) {
         const handRotation = new Quaternion()
             .setFromUnitVectors(palm, new Vector3(1, -0.3, -side * 0.1).normalize())
             .multiply(rotation(wrist))
-        arm(grip.add(new Vector3(-0.072, 0.025, 0)), handRotation)
+        grip.add(new Vector3(-0.072, 0.025, 0))
+        arm(grip, handRotation)
         const foot = joint('foot')
         const leg = limb(joint('thigh'), joint('leg'), foot, new Vector3(1, bike ? 0 : 1, 0))
         const footRotation = new Quaternion()
@@ -87,20 +100,39 @@ export function seated(scene: Group, angle: number, bike?: BikeFit) {
             const { crank } = bike
             const x = pedal.x - crank.x,
                 y = pedal.y - crank.y
-            legs.push((c: number, s: number) => {
-                target.set(crank.x + c * x + s * y - 0.075, crank.y + c * y - s * x + 0.09, pedal.z)
-                leg(target, footRotation)
+            const ankle = new Vector3()
+            const tilt = new Quaternion()
+            const orientation = new Quaternion()
+            const ground = new Vector3(crank.x + 0.06, 0.09, -0.26)
+            limbs.push((c, s, stop) => {
+                arm(local(target.copy(grip)), orientation.copy(inverse).multiply(handRotation))
+                // The ball of the foot follows the pedal, the heel rises at the bottom.
+                const drop = s * x - c * y
+                tilt.setFromAxisAngle(lateral, (-0.09 - 0.8 * drop) * (1 - stop))
+                ankle.set(-0.085, 0.098, 0).applyQuaternion(tilt)
+                target.set(crank.x + c * x + s * y, crank.y - drop, pedal.z + side * 0.042).add(ankle)
+                if (side < 0) target.lerp(ground, stop)
+                leg(local(target), orientation.copy(inverse).multiply(tilt).multiply(footRotation))
             })
         }
     }
+    if (!bike) return { root }
+    sway.add(root)
     return {
-        root,
-        pedal: bike
-            ? (phase: number) => {
-                  const c = Math.cos(phase),
-                      s = Math.sin(phase)
-                  for (const leg of legs) leg(c, s)
-              }
-            : undefined,
+        root: sway,
+        pedal(phase: number, speed: number) {
+            const c = Math.cos(phase)
+            const s = Math.sin(phase)
+            const effort = MathUtils.smoothstep(speed, 0.2, 3)
+            const stop = 1 - MathUtils.smoothstep(speed, 0.05, 0.95)
+            // Transfer weight over the downstroke and step off the saddle at a stop.
+            sway.rotation.set(0.043 * c * effort, 0.023 * s * effort, 0.016 * s * c * effort)
+            inverse.copy(sway.quaternion).invert()
+            sway.position.copy(anchor).applyQuaternion(sway.quaternion).negate().add(anchor)
+            sway.position.x += 0.165 * stop
+            sway.position.y -= 0.156 * stop
+            sway.position.z -= 0.046 * stop
+            for (const solve of limbs) solve(c, s, stop)
+        },
     }
 }

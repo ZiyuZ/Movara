@@ -11,6 +11,7 @@ export const demoPresets = {
 } as const
 
 interface Preferences {
+    rearMirror: boolean
     sound: boolean
     volume: number
     lighting: LightingQuality
@@ -20,6 +21,7 @@ interface Preferences {
     scenery: 'project' | 'procedural'
     windows: 'auto' | 'on' | 'off'
     modelQuality: ModelQuality
+    carlaCars: boolean
     detailedVehicle: boolean
     ortho: boolean
     scale: boolean
@@ -29,8 +31,9 @@ interface Preferences {
 }
 
 export const usePreferences = create<Preferences>()(
-    persist<Preferences>(
+    persist<Preferences, [], [], Partial<Preferences>>(
         () => ({
+            rearMirror: true,
             sound: false,
             volume: 60,
             renderer: 'auto',
@@ -40,14 +43,33 @@ export const usePreferences = create<Preferences>()(
             city: true,
             scenery: 'project',
             windows: 'auto',
-            modelQuality: 'auto',
+            modelQuality: 'bundled',
+            carlaCars: false,
             ortho: true,
             scale: true,
             clock: 'realtime',
             dt: 0.02,
             role: 'controller',
         }),
-        { name: 'movara.preferences' },
+        {
+            name: 'movara.preferences',
+            version: 1,
+            // The old automatic default cannot establish an explicit local asset choice.
+            migrate(saved) {
+                if (!saved || typeof saved !== 'object') return {}
+                return {
+                    ...saved,
+                    modelQuality: 'modelQuality' in saved && saved.modelQuality === 'geometry'
+                        ? 'geometry'
+                        : 'bundled',
+                }
+            },
+            merge(saved, defaults) {
+                const prefs = Object.assign({}, defaults, saved)
+                if (demo && prefs.modelQuality === 'auto') prefs.modelQuality = 'bundled'
+                return prefs
+            },
+        },
     ),
 )
 

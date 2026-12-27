@@ -7,11 +7,14 @@ import { usePreferences } from '@/store/preferences'
 import { recorder } from '@/store/recorder'
 import { useUI } from '@/store/uiStore'
 import { observedActor, sampleForRender } from '@/viewport/pose'
+import { sky } from '@/viewport/weather'
+import type { BladeMotion } from '@/viewport/windshield'
 import { playback, quiet, wake } from './playback'
 import { StreetMix } from './street'
 
 export function useStreetAudio(active: boolean, center: Vector3) {
     const last = useRef(0)
+    const blade = useRef<BladeMotion | undefined>(undefined)
     useEffect(() => quiet, [])
     useFrame(({ camera }) => {
         const out = playback()
@@ -47,6 +50,9 @@ export function useStreetAudio(active: boolean, center: Vector3) {
             view === 'hood',
             ui.reviewing ? 0 : useInput.getState().throttle,
             volume,
+            sky.rain,
+            blade.current,
         )
-    })
+    }, 2) // Read the blade after SceneAtmosphere has advanced the glass at priority 1.
+    return blade
 }

@@ -7,7 +7,7 @@ import {
     type Object3D,
 } from 'three'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
-import { attribute, materialColor, mix, smoothstep, uniform, vec3 } from 'three/tsl'
+import { materialColor, mix, smoothstep, texture, uniform, uv, vec3 } from 'three/tsl'
 
 import { finishes } from '@/store/actorAssets'
 import type { EntitySnapshot } from '@/generated'
@@ -16,40 +16,33 @@ const paints = finishes.map(([, color]) => color)
 const carPaints = paints.map((color) => new Color(color))
 export const deliveryYellow = new Color('#e5a326')
 export const sharedBlue = new Color('#1fa5cb')
-const jerseys = ['#187f92', '#b94c34', '#235698', '#ce8521', '#594c84'].map((c) => new Color(c))
 const frames = [...carPaints, sharedBlue]
-const shirts = [...jerseys, deliveryYellow]
 const hash = (id: number) => Math.imul(id, 0x9e3779b1) >>> 0
-const shirtIndex = (e: EntitySnapshot) =>
-    e.rider?.kind === 'DeliveryBike' ? jerseys.length : e.id % jerseys.length
 const frameIndex = (e: EntitySnapshot) =>
     e.rider?.kind === 'SharedBike' ? paints.length : (e.id + 1) % paints.length
 
-export const jerseyColor = (e: EntitySnapshot) => shirts[shirtIndex(e)]
 export const frameColor = (e: EntitySnapshot) => frames[frameIndex(e)]
 export const carColor = (id: number, paint = hash(id) % paints.length) => carPaints[paint]
 
 const fabrics = ['#ffffff', '#c5deed', '#dcc3ad', '#accac3', '#d1aab6']
 // The distant silhouette uses the dominant coat colour from each bundled atlas.
 export const walkers = [
-    ['casual-walker', '#757580'],
-    ['dog-walker', '#323e22'],
-    ['hiker', '#165e62'],
+    ['asiaf01_g2', '#676a6d'],
+    ['asiam01_g2', '#b38b36'],
+    ['afrom01_g2', '#364963'],
+    ['afrof01_g2', '#a34037'],
 ]
 const coats = walkers.map(([, base]) =>
     fabrics.map((tint) => new Color(base).multiply(new Color(tint))),
 )
 export const coatColor = (id: number) => coats[(id - 1) % coats.length][hash(id) % fabrics.length]
 
-// The bundled atlases use green enamel for frame tubes and blue fabric
-// for jerseys. Replace their hue only, retaining seams, shading and decals.
-function cycleMaterials(mat: MeshStandardMaterial, jersey: boolean) {
+// Recolour frame enamel while retaining shading and decals.
+function cycleMaterials(mat: MeshStandardMaterial) {
     const { r, g, b } = materialColor
-    const mask = jersey
-        ? smoothstep(0.025, 0.14, b.sub(g.max(r)))
-        : smoothstep(0.006, 0.023, g.sub(r.max(b)))
-    const shading = (jersey ? b.mul(2.9) : g.mul(12)).min(1.4)
-    return (jersey ? shirts : frames).map((color) => {
+    const mask = smoothstep(0.006, 0.023, g.sub(r.max(b)))
+    const shading = g.mul(12).min(1.4)
+    return frames.map((color) => {
         const finish = new MeshStandardNodeMaterial({
             map: mat.map,
             normalMap: mat.normalMap,
@@ -73,16 +66,17 @@ export class ActorMaterials {
     prepare(mesh: Mesh, human: boolean, vehicle: boolean) {
         const mat = mesh.material
         if (!(mat instanceof MeshStandardMaterial) || this.variants.has(mat)) return
-        if (mat.name === 'city-bicycle_body1' || mat.name === 'cyclist_lod1') {
-            this.variants.set(mat, cycleMaterials(mat, mat.name === 'cyclist_lod1'))
+        if (mat.name === 'city-bicycle_body1') {
+            this.variants.set(mat, cycleMaterials(mat))
             return
         }
         if (human) {
             if (/Eye_/.test(mat.name)) mat.roughness = 0.16
             if (/Hair/.test(mat.name)) mat.roughness = Math.max(mat.roughness, 0.52)
-            // Single-atlas people carry a garment mask in bind space. Tint
-            // the coat without discolouring the face, hands or trousers.
-            if (mesh.geometry.hasAttribute('_cloth')) {
+            // Only tint the jacket quadrant, preserving hair alpha and skin tone.
+            if (mat.name === 'Gen2' && mat.map) {
+                const albedo = texture(mat.map)
+                const jacket = uv().x.greaterThan(0.5).and(uv().y.lessThan(0.5))
                 this.variants.set(
                     mat,
                     fabrics.map((tint) => {
@@ -90,12 +84,17 @@ export class ActorMaterials {
                             map: mat.map,
                             normalMap: mat.normalMap,
                             roughnessMap: mat.roughnessMap,
+                            aoMap: mat.aoMap,
+                            aoMapIntensity: mat.aoMapIntensity,
+                            normalScale: mat.normalScale,
+                            alphaTest: mat.alphaTest,
                             roughness: mat.roughness,
                             side: mat.side,
                             metalness: 0,
                         })
-                        cloth.colorNode = materialColor.rgb.mul(
-                            mix(vec3(1), uniform(new Color(tint)), attribute('_cloth', 'float')),
+                        cloth.opacityNode = albedo.a
+                        cloth.colorNode = albedo.rgb.mul(
+                            jacket.select(uniform(new Color(tint)).rgb, vec3(1)),
                         )
                         return cloth
                     }),
@@ -158,8 +157,6 @@ export class ActorMaterials {
             const original = hash(entity.id) % options.length
             if (o.material.name === 'city-bicycle_body1') {
                 o.material = options[frameIndex(entity)]
-            } else if (o.material.name === 'cyclist_lod1') {
-                o.material = options[shirtIndex(entity)]
             } else if (o.material.name === 'paint') {
                 // Stock cars have a single tintable paint mesh at both levels of detail.
                 repaint = (index = original) => {

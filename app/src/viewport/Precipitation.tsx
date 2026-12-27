@@ -1,5 +1,6 @@
-import { useMemo, useSyncExternalStore } from 'react'
-import { DoubleSide } from 'three'
+import { usePreparation } from '@/store/loading'
+import { useMemo, useRef } from 'react'
+import { DoubleSide, type InstancedMesh } from 'three'
 import { MeshBasicNodeMaterial } from 'three/webgpu'
 import {
     cameraPosition,
@@ -17,16 +18,15 @@ import {
 } from 'three/tsl'
 import { extend, useFrame } from '@react-three/fiber'
 import { useCamera } from '@/store/camera'
-import { sky, lowBeamsOn, subscribeWeather, precipitationMask } from './weather'
+import { sky, lowBeamsOn } from './weather'
 import { useUI } from '@/store/uiStore'
 import { observedActor, sampleForRender } from './pose'
 
 export function Precipitation() {
-    const mask = useSyncExternalStore(subscribeWeather, precipitationMask)
     return (
         <>
-            {!!(mask & 1) && <Particles snow={false} />}
-            {!!(mask & 2) && <Particles snow />}
+            <Particles snow={false} />
+            <Particles snow />
         </>
     )
 }
@@ -99,9 +99,14 @@ function particleNodes(snow: boolean) {
     }
 }
 function Particles({ snow }: { snow: boolean }) {
+    const mesh = useRef<InstancedMesh>(null)
     const uniforms = useMemo(() => particleNodes(snow), [snow])
     useFrame(() => {
-        if (!useCamera.getState().street) return
+        if (!mesh.current) return
+        const wet = (snow ? sky.snow : sky.rain) > 0.001
+        mesh.current.visible = wet || usePreparation.getState().active
+        mesh.current.count = wet ? 7200 : 0
+        if (!wet || !useCamera.getState().street) return
         const s = sampleForRender()
         const view = useCamera.getState().view
         const actor =
@@ -119,10 +124,11 @@ function Particles({ snow }: { snow: boolean }) {
         )
         uniforms.amount.value = snow ? sky.snow : sky.rain
         uniforms.wind.value = sky.wind_intensity
-        if (s) uniforms.time.value = s.from.sim_time + (s.to.sim_time - s.from.sim_time) * s.alpha
+        if (s) uniforms.time.value = s.time
     })
     return (
         <instancedMesh
+            ref={mesh}
             args={[undefined, undefined, 7200]}
             frustumCulled={false}
             raycast={() => {}}

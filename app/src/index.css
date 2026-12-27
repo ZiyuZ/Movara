@@ -1069,3 +1069,95 @@ aside .static-summary .property {
         transition: none;
     }
 }
+
+/* Only the workspace participates. The toolbar stays responsive during a reveal. */
+html[data-reveal] {
+    view-transition-name: none;
+    --road-direction: to right;
+    --road-start: 100% 0%;
+    --road-end: 0% 0%;
+}
+html[data-reveal='west'] {
+    --road-direction: to left;
+    --road-start: 0% 0%;
+    --road-end: 100% 0%;
+}
+html[data-reveal='north'] {
+    --road-direction: to top;
+    --road-start: 0% 0%;
+    --road-end: 0% 100%;
+}
+html[data-reveal='south'] {
+    --road-direction: to bottom;
+    --road-start: 0% 100%;
+}
+html[data-reveal] .stage { view-transition-name: workspace; }
+html[data-reveal]::view-transition { pointer-events: none; }
+::view-transition-new(workspace) {
+    animation: none;
+    mix-blend-mode: normal;
+}
+::view-transition-old(workspace) {
+    z-index: 1;
+    mix-blend-mode: normal;
+    mask-image: linear-gradient(var(--road-direction), transparent 33.3%, black 66.7%);
+    mask-size: 300% 300%;
+    animation: road-reveal 540ms cubic-bezier(.4,0,.2,1) both;
+}
+html[data-reveal='fade']::view-transition-old(workspace) {
+    mask-image: none;
+    animation: scene-fade 380ms ease-in-out both;
+}
+@keyframes road-reveal {
+    from { mask-position: var(--road-start); }
+    to { mask-position: var(--road-end); }
+}
+@keyframes scene-fade {
+    to { opacity: 0; }
+}
+
+.weather-status {
+    animation: scene-fade 130ms 120ms ease-out reverse both;
+}
+
+.mirrors {
+    position: absolute;
+    inset: 0 var(--right) var(--bottom) var(--left);
+    pointer-events: none;
+    transition: left var(--slide), right var(--slide), bottom var(--slide);
+}
+.mirror-frame {
+    position: absolute;
+    border-radius: 8px;
+}
+.mirror-frame.center {
+    top: 12px;
+    left: 0;
+    right: 0;
+    margin: auto;
+    width: min(330px, 42%, 50vh);
+    aspect-ratio: 4;
+}
+.mirror-frame.wing {
+    bottom: clamp(110px, 12%, 140px);
+    width: min(174px, 18%, 26vh);
+    aspect-ratio: 2;
+}
+.mirror-frame.left { left: 12px; }
+.mirror-frame.right { right: 12px; }
+.mirrors[data-ready] .mirror-frame {
+    opacity: var(--reveal);
+    transform: scale(var(--mirror-scale));
+    box-shadow: 0 0 0 3px #22262b, 0 0 0 4px #697079, 0 4px 10px #0005,
+        inset 0 1px 5px #0006;
+}
+.viewport:has(.demo-intro) .mirror-frame.center { top: 58px; }
+.viewport:has(.collision) .mirror-frame.center { top: 88px; }
+
+.viewport:has(.mirrors[data-ready]) :is(.asset-status, .weather-status) {
+    margin-top: calc(23px + min(82.5px, (100% - var(--left) - var(--right)) * .105, 12.5vh));
+}
+.viewport:has(.mirrors[data-ready]):has(.demo-intro) :is(.asset-status, .weather-status) {
+    translate: 0 46px;
+}
+.viewport:has(.demo-intro[data-epilogue]) .collision { display: none; }

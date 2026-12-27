@@ -8,7 +8,7 @@ The demo starts in **Quality** mode. If motion stutters, select **Smooth** in th
 
 ## Drive a car
 
-Select a car, switch to **Drive** and click **Take Over**. Use **Chase** to see the car and its surroundings or **Hood** to look ahead. Click **Weather** on the driving bar to change conditions without leaving the car.
+Select a car, switch to **Drive** and click **Take Over**. Use **Chase** to see the car and its surroundings or **Hood** to look ahead. In **Hood** view, the center mirror shows traffic behind you. The side mirrors cover the adjacent lanes. Use **Rear-view mirrors** on the driving bar to toggle all three. Click **Weather** to change conditions without leaving the car.
 
 | Action | Keys |
 | --- | --- |

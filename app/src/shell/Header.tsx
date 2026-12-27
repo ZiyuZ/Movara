@@ -1,3 +1,4 @@
+import { reveal } from '@/lib/reveal'
 import { setSound, useSoundActivation } from '@/audio/playback'
 import { demo } from '@/wasm/transport'
 import { report } from '@/store/notices'
@@ -390,7 +391,9 @@ export function Header({ data }: { data: WorkspaceData }) {
                     value={ui.mode}
                     onValueChange={(v) => {
                         const mode = modes.find((m) => m === v)
-                        if (mode) ui.switchMode(mode)
+                        if (!mode || mode === ui.mode) return
+                        if (mode === 'drive' || ui.mode === 'drive') ui.switchMode(mode)
+                        else void reveal(() => ui.switchMode(mode))
                     }}
                 >
                     <TabsList className="h-full">

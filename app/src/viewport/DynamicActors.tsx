@@ -1,10 +1,10 @@
+import { afterCrash } from '@/store/afterCrash'
 import type { WetLights } from './wetLights'
 import {
     carColor,
     coatColor,
     deliveryYellow,
     frameColor,
-    jerseyColor,
     sharedBlue,
 } from './actorMaterials'
 import { useActorFolder, useFleet } from '@/store/actorAssets'
@@ -38,7 +38,7 @@ import { hasContact } from '@/store/frameBuffer'
 import { lowBeamsOn } from './weather'
 import { selectEntity, useCamera } from '@/store/camera'
 import { useUI } from '@/store/uiStore'
-import { followEye, interpolate, observedActor, sampleForRender } from './pose'
+import { followEye, indicatorLit, interpolate, observedActor, sampleForRender } from './pose'
 
 const Shell = extend(VehicleGeometry)
 const Wheel = extend(WheelGeometry)
@@ -475,7 +475,7 @@ class Actors {
         { seat, hand, crank }: Pick<BikeFit, 'seat' | 'hand' | 'crank'>,
     ) {
         const phase = (travel * 2 * Math.PI) / 3.7,
-            shirt = jerseyColor(e)
+            shirt = coatColor(e.id)
         const x = seat.x + 0.065,
             y = seat.y + 0.025
         const shoulder = x + 0.286,
@@ -846,12 +846,14 @@ function lowBeams() {
 }
 
 export function DynamicActors({
+    hiddenBody,
     center,
     active,
     preparing,
     onPrepared,
     reflections,
 }: {
+    hiddenBody: React.RefObject<Object3D | undefined>
     center: Vector3
     active: boolean
     preparing: boolean
@@ -860,7 +862,8 @@ export function DynamicActors({
 }) {
     const folder = useActorFolder((s) => s.folder)
     const quality = usePreferences((s) => s.modelQuality)
-    const detailedVehicle = usePreferences((s) => s.detailedVehicle)
+    const carlaCars = usePreferences((s) => s.modelQuality === 'bundled' && s.carlaCars)
+    const detailedVehicle = usePreferences((s) => s.detailedVehicle) && !carlaCars
     const running = useUI((s) => s.mode === 'drive' || s.mode === 'simulate')
     const [models, setModels] = useState<ModelLibrary>()
     const staged = useRef(false)
@@ -901,9 +904,10 @@ export function DynamicActors({
         for (const m of actors.meshes.values()) m.count = 0
         beams.reset()
         reflections?.reset(camera)
-        models?.begin()
+        models?.begin(sample?.to.run_id, carlaCars)
         if (!sample) {
             spray.mesh.visible = false
+            hiddenBody.current = undefined
             models?.end()
             onPrepared?.()
             return
@@ -936,9 +940,9 @@ export function DynamicActors({
         let closest = -1
         let best = 42 ** 2
 
-        const time = from.sim_time + (to.sim_time - from.sim_time) * alpha
+        const time = sample.time
         spray.begin(time)
-        const blink = time % 1 < 0.52
+        const blink = indicatorLit(time)
         const lowBeam = lowBeamsOn()
         const egoCar = entities.find((e) => e.id === to.ego_entity_id)
         const ego = egoCar?.pose.position
@@ -1008,10 +1012,11 @@ export function DynamicActors({
             // The eye is inside the car. Keep its light sources, but never draw
             // the exterior shell, driver or selection ring through the windscreen.
             if (
-                view === 'hood' &&
                 e === tracked &&
                 'Rectangle' in e.footprint &&
-                e.kind !== 'Cyclist'
+                e.kind !== 'Cyclist' &&
+                // Hide the body when the moving eye reaches it, in either direction.
+                distance2 < Math.max(3, e.footprint.Rectangle.length * 0.7) ** 2
             ) {
                 hiddenCar = e.id
                 const { length, width } = e.footprint.Rectangle
@@ -1058,7 +1063,10 @@ export function DynamicActors({
                     )
             }
             const hit = hasContact(active_contacts, e.id)
-            if (hit || (!tracked && (selection === e.id || e.kind === 'EgoVehicle'))) {
+            if (
+                afterCrash?.run !== to.run_id &&
+                (hit || (!tracked && (selection === e.id || e.kind === 'EgoVehicle')))
+            ) {
                 const size = 'Circle' in e.footprint ? 0.72 : e.footprint.Rectangle.length * 0.64
                 actors.add(
                     'halo',
@@ -1075,11 +1083,12 @@ export function DynamicActors({
         }
 
         spray.finish()
+        if (preparing) spray.mesh.visible = true
         beams.aim()
         staged.current = (quality === 'geometry' || !!models?.primed) && closest === nearby.current
         if (staged.current) onPrepared?.()
         nearby.current = closest
-        models?.end(hiddenCar)
+        hiddenBody.current = models?.end(hiddenCar)
         for (const h of hazards) {
             actors.id = 0
             toThree(h.pose.position, root.position).sub(center)

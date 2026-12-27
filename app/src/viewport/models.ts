@@ -2,6 +2,8 @@ import { downloads } from '@/store/downloads'
 import { parseModel } from './modelImages'
 import { demo } from '@/wasm/transport'
 import { actorPaths, passat, useFleet, vehiclePath, type ActorFolder } from '@/store/actorAssets'
+import { afterCrash, doorScene } from '@/store/afterCrash'
+import { exitCar } from './afterCrash'
 import { ActorMaterials, walkers } from './actorMaterials'
 import { seated } from './seated'
 import { cars } from './carCatalog'
@@ -36,13 +38,15 @@ type Category = Exclude<keyof AssetManifest, 'animations' | 'scenes'>
 const bundled = 'assets/cc0/actors/'
 const stockDetail = bundled + 'detail/'
 const stock = (name: string) => bundled + name + '.glb'
-const stockRider = stock('cyclist')
+const carla = (name: string) => 'assets/carla/' + name + '.glb'
+const packaged = (path: string) => path.startsWith(bundled) || path.startsWith('assets/carla/')
+const carlaCars = ['bmwgrantourer', 'toyotaprius', 'audia2', 'citroenc3'].map(carla)
 const detailedCars = new Map(
     ['family-sedan', 'hatchback', 'suv'].map((name) => [stock(name), stock('detail/' + name)]),
 )
 const defaults = {
     vehicles: [...detailedCars.keys()],
-    pedestrians: walkers.map(([name]) => stock(name)),
+    pedestrians: walkers.map(([name]) => carla(name)),
     two_wheelers: [stock('city-bicycle')],
     animations: [],
     detail: undefined,
@@ -89,7 +93,7 @@ let decoderUsers = 0
 const yieldFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
 export async function load(path: string, signal: AbortSignal, file?: File) {
     async function remote() {
-        const url = path.startsWith(bundled)
+        const url = packaged(path)
             ? path
             : new URL('assets/' + path.split('/').map(encodeURIComponent).join('/'), apiBase)
         const batch = downloads(signal, [path])
@@ -108,7 +112,7 @@ export async function load(path: string, signal: AbortSignal, file?: File) {
     await yieldFrame()
     signal.throwIfAborted()
     const loader = new GLTFLoader(manager)
-    if (path.startsWith(bundled)) {
+    if (packaged(path)) {
         const { MeshoptDecoder } = await import('three/addons/libs/meshopt_decoder.module.js')
         signal.throwIfAborted()
         if (!decoder) {
@@ -208,7 +212,7 @@ async function prepare(
     if (!Number.isFinite(size.length()) || Math.min(size.x, size.y, size.z) <= 0) return
     if (human) {
         if (
-            clips.length !== 3 ||
+            clips.length < 3 ||
             clips.some((c) => c.tracks.some((t) => !scene.getObjectByName(t.name.split('.')[0])))
         )
             return
@@ -314,6 +318,10 @@ async function measureStride(
     mixer.uncacheRoot(body)
     const floor = Math.min(...samples.flat().map((foot) => foot.y))
     const grounded = samples.map((pair) => Math.min(pair[0].y, pair[1].y) < floor + 0.032)
+    const flight = samples.map((pair) =>
+        MathUtils.smoothstep(Math.min(pair[0].y, pair[1].y) - floor, 0.065, 0.22) * 0.072,
+    )
+    flight.push(flight[0])
     const deltas = samples.map((pair, i) => {
         const next = samples[(i + 1) % frames]
         const side = pair[0].y + next[0].y < pair[1].y + next[1].y ? 0 : 1
@@ -329,7 +337,7 @@ async function measureStride(
     const offset = new Float64Array(frames + 1)
 
     for (let i = 0; i < frames; i++) {
-        const step = deltas[i] > 0 ? deltas[i] : grounded[i] ? median * 0.35 : median
+        const step = grounded[i] ? MathUtils.clamp(deltas[i], median * 0.5, median * 1.65) : median
         distance[i + 1] = distance[i] + step
     }
     // Solve the cyclic recurrence so toe-off compensation wraps without a jump.
@@ -350,7 +358,7 @@ async function measureStride(
     }
     return {
         stride: distance[frames],
-        sample(phase: number, action: AnimationAction) {
+        sample(phase: number, action: AnimationAction, lift?: { value: number }) {
             const d = phase * distance[frames]
             let lo = 0,
                 hi = frames
@@ -360,6 +368,7 @@ async function measureStride(
                 else hi = m
             }
             const fraction = (d - distance[lo]) / (distance[hi] - distance[lo])
+            if (lift) lift.value = MathUtils.lerp(flight[lo], flight[hi], fraction)
             action.time = ((lo + fraction) * clip.duration) / frames
             return offset[lo] + fraction * (offset[hi] - offset[lo])
         },
@@ -375,43 +384,44 @@ function gait(body: Object3D, template: Template, id: number) {
         lastTime = -Infinity,
         moving = 0,
         run = 0
-    const soles: { mesh: SkinnedMesh; indices: number[] }[] = []
+    const soles: SkinnedMesh[] = []
     const inverse = new Matrix4()
     body.updateMatrixWorld(true)
     body.traverse((mesh) => {
         if (!(mesh instanceof SkinnedMesh)) return
         const indices = soleCache.get(mesh.geometry)
-        if (indices?.length) soles.push({ mesh, indices })
+        if (indices?.length) soles.push(mesh)
     })
     const mixer = new AnimationMixer(body)
-    const actions = clips.map((c) => mixer.clipAction(c).play())
+    const lift = { value: 0 }
+    const actions = clips.slice(0, 3).map((c) => mixer.clipAction(c).play())
     return {
         mixer,
-        update(speed: number, travel: number, time: number, scale: number) {
+        update(speed: number, travel: number, time: number, scale: number, gaitWeight = 1) {
             // Blend poses on the simulation clock. Seeking or rewinding snaps to the recorded gait.
             const dt = time - lastTime
             const weight = dt < 0 || dt > 0.3 ? 1 : 1 - Math.exp(-dt * 18)
             lastTime = time
-            moving = MathUtils.lerp(moving, MathUtils.smoothstep(speed, 0.03, 0.24), weight)
+            moving = MathUtils.lerp(moving, MathUtils.smoothstep(speed, 0.03, 0.42), weight)
             run = MathUtils.lerp(run, MathUtils.smoothstep(speed, 1.9, 3.3), weight)
-            actions[0].weight = 1 - moving
-            actions[1].weight = moving - run
-            actions[2].weight = run
+            actions[0].weight = (1 - moving) * gaitWeight
+            actions[1].weight = (moving - run) * gaitWeight
+            actions[2].weight = run * gaitWeight
             const stride = scale * MathUtils.lerp(walking.stride, running.stride, run)
             phase = MathUtils.euclideanModulo(phase + (travel - previous) / stride, 1)
             previous = travel
             actions[0].time = (time + offset * clips[0].duration) % clips[0].duration
             const walkShift = walking.sample(phase, actions[1])
-            const runShift = running.sample(phase, actions[2])
-            body.position.z = Math.sign(angle) * (actions[1].weight * walkShift + run * runShift)
+            const runShift = running.sample(phase, actions[2], lift)
+            body.position.z = Math.sign(angle) * (actions[1].weight * walkShift + actions[2].weight * runShift)
             mixer.update(0)
             // Refresh the new actor pose, then let SkinnedMesh update its inverse bind matrix.
             body.parent?.updateWorldMatrix(true, false)
             body.updateMatrixWorld(true)
             inverse.copy(body.matrixWorld).invert()
             let floor = Infinity
-            for (const { mesh, indices } of soles) {
-                for (const i of indices)
+            for (const mesh of soles) {
+                for (const i of soleCache.get(mesh.geometry)!)
                     floor = Math.min(
                         floor,
                         mesh
@@ -420,7 +430,8 @@ function gait(body: Object3D, template: Template, id: number) {
                             .applyMatrix4(inverse).y,
                     )
             }
-            if (Number.isFinite(floor)) body.position.y = -floor
+            // A running stride includes flight. Pinning the lowest sole through it collapses the hips.
+            if (Number.isFinite(floor)) body.position.y = actions[2].weight * lift.value - floor
         },
     }
 }
@@ -465,6 +476,9 @@ function instance(template: Template, entity: EntitySnapshot) {
     const crank = template.bike && body.getObjectByName('PedalsGeo')
     const pedal = crank && {
         node: crank,
+        platforms: crank.children
+            .filter((o) => /^(Left|Right)PedalGeo$/.test(o.name))
+            .map((node) => ({ node, rest: node.quaternion.clone() })),
         rest: crank.quaternion.clone(),
         axis: new Vector3(0, 0, 1).applyQuaternion(
             crank.getWorldQuaternion(new Quaternion()).invert(),
@@ -473,7 +487,7 @@ function instance(template: Template, entity: EntitySnapshot) {
     const lamps = template.fixtures?.bind(body)
     const driver = template.fixtures?.driver(body)
     let person: ReturnType<typeof seated> | undefined
-    function occupy(human: Template | undefined, travel: number) {
+    function occupy(human: Template | undefined, travel: number, speed: number) {
         if (human && !person) {
             person = seated(human.scene, human.angle, template.bike)
             human.materials.apply(person.root, entity)
@@ -494,11 +508,63 @@ function instance(template: Template, entity: EntitySnapshot) {
         if (driver) driver.visible = !human
         if (person) {
             person.root.visible = !!human
-            if (human) person.pedal?.((travel * 2 * Math.PI) / 3.7)
+            if (human) person.pedal?.((travel * 2 * Math.PI) / 3.7, speed)
         }
         return !!human
     }
-    return { root, body, walk, wheels, template, pedal, lamps, repaint, occupy, hasRider: false }
+    let exit: ReturnType<typeof leave> | undefined
+    function leave(human: Template, width: number) {
+        const standing = new Group()
+        const actor = clone(human.scene)
+        human.materials.apply(actor, entity)
+        const motion = gait(actor, human, id)!
+        actor.rotation.y = human.angle
+        standing.add(actor)
+        standing.scale.setScalar(1.74 / human.size.y)
+        const door = exitCar(root, person!.root, standing, width, body, motion.mixer, human.clips)
+        return {
+            update: (t: number, rear: boolean) => door.update(t, rear, motion.update),
+            dispose() {
+                door.dispose()
+                motion.mixer.stopAllAction()
+                motion.mixer.uncacheRoot(actor)
+                release(standing, true)
+            },
+        }
+    }
+    function resetDriver() {
+        exit?.dispose()
+        exit = undefined
+    }
+    function stepOut(human: Template | undefined, run: string) {
+        const cue = afterCrash
+        if (
+            cue &&
+            cue.run === run &&
+            (id === cue.rear || id === cue.front) &&
+            person &&
+            human?.strides &&
+            human.clips.some((clip) => clip.name === 'stand') &&
+            'Rectangle' in entity.footprint
+        ) {
+            exit ??= leave(human, entity.footprint.Rectangle.width)
+            exit.update((performance.now() - cue.start) / 1000, id === cue.rear)
+        } else if (exit) resetDriver()
+    }
+    return {
+        root,
+        body,
+        walk,
+        wheels,
+        template,
+        pedal,
+        lamps,
+        repaint,
+        occupy,
+        hasRider: false,
+        stepOut,
+        resetDriver,
+    }
 }
 type Instance = ReturnType<typeof instance>
 const spin = new Quaternion()
@@ -509,7 +575,7 @@ export class ModelLibrary {
     }
     private read(path: string) {
         const file = this.folder?.files.get(path)
-        if (this.folder && !file && !path.startsWith(bundled)) throw Error('Missing local model')
+        if (this.folder && !file && !packaged(path)) throw Error('Missing local model')
         return load(path, this.abort.signal, file)
     }
     group = new Group()
@@ -544,7 +610,7 @@ export class ModelLibrary {
         else this.progress = startLoading('Loading 3D assets', count)
         this.loading.add(path)
         const line =
-            kind === 'pedestrians' ? 'people' : path.startsWith(stockDetail) ? 'detail' : 'transport'
+            path.startsWith(stockDetail) ? 'detail' : kind === 'pedestrians' ? 'people' : 'transport'
         this.queue[line] = this.queue[line].then(async () => {
             try {
                 if (!this.abort.signal.aborted) await this.request(path, kind)
@@ -562,9 +628,9 @@ export class ModelLibrary {
         })
     }
     private requestedAnimations = false
-    async start(bundledOnly = false) {
+    async start(bundledOnly: boolean) {
         let paths: ActorFolder['paths'] = defaults
-        if (!bundledOnly && this.folder) paths = this.folder.paths
+        if (!demo && !bundledOnly && this.folder) paths = this.folder.paths
         else if (!bundledOnly && !demo) {
             paths = await this.remoteManifest()
                 .then(actorPaths)
@@ -603,7 +669,7 @@ export class ModelLibrary {
     }
     private async request(path: string, kind: Category) {
         const signal = this.abort.signal
-        const embedded = kind === 'pedestrians' && path.startsWith(bundled)
+        const embedded = kind === 'pedestrians' && packaged(path)
         const external =
             kind === 'pedestrians' && !embedded ? await (this.clips ??= this.motions()) : []
         if (signal.aborted) return
@@ -613,9 +679,9 @@ export class ModelLibrary {
             await yieldFrame()
             const model = !signal.aborted && (await prepare(scene, kind, clips, path, signal))
             if (!model) return
-            if (kind === 'pedestrians' && path !== stockRider) {
+            if (kind === 'pedestrians') {
                 model.strides = []
-                for (const clip of clips.slice(1)) {
+                for (const clip of clips.slice(1, 3)) {
                     await yieldFrame()
                     if (signal.aborted) return
                     model.strides.push(await measureStride(scene, clip, model.angle, signal))
@@ -649,7 +715,19 @@ export class ModelLibrary {
         if (!this.requested.has(path)) this.enqueue(path, 'vehicles')
         this.pinned.set(e.id, path)
     }
-    begin() {
+    private run = ''
+    begin(run = '', useCarla = false) {
+        // Keep people, bikes and loaded templates alive across fleet changes.
+        // The collision vignette needs hinged doors from approach to replay.
+        const vehicles = this.available.vehicles
+        if (vehicles === defaults.vehicles || vehicles === carlaCars) {
+            const next = useCarla && run !== doorScene ? carlaCars : defaults.vehicles
+            if (vehicles !== next) {
+                this.available.vehicles = next
+                useFleet.setState({ vehicles: next })
+            }
+        }
+        this.run = run
         this.buildBudget = 3
         this.pinned.clear()
         for (const item of this.instances.values()) item.root.visible = false
@@ -679,16 +757,12 @@ export class ModelLibrary {
             if (!files.length || distanceSq > (distance + 100) ** 2) return false
             const base = human || bike ? files[(e.id - 1) % files.length] : vehiclePath(e)
             const visible = distanceSq <= distance ** 2
-            if (!visible && !base.startsWith(bundled)) return false
+            if (!visible && !packaged(base)) return false
             if (!this.requested.has(base)) this.enqueue(base, category)
             const closeup = focus ? detailedCars.get(base) : undefined
             if (closeup && distanceSq < 140 ** 2 && !this.requested.has(closeup))
                 this.enqueue(closeup, 'vehicles')
-            if (!visible) {
-                if (bike && this.available.pedestrians[0]?.startsWith(bundled) && !this.requested.has(stockRider))
-                    this.enqueue(stockRider, 'pedestrians')
-                return false
-            }
+            if (!visible) return false
             key = closeup && distanceSq < (item?.root.name === closeup ? 95 : 80) ** 2 &&
                 this.templates.has(closeup) ? closeup : base
         }
@@ -697,9 +771,7 @@ export class ModelLibrary {
         const passenger =
             human || !close || !people.length
                 ? undefined
-                : bike && people[0].startsWith(bundled)
-                  ? stockRider
-                  : people[(e.id - 1) % people.length]
+                : people[(e.id - 1) % people.length]
         if (passenger && !this.requested.has(passenger)) this.enqueue(passenger, 'pedestrians')
         // Keep the distant bicycle and its rider together until both are ready.
         if (bike && passenger && this.loading.has(passenger)) return false
@@ -739,7 +811,8 @@ export class ModelLibrary {
             const creating = occupant && !item.hasRider
             if (!creating || bike || this.buildBudget > 0) {
                 const start = creating ? performance.now() : 0
-                item.hasRider = item.occupy(occupant, travel)
+                item.hasRider = item.occupy(occupant, travel, e.speed)
+                if (!bike && demo) item.stepOut(occupant, this.run)
                 if (creating) this.buildBudget -= performance.now() - start
             }
         }
@@ -751,14 +824,18 @@ export class ModelLibrary {
                 w.node.quaternion.premultiply(spin.setFromAxisAngle(w.up, steering))
         }
         const pedal = item.pedal
-        if (pedal)
+        if (pedal) {
             pedal.node.quaternion
                 .copy(pedal.rest)
                 .multiply(spin.setFromAxisAngle(pedal.axis, (-travel * 2 * Math.PI) / 3.7))
+            spin.invert()
+            for (const { node, rest } of pedal.platforms) node.quaternion.copy(spin).multiply(rest)
+        }
         walk?.update(e.speed, travel, time, root.scale.y)
         return true
     }
     private remove(id: number, item: Instance) {
+        item.resetDriver()
         item.walk?.mixer.stopAllAction()
         item.walk?.mixer.uncacheRoot(item.body)
         release(item.root, true)
@@ -770,6 +847,7 @@ export class ModelLibrary {
             if (!item.root.visible) this.remove(id, item)
             else if (id === hiddenCar) item.root.visible = false
         }
+        return hiddenCar === undefined ? undefined : this.instances.get(hiddenCar)?.root
     }
     dispose() {
         if (this.abort.signal.aborted) return

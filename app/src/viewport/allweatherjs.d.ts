@@ -52,6 +52,7 @@ declare module 'allweatherjs' {
         quality: Quality
         seed: number
     }): {
+        group: import('three').Group
         update(camera: PerspectiveCamera, state: State, dt: number): void
         dispose(): void
     }

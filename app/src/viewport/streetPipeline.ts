@@ -1,3 +1,4 @@
+import { windshield } from './windshield'
 import { Vector2, AgXToneMapping, NoToneMapping, type PerspectiveCamera, type Scene } from 'three'
 import { RenderPipeline, type Node, type WebGPURenderer } from 'three/webgpu'
 import {
@@ -91,14 +92,18 @@ export function streetPipeline(
     const graded = mix(luminance(contrast), contrast, 1.15).saturate()
     const aa = ultra || quality === 'high' ? smaa(vec4(graded.rgb, 1)) : null
     if (aa) resources.push(aa)
-    const image = aa ?? vec4(graded.rgb, 1)
+    const glass = aa ? windshield(aa.getTextureNode()) : undefined
+    if (glass) resources.push(glass)
+    const image = glass?.output ?? vec4(graded.rgb, 1)
     const pipeline = new RenderPipeline(
         renderer,
         renderOutput(image, NoToneMapping, renderer.outputColorSpace),
     )
     pipeline.outputColorTransform = false
     return {
+        mrt: base.getMRT(),
         image,
+        glass,
         exposure,
         // PassNode.compileAsync omits the renderer progress callback. Bind the same
         // targets here, then let the caller restore the map while compilation yields.

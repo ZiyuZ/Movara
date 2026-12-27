@@ -1,7 +1,8 @@
+import { reveal } from '@/lib/reveal'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState, useRef } from 'react'
 import { useUI } from '@/store/uiStore'
-import { navigate, selectJunction } from '@/store/camera'
+import { navigate, selectJunction, useCamera } from '@/store/camera'
 import type {
     LaneContact,
     BoardFace,
@@ -147,9 +148,20 @@ export function useRoad(project: ProjectInfo | undefined, active: boolean) {
                 queryFn: () => api.getNetworkView(info.project_id),
                 staleTime: Infinity,
             })
-            cache.setQueryData<ProjectInfo[]>(['projects'], (list) =>
-                list?.map((p) => (p.project_id === id && p.revision <= info.revision ? info : p)),
-            )
+            const publish = () => {
+                cache.setQueryData<ProjectInfo[]>(['projects'], (list) =>
+                    list?.map((p) => (p.project_id === id && p.revision <= info.revision ? info : p)),
+                )
+            }
+            // Never animate a drag commit or small inspector adjustments.
+            const history = typeof action === 'boolean'
+            const structural = history || next.roads.length !== state?.roads.length ||
+                action.some((e) => e.kind === 'road_lanes' || e.kind === 'road_cycleways')
+            const ui = useUI.getState()
+            if (structural && ui.projectId === id && ui.mode === 'road') {
+                const directional = !history && useCamera.getState().view === 'ortho'
+                await reveal(publish, directional ? action : undefined)
+            } else publish()
             void cache.invalidateQueries({ queryKey: ['traffic', id] })
             if (useUI.getState().projectId !== id || useUI.getState().mode !== 'road') return
             if (

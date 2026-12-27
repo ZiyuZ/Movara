@@ -18,4 +18,4 @@
 
 ## 许可
 
-代码采用 [Apache License 2.0](LICENSE)。随附模型与贴图见[素材来源](app/public/assets/cc0/CREDITS.md)。
+代码采用 [Apache License 2.0](LICENSE)。素材来源与许可见 [CARLA 人物与乘用车](app/public/assets/carla/CREDITS.md)和 [CC0 模型与贴图](app/public/assets/cc0/CREDITS.md)。

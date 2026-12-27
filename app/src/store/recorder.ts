@@ -1,6 +1,14 @@
 import type { Frame, DomainEvent, ContactImpact } from '@/generated'
 import { useUI } from './uiStore'
 
+// All consumers use the same presentation time, including the exact endpoints
+// at which a contact sound, a light change and the stopped poses coincide.
+export function sampleAt(from: Frame, to: Frame, clock: number) {
+    const span = to.sim_time - from.sim_time
+    const time = Math.min(to.sim_time, Math.max(from.sim_time, clock))
+    return { from, to, time, alpha: span > 0 ? (time - from.sim_time) / span : 1 }
+}
+
 export type LogEntry = { index: number; tick: number; sim_time: number } & (
     { event: DomainEvent } | { impact: ContactImpact }
 )
@@ -196,9 +204,7 @@ export const recorder = {
         const from = frames.get(cursor)
         if (!from) return
         const to = (raf ? frames.get(cursor + 1) : undefined) ?? from
-        const span = to.sim_time - from.sim_time
-        const alpha = span > 0 ? Math.min(1, Math.max(0, (playTime - from.sim_time) / span)) : 1
-        return { from, to, alpha }
+        return sampleAt(from, to, playTime)
     },
     inClip: () => replayEnd !== undefined,
     replayWindow(start: number, end: number) {
@@ -215,6 +221,18 @@ export const recorder = {
     },
     selected: () => (cursor === undefined ? undefined : frames.get(cursor)),
     at: (index: number) => frames.get(index),
+    // Sound updates at a lower rate than simulation. Read every onset that
+    // crossed the display clock, even if its one-tick snapshot was skipped.
+    impactsBetween(start: number, end: number, visit: (hit: ContactImpact, frame: Frame) => void) {
+        if (!entries.size || end <= start) return
+        for (let i = cursor ?? last; i >= first; i--) {
+            const frame = frames.get(i)!
+            if (frame.sim_time <= start) break
+            const events = entries.get(i)
+            if (!events || frame.sim_time > end) continue
+            for (const log of events) if ('impact' in log) visit(log.impact, frame)
+        }
+    },
     logs: () => Array.from(entries.values()).flat(),
     state: () => ({ first, last, index: cursor ?? last, playing: !!raf, speed }),
     read: () => revision,

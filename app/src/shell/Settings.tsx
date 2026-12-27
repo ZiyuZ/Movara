@@ -9,7 +9,7 @@ import { demo } from '@/wasm/transport'
 import { useGamepad } from '@/store/gamepad'
 import { useEffect, useState, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Settings2, Settings as Gear, Monitor, SlidersHorizontal } from 'lucide-react'
+import { Settings2, Settings as Gear, Info, Monitor, SlidersHorizontal } from 'lucide-react'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -179,7 +179,37 @@ export function Settings() {
                                 <SlidersHorizontal />
                                 {t('Simulation & experiments')}
                             </TabsTrigger>
+                            <TabsTrigger value="about">
+                                <Info />
+                                {t('About')}
+                            </TabsTrigger>
                         </TabsList>
+                        <TabsContent value="about">
+                            <div className="mt-3 mb-4 border-b pb-3">
+                                <strong className="text-base">Movara</strong>
+                                <p>{t('Traffic simulation and driving experiments')}</p>
+                            </div>
+                            <h4>{t('Model credits')}</h4>
+                            <div className="divide-y text-xs [&_a]:underline [&_a]:underline-offset-3">
+                                <div className="space-y-1 py-3">
+                                    <a href="https://carla.org/" target="_blank" rel="noreferrer">CARLA Team</a>
+                                    {' · '}
+                                    <a href="https://github.com/carla-simulator/carla#licenses" target="_blank" rel="noreferrer">CC BY</a>
+                                    <p>{t('CARLA adaptations')}</p>
+                                    <a href={import.meta.env.BASE_URL + 'assets/carla/CREDITS.md'} target="_blank" rel="noreferrer">{t('Models and modifications')}</a>
+                                </div>
+                                <div className="space-y-1 py-3">
+                                    <a href="https://quaternius.com/packs/universalanimationlibrary.html" target="_blank" rel="noreferrer">Quaternius</a>
+                                    {' · KinemIQ · CC0'}
+                                    <p>{t('Character animations')}</p>
+                                </div>
+                                <div className="space-y-1 py-3">
+                                    <a href={import.meta.env.BASE_URL + 'assets/cc0/CREDITS.md'} target="_blank" rel="noreferrer">tevy · Poly Haven · ambientCG</a>
+                                    {' · CC0'}
+                                    <p>{t('Vehicles and street materials')}</p>
+                                </div>
+                            </div>
+                        </TabsContent>
                         <TabsContent value="general">
                             <h4>{t('Appearance')}</h4>
                             <Choice
@@ -294,13 +324,24 @@ export function Settings() {
                                 label={t('3D models')}
                                 value={p.modelQuality}
                                 options={[
-                                    ['auto', t('Automatic')],
                                     ['bundled', t('Bundled')],
+                                    ...(!demo ? [['auto', t('Local HD')] as const] : []),
                                     ['geometry', t('Simple geometry')],
                                 ]}
                                 onChange={(modelQuality) => save({ modelQuality })}
                             />
-                            {p.modelQuality !== 'geometry' && (
+                            {p.modelQuality === 'bundled' && (
+                                <Choice
+                                    label={t('Passenger cars')}
+                                    value={p.carlaCars ? 'carla' : 'standard'}
+                                    options={[
+                                        ['standard', t('Standard')],
+                                        ['carla', 'CARLA'],
+                                    ]}
+                                    onChange={(v) => save({ carlaCars: v === 'carla' })}
+                                />
+                            )}
+                            {p.modelQuality === 'bundled' && !p.carlaCars && (
                                 <label className="setting-row">
                                     {t('Detailed vehicle in focus')}
                                     <Switch
@@ -309,7 +350,7 @@ export function Settings() {
                                     />
                                 </label>
                             )}
-                            {p.modelQuality === 'auto' && <ActorFiles />}
+                            {!demo && p.modelQuality === 'auto' && <ActorFiles />}
                             <h4>{t('Map')}</h4>
                             <label className="setting-row">
                                 {t('Orthographic by default')}

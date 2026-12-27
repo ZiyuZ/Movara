@@ -155,6 +155,8 @@ const symbols = {
     outline: <shapeGeometry args={[car]} />,
     vehicle: <shapeGeometry args={[car]} />,
     heading: <shapeGeometry args={[arrow]} />,
+    riderRim: <shapeGeometry args={[arrow]} />,
+    rider: <shapeGeometry args={[arrow]} />,
     hazard: <circleGeometry args={[0.65, 3, Math.PI / 2]} />,
     halo: <ringGeometry args={[0.43, 0.5, 40]} />,
 }
@@ -364,25 +366,23 @@ function MapSymbols({ view, center, amount }: MapProps & { amount: React.RefObje
                     position,
                 )
                 const owner = e.id
-                const bicycle = e.kind === 'Cyclist'
-                const ego = e.kind === 'EgoVehicle'
-                const car = e.kind === 'BackgroundVehicle' || ego
-                const l =
-                    car && 'Rectangle' in e.footprint
-                        ? Math.max(e.footprint.Rectangle.length, (ego ? 13 : 8) * px)
-                        : Math.max(0.62, (bicycle ? 5 : 4) * px)
-                const w =
-                    car && 'Rectangle' in e.footprint
-                        ? Math.max(e.footprint.Rectangle.width, l * 0.45)
-                        : l
-                if (bicycle && px < 0.23) {
-                    const tint = e.rider?.kind === 'DeliveryBike' ? delivery
-                        : e.rider?.kind === 'SharedBike' ? shared : colors.bike
-                    const size = Math.max(0.65, px * 3)
-                    put('outline', dark, position, 1.88, size + px, yaw, owner)
-                    put('vehicle', tint, position, 1.7, size, yaw, owner)
-                    put('heading', dark, position, 1.05, size * 0.76, yaw, owner)
-                } else if (car) {
+                let l: number
+                if (e.kind === 'Cyclist') {
+                    // Keep a notched direction marker even at overview scale.
+                    const tint =
+                        e.rider?.kind === 'DeliveryBike'
+                            ? delivery
+                            : e.rider?.kind === 'SharedBike'
+                              ? shared
+                              : colors.bike
+                    l = Math.max(1.85, 10 * px)
+                    const w = Math.max(1.06, 8 * px)
+                    put('riderRim', dark, position, l + 2.6 * px, w + 2.6 * px, yaw, owner)
+                    put('rider', tint, position, l, w, yaw, owner)
+                } else if (e.kind !== 'Pedestrian' && 'Rectangle' in e.footprint) {
+                    const ego = e.kind === 'EgoVehicle'
+                    l = Math.max(e.footprint.Rectangle.length, (ego ? 13 : 8) * px)
+                    const w = Math.max(e.footprint.Rectangle.width, l * 0.45)
                     put(
                         'outline',
                         ego ? white : dark,
@@ -395,16 +395,9 @@ function MapSymbols({ view, center, amount }: MapProps & { amount: React.RefObje
                     put('vehicle', ego ? colors.ego : colors.vehicle, position, l, w, yaw, owner)
                     put('heading', dark, position, l * 0.63, w * 0.78, yaw, owner)
                 } else {
+                    l = Math.max(0.62, 4 * px)
                     put('rim', dark, position, l + 1.8 * px, undefined, 0, owner)
-                    put(
-                        'dot',
-                        bicycle ? colors.bike : colors.pedestrian,
-                        position,
-                        l,
-                        undefined,
-                        0,
-                        owner,
-                    )
+                    put('dot', colors.pedestrian, position, l, undefined, 0, owner)
                 }
                 const hit = hasContact(snap.active_contacts, e.id)
                 if (hit || selected === e.id)

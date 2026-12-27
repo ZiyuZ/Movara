@@ -1,6 +1,20 @@
 import { CanvasTexture, LinearFilter, NoToneMapping, type Camera, type Scene } from 'three'
-import { RenderPipeline, type Node, type WebGPURenderer } from 'three/webgpu'
-import { mix, pass, renderOutput, rtt, smoothstep, texture, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { RenderPipeline, type Node, type TextureNode, type WebGPURenderer } from 'three/webgpu'
+import {
+    Fn,
+    If,
+    uniform,
+    mix,
+    pass,
+    renderOutput,
+    rtt,
+    smoothstep,
+    texture,
+    uv,
+    vec2,
+    vec3,
+    vec4,
+} from 'three/tsl'
 import { useCamera } from '@/store/camera'
 import { sky } from './weather'
 
@@ -16,6 +30,7 @@ type Drop = { x: number; y: number; radius: number; life: number; drift: number 
 const period = 2 * Math.PI
 const pivots = [478, 928],
     radius = 496
+export type BladeMotion = { phase: number; rate: number; water: number }
 class Glass {
     private field = surface(960, 540)
     private film = surface(960, 540)
@@ -25,7 +40,7 @@ class Glass {
     private grid = new Int32Array(128 * 69)
     // Water carried along each rubber blade, bucketed from heel to tip.
     private blades = pivots.map(() => new Float32Array(48))
-    private cycle = 0
+    readonly blade: BladeMotion = { phase: 0, rate: 0, water: 0 }
     private rest = 0
     private previousRain = 0
     private seed = 7
@@ -45,7 +60,7 @@ class Glass {
     reset() {
         this.drops.length = 0
         for (const blade of this.blades) blade.fill(0)
-        this.cycle = this.rest = this.pending = 0
+        this.blade.phase = this.rest = this.pending = 0
         this.previousRain = 0
         this.seed = 7
         this.film.clearRect(0, 0, 960, 540)
@@ -59,24 +74,27 @@ class Glass {
         const rain = Math.min(1.5, sky.rain * (0.64 + Math.min(1, speed / 18)) + spray)
         const wiper = useCamera.getState().wiper
         const fast = wiper === 'Fast wipe' || (wiper === 'Auto' && rain > 0.74)
-        const previous = this.cycle
+        const blade = this.blade
+        const previous = blade.phase
+        blade.water = rain
+        blade.rate = fast ? 1.22 : 0.76
         if (
-            this.cycle > 0 ||
+            previous > 0 ||
             (wiper !== 'Wipers off' && (wiper !== 'Auto' || rain > 0.015) && (this.rest -= dt) <= 0)
         ) {
-            this.cycle = Math.min(1, this.cycle + dt * (fast ? 1.22 : 0.76))
+            blade.phase = Math.min(1, previous + dt * blade.rate)
         }
         const angle = (t: number) => 0.032 + 0.87 * (1 - Math.cos(period * t))
         // Include the reversal even when a slow frame spans the tip of a sweep.
-        const low = Math.min(angle(previous), angle(this.cycle))
+        const low = Math.min(angle(previous), angle(blade.phase))
         const high =
-            previous < 0.5 && this.cycle >= 0.5
+            previous < 0.5 && blade.phase >= 0.5
                 ? angle(0.5)
-                : Math.max(angle(previous), angle(this.cycle))
+                : Math.max(angle(previous), angle(blade.phase))
         const span = Math.min(960, 540 * aspect)
         const sx = 960 / span,
             sy = (540 * aspect) / span
-        const wiping = this.cycle > 0
+        const wiping = blade.phase > 0
         film.fillStyle = 'black'
         film.globalAlpha = 1 - Math.exp(-dt * 2.9)
         film.fillRect(0, 0, 960, 540)
@@ -192,7 +210,7 @@ class Glass {
         }
         field.globalAlpha = 1
         if (wiping) {
-            const theta = angle(this.cycle)
+            const theta = angle(blade.phase)
             field.save()
             field.lineCap = 'round'
             for (const [i, x] of pivots.entries()) {
@@ -200,7 +218,7 @@ class Glass {
                     dx = Math.cos(theta) * radius,
                     dy = Math.sin(theta) * radius
                 // A broken ridge of water travels immediately ahead of the blade.
-                const side = ((this.cycle < 0.5 ? 1 : -1) * 6) / radius
+                const side = ((blade.phase < 0.5 ? 1 : -1) * 6) / radius
                 const load = this.blades[i]
                 for (let j = 0; j < load.length; j++) {
                     if (load[j] < 0.03) continue
@@ -230,8 +248,8 @@ class Glass {
                 field.stroke()
             }
             field.restore()
-            if (this.cycle >= 1) {
-                this.cycle = 0
+            if (blade.phase >= 1) {
+                blade.phase = 0
                 for (const blade of this.blades) blade.fill(0)
                 this.rest = wiper === 'Auto' ? Math.max(0, 2.4 - 4 * rain) : 0
             }
@@ -240,13 +258,11 @@ class Glass {
     }
 }
 
-// Resolve once after film grading. Only motor-vehicle windscreen views in rain
-// need a sampleable scene; leave the normal street and map pipelines untouched.
-export function windshield(renderer: WebGPURenderer, scene: Scene, camera: Camera, image?: Node) {
+// High quality can composite in the existing SMAA output pass. On dry frames
+// the uniform branch skips all refraction taps and there is no canvas upload.
+export function windshield(source: TextureNode) {
     const glass = new Glass()
-    const direct = image ? undefined : pass(scene, camera)
-    const capture = image ? rtt(image, null, null, { depthBuffer: false }) : undefined
-    const source = capture ?? direct!.getTextureNode()
+    const enabled = uniform(0)
     const p = uv()
     const field = texture(glass.map, p)
     const dx = vec2(1 / 960, 0),
@@ -278,17 +294,20 @@ export function windshield(renderer: WebGPURenderer, scene: Scene, camera: Camer
         .add(blur.mul(fringe.mul(0.55)))
         .add(reflection.mul(rim))
     const result = vec4(mix(water, vec3(0.009, 0.012, 0.015), field.b), 1)
-    const pipeline = new RenderPipeline(
-        renderer,
-        image ? renderOutput(result, NoToneMapping, renderer.outputColorSpace) : result,
-    )
-    if (image) pipeline.outputColorTransform = false
+    const output = Fn(() => {
+        const color = source.toVar()
+        If(enabled.greaterThan(0), () => color.assign(result))
+        return color
+    })()
     let last = -1,
         owner = '',
         previousWeather = -1,
         dry = 0
     return {
-        render(id: string, time: number, speed: number, aspect: number, spray: number) {
+        output,
+        enabled,
+        blade: glass.blade,
+        update(id: string, time: number, speed: number, aspect: number, spray: number) {
             const wiper = useCamera.getState().wiper
             const wet = sky.rain + spray > 0.005 || wiper === 'Fast wipe' || wiper === 'Slow wipe'
             if (id !== owner || time < last || time - last > 1) {
@@ -306,12 +325,30 @@ export function windshield(renderer: WebGPURenderer, scene: Scene, camera: Camer
                 if (!wet) dry += dt
                 last = time
             }
-            pipeline.render()
+            enabled.value = 1
             return true
         },
+        dispose: () => glass.map.dispose(),
+    }
+}
+
+// Without SMAA there is no resolved colour buffer. Allocate one on the
+// first wet drive, and stop rendering into it as soon as the glass dries.
+export function rainPipeline(renderer: WebGPURenderer, scene: Scene, camera: Camera, image?: Node) {
+    const direct = image ? undefined : pass(scene, camera)
+    const capture = image ? rtt(image, null, null, { depthBuffer: false }) : undefined
+    const glass = windshield(capture ?? direct!.getTextureNode())
+    const pipeline = new RenderPipeline(
+        renderer,
+        image ? renderOutput(glass.output, NoToneMapping, renderer.outputColorSpace) : glass.output,
+    )
+    if (image) pipeline.outputColorTransform = false
+    return {
+        glass,
+        render: () => pipeline.render(),
         dispose() {
             pipeline.dispose()
-            glass.map.dispose()
+            glass.dispose()
             capture?.dispose()
             direct?.dispose()
         },

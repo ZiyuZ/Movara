@@ -1,6 +1,6 @@
 import type { Frame, ContactImpact, ActiveContact } from '@/generated'
 
-import { recorder } from './recorder'
+import { recorder, sampleAt } from './recorder'
 const stopped = (f: Frame) => f.paused || f.waiting_for_view || f.faulted
 const interval = 125
 // References only (the recorder owns the snapshots). Keep enough history to
@@ -106,14 +106,11 @@ export const frameBuffer = {
             for (let i = 1; i < slots.length; i++) {
                 const left = slots[(head + slots.length - i) % slots.length]
                 if (!left) break
-                if (presented >= left.sim_time) {
-                    const alpha = (presented - left.sim_time) / (right.sim_time - left.sim_time)
-                    return { from: left, to: right, alpha }
-                }
+                if (presented >= left.sim_time) return sampleAt(left, right, presented)
                 right = left
             }
         }
-        return { from: right, to: right, alpha: 1 }
+        return sampleAt(right, right, right.sim_time)
     },
     latest: () => recorder.selected() ?? slots[head],
     read: () => published,

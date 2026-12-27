@@ -40,8 +40,14 @@ for name in ("HarborAvenue", "RoadLab", "ConflictLab"):
             "x": -80.75,
             "y": -133,
         }
+        # Same approach, two cars 20 m apart. The front car brakes at t = 1 s.
+        rear = next(
+            p for p in lab["traffic"]["current"]["plans"] if p["name"] == "前车急刹 · 反应 1.6 s"
+        )
+        for i, vehicle in enumerate(rear["population"]["vehicles"]):
+            vehicle["start"] = {**crossing["population"]["vehicles"][0]["start"], "y": -133 + 20 * i}
         project["traffic"] = {
-            "current": {"active": 0, "plans": [plan, crossing]}, "undo": [], "redo": []
+            "current": {"active": 0, "plans": [plan, crossing, rear]}, "undo": [], "redo": []
         }
     elif name == "ConflictLab":
         current = project["traffic"]["current"]

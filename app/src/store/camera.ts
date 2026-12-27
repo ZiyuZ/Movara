@@ -96,6 +96,7 @@ export function selectEntity(entityId: number, clicks = 1) {
 
 // Camera readouts are mutated in the render loop without notifying React.
 export const readouts = {
+    mirror: null as HTMLDivElement | null,
     needle: null as SVGSVGElement | null,
     scale: null as HTMLDivElement | null,
 }

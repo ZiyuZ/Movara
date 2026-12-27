@@ -18,4 +18,4 @@ Open the [local workbench](http://127.0.0.1:5173/) and choose a map from the pro
 
 ## License
 
-The code is licensed under [Apache License 2.0](LICENSE). See [asset credits](app/public/assets/cc0/CREDITS.md) for the included models and textures.
+The code is licensed under [Apache License 2.0](LICENSE). See the credits for [CARLA characters and cars](app/public/assets/carla/CREDITS.md) and [CC0 models and textures](app/public/assets/cc0/CREDITS.md).

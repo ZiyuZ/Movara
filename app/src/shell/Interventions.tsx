@@ -102,7 +102,7 @@ export function Collision({ data, compact = false }: { data: WorkspaceData; comp
             </span>
             {impact && (
                 <span>
-                    Δv {impact.relative_speed_mps.toFixed(1)} m/s · {impact.time_s.toFixed(2)} s
+                    {t('Closing speed at impact')} {(impact.relative_speed_mps * 3.6).toFixed(1)} km/h · {impact.time_s.toFixed(2)} s
                 </span>
             )}
             <Button

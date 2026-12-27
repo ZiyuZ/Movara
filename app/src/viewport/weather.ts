@@ -1,6 +1,11 @@
+import { reduceMotion } from '@/lib/reveal'
+import { useEffect, useRef } from 'react'
+import { useCamera } from '@/store/camera'
+import { usePreparation, type EffectPhase } from '@/store/loading'
+import { submitted } from './transition'
 import { useFrame } from '@react-three/fiber'
 import { MathUtils, Mesh, MeshStandardMaterial, type Texture, type Group } from 'three'
-import { MeshStandardNodeMaterial } from 'three/webgpu'
+import { MeshStandardNodeMaterial, type WebGPURenderer } from 'three/webgpu'
 import {
     materialColor,
     mix,
@@ -54,27 +59,53 @@ export function lowBeamsOn() {
 const defaults = { ...sky }
 export const snowCover = uniform(0),
     sandCover = uniform(0)
-const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
 let run: string | undefined
-const listeners = new Set<() => void>()
-export function subscribeWeather(fn: () => void) {
-    listeners.add(fn)
-    return () => {
-        listeners.delete(fn)
-    }
-}
 export function precipitationMask() {
     return Number(sky.rain > 0.001) + 2 * Number(sky.snow > 0.001)
 }
 
+function effectFor(env: EnvironmentState | undefined): EffectPhase | undefined {
+    const p = env?.precipitation
+    if (p && p !== 'None') {
+        if ('Rain' in p && p.Rain.intensity > 0)
+            return useCamera.getState().view === 'hood' ? 'Preparing windshield' : 'Preparing rain'
+        if ('Snow' in p && p.Snow.intensity > 0) return 'Preparing snow'
+    }
+    if (env && env.fog_visibility_m < 300) return 'Adjusting visibility'
+}
+
+// Report actual work (target received, uniforms updated, first frame submitted).
+// Never change the simulation clock for a purely visual transition.
 export function useStreetWeather(active: boolean) {
+    const previous = useRef<EffectPhase | undefined>(undefined)
+    useEffect(
+        () => () => {
+            usePreparation.setState({ effect: undefined })
+        },
+        [active],
+    )
     useFrame((_, dt) => {
         if (!active) return
         const frame = frameBuffer.latest(),
             env = frame?.snapshot.environment
         const instant = frame?.run_id !== run || useUI.getState().reviewing || reduceMotion.matches
         run = frame?.run_id
-        const alpha = instant ? 1 : 1 - Math.exp(-dt * 4.5)
+        const phase = effectFor(env)
+        const loading = usePreparation.getState()
+        if (previous.current !== phase || (instant && loading.effect)) {
+            const leavingGlass =
+                previous.current === 'Preparing windshield' && phase === 'Preparing rain'
+            previous.current = phase
+            if (phase && !leavingGlass && !instant && !loading.active && !loading.weather) {
+                usePreparation.setState({ effect: { phase, stage: 'requested' } })
+                // Paint the status before first-use GPU allocations.
+                return
+            }
+            if (loading.effect) usePreparation.setState({ effect: undefined })
+        } else if (loading.effect?.stage === 'requested') {
+            usePreparation.setState({ effect: { ...loading.effect, stage: 'rendering' } })
+        }
+        const alpha = instant ? 1 : 1 - Math.exp(-Math.min(dt, 0.1) * 3.6)
         function approach(current: number, target: number) {
             return Math.abs(target - current) < 0.0001
                 ? target
@@ -85,9 +116,13 @@ export function useStreetWeather(active: boolean) {
             if (key === 'sun_azimuth_deg') {
                 const delta = MathUtils.euclideanModulo(target - sky[key] + 180, 360) - 180
                 sky[key] = MathUtils.euclideanModulo(approach(sky[key], sky[key] + delta), 360)
+            } else if (key === 'fog_visibility_m' && !instant) {
+                // Equal ratios of visual range, rather than a sudden wall at the
+                // end of a 2000 m → 65 m fade. Keep the clear near zone valid.
+                sky[key] = Math.exp(approach(Math.log(sky[key]), Math.log(target)))
             } else sky[key] = approach(sky[key], target)
         }
-        const before = precipitationMask()
+        sky.fog_start_m = Math.min(sky.fog_start_m, sky.fog_visibility_m * 0.999)
         const p = env?.precipitation
         const amounts = p && p !== 'None' ? p : null
         sky.rain = approach(sky.rain, amounts && 'Rain' in amounts ? amounts.Rain.intensity : 0)
@@ -98,8 +133,19 @@ export function useStreetWeather(active: boolean) {
         )
         snowCover.value = sky.snow_cover
         sandCover.value = sky.sand_cover
-        if (before !== precipitationMask()) for (const listener of listeners) listener()
     }, -2)
+}
+
+export function finishWeatherFrame(gl: WebGPURenderer) {
+    const current = usePreparation.getState().effect
+    if (current?.stage !== 'rendering') return
+    const effect = { phase: current.phase, stage: 'submitted' as const }
+    usePreparation.setState({ effect })
+    const finish = () => {
+        if (usePreparation.getState().effect === effect)
+            usePreparation.setState({ effect: undefined })
+    }
+    void submitted(gl).then(finish, finish)
 }
 
 const patch = mx_noise_float(positionWorld.mul(0.62)).mul(0.33).add(0.89)

@@ -5,7 +5,6 @@ import {
     LinearFilter,
     MathUtils,
     Vector3,
-    type Texture,
 } from 'three'
 import type { Node } from 'three/webgpu'
 import {
@@ -100,11 +99,11 @@ export function streetLight(probes?: Visibility) {
 // clearcoat IBL. Keep the same PMREM for rays outside the weather camera.
 type EnvironmentContext = { getUV(): Node<'vec3'>; getTextureLevel(): Node<'float'> }
 export function environmentLight(
-    map: Texture,
+    fallback: (ray: Node<'vec3'>, rough: Node<'float'>) => Node<'vec3'>,
     skies?: Skies,
     weather?: Awaited<ReturnType<typeof makeWeather>>,
 ) {
-    const probe = pmremTexture(skies?.day ?? map)
+    const probe = skies && pmremTexture(skies.day)
     const dusk = skies && pmremTexture(skies.dusk)
     const daylight = uniform(1),
         cloud = uniform(0),
@@ -113,7 +112,7 @@ export function environmentLight(
         const ctx = context as EnvironmentContext
         const ray = ctx.getUV(),
             rough = ctx.getTextureLevel()
-        const base = dusk ? mix(dusk, probe, daylight) : probe
+        const base = dusk && probe ? mix(dusk, probe, daylight) : fallback(ray, rough)
         const reflected = mix(base, vec3(base.dot(vec3(0.213, 0.715, 0.072))), cloud.mul(0.66))
         if (!weather || ray === normalWorld) return reflected
         const live = weather.reflection(ray)
@@ -128,7 +127,7 @@ export function environmentLight(
             gain.value = 0.94 / Math.max(0.06, intensity)
         },
         dispose() {
-            probe.dispose()
+            probe?.dispose()
             dusk?.dispose()
         },
     }

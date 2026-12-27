@@ -1,4 +1,3 @@
-import { useStreetAudio } from '@/audio/useStreetAudio'
 import { WebGPURenderer } from 'three/webgpu'
 import { wetLights } from './wetLights'
 import { Bridges } from './Bridges'
@@ -8,9 +7,9 @@ import { CityEnvironment, Trees } from './CityEnvironment'
 import { useCamera } from '@/store/camera'
 import { usePreferences } from '@/store/preferences'
 import { usePreparation } from '@/store/loading'
-import { useLayoutEffect, useCallback, useState, useMemo } from 'react'
+import { useLayoutEffect, useCallback, useRef, useState, useMemo } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
-import { Mesh, MeshStandardMaterial, type PerspectiveCamera } from 'three'
+import { Mesh, MeshStandardMaterial, type Object3D, type PerspectiveCamera } from 'three'
 import { sky, useStreetWeather } from './weather'
 import { twilight } from './streetscape'
 import { RoadNetworkMesh, type MapProps, type Layers } from './RoadNetworkMesh'
@@ -39,9 +38,9 @@ export default function Street3DLayer({
         onPresented?: () => void
         projectName?: string
     }) {
+    const hiddenBody = useRef<Object3D | undefined>(undefined)
     const [stage, setStage] = useState(0)
     useStreetWeather(active || stage === 6)
-    useStreetAudio(active, center)
     const gl = useThree((s) => s.gl)
     const quality = usePreferences((s) => s.lighting)
     const detailed = quality !== 'performance'
@@ -183,6 +182,7 @@ export default function Street3DLayer({
                     </>
                 )}
                 <DynamicActors
+                    hiddenBody={hiddenBody}
                     reflections={reflections}
                     center={center}
                     active={active}
@@ -192,6 +192,8 @@ export default function Street3DLayer({
             </group>
             {stage >= 6 && (
                 <SceneAtmosphere
+                    hiddenBody={hiddenBody}
+                    center={center}
                     active={active || preparing}
                     preparing={preparing}
                     compiled={compiled}

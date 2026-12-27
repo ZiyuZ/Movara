@@ -14,6 +14,9 @@ if (import.meta.hot) import.meta.hot.dispose(detach)
 export function sampleForRender() {
     return current
 }
+export function indicatorLit(time: number) {
+    return time % 1 < 0.52
+}
 export function angle(from: number, to: number, alpha: number) {
     return from + Math.atan2(Math.sin(to - from), Math.cos(to - from)) * alpha
 }

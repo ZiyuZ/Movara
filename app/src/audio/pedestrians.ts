@@ -1,3 +1,5 @@
+import { noiseBurst } from './transient'
+
 // Resonant bands approximate the changing vowels of indistinct speech.
 // No recordings, words or speech synthesis service are used.
 const vowels = [
@@ -74,13 +76,8 @@ export function footstep(
     gain: number,
     pan: number,
 ) {
-    const now = ctx.currentTime
-    const shoe = new AudioBufferSourceNode(ctx, { buffer: noise })
-    const sole = new BiquadFilterNode(ctx, { frequency: 1100, Q: 3 })
-    const level = new GainNode(ctx, { gain: 0 })
-    shoe.connect(sole).connect(level).connect(new StereoPannerNode(ctx, { pan })).connect(bus)
-    sole.frequency.exponentialRampToValueAtTime(195, now + 0.055)
-    level.gain.linearRampToValueAtTime(gain, now + 0.007)
-    level.gain.exponentialRampToValueAtTime(0.0001, now + 0.115)
-    shoe.start(now, Math.random() * (noise.duration - 0.13), 0.13)
+    const output = new StereoPannerNode(ctx, { pan })
+    output.connect(bus)
+    const offset = Math.random() * (noise.duration - 0.13)
+    noiseBurst(output, noise, ctx.currentTime, offset, gain, 0.115, 1100, 195, 'lowpass', 3, 0.007)
 }

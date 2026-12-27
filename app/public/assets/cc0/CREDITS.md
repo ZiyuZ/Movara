@@ -22,7 +22,7 @@ The four street meshes use simplified geometry, MikkTSpace tangents and WebP mat
 
 ## Near-field actors
 
-The following [tevy assets](https://tevy.dev/models.json) are [CC0 1.0](https://creativecommons.org/publicdomain/zero/). The lightweight files in `actors/` use each model’s v1 LOD1 GLB. The three cars in `actors/detail/` use the same sources at v1 LOD0 with full interiors, body occlusion maps, tyre normals and the sedan’s paint texture. Both levels have fitted running lights, brake lights, indicators and reversing lights.
+The following [tevy assets](https://tevy.dev/models.json) are [CC0 1.0](https://creativecommons.org/publicdomain/zero/). The lightweight files in `actors/` use each model’s v1 LOD1 GLB. The three cars in `actors/detail/` use the same sources at v1 LOD0 with full interiors, body occlusion maps, tyre normals and the sedan’s paint texture. Both levels have fitted running lights, brake lights, indicators and reversing lights. The front left door, glass and mirror share a hinge. Each material stores its moving triangles from the `doorStart` index onward. `DriverSeat` carries the hinge position and inner panel dimensions.
 
 | Source | Local file | Preparation |
 | --- | --- | --- |
@@ -30,12 +30,6 @@ The following [tevy assets](https://tevy.dev/models.json) are [CC0 1.0](https://
 | [Five-Door Hatchback](https://tevy.dev/models/hatchback) | `hatchback.glb` | Paint, wheels, driver anchor and split lamp lenses |
 | [Mid-Size SUV](https://tevy.dev/models/suv) | `suv.glb` | Paint, wheels, driver anchor and split lamp lenses |
 | [City Bicycle](https://tevy.dev/models/city-bicycle) | `city-bicycle.glb` | Riding configuration with saddle, crank and handlebar anchors |
-| [Casual Walker](https://tevy.dev/models/casual-walker) | `casual-walker.glb` | Pedestrian and driver |
-| [Dog Walker](https://tevy.dev/models/dog-walker) | `dog-walker.glb` | Pedestrian and driver |
-| [Hiker](https://tevy.dev/models/hiker) | `hiker.glb` | Pedestrian |
-| [Cyclist](https://tevy.dev/models/cyclist) | `cyclist.glb` | Rider |
-
-The human rigs use normalized joint names, a garment tint mask, the original idle and walking motions, and a running variant derived from the walking cycle. The files use meshopt compression and WebP textures where applicable.
 
 ## Urban fleet
 

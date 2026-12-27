@@ -1,18 +1,24 @@
-import { useLayoutEffect, useRef, useMemo, useState } from 'react'
+import { reduceMotion } from '@/lib/reveal'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { MathUtils, Scene, Vector2, type Camera } from 'three'
 import { MeshBasicNodeMaterial, QuadMesh, RenderTarget, type WebGPURenderer } from 'three/webgpu'
 
+// Retain progress on reversal and cap the jump after a slow GPU frame.
+export function advanceFade(amount: number, show: boolean, dt: number, seconds: number) {
+    if (reduceMotion.matches) return Number(show)
+    const delta = Math.min(dt / seconds, 0.5)
+    return MathUtils.clamp(amount + (show ? delta : -delta), 0, 1)
+}
+
 export function useLevelTransition(street: boolean) {
-    const reduced = useMemo(() => matchMedia('(prefers-reduced-motion: reduce)'), [])
     const amount = useRef(0)
     const [leaving, retain] = useState(false)
     useLayoutEffect(() => {
         if (street) retain(true)
     }, [street])
     useFrame((_, dt) => {
-        const delta = reduced.matches ? 1 : Math.min(dt / 0.5, 0.5)
-        amount.current = MathUtils.clamp(amount.current + (street ? delta : -delta), 0, 1)
+        amount.current = advanceFade(amount.current, street, dt, 0.5)
         if (leaving && !amount.current) retain(false)
     }, -0.25)
     return { amount, active: street || leaving }

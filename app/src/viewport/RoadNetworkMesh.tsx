@@ -74,9 +74,7 @@ export function RoadNetworkMesh({
         const env = sky
         darkness.value = twilight(env?.sun_elevation_deg ?? 56)
         const frame = sampleForRender()
-        seconds.value = frame
-            ? MathUtils.lerp(frame.from.sim_time, frame.to.sim_time, frame.alpha)
-            : clock.elapsedTime
+        seconds.value = frame?.time ?? clock.elapsedTime
         rain.value = env.rain
         wet.value = env?.road_wetness ?? 0
         water.value = env?.puddle_cover ?? 0
