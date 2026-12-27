@@ -44,8 +44,9 @@ jobs:
             test -s "$part/index.html"
             if [[ "$part" == demo ]]; then
               test -s demo/engine/movara_wasm_bg.wasm
-              # The home page's cache key follows the Demo, even on a Demo-only release.
-              sed -i -E "s|/demo/\\?v=[0-9a-f]{10}|/demo/?v=${sha:0:10}|g" docs/index.html docs/assets/index.md.*.js
+              # Update both the static pages and their hydration data in every language.
+              find docs -type f \( -name index.html -o -name '*index.md.*.js' \) \
+                -exec sed -i -E "s|/demo/\\?v=[0-9a-f]{10}|/demo/?v=${sha:0:10}|g" {} +
             fi
           done
           mv demo docs/demo

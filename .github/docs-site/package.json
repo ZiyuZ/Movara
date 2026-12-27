@@ -6,6 +6,7 @@
     "docs:build": "bun prepare.mjs && bun --bun run vitepress build && bun anchors.mjs"
   },
   "devDependencies": {
+    "@vueuse/core": "12.8.2",
     "vitepress": "1.6.4"
   }
 }

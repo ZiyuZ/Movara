@@ -26,6 +26,7 @@
     margin-top: 10px;
     color: var(--vp-c-text-1);
     font-size: clamp(1.6rem, 2.65vw, 2.25rem);
+    text-wrap: balance;
     letter-spacing: 0;
     line-height: 1.35;
 }
@@ -102,19 +103,109 @@
 
 .home-intro figure {
     position: relative;
+    min-width: 0;
     margin: 0;
 }
 
-.home-intro figcaption {
+.home-intro .home-shot {
+    display: grid;
+    touch-action: pan-y pinch-zoom;
+    background-color: #102433;
+}
+
+.home-intro img {
+    grid-area: 1 / 1;
+    aspect-ratio: 960 / 473;
+    object-fit: cover;
+}
+
+.home-intro img[aria-hidden="true"] {
+    opacity: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .home-intro img {
+        transition: opacity .45s ease-in-out;
+    }
+}
+
+.home-intro figcaption,
+.home-controls {
     position: absolute;
     bottom: 12px;
-    left: 14px;
-    pointer-events: none;
-    background: rgb(11 32 46 / 78%);
     color: white;
-    padding: 2px 9px;
-    border-radius: 4px;
     font-size: 0.8125rem;
+}
+
+.home-intro figcaption,
+.home-controls > * {
+    background: rgb(11 32 46 / 82%);
+    border-radius: 5px;
+}
+
+.home-intro figcaption {
+    left: 12px;
+    pointer-events: none;
+    padding: 4px 10px;
+}
+
+.home-controls {
+    right: 12px;
+    display: flex;
+    gap: 8px;
+}
+
+.home-pager {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.home-pager > span {
+    min-width: 4ch;
+    text-align: center;
+    white-space: nowrap;
+    line-height: 1;
+    text-box: trim-both cap alphabetic;
+    font-weight: 600;
+    font-variant-numeric: lining-nums tabular-nums;
+}
+
+.home-controls button {
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    color: inherit;
+    border-radius: 5px;
+}
+
+.home-controls button:hover {
+    background-color: #345365;
+}
+
+.home-controls svg {
+    display: block;
+    width: 18px;
+    height: 18px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+}
+
+@media (pointer: coarse) {
+    .home-controls button {
+        width: 44px;
+        height: 44px;
+    }
+}
+
+@media (max-width: 380px) {
+    .home-intro figcaption {
+        display: none;
+    }
 }
 
 .home-guides {
@@ -154,6 +245,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    column-gap: 16px;
     flex-wrap: wrap;
     padding: 16px 24px;
     border-radius: 8px;
@@ -177,6 +269,7 @@
     .home-intro small {
         display: block;
         margin-top: 8px;
+        text-wrap: balance;
         color: var(--vp-c-text-2);
     }
 }
@@ -196,5 +289,9 @@
 @media (max-width: 345px) {
     .home-intro br {
         display: none;
+    }
+
+    .home-actions a {
+        padding: 0 14px;
     }
 }

@@ -17,10 +17,13 @@ for (const source of sources) {
             && !basename(file).endsWith('-task-prompt.md'),
     });
 }
-const home = await readFile(new URL('./home.md', import.meta.url), 'utf8');
 const version = process.env.GITHUB_SHA?.slice(0, 10);
-await writeFile(resolve(target, 'index.md'),
-    version ? home.replace('link: /demo/', `link: /demo/?v=${version}`) : home);
+await mkdir(resolve(target, 'en'), { recursive: true });
+for (const [file, page] of [['home.md', 'index.md'], ['home.en.md', 'en/index.md']]) {
+    const home = await readFile(new URL(file, import.meta.url), 'utf8');
+    await writeFile(resolve(target, page),
+        version ? home.replace('link: /demo/', `link: /demo/?v=${version}`) : home);
+}
 await mkdir(resolve(target, 'public'), { recursive: true });
 await copyFile(resolve(root, 'docs/assets/movara.svg'), resolve(target, 'public/logo.svg'));
 await copyFile(resolve(root, 'LICENSE'), resolve(target, 'public/LICENSE.txt'));

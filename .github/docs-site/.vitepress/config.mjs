@@ -96,10 +96,39 @@ const enDocs = [{
     ],
 }];
 
+const editLink = ({ relativePath }) => {
+    const source = {
+        'index.md': '.github/docs-site/home.md',
+        'en/index.md': '.github/docs-site/home.en.md',
+    }[relativePath] || relativePath;
+    return 'https://github.com/ZiyuZ/Movara/edit/main/' + source;
+};
+
 const config = defineConfig({
     lang: 'zh-CN',
     title: 'Movara',
     description: '道路交通仿真与驾驶实验',
+    locales: {
+        en: {
+            lang: 'en',
+            label: 'English',
+            description: 'Traffic simulation and driving experiments',
+            themeConfig: {
+                nav: [
+                    link('User guide', 'docs/en/README'),
+                    { text: '简体中文', link: '/' },
+                ],
+                outline: { level: [2, 3], label: 'On this page' },
+                docFooter: { prev: 'Previous page', next: 'Next page' },
+                sidebarMenuLabel: 'Menu',
+                returnToTopLabel: 'Return to top',
+                darkModeSwitchLabel: 'Appearance',
+                lightModeSwitchTitle: 'Switch to light theme',
+                darkModeSwitchTitle: 'Switch to dark theme',
+                editLink: { pattern: editLink, text: 'Edit this page on GitHub' },
+            },
+        },
+    },
     base,
     head: [['link', { rel: 'icon', type: 'image/svg+xml', href: `${base}logo.svg` }]],
     srcDir: resolve(workspace, 'project/content'),
@@ -150,7 +179,7 @@ const config = defineConfig({
                 link('场景与道路规则', 'docs/zh/scene/README'),
                 ...development,
             ] },
-            link('English', 'docs/en/README'),
+            { text: 'English', link: '/en/' },
         ],
         sidebar: {
             '/docs/en/': enDocs,
@@ -167,11 +196,7 @@ const config = defineConfig({
         lightModeSwitchTitle: '切换到浅色主题',
         darkModeSwitchTitle: '切换到深色主题',
         socialLinks: [{ icon: 'github', link: 'https://github.com/ZiyuZ/Movara' }],
-        editLink: {
-            pattern: ({ relativePath }) => 'https://github.com/ZiyuZ/Movara/edit/main/'
-                + (relativePath === 'index.md' ? '.github/docs-site/home.md' : relativePath),
-            text: '在 GitHub 上编辑本页',
-        },
+        editLink: { pattern: editLink, text: '在 GitHub 上编辑本页' },
         search: {
             provider: 'local',
             options: {

@@ -14,7 +14,9 @@ The demo starts in **Quality** mode. If motion stutters, select **Smooth** in th
 
 Use the bicycle or footprint icon on the driving bar to follow a cyclist or pedestrian. Click **Take Over** and steer with A/D. On a bike, W pedals and S brakes. On foot, W walks forward, Shift + W runs and S steps back. **Hand Back** resumes automatic movement on the current path.
 
-Select a car, switch to **Drive** and click **Take Over**. Use **Chase** to see the car and its surroundings or **Hood** to look ahead. In **Hood** view, the center mirror shows traffic behind you. The side mirrors cover the adjacent lanes. Use **Rear-view mirrors** on the driving bar to toggle all three. Click **Weather** to change conditions without leaving the car.
+Select a car, switch to **Drive** and click **Take Over**. Use **Chase** to see the car and its surroundings or **Hood** to look ahead. In **Hood** view, the center mirror shows traffic behind you. The side mirrors cover the adjacent lanes. Use **Rear-view mirrors** on the driving bar to toggle all three.
+
+To try driving in rain, switch to **Hood**, open **Weather** and choose **Rain**. The wipers start automatically in **Auto** mode. Press B to change their speed.
 
 | Action | Keys |
 | --- | --- |
@@ -37,7 +39,15 @@ Click to select an object and double-click to focus it. Enter a number and press
 
 In **Traffic**, duplicate a plan. Change the green time for one approach while keeping the traffic volumes and random seed the same. Use **Run this plan** for each plan. Compare the number of stopped vehicles at the same simulation time in **Telemetry**.
 
-To investigate a close call, open **Conflict Lab** from the project menu. In **Traffic**, open **Safety study**, choose **All plans** and click **Run trials**. Check which events ran before comparing the results. Export the table as CSV.
+## Compare reaction times
+
+How much difference does half a second make when the car ahead brakes hard?
+
+1. Open **Conflict Lab** from the project menu. In **Traffic**, select the first hard-braking plan, labeled **0.4 s**.
+2. Open **Safety study** and choose **Sweep reaction delay** under **Plans**. Set **Start value** to 0.4, **End value** to 0.9 and **Levels** to 2. Use the same seed for both runs.
+3. Click **Run trials**. Check that the braking event ran in both trials. Compare the time of first impact and the minimum predicted time to collision (**Min TTC**).
+
+Choose **All plans** to compare the other scenarios. Export the results as CSV before starting a new study.
 
 ## Review a run
 

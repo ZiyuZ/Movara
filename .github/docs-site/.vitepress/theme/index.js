@@ -44,14 +44,13 @@ function installImageLightbox() {
         if (overlay) return;
         overlay = document.createElement('dialog');
         overlay.className = 'movara-lightbox';
-        overlay.setAttribute('aria-label', '图片预览');
         overlay.innerHTML = `
             <div class="movara-lightbox-toolbar">
-                <button type="button" data-action="out" aria-label="缩小">−</button>
+                <button type="button" data-action="out">−</button>
                 <span class="movara-lightbox-zoom">100%</span>
-                <button type="button" data-action="in" aria-label="放大">+</button>
-                <button type="button" data-action="reset" aria-label="还原">1:1</button>
-                <button type="button" data-action="close" aria-label="关闭" autofocus>&times;</button>
+                <button type="button" data-action="in">+</button>
+                <button type="button" data-action="reset">1:1</button>
+                <button type="button" data-action="close" autofocus>&times;</button>
             </div>
             <div class="movara-lightbox-stage"></div>
             <div class="movara-lightbox-caption"></div>
@@ -118,6 +117,14 @@ function installImageLightbox() {
 
     function openTarget(target) {
         ensureOverlay();
+        const labels = document.documentElement.lang.startsWith('en')
+            ? { preview: 'Image preview', out: 'Zoom out', in: 'Zoom in', reset: 'Reset zoom', close: 'Close' }
+            : { preview: '图片预览', out: '缩小', in: '放大', reset: '还原', close: '关闭' };
+        overlay.setAttribute('aria-label', labels.preview);
+        for (const button of overlay.querySelectorAll('button[data-action]')) {
+            button.title = labels[button.dataset.action];
+            button.setAttribute('aria-label', button.title);
+        }
         stage.innerHTML = '';
         if (target.tagName.toLowerCase() === 'img') {
             const img = document.createElement('img');
@@ -149,7 +156,7 @@ function installImageLightbox() {
     }
 
     document.addEventListener('click', (event) => {
-        const img = event.target.closest('.home-shot')?.querySelector('img')
+        const img = event.target.closest('.home-shot')?.querySelector('img:not([aria-hidden="true"])')
             || event.target.closest('.vp-doc img');
         if (img && !img.closest('a')) {
             openTarget(img);
