@@ -1,5 +1,6 @@
 import DefaultTheme from 'vitepress/theme';
 import './style.css';
+import './home.css';
 
 function installImageLightbox() {
     if (typeof window === 'undefined' || window.__movaraLightboxInstalled) {
@@ -39,23 +40,18 @@ function installImageLightbox() {
         applyTransform();
     }
 
-    function close() {
-        if (!overlay) return;
-        overlay.classList.remove('is-open');
-        document.body.style.overflow = '';
-    }
-
     function ensureOverlay() {
         if (overlay) return;
-        overlay = document.createElement('div');
+        overlay = document.createElement('dialog');
         overlay.className = 'movara-lightbox';
+        overlay.setAttribute('aria-label', '图片预览');
         overlay.innerHTML = `
-            <div class="movara-lightbox-toolbar" role="toolbar" aria-label="Image controls">
-                <button type="button" data-action="out" title="Zoom out">-</button>
+            <div class="movara-lightbox-toolbar">
+                <button type="button" data-action="out" aria-label="缩小">−</button>
                 <span class="movara-lightbox-zoom">100%</span>
-                <button type="button" data-action="in" title="Zoom in">+</button>
-                <button type="button" data-action="reset" title="Reset view">1:1</button>
-                <button type="button" data-action="close" title="Close (Esc)">&times;</button>
+                <button type="button" data-action="in" aria-label="放大">+</button>
+                <button type="button" data-action="reset" aria-label="还原">1:1</button>
+                <button type="button" data-action="close" aria-label="关闭" autofocus>&times;</button>
             </div>
             <div class="movara-lightbox-stage"></div>
             <div class="movara-lightbox-caption"></div>
@@ -71,16 +67,15 @@ function installImageLightbox() {
                 if (action === 'in') setScale(scale * 1.25);
                 else if (action === 'out') setScale(scale / 1.25);
                 else if (action === 'reset') resetView();
-                else if (action === 'close') close();
+                else if (action === 'close') overlay.close();
                 return;
             }
             if (event.target === overlay || event.target === stage) {
-                close();
+                overlay.close();
             }
         });
 
         overlay.addEventListener('wheel', (event) => {
-            if (!overlay.classList.contains('is-open')) return;
             event.preventDefault();
             const factor = event.deltaY < 0 ? 1.15 : 1 / 1.15;
             setScale(scale * factor);
@@ -111,10 +106,9 @@ function installImageLightbox() {
         stage.addEventListener('pointercancel', stopDrag);
         stage.addEventListener('dblclick', resetView);
 
-        window.addEventListener('keydown', (event) => {
-            if (!overlay.classList.contains('is-open')) return;
-            if (event.key === 'Escape') close();
-            else if (event.key === '+' || event.key === '=') setScale(scale * 1.25);
+        overlay.addEventListener('keydown', (event) => {
+            if (event.ctrlKey || event.metaKey) return;
+            if (event.key === '+' || event.key === '=') setScale(scale * 1.25);
             else if (event.key === '-') setScale(scale / 1.25);
             else if (event.key === '0') resetView();
         });
@@ -151,12 +145,12 @@ function installImageLightbox() {
         }
         stage.appendChild(content);
         resetView();
-        overlay.classList.add('is-open');
-        document.body.style.overflow = 'hidden';
+        overlay.showModal();
     }
 
     document.addEventListener('click', (event) => {
-        const img = event.target.closest('.vp-doc img');
+        const img = event.target.closest('.home-shot')?.querySelector('img')
+            || event.target.closest('.vp-doc img');
         if (img && !img.closest('a')) {
             openTarget(img);
             return;

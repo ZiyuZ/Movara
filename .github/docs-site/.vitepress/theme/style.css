@@ -14,15 +14,6 @@
     --vp-c-brand-soft: rgba(125, 204, 196, 0.14);
 }
 
-.VPHome .VPHero {
-    padding-top: clamp(56px, 19svh, 240px);
-}
-
-.VPHero .text,
-.VPHero .tagline {
-    text-wrap: balance;
-}
-
 .VPNavBarTitle .logo {
     padding: 3px;
     background: #f8fafc;
@@ -65,18 +56,24 @@
     font-size: 14px;
 }
 
+html:has(.movara-lightbox[open]) {
+    overflow: hidden;
+}
+
 .movara-lightbox {
-    position: fixed;
-    inset: 0;
-    z-index: 9999;
-    display: none;
-    background: rgba(12, 16, 22, 0.86);
-    backdrop-filter: blur(4px);
+    padding: 0;
+    border: none;
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    max-height: none;
+    background: transparent;
     user-select: none;
 }
 
-.movara-lightbox.is-open {
-    display: block;
+.movara-lightbox::backdrop {
+    background: rgba(12, 16, 22, 0.86);
+    backdrop-filter: blur(4px);
 }
 
 .movara-lightbox-toolbar {
@@ -96,8 +93,8 @@
 }
 
 .movara-lightbox-toolbar button {
-    min-width: 30px;
-    height: 28px;
+    min-width: 40px;
+    height: 40px;
     padding: 0 8px;
     border: 1px solid rgba(255, 255, 255, 0.16);
     border-radius: 6px;
@@ -126,6 +123,7 @@
     justify-content: center;
     overflow: hidden;
     cursor: grab;
+    touch-action: none;
 }
 
 .movara-lightbox-stage.is-dragging {
