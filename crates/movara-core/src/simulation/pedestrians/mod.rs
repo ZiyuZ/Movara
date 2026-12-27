@@ -116,12 +116,17 @@ fn sudden_cross_priority(ego: Pose3, position: Vec3) -> (bool, f64) {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct SuddenCrossing {
     start: Vec3,
-    start_yaw: f64,
     pub(super) end: Vec3,
     sidewalk: usize,
     station: f64,
     length: f64,
     progress: f64,
+}
+
+impl SuddenCrossing {
+    pub(super) fn heading(self) -> f64 {
+        (self.end.y - self.start.y).atan2(self.end.x - self.start.x)
+    }
 }
 
 use super::WalkingPath;

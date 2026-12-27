@@ -29,6 +29,7 @@ import type {
 } from '@/generated'
 
 import * as local from '@/wasm/transport'
+import { fileBody } from './projectFile'
 
 export const apiBase = new URL('/api/', import.meta.env.VITE_SERVER_URL || window.location.origin)
 
@@ -59,7 +60,7 @@ async function request(path: string, method = 'GET', body?: RequestBody, signal?
               method,
               signal,
               headers: body ? { 'Content-Type': 'application/json' } : undefined,
-              body: JSON.stringify(body),
+              body: body instanceof File ? await fileBody(body) : JSON.stringify(body),
           })
     if (!response.ok) {
         const detail = response.headers.get('content-type')?.includes('application/json')
@@ -82,11 +83,17 @@ async function post<T>(path: string, input: RequestBody): Promise<T> {
     return (await request(path, 'POST', input)).json()
 }
 
+function checkSeed(value: number) {
+    if (!Number.isSafeInteger(value))
+        throw new InvalidRequest('Choose a random seed up to 9007199254740991')
+}
+
 export async function safetyTrial(
     id: string,
     input: TrialRequest,
     signal: AbortSignal,
 ): Promise<TrialResult> {
+    checkSeed(input.seed)
     return (await request(`projects/${id}/safety-trial`, 'POST', input, signal)).json()
 }
 export const health = () => get<HealthResponse>('health')
@@ -112,6 +119,7 @@ export async function deleteSession(id: string) {
 const plansPath = (id: string) => `projects/${id}/traffic-plans`
 export const getTrafficPlans = (id: string) => get<TrafficPlansState>(plansPath(id))
 export async function putTrafficPlans(id: string, input: TrafficWrite): Promise<TrafficPlansState> {
+    for (const plan of input.plans.plans) checkSeed(plan.seed)
     return (await request(plansPath(id), 'PUT', input)).json()
 }
 export const moveTrafficHistory = (id: string, input: HistoryRequest) =>

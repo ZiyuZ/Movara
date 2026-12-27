@@ -1,7 +1,7 @@
 //! A single task owns the simulation clock, the world and publication order.
 use crate::{protocol::*, scenario::InitialState, ws::Output};
 use axum::extract::ws::Utf8Bytes;
-use movara_core::{Command, CompiledMap, ControlMode, EgoControl, Session};
+use movara_core::{Command, CompiledMap, ControlMode, Session};
 use std::{collections::HashMap, sync::Arc, time::Duration};
 use tokio::{
     sync::{mpsc, oneshot, watch},
@@ -242,24 +242,10 @@ impl Runtime {
         if self.info.faulted {
             return;
         }
-        let Some(entity_id) = self.info.ego_entity_id else {
-            return;
-        };
-        if self
-            .latest
-            .borrow()
-            .snapshot
-            .entities
-            .iter()
-            .any(|e| e.id == entity_id && e.control_mode == ControlMode::ExternalControl)
-        {
-            match self.session.submit_command(Command::SetEgoControl {
-                entity_id,
-                control: EgoControl::default(),
-            }) {
-                Ok(_) => self.publish(None, None, false),
-                Err(e) => self.fault(&e.to_string()),
-            }
+        match self.session.release_input() {
+            Ok(true) => self.publish(None, None, false),
+            Ok(false) => (),
+            Err(e) => self.fault(&e.to_string()),
         }
     }
 
@@ -278,17 +264,10 @@ impl Runtime {
             request_id,
             message,
         } = input;
-        let run_id = match &message {
-            ClientMessage::GetSnapshot => {
-                self.send_snapshot(id, request_id);
-                return Ok(());
-            }
-            ClientMessage::Step { run_id, .. }
-            | ClientMessage::SetPaused { run_id, .. }
-            | ClientMessage::SetViewLoading { run_id, .. }
-            | ClientMessage::Reset { run_id }
-            | ClientMessage::SubmitCommand { run_id, .. } => *run_id,
-        };
+        if matches!(message, ClientMessage::GetSnapshot) {
+            self.send_snapshot(id, request_id);
+            return Ok(());
+        }
         if client.role == ClientRole::Observer {
             return Err("Observer is read-only".into());
         }
@@ -296,34 +275,20 @@ impl Runtime {
             client: id,
             request_id,
         });
-        if matches!(message, ClientMessage::Reset { .. }) {
-            return self.reset(run_id, reply).map(|_| ());
-        }
-        self.check_run(run_id)?;
-        if self.info.faulted {
-            return Err("Session faulted. Reset required".into());
-        }
+        self.info.check_message(&message)?;
         let result = match message {
+            ClientMessage::Reset { run_id } => return self.reset(run_id, reply).map(|_| ()),
             ClientMessage::Step { dt, .. } => {
-                if self.info.mode != Mode::Lockstep {
-                    return Err("Step requires lockstep mode".into());
-                }
                 let dt = dt.unwrap_or(self.info.dt);
                 period(dt)?;
                 self.step(dt, reply);
                 return Ok(());
             }
             ClientMessage::SetPaused { paused, .. } => {
-                if self.info.mode != Mode::Realtime {
-                    return Err("SetPaused requires realtime mode".into());
-                }
                 self.info.paused = paused;
                 None
             }
             ClientMessage::SetViewLoading { loading, .. } => {
-                if self.info.mode != Mode::Realtime {
-                    return Err("SetViewLoading requires realtime mode".into());
-                }
                 self.clients.get_mut(&id).unwrap().loading = loading;
                 self.info.waiting_for_view = self.clients.values().any(|c| c.loading);
                 None
@@ -345,24 +310,15 @@ impl Runtime {
                 self.input_owner = owner;
                 Some(result)
             }
-            _ => unreachable!(),
+            ClientMessage::GetSnapshot => unreachable!(),
         };
         self.publish(reply, result, false);
         Ok(())
     }
 
-    fn check_run(&self, expected: Uuid) -> Result<(), String> {
-        if self.info.run_id != expected {
-            return Err("Stale run_id".into());
-        }
-        Ok(())
-    }
-
     fn reset(&mut self, run_id: Uuid, reply: Option<ReplyTo>) -> Result<Snapshot, String> {
-        self.check_run(run_id)?;
         self.info
-            .restart(&self.spec.initial, &mut self.session)
-            .map_err(|e| e.to_string())?;
+            .restart(run_id, &self.spec.initial, &mut self.session)?;
         self.input_owner = None;
         for client in self.clients.values_mut() {
             client.loading = false;

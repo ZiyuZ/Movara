@@ -908,6 +908,7 @@ export const en = {
     'Mixed urban traffic': 'Mixed urban traffic',
     'Target vehicles': 'Target vehicles',
     'Target pedestrians': 'Target pedestrians',
+    'Choose a random seed up to 9007199254740991': 'Choose a random seed up to 9007199254740991',
     'Random seed': 'Random seed',
     'Driving model': 'Driving model',
     Model: 'Model',

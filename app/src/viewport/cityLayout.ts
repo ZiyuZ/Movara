@@ -1,6 +1,7 @@
 import { roadSections, openCorridors, protectedFrontage, stationBays, clearBay } from './cityBounds'
 import { Object3D, Matrix4, Color } from 'three'
-import { species, streetTree, type TreeSpecimen } from './foliage'
+import { species } from '../lib/streetFiles'
+import { streetTree, type TreeSpecimen } from './foliage'
 import { toThree } from '@/lib/coords'
 import type { MapProps } from './RoadNetworkMesh'
 import type { SitePlan } from './streetscape'

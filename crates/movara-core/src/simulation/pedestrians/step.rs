@@ -94,8 +94,7 @@ impl World {
                         .chain(pending.iter())
                         .any(|other| self.curb_reserved(pedestrian, other, crosswalk_id, curb));
                     if yield_curb {
-                        let space = (0.5
-                            * self.map.network.view.sidewalk_widths[pedestrian.sidewalk_index]
+                        let space = (self.map.sidewalks[pedestrian.sidewalk_index].half_width
                             - Pedestrian::RADIUS)
                             .max(0.);
                         curb.position.x -= cos * space;

@@ -8,7 +8,7 @@ import {
 } from 'three'
 import { MeshoptSimplifier } from 'meshoptimizer'
 import { Document, NodeIO } from '@gltf-transform/core'
-import { species } from '../src/viewport/foliage'
+import { species } from '../src/lib/streetFiles'
 
 // ez-tree normally loads every preset via HTMLImageElement when imported.
 // Capture the embedded image URLs in the build process, keeping only the maps we use.

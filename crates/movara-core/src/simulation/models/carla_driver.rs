@@ -36,6 +36,13 @@ struct Arrival {
     released: bool,
 }
 
+impl Driver {
+    pub(in crate::simulation) fn set_route(&mut self, route: &[usize]) {
+        self.route = route.iter().copied().collect();
+        self.manual = route.len();
+    }
+}
+
 impl World {
     fn carla_tm_actor_index(&self, id: u64) -> Result<usize, CoreError> {
         if self.traffic_model() != TrafficModelPreset::CarlaTm {
@@ -115,9 +122,7 @@ impl World {
     ) -> Result<(), CoreError> {
         let i = self.carla_tm_actor_index(id)?;
         let car = &mut self.traffic.vehicles[i];
-        let driver = car.carla_tm.get_or_insert_default();
-        driver.route = route.iter().copied().collect();
-        driver.manual = route.len();
+        car.carla_tm.get_or_insert_default().set_route(route);
         car.trip = None;
         car.planned_successor = route.first().copied();
         Ok(())

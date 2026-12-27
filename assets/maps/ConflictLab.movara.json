@@ -498,7 +498,11 @@
                   "y": -5.25
                 },
                 "speed_mps": 13.5,
-                "exit": null,
+                "exit": {
+                  "road_id": "1@1",
+                  "section_index": 0,
+                  "lane_id": -2
+                },
                 "curb_stop": null
               },
               {
@@ -513,7 +517,11 @@
                   "y": -5.25
                 },
                 "speed_mps": 13.5,
-                "exit": null,
+                "exit": {
+                  "road_id": "1@1",
+                  "section_index": 0,
+                  "lane_id": -2
+                },
                 "curb_stop": null
               }
             ],
@@ -629,7 +637,11 @@
                   "y": -5.25
                 },
                 "speed_mps": 13.5,
-                "exit": null,
+                "exit": {
+                  "road_id": "1@1",
+                  "section_index": 0,
+                  "lane_id": -2
+                },
                 "curb_stop": null
               },
               {
@@ -644,7 +656,11 @@
                   "y": -5.25
                 },
                 "speed_mps": 13.5,
-                "exit": null,
+                "exit": {
+                  "road_id": "1@1",
+                  "section_index": 0,
+                  "lane_id": -2
+                },
                 "curb_stop": null
               }
             ],
@@ -760,7 +776,11 @@
                   "y": -5.25
                 },
                 "speed_mps": 13.5,
-                "exit": null,
+                "exit": {
+                  "road_id": "1@1",
+                  "section_index": 0,
+                  "lane_id": -2
+                },
                 "curb_stop": null
               },
               {
@@ -775,7 +795,11 @@
                   "y": -5.25
                 },
                 "speed_mps": 13.5,
-                "exit": null,
+                "exit": {
+                  "road_id": "1@1",
+                  "section_index": 0,
+                  "lane_id": -2
+                },
                 "curb_stop": null
               },
               {
@@ -790,7 +814,11 @@
                   "y": -5.25
                 },
                 "speed_mps": 13.5,
-                "exit": null,
+                "exit": {
+                  "road_id": "1@1",
+                  "section_index": 0,
+                  "lane_id": -2
+                },
                 "curb_stop": null
               }
             ],
@@ -906,7 +934,11 @@
                   "y": -5.25
                 },
                 "speed_mps": 13.5,
-                "exit": null,
+                "exit": {
+                  "road_id": "1@1",
+                  "section_index": 0,
+                  "lane_id": -2
+                },
                 "curb_stop": null
               },
               {
@@ -955,7 +987,7 @@
               "action": {
                 "CutIn": {
                   "side": "Left",
-                  "target_speed_mps": 6,
+                  "target_speed_mps": null,
                   "post_brake_mps2": 5
                 }
               }
@@ -1041,7 +1073,11 @@
                   "y": -5.25
                 },
                 "speed_mps": 13.5,
-                "exit": null,
+                "exit": {
+                  "road_id": "1@1",
+                  "section_index": 0,
+                  "lane_id": -2
+                },
                 "curb_stop": null
               }
             ],
@@ -1158,7 +1194,11 @@
                   "y": -5.25
                 },
                 "speed_mps": 13.5,
-                "exit": null,
+                "exit": {
+                  "road_id": "1@1",
+                  "section_index": 0,
+                  "lane_id": -2
+                },
                 "curb_stop": null
               }
             ],
@@ -1275,7 +1315,11 @@
                   "y": -1.75
                 },
                 "speed_mps": 13.5,
-                "exit": null,
+                "exit": {
+                  "road_id": "1@1",
+                  "section_index": 0,
+                  "lane_id": -1
+                },
                 "curb_stop": null
               }
             ],
@@ -1392,7 +1436,11 @@
                   "y": -1.75
                 },
                 "speed_mps": 13.5,
-                "exit": null,
+                "exit": {
+                  "road_id": "1@1",
+                  "section_index": 0,
+                  "lane_id": -1
+                },
                 "curb_stop": null
               },
               {

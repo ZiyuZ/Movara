@@ -906,6 +906,7 @@ export const zh = {
     'Mixed urban traffic': '城市混合车流',
     'Target vehicles': '目标车辆数',
     'Target pedestrians': '目标行人数',
+    'Choose a random seed up to 9007199254740991': '请将随机种子设为不超过 9007199254740991 的整数',
     'Random seed': '随机种子',
     'Driving model': '驾驶模型',
     Model: '模型',

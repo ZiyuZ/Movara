@@ -96,7 +96,7 @@ impl World {
                 let center = path.pose(station, 1.).ok()?;
                 let delta = crate::network::walk::delta(point.xy(), center.position.xy());
                 let dz = point.z - center.position.z;
-                let radius = *self.map.network.view.sidewalk_widths.get(i)? * 0.5;
+                let radius = path.half_width;
                 (dz.abs() < 0.8 && delta.length_squared() <= radius * radius).then_some((
                     delta.length_squared() + dz * dz,
                     i,

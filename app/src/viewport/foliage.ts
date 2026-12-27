@@ -5,6 +5,7 @@ import {
     SRGBColorSpace,
     Vector3,
 } from 'three'
+import { species } from '../lib/streetFiles'
 import { canvas, sequence } from './textures'
 
 // A transparent spray of twigs and leaves. Keep gaps through the crown so its
@@ -122,7 +123,6 @@ export function bark() {
     return map
 }
 
-export const species = ['Ash Medium', 'Oak Medium', 'Aspen Medium'] as const
 // One dominant species per road. Individual plants have their own random stream
 // so changing a branch count never changes the planting plan down the street.
 export type TreeSpecimen = { species: number; rnd: () => number }

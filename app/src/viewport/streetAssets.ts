@@ -16,20 +16,8 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { release } from './models'
 import { startLoading } from '@/store/loading'
 import { downloads } from '@/store/downloads'
-import { species } from './foliage'
+import { scanFiles, propFiles, skyFiles, treeFiles, surfaces } from '@/lib/streetFiles'
 
-const root = 'assets/cc0/'
-const surfaceMaps = (name: string) =>
-    ['nor_gl', 'Rough', 'Diffuse'].map((c) => root + name + '_' + c + '.webp')
-const scanFiles = [
-    'worn_asphalt',
-    'concrete_pavement_02',
-    'grass_ground',
-    'concrete_wall_004',
-].flatMap(surfaceMaps)
-const skyFiles = ['urban_street_01.hdr', 'venice_sunset.hdr'].map((x) => root + x)
-const propFiles = ['street_furniture.glb', 'wear.webp', 'wear_nr.webp'].map((x) => root + x)
-const treeFiles = species.map((_, i) => 'assets/trees/' + i + '.glb')
 type Read = ReturnType<typeof downloads>['read']
 
 async function texture(read: Read, path: string) {
@@ -100,27 +88,22 @@ function textureDecoder(signal: AbortSignal, download: Read) {
 }
 
 async function scans(load: Load, read: Read, signal: AbortSignal): Promise<Scans> {
-    async function surface(name: string) {
-        async function map(channel: string) {
-            const t = await load(() => texture(read, root + name + '_' + channel + '.webp'))
-            t.wrapS = t.wrapT = RepeatWrapping
-            t.anisotropy = 8
-            if (channel === 'Diffuse') t.colorSpace = SRGBColorSpace
-            return t
-        }
-        return {
-            diffuse: await map('Diffuse'),
-            normal: await map('nor_gl'),
-            rough: await map('Rough'),
-        }
+    async function wallTexture(path: string) {
+        const t = await load(() => texture(read, path))
+        t.wrapS = t.wrapT = RepeatWrapping
+        t.anisotropy = 8
+        return t
     }
+    const [normal, rough, color] = surfaces.wall
+    const diffuse = await wallTexture(color)
+    diffuse.colorSpace = SRGBColorSpace
     const decoder = textureDecoder(signal, read)
     try {
         return {
-            asphalt: await load(() => decoder.read(surfaceMaps('worn_asphalt'))),
-            paving: await load(() => decoder.read(surfaceMaps('concrete_pavement_02'))),
-            grass: await load(() => decoder.read(surfaceMaps('grass_ground'))),
-            wall: await surface('concrete_wall_004'),
+            asphalt: await load(() => decoder.read(surfaces.asphalt)),
+            paving: await load(() => decoder.read(surfaces.paving)),
+            grass: await load(() => decoder.read(surfaces.grass)),
+            wall: { diffuse, normal: await wallTexture(normal), rough: await wallTexture(rough) },
         }
     } finally {
         decoder.close()
@@ -251,7 +234,7 @@ export function useStreetAssets(detailed: boolean, needTrees: boolean, hdr: bool
     const textures = useLibrary(detailed, scanFiles, 6, scans)
     const environments = useLibrary(hdr, skyFiles, 2, skies)
     const kit = useLibrary(hdr, propFiles, 3, streetKit)
-    const trees = useLibrary(needTrees, treeFiles, species.length, grove)
+    const trees = useLibrary(needTrees, treeFiles, treeFiles.length, grove)
     return {
         kit: kit ?? undefined,
         scans: textures ?? undefined,

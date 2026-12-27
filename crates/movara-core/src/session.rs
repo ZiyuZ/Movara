@@ -34,6 +34,18 @@ impl Session {
         self.traffic.ego_entity_id()
     }
 
+    /// Release held controls on disconnect without changing the participant or ownership mode.
+    pub fn release_input(&mut self) -> Result<bool, CoreError> {
+        let Some(entity_id) = self.traffic.manual_participant() else {
+            return Ok(false);
+        };
+        self.submit_command(Command::SetEgoControl {
+            entity_id,
+            control: Default::default(),
+        })?;
+        Ok(true)
+    }
+
     pub fn snapshot(&self) -> WorldSnapshot {
         let traffic = &self.traffic;
         WorldSnapshot {

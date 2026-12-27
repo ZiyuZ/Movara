@@ -2,7 +2,7 @@
 //! non-penetration checks are shared so experiments can vary the law alone.
 use crate::entity::PedestrianBehaviorState;
 use crate::error::CoreError;
-use crate::math::{Pose3, normalize_angle};
+use crate::math::{Pose3, Vec3, normalize_angle};
 use crate::road_layout::map_error;
 use crate::simulation::{Pedestrian, RoadNetwork, WalkingPath, World};
 use serde::{Deserialize, Serialize};
@@ -135,6 +135,13 @@ impl PedestrianModel {
 }
 
 impl WalkingPath {
+    pub(in crate::simulation) fn sidewalk(points: &[Vec3], width: f64) -> Result<Self, CoreError> {
+        let mut path = Self::new(points)?;
+        path.half_width = width * 0.5;
+        path.offset = (path.half_width - 0.4).clamp(0.0, 0.43);
+        Ok(path)
+    }
+
     pub(in crate::simulation) fn walk_pose(
         &self,
         s: f64,
@@ -195,14 +202,12 @@ pub(in crate::simulation) fn connect_sidewalks(
     let mut paths = Vec::new();
     let mut ends = BTreeMap::<(i64, i64), Vec<(usize, f64, Pose3)>>::new();
     for (i, points) in network.view.sidewalks.iter().enumerate() {
-        let mut path = WalkingPath::new(points)?;
-        let width = network.view.sidewalk_widths[i];
+        let mut path = WalkingPath::sidewalk(points, network.view.sidewalk_widths[i])?;
         path.surface = network
             .view
             .road_surfaces
             .iter()
             .position(|s| s.kind == "sidewalk" && s.key == network.sidewalk_keys[i]);
-        path.offset = ((width - 0.8) * 0.5).clamp(0.0, 0.43);
         for (s, dir) in [(0.0, 1.0), (path.length(), -1.0)] {
             let pose = path.pose(s, dir)?;
             let p = pose.position;

@@ -6,6 +6,7 @@ pub(crate) const RADIUS: f64 = 0.35;
 pub(crate) struct WalkingPath {
     pub(crate) points: Vec<Vec3>,
     pub(crate) stations: Vec<f64>,
+    pub(crate) half_width: f64,
     pub(crate) offset: f64,
     pub(crate) surface: Option<usize>,
     pub(crate) exits: [Vec<(usize, f64)>; 2],
@@ -38,6 +39,7 @@ impl WalkingPath {
         Ok(Self {
             points,
             stations,
+            half_width: 0.,
             offset: 0.0,
             surface: None,
             exits: Default::default(),

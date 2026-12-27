@@ -485,6 +485,8 @@ button.tree {
     transform-origin: left;
     animation: demo-start linear both;
 }
+.demo-examples { display: none; }
+body:has(.demo-handoff) .demo-examples { display: flex; }
 .demo-handoff {
     position: absolute;
     bottom: calc(100% + 12px);

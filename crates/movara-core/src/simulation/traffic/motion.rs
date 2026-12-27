@@ -161,19 +161,6 @@ impl World {
                 hazards: &self.environment.hazards,
             };
             if let Some(mut change) = vehicle.lane_change {
-                let lead = change.signal_lead_s;
-                let progress =
-                    ((dt - lead).max(0.0) / change.duration_s).min(1.0 - change.progress);
-                let pose_at = |fraction: f64| {
-                    let lateral =
-                        ((dt * fraction - lead).max(0.0) / change.duration_s).min(progress);
-                    change.pose(
-                        &self.map.network,
-                        original.s_along_lane + travel * fraction,
-                        change.progress + lateral,
-                        original.speed + (vehicle.speed - original.speed) * fraction,
-                    )
-                };
                 let (fraction, pose) = if let Some(motion) = motion {
                     paths.insert(
                         vehicle.id,
@@ -184,18 +171,38 @@ impl World {
                             change: original.lane_change,
                         },
                     );
-                    (1.0, pose_at(1.0)?)
+                    change = change.at(motion, dt, travel);
+                    (1.0, change.pose(&self.map.network, s, vehicle.speed, true)?)
                 } else {
-                    safety.clip_lane_change(original, travel, progress, pose_at)?
+                    let lead = change.signal_lead_s;
+                    let progress =
+                        ((dt - lead).max(0.0) / change.duration_s).min(1.0 - change.progress);
+                    let pose_at = |fraction: f64| {
+                        let lateral =
+                            ((dt * fraction - lead).max(0.0) / change.duration_s).min(progress);
+                        let partial = crate::simulation::LaneChange {
+                            progress: change.progress + lateral,
+                            ..change
+                        };
+                        partial.pose(
+                            &self.map.network,
+                            original.s_along_lane + travel * fraction,
+                            original.speed + (vehicle.speed - original.speed) * fraction,
+                            false,
+                        )
+                    };
+                    let (fraction, pose) =
+                        safety.clip_lane_change(original, travel, progress, pose_at)?;
+                    let effective_dt = dt * fraction;
+                    change.signal_lead_s = (lead - effective_dt).max(0.0);
+                    change.progress = (change.progress
+                        + ((effective_dt - lead).max(0.0) / change.duration_s).min(progress))
+                    .min(1.0);
+                    (fraction, pose)
                 };
                 if let Some(step) = &mut vehicle.longitudinal_step {
                     step.swept_clipped_m = travel * (1.0 - fraction);
                 }
-                let effective_dt = dt * fraction;
-                change.signal_lead_s = (lead - effective_dt).max(0.0);
-                change.progress = (change.progress
-                    + ((effective_dt - lead).max(0.0) / change.duration_s).min(progress))
-                .min(1.0);
                 vehicle.s_along_lane = original.s_along_lane + travel * fraction;
                 vehicle.pose = pose;
                 if motion.is_none() {

@@ -7,6 +7,7 @@ pub struct CompiledMap {
     pub(super) conflict_graph: ConflictGraph,
     pub(super) lane_signs: Arc<Vec<signs::LaneSigns>>,
     pub(super) sign_variants: indications::SignVariants,
+    pub(super) motor_entries: Vec<usize>,
     pub(super) candidates: Vec<(usize, usize)>,
     pub(super) network: RoadNetwork,
     pub(super) lane_permissions: lane_permissions::LanePermissions,
@@ -94,9 +95,8 @@ impl CompiledMap {
             .map(|crosswalk| connect_crosswalk(crosswalk, &sidewalks))
             .collect::<Result<Vec<_>, _>>()?;
         for points in &network.view.plaza_walks {
-            let mut path = WalkingPath::new(points)?;
-            path.offset = 0.43;
-            sidewalks.push(path);
+            // Plaza guides have no physical kerbs. Allow a metre either side for rejoining.
+            sidewalks.push(WalkingPath::sidewalk(points, 2.)?);
         }
         let mut downstream_signals = vec![Vec::new(); lane_count];
         let mut through_downstream_signals = vec![Vec::new(); lane_count];
@@ -140,6 +140,12 @@ impl CompiledMap {
             surface: SurfaceIndex::new(&network),
             lane_signs,
             sign_variants,
+            motor_entries: network
+                .entry_lanes
+                .iter()
+                .copied()
+                .filter(|&i| network.is_motor_entry(i))
+                .collect(),
             candidates,
             carla_tm_crossings: carla_driver::crossing_lanes(&network, &conflict_graph),
             signal_samples: visibility::signal_samples(&network)?,

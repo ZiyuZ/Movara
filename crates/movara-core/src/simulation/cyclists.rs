@@ -6,7 +6,7 @@ use crate::entity::{
     CYCLIST_WIDTH as WIDTH, EntityKind, Footprint, PedestrianBehaviorState,
 };
 use crate::error::CoreError;
-use crate::math::{DeterministicRng, Pose3};
+use crate::math::{DeterministicRng, Pose3, normalize_angle};
 use crate::simulation::models::{DriverProfile, TrafficModelParams};
 
 use super::geometry::curve_approach_speed_with_decel;
@@ -346,7 +346,7 @@ impl World {
             let others = || pedestrians.iter().chain(earlier.iter()).chain(later.iter());
             let path = &self.map.sidewalks[bike.sidewalk_index];
             let station = bike.s_along_path;
-            let mut direction = bike.direction;
+            let direction = bike.direction;
             let rider = self
                 .vehicle_by_id(bike.id)
                 .and_then(|b| b.rider)
@@ -364,39 +364,55 @@ impl World {
                             | PedestrianBehaviorState::SidewalkRide { .. }
                     )
             };
-            let approaching = others().filter(nearby).any(|other| {
-                (0.0..4.0).contains(&((other.s_along_path - station) * direction))
-                    && other.direction != direction
-                    && other.speed > 0.0
-            });
-            if approaching
-                || (direction > 0.0 && station == path.length())
-                || (direction < 0.0 && station == 0.0)
-            {
-                direction = -direction;
-            }
-            let room = others()
-                .filter(nearby)
-                .filter_map(|other| {
-                    let gap = (other.s_along_path - station) * direction;
-                    (gap >= 0.0).then(|| (gap - 2.0).max(0.0))
-                })
-                .fold(f64::INFINITY, f64::min);
-            let travel = (pace * dt).min(room).min(if direction > 0.0 {
+            let end = if direction > 0. {
                 path.length() - station
             } else {
                 station
-            });
+            };
+            // For oncoming users reserve their travel during braking,
+            // the half turn at 2 rad/s, and the first second of restart.
+            let safe_speed = |room: f64, closing: f64| {
+                let bias = COMFORT_DECEL * dt + closing;
+                ((bias * bias + 2. * COMFORT_DECEL * room.max(0.)).sqrt() - bias).max(0.)
+            };
+            let mut safe = safe_speed(end, 0.);
+            let mut oncoming = false;
+            for other in others().filter(nearby) {
+                let gap = (other.s_along_path - station) * direction;
+                if gap < 0. {
+                    continue;
+                }
+                let opposing = other.direction != direction;
+                let closing = if opposing { other.speed } else { 0. };
+                let room = gap - 2. - closing * (std::f64::consts::FRAC_PI_2 + 1.);
+                oncoming |= opposing && room < 0.25;
+                safe = safe.min(safe_speed(room, closing));
+            }
+            // Brake before the end of a path. If two users cannot pass,
+            // the rider can put a foot down and turn the bicycle around.
+            // Keep the new direction while turning, checking the entire
+            // swept rectangle before resuming forward motion.
+            let mut aligned = path.pose(station, direction)?;
+            rider.apply(&mut aligned);
+            let turning =
+                bike.speed < 0.2 && normalize_angle(aligned.yaw - bike.pose.yaw).abs() > 1e-6;
+            if turning || (bike.speed < 0.2 && (end < 0.05 || oncoming)) {
+                if !turning {
+                    bike.direction = -direction;
+                }
+                let target = path.pose(station, bike.direction)?.yaw;
+                self.turn_path_user(bike, target, dt, others());
+                continue;
+            }
+            let travel = (pace.min(safe) * dt).min(end);
             let samples = (travel / 0.15).ceil().max(1.0) as usize;
             for step in 1..=samples {
                 let next = (station + direction * travel * (step as f64 / samples as f64))
                     .clamp(0.0, path.length());
                 let mut pose = path.pose(next, direction)?;
-                if direction == bike.direction {
-                    let mut lateral = rider;
-                    lateral.advance_offset((next - station).abs());
-                    lateral.apply(&mut pose);
-                }
+                let mut lateral = rider;
+                lateral.advance_offset((next - station).abs());
+                lateral.apply(&mut pose);
                 if self.crossing_body_blocked(bike, pose)
                     || others().any(|other| bike.overlaps_user(pose, other))
                 {

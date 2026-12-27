@@ -7,7 +7,7 @@ pub enum Study {
     Run {
         #[arg(long)]
         plan: Option<usize>,
-        #[arg(long)]
+        #[arg(long, conflicts_with_all = ["plan", "factor"])]
         all_plans: bool,
         #[arg(long)]
         seed: Option<u64>,
@@ -119,35 +119,40 @@ impl Study {
                 .unwrap_or(1)
         });
 
-        let cases: Vec<(usize, Option<V>)> = if let Some(raw_factor) = factor {
-            let factor_name = parse_factor(&raw_factor)?;
+        base_seed
+            .checked_add(repeat - 1)
+            .ok_or("Seed range exceeds u64")?;
+        let sweep = if let Some(raw_factor) = factor {
             let (Some(a), Some(b)) = (from, to) else {
                 return Err("Sweep requires --from and --to".into());
             };
             if levels < 2 {
                 return Err("Sweep requires --levels >= 2".into());
             }
-            let plan_index = plan.unwrap_or(active);
-            (0..levels)
-                .map(|i| {
-                    let value = a + (b - a) * (i as f64) / ((levels - 1) as f64);
-                    let rounded = (value * 1e6).round() / 1e6;
-                    (
-                        plan_index,
-                        Some(json!({"factor": factor_name, "value": rounded})),
-                    )
-                })
-                .collect()
-        } else if all_plans {
-            (0..plans.len()).map(|i| (i, None)).collect()
+            Some((parse_factor(&raw_factor)?, a, b))
         } else {
-            vec![(plan.unwrap_or(active), None)]
+            None
         };
+        let count = if all_plans {
+            plans.len()
+        } else if sweep.is_some() {
+            levels
+        } else {
+            1
+        };
+        let total = usize::try_from(repeat)
+            .ok()
+            .and_then(|n| count.checked_mul(n))
+            .ok_or("Too many trials")?;
+        let mut results = Vec::new();
+        results
+            .try_reserve_exact(total)
+            .map_err(|_| "Too many trials")?;
 
-        let mut results = Vec::with_capacity(cases.len() * repeat as usize);
         let endpoint = format!("{path}/safety-trial");
         for rep in 0..repeat {
-            for (plan_index, setting) in &cases {
+            for i in 0..count {
+                let plan_index = if all_plans { i } else { plan.unwrap_or(active) };
                 let mut body = json!({
                     "version": version,
                     "plan_index": plan_index,
@@ -156,8 +161,10 @@ impl Study {
                     "dt": dt,
                     "threshold_s": threshold,
                 });
-                if let Some(s) = setting {
-                    body["setting"] = s.clone();
+                if let Some((factor, a, b)) = sweep {
+                    let value = a + (b - a) * (i as f64) / ((levels - 1) as f64);
+                    let rounded = (value * 1e6).round() / 1e6;
+                    body["setting"] = json!({"factor": factor, "value": rounded});
                 }
                 results.push(api.post(&endpoint, body).await?);
             }

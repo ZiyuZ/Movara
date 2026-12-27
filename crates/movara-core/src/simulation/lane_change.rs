@@ -18,11 +18,14 @@ use super::{DirectedLane, LaneChange, RoadNetwork, Vehicle, World};
 use crate::network::lane_permissions::{MERGE_BUFFER_M, MIN_CHANGE_ROOM_M, TARGET_ROOM_M};
 const MERGE_RESERVE_M: f64 = MIN_CHANGE_ROOM_M + MERGE_BUFFER_M;
 const SIGNAL_LEAD_S: f64 = 0.35;
+const NATIVE_SIGNAL_S: f64 = 0.8;
+// Even a low-speed merge needs longitudinal runout. Keep room for
+// signalling and the stop-line margin within a 12 m launch window.
+pub(super) const MIN_SWEEP_M: f64 = 9.;
 pub(super) const COOLDOWN_S: f64 = 3.5;
 const STOPPED_S: f64 = 4.0;
 const MAX_VIEW_AGE_S: f64 = 1.0;
 const PROBE_STEP_M: f64 = 2.0;
-const LONGEST_CHANGE_S: f64 = 3.0 + SIGNAL_LEAD_S;
 
 fn rear_lookback(limit: f64, speed: f64, age: f64, horizon: f64, headway: f64) -> f64 {
     limit * age + (limit * headway).max((limit - speed).max(0.) * horizon)
@@ -84,6 +87,7 @@ impl World {
         // An assigned trip can only use the planned side until a review.
         // Keep both sides when a new decision can still use this sample.
         let planned = car.planned_change(&self.map.network);
+        let horizon = native_duration(car.driver_profile.style) + NATIVE_SIGNAL_S;
         let committed = car.motor_trip().is_some()
             && !car.review_due(self.scenario.event_time + MAX_VIEW_AGE_S + 1e-9);
         for index in [lane.left_adjacent_lane, lane.right_adjacent_lane]
@@ -127,10 +131,10 @@ impl World {
                     target.speed_limit_at(station),
                     car.speed,
                     age,
-                    LONGEST_CHANGE_S,
+                    horizon,
                     params.time_headway_s,
                 );
-            let front = margin + top * (age + LONGEST_CHANGE_S);
+            let front = margin + top * (age + horizon);
             let scan = |direction: f64, distance: f64| -> Result<f64, CoreError> {
                 let mut end = station;
                 let steps = (distance / PROBE_STEP_M).ceil().min(60.) as u32;
@@ -189,6 +193,18 @@ fn maneuver(style: DriverStyle) -> (f64, f64, f64) {
         DriverStyle::Standard => (0.3, 0.28, 2.6),
         DriverStyle::Aggressive => (0.12, 0.16, 2.2),
         DriverStyle::SlowReaction => (0.4, 0.36, 2.9),
+    }
+}
+
+// Native drivers allow about 1.3–2.1 m/s² peak lateral acceleration on
+// a 3.5 m lane with a quintic transition. Reference presets retain their
+// calibrated signalling and movement times.
+fn native_duration(style: DriverStyle) -> f64 {
+    match style {
+        DriverStyle::Cautious => 4.,
+        DriverStyle::Standard => 3.6,
+        DriverStyle::Aggressive => 3.15,
+        DriverStyle::SlowReaction => 3.9,
     }
 }
 
@@ -426,6 +442,22 @@ impl Neighbors {
 }
 
 impl World {
+    // A short mandatory opening still needs a feasible launch after
+    // waiting for a gap. Use the compact timing only for that opening.
+    fn native_change_timing(&self, car: &Vehicle) -> (f64, f64) {
+        let style = car.driver_profile.style;
+        let duration = native_duration(style);
+        let horizon = duration + NATIVE_SIGNAL_S;
+        let lane = &self.map.network.driving_lanes[car.lane_index];
+        if let Some(target) = car.planned_change(&self.map.network).or(lane.merge_into)
+            && (lane.length - car.s_along_lane < car.speed * horizon + TARGET_ROOM_M
+                || !self.may_change_lane(car, target, horizon))
+        {
+            return (maneuver(style).2, SIGNAL_LEAD_S);
+        }
+        (duration, NATIVE_SIGNAL_S)
+    }
+
     pub(super) fn apparent_decel(&self, car: &Vehicle) -> f64 {
         let params = if car.is_cyclist() {
             super::cyclists::parameters()
@@ -524,10 +556,16 @@ impl World {
             .into_iter()
             .flatten()
             .map(|index| &self.map.network.driving_lanes[index]);
-        let (politeness, threshold, duration) = maneuver(vehicle.driver_profile.style);
+        let style = vehicle.driver_profile.style;
+        let (politeness, threshold, reference_duration) = maneuver(style);
+        let (duration, signal_lead_s) = if view.is_some() {
+            self.native_change_timing(vehicle)
+        } else {
+            (reference_duration, SIGNAL_LEAD_S)
+        };
         let station = vehicle.s_along_lane;
         let speed = vehicle.speed;
-        let horizon = duration + SIGNAL_LEAD_S;
+        let horizon = duration + signal_lead_s;
         let permitted =
             |target: &DirectedLane| self.may_change_lane(vehicle, target.index, horizon);
         let remaining = lane.length - station;
@@ -606,7 +644,7 @@ impl World {
         // short of both lane ends while lateral motion completes.
         if !dropping
             && vehicle.planned_change(&self.map.network).is_none()
-            && remaining < speed * (duration + SIGNAL_LEAD_S) + 7.0
+            && remaining < speed * horizon + 7.0
         {
             return Ok(());
         }
@@ -719,6 +757,14 @@ impl World {
             dimensions,
         );
         let blocked = stalled || hazard_gap <= 30.0;
+        // Brake first if the front would reach the obstruction during
+        // signalling or before even a low-speed sweep can clear the lane.
+        if view.is_some()
+            && (hazard_gap < speed * signal_lead_s + 0.75 * MIN_SWEEP_M
+                || speed.powi(2) >= 3. * params.comfort_decel * grip * hazard_gap)
+        {
+            return Ok(());
+        }
         let current_red = color_stop(lane);
         let lookahead =
             station + vehicle.lc2013.merge_range(true, length + params.min_gap_m) + speed * dt;
@@ -881,14 +927,7 @@ impl World {
             let neighbors =
                 Neighbors::target_gap(target, &self.map.network, occupants, vehicle.id, target_s);
             if let Some(frame) = view
-                && !neighbors.observed_gap_safe(
-                    target,
-                    vehicle,
-                    frame,
-                    self,
-                    duration + SIGNAL_LEAD_S,
-                    params,
-                )
+                && !neighbors.observed_gap_safe(target, vehicle, frame, self, horizon, params)
             {
                 continue;
             }
@@ -1001,6 +1040,20 @@ impl World {
             } else {
                 0
             };
+            // A free leader and its follower used to signal together:
+            // the leader's only incentive was that the follower could
+            // accelerate in its absence. Require a real speed advantage
+            // for a discretionary pass, and let a starting queue settle.
+            if view.is_some()
+                && priority == 0
+                && !keep_right
+                && (speed < 2.
+                    || target_accel <= source_accel
+                    || (cruise <= source_cruise + 0.5
+                        && here.ahead.is_none_or(|(_, _, v)| v >= source_cruise - 0.5)))
+            {
+                continue;
+            }
             if (priority > 0 || keep_right || incentive > threshold)
                 && best.is_none_or(|(old_priority, old_score, _)| {
                     priority > old_priority || (priority == old_priority && incentive > old_score)
@@ -1015,7 +1068,7 @@ impl World {
                 target_lane,
                 progress: 0.0,
                 duration_s: duration,
-                signal_lead_s: SIGNAL_LEAD_S,
+                signal_lead_s,
             };
             if let Some(frame) = view
                 && self.pedestrian_blocks_change(vehicle, change, frame, params.max_accel)?
@@ -1067,34 +1120,95 @@ impl World {
 }
 
 impl LaneChange {
+    // Integration and continuous contact detection must use exactly the
+    // same progress, including partial steps at signal release or a stop.
+    pub(super) fn at(self, motion: super::braking::Motion, t: f64, travel: f64) -> Self {
+        let lead = self.signal_lead_s.min(t);
+        let run = if lead > 0. {
+            travel - motion.at(lead).travel_m
+        } else {
+            travel
+        };
+        let advance = ((t - lead) / self.duration_s).min(run.max(0.) / MIN_SWEEP_M);
+        Self {
+            progress: (self.progress + advance).min(1.),
+            signal_lead_s: self.signal_lead_s - lead,
+            ..self
+        }
+    }
+
     pub(super) fn target_station(self, network: &RoadNetwork, station: f64) -> f64 {
         network.driving_lanes[self.source_lane]
             .parallel_station(&network.driving_lanes[self.target_lane], station)
+    }
+
+    // At a crawl the path is determined by longitudinal travel alone.
+    // After emergency braking, a straight projection may still point at
+    // the obstruction even when the remaining lateral path is clear.
+    pub(super) fn clear_at_crawl(
+        self,
+        world: &World,
+        car: &Vehicle,
+        frame: &super::native::Frame,
+    ) -> Result<bool, CoreError> {
+        let network = &world.map.network;
+        let start = car.s_along_lane;
+        let run = (1. - self.progress) * MIN_SWEEP_M;
+        if self.signal_lead_s > 0. || start + run > network.driving_lanes[self.source_lane].length {
+            return Ok(false);
+        }
+        let (length, width, height) = car.dimensions(world.config);
+        let footprint = crate::Footprint::Rectangle {
+            length: length + 0.4,
+            width: width + 0.4,
+        };
+        let steps = (run / 0.15).ceil().max(1.) as usize;
+        for i in 0..=steps {
+            let d = run * i as f64 / steps as f64;
+            let pose = Self {
+                progress: (self.progress + d / MIN_SWEEP_M).min(1.),
+                ..self
+            }
+            .pose(network, start + d, 0., true)?;
+            if frame
+                .hazards
+                .iter()
+                .any(|h| h.overlaps(pose, footprint, height))
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     pub(super) fn pose(
         self,
         network: &RoadNetwork,
         station: f64,
-        progress: f64,
         speed: f64,
+        native: bool,
     ) -> Result<Pose3, CoreError> {
         let source = network.sample_lane_pose(self.source_lane, station)?;
         let target =
             network.sample_lane_pose(self.target_lane, self.target_station(network, station))?;
         // Blend with zero lateral velocity and acceleration at both lane boundaries.
+        let progress = self.progress;
         let weight = progress.powi(3) * (10.0 + progress * (6.0 * progress - 15.0));
         let slope = 30.0 * (progress * (1.0 - progress)).powi(2);
         let (sin, cos) = source.yaw.sin_cos();
         let lateral = (target.position.y - source.position.y) * cos
             - (target.position.x - source.position.x) * sin;
-        let lateral_speed = lateral * slope / self.duration_s;
+        // d(offset)/ds stays finite through a stop and preserves the
+        // vehicle's heading until it actually moves forward again.
+        let heading = if native {
+            (lateral * slope).atan2((speed * self.duration_s).max(MIN_SWEEP_M))
+        } else {
+            (lateral * slope / self.duration_s).atan2(speed.max(3.))
+        };
         Ok(Pose3 {
             position: blend_point(source.position, target.position, weight),
             yaw: normalize_angle(
-                source.yaw
-                    + weight * normalize_angle(target.yaw - source.yaw)
-                    + lateral_speed.atan2(speed.max(3.0)),
+                source.yaw + weight * normalize_angle(target.yaw - source.yaw) + heading,
             ),
             pitch: source.pitch + (target.pitch - source.pitch) * weight,
             roll: source.roll + (target.roll - source.roll) * weight,

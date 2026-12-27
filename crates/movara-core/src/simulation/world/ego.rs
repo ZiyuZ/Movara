@@ -80,6 +80,12 @@ impl World {
     pub fn ego_entity_id(&self) -> Option<EntityId> {
         self.ego.entity_id
     }
+    pub(crate) fn manual_participant(&self) -> Option<EntityId> {
+        self.ego
+            .entity_id
+            .filter(|_| self.ego.mode == ControlMode::ExternalControl)
+    }
+
     pub(in crate::simulation) fn ego_pose(&self) -> Option<Pose3> {
         let id = self.ego.entity_id?.0;
         self.vehicle_by_id(id).map(|v| v.pose).or_else(|| {
@@ -279,26 +285,31 @@ impl World {
 
     /// Release all ego locks. A still overlapping pair must first separate.
     pub fn clear_ego_contact(&mut self) -> Result<(), CoreError> {
-        let contacts = &mut self.contacts;
-        if contacts.ego_contacts.is_empty() {
+        let contacts = std::mem::take(&mut self.contacts.ego_contacts);
+        if contacts.is_empty() {
             return Err(ego_transition_error("no active ego contact"));
         }
-        contacts
+        self.contacts
             .cleared_contact_ids
-            .extend(contacts.ego_contacts.iter().map(|c| c.second.0));
-        let released = |id| {
-            contacts
-                .ego_contacts
-                .binary_search_by_key(&id, |c| c.id)
-                .is_ok()
-        };
+            .extend(contacts.iter().map(|c| c.second.0));
+        self.release_accidents(|id, _| contacts.binary_search_by_key(&id, |c| c.id).is_ok());
+        Ok(())
+    }
+
+    pub(super) fn release_accidents(
+        &mut self,
+        released: impl Fn(crate::ContactId, Option<u64>) -> bool,
+    ) {
         for car in self
             .traffic
             .vehicles
             .iter_mut()
             .chain(&mut self.traffic.cyclists)
         {
-            if car.accident.is_some_and(|(id, _)| released(id)) {
+            if car
+                .accident
+                .is_some_and(|(id, other)| released(id, Some(other)))
+            {
                 car.accident = None;
                 car.signal(if self.ego.drives(car.id) {
                     self.ego.control.turn_signal
@@ -309,12 +320,10 @@ impl World {
             }
         }
         for p in self.pedestrians.walkers.iter_mut() {
-            if p.accident.is_some_and(released) {
+            if p.accident.is_some_and(|id| released(id, None)) {
                 p.accident = None;
             }
         }
-        contacts.ego_contacts.clear();
-        Ok(())
     }
 }
 

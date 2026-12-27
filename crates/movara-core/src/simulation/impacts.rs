@@ -42,10 +42,8 @@ pub(super) struct DrivenPath {
 impl DrivenPath {
     fn station(&self, start: &Vehicle, t: f64) -> (usize, f64, Option<LaneChange>) {
         let mut travel = self.motion.at(t).travel_m;
-        if let Some(mut change) = self.change {
-            change.progress =
-                (change.progress + (t - change.signal_lead_s).max(0.) / change.duration_s).min(1.);
-            change.signal_lead_s = (change.signal_lead_s - t).max(0.);
+        if let Some(change) = self.change {
+            let change = change.at(self.motion, t, travel);
             return (
                 change.source_lane,
                 start.s_along_lane + travel,
@@ -66,7 +64,7 @@ impl DrivenPath {
         let (lane, s, change) = self.station(start, t);
         let station = s.min(network.driving_lanes[lane].length);
         if let Some(change) = change {
-            change.pose(network, station, change.progress, self.motion.at(t).speed)
+            change.pose(network, station, self.motion.at(t).speed, true)
         } else {
             let mut pose = network.sample_lane_pose(lane, station)?;
             if let Some(path) = self.lateral.filter(|p| p.active(lane, station)) {

@@ -40,8 +40,10 @@ fn populated(p: &TrafficPlan) -> bool {
     !p.population.vehicles.is_empty() || !p.population.walkers.is_empty()
 }
 
-pub(super) fn validate(map: &Arc<CompiledMap>, plans: &TrafficPlanSet) -> Result<(), Error> {
-    plans.validate().map_err(Error::invalid)?;
+pub(super) fn validate_network(
+    map: &Arc<CompiledMap>,
+    plans: &TrafficPlanSet,
+) -> Result<(), Error> {
     let mut routes = Routes::new();
     for p in &plans.plans {
         if let Some(calendar) = &p.calendar {

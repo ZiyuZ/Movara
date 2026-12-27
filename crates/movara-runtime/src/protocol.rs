@@ -211,12 +211,49 @@ impl SessionInfo {
         !self.paused && !self.waiting_for_view && !self.faulted
     }
 
+    fn check_run(&self, expected: Uuid) -> Result<(), String> {
+        if self.run_id != expected {
+            return Err("Stale run_id".into());
+        }
+        Ok(())
+    }
+
+    /// The host enforces client permissions. Both transports share the same clock rules.
+    pub fn check_message(&self, message: &ClientMessage) -> Result<(), String> {
+        use ClientMessage::*;
+        let run = match message {
+            GetSnapshot | Reset { .. } => return Ok(()), // restart checks its own run
+            Step { run_id, .. }
+            | SetPaused { run_id, .. }
+            | SetViewLoading { run_id, .. }
+            | SubmitCommand { run_id, .. } => *run_id,
+        };
+        self.check_run(run)?;
+        if self.faulted {
+            return Err("Session faulted. Reset required".into());
+        }
+        match message {
+            Step { .. } if self.mode != Mode::Lockstep => Err("Step requires lockstep mode".into()),
+            SetPaused { .. } if self.mode != Mode::Realtime => {
+                Err("SetPaused requires realtime mode".into())
+            }
+            SetViewLoading { .. } if self.mode != Mode::Realtime => {
+                Err("SetViewLoading requires realtime mode".into())
+            }
+            _ => Ok(()),
+        }
+    }
+
     pub fn restart(
         &mut self,
+        run_id: Uuid,
         initial: &InitialState,
         session: &mut movara_core::Session,
-    ) -> Result<(), movara_core::CoreError> {
-        *session = initial.start(session.traffic().compiled_map().clone())?;
+    ) -> Result<(), String> {
+        self.check_run(run_id)?;
+        *session = initial
+            .start(session.traffic().compiled_map().clone())
+            .map_err(|e| e.to_string())?;
         self.run_id = Uuid::new_v4();
         self.paused = self.mode == Mode::Lockstep;
         self.faulted = false;

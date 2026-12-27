@@ -40,12 +40,16 @@ for name in ("HarborAvenue", "RoadLab", "ConflictLab", "XinjiekouSquare"):
             "x": -80.75,
             "y": -133,
         }
+        # Both experiments continue straight to Harbor's north boundary.
+        exit_lane = {"road_id": "2@3", "section_index": 0, "lane_id": -2}
+        crossing["population"]["vehicles"][0]["exit"] = exit_lane
         # Same approach, two cars 20 m apart. The front car brakes at t = 1 s.
         rear = next(
             p for p in lab["traffic"]["current"]["plans"] if p["name"] == "前车急刹 · 反应 1.6 s"
         )
         for i, vehicle in enumerate(rear["population"]["vehicles"]):
             vehicle["start"] = {**crossing["population"]["vehicles"][0]["start"], "y": -133 + 20 * i}
+            vehicle["exit"] = exit_lane
         project["traffic"] = {
             "current": {"active": 0, "plans": [plan, crossing, rear]}, "undo": [], "redo": []
         }

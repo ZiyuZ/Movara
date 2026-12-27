@@ -11,7 +11,7 @@ import { connectWorkspace } from '@/api/workspace'
 import * as api from '@/api/http'
 import { keyboard } from '@/store/driving'
 import { SessionClient } from '@/api/session'
-import type { ClientRole, Mode, Source } from '@/generated'
+import type { ClientRole, Mode } from '@/generated'
 import { frameBuffer } from '@/store/frameBuffer'
 import { recorder } from '@/store/recorder'
 import { sessionLink, useUI } from '@/store/uiStore'
@@ -39,6 +39,7 @@ export function useWorkspace() {
     const preparing = usePreparation(preparingView)
     const file = useRef<HTMLInputElement>(null)
     const [attempt, retry] = useState(0)
+    const [lastVisited] = useState(() => new Map<string, string>())
     const { client, driving } = useMemo(() => {
         const client = new SessionClient({
             frame(message) {
@@ -52,6 +53,12 @@ export function useWorkspace() {
                     void cache.invalidateQueries({ queryKey: ['session-view', message.session_id] })
                     void cache.invalidateQueries({ queryKey: ['projects'] })
                 }
+                if (
+                    demo &&
+                    previous.sessionId === message.session_id &&
+                    previous.runId !== message.run_id
+                )
+                    lastVisited.set(message.project_id + ':' + message.revision, message.session_id)
                 previous.sync(message)
                 frameBuffer.push(message)
                 driving.sync(message)
@@ -67,7 +74,7 @@ export function useWorkspace() {
         })
         const driving = keyboard(client)
         return { client, driving }
-    }, [cache])
+    }, [cache, lastVisited])
 
     useEffect(() => {
         if (!sessionId) return
@@ -164,9 +171,11 @@ export function useWorkspace() {
         onError: report,
         onSuccess(frame, clock) {
             if (useUI.getState().projectId === frame.project_id) {
-                // Reuse only a view compiled for the session's exact road revision.
-                const view = cache.getQueryData(['network', frame.project_id, frame.revision])
-                if (view) cache.setQueryData(['session-view', frame.session_id], view)
+                // A live server may have published another revision during session creation.
+                if (demo) {
+                    const view = cache.getQueryData(['network', frame.project_id, frame.revision])
+                    if (view) cache.setQueryData(['session-view', frame.session_id], view)
+                }
                 join(frame.session_id, frame.project_id)
                 if (typeof clock !== 'string') useUI.getState().switchMode('simulate')
             }
@@ -194,9 +203,11 @@ export function useWorkspace() {
         }
         if (!sessions.data || starting) return
         opened.current = key
-        const existing = sessions.data.find(
+        const last = lastVisited.get(key)
+        const candidates = sessions.data.filter(
             (s) => s.project_id === projectId && s.revision === active.revision,
         )
+        const existing = candidates.find((s) => s.session_id === last) ?? candidates[0]
         if (existing) join(existing.session_id, projectId)
         else start('realtime')
     }, [
@@ -205,6 +216,7 @@ export function useWorkspace() {
         projectId,
         sessionId,
         loadedSamples,
+        lastVisited,
         sessions.data,
         starting,
         start,
@@ -222,22 +234,6 @@ export function useWorkspace() {
         if (id && projects.data?.some((p) => p.project_id === id)) project(id)
         else load.mutate({ path })
     }
-    async function openLocal(input: File) {
-        if (demo) {
-            load.mutate(input)
-            return
-        }
-        const text = await input.text()
-        let source: Source
-        if (input.name.toLowerCase().endsWith('.xodr')) source = { xodr: text }
-        else if (input.name.toLowerCase().endsWith('.movara.json')) {
-            const project = JSON.parse(text)
-            if (!project || typeof project !== 'object' || Array.isArray(project))
-                throw new Error('Expected a Movara project')
-            source = { project }
-        } else throw new Error('Choose a .movara.json or .xodr file')
-        load.mutate(source)
-    }
     async function copyLink() {
         if (!sessionId) return
         if (!navigator.clipboard) throw new Error('Clipboard requires localhost or HTTPS')
@@ -248,7 +244,7 @@ export function useWorkspace() {
         client,
         driving,
         file,
-        openLocal,
+        openLocal: load.mutate,
         sample,
         load,
         active,

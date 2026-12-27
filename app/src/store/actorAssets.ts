@@ -1,3 +1,4 @@
+import { urbanModels } from '@/lib/streetFiles'
 import { create } from 'zustand'
 import type { AssetManifest, EntitySnapshot, VehicleBody } from '@/generated'
 import { catalog } from '@/lib/actorCatalog'
@@ -90,17 +91,6 @@ export function vehicleModel(vehicles: string[], id: number) {
 
 export function motorcycle(body?: VehicleBody) {
     return body === 'Motorcycle' || body === 'ElectricMotorcycle'
-}
-
-const urbanModels: Record<Exclude<VehicleBody, 'Motorcycle' | 'ElectricMotorcycle'>, string> = {
-    CityBus: 'assets/cc0/actors/city-bus.glb',
-    GarbageTruck: 'assets/cc0/actors/garbage-truck.glb',
-    DeliveryVan: 'assets/cc0/actors/delivery-van.glb',
-    Pickup: 'assets/cc0/actors/pickup-truck.glb',
-    Estate: 'assets/cc0/actors/estate-car.glb',
-    Taxi: 'assets/cc0/actors/city-taxi.glb',
-    Mixer: 'assets/cc0/actors/cement-mixer-truck.glb',
-    Ambulance: 'assets/cc0/actors/ambulance.glb',
 }
 
 export function vehiclePath(e: EntitySnapshot) {

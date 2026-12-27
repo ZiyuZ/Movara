@@ -225,8 +225,8 @@ pub fn change_plans(
 ) -> Result<(PlanHistory, TrafficPlansState), Error> {
     match change {
         Change::Set(set) => {
-            reconcile::validate(&map, &set)?;
             history.set_traffic_plans(set).map_err(Error::invalid)?;
+            reconcile::validate_network(&map, history.traffic_plans())?;
         }
         Change::History(redo) => {
             history.move_plan_history(redo).map_err(Error::invalid)?;

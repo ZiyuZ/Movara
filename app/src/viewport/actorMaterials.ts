@@ -1,3 +1,4 @@
+import { walkers } from '@/lib/streetFiles'
 import {
     Color,
     Mesh,
@@ -26,12 +27,6 @@ export const carColor = (id: number, paint = hash(id) % paints.length) => carPai
 
 const fabrics = ['#ffffff', '#c5deed', '#dcc3ad', '#accac3', '#d1aab6']
 // The distant silhouette uses the dominant coat colour from each bundled atlas.
-export const walkers = [
-    ['asiaf01_g2', '#676a6d'],
-    ['asiam01_g2', '#b38b36'],
-    ['afrom01_g2', '#364963'],
-    ['afrof01_g2', '#a34037'],
-]
 const coats = walkers.map(([, base]) =>
     fabrics.map((tint) => new Color(base).multiply(new Color(tint))),
 )

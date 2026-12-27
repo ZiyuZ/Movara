@@ -1,4 +1,4 @@
-import { createPortal } from 'react-dom'
+import { prefetchStreet } from './prefetch'
 import { reduceMotion } from '@/lib/reveal'
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -11,7 +11,6 @@ import {
     Play,
     X,
     CircleCheck,
-    ArrowUp,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useCamera } from '@/store/camera'
@@ -78,7 +77,6 @@ export function DemoHandoff({ run, dismiss }: { run: string; dismiss: () => void
         return () => clearTimeout(timer)
     }, [available, dismiss])
     if (!available) return null
-    const menu = document.querySelector('[data-project-menu]')?.getBoundingClientRect()
     return (
         <section className="demo-card demo-handoff">
             <Button
@@ -96,16 +94,6 @@ export function DemoHandoff({ run, dismiss }: { run: string; dismiss: () => void
                     {t('Tour complete')}
                 </div>
                 <p className="text-muted-foreground">{t('Takeover guide')}</p>
-                {createPortal(
-                    <p
-                        className="pointer-events-none fixed z-50 flex items-center gap-2 rounded-sm border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md"
-                        style={{ left: menu?.left ?? 12, top: (menu?.bottom ?? 36) + 39 }}
-                    >
-                        <ArrowUp className="size-4 text-primary" />
-                        {t('Explore examples')}
-                    </p>,
-                    document.body,
-                )}
             </div>
             <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 text-xs">
                 {drivingBasics.map(([label, key]) => (
@@ -182,7 +170,11 @@ export function DemoIntro({
     const [shot, show] = useState<Shot>()
     const [begin, setBegin] = useState<() => void>()
     const [driveOnly, skip] = useState(false)
-    const cancel = useRef<() => void>(undefined)
+    const cancel = useRef<(jump?: boolean) => void>(undefined)
+    const touring = !!shot
+    useEffect(() => {
+        if (touring) return prefetchStreet()
+    }, [touring])
     const [{ sessionId: home, projectId: city }] = useState(() => {
         const { sessionId, projectId } = useUI.getState()
         return { sessionId, projectId }
@@ -205,11 +197,11 @@ export function DemoIntro({
                 setBegin(() => start)
             })
         }
-        function stop() {
+        function stop(jump = false) {
             if (signal.aborted) return
             controller.abort()
             if (recorder.inClip()) recorder.live()
-            show(undefined)
+            if (!jump) show(undefined)
             usePreparation.setState({ preload: false })
         }
         cancel.current = stop
@@ -242,7 +234,7 @@ export function DemoIntro({
                 if (!signal.aborted) report(error)
             })
             .finally(stop)
-        return stop
+        return () => stop()
     }, [cache, driveOnly, home, city, onFinish])
     if (begin) return <Welcome start={begin} stop={() => cancel.current?.()} />
     if (!shot) return null
@@ -285,7 +277,10 @@ export function DemoIntro({
                         variant="ghost"
                         data-skip-drive
                         title={t('Skip to drive')}
-                        onClick={() => skip(true)}
+                        onClick={() => {
+                            cancel.current?.(true)
+                            skip(true)
+                        }}
                     >
                         <FastForward />
                         <span className="hidden lg:inline">{t('Skip to drive')}</span>

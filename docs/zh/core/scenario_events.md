@@ -145,8 +145,11 @@
 | 动作 | 适用目标 | 执行机制 |
 | :--- | :--- | :--- |
 | `SuddenCross` | `RoadsidePedestrianOrCyclist` 或 `EntityById` | 驱动符合条件的路边行人或非机动车横穿道路，期间保留制动与碰撞判定，结束后回到对侧人行道 |
+| `CrossFromSide` | `WorldLocation` | 按主车前方距离与指定侧寻找人行道交点。新生成的行人或骑行者面向横穿方向，按指定速度进入冲突区，接近对岸时减速，再转向人行道 |
 | `CutIn` | `AdjacentVehicle` | 现有车辆和临时生成车辆均需满足[换道许可](network.md#换道许可)与切入间距。目标车辆打灯后沿 S 曲线并入主车车道，可选并入后制动 |
 | `HardBrake` | `LeadVehicle` 或 `EntityById` | 强制前车以指定减速度紧急制动至目标车速并点亮刹车灯，维持 `hold_s` 秒后自动释放控制权恢复常规跟驰 |
+
+Conflict Lab 的急刹和连环追尾实验给车队指定相同的直行出口，避免前车和后车在制动前自行换道。“左侧切入急刹”给主车指定直行出口，切入车使用 `MovaraNative` 的 0.55 秒预告和 2.9 秒横移。此例将 `target_speed_mps` 留空，避免切入车在打灯时就开始追踪较低车速。并线完成后才按 `post_brake_mps2` 请求 5 m/s² 的制动，直到停车。需要在切入过程中调整车速时，可单独指定 `target_speed_mps`。
 
 ### 车辆遮挡下的行人突现
 

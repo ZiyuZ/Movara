@@ -293,7 +293,6 @@ impl TrafficPlanSet {
                 validate_events(&p.events)?;
             }
             movara_core::simulation::models::validate_driver_classes(&p.drivers.classes)?;
-            p.world_config().validate()?;
             for (id, t) in &p.timings {
                 id.parse::<u64>().map_err(invalid)?;
                 t.validate()?;

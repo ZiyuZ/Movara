@@ -386,7 +386,7 @@ impl World {
         } = motion;
         let native = self.traffic_model() == TrafficModelPreset::MovaraNative;
         let mut spawned_count = 0;
-        let entries = &self.map.network.entry_lanes;
+        let entries = &self.map.motor_entries;
         let active = if self.demand.regulate {
             vehicles.len()
         } else {

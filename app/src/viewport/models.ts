@@ -4,7 +4,8 @@ import { demo } from '@/wasm/transport'
 import { actorPaths, passat, useFleet, vehiclePath, type ActorFolder } from '@/store/actorAssets'
 import { afterCrash, doorScene } from '@/store/afterCrash'
 import { exitCar } from './afterCrash'
-import { ActorMaterials, walkers } from './actorMaterials'
+import { bundled, stockDetail, defaults, detailedCars, carlaCars } from '@/lib/streetFiles'
+import { ActorMaterials } from './actorMaterials'
 import { frames, poweredStyle } from './twoWheelers'
 import { seated } from './seated'
 import { cars } from './carCatalog'
@@ -36,22 +37,10 @@ import { apiBase } from '@/api/http'
 import type { AssetManifest, EntitySnapshot } from '@/generated'
 
 type Category = Exclude<keyof AssetManifest, 'animations' | 'scenes'>
-const bundled = 'assets/cc0/actors/'
-const stockDetail = bundled + 'detail/'
-const stock = (name: string) => bundled + name + '.glb'
-const carla = (name: string) => 'assets/carla/' + name + '.glb'
-const packaged = (path: string) => path.startsWith(bundled) || path.startsWith('assets/carla/') || (demo && path.startsWith('assets/scenes/'))
-const carlaCars = ['bmwgrantourer', 'toyotaprius', 'audia2', 'citroenc3'].map(carla)
-const detailedCars = new Map(
-    ['family-sedan', 'hatchback', 'suv'].map((name) => [stock(name), stock('detail/' + name)]),
-)
-const defaults = {
-    vehicles: [...detailedCars.keys()],
-    pedestrians: walkers.map(([name]) => carla(name)),
-    two_wheelers: [stock('city-bicycle')],
-    animations: [],
-    detail: undefined,
-}
+const packaged = (path: string) =>
+    path.startsWith(bundled) ||
+    path.startsWith('assets/carla/') ||
+    (demo && path.startsWith('assets/scenes/'))
 export type BikeFit = {
     lean?: number
     seat: Vector3
@@ -320,8 +309,8 @@ async function measureStride(
     mixer.uncacheRoot(body)
     const floor = Math.min(...samples.flat().map((foot) => foot.y))
     const grounded = samples.map((pair) => Math.min(pair[0].y, pair[1].y) < floor + 0.032)
-    const flight = samples.map((pair) =>
-        MathUtils.smoothstep(Math.min(pair[0].y, pair[1].y) - floor, 0.065, 0.22) * 0.072,
+    const flight = samples.map(
+        (pair) => MathUtils.smoothstep(Math.min(pair[0].y, pair[1].y) - floor, 0.065, 0.22) * 0.072,
     )
     flight.push(flight[0])
     const deltas = samples.map((pair, i) => {
@@ -415,7 +404,8 @@ function gait(body: Object3D, template: Template, id: number) {
             actions[0].time = (time + offset * clips[0].duration) % clips[0].duration
             const walkShift = walking.sample(phase, actions[1])
             const runShift = running.sample(phase, actions[2], lift)
-            body.position.z = Math.sign(angle) * (actions[1].weight * walkShift + actions[2].weight * runShift)
+            body.position.z =
+                Math.sign(angle) * (actions[1].weight * walkShift + actions[2].weight * runShift)
             mixer.update(0)
             // Refresh the new actor pose, then let SkinnedMesh update its inverse bind matrix.
             body.parent?.updateWorldMatrix(true, false)
@@ -454,7 +444,8 @@ function instance(template: Template, entity: EntitySnapshot) {
         front: boolean
     }[] = []
     body.traverse((node) => {
-        if (!/^(Wheel_(Front|Middle|Rear)_(Left|Right)|(Front|Rear)WheelGeo)$/.test(node.name)) return
+        if (!/^(Wheel_(Front|Middle|Rear)_(Left|Right)|(Front|Rear)WheelGeo)$/.test(node.name))
+            return
         const axis = new Vector3(0, 0, 1).applyQuaternion(
             node.getWorldQuaternion(new Quaternion()).invert(),
         )
@@ -611,8 +602,11 @@ export class ModelLibrary {
         if (this.progress) this.progress.add(count)
         else this.progress = startLoading('Loading 3D assets', count)
         this.loading.add(path)
-        const line =
-            path.startsWith(stockDetail) ? 'detail' : kind === 'pedestrians' ? 'people' : 'transport'
+        const line = path.startsWith(stockDetail)
+            ? 'detail'
+            : kind === 'pedestrians'
+              ? 'people'
+              : 'transport'
         this.queue[line] = this.queue[line].then(async () => {
             try {
                 if (!this.abort.signal.aborted) await this.request(path, kind)
@@ -712,7 +706,12 @@ export class ModelLibrary {
         const base = vehiclePath(e)
         const high = detailed && detailedCars.get(base)
         let path = high || base
-        if (high && this.requested.has(high) && !this.loading.has(high) && !this.templates.has(high))
+        if (
+            high &&
+            this.requested.has(high) &&
+            !this.loading.has(high) &&
+            !this.templates.has(high)
+        )
             path = base
         if (!this.requested.has(path)) this.enqueue(path, 'vehicles')
         this.pinned.set(e.id, path)
@@ -795,9 +794,7 @@ export class ModelLibrary {
         const people = this.available.pedestrians
         const close = pinned || bike || nearEgo || distanceSq < (item?.hasRider ? 65 : 50) ** 2
         const passenger =
-            human || !close || !people.length
-                ? undefined
-                : people[(e.id - 1) % people.length]
+            human || !close || !people.length ? undefined : people[(e.id - 1) % people.length]
         if (passenger && !this.requested.has(passenger)) this.enqueue(passenger, 'pedestrians')
         // Keep the distant bicycle and its rider together until both are ready.
         if (bike && passenger && this.loading.has(passenger)) return false

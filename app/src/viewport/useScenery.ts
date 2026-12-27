@@ -9,7 +9,7 @@ import { usePreferences } from '@/store/preferences'
 import { usePreparation } from '@/store/loading'
 import { load, release } from './models'
 import { weatherSurfaces } from './weather'
-import { species } from './foliage'
+import { species } from '@/lib/streetFiles'
 import { pack, type Batch, type cityLayout } from './cityLayout'
 import type { Layers, MapProps } from './RoadNetworkMesh'
 

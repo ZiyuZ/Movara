@@ -35,6 +35,19 @@ impl Engine {
         Self::default()
     }
 
+    // Keep the frame opaque until it reaches the UI. The worker only needs the clock.
+    pub fn realtime_dt(&self, id: &str) -> std::result::Result<f64, JsError> {
+        let session = self
+            .sessions
+            .get(&Uuid::parse_str(id)?)
+            .ok_or_else(|| JsError::new("Unknown session"))?;
+        Ok(if session.info.running() {
+            session.info.dt
+        } else {
+            0.
+        })
+    }
+
     pub fn request(
         &mut self,
         method: &str,

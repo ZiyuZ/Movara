@@ -11,6 +11,19 @@ use super::traffic::spawn_vehicle;
 use super::{LaneChange, Pedestrian, Vehicle, World};
 
 impl World {
+    fn event_lane_change(&self, source_lane: usize, target_lane: usize) -> LaneChange {
+        // A scripted cut-in is quicker than an ordinary pass, but still
+        // gives a visible indication before the lateral sweep begins.
+        let native = self.traffic_model() == crate::TrafficModelPreset::MovaraNative;
+        LaneChange {
+            source_lane,
+            target_lane,
+            progress: 0.,
+            duration_s: if native { 2.9 } else { 2. },
+            signal_lead_s: if native { 0.55 } else { 0.3 },
+        }
+    }
+
     pub fn submit_scenario_command(&mut self, command: Command) -> Result<(), CoreError> {
         match command {
             Command::RegisterScenarioEvents { events } => self
@@ -68,7 +81,7 @@ impl World {
             || car.lane_change.is_some()
             || lane.is_junction_lane
             || source.is_junction_lane
-            || source.length - car.s_along_lane < 8.0 + car.speed * 2.0
+            || car.lateral.is_some()
         {
             return None;
         }
@@ -80,9 +93,15 @@ impl World {
         }
         let station = source.parallel_station(lane, car.s_along_lane);
         let gap = self.config.vehicle_length + 2.0;
-        let change = event_lane_change(source.index, ego_lane);
+        let change = self.event_lane_change(source.index, ego_lane);
         let horizon = change.duration_s + change.signal_lead_s;
-        (lane.length - station >= 8. + car.speed * 2.
+        let room = if self.traffic_model() == crate::TrafficModelPreset::MovaraNative {
+            8. + (car.speed * horizon).max(super::lane_change::MIN_SWEEP_M)
+        } else {
+            8. + car.speed * 2.
+        };
+        (lane.length - station >= room
+            && source.length - car.s_along_lane >= room
             && lane.can_traverse_from(station)
             && self.may_change_lane(car, ego_lane, horizon)
             && self.road_users().all(|other| {
@@ -179,7 +198,7 @@ impl World {
                     let Some(target_lane) = self.cut_in_lane(&car, side) else {
                         continue;
                     };
-                    car.lane_change = Some(event_lane_change(lane, target_lane));
+                    car.lane_change = Some(self.event_lane_change(lane, target_lane));
                 }
                 let id = EntityId(car.id);
                 self.next_entity_id += 1;
@@ -340,8 +359,14 @@ impl World {
                     };
                     if let Some(route) = self.sudden_cross_route(&p)
                         && (placement.is_none() || relative(ego.pose, route.end).1 * lateral < 0.)
-                        && self.spawn_pose_clear(pose, p.footprint(), p.height())
                     {
+                        // A newly introduced road user arrives facing the
+                        // crossing. Check the oriented bicycle, not the
+                        // sidewalk tangent used to locate the cross section.
+                        p.pose.yaw = route.heading();
+                        if !self.spawn_pose_clear(p.pose, p.footprint(), p.height()) {
+                            continue;
+                        }
                         start_crossing(&mut p, route, speed, rng);
                         best_distance = distance;
                         best = Some(p);
@@ -358,16 +383,6 @@ impl World {
         }
         self.next_entity_id += 1;
         Some((id, true, ActiveAction::Crossing(id)))
-    }
-}
-
-fn event_lane_change(source: usize, target: usize) -> LaneChange {
-    LaneChange {
-        source_lane: source,
-        target_lane: target,
-        progress: 0.0,
-        duration_s: 2.0,
-        signal_lead_s: 0.3,
     }
 }
 
@@ -390,7 +405,7 @@ fn start_crossing(
     };
     p.sudden_cross = Some(route);
     p.walk.journey = None;
-    p.running = !p.cyclist;
+    p.running = !p.cyclist && speed >= 2.;
 }
 
 impl EventWorld for World {
@@ -489,7 +504,8 @@ impl EventWorld for World {
             } => {
                 let existing = candidates.iter().find_map(|id| {
                     let car = self.scenario_vehicle(*id)?;
-                    Some((*id, self.cut_in_lane(car, side)?))
+                    let target = self.cut_in_lane(car, side)?;
+                    Some((*id, self.event_lane_change(car.lane_index, target)))
                 });
                 let selector_side = match event.target.role {
                     TargetRole::AdjacentVehicle {
@@ -502,13 +518,13 @@ impl EventWorld for World {
                 } else {
                     side
                 };
-                let (id, spawned) = if let Some((id, target)) = existing {
+                let (id, spawned) = if let Some((id, change)) = existing {
                     let car = self
                         .traffic
                         .vehicles
                         .iter_mut()
                         .find(|car| car.id == id.0)?;
-                    car.lane_change = Some(event_lane_change(car.lane_index, target));
+                    car.lane_change = Some(change);
                     (id, false)
                 } else if may_spawn
                     && matches!(event.target.role, TargetRole::AdjacentVehicle { .. })

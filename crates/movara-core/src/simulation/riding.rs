@@ -238,11 +238,17 @@ impl Rider {
     // Steering depends on forward distance, never instantaneous lateral displacement at rest.
     pub(super) fn advance_offset(&mut self, distance: f64) {
         let d = self.goal - self.snapshot.offset_m;
-        let slope = (d * 0.52).clamp(-0.27, 0.27);
-        let alpha = 1. - (-distance * 2.6).exp();
-        self.slope += (slope - self.slope) * alpha;
-        let step = (self.slope * distance).clamp(d.min(0.), d.max(0.));
-        self.snapshot.offset_m += step;
+        // Limit curvature as well as heading. The stopping slope leaves
+        // enough distance to straighten before reaching the chosen strip.
+        let curvature = (2.5 / self.pace.max(1.).powi(2)).min(0.22);
+        let old = self.slope;
+        let half = 0.5 * curvature * distance;
+        let room = (d.abs() - 0.5 * distance * old * d.signum()).max(0.);
+        let slope = d.signum() * ((half * half + 2. * curvature * room).sqrt() - half).min(0.25);
+        self.slope += (slope - old).clamp(-curvature * distance, curvature * distance);
+        // A new goal can be on the other side of the current pose.
+        // Finish straightening instead of sliding along the old axis.
+        self.snapshot.offset_m += 0.5 * (old + self.slope) * distance;
     }
     pub(super) fn advance(mut self, distance: f64, lane: &DirectedLane, s: f64) -> Self {
         self.advance_offset(distance);

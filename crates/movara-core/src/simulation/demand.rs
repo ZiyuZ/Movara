@@ -193,6 +193,25 @@ pub struct Stream {
 }
 
 impl World {
+    pub(super) fn validate_demand_model(&self, preset: TrafficModelPreset) -> Result<()> {
+        if preset == TrafficModelPreset::CarlaTm
+            && (self
+                .demand
+                .streams
+                .iter()
+                .any(|s| s.flow.policy != RoutePolicy::Fixed)
+                || self
+                    .traffic
+                    .vehicles
+                    .iter()
+                    .filter_map(|v| v.motor_trip())
+                    .any(|trip| trip.policy() != RoutePolicy::Fixed))
+        {
+            return Err(parameter_error("demand", "CARLA TM requires a fixed route"));
+        }
+        Ok(())
+    }
+
     /// Bind the schedule to this compiled network. Use a fixed clock of `hz` ticks per second.
     pub fn configure_demand(&mut self, flows: Vec<Flow>, hz: u32) -> Result<()> {
         if hz == 0 {
@@ -349,11 +368,6 @@ impl World {
     pub fn admit_demand(&mut self, tick: u64) -> Result<Vec<Admission>> {
         self.admit_walkers(tick)?;
         let streams = &self.demand.streams;
-        if self.traffic_model() == TrafficModelPreset::CarlaTm
-            && streams.iter().any(|s| s.flow.policy != RoutePolicy::Fixed)
-        {
-            return Err(parameter_error("demand", "CARLA TM requires a fixed route"));
-        }
         let mut heads = BTreeMap::<usize, (usize, u128, Option<u64>)>::new();
         for (i, s) in streams.iter().enumerate() {
             let Some((due, requested)) = s.next_due(tick) else {

@@ -113,7 +113,16 @@ impl World {
             .network
             .usable_successors(lane, is_cyclist, vehicle.approach);
         if remaining < CURVE_LOOKAHEAD_M {
+            // Before committing at a fork, allow for the tightest turn.
+            // Once a native driver has chosen a usable connector, a turn
+            // in a different direction must not slow the through movement.
+            let selected = vehicle.planned_successor.filter(|next| {
+                view.is_some() && successors.clone().any(|candidate| candidate == *next)
+            });
             for next in successors.clone() {
+                if selected.is_some_and(|chosen| chosen != next) {
+                    continue;
+                }
                 curve_speed = curve_speed.min(curve_limit(next, 0.0, remaining));
             }
         }
@@ -431,12 +440,28 @@ impl World {
                 .yaw,
             ..original.pose
         };
-        let (hazard_distance, hazard_id) =
+        let (mut hazard_distance, mut hazard_id) =
             if let (Some(path), Some(frame)) = (vehicle.lateral, view) {
                 self.excursion_stop(&vehicle, path, frame)?
             } else {
                 self.nearest_hazard(view, hazard_pose, (length, width, height))
             };
+        if hazard_id.is_some()
+            && let (Some(change), Some(frame)) = (vehicle.lane_change, view)
+            && vehicle.speed <= super::super::lane_change::MIN_SWEEP_M / change.duration_s
+            && change.clear_at_crawl(self, &vehicle, frame)?
+        {
+            let run = super::super::lane_change::MIN_SWEEP_M;
+            cruise = cruise.min(run / change.duration_s);
+            let end = station + run * (1. - change.progress);
+            let target = self.map.network.sample_lane_pose(
+                change.target_lane,
+                change.target_station(&self.map.network, end),
+            )?;
+            (hazard_distance, hazard_id) =
+                self.nearest_hazard(view, target, (length, width, height));
+            hazard_distance += end - station;
+        }
         let queued = model != TrafficModelPreset::CarlaTm
             && lane.signal_junction_id.is_some()
             && vehicle.queue_departure(

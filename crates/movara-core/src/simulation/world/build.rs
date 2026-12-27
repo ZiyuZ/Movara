@@ -157,10 +157,8 @@ impl World {
                 key.opposite,
             )
         };
-        for &i in &network.entry_lanes {
-            if network.is_motor_entry(i) {
-                *approaches.entry(approach(i)).or_insert(0) += 1;
-            }
+        for &i in &map.motor_entries {
+            *approaches.entry(approach(i)).or_insert(0) += 1;
         }
         for &(_, lane_index) in &candidates {
             // Never seed conflicting movements inside an unsignalized junction.

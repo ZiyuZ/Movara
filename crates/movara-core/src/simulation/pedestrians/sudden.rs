@@ -120,7 +120,6 @@ impl World {
                 best_width = width;
                 best = Some(SuddenCrossing {
                     start,
-                    start_yaw: user.pose.yaw,
                     end,
                     sidewalk,
                     station,
@@ -130,6 +129,37 @@ impl World {
             }
         }
         best
+    }
+
+    // During a change of direction on a shared path, a rider can put
+    // a foot down and pivot. Check intermediate corners of the bicycle
+    // even when there is no translation during this step.
+    pub(in crate::simulation) fn turn_path_user<'a>(
+        &self,
+        user: &mut Pedestrian,
+        target: f64,
+        dt: f64,
+        others: impl Iterator<Item = &'a Pedestrian> + Clone,
+    ) {
+        let limit = if user.cyclist { 2. } else { 3.2 } * dt;
+        let start = user.pose.yaw;
+        let angle = normalize_angle(target - start).clamp(-limit, limit);
+        let count = (angle.abs() / 0.1).ceil().max(1.) as usize;
+        for i in 1..=count {
+            let pose = Pose3 {
+                yaw: normalize_angle(start + angle * i as f64 / count as f64),
+                ..user.pose
+            };
+            if self.crossing_body_blocked(user, pose)
+                || others
+                    .clone()
+                    .any(|other| other.id != user.id && user.overlaps_user(pose, other))
+            {
+                break;
+            }
+            user.pose = pose;
+        }
+        user.speed = 0.;
     }
 
     pub(in crate::simulation) fn advance_sudden_cross(
@@ -142,6 +172,10 @@ impl World {
             unreachable!("crossing user has a crossing state");
         };
         let mut route = user.sudden_cross.expect("crossing user has a route");
+        if normalize_angle(route.heading() - user.pose.yaw).abs() > 1e-6 {
+            self.turn_path_user(user, route.heading(), dt, other_users.iter());
+            return Ok(());
+        }
         let path = &self.map.sidewalks[route.sidewalk];
         let direction = if route.station < path.length() * 0.5 {
             1.0
@@ -149,28 +183,24 @@ impl World {
             -1.0
         };
         let landing = path.pose(route.station, direction)?;
-        let ease = |distance: f64| {
-            let t = (distance / (route.length * 0.25).min(1.0)).min(1.0);
-            t * t * (3.0 - 2.0 * t)
+        // Keep the requested speed through the conflict, then slow
+        // before the far sidewalk instead of rotating at running speed.
+        let remaining = route.length - route.progress;
+        let decel = if user.cyclist {
+            2.5
+        } else {
+            Pedestrian::GAIT_ACCEL
         };
-        let travel = (speed * dt).min(route.length - route.progress);
+        let bdt = decel * dt;
+        let safe = (bdt * bdt + 2. * decel * remaining).sqrt() - bdt;
+        let travel = (speed.min(safe.max(0.1)) * dt).min(remaining);
         let samples = (travel / 0.15).ceil().max(1.0) as usize;
         let before = route.progress;
         for step in 1..=samples {
             let next = (before + travel * (step as f64 / samples as f64)).min(route.length);
-            let mut pose = sample_segment_pose(&[route.start, route.end], 0, next / route.length)
+            let pose = sample_segment_pose(&[route.start, route.end], 0, next / route.length)
                 .expect("crossing has distinct endpoints");
             let landed = next == route.length;
-            if landed {
-                pose = landing;
-            } else {
-                pose.yaw = normalize_angle(
-                    pose.yaw
-                        + (1.0 - ease(next)) * normalize_angle(route.start_yaw - pose.yaw)
-                        + (1.0 - ease(route.length - next))
-                            * normalize_angle(landing.yaw - pose.yaw),
-                );
-            }
             if self.crossing_body_blocked(user, pose)
                 || other_users
                     .iter()
@@ -184,6 +214,7 @@ impl World {
                 user.sidewalk_index = route.sidewalk;
                 user.s_along_path = route.station;
                 user.direction = direction;
+                user.walk.turn_s = normalize_angle(landing.yaw - pose.yaw).abs() / 3.2;
                 user.running = false;
                 user.behavior = if user.cyclist {
                     PedestrianBehaviorState::SidewalkRide {

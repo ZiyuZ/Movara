@@ -1,5 +1,5 @@
 use super::{Result, encode};
-use movara_core::{Command, ControlMode, EgoControl, Session};
+use movara_core::Session;
 use movara_runtime::{
     project::Project,
     protocol::{
@@ -43,10 +43,7 @@ impl Live {
     }
 
     fn reset(&mut self, run: Uuid) -> Result<Frame> {
-        if run != self.info.run_id {
-            return Err("Stale run_id".into());
-        }
-        self.info.restart(&self.initial, &mut self.session)?;
+        self.info.restart(run, &self.initial, &mut self.session)?;
         Ok(self.frame())
     }
 
@@ -60,38 +57,33 @@ impl Live {
             ("POST", ["reset"]) => encode(self.reset(from_str::<ResetRequest>(body)?.run_id)?),
             ("POST", ["detach"]) => {
                 self.info.waiting_for_view = false;
-                if let Some(entity_id) = self.info.ego_entity_id
-                    && world.entity_snapshots().iter().any(|e| {
-                        e.id == entity_id && e.control_mode == ControlMode::ExternalControl
-                    })
-                {
-                    self.session.submit_command(Command::SetEgoControl {
-                        entity_id,
-                        control: EgoControl::default(),
-                    })?;
+                if !self.info.faulted {
+                    self.session.release_input()?;
                 }
                 encode(())
             }
-            ("POST", ["tick"]) => {
-                if self.info.running()
-                    && let Err(error) = self.session.step(self.info.dt)
-                {
-                    self.info.faulted = true;
-                    return encode(ServerMessage::Faulted {
-                        frame: &self.frame(),
-                        reason: &error.to_string(),
-                    });
-                }
-                encode(ServerMessage::Snapshot {
-                    frame: &self.frame(),
-                    result: None,
-                    request_id: None,
-                })
-            }
+            ("POST", ["tick"]) => self.advance(self.info.running().then_some(self.info.dt), None),
             ("POST", ["message"]) => self.message(from_str(body)?),
             _ => Err("Unknown session operation".into()),
         }
     }
+    fn advance(&mut self, dt: Option<f64>, request_id: Option<Uuid>) -> Result<String> {
+        if let Some(dt) = dt
+            && let Err(error) = self.session.step(dt)
+        {
+            self.info.faulted = true;
+            return encode(ServerMessage::Faulted {
+                frame: &self.frame(),
+                reason: &error.to_string(),
+            });
+        }
+        encode(ServerMessage::Snapshot {
+            frame: &self.frame(),
+            request_id,
+            result: None,
+        })
+    }
+
     fn message(
         &mut self,
         Request {
@@ -99,6 +91,7 @@ impl Live {
             request_id,
         }: Request,
     ) -> Result<String> {
+        self.info.check_message(&message)?;
         let result = match message {
             ClientMessage::GetSnapshot => None,
             ClientMessage::Reset { run_id } => {
@@ -107,29 +100,22 @@ impl Live {
                     request_id,
                 });
             }
-            _ if self.info.faulted => return Err("Session faulted. Reset required".into()),
-            ClientMessage::Step { run_id, dt }
-                if run_id == self.info.run_id && self.info.mode == Mode::Lockstep =>
-            {
-                self.session.step(dt.unwrap_or(self.info.dt))?;
-                None
+            ClientMessage::Step { dt, .. } => {
+                let dt = dt.unwrap_or(self.info.dt);
+                movara_core::math::validate_dt(dt)?;
+                return self.advance(Some(dt), request_id);
             }
-            ClientMessage::SetPaused { run_id, paused }
-                if run_id == self.info.run_id && self.info.mode == Mode::Realtime =>
-            {
+            ClientMessage::SetPaused { paused, .. } => {
                 self.info.paused = paused;
                 None
             }
-            ClientMessage::SetViewLoading { run_id, loading }
-                if run_id == self.info.run_id && self.info.mode == Mode::Realtime =>
-            {
+            ClientMessage::SetViewLoading { loading, .. } => {
                 self.info.waiting_for_view = loading;
                 None
             }
-            ClientMessage::SubmitCommand { run_id, command } if run_id == self.info.run_id => {
+            ClientMessage::SubmitCommand { command, .. } => {
                 Some(self.session.submit_command(command)?)
             }
-            _ => return Err("Stale run_id or incompatible clock mode".into()),
         };
         encode(ServerMessage::Snapshot {
             frame: &self.frame(),

@@ -91,25 +91,19 @@ impl World {
     }
 
     pub fn clear_road_hazards(&mut self) {
-        for hazard in &self.environment.hazards {
-            self.contacts.cleared_contact_ids.remove(&hazard.id);
-        }
+        let hazards = std::mem::take(&mut self.environment.hazards);
+        let removed = |id| hazards.iter().any(|h| h.id == id);
+        self.contacts.cleared_contact_ids.retain(|&id| !removed(id));
+        let mut released = Vec::new();
         self.contacts.ego_contacts.retain(|contact| {
-            !self
-                .environment
-                .hazards
-                .iter()
-                .any(|h| h.id == contact.second.0)
-        });
-        for car in &mut self.traffic.vehicles {
-            if car
-                .accident
-                .is_some_and(|(_, other)| self.environment.hazards.iter().any(|h| h.id == other))
-            {
-                car.accident = None;
+            if removed(contact.second.0) {
+                released.push(contact.id);
+                false
+            } else {
+                true
             }
-        }
-        self.environment.hazards.clear();
+        });
+        self.release_accidents(|id, other| other.is_some_and(removed) || released.contains(&id));
     }
 
     fn switch_preset(&mut self, preset: TrafficModelPreset) {
@@ -121,8 +115,13 @@ impl World {
                 vehicle.brake_fraction = 0.0;
                 vehicle.carla_tm = None;
                 vehicle.lc2013 = Default::default();
-                if preset == TrafficModelPreset::CarlaTm {
-                    vehicle.trip = None;
+                if preset == TrafficModelPreset::CarlaTm
+                    && let Some(trip) = &vehicle.trip
+                {
+                    vehicle
+                        .carla_tm
+                        .get_or_insert_default()
+                        .set_route(&trip.remaining()[1..]);
                 }
                 vehicle.planned_successor = vehicle.trip.as_ref().and_then(|t| t.next());
                 vehicle.perceived_accel_timer = 0.0;
@@ -131,12 +130,8 @@ impl World {
         }
     }
 
-    pub fn set_traffic_model(&mut self, preset: TrafficModelPreset) {
-        self.switch_preset(preset);
-        self.traffic.traffic_model_params = TrafficModelParams {
-            target_vehicle_count: self.traffic.traffic_model_params.target_vehicle_count,
-            ..preset.default_params()
-        };
+    pub fn set_traffic_model(&mut self, preset: TrafficModelPreset) -> Result<(), CoreError> {
+        self.set_traffic_model_with_params(preset, preset.default_params())
     }
 
     pub fn set_traffic_model_with_params(
@@ -145,6 +140,9 @@ impl World {
         mut params: TrafficModelParams,
     ) -> Result<(), CoreError> {
         params.validate()?;
+        if preset != self.traffic_model() {
+            self.validate_demand_model(preset)?;
+        }
         if let Some(target) = params.target_vehicle_count {
             if target > self.config.target_vehicle_count {
                 self.fill_traffic_density(target)?;

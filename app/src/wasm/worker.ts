@@ -1,10 +1,12 @@
 import type { Operation, Progress, Startup } from './transport'
-import type { Frame, ProjectInfo, Request, ServerMessage } from '@/generated'
+import { fileBody, projectBody } from '@/api/projectFile'
+import type { Frame, ProjectInfo, Request } from '@/generated'
 
 const base = new URL(import.meta.env.BASE_URL, self.location.origin)
 const size = Number(import.meta.env.VITE_WASM_SIZE)
 const engineURL = (name: string) => new URL('engine/movara_wasm' + name + '?v=' + size, base).href
 interface Engine {
+    realtime_dt(id: string): number
     request(method: string, path: string, json: string): string
 }
 let engine: Engine
@@ -37,7 +39,11 @@ async function download() {
 }
 
 async function sample(path: string) {
-    if (!/^assets\/maps\/(HarborAvenue|ConflictLab|RoadLab|XinjiekouSquare)\.movara\.json$/.test(path))
+    if (
+        !/^assets\/maps\/(HarborAvenue|ConflictLab|RoadLab|XinjiekouSquare)\.movara\.json$/.test(
+            path,
+        )
+    )
         throw new Error('Unknown example')
     const response = await fetch(new URL(path.slice('assets/'.length), base))
     if (!response.ok) throw new Error('Map HTTP ' + response.status)
@@ -50,16 +56,10 @@ function call(path: string, method = 'GET', input?: unknown) {
 
 // Preserve integer IDs exactly and keep local file parsing off the UI thread.
 async function loadProject(body: unknown) {
-    let text: string
-    if (body instanceof File) {
-        text = await body.text()
-        const name = body.name.toLowerCase()
-        if (name.endsWith('.xodr')) return call('projects', 'POST', { xodr: text })
-        if (!name.endsWith('.movara.json')) throw new Error('Choose a .movara.json or .xodr file')
-    } else if (body && typeof body === 'object' && 'path' in body) {
-        text = await sample(String(body.path))
-    } else return call('projects', 'POST', body)
-    return engine.request('POST', 'projects', '{"project":' + text + '}')
+    if (body instanceof File) return engine.request('POST', 'projects', await fileBody(body))
+    if (body && typeof body === 'object' && 'path' in body)
+        return engine.request('POST', 'projects', projectBody(await sample(String(body.path))))
+    return call('projects', 'POST', body)
 }
 
 async function start() {
@@ -97,21 +97,15 @@ function attach(id: string, port: MessagePort) {
     let timer: ReturnType<typeof setTimeout> | undefined
     let deadline = performance.now()
     function send(json: string) {
-        const message: ServerMessage = JSON.parse(json)
         port.postMessage(json)
-        if (message.type === 'Error') return
-        if (
-            message.paused ||
-            message.waiting_for_view ||
-            message.faulted ||
-            message.mode === 'lockstep'
-        ) {
+        const dt = engine.realtime_dt(id)
+        if (!dt) {
             clearTimeout(timer)
             deadline = 0
             timer = undefined
         } else if (!timer) {
             const now = performance.now()
-            deadline = (deadline || now) + message.dt * 1000
+            deadline = (deadline || now) + dt * 1000
             if (deadline < now) deadline = now
             timer = setTimeout(() => {
                 timer = undefined

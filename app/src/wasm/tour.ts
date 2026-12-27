@@ -1,4 +1,4 @@
-import { prefetchStreet } from './prefetch'
+import { saveData } from './prefetch'
 import { setAfterCrash, setDoorScene } from '@/store/afterCrash'
 import { usePreferences } from '@/store/preferences'
 import { reveal } from '@/lib/reveal'
@@ -104,33 +104,37 @@ export async function playTour(
     await until(() => connected() && ready() && !!current().network.data && !document.hidden)
     const city = current().network.data!
     const sunshine = frameBuffer.latest()!.snapshot.environment
-    const connection = 'connection' in navigator ? navigator.connection : undefined
-    const saveData = !!(
-        connection &&
-        typeof connection === 'object' &&
-        'saveData' in connection &&
-        connection.saveData
-    )
     if (!driveOnly) {
         await welcome()
         signal.throwIfAborted()
-        if (!saveData) prefetchStreet(signal)
         await watch('Live traffic', 2000)
         await workshop()
         signal.throwIfAborted()
         await dissolve(() => ui().join(original, harbor))
         await until(() => connected() && rendered(city))
     }
+    const experiments: string[] = []
+    async function experiment(project_id: string, plan_index: number) {
+        const frame = await api.createSession({ project_id, plan_index, mode: 'realtime', dt })
+        experiments.push(frame.session_id)
+        signal.throwIfAborted()
+        return frame
+    }
     try {
         await drive(harbor)
+        if (ui().sessionId !== original) await dissolve(() => ui().join(original, harbor))
+        await afterViewChange()
+        return frameBuffer.latest()?.run_id
     } finally {
         setDoorScene()
+        // Keep a run the visitor stopped to explore. All other trials are private to the tour.
+        for (const id of experiments) {
+            if (ui().sessionId === id) continue
+            await api.deleteSession(id)
+            cache.removeQueries({ queryKey: ['session-view', id] })
+        }
+        if (experiments.length) void cache.invalidateQueries({ queryKey: ['sessions'] })
     }
-
-    // Only hand off after the original live car and its chase camera are back.
-    if (ui().sessionId !== original) await dissolve(() => ui().join(original, harbor))
-    await afterViewChange()
-    return frameBuffer.latest()?.run_id
 
     async function workshop() {
         let info = await api.loadProject({ blank: { name: i18n.t('Intersection workshop') } })
@@ -279,8 +283,7 @@ export async function playTour(
     async function drive(harbor: string) {
         const { plans, version, weather } = await api.getTrafficPlans(harbor)
         signal.throwIfAborted()
-        if (!saveData)
-            usePreparation.setState({ preload: true })
+        if (!saveData()) usePreparation.setState({ preload: true })
         await watch('Follow a car', driveOnly ? 250 : 1600)
         ui().switchMode('drive')
         await until(street)
@@ -322,13 +325,7 @@ export async function playTour(
         signal.throwIfAborted()
         await current().client.submit({ SetEnvironment: { environment: sunshine } })
         signal.throwIfAborted()
-        const trial = await api.createSession({
-            project_id: harbor,
-            plan_index: index,
-            mode: 'realtime',
-            dt,
-        })
-        signal.throwIfAborted()
+        const trial = await experiment(harbor, index)
         show({ title: 'Pedestrian crossing' })
         await dissolve(() => join(trial, city))
         await until(() => connected() && frameBuffer.latest()!.tick >= steps && street())
@@ -350,13 +347,7 @@ export async function playTour(
         await until(() => !recorder.inClip())
         const braking = plans.plans.findIndex((p) => p.events.some((e) => e.id === 'lead-brake'))
         if (braking >= 0) {
-            const run = await api.createSession({
-                project_id: harbor,
-                plan_index: braking,
-                mode: 'realtime',
-                dt,
-            })
-            signal.throwIfAborted()
+            const run = await experiment(harbor, braking)
             setDoorScene(run.run_id)
             show({ title: 'Hard braking' })
             await dissolve(() => join(run, city))

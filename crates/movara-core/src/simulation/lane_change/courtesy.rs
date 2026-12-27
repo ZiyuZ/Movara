@@ -32,7 +32,8 @@ impl World {
             return None;
         }
         let lane = &self.map.network.driving_lanes[car.lane_index];
-        let horizon = maneuver(car.driver_profile.style).2 + SIGNAL_LEAD_S;
+        let (duration, signal) = self.native_change_timing(car);
+        let horizon = duration + signal;
         if !self.may_change_lane(car, target, horizon) {
             return None;
         }

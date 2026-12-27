@@ -12,6 +12,7 @@ import { Settings } from './Settings'
 import { demoPresets, usePreferences } from '@/store/preferences'
 import { useState } from 'react'
 import {
+    ArrowUp,
     Volume2,
     VolumeX,
     TrafficCone,
@@ -348,15 +349,20 @@ export function Header({ data }: { data: WorkspaceData }) {
                             <Button
                                 variant="ghost"
                                 size="sm"
-                                data-project-menu=""
                                 aria-label={t('Project menu')}
-                                className="min-w-0 max-w-52"
+                                className="relative min-w-0 max-w-52"
                             >
                                 <FolderOpen />
                                 <span className="truncate">
                                     {data.active?.name ?? t('Project')}
                                 </span>
                                 <ChevronDown />
+                                {demo && (
+                                    <span className="demo-examples pointer-events-none absolute top-[72px] left-0 z-50 items-center gap-2 rounded-sm border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md">
+                                        <ArrowUp className="size-4 text-primary" />
+                                        {t('Explore examples')}
+                                    </span>
+                                )}
                             </Button>
                         </Trigger>
                         <Content align="start" className="w-60">
@@ -399,7 +405,7 @@ export function Header({ data }: { data: WorkspaceData }) {
                         onChange={(event) => {
                             const file = event.target.files?.[0]
                             event.target.value = ''
-                            if (file) data.openLocal(file).catch(report)
+                            if (file) data.openLocal(file)
                         }}
                     />
                 </div>
