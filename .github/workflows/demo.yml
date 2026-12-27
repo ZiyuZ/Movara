@@ -1,0 +1,66 @@
+name: 在线 Demo
+
+on:
+  push:
+    branches: [main]
+    paths: &sources
+      - 'app/**'
+      - 'assets/maps/HarborAvenue.movara.json'
+      - 'assets/maps/ConflictLab.movara.json'
+      - 'assets/maps/RoadLab.movara.json'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'justfile'
+      - 'scripts/demo_maps.py'
+      - '.cargo/config.toml'
+      - 'crates/movara-core/**'
+      - 'crates/movara-scene/**'
+      - 'crates/movara-runtime/**'
+      - 'crates/movara-wasm/**'
+      - '.github/workflows/demo.yml'
+      - '.github/workflows/pages.yml'
+  pull_request:
+    paths: *sources
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    concurrency:
+      group: demo-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: oven-sh/setup-bun@v2.2.0
+        with:
+          bun-version: '1.5.0'
+      - uses: taiki-e/install-action@just
+      - name: 准备 WASM 工具链
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo install wasm-bindgen-cli --version '=0.2.130' --locked
+      - name: 构建在线 Demo
+        env:
+          DEMO_BASE: /${{ github.event.repository.name }}/demo/
+        run: just demo-build
+      - uses: actions/upload-artifact@v7.0.2
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        with:
+          name: movara-demo
+          path: .local/docs-site/dist/demo
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 90
+
+  publish:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    permissions:
+      actions: read
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/pages.yml

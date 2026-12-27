@@ -16,7 +16,11 @@
 
 执行 `rustup target add wasm32-unknown-unknown` 和 `cargo install wasm-bindgen-cli --version '=0.2.130' --locked`。运行 `just demo-build` 将在线 Demo 生成到 `.local/docs-site/dist/demo/`，再运行 `just demo-preview`，访问 <http://127.0.0.1:5219/Movara/demo/>。预览只提供静态文件。
 
-文档站发布时先构建 VitePress，再构建在线 Demo。部署到其他仓库时将 `DEMO_BASE` 设为对应的 `/<仓库名>/demo/`。更新 wasm-bindgen 时同时调整 Rust 依赖、构建配方和发布工作流中的 CLI 版本。
+GitHub Actions 中的「文档站」和「在线 Demo」独立构建。只改文档时复用已有 Demo，更新应用、浏览器引擎或内置示例时复用已有文档。两边都改动时各自构建。合并发布步骤只在主分支运行，始终同时发布文档和 Demo。
+
+构建产物保留 90 天。首次发布或任一产物过期时，合并步骤会保留线上版本并提示缺少哪一项。在 Actions 中手动运行对应工作流即可补齐并发布。
+
+部署到其他仓库时将 `DEMO_BASE` 设为对应的 `/<仓库名>/demo/`。更新 wasm-bindgen 时同时调整 Rust 依赖、构建配方和发布工作流中的 CLI 版本。
 
 ### 共享仿真服务
 

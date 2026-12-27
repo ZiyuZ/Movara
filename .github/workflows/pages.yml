@@ -1,0 +1,72 @@
+# Two independent builds share one Pages root. Resolve both artifacts inside
+# the deployment lock so the slower build never republishes a stale sibling.
+name: 合并发布
+
+on: workflow_call
+
+concurrency:
+  group: movara-pages
+  cancel-in-progress: false
+
+jobs:
+  assemble:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      ready: ${{ steps.site.outputs.ready }}
+    steps:
+      - name: 合并主分支的文档和 Demo
+        id: site
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          api="repos/$GITHUB_REPOSITORY/actions"
+          for part in docs demo; do
+            # The build job has uploaded its artifact but the caller is still running.
+            # Order by run ID, not upload time, to ignore retries of older revisions.
+            run=$(gh api "$api/artifacts?name=movara-$part&per_page=100" --jq '
+              [.artifacts[] | select(.expired == false) | .workflow_run
+               | select(.head_branch == "main" and .head_repository_id == .repository_id)]
+              | max_by(.id) | .id // empty')
+            if [[ -z "$run" ]]; then
+              echo "::warning::缺少 $part 产物，保留当前站点。请等待构建完成或手动运行 $part.yml。"
+              exit 0
+            fi
+            sha=$(gh api "$api/runs/$run" --jq "
+              select(.path == \".github/workflows/$part.yml\" and
+                      (.event == \"push\" or .event == \"workflow_dispatch\")) | .head_sha")
+            [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+            echo "$part: $sha (run $run)"
+            gh run download "$run" --repo "$GITHUB_REPOSITORY" --name "movara-$part" --dir "$part"
+            test -s "$part/index.html"
+            if [[ "$part" == demo ]]; then
+              test -s demo/engine/movara_wasm_bg.wasm
+              # The home page's cache key follows the Demo, even on a Demo-only release.
+              sed -i -E "s|/demo/\\?v=[0-9a-f]{10}|/demo/?v=${sha:0:10}|g" docs/index.html docs/assets/index.md.*.js
+            fi
+          done
+          mv demo docs/demo
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-pages-artifact@v5.0.0
+        if: steps.site.outputs.ready == 'true'
+        with:
+          path: docs
+
+  deploy:
+    needs: assemble
+    if: needs.assemble.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/configure-pages@v6.0.0
+      - name: 发布到 GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5.0.1

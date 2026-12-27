@@ -3,47 +3,26 @@ name: 文档站
 on:
   push:
     branches: [main]
-    paths:
+    paths: &sources
       - 'docs/**'
       - '!docs/archive/**'
-      - 'app/**'
-      - 'assets/maps/*.movara.json'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'justfile'
-      - 'scripts/demo_maps.py'
-      - '.cargo/config.toml'
-      - 'crates/**'
       - '.github/docs-site/**'
-      - '.github/workflows/docs.yml'
       - 'LICENSE'
+      - '.github/workflows/docs.yml'
+      - '.github/workflows/pages.yml'
   pull_request:
-    paths:
-      - 'docs/**'
-      - '!docs/archive/**'
-      - 'app/**'
-      - 'assets/maps/*.movara.json'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'justfile'
-      - 'scripts/demo_maps.py'
-      - '.cargo/config.toml'
-      - 'crates/**'
-      - '.github/docs-site/**'
-      - '.github/workflows/docs.yml'
-      - 'LICENSE'
+    paths: *sources
   workflow_dispatch:
 
 permissions:
   contents: read
 
-concurrency:
-  group: docs-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   build:
     runs-on: ubuntu-latest
+    concurrency:
+      group: docs-${{ github.ref }}
+      cancel-in-progress: true
     env:
       MOVARA_REPOSITORY: ${{ github.workspace }}
     steps:
@@ -63,32 +42,21 @@ jobs:
         env:
           VITEPRESS_BASE: /${{ github.event.repository.name }}/
         run: bun run docs:build
-      - uses: taiki-e/install-action@just
-      - name: 准备 WASM 工具链
-        run: |
-          rustup target add wasm32-unknown-unknown
-          cargo install wasm-bindgen-cli --version '=0.2.130' --locked
-      - name: 构建在线 Demo
-        env:
-          DEMO_BASE: /${{ github.event.repository.name }}/demo/
-        run: just demo-build
-      - name: 上传站点产物
-        uses: actions/upload-pages-artifact@v5.0.0
+      - uses: actions/upload-artifact@v7.0.2
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         with:
+          name: movara-docs
           path: .local/docs-site/dist
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 90
 
-  deploy:
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+  publish:
     needs: build
-    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     permissions:
+      actions: read
+      contents: read
       pages: write
       id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - uses: actions/configure-pages@v6.0.0
-      - name: 发布到 GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v5.0.1
+    uses: ./.github/workflows/pages.yml
