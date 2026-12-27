@@ -88,7 +88,11 @@ export function vehicleModel(vehicles: string[], id: number) {
         : vehicles[(id - 1) % vehicles.length]
 }
 
-const urbanModels: Record<VehicleBody, string> = {
+export function motorcycle(body?: VehicleBody) {
+    return body === 'Motorcycle' || body === 'ElectricMotorcycle'
+}
+
+const urbanModels: Record<Exclude<VehicleBody, 'Motorcycle' | 'ElectricMotorcycle'>, string> = {
     CityBus: 'assets/cc0/actors/city-bus.glb',
     GarbageTruck: 'assets/cc0/actors/garbage-truck.glb',
     DeliveryVan: 'assets/cc0/actors/delivery-van.glb',
@@ -100,7 +104,7 @@ const urbanModels: Record<VehicleBody, string> = {
 }
 
 export function vehiclePath(e: EntitySnapshot) {
-    if (e.vehicle_body) return urbanModels[e.vehicle_body]
+    if (e.vehicle_body && !motorcycle(e.vehicle_body)) return urbanModels[e.vehicle_body]
     const { vehicles } = useFleet.getState()
     return e.kind === 'EgoVehicle'
         ? vehicleModel(vehicles, e.id)

@@ -52,7 +52,7 @@ export function seated(scene: Group, angle: number, bike?: BikeFit) {
     const bone = (name: string) => body.getObjectByName('crl_' + name)!
     const hips = bone('hips__C'),
         head = bone('Head__C')
-    const lean = bike ? (bike.seat.y > bike.hand.y ? -0.83 : -0.53) : 0.1
+    const lean = bike?.lean ?? (bike ? (bike.seat.y > bike.hand.y ? -0.83 : -0.53) : 0.1)
     const neck = bone('neck__C')
     const neckRest = rotation(neck)
     root.rotation.z = lean
@@ -123,14 +123,14 @@ export function seated(scene: Group, angle: number, bike?: BikeFit) {
         pedal(phase: number, speed: number) {
             const c = Math.cos(phase)
             const s = Math.sin(phase)
-            const effort = MathUtils.smoothstep(speed, 0.2, 3)
+            const effort = bike.lean === undefined ? MathUtils.smoothstep(speed, 0.2, 3) : 0
             const stop = 1 - MathUtils.smoothstep(speed, 0.05, 0.95)
             // Transfer weight over the downstroke and step off the saddle at a stop.
             sway.rotation.set(0.043 * c * effort, 0.023 * s * effort, 0.016 * s * c * effort)
             inverse.copy(sway.quaternion).invert()
             sway.position.copy(anchor).applyQuaternion(sway.quaternion).negate().add(anchor)
-            sway.position.x += 0.165 * stop
-            sway.position.y -= 0.156 * stop
+            sway.position.x += (bike.lean === undefined ? 0.165 : 0.043) * stop
+            sway.position.y -= (bike.lean === undefined ? 0.156 : 0.018) * stop
             sway.position.z -= 0.046 * stop
             for (const solve of limbs) solve(c, s, stop)
         },

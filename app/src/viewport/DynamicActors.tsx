@@ -7,7 +7,8 @@ import {
     frameColor,
     sharedBlue,
 } from './actorMaterials'
-import { useActorFolder, useFleet } from '@/store/actorAssets'
+import { frames, poweredStyle, TwoWheelerGeometry, type Style } from './twoWheelers'
+import { motorcycle, useActorFolder, useFleet } from '@/store/actorAssets'
 import { usePreparation } from '@/store/loading'
 import { tireSpray } from './tireSpray'
 import { initInstanceColors } from './instanceColors'
@@ -61,7 +62,17 @@ const basicBike = {
 }
 const skinTones = ['#bd8968', '#cf9975', '#a76d50', '#e2b192', '#885738'].map((v) => new Color(v))
 const hairColors = ['#2a2320', '#49352e', '#231e1b', '#695a4d'].map((v) => new Color(v))
+const Chassis = extend(TwoWheelerGeometry)
+const chassis = {
+    step: <Chassis args={['step']} />,
+    courier: <Chassis args={['courier']} />,
+    scooter: <Chassis args={['scooter']} />,
+    commuter: <Chassis args={['commuter']} />,
+    roadster: <Chassis args={['roadster']} />,
+    sport: <Chassis args={['sport']} />,
+} satisfies Record<Style, React.JSX.Element>
 const parts = {
+    ...chassis,
     jacket: <latheGeometry args={[jacket, 16]} />,
     body: <Shell args={['body']} />,
     cabin: <Shell args={['glass']} />,
@@ -80,6 +91,12 @@ const parts = {
 type Part = keyof typeof parts
 const keys = Object.keys(parts) as Part[]
 const capacity = {
+    step: 1,
+    courier: 1,
+    sport: 1,
+    commuter: 1,
+    scooter: 1,
+    roadster: 1,
     jacket: 1,
     body: 1,
     cabin: 1,
@@ -269,8 +286,12 @@ class Actors {
         if (!('Rectangle' in e.footprint)) return
         const { length: l, width: w } = e.footprint.Rectangle,
             h = e.height
-        if (e.vehicle_body && h > 2) return this.commercial(e, l, w, h, blink, travel, steering, lowBeam)
-        const paint = carColor(e.id, e.kind === 'EgoVehicle' ? useFleet.getState().paint : undefined)
+        if (e.vehicle_body && h > 2)
+            return this.commercial(e, l, w, h, blink, travel, steering, lowBeam)
+        const paint = carColor(
+            e.id,
+            e.kind === 'EgoVehicle' ? useFleet.getState().paint : undefined,
+        )
         this.add('body', paint, 0, 0, 0, l, h, w)
         this.add('cabin', dark, 0, 0, 0, l, h, w)
         this.add('trim', dark, 0, 0.155 * h, 0, 0.945 * l, 0.085 * h, 0.68 * w)
@@ -417,17 +438,77 @@ class Actors {
             }
         }
     }
-    bikeDetails(e: EntitySnapshot) {
-        const kind = e.rider?.kind
-        if (kind === 'DeliveryBike') {
-            this.add('trim', deliveryYellow, -0.58, 1, 0, 0.44, 0.44, 0.51)
-            this.add('trim', dark, -0.58, 1.15, 0, 0.46, 0.044, 0.53)
-            this.add('trim', whiteLight, -0.806, 1, 0, 0.012, 0.04, 0.42)
-        } else if (kind === 'SharedBike') {
-            this.add('trim', sharedBlue, 0.62, 0.81, 0, 0.28, 0.23, 0.37)
+    powered(e: EntitySnapshot, style: Style, travel: number, lowBeam: boolean, blink: boolean) {
+        const { axle, radius, fit } = frames[style]
+        const motor = motorcycle(e.vehicle_body)
+        const paint = frameColor(e)
+        this.add(style, neutral, 0, 0, 0, 1, 1, 1)
+        const tail = -axle - 0.108
+        const height = fit.seat.y + (style === 'sport' ? 0.09 : -0.034)
+        for (const side of sides) {
+            this.add(
+                'wheel',
+                neutral,
+                side * axle,
+                radius,
+                0,
+                radius * 2,
+                radius * 2,
+                motor ? 0.135 : 0.083,
+                0,
+                -travel / radius,
+                side > 0 ? e.steering_angle : 0,
+            )
+            this.add(
+                'trim',
+                paint,
+                -0.252,
+                fit.seat.y - 0.154,
+                side * 0.134,
+                0.297,
+                0.083,
+                0.027,
+                0,
+                -0.16,
+            )
+            if (blink && (side < 0 ? e.left_blinker : e.right_blinker)) {
+                this.add('lamp', amber, tail, height - 0.076, side * 0.15, 0.053, 0.038, 0.048)
+                this.add('lamp', amber, 0.515, fit.hand.y - 0.075, side * 0.167, 0.05, 0.04, 0.036)
+            }
         }
-        if (kind === 'DeliveryBike' || kind === 'ElectricBike')
-            this.add('trim', dark, -0.13, 0.46, 0, 0.19, 0.36, 0.16)
+        this.add('lamp', e.brake_light ? red : colors.tail, tail, height, 0, 0.043, 0.052, 0.196)
+        this.add(
+            'lamp',
+            lowBeam ? whiteLight : colors.headlight,
+            style === 'sport' ? 0.691 : 0.608,
+            fit.hand.y - 0.06,
+            0,
+            0.041,
+            0.067,
+            0.152,
+        )
+        if (e.rider?.kind === 'DeliveryBike') {
+            this.add('trim', deliveryYellow, -0.614, 1.066, 0, 0.435, 0.41, 0.505)
+            this.add('trim', dark, -0.614, 1.19, 0, 0.449, 0.036, 0.512)
+            this.add('trim', colors.band, -0.835, 1.04, 0, 0.01, 0.038, 0.42)
+        }
+    }
+    bikeDetails(e: EntitySnapshot) {
+        if (e.rider?.kind === 'SharedBike') {
+            this.add('trim', sharedBlue, 0.612, 0.776, 0, 0.28, 0.034, 0.365)
+            for (const side of sides) {
+                this.add('trim', dark, 0.612, 0.87, 0.18 * side, 0.28, 0.178, 0.014)
+                this.add('trim', sharedBlue, 0.612 + side * 0.134, 0.87, 0, 0.012, 0.178, 0.36)
+                this.add('trim', sharedBlue, -0.532, 0.606, side * 0.056, 0.38, 0.103, 0.02)
+            }
+        } else if (e.id % 2) {
+            // Touring bicycle with a rear carrier and twin panniers.
+            this.add('trim', dark, -0.54, 0.723, 0, 0.382, 0.027, 0.216)
+            for (const side of sides) {
+                this.add('trim', frameColor(e), -0.572, 0.586, side * 0.133, 0.302, 0.29, 0.132)
+                this.add('trim', dark, -0.572, 0.686, side * 0.133, 0.312, 0.041, 0.143)
+            }
+        }
     }
     face(id: number, x: number, y: number, helmet = false) {
         const skin = skinTones[id % skinTones.length],
@@ -472,14 +553,15 @@ class Actors {
     rider(
         e: EntitySnapshot,
         travel: number,
-        { seat, hand, crank }: Pick<BikeFit, 'seat' | 'hand' | 'crank'>,
+        { seat, hand, crank, lean }: Pick<BikeFit, 'seat' | 'hand' | 'crank' | 'lean'>,
     ) {
         const phase = (travel * 2 * Math.PI) / 3.7,
             shirt = coatColor(e.id)
         const x = seat.x + 0.065,
             y = seat.y + 0.025
-        const shoulder = x + 0.286,
-            top = y + 0.4
+        const angle = lean ?? -0.62
+        const shoulder = x - 0.492 * Math.sin(angle),
+            top = y + 0.492 * Math.cos(angle)
         this.add('head', dark, x - 0.028, y, 0, 0.255, 0.205, 0.35)
         this.add(
             'jacket',
@@ -491,7 +573,7 @@ class Actors {
             0.568,
             0.419,
             0,
-            -0.62,
+            angle,
         )
         const skin = skinTones[e.id % skinTones.length]
         this.add('limb', skin, shoulder + 0.033, top + 0.024, 0, 0.127, 0.15, 0.125, 0, -0.47)
@@ -521,8 +603,9 @@ class Actors {
             )
         }
         for (const side of sides) {
-            const footX = crank.x + side * 0.179 * Math.cos(phase) - 0.042
-            const footY = crank.y - side * 0.179 * Math.sin(phase) + 0.065
+            const stroke = lean === undefined ? 0.179 : 0
+            const footX = crank.x + side * stroke * Math.cos(phase) - 0.042
+            const footY = crank.y - side * stroke * Math.sin(phase) + 0.065
             const reach = Math.hypot(footX - x, y - footY)
             const bend = Math.sqrt(Math.max(0, 0.452 ** 2 - reach ** 2 * 0.25))
             const kneeX = (x + footX) / 2 + (bend * (y - footY)) / reach
@@ -930,7 +1013,7 @@ export function DynamicActors({
             (preparing && usePreparation.getState().preload ? observedActor(to, selection) : undefined)
         if (target) {
             const { position, yaw, pitch } = target.pose
-            const light = target.kind === 'Pedestrian' || target.kind === 'Cyclist'
+            const light = target.kind === 'Pedestrian' || target.kind === 'Cyclist' || motorcycle(target.vehicle_body)
             toThree(position, relative).sub(center)
             followEye(destination, forward, relative, yaw, pitch, view === 'hood', light, target)
         } else {
@@ -969,7 +1052,8 @@ export function DynamicActors({
             const distance2 = root.position.distanceToSquared(camera.position)
             const modelDistanceSq = root.position.distanceToSquared(destination)
             actors.close = modelDistanceSq < 38 ** 2
-            if ('Rectangle' in e.footprint && e.kind !== 'Cyclist') {
+            const style = poweredStyle(e)
+            if ('Rectangle' in e.footprint && e.kind !== 'Cyclist' && !style) {
                 // Reserve one more detailed car for traffic in front of the camera.
                 // Choose next frame's candidate in this pass, favouring the current one.
                 if (detailedVehicle && models && e.id !== focus) {
@@ -1014,7 +1098,7 @@ export function DynamicActors({
             if (
                 e === tracked &&
                 'Rectangle' in e.footprint &&
-                e.kind !== 'Cyclist' &&
+                e.kind !== 'Cyclist' && !style &&
                 // Hide the body when the moving eye reaches it, in either direction.
                 distance2 < Math.max(3, e.footprint.Rectangle.length * 0.7) ** 2
             ) {
@@ -1024,7 +1108,10 @@ export function DynamicActors({
                     beams.add(root, length, width, e.height, 0, models?.fixtures(e.id)?.origin)
                 continue
             }
-            if (e.kind === 'Cyclist' || e.kind === 'Pedestrian') {
+            if (style) {
+                actors.powered(e,style,travel,lowBeam,blink)
+                if (!detailed || models?.bikeFit(e.id)) actors.rider(e,travel,frames[style].fit)
+            } else if (e.kind === 'Cyclist' || e.kind === 'Pedestrian') {
                 const bike = detailed && models?.bikeFit(e.id)
                 if (e.rider) actors.bikeDetails(e)
                 if (bike) actors.rider(e, travel, bike)
@@ -1148,7 +1235,7 @@ export function DynamicActors({
                         <meshBasicMaterial side={DoubleSide} toneMapped={false} />
                     ) : (
                         <meshStandardMaterial
-                            vertexColors={key === 'wheel' || key === 'tire'}
+                            vertexColors={key === 'wheel' || key === 'tire' || key in chassis}
                             roughness={key === 'cabin' ? 0.13 : key === 'body' ? 0.265 : 0.59}
                             metalness={key === 'body' ? 0.36 : key === 'cabin' ? 0.49 : 0.08}
                         />

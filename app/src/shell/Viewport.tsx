@@ -344,17 +344,25 @@ function Preparation() {
             phase === 'Loading project model' ||
             phase === 'Building city layout')
     const fraction = total ? Math.min(received / total, 1) : pending ? 0 : 1
-    const percent =
-        preparation.weather && preparation.active
-            ? 83 + Math.floor(progress * 0.16)
-            : assets
-              ? 39 + Math.floor(fraction * 23)
-              : progress
-    const label = assets
-        ? fraction === 1
-            ? 'Processing materials'
-            : 'Downloading scene assets'
-        : phase
+    const switching = !preparation.weather && preparation.switching
+    const percent = switching
+        ? switching === 'starting'
+            ? 8
+            : switching === 'presenting'
+              ? 95
+              : 32 + Math.floor(fraction * 48)
+        : preparation.weather && preparation.active
+          ? 83 + Math.floor(progress * 0.16)
+          : assets
+            ? 39 + Math.floor(fraction * 23)
+            : progress
+    const label = switching
+        ? 'Switching graphics quality'
+        : assets
+          ? fraction === 1
+              ? 'Processing materials'
+              : 'Downloading scene assets'
+          : phase
     return (
         <div
             aria-hidden={!active}

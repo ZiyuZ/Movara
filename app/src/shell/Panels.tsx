@@ -1,4 +1,5 @@
-import { finishes, useFleet, vehicleModel } from '@/store/actorAssets'
+import type { EntitySnapshot } from '@/generated'
+import { motorcycle, finishes, useFleet, vehicleModel } from '@/store/actorAssets'
 import {
     Select,
     SelectContent,
@@ -21,6 +22,7 @@ import { useEffect, useState, useRef, type ReactNode } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import {
     Bike,
+    Motorbike,
     Car,
     ChevronDown,
     Copy,
@@ -53,6 +55,10 @@ const controlNames = {
 }
 const symbols = { EgoVehicle: Car, BackgroundVehicle: Car, Pedestrian: Footprints, Cyclist: Bike }
 
+const symbol = (e: EntitySnapshot) => motorcycle(e.vehicle_body) ? Motorbike : symbols[e.kind]
+const participant = (e: EntitySnapshot) => e.kind === 'EgoVehicle' ? entityNames.EgoVehicle :
+    e.rider?.kind ?? e.vehicle_body ?? entityNames[e.kind]
+
 function Section({
     label,
     count,
@@ -84,7 +90,8 @@ function Entities({ filter }: { filter: string }) {
     const frame = useFrameInfo()
     const { entityId, selected } = useUI()
     const entities = (frame?.snapshot.entities ?? []).filter(
-        (e) => filter === '' || `${t(entityNames[e.kind])} #${e.id}`.toLowerCase().includes(filter),
+        (e) => filter === '' ||
+            `${t(entityNames[e.kind])} #${e.id} ${t(participant(e))} #${e.id}`.toLowerCase().includes(filter),
     )
     const ref = useRef<HTMLDivElement>(null)
     const list = useVirtualizer({
@@ -107,7 +114,7 @@ function Entities({ filter }: { filter: string }) {
                 <div className="relative" style={{ height: list.getTotalSize() }}>
                     {list.getVirtualItems().map((row) => {
                         const e = entities[row.index]
-                        const Icon = symbols[e.kind]
+                        const Icon = symbol(e)
                         return (
                             <Button
                                 key={e.id}
@@ -120,7 +127,7 @@ function Entities({ filter }: { filter: string }) {
                                 onDoubleClick={() => navigate('focus')}
                             >
                                 <Icon />
-                                {t(entityNames[e.kind])} #{e.id}
+                                {t(participant(e))} #{e.id}
                             </Button>
                         )
                     })}
@@ -393,7 +400,7 @@ export function Inspector({ data }: { data: WorkspaceData }) {
                   (a) => a.id === f.ego_entity_id && a.control_mode === 'ExternalControl',
               )
             : undefined
-    const Icon = e ? symbols[e.kind] : Car
+    const Icon = e ? symbol(e) : Car
     const p = data.active
     const n = data.network.data
     const j = junctionId !== undefined ? n?.junction_centers[junctionId] : undefined

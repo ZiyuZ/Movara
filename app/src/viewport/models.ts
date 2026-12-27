@@ -5,6 +5,7 @@ import { actorPaths, passat, useFleet, vehiclePath, type ActorFolder } from '@/s
 import { afterCrash, doorScene } from '@/store/afterCrash'
 import { exitCar } from './afterCrash'
 import { ActorMaterials, walkers } from './actorMaterials'
+import { frames, poweredStyle } from './twoWheelers'
 import { seated } from './seated'
 import { cars } from './carCatalog'
 import { fitCar } from './carFixtures'
@@ -39,7 +40,7 @@ const bundled = 'assets/cc0/actors/'
 const stockDetail = bundled + 'detail/'
 const stock = (name: string) => bundled + name + '.glb'
 const carla = (name: string) => 'assets/carla/' + name + '.glb'
-const packaged = (path: string) => path.startsWith(bundled) || path.startsWith('assets/carla/')
+const packaged = (path: string) => path.startsWith(bundled) || path.startsWith('assets/carla/') || (demo && path.startsWith('assets/scenes/'))
 const carlaCars = ['bmwgrantourer', 'toyotaprius', 'audia2', 'citroenc3'].map(carla)
 const detailedCars = new Map(
     ['family-sedan', 'hatchback', 'suv'].map((name) => [stock(name), stock('detail/' + name)]),
@@ -52,6 +53,7 @@ const defaults = {
     detail: undefined,
 }
 export type BikeFit = {
+    lean?: number
     seat: Vector3
     hand: Vector3
     crank: Vector3
@@ -706,7 +708,7 @@ export class ModelLibrary {
     // Request the selected quality directly, without first downloading another mesh.
     pinCar(e: EntitySnapshot | undefined, detailed: boolean) {
         const files = this.available.vehicles
-        if (!e || !files.length || !e.kind.endsWith('Vehicle')) return
+        if (!e || !files.length || !e.kind.endsWith('Vehicle') || poweredStyle(e)) return
         const base = vehiclePath(e)
         const high = detailed && detailedCars.get(base)
         let path = high || base
@@ -727,7 +729,12 @@ export class ModelLibrary {
                 useFleet.setState({ vehicles: next })
             }
         }
-        this.run = run
+        // Entity IDs are local to a run. Keep shared assets, but never reuse
+        // another run's occupant, skeleton or vehicle while a new mesh streams in.
+        if (run !== this.run) {
+            for (const [id, item] of this.instances) this.remove(id, item)
+            this.run = run
+        }
         this.buildBudget = 3
         this.pinned.clear()
         for (const item of this.instances.values()) item.root.visible = false
@@ -744,14 +751,29 @@ export class ModelLibrary {
         nearEgo: boolean,
         focus: boolean,
     ) {
+        const style = poweredStyle(e)
         const human = e.kind === 'Pedestrian',
-            bike = e.kind === 'Cyclist'
+            bike = e.kind === 'Cyclist' || !!style
         const category = human ? 'pedestrians' : bike ? 'two_wheelers' : 'vehicles'
         const files = this.available[category]
         let item = this.instances.get(e.id)
         const pinned = this.pinned.get(e.id)
         let key = pinned
-        if (!key) {
+        if (style) {
+            if (distanceSq > (item ? 155 : 135) ** 2) return false
+            // The chassis is instanced. Only the seated rig needs a scene graph.
+            key = style
+            if (!this.templates.has(key))
+                this.templates.set(key, {
+                    scene: new Group(),
+                    size: new Vector3(1, 1, 1),
+                    offset: new Vector3(),
+                    angle: 0,
+                    clips: [],
+                    materials: new ActorMaterials(),
+                    bike: frames[style].fit,
+                })
+        } else if (!key) {
             // Decode small bundled models ahead of the visible range on a free zoom.
             const distance = (human ? 120 : bike ? 135 : 155) + (item ? 20 : 0)
             if (!files.length || distanceSq > (distance + 100) ** 2) return false
@@ -763,8 +785,12 @@ export class ModelLibrary {
             if (closeup && distanceSq < 140 ** 2 && !this.requested.has(closeup))
                 this.enqueue(closeup, 'vehicles')
             if (!visible) return false
-            key = closeup && distanceSq < (item?.root.name === closeup ? 95 : 80) ** 2 &&
-                this.templates.has(closeup) ? closeup : base
+            key =
+                closeup &&
+                distanceSq < (item?.root.name === closeup ? 95 : 80) ** 2 &&
+                this.templates.has(closeup)
+                    ? closeup
+                    : base
         }
         const people = this.available.pedestrians
         const close = pinned || bike || nearEgo || distanceSq < (item?.hasRider ? 65 : 50) ** 2
@@ -803,13 +829,14 @@ export class ModelLibrary {
         if (human) root.scale.setScalar(e.height / size.y)
         else if ('Rectangle' in e.footprint) {
             const { length, width } = e.footprint.Rectangle
-            if (bike) root.scale.setScalar(Math.min(length / size.x, 1.065 / size.y))
+            if (style) root.scale.setScalar(1)
+            else if (bike) root.scale.setScalar(Math.min(length / size.x, 1.065 / size.y))
             else root.scale.set(length / size.x, e.height / size.y, width / size.z)
         }
         if (!human) {
             const occupant = passenger ? this.templates.get(passenger) : undefined
             const creating = occupant && !item.hasRider
-            if (!creating || bike || this.buildBudget > 0) {
+            if (!creating || this.buildBudget > 0) {
                 const start = creating ? performance.now() : 0
                 item.hasRider = item.occupy(occupant, travel, e.speed)
                 if (!bike && demo) item.stepOut(occupant, this.run)

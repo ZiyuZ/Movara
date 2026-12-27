@@ -17,9 +17,14 @@ export async function streetAssets(): Promise<Plugin> {
         trees.set(path, bytes)
         sizes[path] = bytes.byteLength
     }
+    const square = 'assets/scenes/XinjiekouSquare.glb'
+    const model = new URL('../../' + square, import.meta.url)
     return {
         name: 'movara-street-assets',
-        config: () => ({ define: { __STREET_SIZES__: JSON.stringify(sizes) } }),
+        config(_, { mode }) {
+            if (mode === 'demo') sizes[square] = statSync(model).size
+            return { define: { __STREET_SIZES__: JSON.stringify(sizes) } }
+        },
         configureServer(server) {
             server.middlewares.use((req, res, next) => {
                 const data = trees.get(req.url?.slice(1) ?? '')
@@ -29,6 +34,8 @@ export async function streetAssets(): Promise<Plugin> {
             })
         },
         generateBundle() {
+            if (sizes[square])
+                this.emitFile({ type: 'asset', fileName: square, source: readFileSync(model) })
             for (const [fileName, path] of [
                 ['assets/trees/LICENSE.txt', '../node_modules/@dgreenheck/ez-tree/LICENSE'],
                 ['assets/fonts/OFL.txt', '../src/fonts/OFL.txt'],

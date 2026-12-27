@@ -3,4 +3,4 @@
 /**
  * Physical body assigned to a mixed urban fleet vehicle.
  */
-export type VehicleBody = "CityBus" | "GarbageTruck" | "DeliveryVan" | "Pickup" | "Taxi" | "Estate" | "Mixer" | "Ambulance";
+export type VehicleBody = "CityBus" | "GarbageTruck" | "DeliveryVan" | "Pickup" | "Taxi" | "Estate" | "Mixer" | "Ambulance" | "Motorcycle" | "ElectricMotorcycle";

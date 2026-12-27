@@ -67,6 +67,7 @@ export type EffectPhase = 'Preparing rain' | 'Preparing snow' | 'Preparing winds
 export const usePreparation = create<{
     effect?: { phase: EffectPhase; stage: 'requested' | 'rendering' | 'submitted' }
     weather?: { phase: WeatherPhase; progress: number }
+    switching?: 'starting' | 'applying' | 'presenting'
     preload: boolean
     active: boolean
     phase: PreparationPhase
@@ -74,5 +75,5 @@ export const usePreparation = create<{
 }>(() => ({ preload: false, active: false, phase: 'Loading street scene', progress: 0 }))
 
 export function preparingView(state: ReturnType<typeof usePreparation.getState>) {
-    return state.active || !!state.weather
+    return state.active || !!state.weather || !!state.switching
 }

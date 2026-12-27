@@ -24,8 +24,10 @@ const walking = [
     ['Emergency brake', 'Space'],
 ] as const
 
-export function DrivingKeys({ kind }: { kind?: EntityKind }) {
-    const keys = kind === 'Pedestrian' ? walking : kind === 'Cyclist' ? drivingBasics : bindings
+const bikeBindings = bindings.filter(([action]) => action !== 'Wipers')
+
+export function DrivingKeys({ kind, openBike }: { kind?: EntityKind; openBike?: boolean }) {
+    const keys = kind === 'Pedestrian' ? walking : kind === 'Cyclist' ? drivingBasics : openBike ? bikeBindings : bindings
     const { t } = useTranslation()
     return (
         <div className="text-xs">

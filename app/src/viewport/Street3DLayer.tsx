@@ -83,6 +83,19 @@ export default function Street3DLayer({
         onReady()
     }, [onReady])
     const street = useCamera((s) => s.street)
+    const switching = usePreparation((s) => s.switching)
+    useLayoutEffect(() => {
+        if (switching !== 'applying' || !street || !settled || !scenery || stage < 7) return
+        // Let the quality-dependent layout and material effects publish their results.
+        const frame = requestAnimationFrame(() =>
+            usePreparation.setState({ switching: 'presenting' }),
+        )
+        return () => cancelAnimationFrame(frame)
+    }, [switching, street, settled, scenery, stage])
+    const finishSwitch = useCallback(() => {
+        if (usePreparation.getState().switching === 'presenting')
+            usePreparation.setState({ switching: undefined })
+    }, [])
     const standby = stage === 5 && !street
     const [actorsReady, setActorsReady] = useState(false)
     const actorsPrepared = useCallback(() => setActorsReady(true), [])
@@ -197,7 +210,7 @@ export default function Street3DLayer({
                     active={active || preparing}
                     preparing={preparing}
                     compiled={compiled}
-                    onPresented={onPresented}
+                    onPresented={onPresented ?? (switching === 'presenting' ? finishSwitch : undefined)}
                     amount={amount}
                     camera={camera}
                     skies={skies}

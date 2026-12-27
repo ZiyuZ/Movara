@@ -37,7 +37,7 @@ async function download() {
 }
 
 async function sample(path: string) {
-    if (!/^assets\/maps\/(HarborAvenue|ConflictLab|RoadLab)\.movara\.json$/.test(path))
+    if (!/^assets\/maps\/(HarborAvenue|ConflictLab|RoadLab|XinjiekouSquare)\.movara\.json$/.test(path))
         throw new Error('Unknown example')
     const response = await fetch(new URL(path.slice('assets/'.length), base))
     if (!response.ok) throw new Error('Map HTTP ' + response.status)

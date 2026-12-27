@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom'
 import { reduceMotion } from '@/lib/reveal'
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -10,7 +11,7 @@ import {
     Play,
     X,
     CircleCheck,
-    FolderOpen,
+    ArrowUp,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useCamera } from '@/store/camera'
@@ -77,6 +78,7 @@ export function DemoHandoff({ run, dismiss }: { run: string; dismiss: () => void
         return () => clearTimeout(timer)
     }, [available, dismiss])
     if (!available) return null
+    const menu = document.querySelector('[data-project-menu]')?.getBoundingClientRect()
     return (
         <section className="demo-card demo-handoff">
             <Button
@@ -94,10 +96,16 @@ export function DemoHandoff({ run, dismiss }: { run: string; dismiss: () => void
                     {t('Tour complete')}
                 </div>
                 <p className="text-muted-foreground">{t('Takeover guide')}</p>
-                <p className="flex w-full items-center gap-1.5 text-muted-foreground">
-                    <FolderOpen className="size-3.5 shrink-0" />
-                    {t('Explore examples')}
-                </p>
+                {createPortal(
+                    <p
+                        className="pointer-events-none fixed z-50 flex items-center gap-2 rounded-sm border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md"
+                        style={{ left: menu?.left ?? 12, top: (menu?.bottom ?? 36) + 39 }}
+                    >
+                        <ArrowUp className="size-4 text-primary" />
+                        {t('Explore examples')}
+                    </p>,
+                    document.body,
+                )}
             </div>
             <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 text-xs">
                 {drivingBasics.map(([label, key]) => (

@@ -1,11 +1,11 @@
-"""Prepare the three browser examples without changing local research defaults."""
+"""Prepare the browser examples without changing local research defaults."""
 
 import json
 import sys
 from pathlib import Path
 
 output = Path(sys.argv[1])
-for name in ("HarborAvenue", "RoadLab", "ConflictLab"):
+for name in ("HarborAvenue", "RoadLab", "ConflictLab", "XinjiekouSquare"):
     filename = f"{name}.movara.json"
     project = json.loads((Path("assets/maps") / filename).read_text(encoding="utf-8"))
     if name == "HarborAvenue":
@@ -51,6 +51,11 @@ for name in ("HarborAvenue", "RoadLab", "ConflictLab"):
         }
     elif name == "ConflictLab":
         current = project["traffic"]["current"]
+        # Keep both cycling studies on the same mixed fleet. Scripted trials
+        # use explicit placements and retain their original vehicle bodies.
+        for plan in current["plans"]:
+            if plan["cars"]:
+                plan["urban_fleet"] = True
         current["active"] = next(
             i for i, plan in enumerate(current["plans"]) if plan["name"] == "高峰混行"
         )

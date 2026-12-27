@@ -10,6 +10,8 @@ const masses: Record<VehicleBody, number> = {
     DeliveryVan: 2600,
     Pickup: 2200,
     Ambulance: 3500,
+    Motorcycle: 260,
+    ElectricMotorcycle: 180,
     Taxi: 1500,
     Estate: 1650,
 }

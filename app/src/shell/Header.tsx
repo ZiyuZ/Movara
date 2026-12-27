@@ -1,3 +1,5 @@
+import { usePreparation } from '@/store/loading'
+import { useCamera } from '@/store/camera'
 import { reveal } from '@/lib/reveal'
 import { setSound, useSoundActivation } from '@/audio/playback'
 import { demo } from '@/wasm/transport'
@@ -252,8 +254,9 @@ function SessionMenu({ data }: { data: WorkspaceData }) {
     )
 }
 
-function DemoQuality() {
+function DemoQuality({ hasView }: { hasView: boolean }) {
     const { t } = useTranslation()
+    const busy = usePreparation((s) => !!s.switching)
     const selected = usePreferences((p) =>
         Object.values(demoPresets).find(
             (preset) =>
@@ -265,13 +268,25 @@ function DemoQuality() {
     return (
         <ToggleGroup
             data-demo-quality=""
+            disabled={busy}
             type="single"
             aria-label={t('Lighting quality')}
             className="rounded-sm bg-muted p-0.5"
             value={selected?.lighting ?? ''}
             onValueChange={(value) => {
-                if (value === 'high' || value === 'performance')
-                    usePreferences.setState(demoPresets[value])
+                if (value !== 'high' && value !== 'performance') return
+                // Paint the overlay before changing DPR and rebuilding the render passes.
+                usePreparation.setState({ switching: 'starting' })
+                requestAnimationFrame(() =>
+                    requestAnimationFrame(() => {
+                        usePreferences.setState(demoPresets[value])
+                        usePreparation.setState({ switching: 'applying' })
+                        if (!hasView || !useCamera.getState().street)
+                            requestAnimationFrame(() =>
+                                usePreparation.setState({ switching: undefined }),
+                            )
+                    }),
+                )
             }}
         >
             <ToggleGroupItem value="high" title={t('Detailed cars and enhanced weather')}>
@@ -333,6 +348,7 @@ export function Header({ data }: { data: WorkspaceData }) {
                             <Button
                                 variant="ghost"
                                 size="sm"
+                                data-project-menu=""
                                 aria-label={t('Project menu')}
                                 className="min-w-0 max-w-52"
                             >
@@ -423,7 +439,7 @@ export function Header({ data }: { data: WorkspaceData }) {
                     </TabsList>
                 </Tabs>
                 <div className="flex items-center justify-end gap-1">
-                    {demo && <DemoQuality />}
+                    {demo && <DemoQuality hasView={!!data.network.data && !data.empty} />}
                     {!editor && (
                         <Hint label={soundAction}>
                             <Button

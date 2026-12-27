@@ -1,3 +1,4 @@
+import { motorcycle } from '@/store/actorAssets'
 import { useEffect, useState } from 'react'
 import { indicatorLit, observedActor, sampleForRender } from '@/viewport/pose'
 import { usePreferences } from '@/store/preferences'
@@ -198,7 +199,16 @@ export function DriveHud({ data }: { data: WorkspaceData }) {
         [Bike, 'Switch cyclist', other('Cyclist')],
         [Footprints, 'Switch pedestrian', other('Pedestrian')],
     ] as const
+    const openBike = motorcycle(vehicle.vehicle_body)
     const motor = vehicle.kind !== 'Pedestrian' && vehicle.kind !== 'Cyclist'
+    const actorLabel =
+        openBike && vehicle.vehicle_body
+            ? vehicle.vehicle_body
+            : motor
+              ? vehicle.id === f.ego_entity_id
+                  ? 'Ego'
+                  : 'Watching'
+              : (vehicle.rider?.kind ?? vehicle.kind)
     const manual = !reviewing && vehicle.control_mode === 'ExternalControl'
     const amber = indicatorLit(sampleForRender()?.time ?? f.sim_time)
         ? 'text-amber-500'
@@ -206,7 +216,7 @@ export function DriveHud({ data }: { data: WorkspaceData }) {
     return (
         <div className="drive-bar">
             <span className="vehicle-tag">
-                {motor ? t(vehicle.id === f.ego_entity_id ? 'Ego' : 'Watching') : t(vehicle.kind)}{' '}
+                {t(actorLabel)}{' '}
                 <bdi>#{vehicle.id}</bdi>
             </span>
             {!manual && switches.map(([Icon, label, next]) => next && (
@@ -278,11 +288,11 @@ export function DriveHud({ data }: { data: WorkspaceData }) {
                 }}
             >
                 <ToggleGroupItem value="chase">{t(motor ? 'Chase' : 'Follow actor')}</ToggleGroupItem>
-                <ToggleGroupItem value="hood">{t(motor ? 'Hood' : 'First person')}</ToggleGroupItem>
+                <ToggleGroupItem value="hood">{t(motor && !openBike ? 'Hood' : 'First person')}</ToggleGroupItem>
                 <ToggleGroupItem value="perspective">{t('Free')}</ToggleGroupItem>
             </ToggleGroup>
             <DriveWeather key={f.run_id} data={data} frame={f} />
-            {motor && view === 'hood' && (
+            {motor && !openBike && view === 'hood' && (
                 <Hint label={t('Rear-view mirrors')}>
                     <Button
                         variant="ghost"
@@ -296,7 +306,7 @@ export function DriveHud({ data }: { data: WorkspaceData }) {
                     </Button>
                 </Hint>
             )}
-            {motor && view === 'hood' && <WiperControl />}
+            {motor && !openBike && view === 'hood' && <WiperControl />}
             <Takeover data={data} vehicle={vehicle} />
             <Popover>
                 <PopoverTrigger asChild>
@@ -313,7 +323,7 @@ export function DriveHud({ data }: { data: WorkspaceData }) {
                     onOpenAutoFocus={(e) => e.preventDefault()}
                 >
                     <div className="mb-2 text-xs font-medium">{t('Keyboard controls')}</div>
-                    <DrivingKeys kind={vehicle.kind} />
+                    <DrivingKeys kind={vehicle.kind} openBike={openBike} />
                     {!manual && (
                         <p className="mt-2 border-t pt-2 text-xs text-muted-foreground">
                             {t('Take over to drive with the keyboard')}

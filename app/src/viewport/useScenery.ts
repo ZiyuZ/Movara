@@ -91,6 +91,15 @@ const key = (name: string) =>
         .replace(/[\s_-]/g, '')
         .toLowerCase()
 
+const isSquare = (name?: string) => !!name && key(name) === 'xinjiekousquare'
+async function sceneryPath(name: string, signal: AbortSignal) {
+    if (demo) return isSquare(name) ? 'assets/scenes/XinjiekouSquare.glb' : undefined
+    const reply = await fetch(new URL('assets/manifest', apiBase), { signal })
+    if (!reply.ok) throw new Error(reply.statusText)
+    const { scenes }: AssetManifest = await reply.json()
+    return Object.entries(scenes).find(([k]) => key(k) === key(name))?.[1]
+}
+
 export function useScenery(
     { view, center, layers }: MapProps & Layers,
     name: string | undefined,
@@ -98,6 +107,7 @@ export function useScenery(
 ) {
     const city = usePreferences((s) => s.city)
     const source = usePreferences((s) => s.scenery)
+    const fullLayout = full && !(demo && source === 'project' && isSquare(name))
     const [result, set] = useState<Scenery>()
     useEffect(() => {
         const ctrl = new AbortController()
@@ -127,13 +137,10 @@ export function useScenery(
                 set({})
                 return
             }
-            if (!demo && source === 'project' && name) {
+            if (source === 'project' && name) {
                 usePreparation.setState({ phase: 'Loading project model', progress: 12 })
                 try {
-                    const reply = await fetch(new URL('assets/manifest', apiBase), { signal })
-                    if (!reply.ok) throw new Error(reply.statusText)
-                    const { scenes }: AssetManifest = await reply.json()
-                    const path = Object.entries(scenes).find(([k]) => key(k) === key(name))?.[1]
+                    const path = await sceneryPath(name, signal)
                     if (path) {
                         model = (await load(path, signal)).scene
                         if (signal.aborted) {
@@ -180,7 +187,7 @@ export function useScenery(
                         junction_centers,
                     },
                     center,
-                    full,
+                    full: fullLayout,
                     layers: geometry,
                 },
                 geometry.map((g) => g.positions.buffer),
@@ -192,6 +199,6 @@ export function useScenery(
             worker?.terminate()
             if (model) release(model)
         }
-    }, [view, center, layers, name, city, source, full])
+    }, [view, center, layers, name, city, source, fullLayout])
     return result
 }

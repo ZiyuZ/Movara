@@ -13,6 +13,8 @@ impl Vehicle {
             return;
         }
         let body = match self.id % 32 {
+            4 | 15 | 30 => ElectricMotorcycle,
+            6 | 16 | 26 => Motorcycle,
             17 => CityBus,
             5 | 19 => DeliveryVan,
             7 => GarbageTruck,

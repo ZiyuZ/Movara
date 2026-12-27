@@ -1,3 +1,4 @@
+import { motorcycle } from '@/store/actorAssets'
 import {
     MathUtils,
     AgXToneMapping,
@@ -91,7 +92,7 @@ export function rearMirror(pipeline: Pipeline) {
                 !pose ||
                 !vehicle ||
                 !('Rectangle' in vehicle.footprint) ||
-                vehicle.kind === 'Cyclist'
+                vehicle.kind === 'Cyclist' || motorcycle(vehicle.vehicle_body)
             )
                 return hide()
             const { length, width } = vehicle.footprint.Rectangle

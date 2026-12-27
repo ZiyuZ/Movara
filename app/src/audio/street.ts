@@ -1,3 +1,4 @@
+import { motorcycle } from '@/store/actorAssets'
 import { MathUtils, Vector3, type Camera } from 'three'
 import type { EntitySnapshot } from '@/generated'
 import { toThree } from '@/lib/coords'
@@ -155,7 +156,7 @@ export class StreetMix {
             : 0
         if (followed) toThree(followed.linear_velocity, listenerVelocity).multiplyScalar(riding)
         else listenerVelocity.set(0, 0, 0)
-        const cabin = hood && followed?.kind.endsWith('Vehicle') ? riding : 0
+        const cabin = hood && followed?.kind.endsWith('Vehicle') && !motorcycle(followed.vehicle_body) ? riding : 0
         if (rain > 0.001 || blade?.phase || this.weather?.active) {
             this.weather ??= new RainSound(this.ctx, this.master, this.noise)
             this.weather.update(

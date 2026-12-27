@@ -1,3 +1,4 @@
+import { motorcycle } from '@/store/actorAssets'
 import { reduceMotion } from '@/lib/reveal'
 import { useLayoutEffect, useMemo, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
@@ -178,7 +179,7 @@ export function CameraRig({
         c.enabled = !pose
         if (pose && warm && sample) {
             const hood = mode === 'hood'
-            const light = pose.kind === 'Pedestrian' || pose.kind === 'Cyclist'
+            const light = pose.kind === 'Pedestrian' || pose.kind === 'Cyclist' || motorcycle(pose.actor?.vehicle_body)
             const time = sample.time
             const elapsed = time - state.time
             const actor = pose.id

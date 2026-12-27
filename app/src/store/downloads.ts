@@ -2,6 +2,8 @@ import { create } from 'zustand'
 
 declare const __STREET_SIZES__: Record<string, number>
 const sizes = __STREET_SIZES__
+export const streetFiles = Object.keys(sizes)
+export const background: { take?: (path: string) => Promise<ArrayBuffer | undefined> | undefined } = {}
 export const useDownloads = create(() => ({ received: 0, total: 0, pending: 0 }))
 
 // Group concurrent libraries into a single batch, including files still in the queue.
@@ -32,6 +34,19 @@ export function downloads(signal: AbortSignal, files: string[]) {
     }
     async function read(path: string | URL) {
         signal.throwIfAborted()
+        if (typeof path === 'string') {
+            const transfer = background.take?.(path)
+            if (transfer) {
+                const bytes = await transfer
+                signal.throwIfAborted()
+                if (bytes) {
+                    remaining -= bytes.byteLength
+                    delta += bytes.byteLength
+                    if (!frame) frame = requestAnimationFrame(flush)
+                    return bytes
+                }
+            }
+        }
         const timeout = new AbortController()
         const stop = () => timeout.abort()
         let timer = setTimeout(stop, 30000)

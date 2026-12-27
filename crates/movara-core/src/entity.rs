@@ -92,12 +92,16 @@ pub enum VehicleBody {
     Estate,
     Mixer,
     Ambulance,
+    Motorcycle,
+    ElectricMotorcycle,
 }
 
 impl VehicleBody {
     /// Length, width and height in metres.
     pub fn dimensions(self) -> (f64, f64, f64) {
         match self {
+            Self::Motorcycle => (2.1, 0.82, 1.57),
+            Self::ElectricMotorcycle => (1.93, 0.76, 1.55),
             Self::CityBus => (11.9, 2.55, 3.1),
             Self::GarbageTruck => (9.8, 2.5, 3.55),
             Self::DeliveryVan => (5.95, 2.08, 2.55),

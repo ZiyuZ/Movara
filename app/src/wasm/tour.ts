@@ -1,3 +1,4 @@
+import { prefetchStreet } from './prefetch'
 import { setAfterCrash, setDoorScene } from '@/store/afterCrash'
 import { usePreferences } from '@/store/preferences'
 import { reveal } from '@/lib/reveal'
@@ -103,9 +104,17 @@ export async function playTour(
     await until(() => connected() && ready() && !!current().network.data && !document.hidden)
     const city = current().network.data!
     const sunshine = frameBuffer.latest()!.snapshot.environment
+    const connection = 'connection' in navigator ? navigator.connection : undefined
+    const saveData = !!(
+        connection &&
+        typeof connection === 'object' &&
+        'saveData' in connection &&
+        connection.saveData
+    )
     if (!driveOnly) {
         await welcome()
         signal.throwIfAborted()
+        if (!saveData) prefetchStreet(signal)
         await watch('Live traffic', 2000)
         await workshop()
         signal.throwIfAborted()
@@ -270,13 +279,7 @@ export async function playTour(
     async function drive(harbor: string) {
         const { plans, version, weather } = await api.getTrafficPlans(harbor)
         signal.throwIfAborted()
-        const connection = 'connection' in navigator ? navigator.connection : undefined
-        if (!(
-            connection &&
-            typeof connection === 'object' &&
-            'saveData' in connection &&
-            connection.saveData
-        ))
+        if (!saveData)
             usePreparation.setState({ preload: true })
         await watch('Follow a car', driveOnly ? 250 : 1600)
         ui().switchMode('drive')

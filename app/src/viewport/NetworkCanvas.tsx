@@ -230,6 +230,9 @@ function Network({
         usePreparation.setState({ active: street && !presented })
         return () => usePreparation.setState({ active: false })
     }, [street, presented])
+    useLayoutEffect(() => {
+        if (street) return () => usePreparation.setState({ switching: undefined })
+    }, [street])
     const props = { center, view, layers }
 
     return (

@@ -1,3 +1,4 @@
+import { motorcycle } from '@/store/actorAssets'
 import { rearMirror } from './rearMirror'
 import { useStreetAudio } from '@/audio/useStreetAudio'
 import { rainGround } from './rainGround'
@@ -459,7 +460,7 @@ export function SceneAtmosphere({
         ) {
             const sample = sampleForRender()
             const vehicle = sample && observedActor(sample.to, useUI.getState().entityId)
-            if (sample && vehicle && vehicle.kind !== 'Pedestrian' && vehicle.kind !== 'Cyclist') {
+            if (sample && vehicle && vehicle.kind !== 'Pedestrian' && vehicle.kind !== 'Cyclist' && !motorcycle(vehicle.vehicle_body)) {
                 const spray = leadingSpray(sample.to, vehicle)
                 if (
                     integrated || rain.current ||

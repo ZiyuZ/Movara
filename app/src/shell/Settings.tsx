@@ -297,7 +297,7 @@ export function Settings() {
                                     onCheckedChange={(city) => save({ city })}
                                 />
                             </label>
-                            {!demo && p.city && (
+                            {p.city && (
                                 <Choice
                                     label={t('Scenery')}
                                     value={p.scenery}

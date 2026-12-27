@@ -1,3 +1,4 @@
+import { motorcycle } from '@/store/actorAssets'
 import { Loop } from './loop'
 import { MathUtils } from 'three'
 import type { EntitySnapshot } from '@/generated'
@@ -83,7 +84,9 @@ const truck: Profile = {
     level: 1.27,
 }
 
+const motorbike: Profile = { ...compact, rpm: 1460, shift: 3910, tone: 1.45, level: 0.73 }
 function profile(e: EntitySnapshot) {
+    if (motorcycle(e.vehicle_body)) return motorbike
     switch (e.vehicle_body) {
         case 'CityBus':
             return bus
@@ -183,7 +186,7 @@ export class Engine {
         const rev = rpm / p.shift
         const blend = Math.min(1, Math.max(0, (rev - 0.41) / 0.46))
         const pitch = doppler * p.tone * (0.982 + (entity.id % 5) * 0.009)
-        const level = (0.38 + 0.39 * load + 0.12 * rev) * p.level * (1 - 0.43 * cabin)
+        const level = entity.vehicle_body === 'ElectricMotorcycle' ? 0 : (0.38 + 0.39 * load + 0.12 * rev) * p.level * (1 - 0.43 * cabin)
         this.idle.set(
             bank.get(p.idle),
             now,

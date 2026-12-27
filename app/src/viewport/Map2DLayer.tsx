@@ -1,3 +1,4 @@
+import { motorcycle } from '@/store/actorAssets'
 import { lightState } from '@/traffic/signalPreview'
 import { initInstanceColors } from './instanceColors'
 import { Crossings } from './Crossings'
@@ -185,6 +186,8 @@ const light = {
     Green: new Color('#45ecac'),
     Yellow: new Color('#ffcb43'),
 }
+const electric = new Color('#27bbb1')
+const moto = new Color('#dc6854')
 const delivery = new Color('#ff974e')
 const shared = new Color('#51d3ec')
 const dark = new Color('#111d28'),
@@ -367,14 +370,15 @@ function MapSymbols({ view, center, amount }: MapProps & { amount: React.RefObje
                 )
                 const owner = e.id
                 let l: number
-                if (e.kind === 'Cyclist') {
+                if (e.kind === 'Cyclist' || motorcycle(e.vehicle_body)) {
                     // Keep a notched direction marker even at overview scale.
-                    const tint =
-                        e.rider?.kind === 'DeliveryBike'
-                            ? delivery
-                            : e.rider?.kind === 'SharedBike'
-                              ? shared
-                              : colors.bike
+                    let tint = colors.bike
+                    if (e.kind === 'EgoVehicle') tint = colors.ego
+                    else if (e.vehicle_body === 'Motorcycle') tint = moto
+                    else if (e.vehicle_body === 'ElectricMotorcycle' || e.rider?.kind === 'ElectricBike')
+                        tint = electric
+                    else if (e.rider?.kind === 'DeliveryBike') tint = delivery
+                    else if (e.rider?.kind === 'SharedBike') tint = shared
                     l = Math.max(1.85, 10 * px)
                     const w = Math.max(1.06, 8 * px)
                     put('riderRim', dark, position, l + 2.6 * px, w + 2.6 * px, yaw, owner)
