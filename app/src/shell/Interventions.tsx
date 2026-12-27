@@ -86,7 +86,7 @@ export function Takeover({ data, vehicle }: { data: WorkspaceData; vehicle: Enti
         </Button>
     )
 }
-export function Collision({ data, compact = false }: { data: WorkspaceData; compact?: boolean }) {
+export function Collision({ data }: { data: WorkspaceData }) {
     const { t } = useTranslation()
     const f = useFrameInfo()
     const writable = useWritable()
@@ -94,7 +94,7 @@ export function Collision({ data, compact = false }: { data: WorkspaceData; comp
     const entity_id = f.ego_entity_id
     const impact = frameBuffer.impact()
     return (
-        <div className={compact ? 'collision' : 'incident'}>
+        <div className="collision" role="status">
             <strong>
                 <TriangleAlert size={15} /> {t('Contact lock')}
             </strong>
@@ -106,14 +106,15 @@ export function Collision({ data, compact = false }: { data: WorkspaceData; comp
                     {t('Closing speed at impact')} {(impact.relative_speed_mps * 3.6).toFixed(1)} km/h · {impact.time_s.toFixed(2)} s
                 </span>
             )}
-            <Button
-                variant="secondary"
-                size="xs"
-                disabled={!writable}
-                onClick={() => submit(data, { ClearContact: { entity_id } })}
-            >
-                {t('Clear Contact')}
-            </Button>
+            {writable && (
+                <Button
+                    variant="secondary"
+                    size="xs"
+                    onClick={() => submit(data, { ClearContact: { entity_id } })}
+                >
+                    {t('Clear Contact')}
+                </Button>
+            )}
         </div>
     )
 }

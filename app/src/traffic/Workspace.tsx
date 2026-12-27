@@ -101,7 +101,7 @@ export function TrafficOutline({ data }: Props) {
     return (
         <aside>
             <PanelTitle panel="outline" title={data.active?.name ?? t('Traffic planning')} />
-            <div className="overflow-auto flex-1 plans" inert={data.traffic.eventDirty}>
+            <div className="overflow-auto flex-1 plans inert:opacity-55" inert={data.traffic.dirty}>
                 <h4>
                     {t('Plans')}
                     <span />
@@ -404,7 +404,12 @@ export function TrafficInspector({ data }: Props) {
                                 aria-label={t('Plan name')}
                                 defaultValue={plan.name}
                                 onKeyDown={(ev) => {
+                                    if (ev.nativeEvent.isComposing) return
                                     if (ev.key === 'Enter') ev.currentTarget.blur()
+                                    if (ev.key === 'Escape') {
+                                        ev.currentTarget.value = plan.name
+                                        ev.currentTarget.blur()
+                                    }
                                 }}
                                 onBlur={(ev) => {
                                     const name = ev.target.value.trim()

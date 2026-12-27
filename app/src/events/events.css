@@ -121,7 +121,8 @@
     min-width: 0;
 }
 .event-card small {
-    font-size: 10px;
+    color: var(--muted-foreground);
+    font-size: 11px;
 }
 .event-card .phase {
     font-size: 10px;

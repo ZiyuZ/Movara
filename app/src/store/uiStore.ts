@@ -13,7 +13,9 @@ export type Workspace = (typeof modes)[number]
 export type Panel = 'outline' | 'inspector' | 'drawer' | 'palette'
 const query = new URLSearchParams(demo ? '' : location.search)
 
+type Layout = Partial<Record<Exclude<Panel, 'palette'>, boolean>>
 interface UI {
+    layouts: Partial<Record<Workspace, Layout>>
     mode: Workspace
     role: ClientRole
     selected: 'project' | 'session' | 'entity' | 'junction'
@@ -24,6 +26,7 @@ interface UI {
     inspector: boolean
     drawer: boolean
     palette: boolean
+    trafficDraft: boolean
     projectId?: string
     sessionId?: string
     runId?: string
@@ -64,6 +67,7 @@ export function nextCar(frame: Frame, current?: number) {
 
 export const useUI = create<UI>((set, get) => ({
     ...detached,
+    layouts: {},
     reviewing: false,
     sessionId: initialSession,
     role: demo
@@ -77,6 +81,7 @@ export const useUI = create<UI>((set, get) => ({
     inspector: window.innerWidth > 760,
     drawer: false,
     palette: false,
+    trafficDraft: false,
     switchMode: (mode) =>
         set((s) =>
             mode === s.mode
@@ -86,6 +91,7 @@ export const useUI = create<UI>((set, get) => ({
                       outline: mode !== 'drive' && window.innerWidth > 760,
                       inspector: window.innerWidth > 760,
                       drawer: false,
+                      ...s.layouts[mode],
                       entityId: mode === 'drive' || mode === 'simulate' ? s.entityId : undefined,
                       junctionId: undefined,
                       selected:
@@ -96,7 +102,17 @@ export const useUI = create<UI>((set, get) => ({
                                 : 'project',
                   },
         ),
-    toggle: (key) => set({ [key]: !get()[key] }),
+    toggle: (key) => {
+        const { mode, layouts } = get()
+        const value = !get()[key]
+        if (key === 'palette') return set({ palette: value })
+        // Remember explicit toggles only. Automatic reveals and guided tours
+        // must not overwrite the user's layout in other modes.
+        set({
+            [key]: value,
+            layouts: { ...layouts, [mode]: { ...layouts[mode], [key]: value } },
+        })
+    },
     project: (projectId) => {
         if (projectId === get().projectId)
             set({ selected: 'project', entityId: undefined, junctionId: undefined })

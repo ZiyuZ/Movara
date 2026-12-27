@@ -1,5 +1,6 @@
 import { demo } from '@/wasm/transport'
 import { notify, report } from '@/store/notices'
+import { useProjectFiles } from './useProjectFiles'
 import { useRoad } from '@/road/useRoad'
 import { useTraffic } from '@/traffic/useTraffic'
 import { usePreferences } from '@/store/preferences'
@@ -28,6 +29,18 @@ export const roleName = {
     critical_driver: 'Critical driver',
 }
 const emptyFrame = () => undefined
+export function recordingRange() {
+    const { first, last } = recorder.state()
+    const start = recorder.at(first)
+    const end = recorder.at(last)
+    if (!start || !end) return ''
+    return i18n.t('Recording range', {
+        from: start.sim_time.toFixed(2),
+        to: end.sim_time.toFixed(2),
+        count: last - first + 1,
+    })
+}
+
 export function useFrameInfo(active = true) {
     return useSyncExternalStore(frameBuffer.subscribe, active ? frameBuffer.read : emptyFrame)
 }
@@ -130,6 +143,13 @@ export function useWorkspace() {
         active?.revision,
     )
     const road = useRoad(active, mode === 'road')
+    const files = useProjectFiles(active, road.pending || traffic.pending, traffic.dirty)
+    const [leaveDraft, askToLeave] = useState<() => void>()
+    function navigate(action: () => void) {
+        if (traffic.dirty) askToLeave(() => action)
+        else action()
+    }
+    const [launches] = useState(() => new Map<string, string>())
     const runningMode = mode === 'simulate' || mode === 'drive'
     const running = runningMode ? sessionId : undefined
     const network = useQuery({
@@ -160,6 +180,10 @@ export function useWorkspace() {
         },
     })
     const create = useMutation({
+        onMutate(clock) {
+            if (typeof clock === 'string' || clock.plan_index == null) return
+            return traffic.state?.plans.plans[clock.plan_index]?.name
+        },
         mutationFn: (clock: Mode | { plan_index?: number }) => {
             if (!projectId) throw new Error('Open a project first')
             return api.createSession({
@@ -169,7 +193,8 @@ export function useWorkspace() {
             })
         },
         onError: report,
-        onSuccess(frame, clock) {
+        onSuccess(frame, clock, planName) {
+            if (planName) launches.set(frame.session_id, planName)
             if (useUI.getState().projectId === frame.project_id) {
                 // A live server may have published another revision during session creation.
                 if (demo) {
@@ -244,10 +269,17 @@ export function useWorkspace() {
         client,
         driving,
         file,
-        openLocal: load.mutate,
-        sample,
+        launches,
+        files,
+        navigate,
+        leaveDraft,
+        cancelLeave: () => askToLeave(undefined),
+        newProject: () => navigate(() => load.mutate({ blank: { name: i18n.t('Untitled') } })),
+        openLocal: (file: File) => navigate(() => load.mutate(file)),
+        sample: (name: string) => navigate(() => sample(name)),
         load,
         active,
+        welcome: !projectId && !sessionId && !sessions.data?.length,
         empty:
             !!active &&
             !active.driving_lanes &&

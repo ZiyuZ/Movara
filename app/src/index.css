@@ -45,6 +45,7 @@
     --selection: #d7edea;
     --selected-text: #005f59;
     --field: #fff;
+    --field-border: #8191a0;
     --rule: #e5eaf0;
     --heading: #334a5e;
     --overlay-shadow: 0 2px 5px #08182712, 0 5px 18px #0818270a;
@@ -67,6 +68,7 @@
     --selection: #1c3e40;
     --selected-text: #88e7d9;
     --field: #151a21;
+    --field-border: #607487;
     --rule: #2b333e;
     --heading: #c7d2df;
     --overlay-shadow: 0 2px 5px #05070a40, 0 4px 18px #05070a25;
@@ -109,7 +111,7 @@
         font-family: var(--data-font);
         font-variant-numeric: tabular-nums;
     }
-    h2,
+    h2:not([data-slot='dialog-title']),
     h4 {
         font-size: 10.5px;
         letter-spacing: 0.065em;
@@ -117,7 +119,7 @@
         color: var(--muted-foreground);
         font-weight: 650;
     }
-    h2 {
+    h2:not([data-slot='dialog-title']) {
         padding: 8px 10px;
     }
     h4 {
@@ -419,6 +421,7 @@ button.close-panel {
     margin: 8px 10px;
 }
 .outline-filter input {
+    border-color: var(--field-border);
     height: 27px;
     background: var(--field);
     padding: 0 8px 0 27px;
@@ -516,6 +519,20 @@ button.tree {
     font-weight: 400;
     gap: 8px;
     transition: none;
+}
+button.tree:has(.session-source) {
+    height: 42px;
+}
+.session-source {
+    flex: 1;
+    display: grid;
+    text-align: left;
+    min-width: 0;
+}
+.session-source small {
+    display: flex;
+    color: var(--muted-foreground);
+    font-size: 11px;
 }
 button.tree[aria-pressed='true'] {
     background: var(--selection);
@@ -670,7 +687,9 @@ aside section > h4 {
     position: relative;
 }
 .welcome {
-    width: min(390px, calc(100% - var(--left) - var(--right) - 36px));
+    width: min(420px, calc(100% - var(--left) - var(--right) - 36px));
+    max-height: 100%;
+    overflow: auto;
     translate: calc((var(--left) - var(--right)) / 2) 0;
     padding: 10px 0;
 }
@@ -693,7 +712,7 @@ button.example {
     height: 56px;
     background: light-dark(#ffffff, #1c222b);
     border-color: light-dark(#cbd5de, #323b47);
-    border-radius: 8px;
+    border-radius: var(--radius);
     text-align: left;
     margin: 9px 0;
     gap: 15px;
@@ -1071,7 +1090,6 @@ footer > span svg {
     margin: 3px 0 5px;
 }
 .signal-grid span,
-.incident strong,
 .collision strong {
     display: flex;
     gap: 6px;
@@ -1233,8 +1251,7 @@ footer > span svg {
 .gauges span:last-child i {
     background: #fe735d;
 }
-.collision,
-.incident {
+.collision {
     background: light-dark(#ffeceb, #3d2024);
     border: 1px solid light-dark(#da8787, #8c393f);
     color: light-dark(#7a2522, #ffded5);
@@ -1244,15 +1261,6 @@ footer > span svg {
     bottom: auto;
     top: 45px;
 }
-.incident {
-    margin: 0 9px 8px;
-    display: grid;
-    gap: 4px;
-    padding: 7px;
-    border-radius: 3px;
-    overflow-wrap: anywhere;
-}
-.incident strong,
 .collision strong {
     color: light-dark(#a2251a, #ff9485);
 }
@@ -1270,7 +1278,7 @@ footer > span svg {
 .layer-dot.street {
     background: light-dark(#1963bc, #83b9ff);
 }
-:lang(zh) h2,
+:lang(zh) h2:not([data-slot='dialog-title']),
 :lang(zh) h4 {
     font-size: 11.5px;
     letter-spacing: 0.025em;
@@ -1283,6 +1291,30 @@ aside .static-summary {
 }
 aside .static-summary .property {
     min-height: 21px;
+}
+[data-slot='dialog-title'] {
+    font-size: 14px;
+    line-height: 1.4;
+    color: var(--foreground);
+}
+[data-slot='dialog-description'] {
+    padding: 0;
+    font-size: 13px;
+}
+[data-slot='dialog-footer'] button {
+    font-size: 12px;
+    height: 28px;
+}
+[data-slot='button'][data-variant='destructive'] {
+    background: var(--destructive);
+    color: var(--background);
+}
+[data-slot='button'][data-variant='destructive']:hover {
+    background: color-mix(in srgb, var(--destructive) 90%, var(--foreground));
+}
+[data-slot='button'][data-variant='destructive']:focus-visible {
+    outline-color: var(--background);
+    outline-offset: -3px;
 }
 .preferences[data-slot='dialog-content'] {
     width: min(710px, 96vw);

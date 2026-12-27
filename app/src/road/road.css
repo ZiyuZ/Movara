@@ -4,6 +4,9 @@
     gap: 12px;
 }
 .roadbar > div {
+    container: road-tools / inline-size;
+    flex: 1;
+    min-width: 0;
     overflow-x: auto;
     scrollbar-width: thin;
     padding-block: 2px;
@@ -14,11 +17,6 @@
 .roadbar .remove-road:not(:disabled):hover {
     color: var(--destructive);
     background: color-mix(in srgb, var(--destructive) 10%, transparent);
-}
-@media (max-width: 1050px) {
-    .bar .road-tool:not([aria-pressed='true']) span {
-        display: none;
-    }
 }
 .roadbar .traffic-fields,
 .roadbar .traffic-fields label {
@@ -34,6 +32,29 @@
 }
 .roadbar .quantity {
     width: 52px;
+}
+@container road-tools (max-width: 1080px) {
+    .roadbar .road-tool:not([aria-pressed='true']) span {
+        display: none;
+    }
+}
+@container road-tools (max-width: 880px) {
+    .roadbar .traffic-fields .field > span {
+        display: none;
+    }
+    .roadbar .traffic-fields,
+    .roadbar .traffic-fields label {
+        gap: 4px;
+    }
+}
+@container road-tools (max-width: 810px) {
+    .roadbar .road-tool span {
+        display: none;
+    }
+    .roadbar .quantity:has(small:empty) {
+        width: 38px;
+        padding-right: 0;
+    }
 }
 .roadbar [aria-pressed='true'] {
     background: var(--selection);
@@ -289,5 +310,5 @@
     gap: 6px;
 }
 .roadbar .traffic-fields .field button {
-    width: 126px;
+    width: clamp(92px, 14cqi, 126px);
 }

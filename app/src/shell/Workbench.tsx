@@ -1,6 +1,9 @@
 import { RoadInspector, RoadOutline } from '@/road/Panels'
 import { useRef, lazy, Suspense } from 'react'
 import { Group, Panel, Separator, type PanelSize } from 'react-resizable-panels'
+import { useTranslation } from 'react-i18next'
+import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@/components/ui/dialog'
 import { useUI } from '@/store/uiStore'
 import { Palette } from './Actions'
 import { Header } from './Header'
@@ -18,7 +21,9 @@ const TrafficInspector = lazy(() =>
 )
 
 export function Workbench() {
+    const { t } = useTranslation()
     const data = useWorkspace()
+    const docked = !data.empty && !data.welcome
     const { mode, outline, inspector, drawer } = useUI()
     const stage = useRef<HTMLDivElement>(null)
     const measure =
@@ -31,12 +36,12 @@ export function Workbench() {
             <div
                 className="stage"
                 ref={stage}
-                data-left={!data.empty && outline}
-                data-right={!data.empty && inspector}
-                data-bottom={!data.empty && drawer}
+                data-left={docked && outline}
+                data-right={docked && inspector}
+                data-bottom={docked && drawer}
             >
                 <Viewport data={data} />
-                {!data.empty && (
+                {docked && (
                     <>
                         <div className="dock bottom-dock" inert={!drawer}>
                             <Group orientation="vertical">
@@ -107,6 +112,27 @@ export function Workbench() {
             </div>
             <Status data={data} />
             <Palette data={data} />
+            <Dialog open={!!data.leaveDraft} onOpenChange={data.cancelLeave}>
+                <DialogContent className="sm:max-w-sm gap-3 p-4">
+                    <DialogTitle>{t('Discard draft?')}</DialogTitle>
+                    <DialogDescription>{t('Draft warning')}</DialogDescription>
+                    <DialogFooter>
+                        <Button size="sm" variant="outline" onClick={data.cancelLeave}>
+                            {t('Keep editing')}
+                        </Button>
+                        <Button
+                            size="sm"
+                            variant="destructive"
+                            onClick={() => {
+                                data.cancelLeave()
+                                data.leaveDraft?.()
+                            }}
+                        >
+                            {t('Discard and continue')}
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
         </main>
     )
 }

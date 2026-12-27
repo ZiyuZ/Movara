@@ -15,6 +15,7 @@ export function Markings({ road, editor }: { road: RoadSummary; editor: RoadEdit
     const [draft, set] = useState(road.markings[0])
     if (!draft) return null
     const { lane, start, end, pattern, color, width } = draft
+    const tooShort = end < start + 0.05
     const stations = road.markings.filter((m) => m.lane === lane)
     const lines = [...new Set(road.markings.map((m) => String(m.lane)))]
     return (
@@ -94,7 +95,7 @@ export function Markings({ road, editor }: { road: RoadSummary; editor: RoadEdit
                 </Button>
                 <Button
                     size="xs"
-                    disabled={end < start + 0.05}
+                    disabled={tooShort}
                     onClick={() =>
                         editor.submit([{ kind: 'road_marking_range', road: road.id, ...draft }])
                     }
@@ -102,6 +103,7 @@ export function Markings({ road, editor }: { road: RoadSummary; editor: RoadEdit
                     {t('Apply marking')}
                 </Button>
             </div>
+            {tooShort && <p role="alert">{t('Marking length required')}</p>}
             <p className="field-note">{t('Marking help')}</p>
         </fieldset>
     )

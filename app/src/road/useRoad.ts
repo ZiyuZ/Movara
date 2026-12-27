@@ -1,6 +1,7 @@
 import { reveal } from '@/lib/reveal'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState, useRef } from 'react'
+import { markEdited } from '@/store/exports'
 import { useUI } from '@/store/uiStore'
 import { navigate, selectJunction, useCamera } from '@/store/camera'
 import type {
@@ -65,6 +66,11 @@ export function useRoad(project: ProjectInfo | undefined, active: boolean) {
     })
     const state = query.data
     const [tool, setTool] = useState<RoadTool>('select')
+    const drawOnEntry = useRef(false)
+    function startDrawing() {
+        drawOnEntry.current = true
+        useUI.getState().switchMode('road')
+    }
     const [reference, setReference] = useState<Reference>()
     useEffect(() => setReference(undefined), [id])
     const [curve, setCurve] = useState<string>()
@@ -116,8 +122,9 @@ export function useRoad(project: ProjectInfo | undefined, active: boolean) {
     useEffect(() => {
         select(undefined)
         showProfile(false)
-        setTool('select')
-    }, [active, id])
+        setTool(drawOnEntry.current && project?.editable ? 'draw' : 'select')
+        drawOnEntry.current = false
+    }, [active, id, project?.editable])
     useEffect(() => {
         if (junctionId !== undefined) select(undefined)
     }, [junctionId])
@@ -140,6 +147,7 @@ export function useRoad(project: ProjectInfo | undefined, active: boolean) {
         },
         onSuccess: async ({ info, state: next }, action) => {
             const id = info.project_id
+            markEdited(id)
             editFeedback('road', id)
             await cache.cancelQueries({ queryKey: ['projects'] })
             cache.setQueryData(['road', id, next.revision], next)
@@ -234,6 +242,7 @@ export function useRoad(project: ProjectInfo | undefined, active: boolean) {
         return () => window.removeEventListener('keydown', key)
     })
     return {
+        startDrawing,
         reference,
         setReference,
         state,

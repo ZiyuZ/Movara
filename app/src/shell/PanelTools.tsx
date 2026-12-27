@@ -70,7 +70,8 @@ export function OutlineFilter({
                 onChange={(event) => onChange(event.target.value)}
                 onKeyDown={(event) => {
                     if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
-                        onChange('')
+                        if (value) onChange('')
+                        else event.currentTarget.blur()
                         event.stopPropagation()
                     }
                 }}

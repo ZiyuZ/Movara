@@ -4,6 +4,7 @@ import { Download, FlaskConical, Play, Square } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { safetyTrial, sameTrafficVersion } from '@/api/http'
+import { diagnostic } from '@/i18n'
 import { report } from '@/store/notices'
 import type { TrafficPlansState, TrialResult, TrialFactor, TrialSetting } from '@/generated'
 import { Numeric, Choice } from './Fields'
@@ -14,6 +15,12 @@ const bounds = {
     CrossingSpeed: { min: 0.1, max: 5.2, unit: 'm/s', start: 1.2, end: 5.2 },
 } satisfies Record<TrialFactor, object>
 type Scope = 'All plans' | 'Current plan' | TrialFactor
+type Batch = {
+    settings: string
+    count: number
+    status: 'running' | 'stopped' | 'failed' | 'finished'
+    error?: string
+}
 type Case = { plan_index: number; setting?: TrialSetting }
 function complete(row: Pick<TrialResult, 'observed_s' | 'skipped' | 'unattempted'>) {
     return row.observed_s > 0 && !row.skipped && !row.unattempted.length
@@ -66,16 +73,16 @@ export function SafetyStudy({ id, state, pending }: Props) {
     const [limit, threshold] = useState(1.5)
     const [seed, base] = useState(state.plans.plans[state.plans.active].seed)
     const [rows, results] = useState<TrialResult[]>([])
-    const [total, running] = useState(0)
-    const [aborted, setAborted] = useState(false)
+    const [batch, setBatch] = useState<Batch>()
+    const running = batch?.status === 'running'
     const active = useRef<AbortController | null>(null)
-    function stop(canceled = false) {
-        if (canceled && active.current) setAborted(true)
-        active.current?.abort()
+    function stop() {
+        if (!active.current) return
+        active.current.abort()
         active.current = null
-        running(0)
+        setBatch((current) => current && { ...current, status: 'stopped' })
     }
-    useEffect(() => () => stop(false), [])
+    useEffect(() => () => active.current?.abort(), [])
     const stale = rows.length > 0 && !sameTrafficVersion(rows[0].request.version, state.version)
     const { plans, active: index } = state.plans
     const current = plans[index]
@@ -97,14 +104,24 @@ export function SafetyStudy({ id, state, pending }: Props) {
           ? [{ plan_index: index }]
           : plans.map((_, plan_index) => ({ plan_index }))
     const count = cases.length * repeat
+    const invalidRange = !!factor && start === end
+    const settings = JSON.stringify([
+        selected,
+        factor && [start, end, levels],
+        seed,
+        repeat,
+        seconds,
+        limit,
+    ])
+    const changed = rows.length > 0 && batch?.settings !== settings
     const measured = rows.filter(complete)
     const variable = rows[0]?.request.setting?.factor
     async function run() {
-        if (active.current) return
+        if (active.current || invalidRange) return
         const controller = new AbortController()
         active.current = controller
-        setAborted(false)
-        running(count)
+        const request = { settings, count }
+        setBatch({ ...request, status: 'running' })
         results([])
         try {
             for (let n = 0; n < repeat; n++) {
@@ -125,13 +142,13 @@ export function SafetyStudy({ id, state, pending }: Props) {
                     results((list) => [...list, row])
                 }
             }
+            setBatch({ ...request, status: 'finished' })
         } catch (error) {
-            if (!controller.signal.aborted) report(error)
+            if (controller.signal.aborted) return
+            setBatch({ ...request, status: 'failed', error: diagnostic(error) })
+            report(error)
         } finally {
-            if (active.current === controller) {
-                active.current = null
-                running(0)
-            }
+            if (active.current === controller) active.current = null
         }
     }
     return (
@@ -149,13 +166,14 @@ export function SafetyStudy({ id, state, pending }: Props) {
             <Dialog
                 open={open}
                 onOpenChange={(v) => {
-                    if (!v) stop(true)
+                    if (!v) stop()
                     show(v)
                 }}
             >
+                {/* Keep Stop in place as the results table grows. */}
                 <DialogContent
                     aria-describedby={undefined}
-                    className="gap-0 overflow-hidden rounded-md p-0 sm:max-w-[1170px]"
+                    className="top-[8vh] translate-y-0 gap-0 overflow-hidden rounded-md p-0 sm:max-w-[min(1170px,calc(100%-2rem))]"
                 >
                     <DialogTitle className="border-b px-4 py-3 text-sm">
                         {t('Safety study')}{' '}
@@ -166,8 +184,8 @@ export function SafetyStudy({ id, state, pending }: Props) {
                     <div className="max-h-[78vh] overflow-auto">
                         <fieldset
                             className="traffic-fields grid grid-cols-2 gap-x-5 sm:grid-cols-3"
-                            disabled={!!total}
-                            inert={!!total}
+                            disabled={running}
+                            inert={running}
                         >
                             <Choice
                                 label={t('Study scope')}
@@ -240,22 +258,28 @@ export function SafetyStudy({ id, state, pending }: Props) {
                                         max={21}
                                         set={resolution}
                                     />
-                                    <p className="field-note col-span-full">
-                                        {t('Sweep hint')} · {current.name}
-                                    </p>
+                                    {invalidRange ? (
+                                        <p role="alert" className="col-span-full">
+                                            {t('Different sweep values')}
+                                        </p>
+                                    ) : (
+                                        <p className="field-note col-span-full">
+                                            {t('Sweep hint')} · {current.name}
+                                        </p>
+                                    )}
                                 </>
                             )}
                         </fieldset>
                         <div className="flex items-center gap-3 border-y bg-muted/40 px-3 py-2 text-xs">
-                            {total ? (
-                                <Button size="xs" variant="outline" onClick={() => stop(true)}>
+                            {running ? (
+                                <Button size="xs" variant="outline" onClick={stop}>
                                     <Square />
-                                    {t('Stop trials')} {rows.length}/{total}
+                                    {t('Stop trials')} {rows.length}/{batch.count}
                                 </Button>
                             ) : (
                                 <Button
                                     size="xs"
-                                    disabled={pending || (!!factor && start === end)}
+                                    disabled={pending || invalidRange}
                                     onClick={run}
                                 >
                                     <Play />
@@ -281,16 +305,23 @@ export function SafetyStudy({ id, state, pending }: Props) {
                                 CSV
                             </Button>
                         </div>
-                        {stale && (
-                            <div className="p-2 text-xs text-destructive">
-                                {t('Previous revision')}
+                        {batch?.status === 'failed' && (
+                            <div role="alert" className="px-3 py-2 text-xs text-destructive">
+                                {t('Trials failed')} ({rows.length}/{batch.count}) · {batch.error}
                             </div>
                         )}
-                        {aborted && !total && rows.length > 0 && (
-                            <div className="p-2 text-xs text-amber-700 dark:text-amber-400">
-                                {t('Partial results')} ({rows.length}/{count})
-                            </div>
-                        )}
+                        <div role="status" className="text-xs text-amber-700 dark:text-amber-400">
+                            {batch?.status === 'stopped' && (
+                                <div className="px-3 py-1.5">
+                                    {t('Trials stopped')} ({rows.length}/{batch.count})
+                                </div>
+                            )}
+                            {(stale || changed) && (
+                                <div className="px-3 py-1.5">
+                                    {t(stale ? 'Previous revision' : 'Previous trial settings')}
+                                </div>
+                            )}
+                        </div>
                         <div className="max-h-[44vh] overflow-auto">
                             <table className="trial-table">
                                 <thead>

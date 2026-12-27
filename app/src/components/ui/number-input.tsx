@@ -1,6 +1,8 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { notify } from '@/store/notices'
 import { Input } from './input'
+import { Tooltip, TooltipContent, TooltipTrigger } from './tooltip'
 
 type Props = {
     label: string
@@ -23,6 +25,8 @@ export function NumberInput({
 }: Props) {
     const { t } = useTranslation()
     const [draft, show] = useState<string>()
+    const [checked, check] = useState(false)
+    const editing = useRef<AbortController | null>(null)
     const drag = useRef<{
         id: number
         x: number
@@ -32,26 +36,62 @@ export function NumberInput({
     } | null>(null)
     const snap = (v: number) =>
         Math.min(max, Math.max(min, Number((Math.round(v / step) * step).toFixed(6))))
-    function finish(n?: number) {
+    const n = draft === undefined ? value : draft.trim() ? Number(draft) : NaN
+    const valid = Number.isFinite(n) && n >= min && n <= max
+    const invalid = checked && !valid
+    const guidance = () =>
+        max === Number.MAX_SAFE_INTEGER
+            ? t('Number minimum', { min })
+            : t('Number range', { min: +min.toFixed(6), max: +max.toFixed(6) })
+
+    useEffect(() => () => editing.current?.abort(), [])
+    function finish(next?: number) {
+        editing.current?.abort()
+        editing.current = null
         drag.current = null
         show(undefined)
-        if (n !== undefined && Number.isFinite(n) && snap(n) !== value) set(snap(n))
+        check(false)
+        if (next !== undefined && snap(next) !== value) set(snap(next))
     }
-    return (
+    function begin(input: HTMLInputElement) {
+        if (editing.current) return
+        // Dragging doesn't focus the input. Handle Esc before any enclosing dialog
+        // or canvas receives it, and disarm blur before discarding the draft.
+        const session = new AbortController()
+        editing.current = session
+        window.addEventListener(
+            'keydown',
+            (ev) => {
+                if (ev.key !== 'Escape' || ev.isComposing) return
+                ev.stopPropagation()
+                ev.preventDefault()
+                if (drag.current) input.releasePointerCapture(drag.current.id)
+                finish()
+                input.blur()
+            },
+            { capture: true, signal: session.signal },
+        )
+    }
+    const input = (
         <Input
             className="font-mono tabular-nums cursor-ew-resize focus:cursor-text touch-pan-y"
             aria-label={label}
             role="spinbutton"
             aria-valuemin={min}
             aria-valuemax={max}
-            aria-valuenow={value}
-            title={t('Drag to adjust')}
+            aria-valuenow={valid ? n : value}
+            aria-invalid={invalid || undefined}
+            title={invalid ? undefined : t('Drag to adjust')}
             disabled={disabled}
             inputMode="decimal"
             value={
                 draft ?? Number(value.toFixed(Math.max(3, String(step).split('.')[1]?.length ?? 0)))
             }
-            onChange={(ev) => show(ev.target.value)}
+            onFocus={(ev) => begin(ev.currentTarget)}
+            onChange={(ev) => {
+                show(ev.target.value)
+                check(false)
+            }}
             onPointerDown={(ev) => {
                 if (ev.button !== 0 || !ev.isPrimary || document.activeElement === ev.currentTarget)
                     return
@@ -59,6 +99,7 @@ export function NumberInput({
                 if (document.activeElement instanceof HTMLInputElement)
                     document.activeElement.blur()
                 ev.currentTarget.setPointerCapture(ev.pointerId)
+                begin(ev.currentTarget)
                 drag.current = {
                     id: ev.pointerId,
                     x: ev.clientX,
@@ -93,25 +134,41 @@ export function NumberInput({
                 if (drag.current) finish()
             }}
             onKeyDown={(ev) => {
-                if (ev.key === 'Escape') {
-                    ev.stopPropagation()
-                    finish()
+                if (ev.nativeEvent.isComposing) return
+                if (ev.key === 'Enter') {
+                    ev.preventDefault()
+                    if (valid) ev.currentTarget.blur()
+                    else {
+                        check(true)
+                        ev.currentTarget.select()
+                    }
                 }
-                if (ev.key === 'Enter') ev.currentTarget.blur()
                 if (ev.key === 'ArrowUp' || ev.key === 'ArrowDown') {
                     ev.preventDefault()
-                    const n = Number(draft ?? value)
-                    show(
-                        String(
-                            snap(
-                                (Number.isFinite(n) ? n : value) +
-                                    (ev.key === 'ArrowUp' ? step : -step),
-                            ),
-                        ),
-                    )
+                    show(String(snap((valid ? n : value) + (ev.key === 'ArrowUp' ? step : -step))))
                 }
             }}
-            onBlur={() => finish(draft?.trim() ? Number(draft) : undefined)}
+            onBlur={() => {
+                if (!editing.current) return
+                if (!valid && draft !== undefined)
+                    notify('warning', t('Number unchanged', { label }) + ' ' + guidance())
+                finish(valid && draft !== undefined ? n : undefined)
+            }}
         />
+    )
+    return (
+        <Tooltip open={invalid} disableHoverableContent>
+            <TooltipTrigger asChild>{input}</TooltipTrigger>
+            {invalid && (
+                <TooltipContent
+                    role="alert"
+                    sideOffset={5}
+                    collisionPadding={6}
+                    className="pointer-events-none max-w-64"
+                >
+                    {guidance()}
+                </TooltipContent>
+            )}
+        </Tooltip>
     )
 }

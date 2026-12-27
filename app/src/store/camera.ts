@@ -81,6 +81,10 @@ const unsubscribe = useUI.subscribe((ui, prev) => {
 })
 if (import.meta.hot) import.meta.hot.dispose(unsubscribe)
 export function selectJunction(junctionId: number, clicks = 1) {
+    if (useUI.getState().trafficDraft) {
+        useUI.setState({ inspector: true })
+        return
+    }
     if (
         useUI.getState().mode === 'simulate' &&
         ['hood', 'chase'].includes(useCamera.getState().view)

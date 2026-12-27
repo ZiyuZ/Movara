@@ -53,6 +53,7 @@
     overflow-wrap: anywhere;
 }
 .traffic-fields :is(input, [data-slot='select-trigger'], .quantity) {
+    border-color: var(--field-border);
     border-radius: 4px;
     min-width: 0;
     width: 100%;
@@ -79,7 +80,7 @@
     text-align: left;
 }
 .traffic-fields .quantity {
-    border: 1px solid var(--input);
+    border-width: 1px;
     display: flex;
     align-items: center;
     padding-right: 6px;
@@ -88,6 +89,10 @@
 .traffic-fields :is(input, [data-slot='select-trigger']):focus-visible {
     border-color: var(--primary);
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 12%, transparent);
+}
+.traffic-fields .quantity:has(input[aria-invalid='true']) {
+    border-color: var(--destructive);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--destructive) 18%, transparent);
 }
 .traffic-fields small {
     font: 11px var(--font-mono);

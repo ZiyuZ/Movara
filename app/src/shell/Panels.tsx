@@ -15,7 +15,7 @@ import { lazy, Suspense } from 'react'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { observedActor } from '@/viewport/pose'
 import { useTranslation } from 'react-i18next'
-import { Collision, Signals, Takeover } from './Interventions'
+import { Signals, Takeover } from './Interventions'
 import { navigate, useCamera, selectEntity, selectJunction } from '@/store/camera'
 import { signalIndex } from '@/lib/signals'
 import { useEffect, useState, useRef, type ReactNode } from 'react'
@@ -157,7 +157,8 @@ export function Outline({ data }: { data: WorkspaceData }) {
     const q = filter.toLowerCase().trim()
     const projects = data.projects.filter((p) => p.name.toLowerCase().includes(q))
     const sessions = data.sessions.filter(
-        (s) => s.session_id.includes(q) || t(s.mode).toLowerCase().includes(q),
+        (s) => s.session_id.includes(q) || t(s.mode).toLowerCase().includes(q) ||
+            data.launches.get(s.session_id)?.toLowerCase().includes(q),
     )
     const editor = ui.mode === 'road' || ui.mode === 'traffic'
     const n = data.network.data
@@ -220,8 +221,17 @@ export function Outline({ data }: { data: WorkspaceData }) {
                                 <Radio
                                     className={s.session_id === ui.sessionId ? 'text-primary' : ''}
                                 />
-                                <span className="capitalize">{t(s.mode)}</span>
-                                <code>{s.session_id.slice(0, 8)}</code>
+                                {data.launches.has(s.session_id) ? (
+                                    <span className="session-source" title={data.launches.get(s.session_id)}>
+                                        <span className="truncate">{data.launches.get(s.session_id)}</span>
+                                        <small>{t(s.mode)}<code>{s.session_id.slice(0, 8)}</code></small>
+                                    </span>
+                                ) : (
+                                    <>
+                                        <span className="capitalize">{t(s.mode)}</span>
+                                        <code>{s.session_id.slice(0, 8)}</code>
+                                    </>
+                                )}
                             </Button>
                         ))}
                     </Section>
@@ -442,9 +452,6 @@ export function Inspector({ data }: { data: WorkspaceData }) {
                     </Suspense>
                 ) : (
                     <>
-                        {!editor && selected === 'entity' && e?.id === f?.ego_entity_id && (
-                            <Collision data={data} />
-                        )}
                         {editor && p && (
                             <section>
                                 <h3>
@@ -622,6 +629,15 @@ export function Inspector({ data }: { data: WorkspaceData }) {
                                 </h3>
                                 <Identifier label={t('Session')} value={f.session_id} />
                                 <Identifier label={t('Run')} value={f.run_id} />
+                                {data.launches.has(f.session_id) && (
+                                    <Property label={t('Launch plan')} value={data.launches.get(f.session_id)} />
+                                )}
+                                <Property label={t('Revision')} value={'r' + f.revision} />
+                                {p && p.revision !== f.revision && (
+                                    <p className="px-0 py-1 text-destructive">
+                                        {t('Revision mismatch', { revision: p.revision })}
+                                    </p>
+                                )}
                                 <h4>{t('Clock')}</h4>
                                 <Property label={t('Mode')} value={t(f.mode)} />
                                 <Property label={t('Step duration')} value={`${f.dt * 1000} ms`} />
@@ -733,11 +749,17 @@ export function Status({ data }: { data: WorkspaceData }) {
                           : t(status)}
             </span>
 
-            <StatusMessages />
+            <StatusMessages
+                hint={
+                    mode === 'road' && data.road.tool === 'draw' && !data.road.state?.roads.length
+                        ? t(data.road.options.curve ? 'First curve hint' : 'First road hint')
+                        : undefined
+                }
+            />
             {backend && (
                 <span className="viewport-status" title={t('Renderer')}>
                     <Gpu /> {backend}
-                    {data.network.data && <code>{street ? '3D' : '2D'}</code>}
+                    {!data.empty && data.network.data && <code>{street ? '3D' : '2D'}</code>}
                 </span>
             )}
         </footer>

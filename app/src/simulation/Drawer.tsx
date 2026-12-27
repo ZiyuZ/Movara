@@ -7,7 +7,7 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 import { ClosePanel } from '@/shell/PanelTools'
 import { Hint } from '@/shell/Actions'
-import { useFrameInfo } from '@/shell/useWorkspace'
+import { recordingRange, useFrameInfo } from '@/shell/useWorkspace'
 import { recorder, type LogEntry } from '@/store/recorder'
 import { frameBuffer } from '@/store/frameBuffer'
 import { useUI } from '@/store/uiStore'
@@ -26,8 +26,8 @@ function detail(item: LogEntry) {
             ' ↔ #' +
             h.second +
             ' · ' +
-            h.relative_speed_mps.toFixed(2) +
-            ' m/s'
+            (h.relative_speed_mps * 3.6).toFixed(1) +
+            ' km/h'
         )
     }
     const e = item.event
@@ -234,14 +234,15 @@ export function Drawer() {
                     ) : (
                         <b className="live-status">{t('Live')}</b>
                     )}
-                    <Hint label={t('Export recording')}>
+                    <Hint label={t('Export recording') + ' · ' + recordingRange()}>
                         <Button
-                            size="icon-xs"
+                            size="xs"
                             variant="ghost"
                             aria-label={t('Export recording')}
                             onClick={recorder.download}
                         >
                             <Download />
+                            <span className="export-label">{t('Export recording')}</span>
                         </Button>
                     </Hint>
                     <ClosePanel panel="drawer" />
@@ -260,12 +261,13 @@ export function Drawer() {
                             key={logs.length - i}
                             onClick={() => jump(item)}
                         >
-                            <code>#{item.tick}</code>
-                            <code>
+                            <code>{t('Frame number')} #{item.tick}</code>
+                            <code title={t('impact' in item ? 'Impact time' : 'Frame time')}>
                                 {('impact' in item ? item.impact.time_s : item.sim_time).toFixed(3)}{' '}
                                 s
                             </code>
                             <span
+                                title={detail(item)}
                                 className={
                                     'truncate ' + ('impact' in item ? 'text-destructive' : '')
                                 }

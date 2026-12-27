@@ -37,7 +37,7 @@ export function EditorFeedback() {
     )
 }
 
-export function StatusMessages() {
+export function StatusMessages({ hint }: { hint?: string }) {
     const { t, i18n } = useTranslation()
     const current = useCurrent('status')
     const history = useNotices((s) => s.history)
@@ -49,7 +49,7 @@ export function StatusMessages() {
                 <button type="button" className="message-line" title={label} aria-label={label}>
                     <span role="status" data-level={current?.level}>
                         {Icon && <Icon size={13} />}
-                        <span>{current?.text}</span>
+                        <span>{current?.text ?? hint}</span>
                     </span>
                     <Logs size={13} />
                     <small>{history.length}</small>

@@ -9,7 +9,7 @@ import { diagnostic } from '@/i18n'
 import { Collision } from './Interventions'
 import { EditorFeedback } from './Messages'
 import { DriveHud } from './DriveHud'
-import { Grid2x2, LocateFixed } from 'lucide-react'
+import { FilePlus2, Grid2x2, LocateFixed } from 'lucide-react'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { usePreferences } from '@/store/preferences'
 import { readouts, navigate, changeView, useCamera, setProjection } from '@/store/camera'
@@ -35,13 +35,10 @@ function Welcome({ data }: { data: WorkspaceData }) {
     const { t } = useTranslation()
     return (
         <div className="welcome">
-            <div className="flex items-center justify-between mb-6">
-                <h1>{t('Open a project')}</h1>
-                <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => data.load.mutate({ blank: { name: t('Untitled') } })}
-                >
+            <div className="flex items-center gap-2 mb-5">
+                <h1 className="mr-auto">{t('Open a project')}</h1>
+                <Button size="sm" variant="outline" onClick={data.newProject}>
+                    <FilePlus2 />
                     {t('New project')}
                 </Button>
                 <Button size="sm" variant="outline" onClick={() => data.file.current?.click()}>
@@ -114,7 +111,7 @@ export function Viewport({ data }: { data: WorkspaceData }) {
     const { projectId, mode } = useUI()
     const [tourRun, setTourRun] = useState<string>()
     const dismissTour = useCallback(() => setTourRun(undefined), [])
-    const view = data.network.data
+    const view = data.empty ? undefined : data.network.data
     const { edit, preview, pick } = data.traffic.walk
     const walking = mode === 'traffic' && edit
     const route = walking
@@ -129,23 +126,27 @@ export function Viewport({ data }: { data: WorkspaceData }) {
         (data.projects.length === 0 && data.health.isLoading)
     return (
         <div className="viewport">
-            <Suspense fallback={<div />}>
-                <NetworkCanvas
-                    projectName={data.active?.name}
-                    editor={mode === 'road' ? data.road : undefined}
-                    view={view}
-                    points={walking && walking.picking ? undefined : route}
-                    walk={
-                        walking && (walking.picking || !route?.length)
-                            ? {
-                                  pick: walking.picking ? pick : undefined,
-                                  start: walking.draft.start,
-                                  destination: walking.draft.destination,
-                              }
-                            : undefined
-                    }
-                />
-            </Suspense>
+            {projectId || view || data.network.isFetching ? (
+                <Suspense fallback={<div />}>
+                    <NetworkCanvas
+                        projectName={data.active?.name}
+                        editor={mode === 'road' ? data.road : undefined}
+                        view={view}
+                        points={walking && walking.picking ? undefined : route}
+                        walk={
+                            walking && (walking.picking || !route?.length)
+                                ? {
+                                      pick: walking.picking ? pick : undefined,
+                                      start: walking.draft.start,
+                                      destination: walking.draft.destination,
+                                  }
+                                : undefined
+                        }
+                    />
+                </Suspense>
+            ) : (
+                <div />
+            )}
             {mode === 'traffic' &&
                 data.traffic.junction == null &&
                 (data.traffic.event || !!data.traffic.plan?.events.length) && (
@@ -179,13 +180,18 @@ export function Viewport({ data }: { data: WorkspaceData }) {
             {busy ? (
                 <LoaderCircle className="absolute top-1/2 left-1/2 animate-spin text-primary" />
             ) : data.network.error ? (
-                <p className="overlay">{diagnostic(data.network.error)}</p>
+                <div className="overlay flex items-center gap-2 bg-background p-3" role="alert">
+                    <p>{diagnostic(data.network.error)}</p>
+                    <Button size="xs" variant="outline" onClick={() => data.network.refetch()}>
+                        {t('Retry')}
+                    </Button>
+                </div>
             ) : !projectId ? (
                 <Welcome data={data} />
             ) : data.empty ? (
                 <div className="absolute top-1/2 left-1/2 -translate-1/2 border bg-background/95 p-5 text-center shadow-sm">
                     <p className="mb-3 text-sm">{t('No roads yet')}</p>
-                    <Button size="sm" onClick={() => useUI.getState().switchMode('road')}>
+                    <Button size="sm" onClick={data.road.startDrawing}>
                         {t('Draw a road first')}
                         <ArrowUpRight />
                     </Button>
@@ -203,7 +209,7 @@ export function Viewport({ data }: { data: WorkspaceData }) {
                     )}
                 </div>
             )}
-            {view && (mode === 'simulate' || mode === 'drive') && <Collision data={data} compact />}
+            {view && (mode === 'simulate' || mode === 'drive') && <Collision data={data} />}
         </div>
     )
 }
@@ -257,7 +263,7 @@ function ViewTools({ editor }: { editor?: WorkspaceData['road'] }) {
                 <ToggleGroup
                     aria-label={t('View')}
                     type="single"
-                    value={follow ? '3d' : projection}
+                    value={projection}
                     onValueChange={(v) => {
                         if (v === 'auto' || v === '2d' || v === '3d') setProjection(v)
                     }}

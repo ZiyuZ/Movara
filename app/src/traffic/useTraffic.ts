@@ -1,6 +1,6 @@
 import type { Draft } from '@/events/EventEditor'
 import { useWalk } from './useWalk'
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type {
     LaneKey,
@@ -12,6 +12,7 @@ import type {
     PlannedFlow,
 } from '@/generated'
 import * as api from '@/api/http'
+import { markEdited } from '@/store/exports'
 import { useUI } from '@/store/uiStore'
 import { editFeedback } from '@/store/notices'
 import { navigate } from '@/store/camera'
@@ -41,6 +42,11 @@ export function useTraffic(id = '', editing: boolean, revision?: number) {
     const walk = useWalk(id)
     const [event, editEvent] = useState<Draft & { version: TrafficVersion }>()
     const eventDirty = event?.event !== event?.original
+    const dirty = enabled && (!!draft || eventDirty || walk.dirty)
+    // The map handles selections outside the React workbench tree.
+    useLayoutEffect(() => {
+        useUI.setState({ trafficDraft: dirty })
+    }, [dirty])
     function openEvent(event: ScenarioEvent, create = false) {
         if (!state) return
         inspect()
@@ -78,6 +84,7 @@ export function useTraffic(id = '', editing: boolean, revision?: number) {
                   })
         },
         onSuccess: async (result, edit) => {
+            markEdited(id)
             editFeedback('traffic', id)
             // A tab remount may have started a second read while the write was pending.
             await cache.cancelQueries({ queryKey: key, exact: true })
@@ -131,7 +138,7 @@ export function useTraffic(id = '', editing: boolean, revision?: number) {
         },
     })
     useEffect(() => {
-        if (!enabled || draft || eventDirty || walk.dirty || mutation.isPending) return
+        if (!enabled || dirty || mutation.isPending) return
         function history(e: KeyboardEvent) {
             if (
                 !(e.ctrlKey || e.metaKey) ||
@@ -145,11 +152,12 @@ export function useTraffic(id = '', editing: boolean, revision?: number) {
         }
         window.addEventListener('keydown', history)
         return () => window.removeEventListener('keydown', history)
-    }, [enabled, save, state, draft, eventDirty, walk.dirty, mutation.isPending])
+    }, [enabled, save, state, dirty, mutation.isPending])
     return {
         state,
         walk,
         event,
+        dirty,
         eventDirty,
         openEvent,
         editEvent,

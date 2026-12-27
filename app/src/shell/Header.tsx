@@ -56,6 +56,7 @@ import {
     Dialog,
     DialogContent,
     DialogHeader,
+    DialogFooter,
     DialogDescription,
     DialogTitle,
 } from '@/components/ui/dialog'
@@ -63,7 +64,7 @@ import { Input } from '@/components/ui/input'
 import { Separator } from '@/components/ui/separator'
 import { modes, useUI } from '@/store/uiStore'
 import { Hint } from './Actions'
-import { roleName, samples, useFrameInfo, type WorkspaceData } from './useWorkspace'
+import { recordingRange, roleName, samples, useFrameInfo, type WorkspaceData } from './useWorkspace'
 
 const icons = { road: Route, traffic: TrafficCone, simulate: MonitorPlay, drive: CarFront }
 
@@ -81,17 +82,26 @@ function Clock() {
     )
 }
 
+function RecordingSummary() {
+    useFrameInfo()
+    return <span className="text-xs tabular-nums text-muted-foreground">{recordingRange()}</span>
+}
+
 function Transport({ data }: { data: WorkspaceData }) {
     const { t } = useTranslation()
-    const { clock, faulted, role, status, paused } = useUI()
+    const { clock, faulted, role, status, paused, drawer, runId, reviewing } = useUI()
+    const [resetRun, confirmReset] = useState<string>()
     const [busy, setBusy] = useState(false)
     const start =
         status === 'idle' &&
         !!data.active?.driving_lanes &&
         role !== 'observer' &&
         !data.create.isPending
-    const reviewing = useUI((s) => s.reviewing)
     const disabled = reviewing || (!start && status !== 'connected') || role === 'observer' || busy
+    function execute(action: () => Promise<unknown>) {
+        setBusy(true)
+        action().catch(report).finally(() => setBusy(false))
+    }
     const actions = [
         {
             icon: paused || start ? Play : Pause,
@@ -122,10 +132,11 @@ function Transport({ data }: { data: WorkspaceData }) {
                                     data.create.mutate('realtime')
                                     return
                                 }
-                                setBusy(true)
-                                action()
-                                    .catch(report)
-                                    .finally(() => setBusy(false))
+                                if (Icon === RotateCcw && runId) {
+                                    confirmReset(runId)
+                                    return
+                                }
+                                execute(action)
                             }}
                         >
                             <Icon />
@@ -134,7 +145,38 @@ function Transport({ data }: { data: WorkspaceData }) {
                 </Hint>
             ))}
             <Clock />
-            {reviewing && (
+            <Dialog
+                open={!!resetRun && resetRun === runId}
+                onOpenChange={() => confirmReset(undefined)}
+            >
+                <DialogContent className="sm:max-w-md gap-3 p-4">
+                    <DialogHeader>
+                        <DialogTitle>{t('Reset run?')}</DialogTitle>
+                        <DialogDescription>{t('Reset warning')}</DialogDescription>
+                        <RecordingSummary />
+                    </DialogHeader>
+                    <DialogFooter>
+                        <Button size="sm" variant="outline" onClick={() => confirmReset(undefined)}>
+                            {t('Cancel')}
+                        </Button>
+                        <Button size="sm" variant="outline" onClick={recorder.download}>
+                            {t('Export recording')}
+                        </Button>
+                        <Button
+                            size="sm"
+                            variant="destructive"
+                            disabled={disabled}
+                            onClick={() => {
+                                confirmReset(undefined)
+                                execute(() => data.client.reset())
+                            }}
+                        >
+                            {t('Reset')}
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
+            {reviewing && !drawer && (
                 <Button size="xs" variant="outline" onClick={recorder.live}>
                     {t('Return to live')}
                 </Button>
@@ -169,7 +211,7 @@ function SessionMenu({ data }: { data: WorkspaceData }) {
                         <ChevronDown />
                     </Button>
                 </Trigger>
-                <Content align="start" className="w-64">
+                <Content align="start" className="w-80">
                     <Item
                         disabled={!data.active?.driving_lanes || data.create.isPending}
                         onSelect={() => data.create.mutate('realtime')}
@@ -208,7 +250,13 @@ function SessionMenu({ data }: { data: WorkspaceData }) {
                             <span className="truncate">
                                 {data.projects.find((p) => p.project_id === s.project_id)?.name ??
                                     t('Session')}
+                                {data.launches.has(s.session_id) && (
+                                    <span className="block truncate text-muted-foreground">
+                                        {data.launches.get(s.session_id)}
+                                    </span>
+                                )}
                             </span>
+                            <code className="text-muted-foreground">r{s.revision}</code>
                             <span className="ml-auto font-mono text-xs">
                                 {s.session_id.slice(0, 8)}
                             </span>
@@ -237,6 +285,7 @@ function SessionMenu({ data }: { data: WorkspaceData }) {
                         className="space-y-3"
                         onSubmit={(e) => {
                             e.preventDefault()
+                            if (data.welcome) useUI.getState().switchMode('simulate')
                             data.connect(id.trim())
                             setOpen(false)
                         }}
@@ -307,6 +356,7 @@ function DemoQuality({ hasView }: { hasView: boolean }) {
 export function Header({ data }: { data: WorkspaceData }) {
     const { t, i18n } = useTranslation()
     const ui = useUI()
+    const edited = data.active && data.files.edits[data.active.project_id]
     const sound = useSoundActivation()
     const soundAction = t(sound ? 'Mute street sounds' : 'Enable street sounds')
     const defaultClock = usePreferences((s) => s.clock)
@@ -357,12 +407,16 @@ export function Header({ data }: { data: WorkspaceData }) {
                                 variant="ghost"
                                 size="sm"
                                 aria-label={t('Project menu')}
+                                aria-description={edited ? t('Unexported edits') : data.active?.name}
                                 className="project-menu relative min-w-0 max-w-52 shrink"
                             >
                                 <FolderOpen />
                                 <span className="truncate">
                                     {data.active?.name ?? t('Project')}
                                 </span>
+                                {!!edited && (
+                                    <span className="size-1.5 rounded-full bg-primary" title={t('Unexported edits')} />
+                                )}
                                 <ChevronDown />
                                 {demo && (
                                     <span className="demo-examples pointer-events-none absolute top-[72px] left-0 z-50 items-center gap-2 rounded-sm border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md">
@@ -397,13 +451,21 @@ export function Header({ data }: { data: WorkspaceData }) {
                                 </>
                             )}
                             {data.projects.map((p) => (
-                                <Item key={p.project_id} onSelect={() => ui.project(p.project_id)}>
-                                    <Waypoints />
-                                    {p.name}
+                                <Item
+                                    key={p.project_id}
+                                    onSelect={() => data.navigate(() => ui.project(p.project_id))}
+                                >
+                                    {p.project_id === ui.projectId ? <Check /> : <Waypoints />}
+                                    <span className="min-w-0 truncate" title={p.name}>{p.name}</span>
+                                    <code className="ml-auto text-muted-foreground">r{p.revision}</code>
+                                    {!!data.files.edits[p.project_id] && (
+                                        <span className="text-primary">{t('Not exported')}</span>
+                                    )}
                                 </Item>
                             ))}
                         </Content>
                     </Menu>
+                    {data.welcome && <SessionMenu data={data} />}
                     {demo && (
                         <Button
                             size="sm"
@@ -411,7 +473,7 @@ export function Header({ data }: { data: WorkspaceData }) {
                             title={t('Replay tour')}
                             aria-label={t('Replay tour')}
                             disabled={data.load.isPending || data.create.isPending || data.road.pending || data.traffic.pending}
-                            onClick={restartTour}
+                            onClick={() => data.navigate(restartTour)}
                         >
                             <RotateCcw />
                             <span>{t('Replay tour')}</span>
@@ -430,12 +492,15 @@ export function Header({ data }: { data: WorkspaceData }) {
                     />
                 </div>
                 <Tabs
+                    activationMode="manual"
                     value={ui.mode}
                     onValueChange={(v) => {
                         const mode = modes.find((m) => m === v)
                         if (!mode || mode === ui.mode) return
-                        if (mode === 'drive' || ui.mode === 'drive') ui.switchMode(mode)
-                        else void reveal(() => ui.switchMode(mode))
+                        data.navigate(() => {
+                            if (mode === 'drive' || ui.mode === 'drive') ui.switchMode(mode)
+                            else void reveal(() => ui.switchMode(mode))
+                        })
                     }}
                 >
                     <TabsList className="h-full">
@@ -497,7 +562,7 @@ export function Header({ data }: { data: WorkspaceData }) {
                             <kbd>Ctrl K</kbd>
                         </Button>
                     </Hint>
-                    <Separator orientation="vertical" />
+                    {!data.welcome && !data.empty && <Separator orientation="vertical" />}
                     {(
                         [
                             ['outline', PanelLeft],
@@ -505,7 +570,7 @@ export function Header({ data }: { data: WorkspaceData }) {
                             ['inspector', PanelRight],
                         ] as const
                     ).map(([panel, Icon]) =>
-                        data.empty || (panel === 'drawer' && ui.mode !== 'simulate') ? null : (
+                        data.empty || data.welcome || (panel === 'drawer' && ui.mode !== 'simulate') ? null : (
                             <Hint key={panel} label={t(panel)}>
                                 <Button
                                     variant="ghost"
@@ -522,7 +587,7 @@ export function Header({ data }: { data: WorkspaceData }) {
                     )}
                 </div>
             </div>
-            {data.empty ? null : ui.mode === 'traffic' ? (
+            {data.welcome || data.empty ? null : ui.mode === 'traffic' ? (
                 <TrafficBar data={data} />
             ) : editor ? (
                 <RoadBar data={data} />

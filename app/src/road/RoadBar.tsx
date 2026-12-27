@@ -1,4 +1,3 @@
-import { notify, report } from '@/store/notices'
 import { useTranslation } from 'react-i18next'
 import {
     FilePlus2,
@@ -19,7 +18,6 @@ import { Switch } from '@/components/ui/switch'
 import { Separator } from '@/components/ui/separator'
 import { Hint } from '@/shell/Actions'
 import { type WorkspaceData } from '@/shell/useWorkspace'
-import { exportProject, exportXodr } from '@/api/http'
 import { DrawTemplate } from './Templates'
 import { Numeric } from '@/traffic/Fields'
 import '@/traffic/traffic.css'
@@ -29,41 +27,22 @@ type Props = { data: WorkspaceData }
 export function RoadFiles({ data }: Props) {
     const { t } = useTranslation()
     const project = data.active
-    async function download(xml: boolean) {
-        if (!project) return
-        const result = xml ? await exportXodr(project.project_id) : null
-        const blob = result
-            ? new Blob([result.xml], { type: 'application/xml' })
-            : await exportProject(project.project_id)
-        if (result?.warnings.length)
-            notify('warning', t('Export warnings'), result.warnings.join(' '))
-        const link = document.createElement('a')
-        link.href = URL.createObjectURL(blob)
-        link.download = project.name + (xml ? '.xodr' : '.movara.json')
-        link.click()
-        setTimeout(() => URL.revokeObjectURL(link.href), 10000)
-    }
     return (
         <>
-            <Item
-                disabled={data.load.isPending}
-                onSelect={() => data.load.mutate({ blank: { name: t('Untitled') } })}
-            >
+            <Item disabled={data.load.isPending} onSelect={data.newProject}>
                 <FilePlus2 />
                 {t('New project')}
             </Item>
             {project?.editable && (
                 <>
-                    <Item
-                        disabled={data.road.pending}
-                        onSelect={() => download(false).catch(report)}
-                    >
+                    <Item disabled={data.files.blocked} onSelect={() => data.files.download()}>
                         <Download />
                         {t('Export project')}
+                        <kbd className="ml-auto">Ctrl S</kbd>
                     </Item>
                     <Item
-                        disabled={!project.driving_lanes || data.road.pending}
-                        onSelect={() => download(true).catch(report)}
+                        disabled={!project.driving_lanes || data.files.blocked}
+                        onSelect={() => data.files.download(true)}
                     >
                         <Download />
                         {t('Export OpenDRIVE')}

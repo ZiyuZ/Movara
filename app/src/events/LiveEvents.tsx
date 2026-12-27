@@ -157,10 +157,10 @@ export function LiveEvents({ data, frame, weather, writable }: Props) {
                         {s.skip_reason && (
                             <div className="text-destructive">{t(s.skip_reason)}</div>
                         )}
-                        <div className="flex gap-1 items-center">
+                        <div className="flex flex-wrap gap-1 items-center">
                             {s.last_attempt_s != null && (
                                 <small>
-                                    {s.last_attempt_s.toFixed(2)} s · ×{s.attempts}
+                                    {t('Last attempt')} {s.last_attempt_s.toFixed(2)} s · ×{s.attempts}
                                     {s.target_id != null ? ' · #' + s.target_id : ''}
                                 </small>
                             )}

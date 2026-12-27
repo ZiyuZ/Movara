@@ -101,16 +101,21 @@ aside .lab-tabs [data-slot='tabs-list'] {
 }
 .scrub .marker {
     position: absolute;
-    top: -13px;
+    top: -17px;
     transform: translateX(-50%);
+    width: 16px;
+    height: 16px;
+    color: var(--primary);
+}
+.scrub .marker::before {
+    content: '';
     height: 9px;
     width: 7px;
-    border-radius: 1px;
-    background: var(--primary);
+    background: currentColor;
     clip-path: polygon(0 0, 100% 0, 100% 60%, 50% 100%, 0 60%);
 }
 .scrub .marker.hit {
-    background: var(--destructive);
+    color: var(--destructive);
 }
 .log-row {
     display: grid;
@@ -146,6 +151,11 @@ aside .lab-tabs [data-slot='tabs-list'] {
 }
 @container (max-width: 260px) {
     aside .lab-tabs [role='tab']:not([aria-selected='true']) span {
+        display: none;
+    }
+}
+@container (max-width: 560px) {
+    .drawer .export-label {
         display: none;
     }
 }

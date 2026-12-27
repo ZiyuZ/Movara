@@ -8,7 +8,7 @@ Use the project menu at the top left to switch examples. Explore mixed traffic i
 
 The demo starts in **Quality** mode. If motion stutters, select **Smooth** in the top bar. The tour continues and your browser remembers the choice.
 
-**Save your work before reloading or closing the tab.** Choose **Export project** from the project menu. Use **Open file** to resume editing a saved project.
+**Save your work before reloading or closing the tab.** A dot beside the project name marks edits made in this window. Finish editing the field and apply any pending draft, then press Ctrl+S (Cmd+S on Mac) or choose **Export project**. Check that the browser saved the `.movara.json` file. Use **Open file** to resume editing a saved project.
 
 ## Drive a car
 
@@ -31,6 +31,8 @@ Tap to make a small adjustment. Hold to increase pressure and release to clear t
 
 Choose a blank project from the project menu. In **Road**, press R and click twice to draw a road. Draw a second road across the first to create an intersection. Press V to select the intersection and set its signal control.
 
+Click to select an object and double-click to focus it. Enter a number and press Enter to apply it, or drag horizontally. Hold Shift for finer control or Ctrl/Cmd for larger changes. Press Esc while typing or dragging to cancel. Use Ctrl+K (Cmd+K on Mac) to find commands and loaded projects.
+
 ## Compare traffic plans
 
 In **Traffic**, duplicate a plan. Change the green time for one approach while keeping the traffic volumes and random seed the same. Use **Run this plan** for each plan. Compare the number of stopped vehicles at the same simulation time in **Telemetry**.
@@ -41,7 +43,7 @@ To investigate a close call, open **Conflict Lab** from the project menu. In **T
 
 In **Simulate**, open **Replay** and drag the timeline or click an event marker. Live traffic continues while you review earlier frames. Click **Return to live** to catch up.
 
-Use **Export recording** before resetting or switching sessions. The recording contains recent movements and events. The project file stores roads and traffic plans.
+Use **Export recording** before resetting or switching sessions. The reset dialog shows the time range available in this window. Recording starts with the first frame received, which may be later than the start of the run. The project file stores roads and traffic plans.
 
 ## Run locally
 

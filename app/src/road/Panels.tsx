@@ -119,9 +119,9 @@ export function RoadOutline({ data }: Props) {
                                 size="xs"
                                 key={r.id}
                                 aria-pressed={r.id === road?.id}
-                                onClick={() => {
+                                onClick={(ev) => {
                                     setTool('select')
-                                    pick(r, true)
+                                    pick(r, ev.detail === 0 || ev.detail === 2)
                                 }}
                             >
                                 <Route />
@@ -153,9 +153,9 @@ export function RoadOutline({ data }: Props) {
                                 variant="ghost"
                                 size="xs"
                                 aria-pressed={j.id === junction?.id}
-                                onClick={() => {
+                                onClick={(ev) => {
                                     setTool('select')
-                                    junctionAt(j.index, true)
+                                    junctionAt(j.index, ev.detail === 0 || ev.detail === 2)
                                 }}
                             >
                                 <Waypoints />

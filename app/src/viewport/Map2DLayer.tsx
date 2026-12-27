@@ -65,7 +65,13 @@ function ReferenceGrid({ dark, y }: { dark: boolean; y: number }) {
     return (
         <mesh position-y={y} rotation={[-Math.PI / 2, 0, 0]} renderOrder={-1}>
             <planeGeometry args={[12000, 12000]} />
-            <Basic colorNode={grid} depthWrite={false} toneMapped={false} />
+            {/* The grid colors are baked into the compiled node material. */}
+            <Basic
+                key={dark ? 'dark' : 'light'}
+                colorNode={grid}
+                depthWrite={false}
+                toneMapped={false}
+            />
         </mesh>
     )
 }
